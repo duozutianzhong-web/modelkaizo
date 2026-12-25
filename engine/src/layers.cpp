@@ -9,7 +9,7 @@ namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o) {
     ws = std::make_unique<WeightStore>(o.path, K.native_books, o.io_threads);
-    vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir);
+    vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
 }
 void Model::open_weights(uint64_t work, int layers) {
     const uint64_t ram = opt.ram ? opt.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30), other = work + state_bytes();
@@ -141,24 +141,40 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     time.io_wait += w / pool.size();
 }
 
-// The likeliest tokens. The top two bits of the weights are enough to find the candidates, which are then scored in full.
-void Model::quick_head(const float* x, int most, Guess& g) {
-    const int V = vocab, D = head_.nc, tile = 4096; float* lg = scratch(S_GUESS, size_t(head_.nr) + kRows); QMat rough = head_; if (rough.fmt == Fmt::K6) rough.fmt = Fmt::T6;
-    quantize_all(x, D - head_.pad, 1, D, S_Q, head_.pad); const QInput in = qin_[0]; mm_ready(rough, &in, 1, lg, head_.nr);
-    auto better = [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; }; std::vector<int> idx(tile + 16); auto& top = g.top; top.clear();
-    for (int a = 0; a < V; a += tile) {
-        const int k = K.filter(lg + a, std::min(tile, V - a), (int)top.size() < most ? -1e30f : top.front().first, idx.data());
+static bool better(const std::pair<float, int>& a, const std::pair<float, int>& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; }
+void Model::best(const float* l, int n, int most, std::vector<std::pair<float, int>>& top) const {
+    constexpr int tile = 4096; int idx[tile + 16]; top.clear();
+    for (int a = 0; a < n; a += tile) {
+        const int k = K.filter(l + a, std::min(tile, n - a), (int)top.size() < most ? -INFINITY : top.front().first, idx);
         for (int i = 0; i < k; i++) {
-            const int id = a + idx[i]; if ((int)top.size() == most && lg[id] <= top.front().first) continue;
-            top.push_back({lg[id], id}); std::push_heap(top.begin(), top.end(), better); if ((int)top.size() > most) { std::pop_heap(top.begin(), top.end(), better); top.pop_back(); }
+            const int id = a + idx[i]; if ((int)top.size() == most && l[id] <= top.front().first) continue;
+            top.push_back({l[id], id}); std::push_heap(top.begin(), top.end(), better); if ((int)top.size() > most) { std::pop_heap(top.begin(), top.end(), better); top.pop_back(); }
         }
     }
-    K.softmax(lg, V); double sum = 1, first = 0; float best = -1e30f;
-    for (auto& [l, id] : top) {  // swaps each candidate's rough share of the total for the exact one
-        alignas(64) float e[kRows]; K.matmul(head_, &in, 1, e, kRows, id / kRows, id / kRows + 1); const float exact = e[id % kRows]; const double w = lg[id] * std::exp(double(exact) - l);
-        sum += w - lg[id]; l = exact; if (exact > best) { best = exact; first = w; }
+    std::sort(top.begin(), top.end(), better);
+}
+
+// The likeliest tokens, for a guess. Only looks at a part of the vocabulary of constant size, and finds the candidates by the top two
+// bits of the weights; those are then scored in full.
+void Model::quick_head(const float* x, int most, Guess& g) {
+    const int G = head_.groups(), D = head_.nc; QMat rough = head_; if (rough.fmt == Fmt::K6) rough.fmt = Fmt::T6;
+    if (hot_.empty() || ++hot_age_ >= 32) {
+        std::vector<int> pick(G); for (int i = 0; i < G; i++) pick[i] = i;
+        if (G > kHot) { std::nth_element(pick.begin(), pick.begin() + kHot, pick.end(), [&](int a, int b) { return heat_[a] != heat_[b] ? heat_[a] > heat_[b] : a < b; }); pick.resize(kHot); std::sort(pick.begin(), pick.end()); }  // low numbers are common tokens
+        hot_.clear(); hot_age_ = 0; for (int i : pick) if (!hot_.empty() && hot_.back().second == i && i - hot_.back().first < 64) hot_.back().second++; else hot_.push_back({i, i + 1});
     }
-    std::sort(top.begin(), top.end(), better); g.p = first / sum;
+    int n = 0; std::vector<int> at; for (auto& r : hot_) { at.push_back(n); n += (r.second - r.first) * kRows; }
+    float* lg = scratch(S_GUESS, size_t(n)); quantize_all(x, D - head_.pad, 1, D, S_Q, head_.pad); const QInput in = qin_[0];
+    pool.dynamic((int)hot_.size(), 4, [&](int a, int e) { for (int i = a; i < e; i++) K.matmul(rough, &in, 1, lg + at[i], n, hot_[i].first, hot_[i].second); });
+    if (hot_.back().second == G) for (int i = vocab - (G - 1) * kRows; i < kRows; i++) lg[n - kRows + i] = -1e30f;  // padding
+    auto& top = g.top; best(lg, n, most, top); K.softmax(lg, n); double sum = 1, first = 0;
+    for (auto& [l, i] : top) {  // swaps each candidate's rough share of the total for the exact one
+        const int r = int(std::upper_bound(at.begin(), at.end(), i) - at.begin()) - 1, id = hot_[r].first * kRows + i - at[r]; alignas(64) float e[kRows];
+        K.matmul(head_, &in, 1, e, kRows, id / kRows, id / kRows + 1); const double w = lg[i] * std::exp(double(e[id % kRows]) - l); sum += w - lg[i]; l = (float)w; i = id;
+    }
+    // The shares are turned back into logits, up to a constant.
+    for (auto& [l, i] : top) l = l > 0 ? std::log(l) : -100.0f;
+    std::sort(top.begin(), top.end(), better); first = std::exp(double(top[0].first)); g.p = first / sum;
 }
 
 }  // namespace mk

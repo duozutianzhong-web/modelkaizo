@@ -5,8 +5,6 @@
 
 namespace mk {
 
-static bool better(const std::pair<float, int>& a, const std::pair<float, int>& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; }
-
 // One draw from candidates sorted best first.
 static int draw(const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, std::mt19937_64& rng) {
     std::vector<double> p; double sum = 0; for (int i = 0; i < std::min(k, (int)top.size()); i++) { p.push_back(std::exp((top[i].first - top[0].first) / s.temperature)); sum += p.back(); }
@@ -17,14 +15,10 @@ static int draw(const std::vector<std::pair<float, int>>& top, int k, const Samp
 static bool greedy(const Sampling& s) { return s.temperature <= 0 || s.top_k == 1; }
 static int choices(const Sampling& s) { return std::clamp(s.top_k > 0 ? s.top_k : 1000, 1, 1000); }
 
-int sample(const float* l, int n, const Sampling& s, std::mt19937_64& rng) {
-    if (greedy(s)) return int(std::max_element(l, l + n) - l);
-    const int k = std::min(n, choices(s)); std::vector<std::pair<float, int>> top; top.reserve(k + 1);
-    for (int i = 0; i < n; i++) {
-        if ((int)top.size() == k && l[i] <= top.front().first) continue;
-        top.push_back({l[i], i}); std::push_heap(top.begin(), top.end(), better); if ((int)top.size() > k) { std::pop_heap(top.begin(), top.end(), better); top.pop_back(); }
-    }
-    std::sort(top.begin(), top.end(), better); return draw(top, k, s, rng);
+int Decoder::pick(const float* logits) {
+    const int k = greedy(sp_) ? 1 : choices(sp_); m_.best(logits, m_.vocab, std::max(k, 16), top_);
+    for (int i = 0; i < 16; i++) m_.notice(top_[i].second);
+    return k == 1 ? top_[0].second : draw(top_, k, sp_, rng_);
 }
 
 Decoder::Decoder(Model& m, const Sampling& s, uint64_t seed) : m_(m), sp_(s), rng_(seed) {}
@@ -59,6 +53,7 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
     std::vector<int> t{token}; std::vector<int> bins; const double t0 = now_s(); double sure = 1; const int room = (int)std::min<int64_t>(kUndo, s.room() - 1), ahead = m_.can_guess() ? std::min(most, room) : 0;
     std::mt19937_64 rng = rng_;  // guesses use the very draws that the real tokens will use, which makes them match more often
     const double lambda = per_token(), extra = per_guess(); if (echo) echo_.learn(s.tokens);
+    if (!stats.steps) for (size_t i = s.tokens.size() - std::min<size_t>(s.tokens.size(), 8192); i < s.tokens.size(); i++) m_.notice(s.tokens[i]);
     static const double kPrior[kEchoBins] = {0.3, 0.4, 0.5, 0.55, 0.65, 0.75, 0.85, 0.92}; double usual = 0; for (double p : recent_) usual += p / recent_.size();  // how often the look-ahead layer is right
     for (bool looking_back = false;;) {
         // Copying costs nothing, so it goes first wherever it is at least as reliable. The look-ahead layer cannot take over after that.

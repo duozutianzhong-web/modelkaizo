@@ -11,7 +11,6 @@
 namespace mk {
 
 struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64_t seed = 0; };
-int sample(const float* logits, int n, const Sampling& s, std::mt19937_64& rng);
 
 // Finds where the end of a text occurred before. Only looks at the last kSpan tokens of a conversation, so its cost is constant.
 class Echo {
@@ -32,7 +31,7 @@ public:
     // Runs `token` (sampled earlier, not yet part of the state) and hands each following token to take(). When take()
     // returns false generation ends: the state then holds everything before that token. Returns the last token sampled.
     int step(State& s, int token, const std::function<bool(int)>& take, bool& ended);
-    int pick(const float* logits) { return sample(logits, m_.vocab, sp_, rng_); }
+    int pick(const float* logits);  // the next token
     Stats stats;
     int most = 14;       // guesses of the look-ahead layer per step; 0 = none
     bool echo = true;    // guess by looking back as well
@@ -45,7 +44,7 @@ private:
     static int bin(double p) { return p > 0.98 ? kBins - 1 : p > 0.95 ? kBins - 2 : std::min(int(p * 10), kBins - 3); }
     double per_token() const { return tokens_ > 0 ? time_ / tokens_ : 0; }
     double per_guess() const;  // what one more token in a pass costs
-    Model& m_; Sampling sp_; std::mt19937_64 rng_; std::vector<float> lg_; Guess g_; Echo echo_;
+    Model& m_; Sampling sp_; std::mt19937_64 rng_; std::vector<float> lg_; std::vector<std::pair<float, int>> top_; Guess g_; Echo echo_;
     double right_[kBins + kEchoBins] = {}, seen_[kBins + kEchoBins] = {};  // by confidence, then by the length that agreed
     double w_ = 0, wn_ = 0, wt_ = 0, wnn_ = 0, wnt_ = 0;  // passes: fading sums over their size n and duration t
     double time_ = 0, tokens_ = 0, guess_cost_ = 0;

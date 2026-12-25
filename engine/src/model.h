@@ -63,6 +63,8 @@ public:
     virtual bool guess(State&, int /*i*/, int /*token*/, Guess&) { return false; }
     virtual void stretch(State&, int64_t /*len*/, uint64_t /*seed*/) { throw std::runtime_error("not available for this model"); }  // test aid, see bench.cpp
     int vocab_out() const { return head_.nr; }
+    void best(const float* logits, int n, int most, std::vector<std::pair<float, int>>& top) const;  // the highest, best first
+    void notice(int token) { if (size_t(token) / kRows < heat_.size()) heat_[token / kRows] = ++heat_clock_; }  // it is likely in this conversation
 
     int vocab = 0;
     std::string name;
@@ -85,7 +87,7 @@ protected:
     // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
     void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y);
-    void quick_head(const float* x, int most, Guess& g);
+    void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space.
     void open_weights(uint64_t work, int layers);
     void enter(int layer) { const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
@@ -94,7 +96,10 @@ protected:
     std::vector<QInput> qin_;
 
 private:
+    static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
     std::vector<Buffer> scr_;
+    std::vector<int64_t> heat_; int64_t heat_clock_ = 0;  // when each group was last noticed
+    std::vector<std::pair<int, int>> hot_; int hot_age_ = 0;  // ranges of groups
 };
 
 std::unique_ptr<Model> open_model(const Options& o);
