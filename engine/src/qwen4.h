@@ -25,7 +25,7 @@ struct Ahead {
     Buffer res, kv;      // of the guesses being made: residual streams of the latest one, keys and values of all
     uint16_t scale[2 * 16 * 4];
 };
-struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r; };  // one token of attention memory: the r-th of its block
+struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r, slot; bool late; };  // one token of attention memory: the r-th of its block; late: not yet read from disk
 
 // Everything the model remembers about one conversation.
 struct Qwen4State : State {
@@ -34,7 +34,7 @@ struct Qwen4State : State {
         Buffer k, delta; std::vector<float> decay;     // the updates of the latest two groups: [head][group & 1][token]
         Buffer conv; int held = 0;                     // recent inputs of the short convolution
     };
-    struct Attn { Buffer scale, index, index_scale; std::vector<float> raw; int64_t open_from = 0; float hint = -1; };
+    struct Attn { Buffer scale, index, index_scale; std::vector<float> raw; int64_t open_from = 0; };
     std::vector<Linear> lin;
     std::vector<Attn> attn;
     Buffer ple; int ple_held = 0;  // recent inputs of the n-gram convolution
@@ -87,9 +87,9 @@ private:
     void remember(Qwen4State& s, int il, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh);
     int seen_max() const { return c.ix_budget + 3 + kUndo; }
     void query(const Layer& L, int64_t pos, const float* q, float* qh) const;
-    void key_scores(const float* qh, const Seen* z, int a, int e, float* p) const;
+    void key_scores(const float* qh, const Seen* z, int a, int e, float* p, bool skip_late) const;
     void value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const;
-    void attend(const Layer& L, int64_t pos, const float* q, const std::vector<Seen>& z, float* o);
+    void attend(const Layer& L, int64_t pos, const float* q, const std::vector<Seen>& z, float* o, KvStore* reading, int al);
     void ahead_input(const int* tokens, int n, const std::function<const float*(int)>& h, float* res);
     void ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float* all, int n);
     void ngram_rows(const Qwen4State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;

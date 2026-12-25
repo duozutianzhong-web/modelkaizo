@@ -189,15 +189,33 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
 }
 static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out) {
     const I flip = _mm256_set1_epi8(-128), zero = _mm256_setzero_si256();
-    for (int g = 0; g < groups; g++) for (int o = 0; o < 16; o += 8) {
-        const uint8_t* k = keys + size_t(g) * dim * 16 + o * 4; I d[8]; for (int h = 0; h < nq; h++) d[h] = zero;
-        for (int c = 0; c < dim; c += 4) {
-            I v = _mm256_xor_si256(ld(k + size_t(c) * 16), flip), mag = _mm256_abs_epi8(v);
-            for (int h = 0; h < nq; h++) d[h] = dp(d[h], mag, _mm256_sign_epi8(four(q + h * dim + c), v));
+#ifdef MK_VNNI
+    int32_t off[8]; for (int h = 0; h < nq; h++) { int t = 0; for (int c = 0; c < dim; c++) t += q[h * dim + c]; off[h] = -128 * t; }
+#endif
+    for (int g = 0; g < groups; g++) {
+        const uint8_t* k = keys + size_t(g) * dim * 16; I d[8][2];
+        for (int h = 0; h < nq; h++) d[h][0] = d[h][1] =
+#ifdef MK_VNNI
+            _mm256_set1_epi32(off[h]);
+        (void)flip;
+#else
+            zero;
+#endif
+        for (int c = 0; c < dim; c += 4) {  // both halves of a cache line in one go
+            const uint8_t* at = k + size_t(c) * 16; _mm_prefetch((const char*)at + 8192, _MM_HINT_T0);
+#ifdef MK_VNNI
+            const I v0 = ld(at), v1 = ld(at + 32);
+            for (int h = 0; h < nq; h++) { const I f = four(q + h * dim + c); d[h][0] = _mm256_dpbusd_avx_epi32(d[h][0], v0, f); d[h][1] = _mm256_dpbusd_avx_epi32(d[h][1], v1, f); }
+#else
+            const I v0 = _mm256_xor_si256(ld(at), flip), v1 = _mm256_xor_si256(ld(at + 32), flip), m0 = _mm256_abs_epi8(v0), m1 = _mm256_abs_epi8(v1);
+            for (int h = 0; h < nq; h++) { const I f = four(q + h * dim + c); d[h][0] = dp(d[h][0], m0, _mm256_sign_epi8(f, v0)); d[h][1] = dp(d[h][1], m1, _mm256_sign_epi8(f, v1)); }
+#endif
         }
-        __m256 a = _mm256_setzero_ps();
-        for (int h = 0; h < nq; h++) a = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_max_epi32(d[h], zero)), _mm256_set1_ps(qs[h]), a);
-        _mm256_storeu_ps(out + g * 16 + o, _mm256_mul_ps(a, _mm256_loadu_ps(ks + g * 16 + o)));
+        for (int o = 0; o < 2; o++) {
+            __m256 a = _mm256_setzero_ps();
+            for (int h = 0; h < nq; h++) a = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_max_epi32(d[h][o], zero)), _mm256_set1_ps(qs[h]), a);
+            _mm256_storeu_ps(out + g * 16 + o * 8, _mm256_mul_ps(a, _mm256_loadu_ps(ks + g * 16 + o * 8)));
+        }
     }
 }
 static int filter(const float* x, int n, float a, int* idx) {

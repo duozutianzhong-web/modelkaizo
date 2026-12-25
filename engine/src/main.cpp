@@ -98,7 +98,7 @@ int main(int argc, char** argv) try {
     if (cmd == "bench") {  // MODEL --ids FILE --dir DIR [--sizes 8192,100000,...]: cost per token as the conversation grows
         Options o = options(a); if (a.s("ctx").empty()) o.context = 1048576;
         std::vector<int64_t> sizes; std::string z = a.s("sizes", "8192,100000,500000,1040000,1500000"); for (size_t p = 0; p < z.size();) { size_t e = z.find(',', p); if (e == std::string::npos) e = z.size(); sizes.push_back(std::atoll(z.substr(p, e - p).c_str())); p = e + 1; }
-        auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48)); return 0;
+        auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
     }
     if (cmd == "tokenize") {  // MODEL < text
         File f; f.open(a.pos.at(0)); auto d = read_pack_dir(f); Tokenizer t; t.init(d);

@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <thread>
 
 namespace mk {
 
 KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads)
     : layers_(layers), slots_(slots), ram_(std::min(ram_blocks, size_t(layers) * slots) * kBlock),
       entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), io_(512, path.empty() ? 0 : io_threads) {
-    if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv"); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec"); }
+    if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv"); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec");
+        for (size_t i = 0; i < ram_.n; i += kPage) ((volatile uint8_t*)ram_.p)[i] = 0;  // take the memory now, not as the conversation grows
+    }
     else if (entries_.size() < size_t(layers) * slots) throw std::runtime_error("attention memory needs a file when it does not fit in RAM");
     else rec_ram_.reset(size_t(layers) * align_up(slots, 1024) * sizeof(BlockRecord));
 }
@@ -23,7 +26,7 @@ int KvStore::take(int64_t k) {
         if (e.pins) continue;
         if (e.key >= 0 && e.used) { e.used = false; continue; }
         if (e.key >= 0) where_[e.key] = -1;
-        e = {k, 1, true}; where_[k] = i; return i;
+        e = {k, 1, true, false, 0}; where_[k] = i; return i;
     }
     throw std::runtime_error("attention cache exhausted: too many blocks are in use at once");
 }
@@ -67,40 +70,57 @@ void KvStore::get_records(int layer, int slot, BlockRecord* r, int n) const {
 void KvStore::sync() { if (file_.is_open()) { file_.sync(); rec_.sync(); } }
 void KvStore::discard(int layer, int slot) { auto& w = where_[key(layer, slot)]; if (w >= 0) { entries_[w] = {}; w = -1; } }
 
-void KvStore::pin(int layer, const int* slots, int n, const int8_t** ptr) {
-    std::vector<int> miss;
+void KvStore::pin(int layer, const int* slots, int n, const int8_t** ptr) { if (start(layer, slots, n, ptr, false)) finish_reads(); }
+void KvStore::expect(int layer, const int* slots, int n) {
+    for (int i = 0; i < n; i++) if (const int64_t k = key(layer, slots[i]); where_[k] < 0) {
+        const int w = take(k); entries_[w].late = true; entries_[w].run = (int)runs_.size(); runs_.push_back({(int)miss_.size(), 1, nullptr}); miss_.push_back(w); done_.emplace_back(0);
+        stats.misses++; stats.reads++; early_++;
+    }
+    if (asked_ < runs_.size()) ask();
+}
+bool KvStore::start(int layer, const int* slots, int n, const int8_t** ptr, bool at_once) {
+    std::vector<int> miss; const size_t r0 = runs_.size(), m0 = miss_.size(); size_t staged = 0;
     for (int i = 0; i < n; i++) {
         const int w = where_[key(layer, slots[i])]; if (w < 0) { miss.push_back(slots[i]); continue; }
-        entries_[w].pins++; entries_[w].used = true; ptr[slots[i]] = ram_.as<int8_t>() + size_t(w) * kBlock;
+        stats.hits += !entries_[w].late; entries_[w].pins++; entries_[w].used = true; ptr[slots[i]] = ram_.as<int8_t>() + size_t(w) * kBlock;
     }
-    stats.hits += n - miss.size(); stats.misses += miss.size();
-    if (miss.empty()) return;
-    const double t0 = now_s(); std::sort(miss.begin(), miss.end());
-    for (int s : miss) ptr[s] = ram_.as<int8_t>() + size_t(take(key(layer, s))) * kBlock;
+    stats.misses += miss.size(); std::sort(miss.begin(), miss.end());
+    for (int v : miss) { const int w = take(key(layer, v)); entries_[w].late = true; miss_.push_back(w); ptr[v] = ram_.as<int8_t>() + size_t(w) * kBlock; }
     // Neighbouring blocks are fetched with one read.
-    std::vector<std::pair<int, int>> runs;
     for (int i = 0; i < (int)miss.size(); i++) {
-        if (!runs.empty()) { auto& r = runs.back(); const int last = miss[r.first + r.second - 1]; if (miss[i] == last + 1 && r.second < 16 && miss[i] % 1024) { r.second++; continue; } }
-        runs.push_back({i, 1});
+        const bool joins = runs_.size() > r0 && miss[i] == miss[i - 1] + 1 && runs_.back().n < 16 && miss[i] % 1024 && (!at_once || (staged + 2) * kBlock <= staging_.n);
+        if (joins) staged += runs_.back().n++ == 1 ? 2 : 1; else { runs_.push_back({int(m0) + i, 1, nullptr}); done_.emplace_back(0); }
+        entries_[miss_[m0 + i]].run = (int)runs_.size() - 1;
     }
-    stats.reads += runs.size(); bool bad = false;
-    for (size_t from = 0; from < runs.size();) {  // single blocks go straight to their place
-        std::vector<uint8_t*> at; size_t used = 0, to = from;
-        for (; to < runs.size(); to++) {
-            const size_t need = runs[to].second > 1 ? size_t(runs[to].second) * kBlock : 0; if (used + need > staging_.n) break;
-            at.push_back(need ? staging_.p + used : (uint8_t*)const_cast<int8_t*>(ptr[miss[runs[to].first]])); used += need;
-        }
-        std::vector<std::atomic<int>> done(to - from);
-        for (size_t i = from; i < to; i++) io_.read(read_, at[i - from], size_t(runs[i].second) * kBlock, offset(key(layer, miss[runs[i].first])), &done[i - from], 1, 2);
-        io_.flush();
-        for (size_t i = from; i < to; i++) {
-            auto& d = done[i - from]; io_.wait(d, 0); if (d.load() != 1) { bad = true; continue; }
-            if (runs[i].second > 1) for (int j = 0; j < runs[i].second; j++) std::memcpy(const_cast<int8_t*>(ptr[miss[runs[i].first + j]]), at[i - from] + size_t(j) * kBlock, kBlock);
-        }
-        from = to;
+    stats.reads += runs_.size() - r0; open_ = runs_.size() > r0; return !runs_.empty();
+}
+void KvStore::ask() {  // as many reads as there is room for
+    size_t used = 0;
+    for (; asked_ < runs_.size(); asked_++) {
+        Run& r = runs_[asked_]; const size_t need = r.n > 1 ? size_t(r.n) * kBlock : 0; if (used + need > staging_.n) break;
+        const int w = miss_[r.from]; r.at = need ? staging_.p + used : ram_.p + size_t(w) * kBlock; used += need;  // single blocks go straight to their place
+        io_.read(read_, r.at, size_t(r.n) * kBlock, offset(entries_[w].key), &done_[asked_], 1, 2);
     }
-    if (bad) throw std::runtime_error("reading attention memory from disk failed");
-    stats.wait_s += now_s() - t0;
+    io_.flush();
+}
+// Waits for one read and puts its blocks in place. States: 0 under way, 1 read, 2 failed, 3 being copied, 4 in place.
+bool KvStore::land(size_t i) {
+    auto& d = done_[i]; Run& r = runs_[i]; io_.wait(d, 0); if (d.load(std::memory_order_acquire) == 2) return false;
+    if (r.n == 1) return true;
+    if (int is = 1; d.compare_exchange_strong(is, 3)) { for (int j = 0; j < r.n; j++) std::memcpy(ram_.p + size_t(miss_[r.from + j]) * kBlock, r.at + size_t(j) * kBlock, kBlock); d.store(4, std::memory_order_release); }
+    else while (d.load(std::memory_order_acquire) == 3) std::this_thread::yield();
+    return true;
+}
+void KvStore::await(int layer, int slot) { land((size_t)entries_[where_[key(layer, slot)]].run); }  // finish_reads() reports a failure
+void KvStore::finish_reads() {
+    if (runs_.empty()) return;
+    const double t0 = now_s(); bool bad = false; submit();
+    for (size_t i = 0; i < runs_.size();) {
+        for (; i < asked_; i++) { const bool ok = land(i); bad |= !ok; for (int j = 0; j < runs_[i].n; j++) { auto& e = entries_[miss_[runs_[i].from + j]]; e.late = false; e.pins -= i < early_; if (!ok) { where_[e.key] = -1; e.key = -1; } } }
+        if (asked_ < runs_.size()) ask();
+    }
+    runs_.clear(); miss_.clear(); done_.clear(); asked_ = early_ = 0;
+    stats.wait_s += now_s() - t0; if (bad) throw std::runtime_error("reading attention memory from disk failed");
 }
 void KvStore::unpin(int layer, const int* slots, int n) { for (int i = 0; i < n; i++) entries_[where_[key(layer, slots[i])]].pins--; }
 

@@ -98,6 +98,6 @@ private:
 std::unique_ptr<Model> open_model(const Options& o);
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
-void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen);
+void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep = false);
 
 }  // namespace mk

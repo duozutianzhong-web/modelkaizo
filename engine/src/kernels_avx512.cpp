@@ -216,16 +216,25 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
         }
     }
 }
-static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out) {
-    __m512i off[8]; __m512 s[8]; const I zero = _mm512_setzero_si512();
-    for (int h = 0; h < nq; h++) { int t = 0; for (int c = 0; c < dim; c++) t += q[h * dim + c]; off[h] = _mm512_set1_epi32(-128 * t); s[h] = _mm512_set1_ps(qs[h]); }
-    for (int g = 0; g < groups; g++) {
-        const uint8_t* k = keys + size_t(g) * dim * 16; I d[8]; for (int h = 0; h < nq; h++) d[h] = off[h];
-        for (int c = 0; c < dim; c += 4) { I v = ld(k + size_t(c) * 16); for (int h = 0; h < nq; h++) d[h] = _mm512_dpbusd_epi32(d[h], v, four(q + h * dim + c)); }
-        __m512 a = _mm512_setzero_ps();
-        for (int h = 0; h < nq; h++) a = _mm512_fmadd_ps(_mm512_cvtepi32_ps(_mm512_max_epi32(d[h], zero)), s[h], a);
-        _mm512_storeu_ps(out + g * 16, _mm512_mul_ps(a, _mm512_loadu_ps(ks + g * 16)));
+template <int M> static void scan_groups(const int8_t* q, const __m512* s, const I* off, int nq, int dim, const uint8_t* k, const float* ks, float* out) {
+    const size_t next = size_t(dim) * 16; __m512 sum[M]; EACH sum[i] = _mm512_setzero_ps();
+    for (int h0 = 0; h0 < nq; h0 += 4) {
+        const int H = std::min(4, nq - h0); I d[4][M]; for (int h = 0; h < 4; h++) EACH d[h][i] = off[std::min(h0 + h, nq - 1)];
+        const int8_t *q0 = q + size_t(h0) * dim, *q1 = q0 + (H > 1 ? dim : 0), *q2 = q0 + (H > 2 ? 2 * dim : 0), *q3 = q0 + (H > 3 ? 3 * dim : 0);
+        for (int c = 0; c < dim; c += 4) {
+            const I a0 = four(q0 + c), a1 = four(q1 + c), a2 = four(q2 + c), a3 = four(q3 + c);
+            EACH { _mm_prefetch((const char*)k + i * next + size_t(c) * 16 + 8192, _MM_HINT_T0); const I v = ld(k + i * next + size_t(c) * 16); d[0][i] = _mm512_dpbusd_epi32(d[0][i], v, a0); d[1][i] = _mm512_dpbusd_epi32(d[1][i], v, a1); d[2][i] = _mm512_dpbusd_epi32(d[2][i], v, a2); d[3][i] = _mm512_dpbusd_epi32(d[3][i], v, a3); }
+        }
+        for (int h = 0; h < H; h++) EACH sum[i] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(_mm512_max_epi32(d[h][i], _mm512_setzero_si512())), s[h0 + h], sum[i]);
     }
+    EACH _mm512_storeu_ps(out + i * 16, _mm512_mul_ps(sum[i], _mm512_loadu_ps(ks + i * 16)));
+}
+static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out) {
+    I off[8]; __m512 s[8];
+    for (int h = 0; h < nq; h++) { int t = 0; for (int c = 0; c < dim; c++) t += q[h * dim + c]; off[h] = _mm512_set1_epi32(-128 * t); s[h] = _mm512_set1_ps(qs[h]); }
+    int g = 0; const size_t next = size_t(dim) * 16;
+    for (; g + 4 <= groups; g += 4) scan_groups<4>(q, s, off, nq, dim, keys + g * next, ks + g * 16, out + g * 16);
+    for (; g < groups; g++) scan_groups<1>(q, s, off, nq, dim, keys + g * next, ks + g * 16, out + g * 16);
 }
 // n is a multiple of 16; idx needs room for 16 extra entries.
 static int filter(const float* x, int n, float a, int* idx) {

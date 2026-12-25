@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 
@@ -232,33 +233,47 @@ void Qwen4::select(Qwen4State& s, Qwen4State::Attn& a, int64_t P, const float* i
     std::vector<int8_t> qi(size_t(n) * xh * xd); std::vector<float> qs(size_t(n) * xh);
     for (int t : todo) { alignas(64) float cs[32], sn[32], f[128]; rope(P + t, cs, sn); for (int h = 0; h < xh; h++) { std::memcpy(f, iq + (size_t(t) * xh + h) * xd, xd * 4); rotate(f, cs, sn, c.rot); qs[t * xh + h] = half_to_float(quantize8(f, xd, &qi[(size_t(t) * xh + h) * xd])); } }
     struct Hit { float score; int slot; };
-    std::vector<std::vector<Hit>> hits(size_t(pool.size()) * n); const int groups = (s.high + 15) / 16; float least = 1e30f;
-    for (float limit = a.hint; !todo.empty(); limit = -1) {
-        for (auto& h : hits) h.clear();
-        std::atomic<int> next{0};
-        pool.run([&](int th) {
-            alignas(64) float sc[tile * 16]; int idx[tile * 16 + 16];
-            for (int g; (g = next.fetch_add(tile)) < groups;) for (int t : todo) {
-                const int m = std::min(tile, groups - g), nb = (int)blocks(t);
-                K.index_scan(&qi[size_t(t) * xh * xd], &qs[t * xh], xh, xd, a.index.p + size_t(g) * 16 * xd, a.index_scale.as<float>() + size_t(g) * 16, m, sc);
-                auto& h = hits[size_t(th) * n + t]; const int k = K.filter(sc, m * 16, limit, idx);
-                for (int i = 0; i < k; i++) { const int slot = g * 16 + idx[i]; if (slot < s.high && s.pos[slot] >= 0 && s.pos[slot] < nb) h.push_back({sc[idx[i]], slot}); }
+    auto better = [&](const Hit& x, const Hit& y) { return x.score != y.score ? x.score > y.score : s.pos[x.slot] < s.pos[y.slot]; };
+    const int threads = pool.size(), groups = (s.high + 15) / 16, full = 2 * top; auto* keys = a.index.p; auto* scales = a.index_scale.as<float>();
+    auto score = [&](int t, int g, int m, float* sc) { K.index_scan(&qi[size_t(t) * xh * xd], &qs[t * xh], xh, xd, keys + size_t(g) * 16 * xd, scales + size_t(g) * 16, m, sc); };
+    // A thread's top-th best score is a limit that the choice cannot fall below, so blocks under it need no further thought.
+    std::vector<std::atomic<float>> limit(n); for (int t : todo) limit[t] = -1;
+    // With few tokens at hand, blocks that will most likely be chosen are read from disk while the scan goes on: each thread
+    // looks at tiles from everywhere, so the best of what it has seen so far tell where the choice will end.
+    const int al = int(&a - s.attn.data()), tiles = (groups + tile - 1) / tile; auto& store = *s.kv; const bool early = store.on_disk() && n < 2 * threads && tiles > 2 * threads;
+    int stride = early ? int(tiles * 0.618) | 1 : 1; while (std::gcd(stride, tiles) > 1) stride += 2;
+    std::vector<std::vector<Hit>> hits(size_t(threads) * n); std::atomic<int> next{0}; std::vector<int> found; std::mutex m;
+    pool.run([&](int th) {
+        alignas(64) float sc[tile * 16]; int idx[tile * 16 + 16], seen = 0; std::vector<int> want; std::vector<float> f; std::vector<float> asked(n, INFINITY);
+        for (int i; (i = next.fetch_add(1)) < tiles;) {
+            const int g = int(int64_t(i) * stride % tiles) * tile, m1 = std::min(tile, groups - g); seen += m1;
+            for (int t : todo) {
+                const int nb = (int)blocks(t); score(t, g, m1, sc); auto& h = hits[size_t(th) * n + t]; const size_t had = h.size();
+                const int k = K.filter(sc, m1 * 16, std::nextafter(limit[t].load(std::memory_order_relaxed), -INFINITY), idx);
+                for (int j = 0; j < k; j++) { const int slot = g * 16 + idx[j]; if (slot < s.high && s.pos[slot] >= 0 && s.pos[slot] < nb) h.push_back({sc[idx[j]], slot}); }
+                if (const float share = float(top) * seen / groups, sure = share - std::sqrt(share); early && sure >= 4 && h.size() > (size_t)sure) {
+                    f.clear(); for (auto& x : h) f.push_back(x.score);
+                    std::nth_element(f.begin(), f.begin() + int(sure), f.end(), std::greater<float>()); const float now = f[int(sure)], was = asked[t];
+                    for (size_t j = 0; j < h.size(); j++) if (h[j].score >= now && (j >= had || h[j].score < was)) want.push_back(h[j].slot);
+                    asked[t] = std::min(now, was);
+                }
+                if ((int)h.size() >= full) {
+                    std::nth_element(h.begin(), h.begin() + top - 1, h.end(), better); h.resize(top); const float low = h[top - 1].score;
+                    for (float old = limit[t]; old < low && !limit[t].compare_exchange_weak(old, low);) {}
+                }
             }
-        });
-        std::vector<char> ok(todo.size()); std::vector<float> kth(todo.size());
-        pool.split((int)todo.size(), [&](int b, int e) { std::vector<Hit> all; for (int j = b; j < e; j++) {
-            const int t = todo[j]; all.clear(); for (int th = 0; th < pool.size(); th++) { auto& h = hits[size_t(th) * n + t]; all.insert(all.end(), h.begin(), h.end()); }
-            if ((int)all.size() < top) continue;
-            auto better = [&](const Hit& x, const Hit& y) { return x.score != y.score ? x.score > y.score : s.pos[x.slot] < s.pos[y.slot]; };
-            std::nth_element(all.begin(), all.begin() + top - 1, all.end(), better); kth[j] = all[top - 1].score; ok[j] = 1;
-            for (int i = 0; i < top; i++) out[t].push_back(all[i].slot);
-            std::sort(out[t].begin(), out[t].end(), [&](int x, int y) { return s.pos[x] < s.pos[y]; });
-        } });
-        std::vector<int> rest; for (size_t j = 0; j < todo.size(); j++) { if (ok[j]) least = std::min(least, kth[j]); else rest.push_back(todo[j]); }
-        if (limit < 0 && !rest.empty()) throw std::runtime_error("block index is inconsistent");
-        todo = std::move(rest);
-    }
-    a.hint = least * 0.85f - 1e-6f;
+            if (th && !want.empty()) { std::lock_guard<std::mutex> l(m); found.insert(found.end(), want.begin(), want.end()); want.clear(); }
+            else if (!th && early) { { std::lock_guard<std::mutex> l(m); want.insert(want.end(), found.begin(), found.end()); found.clear(); } store.expect(al, want.data(), (int)want.size()); want.clear(); }
+        }
+    });
+    pool.dynamic((int)todo.size(), 1, [&](int b, int e) { std::vector<Hit> all; std::vector<int64_t> order; for (; b < e; b++) {
+        const int t = todo[b]; all.clear(); const float low = limit[t]; for (int th = 0; th < threads; th++) for (auto& x : hits[size_t(th) * n + t]) if (x.score >= low) all.push_back(x);
+        if ((int)all.size() < top) continue;
+        std::nth_element(all.begin(), all.begin() + top - 1, all.end(), better); order.clear();
+        for (int i = 0; i < top; i++) order.push_back(int64_t(s.pos[all[i].slot]) << 32 | all[i].slot);
+        std::sort(order.begin(), order.end()); for (int64_t o : order) out[t].push_back(int(o));
+    } });
+    for (int t : todo) if ((int)out[t].size() != top) throw std::runtime_error("block index is inconsistent");
     if (limit_blocks != INT64_MAX) return;  // guesses must not influence which blocks are kept
     for (int t = 0; t < n; t++) if (blocks(t) > top) { const bool firm = P + t < s.mem_len + s.batch - kUndo; for (int v : out[t]) if (firm) s.use[v] += 1; else s.looked.push_back({P + t, v}); }
 }
@@ -297,10 +312,11 @@ void Qwen4::query(const Layer& L, int64_t pos, const float* q, float* qh) const 
     const int hd = c.head_dim; const float scale = 1.0f / std::sqrt((float)hd); alignas(64) float cs[32], sn[32]; rope(pos, cs, sn);
     for (int h = 0; h < c.heads; h++) { K.rms_norm(q + size_t(2 * h) * hd, L.qn, hd, c.eps, qh + h * hd); rotate(qh + h * hd, cs, sn, c.rot); for (int i = 0; i < hd; i++) qh[h * hd + i] *= scale; }
 }
-void Qwen4::key_scores(const float* qh, const Seen* z, int a, int e, float* p) const {
+void Qwen4::key_scores(const float* qh, const Seen* z, int a, int e, float* p, bool skip_late) const {
     const int hd = c.head_dim, G = c.kv_heads, gq = c.heads / G, most = seen_max(); alignas(64) float cs[32], sn[32]; float r[16];
     for (int i = a; i < e; i++) {
-        const Seen& w = z[i]; rope(w.pos, cs, sn);
+        const Seen& w = z[i]; if (skip_late && w.late) continue;
+        rope(w.pos, cs, sn);
         for (int g = 0; g < G; g++) { K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, w.data + (w.r * 2 + g) * 256, half_to_float(w.scale[w.r * 2 + g]), cs, sn, c.rot, r); for (int h = 0; h < gq; h++) p[size_t(g * gq + h) * most + i] = r[h]; }
     }
 }
@@ -314,10 +330,18 @@ void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out
         K.kv_accum(vp, vs, w, p + size_t(h0) * most + i, most, nh, hd, out + size_t(h0) * hd);
     }
 }
-void Qwen4::attend(const Layer& L, int64_t pos, const float* q, const std::vector<Seen>& z, float* o) {  // one token, on all threads
-    alignas(64) float qh[16 * 256]; query(L, pos, q, qh); float* p = scratch(S_THREAD, size_t(c.heads) * seen_max());
-    pool.split((int)z.size(), [&](int a, int e) { key_scores(qh, z.data(), a, e, p); });
-    pool.dynamic(c.heads / 4, 1, [&](int a, int e) { for (; a < e; a++) value_mix(z.data(), (int)z.size(), p, a * 4, 4, o); });
+// One token on all threads. Blocks still to be read from disk (late) come last, each as soon as it is there.
+void Qwen4::attend(const Layer& L, int64_t pos, const float* q, const std::vector<Seen>& z, float* o, KvStore* reading, int al) {
+    alignas(64) float qh[16 * 256]; query(L, pos, q, qh); float* p = scratch(S_THREAD, size_t(c.heads) * seen_max()); const int m = (int)z.size();
+    std::vector<int> late; if (reading) for (int i = 0; i < m; i++) if (z[i].late) late.push_back(i);
+    const int nl = (int)late.size(); std::atomic<int> next{0}, next_late{0};
+    pool.run([&](int th) {
+        if (reading && th == 0) reading->submit();
+        for (int a; (a = next.fetch_add(64, std::memory_order_relaxed)) < m;) key_scores(qh, z.data(), a, std::min(a + 64, m), p, reading != nullptr);
+    });
+    if (nl) pool.run([&](int) { for (int a; (a = next_late.fetch_add(4, std::memory_order_relaxed)) < nl;) for (int j = a; j < std::min(a + 4, nl); j++) { reading->await(al, z[late[j]].slot); key_scores(qh, z.data(), late[j], late[j] + 1, p, false); } });
+    if (reading) reading->finish_reads();
+    pool.dynamic(c.heads / 4, 1, [&](int a, int e) { for (; a < e; a++) value_mix(z.data(), m, p, a * 4, 4, o); });
 }
 
 void Qwen4::attention(Qwen4State& st, int il, int64_t P, const float* x, int n, float* y) {
@@ -334,24 +358,27 @@ void Qwen4::attention(Qwen4State& st, int il, int64_t P, const float* x, int n, 
     static thread_local std::vector<std::vector<int>> sel; if ((int)sel.size() < n) sel.resize(n);
     auto& picked = sel; const double t_index = now_s(); select(st, s, P, iq, n, picked); time.index += now_s() - t_index;
 
-    const uint16_t* ks = s.scale.as<uint16_t>(); const int most = seen_max();
+    const uint16_t* ks = s.scale.as<uint16_t>(); const int most = seen_max(); bool waiting = false;
     auto view = [&](int t, std::vector<Seen>& z) {
         z.clear(); const int64_t end = P + t + 1;
-        for (int slot : picked[t]) for (int r = 0; r < 4; r++) z.push_back({at[slot], ks + size_t(slot) * 16, int64_t(st.pos[slot]) * 4 + r, r});
-        for (int64_t p = end / 4 * 4; p < end; p++) { const int slot = st.slots[p / 4]; z.push_back({at[slot], ks + size_t(slot) * 16, p, int(p & 3)}); }
+        for (int slot : picked[t]) { const bool late = waiting && store.late(al, slot); for (int r = 0; r < 4; r++) z.push_back({at[slot], ks + size_t(slot) * 16, int64_t(st.pos[slot]) * 4 + r, r, slot, late}); }
+        for (int64_t p = end / 4 * 4; p < end; p++) { const int slot = st.slots[p / 4]; z.push_back({at[slot], ks + size_t(slot) * 16, p, int(p & 3), slot, false}); }
     };
     const bool few = n < 2 * pool.size();  // then the threads share each token instead of taking one each
     float* all = few ? nullptr : scratch(S_THREAD, size_t(pool.size()) * H * most); std::vector<int> need; std::vector<Seen> one; const size_t room = store.ram_blocks() / 2;
     for (int t0 = 0; t0 < n;) {  // as many tokens at a time as the block cache can hold together
         need.clear(); mark++; int t1 = t0;
         for (; t1 < n; t1++) { const size_t had = need.size(); for (int v : picked[t1]) if (stamp[v] != mark) { stamp[v] = mark; need.push_back(v); } if (need.size() > room && t1 > t0) { need.resize(had); break; } }
-        store.pin(al, need.data(), (int)need.size(), at); for (size_t b = 0; b < fresh.size(); b++) at[st.slots[b0 + b]] = fresh[b];
-        if (few) for (int t = t0; t < t1; t++) { view(t, one); attend(L, P + t, q + size_t(t) * 2 * H * hd, one, o + size_t(t) * H * hd); }
+        waiting = few && store.start(al, need.data(), (int)need.size(), at); if (!few) store.pin(al, need.data(), (int)need.size(), at);
+        for (size_t b = 0; b < fresh.size(); b++) at[st.slots[b0 + b]] = fresh[b];
+        if (few) for (int t = t0; t < t1; t++) {
+            view(t, one); attend(L, P + t, q + size_t(t) * 2 * H * hd, one, o + size_t(t) * H * hd, waiting ? &store : nullptr, al); waiting = false;
+        }
         else {
             std::atomic<int> next{t0};
             pool.run([&](int th) {
                 std::vector<Seen> z; alignas(64) float qh[16 * 256]; float* p = all + size_t(th) * H * most;
-                for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); query(L, P + t, q + size_t(t) * 2 * H * hd, qh); key_scores(qh, z.data(), 0, (int)z.size(), p); for (int g = 0; g < G; g++) value_mix(z.data(), (int)z.size(), p, g * gq, gq, o + size_t(t) * H * hd); }
+                for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); query(L, P + t, q + size_t(t) * 2 * H * hd, qh); key_scores(qh, z.data(), 0, (int)z.size(), p, false); for (int g = 0; g < G; g++) value_mix(z.data(), (int)z.size(), p, g * gq, gq, o + size_t(t) * H * hd); }
             });
         }
         store.unpin(al, need.data(), (int)need.size()); t0 = t1;

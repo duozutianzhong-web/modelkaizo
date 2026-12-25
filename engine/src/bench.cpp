@@ -7,7 +7,7 @@
 
 namespace mk {
 
-void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen) {
+void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep) {
     auto s = m.new_state(dir + "/bench"); const int V = m.vocab_out(), n = (int)ids.size() / 16 * 16; std::vector<float> lg(V);
     for (int i = 0; i < n; i += m.opt.max_batch) m.forward(*s, &ids[i], std::min(m.opt.max_batch, n - i), lg.data(), 1);
     m.accept(*s, (int)s->fresh.size()); double first = 0, first_rss = 0;
@@ -22,6 +22,7 @@ void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir
         std::printf("%10lld %10lld %10.1f %+7.1f%% | %9.2f %9.2f %9.2f %9.1f %9.3f | %+6.1f%%\n", (long long)s->len(), (long long)s->mem_len, ms, (ms / first - 1) * 100, m.time.attn * 1000 / gen, m.time.index * 1000 / gen, disk.wait_s * 1000 / gen, double(disk.misses) / gen, rss, (rss / first_rss - 1) * 100); std::fflush(stdout);
         while (s->len() % 16) run(1);
     }
+    if (keep) m.save(*s, dir + "/bench.state");
 }
 
 }  // namespace mk

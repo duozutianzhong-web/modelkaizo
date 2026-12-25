@@ -41,7 +41,7 @@ void Qwen4::save(State& base, const std::string& file) {
     }
     settle_ple(s, 0); o.raw(s.ple.p, size_t(9) * c.dim * c.streams * 4);
     for (int l = 0; l < (int)s.attn.size(); l++) {
-        auto& a = s.attn[l]; o.one(a.hint); if (!tail) continue;
+        auto& a = s.attn[l]; o.one(-1.0f); if (!tail) continue;
         const int v = s.slots.back(); s.kv->write(l, v); o.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
         for (int j = 0; j < tail; j++) o.raw(&a.raw[size_t((s.mem_len - tail + j) % ring) * xd], xd * 4);
     }
@@ -66,7 +66,7 @@ void Qwen4::load(State& base, const std::string& file) {
     }
     i.raw(s.ple.p, size_t(9) * c.dim * c.streams * 4); s.ple_held = 0;
     for (int l = 0; l < (int)s.attn.size(); l++) {
-        auto& a = s.attn[l]; a.open_from = s.mem_len / 4; a.hint = i.one<float>(); if (!tail) continue;
+        auto& a = s.attn[l]; a.open_from = s.mem_len / 4; i.one<float>(); if (!tail) continue;
         const int v = s.slots.back(); s.kv->reopen(l, v); i.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
         for (int j = 0; j < tail; j++) i.raw(&a.raw[size_t((s.mem_len - tail + j) % ring) * xd], xd * 4);
     }

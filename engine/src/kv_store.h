@@ -1,6 +1,7 @@
 // Attention memory on SSD with a fixed-size cache in RAM. One block = 4 tokens of one layer = exactly 4096 bytes.
 // Next to it lives one small record per block (index key before rotation, plus the scales of the 8-bit values).
 #pragma once
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,16 @@ public:
     // Holds blocks in RAM, reading the missing ones; ptr[slot] receives their address.
     void pin(int layer, const int* slots, int n, const int8_t** ptr);
     void unpin(int layer, const int* slots, int n);
+    // The same in steps, so that computing goes on meanwhile: start() returns true if some blocks have to be read, late()
+    // tells which. Then submit() once, await() for each block before its use, on any thread, and finish_reads() at the end.
+    // expect() may come first: blocks that will probably be needed; their reads begin at once.
+    void expect(int layer, const int* slots, int n);
+    bool start(int layer, const int* slots, int n, const int8_t** ptr, bool at_once = true);  // at_once: submit() sends every read
+    bool late(int layer, int slot) const { const int w = where_[key(layer, slot)]; return w >= 0 && entries_[w].late; }
+    void submit() { if (!open_) return; open_ = false; ask(); }
+    bool reading() const { return !runs_.empty(); }
+    void await(int layer, int slot);
+    void finish_reads();
     void put_records(int layer, int slot, const BlockRecord* r, int n);
     void get_records(int layer, int slot, BlockRecord* r, int n) const;
     void sync();
@@ -35,7 +46,7 @@ public:
     Stats stats;
 
 private:
-    struct Entry { int64_t key = -1; int pins = 0; bool used = false; };
+    struct Entry { int64_t key = -1; int pins = 0; bool used = false, late = false; int run = 0; };
     int64_t key(int layer, int slot) const { return int64_t(layer) * slots_ + slot; }
     uint64_t offset(int64_t key) const;
     uint64_t record_offset(int layer, int slot) const { return (uint64_t(slot / 1024) * layers_ + layer) * 1024 * sizeof(BlockRecord) + uint64_t(slot % 1024) * sizeof(BlockRecord); }
@@ -47,6 +58,10 @@ private:
     size_t hand_ = 0;
     File file_, read_, rec_;
     Buffer staging_;  // for runs of neighbouring blocks
+    struct Run { int from, n; uint8_t* at; };
+    std::vector<int> miss_; std::vector<Run> runs_; std::deque<std::atomic<int>> done_; size_t asked_ = 0, early_ = 0; bool open_ = false;  // reads under way; the first early_ were only expected
+    bool land(size_t run);
+    void ask();
     AsyncReader io_;
 };
 
