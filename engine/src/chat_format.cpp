@@ -53,6 +53,7 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
 
     if (arch == "qwen4exp") {
         around("<|im_start|>", "\n", "<|im_end|>\n"); f.thinking = LEVELS; f.think_on = "<think>"; f.think_off = "<think></think>"; f.trim = false;
+        for (const char* e : {"off", "low", "high", "xhigh"}) f.efforts.push_back(std::string("Reasoning effort is set to ") + e + ".");
     } else if (has("<|im_start|>")) {
         if (has("<|im_sep|>")) around("<|im_start|>", "<|im_sep|>", "<|im_end|>"); else around("<|im_start|>", "\n", "<|im_end|>\n");
         if (const std::string a = "<|im_start|>system\\n"; size_t p = t.find("'" + a) != std::string::npos ? t.find("'" + a) : t.find("\"" + a)) if (p != std::string::npos)
@@ -79,7 +80,10 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
     } else if (has("[gMASK]")) {
         const std::string n = line_after("<|user|>") ? "\n" : ""; f.begin = "[gMASK]<sop>";
         f.system_a = "<|system|>" + n; f.user_a = "<|user|>" + n; f.reply_a = "<|assistant|>"; f.stops = {"<|observation|>", "<|endoftext|>"};
-        if (has("</think>")) { f.thinking = SWITCH; if (n.empty()) { f.think_on = "<think>"; f.think_off = "</think>"; } else { f.think_off = "\n<think></think>"; f.user_off = has("/nothink") ? "/nothink" : ""; f.lead = "\n"; } }
+        if (has("Reasoning Effort: ")) {
+            f.thinking = LEVELS; f.think_on = "<think>"; f.think_off = "<think></think>"; f.trim = false;
+            f.effort_alone = true; for (const char* e : {"Low", "Low", "High", "Max"}) f.efforts.push_back(std::string("Reasoning Effort: ") + e);
+        } else if (has("</think>")) { f.thinking = SWITCH; if (n.empty()) { f.think_on = "<think>"; f.think_off = "</think>"; } else { f.think_off = "\n<think></think>"; f.user_off = has("/nothink") ? "/nothink" : ""; f.lead = "\n"; } }
         else if (ends("<|assistant|>\\n") || ends("<|assistant|>\n")) f.reply_a += "\n"; else f.lead = "\n";
     } else if (has("<|end|>") && has("<|assistant|>")) {
         const std::string n = line_after("<|user|>") ? "\n" : ""; f.system_a = "<|system|>" + n; f.user_a = "<|user|>" + n; f.reply_a = "<|assistant|>" + n; f.system_b = f.user_b = f.reply_b = "<|end|>" + n; f.stops = {"<|endoftext|>"};

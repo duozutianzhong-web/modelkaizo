@@ -22,6 +22,8 @@ struct ChatFormat {
     bool system_in_user = false;             // no messages of the system kind: such text goes in front of the question
     bool trim = false;
     Thinking thinking = NEVER;
+    std::vector<std::string> efforts;        // with LEVELS: what tells the model to think not at all, a little, much, very much
+    bool effort_alone = false;               // and whether that is a message of its own
     std::vector<std::string> stops;          // besides the end-of-text tokens
 
     static ChatFormat detect(const std::string& architecture, const std::string& chat_template, const std::string& bos, const std::string& eos, bool add_bos);

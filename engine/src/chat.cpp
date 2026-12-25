@@ -117,7 +117,10 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
         if (fresh) w.add(fmt_.open(think)); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
         render(w, msgs, covered_, think); covered_ = msgs.a.size();
         Json recalled = Json::array(); std::string note = recall(text, recalled); if (!recalled.a.empty()) emit(Json::object({{"type", "recalled"}, {"texts", recalled}}));
-        if (fmt_.thinking == ChatFormat::LEVELS && effort != effort_) note = std::string("Reasoning effort is set to ") + kEffort[effort] + "." + (note.empty() ? "" : "\n\n") + note;
+        if (fmt_.thinking == ChatFormat::LEVELS && effort != effort_) {
+            const std::string& told = fmt_.efforts[effort];
+            if (fmt_.effort_alone) w.add(fmt_.note(told)); else note = told + (note.empty() ? "" : "\n\n") + note;
+        }
         if (!note.empty() && !fmt_.system_in_user) { w.add(fmt_.note(note)); note.clear(); }
         effort_ = effort; w.add(fmt_.question(note.empty() ? text : note + "\n\n" + text, think, msgs.a.empty())); w.add(fmt_.answer(think)); w.flush(); const std::vector<int> t = std::move(w.tokens);
 
