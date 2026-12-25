@@ -1,14 +1,5 @@
 #include "threadpool.h"
 
-#if defined(__x86_64__) || defined(_M_X64)
-#include <immintrin.h>
-#define MK_PAUSE() _mm_pause()
-#elif defined(__aarch64__)
-#define MK_PAUSE() __asm__ __volatile__("yield")
-#else
-#define MK_PAUSE() ((void)0)
-#endif
-
 namespace mk {
 
 ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin), part_(new Part[n < 1 ? 1 : n]) {
@@ -26,7 +17,7 @@ void ThreadPool::dispatch(Raw fn, void* arg) {
     epoch_.fetch_add(1, std::memory_order_seq_cst);
     if (sleeping_.load(std::memory_order_seq_cst)) { std::lock_guard<std::mutex> l(m_); cv_.notify_all(); }
     fn(arg, 0);
-    for (int i = 0; left_.load(std::memory_order_acquire); i++) { if (i < 20000) MK_PAUSE(); else std::this_thread::yield(); }
+    wait_until([&] { return !left_.load(std::memory_order_acquire); });
 }
 void ThreadPool::worker(int t) {
     uint32_t seen = 0;

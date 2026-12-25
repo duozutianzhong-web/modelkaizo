@@ -10,7 +10,19 @@
 #include <type_traits>
 #include <vector>
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#define MK_PAUSE() _mm_pause()
+#elif defined(__aarch64__)
+#define MK_PAUSE() __asm__ __volatile__("yield")
+#else
+#define MK_PAUSE() ((void)0)
+#endif
+
 namespace mk {
+
+// For waits that are over in microseconds.
+template <class F> void wait_until(F&& over) { for (int i = 0; !over(); i++) { if (i < 20000) MK_PAUSE(); else std::this_thread::yield(); } }
 
 class ThreadPool {
 public:

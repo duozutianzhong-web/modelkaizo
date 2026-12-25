@@ -82,7 +82,8 @@ protected:
     struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float* sgate = nullptr; };
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
-    void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0);  // to qin_; the last `pad` inputs are zeros that x does not have
+    void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0, bool here = false);  // to qin_; the last `pad` inputs are zeros that x does not have; here: on this thread alone
+    void inputs(const QMat& m, const float* x, size_t xs, int n, bool here = false);  // to qin_, as m needs them
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
     // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
