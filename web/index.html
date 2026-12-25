@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>modelkaizo</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#fbfaf7;--side:#f1efe9;--ink:#1f2328;--soft:#6a6f76;--line:#dedbd2;--field:#fff;--mine:#e8ecf5;--key:#2c4f9e;--key-ink:#fff;--code:#f3f1eb;--bad:#a8321f}
+@media(prefers-color-scheme:dark){:root{--bg:#17191c;--side:#1e2125;--ink:#e7e6e2;--soft:#9a9ea5;--line:#33373d;--field:#212429;--mine:#28324a;--key:#8fb0ff;--key-ink:#10182c;--code:#101214;--bad:#ff9a86}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.75 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",Meiryo,system-ui,sans-serif;background:var(--bg);color:var(--ink);display:grid;grid-template-columns:264px minmax(0,1fr)}
+button,select,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:1px solid var(--line);border-radius:8px;padding:5px 12px}
+button:hover{border-color:var(--soft)}
+:focus-visible{outline:2px solid var(--key);outline-offset:2px}
+aside{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+aside header{padding:16px;display:flex;justify-content:space-between;align-items:center}
+aside h1{font-size:16px;margin:0;font-weight:700}
+#list{overflow:auto;flex:1;padding:0 8px 8px;margin:0;list-style:none}
+#list li{display:flex;align-items:center;border-radius:8px}
+#list li.on{background:var(--bg)}
+#list .open{flex:1;min-width:0;border:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:8px 10px;font-size:14px}
+#list .del{border:0;color:var(--soft);padding:4px 10px;opacity:0;font-size:13px}
+#list li:hover .del,#list .del:focus-visible{opacity:1}
+#machine{border-top:1px solid var(--line);padding:12px 16px;font-size:13px;color:var(--soft);line-height:1.6}
+main{display:flex;flex-direction:column;min-height:0;min-width:0}
+#log{flex:1;overflow:auto;padding:28px 20px 12px}
+.col{max-width:760px;margin:0 auto}
+.msg{margin:0 0 26px}
+.user{background:var(--mine);border-radius:12px;padding:10px 16px;margin-left:12%;white-space:pre-wrap;overflow-wrap:anywhere}
+.bot{overflow-wrap:anywhere}
+.bot p{margin:0 0 .8em}.bot h1,.bot h2,.bot h3,.bot h4{line-height:1.4;margin:1.2em 0 .5em}.bot h1{font-size:1.4em}.bot h2{font-size:1.25em}.bot h3,.bot h4{font-size:1.1em}
+.bot ul,.bot ol{padding-left:1.6em;margin:0 0 .8em}
+.bot code{background:var(--code);border-radius:4px;padding:.1em .35em;font:.9em/1.5 ui-monospace,"Cascadia Code",Menlo,Consolas,monospace}
+.bot table{border-collapse:collapse;display:block;overflow:auto;margin:0 0 .8em}.bot td,.bot th{border:1px solid var(--line);padding:4px 10px;text-align:left}
+.bot blockquote{margin:0 0 .8em;padding-left:14px;border-left:3px solid var(--line);color:var(--soft)}
+.block{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:0 0 .9em}
+.block div{display:flex;justify-content:space-between;align-items:center;background:var(--side);padding:3px 6px 3px 12px;font-size:13px;color:var(--soft)}
+.block button{border:0;padding:2px 8px;font-size:13px}
+.block pre{margin:0;padding:12px;overflow:auto;background:var(--code)}.block pre code{padding:0;background:none}
+details{color:var(--soft);margin:0 0 .8em;font-size:15px}summary{cursor:pointer}details div{white-space:pre-wrap;border-left:2px solid var(--line);padding-left:14px;margin-top:6px}
+.meta{font-size:13px;color:var(--soft);display:flex;gap:14px;align-items:center;flex-wrap:wrap}.meta button{font-size:13px;padding:2px 10px}
+.err{color:var(--bad)}
+#hello{margin-top:18vh;color:var(--soft)}#hello h2{color:var(--ink);font-size:22px;margin:0 0 6px}
+form{border-top:1px solid var(--line);padding:14px 20px 16px}
+#box{background:var(--field);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+#box:focus-within{border-color:var(--key)}
+textarea{width:100%;border:0;background:none;resize:none;outline:0;max-height:40vh;line-height:1.6;display:block}
+.row{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:14px;color:var(--soft);flex-wrap:wrap}
+.row select,.row input{background:var(--field);border:1px solid var(--line);border-radius:7px;padding:3px 6px}
+.row input{width:66px}.row .gap{flex:1}
+#go{background:var(--key);color:var(--key-ink);border-color:var(--key);padding:5px 20px;font-weight:600}
+#menu{display:none}
+@media(max-width:760px){body{grid-template-columns:minmax(0,1fr)}aside{position:fixed;inset:0 25% 0 0;z-index:2;display:none}body.nav aside{display:flex}#menu{display:inline-block}.user{margin-left:4%}#log{padding-top:16px}}
+</style>
+</head>
+<body>
+<aside>
+  <header><h1>modelkaizo</h1><button id="new" type="button">新しい会話</button></header>
+  <ul id="list"></ul>
+  <div id="machine"></div>
+</aside>
+<main>
+  <div id="log" aria-live="polite"><div class="col" id="msgs"></div></div>
+  <form id="form"><div class="col">
+    <div id="box">
+      <textarea id="text" rows="1" placeholder="メッセージを入力" aria-label="メッセージ"></textarea>
+      <div class="row">
+        <button id="menu" type="button">会話一覧</button>
+        <label>思考 <select id="effort"><option value="off">なし</option><option value="low">軽め</option><option value="high">標準</option><option value="xhigh">深い</option></select></label>
+        <label>ゆらぎ <input id="temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+        <span class="gap"></span><span id="live"></span><button id="go">送信</button>
+      </div>
+    </div>
+  </div></form>
+</main>
+<script>
+const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+let chat="",busy=false,capacity=0;
+for(const k of["effort","temp"]){const v=localStorage.getItem(k);if(v)$(k).value=v;$(k).onchange=()=>localStorage.setItem(k,$(k).value)}
+
+// Markdown to DOM nodes. Text only ever enters through textContent, so model output cannot inject markup.
+function inline(p,s){const re=/(`+)([\s\S]+?)\1|\*\*([\s\S]+?)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;let i=0,m;while(m=re.exec(s)){p.append(s.slice(i,m.index));if(m[1])p.append(el("code","",m[2]));else if(m[3]){const b=el("strong");inline(b,m[3]);p.append(b)}else if(m[4])p.append(el("em","",m[4]));else{const a=el("a","",m[5]);a.href=m[6];a.target="_blank";a.rel="noreferrer";p.append(a)}i=re.lastIndex}p.append(s.slice(i))}
+function markdown(box,src){box.replaceChildren();const L=src.split("\n");let i=0;const cells=r=>r.trim().replace(/^\||\|$/g,"").split("|").map(x=>x.trim());
+ const special=l=>/^\s*(```|~~~|#{1,4} |[-*+] |\d+[.)] |>|\|)|^\s*(-{3,}|\*{3,})\s*$/.test(l);
+ while(i<L.length){const l=L[i];let m;
+  if(!l.trim()){i++;continue}
+  if(m=l.match(/^\s*(```+|~~~+)\s*([^\s`]*)/)){const body=[];i++;while(i<L.length&&!L[i].trim().startsWith(m[1]))body.push(L[i++]);i++;const b=el("div","block"),h=el("div"),c=el("button","","コピー"),pre=el("pre"),code=el("code","",body.join("\n"));c.type="button";c.onclick=()=>navigator.clipboard.writeText(code.textContent).then(()=>{c.textContent="コピーしました";setTimeout(()=>c.textContent="コピー",1500)});h.append(el("span","",m[2]||"コード"),c);pre.append(code);b.append(h,pre);box.append(b);continue}
+  if(m=l.match(/^\s*(#{1,4}) (.*)/)){const h=el("h"+m[1].length);inline(h,m[2]);box.append(h);i++;continue}
+  if(/^\s*(-{3,}|\*{3,})\s*$/.test(l)){box.append(el("hr"));i++;continue}
+  if(/^\s*\|/.test(l)&&/^\s*\|[\s:|-]+$/.test(L[i+1]||"")){const t=el("table"),r=el("tr");for(const c of cells(l)){const d=el("th");inline(d,c);r.append(d)}t.append(r);i+=2;while(i<L.length&&/^\s*\|/.test(L[i])){const r=el("tr");for(const c of cells(L[i++])){const d=el("td");inline(d,c);r.append(d)}t.append(r)}box.append(t);continue}
+  if(/^\s*>/.test(l)){const q=[];while(i<L.length&&/^\s*>/.test(L[i]))q.push(L[i++].replace(/^\s*> ?/,""));const b=el("blockquote");markdown(b,q.join("\n"));box.append(b);continue}
+  if(/^\s*([-*+]|\d+[.)]) /.test(l)){const stack=[];while(i<L.length&&(m=L[i].match(/^(\s*)([-*+]|\d+[.)]) (.*)/))){const d=m[1].length;while(stack.length&&stack.at(-1).d>d)stack.pop();if(!stack.length||stack.at(-1).d<d){const u=el(/\d/.test(m[2])?"ol":"ul");if(/\d/.test(m[2]))u.start=parseInt(m[2]);(stack.length?stack.at(-1).u.lastElementChild:box).append(u);stack.push({d,u})}const li=el("li");let s=m[3];i++;while(i<L.length&&/^\s+\S/.test(L[i])&&!special(L[i]))s+="\n"+L[i++].trim();inline(li,s);stack.at(-1).u.append(li)}continue}
+  const s=[l];i++;while(i<L.length&&L[i].trim()&&!special(L[i]))s.push(L[i++]);const p=el("p");inline(p,s.join("\n"));p.style.whiteSpace="pre-wrap";box.append(p)}}
+
+const atEnd=()=>$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<80,toEnd=()=>$("log").scrollTop=$("log").scrollHeight;
+function bot(m,last){const e=el("div","msg bot"),d=el("details"),t=el("div"),b=el("div"),f=el("div","meta");d.append(el("summary","","考えた内容"),t);d.hidden=!m.think;t.textContent=m.think||"";markdown(b,m.text||"");e.append(d,b,f);
+ if(m.tokens){f.append(el("span","",`${m.tokens}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}`));if(m.stopped)f.append(el("span","","途中で停止"))}
+ if(last){const r=el("button","","やり直す");r.type="button";r.onclick=()=>send("",true);f.append(r)}
+ return{e,d,t,b,f}}
+function show(msgs){const box=$("msgs");box.replaceChildren();if(!msgs.length){const h=el("div");h.id="hello";h.append(el("h2","","何を手伝いましょうか"),el("div","","文章もコードも、このPCの中だけで作成します。"));box.append(h)}
+ msgs.forEach((m,i)=>box.append(m.role=="user"?el("div","msg user",m.text):bot(m,i==msgs.length-1).e));toEnd()}
+const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(await r.text());return r.json()};
+async function list(){const u=$("list");const c=await get("/api/chats");u.replaceChildren(...c.map(c=>{const li=el("li",c.id==chat?"on":""),o=el("button","open",c.title||"無題"),d=el("button","del","削除");o.type=d.type="button";o.title=c.title;o.onclick=()=>{if(!busy)openChat(c.id)};d.setAttribute("aria-label",`「${c.title}」を削除`);
+ d.onclick=async()=>{if(busy||!confirm(`「${c.title}」を削除しますか？元に戻せません。`))return;await fetch("/api/chats/"+c.id,{method:"DELETE"});if(chat==c.id){chat="";show([])}list()};li.append(o,d);return li}))}
+async function openChat(id){chat=id;document.body.classList.remove("nav");show(id?(await get("/api/chats/"+id)).messages:[]);list();$("text").focus()}
+const gb=b=>(b/1e9).toFixed(1)+"GB",man=n=>n>=1e4?(n/1e4).toFixed(n%1e4?1:0)+"万":n;
+function machine(s,used,total){if(s.capacity)capacity=s.capacity;const m=$("machine");m.replaceChildren();if(s.model)machine.model=s.model;m.append(el("div","",machine.model||""),el("div","",`メモリ ${gb(s.ram)}`));if(used!=null){m.append(el("div","",`会話 ${man(used)} / ${man(capacity)}トークン`));if(total>used)m.append(el("div","",`これまでの合計 ${man(total)}トークン`))}}
+function working(on){busy=on;$("go").textContent=on?"停止":"送信";$("live").textContent=""}
+async function send(text,again){if(busy)return;working(true);const box=$("msgs");$("hello")?.remove();
+ if(again)box.lastElementChild.remove();else{box.lastElementChild?.querySelector(".meta button")?.remove();box.append(el("div","msg user",text))}
+ const v=bot({}),m={think:"",text:""};box.append(v.e);toEnd();let dirty=false,fin=null;
+ const paint=()=>{dirty=false;const end=atEnd();if(m.think){v.d.hidden=false;v.t.textContent=m.think}markdown(v.b,m.text);if(end)toEnd()};
+ try{const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat,text,again:!!again,options:{effort:$("effort").value,temperature:+$("temp").value}})});if(!r.ok)throw Error(await r.text());
+  const rd=r.body.getReader(),dec=new TextDecoder;let buf="";for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let k;while((k=buf.indexOf("\n\n"))>=0){const e=JSON.parse(buf.slice(6,k));buf=buf.slice(k+2);
+   if(e.type=="chat"){if(chat!=e.id){chat=e.id;list()}}
+   else if(e.type=="reading")$("live").textContent=`読み込み中 ${e.done} / ${e.total}`;
+   else if(e.type=="think"||e.type=="text"){if(e.type=="think"&&!m.think)v.d.open=true;if(e.type=="text"&&!m.text)v.d.open=false;m[e.type]+=e.delta;if(!dirty){dirty=true;requestAnimationFrame(paint)}}
+   else if(e.type=="speed")$("live").textContent=`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;
+   else if(e.type=="error")throw Error(e.message);
+   else if(e.type=="done")fin=e}}
+  if(!fin)throw Error("接続が切れました");paint();const n=bot({...m,...fin},true);v.e.replaceWith(n.e);machine(fin,fin.used,fin.total)
+ }catch(e){paint();v.f.replaceChildren(el("span","err","エラー: "+e.message))}
+ working(false);list();if(atEnd())toEnd();$("text").focus()}
+const grow=()=>{const t=$("text");t.style.height="auto";t.style.height=t.scrollHeight+"px"};
+$("text").oninput=grow;
+$("text").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!=229){e.preventDefault();if(!busy)$("form").requestSubmit()}};
+$("form").onsubmit=e=>{e.preventDefault();if(busy){fetch("/api/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});$("live").textContent="停止しています";return}const t=$("text").value.trim();if(!t)return;$("text").value="";grow();send(t)};
+$("new").onclick=()=>{if(!busy)openChat("")};$("menu").onclick=()=>document.body.classList.toggle("nav");
+$("log").onclick=()=>document.body.classList.remove("nav");
+show([]);list();get("/api/status").then(s=>machine(s));$("text").focus();
+</script>
+</body>
+</html>

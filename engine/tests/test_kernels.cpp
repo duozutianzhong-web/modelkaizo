@@ -68,13 +68,13 @@ int main() {
     }
 
     // Gated delta rule: batched with deferred updates vs. the token-by-token definition.
-    const int dk = 128, dv = 128, T = 11;
+    const int dk = 128, dv = 128, T = 38;
     std::vector<float> k(T * dk), q(T * dk), v(T * dv), be(T), de(T), S0(dk * dv);
     for (auto& a : S0) a = nrm();
     for (int t = 0; t < T; t++) {
         for (int j = 0; j < dk; j++) { k[t * dk + j] = nrm() / 11; q[t * dk + j] = nrm() / 120; }
         for (int j = 0; j < dv; j++) v[t * dv + j] = nrm();
-        be[t] = 0.1f + 0.08f * t; de[t] = 1 - 0.03f * t;
+        be[t] = 0.1f + 0.02f * t; de[t] = 1 - 0.005f * t;
     }
     std::vector<double> S(S0.begin(), S0.end()), want(T * dv);
     for (int t = 0; t < T; t++) for (int j = 0; j < dv; j++) {
@@ -84,18 +84,19 @@ int main() {
         want[t * dv + j] = o;
     }
     for (auto* K : supported_kernels()) {
-        std::vector<float> St(S0), out(T * dv), del(T * dv), tmp(2 * T * dv), pk, pd, pc; float pdec = 1;
-        int at = 0;
-        for (int step : {1, 4, 6}) {
-            GdnHead a; a.S = St.data(); a.dk = dk; a.dv = dv; a.pend = (int)pc.size(); a.pend_decay = pdec; a.pend_coef = pc.data(); a.pend_k = pk.data(); a.pend_d = pd.data();
-            a.n = step; a.k = &k[at * dk]; a.q = &q[at * dk]; a.v = &v[at * dv]; a.beta = &be[at]; a.decay = &de[at]; a.delta = &del[at * dv]; a.out = &out[at * dv]; a.tmp = tmp.data();
-            K->gdn(a);
-            pk.assign(&k[at * dk], &k[at * dk] + step * dk); pd.assign(&del[at * dv], &del[at * dv] + step * dv); pc.assign(step, 1); pdec = 1;
-            for (int t = step - 1; t >= 0; t--) { pc[t] = pdec; pdec *= de[at + t]; }
-            at += step;
-        }
+        auto run = [&](std::vector<int> steps) {
+            std::vector<float> St(S0), next(S0), out(T * dv), del(T * dv), tmp(2 * T * dv); int at = 0;
+            for (int step : steps) for (int left = step; left > 0;) {
+                const int g = at / kGroup * kGroup, done = at - g, m = std::min(left, kGroup - done);
+                if (!done && at) { K->gdn_fold(St.data(), next.data(), dk, dv, &k[(g - kGroup) * dk], &del[(g - kGroup) * dv], &de[g - kGroup]); St.swap(next); }
+                GdnHead a; a.S = St.data(); a.dk = dk; a.dv = dv; a.done = done; a.n = m; a.k = &k[g * dk]; a.decay = &de[g]; a.delta = &del[g * dv];
+                a.q = &q[at * dk]; a.v = &v[at * dv]; a.beta = &be[at]; a.out = &out[at * dv]; a.tmp = tmp.data(); K->gdn(a); at += m; left -= m;
+            }
+            return out;
+        };
+        auto out = run({1, 4, 14, 19}), same = run(std::vector<int>(T, 1));
         double e = 0; for (int i = 0; i < T * dv; i++) e = std::max(e, std::fabs(out[i] - want[i]));
-        check(e < 1e-5, "gated delta rule", K->name, e);
+        check(e < 1e-5, "gated delta rule", K->name, e); check(out == same, "gated delta rule, batched = one by one", K->name, 0);
     }
 
     // Attention over stored int8 keys/values, and the block index.

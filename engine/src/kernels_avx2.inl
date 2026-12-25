@@ -164,5 +164,10 @@ static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const 
         _mm256_storeu_ps(out + g * 16 + o, _mm256_mul_ps(a, _mm256_loadu_ps(ks + g * 16 + o)));
     }
 }
+static int filter(const float* x, int n, float a, int* idx) {
+    int m = 0; const __m256 t = _mm256_set1_ps(a);
+    for (int i = 0; i < n; i += 8) { int k = _mm256_movemask_ps(_mm256_cmp_ps(_mm256_loadu_ps(x + i), t, _CMP_GT_OQ)); if (k) for (int j = 0; j < 8; j++) { idx[m] = i + j; m += (k >> j) & 1; } }
+    return m;
+}
 #undef EACH
 } }  // namespace mk

@@ -11,7 +11,8 @@ namespace mk {
 
 class ThreadPool {
 public:
-    explicit ThreadPool(int n);
+    // spin: how long idle workers poll before sleeping; 0 for threads that mostly wait on the disk.
+    explicit ThreadPool(int n, int spin = 30000);
     ~ThreadPool();
     int size() const { return n_; }
     // Runs f(thread_index) on every thread, including the caller.
@@ -35,7 +36,7 @@ private:
     using Raw = void (*)(void*, int);
     void dispatch(Raw fn, void* arg);
     void worker(int t);
-    int n_;
+    int n_, spin_;
     std::vector<std::thread> th_;
     Raw fn_ = nullptr;
     void* arg_ = nullptr;

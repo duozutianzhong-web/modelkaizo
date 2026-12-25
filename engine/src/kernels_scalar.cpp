@@ -84,10 +84,11 @@ static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const 
         for (int l = 0; l < 16; l++) out[g * 16 + l] = acc[l] * ks[g * 16 + l];
     }
 }
+static int filter(const float* x, int n, float a, int* idx) { int m = 0; for (int i = 0; i < n; i++) { idx[m] = i; m += x[i] > a; } return m; }
 }  // namespace scalar
 
 extern const Kernels kScalar;
-const Kernels kScalar = {"scalar", false, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan};
+const Kernels kScalar = {"scalar", false, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter};
 extern const Kernels kExact;
-const Kernels kExact = {"exact", true, scalar::quantize, scalar::matmul_exact, MK_FLOAT_KERNELS, scalar::index_scan};
+const Kernels kExact = {"exact", true, scalar::quantize, scalar::matmul_exact, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter};
 }  // namespace mk

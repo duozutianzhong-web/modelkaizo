@@ -1,0 +1,107 @@
+#include "server.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <stdexcept>
+#include <thread>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using Sock = SOCKET;
+static void close_sock(Sock s) { closesocket(s); }
+#define MSG_NOSIGNAL 0
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+using Sock = int;
+static void close_sock(Sock s) { ::close(s); }
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#endif
+
+namespace mk {
+namespace {
+struct Request { std::string method, path, body; std::map<std::string, std::string> head; };
+
+bool send_all(Sock s, const std::string& d) {
+    for (size_t i = 0; i < d.size();) { auto n = ::send(s, d.data() + i, (int)std::min<size_t>(d.size() - i, 1 << 20), MSG_NOSIGNAL); if (n <= 0) return false; i += size_t(n); }
+    return true;
+}
+void reply(Sock s, int code, const char* type, const std::string& body) {
+    const char* why = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
+    send_all(s, "HTTP/1.1 " + std::to_string(code) + " " + why + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
+        "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + body);
+}
+bool receive(Sock s, Request& r) {
+    std::string b; char buf[16384]; size_t end;
+    while ((end = b.find("\r\n\r\n")) == std::string::npos) { auto n = ::recv(s, buf, sizeof buf, 0); if (n <= 0 || b.size() > 65536) return false; b.append(buf, size_t(n)); }
+    size_t e = b.find("\r\n"); const std::string line = b.substr(0, e); const size_t a = line.find(' '), z = line.rfind(' '); if (a == std::string::npos || z <= a) return false;
+    r.method = line.substr(0, a); r.path = line.substr(a + 1, z - a - 1); r.path = r.path.substr(0, r.path.find('?'));
+    for (size_t p = e + 2; p < end + 2;) {
+        const size_t q = b.find("\r\n", p); const std::string h = b.substr(p, q - p); const size_t c = h.find(':');
+        if (c != std::string::npos) { std::string k = h.substr(0, c), v = h.substr(c + 1); for (char& x : k) x = (char)std::tolower((unsigned char)x); v.erase(0, v.find_first_not_of(' ')); r.head[k] = v; }
+        p = q + 2;
+    }
+    const size_t len = std::strtoull(r.head["content-length"].c_str(), nullptr, 10); if (len > (size_t(64) << 20)) return false;
+    r.body = b.substr(end + 4); while (r.body.size() < len) { auto n = ::recv(s, buf, sizeof buf, 0); if (n <= 0) return false; r.body.append(buf, size_t(n)); }
+    r.body.resize(len); return true;
+}
+
+void handle(Sock s, ChatEngine& chat, int port) {
+    Request r; if (!receive(s, r)) return;
+    // Other web sites open in the same browser must not be able to talk to the engine.
+    const std::string p = std::to_string(port), host = r.head["host"], origin = r.head["origin"];
+    if (host != "localhost:" + p && host != "127.0.0.1:" + p) return reply(s, 403, "text/plain", "forbidden");
+    if (!origin.empty() && origin != "http://" + host) return reply(s, 403, "text/plain", "forbidden");
+    const bool post = r.method == "POST"; const std::string json = "application/json"; bool streaming = false;
+    try {
+        if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(s, 400, "text/plain", "JSON expected");
+        if (r.method == "GET" && (r.path == "/" || r.path == "/index.html")) return reply(s, 200, "text/html; charset=utf-8", std::string(kIndexHtml, kIndexHtmlSize));
+        if (r.method == "GET" && r.path == "/api/status") return reply(s, 200, "application/json", chat.status().dump());
+        if (r.method == "GET" && r.path == "/api/chats") return reply(s, 200, "application/json", chat.list().dump());
+        if (r.method == "GET" && r.path.rfind("/api/chats/", 0) == 0) return reply(s, 200, "application/json", chat.read(r.path.substr(11)).dump());
+        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path == "/api/stop") { chat.stop(); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path == "/api/send") {
+            const Json q = Json::parse(r.body); std::string id = q.str("chat"); const std::string text = q.str("text"); const bool again = q.find("again") && q.find("again")->b;
+            if (text.empty() && !again) return reply(s, 400, "application/json", "{\"error\":\"empty\"}");
+            if (id.empty()) id = chat.create();
+            const Json* o = q.find("options"); streaming = true;
+            if (!send_all(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")) return;
+            auto emit = [&](const Json& j) { return send_all(s, "data: " + j.dump() + "\n\n"); };
+            emit(Json::object({{"type", "chat"}, {"id", id}}));
+            try { chat.send(id, text, o && o->type == Json::Object ? *o : Json::object(), again, emit); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); emit(Json::object({{"type", "error"}, {"message", e.what()}})); }
+            return;
+        }
+        reply(s, 404, "text/plain", "not found");
+    } catch (const std::exception& e) { if (!streaming) reply(s, 400, "application/json", Json::object({{"error", e.what()}}).dump()); }
+}
+}  // namespace
+
+void serve(ChatEngine& chat, int port) {
+#ifdef _WIN32
+    WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
+#endif
+    Sock l = ::socket(AF_INET, SOCK_STREAM, 0); int on = 1;
+#ifndef _WIN32
+    ::setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof on);
+#endif
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(l, (sockaddr*)&a, sizeof a) || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
+    std::printf("ブラウザで開いてください: http://localhost:%d\n", port); std::fflush(stdout);
+    for (;;) {
+        Sock s = ::accept(l, nullptr, nullptr); if (s == (Sock)-1) continue;
+        ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
+        std::thread([s, &chat, port] { try { handle(s, chat, port); } catch (...) {} close_sock(s); }).detach();
+    }
+}
+}  // namespace mk

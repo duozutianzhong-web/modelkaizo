@@ -190,10 +190,19 @@ static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const 
         _mm512_storeu_ps(out + g * 16, _mm512_mul_ps(a, _mm512_loadu_ps(ks + g * 16)));
     }
 }
+// n is a multiple of 16; idx needs room for 16 extra entries.
+static int filter(const float* x, int n, float a, int* idx) {
+    int m = 0; const __m512 t = _mm512_set1_ps(a); I at = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    for (int i = 0; i < n; i += 16, at = _mm512_add_epi32(at, _mm512_set1_epi32(16))) {
+        __mmask16 k = _mm512_cmp_ps_mask(_mm512_loadu_ps(x + i), t, _CMP_GT_OQ);
+        if (k) { _mm512_storeu_si512(idx + m, _mm512_maskz_compress_epi32(k, at)); for (unsigned b = k; b; b &= b - 1) m++; }
+    }
+    return m;
+}
 #undef EACH
 } }  // namespace mk::avx512
 
 namespace mk {
 extern const Kernels kAvx512;
-const Kernels kAvx512 = {"avx512", true, avx512::quantize, avx512::matmul, MK_FLOAT_KERNELS, avx512::index_scan};
+const Kernels kAvx512 = {"avx512", true, avx512::quantize, avx512::matmul, MK_FLOAT_KERNELS, avx512::index_scan, avx512::filter};
 }

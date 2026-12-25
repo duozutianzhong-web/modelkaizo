@@ -11,7 +11,7 @@
 
 namespace mk {
 
-ThreadPool::ThreadPool(int n) : n_(n < 1 ? 1 : n) {
+ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin) {
     for (int t = 1; t < n_; t++) th_.emplace_back([this, t] { worker(t); });
 }
 ThreadPool::~ThreadPool() {
@@ -32,7 +32,7 @@ void ThreadPool::worker(int t) {
     uint32_t seen = 0;
     for (;;) {
         for (int i = 0; epoch_.load(std::memory_order_acquire) == seen; i++) {
-            if (i < 30000) { MK_PAUSE(); continue; }
+            if (i < spin_) { MK_PAUSE(); continue; }
             std::unique_lock<std::mutex> l(m_);
             sleeping_.fetch_add(1, std::memory_order_seq_cst);
             cv_.wait(l, [&] { return epoch_.load(std::memory_order_seq_cst) != seen; });
