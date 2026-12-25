@@ -22,6 +22,7 @@ struct BlockState : State {
     int batch = 0;                                     // size of the latest forward()
     std::vector<std::pair<int64_t, int32_t>> looked;   // which slots its last tokens looked at: counted once they are accepted
     int64_t room() const override { return int64_t(slots.size() + free_slots.size()) * 4 - mem_len; }
+    std::vector<char> forgotten() const override { std::vector<char> r(size_t(len()) / 4); for (int o : evicted) if (size_t(o) < r.size()) r[o] = 1; return r; }
     KvStore::Stats* disk() override { return &kv->stats; }
     bool sound() const override;
 };

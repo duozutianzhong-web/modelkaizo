@@ -24,10 +24,6 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <mach/mach.h>
-#include <sys/sysctl.h>
-#endif
 #endif
 
 namespace mk {
@@ -118,9 +114,6 @@ void File::open(const std::string& path, bool direct) {
 #endif
     if (fd_ < 0) fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd_ < 0) fail("cannot open", path);
-#ifdef __APPLE__
-    if (direct && fcntl(fd_, F_NOCACHE, 1) == 0) direct_ = true;
-#endif
 }
 void File::create(const std::string& path) {
     close(); path_ = path; direct_ = false;
@@ -180,19 +173,8 @@ void* big_alloc(size_t n) {
 void big_free(void* p, size_t n) { if (n < kHuge) free(p); else munmap(p, align_up(n, kHuge)); }
 uint64_t peak_rss_bytes() {
     struct rusage u; getrusage(RUSAGE_SELF, &u);
-#ifdef __APPLE__
-    return u.ru_maxrss;
-#else
     return uint64_t(u.ru_maxrss) * 1024;
-#endif
 }
-#ifdef __APPLE__
-uint64_t rss_bytes() {
-    mach_task_basic_info i; mach_msg_type_number_t c = MACH_TASK_BASIC_INFO_COUNT;
-    return task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&i, &c) == KERN_SUCCESS ? i.resident_size : 0;
-}
-int physical_cores() { int n = 0; size_t l = sizeof n; sysctlbyname("hw.physicalcpu", &n, &l, nullptr, 0); return n ? n : 1; }
-#else
 uint64_t rss_bytes() {
     std::ifstream f("/proc/self/statm"); uint64_t a = 0, b = 0; f >> a >> b; return b * sysconf(_SC_PAGESIZE);
 }
@@ -206,7 +188,6 @@ int physical_cores() {
     int hw = (int)std::thread::hardware_concurrency();
     return s.empty() ? (hw ? hw : 1) : (int)s.size();
 }
-#endif
 uint64_t total_ram_bytes() { return uint64_t(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE); }
 #endif
 

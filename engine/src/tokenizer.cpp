@@ -271,10 +271,17 @@ void Tokenizer::split(std::string_view text, std::vector<int>& out) const {
 std::string Tokenizer::decode(const std::vector<int>& ids) const { std::string s; for (int i : ids) s += bytes_[i]; return s; }
 
 std::string Utf8Stream::push(const std::string& b) {
-    pend_ += b; size_t p = 0;
-    while (p < pend_.size()) { size_t n = utf8_len(pend_[p]); if (p + n > pend_.size()) break; p += n; }
-    std::string r = pend_.substr(0, p); pend_.erase(0, p); return r;
+    pend_ += b; std::string r; size_t p = 0;
+    while (p < pend_.size()) {
+        const unsigned char c = (unsigned char)pend_[p]; const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+        size_t k = n ? 1 : 0;  // bytes that fit together; the second one must not make an overlong form, a surrogate or a number beyond Unicode
+        for (; k && k < n && p + k < pend_.size(); k++) { const unsigned char x = (unsigned char)pend_[p + k]; if (x < (k > 1 ? 0x80 : c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80) || x > (k > 1 ? 0xBF : c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF)) break; }
+        if (n && k == n) { r.append(pend_, p, n); p += n; continue; }
+        if (n && p + k == pend_.size()) break;  // more may come
+        r += "\xEF\xBF\xBD"; p += std::max<size_t>(k, 1);
+    }
+    pend_.erase(0, p); return r;
 }
-std::string Utf8Stream::flush() { std::string r; r.swap(pend_); return r; }
+std::string Utf8Stream::flush() { const bool cut = !pend_.empty(); pend_.clear(); return cut ? "\xEF\xBF\xBD" : ""; }
 
 }  // namespace mk

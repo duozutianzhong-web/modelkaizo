@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "platform.h"
+#include "recall.h"
 
 namespace fs = std::filesystem;
 namespace mk {
@@ -63,11 +64,13 @@ void ChatEngine::render(ChatWriter& w, const Json& msgs, size_t from, bool think
 // Makes `id` the conversation in memory. state_file empty: whichever saved state is usable, newest first.
 void ChatEngine::open(const std::string& id, const std::string& state_file) {
     const std::string p = path(id); if (open_id_ == id && st_ && state_file.empty()) return;
-    st_.reset(); open_id_.clear(); pending_.clear(); effort_ = -1; covered_ = 0;
+    st_.reset(); open_id_.clear(); pending_.clear(); reminders_.clear(); effort_ = -1; covered_ = 0;
     std::vector<std::string> tries; if (state_file.empty()) tries = {p + "/state", p + "/state.prev"}; else if (state_file != "-") tries = {state_file};
     for (auto& f : tries) if (fs::exists(fs_path(f))) try {
         st_ = m_.new_state(p + "/memory"); m_.load(*st_, f); if (st_->meta.size() < 2) throw std::runtime_error("incomplete");
-        covered_ = st_->meta[0]; effort_ = st_->meta[1]; pending_.assign(st_->meta.begin() + 2, st_->meta.end()); break;
+        auto& t = st_->meta; covered_ = t[0]; effort_ = t[1]; size_t i = 2;
+        if (i < t.size() && t[i] < 0) for (int k = -t[i++]; k > 0; k--, i += 3) reminders_.push_back({t.at(i), t.at(i + 1), t.at(i + 2)});  // tokens are never negative
+        pending_.assign(t.begin() + i, t.end()); break;
     } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); }
     if (!st_) st_ = m_.new_state(p + "/memory");
     // Blocks that saved states refer to are about to be reused: those states must not be loaded any more.
@@ -85,7 +88,18 @@ void ChatEngine::run(const std::vector<int>& t, float* logits, const Emit& emit)
     m_.accept(*st_, (int)st_->fresh.size()); pending_.clear();
 }
 
-std::string ChatEngine::recall(const std::string&) const { return ""; }
+// What the model has forgotten and may need for this question. A limited amount, however long the conversation is.
+std::string ChatEngine::recall(const std::string& text, Json& shown) {
+    const int64_t n = st_->len(), most = std::min<int64_t>(768, st_->capacity / 8); if (st_->mem_len >= n) return "";
+    std::erase_if(reminders_, [&](auto& r) { return n - r.at > st_->capacity / 2; });  // may be forgotten again by now
+    auto known = [&](int64_t a, int64_t e) { for (auto& r : reminders_) if ((a < r.to && r.from < e) || (a < r.at + most * 2 && r.at < e)) return true; return false; };
+    std::string s; int i = 0;
+    for (auto& p : find_passages(m_.tok, m_.pool, st_->tokens, st_->forgotten(), known, text, (int)most)) {
+        if (p.text.empty()) continue;
+        s += (s.empty() ? "" : "\n\n") + ("[" + std::to_string(++i) + "]\n") + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
+    }
+    return s.empty() ? s : "この会話のずっと前の部分からの抜粋(古い順)。次の発言に関係があれば使ってください。\n\n" + s;
+}
 
 void ChatEngine::send(const std::string& id, std::string text, const Json& opt, bool again, const Emit& emit) {
     std::unique_lock<std::mutex> l(busy_, std::try_to_lock); if (!l) throw std::runtime_error("まだ前の返答を作成中です");
@@ -102,7 +116,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
         const bool think = effort > 0, fresh = pending_.empty() && !st_->len(); ChatWriter w(m_.tok); w.tokens = pending_;
         if (fresh) w.add(fmt_.open(think)); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
         render(w, msgs, covered_, think); covered_ = msgs.a.size();
-        std::string note = recall(text);
+        Json recalled = Json::array(); std::string note = recall(text, recalled); if (!recalled.a.empty()) emit(Json::object({{"type", "recalled"}, {"texts", recalled}}));
         if (fmt_.thinking == ChatFormat::LEVELS && effort != effort_) note = std::string("Reasoning effort is set to ") + kEffort[effort] + "." + (note.empty() ? "" : "\n\n") + note;
         if (!note.empty() && !fmt_.system_in_user) { w.add(fmt_.note(note)); note.clear(); }
         effort_ = effort; w.add(fmt_.question(note.empty() ? text : note + "\n\n" + text, think, msgs.a.empty())); w.add(fmt_.answer(think)); w.flush(); const std::vector<int> t = std::move(w.tokens);
@@ -136,8 +150,11 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
         { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end()); }  // plain text at its end is put in front of the next question
 
         Json a = Json::object({{"role", "assistant"}, {"think", thought}, {"text", said}, {"tokens", made}, {"seconds", gen_s}}); if (!natural) a.set("stopped", true);
+        if (!recalled.a.empty()) a.set("recalled", recalled);
         msgs.a.push_back(a); covered_ = msgs.a.size(); write_file(p + "/chat.json", chat.dump());
-        st_->meta = {(int)covered_, effort_}; st_->meta.insert(st_->meta.end(), pending_.begin(), pending_.end());
+        st_->meta = {(int)covered_, effort_};
+        if (!reminders_.empty()) { st_->meta.push_back(-(int)reminders_.size()); for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) st_->meta.push_back(x); }
+        st_->meta.insert(st_->meta.end(), pending_.begin(), pending_.end());
         if (!again) { std::error_code ec; fs::rename(fs_path(p + "/state"), fs_path(p + "/state.prev"), ec); }
         m_.save(*st_, p + "/state");
         emit(Json::object({{"type", "done"}, {"stopped", !natural}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}));

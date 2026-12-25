@@ -97,7 +97,9 @@ function markdown(box,src){box.replaceChildren();const L=src.split("\n");let i=0
   const s=[l];i++;while(i<L.length&&L[i].trim()&&!special(L[i]))s.push(L[i++]);const p=el("p");inline(p,s.join("\n"));p.style.whiteSpace="pre-wrap";box.append(p)}}
 
 const atEnd=()=>$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<80,toEnd=()=>$("log").scrollTop=$("log").scrollHeight;
-function bot(m,last){const e=el("div","msg bot"),d=el("details"),t=el("div"),b=el("div"),f=el("div","meta");d.append(el("summary","","考えた内容"),t);d.hidden=!m.think;t.textContent=m.think||"";markdown(b,m.text||"");e.append(d,b,f);
+function bot(m,last){const e=el("div","msg bot"),d=el("details"),t=el("div"),b=el("div"),f=el("div","meta");d.append(el("summary","","考えた内容"),t);d.hidden=!m.think;t.textContent=m.think||"";markdown(b,m.text||"");
+ if(m.recalled?.length){const r=el("details"),t=el("div","",m.recalled.join("\n\n———\n\n"));r.append(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),t);e.append(r)}
+ e.append(d,b,f);
  if(m.tokens){f.append(el("span","",`${m.tokens}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}`));if(m.stopped)f.append(el("span","","途中で停止"))}
  if(last){const r=el("button","","やり直す");r.type="button";r.onclick=()=>send("",true);f.append(r)}
  return{e,d,t,b,f}}
@@ -119,6 +121,7 @@ async function send(text,again){if(busy)return;working(true);const box=$("msgs")
  try{const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat,text,again:!!again,options:{effort:$("effort").value,temperature:+$("temp").value}})});if(!r.ok)throw Error(await r.text());
   const rd=r.body.getReader(),dec=new TextDecoder;let buf="";for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let k;while((k=buf.indexOf("\n\n"))>=0){const e=JSON.parse(buf.slice(6,k));buf=buf.slice(k+2);
    if(e.type=="chat"){if(chat!=e.id){chat=e.id;list()}}
+   else if(e.type=="recalled")m.recalled=e.texts;
    else if(e.type=="reading")$("live").textContent=`読み込み中 ${e.done} / ${e.total}`;
    else if(e.type=="think"||e.type=="text"){if(e.type=="think"&&!m.think)v.d.open=true;if(e.type=="text"&&!m.text)v.d.open=false;m[e.type]+=e.delta;if(!dirty){dirty=true;requestAnimationFrame(paint)}}
    else if(e.type=="speed")$("live").textContent=`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;

@@ -32,7 +32,7 @@ private:
     std::string path(const std::string& id) const;
     void open(const std::string& id, const std::string& state_file);
     void render(ChatWriter& w, const Json& messages, size_t from, bool think) const;
-    std::string recall(const std::string& text) const;
+    std::string recall(const std::string& text, Json& shown);
     void run(const std::vector<int>& t, float* logits, const Emit& emit);
     void write_file(const std::string& file, const std::string& data) const;
 
@@ -44,6 +44,8 @@ private:
     std::unique_ptr<State> st_;
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     int effort_ = -1;
+    struct Reminder { int from, to, at; };  // tokens [from, to) were repeated at `at`
+    std::vector<Reminder> reminders_;
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;

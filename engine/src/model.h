@@ -40,6 +40,7 @@ struct State {
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
+    virtual std::vector<char> forgotten() const { return std::vector<char>(size_t(len() - mem_len) / 4, 1); }  // by 4 tokens of the conversation: no longer in the attention memory
     virtual KvStore::Stats* disk() { return nullptr; }
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };

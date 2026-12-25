@@ -65,8 +65,9 @@ void BlockModel::index_put(BlockState::Attn& a, int slot, const BlockRecord& r, 
 void BlockModel::rebuild_index(BlockState& s) {
     for (int l = 0; l < (int)s.attn.size(); l++) {
         auto& a = s.attn[l]; const int64_t done = s.mem_len / 4;
-        for (int at = 0; at < s.high; at += 4096) {
-            const int n = std::min(4096, s.high - at); std::vector<BlockRecord> r(n); s.kv->get_records(l, at, r.data(), n);
+        int high = 0; for (int v = 0; v < s.high; v++) if (s.pos[v] >= 0 && s.pos[v] < done) high = v + 1; else a.index_scale.as<float>()[v] = 0;  // slots after the last complete block may never have been written
+        for (int at = 0; at < high; at += 4096) {
+            const int n = std::min(4096, high - at); std::vector<BlockRecord> r(n); s.kv->get_records(l, at, r.data(), n);
             pool.split((n + 15) / 16, [&](int g0, int g1) { for (int i = g0 * 16; i < std::min(n, g1 * 16); i++) {
                 const int slot = at + i, p = s.pos[slot];
                 if (p < 0 || p >= done) { a.index_scale.as<float>()[slot] = 0; continue; }

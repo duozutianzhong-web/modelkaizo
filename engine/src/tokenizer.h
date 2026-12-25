@@ -53,7 +53,7 @@ private:
     int byte_id_[256] = {};
 };
 
-// Holds back bytes until they form complete UTF-8 characters.
+// Holds back bytes until they form complete UTF-8 characters; what cannot become one is replaced by U+FFFD.
 class Utf8Stream {
 public:
     std::string push(const std::string& bytes);
