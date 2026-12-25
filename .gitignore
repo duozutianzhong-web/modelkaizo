@@ -1,0 +1,7 @@
+build/
+build-*/
+*.gguf
+*.mkp
+*.mks
+node_modules/
+__pycache__/

@@ -1,0 +1,223 @@
+#include "gguf.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+#include "iq_tables.h"
+
+namespace mk {
+
+const char* gtype_name(uint32_t t) {
+    switch (t) {
+        case G_F32: return "F32"; case G_F16: return "F16"; case G_BF16: return "BF16"; case G_Q8_0: return "Q8_0";
+        case G_Q4_K: return "Q4_K"; case G_Q5_K: return "Q5_K"; case G_Q6_K: return "Q6_K"; case G_IQ3_XXS: return "IQ3_XXS";
+        case G_IQ3_S: return "IQ3_S"; case G_IQ4_NL: return "IQ4_NL"; case G_IQ4_XS: return "IQ4_XS";
+    }
+    return "?";
+}
+
+GTypeInfo gtype_info(uint32_t t) {
+    switch (t) {
+        case G_F32: return {1, 4};
+        case G_F16: case G_BF16: return {1, 2};
+        case G_Q8_0: return {32, 34};
+        case G_Q4_K: return {256, 144};
+        case G_Q5_K: return {256, 176};
+        case G_Q6_K: return {256, 210};
+        case G_IQ3_XXS: return {256, 98};
+        case G_IQ3_S: return {256, 110};
+        case G_IQ4_NL: return {32, 18};
+        case G_IQ4_XS: return {256, 136};
+    }
+    throw std::runtime_error("unsupported tensor type " + std::to_string(t));
+}
+
+namespace {
+// Sequential reader over a File, 1MB at a time.
+struct Reader {
+    const File& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
+    explicit Reader(const File& file) : f(file), size(file.size()) {}
+    void bytes(void* dst, size_t n) {
+        if (pos + n > size) throw std::runtime_error("truncated GGUF header: " + f.path());
+        auto* d = static_cast<char*>(dst);
+        while (n) {
+            if (pos < base || pos >= base + buf.size()) {
+                base = pos; buf.resize(std::min<uint64_t>(1 << 20, size - pos)); f.read_at(buf.data(), buf.size(), base);
+            }
+            size_t k = std::min<size_t>(n, base + buf.size() - pos);
+            std::memcpy(d, buf.data() + (pos - base), k); d += k; pos += k; n -= k;
+        }
+    }
+    template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
+    std::string str() {
+        auto n = get<uint64_t>();
+        if (n > size - pos) throw std::runtime_error("bad string length in GGUF header");
+        std::string s(n, 0); bytes(s.data(), n); return s;
+    }
+};
+
+bool is_float_type(uint32_t t) { return t == 6 || t == 12; }
+void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
+    switch (t) {
+        case 0: case 7: i = r.get<uint8_t>(); break;
+        case 1: i = r.get<int8_t>(); break;
+        case 2: i = r.get<uint16_t>(); break;
+        case 3: i = r.get<int16_t>(); break;
+        case 4: i = r.get<uint32_t>(); break;
+        case 5: i = r.get<int32_t>(); break;
+        case 6: d = r.get<float>(); i = (int64_t)d; return;
+        case 10: i = (int64_t)r.get<uint64_t>(); break;
+        case 11: i = r.get<int64_t>(); break;
+        case 12: d = r.get<double>(); i = (int64_t)d; return;
+        default: throw std::runtime_error("bad GGUF value type");
+    }
+    d = (double)i;
+}
+}  // namespace
+
+Gguf::Gguf(const std::vector<std::string>& paths) {
+    for (auto& p : paths) {
+        files.push_back(std::make_unique<File>());
+        files.back()->open(p);
+        Reader r(*files.back());
+        if (r.get<uint32_t>() != 0x46554747) throw std::runtime_error("not a GGUF file: " + p);
+        auto ver = r.get<uint32_t>();
+        if (ver < 2 || ver > 3) throw std::runtime_error("unsupported GGUF version");
+        auto nt = r.get<uint64_t>(), nk = r.get<uint64_t>();
+        for (uint64_t k = 0; k < nk; k++) {
+            std::string key = r.str(); auto t = r.get<uint32_t>(); GValue v;
+            if (t == 8) v.s = r.str();
+            else if (t == 9) {
+                auto et = r.get<uint32_t>(); auto n = r.get<uint64_t>();
+                if (n > r.size) throw std::runtime_error("bad array length in GGUF header");
+                for (uint64_t e = 0; e < n; e++) {
+                    if (et == 8) { v.as.push_back(r.str()); continue; }
+                    int64_t i; double d; read_scalar(r, et, i, d);
+                    if (is_float_type(et)) v.af.push_back(d); else v.ai.push_back(i);
+                }
+            } else read_scalar(r, t, v.i, v.f);
+            kv.emplace(key, std::move(v));
+        }
+        std::vector<GTensor> ts;
+        for (uint64_t k = 0; k < nt; k++) {
+            GTensor t; t.name = r.str(); t.file = (int)files.size() - 1;
+            auto nd = r.get<uint32_t>();
+            if (nd == 0 || nd > 4) throw std::runtime_error("bad tensor rank in GGUF header");
+            for (uint32_t d = 0; d < nd; d++) t.ne.push_back(r.get<uint64_t>());
+            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>();
+            ts.push_back(std::move(t));
+        }
+        uint64_t al = kv.count("general.alignment") ? (uint64_t)kv["general.alignment"].i : 32;
+        uint64_t base = align_up(r.pos, al);
+        for (auto& t : ts) {
+            t.offset += base;
+            if (t.offset + t.bytes() > r.size) throw std::runtime_error("tensor " + t.name + " runs past the end of " + p);
+            tensors[t.name] = t;
+        }
+    }
+}
+
+const GTensor* Gguf::find(const std::string& n) const { auto i = tensors.find(n); return i == tensors.end() ? nullptr : &i->second; }
+const GTensor& Gguf::get(const std::string& n) const {
+    auto* t = find(n); if (!t) throw std::runtime_error("missing tensor " + n); return *t;
+}
+const GValue& Gguf::meta(const std::string& k) const {
+    auto i = kv.find(k); if (i == kv.end()) throw std::runtime_error("missing metadata " + k); return i->second;
+}
+void Gguf::read_rows_f32(const GTensor& t, uint64_t r0, uint64_t n, float* out) const {
+    uint64_t rb = t.row_bytes(); std::vector<uint8_t> raw(rb * n);
+    files[t.file]->read_at(raw.data(), raw.size(), t.offset + r0 * rb);
+    for (uint64_t r = 0; r < n; r++) dequant_row(t.type, raw.data() + r * rb, out + r * t.ne[0], (int64_t)t.ne[0]);
+}
+std::vector<float> Gguf::read_f32(const GTensor& t) const {
+    std::vector<float> v(t.ne[0] * t.rows()); read_rows_f32(t, 0, t.rows(), v.data()); return v;
+}
+
+float half_to_float(uint16_t h) {
+    uint32_t s = uint32_t(h & 0x8000) << 16, e = (h >> 10) & 31, m = h & 1023, u;
+    if (e == 0) { float v = std::ldexp((float)m, -24); return s ? -v : v; }
+    u = s | (e == 31 ? 0x7f800000u : (e + 112) << 23) | (m << 13);
+    float f; std::memcpy(&f, &u, 4); return f;
+}
+uint16_t float_to_half(float f) {
+    uint32_t u; std::memcpy(&u, &f, 4);
+    uint16_t s = (u >> 16) & 0x8000; float a = std::fabs(f);
+    if (!(a < 65520.0f)) return s | (std::isnan(f) ? 0x7e00 : 0x7c00);
+    if (a < 6.103515625e-05f) return s | (uint16_t)std::nearbyint(std::ldexp(a, 24));
+    int e; float m = std::frexp(a, &e);
+    int q = (int)std::nearbyint(std::ldexp(m, 11));
+    if (q == 2048) { q = 1024; e++; }
+    return s | uint16_t(((e + 14) << 10) + (q - 1024));
+}
+
+static uint16_t rd16(const uint8_t* p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
+
+void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
+    switch (type) {
+    case G_F32: std::memcpy(y, b, n * 4); return;
+    case G_F16: for (int64_t i = 0; i < n; i++) y[i] = half_to_float(rd16(b + 2 * i)); return;
+    case G_BF16: for (int64_t i = 0; i < n; i++) { uint32_t u = uint32_t(rd16(b + 2 * i)) << 16; std::memcpy(y + i, &u, 4); } return;
+    case G_Q8_0: for (; n > 0; n -= 32, b += 34, y += 32) {
+        float d = half_to_float(rd16(b)); for (int i = 0; i < 32; i++) y[i] = d * (int8_t)b[2 + i]; } return;
+    case G_IQ4_NL: for (; n > 0; n -= 32, b += 18, y += 32) {
+        float d = half_to_float(rd16(b));
+        for (int i = 0; i < 16; i++) { y[i] = 0; int c = b[2 + i]; y[2 * i] = d * kIQ4Values[c & 15]; y[2 * i + 1] = d * kIQ4Values[c >> 4]; } } return;
+    case G_Q4_K: case G_Q5_K: {
+        const bool five = type == G_Q5_K;
+        for (; n > 0; n -= 256, b += five ? 176 : 144, y += 256) {
+            float d = half_to_float(rd16(b)), dm = half_to_float(rd16(b + 2));
+            const uint8_t* s = b + 4; const uint8_t* qh = b + 16; const uint8_t* q = b + (five ? 48 : 16);
+            for (int k = 0; k < 8; k++) {
+                int sc = k < 4 ? s[k] & 63 : (s[k + 4] & 15) | ((s[k - 4] >> 6) << 4);
+                int m = k < 4 ? s[k + 4] & 63 : (s[k + 4] >> 4) | ((s[k] >> 6) << 4);
+                for (int i = 0; i < 32; i++) {
+                    int v = (q[(k / 2) * 32 + i] >> (4 * (k & 1))) & 15;
+                    if (five) v |= ((qh[i] >> k) & 1) << 4;
+                    y[k * 32 + i] = d * sc * v - dm * m;
+                }
+            }
+        } return; }
+    case G_Q6_K: for (; n > 0; n -= 256, b += 210, y += 256) {
+        const uint8_t* qh = b + 128; const int8_t* s = (const int8_t*)b + 192; float d = half_to_float(rd16(b + 208));
+        for (int i = 0; i < 256; i++) {
+            int blk = i / 128, j = i % 128;
+            int v = ((b[blk * 64 + j % 64] >> (j / 64 * 4)) & 15) | (((qh[blk * 32 + j % 32] >> (j / 32 * 2)) & 3) << 4);
+            y[i] = d * s[i / 16] * (v - 32);
+        } } return;
+    case G_IQ3_XXS: for (; n > 0; n -= 256, b += 98, y += 256) {
+        float d = half_to_float(rd16(b));
+        for (int k = 0; k < 8; k++) {
+            uint32_t u; std::memcpy(&u, b + 66 + 4 * k, 4);
+            float s = d * (0.5f + (u >> 28)) * 0.5f;
+            for (int g = 0; g < 4; g++) {
+                uint32_t sg = (u >> (7 * g)) & 127, par = sg; par ^= par >> 4; par ^= par >> 2; par ^= par >> 1; sg |= (par & 1) << 7;
+                for (int j = 0; j < 8; j++) {
+                    int code = (kGridIQ3XXS[b[2 + k * 8 + g * 2 + j / 4]] >> (3 * (j & 3))) & 7;
+                    float v = s * kMagIQ3XXS[code]; y[k * 32 + g * 8 + j] = (sg >> j) & 1 ? -v : v;
+                }
+            }
+        } } return;
+    case G_IQ3_S: for (; n > 0; n -= 256, b += 110, y += 256) {
+        float d = half_to_float(rd16(b));
+        const uint8_t *q = b + 2, *qh = b + 66, *sg = b + 74, *sc = b + 106;
+        for (int k = 0; k < 8; k++) {
+            float s = d * (1 + 2 * ((sc[k / 2] >> (4 * (k & 1))) & 15));
+            for (int j = 0; j < 32; j++) {
+                int gi = k * 8 + j / 4, idx = q[gi] | (((qh[gi / 8] >> (gi & 7)) & 1) << 8);
+                float v = s * kMagIQ3S[(kGridIQ3S[idx] >> (3 * (j & 3))) & 7];
+                y[k * 32 + j] = (sg[k * 4 + j / 8] >> (j & 7)) & 1 ? -v : v;
+            }
+        } } return;
+    case G_IQ4_XS: for (; n > 0; n -= 256, b += 136, y += 256) {
+        float d = half_to_float(rd16(b)); int sh = rd16(b + 2);
+        for (int k = 0; k < 8; k++) {
+            int ls = ((b[4 + k / 2] >> (4 * (k & 1))) & 15) | (((sh >> (2 * k)) & 3) << 4);
+            for (int j = 0; j < 32; j++) y[k * 32 + j] = d * (ls - 32) * kIQ4Values[(b[8 + k * 16 + (j % 16)] >> (j / 16 * 4)) & 15];
+        } } return;
+    }
+    throw std::runtime_error("cannot decode this tensor type");
+}
+
+}  // namespace mk

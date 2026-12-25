@@ -1,0 +1,83 @@
+// Portable fallback. Also the reading of each layout that the SIMD versions are tested against.
+#define MK_NS scalar
+#include "kernels.h"
+#include "vec.h"
+#include "kernels_float.inl"
+#include "iq_tables.h"
+
+namespace mk { namespace scalar {
+
+static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
+    const auto L = group_layout(m.fmt, m.nc);
+    for (int gi = g0; gi < g1; gi++) {
+        const uint8_t* g = m.data + L.stride * gi;
+        for (int i = 0; i < n; i++) {
+            float* o = out + i * stride + (gi - g0) * kRows; const QInput& x = in[i];
+            float acc[kRows] = {};
+            if (m.fmt == Fmt::BF) {
+                for (int c = 0; c < m.nc; c++) {
+                    const uint8_t* w = g + size_t(c) * kRows * 2; float xc = x.x[c];
+                    for (int r = 0; r < kRows; r++) { uint16_t h; std::memcpy(&h, w + r * 2, 2); uint32_t u = uint32_t(h) << 16; float f; std::memcpy(&f, &u, 4); acc[r] += f * xc; }
+                }
+                std::memcpy(o, acc, sizeof acc); continue;
+            }
+            for (int s = 0; s < m.nc / kSuper; s++) {
+                float sa[kRows] = {}, sm[kRows] = {};
+                const int step = m.fmt == Fmt::K6 ? 16 : 32;
+                for (int c0 = s * kSuper; c0 < (s + 1) * kSuper; c0 += step) {
+                    int32_t ia[kRows] = {};
+                    for (int c = c0; c < c0 + step; c++) {
+                        const int q = x.q[c], byte = c & 3;
+                        for (int r = 0; r < kRows; r++) {
+                            int w;
+                            if (m.fmt == Fmt::B8) w = (int8_t)g[size_t(c / 4) * 64 + r * 4 + byte];
+                            else if (m.fmt == Fmt::X3) {
+                                int bit = r * 4 + ((c >> 2) & 3);
+                                w = kMagIQ3XXS[(kGridIQ3XXS[g[size_t(c / 16) * 64 + bit]] >> (3 * byte)) & 7];
+                                if ((g[L.extra + size_t(c / 16) * 32 + byte * 8 + (bit >> 3)] >> (bit & 7)) & 1) w = -w;
+                            } else {
+                                w = (g[size_t(c / 8) * 64 + r * 4 + byte] >> (c & 4)) & 15;
+                                if (m.fmt == Fmt::N4) w = kLut[m.lut][w];
+                                else if (m.fmt == Fmt::K5) w |= ((g[L.extra + size_t(c / 32) * 64 + r * 4 + byte] >> ((c & 31) >> 2)) & 1) << 4;
+                                else w = (w | ((g[L.extra + size_t(c / 16) * 64 + r * 4 + byte] >> (2 * ((c >> 2) & 3))) & 3) << 4) - 32;
+                            }
+                            ia[r] += w * q;
+                        }
+                    }
+                    const float xs = x.scale[c0 / 32];
+                    const int32_t sum = x.sum16[c0 / 16] + (step == 32 ? x.sum16[c0 / 16 + 1] : 0);
+                    for (int r = 0; r < kRows; r++) {
+                        if (m.fmt == Fmt::B8) { uint16_t h; std::memcpy(&h, g + L.scales + (size_t(c0 / 32) * kRows + r) * 2, 2); acc[r] += half_to_float(h) * xs * ia[r]; continue; }
+                        uint8_t sc = g[L.scales + size_t(c0 / step) * kRows + r];
+                        float f = m.fmt == Fmt::K5 || m.fmt == Fmt::X3 ? (float)sc : (float)(int8_t)sc;
+                        sa[r] += f * xs * ia[r];
+                        if (m.fmt == Fmt::K5) sm[r] += g[L.mins + size_t(c0 / 32) * kRows + r] * (xs * sum);
+                    }
+                }
+                if (m.fmt == Fmt::B8) continue;
+                const float k = m.fmt == Fmt::X3 || (m.fmt == Fmt::N4 && m.lut == LUT_IQ3XXS) ? 0.25f : 1.0f;
+                for (int r = 0; r < kRows; r++) {
+                    uint16_t h; std::memcpy(&h, g + L.d + (s * kRows + r) * 2, 2); acc[r] += half_to_float(h) * k * sa[r];
+                    if (m.fmt == Fmt::K5) { std::memcpy(&h, g + L.dmin + (s * kRows + r) * 2, 2); acc[r] -= half_to_float(h) * sm[r]; }
+                }
+            }
+            std::memcpy(o, acc, sizeof acc);
+        }
+    }
+}
+static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out) {
+    for (int g = 0; g < groups; g++) {
+        const uint8_t* k = keys + size_t(g) * dim * 16; float acc[16] = {};
+        for (int h = 0; h < nq; h++) {
+            int32_t d[16] = {}; const int8_t* p = q + h * dim;
+            for (int c = 0; c < dim; c++) for (int l = 0; l < 16; l++) d[l] += (int(k[size_t(c / 4) * 64 + l * 4 + (c & 3)]) - 128) * p[c];
+            for (int l = 0; l < 16; l++) if (d[l] > 0) acc[l] += d[l] * qs[h];
+        }
+        for (int l = 0; l < 16; l++) out[g * 16 + l] = acc[l] * ks[g * 16 + l];
+    }
+}
+}  // namespace scalar
+
+extern const Kernels kScalar;
+const Kernels kScalar = {"scalar", false, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan};
+}  // namespace mk

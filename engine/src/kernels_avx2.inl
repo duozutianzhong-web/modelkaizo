@@ -1,0 +1,168 @@
+// AVX2 kernels, compiled twice: plain AVX2 and with the 256-bit VNNI dot product.
+#define MK_AVX2 1
+#include "kernels.h"
+#include "vec.h"
+#include "kernels_float.inl"
+
+namespace mk { namespace MK_NS {
+
+using I = __m256i;
+static inline I dp(I acc, I u, I s) {  // u8 x i8; |u| <= 128 and |s| <= 127 keep the 16-bit step from saturating
+#ifdef MK_VNNI
+    return _mm256_dpbusd_avx_epi32(acc, u, s);
+#else
+    return _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_maddubs_epi16(u, s), _mm256_set1_epi16(1)));
+#endif
+}
+static inline I ld(const uint8_t* p) { return _mm256_loadu_si256((const I*)p); }
+static inline I four(const int8_t* q) { int32_t v; std::memcpy(&v, q, 4); return _mm256_set1_epi32(v); }
+static inline __m256 half8(const uint8_t* p) { return _mm256_cvtph_ps(_mm_loadu_si128((const __m128i*)p)); }
+static inline __m256 i8f(const uint8_t* p) { return _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i*)p))); }
+static inline __m256 u8f(const uint8_t* p) { return _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)p))); }
+
+#define EACH for (int i = 0; i < M; i++)
+
+// Each function covers eight of the group's sixteen rows; `o` is 0 or 8.
+template <int M> static void n4(const uint8_t* g, const GroupLayout& L, int nc, uint32_t lut, int o, const QInput* in, float* const* out) {
+    const I tab = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)kLut[lut])), nib = _mm256_set1_epi8(15);
+    __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    for (int s = 0; s < nc / kSuper; s++) {
+        __m256 sa[M]; EACH sa[i] = _mm256_setzero_ps();
+        for (int b = s * 8; b < s * 8 + 8; b++) {
+            I ia[M]; EACH ia[i] = _mm256_setzero_si256();
+            for (int c = b * 4; c < b * 4 + 4; c++) {
+                I v = ld(g + size_t(c) * 64 + o * 4);
+                I lo = _mm256_shuffle_epi8(tab, _mm256_and_si256(v, nib)), hi = _mm256_shuffle_epi8(tab, _mm256_and_si256(_mm256_srli_epi16(v, 4), nib));
+                I ml = _mm256_abs_epi8(lo), mh = _mm256_abs_epi8(hi);
+                EACH {
+                    ia[i] = dp(ia[i], ml, _mm256_sign_epi8(four(in[i].q + c * 8), lo));
+                    ia[i] = dp(ia[i], mh, _mm256_sign_epi8(four(in[i].q + c * 8 + 4), hi));
+                }
+            }
+            __m256 sc = i8f(g + L.scales + size_t(b) * kRows + o);
+            EACH sa[i] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(ia[i]), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b])), sa[i]);
+        }
+        __m256 d = half8(g + L.d + size_t(s) * 32 + o * 2);
+        if (lut == LUT_IQ3XXS) d = _mm256_mul_ps(d, _mm256_set1_ps(0.25f));
+        EACH acc[i] = _mm256_fmadd_ps(sa[i], d, acc[i]);
+    }
+    EACH _mm256_storeu_ps(out[i] + o, acc[i]);
+}
+
+template <int M> static void k5(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
+    const I nib = _mm256_set1_epi8(15), b4 = _mm256_set1_epi8(16);
+    __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    for (int s = 0; s < nc / kSuper; s++) {
+        __m256 sa[M], sm[M]; EACH sa[i] = sm[i] = _mm256_setzero_ps();
+        for (int b = s * 8; b < s * 8 + 8; b++) {
+            I ia[M]; EACH ia[i] = _mm256_setzero_si256();
+            I h = ld(g + L.extra + size_t(b) * 64 + o * 4);
+            for (int k = 0; k < 8; k++) {  // nibble vector k takes its fifth bit from bit k of h
+                I v = ld(g + size_t(b * 4 + k / 2) * 64 + o * 4);
+                I lo = _mm256_and_si256((k & 1) ? _mm256_srli_epi16(v, 4) : v, nib);
+                I hb = k <= 4 ? _mm256_sll_epi16(h, _mm_cvtsi32_si128(4 - k)) : _mm256_srl_epi16(h, _mm_cvtsi32_si128(k - 4));
+                lo = _mm256_or_si256(lo, _mm256_and_si256(hb, b4));
+                EACH ia[i] = dp(ia[i], lo, four(in[i].q + b * 32 + k * 4));
+            }
+            __m256 sc = u8f(g + L.scales + size_t(b) * kRows + o), mn = u8f(g + L.mins + size_t(b) * kRows + o);
+            EACH {
+                float xs = in[i].scale[b];
+                sa[i] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(ia[i]), _mm256_mul_ps(sc, _mm256_set1_ps(xs)), sa[i]);
+                sm[i] = _mm256_fmadd_ps(mn, _mm256_set1_ps(xs * float(in[i].sum16[2 * b] + in[i].sum16[2 * b + 1])), sm[i]);
+            }
+        }
+        __m256 d = half8(g + L.d + size_t(s) * 32 + o * 2), dm = half8(g + L.dmin + size_t(s) * 32 + o * 2);
+        EACH acc[i] = _mm256_fnmadd_ps(sm[i], dm, _mm256_fmadd_ps(sa[i], d, acc[i]));
+    }
+    EACH _mm256_storeu_ps(out[i] + o, acc[i]);
+}
+
+template <int M> static void k6(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
+    const I nib = _mm256_set1_epi8(15), h2 = _mm256_set1_epi8(0x30);
+    __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    for (int s = 0; s < nc / kSuper; s++) {
+        __m256 sa[M]; EACH sa[i] = _mm256_setzero_ps();
+        for (int b = s * 16; b < s * 16 + 16; b++) {
+            I v0 = ld(g + size_t(b) * 128 + o * 4), v1 = ld(g + size_t(b) * 128 + 64 + o * 4), h = ld(g + L.extra + size_t(b) * 64 + o * 4);
+            I w[4] = {
+                _mm256_or_si256(_mm256_and_si256(v0, nib), _mm256_and_si256(_mm256_slli_epi16(h, 4), h2)),
+                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(v0, 4), nib), _mm256_and_si256(_mm256_slli_epi16(h, 2), h2)),
+                _mm256_or_si256(_mm256_and_si256(v1, nib), _mm256_and_si256(h, h2)),
+                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(v1, 4), nib), _mm256_and_si256(_mm256_srli_epi16(h, 2), h2))};
+            __m256 sc = i8f(g + L.scales + size_t(b) * kRows + o);
+            EACH {
+                I a = _mm256_set1_epi32(-32 * in[i].sum16[b]);
+                for (int k = 0; k < 4; k++) a = dp(a, w[k], four(in[i].q + b * 16 + k * 4));
+                sa[i] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(a), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b / 2])), sa[i]);
+            }
+        }
+        __m256 d = half8(g + L.d + size_t(s) * 32 + o * 2);
+        EACH acc[i] = _mm256_fmadd_ps(sa[i], d, acc[i]);
+    }
+    EACH _mm256_storeu_ps(out[i] + o, acc[i]);
+}
+
+template <int M> static void b8(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
+    __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    for (int b = 0; b < nc / 32; b++) {
+        I ia[M]; EACH ia[i] = _mm256_setzero_si256();
+        for (int c = b * 8; c < b * 8 + 8; c++) {
+            I w = ld(g + size_t(c) * 64 + o * 4), mag = _mm256_abs_epi8(w);
+            EACH ia[i] = dp(ia[i], mag, _mm256_sign_epi8(four(in[i].q + c * 4), w));
+        }
+        __m256 sc = half8(g + L.scales + size_t(b) * 32 + o * 2);
+        EACH acc[i] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(ia[i]), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b])), acc[i]);
+    }
+    EACH _mm256_storeu_ps(out[i] + o, acc[i]);
+}
+
+template <int M> static void bf(const uint8_t* g, int nc, int o, const QInput* in, float* const* out) {
+    __m256 acc[M][4]; EACH for (auto& a : acc[i]) a = _mm256_setzero_ps();
+    for (int c = 0; c < nc; c += 4) for (int u = 0; u < 4; u++) {
+        __m256 w = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(g + size_t(c + u) * 32 + o * 2))), 16));
+        EACH acc[i][u] = _mm256_fmadd_ps(w, _mm256_set1_ps(in[i].x[c + u]), acc[i][u]);
+    }
+    EACH _mm256_storeu_ps(out[i] + o, _mm256_add_ps(_mm256_add_ps(acc[i][0], acc[i][1]), _mm256_add_ps(acc[i][2], acc[i][3])));
+}
+
+template <int M> static void group(const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
+    for (int o = 0; o < 16; o += 8) switch (m.fmt) {
+        case Fmt::N4: n4<M>(g, L, m.nc, m.lut, o, in, out); break;
+        case Fmt::K5: k5<M>(g, L, m.nc, o, in, out); break;
+        case Fmt::K6: k6<M>(g, L, m.nc, o, in, out); break;
+        case Fmt::B8: b8<M>(g, L, m.nc, o, in, out); break;
+        case Fmt::BF: bf<M>(g, m.nc, o, in, out); break;
+        case Fmt::X3: break;  // handled by the caller
+    }
+}
+static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
+    QMat m = m0; auto L = group_layout(m.fmt, m.nc); const size_t src = L.stride;
+    alignas(64) static thread_local uint8_t tmp[24576];
+    const bool x3 = m.fmt == Fmt::X3;
+    if (x3) { m.fmt = Fmt::N4; m.lut = LUT_IQ3XXS; L = group_layout(m.fmt, m.nc); }
+    for (int gi = g0; gi < g1; gi++) {
+        const uint8_t* g = m0.data + src * gi;
+        if (x3) { expand_x3_group(g, m.nc, tmp); g = tmp; }
+        for (int i = 0; i < n;) {
+            const int k = n - i >= 2 ? 2 : 1; float* o[2];
+            for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;
+            if (k == 2) group<2>(m, L, g, in + i, o); else group<1>(m, L, g, in + i, o);
+            i += k;
+        }
+    }
+}
+static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out) {
+    const I flip = _mm256_set1_epi8(-128), zero = _mm256_setzero_si256();
+    for (int g = 0; g < groups; g++) for (int o = 0; o < 16; o += 8) {
+        const uint8_t* k = keys + size_t(g) * dim * 16 + o * 4; I d[8]; for (int h = 0; h < nq; h++) d[h] = zero;
+        for (int c = 0; c < dim; c += 4) {
+            I v = _mm256_xor_si256(ld(k + size_t(c) * 16), flip), mag = _mm256_abs_epi8(v);
+            for (int h = 0; h < nq; h++) d[h] = dp(d[h], mag, _mm256_sign_epi8(four(q + h * dim + c), v));
+        }
+        __m256 a = _mm256_setzero_ps();
+        for (int h = 0; h < nq; h++) a = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_max_epi32(d[h], zero)), _mm256_set1_ps(qs[h]), a);
+        _mm256_storeu_ps(out + g * 16 + o, _mm256_mul_ps(a, _mm256_loadu_ps(ks + g * 16 + o)));
+    }
+}
+#undef EACH
+} }  // namespace mk

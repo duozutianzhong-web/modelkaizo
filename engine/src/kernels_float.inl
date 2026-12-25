@@ -1,0 +1,155 @@
+// Float kernels shared by every instruction set. Lengths are multiples of the vector width unless map1 is used.
+#include <algorithm>
+
+namespace mk { namespace MK_NS {
+
+static float sum_sq(const float* x, int n) {
+    V a = V::set(0), b = a; int i = 0;
+    for (; i + 2 * V::W <= n; i += 2 * V::W) { V p = V::load(x + i), q = V::load(x + i + V::W); a = fma(p, p, a); b = fma(q, q, b); }
+    float s = (a + b).sum(); for (; i < n; i++) s += x[i] * x[i]; return s;
+}
+static void rms_norm(const float* x, const float* w, int n, float eps, float* out) {
+    V s = V::set(1.0f / std::sqrt(sum_sq(x, n) / n + eps));
+    for (int i = 0; i < n; i += V::W) (V::load(x + i) * s * V::load(w + i)).store(out + i);
+}
+static void l2_norm(const float* x, int n, float eps, float scale, float* out) {
+    V s = V::set(scale / std::sqrt(sum_sq(x, n) + eps));
+    for (int i = 0; i < n; i += V::W) (V::load(x + i) * s).store(out + i);
+}
+static void silu(float* x, int n) { map1(x, x, n, [](V a, int) { return a * vsigmoid(a); }); }
+static void silu_mul(float* g, const float* u, int n) {
+    for (int i = 0; i < n; i += V::W) { V a = V::load(g + i); (a * vsigmoid(a) * V::load(u + i)).store(g + i); }
+}
+static void sigmoid_mul(float* x, const float* g, int n) {
+    for (int i = 0; i < n; i += V::W) (V::load(x + i) * vsigmoid(V::load(g + i))).store(x + i);
+}
+static void softmax(float* x, int n) {
+    float m = x[0]; for (int i = 1; i < n; i++) m = std::max(m, x[i]);
+    V vm = V::set(m); map1(x, x, n, [vm](V a, int) { return vexp(a - vm); });
+    V a = V::set(0); int i = 0; for (; i + V::W <= n; i += V::W) a = a + V::load(x + i);
+    float s = a.sum(); for (; i < n; i++) s += x[i];
+    V r = V::set(1.0f / s); map1(x, x, n, [r](V v, int) { return v * r; });
+}
+static void add_scaled(float* y, const float* x, float a, int n) {
+    V va = V::set(a); for (int i = 0; i < n; i += V::W) fma(V::load(x + i), va, V::load(y + i)).store(y + i);
+}
+static void gate_mean(const float* xn, const float* g, int streams, int n, float* out) {
+    V r = V::set(1.0f / streams);
+    for (int i = 0; i < n; i += V::W) {
+        V a = V::set(0);
+        for (int s = 0; s < streams; s++) a = fma(V::load(xn + s * n + i), vsigmoid(V::load(g + s * n + i)), a);
+        (a * r).store(out + i);
+    }
+}
+static void conv4_silu(const float* const h[4], const float* const w[4], int n, float* out) {
+    for (int i = 0; i < n; i += V::W) {
+        V a = V::load(h[0] + i) * V::load(w[0] + i);
+        for (int k = 1; k < 4; k++) a = fma(V::load(h[k] + i), V::load(w[k] + i), a);
+        (a * vsigmoid(a)).store(out + i);
+    }
+}
+static float dot(const float* a, const float* b, int n) {
+    V s = V::set(0); for (int i = 0; i < n; i += V::W) s = fma(V::load(a + i), V::load(b + i), s); return s.sum();
+}
+
+static void gdn(const GdnHead& a) {
+    const int dk = a.dk, dv = a.dv, n = a.n;
+    float *A = a.tmp, *B = a.tmp + size_t(n) * dv;  // k_i^T S and q_i^T S
+    std::memset(a.tmp, 0, size_t(2) * n * dv * sizeof(float));
+    const V dec = V::set(a.pend_decay);
+    for (int r = 0; r < dk; r += 4) {
+        float* s = a.S + size_t(r) * dv;
+        if (a.pend || a.pend_decay != 1.0f) {
+            for (int u = 0; u < 4; u++) {
+                float* row = s + u * dv;
+                for (int j = 0; j < dv; j += 4 * V::W) {
+                    V x[4]; for (int l = 0; l < 4; l++) x[l] = V::load(row + j + l * V::W) * dec;
+                    for (int p = 0; p < a.pend; p++) {
+                        V c = V::set(a.pend_coef[p] * a.pend_k[p * dk + r + u]); const float* d = a.pend_d + p * dv + j;
+                        for (int l = 0; l < 4; l++) x[l] = fma(c, V::load(d + l * V::W), x[l]);
+                    }
+                    for (int l = 0; l < 4; l++) x[l].store(row + j + l * V::W);
+                }
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            const float *k = a.k + i * dk + r, *q = a.q + i * dk + r; float *pa = A + i * dv, *pb = B + i * dv;
+            V k0 = V::set(k[0]), k1 = V::set(k[1]), k2 = V::set(k[2]), k3 = V::set(k[3]);
+            V q0 = V::set(q[0]), q1 = V::set(q[1]), q2 = V::set(q[2]), q3 = V::set(q[3]);
+            for (int j = 0; j < dv; j += V::W) {
+                V s0 = V::load(s + j), s1 = V::load(s + dv + j), s2 = V::load(s + 2 * dv + j), s3 = V::load(s + 3 * dv + j);
+                fma(k3, s3, fma(k2, s2, fma(k1, s1, fma(k0, s0, V::load(pa + j))))).store(pa + j);
+                fma(q3, s3, fma(q2, s2, fma(q1, s1, fma(q0, s0, V::load(pb + j))))).store(pb + j);
+            }
+        }
+    }
+    // The tokens of this call see each other through the low-rank terms only.
+    float e = 1;  // product of the decays of tokens 0..i-1
+    for (int i = 0; i < n; i++) {
+        float *mem = A + i * dv, *o = B + i * dv, *d = a.delta + i * dv;
+        const float di = a.decay[i];
+        V m = V::set(e * di); for (int j = 0; j < dv; j += V::W) { (V::load(mem + j) * m).store(mem + j); (V::load(o + j) * m).store(o + j); }
+        float c = di;  // decay accumulated since token t wrote its update
+        for (int t = i - 1; t >= 0; t--) {
+            add_scaled(mem, a.delta + t * dv, c * dot(a.k + i * dk, a.k + t * dk, dk), dv);
+            add_scaled(o, a.delta + t * dv, c * dot(a.q + i * dk, a.k + t * dk, dk), dv);
+            c *= a.decay[t];
+        }
+        V b = V::set(a.beta[i]), qk = V::set(dot(a.q + i * dk, a.k + i * dk, dk));
+        for (int j = 0; j < dv; j += V::W) {
+            V x = (V::load(a.v + i * dv + j) - V::load(mem + j)) * b;
+            x.store(d + j); fma(qk, x, V::load(o + j)).store(a.out + i * dv + j);
+        }
+        e *= di;
+    }
+}
+
+static void kv_scores(const float* q, int nq, int dim, const int8_t* k, float ks, const float* cs, const float* sn, int rot, float* out) {
+    alignas(64) float t[1024];
+    V s = V::set(ks);
+    for (int i = 0; i < rot; i += V::W) {
+        V a = V::i8(k + i) * s, b = V::i8(k + rot + i) * s, c = V::load(cs + i), d = V::load(sn + i);
+        (a * c - b * d).store(t + i); fma(b, c, a * d).store(t + rot + i);
+    }
+    for (int i = 2 * rot; i < dim; i += V::W) (V::i8(k + i) * s).store(t + i);
+    for (int h = 0; h < nq; h++) {
+        const float* p = q + h * dim; V a[4]; for (V& x : a) x = V::set(0);
+        for (int i = 0; i < dim; i += 4 * V::W) for (int l = 0; l < 4; l++) a[l] = fma(V::load(p + i + l * V::W), V::load(t + i + l * V::W), a[l]);
+        out[h] = (a[0] + a[1] + (a[2] + a[3])).sum();
+    }
+}
+static void kv_accum(const int8_t* const* v, const float* vs, int nt, const float* p, size_t ldp, int nq, int dim, float* out) {
+    alignas(64) float t[4][1024];
+    for (int b = 0; b < nt; b += 4) {
+        int m = std::min(4, nt - b);
+        for (int u = 0; u < 4; u++) {
+            if (u >= m) { std::memset(t[u], 0, dim * sizeof(float)); continue; }
+            V s = V::set(vs[b + u]); for (int i = 0; i < dim; i += V::W) (V::i8(v[b + u] + i) * s).store(t[u] + i);
+        }
+        for (int h = 0; h < nq; h++) {
+            V w[4]; for (int u = 0; u < 4; u++) w[u] = V::set(u < m ? p[h * ldp + b + u] : 0.0f);
+            float* o = out + h * dim;
+            for (int i = 0; i < dim; i += V::W)
+                fma(w[3], V::load(t[3] + i), fma(w[2], V::load(t[2] + i), fma(w[1], V::load(t[1] + i), fma(w[0], V::load(t[0] + i), V::load(o + i))))).store(o + i);
+        }
+    }
+}
+static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale, int32_t* sum16) {
+    for (int b = 0; b < nc / 32; b++) {
+        const float* p = x + b * 32;
+        V m = V::set(0); for (int i = 0; i < 32; i += V::W) { V a = V::load(p + i); m = vmax(m, vmax(a, V::set(0) - a)); }
+        float mx = m.hmax(), inv = mx > 0 ? 127.0f / mx : 0.0f; scale[b] = mx / 127.0f;
+        float t[32]; V vi = V::set(inv); for (int i = 0; i < 32; i += V::W) rnd(V::load(p + i) * vi).store(t + i);
+        for (int i = 0; i < 32; i++) q[b * 32 + i] = (int8_t)t[i];
+        for (int h = 0; h < 2; h++) {
+            const int8_t* s = q + b * 32 + h * 16; int8_t* d = qp + b * 32 + h * 16; int sum = 0;
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { d[4 * i + j] = s[4 * j + i]; sum += s[4 * i + j]; }
+            sum16[b * 2 + h] = sum;
+        }
+    }
+}
+
+} }  // namespace mk::MK_NS
+
+#define MK_FLOAT_KERNELS MK_NS::rms_norm, MK_NS::l2_norm, MK_NS::silu, MK_NS::silu_mul, MK_NS::sigmoid_mul, MK_NS::softmax, \
+    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::kv_scores, MK_NS::kv_accum

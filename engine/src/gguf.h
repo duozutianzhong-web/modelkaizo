@@ -1,0 +1,61 @@
+// Reader for (possibly split) GGUF files.
+#pragma once
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "platform.h"
+
+namespace mk {
+
+enum GType : uint32_t {
+    G_F32 = 0, G_F16 = 1, G_Q8_0 = 8, G_Q4_K = 12, G_Q5_K = 13, G_Q6_K = 14,
+    G_IQ3_XXS = 18, G_IQ4_NL = 20, G_IQ3_S = 21, G_IQ4_XS = 23, G_BF16 = 30,
+};
+const char* gtype_name(uint32_t t);
+struct GTypeInfo { int block; int bytes; };  // block = weights per block
+GTypeInfo gtype_info(uint32_t t);            // throws on types the engine does not read
+
+struct GValue {
+    int64_t i = 0;
+    double f = 0;
+    std::string s;
+    std::vector<int64_t> ai;
+    std::vector<double> af;
+    std::vector<std::string> as;
+};
+
+struct GTensor {
+    std::string name;
+    std::vector<uint64_t> ne;  // ne[0] is the contiguous (input) dimension
+    uint32_t type = 0;
+    int file = 0;
+    uint64_t offset = 0;  // absolute
+    uint64_t row_bytes() const { auto t = gtype_info(type); return ne[0] / t.block * t.bytes; }
+    uint64_t rows() const { uint64_t r = 1; for (size_t k = 1; k < ne.size(); k++) r *= ne[k]; return r; }
+    uint64_t bytes() const { return row_bytes() * rows(); }
+};
+
+class Gguf {
+public:
+    explicit Gguf(const std::vector<std::string>& paths);
+    const GTensor* find(const std::string& name) const;
+    const GTensor& get(const std::string& name) const;
+    bool has(const std::string& key) const { return kv.count(key) != 0; }
+    const GValue& meta(const std::string& key) const;
+    // Dequantises rows [r0, r0+n) to float.
+    void read_rows_f32(const GTensor& t, uint64_t r0, uint64_t n, float* out) const;
+    std::vector<float> read_f32(const GTensor& t) const;
+
+    std::vector<std::unique_ptr<File>> files;
+    std::map<std::string, GValue> kv;
+    std::map<std::string, GTensor> tensors;
+};
+
+float half_to_float(uint16_t h);
+uint16_t float_to_half(float f);
+// Scalar decoding that defines the correct value of every supported format.
+void dequant_row(uint32_t type, const uint8_t* src, float* dst, int64_t n);
+
+}  // namespace mk

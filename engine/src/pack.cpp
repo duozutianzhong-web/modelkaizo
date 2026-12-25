@@ -1,0 +1,135 @@
+#include "pack.h"
+
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <stdexcept>
+
+#include "threadpool.h"
+
+namespace mk {
+namespace {
+constexpr char kMagic[8] = {'M', 'K', 'P', 'A', 'C', 'K', '0', '1'};
+
+struct Out {
+    std::string b;
+    template <class T> void pod(const T& v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
+    void str(const std::string& s) { pod<uint64_t>(s.size()); b += s; }
+};
+struct In {
+    const std::string& b; size_t p = 0;
+    void need(uint64_t n) { if (n > b.size() - p) throw std::runtime_error("damaged model file"); }
+    template <class T> T pod() { need(sizeof(T)); T v; std::memcpy(&v, b.data() + p, sizeof v); p += sizeof v; return v; }
+    std::string str() { auto n = pod<uint64_t>(); need(n); std::string s = b.substr(p, n); p += n; return s; }
+};
+
+std::string save(const PackDir& d) {
+    Out o;
+    o.pod<uint64_t>(d.ints.size()); for (auto& [k, v] : d.ints) { o.str(k); o.pod<uint64_t>(v.size()); for (auto x : v) o.pod(x); }
+    o.pod<uint64_t>(d.reals.size()); for (auto& [k, v] : d.reals) { o.str(k); o.pod(v); }
+    for (auto* l : {&d.tokens, &d.merges}) { o.pod<uint64_t>(l->size()); for (auto& s : *l) o.str(s); }
+    o.pod<uint64_t>(d.token_types.size()); for (auto x : d.token_types) o.pod(x);
+    o.pod<uint64_t>(d.mats.size()); for (auto& [k, v] : d.mats) { o.str(k); o.pod(v); }
+    o.pod<uint64_t>(d.vecs.size()); for (auto& [k, v] : d.vecs) { o.str(k); o.pod(v); }
+    o.pod<uint64_t>(d.experts.size()); for (auto& e : d.experts) o.pod(e);
+    o.pod(d.expert_bytes); o.pod(d.embed); o.pod(d.ngram); o.str(d.ngram_file);
+    return o.b;
+}
+}  // namespace
+
+int64_t PackDir::i(const std::string& k) const {
+    auto it = ints.find(k); if (it == ints.end() || it->second.empty()) throw std::runtime_error("model file lacks " + k); return it->second[0];
+}
+
+PackDir read_pack_dir(const File& f) {
+    char h[24]; f.read_at(h, 24, 0);
+    if (std::memcmp(h, kMagic, 8)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
+    uint64_t off, len; std::memcpy(&off, h + 8, 8); std::memcpy(&len, h + 16, 8);
+    if (off > f.size() || len > f.size() - off) throw std::runtime_error("incomplete model file (was packing interrupted?): " + f.path());
+    std::string b(len, 0); f.read_at(b.data(), len, off);
+    In r{b}; PackDir d;
+    for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); auto& v = d.ints[k]; for (auto m = r.pod<uint64_t>(); m--;) v.push_back(r.pod<int64_t>()); }
+    for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.reals[k] = r.pod<double>(); }
+    for (auto* l : {&d.tokens, &d.merges}) for (auto n = r.pod<uint64_t>(); n--;) l->push_back(r.str());
+    for (auto n = r.pod<uint64_t>(); n--;) d.token_types.push_back(r.pod<int64_t>());
+    for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.mats[k] = r.pod<PackMat>(); }
+    for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.vecs[k] = r.pod<PackVec>(); }
+    for (auto n = r.pod<uint64_t>(); n--;) d.experts.push_back(r.pod<PackExperts>());
+    d.expert_bytes = r.pod<uint64_t>(); d.embed = r.pod<PackRows>(); d.ngram = r.pod<PackRows>(); d.ngram_file = r.str();
+    return d;
+}
+
+void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads) {
+    Gguf g(paths); PackDir d; ThreadPool pool(threads);
+    const std::string arch = g.meta("general.architecture").s;
+    if (arch != "qwen4exp") throw std::runtime_error("unsupported architecture: " + arch);
+    for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
+        std::string s = k.substr(arch.size() + 1);
+        if (!v.ai.empty()) d.ints[s] = v.ai; else if (v.af.empty() && v.as.empty() && v.s.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
+    }
+    d.tokens = g.meta("tokenizer.ggml.tokens").as; d.token_types = g.meta("tokenizer.ggml.token_type").ai; d.merges = g.meta("tokenizer.ggml.merges").as;
+    d.ints["eos"] = {g.meta("tokenizer.ggml.eos_token_id").i};
+    const int layers = int(d.i("block_count") - (d.ints.count("nextn_predict_layers") ? d.i("nextn_predict_layers") : 0));
+    d.ints["layers"] = {layers};
+
+    File out; out.create(out_path); uint64_t pos = kPage;
+    auto pack_mat = [&](const GTensor& t, uint64_t first_row, int rows, uint8_t* dst) {
+        const int nc = (int)t.ne[0]; auto c = choose_format(t.type); const size_t st = group_layout(c.fmt, nc).stride, rb = t.row_bytes();
+        std::vector<uint8_t> raw(rb * rows); g.files[t.file]->read_at(raw.data(), raw.size(), t.offset + first_row * rb);
+        for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw.data() + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st);
+    };
+    auto desc = [&](const GTensor& t, int rows) {
+        auto c = choose_format(t.type); PackMat m{}; m.fmt = c.fmt; m.lut = c.lut; m.nc = (int)t.ne[0]; m.rows = rows; m.nr = (int)align_up(rows, kRows);
+        m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
+    };
+
+    const std::string skip = "blk." + std::to_string(layers) + ".";  // the multi-token-prediction block
+    for (auto& [name, t] : g.tensors) {
+        if (name.rfind(skip, 0) == 0 || name.find("_exps.") != std::string::npos) continue;
+        if (name == "per_layer_token_embd.weight") {
+            d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
+            d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
+        }
+        pos = align_up(pos, kPage);
+        if (name == "token_embd.weight") {
+            d.embed = {t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
+            std::vector<uint8_t> b(64 << 20);
+            for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
+            pos += t.bytes(); continue;
+        }
+        const bool small = t.ne.size() == 1 || name.find("conv1d") != std::string::npos;
+        if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
+        PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
+        pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
+        out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
+    }
+    std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
+
+    const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
+    const int ne = (int)d.i("expert_count"); d.experts.resize(layers);
+    for (int l = 0; l < layers; l++) {
+        const GTensor* t[3]; uint64_t sz = 0; auto& E = d.experts[l];
+        for (int p = 0; p < 3; p++) {
+            t[p] = &g.get("blk." + std::to_string(l) + "." + parts[p] + ".weight");
+            E.part[p] = desc(*t[p], (int)t[p]->ne[1]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
+        }
+        sz = align_up(sz, kPage);
+        if (d.expert_bytes && d.expert_bytes != sz) throw std::runtime_error("experts differ in size between layers");
+        d.expert_bytes = sz; pos = align_up(pos, kPage); E.off = pos;
+        pool.dynamic(ne, 4, [&](int a, int e) {
+            Buffer b(sz);
+            for (int x = a; x < e; x++) {
+                for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1], (int)t[p]->ne[1], b.p + E.part[p].off);
+                out.write_at(b.p, sz, E.off + uint64_t(x) * sz);
+            }
+        });
+        pos += sz * ne;
+        std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, layers, pos / 1e9); std::fflush(stdout);
+    }
+    std::string dir = save(d); pos = align_up(pos, kPage); out.write_at(dir.data(), dir.size(), pos); out.sync();
+    uint64_t len = dir.size(); char h[24]; std::memcpy(h, kMagic, 8); std::memcpy(h + 8, &pos, 8); std::memcpy(h + 16, &len, 8);
+    out.write_at(h, 24, 0); out.sync();  // the header goes last, so an interrupted run is never mistaken for a model
+    std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), (pos + len) / 1e9, d.expert_bytes / 1e6);
+}
+
+}  // namespace mk

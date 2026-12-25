@@ -1,0 +1,50 @@
+// Fork-join pool. Workers spin briefly between regions, then sleep.
+#pragma once
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <type_traits>
+#include <vector>
+
+namespace mk {
+
+class ThreadPool {
+public:
+    explicit ThreadPool(int n);
+    ~ThreadPool();
+    int size() const { return n_; }
+    // Runs f(thread_index) on every thread, including the caller.
+    template <class F> void run(F&& f) {
+        using Fn = std::remove_reference_t<F>;
+        dispatch([](void* p, int t) { (*static_cast<Fn*>(p))(t); }, const_cast<void*>(static_cast<const void*>(&f)));
+    }
+    // Splits [0, n) into contiguous, near-equal ranges: f(begin, end).
+    template <class F> void split(int n, F&& f) {
+        if (n <= 1) { if (n) f(0, 1); return; }
+        run([&](int t) { int a = int(int64_t(n) * t / n_), b = int(int64_t(n) * (t + 1) / n_); if (a < b) f(a, b); });
+    }
+    // Hands out chunks of `grain` items on demand: f(begin, end).
+    template <class F> void dynamic(int n, int grain, F&& f) {
+        if (n <= grain) { if (n) f(0, n); return; }
+        std::atomic<int> next{0};
+        run([&](int) { for (int a; (a = next.fetch_add(grain, std::memory_order_relaxed)) < n;) f(a, a + grain < n ? a + grain : n); });
+    }
+
+private:
+    using Raw = void (*)(void*, int);
+    void dispatch(Raw fn, void* arg);
+    void worker(int t);
+    int n_;
+    std::vector<std::thread> th_;
+    Raw fn_ = nullptr;
+    void* arg_ = nullptr;
+    alignas(64) std::atomic<uint32_t> epoch_{0};
+    alignas(64) std::atomic<int> left_{0};
+    alignas(64) std::atomic<int> sleeping_{0};
+    std::atomic<bool> stop_{false};
+    std::mutex m_;
+    std::condition_variable cv_;
+};
+
+}  // namespace mk

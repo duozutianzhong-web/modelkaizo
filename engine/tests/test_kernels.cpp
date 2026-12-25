@@ -1,0 +1,121 @@
+// Every layout and instruction set against plain decoding of the same random GGUF blocks.
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <random>
+
+#include "kernels.h"
+
+using namespace mk;
+static int failures = 0;
+static void check(bool ok, const char* what, const char* isa, double err) {
+    if (!ok) failures++;
+    std::printf("%-4s %-22s %-8s err=%.3g\n", ok ? "ok" : "FAIL", what, isa, err);
+}
+static std::mt19937 rng(7);
+static float nrm() { static std::normal_distribution<float> d; return d(rng); }
+
+int main() {
+    const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q5_K, G_Q6_K, G_Q8_0, G_BF16};
+    const int nr = 40, nc = 512, n = 7;  // 40 rows: the last group is half padding
+    for (uint32_t t : types) {
+        auto ti = gtype_info(t); size_t rb = size_t(nc / ti.block) * ti.bytes;
+        std::vector<uint8_t> raw(rb * nr); for (auto& b : raw) b = (uint8_t)rng();
+        auto half_at = [&](size_t off, float v) { uint16_t h = float_to_half(v); std::memcpy(&raw[off], &h, 2); };
+        for (int r = 0; r < nr; r++) for (int b = 0; b < nc / ti.block; b++) {
+            size_t o = r * rb + size_t(b) * ti.bytes; float v = 0.001f + 0.01f * std::fabs(nrm());
+            if (t == G_BF16) { float f = nrm(); std::memcpy(&raw[o], (char*)&f + 2, 2); }
+            else if (t == G_Q6_K) half_at(o + 208, v);
+            else half_at(o, v);
+            if (t == G_Q5_K) half_at(o + 2, v * 3);
+            if (t == G_Q8_0) for (int i = 2; i < 34; i++) if (raw[o + i] == 128) raw[o + i] = 0;
+        }
+        std::vector<float> ref(size_t(nr) * nc);
+        for (int r = 0; r < nr; r++) dequant_row(t, &raw[r * rb], &ref[size_t(r) * nc], nc);
+
+        auto ch = choose_format(t); QMat m; m.fmt = ch.fmt; m.lut = ch.lut; m.nr = 48; m.nc = nc;
+        Buffer packed(qmat_bytes(ch.fmt, nr, nc)); m.data = packed.p; size_t st = group_layout(ch.fmt, nc).stride;
+        for (int g = 0; g < 3; g++) pack_group(t, &raw[g * 16 * rb], rb, std::min(16, nr - g * 16), nc, packed.p + st * g);
+        std::vector<float> dec(size_t(16) * nc); double e = 0;
+        for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++)
+            e = std::max(e, (double)std::fabs(dec[r * nc + c] - (g * 16 + r < nr ? ref[size_t(g * 16 + r) * nc + c] : 0))); }
+        check(e < 1e-6, "repack is lossless", gtype_name(t), e);
+
+        std::vector<QMat> mats{m}; Buffer ex;
+        if (ch.fmt == Fmt::X3) {
+            QMat x = m; x.fmt = Fmt::N4; ex.reset(qmat_bytes(Fmt::N4, nr, nc)); x.data = ex.p;
+            for (int g = 0; g < 3; g++) expand_x3_group(packed.p + st * g, nc, ex.p + group_layout(Fmt::N4, nc).stride * g);
+            mats.push_back(x);
+        }
+        std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm();
+        for (auto* K : supported_kernels()) for (auto& mm : mats) {
+            std::vector<int8_t> q(x.size()), qp(x.size()); std::vector<float> sc(x.size() / 32); std::vector<int32_t> su(x.size() / 16);
+            std::vector<QInput> in(n);
+            for (int i = 0; i < n; i++) {
+                K->quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]);
+                in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]};
+            }
+            std::vector<float> out(size_t(n) * 48); K->matmul(mm, in.data(), n, out.data(), 48, 0, 3);
+            double err = 0, mag = 0;
+            for (int i = 0; i < n; i++) for (int r = 0; r < 48; r++) {
+                double want = 0;  // exact product with the quantised input, so only float rounding may differ
+                if (r < nr) for (int c = 0; c < nc; c++) want += (double)ref[size_t(r) * nc + c] * (mm.fmt == Fmt::BF ? x[i * nc + c] : q[i * nc + c] * sc[(i * nc + c) / 32]);
+                err = std::max(err, std::fabs(want - out[i * 48 + r])); mag = std::max(mag, std::fabs(want));
+            }
+            std::string w = std::string("matmul ") + gtype_name(t) + (&mm != &mats[0] ? " expanded" : "");
+            check(err < 2e-6 * mag + 1e-6, w.c_str(), K->name, err / mag);
+        }
+    }
+
+    // Gated delta rule: batched with deferred updates vs. the token-by-token definition.
+    const int dk = 128, dv = 128, T = 11;
+    std::vector<float> k(T * dk), q(T * dk), v(T * dv), be(T), de(T), S0(dk * dv);
+    for (auto& a : S0) a = nrm();
+    for (int t = 0; t < T; t++) {
+        for (int j = 0; j < dk; j++) { k[t * dk + j] = nrm() / 11; q[t * dk + j] = nrm() / 120; }
+        for (int j = 0; j < dv; j++) v[t * dv + j] = nrm();
+        be[t] = 0.1f + 0.08f * t; de[t] = 1 - 0.03f * t;
+    }
+    std::vector<double> S(S0.begin(), S0.end()), want(T * dv);
+    for (int t = 0; t < T; t++) for (int j = 0; j < dv; j++) {
+        double mem = 0; for (int r = 0; r < dk; r++) { S[r * dv + j] *= de[t]; mem += S[r * dv + j] * k[t * dk + r]; }
+        double d = (v[t * dv + j] - mem) * be[t], o = 0;
+        for (int r = 0; r < dk; r++) { S[r * dv + j] += k[t * dk + r] * d; o += S[r * dv + j] * q[t * dk + r]; }
+        want[t * dv + j] = o;
+    }
+    for (auto* K : supported_kernels()) {
+        std::vector<float> St(S0), out(T * dv), del(T * dv), tmp(2 * T * dv), pk, pd, pc; float pdec = 1;
+        int at = 0;
+        for (int step : {1, 4, 6}) {
+            GdnHead a; a.S = St.data(); a.dk = dk; a.dv = dv; a.pend = (int)pc.size(); a.pend_decay = pdec; a.pend_coef = pc.data(); a.pend_k = pk.data(); a.pend_d = pd.data();
+            a.n = step; a.k = &k[at * dk]; a.q = &q[at * dk]; a.v = &v[at * dv]; a.beta = &be[at]; a.decay = &de[at]; a.delta = &del[at * dv]; a.out = &out[at * dv]; a.tmp = tmp.data();
+            K->gdn(a);
+            pk.assign(&k[at * dk], &k[at * dk] + step * dk); pd.assign(&del[at * dv], &del[at * dv] + step * dv); pc.assign(step, 1); pdec = 1;
+            for (int t = step - 1; t >= 0; t--) { pc[t] = pdec; pdec *= de[at + t]; }
+            at += step;
+        }
+        double e = 0; for (int i = 0; i < T * dv; i++) e = std::max(e, std::fabs(out[i] - want[i]));
+        check(e < 1e-5, "gated delta rule", K->name, e);
+    }
+
+    // Attention over stored int8 keys/values, and the block index.
+    for (auto* K : supported_kernels()) {
+        const int dim = 256, nq = 8, rot = 32, nt = 6; std::vector<float> Q(nq * dim), cs(rot), sn(rot), p(nq * nt), vs(nt), o(nq * dim), got(nq); std::vector<int8_t> kv(nt * dim);
+        for (auto& a : Q) a = nrm(); for (auto& a : kv) a = (int8_t)(rng() % 255 - 127); for (auto& a : p) a = std::fabs(nrm()); for (auto& a : vs) a = 0.01f * std::fabs(nrm());
+        for (int i = 0; i < rot; i++) { float a = nrm(); cs[i] = std::cos(a); sn[i] = std::sin(a); }
+        K->kv_scores(Q.data(), nq, dim, kv.data(), 0.02f, cs.data(), sn.data(), rot, got.data()); double e = 0;
+        for (int h = 0; h < nq; h++) { double w = 0; for (int i = 0; i < dim; i++) { double x = kv[i] * 0.02; if (i < rot) x = x * cs[i] - kv[i + rot] * 0.02 * sn[i]; else if (i < 2 * rot) x = x * cs[i - rot] + kv[i - rot] * 0.02 * sn[i - rot]; w += x * Q[h * dim + i]; } e = std::max(e, std::fabs(w - got[h])); }
+        check(e < 1e-3, "attention scores", K->name, e);
+        const int8_t* vp[nt]; for (int i = 0; i < nt; i++) vp[i] = &kv[i * dim];
+        K->kv_accum(vp, vs.data(), nt, p.data(), nt, nq, dim, o.data()); e = 0;
+        for (int h = 0; h < nq; h++) for (int i = 0; i < dim; i++) { double w = 0; for (int t = 0; t < nt; t++) w += p[h * nt + t] * vs[t] * kv[t * dim + i]; e = std::max(e, std::fabs(w - o[h * dim + i])); }
+        check(e < 1e-4, "attention values", K->name, e);
+        std::vector<uint8_t> keys(3 * 16 * 128); std::vector<int8_t> qi(4 * 128); std::vector<float> ks(48, 0.5f), sc(48); float qs[4] = {.1f, .2f, .3f, .4f};
+        for (auto& a : keys) a = (uint8_t)(1 + rng() % 255); for (auto& a : qi) a = (int8_t)(rng() % 255 - 127);
+        K->index_scan(qi.data(), qs, 4, 128, keys.data(), ks.data(), 3, sc.data()); e = 0;
+        for (int b = 0; b < 48; b++) { double w = 0; for (int h = 0; h < 4; h++) { int d = 0; for (int c = 0; c < 128; c++) d += (keys[(b / 16) * 2048 + (c / 4) * 64 + (b % 16) * 4 + c % 4] - 128) * qi[h * 128 + c]; if (d > 0) w += d * (double)qs[h]; } e = std::max(e, std::fabs(w * 0.5 - sc[b]) / (1 + w)); }
+        check(e < 1e-5, "block index scan", K->name, e);
+    }
+    std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
+    return failures != 0;
+}
