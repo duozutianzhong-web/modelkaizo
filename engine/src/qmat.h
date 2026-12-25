@@ -30,7 +30,8 @@ struct QMat {
     Fmt fmt = Fmt::BF;
     uint32_t lut = 0;
     int nr = 0;  // rows including zero padding up to a multiple of 16
-    int nc = 0;
+    int nc = 0;  // inputs, for quantised layouts including zero padding up to a multiple of 256
+    int pad = 0;  // how many of them are padding
     const uint8_t* data = nullptr;
     int groups() const { return nr / kRows; }
 };

@@ -1,0 +1,49 @@
+// The common transformer: attention over all earlier tokens (or a sliding window) followed by a feed-forward part or a
+// mixture of experts. Which of the variations a model uses is read from its file.
+#pragma once
+#include "model.h"
+
+namespace mk {
+
+struct TransformerState : State {
+    std::vector<Buffer> k, v;      // by layer: [kv head][ring][head_dim] half floats; the slot of a token is its position modulo the ring
+    std::vector<int64_t> ring;
+    File file; int64_t stored = 0;  // the same on disk, one record per token; tokens before `stored` are there
+    int64_t last_saves[2] = {0, 0};
+};
+
+class Transformer : public Model {
+public:
+    explicit Transformer(const Options& o);
+    static const std::vector<std::string>& architectures();
+    std::unique_ptr<State> new_state(const std::string& kv_path) override;
+    uint64_t state_bytes() const override;
+    void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
+    void accept(State& s, int n) override;
+    void save(State& s, const std::string& file) override;
+    void load(State& s, const std::string& file) override;
+
+private:
+    struct Layer {
+        QMat q, k, v, qkv, o, gate, up, down; MoeLayer moe;
+        const float *an, *pan, *fn, *pfn;                 // norms before and after attention and feed-forward; null = none
+        const float *qn, *kn, *qb, *kb, *vb, *ob, *qkvb;  // norms and biases of queries, keys, values, output
+        int kv_heads; bool full_norm, local, rotate, experts;
+    };
+    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP };
+    int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
+    int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }
+    void rotate(float* x, const float* cs, const float* sn) const;
+    void attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
+    void feed_forward(const Layer& L, const float* x, int n, float* y);
+    void records(TransformerState& s, int64_t a, int64_t b, bool write);
+
+    int dim_, layers_, heads_, hd_, ff_, rot_; bool pairs_, gelu_; float eps_;
+    float embed_scale_ = 1, residual_scale_ = 1, logit_scale_ = 1, attn_scale_, attn_cap_ = 0, final_cap_ = 0, rope_mag_ = 1;
+    int64_t window_ = 0, capacity_; uint64_t record_ = 0;
+    std::vector<double> freq_, freq_local_;
+    std::vector<float> angles_;  // of the tokens under way: [local][token][cos, sin]
+    std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{};
+};
+
+}  // namespace mk

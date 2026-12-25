@@ -10,7 +10,7 @@
 namespace mk {
 
 enum GType : uint32_t {
-    G_F32 = 0, G_F16 = 1, G_Q8_0 = 8, G_Q4_K = 12, G_Q5_K = 13, G_Q6_K = 14,
+    G_F32 = 0, G_F16 = 1, G_Q4_0 = 2, G_Q5_0 = 6, G_Q8_0 = 8, G_Q3_K = 11, G_Q4_K = 12, G_Q5_K = 13, G_Q6_K = 14,
     G_IQ3_XXS = 18, G_IQ4_NL = 20, G_IQ3_S = 21, G_IQ4_XS = 23, G_BF16 = 30,
 };
 const char* gtype_name(uint32_t t);
@@ -55,6 +55,8 @@ public:
 
 float half_to_float(uint16_t h);
 uint16_t float_to_half(float f);
+int q3k_scale(const uint8_t* block, int sixteen);  // the pieces of a Q3_K block of 256 weights
+int q3k_code(const uint8_t* block, int i);
 // Scalar decoding that defines the correct value of every supported format.
 void dequant_row(uint32_t type, const uint8_t* src, float* dst, int64_t n);
 

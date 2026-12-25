@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+
+#include "gguf.h"
 #if defined(MK_AVX512) || defined(MK_AVX2)
 #include <immintrin.h>
 #endif
@@ -15,6 +17,8 @@ struct V {
     __m512 v;
     static V load(const float* p) { return {_mm512_loadu_ps(p)}; }
     static V set(float a) { return {_mm512_set1_ps(a)}; }
+    static V half(const uint16_t* p) { return {_mm512_cvtph_ps(_mm256_loadu_si256((const __m256i*)p))}; }
+    void to_half(uint16_t* p) const { _mm256_storeu_si256((__m256i*)p, _mm512_cvtps_ph(v, 0)); }
     static V i8(const int8_t* p) { return {_mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(_mm_loadu_si128((const __m128i*)p)))}; }
     void store(float* p) const { _mm512_storeu_ps(p, v); }
     float sum() const { return _mm512_reduce_add_ps(v); }
@@ -35,6 +39,8 @@ struct V {
     __m256 v;
     static V load(const float* p) { return {_mm256_loadu_ps(p)}; }
     static V set(float a) { return {_mm256_set1_ps(a)}; }
+    static V half(const uint16_t* p) { return {_mm256_cvtph_ps(_mm_loadu_si128((const __m128i*)p))}; }
+    void to_half(uint16_t* p) const { _mm_storeu_si128((__m128i*)p, _mm256_cvtps_ph(v, 0)); }
     static V i8(const int8_t* p) { return {_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i*)p)))}; }
     void store(float* p) const { _mm256_storeu_ps(p, v); }
     float sum() const {
@@ -61,6 +67,8 @@ struct V {
     float v[W];
     static V load(const float* p) { V r; std::memcpy(r.v, p, sizeof r.v); return r; }
     static V set(float a) { V r; for (float& x : r.v) x = a; return r; }
+    static V half(const uint16_t* p) { V r; for (int i = 0; i < W; i++) r.v[i] = half_to_float(p[i]); return r; }
+    void to_half(uint16_t* p) const { for (int i = 0; i < W; i++) p[i] = float_to_half(v[i]); }
     static V i8(const int8_t* p) { V r; for (int i = 0; i < W; i++) r.v[i] = p[i]; return r; }
     void store(float* p) const { std::memcpy(p, v, sizeof v); }
     float sum() const { float s = 0; for (float x : v) s += x; return s; }

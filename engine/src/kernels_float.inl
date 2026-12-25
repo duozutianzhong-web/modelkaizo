@@ -135,6 +135,36 @@ static void kv_accum(const int8_t* const* v, const float* vs, int nt, const floa
         }
     }
 }
+// tanh-shaped GELU, as the models were trained with
+static void gelu_mul(float* g, const float* u, int n) {
+    for (int i = 0; i < n; i += V::W) {
+        V a = V::load(g + i), t = a * V::set(0.79788456080286535588f) * (V::set(1.0f) + V::set(0.044715f) * a * a);
+        (a * vsigmoid(t + t) * V::load(u + i)).store(g + i);  // (1 + tanh(t)) / 2 = sigmoid(2t)
+    }
+}
+static void to_half(const float* x, uint16_t* h, int n) { for (int i = 0; i < n; i += V::W) V::load(x + i).to_half(h + i); }
+static void half_scores(const float* q, size_t ldq, int nq, int dim, const uint16_t* k, int nk, float* out, size_t ldo) {
+    alignas(64) float t[16 * 512];
+    for (int b = 0; b < nk; b += 16) {
+        const int m = std::min(16, nk - b); for (int i = 0; i < m * dim; i += V::W) V::half(k + size_t(b) * dim + i).store(t + i);
+        for (int h = 0; h < nq; h++) for (int j = 0; j < m; j += 4) {
+            const float *p = q + h * ldq, *x = t + j * dim; V a[4]; for (V& s : a) s = V::set(0); const int w = std::min(4, m - j);
+            if (w == 4) for (int i = 0; i < dim; i += V::W) { V y = V::load(p + i); for (int l = 0; l < 4; l++) a[l] = fma(y, V::load(x + l * dim + i), a[l]); }
+            else for (int l = 0; l < w; l++) for (int i = 0; i < dim; i += V::W) a[l] = fma(V::load(p + i), V::load(x + l * dim + i), a[l]);
+            for (int l = 0; l < w; l++) out[h * ldo + b + j + l] = a[l].sum();
+        }
+    }
+}
+static void half_mix(const float* p, size_t ldp, int nq, const uint16_t* v, int nv, int dim, float* out, size_t ldo) {
+    alignas(64) float t[8 * 512];
+    for (int b = 0; b < nv; b += 8) {
+        for (int i = 0; i < 8 * dim; i += V::W) V::half(v + size_t(b) * dim + i).store(t + i);
+        for (int h = 0; h < nq; h++) {
+            V w[8]; for (int l = 0; l < 8; l++) w[l] = V::set(p[h * ldp + b + l]); float* o = out + h * ldo;
+            for (int i = 0; i < dim; i += V::W) { V s = V::load(o + i); for (int l = 0; l < 8; l++) s = fma(w[l], V::load(t + l * dim + i), s); s.store(o + i); }
+        }
+    }
+}
 static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale, int32_t* sum16) {
     for (int b = 0; b < nc / 32; b++) {
         const float* p = x + b * 32;
@@ -153,4 +183,5 @@ static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale
 } }  // namespace mk::MK_NS
 
 #define MK_FLOAT_KERNELS MK_NS::rms_norm, MK_NS::l2_norm, MK_NS::silu, MK_NS::silu_mul, MK_NS::sigmoid_mul, MK_NS::softmax, \
-    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::gdn_fold, MK_NS::rope_angles, MK_NS::kv_scores, MK_NS::kv_accum
+    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::gdn_fold, MK_NS::rope_angles, MK_NS::kv_scores, MK_NS::kv_accum, \
+    MK_NS::gelu_mul, MK_NS::to_half, MK_NS::half_scores, MK_NS::half_mix

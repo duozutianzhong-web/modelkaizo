@@ -38,8 +38,8 @@ FmtChoice choose_format(uint32_t t) {
         case G_IQ3_S: return {Fmt::N4, LUT_IQ3S};
         case G_IQ4_XS: return {Fmt::N4, LUT_IQ4};
         case G_Q4_K: case G_Q5_K: return {Fmt::K5, 0};
-        case G_Q6_K: return {Fmt::K6, 0};
-        case G_Q8_0: return {Fmt::B8, 0};
+        case G_Q6_K: case G_Q3_K: return {Fmt::K6, 0};
+        case G_Q8_0: case G_Q4_0: case G_Q5_0: case G_IQ4_NL: return {Fmt::B8, 0};
         case G_BF16: case G_F16: case G_F32: return {Fmt::BF, 0};
     }
     throw std::runtime_error(std::string("no matrix layout for ") + gtype_name(t));
@@ -70,11 +70,15 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
         for (int s = 0; s < nc / kSuper; s++) {
             const int c0 = s * kSuper;
             auto put_d = [&](size_t base, uint16_t h) { std::memcpy(dst + base + (s * kRows + r) * 2, &h, 2); };
-            if (gt == G_Q8_0) {
+            if (ch.fmt == Fmt::B8) {
                 for (int b = 0; b < 8; b++) {
-                    const uint8_t* q = rows + r * rb + (s * 8 + b) * 34;
+                    const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; uint32_t hi; std::memcpy(&hi, q + 2, 4);
                     std::memcpy(dst + L.scales + ((s * 8 + b) * kRows + r) * 2, q, 2);
-                    for (int i = 0; i < 32; i++) { int c = c0 + b * 32 + i; dst[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)] = q[2 + i]; }
+                    for (int i = 0; i < 32; i++) {
+                        const int c = c0 + b * 32 + i, sh = i / 16 * 4, four = (q[2 + (i & 15)] >> sh) & 15;
+                        const int v = gt == G_Q8_0 ? (int8_t)q[2 + i] : gt == G_Q4_0 ? four - 8 : gt == G_IQ4_NL ? kLut[LUT_IQ4][four] : int(((q[6 + (i & 15)] >> sh) & 15) | ((hi >> i) & 1) << 4) - 16;
+                        dst[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)] = uint8_t(int8_t(v));
+                    }
                 }
                 continue;
             }
@@ -127,6 +131,11 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                     }
                 }
                 break; }
+            case G_Q3_K:
+                put_d(L.d, rd16(q + 108));
+                for (int i = 0; i < 256; i++) { const int c = c0 + i, v = q3k_code(q, i) + 32; nib(r, c, v & 15); dst[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] |= uint8_t((v >> 4) << (2 * ((c >> 2) & 3))); }
+                for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = uint8_t(int8_t(q3k_scale(q, b)));
+                break;
             case G_Q6_K: {
                 put_d(L.d, rd16(q + 208));
                 for (int i = 0; i < 256; i++) {

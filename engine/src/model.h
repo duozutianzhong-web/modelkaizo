@@ -79,7 +79,7 @@ protected:
     struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float* sgate = nullptr; };
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
-    void quantize_all(const float* x, size_t xs, int n, int nc, int id);  // to qin_
+    void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0);  // to qin_; the last `pad` inputs are zeros that x does not have
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y);

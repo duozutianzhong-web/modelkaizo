@@ -8,7 +8,7 @@
 
 namespace mk {
 
-struct PackMat { Fmt fmt; uint32_t lut; int nr, nc, rows; uint64_t off, bytes; };  // rows = before padding
+struct PackMat { Fmt fmt; uint16_t lut, pad; int nr, nc, rows; uint64_t off, bytes; };  // rows = before padding; pad = added inputs
 struct PackVec { uint64_t off, n; };                                                  // float32
 struct PackRows { uint32_t type = 0; int dim = 0; uint64_t rows = 0, off = 0, row_bytes = 0; };
 struct PackExperts { uint64_t off = 0; PackMat part[3]; };  // gate, up, down; part[i].off is relative to the expert
@@ -25,9 +25,16 @@ struct PackDir {
     uint64_t expert_size(int layer) const { const auto& p = experts[layer].part[2]; return align_up(p.off + p.bytes, kPage); }  // on disk
     PackRows embed, ngram;
     std::string ngram_file;            // file holding the n-gram table, next to the pack
+    std::map<std::string, std::string> texts;  // architecture, chat template and other settings that are not numbers
+    std::vector<float> token_scores;
     int64_t i(const std::string& k) const;
+    int64_t i(const std::string& k, int64_t otherwise) const { auto it = ints.find(k); return it == ints.end() || it->second.empty() ? otherwise : it->second[0]; }
+    double r(const std::string& k, double otherwise) const { auto it = reals.find(k); return it == reals.end() ? otherwise : it->second; }
+    std::string text(const std::string& k) const { auto it = texts.find(k); return it == texts.end() ? "" : it->second; }
 };
 
+const std::vector<std::string>& known_architectures();  // see open_model.cpp
+void check_supported(const std::string& arch);
 void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads);
 PackDir read_pack_dir(const File& f);
 

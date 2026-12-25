@@ -12,6 +12,7 @@ namespace mk {
 const char* gtype_name(uint32_t t) {
     switch (t) {
         case G_F32: return "F32"; case G_F16: return "F16"; case G_BF16: return "BF16"; case G_Q8_0: return "Q8_0";
+        case G_Q4_0: return "Q4_0"; case G_Q5_0: return "Q5_0"; case G_Q3_K: return "Q3_K";
         case G_Q4_K: return "Q4_K"; case G_Q5_K: return "Q5_K"; case G_Q6_K: return "Q6_K"; case G_IQ3_XXS: return "IQ3_XXS";
         case G_IQ3_S: return "IQ3_S"; case G_IQ4_NL: return "IQ4_NL"; case G_IQ4_XS: return "IQ4_XS";
     }
@@ -23,6 +24,9 @@ GTypeInfo gtype_info(uint32_t t) {
         case G_F32: return {1, 4};
         case G_F16: case G_BF16: return {1, 2};
         case G_Q8_0: return {32, 34};
+        case G_Q4_0: return {32, 18};
+        case G_Q5_0: return {32, 22};
+        case G_Q3_K: return {256, 110};
         case G_Q4_K: return {256, 144};
         case G_Q5_K: return {256, 176};
         case G_Q6_K: return {256, 210};
@@ -154,6 +158,8 @@ uint16_t float_to_half(float f) {
 
 static uint16_t rd16(const uint8_t* p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
 
+int q3k_scale(const uint8_t* b, int k) { const uint8_t* s = b + 96; return (((s[k & 7] >> (k / 8 * 4)) & 15) | ((s[8 + (k & 3)] >> (k / 4 * 2)) & 3) << 4) - 32; }
+int q3k_code(const uint8_t* b, int i) { const int h = i / 128, k = i % 128 / 32, l = i & 31; return ((b[32 + h * 32 + l] >> (2 * k)) & 3) - (((b[l] >> (4 * h + k)) & 1) ? 0 : 4); }
 void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
     switch (type) {
     case G_F32: std::memcpy(y, b, n * 4); return;
@@ -164,6 +170,14 @@ void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
     case G_IQ4_NL: for (; n > 0; n -= 32, b += 18, y += 32) {
         float d = half_to_float(rd16(b));
         for (int i = 0; i < 16; i++) { y[i] = d * kIQ4Values[b[2 + i] & 15]; y[i + 16] = d * kIQ4Values[b[2 + i] >> 4]; } } return;
+    case G_Q4_0: for (; n > 0; n -= 32, b += 18, y += 32) {
+        float d = half_to_float(rd16(b)); for (int i = 0; i < 16; i++) { y[i] = d * ((b[2 + i] & 15) - 8); y[i + 16] = d * ((b[2 + i] >> 4) - 8); } } return;
+    case G_Q5_0: for (; n > 0; n -= 32, b += 22, y += 32) {
+        float d = half_to_float(rd16(b)); uint32_t h; std::memcpy(&h, b + 2, 4);
+        for (int i = 0; i < 32; i++) y[i] = d * (int(((b[6 + (i & 15)] >> (i / 16 * 4)) & 15) | ((h >> i) & 1) << 4) - 16); } return;
+    case G_Q3_K: for (; n > 0; n -= 256, b += 110, y += 256) {
+        float d = half_to_float(rd16(b + 108));
+        for (int i = 0; i < 256; i++) y[i] = d * q3k_scale(b, i / 16) * q3k_code(b, i); } return;
     case G_Q4_K: case G_Q5_K: {
         const bool five = type == G_Q5_K;
         for (; n > 0; n -= 256, b += five ? 176 : 144, y += 256) {

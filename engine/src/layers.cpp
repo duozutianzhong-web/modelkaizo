@@ -9,11 +9,11 @@ namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o) {
     ws = std::make_unique<WeightStore>(o.path, K.native_x3, o.io_threads);
-    vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir.tokens, ws->dir.token_types, ws->dir.merges);
+    vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir);
 }
 void Model::share_ram(uint64_t fixed) {
     fixed += ws->resident_bytes() + state_bytes(); const uint64_t ram = opt.ram ? opt.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);
-    ws->init_cache(ram > fixed ? ram - fixed : 0);
+    if (!ws->dir.experts.empty()) ws->init_cache(ram > fixed ? ram - fixed : 0);
 }
 
 float* Model::scratch(int id, size_t floats) {
@@ -28,13 +28,14 @@ uint16_t quantize8(const float* f, int len, int8_t* out) {
     return h;
 }
 
-void Model::quantize_all(const float* x, size_t xs, int n, int nc, int id) {
-    const size_t st = qinput_bytes(nc); uint8_t* b = reinterpret_cast<uint8_t*>(scratch(id, (n * st + 3) / 4));
+void Model::quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad) {
+    const size_t one_q = qinput_bytes(nc), st = one_q + (pad ? align_up(nc * 4, 64) : 0); uint8_t* b = reinterpret_cast<uint8_t*>(scratch(id, (n * st + 3) / 4));
     if ((int)qin_.size() < n) qin_.resize(n);
     auto one = [&](int i) {
         uint8_t* p = b + i * st; auto* q = (int8_t*)p; auto* qp = q + align_up(nc, 64);
         auto* sc = (float*)(qp + align_up(nc, 64)); auto* su = (int32_t*)((uint8_t*)sc + align_up(nc / 32 * 4, 64));
-        K.quantize(x + i * xs, nc, q, qp, sc, su); qin_[i] = {x + i * xs, q, qp, sc, su};
+        const float* from = x + i * xs; if (pad) { auto* f = (float*)(p + one_q); std::memcpy(f, from, size_t(nc - pad) * 4); std::memset(f + nc - pad, 0, size_t(pad) * 4); from = f; }
+        K.quantize(from, nc, q, qp, sc, su); qin_[i] = {from, q, qp, sc, su};
     };
     if (n == 1) one(0); else pool.split(n, [&](int a, int e) { for (int i = a; i < e; i++) one(i); });
 }
@@ -43,8 +44,8 @@ void Model::mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t 
     pool.dynamic(g, grain, [&](int a, int e) { K.matmul(m, in, n, out + size_t(a) * kRows, os, a, e); });
 }
 void Model::mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os) {
-    if (m.fmt == Fmt::BF) { if ((int)qin_.size() < n) qin_.resize(n); for (int i = 0; i < n; i++) qin_[i].x = x + i * xs; }
-    else quantize_all(x, xs, n, m.nc, S_Q);
+    if (m.fmt == Fmt::BF || m.fmt == Fmt::FF) { if ((int)qin_.size() < n) qin_.resize(n); for (int i = 0; i < n; i++) qin_[i].x = x + i * xs; }
+    else quantize_all(x, xs, n, m.nc, S_Q, m.pad);
     mm_ready(m, qin_.data(), n, out, os);
 }
 
@@ -69,7 +70,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     for (int i = 0; i < E; i++) if (!by[i].empty()) ids.push_back(i);
     const std::vector<int> order = ids; std::vector<char> ready(E); ws->acquire(il, ids.data(), (int)ids.size()); for (int e : ids) ready[e] = ws->resident(il, e);
 
-    quantize_all(x, D, n, D, S_QMOE);  // its own buffer: the shared expert below quantises again
+    const int DP = (int)align_up(D, kSuper), FP = (int)align_up(F, kSuper); quantize_all(x, D, n, DP, S_QMOE, DP - D);  // its own buffer: the shared expert below quantises again
     std::vector<QInput> in(qin_.begin(), qin_.begin() + n);
     const int H = L.sg.nr, m0 = std::min(n, kChunk); float *sg = scratch(S_SG, size_t(m0) * H), *su = scratch(S_SU, size_t(m0) * H), *sd = scratch(S_SD, size_t(m0) * D);
     if (!L.shared) std::memset(y, 0, size_t(n) * D * 4);
@@ -84,7 +85,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     }
     // Experts are added in id order, whatever order they finish in: the result depends neither on timing nor on batching.
     struct Job { int expert, from, count, out; };
-    const size_t qst = qinput_bytes(F), per = size_t(16) * (2 * F + D) + (16 * qst + 3) / 4; float* tb = scratch(S_QEXP, per * pool.size());
+    const size_t qst = qinput_bytes(FP), per = size_t(16) * (2 * FP + D) + (16 * qst + 3) / 4; float* tb = scratch(S_QEXP, per * pool.size());
     std::vector<double> waited(pool.size() * 8); std::atomic<bool> bad{false};
     for (size_t e0 = 0; e0 < order.size();) {
         std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> first;
@@ -94,15 +95,16 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; });  // compute while the rest loads
         float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0};
         pool.run([&](int th) {
-            float *g = tb + per * th, *u = g + 16 * F, *r = u + 16 * F; uint8_t* qb = (uint8_t*)(r + 16 * D);
+            float *g = tb + per * th, *u = g + 16 * FP, *r = u + 16 * FP; uint8_t* qb = (uint8_t*)(r + 16 * D);
             for (int j; (j = next.fetch_add(1)) < (int)jobs.size();) {
                 const Job& J = jobs[j]; const int m = J.count, *at = &by[J.expert][J.from]; const Expert* e;
                 try { if (ws->resident(il, J.expert)) e = &ws->wait(il, J.expert); else { double t0 = now_s(); e = &ws->wait(il, J.expert); waited[th * 8] += now_s() - t0; } } catch (...) { bad = true; return; }
                 QInput a[16], b[16]; for (int i = 0; i < m; i++) a[i] = in[at[i] / T];
-                K.matmul(e->gate, a, m, g, F, 0, e->gate.groups()); K.matmul(e->up, a, m, u, F, 0, e->up.groups());
+                K.matmul(e->gate, a, m, g, FP, 0, e->gate.groups()); K.matmul(e->up, a, m, u, FP, 0, e->up.groups());
                 for (int i = 0; i < m; i++) {
-                    K.silu_mul(g + i * F, u + i * F, F); uint8_t* p = qb + i * qst; auto* q = (int8_t*)p; auto* qp = q + align_up(F, 64); auto* sc = (float*)(qp + align_up(F, 64)); auto* sm = (int32_t*)((uint8_t*)sc + align_up(F / 32 * 4, 64));
-                    K.quantize(g + i * F, F, q, qp, sc, sm); b[i] = {g + i * F, q, qp, sc, sm};
+                    float* f = g + i * FP; K.silu_mul(f, u + i * FP, F); std::memset(f + F, 0, size_t(FP - F) * 4);
+                    uint8_t* p = qb + i * qst; auto* q = (int8_t*)p; auto* qp = q + align_up(FP, 64); auto* sc = (float*)(qp + align_up(FP, 64)); auto* sm = (int32_t*)((uint8_t*)sc + align_up(FP / 32 * 4, 64));
+                    K.quantize(f, FP, q, qp, sc, sm); b[i] = {f, q, qp, sc, sm};
                 }
                 K.matmul(e->down, b, m, r, D, 0, e->down.groups()); std::memcpy(out + size_t(J.out) * D, r, size_t(m) * D * 4);
             }
@@ -121,7 +123,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
 // The likeliest tokens. The top two bits of the weights are enough to find the candidates, which are then scored in full.
 void Model::quick_head(const float* x, int most, Guess& g) {
     const int V = vocab, D = head_.nc, tile = 4096; float* lg = scratch(S_GUESS, size_t(head_.nr) + kRows); QMat rough = head_; if (rough.fmt == Fmt::K6) rough.fmt = Fmt::T6;
-    quantize_all(x, D, 1, D, S_Q); const QInput in = qin_[0]; mm_ready(rough, &in, 1, lg, head_.nr);
+    quantize_all(x, D - head_.pad, 1, D, S_Q, head_.pad); const QInput in = qin_[0]; mm_ready(rough, &in, 1, lg, head_.nr);
     auto better = [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; }; std::vector<int> idx(tile + 16); auto& top = g.top; top.clear();
     for (int a = 0; a < V; a += tile) {
         const int k = K.filter(lg + a, std::min(tile, V - a), (int)top.size() < most ? -1e30f : top.front().first, idx.data());

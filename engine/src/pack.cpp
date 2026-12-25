@@ -1,5 +1,6 @@
 #include "pack.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -33,6 +34,8 @@ std::string save(const PackDir& d) {
     o.pod<uint64_t>(d.vecs.size()); for (auto& [k, v] : d.vecs) { o.str(k); o.pod(v); }
     o.pod<uint64_t>(d.experts.size()); for (auto& e : d.experts) o.pod(e);
     o.pod(d.expert_bytes); o.pod(d.embed); o.pod(d.ngram); o.str(d.ngram_file);
+    o.pod<uint64_t>(d.texts.size()); for (auto& [k, v] : d.texts) { o.str(k); o.str(v); }
+    o.pod<uint64_t>(d.token_scores.size()); for (float x : d.token_scores) o.pod(x);
     return o.b;
 }
 }  // namespace
@@ -56,20 +59,33 @@ PackDir read_pack_dir(const File& f) {
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.vecs[k] = r.pod<PackVec>(); }
     for (auto n = r.pod<uint64_t>(); n--;) d.experts.push_back(r.pod<PackExperts>());
     d.expert_bytes = r.pod<uint64_t>(); d.embed = r.pod<PackRows>(); d.ngram = r.pod<PackRows>(); d.ngram_file = r.str();
+    if (r.p == b.size()) { d.texts["architecture"] = "qwen4exp"; return d; }  // the first version knew only one kind of model
+    for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.texts[k] = r.str(); }
+    for (auto n = r.pod<uint64_t>(); n--;) d.token_scores.push_back(r.pod<float>());
     return d;
+}
+
+// Kinds of models the engine can run; the check comes first because packing takes a while.
+void check_supported(const std::string& arch) {
+    const auto& k = known_architectures(); if (std::find(k.begin(), k.end(), arch) != k.end()) return;
+    std::string all; for (auto& x : k) all += (all.empty() ? "" : ", ") + x;
+    throw std::runtime_error("unsupported architecture: " + arch + " (supported: " + all + ")");
 }
 
 void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads) {
     Gguf g(paths); PackDir d; ThreadPool pool(threads);
-    const std::string arch = g.meta("general.architecture").s;
-    if (arch != "qwen4exp") throw std::runtime_error("unsupported architecture: " + arch);
+    const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
         std::string s = k.substr(arch.size() + 1);
-        if (!v.ai.empty()) d.ints[s] = v.ai; else if (v.af.empty() && v.as.empty() && v.s.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
+        if (!v.ai.empty()) d.ints[s] = v.ai; else if (!v.s.empty()) d.texts[s] = v.s; else if (v.af.empty() && v.as.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
     }
-    d.tokens = g.meta("tokenizer.ggml.tokens").as; d.token_types = g.meta("tokenizer.ggml.token_type").ai; d.merges = g.meta("tokenizer.ggml.merges").as;
-    d.ints["eos"] = {g.meta("tokenizer.ggml.eos_token_id").i};
-    const int layers = int(d.i("block_count") - (d.ints.count("nextn_predict_layers") ? d.i("nextn_predict_layers") : 0));
+    d.tokens = g.meta("tokenizer.ggml.tokens").as; if (g.has("tokenizer.ggml.token_type")) d.token_types = g.meta("tokenizer.ggml.token_type").ai;
+    if (g.has("tokenizer.ggml.merges")) d.merges = g.meta("tokenizer.ggml.merges").as;
+    if (g.has("tokenizer.ggml.scores")) for (double x : g.meta("tokenizer.ggml.scores").af) d.token_scores.push_back((float)x);
+    for (auto& [k, name] : std::map<std::string, std::string>{{"tokenizer.ggml.model", "tokenizer"}, {"tokenizer.ggml.pre", "splitting"}, {"tokenizer.chat_template", "chat_template"}, {"general.name", "name"}}) if (g.has(k)) d.texts[name] = g.meta(k).s;
+    for (const char* k : {"eos_token_id", "eot_token_id", "bos_token_id", "add_bos_token", "add_space_prefix"}) if (g.has("tokenizer.ggml." + std::string(k))) d.ints[k] = {g.meta("tokenizer.ggml." + std::string(k)).i};
+    d.ints["eos"] = {d.i("eos_token_id", -1)};
+    const int layers = int(d.i("block_count") - d.i("nextn_predict_layers", 0));
     d.ints["layers"] = {layers};
 
     File out; out.create(out_path); uint64_t pos = kPage;
@@ -80,17 +96,24 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         if (c.fmt == Fmt::BF && t.type != G_BF16) { auto v = g.read_f32(t); for (float x : v) { uint32_t u; std::memcpy(&u, &x, 4); if (u & 0xFFFF) { c.fmt = Fmt::FF; break; } } }
         return chosen[t.name] = c;
     };
+    auto inputs = [](const GTensor& t, Fmt f) { return f == Fmt::BF || f == Fmt::FF ? (int)t.ne[0] : (int)align_up(t.ne[0], kSuper); };
     auto pack_mat = [&](const GTensor& t, uint64_t first_row, int rows, uint8_t* dst) {
-        const int nc = (int)t.ne[0]; auto c = format_of(t); const size_t st = group_layout(c.fmt, nc).stride, rb = t.row_bytes();
-        std::vector<uint8_t> raw(rb * rows); g.files[t.file]->read_at(raw.data(), raw.size(), t.offset + first_row * rb);
+        auto c = format_of(t); const int nc = inputs(t, c.fmt); const size_t st = group_layout(c.fmt, nc).stride, have = t.row_bytes(), rb = std::max<size_t>(have, have * nc / t.ne[0]);
+        std::vector<uint8_t> raw(rb * rows); g.files[t.file]->read_at(raw.data(), have * rows, t.offset + first_row * have);
+        if (rb != have) for (int r = rows - 1; r >= 0; r--) { std::memmove(&raw[r * rb], &raw[r * have], have); std::memset(&raw[r * rb + have], 0, rb - have); }
         if (c.fmt == Fmt::FF) { std::vector<float> f(nc); for (int r = 0; r < rows; r++) { dequant_row(t.type, &raw[r * rb], f.data(), nc); for (int i = 0; i < nc; i++) std::memcpy(dst + r / kRows * st + (size_t(i) * kRows + r % kRows) * 4, &f[i], 4); } return; }
         for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw.data() + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st);
     };
     auto desc = [&](const GTensor& t, int rows) {
-        auto c = format_of(t); PackMat m{}; m.fmt = c.fmt; m.lut = c.lut; m.nc = (int)t.ne[0]; m.rows = rows; m.nr = (int)align_up(rows, kRows);
+        auto c = format_of(t); PackMat m{}; m.fmt = c.fmt; m.lut = (uint16_t)c.lut; m.nc = inputs(t, c.fmt); m.pad = uint16_t(m.nc - (int)t.ne[0]); m.rows = rows; m.nr = (int)align_up(rows, kRows);
         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
     };
 
+    auto add_mat = [&](const std::string& name, const GTensor& t) {
+        PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
+        pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
+        out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
+    };
     for (auto& [name, t] : g.tensors) {
         if (name.find("_exps.") != std::string::npos) continue;
         if (name == "per_layer_token_embd.weight") {
@@ -106,15 +129,15 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         }
         const bool small = t.ne.size() == 1 || name.find("conv1d") != std::string::npos;
         if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
-        PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
-        pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
-        out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
+        add_mat(name, t);
     }
+    if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
     std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
     const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
-    const int ne = (int)d.i("expert_count"), all = (int)d.i("block_count"); d.experts.resize(all);  // the draft layer comes last
+    const int ne = (int)d.i("expert_count", 0), all = ne ? (int)d.i("block_count") : 0; d.experts.resize(all);  // the look-ahead layer comes last
     for (int l = 0; l < all; l++) {
+        if (!g.find("blk." + std::to_string(l) + "." + parts[0] + ".weight")) continue;  // a layer without experts
         const GTensor* t[3]; uint64_t sz = 0; auto& E = d.experts[l];
         for (int p = 0; p < 3; p++) {
             t[p] = &g.get("blk." + std::to_string(l) + "." + parts[p] + ".weight");

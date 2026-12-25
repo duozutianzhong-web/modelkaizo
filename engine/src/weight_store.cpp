@@ -14,7 +14,7 @@ static constexpr double kAgeTokens = 16;  // usage counts fade by 1/e over this 
 
 WeightStore::WeightStore(const std::string& path, bool native_x3, int io_threads) : native_x3_(native_x3), io_(256, io_threads) {
     buffered_.open(path); direct_.open(path, true); dir = read_pack_dir(buffered_);
-    auto np = std::filesystem::path(path).parent_path() / dir.ngram_file; ngram_.open(np.string());
+    if (!dir.ngram_file.empty()) ngram_.open((std::filesystem::path(path).parent_path() / dir.ngram_file).string());
     // Everything except experts and the row tables is loaded now, with direct reads so the OS cache is not filled twice.
     uint64_t total = 0;
     for (auto& [n, m] : dir.mats) total += align_up(m.bytes, kPage);
@@ -40,6 +40,7 @@ void WeightStore::init_cache(uint64_t ram) {
     const int layers = (int)dir.experts.size(); pools_.clear(); pool_of_.clear(); if (!layers) return;
     std::vector<int> users, need;
     for (int l = 0; l < layers; l++) {
+        if (!dir.experts[l].part[0].nc) { pool_of_.push_back(-1); continue; }  // a layer without experts
         const uint64_t b = loaded_bytes(l); size_t i = 0; while (i < pools_.size() && pools_[i].bytes != b) i++;
         if (i == pools_.size()) { pools_.push_back({b, 0, 0}); users.push_back(0); need.push_back(0); }
         pool_of_.push_back((int)i); users[i]++; need[i] = std::max(need[i], l < dir.i("layers") ? per_layer_ + 64 : 32);
@@ -59,7 +60,7 @@ void WeightStore::init_cache(uint64_t ram) {
 
 QMat WeightStore::mat(const std::string& n) const {
     auto it = dir.mats.find(n); if (it == dir.mats.end()) throw std::runtime_error("missing matrix " + n);
-    QMat m; m.fmt = it->second.fmt; m.lut = it->second.lut; m.nr = it->second.nr; m.nc = it->second.nc; m.data = mat_.at(n); return m;
+    QMat m; m.fmt = it->second.fmt; m.lut = it->second.lut; m.nr = it->second.nr; m.nc = it->second.nc; m.pad = it->second.pad; m.data = mat_.at(n); return m;
 }
 const float* WeightStore::vec(const std::string& n) const {
     auto it = vec_.find(n); if (it == vec_.end()) throw std::runtime_error("missing vector " + n); return reinterpret_cast<const float*>(it->second);
@@ -69,7 +70,7 @@ void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
     auto& E = dir.experts[layer]; QMat* q[3] = {&s.e.gate, &s.e.up, &s.e.down}; size_t o = 0;
     for (int i = 0; i < 3; i++) {
         auto& m = E.part[i]; const bool ex = !native_x3_ && m.fmt == Fmt::X3;
-        q[i]->fmt = ex ? Fmt::N4 : m.fmt; q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc;
+        q[i]->fmt = ex ? Fmt::N4 : m.fmt; q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc; q[i]->pad = m.pad;
         if (native_x3_) o = m.off;
         q[i]->data = p + o; o += align_up(qmat_bytes(q[i]->fmt, m.rows, m.nc), 64);
     }

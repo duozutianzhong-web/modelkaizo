@@ -1,4 +1,4 @@
-// Byte-level BPE tokenizer (Qwen4 splitting rule).
+// Tokenizers of the supported models: byte-level BPE with the various splitting rules in use, and SentencePiece.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -8,23 +8,43 @@
 
 namespace mk {
 
+struct PackDir;
+
 class Tokenizer {
 public:
-    // tokens: GPT-2 byte-escaped strings; type 3 = control token; merges: "left right" by rank.
-    void init(const std::vector<std::string>& tokens, const std::vector<int64_t>& types, const std::vector<std::string>& merges);
+    void init(const PackDir& d);
     // Text only: control tokens written inside `text` stay plain text, so user input cannot forge them.
     std::vector<int> encode(std::string_view text) const;
-    int special(const std::string& name) const;  // -1 if absent
+    int special(const std::string& name) const;  // a control or added token; -1 if absent
     const std::string& bytes(int id) const { return bytes_[id]; }  // empty for control tokens
     bool is_control(int id) const { return control_[id]; }
     std::string decode(const std::vector<int>& ids) const;
     int size() const { return (int)bytes_.size(); }
+    bool space_first() const { return spm_ && space_first_; }
 
 private:
+    // How text is cut into pieces before merging. Written out by hand instead of using a regular expression engine.
+    struct Rule {
+        enum Kind { GPT2, MODERN, DEEPSEEK } kind = MODERN;
+        int digits = 1;           // longest run of digits kept together; 0 = any
+        bool marks = false;       // combining marks count as letters
+        bool by_case = false;     // a word also ends where upper case follows lower case
+        bool contractions = true; // 's, 've and so on are pieces of their own
+        bool suffix = false;      // ... or belong to the word before them
+        bool slash = false;       // punctuation takes following slashes along with line breaks
+        bool whole = false;       // a piece that is itself a token is not merged from scratch
+    };
+    void plain(std::string_view text, std::vector<int>& out) const;
+    void split(std::string_view text, std::vector<int>& out) const;
     void bpe(std::string_view piece, std::vector<int>& out) const;
+    void spm(std::string_view text, std::vector<int>& out) const;
+    Rule rule_;
+    bool spm_ = false, space_first_ = true, raw_ = false;
     std::vector<std::string> bytes_;
     std::vector<char> control_;
-    std::unordered_map<std::string, int> special_;
+    std::unordered_map<std::string, int> special_, added_, id_;
+    std::vector<std::vector<int>> added_len_;  // by first byte: lengths of added tokens, longest first
+    std::vector<float> score_;
     std::unordered_map<uint64_t, std::pair<int, int>> merge_;  // (left id, right id) -> (rank, merged id)
     int byte_id_[256] = {};
 };

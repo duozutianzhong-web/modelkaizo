@@ -16,7 +16,7 @@ static std::mt19937 rng(7);
 static float nrm() { static std::normal_distribution<float> d; return d(rng); }
 
 int main() {
-    const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_BF16};
+    const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_Q5_0, G_IQ4_NL, G_Q3_K, G_BF16};
     const int nr = 40, nc = 512, n = 7;  // 40 rows: the last group is half padding
     for (uint32_t t : types) {
         auto ti = gtype_info(t); size_t rb = size_t(nc / ti.block) * ti.bytes;
@@ -25,7 +25,7 @@ int main() {
         for (int r = 0; r < nr; r++) for (int b = 0; b < nc / ti.block; b++) {
             size_t o = r * rb + size_t(b) * ti.bytes; float v = 0.001f + 0.01f * std::fabs(nrm());
             if (t == G_BF16) { float f = nrm(); std::memcpy(&raw[o], (char*)&f + 2, 2); }
-            else if (t == G_Q6_K) half_at(o + 208, v);
+            else if (t == G_Q6_K) half_at(o + 208, v); else if (t == G_Q3_K) half_at(o + 108, v);
             else half_at(o, v);
             if (t == G_Q5_K) half_at(o + 2, v * 3);
             if (t == G_Q8_0) for (int i = 2; i < 34; i++) if (raw[o + i] == 128) raw[o + i] = 0;
