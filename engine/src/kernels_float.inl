@@ -104,6 +104,12 @@ static void gdn(const GdnHead& a) {
     }
 }
 
+static void rope_angles(const float* ac, const float* as, const float* bc, const float* bs, int n, float* oc, float* os) {
+    for (int i = 0; i < n; i += V::W) {
+        V a = V::load(ac + i), b = V::load(as + i), c = V::load(bc + i), d = V::load(bs + i);
+        (a * c - b * d).store(oc + i); fma(b, c, a * d).store(os + i);
+    }
+}
 static void kv_scores(const float* q, int nq, int dim, const int8_t* k, float ks, const float* cs, const float* sn, int rot, float* out) {
     alignas(64) float t[1024];
     V s = V::set(ks);
@@ -152,4 +158,4 @@ static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale
 } }  // namespace mk::MK_NS
 
 #define MK_FLOAT_KERNELS MK_NS::rms_norm, MK_NS::l2_norm, MK_NS::silu, MK_NS::silu_mul, MK_NS::sigmoid_mul, MK_NS::softmax, \
-    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::kv_scores, MK_NS::kv_accum
+    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::rope_angles, MK_NS::kv_scores, MK_NS::kv_accum

@@ -65,6 +65,14 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
         }
     }
 }
+// Decodes the weights and multiplies in float, with no rounding of the inputs. Slow; the yardstick for the fast kernels.
+static void matmul_exact(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
+    std::vector<float> w(size_t(kRows) * m.nc);
+    for (int gi = g0; gi < g1; gi++) {
+        decode_group(m, gi, w.data());
+        for (int i = 0; i < n; i++) for (int r = 0; r < kRows; r++) out[i * stride + size_t(gi - g0) * kRows + r] = dot(&w[size_t(r) * m.nc], in[i].x, m.nc);
+    }
+}
 static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out) {
     for (int g = 0; g < groups; g++) {
         const uint8_t* k = keys + size_t(g) * dim * 16; float acc[16] = {};
@@ -80,4 +88,6 @@ static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const 
 
 extern const Kernels kScalar;
 const Kernels kScalar = {"scalar", false, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan};
+extern const Kernels kExact;
+const Kernels kExact = {"exact", true, scalar::quantize, scalar::matmul_exact, MK_FLOAT_KERNELS, scalar::index_scan};
 }  // namespace mk

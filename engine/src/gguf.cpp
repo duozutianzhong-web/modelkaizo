@@ -163,7 +163,7 @@ void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
         float d = half_to_float(rd16(b)); for (int i = 0; i < 32; i++) y[i] = d * (int8_t)b[2 + i]; } return;
     case G_IQ4_NL: for (; n > 0; n -= 32, b += 18, y += 32) {
         float d = half_to_float(rd16(b));
-        for (int i = 0; i < 16; i++) { y[i] = 0; int c = b[2 + i]; y[2 * i] = d * kIQ4Values[c & 15]; y[2 * i + 1] = d * kIQ4Values[c >> 4]; } } return;
+        for (int i = 0; i < 16; i++) { y[i] = d * kIQ4Values[b[2 + i] & 15]; y[i + 16] = d * kIQ4Values[b[2 + i] >> 4]; } } return;
     case G_Q4_K: case G_Q5_K: {
         const bool five = type == G_Q5_K;
         for (; n > 0; n -= 256, b += five ? 176 : 144, y += 256) {

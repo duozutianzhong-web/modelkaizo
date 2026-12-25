@@ -15,7 +15,7 @@
 
 namespace mk {
 
-extern const Kernels kScalar;
+extern const Kernels kScalar, kExact;
 #ifdef MK_X86
 extern const Kernels kAvx2, kAvxVnni, kAvx512;
 
@@ -55,6 +55,7 @@ std::vector<const Kernels*> supported_kernels() {
     return v;
 }
 const Kernels* kernels_by_name(const char* n) {
+    if (!std::strcmp(n, "exact")) return &kExact;
     for (auto* k : supported_kernels()) if (!std::strcmp(k->name, n)) return k;
     return nullptr;
 }

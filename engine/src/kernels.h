@@ -42,6 +42,7 @@ struct Kernels {
     void (*gate_mean)(const float* xn, const float* g, int streams, int n, float* out);  // mean over streams of xn * sigmoid(g)
     void (*conv4_silu)(const float* const h[4], const float* const w[4], int n, float* out);
     void (*gdn)(const GdnHead& a);
+    void (*rope_angles)(const float* ac, const float* as, const float* bc, const float* bs, int n, float* oc, float* os);  // angle addition
     // Dot products of nq queries with one stored key whose first 2*rot dimensions still need rotating.
     void (*kv_scores)(const float* q, int nq, int dim, const int8_t* k, float ks, const float* cos, const float* sin, int rot, float* out);
     // out[h] += sum_t p[h*ldp + t] * vs[t] * v[t]
