@@ -10,7 +10,7 @@
 
 namespace mk {
 
-static constexpr double kAgeTokens = 256;  // usage counts fade by 1/e over this many tokens
+static constexpr double kAgeTokens = 16;  // usage counts fade by 1/e over this many tokens; longer memories miss more often in recorded runs
 
 WeightStore::WeightStore(const std::string& path, bool native_x3, int io_threads) : native_x3_(native_x3), io_(256, io_threads) {
     buffered_.open(path); direct_.open(path, true); dir = read_pack_dir(buffered_);
