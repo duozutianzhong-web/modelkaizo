@@ -32,7 +32,8 @@ public:
     void acquire(int layer, int* ids, int n);
     const Expert& wait(int layer, int id);  // blocks until loaded
     void release(int layer, const int* ids, int n);
-    void prefetch(int layer, const int* ids, int n);  // best effort, never blocks
+    void prefetch(int layer, const int* ids, int n);  // best effort, never blocks; the most important first
+    double missing(int layer) const { return missing_[layer]; }  // how many experts a pass finds missing lately
     bool resident(int layer, int id) const { int s = where_[key(layer, id)]; if (s < 0) return false; s = slots_[s].state.load(std::memory_order_acquire); return s >= RAW && s <= READY; }
     void tick() { clock_ += 1; }  // once per token: ages the usage statistics
 
@@ -88,6 +89,7 @@ private:
     std::unique_ptr<Slot[]> slots_;
     std::vector<int> where_;      // expert -> slot or -1
     std::vector<double> score_;   // usage with exponential ageing
+    std::vector<double> missing_;  // by layer
     double clock_ = 0;
     AsyncReader io_;
 };

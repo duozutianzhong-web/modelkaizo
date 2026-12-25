@@ -220,6 +220,7 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + a * W, *z = y + size_t(a) * D, *f = x + size_t(a) * D;
+            if (!L.up.data && foresee(l, n)) { split(L.ffn_mix, res, m, f, jo); norm(f, L.ffn_norm, m); expect(L.rule, L.moe, l, f, m); lap(time.moe); }
             split(L.attn_mix, res, m, cur, jc); norm(cur, L.attn_norm, m); lap(time.mix);
             if (linear_[l]) { linear(s, L, s.len() + a, cur, m, z); lap(time.linear); } else { attention(s, L, P + a, cur, m, z); lap(time.attn); }
             join(res, z, jc, m); split(L.ffn_mix, res, m, f, jo + size_t(a) * 20); norm(f, L.ffn_norm, m); lap(time.mix);

@@ -34,7 +34,7 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
     ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
     ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff};
     open_weights((uint64_t(ahead_ ? 280 : 250) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
-    int nl = 0, na = 0;
+    int nl = 0, na = 0; gates_.resize(c.linear.size());
     for (int l = 0; l < (int)c.linear.size(); l++) {
         Layer y{}; const std::string b = "blk." + std::to_string(l) + ".";
         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); };
@@ -90,7 +90,14 @@ void Qwen4::rope(int64_t pos, float* cs, float* sn) const {
 }
 
 
-void Qwen4::mix(const Mix& m, const float* res, int n, float* cur, float* inject) {
+// What the mix before the experts would give now, with the gates of the latest tokens instead of its own: nearly as good and nearly free.
+void Qwen4::mix_guess(int layer, const float* res, int n, float* cur) {
+    const int D = c.dim, W = D * c.streams; const float *w = L_[layer].ffn_mix.norm, *g = gates_[layer].data(); if (gates_[layer].empty()) return mix(L_[layer].ffn_mix, res, n, cur, nullptr);
+    float* xn = scratch(S_XN, size_t(n) * W);
+    pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) { float* x = xn + size_t(t) * W; for (int s = 0; s < c.streams; s++) K.rms_norm(res + size_t(t) * W + s * D, w + s * D, D, c.eps, x + s * D); K.gate_mean(x, g, c.streams, D, cur + size_t(t) * D); } });
+}
+// usual: follows the gates over time.
+void Qwen4::mix(const Mix& m, const float* res, int n, float* cur, float* inject, std::vector<float>* usual) {
     const int D = c.dim, W = D * c.streams, rd = m.down.nr;
     float *xn = scratch(S_XN, size_t(n) * W), *lo = scratch(S_LO, size_t(n) * rd), *g = scratch(S_GATE, size_t(n) * W);
     pool.split(n * c.streams, [&](int a, int e) { for (int i = a; i < e; i++) K.rms_norm(res + size_t(i) * D, m.norm + (i % c.streams) * D, D, c.eps, xn + size_t(i) * D); });
@@ -102,6 +109,7 @@ void Qwen4::mix(const Mix& m, const float* res, int n, float* cur, float* inject
         K.silu(p, c.lowrank);
     }
     mm(m.up, lo, rd, n, g, W);
+    if (usual) { if (usual->empty()) usual->assign(g, g + W); else for (int i = 0; i < W; i++) (*usual)[i] += 0.1f * (g[i] - (*usual)[i]); }
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) K.gate_mean(xn + size_t(t) * W, g + size_t(t) * W, c.streams, D, cur + size_t(t) * D); });
 }
 void Qwen4::add_streams(float* res, const float* y, const float* inj, int n) {
@@ -312,10 +320,11 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * W, *z = y + size_t(a) * D;
             if (l == c.ple_layer) { ple(s, tokens, a, m, res); lap(time.ple); }
+            if (foresee(l, n)) { mix_guess(l, res, m, cur); expect(rule_, L_[l].moe, l, cur, m); lap(time.moe); }
             mix(L_[l].attn_mix, res, m, cur, cinj); lap(time.mix);
             if (c.linear[l]) { linear(s, l, s.len() + a, cur, m, z); lap(time.linear); } else { attention(s, l, P + a, cur, m, z); lap(time.attn); }
             add_streams(res, z, cinj, m);
-            mix(L_[l].ffn_mix, res, m, mid + size_t(a) * D, inj + size_t(a) * c.streams); lap(time.mix);
+            mix(L_[l].ffn_mix, res, m, mid + size_t(a) * D, inj + size_t(a) * c.streams, &gates_[l]); lap(time.mix);
         }
         moe(rule_, L_[l].moe, l, mid, n, y); lap(time.moe);
         add_streams(all, y, inj, n);

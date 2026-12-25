@@ -88,6 +88,9 @@ protected:
     // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
     void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y);
+    // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will get as x. Worth it if foresee(): layers that seldom miss one are faster without.
+    bool foresee(int il, int n) const { return n <= 16 && ws->missing(il) > 1; }
+    void expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space.
     void open_weights(uint64_t work, int layers);

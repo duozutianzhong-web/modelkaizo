@@ -120,7 +120,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
     }
     uint8_t* at = arena_.p;
     for (auto& p : pools_) for (int i = 0; i < p.count; i++, at += p.bytes) slots_[p.first + i].p = at;
-    where_.assign(size_t(layers) * per_layer_, -1); score_.assign(where_.size(), 0);
+    where_.assign(size_t(layers) * per_layer_, -1); score_.assign(where_.size(), 0); missing_.assign(layers, 0);
 }
 
 QMat WeightStore::mat(const std::string& n) const {
@@ -148,6 +148,7 @@ double WeightStore::weight_now() const { return std::exp(std::min(clock_ / kAgeT
 // Up to `n` slots for experts of `layer`, those first that are free or hold the least useful experts. The layers that were just
 // computed have the longest time until they are needed again.
 void WeightStore::find_victims(int layer, int n, double max_score, std::vector<int>& out) {
+    out.clear(); if (n <= 0) return;
     const Pool& pool = pools_[pool_of_[layer]]; const int layers = (int)pool_of_.size(); std::vector<std::pair<double, int>> best;  // a heap, the worst on top
     std::vector<double> near(layers); for (int l = 0; l < layers; l++) near[l] = 1 + kNear * (1 - double((l - layer + layers) % layers) / layers);
     for (int s = pool.first; s < pool.first + pool.count; s++) {
@@ -157,7 +158,7 @@ void WeightStore::find_victims(int layer, int n, double max_score, std::vector<i
         if ((int)best.size() == n) { std::pop_heap(best.begin(), best.end()); best.pop_back(); }
         best.push_back({v, s}); std::push_heap(best.begin(), best.end());
     }
-    std::sort_heap(best.begin(), best.end()); out.clear(); for (auto& b : best) out.push_back(b.second);
+    std::sort_heap(best.begin(), best.end()); for (auto& b : best) out.push_back(b.second);
 }
 void WeightStore::start_load(int k, int s, bool urgent) {
     const int layer = k / per_layer_; auto& x = slots_[s]; if (x.key >= 0) where_[x.key] = -1;
@@ -181,14 +182,15 @@ void WeightStore::expand(Slot& s) {
 
 void WeightStore::acquire(int layer, int* ids, int n) {
     if (clock_ / kAgeTokens > 500) { double k = 1 / weight_now(); for (double& s : score_) s *= k; clock_ = 0; }
-    const double w = weight_now(); int front = 0;
+    const double w = weight_now(); int front = 0, early = 0;
     for (int i = 0; i < n; i++) {  // pin what is here first, so loading the rest cannot evict it
         int k = key(layer, ids[i]), s = where_[k]; score_[k] += w;
         if (s >= 0 && slots_[s].state.load(std::memory_order_acquire) == FAILED) { where_[k] = -1; slots_[s].key = -1; s = -1; }
         if (s < 0) continue;
-        slots_[s].pins++; stats.hits++; if (slots_[s].speculative) { slots_[s].speculative = false; stats.prefetch_used++; }
+        slots_[s].pins++; stats.hits++; if (slots_[s].speculative) { slots_[s].speculative = false; stats.prefetch_used++; early++; }
         std::swap(ids[front++], ids[i]);
     }
+    missing_[layer] += 0.1 * (n - front + early - missing_[layer]);
     std::vector<int> to;
     for (int i = front, tries = 0; i < n;) {
         find_victims(layer, n - i, std::numeric_limits<double>::infinity(), to);
@@ -199,9 +201,12 @@ void WeightStore::acquire(int layer, int* ids, int n) {
     std::stable_partition(ids, ids + front, [&](int id) { return resident(layer, id); });
 }
 void WeightStore::prefetch(int layer, const int* ids, int n) {
-    std::vector<int> want, to; for (int i = 0; i < n; i++) if (where_[key(layer, ids[i])] < 0) want.push_back(key(layer, ids[i]));
-    find_victims(layer, (int)want.size(), weight_now(), to); for (size_t i = 0; i < to.size(); i++) { start_load(want[i], to[i], false); stats.prefetched++; }
-    io_.flush();
+    std::vector<int> want, here, to;
+    for (int i = 0; i < n; i++) { const int k = key(layer, ids[i]); if (where_[k] < 0) want.push_back(k); else { here.push_back(where_[k]); slots_[where_[k]].pins++; } }  // must not make room for the others
+    find_victims(layer, std::min((int)want.size(), pools_[pool_of_[layer]].count / 4), std::numeric_limits<double>::infinity(), to);
+    for (size_t i = 0; i < to.size(); i++) { start_load(want[i], to[i], false); stats.prefetched++; }
+    for (int s : here) slots_[s].pins--;
+    if (!to.empty()) io_.flush();
 }
 const Expert& WeightStore::wait(int layer, int id) {
     auto& s = slots_[where_[key(layer, id)]]; io_.wait(s.state, LOADING); int st = RAW;

@@ -61,7 +61,8 @@ private:
     };
     enum { S_RES = S_BLOCK_FIRST, S_XN, S_LO, S_GATE, S_CUR, S_INJ, S_Y, S_QKVZ, S_BA, S_QKV, S_K, S_QH, S_V, S_DELTA, S_OUT, S_LIN, S_ATTN_Q, S_ATTN_QH, S_ATTN_K, S_ATTN_V, S_IXQ, S_IXK,
            S_PLE, S_PK, S_PV, S_PQ, S_PG, S_PN, S_X, S_BINJ, S_AIN, S_ARES };
-    void mix(const Mix& m, const float* res, int n, float* cur, float* inject);
+    void mix(const Mix& m, const float* res, int n, float* cur, float* inject, std::vector<float>* usual = nullptr);
+    void mix_guess(int layer, const float* res, int n, float* cur);
     void add_streams(float* res, const float* y, const float* inject, int n);
     void linear(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
     void attention(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
@@ -83,7 +84,7 @@ private:
     void rope(int64_t pos, float* cs, float* sn) const;
 
     MoeRule rule_;
-    std::vector<Layer> L_;
+    std::vector<Layer> L_; std::vector<std::vector<float>> gates_;  // gates_: by layer, those of the mix before the experts lately
     Mix head_mix_, ahead_mix_;
     bool ahead_ = false; QMat ahead_in_; const float *ahead_en_ = nullptr, *ahead_hn_ = nullptr;
     QMat ple_key_, ple_value_;

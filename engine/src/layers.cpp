@@ -64,6 +64,18 @@ void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t
     } });
 }
 
+void Model::expect(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n) {
+    // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed.
+    constexpr float kClear = 1.3f;
+    const int E = R.experts, T = R.top_k, RS = L.router.nr; if (T >= E) return;
+    float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, R.dim, n, rl, RS); std::vector<float> lead(E, 0.0f); std::vector<int> ids; std::vector<std::pair<float, int>> p(E);
+    for (int t = 0; t < n; t++) {
+        float* l = rl + size_t(t) * RS; if (!R.sigmoid) K.softmax(l, E); for (int i = 0; i < E; i++) p[i] = {(R.sigmoid ? sigmoid(l[i]) : l[i]) + (L.bias ? L.bias[i] : 0.0f), i};
+        std::partial_sort(p.begin(), p.begin() + T + 1, p.end(), std::greater<>()); const float next = std::max(p[T].first, 1e-9f);
+        for (int j = 0; j < T && p[j].first >= kClear * next; j++) { float& a = lead[p[j].second]; if (a == 0) ids.push_back(p[j].second); a = std::max(a, p[j].first / next); }
+    }
+    std::sort(ids.begin(), ids.end(), [&](int a, int b) { return lead[a] != lead[b] ? lead[a] > lead[b] : a < b; }); ws->prefetch(il, ids.data(), (int)ids.size());
+}
 void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
     auto act = [&](float* g, const float* u, int m) { R.clamp > 0 ? K.silu_mul_clamped(g, u, R.clamp, m) : K.silu_mul(g, u, m); };

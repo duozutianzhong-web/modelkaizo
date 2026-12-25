@@ -199,6 +199,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
+            if (L.experts && foresee(l, n)) { norm(L.fn, res, m, mid); expect(rule_, L.moe, l, mid, m); }
             norm(L.an, res, m, xn); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn);
             if (L.experts) { norm(L.fn, res, m, mid + size_t(a) * D); continue; }
             norm(L.fn, res, m, xn); feed_forward(L, xn, m, z); add(res, z, L.pfn, m); lap(time.moe);
