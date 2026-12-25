@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 
 namespace mk {
 
@@ -108,7 +109,13 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
         auto& p = pools_[i]; p.count = (int)std::min<uint64_t>(p.count + uint64_t(left * (p.bytes * users[i] / weight)) / p.bytes, uint64_t(users[i]) * per_layer_);
         p.first = (int)nslots_; nslots_ += p.count; total += p.bytes * p.count;
     }
-    arena_.reset(total); slots_ = std::make_unique<Slot[]>(nslots_); uint8_t* at = arena_.p;
+    arena_.reset(total); slots_ = std::make_unique<Slot[]>(nslots_);
+    {   // Take the memory now: getting it from the system page by page while generating would cost more than reading the experts.
+        std::vector<std::thread> t; const int n = std::max(1u, std::thread::hardware_concurrency());
+        for (int k = 0; k < n; k++) t.emplace_back([&, k] { const size_t pages = total / kPage; for (size_t i = pages * k / n; i < pages * (k + 1) / n; i++) ((volatile uint8_t*)arena_.p)[i * kPage] = 0; });
+        for (auto& x : t) x.join();
+    }
+    uint8_t* at = arena_.p;
     for (auto& p : pools_) for (int i = 0; i < p.count; i++, at += p.bytes) slots_[p.first + i].p = at;
     where_.assign(size_t(layers) * per_layer_, -1); score_.assign(where_.size(), 0);
 }
