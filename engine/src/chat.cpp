@@ -16,21 +16,6 @@ namespace mk {
 
 static const char* kEffort[] = {"off", "low", "high", "xhigh"};
 
-int sample(const float* l, int n, const Sampling& s, std::mt19937_64& rng) {
-    if (s.temperature <= 0 || s.top_k == 1) return int(std::max_element(l, l + n) - l);
-    const int k = std::clamp(s.top_k > 0 ? s.top_k : 1000, 1, std::min(n, 1000));
-    std::vector<std::pair<float, int>> top; top.reserve(k + 1); auto worse = [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; };
-    for (int i = 0; i < n; i++) {
-        if ((int)top.size() == k && l[i] <= top.front().first) continue;
-        top.push_back({l[i], i}); std::push_heap(top.begin(), top.end(), worse); if ((int)top.size() > k) { std::pop_heap(top.begin(), top.end(), worse); top.pop_back(); }
-    }
-    std::sort(top.begin(), top.end(), worse);
-    std::vector<double> p; double sum = 0; for (auto& t : top) { p.push_back(std::exp((t.first - top[0].first) / s.temperature)); sum += p.back(); }
-    double cut = 0; size_t m = 0; while (m < p.size() && cut < s.top_p * sum) cut += p[m++];
-    double r = std::uniform_real_distribution<double>(0, cut)(rng); for (size_t i = 0; i < m; i++) if ((r -= p[i]) <= 0) return top[i].second;
-    return top[0].second;
-}
-
 ChatEngine::ChatEngine(Model& m, const std::string& dir) : m_(m), dir_(dir) {
     fs::create_directories(fs_path(dir_)); auto& t = m.tok;
     im_start_ = t.special("<|im_start|>"); im_end_ = t.special("<|im_end|>"); eos_ = t.special("<|endoftext|>"); think_ = t.special("<think>"); unthink_ = t.special("</think>");
@@ -132,17 +117,22 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
         write_file(p + "/chat.json", chat.dump());
 
         Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0);
-        std::mt19937_64 rng(opt.find("seed") ? (uint64_t)opt.num("seed") : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
         const int limit = (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6);
 
         std::vector<float> lg(m_.vocab_out()); const double t0 = now_s(); const int read_n = (int)t.size(); run(t, lg.data(), emit); const double read_s = now_s() - t0;
         std::string said, thought; bool thinking = effort > 0, natural = false; int made = 0; const double t1 = now_s(); double told = t1; Utf8Stream u8; std::string batch;
         auto flush = [&](bool all) { if (all) batch += u8.flush(); if (batch.empty()) return; (thinking ? thought : said) += batch; if (!emit(Json::object({{"type", thinking ? "think" : "text"}, {"delta", batch}}))) stop_ = true; batch.clear(); };
-        if (pending_.empty()) while (!stop_ && made < limit) {
-            const int k = sample(lg.data(), m_.c.vocab, sp, rng); made++;
-            if (k == im_end_ || k == eos_) { natural = true; made--; break; }
+        auto take = [&](int k) {
+            if (k == im_end_ || k == eos_) { natural = true; return false; }
+            if (stop_ || made >= limit) return false;
+            made++;
             if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (!m_.tok.is_control(k)) { batch += u8.push(m_.tok.bytes(k)); flush(false); }
-            m_.forward(*st_, &k, 1, lg.data(), 1); m_.accept(*st_, 1);
+            return true;
+        };
+        Decoder dec(m_, sp, opt.find("seed") ? (uint64_t)opt.num("seed") : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
+        bool ended = !pending_.empty(); int last = 0; if (!ended) { last = dec.pick(lg.data()); ended = !take(last); }
+        while (!ended) {
+            last = dec.step(*st_, last, take, ended);
             if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "speed"}, {"tokens", made}, {"seconds", told - t1}, {"used", st_->mem_len}, {"total", st_->len()}})); }
         }
         flush(true); const double gen_s = now_s() - t1;

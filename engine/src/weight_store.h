@@ -1,12 +1,9 @@
 // Weights under a RAM budget: matrices used by every token stay resident, experts are cached and streamed from SSD.
 #pragma once
 #include <atomic>
-#include <condition_variable>
-#include <deque>
 #include <memory>
-#include <mutex>
-#include <thread>
 
+#include "async_read.h"
 #include "pack.h"
 
 namespace mk {
@@ -31,11 +28,12 @@ public:
     const Expert& wait(int layer, int id);  // blocks until loaded
     void release(int layer, const int* ids, int n);
     void prefetch(int layer, const int* ids, int n);  // best effort, never blocks
-    bool resident(int layer, int id) const { int s = where_[key(layer, id)]; return s >= 0 && slots_[s].state.load(std::memory_order_acquire) == READY; }
+    bool resident(int layer, int id) const { int s = where_[key(layer, id)]; if (s < 0) return false; s = slots_[s].state.load(std::memory_order_acquire); return s >= RAW && s <= READY; }
     void tick() { clock_ += 1; }  // once per token: ages the usage statistics
 
     // Fetches rows of the embedding / n-gram tables, dequantised.
     void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
+    AsyncReader& io() { return io_; }
     const File& file() const { return buffered_; }
     const File& ngram_file() const { return ngram_; }
 
@@ -46,13 +44,14 @@ public:
     PackDir dir;
 
 private:
-    enum State : int { FREE, LOADING, READY, FAILED };
+    // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
+    enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
     struct Slot { std::atomic<int> state{FREE}; int key = -1; int pins = 0; bool speculative = false; Expert e; };
     int key(int l, int id) const { return l * per_layer_ + id; }
     int find_victim(double max_score);
     int start_load(int k, bool urgent, double max_score);
     void bind(Slot& s, int layer, uint8_t* p) const;
-    void io_loop();
+    void expand(Slot& s);
     double weight_now() const;
 
     File buffered_, direct_, ngram_;
@@ -68,13 +67,7 @@ private:
     std::vector<int> where_;      // expert -> slot or -1
     std::vector<double> score_;   // usage with exponential ageing
     double clock_ = 0;
-    int hand_ = 0;
-
-    std::mutex m_;
-    std::condition_variable cv_;
-    std::deque<int> queue_;
-    bool stop_ = false;
-    std::vector<std::thread> io_;
+    AsyncReader io_;
 };
 
 }  // namespace mk

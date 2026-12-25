@@ -36,7 +36,7 @@ FmtChoice choose_format(uint32_t t) {
         case G_IQ3_XXS: return {Fmt::X3, LUT_IQ3XXS};
         case G_IQ3_S: return {Fmt::N4, LUT_IQ3S};
         case G_IQ4_XS: return {Fmt::N4, LUT_IQ4};
-        case G_Q5_K: return {Fmt::K5, 0};
+        case G_Q4_K: case G_Q5_K: return {Fmt::K5, 0};
         case G_Q6_K: return {Fmt::K6, 0};
         case G_Q8_0: return {Fmt::B8, 0};
         case G_BF16: case G_F16: case G_F32: return {Fmt::BF, 0};
@@ -113,8 +113,8 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                     for (int i = 0; i < 32; i++) nib(r, c0 + b * 32 + i, (q[8 + b * 16 + (i & 15)] >> (i / 16 * 4)) & 15);
                 }
                 break; }
-            case G_Q5_K: {
-                const uint8_t *k = q + 4, *qh = q + 16, *ql = q + 48;
+            case G_Q4_K: case G_Q5_K: {  // same structure; the 4-bit kind has no high bits
+                static const uint8_t none[32] = {}; const bool five = gt == G_Q5_K; const uint8_t *k = q + 4, *qh = five ? q + 16 : none, *ql = q + (five ? 48 : 16);
                 put_d(L.d, rd16(q)); put_d(L.dmin, rd16(q + 2));
                 for (int b = 0; b < 8; b++) {
                     scale(b) = uint8_t(b < 4 ? k[b] & 63 : (k[b + 4] & 15) | ((k[b - 4] >> 6) << 4));

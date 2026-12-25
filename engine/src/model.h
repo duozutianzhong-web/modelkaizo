@@ -15,7 +15,7 @@
 namespace mk {
 
 struct Options {
-    std::string path;
+    std::string path, draft;  // draft: GGUF of a DFlash2 model, optional
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
     int threads = 0;       // 0 = physical cores
     int io_threads = 8;
@@ -38,6 +38,14 @@ struct Config {
 
 constexpr int kUndo = 16;    // tokens of the latest forward() that can still be rejected
 constexpr int kChunk = 256;  // tokens computed together inside a layer
+
+// The draft model's view of a conversation: keys and values of the latest tokens, in a ring.
+struct DraftState {
+    static constexpr int kRing = 4608;
+    Buffer k, v, ks, vs;      // [layer][position % kRing][head][dim], 8-bit, and their scales
+    int64_t from = 0;         // positions before this one are missing
+    std::vector<float> feat;  // summary of the latest forward(), stored once the tokens are accepted
+};
 
 // Everything the model remembers about one conversation. All of it is allocated up front.
 struct State {
@@ -63,16 +71,20 @@ struct State {
     std::vector<int32_t> evicted;       // origins of the blocks that were dropped
     int high = 0;                       // slots ever used
     std::unique_ptr<KvStore> kv;
+    std::unique_ptr<DraftState> draft;
     std::function<void()> before_eviction;  // called once before slots of saved blocks are reused
     std::vector<int32_t> meta;              // the owner's notes, saved along
     int64_t len() const { return (int64_t)tokens.size(); }
 };
 
-struct Timing { double attn = 0, linear = 0, moe = 0, mix = 0, ple = 0, head = 0, embed = 0, io_wait = 0; };
+struct Timing { double draft = 0, attn = 0, linear = 0, moe = 0, mix = 0, ple = 0, head = 0, embed = 0, io_wait = 0; };
+
+class Draft;
 
 class Model {
 public:
     explicit Model(const Options& o);
+    ~Model();
     std::unique_ptr<State> new_state(const std::string& kv_path = "");
     uint64_t state_bytes() const;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
@@ -86,12 +98,14 @@ public:
     Config c;
     Tokenizer tok;
     std::unique_ptr<WeightStore> ws;
+    std::unique_ptr<Draft> draft;
     ThreadPool pool;
     Timing time;
     const Kernels& K;
     Options opt;
 
 private:
+    friend class Draft;
     struct Mix { const float* norm; QMat down, up; };
     struct Layer {
         Mix attn_mix, ffn_mix;
@@ -100,6 +114,7 @@ private:
         QMat router, sg, su, sd; const float* sgate;                             // feed-forward
     };
     float* scratch(int id, size_t floats);
+    static int draft_scratch();
     void quantize_all(const float* x, size_t xs, int n, int nc, int id);
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
@@ -108,6 +123,8 @@ private:
     void linear(State& s, int il, int64_t P, const float* x, int n, float* y);
     void attention(State& s, int il, int64_t P, const float* x, int n, float* y);
     void moe(int il, const float* x, int n, float* y);
+    void ngram_rows(const State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;
+    void ngram_start(const State& s, const int* tokens, int n);
     void ple(State& s, const int* tokens, int at, int n, float* res);
     void settle(State::Linear& l, int drop, int64_t len) const;
     void settle_ple(State& s, int drop) const;
@@ -124,6 +141,7 @@ private:
     const float *ple_nk_, *ple_nq_, *ple_nc_;
     std::vector<float> ple_conv_;
     std::vector<int64_t> ple_mul_, ple_off_, ple_size_;
+    std::vector<uint64_t> ngram_ids_; std::vector<uint8_t> ngram_raw_; std::vector<std::atomic<int>> ngram_got_; int ngram_n_ = 0;  // reads under way
     std::vector<float> rope_lo_, rope_hi_;
     std::vector<Buffer> scr_;
     std::vector<QInput> qin_;

@@ -8,7 +8,7 @@
 
 namespace mk {
 namespace {
-constexpr uint64_t kMagic = 0x3153534b4dull;  // "MKSS1"
+constexpr uint64_t kMagic = 0x3253534b4dull;  // "MKSS2"
 
 struct Out {
     File f; uint64_t at = 0; std::vector<uint8_t> buf;
@@ -42,6 +42,7 @@ void Model::save(State& s, const std::string& file) {
         const int v = s.slots.back(); s.kv->write(l, v); o.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
         for (int j = 0; j < tail; j++) o.raw(&a.raw[size_t((s.mem_len - tail + j) % ring) * xd], xd * 4);
     }
+    o.one<uint8_t>(s.draft != nullptr); if (s.draft) { auto& d = *s.draft; o.one(d.from); for (Buffer* b : {&d.k, &d.v, &d.ks, &d.vs}) { o.one<uint64_t>(b->n); o.raw(b->p, b->n); } }
     o.one(kMagic); o.flush(); s.kv->sync(); o.f.sync(); o.f.close(); std::filesystem::rename(fs_path(file + ".tmp"), fs_path(file));
 }
 
@@ -65,6 +66,8 @@ void Model::load(State& s, const std::string& file) {
         const int v = s.slots.back(); s.kv->reopen(l, v); i.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
         for (int j = 0; j < tail; j++) i.raw(&a.raw[size_t((s.mem_len - tail + j) % ring) * xd], xd * 4);
     }
+    if (s.draft) s.draft->from = s.len();
+    if (i.one<uint8_t>()) { DraftState d; const int64_t from = i.one<int64_t>(); for (Buffer* b : {&d.k, &d.v, &d.ks, &d.vs}) { const uint64_t n = i.one<uint64_t>(); if (n > (uint64_t(1) << 26)) throw std::runtime_error("saved conversation is damaged"); b->reset(n); i.raw(b->p, n); } if (s.draft && d.k.n == s.draft->k.n) { d.from = from; *s.draft = std::move(d); } }
     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
     rebuild_index(s);
 }

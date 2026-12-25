@@ -9,6 +9,8 @@
 #include <thread>
 #include <vector>
 
+#include "decode.h"
+#include "draft.h"
 #include "model.h"
 #include "pack.h"
 #include "platform.h"
@@ -24,7 +26,7 @@ struct Args {
     double f(const char* k, double d) const { auto i = opt.find(k); return i == opt.end() ? d : std::atof(i->second.c_str()); }
 };
 Options options(const Args& a) {
-    Options o; o.path = a.pos.at(0); o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8);
+    Options o; o.path = a.pos.at(0); o.draft = a.s("draft"); o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8);
     o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 400) * 1048576); return o;
 }
 std::vector<int> read_ids(const Args& a) {
@@ -67,9 +69,10 @@ int main(int argc, char** argv) try {
         }
         if (out) std::fclose(out);
         report(m, s.get(), "prompt", n, now_s() - t); const int gen = (int)a.f("gen", 0); if (!gen) return 0;
-        std::printf("gen:"); t = now_s(); std::vector<int> made;
-        for (int i = 0; i < gen; i++) { std::printf(" %d", cur); std::fflush(stdout); made.push_back(cur); m.forward(*s, &cur, 1, lg.data(), 1); cur = argmax(lg.data(), m.c.vocab); }
-        std::printf("\n"); report(m, s.get(), "generation", gen, now_s() - t); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
+        std::printf("gen:"); t = now_s(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.p_min = a.f("pmin", dec.p_min); dec.most = (int)a.f("most", dec.most); bool ended = false; m.accept(*s, (int)s->fresh.size());
+        while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
+        const double secs = now_s() - t; const int count = (int)made.size() - 1; made.resize(gen); for (int k : made) std::printf(" %d", k);
+        std::printf("\n"); if (m.draft) std::printf("draft: %.2f tokens per step, %.0f%% of %lld guesses right, %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.drafted), (long long)dec.stats.drafted, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
     if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR: undoing, resuming and dropping old blocks must not change what comes next
         Options o = options(a); o.context = 4096; Model m(o); auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;

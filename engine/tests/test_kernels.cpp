@@ -16,7 +16,7 @@ static std::mt19937 rng(7);
 static float nrm() { static std::normal_distribution<float> d; return d(rng); }
 
 int main() {
-    const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q5_K, G_Q6_K, G_Q8_0, G_BF16};
+    const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_BF16};
     const int nr = 40, nc = 512, n = 7;  // 40 rows: the last group is half padding
     for (uint32_t t : types) {
         auto ti = gtype_info(t); size_t rb = size_t(nc / ti.block) * ti.bytes;

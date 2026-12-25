@@ -5,6 +5,7 @@
 #include <numeric>
 #include <stdexcept>
 
+#include "draft.h"
 #include "model.h"
 
 namespace mk {
@@ -68,7 +69,8 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
         for (int p = 0; p < 2048; p++) { rope_hi_[(p * 2) * c.rot + i] = (float)std::cos(p * 1024.0 * f); rope_hi_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * 1024.0 * f); }
     }
     // What is left of the budget after resident weights, conversation state and work space goes to the expert cache.
-    const uint64_t work = (uint64_t(250) << 20) + uint64_t(opt.max_batch) * 80000, fixed = ws->resident_bytes() + state_bytes() + work;
+    if (!o.draft.empty()) draft = std::make_unique<Draft>(*this, o.draft);
+    const uint64_t work = (draft ? draft->bytes() + (uint64_t(8) << 20) : 0) + (uint64_t(250) << 20) + uint64_t(opt.max_batch) * 80000, fixed = ws->resident_bytes() + state_bytes() + work;
     uint64_t ram = o.ram ? o.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);
     ws->init_cache(ram > fixed ? ram - fixed : 0);
 }
@@ -92,12 +94,15 @@ std::unique_ptr<State> Model::new_state(const std::string& kv_path) {
         }
     }
     s->ple.reset((9 + kUndo) * size_t(c.dim) * c.streams * 4);
+    if (draft) s->draft = draft->new_state();
     s->pos.assign(blocks, -1); s->origin.assign(blocks, 0); s->use.assign(blocks, 0); s->slots.reserve(blocks);
     for (int i = (int)blocks - 1; i >= 0; i--) s->free_slots.push_back(i);
     s->kv = std::make_unique<KvStore>((int)s->attn.size(), (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, 32);
     return s;
 }
 
+Model::~Model() = default;
+int Model::draft_scratch() { return S_Q; }
 float* Model::scratch(int id, size_t floats) {
     auto& b = scr_[id]; if (b.n < floats * 4) b.reset(align_up(floats * 4, 64)); return b.as<float>();
 }
@@ -453,12 +458,10 @@ void Model::moe(int il, const float* x, int n, float* y) {
     time.io_wait += w / pool.size();
 }
 
-void Model::ple(State& st, const int* tokens, int at, int n, float* res) {
-    const int D = c.dim, W = D * c.streams, per = c.ngram_heads / (c.ngram - 1), hd = ws->dir.ngram.dim; const int64_t N = st.len(), P = N + at;
+// Table rows for each token: hashes of the latest 2 .. ngram tokens.
+void Model::ngram_rows(const State& st, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const {
+    const int per = c.ngram_heads / (c.ngram - 1); const int64_t N = st.len(), P = N + at; rows.resize(size_t(n) * c.ngram_heads);
     auto tk = [&](int64_t p) -> int64_t { return p < 0 ? c.ple_eos : p < N ? st.tokens[p] : tokens[p - N]; };
-    float *emb = scratch(S_PLE, size_t(n) * c.ple_dim), *key = scratch(S_PK, size_t(n) * W), *val = scratch(S_PV, size_t(n) * D);
-    float *gv = scratch(S_PG, size_t(n) * W), *gn = scratch(S_PN, size_t(n) * W);
-    std::vector<uint64_t> rows(size_t(n) * c.ngram_heads);
     for (int t = 0; t < n; t++) {
         int64_t ctx[8]; ctx[0] = tk(P + t); bool cut = false;
         for (int s = 1; s < c.ngram; s++) { int64_t v = cut ? c.ple_eos : tk(P + t - s); cut = cut || v == c.ple_eos; ctx[s] = v; }
@@ -467,7 +470,26 @@ void Model::ple(State& st, const int* tokens, int at, int n, float* res) {
             for (int h = (g - 2) * per; h < (g - 1) * per; h++) rows[size_t(t) * c.ngram_heads + h] = m % uint64_t(ple_size_[h]) + uint64_t(ple_off_[h]);
         }
     }
-    pool.dynamic((int)rows.size(), 4, [&](int a, int e) { ws->read_rows(ws->dir.ngram, ws->ngram_file(), &rows[a], e - a, emb + size_t(a) * hd, hd); });
+}
+// Asks for the rows of a short batch before anything else runs, so that the disk works in the background.
+void Model::ngram_start(const State& st, const int* tokens, int n) {
+    ngram_n_ = 0; for (auto& g : ngram_got_) ws->io().wait(g, 0);  // left over if the previous call failed half-way
+    if (n > kUndo) return;
+    const auto& T = ws->dir.ngram; ngram_rows(st, tokens, 0, n, ngram_ids_); ngram_raw_.resize(ngram_ids_.size() * T.row_bytes); ngram_got_ = std::vector<std::atomic<int>>(ngram_ids_.size());
+    for (size_t i = 0; i < ngram_ids_.size(); i++) ws->io().read(ws->ngram_file(), &ngram_raw_[i * T.row_bytes], T.row_bytes, T.off + ngram_ids_[i] * T.row_bytes, &ngram_got_[i], 1, 2);
+    ws->io().flush(); ngram_n_ = n;
+}
+void Model::ple(State& st, const int* tokens, int at, int n, float* res) {
+    const int D = c.dim, W = D * c.streams, hd = ws->dir.ngram.dim;
+    float *emb = scratch(S_PLE, size_t(n) * c.ple_dim), *key = scratch(S_PK, size_t(n) * W), *val = scratch(S_PV, size_t(n) * D);
+    float *gv = scratch(S_PG, size_t(n) * W), *gn = scratch(S_PN, size_t(n) * W);
+    if (ngram_n_ == n && at == 0) {
+        for (size_t i = 0; i < ngram_ids_.size(); i++) { ws->io().wait(ngram_got_[i], 0); if (ngram_got_[i].load() != 1) throw std::runtime_error("reading the n-gram table failed"); dequant_row(ws->dir.ngram.type, &ngram_raw_[i * ws->dir.ngram.row_bytes], emb + i * hd, hd); }
+        ngram_n_ = 0;
+    } else {
+        std::vector<uint64_t> rows; ngram_rows(st, tokens, at, n, rows);
+        pool.dynamic((int)rows.size(), 4, [&](int a, int e) { ws->read_rows(ws->dir.ngram, ws->ngram_file(), &rows[a], e - a, emb + size_t(a) * hd, hd); });
+    }
     mm(ple_key_, emb, c.ple_dim, n, key, W); mm(ple_value_, emb, c.ple_dim, n, val, D);
     pool.split(n * c.streams, [&](int a, int e) {
         std::vector<float> qn(D);
@@ -502,6 +524,7 @@ void Model::forward(State& s, const int* tokens, int n, float* logits, int n_log
         const int v = s.free_slots.back(); s.free_slots.pop_back(); s.slots.push_back(v); s.pos[v] = (int)b; s.use[v] = 0; s.high = std::max(s.high, v + 1);
         s.origin[v] = int32_t((s.len() + b * 4 - P) / 4); for (auto& a : s.attn) a.index_scale.as<float>()[v] = 0;
     }
+    ngram_start(s, tokens, n);
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     float *all = scratch(S_RES, size_t(n) * W), *mid = scratch(S_X, size_t(n) * D), *inj = scratch(S_INJ, size_t(n) * c.streams), *y = scratch(S_Y, size_t(n) * D);
     float *cur = scratch(S_CUR, size_t(kChunk) * D), *cinj = scratch(S_BINJ, size_t(kChunk) * c.streams);
@@ -509,6 +532,7 @@ void Model::forward(State& s, const int* tokens, int n, float* logits, int n_log
       ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, W); for (int t = 0; t < n; t++) for (int k = 1; k < c.streams; k++) std::memcpy(all + size_t(t) * W + k * D, all + size_t(t) * W, D * 4); }
     lap(time.embed);
     for (int l = 0; l < c.layers; l++) {
+        if (draft && s.draft) if (int k = draft->tap(l); k >= 0) { draft->feed(*s.draft, k, all, n); lap(time.draft); }
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * W, *z = y + size_t(a) * D;
             if (l == c.ple_layer) { ple(s, tokens, a, m, res); lap(time.ple); }
@@ -520,6 +544,7 @@ void Model::forward(State& s, const int* tokens, int n, float* logits, int n_log
         moe(l, mid, n, y); lap(time.moe);
         add_streams(all, y, inj, n);
     }
+    if (draft && s.draft) { draft->finish(*s.draft, n); lap(time.draft); }
     if (n_logits > 0) {
         mix(head_mix_, all + size_t(n - n_logits) * W, n_logits, cur, nullptr); lap(time.mix);
         mm(head_, cur, D, n_logits, logits, head_.nr); lap(time.head);
@@ -544,6 +569,7 @@ void Model::accept(State& s, int n) {
     if (!m) return;
     for (auto& l : s.lin) settle(l, drop, s.len() + n);
     settle_ple(s, drop);
+    if (draft && s.draft && n) { const double t0 = now_s(); draft->store(*s.draft, s.len(), n); time.draft += now_s() - t0; }
     s.mem_len += n; const int64_t keep = (s.mem_len + 3) / 4, done = s.mem_len / 4;
     for (int l = 0; l < (int)s.attn.size(); l++) {
         auto& a = s.attn[l]; if (done > a.open_from) { s.kv->finish(l, &s.slots[a.open_from], int(done - a.open_from)); a.open_from = done; }

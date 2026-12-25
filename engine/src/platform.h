@@ -30,6 +30,9 @@ public:
     void write_at(const void* src, size_t n, uint64_t off);
     void sync();
     const std::string& path() const { return path_; }
+#ifndef _WIN32
+    int fd() const { return fd_; }
+#endif
 
 private:
 #ifdef _WIN32

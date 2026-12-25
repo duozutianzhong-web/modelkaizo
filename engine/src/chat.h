@@ -7,13 +7,11 @@
 #include <string>
 #include <vector>
 
+#include "decode.h"
 #include "json.h"
 #include "model.h"
 
 namespace mk {
-
-struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64_t seed = 0; };
-int sample(const float* logits, int n, const Sampling& s, std::mt19937_64& rng);
 
 class ChatEngine {
 public:

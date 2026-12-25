@@ -4,8 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "platform.h"
-#include "threadpool.h"
+#include "async_read.h"
 
 namespace mk {
 
@@ -47,7 +46,8 @@ private:
     std::vector<int32_t> where_;
     size_t hand_ = 0;
     File file_, read_, rec_;
-    ThreadPool io_;
+    Buffer staging_;  // for runs of neighbouring blocks
+    AsyncReader io_;
 };
 
 }  // namespace mk

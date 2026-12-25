@@ -8,8 +8,8 @@ namespace mk {
 
 KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads)
     : layers_(layers), slots_(slots), ram_(std::min(ram_blocks, size_t(layers) * slots) * kBlock),
-      entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), io_(path.empty() ? 1 : io_threads, 0) {
-    if (!path.empty()) { file_.open_rw(path + ".kv"); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec"); }
+      entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), io_(512, path.empty() ? 0 : io_threads) {
+    if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv"); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec"); }
     else if (entries_.size() < size_t(layers) * slots) throw std::runtime_error("attention memory needs a file when it does not fit in RAM");
     else rec_ram_.reset(size_t(layers) * align_up(slots, 1024) * sizeof(BlockRecord));
 }
@@ -83,15 +83,22 @@ void KvStore::pin(int layer, const int* slots, int n, const int8_t** ptr) {
         if (!runs.empty()) { auto& r = runs.back(); const int last = miss[r.first + r.second - 1]; if (miss[i] == last + 1 && r.second < 16 && miss[i] % 1024) { r.second++; continue; } }
         runs.push_back({i, 1});
     }
-    std::atomic<bool> bad{false};
-    stats.reads += runs.size();
-    io_.dynamic((int)runs.size(), 1, [&](int a, int e) {
-        alignas(kPage) uint8_t buf[16 * kBlock];
-        for (int i = a; i < e; i++) try {
-            auto [first, len] = runs[i]; read_.read_at(buf, size_t(len) * kBlock, offset(key(layer, miss[first])));
-            for (int j = 0; j < len; j++) std::memcpy(const_cast<int8_t*>(ptr[miss[first + j]]), buf + j * kBlock, kBlock);
-        } catch (...) { bad = true; }
-    });
+    stats.reads += runs.size(); bool bad = false;
+    for (size_t from = 0; from < runs.size();) {  // single blocks go straight to their place
+        std::vector<uint8_t*> at; size_t used = 0, to = from;
+        for (; to < runs.size(); to++) {
+            const size_t need = runs[to].second > 1 ? size_t(runs[to].second) * kBlock : 0; if (used + need > staging_.n) break;
+            at.push_back(need ? staging_.p + used : (uint8_t*)const_cast<int8_t*>(ptr[miss[runs[to].first]])); used += need;
+        }
+        std::vector<std::atomic<int>> done(to - from);
+        for (size_t i = from; i < to; i++) io_.read(read_, at[i - from], size_t(runs[i].second) * kBlock, offset(key(layer, miss[runs[i].first])), &done[i - from], 1, 2);
+        io_.flush();
+        for (size_t i = from; i < to; i++) {
+            auto& d = done[i - from]; io_.wait(d, 0); if (d.load() != 1) { bad = true; continue; }
+            if (runs[i].second > 1) for (int j = 0; j < runs[i].second; j++) std::memcpy(const_cast<int8_t*>(ptr[miss[runs[i].first + j]]), at[i - from] + size_t(j) * kBlock, kBlock);
+        }
+        from = to;
+    }
     if (bad) throw std::runtime_error("reading attention memory from disk failed");
     stats.wait_s += now_s() - t0;
 }
