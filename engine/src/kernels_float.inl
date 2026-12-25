@@ -144,7 +144,7 @@ static void gelu_mul(float* g, const float* u, int n) {
 }
 static void to_half(const float* x, uint16_t* h, int n) { for (int i = 0; i < n; i += V::W) V::load(x + i).to_half(h + i); }
 static void half_scores(const float* q, size_t ldq, int nq, int dim, const uint16_t* k, int nk, float* out, size_t ldo) {
-    alignas(64) float t[16 * 512];
+    alignas(64) float t[16 * 1024];
     for (int b = 0; b < nk; b += 16) {
         const int m = std::min(16, nk - b); for (int i = 0; i < m * dim; i += V::W) V::half(k + size_t(b) * dim + i).store(t + i);
         for (int h = 0; h < nq; h++) for (int j = 0; j < m; j += 4) {
@@ -156,7 +156,7 @@ static void half_scores(const float* q, size_t ldq, int nq, int dim, const uint1
     }
 }
 static void half_mix(const float* p, size_t ldp, int nq, const uint16_t* v, int nv, int dim, float* out, size_t ldo) {
-    alignas(64) float t[8 * 512];
+    alignas(64) float t[8 * 1024];
     for (int b = 0; b < nv; b += 8) {
         for (int i = 0; i < 8 * dim; i += V::W) V::half(v + size_t(b) * dim + i).store(t + i);
         for (int h = 0; h < nq; h++) {

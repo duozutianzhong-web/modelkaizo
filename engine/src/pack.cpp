@@ -109,13 +109,15 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
     };
 
+    // Only the first implementation makes use of the extra look-ahead layers at the end.
+    auto extra = [&](const std::string& n) { return arch != "qwen4exp" && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
     auto add_mat = [&](const std::string& name, const GTensor& t) {
         PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
         pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
         out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
     };
     for (auto& [name, t] : g.tensors) {
-        if (name.find("_exps.") != std::string::npos) continue;
+        if (name.find("_exps.") != std::string::npos || extra(name)) continue;
         if (name == "per_layer_token_embd.weight") {
             d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
             d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
@@ -135,7 +137,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
     const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
-    const int ne = (int)d.i("expert_count", 0), all = ne ? (int)d.i("block_count") : 0; d.experts.resize(all);  // the look-ahead layer comes last
+    const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : arch == "qwen4exp" ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
     for (int l = 0; l < all; l++) {
         if (!g.find("blk." + std::to_string(l) + "." + parts[0] + ".weight")) continue;  // a layer without experts
         const GTensor* t[3]; uint64_t sz = 0; auto& E = d.experts[l];

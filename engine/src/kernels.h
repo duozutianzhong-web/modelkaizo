@@ -44,7 +44,7 @@ struct Kernels {
     // out[h] += sum_t p[h*ldp + t] * vs[t] * v[t]
     void (*kv_accum)(const int8_t* const* v, const float* vs, int nt, const float* p, size_t ldp, int nq, int dim, float* out);
     void (*gelu_mul)(float* g, const float* u, int n);  // g = gelu(g) * u
-    // Attention over keys and values kept as half floats, one row of `dim` (a multiple of 16, at most 512) per token.
+    // Attention over keys and values kept as half floats, one row of `dim` (a multiple of 16, at most 1024) per token.
     void (*to_half)(const float* x, uint16_t* h, int n);
     void (*half_scores)(const float* q, size_t ldq, int nq, int dim, const uint16_t* k, int nk, float* out, size_t ldo);  // out[h][t] = q_h . k_t
     void (*half_mix)(const float* p, size_t ldp, int nq, const uint16_t* v, int nv, int dim, float* out, size_t ldo);     // out[h] += sum_t p[h][t] v_t; nv: a multiple of 8

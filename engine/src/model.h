@@ -77,11 +77,13 @@ protected:
     explicit Model(const Options& o);
     struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1; };
     struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float* sgate = nullptr; };
-    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
+    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
     void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0);  // to qin_; the last `pad` inputs are zeros that x does not have
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
+    // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
+    void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y);
     void quick_head(const float* x, int most, Guess& g);
     void share_ram(uint64_t fixed);  // what the budget leaves goes to the expert cache

@@ -49,6 +49,21 @@ void Model::mm(const QMat& m, const float* x, size_t xs, int n, float* out, size
     mm_ready(m, qin_.data(), n, out, os);
 }
 
+void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh) {
+    const size_t nc = m.nc, qb = qinput_bytes(m.nc), st = qb + align_up(nc * 4, 64); const int g = m.groups() / heads; const bool floats = m.fmt == Fmt::BF || m.fmt == Fmt::FF;
+    uint8_t* b = floats ? nullptr : reinterpret_cast<uint8_t*>(scratch(S_QHEADS, size_t(heads) * n * st / 4));
+    pool.dynamic(heads, 1, [&](int a, int e) { for (int h = a; h < e; h++) {
+        std::vector<QInput> in(n);
+        for (int t = 0; t < n; t++) {
+            const float* from = x + t * xs + h * xh; if (floats) { in[t].x = from; continue; }
+            uint8_t* p = b + (size_t(h) * n + t) * st; auto* q = (int8_t*)p; auto* qp = q + align_up(nc, 64); auto* sc = (float*)(qp + align_up(nc, 64)); auto* su = (int32_t*)((uint8_t*)sc + align_up(nc / 32 * 4, 64));
+            if (m.pad) { auto* f = (float*)(p + qb); std::memcpy(f, from, (nc - m.pad) * 4); std::memset(f + nc - m.pad, 0, size_t(m.pad) * 4); from = f; }
+            K.quantize(from, m.nc, q, qp, sc, su); in[t] = {from, q, qp, sc, su};
+        }
+        K.matmul(m, in.data(), n, out + h * oh, os, h * g, (h + 1) * g);
+    } });
+}
+
 void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
     float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, D, n, rl, RS);
