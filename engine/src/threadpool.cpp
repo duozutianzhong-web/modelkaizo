@@ -11,7 +11,7 @@
 
 namespace mk {
 
-ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin) {
+ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin), part_(new Part[n < 1 ? 1 : n]) {
     for (int t = 1; t < n_; t++) th_.emplace_back([this, t] { worker(t); });
 }
 ThreadPool::~ThreadPool() {

@@ -56,16 +56,12 @@ struct Buffer {
     size_t n = 0;
     Buffer() = default;
     explicit Buffer(size_t bytes) { reset(bytes); }
-    ~Buffer() { reset(0); }
+    ~Buffer();  // not inline: the linker could take the copy from a file made for a newer CPU
     Buffer(const Buffer&) = delete;
     Buffer& operator=(const Buffer&) = delete;
     Buffer(Buffer&& o) noexcept : p(o.p), n(o.n) { o.p = nullptr; o.n = 0; }
     Buffer& operator=(Buffer&& o) noexcept { if (this != &o) { reset(0); p = o.p; n = o.n; o.p = nullptr; o.n = 0; } return *this; }
-    void reset(size_t bytes) {
-        if (p) big_free(p, n);
-        p = nullptr; n = bytes;
-        if (bytes) p = static_cast<uint8_t*>(big_alloc(bytes));
-    }
+    void reset(size_t bytes);
     template <class T> T* as() const { return reinterpret_cast<T*>(p); }
 };
 

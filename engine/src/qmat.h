@@ -37,6 +37,7 @@ struct QMat {
     int nc = 0;  // inputs, for quantised layouts including zero padding up to a multiple of 256
     int pad = 0;  // how many of them are padding
     const uint8_t* data = nullptr;
+    int next = 0;  // a hint for one call: the same thread will go on up to this group, so they are fetched ahead
     int groups() const { return nr / kRows; }
 };
 

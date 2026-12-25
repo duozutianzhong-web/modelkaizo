@@ -21,6 +21,14 @@ jobs:
       - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: older processors
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          for cpu in Nehalem Haswell; do
+            echo "$cpu"; qemu-x86_64 -cpu $cpu build/test_kernels > kernels.txt || { cat kernels.txt; exit 1; }
+            qemu-x86_64 -cpu $cpu build/modelkaizo > usage.txt || [ $? = 1 ]  # 1: no command given
+          done
       - run: python -m pip install numpy gguf
       - name: tiny models
         shell: bash

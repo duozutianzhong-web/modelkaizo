@@ -1,7 +1,10 @@
 // Fork-join pool. Workers spin briefly between regions, then sleep.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <type_traits>
@@ -25,6 +28,25 @@ public:
         if (n <= 1) { if (n) f(0, 1); return; }
         run([&](int t) { int a = int(int64_t(n) * t / n_), b = int(int64_t(n) * (t + 1) / n_); if (a < b) f(a, b); });
     }
+    // Every thread works through a range of its own, `grain` items at a time, and then helps the others from the ends of theirs:
+    // f(begin, end, next), where the thread will most likely go on up to `next`. Neighbours stay on one thread, so fetching ahead pays.
+    template <class F> void spread(int n, int grain, F&& f) {
+        if (n <= grain || n_ == 1) { if (n) f(0, n, n); return; }
+        auto pack = [](int a, int e) { return uint64_t(uint32_t(a)) << 32 | uint32_t(e); };
+        for (int t = 0; t < n_; t++) part_[t].at.store(pack(int(int64_t(n) * t / n_), int(int64_t(n) * (t + 1) / n_)), std::memory_order_relaxed);
+        run([&](int t) {
+            for (int k = 0; k < n_; k++) {
+                auto& p = part_[(t + k) % n_].at;
+                for (uint64_t v = p.load(std::memory_order_relaxed);;) {
+                    const int a = int(v >> 32), e = int(uint32_t(v)); if (a >= e) break;
+                    const int m = std::min(grain, e - a);
+                    if (!p.compare_exchange_weak(v, k ? pack(a, e - m) : pack(a + m, e), std::memory_order_relaxed)) continue;
+                    if (k) f(e - m, e, e); else f(a, a + m, e);
+                    v = p.load(std::memory_order_relaxed);
+                }
+            }
+        });
+    }
     // Hands out chunks of `grain` items on demand: f(begin, end).
     template <class F> void dynamic(int n, int grain, F&& f) {
         if (n <= grain) { if (n) f(0, n); return; }
@@ -37,6 +59,8 @@ private:
     void dispatch(Raw fn, void* arg);
     void worker(int t);
     int n_, spin_;
+    struct alignas(64) Part { std::atomic<uint64_t> at{0}; };
+    std::unique_ptr<Part[]> part_;
     std::vector<std::thread> th_;
     Raw fn_ = nullptr;
     void* arg_ = nullptr;

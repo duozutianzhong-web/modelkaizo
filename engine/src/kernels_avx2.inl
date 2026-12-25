@@ -131,18 +131,21 @@ template <int M> static void b8(const uint8_t* g, const GroupLayout& L, int nc, 
     EACH _mm256_storeu_ps(out[i] + o, acc[i]);
 }
 
-template <int M> static void bf(const uint8_t* g, int nc, int o, const QInput* in, float* const* out) {
+template <int M> static void bf(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
     __m256 acc[M][4]; EACH for (auto& a : acc[i]) a = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 4, o == 0);
     for (int c = 0; c < nc; c += 4) for (int u = 0; u < 4; u++) {
+        if (!u) f.to(c / 4);
         __m256 w = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(g + size_t(c + u) * 32 + o * 2))), 16));
         EACH acc[i][u] = _mm256_fmadd_ps(w, _mm256_set1_ps(in[i].x[c + u]), acc[i][u]);
     }
     EACH _mm256_storeu_ps(out[i] + o, _mm256_add_ps(_mm256_add_ps(acc[i][0], acc[i][1]), _mm256_add_ps(acc[i][2], acc[i][3])));
 }
 
-template <int M> static void ff(const uint8_t* g, int nc, int o, const QInput* in, float* const* out) {
+template <int M> static void ff(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
     __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
-    for (int c = 0; c < nc; c++) { __m256 w = _mm256_loadu_ps((const float*)(g + size_t(c) * 64) + o); EACH acc[i] = _mm256_fmadd_ps(w, _mm256_set1_ps(in[i].x[c]), acc[i]); }
+    Fetch f(g, L, nc, o == 0);
+    for (int c = 0; c < nc; c++) { f.to(c); __m256 w = _mm256_loadu_ps((const float*)(g + size_t(c) * 64) + o); EACH acc[i] = _mm256_fmadd_ps(w, _mm256_set1_ps(in[i].x[c]), acc[i]); }
     EACH _mm256_storeu_ps(out[i] + o, acc[i]);
 }
 template <int M> static void k2(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
@@ -191,8 +194,8 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::K5: k5<M>(g, L, m.nc, o, in, out); break;
         case Fmt::K6: k6<M>(g, L, m.nc, o, in, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, o, in, out); break;
-        case Fmt::BF: bf<M>(g, m.nc, o, in, out); break;
-        case Fmt::FF: ff<M>(g, m.nc, o, in, out); break;
+        case Fmt::BF: bf<M>(g, L, m.nc, o, in, out); break;
+        case Fmt::FF: ff<M>(g, L, m.nc, o, in, out); break;
         case Fmt::T6: t6<M>(g, L, m.nc, o, in, out); break;
         case Fmt::X3: case Fmt::X2: break;  // handled by the caller
     }
@@ -406,7 +409,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k);
             for (int gi = g0; gi < g1; gi++) {
                 const uint8_t* g = m0.data + src * gi; if (book) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
-                several(m, L, S, g, k, out + from * stride + size_t(gi - g0) * kRows, stride, !book && gi + 1 < g1);
+                several(m, L, S, g, k, out + from * stride + size_t(gi - g0) * kRows, stride, !book && gi + 1 < std::max(g1, m0.next));
             }
         }
         return;

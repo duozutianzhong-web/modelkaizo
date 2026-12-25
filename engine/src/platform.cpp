@@ -28,6 +28,13 @@
 
 namespace mk {
 
+Buffer::~Buffer() { reset(0); }
+void Buffer::reset(size_t bytes) {
+    if (p) big_free(p, n);
+    p = nullptr; n = bytes;
+    if (bytes) p = static_cast<uint8_t*>(big_alloc(bytes));
+}
+
 [[noreturn]] static void fail(const char* what, const std::string& path) {
 #ifdef _WIN32
     throw std::runtime_error(std::string(what) + ": " + path + " (error " + std::to_string(GetLastError()) + ")");
