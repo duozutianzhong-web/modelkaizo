@@ -70,10 +70,11 @@ int main(int argc, char** argv) try {
         if (out) std::fclose(out);
         report(m, s.get(), "prompt", n, now_s() - t); if (!a.s("save").empty()) m.save(*s, a.s("save"));
         const int gen = (int)a.f("gen", 0); if (!gen) return 0;
-        std::printf("gen:"); t = now_s(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); bool ended = false; m.accept(*s, (int)s->fresh.size());
+        std::printf("gen:"); t = now_s(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); dec.echo = a.f("echo", 1) != 0; bool ended = false; m.accept(*s, (int)s->fresh.size());
         while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
         const double secs = now_s() - t; const int count = (int)made.size() - 1; made.resize(gen); for (int k : made) std::printf(" %d", k);
-        std::printf("\n"); if (m.can_guess()) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
+        std::printf("\n"); if (dec.stats.echoed) std::printf("copied guesses: %lld, %lld right\n", (long long)dec.stats.echoed, (long long)dec.stats.echo_right);
+        if (dec.stats.guessed) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
     if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR: undoing, resuming and dropping old blocks must not change what comes next
         Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;

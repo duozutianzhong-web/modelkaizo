@@ -36,11 +36,38 @@ double Decoder::per_guess() const {
     return std::max(0.0, (vt + 2 * prior) / (vn + 2));
 }
 
+static uint32_t run_hash(const int* end, int n) { uint64_t h = 0; for (int i = 1; i <= n; i++) h = (h ^ (uint32_t)end[-i]) * 0x9E3779B97F4A7C15ull; return uint32_t(h >> 48); }
+void Echo::learn(const std::vector<int>& t) {
+    const int64_t n = (int64_t)t.size(); if (at_[0].empty() || n < done_) { for (auto& a : at_) a.assign(1 << 16, -1); done_ = 0; }
+    done_ = std::max(done_, n - kSpan);
+    for (; done_ < n; done_++) for (int r = 0; r < 2; r++) if (done_ + 1 >= kRuns[r]) at_[r][run_hash(&t[done_] + 1, kRuns[r])] = (int32_t)done_;
+}
+int64_t Echo::find(const std::vector<int>& t, const std::vector<int>& tail, int& len) const {
+    const int64_t n = (int64_t)t.size(), all = n + (int64_t)tail.size(); auto at = [&](int64_t i) { return i < n ? t[i] : tail[i - n]; }; len = 0; if (at_[0].empty()) return -1;
+    for (int r = 0; r < 2; r++) {
+        if (all < kRuns[r]) continue;
+        int end[8]; for (int i = 0; i < kRuns[r]; i++) end[i] = at(all - kRuns[r] + i);
+        const int64_t p = at_[r][run_hash(end + kRuns[r], kRuns[r])]; if (p < 0) continue;
+        while (len < 32 && len <= p && at(p - len) == at(all - 1 - len)) len++;
+        if (len >= kRuns[1]) return p + 1;
+        len = 0;
+    }
+    return -1;
+}
+
 int Decoder::step(State& s, int token, const std::function<bool(int)>& take, bool& ended) {
-    std::vector<int> t{token}; std::vector<int> bins; const double t0 = now_s(); double sure = 1; const int most_now = m_.can_guess() ? (int)std::min<int64_t>(most, s.room() - 1) : 0;
+    std::vector<int> t{token}; std::vector<int> bins; const double t0 = now_s(); double sure = 1; const int room = (int)std::min<int64_t>(kUndo, s.room() - 1), ahead = m_.can_guess() ? std::min(most, room) : 0;
     std::mt19937_64 rng = rng_;  // guesses use the very draws that the real tokens will use, which makes them match more often
-    const double lambda = per_token(), extra = per_guess();
-    while ((int)t.size() <= most_now) {
+    const double lambda = per_token(), extra = per_guess(); if (echo) echo_.learn(s.tokens);
+    static const double kPrior[kEchoBins] = {0.3, 0.4, 0.5, 0.55, 0.65, 0.75, 0.85, 0.92}; double usual = 0; for (double p : recent_) usual += p / recent_.size();  // how often the look-ahead layer is right
+    for (bool looking_back = false;;) {
+        // Copying costs nothing, so it goes first wherever it is at least as reliable. The look-ahead layer cannot take over after that.
+        int len = 0; const int64_t from = echo && !always && (int)t.size() <= std::min(room, kMostEcho) ? echo_.find(s.tokens, t, len) : -1;
+        if (from >= 0) {
+            const int b = echo_bin(len); const double c = chance(b, kPrior[b - kBins]); const int64_t n = (int64_t)s.tokens.size();
+            if ((looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead) && (lambda <= 0 || sure * c * lambda > extra)) { t.push_back(from < n ? s.tokens[from] : t[from - n]); bins.push_back(b); sure *= c; looking_back = true; stats.echoed++; continue; }
+        }
+        if (looking_back || (int)t.size() > ahead) break;
         const double before = now_s();
         if (!always && !recent_.empty() && lambda > 0 && idle_ < 24) {  // is a guess worth making? judged by the latest ones
             double gain = 0; for (double p : recent_) gain += std::max(0.0, sure * p * lambda - extra);
@@ -49,7 +76,7 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
         if (!m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
         idle_ = 0; stats.tried++; const int k = greedy(sp_) ? g_.top[0].second : draw(g_.top, choices(sp_), sp_, rng);
         double p = g_.p; if (!greedy(sp_)) for (auto& c : g_.top) if (c.second == k) p = g_.p * std::exp(double(c.first) - g_.top[0].first);
-        const double c = chance(p), cost = now_s() - before; guess_cost_ = guess_cost_ > 0 ? 0.9 * guess_cost_ + 0.1 * cost : cost;
+        const double c = chance(bin(p), p), cost = now_s() - before; guess_cost_ = guess_cost_ > 0 ? 0.9 * guess_cost_ + 0.1 * cost : cost;
         if (recent_.size() < 64) recent_.push_back(c); else recent_[at_++ % 64] = c;
         if (!always && lambda > 0 && sure * c * lambda <= extra) break;
         t.push_back(k); bins.push_back(bin(p)); sure *= c;
@@ -61,7 +88,7 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
     int keep = 0, k = token;
     while (keep < n) {
         k = pick(&lg_[size_t(keep) * V]); keep++; stats.tokens++; ended = !take(k);
-        if (keep < n) { const int b = bins[keep - 1]; for (double* x : {&right_[b], &seen_[b]}) *x *= 0.98; seen_[b] += 1; right_[b] += t[keep] == k; }
+        if (keep < n) { const int b = bins[keep - 1]; for (double* x : {&right_[b], &seen_[b]}) *x *= 0.98; seen_[b] += 1; right_[b] += t[keep] == k; stats.echo_right += b >= kBins && t[keep] == k; }
         if (ended || keep == n || t[keep] != k) break;
         stats.accepted++;
     }

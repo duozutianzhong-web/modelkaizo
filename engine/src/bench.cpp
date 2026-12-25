@@ -14,7 +14,7 @@ void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir
     std::printf("%10s %10s %10s %8s | %9s %9s %9s %9s %9s | %7s\n", "tokens", "in memory", "ms/token", "change", "attention", "of which", "SSD wait", "blocks", "RAM GB", "change"); std::printf("%53s %9s %9s %9s\n", "", "index", "", "read");
     for (int64_t len : sizes) {
         if (len > s->len()) m.stretch(*s, len / 16 * 16, len);
-        Sampling sp; sp.temperature = 0; Decoder d(m, sp, 1); bool ended = false; int k = ids[0]; d.most = 0;
+        Sampling sp; sp.temperature = 0; Decoder d(m, sp, 1); bool ended = false; int k = ids[0]; d.most = 0; d.echo = false;
         auto run = [&](int count) { for (int i = 0; i < count; i++) k = d.step(*s, k, [](int) { return true; }, ended); };
         run(gen); m.time = {}; m.ws->stats = {}; if (s->disk()) *s->disk() = {}; const double t0 = now_s(); run(gen); const double ms = (now_s() - t0) * 1000 / gen, rss = rss_bytes() / 1e9;
         const auto disk = s->disk() ? *s->disk() : KvStore::Stats{};
