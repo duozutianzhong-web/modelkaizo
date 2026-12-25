@@ -1,5 +1,8 @@
 #define MK_NS avx512
 #define MK_AVX512 1
+#include <algorithm>
+#include <vector>
+
 #include "kernels.h"
 #include "vec.h"
 #include "kernels_float.inl"
@@ -275,8 +278,154 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::T6: t6<M>(g, L, m.nc, in, out); break;
     }
 }
+// For several inputs at once: a superblock's weights are unpacked once, to unsigned bytes, and then every input costs one instruction
+// per 64 weights. Being unsigned adds `shift` to each weight, which the sums of the inputs put right.
+struct Panel {
+    I w[64];                     // [run of 4 inputs][row][input]
+    __m512 scale[16], least[16];  // by run of inputs that share them
+};
+struct Shape { int share, shift; bool least, transposed; };  // share: how many runs of 4 inputs have one scale; transposed: the inputs are taken in the order of qp
+static Shape shape(const QMat& m) {
+    switch (m.fmt) {
+        case Fmt::X3: return {8, 62, false, true};
+        case Fmt::N4: return {8, 128, false, false};
+        case Fmt::S4: return {4, 128, false, false};
+        case Fmt::K5: return {8, 0, true, false};
+        case Fmt::K6: return {4, 32, false, false};
+        case Fmt::K2: return {4, 0, true, false};
+        default: return {8, 128, false, false};  // B8
+    }
+}
+static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g, int s, Panel& P) {
+    const I nib = _mm512_set1_epi8(15); const size_t blocks = size_t(s) * (kSuper / 32);
+    switch (m.fmt) {
+        case Fmt::X3: {
+            static const struct T { alignas(64) uint8_t t[4][256]; T() { for (int k = 0; k < 4; k++) for (int i = 0; i < 256; i++) t[k][i] = uint8_t(62 + kX3.t[k][i]); } } shifted;
+            const I twice = _mm512_set1_epi8(124); I T[4][4]; for (int k = 0; k < 4; k++) for (int j = 0; j < 4; j++) T[k][j] = ld(shifted.t[k] + 64 * j);
+            for (int c = 0; c < 16; c++) {
+                const I e = ld(g + (size_t(s) * 16 + c) * 64); const __mmask64 top = _mm512_movepi8_mask(e); const uint8_t* sg = g + L.extra + (size_t(s) * 16 + c) * 32;
+                for (int k = 0; k < 4; k++) {
+                    const I x = _mm512_mask_blend_epi8(top, _mm512_permutex2var_epi8(T[k][0], e, T[k][1]), _mm512_permutex2var_epi8(T[k][2], e, T[k][3]));
+                    uint64_t neg; std::memcpy(&neg, sg + 8 * k, 8); P.w[c * 4 + k] = _mm512_mask_sub_epi8(x, _cvtu64_mask64(neg), twice, x);
+                }
+            }
+            for (int b = 0; b < 8; b++) P.scale[b] = u8f(g + L.scales + (blocks + b) * kRows);
+            break;
+        }
+        case Fmt::N4: case Fmt::S4: {
+            alignas(16) uint8_t t[16]; for (int i = 0; i < 16; i++) t[i] = uint8_t(kLut[m.lut][i] + 128);
+            const I T = lut16((const int8_t*)t); const int n = m.fmt == Fmt::S4 ? 16 : 8;
+            for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64); P.w[2 * c] = _mm512_shuffle_epi8(T, _mm512_and_si512(v, nib)); P.w[2 * c + 1] = _mm512_shuffle_epi8(T, _mm512_and_si512(_mm512_srli_epi16(v, 4), nib)); }
+            for (int b = 0; b < n; b++) P.scale[b] = i8f(g + L.scales + (size_t(s) * n + b) * kRows);
+            break;
+        }
+        case Fmt::K5: {
+            const I b4 = _mm512_set1_epi8(16);
+            for (int b = 0; b < 8; b++) {
+                const uint8_t* v = g + (blocks + b) * 256; const I h = ld(g + L.extra + (blocks + b) * 64); I* w = &P.w[b * 8];
+                const I v0 = ld(v), v1 = ld(v + 64), v2 = ld(v + 128), v3 = ld(v + 192);
+                // nibble | (one bit of h, moved to bit 4)
+                auto join = [&](I low, I high) { return _mm512_ternarylogic_epi64(_mm512_and_si512(low, nib), high, b4, 0xF8); };
+                w[0] = join(v0, _mm512_slli_epi16(h, 4)); w[1] = join(_mm512_srli_epi16(v0, 4), _mm512_slli_epi16(h, 3));
+                w[2] = join(v1, _mm512_slli_epi16(h, 2)); w[3] = join(_mm512_srli_epi16(v1, 4), _mm512_slli_epi16(h, 1));
+                w[4] = join(v2, h); w[5] = join(_mm512_srli_epi16(v2, 4), _mm512_srli_epi16(h, 1));
+                w[6] = join(v3, _mm512_srli_epi16(h, 2)); w[7] = join(_mm512_srli_epi16(v3, 4), _mm512_srli_epi16(h, 3));
+                P.scale[b] = u8f(g + L.scales + (blocks + b) * kRows); P.least[b] = u8f(g + L.mins + (blocks + b) * kRows);
+            }
+            break;
+        }
+        case Fmt::K6: {
+            const I h2 = _mm512_set1_epi8(0x30);
+            for (int b = 0; b < 16; b++) {
+                const size_t at = size_t(s) * 16 + b; const I v0 = ld(g + at * 128), v1 = ld(g + at * 128 + 64), h = ld(g + L.extra + at * 64); I* w = &P.w[b * 4];
+                auto join = [&](I low, I high) { return _mm512_ternarylogic_epi64(_mm512_and_si512(low, nib), high, h2, 0xF8); };
+                w[0] = join(v0, _mm512_slli_epi16(h, 4)); w[1] = join(_mm512_srli_epi16(v0, 4), _mm512_slli_epi16(h, 2)); w[2] = join(v1, h); w[3] = join(_mm512_srli_epi16(v1, 4), _mm512_srli_epi16(h, 2));
+                P.scale[b] = i8f(g + L.scales + at * kRows);
+            }
+            break;
+        }
+        case Fmt::K2: {
+            const I two = _mm512_set1_epi8(3);
+            for (int b = 0; b < 16; b++) {
+                const size_t at = size_t(s) * 16 + b; const I h = ld(g + at * 64); I* w = &P.w[b * 4];
+                w[0] = _mm512_and_si512(h, two); w[1] = _mm512_and_si512(_mm512_srli_epi16(h, 2), two); w[2] = _mm512_and_si512(_mm512_srli_epi16(h, 4), two); w[3] = _mm512_and_si512(_mm512_srli_epi16(h, 6), two);
+                const I both = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(g + L.scales + at * kRows))); P.scale[b] = _mm512_cvtepi32_ps(_mm512_and_si512(both, _mm512_set1_epi32(15))); P.least[b] = _mm512_cvtepi32_ps(_mm512_srli_epi32(both, 4));
+            }
+            break;
+        }
+        default: {
+            const I flip = _mm512_set1_epi8(-128); for (int c = 0; c < 64; c++) P.w[c] = _mm512_xor_si512(ld(g + (size_t(s) * 64 + c) * 64), flip);
+            for (int b = 0; b < 8; b++) P.scale[b] = half16(g + L.scales + (blocks + b) * 32);
+        }
+    }
+}
+// n + the products of unsigned x with four inputs, which every lane shares.
+static inline I dot(I n, I x, const int8_t* q) {
+#if defined(__GNUC__)
+    __asm__("vpdpbusd %2%{1to16%}, %1, %0" : "+v"(n) : "v"(x), "m"(*(const int32_t(*)[1])q)); return n;  // compilers use two instructions for this
+#else
+    return _mm512_dpbusd_epi32(n, x, four(q));
+#endif
+}
+// Some inputs that are worked on together. For each run that shares a scale: what the integer sum begins with, the scale, and the
+// factor of the minimum.
+constexpr int kTile = 6;
+struct Run { int32_t start[kTile]; float scale[kTile], least[kTile]; };
+struct Tile { const int8_t* q[kTile]; std::vector<Run> run; };
+template <int M, int R, bool LEAST> static void apply(const Panel& P, const Tile& t, int s, __m512* sa, __m512* sm) {
+    const int8_t* q[M]; __m512 a[M], l[M]; EACH { q[i] = t.q[i] + size_t(s) * kSuper; a[i] = sa[i]; if (LEAST) l[i] = sm[i]; }
+    const Run* r = &t.run[size_t(s) * (64 / R)];
+    for (int b = 0; b < 64 / R; b++, r++) {
+        // Two sums per input, so that few inputs do not wait for the previous addition.
+        I n[M], m[M]; EACH { n[i] = _mm512_set1_epi32(r->start[i]); m[i] = _mm512_setzero_si512(); }
+        for (ptrdiff_t c = b * R; c < b * R + R / 2; c++) { const I x = P.w[c], y = P.w[c + R / 2]; EACH { n[i] = dot(n[i], x, q[i] + 4 * c); m[i] = dot(m[i], y, q[i] + 4 * c + 2 * R); } }
+        EACH {
+            a[i] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(_mm512_add_epi32(n[i], m[i])), _mm512_mul_ps(P.scale[b], _mm512_set1_ps(r->scale[i])), a[i]);
+            if (LEAST) l[i] = _mm512_fmadd_ps(P.least[b], _mm512_set1_ps(r->least[i]), l[i]);
+        }
+    }
+    EACH { sa[i] = a[i]; if (LEAST) sm[i] = l[i]; }
+}
+template <int R, bool LEAST> static void apply_all(const Panel& P, const Tile* t, int n, int s, __m512* sa, __m512* sm) {
+    for (; n >= kTile; n -= kTile, t++, sa += kTile, sm += kTile) apply<kTile, R, LEAST>(P, *t, s, sa, sm);
+    switch (n) {
+        case 5: return apply<5, R, LEAST>(P, *t, s, sa, sm);
+        case 4: return apply<4, R, LEAST>(P, *t, s, sa, sm);
+        case 3: return apply<3, R, LEAST>(P, *t, s, sa, sm);
+        case 2: return apply<2, R, LEAST>(P, *t, s, sa, sm);
+        case 1: return apply<1, R, LEAST>(P, *t, s, sa, sm);
+    }
+}
+static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
+    constexpr int kMost = 60; const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
+    const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
+    for (int from = 0; from < n; from += kMost) {
+        const int k = std::min(kMost, n - from);
+        for (int i = 0; i < k; i++) {
+            const QInput& x = in[from + i]; Tile& t = tile[i / kTile]; const int j = i % kTile; t.q[j] = S.transposed ? x.qp : x.q; if ((int)t.run.size() < runs) t.run.resize(runs);
+            for (int b = 0; b < runs; b++) { const bool wide = S.share == 8; const int32_t sum = wide ? x.sum16[2 * b] + x.sum16[2 * b + 1] : x.sum16[b]; const float sc = x.scale[wide ? b : b / 2]; Run& r = t.run[b]; r.start[j] = -S.shift * sum; r.scale[j] = sc; r.least[j] = sc * float(sum); }
+        }
+        for (int gi = g0; gi < g1; gi++) {
+            const uint8_t* g = m.data + L.stride * gi; __m512 acc[kMost], sa[kMost], sm[kMost]; Panel P; Fetch f(g, L, m.nc / kSuper); for (int i = 0; i < k; i++) acc[i] = _mm512_setzero_ps();
+            for (int s = 0; s < m.nc / kSuper; s++) {
+                if (gi + 1 < g1) f.to(s);
+                unpack(m, L, g, s, P);
+                if (plain) { apply_all<8, false>(P, tile, k, s, acc, sm); continue; }
+                for (int i = 0; i < k; i++) sa[i] = sm[i] = _mm512_setzero_ps();
+                if (S.share == 8) S.least ? apply_all<8, true>(P, tile, k, s, sa, sm) : apply_all<8, false>(P, tile, k, s, sa, sm); else S.least ? apply_all<4, true>(P, tile, k, s, sa, sm) : apply_all<4, false>(P, tile, k, s, sa, sm);
+                __m512 d = half16(g + L.d + size_t(s) * 32); if (unit != 1.0f) d = _mm512_mul_ps(d, _mm512_set1_ps(unit));
+                for (int i = 0; i < k; i++) acc[i] = _mm512_fmadd_ps(sa[i], d, acc[i]);
+                if (S.least) { const __m512 dm = half16(g + L.dmin + size_t(s) * 32); for (int i = 0; i < k; i++) acc[i] = _mm512_fnmadd_ps(sm[i], dm, acc[i]); }
+            }
+            for (int i = 0; i < k; i++) _mm512_storeu_ps(out + (from + i) * stride + size_t(gi - g0) * kRows, acc[i]);
+        }
+    }
+}
+
 static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     const auto L = group_layout(m.fmt, m.nc);
+    // Fewer inputs do not make up for the unpacking.
+    if (n >= 5 && m.fmt != Fmt::X2 && m.fmt != Fmt::T6 && m.fmt != Fmt::BF && m.fmt != Fmt::FF) return several(m, L, in, n, out, stride, g0, g1);
     for (int gi = g0; gi < g1; gi++) {
         const uint8_t* g = m.data + L.stride * gi;
         for (int i = 0; i < n;) {
