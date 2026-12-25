@@ -65,8 +65,8 @@ private:
     void settle(Place& p);
     void restart(int64_t turn);  // forgets what has been read ahead
     int key(int l, int id) const { return l * per_layer_ + id; }
-    int find_victim(const Pool& pool, double max_score);
-    int start_load(int k, bool urgent, double max_score);
+    void find_victims(int layer, int n, double max_score, std::vector<int>& out);
+    void start_load(int k, int s, bool urgent);
     void bind(Slot& s, int layer, uint8_t* p) const;
     uint64_t loaded_bytes(int layer) const;
     void expand(Slot& s);
