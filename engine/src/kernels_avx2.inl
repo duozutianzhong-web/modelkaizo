@@ -23,13 +23,21 @@ static inline __m256 u8f(const uint8_t* p) { return _mm256_cvtepi32_ps(_mm256_cv
 #define EACH for (int i = 0; i < M; i++)
 
 // Each function covers eight of the group's sixteen rows; `o` is 0 or 8.
+// Brings the group after this one into the cache while this one is computed. The hardware does not do it by itself, since a
+// group is read as several short streams.
+struct Fetch {
+    const char *p, *from; size_t stride; int steps;
+    Fetch(const uint8_t* g, const GroupLayout& L, int n, bool on, size_t skip = 0) : p((const char*)g + L.stride + skip), from(p), stride(on ? L.stride - skip : 0), steps(n) {}
+    void to(int i) { for (const char* e = from + stride * (i + 1) / steps; p < e; p += 64) _mm_prefetch(p, _MM_HINT_T0); }
+};
 template <int M> static void n4(const uint8_t* g, const GroupLayout& L, int nc, uint32_t lut, int o, const QInput* in, float* const* out) {
     const I tab = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)kLut[lut])), nib = _mm256_set1_epi8(15);
     __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 32, o == 0);
     for (int s = 0; s < nc / kSuper; s++) {
         __m256 sa[M]; EACH sa[i] = _mm256_setzero_ps();
         for (int b = s * 8; b < s * 8 + 8; b++) {
-            I ia[M]; EACH ia[i] = _mm256_setzero_si256();
+            f.to(b); I ia[M]; EACH ia[i] = _mm256_setzero_si256();
             for (int c = b * 4; c < b * 4 + 4; c++) {
                 I v = ld(g + size_t(c) * 64 + o * 4);
                 I lo = _mm256_shuffle_epi8(tab, _mm256_and_si256(v, nib)), hi = _mm256_shuffle_epi8(tab, _mm256_and_si256(_mm256_srli_epi16(v, 4), nib));
@@ -52,10 +60,11 @@ template <int M> static void n4(const uint8_t* g, const GroupLayout& L, int nc, 
 template <int M> static void k5(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
     const I nib = _mm256_set1_epi8(15), b4 = _mm256_set1_epi8(16);
     __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 32, o == 0);
     for (int s = 0; s < nc / kSuper; s++) {
         __m256 sa[M], sm[M]; EACH sa[i] = sm[i] = _mm256_setzero_ps();
         for (int b = s * 8; b < s * 8 + 8; b++) {
-            I ia[M]; EACH ia[i] = _mm256_setzero_si256();
+            f.to(b); I ia[M]; EACH ia[i] = _mm256_setzero_si256();
             I h = ld(g + L.extra + size_t(b) * 64 + o * 4);
             for (int k = 0; k < 8; k++) {  // nibble vector k takes its fifth bit from bit k of h
                 I v = ld(g + size_t(b * 4 + k / 2) * 64 + o * 4);
@@ -80,10 +89,11 @@ template <int M> static void k5(const uint8_t* g, const GroupLayout& L, int nc, 
 template <int M> static void k6(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
     const I nib = _mm256_set1_epi8(15), h2 = _mm256_set1_epi8(0x30);
     __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 16, o == 0);
     for (int s = 0; s < nc / kSuper; s++) {
         __m256 sa[M]; EACH sa[i] = _mm256_setzero_ps();
         for (int b = s * 16; b < s * 16 + 16; b++) {
-            I v0 = ld(g + size_t(b) * 128 + o * 4), v1 = ld(g + size_t(b) * 128 + 64 + o * 4), h = ld(g + L.extra + size_t(b) * 64 + o * 4);
+            f.to(b); I v0 = ld(g + size_t(b) * 128 + o * 4), v1 = ld(g + size_t(b) * 128 + 64 + o * 4), h = ld(g + L.extra + size_t(b) * 64 + o * 4);
             I w[4] = {
                 _mm256_or_si256(_mm256_and_si256(v0, nib), _mm256_and_si256(_mm256_slli_epi16(h, 4), h2)),
                 _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(v0, 4), nib), _mm256_and_si256(_mm256_slli_epi16(h, 2), h2)),
@@ -104,8 +114,9 @@ template <int M> static void k6(const uint8_t* g, const GroupLayout& L, int nc, 
 
 template <int M> static void b8(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
     __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 32, o == 0);
     for (int b = 0; b < nc / 32; b++) {
-        I ia[M]; EACH ia[i] = _mm256_setzero_si256();
+        f.to(b); I ia[M]; EACH ia[i] = _mm256_setzero_si256();
         for (int c = b * 8; c < b * 8 + 8; c++) {
             I w = ld(g + size_t(c) * 64 + o * 4), mag = _mm256_abs_epi8(w);
             EACH ia[i] = dp(ia[i], mag, _mm256_sign_epi8(four(in[i].q + c * 4), w));
@@ -132,10 +143,11 @@ template <int M> static void ff(const uint8_t* g, int nc, int o, const QInput* i
 }
 template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
     const I two = _mm256_set1_epi8(3); __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 16, o == 0, L.extra);
     for (int s = 0; s < nc / kSuper; s++) {
         __m256 sa[M]; EACH sa[i] = _mm256_setzero_ps();
         for (int b = s * 16; b < s * 16 + 16; b++) {
-            const I h = ld(g + L.extra + size_t(b) * 64 + o * 4), w[4] = {_mm256_and_si256(h, two), _mm256_and_si256(_mm256_srli_epi16(h, 2), two), _mm256_and_si256(_mm256_srli_epi16(h, 4), two), _mm256_and_si256(_mm256_srli_epi16(h, 6), two)};
+            f.to(b); const I h = ld(g + L.extra + size_t(b) * 64 + o * 4), w[4] = {_mm256_and_si256(h, two), _mm256_and_si256(_mm256_srli_epi16(h, 2), two), _mm256_and_si256(_mm256_srli_epi16(h, 4), two), _mm256_and_si256(_mm256_srli_epi16(h, 6), two)};
             const __m256 sc = i8f(g + L.scales + size_t(b) * kRows + o);
             EACH {
                 I a = _mm256_setzero_si256(); for (int k = 0; k < 4; k++) a = dp(a, w[k], four(in[i].q + b * 16 + k * 4));

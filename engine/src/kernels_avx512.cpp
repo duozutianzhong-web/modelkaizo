@@ -25,13 +25,21 @@ static const X3Tables kX3;
 
 #define EACH for (int i = 0; i < M; i++)
 
+// Brings the group after this one into the cache while this one is computed. The hardware does not do it by itself, since a
+// group is read as several short streams.
+struct Fetch {
+    const char *p, *from; size_t stride; int steps;
+    Fetch(const uint8_t* g, const GroupLayout& L, int n, size_t skip = 0) : p((const char*)g + L.stride + skip), from(p), stride(L.stride - skip), steps(n) {}
+    void to(int i) { for (const char* e = from + stride * (i + 1) / steps; p < e; p += 64) _mm_prefetch(p, _MM_HINT_T0); }
+};
 template <int M> static void x3(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
     I T[4][4]; for (int p = 0; p < 4; p++) for (int j = 0; j < 4; j++) T[p][j] = _mm512_load_si512(kX3.t[p] + 64 * j);
+    Fetch f(g, L, nc / 32);
     for (int s = 0; s < nc / kSuper; s++) {
         __m512 sa[M]; EACH sa[i] = _mm512_setzero_ps();
         for (int b = s * 8; b < s * 8 + 8; b++) {
-            I ia[M]; EACH ia[i] = _mm512_setzero_si512();
+            f.to(b); I ia[M]; EACH ia[i] = _mm512_setzero_si512();
             for (int c = b * 2; c < b * 2 + 2; c++) {
                 I idx = ld(g + size_t(c) * 64); __mmask64 top = _mm512_movepi8_mask(idx);
                 const uint8_t* sg = g + L.extra + size_t(c) * 32;
@@ -54,10 +62,11 @@ template <int M> static void n4(const uint8_t* g, const GroupLayout& L, int nc, 
     alignas(16) int8_t mt[16]; for (int i = 0; i < 16; i++) mt[i] = kLut[lut][i] < 0 ? -kLut[lut][i] : kLut[lut][i];
     const I mags = lut16(mt), nib = _mm512_set1_epi8(15), bit3 = _mm512_set1_epi8(8);
     __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    Fetch f(g, L, nc / 32);
     for (int s = 0; s < nc / kSuper; s++) {
         __m512 sa[M]; EACH sa[i] = _mm512_setzero_ps();
         for (int b = s * 8; b < s * 8 + 8; b++) {
-            I ia[M]; EACH ia[i] = _mm512_setzero_si512();
+            f.to(b); I ia[M]; EACH ia[i] = _mm512_setzero_si512();
             for (int c = b * 4; c < b * 4 + 4; c++) {
                 I v = ld(g + size_t(c) * 64), lo = _mm512_and_si512(v, nib), hi = _mm512_and_si512(_mm512_srli_epi16(v, 4), nib);
                 I ml = _mm512_shuffle_epi8(mags, lo), mh = _mm512_shuffle_epi8(mags, hi);
@@ -80,10 +89,11 @@ template <int M> static void n4(const uint8_t* g, const GroupLayout& L, int nc, 
 template <int M> static void k5(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     const I nib = _mm512_set1_epi8(15), b4 = _mm512_set1_epi8(16);
     __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    Fetch f(g, L, nc / 32);
     for (int s = 0; s < nc / kSuper; s++) {
         __m512 sa[M], sm[M]; EACH sa[i] = sm[i] = _mm512_setzero_ps();
         for (int b = s * 8; b < s * 8 + 8; b++) {
-            I ia[M]; EACH ia[i] = _mm512_setzero_si512();
+            f.to(b); I ia[M]; EACH ia[i] = _mm512_setzero_si512();
             I h = ld(g + L.extra + size_t(b) * 64);
             for (int k = 0; k < 4; k++) {
                 const int c = b * 4 + k;
@@ -110,10 +120,11 @@ template <int M> static void k5(const uint8_t* g, const GroupLayout& L, int nc, 
 template <int M> static void k6(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     const I nib = _mm512_set1_epi8(15), h2 = _mm512_set1_epi8(0x30);
     __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    Fetch f(g, L, nc / 16);
     for (int s = 0; s < nc / kSuper; s++) {
         __m512 sa[M]; EACH sa[i] = _mm512_setzero_ps();
         for (int b = s * 16; b < s * 16 + 16; b++) {
-            I v0 = ld(g + size_t(b) * 128), v1 = ld(g + size_t(b) * 128 + 64), h = ld(g + L.extra + size_t(b) * 64);
+            f.to(b); I v0 = ld(g + size_t(b) * 128), v1 = ld(g + size_t(b) * 128 + 64), h = ld(g + L.extra + size_t(b) * 64);
             I w0 = _mm512_or_si512(_mm512_and_si512(v0, nib), _mm512_and_si512(_mm512_slli_epi16(h, 4), h2));
             I w1 = _mm512_or_si512(_mm512_and_si512(_mm512_srli_epi16(v0, 4), nib), _mm512_and_si512(_mm512_slli_epi16(h, 2), h2));
             I w2 = _mm512_or_si512(_mm512_and_si512(v1, nib), _mm512_and_si512(h, h2));
@@ -135,8 +146,9 @@ template <int M> static void k6(const uint8_t* g, const GroupLayout& L, int nc, 
 
 template <int M> static void b8(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    Fetch f(g, L, nc / 32);
     for (int b = 0; b < nc / 32; b++) {
-        I ia[M]; EACH ia[i] = _mm512_setzero_si512();
+        f.to(b); I ia[M]; EACH ia[i] = _mm512_setzero_si512();
         for (int c = b * 8; c < b * 8 + 8; c++) {
             I w = ld(g + size_t(c) * 64), mag = _mm512_abs_epi8(w); __mmask64 neg = _mm512_movepi8_mask(w);
             EACH ia[i] = _mm512_dpbusd_epi32(ia[i], mag, neg_if(four(in[i].q + c * 4), neg));
@@ -163,10 +175,11 @@ template <int M> static void ff(const uint8_t* g, int nc, const QInput* in, floa
 }
 template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     const I two = _mm512_set1_epi8(3); __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    Fetch f(g, L, nc / 16, L.extra);
     for (int s = 0; s < nc / kSuper; s++) {
         __m512 sa[M]; EACH sa[i] = _mm512_setzero_ps();
         for (int b = s * 16; b < s * 16 + 16; b++) {
-            const I h = ld(g + L.extra + size_t(b) * 64), w0 = _mm512_and_si512(h, two), w1 = _mm512_and_si512(_mm512_srli_epi16(h, 2), two), w2 = _mm512_and_si512(_mm512_srli_epi16(h, 4), two), w3 = _mm512_and_si512(_mm512_srli_epi16(h, 6), two);
+            f.to(b); const I h = ld(g + L.extra + size_t(b) * 64), w0 = _mm512_and_si512(h, two), w1 = _mm512_and_si512(_mm512_srli_epi16(h, 2), two), w2 = _mm512_and_si512(_mm512_srli_epi16(h, 4), two), w3 = _mm512_and_si512(_mm512_srli_epi16(h, 6), two);
             const __m512 sc = i8f(g + L.scales + size_t(b) * kRows);
             EACH {
                 const int8_t* q = in[i].q + b * 16; I a = _mm512_dpbusd_epi32(_mm512_setzero_si512(), w0, four(q)); a = _mm512_dpbusd_epi32(a, w1, four(q + 4)); a = _mm512_dpbusd_epi32(a, w2, four(q + 8)); a = _mm512_dpbusd_epi32(a, w3, four(q + 12));
