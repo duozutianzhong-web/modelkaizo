@@ -102,7 +102,7 @@ static int filter(const float* x, int n, float a, int* idx) { int m = 0; for (in
 }  // namespace scalar
 
 extern const Kernels kScalar;
-const Kernels kScalar = {"scalar", false, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter};
+const Kernels kScalar = {"scalar", false, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter, expand_group};
 extern const Kernels kExact;
-const Kernels kExact = {"exact", true, scalar::quantize, scalar::matmul_exact, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter};
+const Kernels kExact = {"exact", true, scalar::quantize, scalar::matmul_exact, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter, expand_group};
 }  // namespace mk

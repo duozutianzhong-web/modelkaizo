@@ -47,6 +47,10 @@ int main() {
             QMat x = m; x.fmt = to; ex.reset(qmat_bytes(to, nr, nc)); x.data = ex.p;
             for (int g = 0; g < 3; g++) expand_group(ch.fmt, packed.p + st * g, nc, ex.p + group_layout(to, nc).stride * g);
             mats.push_back(x);
+            for (auto* K : supported_kernels()) {
+                Buffer y(ex.n); for (int g = 0; g < 3; g++) K->expand(ch.fmt, packed.p + st * g, nc, y.p + group_layout(to, nc).stride * g);
+                check(!std::memcmp(y.p, ex.p, qmat_bytes(to, nr, nc)), "expansion is the same", K->name, 0);
+            }
         }
         if (ch.fmt == Fmt::K6) { QMat x = m; x.fmt = Fmt::T6; mats.push_back(x); }
         if (ch.fmt == Fmt::BF) { QMat x = m; x.fmt = Fmt::FF; ex.reset(qmat_bytes(Fmt::FF, nr, nc)); x.data = ex.p; for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++) x.data ? void(std::memcpy(ex.p + (size_t(g) * nc * 16 + c * 16 + r) * 4, &dec[size_t(r) * nc + c], 4)) : void(); } mats.push_back(x); }

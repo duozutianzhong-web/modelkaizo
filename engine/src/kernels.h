@@ -77,6 +77,7 @@ struct Kernels {
     // keys: groups of 16 interleaved 128-dim keys stored with an offset of 128. score = ks * sum_h max(0, q_h . k) * qs_h
     void (*index_scan)(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out);
     int (*filter)(const float* x, int n, float above, int* idx);  // indices with x > above, ascending
+    void (*expand)(Fmt f, const uint8_t* src, int nc, uint8_t* dst);  // expand_group, as fast as this CPU can
 };
 
 const Kernels& kernels();                     // best for this CPU, or the one named by MK_ISA

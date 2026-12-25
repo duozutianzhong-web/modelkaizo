@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "iq_tables.h"
 #include "kernels.h"
 #include "vec.h"
 #include "kernels_float.inl"
@@ -364,6 +365,30 @@ static void several(const QMat& m, const GroupLayout& L, const Shape& S, const u
     for (int i = 0; i < k; i++) HALF _mm256_storeu_ps(out + i * stride + o * 8, acc[i][o]);
 }
 #undef HALF
+// X3 to N4, eight rows at a time. Plain loads fetch the codebook entries: gather instructions are slow on many CPUs.
+static void expand(Fmt f, const uint8_t* src, int nc, uint8_t* dst) {
+    if (f != Fmt::X3) return expand_group(f, src, nc, dst);
+    static const struct Book { uint32_t t[256]; Book() { for (int i = 0; i < 256; i++) { t[i] = 0; for (int k = 0; k < 4; k++) t[i] |= uint32_t((kGridIQ3XXS[i] >> (3 * k)) & 7) << (8 * k); } } } book;
+    const uint32_t* T = book.t; const auto A = group_layout(Fmt::X3, nc), B = group_layout(Fmt::N4, nc);
+    const I at = _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28), nib = _mm256_set1_epi32(15), low = _mm256_set1_epi32(0x01010101);
+    for (int c = 0; c < nc / 16; c++) {
+        _mm_prefetch((const char*)src + size_t(c) * 64 + 1024, _MM_HINT_T0);
+        for (int o = 0; o < 2; o++) {
+            const uint8_t *e = src + size_t(c) * 64 + o * 32, *sg = src + A.extra + size_t(c) * 32 + o * 4;
+            // Byte k of a row: which of its four codes have a negative k-th weight.
+            I neg = _mm256_setzero_si256();
+            for (int k = 0; k < 4; k++) { int32_t bits; std::memcpy(&bits, sg + 8 * k, 4); neg = _mm256_or_si256(neg, _mm256_sll_epi32(_mm256_and_si256(_mm256_srlv_epi32(_mm256_set1_epi32(bits), at), nib), _mm_cvtsi32_si128(8 * k))); }
+            I w[4];
+            for (int g = 0; g < 4; g++) {
+                const I v = _mm256_setr_epi32(T[e[g]], T[e[4 + g]], T[e[8 + g]], T[e[12 + g]], T[e[16 + g]], T[e[20 + g]], T[e[24 + g]], T[e[28 + g]]);
+                w[g] = _mm256_or_si256(v, _mm256_slli_epi32(_mm256_andnot_si256(_mm256_srl_epi32(neg, _mm_cvtsi32_si128(g)), low), 3));  // bit 3: positive
+            }
+            _mm256_storeu_si256((I*)(dst + size_t(c) * 128 + o * 32), _mm256_or_si256(w[0], _mm256_slli_epi32(w[1], 4)));
+            _mm256_storeu_si256((I*)(dst + size_t(c) * 128 + 64 + o * 32), _mm256_or_si256(w[2], _mm256_slli_epi32(w[3], 4)));
+        }
+    }
+    std::memcpy(dst + B.scales, src + A.scales, size_t(nc / kSuper) * 128); std::memcpy(dst + B.d, src + A.d, size_t(nc / kSuper) * 32);
+}
 static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     QMat m = m0; auto L = group_layout(m.fmt, m.nc); const size_t src = L.stride;
     static thread_local Buffer tmp;
@@ -380,7 +405,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
         for (int from = 0; from < n; from += kMost) {
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k);
             for (int gi = g0; gi < g1; gi++) {
-                const uint8_t* g = m0.data + src * gi; if (book) { expand_group(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
+                const uint8_t* g = m0.data + src * gi; if (book) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
                 several(m, L, S, g, k, out + from * stride + size_t(gi - g0) * kRows, stride, !book && gi + 1 < g1);
             }
         }
@@ -388,7 +413,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
     }
     for (int gi = g0; gi < g1; gi++) {
         const uint8_t* g = m0.data + src * gi;
-        if (book) { expand_group(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
+        if (book) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
         for (int i = 0; i < n;) {
             const int k = n - i >= 2 ? 2 : 1; float* o[2];
             for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;

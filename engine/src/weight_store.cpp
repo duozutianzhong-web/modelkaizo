@@ -1,4 +1,5 @@
 #include "weight_store.h"
+#include "kernels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -172,7 +173,7 @@ void WeightStore::expand(Slot& s) {
         const uint8_t* src = tmp.data() + m.off;
         if (const Fmt to = expanded(m.fmt); to != m.fmt) {
             const size_t a = group_layout(m.fmt, m.nc).stride, b = group_layout(to, m.nc).stride;
-            for (int g = 0; g < m.nr / kRows; g++) expand_group(m.fmt, src + a * g, m.nc, p + o + b * g);
+            for (int g = 0; g < m.nr / kRows; g++) kernels().expand(m.fmt, src + a * g, m.nc, p + o + b * g);
             o += align_up(b * (m.nr / kRows), 64);
         } else { std::memcpy(p + o, src, m.bytes); o += align_up(m.bytes, 64); }
     }
