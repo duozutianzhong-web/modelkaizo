@@ -27,20 +27,34 @@ WeightStore::WeightStore(const std::string& path, bool native_x3, int io_threads
     };
     for (auto& [n, m] : dir.mats) mat_[n] = load(m.off, m.bytes);
     for (auto& [n, v] : dir.vecs) vec_[n] = load(v.off, v.n * 4);
-    per_layer_ = (int)dir.i("expert_count");
+    per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
 }
 WeightStore::~WeightStore() = default;
 
+uint64_t WeightStore::loaded_bytes(int l) const {
+    uint64_t n = 0; if (native_x3_) return dir.expert_size(l);
+    for (auto& p : dir.experts[l].part) n += align_up(qmat_bytes(p.fmt == Fmt::X3 ? Fmt::N4 : p.fmt, p.rows, p.nc), 64);
+    return std::max(align_up(n, kPage), dir.expert_size(l));
+}
 void WeightStore::init_cache(uint64_t ram) {
-    auto& E = dir.experts[0]; slot_bytes_ = 0;
-    if (native_x3_) slot_bytes_ = dir.expert_bytes;
-    else for (auto& p : E.part) slot_bytes_ += align_up(qmat_bytes(p.fmt == Fmt::X3 ? Fmt::N4 : p.fmt, p.rows, p.nc), 64);
-    slot_bytes_ = std::max(align_up(slot_bytes_, kPage), align_up(dir.expert_bytes, kPage));
-    const size_t all = dir.experts.size() * per_layer_;
-    nslots_ = std::min<size_t>(ram / slot_bytes_, all);
-    if (nslots_ < 320) throw std::runtime_error("the RAM budget is too small: it must leave at least " + std::to_string(320 * slot_bytes_ / 1000000) + " MB for experts");
-    arena_.reset(nslots_ * slot_bytes_); slots_ = std::make_unique<Slot[]>(nslots_);
-    where_.assign(all, -1); score_.assign(all, 0);
+    const int layers = (int)dir.experts.size(); pools_.clear(); pool_of_.clear(); if (!layers) return;
+    std::vector<int> users, need;
+    for (int l = 0; l < layers; l++) {
+        const uint64_t b = loaded_bytes(l); size_t i = 0; while (i < pools_.size() && pools_[i].bytes != b) i++;
+        if (i == pools_.size()) { pools_.push_back({b, 0, 0}); users.push_back(0); need.push_back(0); }
+        pool_of_.push_back((int)i); users[i]++; need[i] = std::max(need[i], l < dir.i("layers") ? per_layer_ + 64 : 32);
+    }
+    // A layer may need all its experts at once; the draft layer only ever runs one token. What is left is shared in proportion to the bytes each size stands for.
+    uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = std::min(need[i], users[i] * per_layer_); least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
+    if (ram < least) throw std::runtime_error("the RAM budget is too small: it must leave at least " + std::to_string(least / 1000000) + " MB for experts");
+    uint64_t left = ram - least, total = 0; nslots_ = 0;
+    for (size_t i = 0; i < pools_.size(); i++) {
+        auto& p = pools_[i]; p.count = (int)std::min<uint64_t>(p.count + uint64_t(left * (p.bytes * users[i] / weight)) / p.bytes, uint64_t(users[i]) * per_layer_);
+        p.first = (int)nslots_; nslots_ += p.count; total += p.bytes * p.count;
+    }
+    arena_.reset(total); slots_ = std::make_unique<Slot[]>(nslots_); uint8_t* at = arena_.p;
+    for (auto& p : pools_) for (int i = 0; i < p.count; i++, at += p.bytes) slots_[p.first + i].p = at;
+    where_.assign(size_t(layers) * per_layer_, -1); score_.assign(where_.size(), 0);
 }
 
 QMat WeightStore::mat(const std::string& n) const {
@@ -63,28 +77,29 @@ void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
 
 double WeightStore::weight_now() const { return std::exp(std::min(clock_ / kAgeTokens, 600.0)); }
 
-int WeightStore::find_victim(double max_score) {
+int WeightStore::find_victim(const Pool& pool, double max_score) {
     int best = -1; double bs = std::numeric_limits<double>::infinity();
-    for (size_t s = 0; s < nslots_; s++) {
+    for (int s = pool.first; s < pool.first + pool.count; s++) {
         auto& x = slots_[s]; const int st = x.state.load(std::memory_order_acquire);
-        if (st == FREE || st == FAILED) return (int)s;
+        if (st == FREE || (st == FAILED && !x.pins)) return s;
         if (x.pins || (st != READY && st != RAW)) continue;
-        double v = score_[x.key]; if (v < bs) { bs = v; best = (int)s; }
+        double v = score_[x.key]; if (v < bs) { bs = v; best = s; }
     }
     return bs <= max_score ? best : -1;
 }
 int WeightStore::start_load(int k, bool urgent, double max_score) {
-    int s = find_victim(max_score); if (s < 0) return -1;
+    const int layer = k / per_layer_; const Pool& pool = pools_[pool_of_[layer]];
+    int s = find_victim(pool, max_score); for (int i = 0; s < 0 && urgent && i < 1000000; i++) { io_.poll(); std::this_thread::yield(); s = find_victim(pool, max_score); }  // everything is being read
+    if (s < 0) return -1;
     auto& x = slots_[s]; if (x.key >= 0) where_[x.key] = -1;
-    x.key = k; x.pins = 0; x.speculative = !urgent; x.state.store(LOADING, std::memory_order_release); where_[k] = s;
-    const int layer = k / per_layer_; uint8_t* p = arena_.p + size_t(s) * slot_bytes_; bind(x, layer, p);
+    x.key = k; x.pins = 0; x.speculative = !urgent; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, layer, x.p);
     // The compact form goes to the end of the slot, so that it can be expanded in place from the front.
-    const size_t n = align_up(dir.expert_bytes, kPage); const uint64_t off = dir.experts[layer].off + uint64_t(k % per_layer_) * dir.expert_bytes;
-    io_.read(direct_, native_x3_ ? p : p + slot_bytes_ - n, n, off, &x.state, native_x3_ ? READY : RAW, FAILED); stats.bytes_read += n; return s;
+    const size_t n = dir.expert_size(layer); const uint64_t off = dir.experts[layer].off + uint64_t(k % per_layer_) * n;
+    io_.read(direct_, native_x3_ ? x.p : x.p + pool.bytes - n, n, off, &x.state, native_x3_ ? READY : RAW, FAILED); stats.bytes_read += n; return s;
 }
 void WeightStore::expand(Slot& s) {
-    const int layer = s.key / per_layer_; uint8_t* p = arena_.p + size_t(&s - slots_.get()) * slot_bytes_; auto& E = dir.experts[layer];
-    static thread_local std::vector<uint8_t> tmp; tmp.resize(dir.expert_bytes); std::memcpy(tmp.data(), p + slot_bytes_ - align_up(dir.expert_bytes, kPage), dir.expert_bytes); size_t o = 0;
+    const int layer = s.key / per_layer_; uint8_t* p = s.p; auto& E = dir.experts[layer]; const size_t n = dir.expert_size(layer);
+    static thread_local std::vector<uint8_t> tmp; tmp.resize(n); std::memcpy(tmp.data(), p + pools_[pool_of_[layer]].bytes - n, n); size_t o = 0;
     for (auto& m : E.part) {
         const uint8_t* src = tmp.data() + m.off;
         if (m.fmt == Fmt::X3) {

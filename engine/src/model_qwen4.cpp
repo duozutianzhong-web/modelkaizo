@@ -5,13 +5,9 @@
 #include <numeric>
 #include <stdexcept>
 
-#include "draft.h"
 #include "model.h"
 
 namespace mk {
-
-enum { S_RES, S_XN, S_LO, S_GATE, S_CUR, S_INJ, S_Y, S_Q, S_QKVZ, S_BA, S_QKV, S_K, S_QH, S_V, S_DELTA, S_OUT, S_LIN,
-       S_ATTN_Q, S_ATTN_K, S_ATTN_V, S_IXQ, S_IXK, S_ROUTER, S_EXP, S_SG, S_SU, S_SD, S_PLE, S_PK, S_PV, S_PQ, S_PG, S_PN, S_THREAD, S_QEXP, S_QMOE, S_X, S_BINJ, S_COUNT };
 
 static float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 
@@ -38,8 +34,9 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
         for (int i = 0; i < ch; i++) for (int k = 0; k < 4; k++) p[size_t(k) * ch + i] = w[i * 4 + k];
         return p;
     };
+    ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
     int nl = 0, na = 0;
-    for (int l = 0; l < c.layers; l++) {
+    for (int l = 0; l < (int)c.linear.size(); l++) {
         Layer y{}; const std::string b = "blk." + std::to_string(l) + ".";
         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); };
         auto V = [&](const std::string& n) { return ws->vec(b + n); };
@@ -58,6 +55,7 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     }
     head_mix_ = {ws->vec("output_hc_norm.weight"), ws->mat("output_hc_down.weight"), ws->mat("output_hc_up.weight")};
     head_ = ws->mat("output.weight");
+    if (ahead_) { const std::string b = "blk." + std::to_string(c.layers) + ".nextn."; ahead_in_ = ws->mat(b + "eh_proj.weight"); ahead_en_ = ws->vec(b + "enorm.weight"); ahead_hn_ = ws->vec(b + "hnorm.weight"); ahead_mix_ = {ws->vec(b + "hc_head_norm.weight"), ws->mat(b + "hc_head_down.weight"), ws->mat(b + "hc_head_up.weight")}; }
     const std::string pb = "blk." + std::to_string(c.ple_layer) + ".ple_";
     ple_key_ = ws->mat(pb + "key.weight"); ple_value_ = ws->mat(pb + "value.weight"); ple_conv_ = planes(pb + "conv1d.weight");
     ple_nk_ = ws->vec(pb + "norm_key.weight"); ple_nq_ = ws->vec(pb + "norm_query.weight"); ple_nc_ = ws->vec(pb + "norm_conv.weight");
@@ -69,21 +67,20 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
         for (int p = 0; p < 2048; p++) { rope_hi_[(p * 2) * c.rot + i] = (float)std::cos(p * 1024.0 * f); rope_hi_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * 1024.0 * f); }
     }
     // What is left of the budget after resident weights, conversation state and work space goes to the expert cache.
-    if (!o.draft.empty()) draft = std::make_unique<Draft>(*this, o.draft);
-    const uint64_t work = (draft ? draft->bytes() + (uint64_t(8) << 20) : 0) + (uint64_t(250) << 20) + uint64_t(opt.max_batch) * 80000, fixed = ws->resident_bytes() + state_bytes() + work;
+    const uint64_t work = (uint64_t(ahead_ ? 280 : 250) << 20) + uint64_t(opt.max_batch) * 80000, fixed = ws->resident_bytes() + state_bytes() + work;
     uint64_t ram = o.ram ? o.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);
     ws->init_cache(ram > fixed ? ram - fixed : 0);
 }
 
 uint64_t Model::state_bytes() const {
     const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0); const uint64_t blocks = align_up(opt.context, 64) / c.block;
-    return blocks * na * (32 + c.ix_dim + 4) + std::min<uint64_t>(opt.kv_ram, blocks * na * KvStore::kBlock) + uint64_t(c.layers - na) * (uint64_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 8 + (uint64_t(3) << 19));
+    return blocks * na * (32 + c.ix_dim + 4) + std::min<uint64_t>(opt.kv_ram, blocks * na * KvStore::kBlock) + uint64_t((int)c.linear.size() - na) * (uint64_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 8 + (uint64_t(3) << 19));
 }
 std::unique_ptr<State> Model::new_state(const std::string& kv_path) {
     auto s = std::make_unique<State>(); s->capacity = align_up(opt.context, 64);
     const size_t conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * c.lin_dim, blocks = s->capacity / c.block;
     auto touch = [](Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; };  // take the memory now, not as the conversation grows
-    for (int l = 0; l < c.layers; l++) {
+    for (size_t l = 0; l < c.linear.size(); l++) {
         if (c.linear[l]) {
             State::Linear x; for (auto& S : x.S) { S.reset(size_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 4); touch(S); } x.conv.reset((3 + kUndo) * conv * 4);
             x.k.reset(size_t(c.lin_k_heads) * 2 * kGroup * c.lin_dim * 4); x.delta.reset(size_t(c.lin_v_heads) * 2 * kGroup * c.lin_dim * 4);
@@ -94,7 +91,7 @@ std::unique_ptr<State> Model::new_state(const std::string& kv_path) {
         }
     }
     s->ple.reset((9 + kUndo) * size_t(c.dim) * c.streams * 4);
-    if (draft) s->draft = draft->new_state();
+    if (ahead_) { s->ahead = std::make_unique<Ahead>(); auto& a = *s->ahead; const size_t W = size_t(c.dim) * c.streams * 4; a.h.reset((kUndo + 2) * W); a.res.reset(W); a.kv.reset(size_t(kUndo / 4 + 1) * KvStore::kBlock); }
     s->pos.assign(blocks, -1); s->origin.assign(blocks, 0); s->use.assign(blocks, 0); s->slots.reserve(blocks);
     for (int i = (int)blocks - 1; i >= 0; i--) s->free_slots.push_back(i);
     s->kv = std::make_unique<KvStore>((int)s->attn.size(), (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, 32);
@@ -102,7 +99,6 @@ std::unique_ptr<State> Model::new_state(const std::string& kv_path) {
 }
 
 Model::~Model() = default;
-int Model::draft_scratch() { return S_Q; }
 float* Model::scratch(int id, size_t floats) {
     auto& b = scr_[id]; if (b.n < floats * 4) b.reset(align_up(floats * 4, 64)); return b.as<float>();
 }
@@ -214,7 +210,7 @@ void Model::linear(State& st, int il, int64_t P, const float* x, int n, float* y
     mm(L.out, lo, val, n, y, c.dim);
 }
 
-static uint16_t q8(const float* f, int len, int8_t* out) {
+uint16_t quantize8(const float* f, int len, int8_t* out) {
     float m = 0; for (int i = 0; i < len; i++) m = std::max(m, std::fabs(f[i]));
     const uint16_t h = float_to_half(m / 127.0f * 1.0005f); const float sc = half_to_float(h), inv = sc > 0 ? 1.0f / sc : 0;
     for (int i = 0; i < len; i++) out[i] = (int8_t)std::lrint(std::clamp(f[i] * inv, -127.0f, 127.0f));
@@ -225,7 +221,7 @@ static void rotate(float* f, const float* cs, const float* sn, int n) { for (int
 void Model::index_put(State::Attn& a, int slot, const BlockRecord& r, int64_t block) const {
     alignas(64) float m[128], cs[32], sn[32]; int8_t t[128]; const float s = half_to_float(r.key_scale); const int xd = c.ix_dim;
     for (int i = 0; i < xd; i++) m[i] = r.key[i] * s;
-    rope(block * 4, cs, sn); rotate(m, cs, sn, c.rot); a.index_scale.as<float>()[slot] = half_to_float(q8(m, xd, t));
+    rope(block * 4, cs, sn); rotate(m, cs, sn, c.rot); a.index_scale.as<float>()[slot] = half_to_float(quantize8(m, xd, t));
     uint8_t* g = a.index.p + size_t(slot / 16) * 16 * xd; for (int i = 0; i < xd; i++) g[(i / 4) * 64 + (slot % 16) * 4 + (i & 3)] = uint8_t(t[i] + 128);
 }
 // Recomputes everything derived from the block records: after loading, or after positions have moved.
@@ -263,12 +259,13 @@ void Model::make_room(State& s, int blocks) {
 }
 
 // The best-scoring complete blocks for each token. Every block is scored; tiles keep the index in cache across tokens.
-void Model::select(State& s, State::Attn& a, int64_t P, const float* iq, int n, std::vector<std::vector<int>>& out) {
+void Model::select(State& s, State::Attn& a, int64_t P, const float* iq, int n, std::vector<std::vector<int>>& out, int64_t limit_blocks) {
+    auto blocks = [&](int t) { return std::min<int64_t>((P + t + 1) / 4, limit_blocks); };
     const int xh = c.ix_heads, xd = c.ix_dim, top = c.ix_budget / 4, tile = 128;  // tile in groups of 16 blocks
-    std::vector<int> todo; for (int t = 0; t < n; t++) { out[t].clear(); const int64_t nb = (P + t + 1) / 4; if (nb > top) todo.push_back(t); else out[t].assign(s.slots.begin(), s.slots.begin() + nb); }
+    std::vector<int> todo; for (int t = 0; t < n; t++) { out[t].clear(); const int64_t nb = blocks(t); if (nb > top) todo.push_back(t); else out[t].assign(s.slots.begin(), s.slots.begin() + nb); }
     if (todo.empty()) return;
     std::vector<int8_t> qi(size_t(n) * xh * xd); std::vector<float> qs(size_t(n) * xh);
-    for (int t : todo) { alignas(64) float cs[32], sn[32], f[128]; rope(P + t, cs, sn); for (int h = 0; h < xh; h++) { std::memcpy(f, iq + (size_t(t) * xh + h) * xd, xd * 4); rotate(f, cs, sn, c.rot); qs[t * xh + h] = half_to_float(q8(f, xd, &qi[(size_t(t) * xh + h) * xd])); } }
+    for (int t : todo) { alignas(64) float cs[32], sn[32], f[128]; rope(P + t, cs, sn); for (int h = 0; h < xh; h++) { std::memcpy(f, iq + (size_t(t) * xh + h) * xd, xd * 4); rotate(f, cs, sn, c.rot); qs[t * xh + h] = half_to_float(quantize8(f, xd, &qi[(size_t(t) * xh + h) * xd])); } }
     struct Hit { float score; int slot; };
     std::vector<std::vector<Hit>> hits(size_t(pool.size()) * n); const int groups = (s.high + 15) / 16; float least = 1e30f;
     for (float limit = a.hint; !todo.empty(); limit = -1) {
@@ -277,7 +274,7 @@ void Model::select(State& s, State::Attn& a, int64_t P, const float* iq, int n, 
         pool.run([&](int th) {
             alignas(64) float sc[tile * 16]; int idx[tile * 16 + 16];
             for (int g; (g = next.fetch_add(tile)) < groups;) for (int t : todo) {
-                const int m = std::min(tile, groups - g), nb = int((P + t + 1) / 4);
+                const int m = std::min(tile, groups - g), nb = (int)blocks(t);
                 K.index_scan(&qi[size_t(t) * xh * xd], &qs[t * xh], xh, xd, a.index.p + size_t(g) * 16 * xd, a.index_scale.as<float>() + size_t(g) * 16, m, sc);
                 auto& h = hits[size_t(th) * n + t]; const int k = K.filter(sc, m * 16, limit, idx);
                 for (int i = 0; i < k; i++) { const int slot = g * 16 + idx[i]; if (slot < s.high && s.pos[slot] >= 0 && s.pos[slot] < nb) h.push_back({sc[idx[i]], slot}); }
@@ -297,24 +294,19 @@ void Model::select(State& s, State::Attn& a, int64_t P, const float* iq, int n, 
         todo = std::move(rest);
     }
     a.hint = least * 0.85f - 1e-6f;
-    for (int t = 0; t < n; t++) if ((P + t + 1) / 4 > top) for (int v : out[t]) s.use[v] += 1;
+    if (limit_blocks != INT64_MAX) return;  // guesses must not influence which blocks are kept
+    for (int t = 0; t < n; t++) if (blocks(t) > top) { const bool firm = P + t < s.mem_len + s.batch - kUndo; for (int v : out[t]) if (firm) s.use[v] += 1; else s.looked.push_back({P + t, v}); }
 }
 
 // Block layout: 4 tokens x 2 heads x 256 int8 keys, then the same for values; keys are stored before rotation.
-void Model::attention(State& st, int il, int64_t P, const float* x, int n, float* y) {
-    const int al = attn_index_[il]; const Layer& L = L_[il]; auto& s = st.attn[al]; auto& store = *st.kv;
-    const int hd = c.head_dim, H = c.heads, G = c.kv_heads, xd = c.ix_dim, xh = c.ix_heads, gq = H / G;
-    float *q = scratch(S_ATTN_Q, size_t(n) * H * 2 * hd), *k = scratch(S_ATTN_K, size_t(n) * G * hd), *v = scratch(S_ATTN_V, size_t(n) * G * hd);
-    float *iq = scratch(S_IXQ, size_t(n) * xh * xd), *ik = scratch(S_IXK, size_t(n) * xd), *o = scratch(S_LIN, size_t(n) * H * hd);
-    quantize_all(x, c.dim, n, c.dim, S_Q);
-    mm_ready(L.q, qin_.data(), n, q, size_t(H) * 2 * hd); mm_ready(L.k, qin_.data(), n, k, size_t(G) * hd); mm_ready(L.v, qin_.data(), n, v, size_t(G) * hd);
-    mm_ready(L.ixq, qin_.data(), n, iq, size_t(xh) * xd); mm_ready(L.ixk, qin_.data(), n, ik, xd);
-
-    // Store the new keys and values. Blocks stay open while a rejected token could still change them.
-    auto finish_to = [&](int64_t rank) { if (rank > s.open_from) { store.finish(al, &st.slots[s.open_from], int(rank - s.open_from)); s.open_from = rank; } };
-    finish_to(P / 4);
-    static thread_local std::vector<const int8_t*> where; if (where.size() < st.pos.size()) where.resize(st.pos.size());
-    const int8_t** at = where.data(); const int64_t b0 = P / 4, b1 = (P + n - 1) / 4; std::vector<int8_t*> fresh(b1 - b0 + 1);
+// Stores the keys, values and index keys of n new tokens. Their quantised inputs are in qin_.
+void Model::remember(State& st, int il, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh) {
+    const int al = attn_index_[il]; const Layer& L = L_[il]; auto& s = st.attn[al]; auto& store = *st.kv; const int hd = c.head_dim, G = c.kv_heads, xd = c.ix_dim;
+    float *k = scratch(S_ATTN_K, size_t(n) * G * hd), *v = scratch(S_ATTN_V, size_t(n) * G * hd), *ik = scratch(S_IXK, size_t(n) * xd);
+    mm_ready(L.k, qin_.data(), n, k, size_t(G) * hd); mm_ready(L.v, qin_.data(), n, v, size_t(G) * hd); mm_ready(L.ixk, qin_.data(), n, ik, xd);
+    // Blocks stay open while a rejected token could still change them.
+    if (P / 4 > s.open_from) { store.finish(al, &st.slots[s.open_from], int(P / 4 - s.open_from)); s.open_from = P / 4; }
+    const int64_t b0 = P / 4, b1 = (P + n - 1) / 4; fresh.assign(b1 - b0 + 1, nullptr);
     for (int64_t b = b0; b <= b1; b++) {
         const int slot = st.slots[b];
         if (b == b0 && P % 4) { store.pin(al, &slot, 1, at); store.unpin(al, &slot, 1); fresh[0] = const_cast<int8_t*>(at[slot]); } else fresh[b - b0] = store.create(al, slot);
@@ -323,8 +315,8 @@ void Model::attention(State& st, int il, int64_t P, const float* x, int n, float
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
         const int64_t p = P + t, b = p / 4; const int r = int(p & 3); alignas(64) float nk[256]; int8_t* d = fresh[b - b0]; uint16_t* sc = ks + size_t(st.slots[b]) * 16;
         for (int g = 0; g < G; g++) {
-            K.rms_norm(k + (size_t(t) * G + g) * hd, L.kn, hd, c.eps, nk); sc[r * 2 + g] = q8(nk, hd, d + (r * 2 + g) * 256);
-            sc[8 + r * 2 + g] = q8(v + (size_t(t) * G + g) * hd, hd, d + 2048 + (r * 2 + g) * 256);
+            K.rms_norm(k + (size_t(t) * G + g) * hd, L.kn, hd, c.eps, nk); sc[r * 2 + g] = quantize8(nk, hd, d + (r * 2 + g) * 256);
+            sc[8 + r * 2 + g] = quantize8(v + (size_t(t) * G + g) * hd, hd, d + 2048 + (r * 2 + g) * 256);
         }
         std::memcpy(&s.raw[size_t(p % ring) * xd], ik + size_t(t) * xd, xd * 4);
     } });
@@ -332,61 +324,72 @@ void Model::attention(State& st, int il, int64_t P, const float* x, int n, float
     for (int64_t b = P / 4; b < (P + n) / 4; b++) {  // blocks completed by this call enter the index
         alignas(64) float m[128] = {}; BlockRecord r{}; const int slot = st.slots[b];
         for (int j = 0; j < 4; j++) K.add_scaled(m, &s.raw[size_t((b * 4 + j) % ring) * xd], 0.25f, xd);
-        K.rms_norm(m, L.ixkn, xd, c.eps, m); r.key_scale = q8(m, xd, r.key); std::memcpy(r.scale, ks + size_t(slot) * 16, 32); index_put(s, slot, r, b); rec.push_back(r);
+        K.rms_norm(m, L.ixkn, xd, c.eps, m); r.key_scale = quantize8(m, xd, r.key); std::memcpy(r.scale, ks + size_t(slot) * 16, 32); index_put(s, slot, r, b); rec.push_back(r);
     }
     for (size_t i = 0; i < rec.size();) { size_t m = 1; const int slot = st.slots[b0 + i]; while (i + m < rec.size() && st.slots[b0 + i + m] == slot + (int)m) m++; store.put_records(al, slot, &rec[i], (int)m); i += m; }
+}
+void Model::query(const Layer& L, int64_t pos, const float* q, float* qh) const {  // q: [head][query, gate]
+    const int hd = c.head_dim; const float scale = 1.0f / std::sqrt((float)hd); alignas(64) float cs[32], sn[32]; rope(pos, cs, sn);
+    for (int h = 0; h < c.heads; h++) { K.rms_norm(q + size_t(2 * h) * hd, L.qn, hd, c.eps, qh + h * hd); rotate(qh + h * hd, cs, sn, c.rot); for (int i = 0; i < hd; i++) qh[h * hd + i] *= scale; }
+}
+void Model::key_scores(const float* qh, const Seen* z, int a, int e, float* p) const {
+    const int hd = c.head_dim, G = c.kv_heads, gq = c.heads / G, most = seen_max(); alignas(64) float cs[32], sn[32]; float r[16];
+    for (int i = a; i < e; i++) {
+        const Seen& w = z[i]; rope(w.pos, cs, sn);
+        for (int g = 0; g < G; g++) { K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, w.data + (w.r * 2 + g) * 256, half_to_float(w.scale[w.r * 2 + g]), cs, sn, c.rot, r); for (int h = 0; h < gq; h++) p[size_t(g * gq + h) * most + i] = r[h]; }
+    }
+}
+void Model::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {  // heads sharing one key/value head
+    const int hd = c.head_dim, g = h0 / (c.heads / c.kv_heads), most = seen_max(); const int8_t* vp[64]; float vs[64];
+    std::memset(out + size_t(h0) * hd, 0, size_t(nh) * hd * 4);
+    for (int h = h0; h < h0 + nh; h++) K.softmax(p + size_t(h) * most, m);
+    for (int i = 0; i < m; i += 64) {
+        const int w = std::min(64, m - i);
+        for (int j = 0; j < w; j++) { const Seen& u = z[i + j]; vp[j] = u.data + 2048 + (u.r * 2 + g) * 256; vs[j] = half_to_float(u.scale[8 + u.r * 2 + g]); }
+        K.kv_accum(vp, vs, w, p + size_t(h0) * most + i, most, nh, hd, out + size_t(h0) * hd);
+    }
+}
+void Model::attend(const Layer& L, int64_t pos, const float* q, const std::vector<Seen>& z, float* o) {  // one token, on all threads
+    alignas(64) float qh[16 * 256]; query(L, pos, q, qh); float* p = scratch(S_THREAD, size_t(c.heads) * seen_max());
+    pool.split((int)z.size(), [&](int a, int e) { key_scores(qh, z.data(), a, e, p); });
+    pool.dynamic(c.heads / 4, 1, [&](int a, int e) { for (; a < e; a++) value_mix(z.data(), (int)z.size(), p, a * 4, 4, o); });
+}
 
+void Model::attention(State& st, int il, int64_t P, const float* x, int n, float* y) {
+    const int al = attn_index_[il]; const Layer& L = L_[il]; auto& s = st.attn[al]; auto& store = *st.kv;
+    const int hd = c.head_dim, H = c.heads, G = c.kv_heads, xd = c.ix_dim, xh = c.ix_heads, gq = H / G;
+    float *q = scratch(S_ATTN_Q, size_t(n) * H * 2 * hd), *iq = scratch(S_IXQ, size_t(n) * xh * xd), *o = scratch(S_LIN, size_t(n) * H * hd);
+    static thread_local std::vector<const int8_t*> where; if (where.size() < st.pos.size()) where.resize(st.pos.size());
+    static thread_local std::vector<uint32_t> stamp; static thread_local uint32_t mark = 0; if (stamp.size() < st.pos.size()) stamp.resize(st.pos.size());
+    const int8_t** at = where.data(); std::vector<int8_t*> fresh; const int64_t b0 = P / 4;
+    quantize_all(x, c.dim, n, c.dim, S_Q);
+    mm_ready(L.q, qin_.data(), n, q, size_t(H) * 2 * hd); mm_ready(L.ixq, qin_.data(), n, iq, size_t(xh) * xd);
+    remember(st, il, P, n, at, fresh);
     pool.split(n * xh, [&](int a, int e) { for (int i = a; i < e; i++) K.rms_norm(iq + size_t(i) * xd, L.ixqn, xd, c.eps, iq + size_t(i) * xd); });
     static thread_local std::vector<std::vector<int>> sel; if ((int)sel.size() < n) sel.resize(n);
     auto& picked = sel; select(st, s, P, iq, n, picked);
 
-    const int most = c.ix_budget + 3; const float scale = 1.0f / std::sqrt((float)hd);
-    struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r; };
+    const uint16_t* ks = s.scale.as<uint16_t>(); const int most = seen_max();
     auto view = [&](int t, std::vector<Seen>& z) {
         z.clear(); const int64_t end = P + t + 1;
         for (int slot : picked[t]) for (int r = 0; r < 4; r++) z.push_back({at[slot], ks + size_t(slot) * 16, int64_t(st.pos[slot]) * 4 + r, r});
         for (int64_t p = end / 4 * 4; p < end; p++) { const int slot = st.slots[p / 4]; z.push_back({at[slot], ks + size_t(slot) * 16, p, int(p & 3)}); }
     };
-    auto prepare_q = [&](int t, float* qh) {
-        alignas(64) float cs[32], sn[32]; rope(P + t, cs, sn);
-        for (int h = 0; h < H; h++) { K.rms_norm(q + (size_t(t) * 2 * H + 2 * h) * hd, L.qn, hd, c.eps, qh + h * hd); rotate(qh + h * hd, cs, sn, c.rot); for (int i = 0; i < hd; i++) qh[h * hd + i] *= scale; }
-    };
-    auto scores = [&](const float* qh, const std::vector<Seen>& z, int a, int e, float* p) {
-        alignas(64) float cs[32], sn[32]; float r[16];
-        for (int i = a; i < e; i++) {
-            const Seen& w = z[i]; rope(w.pos, cs, sn);
-            for (int g = 0; g < G; g++) { K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, w.data + (w.r * 2 + g) * 256, half_to_float(w.scale[w.r * 2 + g]), cs, sn, c.rot, r); for (int h = 0; h < gq; h++) p[size_t(g * gq + h) * most + i] = r[h]; }
-        }
-    };
-    auto values = [&](const std::vector<Seen>& z, float* p, int h0, int nh, float* out) {  // heads sharing one key/value head
-        const int g = h0 / gq, m = (int)z.size(); const int8_t* vp[64]; float vs[64];
-        std::memset(out + size_t(h0) * hd, 0, size_t(nh) * hd * 4);
-        for (int h = h0; h < h0 + nh; h++) K.softmax(p + size_t(h) * most, m);
-        for (int i = 0; i < m; i += 64) {
-            const int w = std::min(64, m - i);
-            for (int j = 0; j < w; j++) { const Seen& u = z[i + j]; vp[j] = u.data + 2048 + (u.r * 2 + g) * 256; vs[j] = half_to_float(u.scale[8 + u.r * 2 + g]); }
-            K.kv_accum(vp, vs, w, p + size_t(h0) * most + i, most, nh, hd, out + size_t(h0) * hd);
-        }
-    };
-    if (n == 1) {
-        store.pin(al, picked[0].data(), (int)picked[0].size(), at); at[st.slots[b0]] = fresh[0];
-        std::vector<Seen> z; view(0, z); alignas(64) float qh[16 * 256]; prepare_q(0, qh); float* p = scratch(S_THREAD, size_t(H) * most);
-        pool.split((int)z.size(), [&](int a, int e) { scores(qh, z, a, e, p); });
-        pool.dynamic(H / 4, 1, [&](int a, int e) { for (; a < e; a++) values(z, p, a * 4, 4, o); });
-        store.unpin(al, picked[0].data(), (int)picked[0].size());
-    } else {
-        float* all = scratch(S_THREAD, size_t(pool.size()) * H * most); std::vector<int> need; std::vector<char> seen(st.pos.size());
-        for (int t0 = 0; t0 < n;) {  // as many tokens at a time as the block cache can hold together
-            need.clear(); std::fill(seen.begin(), seen.end(), 0); int t1 = t0; const size_t room = store.ram_blocks() / 2;
-            for (; t1 < n; t1++) { const size_t had = need.size(); for (int v : picked[t1]) if (!seen[v]) { seen[v] = 1; need.push_back(v); } if (need.size() > room && t1 > t0) { need.resize(had); break; } }
-            store.pin(al, need.data(), (int)need.size(), at); for (int64_t b = b0; b <= b1; b++) at[st.slots[b]] = fresh[b - b0];
+    const bool few = n < 2 * pool.size();  // then the threads share each token instead of taking one each
+    float* all = few ? nullptr : scratch(S_THREAD, size_t(pool.size()) * H * most); std::vector<int> need; std::vector<Seen> one; const size_t room = store.ram_blocks() / 2;
+    for (int t0 = 0; t0 < n;) {  // as many tokens at a time as the block cache can hold together
+        need.clear(); mark++; int t1 = t0;
+        for (; t1 < n; t1++) { const size_t had = need.size(); for (int v : picked[t1]) if (stamp[v] != mark) { stamp[v] = mark; need.push_back(v); } if (need.size() > room && t1 > t0) { need.resize(had); break; } }
+        store.pin(al, need.data(), (int)need.size(), at); for (size_t b = 0; b < fresh.size(); b++) at[st.slots[b0 + b]] = fresh[b];
+        if (few) for (int t = t0; t < t1; t++) { view(t, one); attend(L, P + t, q + size_t(t) * 2 * H * hd, one, o + size_t(t) * H * hd); }
+        else {
             std::atomic<int> next{t0};
             pool.run([&](int th) {
                 std::vector<Seen> z; alignas(64) float qh[16 * 256]; float* p = all + size_t(th) * H * most;
-                for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); prepare_q(t, qh); scores(qh, z, 0, (int)z.size(), p); for (int g = 0; g < G; g++) values(z, p, g * gq, gq, o + size_t(t) * H * hd); }
+                for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); query(L, P + t, q + size_t(t) * 2 * H * hd, qh); key_scores(qh, z.data(), 0, (int)z.size(), p); for (int g = 0; g < G; g++) value_mix(z.data(), (int)z.size(), p, g * gq, gq, o + size_t(t) * H * hd); }
             });
-            store.unpin(al, need.data(), (int)need.size()); t0 = t1;
         }
+        store.unpin(al, need.data(), (int)need.size()); t0 = t1;
     }
     for (int t = 0; t < n; t++) for (int h = 0; h < H; h++) K.sigmoid_mul(o + (size_t(t) * H + h) * hd, q + (size_t(t) * 2 * H + 2 * h + 1) * hd, hd);
     mm(L.o, o, size_t(H) * hd, n, y, c.dim);
@@ -524,7 +527,7 @@ void Model::forward(State& s, const int* tokens, int n, float* logits, int n_log
         const int v = s.free_slots.back(); s.free_slots.pop_back(); s.slots.push_back(v); s.pos[v] = (int)b; s.use[v] = 0; s.high = std::max(s.high, v + 1);
         s.origin[v] = int32_t((s.len() + b * 4 - P) / 4); for (auto& a : s.attn) a.index_scale.as<float>()[v] = 0;
     }
-    ngram_start(s, tokens, n);
+    s.batch = n; ngram_start(s, tokens, n);
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     float *all = scratch(S_RES, size_t(n) * W), *mid = scratch(S_X, size_t(n) * D), *inj = scratch(S_INJ, size_t(n) * c.streams), *y = scratch(S_Y, size_t(n) * D);
     float *cur = scratch(S_CUR, size_t(kChunk) * D), *cinj = scratch(S_BINJ, size_t(kChunk) * c.streams);
@@ -532,7 +535,6 @@ void Model::forward(State& s, const int* tokens, int n, float* logits, int n_log
       ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, W); for (int t = 0; t < n; t++) for (int k = 1; k < c.streams; k++) std::memcpy(all + size_t(t) * W + k * D, all + size_t(t) * W, D * 4); }
     lap(time.embed);
     for (int l = 0; l < c.layers; l++) {
-        if (draft && s.draft) if (int k = draft->tap(l); k >= 0) { draft->feed(*s.draft, k, all, n); lap(time.draft); }
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * W, *z = y + size_t(a) * D;
             if (l == c.ple_layer) { ple(s, tokens, a, m, res); lap(time.ple); }
@@ -544,7 +546,7 @@ void Model::forward(State& s, const int* tokens, int n, float* logits, int n_log
         moe(l, mid, n, y); lap(time.moe);
         add_streams(all, y, inj, n);
     }
-    if (draft && s.draft) { draft->finish(*s.draft, n); lap(time.draft); }
+    if (s.ahead) { ahead_store(s, tokens, P, all, n); lap(time.draft); }
     if (n_logits > 0) {
         mix(head_mix_, all + size_t(n - n_logits) * W, n_logits, cur, nullptr); lap(time.mix);
         mm(head_, cur, D, n_logits, logits, head_.nr); lap(time.head);
@@ -569,7 +571,9 @@ void Model::accept(State& s, int n) {
     if (!m) return;
     for (auto& l : s.lin) settle(l, drop, s.len() + n);
     settle_ple(s, drop);
-    if (draft && s.draft && n) { const double t0 = now_s(); draft->store(*s.draft, s.len(), n); time.draft += now_s() - t0; }
+    if (s.ahead) { auto& a = *s.ahead; const size_t W = size_t(c.dim) * c.streams * 4; if (n && a.held) { std::memcpy(a.h.p, a.h.p + size_t(a.held - drop) * W, W); a.ready = true; } a.held = 0; }
+    for (auto [p, v] : s.looked) if (p < s.mem_len + n) s.use[v] += 1;
+    s.looked.clear();
     s.mem_len += n; const int64_t keep = (s.mem_len + 3) / 4, done = s.mem_len / 4;
     for (int l = 0; l < (int)s.attn.size(); l++) {
         auto& a = s.attn[l]; if (done > a.open_from) { s.kv->finish(l, &s.slots[a.open_from], int(done - a.open_from)); a.open_from = done; }

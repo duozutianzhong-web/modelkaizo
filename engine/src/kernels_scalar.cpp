@@ -21,6 +21,17 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                 }
                 std::memcpy(o, acc, sizeof acc); continue;
             }
+            if (m.fmt == Fmt::FF) {
+                for (int c = 0; c < m.nc; c++) for (int r = 0; r < kRows; r++) { float f; std::memcpy(&f, g + (size_t(c) * kRows + r) * 4, 4); acc[r] += f * x.x[c]; }
+                std::memcpy(o, acc, sizeof acc); continue;
+            }
+            if (m.fmt == Fmt::T6) {
+                for (int s = 0; s < m.nc / kSuper; s++) for (int r = 0; r < kRows; r++) {
+                    float t = 0; for (int b = s * 16; b < s * 16 + 16; b++) { int32_t a = 0; for (int c = 0; c < 16; c++) a += ((g[L.extra + size_t(b) * 64 + r * 4 + (c & 3)] >> (2 * (c >> 2))) & 3) * x.q[b * 16 + c]; t += (16.0f * a - 24.5f * x.sum16[b]) * (int8_t)g[L.scales + size_t(b) * kRows + r] * x.scale[b / 2]; }
+                    uint16_t h; std::memcpy(&h, g + L.d + (s * kRows + r) * 2, 2); acc[r] += half_to_float(h) * t;
+                }
+                std::memcpy(o, acc, sizeof acc); continue;
+            }
             for (int s = 0; s < m.nc / kSuper; s++) {
                 float sa[kRows] = {}, sm[kRows] = {};
                 const int step = m.fmt == Fmt::K6 ? 16 : 32;

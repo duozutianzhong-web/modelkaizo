@@ -73,19 +73,26 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     d.ints["layers"] = {layers};
 
     File out; out.create(out_path); uint64_t pos = kPage;
+    std::map<std::string, FmtChoice> chosen;
+    auto format_of = [&](const GTensor& t) {  // float matrices become bfloat16 only where that loses nothing
+        auto it = chosen.find(t.name); if (it != chosen.end()) return it->second;
+        auto c = choose_format(t.type);
+        if (c.fmt == Fmt::BF && t.type != G_BF16) { auto v = g.read_f32(t); for (float x : v) { uint32_t u; std::memcpy(&u, &x, 4); if (u & 0xFFFF) { c.fmt = Fmt::FF; break; } } }
+        return chosen[t.name] = c;
+    };
     auto pack_mat = [&](const GTensor& t, uint64_t first_row, int rows, uint8_t* dst) {
-        const int nc = (int)t.ne[0]; auto c = choose_format(t.type); const size_t st = group_layout(c.fmt, nc).stride, rb = t.row_bytes();
+        const int nc = (int)t.ne[0]; auto c = format_of(t); const size_t st = group_layout(c.fmt, nc).stride, rb = t.row_bytes();
         std::vector<uint8_t> raw(rb * rows); g.files[t.file]->read_at(raw.data(), raw.size(), t.offset + first_row * rb);
+        if (c.fmt == Fmt::FF) { std::vector<float> f(nc); for (int r = 0; r < rows; r++) { dequant_row(t.type, &raw[r * rb], f.data(), nc); for (int i = 0; i < nc; i++) std::memcpy(dst + r / kRows * st + (size_t(i) * kRows + r % kRows) * 4, &f[i], 4); } return; }
         for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw.data() + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st);
     };
     auto desc = [&](const GTensor& t, int rows) {
-        auto c = choose_format(t.type); PackMat m{}; m.fmt = c.fmt; m.lut = c.lut; m.nc = (int)t.ne[0]; m.rows = rows; m.nr = (int)align_up(rows, kRows);
+        auto c = format_of(t); PackMat m{}; m.fmt = c.fmt; m.lut = c.lut; m.nc = (int)t.ne[0]; m.rows = rows; m.nr = (int)align_up(rows, kRows);
         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
     };
 
-    const std::string skip = "blk." + std::to_string(layers) + ".";  // the multi-token-prediction block
     for (auto& [name, t] : g.tensors) {
-        if (name.rfind(skip, 0) == 0 || name.find("_exps.") != std::string::npos) continue;
+        if (name.find("_exps.") != std::string::npos) continue;
         if (name == "per_layer_token_embd.weight") {
             d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
             d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
@@ -106,16 +113,15 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
     const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
-    const int ne = (int)d.i("expert_count"); d.experts.resize(layers);
-    for (int l = 0; l < layers; l++) {
+    const int ne = (int)d.i("expert_count"), all = (int)d.i("block_count"); d.experts.resize(all);  // the draft layer comes last
+    for (int l = 0; l < all; l++) {
         const GTensor* t[3]; uint64_t sz = 0; auto& E = d.experts[l];
         for (int p = 0; p < 3; p++) {
             t[p] = &g.get("blk." + std::to_string(l) + "." + parts[p] + ".weight");
             E.part[p] = desc(*t[p], (int)t[p]->ne[1]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
         }
         sz = align_up(sz, kPage);
-        if (d.expert_bytes && d.expert_bytes != sz) throw std::runtime_error("experts differ in size between layers");
-        d.expert_bytes = sz; pos = align_up(pos, kPage); E.off = pos;
+        d.expert_bytes = std::max(d.expert_bytes, sz); pos = align_up(pos, kPage); E.off = pos;
         pool.dynamic(ne, 4, [&](int a, int e) {
             Buffer b(sz);
             for (int x = a; x < e; x++) {
@@ -124,7 +130,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
             }
         });
         pos += sz * ne;
-        std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, layers, pos / 1e9); std::fflush(stdout);
+        std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout);
     }
     std::string dir = save(d); pos = align_up(pos, kPage); out.write_at(dir.data(), dir.size(), pos); out.sync();
     uint64_t len = dir.size(); char h[24]; std::memcpy(h, kMagic, 8); std::memcpy(h + 8, &pos, 8); std::memcpy(h + 16, &len, 8);

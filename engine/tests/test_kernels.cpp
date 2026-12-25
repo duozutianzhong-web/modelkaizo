@@ -47,6 +47,8 @@ int main() {
             for (int g = 0; g < 3; g++) expand_x3_group(packed.p + st * g, nc, ex.p + group_layout(Fmt::N4, nc).stride * g);
             mats.push_back(x);
         }
+        if (ch.fmt == Fmt::K6) { QMat x = m; x.fmt = Fmt::T6; mats.push_back(x); }
+        if (ch.fmt == Fmt::BF) { QMat x = m; x.fmt = Fmt::FF; ex.reset(qmat_bytes(Fmt::FF, nr, nc)); x.data = ex.p; for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++) x.data ? void(std::memcpy(ex.p + (size_t(g) * nc * 16 + c * 16 + r) * 4, &dec[size_t(r) * nc + c], 4)) : void(); } mats.push_back(x); }
         std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm();
         for (auto* K : supported_kernels()) for (auto& mm : mats) {
             std::vector<int8_t> q(x.size()), qp(x.size()); std::vector<float> sc(x.size() / 32); std::vector<int32_t> su(x.size() / 16);
@@ -59,10 +61,11 @@ int main() {
             double err = 0, mag = 0;
             for (int i = 0; i < n; i++) for (int r = 0; r < 48; r++) {
                 double want = 0;  // exact product with the quantised input, so only float rounding may differ
-                if (r < nr) for (int c = 0; c < nc; c++) want += (double)ref[size_t(r) * nc + c] * (mm.fmt == Fmt::BF ? x[i * nc + c] : q[i * nc + c] * sc[(i * nc + c) / 32]);
+                if (r % 16 == 0) decode_group(mm, r / 16, dec.data());
+                if (r < nr) for (int c = 0; c < nc; c++) want += (double)dec[size_t(r % 16) * nc + c] * (mm.fmt == Fmt::BF || mm.fmt == Fmt::FF ? x[i * nc + c] : q[i * nc + c] * sc[(i * nc + c) / 32]);
                 err = std::max(err, std::fabs(want - out[i * 48 + r])); mag = std::max(mag, std::fabs(want));
             }
-            std::string w = std::string("matmul ") + gtype_name(t) + (&mm != &mats[0] ? " expanded" : "");
+            std::string w = std::string("matmul ") + gtype_name(t) + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
             check(err < 2e-6 * mag + 1e-6, w.c_str(), K->name, err / mag);
         }
     }

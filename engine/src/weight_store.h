@@ -38,7 +38,7 @@ public:
     const File& ngram_file() const { return ngram_; }
 
     int slots() const { return (int)nslots_; }
-    uint64_t slot_bytes() const { return slot_bytes_; }
+    uint64_t cache_bytes() const { return arena_.n; }
     uint64_t resident_bytes() const { return resident_bytes_; }
     Stats stats;
     PackDir dir;
@@ -46,11 +46,13 @@ public:
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Slot { std::atomic<int> state{FREE}; int key = -1; int pins = 0; bool speculative = false; Expert e; };
+    struct Pool { uint64_t bytes; int first, count; };  // experts of the same size share slots
+    struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     int key(int l, int id) const { return l * per_layer_ + id; }
-    int find_victim(double max_score);
+    int find_victim(const Pool& pool, double max_score);
     int start_load(int k, bool urgent, double max_score);
     void bind(Slot& s, int layer, uint8_t* p) const;
+    uint64_t loaded_bytes(int layer) const;
     void expand(Slot& s);
     double weight_now() const;
 
@@ -60,7 +62,8 @@ private:
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0;
     int per_layer_ = 0;
-    uint64_t slot_bytes_ = 0;
+    std::vector<Pool> pools_;
+    std::vector<int> pool_of_;  // by layer
     size_t nslots_ = 0;
     Buffer arena_;
     std::unique_ptr<Slot[]> slots_;

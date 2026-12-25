@@ -18,6 +18,8 @@ enum class Fmt : uint32_t {
     K6 = 3,  // 6-bit signed with per-16 scale, 6.56 bits
     B8 = 4,  // 8-bit signed with per-32 half-float scale, 8.5 bits
     BF = 5,  // bfloat16
+    FF = 6,  // float32
+    T6 = 7,  // reads a K6 matrix but only the top 2 of its 6 bits: a cheap estimate, for guesses that get checked
 };
 
 // Value tables for N4. Codes 8..15 are the positive half, so bit 3 doubles as the sign.

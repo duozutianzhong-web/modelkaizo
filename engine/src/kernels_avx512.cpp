@@ -156,6 +156,28 @@ template <int M> static void bf(const uint8_t* g, int nc, const QInput* in, floa
     EACH _mm512_storeu_ps(out[i], _mm512_add_ps(_mm512_add_ps(acc[i][0], acc[i][1]), _mm512_add_ps(acc[i][2], acc[i][3])));
 }
 
+template <int M> static void ff(const uint8_t* g, int nc, const QInput* in, float* const* out) {
+    __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    for (int c = 0; c < nc; c++) { __m512 w = _mm512_loadu_ps(g + size_t(c) * 64); EACH acc[i] = _mm512_fmadd_ps(w, _mm512_set1_ps(in[i].x[c]), acc[i]); }
+    EACH _mm512_storeu_ps(out[i], acc[i]);
+}
+template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
+    const I two = _mm512_set1_epi8(3); __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    for (int s = 0; s < nc / kSuper; s++) {
+        __m512 sa[M]; EACH sa[i] = _mm512_setzero_ps();
+        for (int b = s * 16; b < s * 16 + 16; b++) {
+            const I h = ld(g + L.extra + size_t(b) * 64), w0 = _mm512_and_si512(h, two), w1 = _mm512_and_si512(_mm512_srli_epi16(h, 2), two), w2 = _mm512_and_si512(_mm512_srli_epi16(h, 4), two), w3 = _mm512_and_si512(_mm512_srli_epi16(h, 6), two);
+            const __m512 sc = i8f(g + L.scales + size_t(b) * kRows);
+            EACH {
+                const int8_t* q = in[i].q + b * 16; I a = _mm512_dpbusd_epi32(_mm512_setzero_si512(), w0, four(q)); a = _mm512_dpbusd_epi32(a, w1, four(q + 4)); a = _mm512_dpbusd_epi32(a, w2, four(q + 8)); a = _mm512_dpbusd_epi32(a, w3, four(q + 12));
+                sa[i] = _mm512_fmadd_ps(_mm512_fmadd_ps(_mm512_cvtepi32_ps(a), _mm512_set1_ps(16), _mm512_set1_ps(-24.5f * in[i].sum16[b])), _mm512_mul_ps(sc, _mm512_set1_ps(in[i].scale[b / 2])), sa[i]);
+            }
+        }
+        const __m512 d = half16(g + L.d + size_t(s) * 32); EACH acc[i] = _mm512_fmadd_ps(sa[i], d, acc[i]);
+    }
+    EACH _mm512_storeu_ps(out[i], acc[i]);
+}
+
 template <int M> static void group(const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
     switch (m.fmt) {
         case Fmt::X3: x3<M>(g, L, m.nc, in, out); break;
@@ -164,6 +186,8 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::K6: k6<M>(g, L, m.nc, in, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, in, out); break;
         case Fmt::BF: bf<M>(g, m.nc, in, out); break;
+        case Fmt::FF: ff<M>(g, m.nc, in, out); break;
+        case Fmt::T6: t6<M>(g, L, m.nc, in, out); break;
     }
 }
 static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {

@@ -125,6 +125,28 @@ template <int M> static void bf(const uint8_t* g, int nc, int o, const QInput* i
     EACH _mm256_storeu_ps(out[i] + o, _mm256_add_ps(_mm256_add_ps(acc[i][0], acc[i][1]), _mm256_add_ps(acc[i][2], acc[i][3])));
 }
 
+template <int M> static void ff(const uint8_t* g, int nc, int o, const QInput* in, float* const* out) {
+    __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    for (int c = 0; c < nc; c++) { __m256 w = _mm256_loadu_ps((const float*)(g + size_t(c) * 64) + o); EACH acc[i] = _mm256_fmadd_ps(w, _mm256_set1_ps(in[i].x[c]), acc[i]); }
+    EACH _mm256_storeu_ps(out[i] + o, acc[i]);
+}
+template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
+    const I two = _mm256_set1_epi8(3); __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    for (int s = 0; s < nc / kSuper; s++) {
+        __m256 sa[M]; EACH sa[i] = _mm256_setzero_ps();
+        for (int b = s * 16; b < s * 16 + 16; b++) {
+            const I h = ld(g + L.extra + size_t(b) * 64 + o * 4), w[4] = {_mm256_and_si256(h, two), _mm256_and_si256(_mm256_srli_epi16(h, 2), two), _mm256_and_si256(_mm256_srli_epi16(h, 4), two), _mm256_and_si256(_mm256_srli_epi16(h, 6), two)};
+            const __m256 sc = i8f(g + L.scales + size_t(b) * kRows + o);
+            EACH {
+                I a = _mm256_setzero_si256(); for (int k = 0; k < 4; k++) a = dp(a, w[k], four(in[i].q + b * 16 + k * 4));
+                sa[i] = _mm256_fmadd_ps(_mm256_fmadd_ps(_mm256_cvtepi32_ps(a), _mm256_set1_ps(16), _mm256_set1_ps(-24.5f * in[i].sum16[b])), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b / 2])), sa[i]);
+            }
+        }
+        const __m256 d = half8(g + L.d + size_t(s) * 32 + o * 2); EACH acc[i] = _mm256_fmadd_ps(sa[i], d, acc[i]);
+    }
+    EACH _mm256_storeu_ps(out[i] + o, acc[i]);
+}
+
 template <int M> static void group(const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
     for (int o = 0; o < 16; o += 8) switch (m.fmt) {
         case Fmt::N4: n4<M>(g, L, m.nc, m.lut, o, in, out); break;
@@ -132,6 +154,8 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::K6: k6<M>(g, L, m.nc, o, in, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, o, in, out); break;
         case Fmt::BF: bf<M>(g, m.nc, o, in, out); break;
+        case Fmt::FF: ff<M>(g, m.nc, o, in, out); break;
+        case Fmt::T6: t6<M>(g, L, m.nc, o, in, out); break;
         case Fmt::X3: break;  // handled by the caller
     }
 }

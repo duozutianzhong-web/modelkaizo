@@ -24,9 +24,10 @@ GroupLayout group_layout(Fmt f, int nc) {
         case Fmt::X3: lay(1024, 512, 128, 0, 32, 0); break;
         case Fmt::N4: lay(2048, 0, 128, 0, 32, 0); break;
         case Fmt::K5: lay(2048, 512, 128, 128, 32, 32); break;
-        case Fmt::K6: lay(2048, 1024, 256, 0, 32, 0); break;
+        case Fmt::K6: case Fmt::T6: lay(2048, 1024, 256, 0, 32, 0); break;
         case Fmt::B8: lay(4096, 0, 256, 0, 0, 0); break;
         case Fmt::BF: l.stride = align_up((size_t)nc * kRows * 2, 64); break;
+        case Fmt::FF: l.stride = (size_t)nc * kRows * 4; break;
     }
     return l;
 }
@@ -195,7 +196,9 @@ void decode_group(const QMat& m, int gi, float* out) {
             int q = nib() | ((g[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) << 4;
             v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (q - 32); break; }
         case Fmt::B8: v = h16(L.scales, b * kRows + r) * (int8_t)g[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)]; break;
+        case Fmt::T6: v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (((g[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) * 16 - 24.5f); break;
         case Fmt::BF: { uint32_t u = uint32_t(rd16(g + (size_t(c) * kRows + r) * 2)) << 16; std::memcpy(&v, &u, 4); break; }
+        case Fmt::FF: std::memcpy(&v, g + (size_t(c) * kRows + r) * 4, 4); break;
         }
         out[size_t(r) * m.nc + c] = v;
     }

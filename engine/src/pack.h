@@ -21,7 +21,8 @@ struct PackDir {
     std::map<std::string, PackMat> mats;
     std::map<std::string, PackVec> vecs;
     std::vector<PackExperts> experts;  // per layer
-    uint64_t expert_bytes = 0;         // size of one expert on disk
+    uint64_t expert_bytes = 0;         // size of the largest expert
+    uint64_t expert_size(int layer) const { const auto& p = experts[layer].part[2]; return align_up(p.off + p.bytes, kPage); }  // on disk
     PackRows embed, ngram;
     std::string ngram_file;            // file holding the n-gram table, next to the pack
     int64_t i(const std::string& k) const;
