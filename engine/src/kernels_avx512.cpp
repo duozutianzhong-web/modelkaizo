@@ -230,7 +230,7 @@ template <int M> static void scan_groups(const int8_t* q, const __m512* s, const
     EACH _mm512_storeu_ps(out + i * 16, _mm512_mul_ps(sum[i], _mm512_loadu_ps(ks + i * 16)));
 }
 static void index_scan(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out) {
-    I off[8]; __m512 s[8];
+    I off[kIndexHeads]; __m512 s[kIndexHeads];
     for (int h = 0; h < nq; h++) { int t = 0; for (int c = 0; c < dim; c++) t += q[h * dim + c]; off[h] = _mm512_set1_epi32(-128 * t); s[h] = _mm512_set1_ps(qs[h]); }
     int g = 0; const size_t next = size_t(dim) * 16;
     for (; g + 4 <= groups; g += 4) scan_groups<4>(q, s, off, nq, dim, keys + g * next, ks + g * 16, out + g * 16);

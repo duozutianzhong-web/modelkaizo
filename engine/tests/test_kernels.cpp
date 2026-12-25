@@ -1,4 +1,5 @@
 // Every layout and instruction set against plain decoding of the same random GGUF blocks.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -102,6 +103,40 @@ int main() {
         check(e < 1e-5, "gated delta rule", K->name, e); check(out == same, "gated delta rule, batched = one by one", K->name, 0);
     }
 
+    // The delta rule with a decay per key channel.
+    const int d = 128; std::vector<float> dc(T * d); for (auto& a : dc) a = 1 - 0.2f * std::min(1.0f, std::fabs(nrm()));
+    S.assign(S0.begin(), S0.end());
+    for (int t = 0; t < T; t++) for (int j = 0; j < d; j++) {
+        double mem = 0; for (int r = 0; r < d; r++) { S[r * d + j] *= dc[t * d + r]; mem += S[r * d + j] * k[t * d + r]; }
+        const double u = (v[t * d + j] - mem) * be[t]; double o = 0;
+        for (int r = 0; r < d; r++) { S[r * d + j] += k[t * d + r] * u; o += S[r * d + j] * q[t * d + r]; }
+        want[t * d + j] = o;
+    }
+    for (auto* K : supported_kernels()) {
+        auto run = [&](std::vector<int> steps) {
+            std::vector<float> St(S0), next(S0), out(T * d), del(T * d), tmp((4 * kGroup + kGroup) * d); int at = 0;
+            for (int step : steps) for (int left = step; left > 0;) {
+                const int g = at / kGroup * kGroup, done = at - g, m = std::min(left, kGroup - done);
+                if (!done && at) { K->kda_fold(St.data(), next.data(), d, &k[(g - kGroup) * d], &del[(g - kGroup) * d], &dc[(g - kGroup) * d]); St.swap(next); }
+                KdaHead a; a.S = St.data(); a.d = d; a.done = done; a.n = m; a.k = &k[g * d]; a.decay = &dc[g * d]; a.delta = &del[g * d];
+                a.q = &q[at * d]; a.v = &v[at * d]; a.beta = &be[at]; a.out = &out[at * d]; a.tmp = tmp.data(); K->kda(a); at += m; left -= m;
+            }
+            return out;
+        };
+        auto out = run({1, 4, 14, 19}), same = run(std::vector<int>(T, 1));
+        double e = 0; for (int i = 0; i < T * d; i++) e = std::max(e, std::fabs(out[i] - want[i]));
+        check(e < 1e-5, "channel-wise delta rule", K->name, e); check(out == same, "channel-wise delta rule, batched = one by one", K->name, 0);
+        std::vector<float> x(64), b(64), g(64), u(64), y; for (auto& a : x) a = 3 * nrm(); for (auto& a : b) a = nrm(); for (auto& a : g) a = 9 * nrm(); for (auto& a : u) a = 9 * nrm();
+        for (float low : {-5.0f, 0.0f}) {
+            y = x; K->kda_decay(y.data(), b.data(), -1.5f, low, 64); e = 0;
+            for (int i = 0; i < 64; i++) { const double z = double(x[i]) + b[i], w = low != 0 ? std::exp(low / (1 + std::exp(z * -1.5))) : std::exp(std::log1p(std::exp(z)) * -1.5); e = std::max(e, std::fabs(w - y[i])); }
+            check(e < 1e-6, low != 0 ? "bounded decay" : "free decay", K->name, e);
+        }
+        y = g; K->silu_mul_clamped(y.data(), u.data(), 10, 64); e = 0;
+        for (int i = 0; i < 64; i++) { const double a = std::min(g[i], 10.0f), w = a / (1 + std::exp(-a)) * std::clamp(u[i], -10.0f, 10.0f); e = std::max(e, std::fabs(w - y[i]) / (1 + std::fabs(w))); }
+        check(e < 1e-6, "limited activation", K->name, e);
+    }
+
     // Attention over stored int8 keys/values, and the block index.
     for (auto* K : supported_kernels()) {
         const int dim = 256, nq = 8, rot = 32, nt = 6; std::vector<float> Q(nq * dim), cs(rot), sn(rot), p(nq * nt), vs(nt), o(nq * dim), got(nq); std::vector<int8_t> kv(nt * dim);
@@ -114,11 +149,13 @@ int main() {
         K->kv_accum(vp, vs.data(), nt, p.data(), nt, nq, dim, o.data()); e = 0;
         for (int h = 0; h < nq; h++) for (int i = 0; i < dim; i++) { double w = 0; for (int t = 0; t < nt; t++) w += p[h * nt + t] * vs[t] * kv[t * dim + i]; e = std::max(e, std::fabs(w - o[h * dim + i])); }
         check(e < 1e-4, "attention values", K->name, e);
-        std::vector<uint8_t> keys(3 * 16 * 128); std::vector<int8_t> qi(4 * 128); std::vector<float> ks(48, 0.5f), sc(48); float qs[4] = {.1f, .2f, .3f, .4f};
+        for (int nh : {4, 32}) {
+        std::vector<uint8_t> keys(3 * 16 * 128); std::vector<int8_t> qi(nh * 128); std::vector<float> ks(48, 0.5f), sc(48), qs(nh); for (int h = 0; h < nh; h++) qs[h] = nh == 4 ? .1f * (h + 1) : nrm() / 32;
         for (auto& a : keys) a = (uint8_t)(1 + rng() % 255); for (auto& a : qi) a = (int8_t)(rng() % 255 - 127);
-        K->index_scan(qi.data(), qs, 4, 128, keys.data(), ks.data(), 3, sc.data()); e = 0;
-        for (int b = 0; b < 48; b++) { double w = 0; for (int h = 0; h < 4; h++) { int d = 0; for (int c = 0; c < 128; c++) d += (keys[(b / 16) * 2048 + (c / 4) * 64 + (b % 16) * 4 + c % 4] - 128) * qi[h * 128 + c]; if (d > 0) w += d * (double)qs[h]; } e = std::max(e, std::fabs(w * 0.5 - sc[b]) / (1 + w)); }
-        check(e < 1e-5, "block index scan", K->name, e);
+        K->index_scan(qi.data(), qs.data(), nh, 128, keys.data(), ks.data(), 3, sc.data()); e = 0;
+        for (int b = 0; b < 48; b++) { double w = 0; for (int h = 0; h < nh; h++) { int d = 0; for (int c = 0; c < 128; c++) d += (keys[(b / 16) * 2048 + (c / 4) * 64 + (b % 16) * 4 + c % 4] - 128) * qi[h * 128 + c]; if (d > 0) w += d * (double)qs[h]; } e = std::max(e, std::fabs(w * 0.5 - sc[b]) / (1 + std::fabs(w))); }
+        check(e < 1e-5, nh == 4 ? "block index scan" : "block index scan, 32 heads", K->name, e);
+        }
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures != 0;

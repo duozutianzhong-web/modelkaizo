@@ -47,12 +47,12 @@ bool Qwen4::guess(State& base, int i, int token, Guess& g) {
     // Keys and values of guesses stay in a buffer of their own, laid out like the stored blocks.
     int8_t* d = (int8_t*)A.kv.p + size_t(i / 4) * KvStore::kBlock; uint16_t* sc = A.scale + i / 4 * 16; const int r = i & 3; alignas(64) float nk[256];
     for (int j = 0; j < G; j++) { K.rms_norm(&k[size_t(j) * hd], L.kn, hd, c.eps, nk); sc[r * 2 + j] = quantize8(nk, hd, d + (r * 2 + j) * 256); sc[8 + r * 2 + j] = quantize8(&v[size_t(j) * hd], hd, d + 2048 + (r * 2 + j) * 256); }
-    for (int h = 0; h < xh; h++) K.rms_norm(&iq[size_t(h) * xd], L.ixqn, xd, c.eps, &iq[size_t(h) * xd]);
-    std::vector<std::vector<int>> picked(1); select(s, a, P, iq.data(), 1, picked, N / 4); auto& pick = picked[0]; const size_t complete = pick.size(); if (N % 4) pick.push_back(s.slots[N / 4]);
+    std::vector<int8_t> qi; std::vector<float> qs, qh(size_t(H) * hd); index_queries(iq.data(), L, P, 1, qi, qs); query(L, P, q.data(), qh.data());
+    std::vector<std::vector<int>> picked(1); select(s, al, P, qi.data(), qs.data(), 1, picked, N / 4); auto& pick = picked[0]; const size_t complete = pick.size(); if (N % 4) pick.push_back(s.slots[N / 4]);
     const bool wait = store.start(al, pick.data(), (int)pick.size(), at.data()); std::vector<Seen> z; const uint16_t* ks = a.scale.as<uint16_t>();
     for (size_t b = 0; b < pick.size(); b++) for (int j = 0; j < (b < complete ? 4 : int(N % 4)); j++) z.push_back({at[pick[b]], ks + size_t(pick[b]) * 16, int64_t(s.pos[pick[b]]) * 4 + j, j, pick[b], wait && store.late(al, pick[b])});
     for (int j = 0; j <= i; j++) z.push_back({(int8_t*)A.kv.p + size_t(j / 4) * KvStore::kBlock, A.scale + j / 4 * 16, N + j, j & 3, -1, false});
-    attend(L, P, q.data(), z, o.data(), wait ? &store : nullptr, al); store.unpin(al, pick.data(), (int)pick.size());
+    look(0, z, looker(qh.data(), o.data()), scratch(S_THREAD, size_t(H) * seen_max()), wait ? &store : nullptr, al); store.unpin(al, pick.data(), (int)pick.size());
     for (int h = 0; h < H; h++) K.sigmoid_mul(&o[size_t(h) * hd], &q[size_t(2 * h + 1) * hd], hd);
     mm(L.o, o.data(), o.size(), 1, y.data(), D); add_streams(res, y.data(), inj.data(), 1);
     mix(L.ffn_mix, res, 1, cur.data(), inj.data()); moe(rule_, L.moe, il, cur.data(), 1, y.data()); add_streams(res, y.data(), inj.data(), 1);

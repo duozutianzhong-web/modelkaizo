@@ -1,0 +1,260 @@
+#include "block_memory.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+
+#include "state_file.h"
+
+namespace mk {
+
+bool BlockState::sound() const {
+    bool ok = mem_len <= capacity && (int64_t)evicted.size() * 4 + mem_len == len();
+    for (size_t b = 0; b < slots.size(); b++) ok = ok && pos[slots[b]] == (int)b && (!b || origin[slots[b]] > origin[slots[b - 1]]);
+    return ok;
+}
+
+uint64_t BlockModel::block_bytes(int layers) const {
+    const uint64_t blocks = align_up(opt.context, 64) / 4; return blocks * layers * (32 + ix_.dim + 4) + std::min<uint64_t>(opt.kv_ram, blocks * layers * KvStore::kBlock);
+}
+void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_path) const {
+    s.capacity = align_up(opt.context, 64); const size_t blocks = s.capacity / 4;
+    for (int l = 0; l < layers; l++) {
+        BlockState::Attn a; a.scale.reset(blocks * 16 * 2); a.index.reset(blocks * ix_.dim); a.index_scale.reset(blocks * 4);
+        a.raw.resize(size_t(2 * kChunk) * ix_.raw); touch(a.scale); touch(a.index); touch(a.index_scale); s.attn.push_back(std::move(a));
+    }
+    s.pos.assign(blocks, -1); s.origin.assign(blocks, 0); s.use.assign(blocks, 0); s.slots.reserve(blocks);
+    for (int i = (int)blocks - 1; i >= 0; i--) s.free_slots.push_back(i);
+    s.kv = std::make_unique<KvStore>(layers, (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, 32);
+}
+// Gives n new tokens their slots. May drop old blocks, so mem_len can shrink.
+void BlockModel::add_blocks(BlockState& s, int n) {
+    make_room(s, int((s.mem_len + n + 3) / 4 - (int64_t)s.slots.size()));
+    const int64_t P = s.mem_len;
+    for (int64_t b = (int64_t)s.slots.size(); b <= (P + n - 1) / 4; b++) {
+        const int v = s.free_slots.back(); s.free_slots.pop_back(); s.slots.push_back(v); s.pos[v] = (int)b; s.use[v] = 0; s.high = std::max(s.high, v + 1);
+        s.origin[v] = int32_t((s.len() + b * 4 - P) / 4); for (auto& a : s.attn) a.index_scale.as<float>()[v] = 0;
+    }
+    s.batch = n;
+}
+// The first n of the latest tokens stay, the rest are undone.
+void BlockModel::accept_blocks(BlockState& s, int n) {
+    for (auto [p, v] : s.looked) if (p < s.mem_len + n) s.use[v] += 1;
+    s.looked.clear();
+    s.mem_len += n; const int64_t keep = (s.mem_len + 3) / 4, done = s.mem_len / 4;
+    for (int l = 0; l < (int)s.attn.size(); l++) {
+        auto& a = s.attn[l]; if (done > a.open_from) { s.kv->finish(l, &s.slots[a.open_from], int(done - a.open_from)); a.open_from = done; }
+        for (int64_t b = keep; b < (int64_t)s.slots.size(); b++) s.kv->discard(l, s.slots[b]);
+        for (int64_t b = done; b < (int64_t)s.slots.size(); b++) a.index_scale.as<float>()[s.slots[b]] = 0;
+    }
+    while ((int64_t)s.slots.size() > keep) { const int v = s.slots.back(); s.slots.pop_back(); s.pos[v] = -1; s.free_slots.push_back(v); }
+    s.tokens.insert(s.tokens.end(), s.fresh.begin(), s.fresh.begin() + n); s.fresh.clear();
+}
+
+void BlockModel::index_put(BlockState::Attn& a, int slot, const BlockRecord& r, int64_t block) const {
+    alignas(64) float m[128]; int8_t t[128]; const float s = half_to_float(r.key_scale); const int xd = ix_.dim;
+    for (int i = 0; i < xd; i++) m[i] = r.key[i] * s;
+    place(m, block); a.index_scale.as<float>()[slot] = half_to_float(quantize8(m, xd, t));
+    uint8_t* g = a.index.p + size_t(slot / 16) * 16 * xd; for (int i = 0; i < xd; i++) g[(i / 4) * 64 + (slot % 16) * 4 + (i & 3)] = uint8_t(t[i] + 128);
+}
+// Recomputes everything derived from the block records: after loading, or after positions have moved.
+void BlockModel::rebuild_index(BlockState& s) {
+    for (int l = 0; l < (int)s.attn.size(); l++) {
+        auto& a = s.attn[l]; const int64_t done = s.mem_len / 4;
+        for (int at = 0; at < s.high; at += 4096) {
+            const int n = std::min(4096, s.high - at); std::vector<BlockRecord> r(n); s.kv->get_records(l, at, r.data(), n);
+            pool.split((n + 15) / 16, [&](int g0, int g1) { for (int i = g0 * 16; i < std::min(n, g1 * 16); i++) {
+                const int slot = at + i, p = s.pos[slot];
+                if (p < 0 || p >= done) { a.index_scale.as<float>()[slot] = 0; continue; }
+                std::memcpy(a.scale.as<uint16_t>() + size_t(slot) * 16, r[i].scale, 32); index_put(a, slot, r[i], p);
+            } });
+        }
+    }
+}
+// Frees at least `blocks` slots by dropping the blocks recent tokens looked at least, not the oldest ones.
+void BlockModel::make_room(BlockState& s, int blocks) {
+    if ((int)s.free_slots.size() >= blocks) return;
+    const int64_t total = s.mem_len / 4; const int want = std::max<int>(blocks, int(s.capacity / 4 / 16));
+    const int64_t first = std::min<int64_t>(64, total / 16), last = total - total / 8;  // the opening and the latest part always stay
+    if (last - first < want) throw std::runtime_error("the attention memory is too small for this much input at once");
+    std::vector<int32_t> cand(s.slots.begin() + first, s.slots.begin() + last);
+    std::nth_element(cand.begin(), cand.begin() + want - 1, cand.end(), [&](int a, int b) { return s.use[a] != s.use[b] ? s.use[a] < s.use[b] : s.pos[a] < s.pos[b]; });
+    if (s.before_eviction) s.before_eviction();
+    std::vector<int32_t> gone;
+    for (int i = 0; i < want; i++) { const int v = cand[i]; gone.push_back(s.origin[v]); s.pos[v] = -1; s.use[v] = 0; s.free_slots.push_back(v); for (int l = 0; l < (int)s.attn.size(); l++) { s.kv->discard(l, v); s.attn[l].index_scale.as<float>()[v] = 0; } }
+    std::sort(gone.begin(), gone.end()); s.evicted.insert(s.evicted.end(), gone.begin(), gone.end());
+    std::sort(s.free_slots.begin(), s.free_slots.end(), std::greater<>());
+    s.slots.erase(std::remove_if(s.slots.begin(), s.slots.end(), [&](int v) { return s.pos[v] < 0; }), s.slots.end());
+    for (size_t i = 0; i < s.slots.size(); i++) s.pos[s.slots[i]] = (int)i;
+    for (float& u : s.use) u *= 0.5f;
+    s.mem_len -= int64_t(want) * 4; for (auto& a : s.attn) a.open_from = s.mem_len / 4;
+    rebuild_index(s);
+}
+
+// The best-scoring complete blocks for each token. Every block is scored; tiles keep the index in cache across tokens.
+void BlockModel::select(BlockState& s, int al, int64_t P, const int8_t* qi, const float* qs, int n, std::vector<std::vector<int>>& out, int64_t limit_blocks) {
+    auto blocks = [&](int t) { return std::min<int64_t>((P + t + 1) / 4, limit_blocks); };
+    auto& a = s.attn[al]; auto& store = *s.kv; const int xh = ix_.heads, xd = ix_.dim, top = ix_.top, tile = 128;  // tile in groups of 16 blocks
+    std::vector<int> todo; for (int t = 0; t < n; t++) { out[t].clear(); const int64_t nb = blocks(t); if (nb > top) todo.push_back(t); else out[t].assign(s.slots.begin(), s.slots.begin() + nb); }
+    if (todo.empty()) return;
+    struct Hit { float score; int slot; };
+    auto better = [&](const Hit& x, const Hit& y) { return x.score != y.score ? x.score > y.score : s.pos[x.slot] < s.pos[y.slot]; };
+    const int threads = pool.size(), groups = (s.high + 15) / 16, full = 2 * top; auto* keys = a.index.p; auto* scales = a.index_scale.as<float>();
+    auto score = [&](int t, int g, int m, float* sc) { K.index_scan(qi + size_t(t) * xh * xd, qs + size_t(t) * xh, xh, xd, keys + size_t(g) * 16 * xd, scales + size_t(g) * 16, m, sc); };
+    // A thread's top-th best score is a limit that the choice cannot fall below, so blocks under it need no further thought.
+    std::vector<std::atomic<float>> limit(n); for (int t : todo) limit[t] = -INFINITY;
+    // With few tokens at hand, blocks that will most likely be chosen are read from disk while the scan goes on: each thread
+    // looks at tiles from everywhere, so the best of what it has seen so far tell where the choice will end.
+    const int tiles = (groups + tile - 1) / tile; const bool early = store.on_disk() && n < 2 * threads && tiles > 2 * threads;
+    int stride = early ? int(tiles * 0.618) | 1 : 1; while (std::gcd(stride, tiles) > 1) stride += 2;
+    std::vector<std::vector<Hit>> hits(size_t(threads) * n); std::atomic<int> next{0}; std::vector<int> found; std::mutex m;
+    pool.run([&](int th) {
+        alignas(64) float sc[tile * 16]; int idx[tile * 16 + 16], seen = 0; std::vector<int> want; std::vector<float> f; std::vector<float> asked(n, INFINITY);
+        for (int i; (i = next.fetch_add(1)) < tiles;) {
+            const int g = int(int64_t(i) * stride % tiles) * tile, m1 = std::min(tile, groups - g); seen += m1;
+            for (int t : todo) {
+                const int nb = (int)blocks(t); score(t, g, m1, sc); auto& h = hits[size_t(th) * n + t]; const size_t had = h.size();
+                const int k = K.filter(sc, m1 * 16, std::nextafter(limit[t].load(std::memory_order_relaxed), -INFINITY), idx);
+                for (int j = 0; j < k; j++) { const int slot = g * 16 + idx[j]; if (slot < s.high && s.pos[slot] >= 0 && s.pos[slot] < nb) h.push_back({sc[idx[j]], slot}); }
+                if (const float share = float(top) * seen / groups, sure = share - std::sqrt(share); early && sure >= 4 && h.size() > (size_t)sure) {
+                    f.clear(); for (auto& x : h) f.push_back(x.score);
+                    std::nth_element(f.begin(), f.begin() + int(sure), f.end(), std::greater<float>()); const float now = f[int(sure)], was = asked[t];
+                    for (size_t j = 0; j < h.size(); j++) if (h[j].score >= now && (j >= had || h[j].score < was)) want.push_back(h[j].slot);
+                    asked[t] = std::min(now, was);
+                }
+                if ((int)h.size() >= full) {
+                    std::nth_element(h.begin(), h.begin() + top - 1, h.end(), better); h.resize(top); const float low = h[top - 1].score;
+                    for (float old = limit[t]; old < low && !limit[t].compare_exchange_weak(old, low);) {}
+                }
+            }
+            if (th && !want.empty()) { std::lock_guard<std::mutex> l(m); found.insert(found.end(), want.begin(), want.end()); want.clear(); }
+            else if (!th && early) { { std::lock_guard<std::mutex> l(m); want.insert(want.end(), found.begin(), found.end()); found.clear(); } store.expect(al, want.data(), (int)want.size()); want.clear(); }
+        }
+    });
+    pool.dynamic((int)todo.size(), 1, [&](int b, int e) { std::vector<Hit> all; std::vector<int64_t> order; for (; b < e; b++) {
+        const int t = todo[b]; all.clear(); const float low = limit[t]; for (int th = 0; th < threads; th++) for (auto& x : hits[size_t(th) * n + t]) if (x.score >= low) all.push_back(x);
+        if ((int)all.size() < top) continue;
+        std::nth_element(all.begin(), all.begin() + top - 1, all.end(), better); order.clear();
+        for (int i = 0; i < top; i++) order.push_back(int64_t(s.pos[all[i].slot]) << 32 | all[i].slot);
+        std::sort(order.begin(), order.end()); for (int64_t o : order) out[t].push_back(int(o));
+    } });
+    for (int t : todo) if ((int)out[t].size() != top) throw std::runtime_error("block index is inconsistent");
+    if (limit_blocks != INT64_MAX) return;  // guesses must not influence which blocks are kept
+    for (int t = 0; t < n; t++) if (blocks(t) > top) { const bool firm = P + t < s.mem_len + s.batch - kUndo; for (int v : out[t]) if (firm) s.use[v] += 1; else s.looked.push_back({P + t, v}); }
+}
+
+// Blocks stay open while a rejected token could still change them. Fills `fresh` with the blocks n new tokens go to.
+void BlockModel::open_blocks(BlockState& s, int al, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh) {
+    auto& a = s.attn[al]; auto& store = *s.kv; if (P / 4 > a.open_from) { store.finish(al, &s.slots[a.open_from], int(P / 4 - a.open_from)); a.open_from = P / 4; }
+    const int64_t b0 = P / 4, b1 = (P + n - 1) / 4; fresh.assign(b1 - b0 + 1, nullptr);
+    for (int64_t b = b0; b <= b1; b++) {
+        const int slot = s.slots[b];
+        if (b == b0 && P % 4) { store.pin(al, &slot, 1, at); store.unpin(al, &slot, 1); fresh[0] = const_cast<int8_t*>(at[slot]); } else fresh[b - b0] = store.create(al, slot);
+    }
+}
+// Puts the blocks completed by n new tokens into the index. key(block, m) computes a block's index key.
+void BlockModel::close_blocks(BlockState& s, int al, int64_t P, int n, const std::function<void(int64_t, float*)>& key) {
+    auto& a = s.attn[al]; std::vector<BlockRecord> rec; const int64_t b0 = P / 4;
+    for (int64_t b = b0; b < (P + n) / 4; b++) {
+        alignas(64) float m[128] = {}; BlockRecord r{}; const int slot = s.slots[b]; key(b, m);
+        r.key_scale = quantize8(m, ix_.dim, r.key); std::memcpy(r.scale, a.scale.as<uint16_t>() + size_t(slot) * 16, 32); index_put(a, slot, r, b); rec.push_back(r);
+    }
+    for (size_t i = 0; i < rec.size();) { size_t m = 1; const int slot = s.slots[b0 + i]; while (i + m < rec.size() && s.slots[b0 + i + m] == slot + (int)m) m++; s.kv->put_records(al, slot, &rec[i], (int)m); i += m; }
+}
+
+// Attention of n tokens over the blocks picked for them and the unfinished block at the end.
+void BlockModel::gather(BlockState& s, int al, int64_t P, int n, const std::vector<std::vector<int>>& picked, const std::vector<int8_t*>& fresh, const int8_t** at, const Look& f) {
+    static thread_local std::vector<uint32_t> stamp; static thread_local uint32_t mark = 0; if (stamp.size() < s.pos.size()) stamp.resize(s.pos.size());
+    auto& store = *s.kv; const uint16_t* ks = s.attn[al].scale.as<uint16_t>(); bool waiting = false; const int64_t b0 = P / 4;
+    auto view = [&](int t, std::vector<Seen>& z) {
+        z.clear(); const int64_t end = P + t + 1;
+        for (int slot : picked[t]) { const bool late = waiting && store.late(al, slot); for (int r = 0; r < 4; r++) z.push_back({at[slot], ks + size_t(slot) * 16, int64_t(s.pos[slot]) * 4 + r, r, slot, late}); }
+        for (int64_t p = end / 4 * 4; p < end; p++) { const int slot = s.slots[p / 4]; z.push_back({at[slot], ks + size_t(slot) * 16, p, int(p & 3), slot, false}); }
+    };
+    const bool few = n < 2 * pool.size();  // then the threads share each token instead of taking one each
+    const size_t each = size_t(f.heads) * seen_max(); float* p = scratch(S_THREAD, few ? each : each * pool.size()); std::vector<int> need; std::vector<Seen> one; const size_t room = store.ram_blocks() / 2;
+    for (int t0 = 0; t0 < n;) {  // as many tokens at a time as the block cache can hold together
+        need.clear(); mark++; int t1 = t0;
+        for (; t1 < n; t1++) { const size_t had = need.size(); for (int v : picked[t1]) if (stamp[v] != mark) { stamp[v] = mark; need.push_back(v); } if (need.size() > room && t1 > t0) { need.resize(had); break; } }
+        waiting = few && store.start(al, need.data(), (int)need.size(), at); if (!few) store.pin(al, need.data(), (int)need.size(), at);
+        for (size_t b = 0; b < fresh.size(); b++) at[s.slots[b0 + b]] = fresh[b];
+        if (few) for (int t = t0; t < t1; t++) { view(t, one); look(t, one, f, p, waiting ? &store : nullptr, al); waiting = false; }
+        else {
+            std::atomic<int> next{t0};
+            pool.run([&](int th) { std::vector<Seen> z; float* q = p + each * th; for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); f.scores(t, z.data(), 0, (int)z.size(), q, false); for (int h = 0; h < f.heads; h += 8) f.mix(t, z.data(), (int)z.size(), q, h, std::min(8, f.heads - h)); } });
+        }
+        store.unpin(al, need.data(), (int)need.size()); t0 = t1;
+    }
+}
+// One token on all threads. Blocks still to be read from disk (late) come last, each as soon as it is there.
+void BlockModel::look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al) {
+    const int m = (int)z.size(); std::vector<int> late; if (reading) for (int i = 0; i < m; i++) if (z[i].late) late.push_back(i);
+    const int nl = (int)late.size(); std::atomic<int> next{0}, next_late{0};
+    pool.run([&](int th) {
+        if (reading && th == 0) reading->submit();
+        for (int a; (a = next.fetch_add(64, std::memory_order_relaxed)) < m;) f.scores(t, z.data(), a, std::min(a + 64, m), p, reading != nullptr);
+    });
+    if (nl) pool.run([&](int) { for (int a; (a = next_late.fetch_add(4, std::memory_order_relaxed)) < nl;) for (int j = a; j < std::min(a + 4, nl); j++) { reading->await(al, z[late[j]].slot); f.scores(t, z.data(), late[j], late[j] + 1, p, false); } });
+    if (reading) reading->finish_reads();
+    const int by = f.heads <= 16 ? 4 : 8; pool.dynamic((f.heads + by - 1) / by, 1, [&](int a, int e) { for (; a < e; a++) f.mix(t, z.data(), m, p, a * by, std::min(by, f.heads - a * by)); });
+}
+
+void BlockModel::save_slots(Out& o, const BlockState& s) const {
+    o.vec(s.tokens); o.one(s.mem_len); o.vec(s.slots); o.vec(s.evicted); o.one(s.high); o.vec(s.meta);
+    std::vector<int32_t> org; std::vector<float> use; for (int v : s.slots) { org.push_back(s.origin[v]); use.push_back(s.use[v]); }
+    o.vec(org); o.vec(use);
+}
+void BlockModel::load_slots(In& i, BlockState& s) const {
+    i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>(); i.vec(s.meta);
+    if (s.high > (int)s.pos.size() || (int64_t)s.slots.size() != (s.mem_len + 3) / 4) throw std::runtime_error("the conversation needs a larger context setting");
+    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use);
+    for (size_t b = 0; b < s.slots.size(); b++) { const int v = s.slots[b]; s.pos.at(v) = (int)b; s.origin[v] = org.at(b); s.use[v] = use.at(b); }
+    s.free_slots.clear(); for (int v = (int)s.pos.size() - 1; v >= 0; v--) if (s.pos[v] < 0) s.free_slots.push_back(v);
+}
+// The unfinished block of a layer, if there is one. Finished ones are on disk already.
+void BlockModel::save_tail(Out& o, BlockState& s, int al) const {
+    auto& a = s.attn[al]; o.one(-1.0f); const int tail = int(s.mem_len & 3); if (!tail) return;
+    const int v = s.slots.back(); s.kv->write(al, v); o.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
+    for (int j = 0; j < tail; j++) o.raw(&a.raw[size_t((s.mem_len - tail + j) % (2 * kChunk)) * ix_.raw], size_t(ix_.raw) * 4);
+}
+void BlockModel::load_tail(In& i, BlockState& s, int al) const {
+    auto& a = s.attn[al]; a.open_from = s.mem_len / 4; i.one<float>(); const int tail = int(s.mem_len & 3); if (!tail) return;
+    const int v = s.slots.back(); s.kv->reopen(al, v); i.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
+    for (int j = 0; j < tail; j++) i.raw(&a.raw[size_t((s.mem_len - tail + j) % (2 * kChunk)) * ix_.raw], size_t(ix_.raw) * 4);
+}
+
+// Test aid: lengthens a conversation without computing, by repeating blocks of its attention memory in random order with
+// slightly altered index keys. What the model would say is meaningless afterwards; what it costs is not.
+void BlockModel::stretch(State& base, int64_t len, uint64_t seed) {
+    auto& s = static_cast<BlockState&>(base);
+    if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+    if (s.mem_len % 4 || s.mem_len < 4) throw std::runtime_error("stretch needs whole blocks");
+    std::mt19937_64 rng(seed); std::vector<const int8_t*> at(s.pos.size());
+    while (s.len() + 4 <= len) {
+        make_room(s, 1); const int m = (int)std::min<int64_t>({(len - s.len()) / 4, (int64_t)s.free_slots.size(), 1024}); std::vector<int> from(m), to(m), need;
+        for (int i = 0; i < m; i++) {
+            from[i] = s.slots[rng() % s.slots.size()]; const int v = to[i] = s.free_slots.back(); s.free_slots.pop_back();
+            s.origin[v] = int32_t(s.len() / 4 + i); s.use[v] = float(rng() % 8); s.high = std::max(s.high, v + 1);
+        }
+        need = from; std::sort(need.begin(), need.end()); need.erase(std::unique(need.begin(), need.end()), need.end());
+        for (int l = 0; l < (int)s.attn.size(); l++) {
+            s.kv->pin(l, need.data(), (int)need.size(), at.data());
+            for (int i = 0; i < m; i++) {
+                std::memcpy(s.kv->create(l, to[i]), at[from[i]], KvStore::kBlock); BlockRecord r; s.kv->get_records(l, from[i], &r, 1);
+                for (auto& k : r.key) k = (int8_t)std::clamp(int(k) + int(rng() % 21) - 10, -127, 127);
+                s.kv->put_records(l, to[i], &r, 1);
+            }
+            s.kv->finish(l, to.data(), m); s.kv->unpin(l, need.data(), (int)need.size());
+        }
+        for (int i = 0; i < m; i++) { s.pos[to[i]] = (int)s.slots.size(); s.slots.push_back(to[i]); const size_t o = size_t(rng() % (s.tokens.size() / 4)) * 4; for (int j = 0; j < 4; j++) { const int t = s.tokens[o + j]; s.tokens.push_back(t); } }
+        s.mem_len += int64_t(m) * 4; for (auto& a : s.attn) a.open_from = s.mem_len / 4;
+    }
+    settle_all(s);
+    rebuild_index(s); s.kv->sync();
+}
+
+}  // namespace mk

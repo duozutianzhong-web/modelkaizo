@@ -85,7 +85,7 @@ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
     for (auto& L : L_) {
         const int64_t r = ring(L); s->ring.push_back(r);
-        for (auto* b : {&s->k, &s->v}) { b->emplace_back(b == &s->v && latent_ ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); for (size_t i = 0; i < x.n; i += kPage) ((volatile uint8_t*)x.p)[i] = 0; }  // take the memory now, not as the conversation grows
+        for (auto* b : {&s->k, &s->v}) { b->emplace_back(b == &s->v && latent_ ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
     if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
     return s;

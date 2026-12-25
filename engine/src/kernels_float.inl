@@ -52,14 +52,13 @@ static float dot(const float* a, const float* b, int n) {
     V s = V::set(0); for (int i = 0; i < n; i += V::W) s = fma(V::load(a + i), V::load(b + i), s); return s.sum();
 }
 
-static void gdn(const GdnHead& a) {
-    const int dk = a.dk, dv = a.dv, n = a.n;
-    float *A = a.tmp, *B = a.tmp + size_t(n) * dv;  // k_i^T S and q_i^T S
-    std::memset(a.tmp, 0, size_t(2) * n * dv * sizeof(float));
+// A[i] = k_i^T S and B[i] = q_i^T S for n pairs of vectors.
+static void state_products(const float* S, int dk, int dv, int n, const float* kv, const float* qv, float* A, float* B) {
+    std::memset(A, 0, size_t(n) * dv * sizeof(float)); std::memset(B, 0, size_t(n) * dv * sizeof(float));
     for (int r = 0; r < dk; r += 4) {
-        const float* s = a.S + size_t(r) * dv;
+        const float* s = S + size_t(r) * dv;
         for (int i = 0; i < n; i++) {
-            const float *k = a.k + (a.done + i) * dk + r, *q = a.q + i * dk + r; float *pa = A + i * dv, *pb = B + i * dv;
+            const float *k = kv + i * dk + r, *q = qv + i * dk + r; float *pa = A + i * dv, *pb = B + i * dv;
             V k0 = V::set(k[0]), k1 = V::set(k[1]), k2 = V::set(k[2]), k3 = V::set(k[3]);
             V q0 = V::set(q[0]), q1 = V::set(q[1]), q2 = V::set(q[2]), q3 = V::set(q[3]);
             for (int j = 0; j < dv; j += V::W) {
@@ -69,6 +68,10 @@ static void gdn(const GdnHead& a) {
             }
         }
     }
+}
+static void gdn(const GdnHead& a) {
+    const int dk = a.dk, dv = a.dv, n = a.n; float *A = a.tmp, *B = a.tmp + size_t(n) * dv;
+    state_products(a.S, dk, dv, n, a.k + size_t(a.done) * dk, a.q, A, B);
     for (int i = 0; i < n; i++) {
         const int at = a.done + i; const float* ki = a.k + at * dk; float *mem = A + i * dv, *o = B + i * dv, *d = a.delta + at * dv;
         float e = 1; for (int t = 0; t <= at; t++) e *= a.decay[t];
@@ -86,18 +89,56 @@ static void gdn(const GdnHead& a) {
         }
     }
 }
-static void gdn_fold(const float* S, float* to, int dk, int dv, const float* k, const float* delta, const float* decay) {
-    float coef[kGroup], e = 1; for (int t = kGroup - 1; t >= 0; t--) { coef[t] = e; e *= decay[t]; }
-    const V dec = V::set(e);
+// to[r] = S[r] * dec(r) + sum_t coef(t, r) * delta[t], over a complete group
+template <class C, class E> inline void fold(const float* S, float* to, int dk, int dv, const float* delta, C coef, E dec) {
     for (int r = 0; r < dk; r++) {
-        const float* in = S + size_t(r) * dv; float* out = to + size_t(r) * dv;
-        V c[kGroup]; for (int t = 0; t < kGroup; t++) c[t] = V::set(coef[t] * k[t * dk + r]);
+        const float* in = S + size_t(r) * dv; float* out = to + size_t(r) * dv; const V e = V::set(dec(r));
+        V c[kGroup]; for (int t = 0; t < kGroup; t++) c[t] = V::set(coef(t, r));
         for (int j = 0; j < dv; j += 4 * V::W) {
-            V x[4]; for (int l = 0; l < 4; l++) x[l] = V::load(in + j + l * V::W) * dec;
+            V x[4]; for (int l = 0; l < 4; l++) x[l] = V::load(in + j + l * V::W) * e;
             for (int t = 0; t < kGroup; t++) { const float* d = delta + t * dv + j; for (int l = 0; l < 4; l++) x[l] = fma(c[t], V::load(d + l * V::W), x[l]); }
             for (int l = 0; l < 4; l++) x[l].store(out + j + l * V::W);
         }
     }
+}
+static void gdn_fold(const float* S, float* to, int dk, int dv, const float* k, const float* delta, const float* decay) {
+    float coef[kGroup], e = 1; for (int t = kGroup - 1; t >= 0; t--) { coef[t] = e; e *= decay[t]; }
+    fold(S, to, dk, dv, delta, [&](int t, int r) { return coef[t] * k[t * dk + r]; }, [e](int) { return e; });
+}
+static void times(float* x, const float* y, int n) { for (int i = 0; i < n; i += V::W) (V::load(x + i) * V::load(y + i)).store(x + i); }
+// Token t's decay reaches the state (E) and the keys (R) of the group's earlier updates.
+static void kda_step(int t, int d, const float* k, const float* decay, float* E, float* R) {
+    times(E, decay + t * d, d); for (int r = 0; r < t; r++) times(R + r * d, decay + t * d, d); std::memcpy(R + t * d, k + t * d, d * 4);
+}
+static void kda(const KdaHead& a) {
+    const int d = a.d, n = a.n; float *A = a.tmp, *B = A + size_t(n) * d, *X = B + size_t(n) * d, *Y = X + size_t(n) * d, *R = Y + size_t(n) * d;
+    alignas(64) float E[256], ck[kGroup][kGroup], cq[kGroup][kGroup]; for (int i = 0; i < d; i++) E[i] = 1;
+    for (int t = 0; t < a.done; t++) kda_step(t, d, a.k, a.decay, E, R);
+    for (int i = 0; i < n; i++) {
+        const int t = a.done + i; const float *k = a.k + t * d, *q = a.q + i * d; kda_step(t, d, a.k, a.decay, E, R);
+        for (int j = 0; j < d; j += V::W) { const V e = V::load(E + j); (e * V::load(k + j)).store(X + i * d + j); (e * V::load(q + j)).store(Y + i * d + j); }
+        for (int r = 0; r <= t; r++) { ck[i][r] = dot(k, R + r * d, d); cq[i][r] = dot(q, R + r * d, d); }
+    }
+    state_products(a.S, d, d, n, X, Y, A, B);
+    for (int i = 0; i < n; i++) {
+        const int t = a.done + i; float *mem = A + i * d, *o = B + i * d, *dl = a.delta + t * d; const V b = V::set(a.beta[i]), qk = V::set(cq[i][t]);
+        for (int r = 0; r < t; r++) { add_scaled(mem, a.delta + r * d, ck[i][r], d); add_scaled(o, a.delta + r * d, cq[i][r], d); }
+        for (int j = 0; j < d; j += V::W) { const V x = (V::load(a.v + i * d + j) - V::load(mem + j)) * b; x.store(dl + j); fma(qk, x, V::load(o + j)).store(a.out + i * d + j); }
+    }
+}
+static void kda_fold(const float* S, float* to, int d, const float* k, const float* delta, const float* decay) {
+    alignas(64) float E[256], R[kGroup * 256]; for (int i = 0; i < d; i++) E[i] = 1;
+    for (int t = 0; t < kGroup; t++) kda_step(t, d, k, decay, E, R);
+    fold(S, to, d, d, delta, [&](int t, int r) { return R[t * d + r]; }, [&](int r) { return E[r]; });
+}
+static void kda_decay(float* x, const float* bias, float a, float low, int n) {
+    const V va = V::set(a), l = V::set(low), zero = V::set(0);
+    if (low != 0) { for (int i = 0; i < n; i += V::W) vexp(l * vsigmoid(zero - (V::load(x + i) + V::load(bias + i)) * va)).store(x + i); return; }
+    for (int i = 0; i < n; i++) x[i] = std::exp(std::log1p(std::exp(x[i] + bias[i])) * a);
+}
+static void silu_mul_clamped(float* g, const float* u, float limit, int n) {
+    const V hi = V::set(limit), lo = V::set(-limit);
+    for (int i = 0; i < n; i += V::W) { const V a = vmin(V::load(g + i), hi), b = vmax(vmin(V::load(u + i), hi), lo); (a * vsigmoid(a) * b).store(g + i); }
 }
 static void rope_angles(const float* ac, const float* as, const float* bc, const float* bs, int n, float* oc, float* os) {
     for (int i = 0; i < n; i += V::W) {
@@ -183,5 +224,5 @@ static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale
 } }  // namespace mk::MK_NS
 
 #define MK_FLOAT_KERNELS MK_NS::rms_norm, MK_NS::l2_norm, MK_NS::silu, MK_NS::silu_mul, MK_NS::sigmoid_mul, MK_NS::softmax, \
-    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::gdn_fold, MK_NS::rope_angles, MK_NS::kv_scores, MK_NS::kv_accum, \
+    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::gdn_fold, MK_NS::kda, MK_NS::kda_fold, MK_NS::kda_decay, MK_NS::silu_mul_clamped, MK_NS::rope_angles, MK_NS::kv_scores, MK_NS::kv_accum, \
     MK_NS::gelu_mul, MK_NS::to_half, MK_NS::half_scores, MK_NS::half_mix

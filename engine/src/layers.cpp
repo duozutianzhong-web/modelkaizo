@@ -66,6 +66,7 @@ void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t
 
 void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
+    auto act = [&](float* g, const float* u, int m) { R.clamp > 0 ? K.silu_mul_clamped(g, u, R.clamp, m) : K.silu_mul(g, u, m); };
     float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, D, n, rl, RS);
     std::vector<int> pick(size_t(n) * T); std::vector<float> wt(size_t(n) * T);
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
@@ -91,7 +92,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     if (!L.shared) std::memset(y, 0, size_t(n) * D * 4);
     for (int a = 0; a < n && L.shared; a += kChunk) {
         const int m = std::min(kChunk, n - a); mm_ready(L.sg, &in[a], m, sg, H); mm_ready(L.su, &in[a], m, su, H);
-        for (int t = 0; t < m; t++) K.silu_mul(sg + size_t(t) * H, su + size_t(t) * H, H);
+        for (int t = 0; t < m; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H);
         mm(L.sd, sg, H, m, sd, D);
         pool.split(m, [&](int b, int e) { for (int t = b; t < e; t++) {
             const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
@@ -117,7 +118,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
                 QInput a[16], b[16]; for (int i = 0; i < m; i++) a[i] = in[at[i] / T];
                 K.matmul(e->gate, a, m, g, FP, 0, e->gate.groups()); K.matmul(e->up, a, m, u, FP, 0, e->up.groups());
                 for (int i = 0; i < m; i++) {
-                    float* f = g + i * FP; K.silu_mul(f, u + i * FP, F); std::memset(f + F, 0, size_t(FP - F) * 4);
+                    float* f = g + i * FP; act(f, u + i * FP, F); std::memset(f + F, 0, size_t(FP - F) * 4);
                     uint8_t* p = qb + i * qst; auto* q = (int8_t*)p; auto* qp = q + align_up(FP, 64); auto* sc = (float*)(qp + align_up(FP, 64)); auto* sm = (int32_t*)((uint8_t*)sc + align_up(FP / 32 * 4, 64));
                     K.quantize(f, FP, q, qp, sc, sm); b[i] = {f, q, qp, sc, sm};
                 }

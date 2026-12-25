@@ -28,6 +28,19 @@ struct GdnHead {
     float* tmp;               // [2n][dv]
 };
 
+// The same with a decay per key channel instead of one per head, for one square head of size d.
+struct KdaHead {
+    const float* S;                // [d][d] before the group's first token
+    int d, done, n;
+    const float *k, *decay;        // [done + n][d]
+    float* delta;                  // [done + n][d]; the new rows are written
+    const float *q, *v, *beta;     // [n][d] normalised and scaled, [n][d], [n]
+    float* out;                    // [n][d]
+    float* tmp;                    // [4n + kGroup][d]
+};
+
+constexpr int kIndexHeads = 32;  // most query heads index_scan takes
+
 struct Kernels {
     const char* name;
     bool native_x3;  // reads X3 directly; otherwise experts are expanded to N4 when loaded
@@ -45,6 +58,10 @@ struct Kernels {
     void (*conv4_silu)(const float* const h[4], const float* const w[4], int n, float* out);
     void (*gdn)(const GdnHead& a);
     void (*gdn_fold)(const float* S, float* to, int dk, int dv, const float* k, const float* delta, const float* decay);  // a complete group
+    void (*kda)(const KdaHead& a);
+    void (*kda_fold)(const float* S, float* to, int d, const float* k, const float* delta, const float* decay);
+    void (*kda_decay)(float* x, const float* bias, float a, float low, int n);   // x = exp(low * sigmoid(-(x + bias) * a)); low = 0: exp(softplus(x + bias) * a)
+    void (*silu_mul_clamped)(float* g, const float* u, float limit, int n);      // both are limited first: g from above, u on both sides
     void (*rope_angles)(const float* ac, const float* as, const float* bc, const float* bs, int n, float* oc, float* os);  // angle addition
     // Dot products of nq queries with one stored key whose first 2*rot dimensions still need rotating.
     void (*kv_scores)(const float* q, int nq, int dim, const int8_t* k, float ks, const float* cos, const float* sin, int rot, float* out);

@@ -75,7 +75,7 @@ public:
 
 protected:
     explicit Model(const Options& o);
-    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1; };
+    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; };  // clamp: limit of the expert activations, 0 = none
     struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float* sgate = nullptr; };
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
@@ -97,6 +97,7 @@ private:
 
 std::unique_ptr<Model> open_model(const Options& o);
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
+inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; }  // takes the memory now, not as the conversation grows
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep = false);
 

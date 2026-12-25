@@ -1,0 +1,62 @@
+// Attention memory for models that look at a limited number of blocks of 4 tokens. The blocks lie on SSD; an index in RAM
+// finds the ones worth looking at. What is stored of a token, and how keys and queries are formed, is up to the model.
+#pragma once
+#include "model.h"
+
+namespace mk {
+
+struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r, slot; bool late; };  // one token of attention memory: the r-th of its block; late: not yet read from disk
+
+// Blocks lie in fixed slots. A block's position is its rank by age, so the positions the model sees stay within the
+// capacity however long the conversation gets.
+struct BlockState : State {
+    struct Attn { Buffer scale, index, index_scale; std::vector<float> raw; int64_t open_from = 0; };  // raw: what the index keys of recent tokens are made from
+    std::vector<Attn> attn;             // by attention layer
+    std::vector<int32_t> slots;         // by age
+    std::vector<int32_t> pos, origin;   // by slot: rank (-1 = free), and which 4 tokens of the conversation it holds
+    std::vector<float> use;             // by slot: how often recent tokens looked at it
+    std::vector<int32_t> free_slots;    // smallest last
+    std::vector<int32_t> evicted;       // origins of the blocks that were dropped
+    int high = 0;                       // slots ever used
+    std::unique_ptr<KvStore> kv;
+    int batch = 0;                                     // size of the latest forward()
+    std::vector<std::pair<int64_t, int32_t>> looked;   // which slots its last tokens looked at: counted once they are accepted
+    int64_t room() const override { return int64_t(slots.size() + free_slots.size()) * 4 - mem_len; }
+    KvStore::Stats* disk() override { return &kv->stats; }
+    bool sound() const override;
+};
+
+class BlockModel : public Model {
+public:
+    void stretch(State& s, int64_t len, uint64_t seed) override;
+
+protected:
+    using Model::Model;
+    enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
+    struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from
+    // scores: attention scores of heads x tokens [a, e) into p[head * seen_max() + token]; mix: softmax and weighted sum for heads [h0, h0 + nh)
+    struct Look { int heads; std::function<void(int t, const Seen* z, int a, int e, float* p, bool skip_late)> scores; std::function<void(int t, const Seen* z, int m, float* p, int h0, int nh)> mix; };
+    int seen_max() const { return ix_.top * 4 + 3 + kUndo; }
+    virtual void place(float* /*key*/, int64_t /*block*/) const {}  // adapts an index key to the block's position
+    uint64_t block_bytes(int layers) const;
+    void init_blocks(BlockState& s, int layers, const std::string& kv_path) const;
+    void add_blocks(BlockState& s, int n);
+    void accept_blocks(BlockState& s, int n);
+    void open_blocks(BlockState& s, int al, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh);
+    void close_blocks(BlockState& s, int al, int64_t P, int n, const std::function<void(int64_t, float*)>& key);
+    // Picks the best blocks for each of n tokens. Queries are given in 8 bits, [token][head][dim], with a factor per head.
+    void select(BlockState& s, int al, int64_t P, const int8_t* qi, const float* qs, int n, std::vector<std::vector<int>>& out, int64_t limit = INT64_MAX);
+    void gather(BlockState& s, int al, int64_t P, int n, const std::vector<std::vector<int>>& picked, const std::vector<int8_t*>& fresh, const int8_t** at, const Look& f);
+    void look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al);
+    void rebuild_index(BlockState& s);
+    virtual void settle_all(State&) {}  // stretch(): the rest of the state just carries on
+    struct Out; struct In;
+    void save_slots(Out& o, const BlockState& s) const; void load_slots(In& i, BlockState& s) const;
+    void save_tail(Out& o, BlockState& s, int al) const; void load_tail(In& i, BlockState& s, int al) const;
+
+private:
+    void index_put(BlockState::Attn& a, int slot, const BlockRecord& r, int64_t block) const;
+    void make_room(BlockState& s, int blocks);
+};
+
+}  // namespace mk
