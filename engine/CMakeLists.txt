@@ -51,5 +51,8 @@ endif()
 
 enable_testing()
 add_executable(test_kernels tests/test_kernels.cpp)
+add_executable(test_chat_format tests/test_chat_format.cpp)
+target_link_libraries(test_chat_format PRIVATE mk)
+add_test(NAME chat_format COMMAND test_chat_format)
 target_link_libraries(test_kernels PRIVATE mk)
 add_test(NAME kernels COMMAND test_kernels)

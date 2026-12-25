@@ -89,6 +89,8 @@ void Tokenizer::init(const PackDir& d) {
         }
     }
     for (auto& l : added_len_) std::sort(l.rbegin(), l.rend());
+    for (auto& e : special_) longest_special_ = std::max(longest_special_, e.first.size());
+    const std::string how = d.text("splitting"); bos_first_ = d.i("add_bos_token", spm_ || how.rfind("llama", 0) == 0 || how == "tekken") != 0;
     if (spm_) return;
     if (raw_) for (int b = 0; b < 256; b++) { char h[8]; std::snprintf(h, sizeof h, "<0x%02X>", b); auto it = id_.find(h); if (it != id_.end()) { byte_id_[b] = it->second; bytes_[it->second] = std::string(1, (char)b); } }
     else for (int b = 0; b < 256; b++) {
@@ -105,6 +107,11 @@ void Tokenizer::init(const PackDir& d) {
     if (rule_.whole) { std::unordered_map<std::string, int> t; for (auto& [k, v] : id_) t[bytes_[v]] = v; id_ = std::move(t); } else if (!raw_) id_.clear();
 }
 
+int Tokenizer::special_at(std::string_view s, size_t& len) const {
+    for (len = std::min(s.size(), longest_special_); len > 0; len--) if (auto i = special_.find(std::string(s.substr(0, len))); i != special_.end()) return i->second;
+    return -1;
+}
+std::string Tokenizer::name(int id) const { for (auto& [n, i] : special_) if (i == id) return n; return ""; }
 int Tokenizer::special(const std::string& n) const { auto i = special_.find(n); return i == special_.end() ? -1 : i->second; }
 
 void Tokenizer::bpe(std::string_view s, std::vector<int>& out) const {

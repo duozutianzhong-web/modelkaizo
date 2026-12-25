@@ -17,9 +17,10 @@ namespace mk {
 static const char* kEffort[] = {"off", "low", "high", "xhigh"};
 
 ChatEngine::ChatEngine(Model& m, const std::string& dir) : m_(m), dir_(dir) {
-    fs::create_directories(fs_path(dir_)); auto& t = m.tok;
-    im_start_ = t.special("<|im_start|>"); im_end_ = t.special("<|im_end|>"); eos_ = t.special("<|endoftext|>"); think_ = t.special("<think>"); unthink_ = t.special("</think>");
-    if (im_start_ < 0 || im_end_ < 0 || think_ < 0 || unthink_ < 0) throw std::runtime_error("the model lacks the chat control tokens");
+    fs::create_directories(fs_path(dir_)); auto& t = m.tok; const auto& d = m.ws->dir;
+    fmt_ = ChatFormat::of(d, t); think_ = t.special("<think>"); unthink_ = t.special("</think>"); if (unthink_ < 0) fmt_.thinking = ChatFormat::NEVER;
+    for (const char* k : {"eos_token_id", "eot_token_id"}) if (d.i(k, -1) >= 0) stops_.push_back((int)d.i(k));
+    for (auto& n : fmt_.stops) if (const int i = t.special(n); i >= 0) stops_.push_back(i);
 }
 std::string ChatEngine::path(const std::string& id) const {
     if (id.empty() || id.size() > 40 || !std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; })) throw std::runtime_error("no such conversation");
@@ -50,18 +51,13 @@ void ChatEngine::remove(const std::string& id) {
     std::error_code ec; fs::remove(fs_path(path(id)), ec);
 }
 
-void ChatEngine::put_text(std::vector<int>& t, const std::string& role, const std::string& text) const {
-    auto add = [&](const std::string& s) { auto v = m_.tok.encode(s); t.insert(t.end(), v.begin(), v.end()); };
-    t.push_back(im_start_); add(role + "\n" + text); t.push_back(im_end_); add("\n");
-}
 // Only needed when the saved state is missing: rebuilds the conversation's tokens from its text.
-std::vector<int> ChatEngine::render(const Json& msgs, size_t from) const {
-    std::vector<int> t; auto add = [&](const std::string& s) { auto v = m_.tok.encode(s); t.insert(t.end(), v.begin(), v.end()); };
+void ChatEngine::render(ChatWriter& w, const Json& msgs, size_t from, bool think) const {
     for (size_t i = from; i < msgs.a.size(); i++) {
-        const Json& x = msgs.a[i]; if (x.str("role") == "user") { put_text(t, "user", x.str("text")); continue; }
-        t.push_back(im_start_); add("assistant\n"); t.push_back(think_); add(x.str("think")); t.push_back(unthink_); add(x.str("text")); t.push_back(im_end_); add("\n");
+        const Json& x = msgs.a[i];
+        if (x.str("role") == "user") { const bool thought = i + 1 < msgs.a.size() ? !msgs.a[i + 1].str("think").empty() : think; w.add(fmt_.question(x.str("text"), thought, i == 0)); continue; }
+        w.add(fmt_.answered(x.str("think"), x.str("text"))); w.layout(fmt_.reply_b);
     }
-    return t;
 }
 
 // Makes `id` the conversation in memory. state_file empty: whichever saved state is usable, newest first.
@@ -101,15 +97,15 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
             open(id, msgs.a.empty() ? "-" : p + "/state.prev"); std::error_code ec; fs::remove(fs_path(p + "/state"), ec);
             if (covered_ > msgs.a.size()) open(id, "-");  // the older state is not older after all: start over from the text
         } else open(id, "");
-        if (covered_ < msgs.a.size()) { auto t = render(msgs, covered_); pending_.insert(pending_.end(), t.begin(), t.end()); covered_ = msgs.a.size(); }
-
         int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
-        std::vector<int> t = pending_; std::string head; auto add = [&](const std::string& s) { auto v = m_.tok.encode(s); t.insert(t.end(), v.begin(), v.end()); };
-        if (effort != effort_) head = std::string("Reasoning effort is set to ") + kEffort[effort] + ".";
-        const std::string past = recall(text); if (!past.empty()) head += (head.empty() ? "" : "\n\n") + past;
-        if (!head.empty()) put_text(t, "system", head);
-        effort_ = effort; put_text(t, "user", text);
-        t.push_back(im_start_); add("assistant\n"); t.push_back(think_); if (!effort) t.push_back(unthink_);
+        if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
+        const bool think = effort > 0, fresh = pending_.empty() && !st_->len(); ChatWriter w(m_.tok); w.tokens = pending_;
+        if (fresh) w.add(fmt_.open(think)); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
+        render(w, msgs, covered_, think); covered_ = msgs.a.size();
+        std::string note = recall(text);
+        if (fmt_.thinking == ChatFormat::LEVELS && effort != effort_) note = std::string("Reasoning effort is set to ") + kEffort[effort] + "." + (note.empty() ? "" : "\n\n") + note;
+        if (!note.empty() && !fmt_.system_in_user) { w.add(fmt_.note(note)); note.clear(); }
+        effort_ = effort; w.add(fmt_.question(note.empty() ? text : note + "\n\n" + text, think, msgs.a.empty())); w.add(fmt_.answer(think)); w.flush(); const std::vector<int> t = std::move(w.tokens);
 
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         if (chat.str("title").empty()) { std::string s = text.substr(0, 90); while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back(); if (s.size() < text.size() && !s.empty() && (s.back() & 0x80)) s.pop_back(); std::replace(s.begin(), s.end(), '\n', ' '); chat.set("title", s); }
@@ -120,13 +116,13 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
         const int limit = (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6);
 
         std::vector<float> lg(m_.vocab_out()); const double t0 = now_s(); const int read_n = (int)t.size(); run(t, lg.data(), emit); const double read_s = now_s() - t0;
-        std::string said, thought; bool thinking = effort > 0, natural = false; int made = 0; const double t1 = now_s(); double told = t1; Utf8Stream u8; std::string batch;
-        auto flush = [&](bool all) { if (all) batch += u8.flush(); if (batch.empty()) return; (thinking ? thought : said) += batch; if (!emit(Json::object({{"type", thinking ? "think" : "text"}, {"delta", batch}}))) stop_ = true; batch.clear(); };
+        std::string said, thought; bool thinking = think && !fmt_.think_on.empty(), natural = false; int made = 0; const double t1 = now_s(); double told = t1; Utf8Stream u8; std::string batch;
+        auto flush = [&](bool all) { if (all) batch += u8.flush(); std::string& to = thinking ? thought : said; if (to.empty()) batch.erase(0, batch.find_first_not_of(" \n")); if (batch.empty()) return; to += batch; if (!emit(Json::object({{"type", thinking ? "think" : "text"}, {"delta", batch}}))) stop_ = true; batch.clear(); };
         auto take = [&](int k) {
-            if (k == im_end_ || k == eos_) { natural = true; return false; }
+            if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
             if (stop_ || made >= limit) return false;
             made++;
-            if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (!m_.tok.is_control(k)) { batch += u8.push(m_.tok.bytes(k)); flush(false); }
+            if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (k == think_ && said.empty()) thinking = true; else if (!m_.tok.is_control(k)) { batch += u8.push(m_.tok.bytes(k)); flush(false); }
             return true;
         };
         Decoder dec(m_, sp, opt.find("seed") ? (uint64_t)opt.num("seed") : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
@@ -137,7 +133,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
         }
         flush(true); const double gen_s = now_s() - t1;
         if (thinking) pending_.push_back(unthink_);
-        pending_.push_back(im_end_); { auto v = m_.tok.encode("\n"); pending_.insert(pending_.end(), v.begin(), v.end()); }
+        { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end()); }  // plain text at its end is put in front of the next question
 
         Json a = Json::object({{"role", "assistant"}, {"think", thought}, {"text", said}, {"tokens", made}, {"seconds", gen_s}}); if (!natural) a.set("stopped", true);
         msgs.a.push_back(a); covered_ = msgs.a.size(); write_file(p + "/chat.json", chat.dump());
@@ -149,6 +145,6 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
 }
 
 Json ChatEngine::status() const {
-    return Json::object({{"model", "Qwen4-35B-A3B"}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
+    return Json::object({{"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
 }
 }  // namespace mk

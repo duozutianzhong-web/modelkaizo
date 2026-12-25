@@ -23,7 +23,7 @@ struct Options {
     int threads = 0;       // 0 = physical cores
     int io_threads = 8;
     int max_batch = 2048;    // tokens whose experts are loaded together
-    int64_t context = 32768; // tokens the attention memory holds; reserved up front
+    int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(400) << 20;
 };
 

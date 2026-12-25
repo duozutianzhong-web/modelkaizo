@@ -16,6 +16,9 @@ public:
     // Text only: control tokens written inside `text` stay plain text, so user input cannot forge them.
     std::vector<int> encode(std::string_view text) const;
     int special(const std::string& name) const;  // a control or added token; -1 if absent
+    int special_at(std::string_view text, size_t& length) const;  // the longest one `text` begins with
+    std::string name(int id) const;                               // of a control or added token; "" for others
+    bool starts_with_bos() const { return bos_first_; }
     const std::string& bytes(int id) const { return bytes_[id]; }  // empty for control tokens
     bool is_control(int id) const { return control_[id]; }
     std::string decode(const std::vector<int>& ids) const;
@@ -39,13 +42,14 @@ private:
     void bpe(std::string_view piece, std::vector<int>& out) const;
     void spm(std::string_view text, std::vector<int>& out) const;
     Rule rule_;
-    bool spm_ = false, space_first_ = true, raw_ = false;
+    bool spm_ = false, space_first_ = true, raw_ = false, bos_first_ = false;
     std::vector<std::string> bytes_;
     std::vector<char> control_;
     std::unordered_map<std::string, int> special_, added_, id_;
     std::vector<std::vector<int>> added_len_;  // by first byte: lengths of added tokens, longest first
     std::vector<float> score_;
     std::unordered_map<uint64_t, std::pair<int, int>> merge_;  // (left id, right id) -> (rank, merged id)
+    size_t longest_special_ = 0;
     int byte_id_[256] = {};
 };
 
