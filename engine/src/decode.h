@@ -19,7 +19,7 @@ public:
     // Runs `token` (sampled earlier, not yet part of the state) and hands each following token to take(). When take()
     // returns false generation ends: the state then holds everything before that token. Returns the last token sampled.
     int step(State& s, int token, const std::function<bool(int)>& take, bool& ended);
-    int pick(const float* logits) { return sample(logits, m_.c.vocab, sp_, rng_); }
+    int pick(const float* logits) { return sample(logits, m_.vocab, sp_, rng_); }
     Stats stats;
     int most = 7;        // guesses per step; 0 = none
     bool always = false;  // for tests: use every guess, however unlikely

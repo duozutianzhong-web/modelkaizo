@@ -1,10 +1,12 @@
 // Saving and resuming a conversation. Finished attention blocks are already on disk; this file holds everything else.
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <random>
 #include <stdexcept>
 
-#include "model.h"
+#include "qwen4.h"
 
 namespace mk {
 namespace {
@@ -25,7 +27,8 @@ struct In {
 };
 }  // namespace
 
-void Model::save(State& s, const std::string& file) {
+void Qwen4::save(State& base, const std::string& file) {
+    auto& s = static_cast<Qwen4State&>(base);
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     const size_t d = c.lin_dim, conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * d * 4, xd = c.ix_dim, ring = 2 * kChunk; const int tail = int(s.mem_len & 3);
     Out o; o.f.create(file + ".tmp"); o.one(kMagic); o.one<uint64_t>(ws->file().size()); o.one<uint32_t>((uint32_t)s.attn.size());
@@ -47,7 +50,8 @@ void Model::save(State& s, const std::string& file) {
 }
 
 // `s` must come fresh from new_state() with the same attention file the conversation was saved with.
-void Model::load(State& s, const std::string& file) {
+void Qwen4::load(State& base, const std::string& file) {
+    auto& s = static_cast<Qwen4State&>(base);
     const size_t d = c.lin_dim, conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * d * 4, xd = c.ix_dim, ring = 2 * kChunk;
     In i; i.f.open(file); if (i.one<uint64_t>() != kMagic || i.one<uint64_t>() != ws->file().size() || i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>(); i.vec(s.meta);
@@ -69,5 +73,35 @@ void Model::load(State& s, const std::string& file) {
     if (i.one<uint8_t>()) { i.raw(s.ahead->h.p, size_t(c.dim) * c.streams * 4); s.ahead->ready = true; }
     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
     rebuild_index(s);
+}
+
+// Test aid: lengthens a conversation without computing, by repeating blocks of its attention memory in random order with
+// slightly altered index keys. What the model would say is meaningless afterwards; what it costs is not.
+void Qwen4::stretch(State& base, int64_t len, uint64_t seed) {
+    auto& s = static_cast<Qwen4State&>(base);
+    if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+    if (s.mem_len % 4 || s.mem_len < 4) throw std::runtime_error("stretch needs whole blocks");
+    std::mt19937_64 rng(seed); std::vector<const int8_t*> at(s.pos.size());
+    while (s.len() + 4 <= len) {
+        make_room(s, 1); const int m = (int)std::min<int64_t>({(len - s.len()) / 4, (int64_t)s.free_slots.size(), 1024}); std::vector<int> from(m), to(m), need;
+        for (int i = 0; i < m; i++) {
+            from[i] = s.slots[rng() % s.slots.size()]; const int v = to[i] = s.free_slots.back(); s.free_slots.pop_back();
+            s.origin[v] = int32_t(s.len() / 4 + i); s.use[v] = float(rng() % 8); s.high = std::max(s.high, v + 1);
+        }
+        need = from; std::sort(need.begin(), need.end()); need.erase(std::unique(need.begin(), need.end()), need.end());
+        for (int l = 0; l < (int)s.attn.size(); l++) {
+            s.kv->pin(l, need.data(), (int)need.size(), at.data());
+            for (int i = 0; i < m; i++) {
+                std::memcpy(s.kv->create(l, to[i]), at[from[i]], KvStore::kBlock); BlockRecord r; s.kv->get_records(l, from[i], &r, 1);
+                for (auto& k : r.key) k = (int8_t)std::clamp(int(k) + int(rng() % 21) - 10, -127, 127);
+                s.kv->put_records(l, to[i], &r, 1);
+            }
+            s.kv->finish(l, to.data(), m); s.kv->unpin(l, need.data(), (int)need.size());
+        }
+        for (int i = 0; i < m; i++) { s.pos[to[i]] = (int)s.slots.size(); s.slots.push_back(to[i]); const size_t o = size_t(rng() % (s.tokens.size() / 4)) * 4; for (int j = 0; j < 4; j++) { const int t = s.tokens[o + j]; s.tokens.push_back(t); } }
+        s.mem_len += int64_t(m) * 4; for (auto& a : s.attn) a.open_from = s.mem_len / 4;
+    }
+    for (auto& l : s.lin) { settle(l, 0, 0x7fffffffffff); l.base = s.len() / kGroup; }  // the fixed-size layers just carry on
+    rebuild_index(s); s.kv->sync();
 }
 }  // namespace mk

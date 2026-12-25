@@ -4,12 +4,12 @@
 #include <cmath>
 #include <cstring>
 
-#include "model.h"
+#include "qwen4.h"
 
 namespace mk {
 
 // Row t joins the embedding of tokens[t] with h(t), the streams after the token before it.
-void Model::ahead_input(const int* tokens, int n, const std::function<const float*(int)>& h, float* res) {
+void Qwen4::ahead_input(const int* tokens, int n, const std::function<const float*(int)>& h, float* res) {
     const int D = c.dim, S = c.streams, step = 64; float* in = scratch(S_AIN, size_t(std::min(n, step)) * S * 2 * D);
     for (int a = 0; a < n; a += step) {
         const int m = std::min(step, n - a);
@@ -22,7 +22,7 @@ void Model::ahead_input(const int* tokens, int n, const std::function<const floa
 }
 
 // Runs after the main layers: puts the new tokens into the layer's attention memory. Nothing else of it is needed for them.
-void Model::ahead_store(State& s, const int* tokens, int64_t P, const float* all, int n) {
+void Qwen4::ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float* all, int n) {
     const int W = c.dim * c.streams, il = c.layers; auto& A = *s.ahead; const float* before = A.h.as<float>();
     static thread_local std::vector<const int8_t*> at; if (at.size() < s.pos.size()) at.resize(s.pos.size());
     std::vector<int8_t*> fresh; std::vector<float> none; if (!A.ready) { none.resize(W); before = none.data(); }
@@ -34,27 +34,8 @@ void Model::ahead_store(State& s, const int* tokens, int64_t P, const float* all
     A.held = std::min(n, kUndo + 1); std::memcpy(A.h.as<float>() + W, all + size_t(n - A.held) * W, size_t(A.held) * W * 4);
 }
 
-// The likeliest tokens. The top two bits of the weights are enough to find the candidates, which are then scored in full.
-void Model::quick_head(const float* x, int most, Guess& g) {
-    const int V = c.vocab, tile = 4096; float* lg = scratch(S_GUESS, size_t(head_.nr) + kRows); QMat rough = head_; if (rough.fmt == Fmt::K6) rough.fmt = Fmt::T6;
-    quantize_all(x, c.dim, 1, c.dim, S_Q); const QInput in = qin_[0]; mm_ready(rough, &in, 1, lg, head_.nr);
-    auto better = [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; }; std::vector<int> idx(tile + 16); auto& top = g.top; top.clear();
-    for (int a = 0; a < V; a += tile) {
-        const int k = K.filter(lg + a, std::min(tile, V - a), (int)top.size() < most ? -1e30f : top.front().first, idx.data());
-        for (int i = 0; i < k; i++) {
-            const int id = a + idx[i]; if ((int)top.size() == most && lg[id] <= top.front().first) continue;
-            top.push_back({lg[id], id}); std::push_heap(top.begin(), top.end(), better); if ((int)top.size() > most) { std::pop_heap(top.begin(), top.end(), better); top.pop_back(); }
-        }
-    }
-    K.softmax(lg, V); double sum = 1, first = 0; float best = -1e30f;
-    for (auto& [l, id] : top) {  // swaps each candidate's rough share of the total for the exact one
-        alignas(64) float e[kRows]; K.matmul(head_, &in, 1, e, kRows, id / kRows, id / kRows + 1); const float exact = e[id % kRows]; const double w = lg[id] * std::exp(double(exact) - l);
-        sum += w - lg[id]; l = exact; if (exact > best) { best = exact; first = w; }
-    }
-    std::sort(top.begin(), top.end(), better); g.p = first / sum;
-}
-
-bool Model::guess(State& s, int i, int token, Guess& g) {
+bool Qwen4::guess(State& base, int i, int token, Guess& g) {
+    auto& s = static_cast<Qwen4State&>(base);
     if (!s.ahead || !s.ahead->ready || !s.fresh.empty() || i >= kUndo) return false;
     auto& A = *s.ahead; const int il = c.layers, al = attn_index_[il]; const Layer& L = L_[il]; auto& a = s.attn[al]; auto& store = *s.kv;
     const int D = c.dim, H = c.heads, G = c.kv_heads, hd = c.head_dim, xh = c.ix_heads, xd = c.ix_dim; const int64_t N = s.mem_len, P = N + i;
@@ -74,7 +55,7 @@ bool Model::guess(State& s, int i, int token, Guess& g) {
     attend(L, P, q.data(), z, o.data()); store.unpin(al, pick.data(), (int)pick.size());
     for (int h = 0; h < H; h++) K.sigmoid_mul(&o[size_t(h) * hd], &q[size_t(2 * h + 1) * hd], hd);
     mm(L.o, o.data(), o.size(), 1, y.data(), D); add_streams(res, y.data(), inj.data(), 1);
-    mix(L.ffn_mix, res, 1, cur.data(), inj.data()); moe(il, cur.data(), 1, y.data()); add_streams(res, y.data(), inj.data(), 1);
+    mix(L.ffn_mix, res, 1, cur.data(), inj.data()); moe(rule_, L.moe, il, cur.data(), 1, y.data()); add_streams(res, y.data(), inj.data(), 1);
     mix(ahead_mix_, res, 1, cur.data(), nullptr); quick_head(cur.data(), 32, g); return true;
 }
 

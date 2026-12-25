@@ -39,7 +39,7 @@ void report(Model& m, State* st, const char* what, int n, double s) {
     std::printf("%s: %d tokens, %.2f tok/s (%.1f ms/token)\n  ms/token: linear %.1f  attention %.1f  moe %.1f (waiting for SSD %.1f)  mix %.1f  ngram %.1f  head %.1f  embed %.1f\n",
         what, n, n / s, s * k, t.linear * k, t.attn * k, t.moe * k, t.io_wait * k, t.mix * k, t.ple * k, t.head * k, t.embed * k);
     std::printf("  experts: %.1f%% from RAM, %.1f MB read per token; peak RSS %.2f GB\n", 100.0 * w.hits / std::max<uint64_t>(1, w.hits + w.misses), w.bytes_read / 1e6 / n, peak_rss_bytes() / 1e9);
-    if (st) { auto& v = st->kv->stats; std::printf("  attention memory: %lld tokens held, %.1f blocks and %.1f reads from SSD per token, waiting %.1f ms\n", (long long)st->mem_len, double(v.misses) / n, double(v.reads) / n, v.wait_s * k); v = {}; }
+    if (st && st->disk()) { auto& v = *st->disk(); std::printf("  attention memory: %lld tokens held, %.1f blocks and %.1f reads from SSD per token, waiting %.1f ms\n", (long long)st->mem_len, double(v.misses) / n, double(v.reads) / n, v.wait_s * k); v = {}; }
     t = {}; w = {};
 }
 }  // namespace
@@ -53,46 +53,52 @@ int main(int argc, char** argv) try {
     }
     if (cmd == "serve") {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER]
         Options o = options(a); if (a.s("ctx").empty()) o.context = 1048576;
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); Model m(o); ChatEngine chat(m, a.s("dir", "chats")); serve(chat, (int)a.f("port", 8080));
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; ChatEngine chat(m, a.s("dir", "chats")); serve(chat, (int)a.f("port", 8080));
     }
-    if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N]: raw token ids in, for checking against a reference
-        double t = now_s(); Model m(options(a));
+    if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
+        double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), resident %.2f GB\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9);
         const auto ids = read_ids(a);
-        auto s = m.new_state(a.s("kv")); const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
+        auto s = m.new_state(a.s("kv")); if (!a.s("load").empty()) m.load(*s, a.s("load"));  // continue a saved conversation, with the same --kv files
+        const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
         std::vector<float> lg(size_t(out ? chunk : 1) * V); t = now_s(); int cur = 0;
         for (int i = 0; i < n; i += chunk) {
             const int k = std::min(chunk, n - i), want = out ? k : i + k == n; m.forward(*s, &ids[i], k, lg.data(), want);
-            if (out) for (int j = 0; j < k; j++) std::fwrite(&lg[size_t(j) * V], 4, m.c.vocab, out);
-            if (want) cur = argmax(&lg[size_t(want - 1) * V], m.c.vocab);
+            if (out) for (int j = 0; j < k; j++) std::fwrite(&lg[size_t(j) * V], 4, m.vocab, out);
+            if (want) cur = argmax(&lg[size_t(want - 1) * V], m.vocab);
         }
         if (out) std::fclose(out);
-        report(m, s.get(), "prompt", n, now_s() - t); const int gen = (int)a.f("gen", 0); if (!gen) return 0;
+        report(m, s.get(), "prompt", n, now_s() - t); if (!a.s("save").empty()) m.save(*s, a.s("save"));
+        const int gen = (int)a.f("gen", 0); if (!gen) return 0;
         std::printf("gen:"); t = now_s(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); bool ended = false; m.accept(*s, (int)s->fresh.size());
         while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
         const double secs = now_s() - t; const int count = (int)made.size() - 1; made.resize(gen); for (int k : made) std::printf(" %d", k);
         std::printf("\n"); if (m.can_guess()) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
     if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR: undoing, resuming and dropping old blocks must not change what comes next
-        Options o = options(a); o.context = 4096; Model m(o); auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
-        auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.c.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
+        Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
+        auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
         auto check = [&](const char* what, bool ok) { std::printf("%-58s %s\n", what, ok ? "ok" : "FAILED"); std::fflush(stdout); fails += !ok; };
-        auto diff = [&] { double e = 0; for (int i = 0; i < m.c.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
+        auto diff = [&] { double e = 0; for (int i = 0; i < m.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
         const int n = std::min((int)ids.size(), (int)a.f("n", 301));
         auto s = m.new_state(dir + "/a"); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state"); const auto want = greedy(*s, 12);
         { auto r = m.new_state(dir + "/a"); m.load(*r, dir + "/a.state"); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }
         { auto r = m.new_state(); for (int i = 0; i < n; i += 37) m.forward(*r, &ids[i], std::min(37, n - i), lg.data(), 1); const double e = diff(); std::printf("  largest logit change with a different batch size: %.2g\n", e); check("batch size does not matter", e == 0 && greedy(*r, 12) == want); }
-        { auto r = m.new_state(); m.forward(*r, ids.data(), n, lg.data(), 1); std::vector<int> out; int next = argmax(lg.data(), m.c.vocab);  // right and wrong guesses mixed, as a draft model would produce
+        { auto r = m.new_state(); m.forward(*r, ids.data(), n, lg.data(), 1); std::vector<int> out; int next = argmax(lg.data(), m.vocab);  // right and wrong guesses mixed, as a draft model would produce
           for (int round = 0; (int)out.size() < 12; round++) { int t[9] = {next}; const int good = round % 4; for (int j = 1; j < 9; j++) t[j] = j <= good && out.size() + j < want.size() ? want[out.size() + j] : 100 + 7 * j + round;
-            m.forward(*r, t, 9, lg.data(), 9); int k = 1; while (k < 9 && t[k] == argmax(&lg[size_t(k - 1) * V], m.c.vocab)) k++; m.accept(*r, k); out.insert(out.end(), t, t + k); next = argmax(&lg[size_t(k - 1) * V], m.c.vocab); }
+            m.forward(*r, t, 9, lg.data(), 9); int k = 1; while (k < 9 && t[k] == argmax(&lg[size_t(k - 1) * V], m.vocab)) k++; m.accept(*r, k); out.insert(out.end(), t, t + k); next = argmax(&lg[size_t(k - 1) * V], m.vocab); }
           out.resize(12); check("rejected guesses leave no trace", out == want); }
         { auto r = m.new_state(dir + "/b"); const int N = 5201; std::vector<int> big; while ((int)big.size() < N) big.insert(big.end(), ids.begin(), ids.end()); big.resize(N);
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
-          m.accept(*r, (int)r->fresh.size()); bool ok = r->mem_len <= 4096 && r->len() == N && (int64_t)r->evicted.size() * 4 + r->mem_len == N; for (size_t b = 0; b < r->slots.size(); b++) ok = ok && r->pos[r->slots[b]] == (int)b;
-          for (size_t b = 1; b < r->slots.size(); b++) ok = ok && r->origin[r->slots[b]] > r->origin[r->slots[b - 1]];
+          m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;
           const auto x = greedy(*r, 8); std::printf("  after %lld tokens with room for 4096: %s\n", (long long)r->len(), m.tok.decode(x).c_str()); check("keeps going past the context limit", ok);
           m.save(*r, dir + "/b.state"); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); }
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
+    }
+    if (cmd == "bench") {  // MODEL --ids FILE --dir DIR [--sizes 8192,100000,...]: cost per token as the conversation grows
+        Options o = options(a); if (a.s("ctx").empty()) o.context = 1048576;
+        std::vector<int64_t> sizes; std::string z = a.s("sizes", "8192,100000,500000,1040000,1500000"); for (size_t p = 0; p < z.size();) { size_t e = z.find(',', p); if (e == std::string::npos) e = z.size(); sizes.push_back(std::atoll(z.substr(p, e - p).c_str())); p = e + 1; }
+        auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48)); return 0;
     }
     if (cmd == "tokenize") {  // MODEL < text
         File f; f.open(a.pos.at(0)); auto d = read_pack_dir(f); Tokenizer t; t.init(d.tokens, d.token_types, d.merges);
@@ -100,5 +106,5 @@ int main(int argc, char** argv) try {
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: pack, serve, eval, selftest, tokenize");
+    throw std::runtime_error("commands: pack, serve, eval, bench, selftest, tokenize");
 } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); return 1; }
