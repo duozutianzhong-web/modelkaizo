@@ -8,7 +8,7 @@
 namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o) {
-    ws = std::make_unique<WeightStore>(o.path, K.native_x3, o.io_threads);
+    ws = std::make_unique<WeightStore>(o.path, K.native_books, o.io_threads);
     vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir);
 }
 void Model::share_ram(uint64_t fixed) {

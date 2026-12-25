@@ -43,7 +43,7 @@ constexpr int kIndexHeads = 32;  // most query heads index_scan takes
 
 struct Kernels {
     const char* name;
-    bool native_x3;  // reads X3 directly; otherwise experts are expanded to N4 when loaded
+    bool native_books;  // reads the codebook layouts directly; otherwise experts are expanded when loaded
     void (*quantize)(const float* x, int nc, int8_t* q, int8_t* qp, float* scale, int32_t* sum16);
     // out[i][r - g0*16] = row r of m times input i, for the rows of groups [g0, g1).
     void (*matmul)(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1);

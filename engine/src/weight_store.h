@@ -14,8 +14,8 @@ class WeightStore {
 public:
     struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
-    // expert_ram: bytes for the expert cache. native_x3: keep the compact codebook layout in RAM.
-    WeightStore(const std::string& path, bool native_x3, int io_threads);
+    // expert_ram: bytes for the expert cache. native_books: keep the compact codebook layout in RAM.
+    WeightStore(const std::string& path, bool native_books, int io_threads);
     ~WeightStore();
     void init_cache(uint64_t expert_ram);
 
@@ -57,7 +57,7 @@ private:
     double weight_now() const;
 
     File buffered_, direct_, ngram_;
-    bool native_x3_;
+    bool native_books_;
     std::vector<Buffer> hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0;

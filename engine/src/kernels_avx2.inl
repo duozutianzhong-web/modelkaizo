@@ -30,15 +30,16 @@ struct Fetch {
     Fetch(const uint8_t* g, const GroupLayout& L, int n, bool on, size_t skip = 0) : p((const char*)g + L.stride + skip), from(p), stride(on ? L.stride - skip : 0), steps(n) {}
     void to(int i) { for (const char* e = from + stride * (i + 1) / steps; p < e; p += 64) _mm_prefetch(p, _MM_HINT_T0); }
 };
-template <int M> static void n4(const uint8_t* g, const GroupLayout& L, int nc, uint32_t lut, int o, const QInput* in, float* const* out) {
+// N = how many runs of 8 inputs share a scale: 4 in N4, 2 in S4.
+template <int M, int N> static void n4(const uint8_t* g, const GroupLayout& L, int nc, uint32_t lut, int o, const QInput* in, float* const* out) {
     const I tab = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)kLut[lut])), nib = _mm256_set1_epi8(15);
     __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
-    Fetch f(g, L, nc / 32, o == 0);
+    Fetch f(g, L, nc / (8 * N), o == 0);
     for (int s = 0; s < nc / kSuper; s++) {
         __m256 sa[M]; EACH sa[i] = _mm256_setzero_ps();
-        for (int b = s * 8; b < s * 8 + 8; b++) {
+        for (int b = s * 32 / N; b < (s + 1) * 32 / N; b++) {
             f.to(b); I ia[M]; EACH ia[i] = _mm256_setzero_si256();
-            for (int c = b * 4; c < b * 4 + 4; c++) {
+            for (int c = b * N; c < b * N + N; c++) {
                 I v = ld(g + size_t(c) * 64 + o * 4);
                 I lo = _mm256_shuffle_epi8(tab, _mm256_and_si256(v, nib)), hi = _mm256_shuffle_epi8(tab, _mm256_and_si256(_mm256_srli_epi16(v, 4), nib));
                 I ml = _mm256_abs_epi8(lo), mh = _mm256_abs_epi8(hi);
@@ -48,10 +49,9 @@ template <int M> static void n4(const uint8_t* g, const GroupLayout& L, int nc, 
                 }
             }
             __m256 sc = i8f(g + L.scales + size_t(b) * kRows + o);
-            EACH sa[i] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(ia[i]), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b])), sa[i]);
+            EACH sa[i] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(ia[i]), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b * N / 4])), sa[i]);
         }
-        __m256 d = half8(g + L.d + size_t(s) * 32 + o * 2);
-        if (lut == LUT_IQ3XXS) d = _mm256_mul_ps(d, _mm256_set1_ps(0.25f));
+        const __m256 d = _mm256_mul_ps(half8(g + L.d + size_t(s) * 32 + o * 2), _mm256_set1_ps(kLutUnit[lut]));
         EACH acc[i] = _mm256_fmadd_ps(sa[i], d, acc[i]);
     }
     EACH _mm256_storeu_ps(out[i] + o, acc[i]);
@@ -141,6 +141,26 @@ template <int M> static void ff(const uint8_t* g, int nc, int o, const QInput* i
     for (int c = 0; c < nc; c++) { __m256 w = _mm256_loadu_ps((const float*)(g + size_t(c) * 64) + o); EACH acc[i] = _mm256_fmadd_ps(w, _mm256_set1_ps(in[i].x[c]), acc[i]); }
     EACH _mm256_storeu_ps(out[i] + o, acc[i]);
 }
+template <int M> static void k2(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
+    const I two = _mm256_set1_epi8(3); const __m128i four_bits = _mm_set1_epi8(15); __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 16, o == 0);
+    for (int s = 0; s < nc / kSuper; s++) {
+        __m256 sa[M], sm[M]; EACH sa[i] = sm[i] = _mm256_setzero_ps();
+        for (int b = s * 16; b < s * 16 + 16; b++) {
+            f.to(b); const I h = ld(g + size_t(b) * 64 + o * 4), w[4] = {_mm256_and_si256(h, two), _mm256_and_si256(_mm256_srli_epi16(h, 2), two), _mm256_and_si256(_mm256_srli_epi16(h, 4), two), _mm256_and_si256(_mm256_srli_epi16(h, 6), two)};
+            const __m128i both = _mm_loadl_epi64((const __m128i*)(g + L.scales + size_t(b) * kRows + o));
+            const __m256 sc = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_and_si128(both, four_bits))), mn = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(both, 4), four_bits)));
+            EACH {
+                I a = _mm256_setzero_si256(); for (int k = 0; k < 4; k++) a = dp(a, w[k], four(in[i].q + b * 16 + k * 4));
+                const float xs = in[i].scale[b / 2]; sa[i] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(a), _mm256_mul_ps(sc, _mm256_set1_ps(xs)), sa[i]); sm[i] = _mm256_fmadd_ps(mn, _mm256_set1_ps(xs * float(in[i].sum16[b])), sm[i]);
+            }
+        }
+        const __m256 d = half8(g + L.d + size_t(s) * 32 + o * 2), dm = half8(g + L.dmin + size_t(s) * 32 + o * 2);
+        EACH acc[i] = _mm256_fnmadd_ps(sm[i], dm, _mm256_fmadd_ps(sa[i], d, acc[i]));
+    }
+    EACH _mm256_storeu_ps(out[i] + o, acc[i]);
+}
+
 template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, int o, const QInput* in, float* const* out) {
     const I two = _mm256_set1_epi8(3); __m256 acc[M]; EACH acc[i] = _mm256_setzero_ps();
     Fetch f(g, L, nc / 16, o == 0, L.extra);
@@ -161,24 +181,26 @@ template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, 
 
 template <int M> static void group(const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
     for (int o = 0; o < 16; o += 8) switch (m.fmt) {
-        case Fmt::N4: n4<M>(g, L, m.nc, m.lut, o, in, out); break;
+        case Fmt::N4: n4<M, 4>(g, L, m.nc, m.lut, o, in, out); break;
+        case Fmt::S4: n4<M, 2>(g, L, m.nc, m.lut, o, in, out); break;
+        case Fmt::K2: k2<M>(g, L, m.nc, o, in, out); break;
         case Fmt::K5: k5<M>(g, L, m.nc, o, in, out); break;
         case Fmt::K6: k6<M>(g, L, m.nc, o, in, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, o, in, out); break;
         case Fmt::BF: bf<M>(g, m.nc, o, in, out); break;
         case Fmt::FF: ff<M>(g, m.nc, o, in, out); break;
         case Fmt::T6: t6<M>(g, L, m.nc, o, in, out); break;
-        case Fmt::X3: break;  // handled by the caller
+        case Fmt::X3: case Fmt::X2: break;  // handled by the caller
     }
 }
 static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     QMat m = m0; auto L = group_layout(m.fmt, m.nc); const size_t src = L.stride;
-    alignas(64) static thread_local uint8_t tmp[24576];
-    const bool x3 = m.fmt == Fmt::X3;
-    if (x3) { m.fmt = Fmt::N4; m.lut = LUT_IQ3XXS; L = group_layout(m.fmt, m.nc); }
+    static thread_local Buffer tmp;
+    m.fmt = expanded(m0.fmt); const bool book = m.fmt != m0.fmt;
+    if (book) { L = group_layout(m.fmt, m.nc); if (tmp.n < L.stride) tmp.reset(L.stride); }
     for (int gi = g0; gi < g1; gi++) {
         const uint8_t* g = m0.data + src * gi;
-        if (x3) { expand_x3_group(g, m.nc, tmp); g = tmp; }
+        if (book) { expand_group(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
         for (int i = 0; i < n;) {
             const int k = n - i >= 2 ? 2 : 1; float* o[2];
             for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;

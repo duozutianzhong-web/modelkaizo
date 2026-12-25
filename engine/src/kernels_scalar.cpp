@@ -34,7 +34,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
             }
             for (int s = 0; s < m.nc / kSuper; s++) {
                 float sa[kRows] = {}, sm[kRows] = {};
-                const int step = m.fmt == Fmt::K6 ? 16 : 32;
+                const bool fine = m.fmt == Fmt::K6 || m.fmt == Fmt::S4 || m.fmt == Fmt::K2 || m.fmt == Fmt::X2; const int step = fine ? 16 : 32;
                 for (int c0 = s * kSuper; c0 < (s + 1) * kSuper; c0 += step) {
                     int32_t ia[kRows] = {};
                     for (int c = c0; c < c0 + step; c++) {
@@ -42,13 +42,15 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                         for (int r = 0; r < kRows; r++) {
                             int w;
                             if (m.fmt == Fmt::B8) w = (int8_t)g[size_t(c / 4) * 64 + r * 4 + byte];
+                            else if (m.fmt == Fmt::X2) w = kLut[LUT_IQ2][x2_code(g + size_t(c / 32) * 128, r, c & 31)];
                             else if (m.fmt == Fmt::X3) {
                                 int bit = r * 4 + ((c >> 2) & 3);
                                 w = kMagIQ3XXS[(kGridIQ3XXS[g[size_t(c / 16) * 64 + bit]] >> (3 * byte)) & 7];
                                 if ((g[L.extra + size_t(c / 16) * 32 + byte * 8 + (bit >> 3)] >> (bit & 7)) & 1) w = -w;
-                            } else {
+                            } else if (m.fmt == Fmt::K2) w = (g[size_t(c / 16) * 64 + r * 4 + byte] >> (2 * ((c >> 2) & 3))) & 3;
+                            else {
                                 w = (g[size_t(c / 8) * 64 + r * 4 + byte] >> (c & 4)) & 15;
-                                if (m.fmt == Fmt::N4) w = kLut[m.lut][w];
+                                if (m.fmt == Fmt::N4 || m.fmt == Fmt::S4) w = kLut[m.lut][w];
                                 else if (m.fmt == Fmt::K5) w |= ((g[L.extra + size_t(c / 32) * 64 + r * 4 + byte] >> ((c & 31) >> 2)) & 1) << 4;
                                 else w = (w | ((g[L.extra + size_t(c / 16) * 64 + r * 4 + byte] >> (2 * ((c >> 2) & 3))) & 3) << 4) - 32;
                             }
@@ -59,17 +61,18 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                     const int32_t sum = x.sum16[c0 / 16] + (step == 32 ? x.sum16[c0 / 16 + 1] : 0);
                     for (int r = 0; r < kRows; r++) {
                         if (m.fmt == Fmt::B8) { uint16_t h; std::memcpy(&h, g + L.scales + (size_t(c0 / 32) * kRows + r) * 2, 2); acc[r] += half_to_float(h) * xs * ia[r]; continue; }
-                        uint8_t sc = g[L.scales + size_t(c0 / step) * kRows + r];
+                        uint8_t sc = m.fmt == Fmt::X2 ? uint8_t(2 * ((g[L.scales + size_t(c0 / 32) * kRows + r] >> (c0 & 16 ? 4 : 0)) & 15) + 1) : g[L.scales + size_t(c0 / step) * kRows + r];
                         float f = m.fmt == Fmt::K5 || m.fmt == Fmt::X3 ? (float)sc : (float)(int8_t)sc;
+                        if (m.fmt == Fmt::K2) { f = float(sc & 15); sm[r] += float(sc >> 4) * (xs * sum); }
                         sa[r] += f * xs * ia[r];
                         if (m.fmt == Fmt::K5) sm[r] += g[L.mins + size_t(c0 / 32) * kRows + r] * (xs * sum);
                     }
                 }
                 if (m.fmt == Fmt::B8) continue;
-                const float k = m.fmt == Fmt::X3 || (m.fmt == Fmt::N4 && m.lut == LUT_IQ3XXS) ? 0.25f : 1.0f;
+                const float k = m.fmt == Fmt::X3 || m.fmt == Fmt::X2 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
                 for (int r = 0; r < kRows; r++) {
                     uint16_t h; std::memcpy(&h, g + L.d + (s * kRows + r) * 2, 2); acc[r] += half_to_float(h) * k * sa[r];
-                    if (m.fmt == Fmt::K5) { std::memcpy(&h, g + L.dmin + (s * kRows + r) * 2, 2); acc[r] -= half_to_float(h) * sm[r]; }
+                    if (m.fmt == Fmt::K5 || m.fmt == Fmt::K2) { std::memcpy(&h, g + L.dmin + (s * kRows + r) * 2, 2); acc[r] -= half_to_float(h) * sm[r]; }
                 }
             }
             std::memcpy(o, acc, sizeof acc);

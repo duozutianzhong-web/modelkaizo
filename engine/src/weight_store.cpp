@@ -12,7 +12,7 @@ namespace mk {
 
 static constexpr double kAgeTokens = 16;  // usage counts fade by 1/e over this many tokens; longer memories miss more often in recorded runs
 
-WeightStore::WeightStore(const std::string& path, bool native_x3, int io_threads) : native_x3_(native_x3), io_(256, io_threads) {
+WeightStore::WeightStore(const std::string& path, bool native_books, int io_threads) : native_books_(native_books), io_(256, io_threads) {
     buffered_.open(path); direct_.open(path, true); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open((std::filesystem::path(path).parent_path() / dir.ngram_file).string());
     // Everything except experts and the row tables is loaded now, with direct reads so the OS cache is not filled twice.
@@ -32,8 +32,8 @@ WeightStore::WeightStore(const std::string& path, bool native_x3, int io_threads
 WeightStore::~WeightStore() = default;
 
 uint64_t WeightStore::loaded_bytes(int l) const {
-    uint64_t n = 0; if (native_x3_) return dir.expert_size(l);
-    for (auto& p : dir.experts[l].part) n += align_up(qmat_bytes(p.fmt == Fmt::X3 ? Fmt::N4 : p.fmt, p.rows, p.nc), 64);
+    uint64_t n = 0; if (native_books_) return dir.expert_size(l);
+    for (auto& p : dir.experts[l].part) n += align_up(qmat_bytes(expanded(p.fmt), p.rows, p.nc), 64);
     return std::max(align_up(n, kPage), dir.expert_size(l));
 }
 void WeightStore::init_cache(uint64_t ram) {
@@ -69,9 +69,9 @@ const float* WeightStore::vec(const std::string& n) const {
 void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
     auto& E = dir.experts[layer]; QMat* q[3] = {&s.e.gate, &s.e.up, &s.e.down}; size_t o = 0;
     for (int i = 0; i < 3; i++) {
-        auto& m = E.part[i]; const bool ex = !native_x3_ && m.fmt == Fmt::X3;
-        q[i]->fmt = ex ? Fmt::N4 : m.fmt; q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc; q[i]->pad = m.pad;
-        if (native_x3_) o = m.off;
+        auto& m = E.part[i];
+        q[i]->fmt = native_books_ ? m.fmt : expanded(m.fmt); q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc; q[i]->pad = m.pad;
+        if (native_books_) o = m.off;
         q[i]->data = p + o; o += align_up(qmat_bytes(q[i]->fmt, m.rows, m.nc), 64);
     }
 }
@@ -96,16 +96,16 @@ int WeightStore::start_load(int k, bool urgent, double max_score) {
     x.key = k; x.pins = 0; x.speculative = !urgent; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, layer, x.p);
     // The compact form goes to the end of the slot, so that it can be expanded in place from the front.
     const size_t n = dir.expert_size(layer); const uint64_t off = dir.experts[layer].off + uint64_t(k % per_layer_) * n;
-    io_.read(direct_, native_x3_ ? x.p : x.p + pool.bytes - n, n, off, &x.state, native_x3_ ? READY : RAW, FAILED); stats.bytes_read += n; return s;
+    io_.read(direct_, native_books_ ? x.p : x.p + pool.bytes - n, n, off, &x.state, native_books_ ? READY : RAW, FAILED); stats.bytes_read += n; return s;
 }
 void WeightStore::expand(Slot& s) {
     const int layer = s.key / per_layer_; uint8_t* p = s.p; auto& E = dir.experts[layer]; const size_t n = dir.expert_size(layer);
     static thread_local std::vector<uint8_t> tmp; tmp.resize(n); std::memcpy(tmp.data(), p + pools_[pool_of_[layer]].bytes - n, n); size_t o = 0;
     for (auto& m : E.part) {
         const uint8_t* src = tmp.data() + m.off;
-        if (m.fmt == Fmt::X3) {
-            const size_t a = group_layout(Fmt::X3, m.nc).stride, b = group_layout(Fmt::N4, m.nc).stride;
-            for (int g = 0; g < m.nr / kRows; g++) expand_x3_group(src + a * g, m.nc, p + o + b * g);
+        if (const Fmt to = expanded(m.fmt); to != m.fmt) {
+            const size_t a = group_layout(m.fmt, m.nc).stride, b = group_layout(to, m.nc).stride;
+            for (int g = 0; g < m.nr / kRows; g++) expand_group(m.fmt, src + a * g, m.nc, p + o + b * g);
             o += align_up(b * (m.nr / kRows), 64);
         } else { std::memcpy(p + o, src, m.bytes); o += align_up(m.bytes, 64); }
     }

@@ -54,7 +54,8 @@ std::unique_ptr<State> Glm5::new_state(const std::string& kv_path) {
     auto s = std::make_unique<Glm5State>(); init_blocks(*s, attn_layers_, kv_path); const size_t W = size_t(heads_) * lin_dim_ * 4;
     for (int l = 0; l < lin_layers_; l++) {
         Glm5State::Linear x; for (auto& S : x.S) { S.reset(W * lin_dim_); touch(S); } x.conv.reset(size_t(3 + kUndo) * 3 * W);
-        for (Buffer* b : {&x.k, &x.decay, &x.delta}) b->reset(W * 2 * kGroup); s->lin.push_back(std::move(x));
+        for (Buffer* b : {&x.k, &x.decay, &x.delta}) b->reset(W * 2 * kGroup);
+        s->lin.push_back(std::move(x));
     }
     if (ahead_) { s->h.reset(size_t(kUndo + 2) * dim_ * 4); s->own.reset(size_t(kUndo / 4 + 1) * KvStore::kBlock); }
     return s;

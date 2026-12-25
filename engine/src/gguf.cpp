@@ -14,6 +14,7 @@ const char* gtype_name(uint32_t t) {
         case G_F32: return "F32"; case G_F16: return "F16"; case G_BF16: return "BF16"; case G_Q8_0: return "Q8_0";
         case G_Q4_0: return "Q4_0"; case G_Q5_0: return "Q5_0"; case G_Q3_K: return "Q3_K";
         case G_Q4_K: return "Q4_K"; case G_Q5_K: return "Q5_K"; case G_Q6_K: return "Q6_K"; case G_IQ3_XXS: return "IQ3_XXS";
+        case G_Q2_K: return "Q2_K"; case G_IQ2_XXS: return "IQ2_XXS"; case G_IQ2_XS: return "IQ2_XS"; case G_IQ2_S: return "IQ2_S";
         case G_IQ3_S: return "IQ3_S"; case G_IQ4_NL: return "IQ4_NL"; case G_IQ4_XS: return "IQ4_XS";
     }
     return "?";
@@ -26,10 +27,14 @@ GTypeInfo gtype_info(uint32_t t) {
         case G_Q8_0: return {32, 34};
         case G_Q4_0: return {32, 18};
         case G_Q5_0: return {32, 22};
+        case G_Q2_K: return {256, 84};
         case G_Q3_K: return {256, 110};
         case G_Q4_K: return {256, 144};
         case G_Q5_K: return {256, 176};
         case G_Q6_K: return {256, 210};
+        case G_IQ2_XXS: return {256, 66};
+        case G_IQ2_XS: return {256, 74};
+        case G_IQ2_S: return {256, 82};
         case G_IQ3_XXS: return {256, 98};
         case G_IQ3_S: return {256, 110};
         case G_IQ4_NL: return {32, 18};
@@ -160,6 +165,18 @@ static uint16_t rd16(const uint8_t* p) { uint16_t v; std::memcpy(&v, p, 2); retu
 
 int q3k_scale(const uint8_t* b, int k) { const uint8_t* s = b + 96; return (((s[k & 7] >> (k / 8 * 4)) & 15) | ((s[8 + (k & 3)] >> (k / 4 * 2)) & 3) << 4) - 32; }
 int q3k_code(const uint8_t* b, int i) { const int h = i / 128, k = i % 128 / 32, l = i & 31; return ((b[32 + h * 32 + l] >> (2 * k)) & 3) - (((b[l] >> (4 * h + k)) & 1) ? 0 : 4); }
+// The 2-bit codebook kinds, one block of 256: code = magnitude | 4 if negative; value = d / 8 * scale * kMagIQ2.
+void iq2_codes(uint32_t type, const uint8_t* b, int* code, int* scale) {
+    auto even = [](uint32_t s) { uint32_t p = s; p ^= p >> 4; p ^= p >> 2; p ^= p >> 1; return s | (p & 1) << 7; };  // the eighth sign makes their number even
+    for (int w = 0; w < 32; w++) {
+        uint32_t mags, signs; const int k = w / 4, l = w % 4;
+        if (type == G_IQ2_XXS) { const uint8_t* q = b + 2 + 8 * k; uint32_t u; std::memcpy(&u, q + 4, 4); mags = kGridIQ2XXS[q[l]]; signs = even((u >> (7 * l)) & 127); scale[w / 2] = 2 * int(u >> 28) + 1; }
+        else if (type == G_IQ2_XS) { const int q = rd16(b + 2 + 2 * w); mags = kGridIQ2XS[q & 511]; signs = even(q >> 9); scale[w / 2] = 2 * ((b[66 + k] >> (w / 2 % 2 * 4)) & 15) + 1; }
+        else { mags = kGridIQ2S[b[2 + w] | ((b[66 + k] >> (2 * l)) & 3) << 8]; signs = b[34 + w]; scale[w / 2] = 2 * ((b[74 + k] >> (w / 2 % 2 * 4)) & 15) + 1; }
+        for (int i = 0; i < 8; i++) code[w * 8 + i] = ((mags >> (2 * i)) & 3) | ((signs >> i) & 1) << 2;
+    }
+}
+
 void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
     switch (type) {
     case G_F32: std::memcpy(y, b, n * 4); return;
@@ -200,6 +217,14 @@ void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
             int v = ((b[blk * 64 + j % 64] >> (j / 64 * 4)) & 15) | (((qh[blk * 32 + j % 32] >> (j / 32 * 2)) & 3) << 4);
             y[i] = d * s[i / 16] * (v - 32);
         } } return;
+    case G_IQ2_XXS: case G_IQ2_XS: case G_IQ2_S: for (const int step = gtype_info(type).bytes; n > 0; n -= 256, b += step, y += 256) {
+        const float d = half_to_float(rd16(b)) * 0.125f; int code[256], scale[16]; iq2_codes(type, b, code, scale);
+        for (int i = 0; i < 256; i++) y[i] = d * scale[i / 16] * ((code[i] & 4 ? -1 : 1) * kMagIQ2[code[i] & 3]);
+        } return;
+    case G_Q2_K: for (; n > 0; n -= 256, b += 84, y += 256) {
+        const float d = half_to_float(rd16(b + 80)), dm = half_to_float(rd16(b + 82));
+        for (int i = 0; i < 256; i++) y[i] = d * (b[i / 16] & 15) * ((b[16 + i / 128 * 32 + i % 32] >> (i % 128 / 32 * 2)) & 3) - dm * (b[i / 16] >> 4);
+        } return;
     case G_IQ3_XXS: for (; n > 0; n -= 256, b += 98, y += 256) {
         float d = half_to_float(rd16(b));
         for (int k = 0; k < 8; k++) {
