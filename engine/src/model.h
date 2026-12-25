@@ -45,7 +45,7 @@ struct State {
 };
 
 struct Guess { std::vector<std::pair<float, int>> top; double p = 0; };  // likeliest tokens with their logits, best first; p: probability of the best
-struct Timing { double draft = 0, attn = 0, index = 0, linear = 0, moe = 0, mix = 0, ple = 0, head = 0, embed = 0, io_wait = 0; };
+struct Timing { double draft = 0, attn = 0, index = 0, linear = 0, moe = 0, mix = 0, ple = 0, head = 0, embed = 0, load = 0, io_wait = 0; };
 
 class Model {
 public:
@@ -86,7 +86,9 @@ protected:
     void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y);
     void quick_head(const float* x, int most, Guess& g);
-    void share_ram(uint64_t fixed);  // what the budget leaves goes to the expert cache
+    // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space.
+    void open_weights(uint64_t work, int layers);
+    void enter(int layer) { const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
     QMat head_;
     std::vector<QInput> qin_;

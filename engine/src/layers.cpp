@@ -11,9 +11,9 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     ws = std::make_unique<WeightStore>(o.path, K.native_books, o.io_threads);
     vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir);
 }
-void Model::share_ram(uint64_t fixed) {
-    fixed += ws->resident_bytes() + state_bytes(); const uint64_t ram = opt.ram ? opt.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);
-    if (!ws->dir.experts.empty()) ws->init_cache(ram > fixed ? ram - fixed : 0);
+void Model::open_weights(uint64_t work, int layers) {
+    const uint64_t ram = opt.ram ? opt.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30), other = work + state_bytes();
+    ws->load(ram > other ? ram - other : 0, layers);
 }
 
 float* Model::scratch(int id, size_t floats) {
@@ -84,7 +84,12 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     } });
     std::vector<std::vector<int>> by(E); std::vector<int> ids; for (int i = 0; i < n * T; i++) by[pick[i]].push_back(i);  // token * T + rank
     for (int i = 0; i < E; i++) if (!by[i].empty()) ids.push_back(i);
-    const std::vector<int> order = ids; std::vector<char> ready(E); ws->acquire(il, ids.data(), (int)ids.size()); for (int e : ids) ready[e] = ws->resident(il, e);
+    const std::vector<int> order = ids; std::vector<char> ready(E);
+    // If the cache cannot hold them all at once they take turns, half a cache at a time, with the next half being loaded meanwhile.
+    const size_t all = order.size(), room = (size_t)ws->slots_for(il), turn = all <= room ? all : room / 2; size_t asked = 0, freed = 0;
+    auto ask = [&](size_t to) { for (to = std::min(to, all); asked < to;) { const size_t m = std::min(turn, all - asked); int* p = ids.data() + asked; ws->acquire(il, p, (int)m); for (size_t i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); asked += m; } };
+    auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + freed, int(to - freed)); freed = std::max(freed, to); };
+    ask(1);
 
     const int DP = (int)align_up(D, kSuper), FP = (int)align_up(F, kSuper); quantize_all(x, D, n, DP, S_QMOE, DP - D);  // its own buffer: the shared expert below quantises again
     std::vector<QInput> in(qin_.begin(), qin_.begin() + n);
@@ -104,8 +109,8 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     const size_t qst = qinput_bytes(FP), per = size_t(16) * (2 * FP + D) + (16 * qst + 3) / 4; float* tb = scratch(S_QEXP, per * pool.size());
     std::vector<double> waited(pool.size() * 8); std::atomic<bool> bad{false};
     for (size_t e0 = 0; e0 < order.size();) {
-        std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> first;
-        for (; e1 < order.size() && (e1 == e0 || outs + (int)by[order[e1]].size() <= 2048); e1++) {
+        std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> first; give(e0 / turn * turn); ask(e0 + turn + 1); const size_t end = std::min(all, (e0 / turn + 1) * turn);
+        for (; e1 < end && (e1 == e0 || outs + (int)by[order[e1]].size() <= 2048); e1++) {
             const int cnt = (int)by[order[e1]].size(); first.push_back(outs); for (int i = 0; i < cnt; i += 16) jobs.push_back({order[e1], i, std::min(16, cnt - i), outs + i}); outs += cnt;
         }
         std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; });  // compute while the rest loads
@@ -130,7 +135,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) for (auto [w, i] : adds[t]) K.add_scaled(y + size_t(t) * D, out + size_t(i) * D, wt[w], D); });
         e0 = e1;
     }
-    ws->release(il, ids.data(), (int)ids.size());
+    give(asked);
     if (bad) throw std::runtime_error("reading an expert from disk failed");
     double w = 0; for (int t = 0; t < pool.size(); t++) w += waited[t * 8];
     time.io_wait += w / pool.size();

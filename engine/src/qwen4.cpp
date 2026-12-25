@@ -32,6 +32,8 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
         return p;
     };
     ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
+    ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff};
+    open_weights((uint64_t(ahead_ ? 280 : 250) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
     int nl = 0, na = 0;
     for (int l = 0; l < (int)c.linear.size(); l++) {
         Layer y{}; const std::string b = "blk." + std::to_string(l) + ".";
@@ -63,9 +65,6 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
         for (int p = 0; p < 1024; p++) { rope_lo_[(p * 2) * c.rot + i] = (float)std::cos(p * f); rope_lo_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * f); }
         for (int p = 0; p < 2048; p++) { rope_hi_[(p * 2) * c.rot + i] = (float)std::cos(p * 1024.0 * f); rope_hi_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * 1024.0 * f); }
     }
-    ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim};
-    // What is left of the budget after resident weights, conversation state and work space goes to the expert cache.
-    rule_ = {c.dim, c.experts, c.top_k, c.ff}; share_ram((uint64_t(ahead_ ? 280 : 250) << 20) + uint64_t(opt.max_batch) * 80000);
 }
 
 uint64_t Qwen4::state_bytes() const {
@@ -309,6 +308,7 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
       ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, W); for (int t = 0; t < n; t++) for (int k = 1; k < c.streams; k++) std::memcpy(all + size_t(t) * W + k * D, all + size_t(t) * W, D * 4); }
     lap(time.embed);
     for (int l = 0; l < c.layers; l++) {
+        enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * W, *z = y + size_t(a) * D;
             if (l == c.ple_layer) { ple(s, tokens, a, m, res); lap(time.ple); }

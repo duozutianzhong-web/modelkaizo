@@ -1,4 +1,5 @@
-// Weights under a RAM budget: matrices used by every token stay resident, experts are cached and streamed from SSD.
+// Weights under a RAM budget. Matrices that every token uses stay in RAM as far as they fit; the layers that do not are read from
+// SSD on every pass, a step ahead of the computation. Experts are cached.
 #pragma once
 #include <atomic>
 #include <memory>
@@ -14,13 +15,17 @@ class WeightStore {
 public:
     struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
-    // expert_ram: bytes for the expert cache. native_books: keep the compact codebook layout in RAM.
+    // Only reads the directory. native_books: keep the compact codebook layouts in RAM.
     WeightStore(const std::string& path, bool native_books, int io_threads);
     ~WeightStore();
-    void init_cache(uint64_t expert_ram);
+    // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
+    void load(uint64_t ram, int layers);
 
-    QMat mat(const std::string& name) const;
+    QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
+    // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
+    void use(int layer);
     const float* vec(const std::string& name) const;
+    std::vector<float> read_vec(const std::string& name) const;  // needs no load()
     uint64_t vec_len(const std::string& name) const { return dir.vecs.at(name).n; }
 
     // Pins the experts and starts loading the missing ones. Resident ones are moved to the front of ids.
@@ -38,6 +43,9 @@ public:
     const File& ngram_file() const { return ngram_; }
 
     int slots() const { return (int)nslots_; }
+    int slots_for(int layer) const { return pools_[pool_of_[layer]].count; }  // how many experts of a layer can be held at once
+    int streamed() const { return (int)stream_.size(); }  // layers read on every pass
+    uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
     uint64_t resident_bytes() const { return resident_bytes_; }
     Stats stats;
@@ -48,6 +56,14 @@ private:
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
     struct Pool { uint64_t bytes; int first, count; };  // experts of the same size share slots
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
+    struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
+    struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
+    static constexpr int kPlaces = 2;
+    uint64_t least_cache(int layers) const;
+    void init_cache(uint64_t ram, int layers);
+    void read_ahead();
+    void settle(Place& p);
+    void restart(int64_t turn);  // forgets what has been read ahead
     int key(int l, int id) const { return l * per_layer_ + id; }
     int find_victim(const Pool& pool, double max_score);
     int start_load(int k, bool urgent, double max_score);
@@ -58,9 +74,12 @@ private:
 
     File buffered_, direct_, ngram_;
     bool native_books_;
-    std::vector<Buffer> hold_;
+    Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0;
+    std::vector<Streamed> stream_; Place place_[kPlaces];
+    int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
+    bool in_use_ = false;           // the layer of turn_ is being computed
     int per_layer_ = 0;
     std::vector<Pool> pools_;
     std::vector<int> pool_of_;  // by layer

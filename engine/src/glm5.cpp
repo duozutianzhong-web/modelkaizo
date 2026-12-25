@@ -17,11 +17,13 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
     if (I("attention.indexer.kpool") != 4 || I("hyper_connection.count") != 4 || I("ssm.conv_kernel") != 4 || d.i("rope.dimension_count", 0) || lat_ % 16 || size_t(lat_) * 8 > KvStore::kBlock || lin_dim_ % 64 || lin_dim_ > 256 || ix_.dim != 128 || ix_.heads > kIndexHeads)
         throw std::runtime_error("unsupported model dimensions");
     if (auto it = d.ints.find("attention.indexer.types"); it != d.ints.end() && std::count(it->second.begin(), it->second.end(), 0)) throw std::runtime_error("layers that share a block index are not supported yet");
-    const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft; const auto& kinds = d.ints.at("attention.head_count_kv");
+    const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft; const auto& kinds = d.ints.at("attention.head_count_kv"); int slots[2] = {};
+    for (int l = 0; l < layers_ + ahead_; l++) { linear_.push_back(l < layers_ && kinds.at(l) == 0); (linear_[l] ? lin_layers_ : attn_layers_)++; }
+    open_weights((uint64_t(280) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
     for (int l = 0; l < layers_ + ahead_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer L{};
         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); }; auto V = [&](const std::string& n) { return ws->vec(b + n); };
-        const bool lin = l < layers_ && kinds.at(l) == 0; linear_.push_back(lin); L.slot = lin ? lin_layers_++ : attn_layers_++; L.attn_norm = V("attn_norm.weight"); L.ffn_norm = V("ffn_norm.weight"); L.out = M("attn_output");
+        const bool lin = linear_[l]; L.slot = slots[lin]++; L.attn_norm = V("attn_norm.weight"); L.ffn_norm = V("ffn_norm.weight"); L.out = M("attn_output");
         if (l < layers_) { L.attn_mix = {M("hc_attn_fn"), V("hc_attn_base.weight"), V("hc_attn_scale.weight")}; L.ffn_mix = {M("hc_ffn_fn"), V("hc_ffn_base.weight"), V("hc_ffn_scale.weight")}; }
         if (lin) {
             L.q = M("attn_q"); L.k = M("attn_k"); L.v = M("attn_v"); L.beta = M("ssm_beta"); L.fa = M("ssm_f_a"); L.fb = M("ssm_f_b"); L.ga = M("ssm_g_a"); L.gb = M("ssm_g_b"); L.a = V("ssm_a"); L.dt = V("ssm_dt.bias"); L.norm = V("ssm_norm.weight");
@@ -46,7 +48,6 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
         const std::string b = "blk." + std::to_string(layers_) + ".nextn."; ahead_in_ = ws->mat(b + "eh_proj.weight"); ahead_en_ = ws->vec(b + "enorm.weight"); ahead_hn_ = ws->vec(b + "hnorm.weight");
         ahead_norm_ = d.vecs.count(b + "shared_head_norm.weight") ? ws->vec(b + "shared_head_norm.weight") : out_norm_;
     }
-    share_ram((uint64_t(280) << 20) + uint64_t(opt.max_batch) * dim_ * 40);
 }
 
 uint64_t Glm5::state_bytes() const { return block_bytes(attn_layers_) + uint64_t(lin_layers_) * heads_ * lin_dim_ * 4 * (2 * lin_dim_ + 6 * kGroup + 3 * (3 + kUndo)); }
@@ -216,7 +217,7 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
     lap(time.embed);
     auto norm = [&](float* p, const float* w, int m) { pool.split(m, [&](int a, int e) { for (int t = a; t < e; t++) K.rms_norm(p + size_t(t) * D, w, D, eps_, p + size_t(t) * D); }); };
     for (int l = 0; l < layers_; l++) {
-        const Layer& L = L_[l];
+        const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + a * W, *z = y + size_t(a) * D, *f = x + size_t(a) * D;
             split(L.attn_mix, res, m, cur, jc); norm(cur, L.attn_norm, m); lap(time.mix);

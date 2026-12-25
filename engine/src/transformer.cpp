@@ -33,9 +33,9 @@ Transformer::Transformer(const Options& o) : Model(o) {
     if (kind.pattern) window_ = d.i("attention.sliding_window", arch == "gemma2" ? 4096 : 0);
 
     const double base = d.r("rope.freq_base", 10000), base_local = d.r("rope.freq_base_swa", arch == "gemma3" ? 10000 : base); const std::string scaling = d.text("rope.scaling.type");
-    const double stretch = scaling == "linear" ? d.r("rope.scaling.factor", 1) : 1; const float* factor = nullptr; const std::string longer = "rope_factors_long.weight";
-    if (d.vecs.count("rope_freqs.weight")) factor = ws->vec("rope_freqs.weight");
-    if (d.vecs.count(longer)) { factor = ws->vec(capacity_ > d.i("rope.scaling.original_context_length", 0) ? longer : "rope_factors_short.weight"); rope_mag_ = (float)d.r("rope.scaling.attn_factor", 1); }
+    const double stretch = scaling == "linear" ? d.r("rope.scaling.factor", 1) : 1; std::vector<float> factor; const std::string longer = "rope_factors_long.weight";
+    if (d.vecs.count("rope_freqs.weight")) factor = ws->read_vec("rope_freqs.weight");
+    if (d.vecs.count(longer)) { factor = ws->read_vec(capacity_ > d.i("rope.scaling.original_context_length", 0) ? longer : "rope_factors_short.weight"); rope_mag_ = (float)d.r("rope.scaling.attn_factor", 1); }
     double from = 0, to = 0, k_yarn = 0; const bool yarn = scaling == "yarn" && d.r("rope.scaling.factor", 1) > 1;
     if (yarn) {  // slow rotations are stretched to the longer context, fast ones kept, with a ramp in between
         k_yarn = d.r("rope.scaling.factor", 1); const double old = (double)d.i("rope.scaling.original_context_length", d.i("context_length")), lm = d.r("rope.scaling.yarn_log_multiplier", 0);
@@ -44,12 +44,19 @@ Transformer::Transformer(const Options& o) : Model(o) {
         const double grow = 1 + 0.1 * std::log(k_yarn), all = 1 + lm * std::log(k_yarn); if (!lm) rope_mag_ = (float)grow; else if (arch != "deepseek2") rope_mag_ = float(grow / all);
         if (arch == "deepseek2") attn_scale_ *= float(lm ? all * all : grow * grow);
     }
-    for (int i = 0; i < rot_ / 2; i++) { const double e = -2.0 * i / rot_; freq_.push_back(std::pow(base, e) / stretch / (factor ? factor[i] : 1)); freq_local_.push_back(std::pow(base_local, e) / (arch == "gemma2" ? stretch : 1));
+    for (int i = 0; i < rot_ / 2; i++) { const double e = -2.0 * i / rot_; freq_.push_back(std::pow(base, e) / stretch / (factor.empty() ? 1 : factor[i])); freq_local_.push_back(std::pow(base_local, e) / (arch == "gemma2" ? stretch : 1));
         if (yarn) { const double keep = 1 - std::clamp((i - from) / std::max(0.001, to - from), 0.0, 1.0); freq_.back() *= keep + (1 - keep) / k_yarn; } }
 
     const auto& kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : d.ints.at("attention.head_count"); const auto pat = d.ints.find("attention.sliding_window_pattern");
+    for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
+        Layer y{}; y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]); y.key = y.value = latent_ ? latent_ + rot_ : hd_;
+        if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
+        record_ += uint64_t(y.kv_heads) * (y.key + (latent_ ? 0 : y.value)) * 2; L_.push_back(y);
+    }
+    if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : total_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
+    opt.context = capacity_; open_weights(uint64_t(200) << 20, layers_);
     for (int l = 0; l < layers_; l++) {
-        const std::string b = "blk." + std::to_string(l) + "."; Layer y{};
+        const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };
         auto V = [&](const std::string& n) { return d.vecs.count(b + n) ? ws->vec(b + n) : nullptr; };
         y.q = M("attn_q"); y.k = M("attn_k"); y.v = M("attn_v"); y.qkv = M("attn_qkv"); y.o = M("attn_output"); y.qa = M("attn_q_a"); y.qup = M("attn_q_b"); y.kva = M("attn_kv_a_mqa"); y.kup = M("attn_k_b"); y.vup = M("attn_v_b"); y.qan = V("attn_q_a_norm.weight"); y.kvan = V("attn_kv_a_norm.weight"); y.gate = M("ffn_gate"); y.up = M("ffn_up"); y.down = M("ffn_down");
@@ -57,8 +64,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         y.qb = V("attn_q.bias"); y.kb = V("attn_k.bias"); y.vb = V("attn_v.bias"); y.ob = V("attn_output.bias"); y.qkvb = V("attn_qkv.bias");
         if (!y.fn && y.pan && !y.pfn) std::swap(y.fn, y.pan);  // some files call the norm before the feed-forward part that
         y.full_norm = y.qn && ws->vec_len(b + "attn_q_norm.weight") > (uint64_t)hd_;
-        y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]); y.key = y.value = latent_ ? latent_ + rot_ : hd_; const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
-        if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
+        const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
         y.rotate = !(arch == "smollm3" && l % 4 == 3);
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias");
@@ -66,10 +72,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
             if (sg != d.mats.end()) { gates_.push_back(std::make_unique<std::vector<float>>(size_t(dim_) * kRows)); auto& g = *gates_.back(); decode_group(ws->mat(sg->first), 0, g.data()); y.moe.sgate = g.data(); } 
             if (!y.moe.router.data) throw std::runtime_error("the model lacks an expert router"); }
         if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && y.k.data && y.v.data)) || !(y.experts || (y.up.data && y.down.data)) || heads_ % y.kv_heads) throw std::runtime_error("unsupported layer structure");
-        record_ += uint64_t(y.kv_heads) * (y.key + (latent_ ? 0 : y.value)) * 2; L_.push_back(y);
     }
-    if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : total_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
-    opt.context = capacity_;
     out_norm_ = ws->vec("output_norm.weight"); head_ = ws->mat("output.weight");
     if (const int ne = (int)d.i("expert_count", 0)) {
         rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2;
@@ -77,7 +80,6 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (gating > 2 || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
     if (d.r("attention.temperature_scale", 0) != 0) throw std::runtime_error("this model's attention temperature is not supported yet");
-    share_ram(uint64_t(200) << 20);
 }
 
 uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto& L : L_) n += uint64_t(ring(L)) * L.kv_heads * (L.key + (latent_ ? 0 : L.value)) * 2; return n; }
@@ -194,7 +196,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     auto norm = [&](const float* w, const float* from, int m, float* to) { if (w) pool.split(m, [&](int a, int e) { for (int t = a; t < e; t++) K.rms_norm(from + size_t(t) * D, w, D, eps_, to + size_t(t) * D); }); else if (from != to) std::memcpy(to, from, size_t(m) * D * 4); };
     auto add = [&](float* res, float* z, const float* post, int m) { if (post) norm(post, z, m, z); for (int t = 0; t < m; t++) K.add_scaled(res + size_t(t) * D, z + size_t(t) * D, residual_scale_, D); };
     for (int l = 0; l < layers_; l++) {
-        const Layer& L = L_[l];
+        const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
             norm(L.an, res, m, xn); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn);

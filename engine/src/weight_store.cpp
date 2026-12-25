@@ -15,38 +15,93 @@ static constexpr double kAgeTokens = 16;  // usage counts fade by 1/e over this 
 WeightStore::WeightStore(const std::string& path, bool native_books, int io_threads) : native_books_(native_books), io_(256, io_threads) {
     buffered_.open(path); direct_.open(path, true); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open((std::filesystem::path(path).parent_path() / dir.ngram_file).string());
-    // Everything except experts and the row tables is loaded now, with direct reads so the OS cache is not filled twice.
-    uint64_t total = 0;
-    for (auto& [n, m] : dir.mats) total += align_up(m.bytes, kPage);
-    for (auto& [n, v] : dir.vecs) total += align_up(v.n * 4, kPage);
-    hold_.emplace_back(total); resident_bytes_ = total;
-    uint8_t* p = hold_[0].p;
-    auto load = [&](uint64_t off, uint64_t bytes) {
+    per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
+}
+WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
+
+static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
+
+void WeightStore::load(uint64_t ram, int layers) {
+    constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
+    const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
+    for (auto& [n, m] : dir.mats) {
+        const int l = layer_of(n); if (l >= layers) continue;
+        const uint64_t b = align_up(m.bytes, kPage); all += b; if (l < 0 || l >= main || m.bytes < kSmall) { kept += b; continue; }
+        auto& r = range[l]; r.from = std::min(r.from, m.off); r.to = std::max(r.to, m.off + b); r.large += b;
+    }
+    for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) { kept += align_up(v.n * 4, kPage); all += align_up(v.n * 4, kPage); }
+
+    // Matrices come before experts: each of their bytes is needed on every pass. The streamed layers are spread evenly over the model.
+    const uint64_t least = least_cache(layers), most = ram > least ? ram - least : 0; uint64_t slot = 0;
+    for (int k = 0; all > most; k += kPlaces) {
+        stream_.clear(); slot = 0; uint64_t need = kept; const int count = std::min(k + kPlaces, main);  // as many for each buffer, so that reading ahead never waits at the turn
+        for (int l = 0; l < main; l++) {
+            if (int64_t(l + 1) * count / main == int64_t(l) * count / main) { need += range[l].large; continue; }
+            if (range[l].large) { stream_.push_back({l, range[l].from, range[l].to - range[l].from, (int)stream_.size() % kPlaces}); slot = std::max(slot, stream_.back().bytes); }
+        }
+        need += slot * kPlaces; if (need <= most) { all = need; break; }
+        if (count == main) throw std::runtime_error("the RAM budget is too small: this model needs at least " + std::to_string((ram + need - most) / 1000000) + " MB for its weights besides the conversation");
+    }
+    std::vector<char> streamed(main); for (auto& s : stream_) streamed[s.layer] = 1;
+    hold_.reset(all + kPage); resident_bytes_ = all; uint8_t* p = hold_.p; for (auto& x : place_) if (slot) { x.p = p; p += slot; }
+    auto load = [&](uint64_t off, uint64_t bytes) {  // direct reads, so the OS cache is not filled as well
         for (uint64_t o = 0; o < bytes; o += 32 << 20) direct_.read_at(p + o, align_up(std::min<uint64_t>(bytes - o, 32 << 20), kPage), off + o);
         auto* r = p; p += align_up(bytes, kPage); return r;
     };
-    for (auto& [n, m] : dir.mats) mat_[n] = load(m.off, m.bytes);
-    for (auto& [n, v] : dir.vecs) vec_[n] = load(v.off, v.n * 4);
-    per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
+    for (auto& [n, m] : dir.mats) {
+        const int l = layer_of(n); if (l >= layers) continue;
+        if (l < 0 || l >= main || m.bytes < kSmall || !streamed[l]) { mat_[n] = load(m.off, m.bytes); continue; }
+        for (auto& s : stream_) if (s.layer == l) mat_[n] = place_[s.place].p + (m.off - s.off);
+    }
+    for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) vec_[n] = load(v.off, v.n * 4);
+    init_cache(ram > all ? ram - all : 0, layers); read_ahead();
 }
-WeightStore::~WeightStore() = default;
+
+void WeightStore::settle(Place& p) { for (auto& g : p.got) io_.wait(g, 0); }
+void WeightStore::read_ahead() {
+    const int64_t k = (int64_t)stream_.size(); if (!k) return;
+    for (; ahead_ < turn_ + kPlaces; ahead_++) {
+        const auto& s = stream_[ahead_ % k]; auto& p = place_[s.place]; if (p.turn >= turn_) break;  // still needed
+        const uint64_t step = align_up(std::max<uint64_t>(4 << 20, s.bytes / 64), kPage); p.got = std::vector<std::atomic<int>>((s.bytes + step - 1) / step); p.turn = ahead_;
+        for (size_t i = 0; i < p.got.size(); i++) io_.read(direct_, p.p + i * step, std::min(step, s.bytes - i * step), s.off + i * step, &p.got[i], 1, 2);
+        stats.bytes_read += s.bytes;
+    }
+    io_.flush();
+}
+void WeightStore::restart(int64_t turn) { for (auto& p : place_) { settle(p); p.turn = -1; } ahead_ = turn_ = turn; in_use_ = false; read_ahead(); }
+void WeightStore::use(int layer) {
+    const int64_t k = (int64_t)stream_.size(); if (!k) return;
+    if (in_use_) { turn_++; in_use_ = false; read_ahead(); }  // the layer before this one is finished
+    int64_t i = 0; while (i < k && stream_[i].layer != layer) i++;
+    if (i == k) return;
+    if (turn_ % k != i) restart((turn_ / k + 1) * k + i);  // a pass was broken off
+    auto& p = place_[stream_[i].place]; settle(p); in_use_ = true;
+    for (auto& g : p.got) if (g.load() != 1) { restart(turn_); throw std::runtime_error("reading weights from disk failed"); }
+}
 
 uint64_t WeightStore::loaded_bytes(int l) const {
     uint64_t n = 0; if (native_books_) return dir.expert_size(l);
     for (auto& p : dir.experts[l].part) n += align_up(qmat_bytes(expanded(p.fmt), p.rows, p.nc), 64);
     return std::max(align_up(n, kPage), dir.expert_size(l));
 }
-void WeightStore::init_cache(uint64_t ram) {
-    const int layers = (int)dir.experts.size(); pools_.clear(); pool_of_.clear(); if (!layers) return;
+// The least that lets a small batch of tokens run without evicting what it still needs.
+static int least_slots(int layer, int main) { return layer < main ? 96 : 32; }
+uint64_t WeightStore::least_cache(int layers) const {
+    std::map<uint64_t, int> n; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) { int& x = n[loaded_bytes(l)]; x = std::max(x, std::min(per_layer_, least_slots(l, (int)dir.i("layers")))); }
+    uint64_t sum = 0; for (auto& [b, c] : n) sum += b * c;
+    return sum;
+}
+void WeightStore::init_cache(uint64_t ram, int layers) {
+    layers = std::min(layers, (int)dir.experts.size()); if (!layers) return;
     std::vector<int> users, need;
     for (int l = 0; l < layers; l++) {
         if (!dir.experts[l].part[0].nc) { pool_of_.push_back(-1); continue; }  // a layer without experts
         const uint64_t b = loaded_bytes(l); size_t i = 0; while (i < pools_.size() && pools_[i].bytes != b) i++;
         if (i == pools_.size()) { pools_.push_back({b, 0, 0}); users.push_back(0); need.push_back(0); }
-        pool_of_.push_back((int)i); users[i]++; need[i] = std::max(need[i], l < dir.i("layers") ? per_layer_ + 64 : 32);
+        pool_of_.push_back((int)i); users[i]++; need[i] = std::max(need[i], std::min(per_layer_, least_slots(l, (int)dir.i("layers"))));
     }
-    // A layer may need all its experts at once; the draft layer only ever runs one token. What is left is shared in proportion to the bytes each size stands for.
-    uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = std::min(need[i], users[i] * per_layer_); least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
+    // What is left after the least is shared in proportion to the bytes each size stands for.
+    uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = need[i]; least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
     if (ram < least) throw std::runtime_error("the RAM budget is too small: it must leave at least " + std::to_string(least / 1000000) + " MB for experts");
     uint64_t left = ram - least, total = 0; nslots_ = 0;
     for (size_t i = 0; i < pools_.size(); i++) {
@@ -65,6 +120,8 @@ QMat WeightStore::mat(const std::string& n) const {
 const float* WeightStore::vec(const std::string& n) const {
     auto it = vec_.find(n); if (it == vec_.end()) throw std::runtime_error("missing vector " + n); return reinterpret_cast<const float*>(it->second);
 }
+
+std::vector<float> WeightStore::read_vec(const std::string& n) const { const auto& v = dir.vecs.at(n); std::vector<float> x(v.n); buffered_.read_at(x.data(), v.n * 4, v.off); return x; }
 
 void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
     auto& E = dir.experts[layer]; QMat* q[3] = {&s.e.gate, &s.e.up, &s.e.down}; size_t o = 0;
