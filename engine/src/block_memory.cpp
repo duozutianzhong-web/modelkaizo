@@ -190,6 +190,15 @@ void BlockModel::gather(BlockState& s, int al, int64_t P, int n, const std::vect
         store.unpin(al, need.data(), (int)need.size()); t0 = t1;
     }
 }
+void BlockModel::gather_guess(BlockState& s, int al, int i, const int8_t* qi, const float* qs, const uint8_t* own, const uint16_t* own_scale, const Look& f) {
+    static thread_local std::vector<const int8_t*> at; if (at.size() < s.pos.size()) at.resize(s.pos.size());
+    auto& store = *s.kv; const int64_t N = s.mem_len; const uint16_t* ks = s.attn[al].scale.as<uint16_t>(); std::vector<Seen> z;
+    std::vector<std::vector<int>> picked(1); select(s, al, N + i, qi, qs, 1, picked, N / 4); auto& pick = picked[0]; const size_t complete = pick.size(); if (N % 4) pick.push_back(s.slots[N / 4]);
+    const bool wait = store.start(al, pick.data(), (int)pick.size(), at.data());
+    for (size_t b = 0; b < pick.size(); b++) for (int j = 0; j < (b < complete ? 4 : int(N % 4)); j++) z.push_back({at[pick[b]], ks + size_t(pick[b]) * 16, int64_t(s.pos[pick[b]]) * 4 + j, j, pick[b], wait && store.late(al, pick[b])});
+    for (int j = 0; j <= i; j++) z.push_back({(const int8_t*)own + size_t(j / 4) * KvStore::kBlock, own_scale + j / 4 * 16, N + j, j & 3, -1, false});
+    look(0, z, f, scratch(S_THREAD, size_t(f.heads) * seen_max()), wait ? &store : nullptr, al); store.unpin(al, pick.data(), (int)pick.size());
+}
 // One token on all threads. Blocks still to be read from disk (late) come last, each as soon as it is there.
 void BlockModel::look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al) {
     const int m = (int)z.size(); std::vector<int> late; if (reading) for (int i = 0; i < m; i++) if (z[i].late) late.push_back(i);

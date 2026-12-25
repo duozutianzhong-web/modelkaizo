@@ -196,14 +196,24 @@ static void half_scores(const float* q, size_t ldq, int nq, int dim, const uint1
         }
     }
 }
-static void half_mix(const float* p, size_t ldp, int nq, const uint16_t* v, int nv, int dim, float* out, size_t ldo) {
+static void half_mix(const float* p, size_t ldp, int nq, const uint16_t* const* v, int nv, int dim, float* out, size_t ldo) {
     alignas(64) float t[8 * 1024];
     for (int b = 0; b < nv; b += 8) {
-        for (int i = 0; i < 8 * dim; i += V::W) V::half(v + size_t(b) * dim + i).store(t + i);
+        for (int l = 0; l < 8; l++) for (int i = 0; i < dim; i += V::W) V::half(v[b + l] + i).store(t + l * dim + i);
         for (int h = 0; h < nq; h++) {
             V w[8]; for (int l = 0; l < 8; l++) w[l] = V::set(p[h * ldp + b + l]); float* o = out + h * ldo;
             for (int i = 0; i < dim; i += V::W) { V s = V::load(o + i); for (int l = 0; l < 8; l++) s = fma(w[l], V::load(t + l * dim + i), s); s.store(o + i); }
         }
+    }
+}
+static void weighted_sum(const float* x, const float* w, int m, int n, float* out) {
+    for (int i = 0; i < n; i += V::W) { V s = V::load(x + i) * V::set(w[0]); for (int h = 1; h < m; h++) s = fma(V::set(w[h]), V::load(x + size_t(h) * n + i), s); s.store(out + i); }
+}
+static void join_streams(float* x, const float* y, const float* w, const float* comb, int n) {
+    V c[4][4], p[4]; for (int d = 0; d < 4; d++) { p[d] = V::set(w[d]); for (int s = 0; s < 4; s++) c[d][s] = V::set(comb[4 * s + d]); }
+    for (int i = 0; i < n; i += V::W) {
+        V a[4]; for (int s = 0; s < 4; s++) a[s] = V::load(x + size_t(s) * n + i);
+        const V b = V::load(y + i); for (int d = 0; d < 4; d++) { V o = p[d] * b; for (int s = 0; s < 4; s++) o = fma(c[d][s], a[s], o); o.store(x + size_t(d) * n + i); }
     }
 }
 static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale, int32_t* sum16) {
@@ -225,4 +235,4 @@ static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale
 
 #define MK_FLOAT_KERNELS MK_NS::rms_norm, MK_NS::l2_norm, MK_NS::silu, MK_NS::silu_mul, MK_NS::sigmoid_mul, MK_NS::softmax, \
     MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::gdn_fold, MK_NS::kda, MK_NS::kda_fold, MK_NS::kda_decay, MK_NS::silu_mul_clamped, MK_NS::rope_angles, MK_NS::kv_scores, MK_NS::kv_accum, \
-    MK_NS::gelu_mul, MK_NS::to_half, MK_NS::half_scores, MK_NS::half_mix
+    MK_NS::gelu_mul, MK_NS::to_half, MK_NS::half_scores, MK_NS::half_mix, MK_NS::weighted_sum, MK_NS::join_streams

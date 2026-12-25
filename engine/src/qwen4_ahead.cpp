@@ -37,9 +37,8 @@ void Qwen4::ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float
 bool Qwen4::guess(State& base, int i, int token, Guess& g) {
     auto& s = static_cast<Qwen4State&>(base);
     if (!s.ahead || !s.ahead->ready || !s.fresh.empty() || i >= kUndo) return false;
-    auto& A = *s.ahead; const int il = c.layers, al = attn_index_[il]; const Layer& L = L_[il]; auto& a = s.attn[al]; auto& store = *s.kv;
-    const int D = c.dim, H = c.heads, G = c.kv_heads, hd = c.head_dim, xh = c.ix_heads, xd = c.ix_dim; const int64_t N = s.mem_len, P = N + i;
-    static thread_local std::vector<const int8_t*> at; if (at.size() < s.pos.size()) at.resize(s.pos.size());
+    auto& A = *s.ahead; const int il = c.layers, al = attn_index_[il]; const Layer& L = L_[il]; 
+    const int D = c.dim, H = c.heads, G = c.kv_heads, hd = c.head_dim, xh = c.ix_heads, xd = c.ix_dim; const int64_t P = s.mem_len + i;
     std::vector<float> cur(D), y(D), inj(c.streams), q(size_t(H) * 2 * hd), k(size_t(G) * hd), v(size_t(G) * hd), iq(size_t(xh) * xd), o(size_t(H) * hd); float* res = A.res.as<float>();
     ahead_input(&token, 1, [&](int) { return i ? res : A.h.as<float>(); }, res);
     mix(L.attn_mix, res, 1, cur.data(), inj.data()); quantize_all(cur.data(), D, 1, D, S_Q);
@@ -48,11 +47,7 @@ bool Qwen4::guess(State& base, int i, int token, Guess& g) {
     int8_t* d = (int8_t*)A.kv.p + size_t(i / 4) * KvStore::kBlock; uint16_t* sc = A.scale + i / 4 * 16; const int r = i & 3; alignas(64) float nk[256];
     for (int j = 0; j < G; j++) { K.rms_norm(&k[size_t(j) * hd], L.kn, hd, c.eps, nk); sc[r * 2 + j] = quantize8(nk, hd, d + (r * 2 + j) * 256); sc[8 + r * 2 + j] = quantize8(&v[size_t(j) * hd], hd, d + 2048 + (r * 2 + j) * 256); }
     std::vector<int8_t> qi; std::vector<float> qs, qh(size_t(H) * hd); index_queries(iq.data(), L, P, 1, qi, qs); query(L, P, q.data(), qh.data());
-    std::vector<std::vector<int>> picked(1); select(s, al, P, qi.data(), qs.data(), 1, picked, N / 4); auto& pick = picked[0]; const size_t complete = pick.size(); if (N % 4) pick.push_back(s.slots[N / 4]);
-    const bool wait = store.start(al, pick.data(), (int)pick.size(), at.data()); std::vector<Seen> z; const uint16_t* ks = a.scale.as<uint16_t>();
-    for (size_t b = 0; b < pick.size(); b++) for (int j = 0; j < (b < complete ? 4 : int(N % 4)); j++) z.push_back({at[pick[b]], ks + size_t(pick[b]) * 16, int64_t(s.pos[pick[b]]) * 4 + j, j, pick[b], wait && store.late(al, pick[b])});
-    for (int j = 0; j <= i; j++) z.push_back({(int8_t*)A.kv.p + size_t(j / 4) * KvStore::kBlock, A.scale + j / 4 * 16, N + j, j & 3, -1, false});
-    look(0, z, looker(qh.data(), o.data()), scratch(S_THREAD, size_t(H) * seen_max()), wait ? &store : nullptr, al); store.unpin(al, pick.data(), (int)pick.size());
+    gather_guess(s, al, i, qi.data(), qs.data(), A.kv.p, A.scale, looker(qh.data(), o.data()));
     for (int h = 0; h < H; h++) K.sigmoid_mul(&o[size_t(h) * hd], &q[size_t(2 * h + 1) * hd], hd);
     mm(L.o, o.data(), o.size(), 1, y.data(), D); add_streams(res, y.data(), inj.data(), 1);
     mix(L.ffn_mix, res, 1, cur.data(), inj.data()); moe(rule_, L.moe, il, cur.data(), 1, y.data()); add_streams(res, y.data(), inj.data(), 1);

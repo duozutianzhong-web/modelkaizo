@@ -36,7 +36,7 @@ protected:
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from
     // scores: attention scores of heads x tokens [a, e) into p[head * seen_max() + token]; mix: softmax and weighted sum for heads [h0, h0 + nh)
     struct Look { int heads; std::function<void(int t, const Seen* z, int a, int e, float* p, bool skip_late)> scores; std::function<void(int t, const Seen* z, int m, float* p, int h0, int nh)> mix; };
-    int seen_max() const { return ix_.top * 4 + 3 + kUndo; }
+    int seen_max() const { return (int)align_up(ix_.top * 4 + 3 + kUndo, 16); }
     virtual void place(float* /*key*/, int64_t /*block*/) const {}  // adapts an index key to the block's position
     uint64_t block_bytes(int layers) const;
     void init_blocks(BlockState& s, int layers, const std::string& kv_path) const;
@@ -47,6 +47,8 @@ protected:
     // Picks the best blocks for each of n tokens. Queries are given in 8 bits, [token][head][dim], with a factor per head.
     void select(BlockState& s, int al, int64_t P, const int8_t* qi, const float* qs, int n, std::vector<std::vector<int>>& out, int64_t limit = INT64_MAX);
     void gather(BlockState& s, int al, int64_t P, int n, const std::vector<std::vector<int>>& picked, const std::vector<int8_t*>& fresh, const int8_t** at, const Look& f);
+    // The same for the i-th guess, which also sees the guesses before it: their data and scales are laid out like stored blocks.
+    void gather_guess(BlockState& s, int al, int i, const int8_t* qi, const float* qs, const uint8_t* own, const uint16_t* own_scale, const Look& f);
     void look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al);
     void rebuild_index(BlockState& s);
     virtual void settle_all(State&) {}  // stretch(): the rest of the state just carries on

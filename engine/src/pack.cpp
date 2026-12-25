@@ -77,7 +77,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
         std::string s = k.substr(arch.size() + 1);
-        if (!v.ai.empty()) d.ints[s] = v.ai; else if (!v.s.empty()) d.texts[s] = v.s; else if (v.af.empty() && v.as.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
+        if (!v.ai.empty()) d.ints[s] = v.ai; else if (!v.s.empty()) d.texts[s] = v.s; else if (!v.af.empty()) for (size_t i = 0; i < v.af.size(); i++) d.reals[s + "." + std::to_string(i)] = v.af[i]; else if (v.af.empty() && v.as.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
     }
     d.tokens = g.meta("tokenizer.ggml.tokens").as; if (g.has("tokenizer.ggml.token_type")) d.token_types = g.meta("tokenizer.ggml.token_type").ai;
     if (g.has("tokenizer.ggml.merges")) d.merges = g.meta("tokenizer.ggml.merges").as;
@@ -109,8 +109,8 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
     };
 
-    // Only the first implementation makes use of the extra look-ahead layers at the end.
-    auto extra = [&](const std::string& n) { return arch != "qwen4exp" && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
+    const bool ahead = arch == "qwen4exp" || arch == "glm5-next";  // these make use of the extra look-ahead layers at the end
+    auto extra = [&](const std::string& n) { return !ahead && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
     auto add_mat = [&](const std::string& name, const GTensor& t) {
         PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
         pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
@@ -129,7 +129,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
             for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
             pos += t.bytes(); continue;
         }
-        const bool small = t.ne.size() == 1 || name.find("conv1d") != std::string::npos;
+        const bool small = t.ne.size() == 1 || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
         if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
         add_mat(name, t);
     }
@@ -137,7 +137,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
     const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
-    const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : arch == "qwen4exp" ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
+    const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
     for (int l = 0; l < all; l++) {
         if (!g.find("blk." + std::to_string(l) + "." + parts[0] + ".weight")) continue;  // a layer without experts
         const GTensor* t[3]; uint64_t sz = 0; auto& E = d.experts[l];

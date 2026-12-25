@@ -165,7 +165,7 @@ void Transformer::look(const TransformerState& s, int il, int64_t P, const float
                 std::fill(r, r + lo, 0.0f); std::fill(r + hi, r + w, 0.0f); K.softmax(r + lo, int(hi - lo));
             }
             std::memset(out, 0, size_t(m) * vd * 4);
-            for (int64_t a = A; a < E8;) { const int64_t sl = a % ring, c = std::min(E8 - a, ring - sl); K.half_mix(p + (a - A), w, m, vr + (g * ring + sl) * vd, (int)c, vd, out, vd); a += c; }
+            for (int64_t a = A; a < E8; a += 8) { const uint16_t* row[8]; for (int l = 0; l < 8; l++) row[l] = vr + (g * ring + (a + l) % ring) * vd; K.half_mix(p + (a - A), w, m, row, 8, vd, out, vd); }
             for (int t = t0; t < t1; t++) std::memcpy(o + (size_t(t) * H + size_t(g) * R) * vd, out + size_t(t - t0) * R * vd, size_t(R) * vd * 4);
         }
     });

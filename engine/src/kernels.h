@@ -71,7 +71,9 @@ struct Kernels {
     // Attention over keys and values kept as half floats, one row of `dim` (a multiple of 16, at most 1024) per token.
     void (*to_half)(const float* x, uint16_t* h, int n);
     void (*half_scores)(const float* q, size_t ldq, int nq, int dim, const uint16_t* k, int nk, float* out, size_t ldo);  // out[h][t] = q_h . k_t
-    void (*half_mix)(const float* p, size_t ldp, int nq, const uint16_t* v, int nv, int dim, float* out, size_t ldo);     // out[h] += sum_t p[h][t] v_t; nv: a multiple of 8
+    void (*half_mix)(const float* p, size_t ldp, int nq, const uint16_t* const* v, int nv, int dim, float* out, size_t ldo);     // out[h] += sum_t p[h][t] v[t]; nv: a multiple of 8
+    void (*weighted_sum)(const float* x, const float* w, int m, int n, float* out);  // out = sum_h w[h] * x[h][0..n)
+    void (*join_streams)(float* x, const float* y, const float* w, const float* comb, int n);  // 4 streams: x[d] = w[d] * y + sum_s comb[4s + d] * x[s]
     // keys: groups of 16 interleaved 128-dim keys stored with an offset of 128. score = ks * sum_h max(0, q_h . k) * qs_h
     void (*index_scan)(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out);
     int (*filter)(const float* x, int n, float above, int* idx);  // indices with x > above, ascending
