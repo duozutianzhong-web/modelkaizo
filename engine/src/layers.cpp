@@ -41,7 +41,7 @@ void Model::quantize_all(const float* x, size_t xs, int n, int nc, int id, int p
 }
 void Model::mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os) {
     const int g = m.groups(), grain = std::max(1, g / (pool.size() * 4));
-    pool.dynamic(g, grain, [&](int a, int e) { K.matmul(m, in, n, out + size_t(a) * kRows, os, a, e); });
+    pool.spread(g, grain, [&](int a, int e, int next) { QMat part = m; part.next = next; K.matmul(part, in, n, out + size_t(a) * kRows, os, a, e); });
 }
 void Model::mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os) {
     if (m.fmt == Fmt::BF || m.fmt == Fmt::FF) { if ((int)qin_.size() < n) qin_.resize(n); for (int i = 0; i < n; i++) qin_[i].x = x + i * xs; }
