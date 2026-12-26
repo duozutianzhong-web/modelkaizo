@@ -39,6 +39,7 @@ struct KdaHead {
     float* tmp;                    // [4n + kGroup][d]
 };
 
+constexpr int kMost = 60;  // inputs a matrix product takes on at a time: the weights are unpacked once for all of them
 constexpr int kIndexHeads = 32;  // most query heads index_scan takes
 
 struct Kernels {

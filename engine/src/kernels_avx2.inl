@@ -492,7 +492,6 @@ template <int R> static void apply_any(const Shape& S, const Panel& P, const Til
     else S.sums == 2 ? apply_all<R, false, 2>(P, t, n, s, f, sa, sm) : apply_all<R, false, 1>(P, t, n, s, f, sa, sm);
 #endif
 }
-constexpr int kMost = 60;  // inputs at a time
 static thread_local Tile tile[kMost / kTile];
 static thread_local Lines lines;
 static void prepare(const Shape& S, int nc, const QInput* in, int k, int each) {
@@ -514,7 +513,7 @@ template <int M, bool BF16> FLATTEN static void apply_floats(const float* w, con
     EACH { for (int u = 0; u < U; u++) sum[i][u] = acc[i][u]; }
 }
 template <bool BF16> static void several_floats(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
-    constexpr int kMost = 60, kCols = 128, kStep = BF16 ? 3 : 6; alignas(64) float w[kCols * 8]; constexpr size_t per = BF16 ? 2 : 4;
+    constexpr int kCols = 128, kStep = BF16 ? 3 : 6; alignas(64) float w[kCols * 8]; constexpr size_t per = BF16 ? 2 : 4;
     for (int from = 0; from < n; from += kMost) for (int gi = g0; gi < g1; gi++) for (int o = 0; o < 16; o += 8) {
         const int k = std::min(kMost, n - from); const uint8_t* g = m.data + L.stride * gi + o * per; __m256 sum[kMost][4]; for (int i = 0; i < k; i++) for (auto& a : sum[i]) a = _mm256_setzero_ps();
         for (int c0 = 0; c0 < m.nc; c0 += kCols) {

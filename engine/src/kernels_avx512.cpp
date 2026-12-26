@@ -421,7 +421,7 @@ template <int M, bool BF16> static void apply_floats(const float* w, const QInpu
     EACH for (int u = 0; u < U; u++) sum[i][u] = acc[i][u];
 }
 template <bool BF16> static void several_floats(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
-    constexpr int kMost = 60, kCols = 128; alignas(64) float w[kCols * 16]; constexpr size_t per = BF16 ? 32 : 64;
+    constexpr int kCols = 128; alignas(64) float w[kCols * 16]; constexpr size_t per = BF16 ? 32 : 64;
     for (int from = 0; from < n; from += kMost) {
         const int k = std::min(kMost, n - from);
         for (int gi = g0; gi < g1; gi++) {
@@ -441,7 +441,7 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
     }
 }
 static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
-    constexpr int kMost = 60; const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
+    const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
     static thread_local Lines lines; lines.set(L, m.nc / kSuper);
     const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
     for (int from = 0; from < n; from += kMost) {
