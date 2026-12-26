@@ -3,7 +3,7 @@
 # (expected.json), on every instruction set this machine has, each with another number of threads, and runs the engine's self-test on
 # each and damages its files. Then chats beyond the memory's capacity, with a restart and a file that was cut off, and with listeners
 # that come and go. PART/PARTS, like 2/3: only the second third of the models.
-import json, os, random, socket, struct, sys, tempfile, threading, time
+import json, os, random, socket, struct, subprocess, sys, tempfile, threading, time
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
 program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); part, parts = map(int, (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/')); bad = 0
@@ -74,6 +74,29 @@ def chat(arch, pack, folder):
         for _ in range(9):
             if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
         part = [[last(i).get(k) for k in ('think', 'thoughts', 'hurried', 'text', 'tokens', 'more')] for i in ('1-7', '1-8')]; return line(arch, 'chat', part[0] == part[1], f'a reply that was stopped and went on differs: {part}')
+def search(arch, pack, folder):  # what leaves the machine: a stand-in for curl, the only program that can be found, notes it, answers twice and then refuses
+    os.makedirs(folder); curl, sent = os.path.join(folder, 'curl'), os.path.join(folder, 'sent')
+    good = json.dumps({'result': {'structuredContent': {'results': [{'url': 'https://a.example/', 'title': 'A', 'excerpts': ['The price is 12 dollars.']}]}}}) + '\n200 '
+    open(curl, 'w', encoding='utf-8').write(f'#!{sys.executable}\nimport os, sys\ngood = not os.path.exists({sent!r}) or open({sent!r}).read().count("\\0") < 2; open({sent!r}, "a").write(sys.stdin.read() + "\\0"); sys.stdout.write({good!r} if good else "{{}}\\n429 7200")\n'); os.chmod(curl, 0o755)
+    with Server(program, pack, os.path.join(folder, 'chats'), '--ctx', '1024', '--search', 'https://127.0.0.1:9/', env={'PATH': folder}) as s:
+        def ask(id=''): e = s.say(id, 'What is the latest price of zebra4711 today?', max_tokens=400, search=True); return e, s.get('/api/chats/' + e.id)['messages'][-1]
+        def noted(): return open(sent, encoding='utf-8', errors='replace').read() if os.path.exists(sent) else ''
+        e, a = ask(); asked = noted()
+        if 'web_search' not in asked or not a.get('sources'): return line(arch, 'search', False, f'nothing was searched for: {e.events} {a}')
+        if 'zebra4711' in asked: return line(arch, 'search', False, f'the question itself was sent: {asked}')
+        _, b = ask(e.id)
+        if noted().count('\0') != 2 or b.get('sources') != a['sources']: return line(arch, 'search', False, f'a page that is found again gets another number: {a} {b}')
+        for _ in range(2):
+            e, a = ask(); told = [x['message'] for x in e.all('search_failed')]
+            if not told or '約2時間' not in told[-1] or a.get('trouble') != told[-1] or ('記憶だけ' in told[-1]) != bool(a['text'] and not a['text'].endswith('Please ask again in other words.')): return line(arch, 'search', False, f'a refusal is not told: {e.events} {a}')
+        return line(arch, 'search', noted().count('\0') <= 3, 'a service that refuses is asked again')
+def in_parts(arch, pack, d):  # a model that comes in two files, in any order, is the same model; and one with a setting that is not followed is refused
+    def made(x): f = os.path.join(d, f'part-{x}.gguf'); subprocess.run([sys.executable, os.path.join(here, 'make_tiny.py'), arch, f, x], check=True); return f
+    main, ahead, odd = made('main'), made('ahead'), made('no-tail'); whole, two = open(pack, 'rb').read(), os.path.join(d, 'two.mkp')
+    for files in ((main, ahead), (ahead, main)):
+        code, text = run(program, 'pack', two, *files)
+        if code or open(two, 'rb').read() != whole: return line(arch, 'parts', False, f'not the same model\n{text}')
+    code, text = run(program, 'pack', os.path.join(d, 'odd.mkp'), odd); return line(arch, 'parts', code == 1 and 'latest tokens' in text, f'not refused\n{text}')
 sys.stdout.reconfigure(errors='backslashreplace')
 with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True) as d:  # names in any language must work
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); models = list(known['models'].items())[part - 1::parts]; work = []
@@ -81,6 +104,8 @@ with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
         work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
         if arch in ('qwen4exp', 'glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
+        if arch == 'glm5-next': work.append((arch, 'parts', lambda a=arch, p=pack: in_parts(a, p, d)))
+        if arch == 'llama' and os.name != 'nt': work.append((arch, 'search', lambda a=arch, p=pack: search(a, p, os.path.join(d, 'search'))))  # Windows takes curl from its own folder only
     for r in at_once([lambda w=w: attempt(*w) for w in work]):
         if r: bad += not r[0]; print(r[1], flush=True)
 sys.exit(bad != 0)

@@ -54,6 +54,7 @@ public:
     std::vector<std::unique_ptr<File>> files;
     std::map<std::string, GValue> kv;
     std::map<std::string, GTensor> tensors;
+    int64_t extra = 0;  // how many of them come from files for look-ahead layers alone
 };
 
 float half_to_float(uint16_t h);

@@ -83,7 +83,7 @@ std::function<void()> Model::expect(const MoeRule& R, const MoeLayer& L, int il,
     // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed.
     constexpr float kClear = 1.3f;
     const int E = R.experts, T = R.top_k, RS = L.router.nr; if (T >= E) return [] {};
-    float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, R.dim, n, rl, RS);
+    float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, R.router_dim ? R.router_dim : R.dim, n, rl, RS);
     return [=, this, &R, &L] {
         std::vector<float> lead(E, 0.0f); std::vector<int> ids; std::vector<std::pair<float, int>> p(E);
         for (int t = 0; t < n; t++) {
@@ -125,51 +125,62 @@ private:
 };
 void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
-    auto act = [&](float* g, float* u, int m) {
+    auto act = [&](float* g, float* u, int m, Limits l) {
+        if (R.square) { for (int i = 0; i < m; i++) { const float a = std::max(u[i], 0.0f); g[i] = a * a; } return; }
+        if (l.up > 0) for (int i = 0; i < m; i++) { g[i] = std::min(g[i], l.gate); u[i] = std::clamp(u[i], -l.up, l.up); }
+        if (R.situ > 0) {  // b tanh(g / b) sigmoid(g) * c tanh(u / c), where b tanh(x / b) = 2 b sigmoid(2 x / b) - b
+            float a[64], s[64], t[64];
+            for (int i = 0; i < m; i += 64) {
+                const int w = (int)align_up(std::min(64, m - i), 16); auto bounded = [&](const float* x, float b, float* to) { for (int j = 0; j < w; j++) a[j] = 2 * x[j] / b, to[j] = 2 * b; K.sigmoid_mul(to, a, w); for (int j = 0; j < w; j++) to[j] -= b; };
+                bounded(g + i, R.situ, s); K.sigmoid_mul(s, g + i, w); bounded(u + i, R.situ_up, t); for (int j = 0; j < w; j++) g[i + j] = s[j] * t[j];
+            }
+            return;
+        }
         if (R.shifted) { for (int i = 0; i < m; i++) { const float a = std::min(g[i], R.clamp), b = std::clamp(u[i], -R.clamp, R.clamp) + 1.0f; g[i] = a * b; u[i] = 1.702f * a; } K.sigmoid_mul(g, u, m); return; }
         R.clamp > 0 ? K.silu_mul_clamped(g, u, R.clamp, m) : R.gelu ? K.gelu_mul(g, u, m) : K.silu_mul(g, u, m);
     };
     float* rl = scratch(S_ROUTER, size_t(n) * RS); const int DP = (int)align_up(D, kSuper), FP = (int)align_up(F, kSuper); const Inputs in = places(x, D, n, DP, DP - D, S_QMOE);  // for the router and the experts
-    const Inputs own = router_x ? places(L.router, router_x, D, n, S_Q) : Inputs{};
+    const Inputs own = router_x ? places(L.router, router_x, R.router_dim ? R.router_dim : D, n, S_Q) : Inputs{};
     std::vector<int> pick(size_t(n) * T); std::vector<float> wt(size_t(n) * T);
     pool.steps(nullptr, filling(in), filling(own), products(router_x ? own : in, Product{&L.router, rl, size_t(RS)}), pool.step(n, n, [&](int a, int e) { for (int t = a; t < e; t++) {
         float* p = rl + size_t(t) * RS; if (L.tilt) for (int i = 0; i < E; i++) p[i] += L.tilt[i]; if (R.sigmoid) for (int i = 0; i < E; i++) p[i] = sigmoid(p[i]); else K.softmax(p, E);
-        if (L.bias) for (int i = 0; i < E; i++) p[i] += L.bias[i];  // the bias only affects the choice
         int* id = &pick[size_t(t) * T]; float* w = &wt[size_t(t) * T]; int m = 0;
         for (int i = 0; i < E; i++) {
-            if (m == T && p[i] <= w[T - 1]) continue;
-            int j = m < T ? m++ : T - 1; for (; j > 0 && w[j - 1] < p[i]; j--) { w[j] = w[j - 1]; id[j] = id[j - 1]; }
-            w[j] = p[i]; id[j] = i;
+            const float v = L.bias ? p[i] + L.bias[i] : p[i]; if (m == T && v <= w[T - 1]) continue;
+            int j = m < T ? m++ : T - 1; for (; j > 0 && w[j - 1] < v; j--) { w[j] = w[j - 1]; id[j] = id[j - 1]; }
+            w[j] = v; id[j] = i;
         }
-        if (L.bias) for (int j = 0; j < T; j++) w[j] -= L.bias[id[j]];
+        if (L.bias) for (int j = 0; j < T; j++) w[j] = p[id[j]];  // the bias only affects the choice, and may be so large that p cannot be had back from the sum
         float s = 0; for (int j = 0; j < T; j++) s += w[j];
         for (int j = 0; j < T; j++) w[j] = (R.normalize ? w[j] / s : w[j]) * R.scale * (L.factor ? L.factor[id[j]] : 1.0f);
     } }));
     std::vector<std::vector<int>> by(E); std::vector<int> ids; for (int i = 0; i < n * T; i++) by[pick[i]].push_back(i);  // token * T + rank
     for (int i = 0; i < E; i++) if (!by[i].empty()) ids.push_back(i);
     const std::vector<int> order = ids; std::vector<char> ready(E);
+    // All buffers come first: they may be borrowed from the cache, which must not shrink any more once its room has been shared out.
+    const int H = L.su.nr, m0 = std::min(n, kChunk); scratch(S_EXP, size_t(std::min(n * T, std::max(n, 2048))) * D);
+    const size_t qst = qinput_bytes(FP), per = size_t(16) * (2 * FP + D) + (16 * qst + 3) / 4; float *tb = scratch(S_QEXP, per * pool.size()), *sg = scratch(S_SG, size_t(m0) * H), *su = scratch(S_SU, size_t(m0) * H), *sd = scratch(S_SD, size_t(m0) * D);
+    if (L.shared) scratch(S_Q, size_t(m0) * (qinput_bytes(L.sd.nc) + align_up(L.sd.nc * 4, 64)) / 4);
     // If the cache cannot hold them all at once they take turns, half a cache at a time, with the next half being loaded meanwhile.
     const size_t all = order.size(), room = (size_t)ws->slots_for(il), turn = all <= room ? all : room / 2; size_t asked = 0, freed = 0;
     auto ask = [&](size_t to) { for (to = std::min(to, all); asked < to;) { const size_t m = std::min(turn, all - asked); int* p = ids.data() + asked; ws->acquire(il, p, (int)m); for (size_t i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); asked += m; } };
     auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + freed, int(to - freed)); freed = std::max(freed, to); };
     // With few tokens one parallel region does everything: the first thread asks for the experts while the others start with the shared one.
-    const bool together = n <= 16 && all <= room; scratch(S_EXP, size_t(std::min(n * T, std::max(n, 2048))) * D); if (!together) ask(1);  // the buffer first: later it could only be borrowed around the pinned experts
+    const bool together = n <= 16 && all <= room; if (!together) ask(1);
 
-    const int H = L.sg.nr, m0 = std::min(n, kChunk); float *sg = scratch(S_SG, size_t(m0) * H), *su = scratch(S_SU, size_t(m0) * H), *sd = scratch(S_SD, size_t(m0) * D);
     auto add_shared = [&](int a, int b, int e) { for (int t = b; t < e; t++) {
         const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
         std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? sigmoid(g) : 1.0f, D);
     } };
     if (!L.shared) std::memset(y, 0, size_t(n) * D * 4);
     for (int a = 0; a < n && L.shared && !together; a += kChunk) {
-        const int m = std::min(kChunk, n - a); mm_ready(L.sg, &in.at[a], m, sg, H); mm_ready(L.su, &in.at[a], m, su, H);
-        for (int t = 0; t < m; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H);
+        const int m = std::min(kChunk, n - a); if (L.sg.data) mm_ready(L.sg, &in.at[a], m, sg, H); mm_ready(L.su, &in.at[a], m, su, H);
+        for (int t = 0; t < m; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H, L.shared_limits);
         mm(L.sd, sg, H, m, sd, D);
         pool.split(m, [&](int b, int e) { add_shared(a, b, e); });
     }
     // Experts are added in id order, whatever order they finish in: the result depends neither on timing nor on batching.
     struct Job { int expert, from, count, out; };
-    const size_t qst = qinput_bytes(FP), per = size_t(16) * (2 * FP + D) + (16 * qst + 3) / 4; float* tb = scratch(S_QEXP, per * pool.size());
     std::vector<double> waited(pool.size() * 8); std::atomic<bool> bad{false}; std::exception_ptr error; Products products(K, pool.size());
     for (size_t e0 = 0; e0 < order.size();) {
         std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> row(size_t(n) * T, -1); const size_t end = std::min(all, (e0 / turn + 1) * turn);
@@ -187,7 +198,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
             auto busy = [&] { return next.load(std::memory_order_relaxed) < (int)jobs.size(); };
             if (together && th == 0) start();
             if (!taken.load(std::memory_order_relaxed) && !taken.exchange(true)) {  // the shared expert
-                products.run(th, &L.sg, &L.su, in.at.data(), n, sg, su, H, busy); for (int t = 0; t < n; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H);
+                products.run(th, &L.sg, &L.su, in.at.data(), n, sg, su, H, busy); for (int t = 0; t < n; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H, L.shared_limits);
                 inputs(L.sd, sg, H, n, true); products.run(th, &L.sd, nullptr, qin_.data(), n, sd, nullptr, D, busy); add_shared(0, 0, n); left.fetch_sub(1, std::memory_order_release);
             }
             wait_until([&] { return open.load(std::memory_order_acquire) || (products.help(th), false); });
@@ -198,7 +209,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
                 QInput a[16], b[16]; for (int i = 0; i < m; i++) a[i] = in.at[at[i] / T];
                 products.run(th, &e->gate, &e->up, a, m, g, u, FP, busy);
                 for (int i = 0; i < m; i++) {
-                    float* f = g + i * FP; if (L.gb) { K.add_scaled(f, L.gb + size_t(J.expert) * F, 1, F); K.add_scaled(u + i * FP, L.ub + size_t(J.expert) * F, 1, F); } act(f, u + i * FP, F); std::memset(f + F, 0, size_t(FP - F) * 4);
+                    float* f = g + i * FP; if (L.gb) { K.add_scaled(f, L.gb + size_t(J.expert) * F, 1, F); K.add_scaled(u + i * FP, L.ub + size_t(J.expert) * F, 1, F); } act(f, u + i * FP, F, L.limits); std::memset(f + F, 0, size_t(FP - F) * 4);
                     uint8_t* p = qb + i * qst; auto* q = (int8_t*)p; auto* qp = q + align_up(FP, 64); auto* sc = (float*)(qp + align_up(FP, 64)); auto* sm = (int32_t*)((uint8_t*)sc + align_up(FP / 32 * 4, 64));
                     K.quantize(f, FP, q, qp, sc, sm); b[i] = {f, q, qp, sc, sm};
                 }

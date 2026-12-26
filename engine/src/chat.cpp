@@ -16,6 +16,7 @@
 
 #include "platform.h"
 #include "server.h"
+#include "source_numbers.h"
 #include "recall.h"
 #include "text_find.h"
 
@@ -57,6 +58,8 @@ static std::tm local_day(int& number) {
     number = (l.tm_year + 1900) * 372 + l.tm_mon * 31 + l.tm_mday; return l;
 }
 // What a model that knows no functions is made to begin its reply with; the line it completes is what is searched for.
+static const char* const kUnread = "。この返事は何も調べずに、モデルの記憶だけで書いたものです";
+static const char* const kNoWords = "検索に使う言葉をモデルが自分で書かなかったので、何も送っていません";
 static const char* const kAsk[] = {"Search the web for: ", "ネットで調べる言葉: "};
 static std::string today(const std::tm& l) { char b[64]; static const char* const day[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}; std::snprintf(b, sizeof b, "Today is %s, %04d-%02d-%02d.", day[l.tm_wday], l.tm_year + 1900, l.tm_mon + 1, l.tm_mday); return b; }
 
@@ -242,6 +245,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
         const Json& m = msgs.back(); if (const Json* l = m.find("recalled")) a->tell(Json::object({{"type", "recalled"}, {"texts", *l}}));
         if (const Json* l = m.find("searches")) for (const Json& s : l->a) a->tell(Json::object({{"type", "search"}, {"goal", s}}));
         if (const Json* l = m.find("sources")) a->tell(Json::object({{"type", "sources"}, {"sources", *l}}));
+        if (!m.str("trouble").empty()) a->tell(Json::object({{"type", "search_failed"}, {"message", m.str("trouble")}}));
         for (const char* k : {"think", "text"}) if (!m.str(k).empty()) a->tell(Json::object({{"type", k}, {"delta", m.str(k)}}));
     }
     line_up(); more_.notify_one(); return a;
@@ -406,12 +410,14 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
 
 static int number_of(const Json& source) { return (int)std::clamp(source.num("n"), 0.0, 1e6); }
 static const char* const kOwnWords = "Nothing was searched for, because these are the user's words: choose shorter search words of your own.";
-std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
-    if (c.empty()) { const char* const why = "the call was incomplete"; emit(Json::object({{"type", "search_failed"}, {"message", why}})); return std::string("Error: ") + why + ", nothing was looked up."; }
-    // Only words that the model has made are sent: none of the user's questions word for word, no long piece of one, nor the date alone which a search is made to begin with.
-    int day = 0; const std::string date = letters(as_of(local_day(day), question)), whole = letters(question); std::vector<std::string> written; for (const Json& m : msgs.a) if (m.str("role") == "user") written.push_back(letters(m.str("text")));
-    auto own = [&](const std::string& s) { std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && (whole.size() < 24 || x.find(whole) == std::string::npos) && std::none_of(written.begin(), written.end(), [&](auto& w) { return copied(x, w); }); };
+void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun) {
+    const std::string date = letters(begun); std::vector<std::string> user; for (auto& w : written) user.push_back(letters(w));
+    auto own = [&](const std::string& s) { std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && (user.back().size() < 24 || x.find(user.back()) == std::string::npos) && std::none_of(user.begin(), user.end(), [&](auto& w) { return copied(x, w); }); };
     for (Call& x : c) { std::erase_if(x.queries, [&](auto& q) { return !own(q); }); if (!own(x.goal)) { x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; } }
+}
+std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit) {
+    if (c.empty()) { emit(Json::object({{"type", "search_failed"}, {"message", kNoWords}})); return "Error: the call was incomplete, nothing was looked up."; }
+    int day = 0; std::vector<std::string> written; for (const Json& m : msgs.a) if (m.str("role") == "user") written.push_back(m.str("text")); written.push_back(question); own_words(c, written, as_of(local_day(day), question));
     if (std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" && x.goal.empty(); })) return kOwnWords;
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
@@ -432,14 +438,16 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     }
     doing_.now(Activity::SEARCHING); threads.clear();
     // As much as is read in about twelve seconds.
-    const int most = (int)std::clamp(reading_ * 12, 700.0, 1500.0) / std::max(1, (int)std::min<size_t>(c.size(), 3)); std::string r; Json fresh = Json::array();
+    const int most = (int)std::clamp(reading_ * 12, 700.0, 1500.0) / std::max(1, (int)std::min<size_t>(c.size(), 3)); std::string r; Json fresh = Json::array(); std::string shown; for (const Json& x : steps.a) shown += x.str("result") + "\n";
     for (size_t i = 0; i < c.size(); i++) {
         if (!r.empty()) r += "\n\n";
         if (c.size() > 1) r += "## " + (c[i].goal.empty() ? c[i].name : c[i].goal) + "\n";
-        if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", got[i].error}})); continue; }
+        if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", c[i].name == "web_search" && c[i].goal.empty() ? kNoWords : got[i].error}})); continue; }
         std::string about = question.substr(0, 1500) + "\n" + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;
-        const std::string s = condense(m_.tok, got[i].found, about, most, number + 1); r += s.empty() ? "Nothing was found." : s;
-        for (auto& x : got[i].found) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = x.number; }
+        // A page that was found before keeps its number.
+        for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
+        const bool any = !got[i].found.empty(); const std::string s = condense(m_.tok, got[i].found, about, most, number + 1, shown + r); r += !s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.";
+        for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }
     }
     if (!fresh.a.empty()) emit(Json::object({{"type", "sources"}, {"sources", fresh}}));
     return r;
@@ -464,7 +472,7 @@ Json ChatEngine::answer(Answer& a) {
     int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
     if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
-    const Json* on = opt.find("search"); const bool think = effort > 0, search = web_.on() && (goes_on ? told_ != 0 : on && on->b), ask_first = search && !a.more, tools = !fmt_.tool_a.empty(); const Emit tell = [&](const Json& j) { if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; searches.a.push_back(q.empty() ? s : s + " (" + q + ")"); } emit(j); }; int day = 0; const std::tm date = local_day(day);
+    const Json* on = opt.find("search"); const bool think = effort > 0, search = web_.on() && (goes_on ? told_ != 0 : on && on->b), ask_first = search && !a.more, tools = !fmt_.tool_a.empty(); std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; searches.a.push_back(q.empty() ? s : s + " (" + q + ")"); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     std::vector<int> t = pending_;
     if (!goes_on) {
         const bool fresh = pending_.empty() && !st_->len(); ChatWriter w(m_.tok); w.tokens = pending_;
@@ -491,7 +499,7 @@ Json ChatEngine::answer(Answer& a) {
     }
 
     msgs.a.push_back(question);
-    Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0);
+    Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"), read_n = 0; double read_s = 0, gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
     bool hurried = old.find("hurried"), ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
@@ -508,8 +516,15 @@ Json ChatEngine::answer(Answer& a) {
         if (!recalled.a.empty()) r.set("recalled", recalled);
         if (!sources.a.empty()) r.set("sources", sources);
         if (!searches.a.empty()) r.set("searches", searches);
+        if (!trouble.empty()) r.set("trouble", trouble);
         return r;
     };
+    // Numbers of sources that nobody gave are left out. Without web search every number is just text.
+    SourceNumbers cited([&](int n) {
+        const std::string mark = "[" + std::to_string(n) + "]"; auto of = [&](const Json& m) { if (const Json* l = m.find("sources")) for (const Json& x : l->a) if ((int)x.num("n") == n) return true; return m.str("role") == "user" && words(id, m).find(mark) != std::string::npos; };
+        return std::any_of(sources.a.begin(), sources.a.end(), [&](const Json& x) { return (int)x.num("n") == n; }) || std::any_of(msgs.a.begin(), msgs.a.end(), of);
+    });
+    cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
     const int call_token = search && tools ? m_.tok.special("<tool_call>") : -1; int rounds = 5; std::string begin;  // of a call that the model is made to write
     auto first = [&] { return !tools ? kAsk[in_japanese(text)] : "<tool_call>\n<function=web_search>\n<parameter=goal>\n" + as_of(date, text); }; bool again = false;
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
@@ -526,6 +541,7 @@ Json ChatEngine::answer(Answer& a) {
         std::string batch, rest; bool thinking = goes ? in_thought : ponder && !fmt_.think_on.empty() && !asking, in_head = false; std::string head; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
         auto flush = [&](bool all) {
             if (all) batch += u8.flush();
+            if (!thinking && search) { batch = cited.push(batch); if (all) batch += cited.flush(); }
             std::string& to = thinking ? thought : said; const size_t from = thinking ? thought_at : said_at;
             if (to.size() == from) { batch.erase(0, batch.find_first_not_of(" \n")); if (from && !batch.empty()) batch = "\n\n" + batch; }
             if (batch.empty()) return;
@@ -571,9 +587,9 @@ Json ChatEngine::answer(Answer& a) {
         ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
         steps.a.push_back(step(asked)); const auto c = calls(asked); if (asked.empty() || !natural || stop_ || round > rounds) break;
-        const size_t had = sources.a.size(); std::string found = round < rounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now.";
+        const size_t had = sources.a.size(); std::string found = round < rounds ? look_up(c, text, msgs, steps, sources, tell) : "No more searches are possible. Answer with what is known by now.";
         // A search that was refused because the model has copied its words must not cost the user the search: it is made to try once more, and that does not count.
-        begin.clear(); if (found == kOwnWords && !again) { again = true; rounds++; begin = first(); } else if (found == kOwnWords) emit(Json::object({{"type", "search_failed"}, {"message", "モデルが自分の言葉で検索語を作れませんでした"}}));
+        begin.clear(); if (found == kOwnWords && !again) { again = true; rounds++; begin = first(); } else if (found == kOwnWords) tell(Json::object({{"type", "search_failed"}, {"message", kNoWords}}));
         if (round == rounds - 1) found += "\n\nThis was the last search. Answer now.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
@@ -581,6 +597,7 @@ Json ChatEngine::answer(Answer& a) {
         ChatWriter x(m_.tok); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found)); ponder = begin.empty() && think && !too_long(); x.add(fmt_.answer(ponder)); x.layout(begin); x.flush(); t = std::move(x.tokens);
     }
 
+    if (!trouble.empty() && sources.a.empty() && !said.empty() && !trouble.ends_with(kUnread)) { trouble += kUnread; emit(Json::object({{"type", "search_failed"}, {"message", trouble}})); }
     if (natural && steps.a.size() > 1 && steps.a.back().str("text").empty()) {  // it has only searched, or asked for one more search than there may be
         const std::string s = std::string(said.empty() ? "" : "\n\n") + (in_japanese(text) ? "検索はしましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The web was searched, but no answer was written. Please ask again in other words."); said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
     }

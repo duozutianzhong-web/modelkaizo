@@ -116,8 +116,13 @@ std::vector<std::string> gguf_parts(const std::vector<std::string>& paths) {
     return all;
 }
 
+// A model may come as several files that follow each other, and with one more for its look-ahead layer alone. Which file is
+// which is seen from what is in it, so they can be given in any order.
 Gguf::Gguf(const std::vector<std::string>& paths) {
+    struct Part { std::map<std::string, GValue> kv; std::vector<GTensor> tensors; int rank; };
+    std::vector<Part> all;
     for (auto& p : paths) {
+        Part part;
         files.push_back(std::make_unique<File>());
         files.back()->open(p);
         Reader r(*files.back());
@@ -137,9 +142,9 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
                     if (is_float_type(et)) v.af.push_back(d); else v.ai.push_back(i);
                 }
             } else read_scalar(r, t, v.i, v.f);
-            kv.emplace(key, std::move(v));
+            part.kv.emplace(key, std::move(v));
         }
-        std::vector<GTensor> ts;
+        auto& ts = part.tensors;
         for (uint64_t k = 0; k < nt; k++) {
             GTensor t; t.name = r.str(); t.file = (int)files.size() - 1;
             auto nd = r.get<uint32_t>();
@@ -150,13 +155,27 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             if (t.ne[0] % gtype_info(t.type).block) throw std::runtime_error("bad dimensions of tensor " + t.name);
             ts.push_back(std::move(t));
         }
-        uint64_t al = kv.count("general.alignment") ? (uint64_t)kv["general.alignment"].i : 32;
+        uint64_t al = part.kv.count("general.alignment") ? (uint64_t)part.kv["general.alignment"].i : 32;
         if (!al || al > (1 << 20)) throw std::runtime_error("bad alignment in GGUF header");
         const uint64_t base = align_up(r.pos, al), room = r.size - std::min(r.size, base);
         for (auto& t : ts) {
             if (t.offset > room || t.bytes() > room - t.offset) throw std::runtime_error(p + " is not complete (" + t.name + " lies behind its end): continue its download, or download it again");
-            t.offset += base; tensors[t.name] = t;
+            t.offset += base;
         }
+        // What two files have in common comes from the earlier one: first those with the settings, last those with look-ahead layers
+        // alone. The latter repeat the tables at both ends of the model, often with fewer bits.
+        int first = 1 << 30, ahead = 1 << 30; for (auto& t : ts) if (t.name.rfind("blk.", 0) == 0) { const int l = std::atoi(t.name.c_str() + 4); first = std::min(first, l); if (t.name.find(".nextn.") != std::string::npos) ahead = std::min(ahead, l); }
+        part.rank = ahead < 1 << 30 && first >= ahead ? 2 : !part.kv.count("tokenizer.ggml.tokens");
+        all.push_back(std::move(part));
+    }
+    std::stable_sort(all.begin(), all.end(), [](const Part& a, const Part& b) { return a.rank < b.rank; });
+    for (auto& part : all) {
+        for (auto& [k, v] : part.kv) {
+            auto [at, fresh] = kv.try_emplace(k, v); auto& w = at->second; if (fresh) continue;
+            if (k.size() > 12 && k.ends_with(".block_count")) { if (v.i > w.i) w = v; }  // with the look-ahead layers
+            else if (v.ai.size() > w.ai.size() || v.af.size() > w.af.size()) w = v;       // one value per layer
+        }
+        for (auto& t : part.tensors) if (tensors.try_emplace(t.name, t).second && part.rank == 2) extra++;
     }
 }
 

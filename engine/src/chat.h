@@ -52,6 +52,11 @@ public:
     void work();                       // answers what is asked; never returns
     Json status() const;
     const Activity& activity() const { return doing_; }
+    struct Call { std::string name, goal, page; std::vector<std::string> queries; };
+    static std::vector<Call> calls(const std::string& said);  // what the model asks for
+    // Leaves only words that the model has made: none of what the user has written word for word, the question at hand last, no long piece
+    // of it, nor `begun` alone, the date which a search is made to begin with.
+    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun);
 
 private:
     using Emit = std::function<void(const Json&)>;
@@ -71,10 +76,8 @@ private:
     bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run
     void render(ChatWriter& w, const std::string& id, const Json& messages, size_t from, bool think) const;
     std::string recall(const std::string& text, Json& shown);
-    struct Call { std::string name, goal, page; std::vector<std::string> queries; };
-    static std::vector<Call> calls(const std::string& said);
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit);
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit);
     void learn_need();
     void run(const std::vector<int>& t, float* logits, const Emit& emit);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.

@@ -13,9 +13,10 @@ static double noise(uint64_t seed, uint64_t at, int token) {
 }
 // One draw from candidates sorted best first. The highest sum of logit / temperature and noise wins, which picks every token with
 // exactly its probability. A guess that adds the same noise to slightly different logits mostly finds the same winner.
-static int draw(const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at) {
-    std::vector<double> l; double sum = 0; for (int i = 0; i < std::min(k, (int)top.size()); i++) { l.push_back((top[i].first - top[0].first) / s.temperature); sum += std::exp(l.back()); }
-    double cut = 0, best = 0; int won = 0; for (size_t i = 0; i < l.size() && cut < s.top_p * sum; i++) { cut += std::exp(l[i]); const double v = l[i] + noise(seed, at, top[i].second); if (!i || v > best) { best = v; won = top[i].second; } }
+static int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at) {
+    k = std::min(k, (int)top.size()); std::vector<char> out; strangers(tok, top, k, s.home, out);
+    std::vector<double> l(k); double sum = 0; for (int i = 0; i < k; i++) { l[i] = (top[i].first - top[0].first) / s.temperature; if (!out[i]) sum += std::exp(l[i]); }
+    double cut = 0, best = 0; int won = -1; for (int i = 0; i < k && cut < s.top_p * sum; i++) { if (out[i]) continue; cut += std::exp(l[i]); const double v = l[i] + noise(seed, at, top[i].second); if (won < 0 || v > best) { best = v; won = top[i].second; } }
     return won;
 }
 static bool greedy(const Sampling& s) { return s.temperature <= 0 || s.top_k == 1; }
@@ -24,7 +25,7 @@ static int choices(const Sampling& s) { return std::clamp(s.top_k > 0 ? s.top_k 
 int Decoder::pick(const float* logits) {
     const int k = greedy(sp_) ? 1 : choices(sp_); m_.best(logits, m_.vocab, std::max(k, 16), top_);
     for (int i = 0; i < 16; i++) m_.notice(top_[i].second);
-    return k == 1 ? top_[0].second : draw(top_, k, sp_, seed_, drawn_++);
+    return k == 1 ? top_[0].second : draw(m_.tok, top_, k, sp_, seed_, drawn_++);
 }
 
 Decoder::Decoder(Model& m, const Sampling& s, uint64_t seed) : m_(m), sp_(s), seed_(seed) {}
@@ -74,7 +75,7 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
             if (gain / recent_.size() <= guess_cost_) break;
         }
         if (!m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
-        idle_ = 0; stats.tried++; const int k = greedy(sp_) ? g_.top[0].second : draw(g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get
+        idle_ = 0; stats.tried++; const int k = greedy(sp_) ? g_.top[0].second : draw(m_.tok, g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get
         double p = g_.p; if (!greedy(sp_)) for (auto& c : g_.top) if (c.second == k) p = g_.p * std::exp(double(c.first) - g_.top[0].first);
         const double c = chance(bin(p), p), cost = now_s() - before; guess_cost_ = guess_cost_ > 0 ? 0.9 * guess_cost_ + 0.1 * cost : cost;
         if (recent_.size() < 64) recent_.push_back(c); else recent_[at_++ % 64] = c;
