@@ -94,8 +94,14 @@ def owners(pack, d):  # people side by side: what is not theirs does not exist f
         got = [[m['text'] for m in b.get('/api/chats/' + own)['messages']], s.get('/api/chats/' + own)['messages'][0]['text'], len(s.get('/api/chats')), s.ask('GET', f'/api/chats/{own}/files/{f}')[1].decode()]; check(got == [['mein eigenes', ANSWER], word, 2, word], 'everybody has his own', got); check(send(s, 'x', waits).text == ANSWER, 'his file is still there')
         b.ask('DELETE', '/api/chats/' + own); check(s.ask('GET', '/api/chats/' + own)[0] == 200, 'deleting takes away only what is his')
 
-        enter = lambda who, code, **head: (lambda r: (r[0], json.loads(r[1])))(who.ask('POST', '/api/enter', {'code': code}, head)); made = lambda: json.loads(s.ask('POST', '/api/code', {})[1])['code']; passed = made(); got = [enter(b, passed + 'x'), enter(b, ''), enter(b, passed, **{'X-Relay': '1'}), enter(b, passed)]
+        enter = lambda who, code, **head: (lambda r: (r[0], json.loads(r[1])))(who.ask('POST', '/api/enter', {'code': code}, head)); made = lambda: json.loads(s.ask('POST', '/api/code', {})[1])['code']
+        def slowly():
+            with socket.create_connection(('127.0.0.1', s.port)) as c: c.sendall(f'GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nX-Secret: {b.me}\r\n'.encode()); time.sleep(0.1); c.sendall(b'A: ' + b'b' * 3000 + b'\r\n\r\n'); c.recv(100)
+        passed = made(); got = [enter(b, passed + 'x'), enter(b, ''), enter(b, passed, **{'X-Relay': '1'}), enter(b, passed)]
         check([x[0] for x in got] == [403, 403, 200, 403] and got[2][1] == {'secret': s.me, 'own': False}, 'a code for another device, once', got); check(all(word not in str(x) and s.me not in str(x) for x in got if x[0] != 200), 'a wrong one tells nothing')
+        if os.path.exists('/proc/self/mem'):
+            for what, f in {'asking': lambda: b.get('/api/status'), 'a head in two parts': slowly, 'taking a code': lambda: enter(b, made())}.items():
+                him, b.me = b.me, secrets.token_hex(32); f(); time.sleep(0.3); check(not (n := in_ram(s.p.pid, b.me[20:].encode())), 'no secret as text stays in RAM after ' + what, n); b.me = him
         def command(*a): r = subprocess.run([program, 'code', *a], capture_output=True, encoding='utf-8', env=s.env, timeout=60); return re.search(r'(\S+)/#code=(\w+)', r.stdout)
         check('altes' not in str([s.get('/api/chats'), b.get('/api/chats')]) and s.ask('GET', '/api/chats/7-7')[0] == 404 and os.path.exists(os.path.join(d, '7-7')), 'conversations from before belong to nobody')
         late = command(); name = os.path.join(folder, next(x for x in os.listdir(folder) if x.startswith('code-'))); kind, until = open(name).read().split(); check(3500 < int(until) - time.time() <= 3600, 'a code of the owner lasts an hour'); open(name, 'w').write(f'{kind} {int(time.time()) - 1}\n'); check(enter(b, late[2])[0] == 403 and not os.path.exists(name), 'and then no longer')
@@ -113,6 +119,18 @@ def owners(pack, d):  # people side by side: what is not theirs does not exist f
         s.end(); s.start(); again = re.findall(r'#code=(\w+)', s.words())[-1]; check(json.loads(enter(again)[1]).get('secret') == me['secret'], 'the same after a new start'); kept = os.path.join(s.profile.name, 'modelkaizo', 'secret')
         if os.name != 'nt': check(os.stat(kept).st_mode & 0o77 == 0, 'only he can read it')
         nowhere(s, alone, {me['secret']}, 'alone', {kept} if os.name != 'nt' else set())
+def in_ram(pid, x):  # how often; the first bytes of what was given back are written over at once
+    n = 0
+    with open(f'/proc/{pid}/mem', 'rb', 0) as m:
+        for l in open(f'/proc/{pid}/maps'):
+            where, how = l.split()[:2]; a, e = (int(v, 16) for v in where.split('-')); all = b''
+            if not how.startswith('rw') or '[v' in l: continue
+            try:
+                m.seek(a)
+                while len(all) < e - a and (p := m.read(e - a - len(all))): all += p
+            except OSError: pass
+            n += all.count(x)
+    return n
 def nowhere(s, d, used, what, but=()):  # in no file and nothing that was said
     s.end(); looks = [x for u in used for x in (u.encode(), u.upper().encode(), bytes.fromhex(u))]; files = [os.path.join(r, f) for top in (d, s.profile.name) for r, _, l in os.walk(top) for f in l]; got = [f for f in files if f not in but and any(x in open(f, 'rb').read() for x in looks)]
     check(len(files) > 3 and not got and not any(u in s.words().lower() for u in used), what + ': no secret is written anywhere', got)
