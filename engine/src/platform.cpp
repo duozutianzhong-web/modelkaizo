@@ -77,9 +77,10 @@ void File::create(const std::string& path) {
     h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, false);
     if (!h_) fail("cannot create", path);
 }
-void File::open_rw(const std::string& path) {
-    close(); path_ = path; direct_ = false;
-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, false);
+void File::open_rw(const std::string& path, bool direct) {
+    close(); path_ = path; direct_ = direct;
+    if (direct) h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, true);
+    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, false); }
     if (!h_) fail("cannot open", path);
 }
 void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; port_ = nullptr; }
@@ -156,7 +157,7 @@ void File::create(const std::string& path) {
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd_ < 0) fail("cannot create", path);
 }
-void File::open_rw(const std::string& path) {
+void File::open_rw(const std::string& path, bool) {
     close(); path_ = path; direct_ = false;
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd_ < 0) fail("cannot open", path);

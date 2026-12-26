@@ -19,14 +19,14 @@ int main() {
         File f; f.create(path); f.write_at(want.data(), want.size(), 0); f.sync(); check(f.size() == want.size() && std::filesystem::exists(fs_path(path)), "a file with a Japanese name is written");
     }
     {
-        File one, direct; one.open(path); direct.open(path, true); std::vector<uint8_t> got(want.size()); bool ok = true;
+        File one, direct; one.open(path, kOneWay); direct.open(path, true); std::vector<uint8_t> got(want.size()); bool ok = true;
         for (auto [from, n] : {std::pair<size_t, size_t>{0, want.size()}, {1, 10}, {kPage - 3, 6}, {kPage + 5, 2 * kPage}, {want.size() - 7, 7}}) { one.read_at(got.data(), n, from); ok = ok && !std::memcmp(got.data(), &want[from], n); }
         check(ok, "any part of it can be read");
         Buffer b(6 * kPage); direct.read_at(b.p, b.n, 0); check(!std::memcmp(b.p, want.data(), want.size()), "whole pages can be read past its end");
         ok = false; try { one.read_at(got.data(), 10, want.size() - 5); } catch (const std::runtime_error&) { ok = true; } check(ok, "a read that needs more than there is fails");
     }
     {
-        File w, r; w.open_rw(path); r.open(path, true); std::vector<uint8_t> b(2 * kPage + 1, 9); w.write_at(&b[1], 2 * kPage, 8 * kPage); w.write_at(&b[1], kPage, kPage);
+        File w, r; w.open_rw(path, kOneWay); r.open(path, true); std::vector<uint8_t> b(2 * kPage + 1, 9); w.write_at(&b[1], 2 * kPage, 8 * kPage); w.write_at(&b[1], kPage, kPage);
         Buffer got(kPage); r.read_at(got.p, kPage, kPage); bool ok = !std::memcmp(got.p, &b[1], kPage); r.read_at(got.p, kPage, 9 * kPage); ok = ok && !std::memcmp(got.p, &b[1], kPage);
         r.read_at(got.p, kPage, 7 * kPage); for (size_t i = 0; i < kPage; i++) ok = ok && !got.p[i]; check(ok, "what has been written is read back, gaps as zeros");
     }
