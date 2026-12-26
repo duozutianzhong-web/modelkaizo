@@ -97,6 +97,7 @@ let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); l
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
   if (u == '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return r.end(fs.readFileSync(page)); }
+  if (/^\/(monitor|documents\.js|tunnel\.js)$/.test(u)) { r.writeHead(200, { 'content-type': u == '/monitor' ? 'text/html; charset=utf-8' : 'text/javascript' }); return r.end(fs.readFileSync(require('path').join(page, '..', u == '/monitor' ? 'monitor.html' : u))); }
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
   if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts }); }
@@ -111,6 +112,7 @@ http.createServer(async (q, r) => {
   if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
   if (u == '/api/answer-now') return j({});
+  if (u == '/api/files') return j({ id: '7-' + ++n, name: m.name, kind: 'text', size: m.size, tokens: 9 });
   if (u == '/api/find') return j(Object.values(chats).flatMap(c => { const at = c.messages.findIndex(x => x.text.includes(m.text)); if (at < 0) return []; const t = c.messages[at].text, i = t.indexOf(m.text), e = i + m.text.length; return [{ id: c.id, at, before: t.slice(Math.max(0, i - 10), i), hit: m.text, after: t.slice(e, e + 30) }]; }));
   const l = u.match(/^\/api\/chats\/([^/]*)\/live$/); if (l) { const x = find(l[1]); if (x) return x.follow(r); r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id: l[1] }); return r.end(); }
   if (q.method == 'GET') { const c = chats[u.slice(11)]; return c ? j({ ...c, live: !!find(c.id) }) : no(404, 'no such conversation'); }

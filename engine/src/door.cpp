@@ -91,14 +91,17 @@ std::string Door::profile() {
 }
 
 Door::Door(const std::string& folder, bool alone) : folder_(folder) {
-    if (!alone) return;
-    make_folder(fs_path(folder_)); const fs::path p = fs_path(folder_) / "secret"; own_.emplace(); std::error_code ec;
-    if (!fs::exists(p, ec)) { random_bytes(own_->b, sizeof own_->b); std::string s = lock(*own_); put(p, s); wipe(s.data(), s.size()); }  // or another program was faster
+    if (alone) own_ = kept(folder, "secret", "会話の鍵のファイルを読めません", "前の会話を開くには、前の鍵が要ります。");
+}
+Secret Door::kept(const std::string& folder, const char* name, const std::string& trouble, const std::string& loss) {
+    make_folder(fs_path(folder)); const fs::path p = fs_path(folder) / name; Secret r; std::error_code ec;
+    if (!fs::exists(p, ec)) { random_bytes(r.b, sizeof r.b); std::string s = lock(r); put(p, s); wipe(s.data(), s.size()); }  // or another program was faster
 #ifndef _WIN32
     ::chmod(p.c_str(), 0600);
 #endif
-    std::string s = all_of(p); const bool right = unlock(s, *own_); wipe(s.data(), s.size());
-    if (!right) throw std::runtime_error("会話の鍵のファイルを読めません: " + utf8(p) + "\nこのファイルの名前を変えてから開くと、新しい鍵で始めます。前の会話を開くには、前の鍵が要ります。");
+    std::string s = all_of(p); const bool right = unlock(s, r); wipe(s.data(), s.size());
+    if (!right) throw std::runtime_error(trouble + ": " + utf8(p) + "\nこのファイルの名前を変えてから開くと、新しい鍵で始めます。" + loss);
+    return r;
 }
 std::string Door::code(Kind k, const Secret* passed, int64_t now) {
     std::lock_guard<std::mutex> l(m_); Open o{}; o.kind = k; o.until = now + kSeconds; if (passed) o.secret = *passed;

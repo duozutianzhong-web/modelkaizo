@@ -142,11 +142,13 @@ function show(){$("first").hidden=true;$("all").hidden=false;$("all").className=
 // ---- Fetching: one request at a time, only what is new, nothing while the page is hidden. Through the relay every request costs, so less often.
 // Of what the model does, people see only what concerns their own answers.
 const secret=()=>{let s;try{s=localStorage.getItem("secret")}catch{}return/^[0-9a-f]{64}$/.test(s||"")?s:[...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,"0")).join("")};
+const engine=()=>{try{return localStorage.getItem("engine")||""}catch{return""}};let way;  // through a relay it is sealed, see index.html
+async function api(u,o){if(near)return fetch(u,{...o,headers:{"X-Secret":secret()}});if(!way){if(!/^[0-9a-f]{64}$/.test(engine()))throw 0;way=(await import("/tunnel.js?"+Date.now())).tunnel(engine(),secret())}return way(u,o)}
 const near=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);let timer=0,asking=false,fails=0,last=null,touched=Date.now();
 for(const e of["pointermove","keydown","scroll","touchstart"])addEventListener(e,()=>{touched=Date.now()},{passive:true});
 const wait=()=>fails?Math.min(15000,1500*2**(fails-1)):near?1000:Date.now()-touched>300000?10000:3000;
 async function ask(){clearTimeout(timer);if(asking||document.hidden)return;asking=true;try{
-  const r=await fetch("/api/load"+(next?"/"+next:""),{headers:{"X-Secret":secret()},signal:AbortSignal.timeout(15000)});if(!r.ok)throw 0;const d=await r.json();if(!take(d)){next=0;asking=false;return ask()}
+  const r=await api("/api/load"+(next?"/"+next:""),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw 0;const d=await r.json();if(!take(d)){next=0;asking=false;return ask()}
   fails=0;last=new Date;$("lost").hidden=true;show()
  }catch(e){if(++fails>1||!last){$("lost").textContent=`つながりません。${last?`下の表示は${last.toLocaleTimeString("ja-JP")}のものです。`:""}自動でつなぎ直します。`;$("lost").hidden=false;$("first").hidden=true;$("all").className="old"}}
  asking=false;if(!document.hidden)timer=setTimeout(ask,wait())}

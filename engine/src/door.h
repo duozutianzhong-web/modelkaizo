@@ -23,6 +23,8 @@ public:
 
     // alone: takes the secret out of `folder`, or puts one there. Otherwise there is none, and nobody can get it.
     Door(const std::string& folder, bool alone);
+    // One that lies in the folder, locked, and is made up when there is none.
+    static Secret kept(const std::string& folder, const char* name, const std::string& trouble, const std::string& loss);
     const Secret* own() const { return own_ ? &*own_ : nullptr; }
     bool is_own(const Secret& s) const { return own_ && same(own_->b, s.b, sizeof s.b); }
     std::string code(Kind k, const Secret* passed = nullptr, int64_t now = clock());

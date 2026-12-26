@@ -1,6 +1,6 @@
 # The server from outside: conversations, whose they are, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
 # server.py PROGRAM
-import copy, http.client, os, re, socket, subprocess, sys, tempfile, threading, time
+import copy, http.client, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks()
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
@@ -98,7 +98,7 @@ def owners(pack, d):  # people side by side: what is not theirs does not exist f
         def slowly():
             with socket.create_connection(('127.0.0.1', s.port)) as c: c.sendall(f'GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nX-Secret: {b.me}\r\n'.encode()); time.sleep(0.1); c.sendall(b'A: ' + b'b' * 3000 + b'\r\n\r\n'); c.recv(100)
         passed = made(); got = [enter(b, passed + 'x'), enter(b, ''), enter(b, passed, **{'X-Relay': '1'}), enter(b, passed)]
-        check([x[0] for x in got] == [403, 403, 200, 403] and got[2][1] == {'secret': s.me, 'own': False}, 'a code for another device, once', got); check(all(word not in str(x) and s.me not in str(x) for x in got if x[0] != 200), 'a wrong one tells nothing')
+        check([x[0] for x in got] == [403, 403, 403, 200] and got[3][1] == {'secret': s.me, 'own': False}, 'a code for another device, once', got); check(all(word not in str(x) and s.me not in str(x) for x in got if x[0] != 200), 'a wrong one tells nothing')
         if os.path.exists('/proc/self/mem'):
             for what, f in {'asking': lambda: b.get('/api/status'), 'a head in two parts': slowly, 'taking a code': lambda: enter(b, made())}.items():
                 him, b.me = b.me, secrets.token_hex(32); f(); time.sleep(0.3); check(not (n := in_ram(s.p.pid, b.me[20:].encode())), 'no secret as text stays in RAM after ' + what, n); b.me = him
@@ -106,7 +106,7 @@ def owners(pack, d):  # people side by side: what is not theirs does not exist f
         check('altes' not in str([s.get('/api/chats'), b.get('/api/chats')]) and s.ask('GET', '/api/chats/7-7')[0] == 404 and os.path.exists(os.path.join(d, '7-7')), 'conversations from before belong to nobody')
         late = command(); name = os.path.join(folder, next(x for x in os.listdir(folder) if x.startswith('code-'))); kind, until = open(name).read().split(); check(3500 < int(until) - time.time() <= 3600, 'a code of the owner lasts an hour'); open(name, 'w').write(f'{kind} {int(time.time()) - 1}\n'); check(enter(b, late[2])[0] == 403 and not os.path.exists(name), 'and then no longer')
         spoilt = command(); check([enter(b, 'x')[0] for _ in range(10)] == [403] * 10 and enter(b, spoilt[2])[0] == 403, 'nor after many wrong ones'); link = command('https://some.example/'); check(link[1] == 'https://some.example', 'the link is for the address it is asked for', link)
-        got = [enter(b, link[2], **{'X-Relay': '1'}), enter(s, link[2])]; check(got[0] == (200, {'adopted': 1, 'left': 0}) and got[1][0] == 403, 'the conversations from before go to who has the code, once', got)
+        got = [enter(b, link[2], **{'X-Relay': '1'}), enter(b, link[2]), enter(s, link[2])]; check(got[0][0] == 403 and got[1] == (200, {'adopted': 1, 'left': 0}) and got[2][0] == 403, 'the conversations from before go to who has the code, once', got)
         check(b.get('/api/chats/7-7')['messages'][0]['text'] == 'altes Geheimnis' and b.get('/api/rules')['text'] == 'alte Regel' and s.ask('GET', '/api/chats/7-7')[0] == 404 and b.say('7-7', 'weiter').text == ANSWER, 'they are his, and go on')
         home_code = subprocess.run([program, 'code'], capture_output=True, encoding='utf-8', env={**s.env, **at_home(os.path.join(d, 'elsewhere'))}, timeout=60).stdout.split('=')[-1].strip(); check(enter(b, home_code)[0] == 403, 'who has another profile cannot make one'); nowhere(s, d, used, 'shared'); check(not os.path.exists(os.path.join(folder, 'secret')) and '#code=' not in s.words(), 'a shared one has no secret of its own')
 
@@ -119,6 +119,18 @@ def owners(pack, d):  # people side by side: what is not theirs does not exist f
         s.end(); s.start(); again = re.findall(r'#code=(\w+)', s.words())[-1]; check(json.loads(enter(again)[1]).get('secret') == me['secret'], 'the same after a new start'); kept = os.path.join(s.profile.name, 'modelkaizo', 'secret')
         if os.name != 'nt': check(os.stat(kept).st_mode & 0o77 == 0, 'only he can read it')
         nowhere(s, alone, {me['secret']}, 'alone', {kept} if os.name != 'nt' else set())
+def relay(pack, d):  # see relay.mjs
+    if not shutil.which('node'): return check(True, 'relay: left out, it needs node')
+    os.makedirs(os.path.join(d, '7-7')); json.dump({'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes'}]}, open(os.path.join(d, '7-7', 'chat.json'), 'w'))
+    with Server(program, pack, d, '--shared') as s:
+        said = lambda *a: subprocess.run([program, *a], capture_output=True, encoding='utf-8', env=s.env, timeout=60).stdout; link = said('link').strip(); code = re.search(r'https://some.example/#code=(\w+)&(e=\w+)\n', said('code', 'https://some.example')); check(code and code[2] == link, 'relay: the link names the engine', link); whole = f'https://some.example/#key=a-_b&{link}'; got = said('code', whole).strip().split('\n')[-1]; check(re.fullmatch(re.escape(whole) + r'&code=\w+', got), 'relay: and one link can have everything', got)
+        p = subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relay.mjs'), str(s.port), link, code[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8'); out = []
+        for l in p.stdout:
+            if l.startswith('secret ') and os.path.exists('/proc/self/mem'): time.sleep(0.3); n = in_ram(s.p.pid, l.split()[1][20:].encode()); check(not n, 'relay: no secret as text stays in RAM', n)
+            elif l == 'restart\n': s.end(); s.start(); p.stdin.write('done\n'); p.stdin.flush()
+            elif l.startswith(('ok ', 'FAILED')): print(l, end='', flush=True)
+            else: out.append(l)
+        check(p.wait() == 0, 'relay: all of it', ''.join(out))
 def in_ram(pid, x):  # how often; the first bytes of what was given back are written over at once
     n = 0
     with open(f'/proc/{pid}/mem', 'rb', 0) as m:
@@ -157,5 +169,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('owners', owners, talks, sub('d')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
 sys.exit(check.bad != 0)

@@ -17,3 +17,6 @@ name=server; keep "$live/modelkaizo" serve "$1" --port "$port" --dir "$live/chat
 for _ in $(seq 120); do curl -s -m 2 -H "$nobody" "http://127.0.0.1:$port/api/status" > /dev/null && break; sleep 1; done
 export SHARE_URL=$url SHARE_AGENT_KEY=$(cat "$keys/agent") PORT=$port NODE_USE_ENV_PROXY=1; name=agent; keep node "$here/agent.mjs"
 curl -s -m 5 -H "$nobody" "http://127.0.0.1:$port/api/status"; echo
+# The link carries the engine's public key, by which browsers know it through the relay; the relay never gets to see that part.
+[ ! -s "$keys/access" ] || echo "$url/#key=$(cat "$keys/access")&$("$live/modelkaizo" link)" > "$keys/link"
+echo "The link for browsers: $url/#key=(what opens the page)&$("$live/modelkaizo" link)$([ ! -s "$keys/access" ] || echo ", whole in $keys/link")"

@@ -1,6 +1,6 @@
 // Lets people use a chat server that runs elsewhere and only reaches the internet by outgoing HTTPS: the browser talks to this
 // Cloudflare Worker, and agent.mjs next to the chat server fetches what was asked and sends the answers back.
-// Nothing is stored or logged here. What a browser sends as x-secret opens the conversations of its owner. ACCESS_KEY opens the page, AGENT_KEY is for the agent.
+// Nothing is stored or logged here, and what is said is sealed between the browser and the engine (web/tunnel.js). ACCESS_KEY opens the page, AGENT_KEY is for the agent.
 import { DurableObject } from "cloudflare:workers";
 
 const enc = new TextEncoder(), pause = ms => new Promise(ok => setTimeout(ok, ms)), MONTH = 30 * 86400;
@@ -27,9 +27,9 @@ const refuse = (status, why) => Response.json({ error: why }, { status, headers:
 const page = (title, body, status) => new Response(`<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>modelkaizo</title><link rel="icon" href="data:,">
 <style>body{font:16px/1.8 system-ui,sans-serif;max-width:32em;margin:20vh auto;padding:0 20px;color:#1f2328;background:#fbfaf7}h1{font-size:20px}input,button{font:inherit;padding:6px 12px;border:1px solid #cbc7bb;border-radius:8px}@media(prefers-color-scheme:dark){body{color:#e7e6e2;background:#17191c}input,button{color:inherit;background:#212429;border-color:#444}}</style>
 <h1>${title}</h1>${body}`, { status, headers: { ...HEAD, "Content-Type": "text/html; charset=utf-8" } });
-// A one-time code for the page behind it stays there while the key is typed. The key can stand behind a # in the link, too: unlike ?key= that part is never sent, so neither logs nor programs that preview links get to see it.
+// What else is in the link (e = by what the page knows the PC, code = a one-time code) stays there for the page behind it. The key can stand behind a # in the link, too: unlike ?key= that part is never sent, so neither logs nor programs that preview links get to see it.
 const door = wrong => page(wrong ? "合い鍵が違います" : "合い鍵を入れてください", `<form method="post" action="/_enter"><input name="key" type="password" autocomplete="current-password" aria-label="合い鍵" required autofocus> <button>開く</button></form>
-<script>(onhashchange=()=>{const k=/^#key=(.+)/.exec(location.hash),f=document.forms[0];if(/^#code=[0-9a-z]+$/.test(location.hash))f.action="/_enter"+location.hash;if(k){history.replaceState(null,"","/");f.key.value=k[1];f.submit()}})()</script>`, 401);
+<script>(onhashchange=()=>{const h=location.hash,k=/[#&]key=([^&]+)/.exec(h),f=document.forms[0],rest=(h.match(/(?<=[#&])(e|code)=[0-9a-z]+(?=&|$)/g)||[]).join("&");f.action="/_enter"+(rest&&"#"+rest);if(k){history.replaceState(null,"","/");f.key.value=k[1];f.submit()}})()</script>`, 401);
 const off = req => (req.headers.get("accept") || "").includes("text/html") ? page("いまは止まっています", '<p>モデルを動かしているPCが止まっているか、入れ替えの途中です。動き出すと、この画面は自動で開きます。</p><meta http-equiv="refresh" content="30">', 503) : refuse(503, "モデルを動かしているPCが止まっています");
 
 export default {
@@ -87,14 +87,14 @@ export class Relay extends DurableObject {
     return gone;
   }
   async end(o, whole) {
-    if (!this.open.delete(o.id)) return; this.todo = this.todo.filter(q => q.id != o.id || q.method != "GET" && q.path != "/api/files"); o.head(null);  // what somebody decided is done even if the page has left
+    if (!this.open.delete(o.id)) return; this.todo = this.todo.filter(q => q.id != o.id || q.method != "GET" && q.path != "/api/sealed/lapse"); o.head(null);  // what somebody decided is done even if the page has left
     if (!whole) await pause(500);  // an error overtakes what has not been sent yet
     try { if (whole) o.out.close(); else o.out.error(Error("the answer broke off")); } catch {}  // the page has gone
   }
   async ask(req, path) {
-    const body = req.method == "POST" ? await text(req, 8e6) : ""; if (body == null) return refuse(413, "文章が長すぎます");
+    const body = req.method == "POST" ? await text(req, 1.1e7) : ""; if (body == null) return refuse(413, "文章が長すぎます");
     if (this.open.size >= 64) this.end(this.open.values().next().value);  // most likely a page that vanished without a word; a living one asks again
-    const id = this.last = Math.max(this.last + 1, Date.now()), asked = { id, method: req.method, path, type: req.headers.get("content-type") || "", secret: /^[0-9a-f]{64}$/.exec(req.headers.get("x-secret"))?.[0], body }, o = { id, asked, at: 0, since: Date.now() }, head = new Promise(ok => { o.head = ok; }), leave = () => this.end(o);
+    const id = this.last = Math.max(this.last + 1, Date.now()), asked = { id, method: req.method, path, type: req.headers.get("content-type") || "", body }, o = { id, asked, at: 0, since: Date.now() }, head = new Promise(ok => { o.head = ok; }), leave = () => this.end(o);
     const answer = new ReadableStream({ start(c) { o.out = c; }, cancel: leave }, new ByteLengthQueuingStrategy({ highWaterMark: 16e6 })); req.signal?.addEventListener("abort", leave);
     this.open.set(id, o); this.todo.push(asked); this.held?.(); this.watch();
     const h = await head; return !h || h.status == 502 ? off(req) : new Response(answer, { status: h.status, headers: { ...HEAD, "Content-Type": h.type } });

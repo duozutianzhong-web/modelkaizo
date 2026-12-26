@@ -165,7 +165,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="webwhy"><h3>ネット検索</h3><p>新しい事実が必要な質問のときだけ検索します。外に送るのは、モデルが作った検索の言葉と、詳しく読むページのアドレスだけです。送り先は外部の検索サービス(標準はParallel)です。</p></div>
       <div id="keys"><h3>会話の鍵</h3><p>会話を開けるのは、この鍵のあるブラウザだけです。なくすと、だれにも開けません。</p>
         <div class="row"><button type="button" id="keysave">鍵を保存</button><button type="button" id="keyload">保存した鍵を使う</button><button type="button" id="keygive">別の端末で開く</button><button type="button" id="keyback" hidden>前の鍵に戻す</button></div>
-        <p id="keysay" role="status" hidden></p><p>PCを動かしている人は、返事を書いている間、中身を読もうと思えば読めます。会話の大きさと時刻はいつも見えます。</p></div>
+        <p id="keysay" role="status" hidden></p><p>PCを動かしている人は、返事を書いている間、中身を読もうと思えば読めます。会話の大きさと時刻はいつも見えます。</p><p id="relaywhy" hidden>会話、ファイル、鍵は、このブラウザとPCの間で暗号化しています。途中の中継(Cloudflare)に見えるのは、時刻、大きさ、接続元だけです。ただし、この画面を届けるのも中継なので、中継を操作できる人が偽の画面にすり替えることまでは防げません。</p></div>
     </div></div>
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
     <div id="hint"></div>
@@ -192,7 +192,13 @@ let chat="",busy=false,capacity=0,chats=[];
 // can open what was said. `others`: secrets it had before, so that no conversation is lost by taking another one.
 const unkept="このブラウザは鍵を覚えておけない設定です。閉じる前に、「設定」で鍵を保存してください。",proper=s=>/^[0-9a-f]{64}$/.test(s||""),others=()=>(store.get("others")||"").split(" ").filter(proper);
 let secret=store.get("secret");if(!proper(secret)){secret=[...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,"0")).join("");store.set("secret",secret)}
-const api=(u,o={})=>fetch(u,{...o,headers:{...o.headers,"X-Secret":secret}});
+// Through a relay all of it is sealed for the engine (tunnel.js), whose public key only the link tells: one that the relay names could be the relay's own.
+let engine="",sealer,way,wayof;if(!here){engine=store.get("engine")||"";const e=/[#&]e=([0-9a-f]{64})(?=&|$)/.exec(location.hash)?.[1];
+ if(e&&e!=engine&&(!proper(engine)||confirm("このリンクは、これまでとは別のPCにつながります。\nPCの持ち主から新しいリンクをもらったときだけ「OK」を押してください。")))store.set("engine",engine=e)}
+if(/[#&](key|e)=/.test(location.hash))history.replaceState(null,"",location.pathname+(/[#&](code=[0-9a-z]+)/.exec(location.hash)?.[1].replace(/^/,"#")||""));
+async function api(u,o={}){if(here)return fetch(u,{...o,headers:{...o.headers,"X-Secret":secret}});let r=new Response(null,{status:421});if(proper(engine)){const m=await(sealer??=import("/tunnel.js?"+Date.now()).catch(e=>{sealer=null;throw e}));if(wayof!=secret)way=m.tunnel(engine,wayof=secret);r=await way(u,o)}
+ if(r.status==421)note(unknown);return r}
+const unknown="このPCと暗号化してつながるための鍵がないか、合いません。PCの持ち主からもらった、「e=」の入った新しいリンクで開き直してください。";
 addEventListener("storage",e=>{if(e.key=="secret"&&proper(e.newValue)&&e.newValue!=secret){for(const k of["sending","files","kept"])tab.set(k,"");location.reload()}});  // another window has taken another one
 function note(x,what,f){const n=$("note");n.hidden=!x;n.replaceChildren(el("span","",x),...(f?[button(what,f)]:[]),button("閉じる",()=>note("")))}
 // chosen: by hand, so the one of this PC does not take its place at the next start.
@@ -222,9 +228,9 @@ document.addEventListener("pointerdown",e=>{if(!$("panel").hidden&&!$("panel").c
 // The secret in a file, from a file, and as a link for another device.
 const keysay=(...x)=>{$("keysay").hidden=!x.length;$("keysay").replaceChildren(...x)};
 $("keysave").onclick=()=>{const a=el("a"),u=a.href=URL.createObjectURL(new Blob([`modelkaizoの会話の鍵です。これを持つ人は、あなたの会話をすべて読めます。人に渡さないでください。\r\n${secret}\r\n`],{type:"text/plain"}));a.download="modelkaizoの鍵.txt";a.click();setTimeout(()=>URL.revokeObjectURL(u),6e4);keysay("ファイルに保存しました。人に見せないでください。")};
-$("keyload").onclick=()=>$("keyfile").click();
+$("relaywhy").hidden=here;$("keyload").onclick=()=>$("keyfile").click();
 $("keyfile").onchange=async()=>{const f=$("keyfile").files[0];$("keyfile").value="";if(!f)return;const k=f.size<1e4&&/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/.exec(await f.text().catch(()=>""))?.[0];if(!k)return keysay("このファイルに鍵はありません。");if(k==secret)return keysay("この鍵は、もう使っています。");change(k,true,"保存した鍵の会話を開きました。")};
-$("keygive").onclick=async()=>{const r=await post("/api/code",{}).catch(()=>null);if(!r?.ok)return keysay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。");const link=location.origin+"/#code="+(await r.json()).code,c=button("コピー",()=>copy(c,()=>link,"コピー"));
+$("keygive").onclick=async()=>{const r=await post("/api/code",{}).catch(()=>null);if(!r?.ok)return keysay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。");const link=location.origin+"/#code="+(await r.json()).code+(here?"":"&e="+engine),c=button("コピー",()=>copy(c,()=>link,"コピー"));
  keysay((here?"このPCの別のブラウザ":"別の端末")+"で、次のリンクを開いてください。1時間以内に1回だけ使えます。人に見せないでください。",el("br"),el("code","",link)," ",c)};
 $("keyback").hidden=!others().length;$("keyback").onclick=()=>change(others()[0],true,"前の鍵の会話を開きました。もう一度「前の鍵に戻す」を押すと、元に戻ります。");
 
@@ -303,7 +309,7 @@ function giveBack(q){const t=$("text");t.value=[q.text,t.value].filter(Boolean).
 
 // --- The list of conversations
 const post=(u,q,signal)=>api(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(q),signal}),get=async u=>{const r=await api(u);if(!r.ok)throw Object.assign(Error(await problem(r)),{status:r.status});return r.json()},away=r=>r.status>=500||r.status==429;
-async function problem(r){const t=await r.text().catch(()=>"");try{return JSON.parse(t).error||t}catch{return r.status==401?"合い鍵が無効です。リンクからページを開き直してください。":t||"エラー "+r.status}}
+async function problem(r){const t=await r.text().catch(()=>"");try{return JSON.parse(t).error||t}catch{return r.status==401?"合い鍵が無効です。リンクからページを開き直してください。":r.status==421?unknown:t||"エラー "+r.status}}
 function when(ms){const d=new Date;d.setHours(0,0,0,0);const n=(d-ms)/864e5;return n<=0?"今日":n<=1?"昨日":n<=7?"この1週間":n<=30?"この1か月":"それより前"}
 // While a menu is open or a name is being written the list stays as it is.
 let shut=null;const icon=(w,d)=>{const s=document.createElementNS("http://www.w3.org/2000/svg","svg"),p=s.appendChild(document.createElementNS(s.namespaceURI,"path"));s.setAttribute("viewBox",`0 0 ${w} ${w}`);s.setAttribute("width",w);s.setAttribute("height",w);s.setAttribute("aria-hidden","true");p.setAttribute("d",d);p.setAttribute("fill","currentColor");return s},
@@ -417,7 +423,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
  if(fin.type=="withdrawn")await(halting&&(edited||!m.again)?back():openChat(chat,true))
  await list();watch();if(document.hidden&&fin.type=="done")document.title="返事ができました - modelkaizo";if(mine==turn&&!touch.matches&&!getSelection().toString()&&(document.activeElement==document.body||document.activeElement==$("go")))$("text").focus()}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){draw();wake();watch()}});addEventListener("online",()=>{wake();watch()});
-addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(/^(key|code)=/.test(id))location.reload();else if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
+addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(/^(key|code|e)=/.test(id))location.reload();else if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
 
 // --- Writing
 const grow=()=>{const t=$("text");t.style.height="auto";t.style.height=t.scrollHeight+"px";tab.set("draft",t.value)};
@@ -444,7 +450,8 @@ async function picture(file){const b=new Image,u=b.src=URL.createObjectURL(file)
  let view;for(const[most,q]of[[8e5,.8],[8e5,.6],[5e5,.6],[3e5,.4],[1e5,.3]]){const y=Math.min(1,Math.sqrt(most/width/height));if((view=draw(c,Math.ceil(width*y),Math.ceil(height*y)).toDataURL("image/jpeg",q)).length<2e5)break}
  return{kind:"image",width,height,view,rgb:await new Promise(ok=>{const r=new FileReader;r.onload=()=>ok(r.result.slice(r.result.indexOf(",")+1));r.readAsDataURL(new Blob([rgb]))})}}
 let documents;const reader=()=>documents??=import("/documents.js?"+Date.now()).catch(()=>{documents=null;throw Error("つながりません。少し待ってからもう一度お試しください。")}),
- upload=(q,at,stop)=>new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open("POST","/api/files");x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("X-Secret",secret);x.responseType="json";x.upload.onprogress=e=>at(e.loaded/e.total);x.onload=()=>x.status==200?ok(x.response):no(Error(x.response?.error||"送れませんでした。少し待ってからもう一度お試しください。"));x.onerror=()=>no(Error("つながりません。少し待ってからもう一度お試しください。"));stop.onabort=()=>{x.abort();no(Error())};x.send(q)});
+ upload=async(q,at,stop)=>{if(here)return uploadhere(q,at,stop);const r=await api("/api/files",{method:"POST",headers:{"Content-Type":"application/json"},body:q,progress:at,signal:stop}).catch(()=>{throw Error("つながりません。少し待ってからもう一度お試しください。")});if(!r.ok)throw Error(away(r)?"送れませんでした。少し待ってからもう一度お試しください。":await problem(r));return r.json()},
+ uploadhere=(q,at,stop)=>new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open("POST","/api/files");x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("X-Secret",secret);x.responseType="json";x.upload.onprogress=e=>at(e.loaded/e.total);x.onload=()=>x.status==200?ok(x.response):no(Error(x.response?.error||"送れませんでした。少し待ってからもう一度お試しください。"));x.onerror=()=>no(Error("つながりません。少し待ってからもう一度お試しください。"));stop.onabort=()=>{x.abort();no(Error())};x.send(q)});
 async function attach(list){wrong=[];const mine=[...list].map(file=>{const bar=el("span","gauge");bar.append(el("i"));bar.setAttribute("aria-label","読み込み中");return{name:file.name,size:file.size,stop:new AbortController,bar,file}});attached.push(...mine);chips();
  for(const c of mine){const stop=c.stop.signal,at=p=>c.bar.firstChild.style.width=100*p+"%";if(!stop.aborted)try{
    const pic=/^image\/(?!svg)/.test(c.file.type)||/\.(hei[cf]|avif|webp|bmp)$/i.test(c.name);if(pic&&!(info.images??(await get("/api/status")).images))throw Error("いま動いているモデルは、まだ画像を見られません。文字のファイルは読めます。");if(pic&&attached.filter(f=>f.kind=="image").length>7)throw Error("画像は1回に8枚までです。");

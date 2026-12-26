@@ -43,11 +43,21 @@ bool send_all(Sock s, const std::string& d) {
     for (size_t i = 0; i < d.size();) { auto n = ::send(s, d.data() + i, (int)std::min<size_t>(d.size() - i, 1 << 20), MSG_NOSIGNAL); if (n <= 0) return false; i += size_t(n); }
     return true;
 }
+// Where an answer goes: as it is, or sealed, so that a relay learns nothing but its length.
+struct Wire {
+    Sock s; std::unique_ptr<Tunnel::Answer> box;
+    bool begin(int code, const std::string& type) { return send_all(s, "HTTP/1.1 200 OK\r\nContent-Type: " + (box ? "text/plain" : type) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" + (box ? box->head(code, type) : "")); }
+    bool send(const std::string& d) { return send_all(s, box ? box->data(d) : d); }
+    void end() { if (box) send_all(s, box->end()); }
+};
 void reply(Sock s, int code, const char* type, const std::string& body) {
     const char* why = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
     std::string all = "HTTP/1.1 " + std::to_string(code) + " " + why + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
         "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + body;
     send_all(s, all); wipe(all.data(), all.size());  // it can hold a secret
+}
+void reply(Wire& w, int code, const char* type, const std::string& body) {
+    if (w.box) reply(w.s, 200, "text/plain", w.box->whole(code, type, body)); else reply(w.s, code, type, body);
 }
 bool receive(Sock s, Request& r) {  // leaves somebody's secret only in r
     std::string b; b.reserve(65536 + 16384 + 1); char buf[16384]; size_t end;  // never moves
@@ -75,21 +85,28 @@ std::string error(const std::exception& e) {
     const auto* s = dynamic_cast<const std::system_error*>(&e); return Json::object({{"error", s && s->code() == std::errc::no_space_on_device ? kDiskFull : e.what()}}).dump();
 }
 
-void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, int port) {
+void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel& tunnel, int port) {
     Request r; if (!receive(s, r)) return;
     // Other web sites open in the same browser must not be able to talk to the engine.
     const std::string p = std::to_string(port), host = r.head["host"], origin = r.head["origin"];
     if (host != "localhost:" + p && host != "127.0.0.1:" + p) return reply(s, 403, "text/plain", "forbidden");
     if (!origin.empty() && origin != "http://" + host) return reply(s, 403, "text/plain", "forbidden");
+    Wire w{s, nullptr}; Secret who{}; const bool sealed = r.path == "/api/sealed" || r.path == "/api/sealed/lapse", outside = sealed || from_outside(r); const auto now = Door::clock();
+    if (sealed) {  // everything that comes through a relay
+        std::optional<Tunnel::Question> q; std::string again; if (r.method != "POST") return reply(s, 404, "text/plain", "not found");
+        try { w.box = tunnel.open(r.body, now, q, again); } catch (const std::exception&) { return reply(s, 400, "text/plain", "cannot be opened"); }
+        if (!q) return reply(s, 409, "text/plain", again);
+        r.method = q->method; r.path = q->path.substr(0, q->path.find('?')); r.head["content-type"] = q->type; who = q->secret; r.body = std::move(q->body);
+    } else if (outside && r.path.rfind("/api/", 0) == 0) return reply(s, 403, "application/json", Json::object({{"error", "中継を通すときは、暗号化が要ります。画面を読み込み直してください。"}}).dump());
     const bool post = r.method == "POST", get = r.method == "GET"; const std::string json = "application/json";
-    const auto say = [&](const Json& j) { reply(s, 200, "application/json", j.dump()); };
+    const auto say = [&](const Json& j) { reply(w, 200, "application/json", j.dump()); };
     try {
-        if (get) if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : nullptr) return reply(s, 200, p == &kDocumentsJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
-        if (r.path.rfind("/api/", 0) != 0) return reply(s, 404, "text/plain", "not found");
+        if (get) if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : r.path == "/tunnel.js" ? &kTunnelJs : nullptr) return reply(w, 200, p == &kDocumentsJs || p == &kTunnelJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
+        if (r.path.rfind("/api/", 0) != 0) return reply(w, 404, "text/plain", "not found");
         // Everything else belongs to somebody. The secret stays in memory, and only while it is needed.
-        Secret who; std::string& given = r.head["x-secret"]; const bool known = read_secret(given, who); wipe(given.data(), given.size());
-        if (!known) return reply(s, 401, "application/json", Json::object({{"error", "会話の鍵が届いていません。画面を読み込み直してください。"}}).dump());
-        if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(s, 400, "text/plain", "JSON expected");
+        std::string& given = r.head["x-secret"]; const Secret none{}; const bool known = sealed ? !same(who.b, none.b, sizeof who.b) : read_secret(given, who); wipe(given.data(), given.size());
+        if (!known) return reply(w, 401, "application/json", Json::object({{"error", "会話の鍵が届いていません。画面を読み込み直してください。"}}).dump());
+        if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(w, 400, "text/plain", "JSON expected");
         if (get && (r.path == "/api/load" || r.path.rfind("/api/load/", 0) == 0)) {  // with a number: only what is newer
             // What the model does is told to the person it does it for, and to the one whose PC it is.
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) return say(monitor.json(from));
@@ -98,21 +115,22 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, int po
         if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); return say(j); }
         // A code is worth a secret, or the conversations from before there were any.
         if (post && r.path == "/api/enter") {
-            const auto e = door.enter(Json::parse(r.body).str("code"), from_outside(r));
-            if (!e) return reply(s, 403, "application/json", Json::object({{"error", "このリンクはもう使えません。使えるのは1回だけで、1時間以内です。新しいリンクを作ってください。"}}).dump());
+            const auto e = door.enter(Json::parse(r.body).str("code"), outside);
+            if (!e) return reply(w, 403, "application/json", Json::object({{"error", "このリンクはもう使えません。使えるのは1回だけで、1時間以内です。新しいリンクを作ってください。"}}).dump());
             if (e->kind == Door::Old) { const int n = chat.adopt(who); return say(Json::object({{"adopted", n}, {"left", chat.plain()}})); }
-            std::string h = hex(e->secret.b, sizeof e->secret.b), answer; answer.reserve(128); answer += "{\"secret\":\""; answer += h; answer += e->kind == Door::Own ? "\",\"own\":true}" : "\",\"own\":false}"; reply(s, 200, "application/json", answer); wipe(h.data(), h.size()); return wipe(answer.data(), answer.size());
+            std::string h = hex(e->secret.b, sizeof e->secret.b), answer; answer.reserve(128); answer += "{\"secret\":\""; answer += h; answer += e->kind == Door::Own ? "\",\"own\":true}" : "\",\"own\":false}"; reply(w, 200, "application/json", answer); wipe(h.data(), h.size()); return wipe(answer.data(), answer.size());
         }
         if (post && r.path == "/api/code") return say(Json::object({{"code", door.code(Door::Passed, &who)}}));
         if (get && r.path == "/api/chats") return say(chat.list(who));
         // Listens to the answer that is being written there. What the conversation says of it is not complete yet and is left out by the listener.
         auto follow = [&](const std::string& id, const std::shared_ptr<Answer>& a) {
-            const auto send = [&](const std::string& d) { return send_all(s, d); };
-            if (send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")) a ? a->follow(send) : (void)send(Answer::line(Json::object({{"type", "none"}, {"id", id}})));
+            const auto send = [&](const std::string& d) { return w.send(d); };
+            if (w.begin(200, "text/event-stream; charset=utf-8")) a ? a->follow(send) : (void)send(Answer::line(Json::object({{"type", "none"}, {"id", id}})));
+            w.end();
         };
         if (get && r.path.rfind("/api/chats/", 0) == 0) {
             std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(who, id)); }
-            if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(s, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
+            if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(w, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
             const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); return say(c);  // in this order: what is not live any more is complete
         }
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
@@ -125,12 +143,12 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, int po
         if (post && r.path == "/api/answer-now") { chat.hurry(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
         if (post && r.path == "/api/stop") { chat.stop(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
         if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(who, q); return follow(a ? a->id : q.str("chat"), a); }
-        reply(s, 404, "text/plain", "not found");
-    } catch (const std::exception& e) { reply(s, code_of(e), "application/json", error(e)); }
+        reply(w, 404, "text/plain", "not found");
+    } catch (const std::exception& e) { reply(w, code_of(e), "application/json", error(e)); }
 }
 }  // namespace
 
-void serve(ChatEngine& chat, Monitor& monitor, Door& door, int port, bool guided) {
+void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int port, bool guided) {
 #ifdef _WIN32
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
     const DWORD patience = 60000;
@@ -147,12 +165,12 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, int port, bool guided
     const std::string address = "http://127.0.0.1:" + std::to_string(port); const auto url = [&] { return address + (door.own() ? "/#code=" + door.code(Door::Own) : ""); };  // each is good for one browser
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
     std::fflush(stdout); if (guided) open_browser(url());
-    std::thread([&chat] { chat.work(); }).detach();
+    std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
         for (int way : {SO_RCVTIMEO, SO_SNDTIMEO}) ::setsockopt(s, SOL_SOCKET, way, (const char*)&patience, sizeof patience);
-        try { std::thread([s, &chat, &monitor, &door, port] { try { handle(s, chat, monitor, door, port); } catch (...) {} close_sock(s); }).detach(); } catch (const std::system_error&) { close_sock(s); }
+        try { std::thread([s, &chat, &monitor, &door, &tunnel, port] { try { handle(s, chat, monitor, door, tunnel, port); } catch (...) {} close_sock(s); }).detach(); } catch (const std::system_error&) { close_sock(s); }
     }
 }
 }  // namespace mk

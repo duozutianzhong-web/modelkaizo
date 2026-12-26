@@ -41,6 +41,8 @@ std::vector<int> read_ids(const Args& a) {
     if (ids.empty()) throw std::runtime_error("--ids FILE is missing or empty");
     return ids;
 }
+Secret relay_key() { return Door::kept(Door::profile(), "relay", "中継のための鍵のファイルを読めません", "中継のリンクは作り直しになります。"); }  // of this PC, not of a person
+std::string relay_address() { return hex(public_key(relay_key()).data(), 32); }
 int argmax(const float* l, int n) { return int(std::max_element(l, l + n) - l); }
 void report(Model& m, State* st, const char* what, int n, double s, double cpu) {
     auto& t = m.time; auto& w = m.ws->stats; const double k = 1000.0 / n;
@@ -68,7 +70,7 @@ int main(int argc, char** argv) try {
         a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
     }
     if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--shared]: for people who come through a relay, none of whom is at home here
-        Door door(Door::profile(), a.f("shared", 0) == 0);
+        Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel(relay_key(), Door::clock());
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         std::string sight = a.s("vision"); if (sight.empty() && m.sees()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
@@ -76,11 +78,13 @@ int main(int argc, char** argv) try {
         Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats"));
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir", "chats")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); chat.adopt(*door.own()); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
-        serve(chat, monitor, door, (int)a.f("port", 8080), guided);
+        serve(chat, monitor, door, tunnel, (int)a.f("port", 8080), guided);
     }
-    if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets
-        const std::string at = a.pos.empty() ? "http://127.0.0.1:" + std::to_string((int)a.f("port", 8080)) : a.pos[0].substr(0, a.pos[0].find_last_not_of('/') + 1);
-        std::printf("前からある会話を引き継ぐブラウザで、次のリンクを開いてください。1時間以内に1回だけ使えます。人に見せないでください。\n%s/#code=%s\n", at.c_str(), Door::leave(Door::profile(), Door::Old).c_str()); return 0;
+    if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
+    if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets. ADDRESS: of a relay, or a whole link to it
+        std::string at = a.pos.empty() ? "http://127.0.0.1:" + std::to_string((int)a.f("port", 8080)) : a.pos[0]; const bool has = at.find('#') != std::string::npos; if (!has) at = at.substr(0, at.find_last_not_of('/') + 1) + "/#";
+        const std::string code = "code=" + Door::leave(Door::profile(), Door::Old), us = a.pos.empty() || at.find("e=" + relay_address()) != std::string::npos ? "" : "&e=" + relay_address();
+        std::printf("前からある会話を引き継ぐブラウザで、次のリンクを開いてください。1時間以内に1回だけ使えます。人に見せないでください。\n%s%s%s%s\n", at.c_str(), has ? "&" : "", code.c_str(), us.c_str()); return 0;
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
