@@ -1,13 +1,18 @@
 // Conversations: turns messages into tokens, generates replies, and keeps everything on disk so nothing is read twice.
+// Questions are answered one after the other on a thread of their own, whether or not anybody is listening.
 #pragma once
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "activity.h"
+#include "answer.h"
 #include "chat_format.h"
 #include "decode.h"
 #include "json.h"
@@ -19,22 +24,32 @@ namespace mk {
 
 class ChatEngine {
 public:
-    using Emit = std::function<bool(const Json&)>;  // false: the listener is gone, stop generating
     ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch());
 
     Json list() const;
     Json read(const std::string& id) const;
-    std::string create();
     void remove(const std::string& id);
-    // Answers `text` in conversation `id`. With `again`, the last question is answered anew.
-    void send(const std::string& id, std::string text, const Json& options, bool again, const Emit& emit);
-    void stop() { stop_ = true; }
-    void prepare();  // reads ahead of time what conversations with web search begin with
+    // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question, or
+    // with `again` the last one is answered anew. key: a request with the same key as the last one is that request, sent once more because
+    // the reply was lost; then the result is what live() returns.
+    std::shared_ptr<Answer> ask(const Json& request);
+    std::shared_ptr<Answer> live(const std::string& id) const;  // what is being written or waits in this conversation, if anything
+    void stop(const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written.
+    void work();                       // answers what is asked; never returns
     Json status() const;
     const Activity& activity() const { return doing_; }
 
 private:
+    using Emit = std::function<void(const Json&)>;
     std::string path(const std::string& id) const;
+    std::string create(std::string id);
+    void discard(const std::string& id) const;
+    std::shared_ptr<Answer> find(const std::string& id) const;
+    void line_up() const;                                // tells the questions that wait how many are before them
+    void prepare();                                      // reads ahead of time what conversations with web search begin with
+    Json answer(Answer& a);                              // returns the last event
+    bool keep(const Answer& a, const Json& chat) const;  // false: the conversation has been deleted meanwhile
+    void close() { st_.reset(); open_id_.clear(); }
     void open(const std::string& id, const std::string& state_file);
     void render(ChatWriter& w, const Json& messages, size_t from, bool think) const;
     std::string recall(const std::string& text, Json& shown);
@@ -53,9 +68,14 @@ private:
     Model& m_;
     Activity doing_;
     std::string dir_;
-    mutable std::mutex busy_;
-    std::atomic<bool> stop_{false}, preparing_{false};
-    std::string open_id_;
+    mutable std::mutex queue_, files_;  // files_: held for a moment while chat.json is read or replaced
+    std::condition_variable more_;
+    std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
+    std::deque<std::shared_ptr<Answer>> waiting_;
+    bool preparing_ = true;
+    std::atomic<bool> stop_{false};
+    // The conversation in memory. It belongs to the working thread as long as that is preparing or answering, then to who holds queue_.
+    std::string open_id_, from_;        // from_: the file with the saved state it continues
     std::unique_ptr<State> st_;
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     int effort_ = -1;
@@ -68,7 +88,7 @@ private:
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;
-    int think_, unthink_;
+    int think_, unthink_, head_end_;
 };
 
 }  // namespace mk

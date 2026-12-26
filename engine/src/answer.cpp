@@ -1,0 +1,43 @@
+#include "answer.h"
+
+#include <chrono>
+
+#include "platform.h"
+
+namespace mk {
+
+Answer::Answer(std::string i, int question, bool a, Json o) : id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
+
+void Answer::begin() { { std::lock_guard<std::mutex> l(m_); since_ = now_s(); } tell(Json::object({{"type", "begins"}})); }
+void Answer::tell(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_) return; add(e); } changed_.notify_all(); }
+void Answer::end(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_) return; add(e); over_ = true; } changed_.notify_all(); }
+
+void Answer::add(const Json& e) {
+    const std::string type = e.str("type");
+    if (type == "waiting" || type == "reading" || type == "speed") { now_ = line(e); passing_ = type != "speed"; count_++; return; }
+    if (passing_) now_.clear();  // waiting and reading are over once anything else happens
+    if (type != "text" && type != "think") { pieces_.push_back({"", line(e)}); return; }
+    if (pieces_.empty() || pieces_.back().type != type) pieces_.push_back({type, ""});
+    pieces_.back().text += e.str("delta");
+}
+
+void Answer::follow(const std::function<bool(const std::string&)>& send) {
+    size_t i = 0, from = 0, seen = 0; std::unique_lock<std::mutex> l(m_);
+    std::string out = line(Json::object({{"type", "chat"}, {"id", id}, {"at", at}, {"seconds", now_s() - since_}}));
+    for (;;) {
+        for (; i < pieces_.size(); i++, from = 0) {
+            const Piece& p = pieces_[i]; if (p.type.empty()) { out += p.text; continue; }
+            if (from < p.text.size()) out += line(Json::object({{"type", p.type}, {"delta", p.text.substr(from)}}));
+            from = p.text.size(); if (i + 1 == pieces_.size()) break;  // it may still grow
+        }
+        if (seen != count_) { out += now_; seen = count_; }
+        if (out.empty()) {
+            if (over_) return;
+            if (changed_.wait_for(l, std::chrono::seconds(kQuiet)) != std::cv_status::timeout) continue;
+            out = line(Json::object({{"type", "alive"}}));
+        }
+        l.unlock(); const bool here = send(out); l.lock(); if (!here) return; out.clear();
+    }
+}
+
+}  // namespace mk

@@ -1,0 +1,42 @@
+// Whoever follows an answer hears all of it once, no matter when they begin, how slow they are, and who leaves.
+#include <atomic>
+#include <cstdio>
+#include <thread>
+
+#include "answer.h"
+#include "platform.h"
+
+using namespace mk;
+static int bad = 0;
+static void check(bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
+static void wait(double s) { std::this_thread::sleep_for(std::chrono::duration<double>(s)); }
+
+struct Heard {
+    std::string think, text, order; int waiting = 0, at = -1;
+    bool operator()(const std::string& s) {
+        for (size_t p = 0, e; (e = s.find("\n\n", p)) != std::string::npos; p = e + 2) {
+            const Json j = Json::parse(s.substr(p + 6, e - p - 6)); const std::string t = j.str("type");
+            if (t == "text") text += j.str("delta"); else if (t == "think") think += j.str("delta");
+            if (t == "waiting") waiting++; else if (t == "chat") at = (int)j.num("at");
+            if (t != "speed" && t != "alive" && (order.empty() || order.back() != t[0])) order += t[0];
+        }
+        return true;
+    }
+};
+
+int main() {
+    Answer a("1-1", 4, true, Json::object()); std::string think, text; std::vector<Heard> all(24); std::vector<std::thread> threads; std::atomic<bool> written{false};
+    a.tell(Json::object({{"type", "waiting"}, {"before", 1}}));
+    for (size_t i = 0; i < all.size(); i++) threads.emplace_back([&, i] {
+        if (i) wait(0.02 * i); a.follow([&, i](const std::string& s) { if (i % 6 == 1) wait(0.05); return all[i](s); });  // the last ones begin after the end
+    });
+    std::thread stuck([&] { a.follow([&](const std::string&) { while (!written) wait(0.01); return false; }); }), gone([&] { int n = 3; a.follow([&](const std::string&) { return --n > 0; }); });
+    wait(0.05); a.begin(); a.tell(Json::object({{"type", "reading"}, {"done", 1}})); const double t0 = now_s();
+    auto say = [&](const char* type, std::string& to, int n) { for (int i = 0; i < n; i++) { const std::string d = std::to_string(i) + "、\n"; to += d; a.tell(Json::object({{"type", type}, {"delta", d}})); if (i % 50 == 0) { a.tell(Json::object({{"type", "speed"}, {"tokens", i}})); wait(0.002); } } };
+    say("think", think, 2000); a.tell(Json::object({{"type", "search"}, {"goal", "x"}})); say("text", text, 5000); const double took = now_s() - t0; written = true;
+    a.end(Json::object({{"type", "done"}})); a.tell(Json::object({{"type", "text"}, {"delta", "too late"}})); a.end(Json::object({{"type", "error"}}));
+    for (auto& t : threads) t.join(); stuck.join(); gone.join(); bool same = true, order = true;
+    for (auto& h : all) { same = same && h.think == think && h.text == text && h.at == 4; order = order && (h.order == "cwbtstd" || h.order == "cbtstd" || h.order == "cbrtstd" || h.order == "cwbrtstd"); if (!order) std::printf("%s\n", h.order.c_str()); }
+    check(same, "all of it, once"); check(order, "in order"); check(all[0].waiting == 1 && !all.back().waiting, "waiting is forgotten once it is over"); check(took < 5, "nobody holds up the writing");
+    return bad;
+}
