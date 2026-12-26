@@ -12,7 +12,7 @@ struct Kind { const char* name; bool pairs; bool gelu = false; bool scale_embedd
 const Kind kKinds[] = {
     {"llama", true}, {"mistral3", true}, {"qwen2", false}, {"qwen3", false}, {"qwen2moe", false, false, false, 0, false}, {"qwen3moe", false}, {"olmoe", false, false, false, 0, false}, {"olmo2", false, false, false, 4},
     {"granite", true}, {"granitemoe", true}, {"gemma", false, true, true}, {"gemma2", false, true, true, 2}, {"gemma3", false, true, true, 6},
-    {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false},
+    {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false}, {"muse-glimmer", true, false, false, 4},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
 constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
@@ -23,13 +23,14 @@ const std::vector<std::string>& Transformer::architectures() { static const auto
 Transformer::Transformer(const Options& o) : Model(o) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); const Kind& kind = kind_of(arch); name = d.text("name").empty() ? arch : d.text("name");
     dim_ = (int)d.i("embedding_length"); layers_ = (int)d.i("layers"); heads_ = (int)d.i("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
-    rot_ = (int)d.i("rope.dimension_count", hd_); eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu;
+    const int hd_local = (int)d.i("attention.key_length_swa", hd_), rot = rope_[0].dims = (int)d.i("rope.dimension_count", hd_); rope_[1].dims = (int)d.i("rope.dimension_count_swa", std::min(rot, hd_local));
+    const bool muse = arch == "muse-glimmer"; eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu;
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
-    embed_scale_ = kind.scale_embedding ? std::sqrt((float)dim_) : (float)d.r("embedding_scale", 1); residual_scale_ = (float)d.r("residual_scale", 1); logit_scale_ = 1 / (float)d.r("logit_scale", 1);
+    embed_scale_ = kind.scale_embedding ? std::sqrt((float)dim_) : (float)d.r("embedding_scale", 1); residual_scale_ = (float)d.r("residual_scale", 1); logit_scale_ = (float)d.r("logit_scale", 1); if (!muse) logit_scale_ = 1 / logit_scale_;
     attn_cap_ = (float)d.r("attn_logit_softcapping", 0); final_cap_ = (float)d.r("final_logit_softcapping", 0);
     attn_scale_ = (float)d.r("attention.scale", 0); if (attn_scale_ == 0) attn_scale_ = 1 / std::sqrt((float)hd_);
     if ((arch == "gemma2" && layers_ == 46) || (arch == "gemma3" && layers_ == 62)) attn_scale_ = 1 / std::sqrt(float(dim_ / heads_));  // the 27B sizes
-    if (dim_ % 16 || hd_ % 16 || hd_ > 1024 || latent_ % 16 || latent_ + rot_ > 1024 || (latent_ && rot_ % 16) || rot_ % 2 || rot_ > hd_) throw std::runtime_error("unsupported model shape");
+    if (dim_ % 16 || hd_ % 16 || hd_ > 1024 || hd_local % 16 || hd_local > 1024 || latent_ % 16 || latent_ + rot > 1024 || (latent_ && rot % 16) || rot % 2 || rot > hd_ || rope_[1].dims % 2 || rope_[1].dims > hd_local) throw std::runtime_error("unsupported model shape");
     if (temper_ = (float)d.r("attention.temperature_scale", 0); temper_ != 0) temper_len_ = d.i("rope.scaling.original_context_length", trained);
     if (kind.pattern) window_ = d.i("attention.sliding_window", arch == "gemma2" ? 4096 : 0);
 
@@ -40,18 +41,19 @@ Transformer::Transformer(const Options& o) : Model(o) {
     double from = 0, to = 0, k_yarn = 0; const bool yarn = scaling == "yarn" && d.r("rope.scaling.factor", 1) > 1;
     if (yarn) {  // slow rotations are stretched to the longer context, fast ones kept, with a ramp in between
         k_yarn = d.r("rope.scaling.factor", 1); const double old = (double)d.i("rope.scaling.original_context_length", d.i("context_length")), lm = d.r("rope.scaling.yarn_log_multiplier", 0) * (arch == "deepseek2" ? 1 : 0.1);
-        auto corner = [&](double turns) { return rot_ * std::log(old / (turns * 2 * 3.14159265358979323846)) / (2 * std::log(base)); };
-        from = std::max(0.0, std::floor(corner(d.r("rope.scaling.yarn_beta_fast", 32)))); to = std::min(rot_ - 1.0, std::ceil(corner(d.r("rope.scaling.yarn_beta_slow", 1))));
+        auto corner = [&](double turns) { return rot * std::log(old / (turns * 2 * 3.14159265358979323846)) / (2 * std::log(base)); };
+        from = std::max(0.0, std::floor(corner(d.r("rope.scaling.yarn_beta_fast", 32)))); to = std::min(rot - 1.0, std::ceil(corner(d.r("rope.scaling.yarn_beta_slow", 1))));
         const double grow = 1 + 0.1 * std::log(k_yarn), all = 1 + lm * std::log(k_yarn); if (!lm) rope_mag_ = (float)grow; else if (arch != "deepseek2") rope_mag_ = float(grow / all);
         if (arch == "deepseek2") attn_scale_ *= float(lm ? all * all : grow * grow);
     }
-    for (int i = 0; i < rot_ / 2; i++) { const double e = -2.0 * i / rot_; freq_.push_back(std::pow(base, e) / stretch / (factor.empty() ? 1 : factor[i])); freq_local_.push_back(std::pow(base_local, e) / (arch == "gemma2" ? stretch : 1));
-        if (yarn) { const double keep = 1 - std::clamp((i - from) / std::max(0.001, to - from), 0.0, 1.0); freq_.back() *= keep + (1 - keep) / k_yarn; } }
+    for (int i = 0; i < rot / 2; i++) { double w = std::pow(base, -2.0 * i / rot) / stretch / (factor.empty() ? 1 : factor[i]); if (yarn) { const double keep = 1 - std::clamp((i - from) / std::max(0.001, to - from), 0.0, 1.0); w *= keep + (1 - keep) / k_yarn; } rope_[0].freq.push_back(w); }
+    for (int i = 0; i < rope_[1].dims / 2; i++) rope_[1].freq.push_back(std::pow(base_local, -2.0 * i / rope_[1].dims) / (arch == "gemma2" ? stretch : 1));
 
-    const auto& kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : d.ints.at("attention.head_count"); const auto pat = d.ints.find("attention.sliding_window_pattern");
+    const auto &qh = d.ints.at("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
     for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
-        Layer y{}; y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]); y.key = y.value = latent_ ? latent_ + rot_ : hd_;
+        Layer y{}; y.heads = (int)(qh.size() > 1 ? qh.at(l) : qh[0]); y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]);
         if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
+        y.key = y.value = latent_ ? latent_ + rot : y.local ? hd_local : hd_;
         record_ += uint64_t(y.kv_heads) * (y.key + (latent_ ? 0 : y.value)) * 2; L_.push_back(y);
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : total_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
@@ -60,19 +62,19 @@ Transformer::Transformer(const Options& o) : Model(o) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };
         auto V = [&](const std::string& n) { return d.vecs.count(b + n) ? ws->vec(b + n) : nullptr; };
-        y.q = M("attn_q"); y.k = M("attn_k"); y.v = M("attn_v"); y.qkv = M("attn_qkv"); y.o = M("attn_output"); y.qa = M("attn_q_a"); y.qup = M("attn_q_b"); y.kva = M("attn_kv_a_mqa"); y.kup = M("attn_k_b"); y.vup = M("attn_v_b"); y.qan = V("attn_q_a_norm.weight"); y.kvan = V("attn_kv_a_norm.weight"); y.gate = M("ffn_gate"); y.up = M("ffn_up"); y.down = M("ffn_down");
+        y.q = M("attn_q"); y.k = M("attn_k"); y.v = M("attn_v"); y.qkv = M("attn_qkv"); y.o = M("attn_output"); y.og = M("attn_gate"); y.qa = M("attn_q_a"); y.qup = M("attn_q_b"); y.kva = M("attn_kv_a_mqa"); y.kup = M("attn_k_b"); y.vup = M("attn_v_b"); y.qan = V("attn_q_a_norm.weight"); y.kvan = V("attn_kv_a_norm.weight"); y.gate = M("ffn_gate"); y.up = M("ffn_up"); y.down = M("ffn_down");
         y.an = V("attn_norm.weight"); y.pan = V("post_attention_norm.weight"); y.fn = V("ffn_norm.weight"); y.pfn = V("post_ffw_norm.weight"); y.qn = V("attn_q_norm.weight"); y.kn = V("attn_k_norm.weight");
         y.qb = V("attn_q.bias"); y.kb = V("attn_k.bias"); y.vb = V("attn_v.bias"); y.ob = V("attn_output.bias"); y.qkvb = V("attn_qkv.bias");
         if (!y.fn && y.pan && !y.pfn) std::swap(y.fn, y.pan);  // some files call the norm before the feed-forward part that
-        y.full_norm = y.qn && ws->vec_len(b + "attn_q_norm.weight") > (uint64_t)hd_;
+        y.full_norm = y.qn && ws->vec_len(b + "attn_q_norm.weight") > (uint64_t)y.key;
         const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
-        y.rotate = !(arch == "smollm3" && l % 4 == 3);
+        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse);
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias");
             y.moe.sg = M("ffn_gate_shexp"); y.moe.su = M("ffn_up_shexp"); y.moe.sd = M("ffn_down_shexp"); y.moe.shared = y.moe.sd.data; y.moe.sgate = V("ffn_gate_inp_shexp.weight"); const auto sg = d.mats.find(b + "ffn_gate_inp_shexp.weight");
             if (sg != d.mats.end()) { gates_.push_back(std::make_unique<std::vector<float>>(size_t(dim_) * kRows)); auto& g = *gates_.back(); decode_group(ws->mat(sg->first), 0, g.data()); y.moe.sgate = g.data(); } 
             if (!y.moe.router.data) throw std::runtime_error("the model lacks an expert router"); }
-        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && y.k.data && y.v.data)) || !(y.experts || (y.up.data && y.down.data)) || heads_ % y.kv_heads) throw std::runtime_error("unsupported layer structure");
+        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && y.k.data && y.v.data)) || !(y.experts || (y.up.data && y.down.data)) || y.heads % y.kv_heads || (y.og.data && y.og.nr != y.heads * y.key)) throw std::runtime_error("unsupported layer structure");
     }
     out_norm_ = ws->vec("output_norm.weight"); head_ = ws->mat("output.weight");
     if (const int ne = (int)d.i("expert_count", 0)) {
@@ -94,23 +96,23 @@ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
 }
 
 float Transformer::sharpness(int64_t pos) const { return temper_ == 0 ? attn_scale_ : attn_scale_ * float(1 + temper_ * std::log(1.0 + double(pos / temper_len_))); }
-void Transformer::rotate(float* x, const float* cs, const float* sn) const {
-    const int h = rot_ / 2;
+void Transformer::rotate(float* x, int h, const float* cs) const {
+    const float* sn = cs + h;
     if (pairs_) for (int i = 0; i < h; i++) { const float a = x[2 * i], b = x[2 * i + 1]; x[2 * i] = a * cs[i] - b * sn[i]; x[2 * i + 1] = a * sn[i] + b * cs[i]; }
     else for (int i = 0; i < h; i++) { const float a = x[i], b = x[i + h]; x[i] = a * cs[i] - b * sn[i]; x[i + h] = a * sn[i] + b * cs[i]; }
 }
 
 void Transformer::attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
     if (latent_) { latent_attention(s, il, P, x, n, y); return; }
-    const Layer& L = L_[il]; const int H = heads_, G = L.kv_heads, hd = hd_, Q = H * hd, W = G * hd;
+    const Layer& L = L_[il]; const int H = L.heads, G = L.kv_heads, hd = L.key, Q = H * hd, W = G * hd;
     float *q = scratch(S_QX, size_t(n) * Q), *k = scratch(S_KX, size_t(n) * W), *v = scratch(S_VX, size_t(n) * W), *o = scratch(S_O, size_t(n) * Q);
     if (L.qkv.data) {
         const size_t st = L.qkv.nr; float* f = scratch(S_QKV, n * st); mm(L.qkv, x, dim_, n, f, st);
         for (int t = 0; t < n; t++) { float* a = f + t * st; if (L.qkvb) for (int i = 0; i < Q + 2 * W; i++) a[i] += L.qkvb[i]; std::memcpy(q + size_t(t) * Q, a, Q * 4); std::memcpy(k + size_t(t) * W, a + Q, W * 4); std::memcpy(v + size_t(t) * W, a + Q + W, W * 4); }
     } else { mm(L.q, x, dim_, n, q, Q); mm(L.k, x, dim_, n, k, W); mm(L.v, x, dim_, n, v, W); }
-    const int64_t ring = s.ring[il]; uint16_t *kr = s.k[il].as<uint16_t>(), *vr = s.v[il].as<uint16_t>(); const int half = rot_ / 2;
+    const int64_t ring = s.ring[il]; uint16_t *kr = s.k[il].as<uint16_t>(), *vr = s.v[il].as<uint16_t>(); const int half = rope_[L.local].dims / 2;
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
-        float *qt = q + size_t(t) * Q, *kt = k + size_t(t) * W, *vt = v + size_t(t) * W; const float* cs = &angles_[(size_t(L.local) * opt.max_batch + (P - s.len()) + t) * 2 * half], *sn = cs + half;
+        float *qt = q + size_t(t) * Q, *kt = k + size_t(t) * W, *vt = v + size_t(t) * W; const float* turned = angles(L, P - s.len() + t);
         if (L.qb) for (int i = 0; i < Q; i++) qt[i] += L.qb[i];
         if (L.kb) for (int i = 0; i < W; i++) kt[i] += L.kb[i];
         if (L.vb) for (int i = 0; i < W; i++) vt[i] += L.vb[i];
@@ -118,7 +120,7 @@ void Transformer::attention(TransformerState& s, int il, int64_t P, const float*
         auto turn = [&](float* p, const float* w) {
             if (L.full_norm) w = nullptr;
             if (w && !norm_last_) K.rms_norm(p, w, hd, eps_, p);
-            if (L.rotate) rotate(p, cs, sn);
+            if (L.rotate) rotate(p, half, turned);
             if (w && norm_last_) K.rms_norm(p, w, hd, eps_, p);
         };
         const float sharp = sharpness(P + t); for (int h = 0; h < H; h++) { float* p = qt + h * hd; turn(p, L.qn); for (int i = 0; i < hd; i++) p[i] *= sharp; }
@@ -129,13 +131,14 @@ void Transformer::attention(TransformerState& s, int il, int64_t P, const float*
         }
     } });
     look(s, il, P, q, n, o);
+    if (L.og.data) { mm(L.og, x, dim_, n, q, Q); pool.split(n, [&](int a, int e) { K.sigmoid_mul(o + size_t(a) * Q, q + size_t(a) * Q, (e - a) * Q); }); }
     mm(L.o, o, Q, n, y, dim_); if (L.ob) for (int t = 0; t < n; t++) for (int i = 0; i < dim_; i++) y[size_t(t) * dim_ + i] += L.ob[i];
 }
 
 // Keys and values share one short vector per token, which is all that is remembered. The queries are brought into its
 // space instead, and what they gather there is expanded once per head.
 void Transformer::latent_attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
-    const Layer& L = L_[il]; const int H = heads_, C = latent_, W = L.key, plain = hd_ - rot_, half = rot_ / 2; const int64_t ring = s.ring[il]; uint16_t* kr = s.k[il].as<uint16_t>();
+    const Layer& L = L_[il]; const int H = L.heads, C = latent_, W = L.key, rot = rope_[0].dims, plain = hd_ - rot, half = rot / 2; const int64_t ring = s.ring[il]; uint16_t* kr = s.k[il].as<uint16_t>();
     float *q = scratch(S_QX, size_t(n) * H * hd_), *k = scratch(S_KX, size_t(n) * L.kva.nr), *z = scratch(S_VX, size_t(n) * H * W), *o = scratch(S_O, size_t(n) * H * std::max(W, vd_));
     if (L.q.data) mm(L.q, x, dim_, n, q, size_t(H) * hd_);
     else {
@@ -144,15 +147,15 @@ void Transformer::latent_attention(TransformerState& s, int il, int64_t P, const
     }
     mm(L.kva, x, dim_, n, k, L.kva.nr); mm_heads(L.kup, H, q, size_t(H) * hd_, hd_, n, z, size_t(H) * W, W);
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
-        const float* cs = &angles_[(size_t(P - s.len()) + t) * 2 * half]; float* kt = k + size_t(t) * L.kva.nr; K.rms_norm(kt, L.kvan, C, eps_, kt); if (rot_) rotate(kt + C, cs, cs + half); K.to_half(kt, kr + ((P + t) % ring) * W, W);
-        const float sharp = sharpness(P + t); for (int h = 0; h < H; h++) { float* p = z + (size_t(t) * H + h) * W; if (rot_) { std::memcpy(p + C, q + (size_t(t) * H + h) * hd_ + plain, rot_ * 4); rotate(p + C, cs, cs + half); } for (int i = 0; i < W; i++) p[i] *= sharp; }
+        const float* turned = angles(L, P - s.len() + t); float* kt = k + size_t(t) * L.kva.nr; K.rms_norm(kt, L.kvan, C, eps_, kt); if (rot) rotate(kt + C, half, turned); K.to_half(kt, kr + ((P + t) % ring) * W, W);
+        const float sharp = sharpness(P + t); for (int h = 0; h < H; h++) { float* p = z + (size_t(t) * H + h) * W; if (rot) { std::memcpy(p + C, q + (size_t(t) * H + h) * hd_ + plain, rot * 4); rotate(p + C, half, turned); } for (int i = 0; i < W; i++) p[i] *= sharp; }
     } });
     look(s, il, P, z, n, o); mm_heads(L.vup, H, o, size_t(H) * W, W, n, q, size_t(H) * vd_, vd_); mm(L.o, q, size_t(H) * vd_, n, y, dim_);
 }
 
 // Softmax attention of n tokens' queries (one per head, already scaled) over everything each of them may see.
 void Transformer::look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o) {
-    const Layer& L = L_[il]; const int H = heads_, G = L.kv_heads, R = H / G, kd = L.key, vd = L.value; const int64_t ring = s.ring[il], win = window(L); const uint16_t *kr = s.k[il].as<uint16_t>(), *vr = latent_ ? kr : s.v[il].as<uint16_t>();
+    const Layer& L = L_[il]; const int H = L.heads, G = L.kv_heads, R = H / G, kd = L.key, vd = L.value; const int64_t ring = s.ring[il], win = window(L); const uint16_t *kr = s.k[il].as<uint16_t>(), *vr = latent_ ? kr : s.v[il].as<uint16_t>();
     // Tiles of one kv head and a few tokens. Everything is aligned to positions, so a token's result does not depend on the tile it is in.
     const int64_t most = std::min<int64_t>(P + n, win) + 32; const int tt = (int)std::clamp<int64_t>((int64_t(1) << 19) / (R * most), 1, 16), tiles = (n + tt - 1) / tt;
     const size_t per = size_t(tt) * R * (most + tt + kd + vd); float* tb = scratch(S_THREAD, per * pool.size()); std::atomic<int> next{0};
@@ -187,28 +190,31 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     if (n_logits > std::min(n, kChunk)) throw std::runtime_error("too many logits requested at once");
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const int64_t P = s.len(); const int D = dim_, half = rot_ / 2;
+    const int64_t P = s.len(); const int D = dim_;
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
-    angles_.resize(size_t(window_ > 0 ? 2 : 1) * opt.max_batch * 2 * half);
-    for (int v = 0; v < (window_ > 0 ? 2 : 1); v++) pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) { float* c = &angles_[(size_t(v) * opt.max_batch + t) * 2 * half]; for (int i = 0; i < half; i++) { const double w = double(P + t) * (v ? freq_local_ : freq_)[i]; c[i] = rope_mag_ * (float)std::cos(w); c[half + i] = rope_mag_ * (float)std::sin(w); } } });
+    for (Rope* r = rope_; r < rope_ + (window_ > 0 ? 2 : 1); r++) {
+        const int half = r->dims / 2; r->at.resize(size_t(opt.max_batch) * r->dims);
+        pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) { float* c = r->at.data() + size_t(t) * r->dims; for (int i = 0; i < half; i++) { const double w = double(P + t) * r->freq[i]; c[i] = rope_mag_ * (float)std::cos(w); c[half + i] = rope_mag_ * (float)std::sin(w); } } });
+    }
     float *all = scratch(S_X, size_t(n) * D), *mid = scratch(S_MID, size_t(n) * D), *y = scratch(S_Y, size_t(n) * D), *xn = scratch(S_N, size_t(kChunk) * D);
     { std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, D); if (embed_scale_ != 1) for (size_t i = 0; i < size_t(n) * D; i++) all[i] *= embed_scale_; }
     lap(time.embed);
-    auto norm = [&](const float* w, const float* from, int m, float* to) { if (w) pool.split(m, [&](int a, int e) { for (int t = a; t < e; t++) K.rms_norm(from + size_t(t) * D, w, D, eps_, to + size_t(t) * D); }); else if (from != to) std::memcpy(to, from, size_t(m) * D * 4); };
-    auto add = [&](float* res, float* z, const float* post, int m) { if (post) norm(post, z, m, z); for (int t = 0; t < m; t++) K.add_scaled(res + size_t(t) * D, z + size_t(t) * D, residual_scale_, D); };
+    auto norm = [&](const float* w, const float* from, int m, float* to, float eps) { if (w) pool.split(m, [&](int a, int e) { for (int t = a; t < e; t++) K.rms_norm(from + size_t(t) * D, w, D, eps, to + size_t(t) * D); }); else if (from != to) std::memcpy(to, from, size_t(m) * D * 4); };
+    auto add = [&](float* res, float* z, const float* post, int m) { if (post) norm(post, z, m, z, post_eps_); for (int t = 0; t < m; t++) K.add_scaled(res + size_t(t) * D, z + size_t(t) * D, residual_scale_, D); };
+    if (embed_norm_) norm(ones_.data(), all, n, all, eps_);
     for (int l = 0; l < layers_; l++) {
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
-            if (L.experts && foresee(l, n)) { norm(L.fn, res, m, mid); expect(rule_, L.moe, l, mid, m); }
-            norm(L.an, res, m, xn); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn);
-            if (L.experts) { norm(L.fn, res, m, mid + size_t(a) * D); continue; }
-            norm(L.fn, res, m, xn); feed_forward(L, xn, m, z); add(res, z, L.pfn, m); lap(time.moe);
+            if (L.experts && foresee(l, n)) { norm(L.fn, res, m, mid, eps_); expect(rule_, L.moe, l, mid, m); }
+            norm(L.an, res, m, xn, eps_); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn);
+            if (L.experts) { norm(L.fn, res, m, mid + size_t(a) * D, eps_); continue; }
+            norm(L.fn, res, m, xn, eps_); feed_forward(L, xn, m, z); add(res, z, L.pfn, m); lap(time.moe);
         }
         if (L.experts) { moe(rule_, L.moe, l, mid, n, y); add(all, y, L.pfn, n); lap(time.moe); }
     }
     if (n_logits > 0) {
-        norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn); mm(head_, xn, D, n_logits, logits, head_.nr);
+        norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_); mm(head_, xn, D, n_logits, logits, head_.nr);
         if (logit_scale_ != 1 || final_cap_ > 0) for (size_t i = 0; i < size_t(n_logits) * head_.nr; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); }
         lap(time.head);
     }

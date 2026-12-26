@@ -29,25 +29,28 @@ private:
         QMat qa, qup, kva, kup, vup; const float *qan, *kvan;  // compressed attention: down and up projections
         const float *an, *pan, *fn, *pfn;                 // norms before and after attention and feed-forward; null = none
         const float *qn, *kn, *qb, *kb, *vb, *ob, *qkvb;  // norms and biases of queries, keys, values, output
-        int kv_heads, key, value;  // the last two: length of what is remembered per head
+        QMat og;                   // decides from the input how much of the output passes, element by element
+        int heads, kv_heads, key, value;  // the last two: length of what is remembered per head
         bool full_norm, local, rotate, experts;
     };
     enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
     int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }
     float sharpness(int64_t pos) const;  // what the queries of the token at pos are multiplied by
-    void rotate(float* x, const float* cs, const float* sn) const;
+    struct Rope { int dims; std::vector<double> freq; std::vector<float> at; };  // at: angles of the tokens under way, [token][cos, sin]
+    const float* angles(const Layer& L, int64_t t) const { const Rope& r = rope_[L.local]; return &r.at[size_t(t) * r.dims]; }  // t: counted from the first token of the pass
+    void rotate(float* x, int half, const float* angles) const;
     void attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     void latent_attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     void look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o);
     void feed_forward(const Layer& L, const float* x, int n, float* y);
     void records(TransformerState& s, int64_t a, int64_t b, bool write);
 
-    int dim_, layers_, heads_, hd_, vd_, latent_, ff_, rot_; bool pairs_, gelu_, norm_last_; float eps_;
+    int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, norm_last_, embed_norm_; float eps_, post_eps_;
     float embed_scale_ = 1, residual_scale_ = 1, logit_scale_ = 1, attn_scale_, attn_cap_ = 0, final_cap_ = 0, rope_mag_ = 1, temper_ = 0;
     int64_t window_ = 0, capacity_, temper_len_ = 1; uint64_t record_ = 0;
-    std::vector<double> freq_, freq_local_;
-    std::vector<float> angles_;  // of the tokens under way: [local][token][cos, sin]
+    Rope rope_[2];             // of layers that see everything and of those with a window
+    std::vector<float> ones_;  // the weight of norms that have none
     std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{};
     std::vector<std::unique_ptr<std::vector<float>>> gates_;  // of shared experts
 };
