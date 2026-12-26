@@ -44,4 +44,4 @@ jobs:
           name: linux
           path: linux
       - shell: bash
-        run: chmod +x linux/*; .github/speed/all.sh
+        run: .github/speed/kern.sh

@@ -77,6 +77,8 @@ endif()
 
 add_executable(pool EXCLUDE_FROM_ALL ../.github/speed/pool.cpp)
 target_link_libraries(pool PRIVATE mk)
+add_executable(kern EXCLUDE_FROM_ALL ../.github/speed/kern.cpp)
+target_link_libraries(kern PRIVATE mk)
 
 enable_testing()
 add_executable(test_kernels tests/test_kernels.cpp)
