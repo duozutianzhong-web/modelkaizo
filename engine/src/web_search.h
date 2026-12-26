@@ -34,4 +34,10 @@ private:
 // Sources of which nothing is kept are removed; the others are numbered from `first` on.
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first);
 
+// What of a text counts when two are compared: no spaces, no punctuation, no capitals.
+std::string letters(const std::string& s);
+// Whether search words repeat what the user wrote, both as letters() gives them: all of it, or a piece as long as a sentence.
+// Shorter pieces may be in both: they are what is searched for.
+bool copied(const std::string& words, const std::string& written);
+
 }  // namespace mk

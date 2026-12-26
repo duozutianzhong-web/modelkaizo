@@ -78,7 +78,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;position:relati
 .body,.wait{margin-top:8px}.bot details{margin:0 0 2px;font-size:15px;color:var(--soft)}summary{cursor:pointer;width:fit-content;padding:3px 0}.bot details>div{white-space:pre-wrap;padding:10px 14px;margin-top:4px;background:var(--side);border-radius:8px;max-height:24em;overflow:auto;line-height:1.7}
 .look ol{margin:6px 0 0;padding:0;list-style:none}.look li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;line-height:1.5;margin:0 0 9px}.look li a:not(.cite){color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.look li small{grid-column:2;font-size:13px}.look li .cite{align-self:start;margin-top:2px}.look p{margin:4px 0 6px}
 .from{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;font-size:14px;margin-top:14px;color:var(--soft)}.from a{text-decoration:none}.from a:hover{text-decoration:underline}
-.meta{font-size:13px;color:var(--soft);display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap;margin-top:12px}.meta button{font-size:13px;padding:2px 12px;min-height:32px;color:var(--ink)}.meta span{padding:0 4px}
+.now{margin:8px 0 2px;font-size:14px;min-height:36px}.meta{font-size:13px;color:var(--soft);display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap;margin-top:12px}.meta button{font-size:13px;padding:2px 12px;min-height:32px;color:var(--ink)}.meta span{padding:0 4px}
 .err{color:var(--bad)}
 .wait{color:var(--soft);display:flex;align-items:center;gap:12px;height:1.8em}
 #older{display:flex;margin:0 auto 26px;font-size:14px}
@@ -230,15 +230,16 @@ $("down").onclick=toEnd;
 function question({text,files}){const e=el("article","msg user"),t=el("div","",text);e.setAttribute("aria-label","あなたの質問");for(const f of files||[]){if(f.kind=="image"){const p=el("img"),b=button("",()=>b.setAttribute("aria-expanded",b.classList.toggle("whole")),"picture");p.alt=f.name;p.width=f.width;p.height=f.height;b.title=f.name;b.setAttribute("aria-expanded",false);b.append(p);e.append(b);(async()=>{const v=f.view||await content(f);if(v?.startsWith("data:image/jpeg;base64,"))p.src=v})();continue}const d=el("details"),s=el("summary");s.append(el("span","",f.name),el("small","",about(f)));s.title=f.name;d.append(s);d.ontoggle=async()=>{if(d.lastChild!=s)return;const p=el("pre","","読み込んでいます");p.tabIndex=0;d.append(p);const t=await content(f);if(t==null)return d.open=false,p.remove();p.textContent=t.length>2e5?t.slice(0,2e5)+"\n(続きは省略)":t};e.append(d)}if(text)e.append(t);if(text.length>900||text.split("\n").length>18){e.classList.add("long");const b=button("すべて表示",()=>{b.textContent=e.classList.toggle("long")?"すべて表示":"短くする"});e.append(b)}return e}
 // What was looked up on the web
 function looked(e,m){const n=m.sources?.length;e.hidden=!(n||m.searches?.length||m.trouble);if(e.hidden)return;const o=el("ol");e.replaceChildren(el("summary","",n?`ネットで調べたページ(${n}件)`:"ネット検索"));for(const s of m.searches||[])e.append(el("p","","調べたこと: "+s));
- for(const x of m.sources||[])if(http(x.url)){const l=el("li");l.append(link(x,"cite",x.n),link(x,"",x.title),el("small","",host(x.url)+(x.date?"・"+x.date:"")));o.append(l)}e.append(o);if(m.trouble)e.append(el("p","err",m.trouble))}
+ for(const x of m.sources||[])if(http(x.url)){const l=el("li");l.append(link(x,"cite",x.n),link(x,"",x.title),el("small","",host(x.url)+(x.date?"・"+x.date:"")));o.append(l)}e.append(o);if(m.trouble){e.append(el("p","err",m.trouble));if(!n){e.open=true;e.firstChild.textContent="ネット検索ができませんでした"}}}
 // The pages an answer refers to, by name: numbers alone say little, above all on a phone
 function named(body,text){const u=[...new Set([...text.replace(/```[\s\S]*?(```|$)|`[^`\n]*`/g,"").matchAll(/\[(\d{1,3}(?:\s*[,、]\s*\d{1,3})*)\]/g)].flatMap(m=>m[1].split(/[^\d]+/)))].filter(n=>pages[n]);if(!u.length)return;const f=el("div","from");f.append(el("span","","出典"));for(const n of u){const a=link(pages[n],"",`${n} ${host(pages[n].url)}`);f.append(a)}body.after(f)}
-function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("details","look"),d=el("details","think"),ds=el("summary","","考えた内容"),t=el("div"),b=el("div","body"),f=el("div","meta");e.setAttribute("aria-label","返事");
+const long=m=>`${count(m.thoughts)}トークン・${lasts(m.thought_seconds)}`;
+function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("details","look"),d=el("details","think"),ds=el("summary"),t=el("div"),b=el("div","body"),f=el("div","meta"),n=button("考えるのをやめて答える",()=>{const w=n.textContent,on=o=>{n.disabled=o;n.textContent=o?"考えをまとめています":w};on(true);post("/api/answer-now",{chat}).then(r=>r.ok||on(false),()=>on(false))},"now"),head=()=>ds.textContent="考えた内容"+(m.thoughts?`(${long(m)}${m.hurried?"・途中で切り上げて回答":""})`:"");e.setAttribute("aria-label","返事");n.hidden=true;head();
  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
-  think(x){d.hidden=false;t.append(x)},anew(){t.textContent=""},body:b,foot:f,
-  finish(last){if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>m.text,"コピー"));c.title="返事の全文をコピー";f.append(c)}
+  think(x){d.hidden=false;t.append(x)},ponders(on){n.hidden=!on},anew(){t.textContent=""},body:b,foot:f,
+  finish(last){n.remove();head();if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>m.text,"コピー"));c.title="返事の全文をコピー";f.append(c)}
    if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
- d.append(ds,t);e.append(r,k,d,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
+ d.append(ds,t);e.append(r,k,d,n,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
 const example=[["文章","納期が3日遅れることをお詫びする、取引先へのメールを書いて"],["コード","フォルダの写真を撮影日ごとに分けるPythonのプログラムを書いて"],["調べもの","日経平均の直近の終値と、動いた理由を調べて"],["説明","円安になると家計はどう変わる？ 中学生にもわかるように教えて"]];
 function hello(){const h=el("section");h.id="hello";const u=el("ul");for(const[k,q]of example){const l=el("li"),b=button("",()=>{$("text").value=q;grow();$("text").focus()});b.append(el("span","",k),q);l.append(b);u.append(l)}
  h.append(el("h2","","何を手伝いましょうか"),el("p","",here?"文章もコードも、このPCの中だけで作成します。ネット検索を使うときだけ、検索の言葉が外部の検索サービスに送られます。":"開発中の最新版です。会話は予告なく消えることがあります。ネット検索を使うときは、検索の言葉が外部の検索サービスに送られます。"),el("h3","","たとえば"),u);return h}
@@ -318,7 +319,7 @@ async function watch(){clearTimeout(timer);const mine=turn,was=busy;let next=400
  }catch{machine({lost:true})}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
 
 // --- What the model is doing
-let since=0,clock=0;const secs=()=>{const s=Math.floor((Date.now()-since)/1000);$("secs").textContent=s<60?s+"秒":`${Math.floor(s/60)}分${String(s%60).padStart(2,"0")}秒`};
+let since=0,clock=0;const lasts=t=>{const s=Math.floor(t);return s<60?s+"秒":`${Math.floor(s/60)}分${String(s%60).padStart(2,"0")}秒`},secs=()=>$("secs").textContent=lasts((Date.now()-since)/1000);
 function detail(x){if($("detail").textContent!=x)$("detail").textContent=x}
 function doing(what,more="",part=null){if($("live").textContent!=what){$("live").textContent=what;if(what)$("say").textContent=what;const w=document.querySelector(".wait span:last-child");if(w)w.textContent=what}detail(more);for(const g of document.querySelectorAll("#gauge,.wait .gauge")){g.classList.toggle("any",part==null);g.firstElementChild.style.width=part==null?"":100*part+"%"}}
 function working(on){busy=on;document.body.classList.toggle("busy",on);waits(false);$("now").hidden=!on;$("hint").hidden=on;clearInterval(clock);if(on){since=Date.now();secs();clock=setInterval(secs,500);doing("質問を読んでいます")}}
@@ -338,18 +339,18 @@ function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?
 async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortController,left=()=>line!=me,
   me=line={end(){if(!ask)stop.abort()},drop(){if(!ask)return;ask=null;leave();awaited.delete(chat);tab.set("sending","");v.e.remove();if(m.again){show(was);return edited&&rewrite(asked)}box.lastElementChild.remove();msgs.pop();giveBack(asked);if(!msgs.length)openChat("")}};  // drop: it never got there
  halting=false;working(true);const back=async()=>{await openChat(chat,true);edited?rewrite(asked):giveBack(asked)},m={again:ask?.again||ask?.more},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();
- let due=0,fin=null,thought="",waited=false,tries=0,quiet=0,mark=null;const paint=()=>{cancelAnimationFrame(due);due=0;if(thought){v.think(thought);thought=""}if(m.text){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}keep()};
+ let due=0,fin=null,thought="",waited=false,kind="",tries=0,quiet=0,mark=null;const paint=()=>{cancelAnimationFrame(due);due=0;if(thought){v.think(thought);thought=""}if(m.text){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}keep()};
  const hear=e=>{
   if(e.type=="chat"){tries=0;tab.set("sending","");if(ask){ask=null;list();watch()}if(left())return stop.abort();if(e.at!=msgs.length-1)return fin={type:"none"};history.replaceState(null,"","#"+chat);since=Date.now()-1000*e.seconds;secs();m.think=m.text=thought="";m.sources=m.searches=m.trouble=undefined;pages={};for(const x of msgs)know(x.sources);v.anew();if(halting)quit()}
   else if(e.type=="waiting"){waited=true;waits(true);doing(e.preparing?"モデルの準備が終わるのを待っています":e.before>1?`前の${e.before}件の返事が終わるのを待っています`:"前の返事が終わるのを待っています")}
   else if(e.type=="begins"){waits(false);if(waited)since=Date.now();waited=false;doing("質問を読んでいます")}
   else if(e.type=="recalled"){m.recalled=e.texts;v.recalled();keep()}
-  else if(e.type=="search"){(m.searches??=[]).push(e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.page?"ページを読んでいます":"検索しています",e.page&&http(e.page)?host(e.page):e.goal);v.look();keep()}
+  else if(e.type=="search"){v.ponders(false);(m.searches??=[]).push(e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.page?"ページを読んでいます":"検索しています",e.page&&http(e.page)?host(e.page):e.goal);v.look();keep()}
   else if(e.type=="search_failed"){m.trouble="検索できませんでした: "+e.message;doing("検索できませんでした","わかる範囲で答えます");v.look();keep()}
   else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);doing(`${m.sources.length}件のページを読んでいます`);v.look();keep()}
   else if(e.type=="reading"){const t=Date.now()/1e3,pace=mark&&e.done>mark.done?(e.done-mark.done)/Math.max(t-mark.t,.1):reads();mark??={done:e.done,t};doing("読んでいます",`${count(e.done)} / ${count(e.total)}トークン・あと${span((e.total-e.done)/pace)}`,e.done/e.total)}
-  else if(e.type=="think"||e.type=="text"){m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");if(!due)due=requestAnimationFrame(paint)}
-  else if(e.type=="speed"){info.pace=`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;detail(info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
+  else if(e.type=="think"||e.type=="text"){v.ponders(e.type=="think"&&!halting);if(e.type!=kind){kind=e.type;info.pace=""}m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");if(!due)due=requestAnimationFrame(paint)}
+  else if(e.type=="speed"){info.pace=(kind=="think"&&e.thoughts?long(e)+"・":"")+`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;detail(info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
   else if(/^(done|error|withdrawn|deleted|none)$/.test(e.type))fin=e};
  while(!fin){
   try{const r=await(ask?post("/api/send",{...ask,files:ask.files?.map(f=>f.id)},stop.signal):fetch(`/api/chats/${chat}/live`,{signal:stop.signal}));
@@ -359,7 +360,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   if(stop.signal.aborted||(left()&&!ask))return;if(fin)break;
   if(!left()&&tries)doing(halting?"止めています":"つなぎ直しています",tries>3?"つながりしだい、続きを表示します":"");await pause(Math.min(5000,300*2**tries++));if(stop.signal.aborted||(left()&&!ask))return}
  tab.set("sending","");if(left())return;ask=null;if(fin.type=="none")return opening||openChat(chat);paint();w.remove();const mine=turn;
- if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
+ if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more,hurried:fin.hurried,thoughts:fin.thoughts,thought_seconds:fin.thought_seconds});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
  else if(fin.type=="error"){if(!m.text&&!m.think)v.e.remove();else named(v.body,m.text);box.append(fin.refused?trouble("エラー: "+fin.message,"質問を入力欄に戻す",back):trouble("エラー: "+fin.message,"もう一度答えてもらう",()=>send("",true)));$("say").textContent="エラー: "+fin.message}
  line=null;info.pace="";working(false);keep();awaited.delete(chat);remember();
  if(fin.type=="deleted"){await openChat("");$("say").textContent="この会話は削除されました"}

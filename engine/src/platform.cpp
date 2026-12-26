@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <new>
 #include <set>
 #include <stdexcept>
@@ -12,17 +13,16 @@
 #include <utility>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
-#include <mutex>
+#include <shellapi.h>
 #else
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -56,50 +56,66 @@ static std::wstring widen(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
     return w;
 }
-static void* open_win(const std::string& p, DWORD access, DWORD disp, DWORD flags) {
-    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, flags, nullptr);
+static std::string narrow(const std::wstring& w) {
+    std::string s(WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr), 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), (int)s.size(), nullptr, nullptr);
+    return s;
+}
+// Always overlapped: on any other handle, reads and writes wait for each other, whichever threads they come from.
+static void* open_win(const std::string& p, DWORD access, DWORD disp, bool direct) {
+    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
     return h == INVALID_HANDLE_VALUE ? nullptr : h;
 }
 void File::open(const std::string& path, bool direct) {
     close(); path_ = path; direct_ = direct;
-    if (direct) h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING);
-    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL); }
+    if (direct) h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, true);
+    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, false); }
     if (!h_) fail("cannot open", path);
 }
 void File::create(const std::string& path) {
     close(); path_ = path; direct_ = false;
-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, false);
     if (!h_) fail("cannot create", path);
 }
-void File::open_rw(const std::string& path) {
-    close(); path_ = path; direct_ = false;
-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+void File::open_rw(const std::string& path, bool direct) {
+    close(); path_ = path; direct_ = direct;
+    if (direct) h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, true);
+    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, false); }
     if (!h_) fail("cannot open", path);
 }
-void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; }
+void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; port_ = nullptr; }
 bool File::is_open() const { return h_ != nullptr; }
 uint64_t File::size() const { LARGE_INTEGER s; if (!GetFileSizeEx(h_, &s)) fail("size", path_); return s.QuadPart; }
-void File::read_at(void* dst, size_t n, uint64_t off) const {
-    auto* d = static_cast<char*>(dst);
-    while (n) {
-        OVERLAPPED o{}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32);
-        DWORD want = (DWORD)std::min<size_t>(n, 1u << 30), got = 0;
-        if (!ReadFile(h_, d, want, &got, &o) || !got) {
-            if (direct_ && GetLastError() == ERROR_HANDLE_EOF) return;
-            fail("read", path_);
-        }
-        if (direct_ && off + got >= size()) return;
-        d += got; off += got; n -= got;
+static void place(OVERLAPPED& o, uint64_t off) { o = {}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32); }
+// Reads or writes and waits for the end.
+static bool transfer(HANDLE f, bool write, void* p, size_t n, uint64_t off, DWORD& got) {
+    struct Event { HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~Event() { CloseHandle(h); } }; static thread_local Event e;
+    OVERLAPPED o; place(o, off); o.hEvent = reinterpret_cast<HANDLE>(reinterpret_cast<uintptr_t>(e.h) | 1);  // the lowest bit: a completion port is not told
+    const DWORD want = (DWORD)std::min<size_t>(n, 1u << 30); got = 0;
+    if (!(write ? WriteFile(f, p, want, nullptr, &o) : ReadFile(f, p, want, nullptr, &o)) && GetLastError() != ERROR_IO_PENDING) return false;
+    return GetOverlappedResult(f, &o, &got, TRUE);
+}
+size_t File::load(void* dst, size_t n, uint64_t off) const {
+    for (size_t done = 0;;) {
+        DWORD got; if (!transfer(h_, false, static_cast<char*>(dst) + done, n - done, off + done, got)) { if (GetLastError() == ERROR_HANDLE_EOF) return done; fail("read", path_); }
+        done += got; if (done == n || !got || (direct_ && got % kPage)) return done;
     }
 }
+void File::read_at(void* dst, size_t n, uint64_t off) const {
+    const auto end = [&] { throw std::runtime_error("unexpected end of file: " + path_); };
+    if (direct_ && (off | n | reinterpret_cast<uintptr_t>(dst)) % kPage) {  // by way of whole pages
+        const uint64_t a = off / kPage * kPage; const size_t want = size_t(off - a) + n; Buffer b(align_up(want, kPage));
+        if (load(b.p, b.n, a) < want) end();
+        std::memcpy(dst, b.p + (off - a), n);
+    } else if (load(dst, n, off) < n && !direct_) end();  // an aligned direct read may legitimately run past the last byte of the file
+}
+bool File::begin_read(void* dst, size_t n, uint64_t off, void* port, void* overlapped) const {
+    if (port_ != port) { if (!CreateIoCompletionPort(h_, port, 0, 0)) return false; port_ = port; }
+    auto* o = new (overlapped) OVERLAPPED; place(*o, off); return ReadFile(h_, dst, (DWORD)n, nullptr, o) || GetLastError() == ERROR_IO_PENDING;
+}
 void File::write_at(const void* src, size_t n, uint64_t off) {
-    auto* s = static_cast<const char*>(src);
-    while (n) {
-        OVERLAPPED o{}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32);
-        DWORD want = (DWORD)std::min<size_t>(n, 1u << 30), got = 0;
-        if (!WriteFile(h_, s, want, &got, &o)) fail("write", path_);
-        s += got; off += got; n -= got;
-    }
+    if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
+    for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
 }
 bool File::sync() { return FlushFileBuffers(h_); }
 void* big_alloc(size_t n) {
@@ -108,9 +124,17 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
+void replace_file(const std::string& from, const std::string& to) {
+    // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
+    for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING); i++) {
+        if (const DWORD e = GetLastError(); i == 100 || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
+        Sleep(20);
+    }
+}
 uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
 uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
 uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
+uint64_t available_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullAvailPhys; }
 int physical_cores() {
     DWORD len = 0; GetLogicalProcessorInformation(nullptr, &len);
     std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> v(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
@@ -133,7 +157,7 @@ void File::create(const std::string& path) {
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd_ < 0) fail("cannot create", path);
 }
-void File::open_rw(const std::string& path) {
+void File::open_rw(const std::string& path, bool) {
     close(); path_ = path; direct_ = false;
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd_ < 0) fail("cannot open", path);
@@ -163,6 +187,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     }
 }
 bool File::sync() { return !fsync(fd_); }
+void replace_file(const std::string& from, const std::string& to) { std::filesystem::rename(fs_path(from), fs_path(to)); }
 static constexpr size_t kHuge = size_t(2) << 20;
 // Large blocks come straight from the kernel: zeroed, and only counted as used once touched.
 void* big_alloc(size_t n) {
@@ -202,6 +227,39 @@ int physical_cores() {
     return s.empty() ? (hw ? hw : 1) : (int)s.size();
 }
 uint64_t total_ram_bytes() { return uint64_t(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE); }
+uint64_t available_ram_bytes() {
+    std::ifstream f("/proc/meminfo"); std::string k; uint64_t v = 0;
+    while (f >> k) if (k == "MemAvailable:") { f >> v; break; }
+    return v * 1024;
+}
+#endif
+
+static bool next_line(std::string& line) { if (!std::getline(std::cin, line)) return false; if (!line.empty() && line.back() == '\r') line.pop_back(); return true; }
+#ifdef _WIN32
+std::vector<std::string> utf8_args(int, char**) {
+    SetConsoleOutputCP(CP_UTF8); int n = 0; wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n);
+    std::vector<std::string> r; for (int i = 0; i < n; i++) r.push_back(narrow(w[i]));
+    LocalFree(w); return r;
+}
+bool read_line(std::string& line) {
+    const HANDLE h = GetStdHandle(STD_INPUT_HANDLE); DWORD mode, n; if (!GetConsoleMode(h, &mode)) return next_line(line);
+    std::wstring w; wchar_t b[512]; do { if (!ReadConsoleW(h, b, 512, &n, nullptr) || !n) return false; w.append(b, n); } while (w.back() != L'\n');
+    while (!w.empty() && (w.back() == L'\n' || w.back() == L'\r')) w.pop_back();
+    line = narrow(w); return true;
+}
+void before_closing() { DWORD id; std::string line; if (GetConsoleProcessList(&id, 1) == 1) { std::printf("Enterを押すと閉じます。"); std::fflush(stdout); read_line(line); } }
+void open_browser(const std::string& url) { ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+bool claim_folder(const std::string& path) {  // held until the program ends
+    return CreateFileW(widen(path + "\\running").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr) != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION;
+}
+#else
+std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv + argc}; }
+bool read_line(std::string& line) { return next_line(line); }
+void before_closing() {}
+void open_browser(const std::string& url) {
+    std::string none; if (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it
+}
+bool claim_folder(const std::string& path) { const int f = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); return f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; }  // held until the program ends
 #endif
 
 #ifdef _WIN32
@@ -209,16 +267,18 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     wchar_t dir[MAX_PATH]; const UINT n = GetSystemDirectoryW(dir, MAX_PATH); if (!n || n >= MAX_PATH) return -1;
     const std::wstring file = std::wstring(dir, n) + L"\\" + widen(args.at(0)).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
     for (size_t i = 1; i < args.size(); i++) line += L" \"" + std::wstring(widen(args[i]).c_str()) + L"\"";  // only plain words are passed this way
-    static std::mutex one; HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{};
-    {   // One at a time, so that no other program inherits these ends.
-        std::lock_guard<std::mutex> l(one); SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
-        if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
-        if (!CreatePipe(&out[0], &out[1], &a, 1 << 20)) { CloseHandle(in[0]); CloseHandle(in[1]); return -1; }
-        SetHandleInformation(in[1], HANDLE_FLAG_INHERIT, 0); SetHandleInformation(out[0], HANDLE_FLAG_INHERIT, 0);
-        STARTUPINFOW s{}; s.cb = sizeof s; s.dwFlags = STARTF_USESTDHANDLES; s.hStdInput = in[0]; s.hStdOutput = out[1]; s.hStdError = nullptr;
-        const BOOL ok = CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &s, &p); CloseHandle(in[0]); CloseHandle(out[1]);
-        if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
-    }
+    HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{}; SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
+    if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
+    if (!CreatePipe(&out[0], &out[1], &a, 1 << 20)) { CloseHandle(in[0]); CloseHandle(in[1]); return -1; }
+    // The program gets its two ends and nothing else: sockets are inherited unless told otherwise, and would stay open as long as it runs.
+    HANDLE ends[2] = {in[0], out[1]}; SIZE_T size = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &size); std::vector<char> room(size); const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
+    STARTUPINFOEXW s{}; s.StartupInfo.cb = sizeof s; s.StartupInfo.dwFlags = STARTF_USESTDHANDLES; s.StartupInfo.hStdInput = in[0]; s.StartupInfo.hStdOutput = out[1]; s.lpAttributeList = list;
+    BOOL ok = InitializeProcThreadAttributeList(list, 1, 0, &size);
+    if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
+    CloseHandle(in[0]); CloseHandle(out[1]); if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
+    // The program must not outlive this one, whichever way that ends.
+    static const HANDLE job = [] { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; HANDLE j = CreateJobObjectW(nullptr, nullptr); SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); return j; }();
+    AssignProcessToJobObject(job, p.hProcess);
     // Both directions at once: the program may write before it has read everything.
     std::thread sender([&] { for (size_t i = 0; i < input.size();) { DWORD w = 0; if (!WriteFile(in[1], input.data() + i, (DWORD)(input.size() - i), &w, nullptr) || !w) break; i += w; } CloseHandle(in[1]); }); char b[16384];
     for (;;) {

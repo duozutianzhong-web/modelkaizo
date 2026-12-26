@@ -89,7 +89,7 @@ test("only what the page needs reaches the PC", async () => {
 });
 test("everything that the page needs reaches the PC", async () => {
   const paths = ["GET /", "GET /index.html", "GET /monitor", "GET /documents.js", "GET /api/status", "GET /api/load", "GET /api/load/12", "GET /api/rules", "GET /api/chats", "GET /api/chats/1-a", "GET /api/chats/1-a/files/17-2",
-    "DELETE /api/chats/1-a", "DELETE /api/files/17-2", "POST /api/stop", "POST /api/find", "POST /api/rules", "POST /api/chats/1-a"];
+    "DELETE /api/chats/1-a", "DELETE /api/files/17-2", "POST /api/stop", "POST /api/answer-now", "POST /api/find", "POST /api/rules", "POST /api/chats/1-a"];
   for (const p of paths) { const [method, path] = p.split(" "); assert.equal((method == "POST" ? await post(path, {}) : await ask(path + "?1", { method })).status, 200, p); } assert.deepEqual(seen, paths);
   const file = await post("/api/files", { text: "漢字😀\n".repeat(3e5) }); assert.equal(file.status, 200); assert.ok((await file.json()).whole);  // nearly 4 MB
 });

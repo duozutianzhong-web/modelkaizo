@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 
 #include "iq_tables.h"
@@ -16,6 +18,9 @@ const char* gtype_name(uint32_t t) {
         case G_Q4_K: return "Q4_K"; case G_Q5_K: return "Q5_K"; case G_Q6_K: return "Q6_K"; case G_IQ3_XXS: return "IQ3_XXS";
         case G_Q2_K: return "Q2_K"; case G_IQ2_XXS: return "IQ2_XXS"; case G_IQ2_XS: return "IQ2_XS"; case G_IQ2_S: return "IQ2_S";
         case G_IQ3_S: return "IQ3_S"; case G_IQ4_NL: return "IQ4_NL"; case G_IQ4_XS: return "IQ4_XS";
+        case G_Q4_1: return "Q4_1"; case G_Q5_1: return "Q5_1"; case G_IQ1_S: return "IQ1_S"; case G_IQ1_M: return "IQ1_M"; case G_TQ1_0: return "TQ1_0"; case G_TQ2_0: return "TQ2_0";
+        case G_MXFP4: return "MXFP4"; case G_NVFP4: return "NVFP4"; case G_Q1_0: return "Q1_0"; case G_Q2_0: return "Q2_0"; case G_F8_E4M3: return "F8_E4M3";
+        case G_I8: return "I8"; case G_I16: return "I16"; case G_I32: return "I32"; case G_I64: return "I64"; case G_F64: return "F64";
     }
     return "?";
 }
@@ -39,17 +44,32 @@ GTypeInfo gtype_info(uint32_t t) {
         case G_IQ3_S: return {256, 110};
         case G_IQ4_NL: return {32, 18};
         case G_IQ4_XS: return {256, 136};
+        case G_Q4_1: return {32, 20};
+        case G_Q5_1: return {32, 24};
+        case G_IQ1_S: return {256, 50};
+        case G_IQ1_M: return {256, 56};
+        case G_TQ1_0: return {256, 54};
+        case G_TQ2_0: return {256, 66};
+        case G_MXFP4: return {32, 17};
+        case G_NVFP4: return {64, 36};
+        case G_Q1_0: return {128, 18};
+        case G_Q2_0: return {64, 18};
+        case G_I8: case G_F8_E4M3: return {1, 1};
+        case G_I16: return {1, 2};
+        case G_I32: return {1, 4};
+        case G_I64: case G_F64: return {1, 8};
     }
     throw std::runtime_error("unsupported tensor type " + std::to_string(t));
 }
 
 namespace {
+constexpr uint64_t kMost = uint64_t(1) << 27;  // elements of a list, bytes of a text: more than any model has, so a damaged number does not take all memory
 // Sequential reader over a File, 1MB at a time.
 struct Reader {
     const File& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
     explicit Reader(const File& file) : f(file), size(file.size()) {}
     void bytes(void* dst, size_t n) {
-        if (pos + n > size) throw std::runtime_error("truncated GGUF header: " + f.path());
+        if (n > size - pos) throw std::runtime_error(f.path() + " ends within its header: its download is not complete");
         auto* d = static_cast<char*>(dst);
         while (n) {
             if (pos < base || pos >= base + buf.size()) {
@@ -62,12 +82,13 @@ struct Reader {
     template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
     std::string str() {
         auto n = get<uint64_t>();
-        if (n > size - pos) throw std::runtime_error("bad string length in GGUF header");
+        if (n > std::min(kMost, size - pos)) throw std::runtime_error(f.path() + (n >> 24 ? " is damaged: impossible length of a text in its header" : " ends within its header: its download is not complete"));
         std::string s(n, 0); bytes(s.data(), n); return s;
     }
 };
 
 bool is_float_type(uint32_t t) { return t == 6 || t == 12; }
+int64_t whole(double d) { return std::fabs(d) < 9e18 ? (int64_t)d : 0; }
 void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
     switch (t) {
         case 0: case 7: i = r.get<uint8_t>(); break;
@@ -76,22 +97,48 @@ void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
         case 3: i = r.get<int16_t>(); break;
         case 4: i = r.get<uint32_t>(); break;
         case 5: i = r.get<int32_t>(); break;
-        case 6: d = r.get<float>(); i = (int64_t)d; return;
+        case 6: d = r.get<float>(); i = whole(d); return;
         case 10: i = (int64_t)r.get<uint64_t>(); break;
         case 11: i = r.get<int64_t>(); break;
-        case 12: d = r.get<double>(); i = (int64_t)d; return;
+        case 12: d = r.get<double>(); i = whole(d); return;
         default: throw std::runtime_error("bad GGUF value type");
     }
     d = (double)i;
 }
+// What a file is that does not begin like a GGUF file.
+const char* other_kind(const File& f) {
+    char b[16] = {}; f.read_at(b, std::min<uint64_t>(sizeof b, f.size()), 0); const std::string s(b, sizeof b);
+    if (!f.size()) return " is empty: its download is not complete";
+    if (s.substr(0, 4) == std::string(4, '\0')) return " begins with zeros: its download is not complete";
+    if (s.rfind("version https://", 0) == 0) return " is only a reference to the real file (Git LFS): download the file itself";
+    if (s[0] == '<') return " is a web page, not a model: the address it was downloaded from was not that of the file";
+    if (s.rfind("MKPACK", 0) == 0) return " is converted already: it can be started as it is";
+    if (s.substr(8, 2) == "{\"") return " is a safetensors file: only GGUF files can be converted";
+    return " is not a GGUF file";
+}
 }  // namespace
+
+std::vector<std::string> gguf_parts(const std::vector<std::string>& paths) {
+    std::vector<std::string> all; auto add = [&](const std::string& p) { if (std::find(all.begin(), all.end(), p) == all.end()) all.push_back(p); };
+    for (auto& p : paths) {
+        constexpr size_t kTail = 20; int no = 0, count = 0, end = 0; const std::string tail = p.size() > kTail ? p.substr(p.size() - kTail) : "";
+        if (std::sscanf(tail.c_str(), "-%5d-of-%5d.gguf%n", &no, &count, &end) != 2 || end != (int)kTail || no < 1 || no > count) { add(p); continue; }
+        for (int k = 1; k <= count; k++) {
+            char t[64]; std::snprintf(t, sizeof t, "-%05d-of-%05d.gguf", k, count); const std::string q = p.substr(0, p.size() - kTail) + t;
+            if (q != p && (int)paths.size() >= count && !std::filesystem::exists(fs_path(q))) continue;  // it was named itself, under another name
+            if (!std::filesystem::exists(fs_path(q))) throw std::runtime_error("the model consists of " + std::to_string(count) + " files, and " + q + " is not there");
+            add(q);
+        }
+    }
+    return all;
+}
 
 Gguf::Gguf(const std::vector<std::string>& paths) {
     for (auto& p : paths) {
         files.push_back(std::make_unique<File>());
         files.back()->open(p);
         Reader r(*files.back());
-        if (r.get<uint32_t>() != 0x46554747) throw std::runtime_error("not a GGUF file: " + p);
+        if (r.size < 4 || r.get<uint32_t>() != 0x46554747) throw std::runtime_error(p + other_kind(*files.back()));
         auto ver = r.get<uint32_t>();
         if (ver < 2 || ver > 3) throw std::runtime_error("unsupported GGUF version");
         auto nt = r.get<uint64_t>(), nk = r.get<uint64_t>();
@@ -100,7 +147,7 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             if (t == 8) v.s = r.str();
             else if (t == 9) {
                 auto et = r.get<uint32_t>(); auto n = r.get<uint64_t>();
-                if (n > r.size) throw std::runtime_error("bad array length in GGUF header");
+                if (n > std::min(kMost, r.size)) throw std::runtime_error("bad array length in GGUF header");
                 for (uint64_t e = 0; e < n; e++) {
                     if (et == 8) { v.as.push_back(r.str()); continue; }
                     int64_t i; double d; read_scalar(r, et, i, d);
@@ -115,15 +162,18 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             auto nd = r.get<uint32_t>();
             if (nd == 0 || nd > 4) throw std::runtime_error("bad tensor rank in GGUF header");
             for (uint32_t d = 0; d < nd; d++) t.ne.push_back(r.get<uint64_t>());
-            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>();
+            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>(); uint64_t weights = 1;  // each takes more than a bit
+            for (uint64_t n : t.ne) { if (!n || n > r.size * 8 / weights) throw std::runtime_error("bad dimensions of tensor " + t.name); weights *= n; }
+            if (t.ne[0] % gtype_info(t.type).block) throw std::runtime_error("bad dimensions of tensor " + t.name);
+            if (nd == 4) while (t.ne.size() > 1 && t.ne.back() == 1) t.ne.pop_back();  // some programs write four dimensions for everything
             ts.push_back(std::move(t));
         }
         uint64_t al = kv.count("general.alignment") ? (uint64_t)kv["general.alignment"].i : 32;
-        uint64_t base = align_up(r.pos, al);
+        if (!al || al > (1 << 20)) throw std::runtime_error("bad alignment in GGUF header");
+        const uint64_t base = align_up(r.pos, al), room = r.size - std::min(r.size, base);
         for (auto& t : ts) {
-            t.offset += base;
-            if (t.offset + t.bytes() > r.size) throw std::runtime_error("tensor " + t.name + " runs past the end of " + p);
-            tensors[t.name] = t;
+            if (t.offset > room || t.bytes() > room - t.offset) throw std::runtime_error(p + " is not complete (" + t.name + " lies behind its end): continue its download, or download it again");
+            t.offset += base; tensors[t.name] = t;
         }
     }
 }

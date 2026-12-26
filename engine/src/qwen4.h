@@ -52,6 +52,7 @@ public:
     Config c;
 
 private:
+    void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
     struct Mix { const float* norm; QMat down, up; };
     struct Layer {
         Mix attn_mix, ffn_mix;

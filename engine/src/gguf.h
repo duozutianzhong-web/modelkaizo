@@ -12,10 +12,12 @@ namespace mk {
 enum GType : uint32_t {
     G_F32 = 0, G_F16 = 1, G_Q4_0 = 2, G_Q5_0 = 6, G_Q8_0 = 8, G_Q3_K = 11, G_Q4_K = 12, G_Q5_K = 13, G_Q6_K = 14,
     G_Q2_K = 10, G_IQ2_XXS = 16, G_IQ2_XS = 17, G_IQ2_S = 22, G_IQ3_XXS = 18, G_IQ4_NL = 20, G_IQ3_S = 21, G_IQ4_XS = 23, G_BF16 = 30,
+    // Known by name and size, but not computed yet:
+    G_Q4_1 = 3, G_Q5_1 = 7, G_IQ1_S = 19, G_I8 = 24, G_I16 = 25, G_I32 = 26, G_I64 = 27, G_F64 = 28, G_IQ1_M = 29, G_TQ1_0 = 34, G_TQ2_0 = 35, G_MXFP4 = 39, G_NVFP4 = 40, G_Q1_0 = 41, G_Q2_0 = 42, G_F8_E4M3 = 43,
 };
 const char* gtype_name(uint32_t t);
 struct GTypeInfo { int block; int bytes; };  // block = weights per block
-GTypeInfo gtype_info(uint32_t t);            // throws on types the engine does not read
+GTypeInfo gtype_info(uint32_t t);            // throws on types it does not know; see also choose_format()
 
 struct GValue {
     int64_t i = 0;
@@ -36,6 +38,9 @@ struct GTensor {
     uint64_t rows() const { uint64_t r = 1; for (size_t k = 1; k < ne.size(); k++) r *= ne[k]; return r; }
     uint64_t bytes() const { return row_bytes() * rows(); }
 };
+
+// Adds the other files of a model split as NAME-00001-of-00003.gguf; throws if one is not there.
+std::vector<std::string> gguf_parts(const std::vector<std::string>& paths);
 
 class Gguf {
 public:

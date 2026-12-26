@@ -49,6 +49,7 @@ public:
     ~KvStore() { if (claim_) claim_(ram_.p + ram_.n); }
     size_t ram_blocks() const { return entries_.size(); }
     bool on_disk() const { return file_.is_open(); }
+    bool holds(int layer, int slot) const { return !on_disk() || file_.size() >= offset(key(layer, slot)) + kBlock; }  // the file goes as far as this block
     Stats stats;
 
 private:
