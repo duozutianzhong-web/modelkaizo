@@ -279,21 +279,22 @@ bool Notes::asks_web(const std::string& question) {
     return has(lower(question), {"http://", "https://", "ネットで調べ", "ネットで検索", "ネットで探", "ネット検索", "ウェブで調べ", "ウェブで検索", "webで調べ", "webで検索", "web検索", "オンラインで調べ", "ググ", "search the web", "search online", "look up online", "on the web"});
 }
 // It only knows words. What is likely to be in notes counts as own, and in doubt it is.
-bool Notes::is_own(const std::string& question) {
+int Notes::sign(const std::string& question) {
     std::string s = lower(question.substr(0, 4000)); for (size_t a; (a = s.find("『")) != s.npos;) { const size_t e = s.find("』", a); s.erase(a, e == s.npos ? 3 : e + 3 - a); }  // the title of a work
     for (const char* x : {"たくさん", "皆さん", "みなさん", "赤ちゃん", "ちゃんと", "僕のヒーロー", "母の日", "父の日", "発売予定", "公開予定", "開催予定", "放送予定", "配信予定", "tell me", "give me", "show me", "let me", "help me", "how do i", "how can i", "can i", "do i need", "war ii", "war i"}) for (size_t p; (p = s.find(x)) != s.npos;) s.erase(p, std::strlen(x));
-    if (about_notes(question)) return true;
+    if (about_notes(question)) return 1;
     // The person and those around.
     static const std::regex mine("(^|[^a-z'])(my|mine|our|ours|i|i'm|i've|me|we|remind)(?![a-z])");
-    if (has(s, {"わたし", "あたし", "自分の", "自分が", "自分は", "我が家", "我が社", "弊社", "当社", "自宅", "実家", "家族", "友達", "友人", "同僚", "上司", "部下", "社内", "部署", "取引先", "面接", "面談", "予約", "買った", "借りた", "貸した", "もらった", "あげた", "預けた", "頼んだ", "頼まれ", "言ってた", "言ってまし", "言っていた", "言われた", "決めた", "忘れ物", "落とし物", "失くした", "なくした", "荷物", "届いた", "つもり", "暗証番号", "内線", "議事録", "宿題"}) || std::regex_search(s, mine)) return true;
+    if (has(s, {"わたし", "あたし", "自分の", "自分が", "自分は", "我が家", "我が社", "弊社", "当社", "自宅", "実家", "家族", "友達", "友人", "同僚", "上司", "部下", "社内", "部署", "取引先", "面接", "面談", "予約", "買った", "借りた", "貸した", "もらった", "あげた", "預けた", "頼んだ", "頼まれ", "言ってた", "言ってまし", "言っていた", "言われた", "決めた", "忘れ物", "落とし物", "失くした", "なくした", "荷物", "届いた", "つもり", "暗証番号", "内線", "議事録", "宿題"}) || std::regex_search(s, mine)) return 1;
     const auto word = [](uint32_t a, uint32_t b) { return !kanji(a) && !kanji(b); }; const auto called = [](uint32_t a, uint32_t b) { return kanji(a) || katakana(a) || latin(a) || (a >= 0x3041 && a <= 0x3096 && b != 0x307E && b != 0x307D && b != 0x3059); };  // not さんま, さんぽ, さんすう
-    if (stands(s, {"私", "僕", "俺"}, word) || stands(s, {"さん", "ちゃん", "くん"}, called) || stands(s, {"君"}, [](uint32_t a, uint32_t b) { return kanji(a) && !kanji(b); }) || stands(s, {"うち"}, [](uint32_t a, uint32_t b) { return a != 0x306E && a != 0x305D && b != 0x4E0A && !kanji(a) && !kanji(b); })) return true;  // not のうち, そのうち
-    if (stands(s, {"母", "父", "妻", "夫", "息子", "娘", "兄", "姉", "弟", "妹", "祖父", "祖母", "嫁", "旦那", "家"}, [&](uint32_t a, uint32_t b) { return word(a, b) && a != 0x306E; }) || stands(s, {"部長", "課長", "係長", "店長", "先輩", "後輩"}, [](uint32_t a, uint32_t) { return a != 0x623F; })) return true;  // ゴッホの妻, 官房長 are others
+    if (stands(s, {"私", "僕", "俺"}, word) || stands(s, {"さん", "ちゃん", "くん"}, called) || stands(s, {"君"}, [](uint32_t a, uint32_t b) { return kanji(a) && !kanji(b); }) || stands(s, {"うち"}, [](uint32_t a, uint32_t b) { return a != 0x306E && a != 0x305D && b != 0x4E0A && !kanji(a) && !kanji(b); })) return 1;  // not のうち, そのうち
+    if (stands(s, {"母", "父", "妻", "夫", "息子", "娘", "兄", "姉", "弟", "妹", "祖父", "祖母", "嫁", "旦那", "家"}, [&](uint32_t a, uint32_t b) { return word(a, b) && a != 0x306E; }) || stands(s, {"部長", "課長", "係長", "店長", "先輩", "後輩"}, [](uint32_t a, uint32_t) { return a != 0x623F; })) return 1;  // ゴッホの妻, 官房長 are others
     // Days, plans and appointments: but not those of the whole world.
     static const std::regex soon("(^|[^a-z])(today|yesterday|tomorrow|(last|next|this) (week|month)|(the|this|that) (meeting|project|appointment|deadline|trip))(?![a-z])"), world("(^|[^a-z])(weather|forecast|news|president|prime minister|election|population|stock|exchange rate|interest rate|inflation|olympics?|world cup|nobel|earthquake|typhoon|release|movie|match|score)(?![a-z])");
-    if (has(s, {"天気", "気温", "降水", "台風", "地震", "ニュース", "首相", "総理", "大統領", "大臣", "国会", "選挙", "衆院選", "参院選", "知事選", "法律", "税率", "消費税", "人口", "株", "為替", "円安", "円高", "政策金利", "日銀", "日本銀行", "相場", "物価", "最低賃金", "オリンピック", "ワールドカップ", "ノーベル賞", "世界記録", "祝日", "何の日", "発売", "公開", "放送", "配信", "番組", "映画", "アニメ", "ゲーム", "ドラマ", "新作", "試合", "優勝", "事件", "裁判", "戦争", "情勢", "確定申告", "年末調整", "ふるさと納税", "共通テスト"}) || std::regex_search(s, world)) return false;
+    if (has(s, {"天気", "気温", "降水", "台風", "地震", "ニュース", "首相", "総理", "大統領", "大臣", "国会", "選挙", "衆院選", "参院選", "知事選", "法律", "税率", "消費税", "人口", "株", "為替", "円安", "円高", "政策金利", "日銀", "日本銀行", "相場", "物価", "最低賃金", "オリンピック", "ワールドカップ", "ノーベル賞", "世界記録", "祝日", "何の日", "発売", "公開", "放送", "配信", "番組", "映画", "アニメ", "ゲーム", "ドラマ", "新作", "試合", "優勝", "事件", "裁判", "戦争", "情勢", "確定申告", "年末調整", "ふるさと納税", "共通テスト"}) || std::regex_search(s, world)) return -1;
     const auto plan = [](uint32_t a, uint32_t b) { return !katakana(a) && !latin(a) && !katakana(b); };  // マンハッタン計画, プロジェクトマネージャー are not
-    return std::regex_search(s, soon) || has(s, {"今日", "昨日", "明日", "一昨日", "おととい", "明後日", "あさって", "先週", "今週", "来週", "先月", "来月", "今度の", "この前", "この間", "さっき", "年末", "正月", "っけ", "予定", "打ち合わせ", "締め切り", "締切", "〆切", "案件", "進捗", "いくらだった", "どうなった", "どうなって", "会社の", "会社で", "会社に"})
+    static const std::regex wish("(読み|行き|見|やり|買い|食べ|作り|覚え|試し)たい(本|店|所|場所|国|映画|曲|物|もの|こと|事|料理|単語|順|リスト)");  // things he keeps a list of
+    return std::regex_search(s, soon) || has(s, {"今日", "昨日", "明日", "一昨日", "おととい", "明後日", "あさって", "先週", "今週", "来週", "先月", "来月", "今度の", "この前", "この間", "さっき", "年末", "正月", "っけ", "予定", "打ち合わせ", "締め切り", "締切", "〆切", "案件", "進捗", "いくらだった", "どうなった", "どうなって", "会社の", "会社で", "会社に", "前回の", "次回の", "たはず"}) || std::regex_search(s, wish)
         || stands(s, {"計画", "プロジェクト"}, plan) || (!has(s, {"国際会議", "首脳会議", "閣僚会議", "平和会議", "軍縮会議"}) && stands(s, {"会議"}, plan));
 }
 Notes::Where Notes::where(const std::string& question, const std::string& words) {

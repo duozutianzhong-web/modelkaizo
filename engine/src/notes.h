@@ -49,7 +49,8 @@ public:
     // FIRST: there first, as something in them fits. ANYWHERE: as if there were no notes. words: what the model would search the web for.
     enum Where { ANYWHERE, FIRST, ONLY };
     Where where(const std::string& question, const std::string& words = "");
-    static bool is_own(const std::string& question);       // it has signs of the user's own life
+    static int sign(const std::string& question);          // its words speak of the user's own life: 1, of what all the world talks about: -1, neither: 0
+    static bool is_own(const std::string& question) { return sign(question) > 0; }
     static bool asks_web(const std::string& question);     // it asks for the web itself
     static bool about_notes(const std::string& question);  // it speaks of notes itself
     static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask

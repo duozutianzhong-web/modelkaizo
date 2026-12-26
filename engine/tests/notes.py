@@ -83,6 +83,13 @@ def reading(program, packs, d):
         put(other, '人.md', text='# 田中\n身長は170cm。\n# 鈴木\n身長は181cm。\n===== 佐藤 =====\n身長は165cm。\n'); time.sleep(0.05); a = s.say(text='身長のメモには何がある？', notes=True, search=True); x = last(s, a)['steps'][0]['result']; check(len(calls) == n and all(y in x for y in ('170cm', '181cm', '165cm')), 'and nobody in a note is left out', x)
     with Server(program, packs['pieces'], os.path.join(d, 'c'), *how, env=env) as s:
         own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); a = s.say(text='鯨の好物は？', notes=True); s.ask('POST', '/api/notes/allow', {'chat': a.id}); b = s.say(a.id, '東京の人口は現在何人？', search=True); heard = json.dumps([[x['goal'], x['queries']] for x in b.all('search') if not x.get('notes')], ensure_ascii=False); check('担当の人口' in heard and not re.search('5544|7788', heard), 'once it is allowed, still no telephone number out of a note', heard)
+    # Where no word tells whose life a question is about the model is asked. This tiny one cannot tell, so it is made to say: own.
+    with Server(program, packs['good'], os.path.join(d, 'g'), *how, env=env) as s:
+        own(s); s.ask('POST', '/api/notes', {'path': other, 'folder': ''}); n = len(calls); a = s.say(text='冷蔵庫の値段はいくら？', notes=True, search=True); check(len(calls) > n and 'own' not in last(s, a), 'a model that cannot tell leaves it to the words', a.events[:4]); s.end()
+        kept = os.path.join(d, 'g', '.need-own.json'); j = json.load(open(kept, encoding='utf-8')); check(not j['able'], 'and it is known that it cannot', j); json.dump({**j, 'weights': [1, 1], 'limit': -1e9, 'able': True}, open(kept, 'w', encoding='utf-8')); s.start(); n = len(calls)
+        a = s.say(text='冷蔵庫の値段はいくら？', notes=True, search=True); m = last(s, a); check(len(calls) == n and m.get('own'), 'what the model takes for the own life stays here', m); s.end(); s.start(); b = s.say(a.id, 'それはどこで買える？', notes=True, search=True); check(len(calls) == n, 'and so does what goes on about it, also after a new start', b.events[:4])
+        for q in ('今日の日本のニュースは？', '冷蔵庫の値段をネットで調べて'): n = len(calls); b = s.say(text=q, notes=True, search=True); check(len(calls) > n and 'own' not in last(s, b), 'it is not asked where the words tell', [q, b.events[:4]])
+        n = len(calls); b = s.say(text='冷蔵庫の値段はいくら？', search=True); check(len(calls) > n and 'own' not in last(s, b), 'nor without the notes', b.events[:4])
     there.close()
 
 if __name__ == '__main__':

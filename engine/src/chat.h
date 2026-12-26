@@ -157,7 +157,7 @@ private:
     struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; };  // shut: why not the web
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
-    void learn_need();
+    void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
     enum : int { WEB = 1, NOTES = 2 };  // which functions it may call
@@ -201,7 +201,7 @@ private:
     int able_ = 0;              // where: WEB, NOTES
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none
     WebSearch web_;
-    std::unique_ptr<SearchNeed> need_;
+    std::unique_ptr<SearchNeed> need_, own_;
     double reading_ = 60;       // tokens read per second
     double seeing_ = 0;         // seconds that the pictures took in the latest run()
     int64_t seen_ = 0;          // how many there were

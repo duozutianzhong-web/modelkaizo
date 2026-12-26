@@ -104,7 +104,7 @@ ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const st
     auto& t = m.tok; const auto& d = m.ws->dir;
     fmt_ = ChatFormat::of(d, t);
     fs::create_directories(fs_path(dir_)); claim_ = std::make_unique<Claim>(dir_); if (*claim_) clean(true);  // else another program is at work there
-    need_ = std::make_unique<SearchNeed>(m_, fmt_);
+    need_ = std::make_unique<SearchNeed>(m_, fmt_); own_ = std::make_unique<SearchNeed>(m_, fmt_, SearchNeed::OWN_LIFE);
     for (const char* k : {"eos_token_id", "eot_token_id"}) if (d.i(k, -1) >= 0) stops_.push_back((int)d.i(k));
     for (auto& n : fmt_.stops) if (const int i = t.special(n); i >= 0) stops_.push_back(i);
     if (!fmt_.heading.empty()) for (auto& s : {fmt_.thought_b, fmt_.reply_b}) std::erase(stops_, t.special(s));  // these end a part, not always the reply
@@ -716,12 +716,13 @@ void ChatEngine::begin_known(std::vector<int>& t, const Owner& who, const std::s
         begin(k, kept); kept_ = st_->len(); t.erase(t.begin(), t.begin() + kept_); return;
     }
 }
-void ChatEngine::learn_need() {
-    if (need_->known()) return;
-    struct Work { const std::string f; ~Work() { std::error_code ec; for (const char* x : {".kv", ".rec"}) fs::remove(fs_path(f + x), ec); } } work{dir_ + "/.need"}; need_->learn(work.f + ".json", work.f);
+void ChatEngine::learn_need(int may) {
+    struct Work { const std::string f; ~Work() { std::error_code ec; for (const char* x : {".kv", ".rec"}) fs::remove(fs_path(f + x), ec); } } work{dir_ + "/.need"};
+    if (!need_->known()) need_->learn(work.f + ".json", work.f);
+    if ((may & NOTES) && !own_->known()) own_->learn(work.f + "-own.json", work.f);
 }
 void ChatEngine::prepare() {
-    doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); learn_need(); if (const auto k = beginning(0, ""); !k.empty()) begin(k, {dir_, Vault()}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); learn_need(notes && notes->on() ? WEB | NOTES : WEB); if (const auto k = beginning(0, ""); !k.empty()) begin(k, {dir_, Vault()}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     doing_.now(Activity::IDLE);
 }
 
@@ -987,7 +988,7 @@ Json ChatEngine::answer(Answer& a) {
     if (!goes_on) {
         if (!part.str("text").empty()) in_thought = false;  // where a thought follows text only the tokens know the order
         open(here, msgs);
-        if (const Json* on = opt.find("search"); web_.on() && on && on->b && !need_->known() && !st_->len()) { close(); learn_need(); open(here, msgs); }
+        if (const int may = wishes(opt, a.owner); (may & WEB) && !st_->len() && (!need_->known() || ((may & NOTES) && !own_->known()))) { close(); learn_need(may); open(here, msgs); }
         if (const auto end = pending_.end() - std::min<int64_t>(unread_, pending_.size()); end - pending_.begin() > 64 && st_->len() + (int64_t)pending_.size() + m_.opt.max_batch > st_->capacity) {  // what is forgotten has to be known before the question, and be chosen as it was without reading again
             const std::vector<int> again(pending_.begin(), end), rest(end, pending_.end()); std::vector<float> lg(m_.vocab_out()); const double t0 = now_s(); run(again, lg.data(), emit); read_s = now_s() - t0; read_n = (int)again.size(); pending_.insert(pending_.end(), rest.begin(), rest.end());
         }
@@ -1041,6 +1042,7 @@ Json ChatEngine::answer(Answer& a) {
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
+    bool own_life = old.find("own") != nullptr;  // the model takes the question for one about the user's own life
     auto reply = [&](bool broken) {  // broken: what there is of it; this is what remains if the program is ended
         Json r = Json::object({{"role", "assistant"}, {"think", thought}, {"text", said}, {"tokens", made}, {"seconds", gen_s}}); if (!natural) r.set("stopped", true);
         if (broken) { r.set("broken", true); if (!steps.a.empty()) { steps.a.push_back(step()); r.set("steps", steps); steps.a.pop_back(); } } else if (steps.a.size() > 1 || steps.a[0].find("call")) r.set("steps", steps);
@@ -1051,6 +1053,7 @@ Json ChatEngine::answer(Answer& a) {
         if (!sources.a.empty()) r.set("sources", sources);
         if (!searches.a.empty()) r.set("searches", searches);
         if (!trouble.empty()) r.set("trouble", trouble);
+        if (own_life) r.set("own", true);
         return r;
     };
     // Numbers of sources that nobody gave are left out. Without web search every number is just text.
@@ -1068,9 +1071,9 @@ Json ChatEngine::answer(Answer& a) {
         return !tools ? ChatFormat::Pieces{{false, kAskNotes[in_japanese(text)] + (own ? " " + goal : "")}} : own ? fmt_.call("search_notes", n, {{"goal", goal}, {"queries", q.empty() ? goal : q}}) : fmt_.call("search_notes", n, "goal", "");
     };
     // While the notes may be read, a question that may be about the user's own life stays here, and so do the names in earlier ones of these.
-    const bool notes_first = (may & NOTES) != 0, free = !notes_first || guard == "allowed" || Notes::asks_web(text); Notes::Where where = notes_first ? notes->where(text) : Notes::ANYWHERE; std::vector<std::string> of_own;
+    const bool notes_first = (may & NOTES) != 0, free = !notes_first || guard == "allowed" || Notes::asks_web(text); Notes::Where where = !notes_first ? Notes::ANYWHERE : own_life && !free ? Notes::ONLY : notes->where(text); std::vector<std::string> of_own;
     if (!free) for (size_t i = 0; i < at; i++) if (const std::string s = msgs.a[i].str("text"); msgs.a[i].str("role") == "user" && !Notes::asks_web(s)) {
-        const Json* l = msgs.a[i + 1].find("steps"); if (!Notes::is_own(s) && !(l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.find("notes"); }))) continue;
+        const Json* l = msgs.a[i + 1].find("steps"); if (!Notes::is_own(s) && !msgs.a[i + 1].find("own") && !(l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.find("notes"); }))) continue;
         for (auto& x : Notes::subjects(s)) if (text.find(x) == text.npos) of_own.push_back(x);
         if (Notes::subjects(text).empty()) where = Notes::ONLY;  // "tell me more"
     }
@@ -1078,7 +1081,7 @@ Json ChatEngine::answer(Answer& a) {
     // 0: the question does not call for the notes. 1: it does, 2: and says itself what to look for. web: it seems to need facts from the web.
     auto calls_for_notes = [&](bool web) {
         if (web && where != Notes::ONLY && !Notes::about_notes(text)) return where == Notes::FIRST ? 2 : 0;
-        const auto fit = notes->fit(text); const std::string mine[] = {"私", "僕", "俺", "わたし", "自分の", "うちの", "我が家", "っけ", "つもり", "だった", "my ", "My ", "our ", "did I ", "should I "}; const bool named = Notes::about_notes(text), own = std::any_of(std::begin(mine), std::end(mine), [&](auto& x) { return text.find(x) != std::string::npos; });
+        const auto fit = notes->fit(text); const std::string mine[] = {"私", "僕", "俺", "わたし", "自分の", "うちの", "我が家", "っけ", "つもり", "だった", "my ", "My ", "our ", "did I ", "should I "}; const bool named = Notes::about_notes(text), own = own_life || std::any_of(std::begin(mine), std::end(mine), [&](auto& x) { return text.find(x) != std::string::npos; });
         if (named) return fit.any >= 0.5 || !Notes::days(text, Notes::today()).empty() ? 2 : 1;
         if (fit.past || (!web && fit.any >= 0.6 && !Notes::days(text, Notes::today()).empty())) return 2;
         if (web) return Notes::subjects(text).empty() ? 1 : 2;
@@ -1096,7 +1099,9 @@ Json ChatEngine::answer(Answer& a) {
         if (!round && ask_first) {
             // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
             std::vector<int> before; if (!opened) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }
-            const bool can = pending_.empty() && !stop_, page = can && search && tools && !address(text).empty(); needs_web = can && search && (page || wants_search(text) || (*need_)(*st_, before, text)); asked_notes = can && notes_first ? calls_for_notes(needs_web) : 0;
+            const bool can = pending_.empty() && !stop_, page = can && search && tools && !address(text).empty();
+            if (can && search && !free && where != Notes::ONLY && !Notes::sign(text) && (*own_)(*st_, before, text)) own_life = true, where = Notes::ONLY;  // no word tells: the model is asked
+            needs_web = can && search && (page || wants_search(text) || (*need_)(*st_, before, text)); asked_notes = can && notes_first ? calls_for_notes(needs_web) : 0;
             const bool need = needs_web || asked_notes, named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
             if (need) { for (auto& [mark, s] : asked_notes ? in_notes(number, asked_notes == 2) : page ? fmt_.call("open_page", number, "page", "") : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (!opened) x.add(fmt_.answer(think));
             x.flush(); if (!pending_.empty() || asked_notes == 2) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
