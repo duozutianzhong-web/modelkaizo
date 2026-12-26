@@ -1,5 +1,6 @@
 // Threads wait for reads while another one collects finished reads for a moment and then goes away. Every wait must end, also when
 // that collector was in the way just as a waiting thread wanted to collect, and then found nothing.
+// Reads that fail must end every wait too, and say so.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,17 @@
 
 using namespace mk;
 using Clock = std::chrono::steady_clock;
+
+static bool tells_failure() {
+    File closed; AsyncReader io(16, 2); ThreadPool pool(4); std::vector<uint8_t> to(4096); bool told = true;
+    for (int round = 0; round < 20 && told; round++) {
+        std::vector<std::atomic<int>> state(8); std::atomic<bool> asked{false}; std::atomic<int> failed{0}; for (auto& s : state) s = 1;
+        pool.steps([&] { for (auto& s : state) io.read(closed, to.data(), to.size(), 0, &s, 2, 3); io.flush(); asked = true; },
+            pool.step(8, 1, [&](int a, int e) { wait_until([&] { return asked.load(); }); for (; a < e; a++) { io.wait(state[a], 1); failed += state[a] == 3; } }));
+        told = failed == 8;
+    }
+    return told;
+}
 
 int main(int argc, char** argv) {
     const double seconds = argc > 1 ? std::atof(argv[1]) : 3; const std::string path = (std::filesystem::temp_directory_path() / ("mk_async_" + std::to_string((unsigned long long)Clock::now().time_since_epoch().count()))).string();
@@ -32,5 +44,5 @@ int main(int argc, char** argv) {
         }
         stop = true; for (auto& x : t) x.join();
     }
-    over = true; guard.join(); std::error_code e; std::filesystem::remove(path, e); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad;
+    const bool told = tells_failure(); over = true; guard.join(); if (!told) std::puts("a failed read went unnoticed"); std::error_code e; std::filesystem::remove(path, e); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad || !told;
 }
