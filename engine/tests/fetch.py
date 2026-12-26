@@ -130,11 +130,18 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     for fits in (True, False): b = {'m.gguf': mixed(os.path.join(d, 'mixed.gguf'), fits)}; r = repos[f'mixed{fits}'] = Repo(b); right('float matrices' + ('' if fits else ', some of them exact only at their beginning'), f'mixed{fits}', folder(), truth(b), 100000, also=lambda t: fits == (r.sent < len(b['m.gguf']) + (2 << 20)))
 
     # Some layers with experts of our own: the original is read without theirs. The list comes from make/list.py, the experts are any numbers
-    def own(arch, layers):  # -> the original, what lies next to the list, and the model
+    def own(arch, layers, small={}):  # small: of some layers, the experts that get the smaller `down`. -> the original, what lies next to the list, and the model
         original, plain, left = made[arch]; f = folder(); repos['plain'] = Repo(original); open(os.path.join(f, 'plain.mkp'), 'wb').write(plain); mine = os.path.join(f, 'ours'); os.mkdir(mine); groups = [os.path.join(mine, f'layer-{l}.groups') for l in layers]
         for l, g in zip(layers, groups): subprocess.run([fetch, 'make', os.path.join(f, 'plain.mkp'), str(l), g], check=True)
-        [open(os.path.join(f, n), 'wb').write(original[n]) for n in left]; code, text = run(repack, os.path.join(f, 'plain.mkp'), os.path.join(f, 'direct.mkp'), *groups)
+        from_ = groups[:]
+        for l, some in small.items():  # as its maker leaves the notes: in any order, and where it went on a line is there twice. The sums are exact, so that the limit itself is met too
+            to = os.path.join(mine, f'layer-{l}.groups'); g = os.path.join(f, f'layer-{l}'); os.rename(to, g + '.groups'); g += '.down3.'; subprocess.run([fetch, 'make', os.path.join(f, 'plain.mkp'), str(l), g + 'groups', 'small'], check=True); n = os.path.getsize(g + 'groups') // (320 + struct.unpack('<Q', open(g + 'groups', 'rb').read(40)[32:])[0])
+            open(g + 'notes', 'w').write('0 9 9 9 1\n0 -9 9 1 1\n' + ''.join(f'{x} 0.25 0.125 {(0.25, 0.5)[x % 2] if some(x) else 0.75} {(0.5, 0.875)[x % 2]}\n' for x in reversed(range(n)))); pair = [g + 'groups', g.replace('.down3.', '.groups')]
+            code, text = run(repack, '--merge', os.path.join(f, 'plain.mkp'), to, '--limit', '1', *pair); from_.remove(to); from_ += pair
+            if code: raise RuntimeError(text)
+        [open(os.path.join(f, n), 'wb').write(original[n]) for n in left]; code, text = run(repack, os.path.join(f, 'plain.mkp'), os.path.join(f, 'direct.mkp'), '--limit', '1', *from_)
         if code: raise RuntimeError(text)
+        if small: code, text = run(repack, os.path.join(f, 'plain.mkp'), os.path.join(f, 'merged.mkp'), *groups); check(not code and open(os.path.join(f, 'merged.mkp'), 'rb').read() == open(os.path.join(f, 'direct.mkp'), 'rb').read(), f'{arch}: merged files make the same model as the pairs', text); [os.remove(x) for x in (os.path.join(f, 'merged.mkp'), *(x for x in from_ if x not in groups))]; [os.remove(os.path.join(f, f'layer-{l}.down3.notes')) for l in small]
         direct = open(os.path.join(f, 'direct.mkp'), 'rb').read(); [os.remove(os.path.join(f, n)) for n in ('direct.mkp', *left)]
         code, text = run(sys.executable, os.path.join(here, '..', 'make', 'list.py'), mine, 'm-own', 'some/plain', 'c0ffee', *original)
         if code: raise RuntimeError(text)
@@ -152,15 +159,15 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     r = offer('own-slow', original, beside, slow=3); f = folder(); model = os.path.join(f, 'm-own.mkp'); kills = 0
     while kills < 12 and not os.path.exists(model): until('own-slow', f, 60000, r.sent + (0 if os.path.exists(model + '.part') else 5 << 20) + rng.randrange(loads // 8)); kills += 1
     r.slow = 0; right(f'our own experts and {kills} kills', 'own-slow', f, whole, 60000, also=lambda t: r.sent < loads * 1.1 + kills * 6 * 60000 + (7 << 20))
-    r = offer('own-late', original, beside, slow=2); f = folder(); groups_from = sum(map(len, original.values())) - skipped + (4 << 20); until('own-late', f, 60000, groups_from + loads // 5); r.slow = 0; was = r.sent; right('a stop among our own experts', 'own-late', f, whole, 60000, also=lambda t: r.sent - was < loads // 2 and 'before 0 ' not in t)
+    r = offer('own-late', original, beside, slow=2); f = folder(); groups_from = sum(map(len, original.values())) - skipped + (2 << 20); until('own-late', f, 60000, groups_from + loads // 5); r.slow = 0; was = r.sent; right('a stop among our own experts', 'own-late', f, whole, 60000, also=lambda t: r.sent - was < loads // 2 and 'before 0 ' not in t)
     layer = 'layer-1.groups'; end_ = len(beside[layer]) // 2
     def flip(b, at): b = bytearray(b); b[at] ^= 1; return bytes(b)
-    def wrong_own(times):  # the first look at the file may already meet it
+    def wrong_own(times):
         seen = [0]
         def mood(r, name, a, e):
             if name == layer and a <= end_ < e and seen[0] < times: seen[0] += 1; return flip(r.files[name][a:e], end_ - a)
         return mood
-    offer('own-once', original, beside, mood=wrong_own(2)); right('a damaged file of ours is loaded again', 'own-once', folder(), whole, 60000, also=lambda t: 'broken' in t)
+    offer('own-once', original, beside, mood=wrong_own(1)); right('a damaged file of ours is loaded again', 'own-once', folder(), whole, 60000, also=lambda t: 'broken' in t)
     offer('own-always', original, beside, mood=wrong_own(99)); f = folder(); code, text = end(start('own-always', f, 60000)); check(code == 1 and '2回とも違って' in text and layer in text and not os.path.exists(os.path.join(f, 'm-own.mkp')), 'one that stays damaged is not used, and named', text)
     r = offer('own-always', original, beside); right('and the rest is kept', 'own-always', f, whole, 60000, also=lambda t: r.sent < loads)
     def refused_own(what, says, repo, most=6 << 20): f = folder(); r = repos[repo]; code, text = end(start(repo, f, 60000)); check(code == 1 and says in text and r.sent < most and not any(x.endswith('.mkp') for x in os.listdir(f)), what, f'{text}\n{r.sent} sent; {os.listdir(f)}')
@@ -169,11 +176,40 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     offer('own-swapped', original, {**beside, 'list.json': json.dumps(swapped).encode()}); refused_own('experts of another layer', '元のモデルに合いません', 'own-swapped')
     offer('own-version', {n: flip(b, len(b) - 9) for n, b in original.items()}, beside, sums=False); refused_own('another version of the original', '版と違う', 'own-version')
     lost = json.loads(beside['list.json']); lost['original']['files'][[i for i, x in enumerate(lost['original']['files']) if 'rest' in x][0]].pop('rest'); offer('own-rest', original, {**beside, 'list.json': json.dumps(lost).encode()}); refused_own('a list that cannot check the original', '一覧が、元のモデルに合いません', 'own-rest')
+    old = {**l}; del old['format']; offer('own-old', original, {**beside, 'list.json': json.dumps(old).encode()}); check(l['format'] == 'MKPACK01' and not any('ways' in x for x in l['layers']), 'a list without mixed layers has nothing new but the format'); right('a list from before the formats', 'own-old', folder(), whole, 200000)
+    for what, new in (('a list for a later program', {**l, 'format': 'MKPACK03'}), ('one that has another form as well', {'format': 'MKPACK03', 'parts': []})): ours['own-new'] = 'm-own'; r = repos['own-new'] = Repo({**original, **beside, 'list.json': json.dumps(new).encode()}); refused_own(what, 'modelkaizoの新しい版が必要です', 'own-new', len(json.dumps(new)) + 1); check(len(r.asked) == 1, f'{what}: nothing else is asked for', r.asked)
     for what, change in (('no list', b'<html>'), ('a list with a path', json.dumps({**l, 'layers': [{**l['layers'][0], 'name': '../layer-0.groups'}]}).encode()), ('a list with the name of the original', json.dumps({**l, 'name': 'm'}).encode()), ('a list with a layer twice', json.dumps({**l, 'layers': l['layers'][:1] * 2}).encode())):
         ours['own-list'] = 'm-own'; repos['own-list'] = Repo({'list.json': change}); refused_own(what, '一覧の内容が正しくありません', 'own-list')
-    l = json.loads(beside['list.json']); offer('own-today', original, {**beside, 'list.json': json.dumps({**l, 'format': 'MKPACK01'}).encode()}); right('a list that names the format of today', 'own-today', folder(), whole, 60000)
-    for what, new in (('a list for a later program', {**l, 'format': 'MKPACK02'}), ('one that has another form as well', {'format': 'MKPACK09', 'parts': []})): ours['own-new'] = 'm-own'; repos['own-new'] = Repo({**original, **beside, 'list.json': json.dumps(new).encode()}); refused_own(what, 'modelkaizoの新しい版が必要です', 'own-new', len(json.dumps(new)) + 1)
     offer('own-whole', original, beside, ranges=False); refused_own('our own experts from a server without ranges', '一部だけ', 'own-whole', 1 << 40)
+
+    # Layers of which some experts have the smaller `down`
+    third = lambda x: x % 3 == 1; every = lambda x: True; none = lambda x: False
+    for arch, layers, small, forms in (('qwen4exp', None, (third, every, none), 'MKPACK02'), ('glm5-next', None, (lambda x: x % 3 != 1, third, every), 'MKPACK02'), ('large', [0, 1, 2], (none, every, None), 'MKPACK01'), ('large', [0, 1, 2], (third, None, lambda x: x < 4), 'MKPACK02')):
+        layers = layers or [int(re.search(r'blk\.(\d+)\.', t.name)[1]) for t in gguf.GGUFReader(os.path.join(d, arch + '.gguf')).tensors if 'ffn_down_exps.weight' in t.name]
+        original, beside, f, whole, left = own(arch, layers, {l: small[i % 3] for i, l in enumerate(layers) if small[i % 3]}); l = json.loads(beside['list.json']); repo = f'mixed-{arch}-{forms}'; r = offer(repo, original, beside); code, text = end(start(repo, f, 100000)); model = os.path.join(f, 'm-own.mkp'); got = open(model, 'rb').read() if not code else b''
+        mine = {x['name']: x for x in l['layers']}; loads = sum(x.get('rest', x)['size'] for x in l['original']['files'] + l['layers']); asked = {n: [e - a for m, a, e in r.asked if m == n and e - a > 320] for n in mine}  # without the looks at the heads
+        check(got == whole and l['format'] == forms == got[:8].decode() and f'loaded {loads}\n' in text, f'{arch} with mixed layers, as repack makes it', f'{text}\n{len(got)} bytes, {len(whole)} expected; {l}')
+        check(all(sum(asked[n]) == x['size'] and len(asked[n]) < x['size'] / 40000 + 3 for n, x in mine.items()), f'{arch}: each file in one go', f'{asked} {mine}'); shutil.rmtree(f)
+    check([x.get('ways') for x in l['layers']] == [[0, 1, 0, 0, 1, 0], None, [0, 0, 0, 0, 1, 1]], 'what the list says of them', l['layers'])
+    f = folder(); open(os.path.join(f, 'layer-1.down3.groups'), 'wb').close(); code, text = run(sys.executable, os.path.join(here, '..', 'make', 'list.py'), f, 'm-own', 'some/plain', 'c0ffee', *original); check(code == 1 and 'repack --merge' in text and os.listdir(f) == ['layer-1.down3.groups'], 'no list of files that are not merged', text)
+    offer('mix-moody', original, beside, mood=moody_own); right('mixed layers and connections that break', 'mix-moody', folder(), whole, 200000, also=lambda t: 'waiting' in t)
+    r = offer('mix-slow', original, beside, slow=3); f = folder(); model = os.path.join(f, 'm-own.mkp'); kills = 0
+    while kills < 12 and not os.path.exists(model): until('mix-slow', f, 60000, r.sent + (0 if os.path.exists(model + '.part') else 4 << 20) + rng.randrange(loads // 8)); kills += 1
+    r.slow = 0; right(f'mixed layers and {kills} kills', 'mix-slow', f, whole, 60000, also=lambda t: r.sent < loads * 1.1 + kills * 6 * 60000 + (7 << 20))
+    third_ = 'layer-2.groups'; size_ = len(beside[third_]); r = offer('mix-late', original, beside, slow=2); f = folder(); p = start('mix-late', f, 60000)
+    while p.poll() is None and not any(n == third_ and a > size_ // 2 and e - a > 320 for n, a, e in r.asked): time.sleep(0.002)
+    p.kill(); end(p); r.slow = 0; r.asked.clear(); right('a stop within a mixed layer', 'mix-late', f, whole, 60000, also=lambda t: r.asked and {n for n, a, e in r.asked} <= {'list.json', third_} and sum(e - a for n, a, e in r.asked if n == third_) < size_)
+    def damaged(times):  # among the weights of the last expert, which has the smaller one
+        seen = [0]
+        def mood(r, n, a, e):
+            if n == third_ and a <= size_ - 5000 < e and seen[0] < times: seen[0] += 1; return flip(r.files[n][a:e], size_ - 5000 - a)
+        return mood
+    offer('mix-once', original, beside, mood=damaged(1)); right('a damaged record of the smaller ones is loaded again', 'mix-once', folder(), whole, 60000, also=lambda t: 'broken' in t)
+    offer('mix-always', original, beside, mood=damaged(99)); refused_own('one that stays damaged', '2回とも違って', 'mix-always', 1 << 40)
+    def but(**k): return [*l['layers'][:2], {**l['layers'][2], **k}]
+    fits_not, wrong_list = '元のモデルに合いません', '一覧の内容が正しくありません'
+    for what, says, x in (('too few experts', fits_not, but(ways=[0, 0, 0, 0, 1])), ('too many', fits_not, but(ways=[0, 0, 0, 0, 1, 1, 1])), ('other ways than those of the file', fits_not, but(ways=[0, 1, 0, 0, 1, 1])), ('a mixed layer that is not called one', fits_not, but(ways=[])), ('ways in another order', wrong_list, but(ways=[1, 0, 0, 0, 1, 1])), ('a way that is left out', wrong_list, but(ways=[0, 0, 0, 0, 2, 2])), ('half a way', wrong_list, but(ways=[0, 0, 0, 0, 0.5, 1])), ('ways that are no numbers', wrong_list, but(ways=['0'] * 6)), ('a mixed layer twice', wrong_list, l['layers'] + l['layers'][2:])):
+        offer('mix-wrong', original, {**beside, 'list.json': json.dumps({**l, 'layers': x}).encode()}); refused_own(what, says, 'mix-wrong')
 
     # A model that no disk has room for
     class Endless(bytes):
