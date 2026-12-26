@@ -270,9 +270,9 @@ class Growing{
  end(){for(const p of this.box.querySelectorAll(".past"))p.className="part"}
 }
 
-// --- Scrolling: follows the newest text until the reader scrolls away
+// --- Scrolling: follows the newest text until the reader scrolls away, also when text comes before the browser has told of that
 const log=$("log"),below=()=>log.scrollHeight-log.scrollTop-log.clientHeight;let follow=true,was=0;
-const toEnd=()=>{follow=true;log.scrollTop=log.scrollHeight;was=log.scrollTop;if(!$("down").hidden)$("down").hidden=true},keep=()=>{if(follow)toEnd();else $("down").hidden=below()<200};
+const toEnd=()=>{follow=true;log.scrollTop=log.scrollHeight;was=log.scrollTop;if(!$("down").hidden)$("down").hidden=true},keep=()=>{if(follow&&log.scrollTop<was-1&&below()>=12)follow=false;if(follow)toEnd();else $("down").hidden=below()<200};
 log.addEventListener("scroll",()=>{const t=log.scrollTop,d=below();if(t<was-1)follow=false;if(d<12)follow=true;was=t;$("down").hidden=d<200;if(first>0&&t<300)older()},{passive:true});
 $("down").onclick=toEnd;
 
