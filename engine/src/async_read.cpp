@@ -6,6 +6,8 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "threadpool.h"
+
 #if defined(__linux__) && __has_include(<linux/io_uring.h>)
 #define MK_URING 1
 #include <linux/io_uring.h>
@@ -55,7 +57,7 @@ void AsyncReader::loop() {
     for (;;) {
         Req r;
         { std::unique_lock<std::mutex> l(m_); cv_.wait(l, [&] { return stop_ || !queue_.empty(); }); if (queue_.empty()) return; r = queue_.front(); queue_.pop_front(); }
-        finish(r, -1);
+        finish(r, -1); beat();
     }
 }
 void AsyncReader::read(const File& f, void* dst, size_t n, uint64_t off, std::atomic<int>* state, int ok, int failed) {
@@ -81,33 +83,48 @@ void AsyncReader::read(const File& f, void* dst, size_t n, uint64_t off, std::at
 void AsyncReader::flush() {
 #ifdef MK_URING
     if (ring_ >= 0) {
-        std::lock_guard<std::mutex> l(m_);
+        std::unique_lock<std::mutex> l(m_);
         while (queued_) {
             const long k = syscall(__NR_io_uring_enter, ring_, queued_, 0, 0, nullptr, 0);
             if (k > 0) queued_ -= (unsigned)k;
             else if (k < 0 && errno != EINTR && errno != EAGAIN && errno != EBUSY) throw std::runtime_error("io_uring refused a read");
-            else harvest();
+            else { l.unlock(); poll(); std::this_thread::yield(); l.lock(); }  // finished ones have to be collected first
         }
         return;
     }
 #endif
     cv_.notify_all();
 }
-void AsyncReader::harvest() {
+bool AsyncReader::harvest() {
 #ifdef MK_URING
-    unsigned h = *cq_head_; const unsigned t = __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE); if (h == t) return;
+    unsigned h = *cq_head_; const unsigned t = __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE); if (h == t) return false;
+    std::lock_guard<std::mutex> l(m_);
     for (; h != t; h++) { const auto& c = static_cast<io_uring_cqe*>(cqes_)[h & *cq_mask_]; const int id = (int)c.user_data; finish(req_[id], c.res); free_.push_back(id); }
-    __atomic_store_n(cq_head_, h, __ATOMIC_RELEASE);
+    __atomic_store_n(cq_head_, h, __ATOMIC_RELEASE); return true;
+#else
+    return false;
 #endif
 }
 void AsyncReader::poll() {
 #ifdef MK_URING
     if (ring_ < 0 || __atomic_load_n(cq_head_, __ATOMIC_RELAXED) == __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE)) return;
-    if (m_.try_lock()) { harvest(); m_.unlock(); }
+    if (reaping_.exchange(true, std::memory_order_acquire)) return;
+    const bool any = harvest(); reaping_.store(false, std::memory_order_release); if (any) beat();
 #endif
 }
 void AsyncReader::wait(const std::atomic<int>& s, int while_) {
-    for (int i = 0; s.load(std::memory_order_acquire) == while_; i++) { poll(); if (i > 100) std::this_thread::yield(); }
+    for (int i = 0; i < 300; i++) { if (s.load(std::memory_order_acquire) != while_) return; poll(); MK_PAUSE(); }
+    for (;;) {
+        const uint32_t b = beat_.load(std::memory_order_acquire); if (s.load(std::memory_order_acquire) != while_) return;
+#ifdef MK_URING
+        if (ring_ >= 0 && !reaping_.exchange(true, std::memory_order_acquire)) {
+            // Nobody else collects now, so if the read is still open here, its end is yet to be seen in the ring.
+            if (s.load(std::memory_order_acquire) == while_) { syscall(__NR_io_uring_enter, ring_, 0, 1, IORING_ENTER_GETEVENTS, nullptr, 0); harvest(); }
+            reaping_.store(false, std::memory_order_release); beat(); continue;
+        }
+#endif
+        beat_.wait(b, std::memory_order_acquire);
+    }
 }
 
 }  // namespace mk

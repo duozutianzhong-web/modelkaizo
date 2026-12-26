@@ -54,7 +54,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         record_ += uint64_t(y.kv_heads) * (y.key + (latent_ ? 0 : y.value)) * 2; L_.push_back(y);
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : total_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
-    opt.context = capacity_; open_weights(uint64_t(200) << 20, layers_);
+    opt.context = capacity_; open_weights(uint64_t(200) << 20, 0, layers_);
     for (int l = 0; l < layers_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };

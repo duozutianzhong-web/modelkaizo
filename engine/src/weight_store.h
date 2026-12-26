@@ -19,7 +19,8 @@ public:
     WeightStore(const std::string& path, bool native_books, int io_threads);
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
-    void load(uint64_t ram, int layers);
+    // lend: how much borrow() must be able to give; without experts that much stays free.
+    void load(uint64_t ram, int layers, uint64_t lend = 0);
 
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
     // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
@@ -35,6 +36,10 @@ public:
     void prefetch(int layer, const int* ids, int n);  // best effort, never blocks; the most important first
     double missing(int layer) const { return missing_[layer]; }  // how many experts a pass finds missing lately
     bool resident(int layer, int id) const { int s = where_[key(layer, id)]; if (s < 0) return false; s = slots_[s].state.load(std::memory_order_acquire); return s >= RAW && s <= READY; }
+    // Lends memory of the expert cache as work space until give_back(): neighbouring slots with the least useful experts are emptied.
+    // Null if there are none to spare; `bytes` becomes what was given.
+    uint8_t* borrow(size_t& bytes);
+    void give_back();
     void tick() { clock_ += 1; }  // once per token: ages the usage statistics
 
     // Fetches rows of the embedding / n-gram tables, dequantised.
@@ -44,7 +49,7 @@ public:
     const File& ngram_file() const { return ngram_; }
 
     int slots() const { return (int)nslots_; }
-    int slots_for(int layer) const { return pools_[pool_of_[layer]].count; }  // how many experts of a layer can be held at once
+    int slots_for(int layer) const { const auto& p = pools_[pool_of_[layer]]; return p.count - p.lent; }  // how many experts of a layer can be held at once
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
@@ -55,7 +60,7 @@ public:
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Pool { uint64_t bytes; int first, count; };  // experts of the same size share slots
+    struct Pool { uint64_t bytes; int first, count, least = 0, lent = 0; };  // experts of the same size share slots
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
@@ -84,6 +89,7 @@ private:
     int per_layer_ = 0;
     std::vector<Pool> pools_;
     std::vector<int> pool_of_;  // by layer
+    std::vector<int> lent_;     // slots
     size_t nslots_ = 0;
     Buffer arena_;
     std::unique_ptr<Slot[]> slots_;

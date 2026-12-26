@@ -24,7 +24,7 @@ struct Options {
     int io_threads = 8;
     int max_batch = 2048;    // tokens whose experts are loaded together
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
-    uint64_t kv_ram = uint64_t(400) << 20;
+    uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
 };
 
 constexpr int kUndo = 16;    // tokens of the latest forward() that can still be rejected
@@ -82,6 +82,8 @@ protected:
     struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float* sgate = nullptr; };
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
+    // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused.
+    struct Work { Model& m; Work(Model& model, int n) : m(model) { m.borrow_ = n > kFew; } ~Work(); };
     void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0, bool here = false);  // to qin_; the last `pad` inputs are zeros that x does not have; here: on this thread alone
     void inputs(const QMat& m, const float* x, size_t xs, int n, bool here = false);  // to qin_, as m needs them
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
@@ -93,8 +95,9 @@ protected:
     bool foresee(int il, int n) const { return n <= 16 && ws->missing(il) > 1; }
     void expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
-    // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space.
-    void open_weights(uint64_t work, int layers);
+    // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
+    // pass takes on top of it.
+    void open_weights(uint64_t work, uint64_t batch, int layers);
     void enter(int layer) { const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
     QMat head_;
@@ -102,7 +105,9 @@ protected:
 
 private:
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
-    std::vector<Buffer> scr_;
+    static constexpr int kFew = 64;
+    struct Scratch { Buffer own; uint8_t* p = nullptr; size_t n = 0; };  // p, n: the memory in use, own or borrowed
+    std::vector<Scratch> scr_; bool borrow_ = false;
     std::vector<int64_t> heat_; int64_t heat_clock_ = 0;  // when each group was last noticed
     std::vector<std::pair<int, int>> hot_; int hot_age_ = 0;  // ranges of groups
 };

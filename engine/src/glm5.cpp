@@ -19,7 +19,7 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
     if (auto it = d.ints.find("attention.indexer.types"); it != d.ints.end() && std::count(it->second.begin(), it->second.end(), 0)) throw std::runtime_error("layers that share a block index are not supported yet");
     const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft; const auto& kinds = d.ints.at("attention.head_count_kv"); int slots[2] = {};
     for (int l = 0; l < layers_ + ahead_; l++) { linear_.push_back(l < layers_ && kinds.at(l) == 0); (linear_[l] ? lin_layers_ : attn_layers_)++; }
-    open_weights((uint64_t(280) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
+    open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
     for (int l = 0; l < layers_ + ahead_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer L{};
         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); }; auto V = [&](const std::string& n) { return ws->vec(b + n); };
@@ -210,7 +210,7 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
     if (n_logits > std::min(n, kChunk)) throw std::runtime_error("too many logits requested at once");
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    add_blocks(s, n); const int64_t P = s.mem_len; const int D = dim_; const size_t W = size_t(4) * D;
+    Work work(*this, n); add_blocks(s, n); const int64_t P = s.mem_len; const int D = dim_; const size_t W = size_t(4) * D;
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     float *all = scratch(S_RES, n * W), *x = scratch(S_X, size_t(n) * D), *y = scratch(S_Y, size_t(n) * D), *cur = scratch(S_CUR, size_t(kChunk) * D), *jo = scratch(S_JOIN, size_t(n + kChunk) * 20), *jc = jo + size_t(n) * 20;
     { std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, W); for (int t = 0; t < n; t++) for (int k = 1; k < 4; k++) std::memcpy(all + t * W + size_t(k) * D, all + t * W, size_t(D) * 4); }

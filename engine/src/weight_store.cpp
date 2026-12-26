@@ -25,7 +25,7 @@ WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
 
-void WeightStore::load(uint64_t ram, int layers) {
+void WeightStore::load(uint64_t ram, int layers, uint64_t lend) {
     constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
     const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
     for (auto& [n, m] : dir.mats) {
@@ -36,7 +36,8 @@ void WeightStore::load(uint64_t ram, int layers) {
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) { kept += align_up(v.n * 4, kPage); all += align_up(v.n * 4, kPage); }
 
     // Matrices come before experts: each of their bytes is needed on every pass. The streamed layers are spread evenly over the model.
-    const uint64_t least = least_cache(layers), most = ram > least ? ram - least : 0; uint64_t slot = 0;
+    uint64_t least = least_cache(layers); if (least) least += lend; else ram -= std::min(ram, lend);
+    const uint64_t most = ram > least ? ram - least : 0; uint64_t slot = 0;
     for (int k = 0; all > most; k += kPlaces) {
         stream_.clear(); slot = 0; uint64_t need = kept; const int count = std::min(k + kPlaces, main);  // as many for each buffer, so that reading ahead never waits at the turn
         for (int l = 0; l < main; l++) {
@@ -105,7 +106,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
         pool_of_.push_back((int)i); users[i]++; need[i] = std::max(need[i], std::min(per_layer_, least_slots(l, (int)dir.i("layers"))));
     }
     // What is left after the least is shared in proportion to the bytes each size stands for.
-    uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = need[i]; least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
+    uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = pools_[i].least = need[i]; least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
     if (ram < least) throw std::runtime_error("the RAM budget is too small: it must leave at least " + std::to_string(least / 1000000) + " MB for experts");
     uint64_t left = ram - least, total = 0; nslots_ = 0;
     for (size_t i = 0; i < pools_.size(); i++) {
@@ -215,6 +216,25 @@ const Expert& WeightStore::wait(int layer, int id) {
     if (st != READY) throw std::runtime_error("reading an expert from disk failed");
     return s.e;
 }
+uint8_t* WeightStore::borrow(size_t& bytes) {
+    if (pools_.empty()) return nullptr;
+    auto& p = *std::max_element(pools_.begin(), pools_.end(), [](const Pool& a, const Pool& b) { return a.bytes * a.count < b.bytes * b.count; });
+    const int n = int((bytes + p.bytes - 1) / p.bytes); if (n > p.count - p.lent - p.least) return nullptr;
+    io_.poll(); int from = -1, busy = 0; double sum = 0, best = 0; std::vector<double> v(p.count);  // -1: in use
+    for (int i = 0; i < p.count; i++) {
+        auto& x = slots_[p.first + i]; const int st = x.state.load(std::memory_order_acquire);
+        v[i] = x.pins || st == LOADING || st == EXPANDING ? -1 : st == FREE || st == FAILED ? 0 : score_[x.key];
+        busy += v[i] < 0; sum += std::max(v[i], 0.0); if (i >= n) { busy -= v[i - n] < 0; sum -= std::max(v[i - n], 0.0); }
+        if (i >= n - 1 && !busy && (from < 0 || sum < best)) { from = i - n + 1; best = sum; }
+    }
+    if (from < 0) return nullptr;
+    for (int i = from; i < from + n; i++) {
+        auto& x = slots_[p.first + i]; if (x.key >= 0) where_[x.key] = -1;
+        x.key = -1; x.speculative = false; x.state.store(FREE, std::memory_order_release); x.pins = 1; lent_.push_back(p.first + i);
+    }
+    p.lent += n; bytes = n * p.bytes; return slots_[p.first + from].p;
+}
+void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = 0; }
 void WeightStore::release(int layer, const int* ids, int n) { for (int i = 0; i < n; i++) slots_[where_[key(layer, ids[i])]].pins--; }
 
 void WeightStore::read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const {

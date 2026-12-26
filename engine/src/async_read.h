@@ -20,7 +20,7 @@ public:
     void read(const File& f, void* dst, size_t n, uint64_t off, std::atomic<int>* state, int ok, int failed);
     void flush();
     void poll();  // collects finished reads; any thread, never blocks
-    // Waits until the state is something else than `while_`.
+    // Waits until the state is something else than `while_`; the thread sleeps unless it is over at once.
     void wait(const std::atomic<int>& state, int while_);
     bool threadless() const { return ring_ >= 0; }
 
@@ -28,7 +28,10 @@ private:
     struct Req { const File* f = nullptr; void* dst = nullptr; size_t n = 0; uint64_t off = 0; std::atomic<int>* state = nullptr; int ok = 0, failed = 0; };
     void finish(const Req& r, int64_t got);
     void loop();
-    void harvest();
+    bool harvest();
+    void beat() { beat_.fetch_add(1, std::memory_order_acq_rel); beat_.notify_all(); }
+    std::atomic<bool> reaping_{false};  // one thread at a time collects; whoever sleeps in the kernel for a read must be the one that gets it
+    std::atomic<uint32_t> beat_{0};     // goes up whenever reads have finished; the others sleep on it
     std::mutex m_;
     std::vector<Req> req_; std::vector<int> free_;
     int ring_ = -1; unsigned queued_ = 0;

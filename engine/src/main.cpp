@@ -26,7 +26,7 @@ struct Args {
 };
 Options options(const Args& a) {
     Options o; o.path = a.pos.at(0); o.draft = a.f("draft", 1) != 0; o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8);
-    o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 400) * 1048576); return o;
+    o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 100) * 1048576); return o;
 }
 std::vector<int> read_ids(const Args& a) {
     std::vector<int> ids; if (FILE* f = std::fopen(a.s("ids").c_str(), "r")) { int x; while (std::fscanf(f, "%d", &x) == 1) ids.push_back(x); std::fclose(f); }

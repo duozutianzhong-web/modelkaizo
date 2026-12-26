@@ -11,15 +11,18 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     ws = std::make_unique<WeightStore>(o.path, K.native_books, o.io_threads);
     vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
 }
-void Model::open_weights(uint64_t work, int layers) {
+void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     const uint64_t ram = opt.ram ? opt.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30), other = work + state_bytes();
-    ws->load(ram > other ? ram - other : 0, layers);
+    ws->load(ram > other ? ram - other : 0, layers, batch);
 }
 
 float* Model::scratch(int id, size_t floats) {
     if ((size_t)id >= scr_.size()) scr_.resize(id + 1);
-    auto& b = scr_[id]; if (b.n < floats * 4) b.reset(align_up(floats * 4, 64)); return b.as<float>();
+    auto& b = scr_[id]; size_t n = align_up(floats * 4, 64); if (b.n >= n) return reinterpret_cast<float*>(b.p);
+    if (uint8_t* p = borrow_ && n > size_t(1) << 20 ? ws->borrow(n) : nullptr) b.p = p; else { b.own.reset(n); b.p = b.own.p; }
+    b.n = n; return reinterpret_cast<float*>(b.p);
 }
+Model::Work::~Work() { if (m.borrow_) { m.ws->give_back(); for (auto& b : m.scr_) { b.p = b.own.p; b.n = b.own.n; } } m.borrow_ = false; }
 
 uint16_t quantize8(const float* f, int len, int8_t* out) {
     float m = 0; for (int i = 0; i < len; i++) m = std::max(m, std::fabs(f[i]));
@@ -131,7 +134,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     auto ask = [&](size_t to) { for (to = std::min(to, all); asked < to;) { const size_t m = std::min(turn, all - asked); int* p = ids.data() + asked; ws->acquire(il, p, (int)m); for (size_t i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); asked += m; } };
     auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + freed, int(to - freed)); freed = std::max(freed, to); };
     // With few tokens one parallel region does everything: the first thread asks for the experts while the others start with the shared one.
-    const bool together = n <= 16 && all <= room; if (!together) ask(1);
+    const bool together = n <= 16 && all <= room; scratch(S_EXP, size_t(std::min(n * T, std::max(n, 2048))) * D); if (!together) ask(1);  // the buffer first: later it could only be borrowed around the pinned experts
 
     const int DP = (int)align_up(D, kSuper), FP = (int)align_up(F, kSuper); quantize_all(x, D, n, DP, S_QMOE, DP - D);  // its own buffer: the shared expert below quantises again
     std::vector<QInput> in(qin_.begin(), qin_.begin() + n);
@@ -156,7 +159,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         for (; e1 < end && (e1 == e0 || outs + (int)by[order[e1]].size() <= 2048); e1++) {
             const int cnt = (int)by[order[e1]].size(); first.push_back(outs); for (int i = 0; i < cnt; i += 16) jobs.push_back({order[e1], i, std::min(16, cnt - i), outs + i}); outs += cnt;
         }
-        float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && L.shared)}; std::atomic<bool> open{false};
+        float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && L.shared)}, asleep{0}; std::atomic<bool> open{false};  // asleep: threads waiting for the SSD
         auto start = [&] {
             try { give(e0 / turn * turn); ask(e0 + turn + 1); std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; }); }  // compute while the rest loads
             catch (...) { error = std::current_exception(); bad = true; }
@@ -174,7 +177,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
             float *g = tb + per * th, *u = g + 16 * FP, *r = u + 16 * FP; uint8_t* qb = (uint8_t*)(r + 16 * D);
             for (int j; !bad && (j = next.fetch_add(1)) < (int)jobs.size();) {
                 const Job& J = jobs[j]; const int m = J.count, *at = &by[J.expert][J.from]; const Expert* e;
-                try { if (ws->resident(il, J.expert)) e = &ws->wait(il, J.expert); else { double t0 = now_s(); e = &ws->wait(il, J.expert); waited[th * 8] += now_s() - t0; } } catch (...) { bad = true; return; }
+                try { if (ws->resident(il, J.expert)) e = &ws->wait(il, J.expert); else { double t0 = now_s(); asleep.fetch_add(1); try { e = &ws->wait(il, J.expert); } catch (...) { asleep.fetch_sub(1); asleep.notify_all(); throw; } asleep.fetch_sub(1); asleep.notify_all(); waited[th * 8] += now_s() - t0; } } catch (...) { bad = true; return; }
                 QInput a[16], b[16]; for (int i = 0; i < m; i++) a[i] = in[at[i] / T];
                 products.run(th, &e->gate, &e->up, a, m, g, u, FP, busy);
                 for (int i = 0; i < m; i++) {
@@ -184,7 +187,9 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
                 }
                 products.run(th, &e->down, nullptr, b, m, r, nullptr, D, busy); std::memcpy(out + size_t(J.out) * D, r, size_t(m) * D * 4); left.fetch_sub(1, std::memory_order_release);
             }
-            wait_until([&] { return !products.help(th) && (!left.load(std::memory_order_acquire) || bad.load(std::memory_order_relaxed)); });
+            for (int i = 0; products.help(th) || (left.load(std::memory_order_acquire) && !bad.load(std::memory_order_relaxed)); i++) {
+                if (const int s = asleep.load(); s && i > 300) { asleep.wait(s); i = 0; } else if (i < 20000) MK_PAUSE(); else std::this_thread::yield();
+            }
         });
         if (bad) break;
         std::vector<std::vector<std::pair<int, int>>> adds(n); for (size_t e = e0; e < e1; e++) for (size_t i = 0; i < by[order[e]].size(); i++) adds[by[order[e]][i] / T].push_back({by[order[e]][i], first[e - e0] + (int)i});
