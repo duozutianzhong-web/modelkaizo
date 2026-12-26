@@ -19,7 +19,9 @@ struct DeltaRule {
     bool silu = false;          // the output is multiplied by silu(gate), not sigmoid(gate)
     bool grouped = false;       // the value heads of a key stand side by side
     float key_eps = 1e-6f;      // of the norms of queries and keys
-    int width() const { return (2 * key_heads + heads) * dim; }  // queries, keys, values: what the short convolution reads
+    int keys = 0;               // length of queries and keys, if it is not dim
+    int key_dim() const { return keys ? keys : dim; }
+    int width() const { return 2 * key_heads * key_dim() + heads * dim; }  // queries, keys, values: what the short convolution reads
     int paces() const { return channels ? dim : 1; }             // per head
 };
 struct DeltaLayer { std::vector<float> conv; const float *a, *dt, *norm; };  // conv: four planes of width()

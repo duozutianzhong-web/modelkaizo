@@ -15,6 +15,7 @@ const Kind kKinds[] = {
     {"granite", true}, {"granitemoe", true}, {"gemma", false, true, true}, {"gemma2", false, true, true, 2}, {"gemma3", false, true, true, 6},
     {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false}, {"muse-glimmer", true, false, false, 4}, {"gemma4", false, true, true, 6}, {"gpt-oss", false, false, false, 2}, {"flint", false, false, false, 2},
     {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false}, {"lfm2", false, false, false, kAll}, {"lfm2moe", false}, {"lfm3", false, false, false, kAll}, {"spark2_5", false, false, false, kAll}, {"step35", false, false, false, kAll, false},
+    {"nemotron_h", false}, {"nemotron_h_moe", false, false, false, 0, false}, {"granitehybrid", true},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
 // SiLU is limited after it was applied; as it grows from there on, that is the same as limiting what goes in.
@@ -28,9 +29,9 @@ const std::vector<std::string>& Transformer::architectures() { static const auto
 
 Transformer::Transformer(const Options& o) : Model(o) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); const Kind& kind = kind_of(arch); name = d.text("name").empty() ? arch : d.text("name");
-    dim_ = (int)d.i("embedding_length"); layers_ = (int)d.i("layers"); heads_ = (int)d.i("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
+    dim_ = (int)d.i("embedding_length"); layers_ = (int)d.i("layers"); { const auto& h = d.ints.at("attention.head_count"); heads_ = (int)*std::max_element(h.begin(), h.end()); } latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
     const int hd_local = (int)d.i("attention.key_length_swa", hd_), turned = (int)d.i("rope.dimension_count", hd_), rot = rope_[0].dims = arch == "step35" ? turned / 2 : turned; rope_[1].dims = (int)d.i("rope.dimension_count_swa", std::min(turned, hd_local));
-    const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu; erf_ = arch == "spark2_5";
+    const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; const bool nemotron = arch.rfind("nemotron_h", 0) == 0, mamba = nemotron || arch == "granitehybrid"; square_ = nemotron; eps_ = (float)d.reals.at(nemotron && !d.reals.count("attention.layer_norm_rms_epsilon") ? "attention.layer_norm_epsilon" : "attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu; erf_ = arch == "spark2_5";
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
     embed_scale_ = kind.scale_embedding ? std::sqrt((float)dim_) : (float)d.r("embedding_scale", 1); residual_scale_ = (float)d.r("residual_scale", 1); logit_scale_ = (float)d.r("logit_scale", 1); if (!muse) logit_scale_ = 1 / logit_scale_;
     attn_cap_ = (float)d.r("attn_logit_softcapping", 0); final_cap_ = (float)d.r("final_logit_softcapping", 0);
@@ -59,13 +60,15 @@ Transformer::Transformer(const Options& o) : Model(o) {
 
     const auto &qh = d.ints.at("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
     const int remembering = layers_ - (int)d.i("attention.shared_kv_layers", 0);
-    if (d.i("ssm.group_count", 0)) net_ = {(int)d.i("ssm.group_count"), (int)d.i("ssm.time_step_rank"), (int)d.i("ssm.state_size"), eps_}, net_.silu = true, net_.grouped = arch == "qwen3next", net_.key_eps = eps_;
+    if (mamba) { net_ = {(int)d.i("ssm.group_count"), (int)d.i("ssm.time_step_rank"), (int)(d.i("ssm.inner_size") / d.i("ssm.time_step_rank")), (float)d.r("ssm.norm_epsilon", eps_)}; net_.keys = (int)d.i("ssm.state_size"); if (net_.keys % 16) throw std::runtime_error("unsupported model shape"); }
+    else if (d.i("ssm.group_count", 0)) net_ = {(int)d.i("ssm.group_count"), (int)d.i("ssm.time_step_rank"), (int)d.i("ssm.state_size"), eps_}, net_.silu = true, net_.grouped = arch == "qwen3next", net_.key_eps = eps_;
     if (net_.dim && (d.i("ssm.conv_kernel") != 4 || net_.dim % 64 || net_.dim > 256 || net_.heads % net_.key_heads)) throw std::runtime_error("unsupported model shape");
     const auto rec = d.ints.find("attention.recurrent_layers"); const int every = (int)d.i("full_attention_interval", 4); int nets = 0;
     reach_ = (int)d.i("shortconv.l_cache", 1) - 1;
     for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
         Layer y{}; y.from = l; y.heads = (int)(qh.size() > 1 ? qh.at(l) : qh[0]); y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]);
-        if (net_.dim && (rec != d.ints.end() ? rec->second.at(l) != 0 : (l + 1) % every != 0)) y.sort = Layer::Delta, y.slot = nets++; else if (reach_ > 0 && !y.kv_heads) y.sort = Layer::Conv, y.slot = (int)pasts_.size(), pasts_.push_back({dim_, reach_});
+        if (nemotron && d.ints.at("feed_forward_length").at(d.ints.at("feed_forward_length").size() > 1 ? l : 0) > 0) y.sort = Layer::Nothing; else if (mamba) { if (!y.kv_heads) y.sort = Layer::Mamba, y.slot = nets++; }
+        else if (net_.dim && (rec != d.ints.end() ? rec->second.at(l) != 0 : (l + 1) % every != 0)) y.sort = Layer::Delta, y.slot = nets++; else if (reach_ > 0 && !y.kv_heads) y.sort = Layer::Conv, y.slot = (int)pasts_.size(), pasts_.push_back({dim_, reach_});
         if (y.sort != Layer::Attention) { y.kv_heads = 0; L_.push_back(y); continue; }
         if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
         y.key = y.value = latent_ ? latent_ + rot : y.local ? hd_local : hd_;
@@ -84,7 +87,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (!y.fn && y.pan && !y.pfn) std::swap(y.fn, y.pan);  // some files call the norm before the feed-forward part that
         y.full_norm = y.qn && ws->vec_len(b + "attn_q_norm.weight") > (uint64_t)y.key;
         const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
-        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (flint) y.rotate = d.ints.at("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
+        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (nemotron || (mamba && !d.i("rope.scaling.finetuned", 1))) y.rotate = false; if (flint) y.rotate = d.ints.at("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
         y.lgate = M("inp_gate"); y.lproj = M("proj"); y.lpn = V("post_norm.weight"); const float* scale = V("layer_output_scale.weight"); y.scale = scale ? *scale : 1;
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias"); y.moe.tilt = V("ffn_gate_inp.bias"); y.moe.gb = V("ffn_gate_exps.bias"); y.moe.ub = V("ffn_up_exps.bias"); y.moe.db = V("ffn_down_exps.bias");
@@ -97,6 +100,14 @@ Transformer::Transformer(const Options& o) : Model(o) {
             }
             if (!y.moe.router.data || (y.router && !(y.en && y.pen && y.pdn && y.down.data))) throw std::runtime_error("the model lacks an expert router");
             if (!y.moe.gb != !y.moe.ub) throw std::runtime_error("unsupported layer structure"); }
+        y.low = M("ffn_latent_down"); y.high = M("ffn_latent_up"); y.upb = V("ffn_up.bias"); y.downb = V("ffn_down.bias");
+        if (y.low.data) { y.up = y.moe.su; y.down = y.moe.sd; y.moe.shared = false; if (!y.high.data || !y.up.data) throw std::runtime_error("unsupported layer structure"); }  // the shared expert keeps the full length
+        const bool feeds = y.experts || (y.up.data && y.down.data); if (y.sort == Layer::Nothing) { y.fn = y.an; if (!feeds) throw std::runtime_error("unsupported layer structure"); continue; }
+        if (y.sort == Layer::Mamba) {
+            y.net.in = M("ssm_in"); y.o = M("ssm_out"); y.net.w = {planes({b + "ssm_conv1d.weight"}), V("ssm_a"), V("ssm_dt.bias"), V("ssm_norm.weight")}; y.net.bias = V("ssm_conv1d.bias"); y.net.skip = V("ssm_d");
+            if (!y.net.in.data || !y.o.data || y.net.w.conv.size() != size_t(net_.width()) * 4 || !y.net.w.a || !y.net.w.dt || !y.net.w.norm || !y.net.skip || !(feeds || nemotron)) throw std::runtime_error("unsupported layer structure");
+            continue;
+        }
         if (y.sort == Layer::Conv) {
             y.into = M("shortconv.in_proj"); y.taps = V("shortconv.conv.weight"); y.o = M("shortconv.out_proj");
             if (y.into.nr != 3 * dim_ || !y.taps || !y.o.data || !(y.experts || (y.up.data && y.down.data))) throw std::runtime_error("unsupported layer structure");
@@ -110,23 +121,25 @@ Transformer::Transformer(const Options& o) : Model(o) {
             continue;
         }
         y.by_head = y.og.data && y.og.nr == (int)align_up(y.heads, kRows); y.paired = y.q.data && !latent_ && y.q.nr == 2 * y.heads * y.key;
-        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && (y.from != l || (y.k.data && (y.v.data || gemma4))))) || !(y.experts || (y.up.data && y.down.data)) || y.heads % y.kv_heads || (y.og.data && !y.by_head && y.og.nr != y.heads * y.key) || (own_ && !(y.lgate.data && y.lproj.data && y.lpn))) throw std::runtime_error("unsupported layer structure");
+        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && (y.from != l || (y.k.data && (y.v.data || gemma4))))) || !(feeds || nemotron) || y.heads % y.kv_heads || (y.og.data && !y.by_head && y.og.nr != y.heads * y.key) || (own_ && !(y.lgate.data && y.lproj.data && y.lpn))) throw std::runtime_error("unsupported layer structure");
     }
     if (own_) { own_proj_ = ws->mat("per_layer_model_proj.weight"); const float* w = ws->vec("per_layer_proj_norm.weight"); for (int i = 0; i < own_; i++) own_norm_.push_back(w[i] / std::sqrt(2.0f)); if (d.ngram.dim != layers_ * own_ || own_proj_.nr != layers_ * own_) throw std::runtime_error("unsupported embeddings of the layers"); }
     out_norm_ = ws->vec(d.vecs.count("output_norm.weight") ? "output_norm.weight" : "token_embd_norm.weight"); head_ = ws->mat("output.weight");
     if (const int ne = (int)d.i("expert_count", 0)) {
-        rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || arch == "step35" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
+        for (int l = 0; l < layers_; l++) if (L_[l].experts && (d.experts[l].part[1].rows != d.experts.back().part[1].rows || L_[l].moe.router.nr != (int)align_up(ne, kRows))) throw std::runtime_error("layers with experts of different number or size are not supported yet");
+        if (d.ints.count("expert_used_count")) for (int64_t k : d.ints.at("expert_used_count")) if (k != d.i("expert_used_count")) throw std::runtime_error("layers with experts of different number or size are not supported yet");
+        rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[1].rows}; for (auto& y : L_) if (y.low.data) rule_.dim = y.high.nc - y.high.pad, rule_.router_dim = dim_; rule_.square = square_; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || arch == "step35" || nemotron || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
         if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
 }
 
-uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
+uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta || L_[l].sort == Layer::Mamba ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
 std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
     for (int l = 0; l < layers_; l++) {
-        const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.sort == Layer::Delta) s->lin.emplace_back(net_);
+        const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.sort == Layer::Delta || L.sort == Layer::Mamba) s->lin.emplace_back(net_);
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
     for (auto [width, reach] : pasts_) s->conv.emplace_back(width, reach);
@@ -143,6 +156,7 @@ void Transformer::rotate(float* x, int h, const float* cs) const {
 
 void Transformer::attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
     if (L_[il].sort == Layer::Delta) { linear(s, il, P, x, n, y); return; }
+    if (L_[il].sort == Layer::Mamba) { mamba(s, il, P, x, n, y); return; }
     if (L_[il].sort == Layer::Conv) { convolution(s, il, x, n, y); return; }
     if (latent_) { latent_attention(s, il, P, x, n, y); return; }
     const Layer& L = L_[il]; const bool own = L.from == il; const int H = L.heads, G = own ? L.kv_heads : 0, hd = L.key, Q = H * hd, W = G * hd;
@@ -267,6 +281,12 @@ void Transformer::own_embeddings(const uint64_t* tokens, const float* x, int n, 
 }
 
 void Transformer::feed_forward(const Layer& L, const float* x, int n, float* y) {
+    if (square_) {
+        const int F = L.up.nr; float* u = scratch(S_UP, size_t(n) * F); mm(L.up, x, dim_, n, u, F);
+        pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) { float* p = u + size_t(t) * F; if (L.upb) K.add_scaled(p, L.upb, 1, F); for (int i = 0; i < F; i++) { const float v = std::max(p[i], 0.0f); p[i] = v * v; } } });
+        mm(L.down, u, F, n, y, dim_); if (L.downb) for (int t = 0; t < n; t++) K.add_scaled(y + size_t(t) * dim_, L.downb, 1, dim_);
+        return;
+    }
     const int U = L.up.nr, F = L.gate.data ? U : U / 2; float *u = scratch(S_UP, size_t(n) * U), *g = L.gate.data ? scratch(S_GATE, size_t(n) * U) : u;
     mm(L.up, x, dim_, n, u, U); if (L.gate.data) mm(L.gate, x, dim_, n, g, U);
     const int parts = erf_ && n < pool.size() ? 8 : 1, W = (int)align_up(F / parts, 16);  // GELU as it is defined, not its usual approximation, takes long enough to be shared for a few tokens too
@@ -308,13 +328,19 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
             if (L.experts && foresee(l, n)) { norm(L.router ? L.router : L.fn, res, m, mid, eps_); expect(rule_, L.moe, l, mid, m); }
-            norm(L.an, res, m, xn, eps_); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn);
+            if (L.sort != Layer::Nothing) { norm(L.an, res, m, xn, eps_); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn); }
+            if (!L.experts && !L.up.data) continue;  // nothing follows the attention
             if (L.router) { float* d = scratch(S_SIDE, size_t(n) * D) + size_t(a) * D; norm(L.fn, res, m, xn, eps_); feed_forward(L, xn, m, d); norm(L.pdn, d, m, d, post_eps_); norm(L.router, res, m, scratch(S_ROUTE, size_t(n) * D) + size_t(a) * D, eps_); }
             if (L.experts) { norm(L.router ? L.en : L.fn, res, m, mid + size_t(a) * D, eps_); continue; }
             norm(L.fn, res, m, xn, eps_); feed_forward(L, xn, m, z); add(res, z, L.pfn, m); finish(L, l, a, m); lap(time.moe);
         }
         if (!L.experts) continue;
-        moe(rule_, L.moe, l, mid, n, y, L.router ? scratch(S_ROUTE, size_t(n) * D) : nullptr);
+        if (L.low.data) {
+            const int S = rule_.dim; float *in = scratch(S_SHORT, size_t(n) * S), *out = scratch(S_SHORTY, size_t(n) * S), *side = scratch(S_SIDE, size_t(kChunk) * D);
+            for (int a = 0; a < n; a += kChunk) mm(L.low, mid + size_t(a) * D, D, std::min(kChunk, n - a), in + size_t(a) * S, S);
+            moe(rule_, L.moe, l, in, n, out, mid);
+            for (int a = 0; a < n; a += kChunk) { const int m = std::min(kChunk, n - a); float* z = y + size_t(a) * D; mm(L.high, out + size_t(a) * S, S, m, z, D); feed_forward(L, mid + size_t(a) * D, m, side); K.add_scaled(z, side, 1, m * D); }
+        } else moe(rule_, L.moe, l, mid, n, y, L.router ? scratch(S_ROUTE, size_t(n) * D) : nullptr);
         if (L.router) { norm(L.pen, y, n, y, post_eps_); K.add_scaled(y, scratch(S_SIDE, size_t(n) * D), 1, n * D); }
         add(all, y, L.pfn, n); for (int a = 0; a < n; a += kChunk) finish(L, l, a, std::min(kChunk, n - a));
         lap(time.moe);

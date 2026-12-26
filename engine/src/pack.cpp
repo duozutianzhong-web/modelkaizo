@@ -133,7 +133,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
             for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
             pos += t.bytes(); continue;
         }
-        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || name.find("compressor_ape") != std::string::npos;
+        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos;
         if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
         add_mat(name, t);
     }
@@ -144,10 +144,11 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
     for (int l = 0; l < all; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
-        if (!both && !g.find(b + parts[0] + ".weight")) continue;  // a layer without experts
+        if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
         const GTensor* t[3]; int rows[3]; uint64_t sz = 0; auto& E = d.experts[l];
         for (int p = 0; p < 3; p++) {
-            t[p] = both && p < 2 ? both : &g.get(b + parts[p] + ".weight"); rows[p] = (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
+            const bool none = !p && !both && !g.find(b + parts[0] + ".weight");  // experts without a gate: a table without rows
+            t[p] = both && p < 2 ? both : &g.get(b + parts[none ? 1 : p] + ".weight"); rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
             E.part[p] = desc(*t[p], rows[p]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
         }
         sz = align_up(sz, kPage);

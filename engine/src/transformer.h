@@ -1,5 +1,5 @@
-// The common transformer: attention over all earlier tokens (or a sliding window), a gated delta net or a short
-// convolution, followed by a feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
+// The common transformer: attention over all earlier tokens (or a sliding window), a gated delta net, Mamba-2
+// or a short convolution, followed by a feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
 #pragma once
 #include "delta_net.h"
 #include "model.h"
@@ -32,12 +32,13 @@ protected:
         QMat q, k, v, qkv, o, gate, up, down; MoeLayer moe;
         QMat qa, qup, kva, kup, vup; const float *qan, *kvan;  // compressed attention: down and up projections
         const float *an, *pan, *fn, *pfn;                 // norms before and after attention and feed-forward; null = none
-        struct { QMat in, ga, gb, ba, beta, fa, fb; DeltaLayer w; } net;  // delta net; ga, fa: the first of two factors if there is a second one
+        struct { QMat in, ga, gb, ba, beta, fa, fb; DeltaLayer w; const float *bias, *skip; } net;  // delta net; ga, fa: the first of two factors if there is a second one; the last two are for Mamba-2: of the convolution, and how much of its output bypasses the matrices
         const float *qn, *kn, *qb, *kb, *vb, *ob, *qkvb;  // norms and biases of queries, keys, values, output
         const float* sinks;        // for each head: a score that competes with the tokens' but brings nothing
         QMat og;                   // decides from the input how much of the output passes, element by element
         int heads, kv_heads, key, value;  // the last two: length of what is remembered per head
-        enum { Attention, Delta, Conv } sort; int slot;  // what comes before the feed-forward part; its place among those of its sort
+        enum { Attention, Delta, Conv, Mamba, Nothing } sort; int slot;  // what comes before the feed-forward part; its place among those of its sort
+        QMat low, high; const float *upb, *downb;  // experts that work on shorter vectors: there and back; biases of the feed-forward part
         QMat into; const float* taps;     // short convolution: makes two gates and the input from a token; weights, [channel][reach]
         int from;                         // the layer whose keys and values it looks at: itself or an earlier one
         const float *router, *en, *pen, *pdn;  // experts beside a feed-forward part: norms before the choice and the experts, after the experts and the other part
@@ -45,7 +46,7 @@ protected:
         float scale;                           // of everything, at the end of the layer
         bool full_norm, local, rotate, experts, by_head, paired;  // by_head: og has one gate per head; paired: every query comes with a gate for what it gathers
     };
-    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD, S_LAST };
+    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD, S_SHORT, S_SHORTY, S_LAST };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
     uint64_t remembered(int l) const { const Layer& L = L_[l]; return L.from != l ? 0 : uint64_t(L.kv_heads) * (L.key + (latent_ ? 0 : L.value)) * 2; }  // bytes per token
     int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }
@@ -55,6 +56,7 @@ protected:
     void rotate(float* x, int half, const float* angles) const;
     void attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     void latent_attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
+    void mamba(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     void convolution(TransformerState& s, int il, const float* x, int n, float* y);
     void linear(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     // One layer of a gated delta net: [n][heads * dim] to out, given the products of its input with the layer's matrices.
@@ -67,7 +69,7 @@ protected:
     void feed_forward(const Layer& L, const float* x, int n, float* y);
     void records(TransformerState& s, int64_t a, int64_t b, bool write);
 
-    int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, erf_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own
+    int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, erf_, square_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own
     float embed_scale_ = 1, residual_scale_ = 1, logit_scale_ = 1, attn_scale_, attn_cap_ = 0, final_cap_ = 0, rope_mag_ = 1, temper_ = 0;
     int64_t window_ = 0, capacity_, temper_len_ = 1; uint64_t record_ = 0;
     Rope rope_[2];             // of layers that see everything and of those with a window

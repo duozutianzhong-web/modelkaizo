@@ -7,6 +7,8 @@ if arch=='glm5-next':
 ds=arch=='deepseek2'
 if arch.startswith('gemma4'):  # gemma4: heads by layer, the last layers share the memory of earlier ones, embeddings by layer; gemma4-moe: experts beside a feed-forward part
     import runpy,os; sys.argv=['gemma4.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_gemma4.py')); sys.exit()
+if arch in('nemotron_h','nemotron_h_moe','granitehybrid'):
+    import runpy,os; sys.argv=['mamba.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_mamba.py')); sys.exit()
 if arch.startswith('inkling2'):
     import runpy,os; sys.argv=['inkling.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_inkling.py')); sys.exit()
 D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320
