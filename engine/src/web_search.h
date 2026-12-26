@@ -49,8 +49,14 @@ bool copied(const std::string& words, const std::string& written);
 // Whether a text holds what must not leave this computer, whoever wrote it: an e-mail address, a house number with its street or
 // place, or seven digits and more in a row as in a telephone number. Dates and years are none of these.
 bool personal(const std::string& words);
-// Whether search words hold pieces of such a thing in what the user wrote: four digits of it in a row, or two of its parts.
-bool reveals(const std::string& words, const std::string& written);
+// All of them in a text, and the text without them.
+std::vector<std::string> personal_in(const std::string& text);
+std::string without_personal(const std::string& text);
+// Whether search words hold pieces of such things: four digits of a number in any order of its parts or backwards, the name of an
+// e-mail address, or two parts of an address. Numbers that stand in `spared` too may be sent.
+bool reveals(const std::string& words, const std::vector<std::string>& things, const std::string& spared = "");
+// What a question of several nouns is about, if the first of them and all others but one are missing in the search words.
+std::vector<std::string> left_out(const std::string& question, const std::string& words);
 // Search words made of what the model wrote as its goal: the words that only `goal` has, then the names and nouns of the question.
 // Empty if the goal has none of its own: the user's words alone are never sent, in no order.
 std::string reworded(const std::string& question, const std::string& goal);
