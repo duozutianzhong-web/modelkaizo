@@ -78,8 +78,8 @@ public:
 
 protected:
     explicit Model(const Options& o);
-    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; };  // clamp: limit of the expert activations, 0 = none
-    struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float* sgate = nullptr; };
+    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1
+    struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
     // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused.
@@ -90,8 +90,9 @@ protected:
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
     // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
     void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
-    void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y);
-    // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will get as x. Worth it if foresee(): layers that seldom miss one are faster without.
+    // router_x: what the choice is made from, if not from x.
+    void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr);
+    // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will choose from. Worth it if foresee(): layers that seldom miss one are faster without.
     bool foresee(int il, int n) const { return n <= 16 && ws->missing(il) > 1; }
     void expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
