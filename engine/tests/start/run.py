@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     code, text = run(home, ['2', hub + '/some/damaged', '2', '', 'y']); check('throws a damaged file away', code == 1 and '2回とも' in text and not os.listdir(models), text)
     p, text = serve(home, ['2', page, '', 'ｙ'])
     try:
-        left = sorted(x for x in os.listdir(models) if not x.endswith('.tune')); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
+        left = sorted(os.listdir(models)); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
         check('downloads, converts and opens the chat', p.poll() is None and left == ['chats', 'tiny model.mkp'], f'{left}\n{text}')
         check('continues a download that broke off', len(parts) == 2 and parts[1] == f'bytes={len(files["Q8/tiny model-00001-of-00002.gguf"]) // 2}-', str(parts))
         code, text = run(home, []); check('a second window leads to the chat that is running', code == 0 and f'http://127.0.0.1:{port}' in text, text)
