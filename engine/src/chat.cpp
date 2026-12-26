@@ -780,19 +780,21 @@ Json ChatEngine::status(const Secret& secret) const {
 
 // --- From before conversations were encrypted
 // The encrypted form is made beside the place it goes to, as .new-ID. When it is whole, the plain one becomes .old-ID, and from then on
-// the new one counts. So .new- without .old- was not finished, and with it only the names are left to change.
+// the new one counts. So .new- without .old- was not finished, and with it only the names are left to change. If somebody has begun one
+// of the same name meanwhile, both stay: the plain one goes back to where it was.
 static std::vector<std::string> names(const std::string& dir) { std::vector<std::string> r; std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(dir), ec)) r.push_back(utf8(e.path().filename())); return r; }
+static std::string plain_text(const std::string& p) { std::ifstream f(fs_path(p), std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
 void ChatEngine::settle(const std::string& h) const {
     for (auto& n : names(h)) if (n.rfind(".old-", 0) == 0) {
         const std::string id = n.substr(5), old = h + "/" + n, made = h + "/.new-" + id, to = h + "/" + id;
         if (exists(made) && !exists(to)) replace_file(made, to);
-        if (exists(to)) discard(old);
-        if (exists(old) && !exists(dir_ + "/" + id)) replace_file(old, dir_ + "/" + id);  // what is not ours in it goes back
+        if (!exists(made) && exists(to)) discard(old);
+        if (exists(old)) replace_file(old, dir_ + "/" + (exists(dir_ + "/" + id) ? new_id() : id));  // also with what is not ours in it
     }
     for (auto& n : names(h)) if (n.rfind(".new-", 0) == 0) fs::remove_all(fs_path(h + "/" + n));
 }
 void ChatEngine::adopt(const Owner& who, const std::string& id) {
-    const std::string from = dir_ + "/" + id, h = home(who), to = h + "/.new-" + id; const Room r = room(who, id); if (exists(r.dir)) throw std::runtime_error("he has a conversation of this name already");
+    const std::string from = dir_ + "/" + id, h = home(who), name = exists(room(who, id).dir) ? new_id() : id, to = h + "/.new-" + name; const Room r = room(who, name);  // he may have one of this name
     std::error_code ec; fs::remove_all(fs_path(to), ec); fs::create_directories(fs_path(to)); std::vector<std::string> states;
     // What the model remembers is only worth keeping if this model wrote it: another one would throw it away. The older form names it by its size.
     for (auto& n : names(from)) if (n == "state" || n == "state.prev" || length_of(n) >= 0) { File f; f.open(from + "/" + n); uint64_t x[2] = {}; if (f.size() >= sizeof x) f.read_at(x, sizeof x, 0); if (x[0] && (x[1] == m_.ws->mark() || x[1] == m_.ws->file().size())) states.push_back(n); }
@@ -803,15 +805,18 @@ void ChatEngine::adopt(const Owner& who, const std::string& id) {
         if (TurnLog(to + "/tokens", m_.ws->mark(), r.vault).read() != turns) throw std::runtime_error(to + "/tokens: is not what was written");
     }
     if (exists(from + "/files")) { fs::create_directories(fs_path(to + "/files")); for (auto& n : names(from + "/files")) if (valid(n)) seal_plain(from + "/files/" + n, to + "/files/" + n, r.vault); }
-    seal_plain(from + "/chat.json", to + "/chat.json", r.vault); replace_file(from, h + "/.old-" + id); settle(h);
+    Json c; try { c = Json::parse(plain_text(from + "/chat.json")); } catch (const std::exception&) {}  // what cannot be read stays as it is
+    if (c.type != Json::Object || c.str("id") == name) seal_plain(from + "/chat.json", to + "/chat.json", r.vault);
+    else { c.set("id", name); const std::string s = c.dump(); write_sealed(to + "/chat.json", r.vault, s); if (read_sealed(to + "/chat.json", r.vault) != s) throw std::runtime_error(to + "/chat.json: is not what was written"); }
+    std::lock_guard<std::mutex> l(queue_); if (exists(r.dir)) throw std::runtime_error(r.dir + ": was begun meanwhile"); replace_file(from, h + "/.old-" + name); settle(h);
 }
 int ChatEngine::plain() const { int n = 0; for (auto& id : names(dir_)) n += valid(id) && exists(dir_ + "/" + id + "/chat.json"); return n; }
 int ChatEngine::adopt(const Secret& secret) {
-    std::lock_guard<std::mutex> l(adopting_); const Owner who(secret); const Room front = lobby(who); fs::create_directories(fs_path(front.dir)); settle(front.dir); int done = 0;
+    std::lock_guard<std::mutex> l(adopting_); const Owner who(secret); const Room front = lobby(who); fs::create_directories(fs_path(front.dir)); { std::lock_guard<std::mutex> q(queue_); settle(front.dir); } int done = 0;
     const auto attempt = [](auto&& f) { try { f(); return true; } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return false; } };
     for (auto& id : names(dir_)) if (valid(id) && exists(dir_ + "/" + id + "/chat.json")) done += attempt([&] { adopt(who, id); });
     if (const std::string old = dir_ + "/.rules"; exists(old)) attempt([&] {
-        std::ifstream f(fs_path(old), std::ios::binary); std::stringstream s; s << f.rdbuf(); f.close(); const std::string mine = rules(secret), theirs = s.str();
+        const std::string mine = rules(secret), theirs = plain_text(old);
         if (mine.find(theirs) == std::string::npos) { const std::string both = mine.empty() ? theirs : mine + "\n" + theirs; write_file(front, ".rules", both); if (rules(secret) != both) throw std::runtime_error(front.dir + "/.rules: is not what was written"); }
         fs::remove(fs_path(old));
     });

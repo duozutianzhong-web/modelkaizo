@@ -60,7 +60,7 @@ public:
     Json status(const Secret& who) const;  // and which of his conversations are answered or wait
     // Conversations from before they were encrypted lie in the folder itself and belong to nobody. adopt() makes all of them his, one after
     // the other, with the rules and files next to them, and returns how many. What was plain is removed only after the encrypted form has been
-    // read back and compared; whenever it is stopped, all of it is there in one form or the other. What fails stays where it is.
+    // read back and compared; whenever it is stopped, all of it is there in one form or the other. What fails stays where it is, and one whose name he has given to another gets a new one.
     int adopt(const Secret& who);
     int plain() const;                     // how many there are
     // The way back: all of his conversations with their files, and his rules, as they were before they were encrypted, in `to`, which is new or
@@ -90,7 +90,7 @@ private:
     std::string create(const Owner& who, std::string id);
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);
-    void settle(const std::string& home) const;  // finishes what a stop of adopt() has left
+    void settle(const std::string& home) const;  // finishes what a stop of adopt() has left; whoever holds queue_, or is alone
     std::shared_ptr<Answer> find(const Owner& who, const std::string& id) const;
     void line_up() const;                                // tells the questions that wait how many are before them
     void prepare();                                      // reads ahead of time what conversations with web search begin with

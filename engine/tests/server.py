@@ -96,6 +96,18 @@ def renewed(pack, d):  # a deleted conversation is still being answered when a n
         s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', s.words())[1]})[1])['secret']; got = [s.ask('GET', '/api/chats')[0], s.ask('POST', '/api/find', {'text': 'Apfel'})[0], s.ask('GET', '/api/chats/7-7')[0], s.ask('POST', '/api/send', {'chat': '7-8', 'again': True, 'text': 'x'})[0]]
         check(got == [200, 200, 400, 200] and s.p.poll() is None, 'one without messages is told and does no harm', got)
 
+def clash(pack, d):  # a conversation from before and a new one have the same name: both stay
+    old = lambda where, text, **more: (os.makedirs(where), json.dump({'title': text, 'updated': 1, 'messages': [{'role': 'user', 'text': text}], **more}, open(os.path.join(where, 'chat.json'), 'w')))
+    enter = lambda s: json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; own = os.path.join(d, 'own'); there = os.path.join(d, 'there')
+    with Server(program, pack, own) as s:
+        s.me = enter(s); s.say('7-7', 'neu', new=True); s.end(); old(os.path.join(own, '7-7'), 'alt', id='7-7'); s.start(); l = s.get('/api/chats'); got = {c['title']: [m['text'] for m in s.get('/api/chats/' + c['id'])['messages']][:1] for c in l}
+        check(got == {'neu': ['neu'], 'alt': ['alt']} and '7-7' in [c['id'] for c in l if c['title'] == 'neu'] and not os.path.exists(os.path.join(own, '7-7')), 'the one from before gets another name if its own is taken', [l, got])
+        id = next(c['id'] for c in l if c['title'] == 'alt'); check(s.say(id, 'weiter').text == ANSWER and len(s.get('/api/chats/' + id)['messages']) == 3, 'and goes on')
+    with Server(program, pack, there, '--shared') as s:  # taken only while the old one is being encrypted
+        s.say('7-7', 'neu', new=True); h = home(there); s.end(); old(os.path.join(h, '.old-7-7'), 'alt', id='7-7'); shutil.copytree(os.path.join(h, '7-7'), os.path.join(h, '.new-7-7')); s.start()
+        check(s.get('/api/chats/7-7')['title'] == 'neu' and json.load(open(os.path.join(there, '7-7', 'chat.json')))['title'] == 'alt' and [x for x in os.listdir(h) if x[0] == '.'] == [], 'or stays plain if that happens meanwhile', os.listdir(h))
+        code = re.search(r'#code=(\w+)', subprocess.run([program, 'code'], capture_output=True, encoding='utf-8', env=s.env, timeout=60).stdout)[1]; r = json.loads(s.ask('POST', '/api/enter', {'code': code})[1]); check((r['adopted'], r['left']) == (1, 0) and sorted(c['title'] for c in s.get('/api/chats')) == ['alt', 'neu'], 'and can still be taken over', r)
+
 def owners(pack, d):  # people side by side: what is not theirs does not exist for them
     old = {'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes Geheimnis'}, {'role': 'assistant', 'text': 'alte Antwort', 'tokens': 2, 'seconds': 1}]}
     os.makedirs(os.path.join(d, '7-7')); json.dump(old, open(os.path.join(d, '7-7', 'chat.json'), 'w')); open(os.path.join(d, '.rules'), 'w').write('alte Regel')
@@ -218,5 +230,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
 sys.exit(check.bad != 0)
