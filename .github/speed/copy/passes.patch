@@ -1,5 +1,3 @@
-diff --git a/engine/src/decode.cpp b/engine/src/decode.cpp
-index 1901805..b7a71b5 100644
 --- a/engine/src/decode.cpp
 +++ b/engine/src/decode.cpp
 @@ -4,2 +4,4 @@
@@ -7,7 +5,7 @@ index 1901805..b7a71b5 100644
 +#include <cstdio>
 +#include <cstdlib>
  
-@@ -58,4 +60,8 @@ int64_t Echo::find(const std::vector<int>& t, const std::vector<int>& tail, int&
+@@ -88,4 +90,8 @@
  
 +// One line for each pass, into the file that MK_PASSES names.
 +static FILE* const passes = std::getenv("MK_PASSES") ? std::fopen(std::getenv("MK_PASSES"), "w") : nullptr;
@@ -15,33 +13,33 @@ index 1901805..b7a71b5 100644
  int Decoder::step(State& s, int token, const std::function<bool(int)>& take, bool& ended) {
      std::vector<int> t{token}; std::vector<int> bins; const double t0 = now_s(); double sure = 1; const int room = (int)std::min<int64_t>(kUndo, s.room() - 1), ahead = m_.can_guess() ? std::min(most, room) : 0;
 +    const char* why = ""; double least = 0; const int idle = idle_; const int64_t tried = stats.tried; auto& io = m_.ws->stats; const auto io0 = io; const double wait0 = m_.time.io_wait;
-     const double lambda = per_token(), extra = per_guess(); if (echo) echo_.learn(s.tokens);
-@@ -66,4 +72,6 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
-         int len = 0; const int64_t from = echo && !always && (int)t.size() <= std::min(room, kMostEcho) ? echo_.find(s.tokens, t, len) : -1;
+     const double lambda = per_token(false), copied = per_token(true), extra = per_guess(); if (echo) echo_.learn(s.tokens);
+@@ -96,4 +102,6 @@
+         int kind = 0; const int64_t from = echo && !always && (int)t.size() <= std::min(room, kMostEcho) ? echo_.find(s.tokens, t, kind) : -1;
 +        why = (int)t.size() > std::min(room, kMostEcho) ? "longest" : "no-place"; least = 0;
          if (from >= 0) {
-             const int b = echo_bin(len); const double c = chance(b, kPrior[b - kBins]); const int64_t n = (int64_t)s.tokens.size();
+             const int b = kBins + kind; const double c = chance(b, kPrior[kind]); const int64_t n = (int64_t)s.tokens.size();
 +            why = looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead ? "copy-unsure" : "block-first"; least = sure * c;
-             if ((looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead) && (lambda <= 0 || sure * c * lambda > extra)) { t.push_back(from < n ? s.tokens[from] : t[from - n]); bins.push_back(b); sure *= c; looking_back = true; stats.echoed++; continue; }
-@@ -74,4 +82,6 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
+             if ((looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead) && (copied <= 0 || sure * c * copied > extra)) { t.push_back(from < n ? s.tokens[from] : t[from - n]); bins.push_back(b); sure *= c; looking_back = true; stats.echoed++; continue; }
+@@ -104,4 +112,6 @@
              double gain = 0; for (double p : recent_) gain += std::max(0.0, sure * p * lambda - extra);
 +            why = "not-worth-a-guess";
              if (gain / recent_.size() <= guess_cost_) break;
          }
 +        why = "no-guess";
          if (!m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
-@@ -81,2 +91,3 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
+@@ -111,2 +121,3 @@
          if (recent_.size() < 64) recent_.push_back(c); else recent_[at_++ % 64] = c;
 +        why = "guess-unsure"; least = sure * c;
          if (!always && lambda > 0 && sure * c * lambda <= extra) break;
-@@ -85,4 +96,6 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
+@@ -115,4 +126,6 @@
      idle_++; const double t1 = now_s(); m_.time.draft += t1 - t0;
 +    const auto io1 = io; const double wait1 = m_.time.io_wait;
      const int n = (int)t.size(), V = m_.vocab_out(); if (lg_.size() < size_t(n) * V) lg_.resize(size_t(n) * V);
      m_.forward(s, t.data(), n, lg_.data(), n); const double pass = now_s() - t1; stats.steps++; stats.guessed += n - 1;
 +    const auto io2 = io; const double wait2 = m_.time.io_wait;
      const double f = 0.97; w_ = f * w_ + 1; wn_ = f * wn_ + n; wt_ = f * wt_ + pass; wnn_ = f * wnn_ + double(n) * n; wnt_ = f * wnt_ + n * pass;
-@@ -95,2 +108,9 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
+@@ -125,2 +138,9 @@
      }
 +    if (passes) {  // tokens computed, kept, copied, guessed; reason; ms: before the pass, pass, of both waiting for the SSD; MB of both; experts read and found in the pass; ms a token, ms a further one, chance at the stop; guesses made, passes since the last; tokens
 +        int copied = 0; for (int b : bins) copied += b >= kBins;
@@ -50,12 +48,10 @@ index 1901805..b7a71b5 100644
 +        for (int x : t) std::fprintf(passes, " %d", x);
 +        std::fputc('\n', passes); std::fflush(passes);
 +    }
-     m_.accept(s, keep); time_ = 0.98 * time_ + (now_s() - t0); tokens_ = 0.98 * tokens_ + keep; return k;
-diff --git a/engine/src/main.cpp b/engine/src/main.cpp
-index bab9fb7..60bd0ad 100644
+     m_.accept(s, keep); double &time = time_[looking_back], &made = tokens_[looking_back]; time = 0.98 * time + (now_s() - t0); made = 0.98 * made + keep; return k;
 --- a/engine/src/main.cpp
 +++ b/engine/src/main.cpp
-@@ -42,2 +42,10 @@ std::vector<int> read_ids(const Args& a) {
+@@ -42,2 +42,10 @@
  }
 +std::vector<int> asked(const Args& a, const Tokenizer& t) {  // --text FILE: to be continued; --ask FILE: a question, answered without a thought
 +    const bool ask = a.s("text").empty(); std::ifstream f(fs_path(a.s(ask ? "ask" : "text")), std::ios::binary); std::string s((std::istreambuf_iterator<char>(f)), {}); std::vector<int> ids;
@@ -66,12 +62,12 @@ index bab9fb7..60bd0ad 100644
 +    std::printf("\n"); return ids;
 +}
  int argmax(const float* l, int n) { return int(std::max_element(l, l + n) - l); }
-@@ -78,3 +86,3 @@ int main(int argc, char** argv) try {
+@@ -78,3 +86,3 @@
          std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
 -        const auto ids = read_ids(a);
 +        const auto ids = a.s("ids").empty() ? asked(a, m.tok) : read_ids(a); const int stop = a.s("ask").empty() ? -1 : m.tok.special("<|im_end|>");
          auto s = m.new_state(a.s("kv")); if (!a.s("load").empty()) m.load(*s, a.s("load"));  // continue a saved conversation, with the same --kv files
-@@ -91,4 +99,4 @@ int main(int argc, char** argv) try {
+@@ -91,4 +99,4 @@
          std::printf("gen:"); t = now_s(); cpu = cpu_seconds(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); dec.echo = a.f("echo", 1) != 0; bool ended = false; m.accept(*s, (int)s->fresh.size());
 -        while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
 -        const double secs = now_s() - t; cpu = cpu_seconds() - cpu; const int count = (int)made.size() - 1; made.resize(gen); for (int k : made) std::printf(" %d", k);

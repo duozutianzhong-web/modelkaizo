@@ -7,7 +7,7 @@ line = lambda name: next(([int(x) for x in l.split()[1:]] for l in out.splitline
 prompt = line('asked:') or [int(x) for x in open(files[2]).read().split()]; made = line('gen:'); text = prompt + made; kernels = re.search(r'kernels (\w+)', out)[1]
 C1, C, S1, S = cost or {'avx512': (63.2, 10.6, 15.7, 9.7)}.get(kernels, (76.4, 19.3, 11.5, 5.8)); fixed, each = C1 - C + S1 - S, C + S
 
-class Echo:  # as in decode.cpp, without its limits
+class Echo:  # the latest place, as Echo::latest in decode.cpp without its limits
     def __init__(s): s.at = {}, {}; s.done = 0
     def learn(s, n):
         for e in range(s.done + 1, n + 1):
@@ -39,7 +39,7 @@ print(f'first pass: {r["ms"] + r["draft"]:.0f} ms (making guesses {r["draft"]:.0
 right = 0; echo = Echo()
 for i in range(len(prompt), len(text) - 1): echo.learn(i); right += echo.next(i, [text[i]])[0] == text[i + 1]
 same = sum(b.size for b in difflib.SequenceMatcher(None, prompt, made, False).get_matching_blocks() if b.size > 1)
-print(f'can be copied: {100 * same / len(made):.0f}% of the answer stands in the question in the same order; the place that the engine looks at names {100 * right / max(1, len(made) - 1):.0f}% of the tokens rightly; copied and right {100 * sum(max(0, r["keep"] - 1 - r["guessed"]) for r in rows) / kept:.0f}%')
+print(f'can be copied: {100 * same / len(made):.0f}% of the answer stands in the question in the same order; the latest place that looks alike names {100 * right / max(1, len(made) - 1):.0f}% of the tokens rightly; copied and right {100 * sum(max(0, r["keep"] - 1 - r["guessed"]) for r in rows) / kept:.0f}%')
 MEANING = {'longest': 'the longest pass was reached', 'no-place': 'no earlier place found', 'copy-unsure': 'copying thought too unsure', 'block-first': 'copying possible, the look-ahead block went first', 'not-worth-a-guess': 'a guess thought not worth its time',
     'guess-unsure': 'the guess thought too unsure', 'no-guess': 'the look-ahead block had no guess', 'wrong-copy': 'a copied token was wrong', 'wrong-guess': 'a guessed token was wrong', 'end': 'the answer ended'}
 print(f'\nTime by cause, ms for each token kept{"":13}passes  kept  too short  for nothing  copies left out in a pass'); lost = collections.Counter()
