@@ -75,6 +75,7 @@ GGUF形式のファイルを変換して使います。
 |---|---|
 | Qwen4(`qwen4exp`) | 実物の35B-A3Bで、llama.cppの結果と照合 |
 | GLM-5.3(`glm5-next`) | 同じ構造の小さな乱数モデルでllama.cppと照合しただけです。約109GBある実物のGLM-5.3-Flashは、まだ動かしていません |
+| Qwen3.5/3.6(`qwen35`、`qwen35moe`)、Qwen3-Next、Qwen2-VLとQwen3-VL(文章だけ) | 実物のQwen3.5-0.8Bと小さな乱数モデルで、llama.cppの結果と照合。大きいものは実物で動かしていません |
 | Llama、Mistral、Mixtral、Qwen2/3とそのMoE版、Gemma 1〜3、GLM-4、GLM-4 MoE、DeepSeek-V2/V3、Phi-3、OLMo 2、OLMoE、Granite、SmolLM3、InternLM2、Seed-OSS、Hunyuan、ERNIE 4.5 | 小さな乱数モデルでllama.cppと照合。一部は実物でも確認 |
 | Mistral 3(`mistral3`。Devstral Small 2、Ministral 3)、Muse Glimmer(`muse-glimmer`)、Gemma 4(`gemma4`。31B、E2B/E4B、26B-A4B) | 小さな乱数モデルでllama.cppと照合。文字の分け方は、公開されている実物のファイルの語彙で照合。実物の重みではまだ動かしていません |
 | gpt-oss(`gpt-oss`)、Flint(`flint`) | 小さな乱数モデルでllama.cppと照合。実物の重みでも、実物の語彙でもまだ確かめていません。gpt-ossでよく配られているMXFP4形式の重みは、まだ読めません |
@@ -152,7 +153,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | `gguf`、`pack` | GGUFの読み取りと変換 |
 | `weight_store`、`async_read`、`platform` | 重みの置き場所、SSDの読み込み、OSごとの処理 |
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |
-| `qwen4*`、`glm5`、`transformer`、`layers`、`open_model` | モデルごとの計算と共通部分 |
+| `qwen4*`、`glm5`、`transformer`、`delta_net`、`layers`、`open_model` | モデルごとの計算と共通部分 |
 | `block_memory`、`kv_store`、`recall` | 長い会話の記憶、入れ替え、記録からの検索 |
 | `decode`、`tokenizer` | 文章の生成と、文字とトークンの変換 |
 | `chat`、`answer`、`chat_format`、`web_search`、`server`、`json` | 会話と順番待ち、作成中の返事、ネット検索、画面とのやり取り |
@@ -169,7 +170,7 @@ python engine/tests/tiny/run.py build/modelkaizo     # numpyとggufが必要
 node --test tools/share/test.mjs                     # 画面を外から使う道具
 ```
 
-1つ目は部品ごとのテストです。2つ目は、18種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。3つ目は、Cloudflareをまねた環境で中継を動かします。どれも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
+1つ目は部品ごとのテストです。2つ目は、21種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。3つ目は、Cloudflareをまねた環境で中継を動かします。どれも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
 
 ## ライセンス
 
