@@ -154,7 +154,7 @@ private:
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
     // web, own: whether it may search the web and read notes; with the former, `read` is what it has read of notes before. guard: as {notes} above.
-    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; };  // shut: why not the web
+    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; int numbered = 0; };  // shut: why not the web. numbered: the highest number of a source that is not in msgs
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
     void learn_need(int may);  // WEB, NOTES

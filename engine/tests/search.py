@@ -3,6 +3,7 @@
 # a server started without that must refuse the service.
 import http.server, os, re, shutil, ssl, subprocess, sys, tempfile, threading, time
 from tools import *
+import notes
 program = os.path.abspath(sys.argv[1]); check = Checks(); asked = []; mood = ''  # how the service behaves
 if sys.platform == 'win32': print('curl on Windows trusts only the certificates of the system'); sys.exit(77)
 if not shutil.which('openssl'): print('needs openssl'); sys.exit(77)
@@ -83,6 +84,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         mood = ''; one, two, three, four = asked_of('1-1'), asked_of('1-2', True), asked_of('1-3', now=False), asked_of('1-4', True, False); check(one[0] == two[0] and one[1] == two[1] == 1 and two[2] < one[2] - 100 and three[0] == four[0] and three[2] == four[2], 'a file that is read before the question changes nothing, nor does search switched off since', [one, two, three, four])
         s.end(); s.start(); check([x['n'] for x in ask(s, id=a.id, how='new again').all('sources')[0]['sources']] == [5, 6], 'counting goes on after starting again')
         quiet(s); check(not odd(tree(s.chats), CHATS), 'no file is left by any of it', odd(tree(s.chats), CHATS))
+    with Server(program, pack, os.path.join(d, 'n'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:  # what the notes keep from the web is asked there at a press
+        vault = os.path.join(d, 'vault'); notes.put(vault, '鯨.md', text='鯨の好物はイカ。係の電話は06-5544-7788。\n'); notes.own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); n = len(asked)
+        a = ask(s, '鯨の好物は？', notes=True); b = ask(s, id=a.id, notes=True); check(len(asked) == n and [x['n'] for x in a.all('sources')[0]['sources']] == [1] and b.done['closed'] == 2, 'after notes were read nothing is asked', b.events)
+        b = ask(s, '', a.id, again=True, web_now=True, notes=True); m = s.get('/api/chats/' + a.id)['messages']; l = [x['n'] for y in m for x in y.get('sources', [])]; check(len(asked) == n + 1 and len(m) == 4 and l == [1, 2, 3], 'pressed, it is, and no number stands for two sources', [l, b.events]); check(not re.search('鯨|イカ|7788', json.dumps(asked[n][0], ensure_ascii=False)), 'without a word of the notes', asked[n])
     with Server(program, pack, os.path.join(d, 'f'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         a = ask(s, how='limit long'); n = len(asked); failure('a long time is not waited for', a, '上限', '約5分'); check(not a.all('search_waits'), 'nor announced'); failure('until it is over', ask(s), '上限'); check(len(asked) == n, 'it is not asked again')
     def several(many):  # asks about so many of them; the answer, what the model read, and what the service was asked

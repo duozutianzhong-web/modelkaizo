@@ -26,6 +26,7 @@ public:
     std::vector<float> ask(State& s, const std::vector<int>& before);  // for each question: how much rather yes than no
     double score(const std::vector<float>& a) const;                   // above 0: search
     bool known() const { return known_; }
+    bool able() const { return known_ && able_; }  // it can tell
 
 private:
     struct Probe { std::vector<int> tokens; int yes, no; };

@@ -40,15 +40,16 @@ public:
     void refresh();                                        // looks for changed files, soon
     Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {});  // waits a moment for changes to be read
     Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
-    struct Fit { double any = 0, sure = 0; bool past = false, named = false, whole = false; };
+    struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
     // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single
     // words are in many notes. past: it names nothing but days that are over, and there are notes of them.
-    // named: it has the name of a note, or of somebody the notes speak of. whole: all notes are in the index; it waits a moment for that.
+    // named: it has the name of a note. called: of somebody the notes speak of. whole: all notes are in the index; it waits a moment for that.
     Fit fit(const std::string& question);
     // Where the answer to a question may be looked for. ONLY: in the notes, as it may be about the user's own life; nothing goes to the web.
     // FIRST: there first, as something in them fits. ANYWHERE: as if there were no notes. words: what the model would search the web for.
+    // general: the model does not take the question for one about the user's own life; then the name of a note alone does not keep it here.
     enum Where { ANYWHERE, FIRST, ONLY };
-    Where where(const std::string& question, const std::string& words = "");
+    Where where(const std::string& question, const std::string& words = "", bool general = false);
     static bool is_own(const std::string& question);       // it has signs of the user's own life
     static bool of_now(const std::string& question);       // it asks how things stand in the world: the weather, the news
     static bool asks_web(const std::string& question);     // it asks for the web itself
@@ -69,7 +70,7 @@ private:
     struct Scored { int note; double score, fit, sure = 0; };
     void work(); void update(); void load(); void drop(); void flush(); void tidy(); void write_table(); void pause(); void start();
     std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
-    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, bool* named = nullptr);  // m_ is held
+    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr);  // m_ is held
     WebSource read(const Note& n, const std::string& about) const;
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;
