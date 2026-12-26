@@ -118,7 +118,9 @@ def found(d):
         with p.start():
             t = time.time()
             while not r.asked and time.time() - t < 20: time.sleep(0.02)
-            time.sleep(0.3); u = p.status()['update']; check(u['step'] == ('offered' if want else 'none') and u.get('version') == (theirs if want else None), f'{theirs} is {"" if want else "not "}offered to {mine}', u)
+            if want: p.offered()
+            else: time.sleep(1)
+            u = p.status()['update']; check(u['step'] == ('offered' if want else 'none') and u.get('version') == (theirs if want else None), f'{theirs} is {"" if want else "not "}offered to {mine}', u)
             if n: continue
             check(u['changes'] == [{'version': '1.1.0', 'date': '2027-01-01', 'changes': ['1.1.0で直したこと', 'もう1つ']}], 'with what has changed', u)
             (path, head), = r.asked; check(path == '/releases' and set(head) <= {'Host', 'User-Agent', 'Accept'} and head['User-Agent'] == 'modelkaizo', 'nothing about the person or the PC is sent', head)
