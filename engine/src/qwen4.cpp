@@ -11,6 +11,7 @@
 namespace mk {
 
 Qwen4::Qwen4(const Options& o) : BlockModel(o) {
+    form_ = {0x3553534b4dull, 0x3453534b4dull, 0x3353534b4dull};  // "MKSS5", "MKSS4", "MKSS3"
     auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); auto I = [&](const char* k) { return d.count(k); };
     c.vocab = (int)d.tokens.size(); c.dim = I("embedding_length"); c.layers = I("layers");
     c.streams = I("hyper_connection.count"); c.lowrank = I("hyper_connection.low_rank");

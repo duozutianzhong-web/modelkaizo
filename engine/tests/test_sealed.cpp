@@ -60,17 +60,25 @@ int main() {
         const Vault v(Secret{{1}}, "3-3"), other(Secret{{2}}, "3-3"), third(Secret{{3}}, "4-4"); const std::string p = d + "/m"; constexpr int L = 3, S = 200; const auto value = [](int l, int s, int i) { return int8_t(l * 31 + s * 7 + i); };
         const auto right = [&](KvStore& k, int l, const std::vector<int>& s) { std::vector<const int8_t*> at(S); k.pin(l, s.data(), (int)s.size(), at.data()); bool ok = true; for (int x : s) for (int i = 0; i < KvStore::kBlock; i++) ok &= at[x][i] == value(l, x, i); k.unpin(l, s.data(), (int)s.size()); return ok; };
         std::vector<int> all, odd; for (int s = 0; s < S; s++) if (s < 90 || s > 120) { all.push_back(s); if (s % 2) odd.push_back(s); }
-        { KvStore k(L, S, 40, p, v, 4); for (int l = 0; l < L; l++) for (size_t i = 0; i < all.size(); i += 16) {
+        const auto fill = [&](bool older) { KvStore k(L, S, 40, p, v, 4); if (older) k.unchecked(); for (int l = 0; l < L; l++) for (size_t i = 0; i < all.size(); i += 16) {
               const std::vector<int> s(all.begin() + i, all.begin() + std::min(all.size(), i + 16)); std::vector<BlockRecord> r(s.size());
-              for (size_t j = 0; j < s.size(); j++) { int8_t* b = k.create(l, s[j]); for (int x = 0; x < KvStore::kBlock; x++) b[x] = value(l, s[j], x); std::memset(&r[j], s[j] + 1, sizeof r[j]); k.write(l, s[j]); k.put_records(l, s[j], &r[j], 1); }
+              for (size_t j = 0; j < s.size(); j++) { int8_t* b = k.create(l, s[j]); for (int x = 0; x < KvStore::kBlock; x++) b[x] = value(l, s[j], x); std::memset(&r[j], s[j] + 1, kOlderRecord); r[j].sum = k.sum(l, s[j]); k.write(l, s[j]); k.put_records(l, s[j], &r[j], 1); }
               k.finish(l, s.data(), (int)s.size()); if (s.back() - s[0] == (int)s.size() - 1) k.put_records(l, s[0], r.data(), (int)r.size()); }
-          k.sync(); }
-        const auto test = [&](const std::string& path, const Vault& key) {
-            KvStore k(L, S, 40, path, key, 4); bool ok = true; for (int l = 0; l < L; l++) for (auto* w : {&all, &odd}) for (size_t i = 0; i < w->size(); i += 16) ok &= right(k, l, {w->begin() + i, w->begin() + std::min(w->size(), i + 16)});
+          k.sync(); };
+        // told: whether anything was found to be damaged. The records come first, as they have the checksums of the blocks.
+        bool told = false; const auto test = [&](const std::string& path, const Vault& key, bool older = false) { try {
+            KvStore k(L, S, 40, path, key, 4); if (older) k.unchecked(); bool ok = true; const int E = k.extent(), n = 4; std::vector<uint8_t> raw; std::vector<BlockRecord> x(E); k.get_extents(0, n, raw); told = false;
+            for (int e = 0; e < n * L; e++) { k.open_extent(0, e, raw, x.data()); for (int i = 0; i < E; i++) { const int s = e / L * E + i; const bool is = s < S && (s < 90 || s > 120); ok &= x[i].key[0] == (is ? int8_t(s + 1) : 0); if (is) told |= !k.trust(e % L, s, x[i]); } }
+            for (int l = 0; l < L; l++) for (auto* w : {&all, &odd}) for (size_t i = 0; i < w->size(); i += 16) ok &= right(k, l, {w->begin() + i, w->begin() + std::min(w->size(), i + 16)});
             BlockRecord r; k.get_record(1, 77, r); ok &= r.key[5] == 78 && r.scale[3] == 78 * 257; k.get_record(1, 100, r); ok &= Units::empty(&r, sizeof r);
-            const int E = k.extent(), n = 4; std::vector<BlockRecord> x(size_t(n) * L * E); k.get_extents(0, n, x.data()); for (int e = 0; e < n * L; e++) { k.open_extent(0, e, &x[size_t(e) * E]); for (int i = 0; i < E; i++) { const int s = e / L * E + i; ok &= x[size_t(e) * E + i].key[0] == (s < S && (s < 90 || s > 120) ? int8_t(s + 1) : 0); } }
-            return ok; };
-        check(test(p, v), "attention memory comes back"); check(!test(p, other), "but not with another key");
+            return ok; } catch (const Spoiled&) { told = true; return false; } };
+        fill(true); check(test(p, v, true) && !told, "attention memory of the older form comes back"); for (const char* e : {".kv", ".rec"}) fs::remove(fs_path(p + e));
+        fill(false); check(test(p, v) && !told, "attention memory comes back"); check(!test(p, other) && told, "but not with another key");
+        bool all_told = true; for (const char* e : {".kv", ".rec"}) {
+            const std::string whole = load(p + e); std::vector<size_t> used; for (size_t i = 0; i < whole.size(); i++) if (whole[i]) used.push_back(i);
+            for (int i = 0; i < 60; i++) { std::string b = whole; if (i < 50) b[used[rng() % used.size()]] ^= char(1 << i % 8); else b.resize(used[rng() % used.size()]); store(p + e, b); test(p, v); all_told &= told; } store(p + e, whole);
+        }
+        check(all_told && test(p, v), "one wrong bit in it, or a missing end, is told");
         for (const Memory& m : {Memory{".kv", KvStore::kBlock}, Memory{".rec", sizeof(BlockRecord)}}) { const Units a(v, m.end), b(third, m.end); copy_units(p + m.end, &a, d + "/n" + m.end, b, m.unit); }
         check(test(d + "/n", third) && !test(d + "/n", v), "and can be copied for another conversation");
     }
