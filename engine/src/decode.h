@@ -39,10 +39,13 @@ public:
 
 private:
     static constexpr int kBins = 12, kEchoBins = 8, kMostEcho = kUndo - 1;
-    double chance(int b, double p) const { return (right_[b] + 3 * std::min(p, 0.97)) / (seen_[b] + 3); }
+    // How often guesses of class b are right: what was seen, and `expected` with the weight of six guesses.
+    double chance(int b, double expected) const { return (right_[b] + 6 * expected) / (seen_[b] + 6); }
+    // The same for a probability of the look-ahead layer, which is too sure of likely tokens and too doubtful of the others.
+    static double expected(double p) { return 1 / (1 + 1.65 * std::pow(1 / std::max(p, 1e-9) - 1, 0.6)); }
     static int echo_bin(int len) { return kBins + (len < 7 ? len - 3 : len < 9 ? 4 : len < 13 ? 5 : len < 21 ? 6 : 7); }
     static int bin(double p) { return p > 0.98 ? kBins - 1 : p > 0.95 ? kBins - 2 : std::min(int(p * 10), kBins - 3); }
-    double per_token() const { return tokens_ > 0 ? time_ / tokens_ : 0; }
+    double per_token() const { return tokens_ > 0 ? time_ / tokens_ : 0.1; }
     double per_guess() const;  // what one more token in a pass costs
     Model& m_; Sampling sp_; uint64_t seed_, drawn_ = 0; std::vector<float> lg_; std::vector<std::pair<float, int>> top_; Guess g_; Echo echo_;
     double right_[kBins + kEchoBins] = {}, seen_[kBins + kEchoBins] = {};  // by confidence, then by the length that agreed
