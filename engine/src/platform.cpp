@@ -16,7 +16,6 @@
 #include <windows.h>
 #include <psapi.h>
 #include <shellapi.h>
-#include <mutex>
 #else
 #include <cerrno>
 #include <csignal>
@@ -141,9 +140,8 @@ void start_program() {
     PROCESS_POWER_THROTTLING_STATE p{}; p.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION; p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
     SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p);
 }
-static std::mutex at_work; static int working = 0;
-Working::Working() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); std::lock_guard<std::mutex> l(at_work); if (!working++) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
-Working::~Working() { std::lock_guard<std::mutex> l(at_work); if (!--working) SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS); SetThreadExecutionState(ES_CONTINUOUS); }
+Working::Working() : before_(SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)) {}
+Working::~Working() { SetThreadExecutionState(before_ | ES_CONTINUOUS); }
 uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
 double cpu_seconds() { FILETIME a, b, k, u; auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; }; return GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u) ? s(k) + s(u) : 0; }
 uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }

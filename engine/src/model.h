@@ -34,6 +34,7 @@ struct Options {
 };
 
 constexpr int kUndo = 16;    // tokens of the latest forward() that can still be rejected
+static_assert(kUndo <= kGroup, "linear attention keeps its state at the last two group borders only, enough to step back by one group");
 constexpr int kChunk = 256;  // tokens computed together inside a layer
 
 // What a model remembers about one conversation. All of it is allocated up front.
@@ -142,7 +143,7 @@ protected:
 private:
     uint64_t besides_ = 0;  // RAM for other things than weights
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
-    static constexpr int kFew = 64;
+    static constexpr int kFew = kUndo;  // guesses take no more
     struct Scratch { Buffer own; uint8_t* p = nullptr; size_t n = 0; };  // p, n: the memory in use, own or borrowed
     std::vector<Scratch> scr_; bool borrow_ = false; Crew crew_; bool fewer_;
     std::vector<int64_t> heat_; int64_t heat_clock_ = 0;  // when each group was last noticed

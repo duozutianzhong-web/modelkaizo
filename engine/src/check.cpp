@@ -64,7 +64,7 @@ Json check_model(const std::vector<std::string>& files, uint64_t ram) {
     try {
         Tokenizer t; t.init(*d); r.set("tokens", t.size()); r.set("splitting", shown(d->text("tokenizer") + "/" + d->text("splitting")));
         const ChatFormat f = ChatFormat::of(*d, t);
-        r.set("question", shown(f.user_a + "…" + f.user_b + f.reply_a)); r.set("thinking", f.thinking == ChatFormat::NEVER ? "no" : f.thinking == ChatFormat::SWITCH ? "switch" : "levels"); r.set("functions", !f.tool_a.empty());
+        r.set("question", shown(f.user_a + "…" + f.user_b + f.reply_a)); r.set("thinking", f.thinking == ChatFormat::NEVER ? "no" : f.thinking == ChatFormat::SWITCH ? "switch" : "levels"); r.set("functions", f.list_at != ChatFormat::NOWHERE);
         Json stops = Json::array(); for (auto& s : f.stops) stops.a.push_back(s); r.set("stops", stops);
         for (const std::string* s : {&f.begin, &f.user_a, &f.user_b, &f.reply_a, &f.reply_b}) {  // marks that the model does not have would be read as plain text
             ChatWriter w(t); w.layout(*s); if (s->find("<|") != std::string::npos && w.tokens.empty()) { problem("template", "会話の書式に使う印「" + shown(*s) + "」が、モデルの語彙にありません。"); break; }
