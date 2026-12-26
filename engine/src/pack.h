@@ -1,5 +1,6 @@
 // The engine's model file: matrices already interleaved, and every expert stored as one contiguous page-aligned read.
 #pragma once
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -35,7 +36,7 @@ struct PackDir {
 
 const std::vector<std::string>& known_architectures();  // see open_model.cpp
 void check_supported(const std::string& arch);
-void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads);
+void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {});  // told the finished share instead of printing
 PackDir read_pack_dir(const File& f);
 
 }  // namespace mk

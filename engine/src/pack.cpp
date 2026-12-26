@@ -72,7 +72,7 @@ void check_supported(const std::string& arch) {
     throw std::runtime_error("unsupported architecture: " + arch + " (supported: " + all + ")");
 }
 
-void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads) {
+void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads, const std::function<void(double)>& progress) {
     Gguf g(paths); PackDir d; ThreadPool pool(threads);
     const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
@@ -117,25 +117,27 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
         out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
     };
+    uint64_t todo = 0, done = 0; for (auto& [name, t] : g.tensors) if (!extra(name) && name != "per_layer_token_embd.weight") todo += t.bytes();
+    auto finished = [&](uint64_t bytes) { done += bytes; if (progress) progress(double(done) / todo); };
     for (auto& [name, t] : g.tensors) {
         if (name.find("_exps.") != std::string::npos || extra(name)) continue;
         if (name == "per_layer_token_embd.weight") {
             d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
-            d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
+            d.ngram_file = utf8(fs_path(paths[t.file]).filename()); continue;
         }
         pos = align_up(pos, kPage);
         if (name == "token_embd.weight") {
             d.embed = {t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
             std::vector<uint8_t> b(64 << 20);
             for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
-            pos += t.bytes(); continue;
+            pos += t.bytes(); finished(t.bytes()); continue;
         }
         const bool small = t.ne.size() == 1 || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
-        if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
-        add_mat(name, t);
+        if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; finished(t.bytes()); continue; }
+        add_mat(name, t); finished(t.bytes());
     }
     if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
-    std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
+    if (!progress) std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
     const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
     const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
@@ -155,13 +157,13 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
                 out.write_at(b.p, sz, E.off + uint64_t(x) * sz);
             }
         });
-        pos += sz * ne;
-        std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout);
+        pos += sz * ne; for (auto* x : t) finished(x->bytes());
+        if (!progress) { std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout); }
     }
     std::string dir = save(d); pos = align_up(pos, kPage); out.write_at(dir.data(), dir.size(), pos); out.sync();
     uint64_t len = dir.size(); char h[24]; std::memcpy(h, kMagic, 8); std::memcpy(h + 8, &pos, 8); std::memcpy(h + 16, &len, 8);
     out.write_at(h, 24, 0); out.sync();  // the header goes last, so an interrupted run is never mistaken for a model
-    std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), (pos + len) / 1e9, d.expert_bytes / 1e6);
+    if (!progress) std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), (pos + len) / 1e9, d.expert_bytes / 1e6);
 }
 
 }  // namespace mk

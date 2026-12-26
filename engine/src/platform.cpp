@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <new>
 #include <set>
 #include <stdexcept>
@@ -16,6 +17,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <mutex>
 #else
 #include <cerrno>
@@ -23,6 +25,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -55,6 +58,11 @@ static std::wstring widen(const std::string& s) {
     std::wstring w(n, 0);
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
     return w;
+}
+static std::string narrow(const std::wstring& w) {
+    std::string s(WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr), 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), (int)s.size(), nullptr, nullptr);
+    return s;
 }
 static void* open_win(const std::string& p, DWORD access, DWORD disp, DWORD flags) {
     HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, flags, nullptr);
@@ -111,6 +119,7 @@ void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
 uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
 uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
 uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
+uint64_t available_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullAvailPhys; }
 int physical_cores() {
     DWORD len = 0; GetLogicalProcessorInformation(nullptr, &len);
     std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> v(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
@@ -202,6 +211,39 @@ int physical_cores() {
     return s.empty() ? (hw ? hw : 1) : (int)s.size();
 }
 uint64_t total_ram_bytes() { return uint64_t(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE); }
+uint64_t available_ram_bytes() {
+    std::ifstream f("/proc/meminfo"); std::string k; uint64_t v = 0;
+    while (f >> k) if (k == "MemAvailable:") { f >> v; break; }
+    return v * 1024;
+}
+#endif
+
+static bool next_line(std::string& line) { if (!std::getline(std::cin, line)) return false; if (!line.empty() && line.back() == '\r') line.pop_back(); return true; }
+#ifdef _WIN32
+std::vector<std::string> utf8_args(int, char**) {
+    SetConsoleOutputCP(CP_UTF8); int n = 0; wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n);
+    std::vector<std::string> r; for (int i = 0; i < n; i++) r.push_back(narrow(w[i]));
+    LocalFree(w); return r;
+}
+bool read_line(std::string& line) {
+    const HANDLE h = GetStdHandle(STD_INPUT_HANDLE); DWORD mode, n; if (!GetConsoleMode(h, &mode)) return next_line(line);
+    std::wstring w; wchar_t b[512]; do { if (!ReadConsoleW(h, b, 512, &n, nullptr) || !n) return false; w.append(b, n); } while (w.back() != L'\n');
+    while (!w.empty() && (w.back() == L'\n' || w.back() == L'\r')) w.pop_back();
+    line = narrow(w); return true;
+}
+void before_closing() { DWORD id; std::string line; if (GetConsoleProcessList(&id, 1) == 1) { std::printf("Enterを押すと閉じます。"); std::fflush(stdout); read_line(line); } }
+void open_browser(const std::string& url) { ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+bool claim_folder(const std::string& path) {  // held until the program ends
+    return CreateFileW(widen(path + "\\running").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr) != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION;
+}
+#else
+std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv + argc}; }
+bool read_line(std::string& line) { return next_line(line); }
+void before_closing() {}
+void open_browser(const std::string& url) {
+    std::string none; if (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it
+}
+bool claim_folder(const std::string& path) { const int f = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); return f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; }  // held until the program ends
 #endif
 
 #ifdef _WIN32

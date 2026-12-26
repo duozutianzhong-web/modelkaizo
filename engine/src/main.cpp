@@ -11,17 +11,19 @@
 #include <vector>
 
 #include "decode.h"
+#include "hub.h"
 #include "model.h"
 #include "pack.h"
 #include "platform.h"
 #include "server.h"
+#include "start.h"
 
 using namespace mk;
 
 namespace {
 struct Args {
     std::vector<std::string> pos; std::map<std::string, std::string> opt;
-    Args(int n, char** v) { for (int i = 2; i < n; i++) { std::string a = v[i]; if (a.rfind("--", 0) == 0) { auto e = a.find('='); if (e == std::string::npos) opt[a.substr(2)] = i + 1 < n && std::strncmp(v[i + 1], "--", 2) ? v[++i] : "1"; else opt[a.substr(2, e - 2)] = a.substr(e + 1); } else pos.push_back(a); } }
+    explicit Args(const std::vector<std::string>& v) { for (size_t i = 2; i < v.size(); i++) { const std::string& a = v[i]; if (a.rfind("--", 0) == 0) { auto e = a.find('='); if (e == std::string::npos) opt[a.substr(2)] = i + 1 < v.size() && v[i + 1].rfind("--", 0) ? v[++i] : "1"; else opt[a.substr(2, e - 2)] = a.substr(e + 1); } else pos.push_back(a); } }
     std::string s(const char* k, const char* d = "") const { auto i = opt.find(k); return i == opt.end() ? d : i->second; }
     double f(const char* k, double d) const { auto i = opt.find(k); return i == opt.end() ? d : std::atof(i->second.c_str()); }
 };
@@ -46,17 +48,21 @@ void report(Model& m, State* st, const char* what, int n, double s) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    std::string cmd = argc > 1 ? argv[1] : ""; Args a(argc, argv);
+    const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
     if (cmd == "pack") {
         if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN-1.gguf [IN-2.gguf ...]");
         double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
         std::printf("done in %.0f s\n", now_s() - t); return 0;
     }
-    if (cmd == "serve") {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
+    const bool guided = cmd == "start"; if (guided) {  // the options of `serve`; the model is asked for and remembered
+        std::printf("modelkaizo %s\n\n", kVersion); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
+        a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
+    }
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key));
-        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats")); serve(chat, monitor, (int)a.f("port", 8080));
+        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats")); serve(chat, monitor, (int)a.f("port", 8080), guided);
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
@@ -110,5 +116,12 @@ int main(int argc, char** argv) try {
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: pack, serve, eval, bench, selftest, tokenize");
-} catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); return 1; }
+    throw std::runtime_error("commands: start, pack, serve, eval, bench, selftest, tokenize");
+} catch (const std::exception& e) {
+    const bool guided = argc < 2 || std::string(argv[1]) == "start";
+    if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());
+    else if (dynamic_cast<const std::bad_alloc*>(&e)) std::fprintf(stderr, "RAMが足りません。ほかのアプリを閉じて、もう一度試してください。\n");
+    else std::fprintf(stderr, guided ? "\nうまくいきませんでした: %s\n" : "error: %s\n", e.what());
+    if (guided) before_closing();
+    return 1;
+}
