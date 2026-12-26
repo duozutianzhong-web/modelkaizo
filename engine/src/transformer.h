@@ -29,6 +29,7 @@ private:
         QMat qa, qup, kva, kup, vup; const float *qan, *kvan;  // compressed attention: down and up projections
         const float *an, *pan, *fn, *pfn;                 // norms before and after attention and feed-forward; null = none
         const float *qn, *kn, *qb, *kb, *vb, *ob, *qkvb;  // norms and biases of queries, keys, values, output
+        const float* sinks;        // for each head: a score that competes with the tokens' but brings nothing
         QMat og;                   // decides from the input how much of the output passes, element by element
         int heads, kv_heads, key, value;  // the last two: length of what is remembered per head
         int from;                         // the layer whose keys and values it looks at: itself or an earlier one

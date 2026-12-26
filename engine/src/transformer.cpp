@@ -12,7 +12,7 @@ struct Kind { const char* name; bool pairs; bool gelu = false; bool scale_embedd
 const Kind kKinds[] = {
     {"llama", true}, {"mistral3", true}, {"qwen2", false}, {"qwen3", false}, {"qwen2moe", false, false, false, 0, false}, {"qwen3moe", false}, {"olmoe", false, false, false, 0, false}, {"olmo2", false, false, false, 4},
     {"granite", true}, {"granitemoe", true}, {"gemma", false, true, true}, {"gemma2", false, true, true, 2}, {"gemma3", false, true, true, 6},
-    {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false}, {"muse-glimmer", true, false, false, 4}, {"gemma4", false, true, true, 6},
+    {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false}, {"muse-glimmer", true, false, false, 4}, {"gemma4", false, true, true, 6}, {"gpt-oss", false, false, false, 2}, {"flint", false, false, false, 2},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
 constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
@@ -49,6 +49,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     }
     for (int i = 0; i < rot / 2; i++) { double w = std::pow(base, -2.0 * i / rot) / stretch / (factor.empty() ? 1 : factor[i]); if (yarn) { const double keep = 1 - std::clamp((i - from) / std::max(0.001, to - from), 0.0, 1.0); w *= keep + (1 - keep) / k_yarn; } rope_[0].freq.push_back(w); }
     for (int i = 0; i < rope_[1].dims / 2; i++) rope_[1].freq.push_back(std::pow(base_local, -2.0 * i / rope_[1].dims) / (arch == "gemma2" ? stretch : 1));
+    const bool oss = arch == "gpt-oss", flint = arch == "flint"; if (oss || flint) rope_[1] = rope_[0];
 
     const auto &qh = d.ints.at("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
     const int remembering = layers_ - (int)d.i("attention.shared_kv_layers", 0);
@@ -71,17 +72,18 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (!y.fn && y.pan && !y.pfn) std::swap(y.fn, y.pan);  // some files call the norm before the feed-forward part that
         y.full_norm = y.qn && ws->vec_len(b + "attn_q_norm.weight") > (uint64_t)y.key;
         const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
-        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse);
+        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (flint) y.rotate = d.ints.at("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
         y.lgate = M("inp_gate"); y.lproj = M("proj"); y.lpn = V("post_norm.weight"); const float* scale = V("layer_output_scale.weight"); y.scale = scale ? *scale : 1;
-        if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias");
+        if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias"); y.moe.tilt = V("ffn_gate_inp.bias"); y.moe.gb = V("ffn_gate_exps.bias"); y.moe.ub = V("ffn_up_exps.bias"); y.moe.db = V("ffn_down_exps.bias");
             y.moe.sg = M("ffn_gate_shexp"); y.moe.su = M("ffn_up_shexp"); y.moe.sd = M("ffn_down_shexp"); y.moe.shared = y.moe.sd.data; y.moe.sgate = V("ffn_gate_inp_shexp.weight"); const auto sg = d.mats.find(b + "ffn_gate_inp_shexp.weight");
             if (sg != d.mats.end()) { made_.push_back(std::make_unique<std::vector<float>>(size_t(dim_) * kRows)); auto& g = *made_.back(); decode_group(ws->mat(sg->first), 0, g.data()); y.moe.sgate = g.data(); } 
             if (const float* r = V("ffn_gate_inp.scale")) {
                 made_.push_back(std::make_unique<std::vector<float>>(r, r + dim_)); for (float& x : *made_.back()) x /= std::sqrt((float)dim_);
                 y.router = made_.back()->data(); y.en = V("pre_ffw_norm_2.weight"); y.pen = V("post_ffw_norm_2.weight"); y.pdn = V("post_ffw_norm_1.weight"); y.moe.factor = V("ffn_down_exps.scale");
             }
-            if (!y.moe.router.data || (y.router && !(y.en && y.pen && y.pdn && y.down.data))) throw std::runtime_error("the model lacks an expert router"); }
+            if (!y.moe.router.data || (y.router && !(y.en && y.pen && y.pdn && y.down.data))) throw std::runtime_error("the model lacks an expert router");
+            if (!y.moe.gb != !y.moe.ub) throw std::runtime_error("unsupported layer structure"); }
         if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && (y.from != l || (y.k.data && (y.v.data || gemma4))))) || !(y.experts || (y.up.data && y.down.data)) || y.heads % y.kv_heads || (y.og.data && y.og.nr != y.heads * y.key) || (own_ && !(y.lgate.data && y.lproj.data && y.lpn))) throw std::runtime_error("unsupported layer structure");
     }
     if (own_) { own_proj_ = ws->mat("per_layer_model_proj.weight"); const float* w = ws->vec("per_layer_proj_norm.weight"); for (int i = 0; i < own_; i++) own_norm_.push_back(w[i] / std::sqrt(2.0f)); if (d.ngram.dim != layers_ * own_ || own_proj_.nr != layers_ * own_) throw std::runtime_error("unsupported embeddings of the layers"); }
@@ -89,7 +91,8 @@ Transformer::Transformer(const Options& o) : Model(o) {
     if (const int ne = (int)d.i("expert_count", 0)) {
         rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
-        if (gating > 2 || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
+        if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
+        if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
 }
 
@@ -171,13 +174,14 @@ void Transformer::look(const TransformerState& s, int il, int64_t P, const float
     pool.run([&](int th) {
         for (int j; (j = next.fetch_add(1)) < tiles * G;) {
             const int g = j % G, t0 = j / G * tt, t1 = std::min(n, t0 + tt), m = (t1 - t0) * R; float *qb = tb + per * th, *out = qb + size_t(m) * kd, *p = out + size_t(m) * vd;
-            const int64_t A = std::max<int64_t>(0, P + t0 - win + 1) & ~int64_t(7), E = P + t1, E8 = (E + 7) & ~int64_t(7), w = E8 - A;
+            const int64_t A = std::max<int64_t>(0, P + t0 - win + 1) & ~int64_t(7), E = P + t1, E8 = (E + 7) & ~int64_t(7), w = E8 - A + (L.sinks ? 8 : 0);
             for (int t = t0; t < t1; t++) std::memcpy(qb + size_t(t - t0) * R * kd, q + (size_t(t) * H + size_t(g) * R) * kd, size_t(R) * kd * 4);
             for (int64_t a = A; a < E;) { const int64_t sl = a % ring, c = std::min(E - a, ring - sl); K.half_scores(qb, kd, m, kd, kr + (g * ring + sl) * kd, (int)c, p + (a - A), w); a += c; }
             for (int i = 0; i < m; i++) {
                 const int64_t t = P + t0 + i / R, lo = std::max<int64_t>(0, t - win + 1) - A, hi = t + 1 - A; float* r = p + i * w;
                 if (attn_cap_ > 0) for (int64_t u = lo; u < hi; u++) r[u] = attn_cap_ * std::tanh(r[u] / attn_cap_);
-                std::fill(r, r + lo, 0.0f); std::fill(r + hi, r + w, 0.0f); K.softmax(r + lo, int(hi - lo));
+                std::fill(r, r + lo, 0.0f); std::fill(r + hi, r + w, 0.0f); if (L.sinks) r[hi] = L.sinks[g * R + i % R];
+                K.softmax(r + lo, int(hi - lo) + (L.sinks != nullptr)); if (L.sinks) r[hi] = 0;
             }
             std::memset(out, 0, size_t(m) * vd * 4);
             for (int64_t a = A; a < E8; a += 8) { const uint16_t* row[8]; for (int l = 0; l < 8; l++) row[l] = vr + (g * ring + (a + l) % ring) * vd; K.half_mix(p + (a - A), w, m, row, 8, vd, out, vd); }
