@@ -1,6 +1,7 @@
 // Included once for each instruction set. Sums run in 16 lanes everywhere, so that the vector width does not show in the results.
 #include <algorithm>
 
+#include "kernels.h"
 #include "vec.h"
 #include "vision_math.h"
 
@@ -13,6 +14,7 @@ constexpr int kPanel = 48, kTile = 8;
 constexpr int kPanel = 16, kTile = 6;
 #endif
 constexpr int kDeep = 256;  // rows of a panel that are used at a time, so that they stay in the nearest cache
+constexpr int kNext = kPanel * kTile / 48;  // floats of the next rows that every step fetches: all of them, while 48 rows of the result are computed
 
 struct Lanes {
     V v[kLanes];
@@ -21,26 +23,27 @@ struct Lanes {
 };
 
 // R rows of the result, N vectors wide. Every element is added up in the same order, whatever R and N are.
-template <int R, int N> static void tile(const float* a, size_t lda, const float* b, int depth, float* c, size_t ldc, bool more) {
+template <int R, int N> static void tile(const float* a, size_t lda, const float* b, const float* next, int depth, float* c, size_t ldc, bool more) {
     V s[R][N];
     for (int r = 0; r < R; r++) for (int j = 0; j < N; j++) s[r][j] = more ? V::load(c + r * ldc + j * V::W) : V::set(0);
     for (int k = 0; k < depth; k++, b += N * V::W) {
+        MK_PREFETCH(next + k * kNext);  // no branch here: the compiler would keep the sums in memory
         V w[N]; for (int j = 0; j < N; j++) w[j] = V::load(b + j * V::W);
         for (int r = 0; r < R; r++) { const V x = V::set(a[r * lda + k]); for (int j = 0; j < N; j++) s[r][j] = fma(x, w[j], s[r][j]); }
     }
     for (int r = 0; r < R; r++) for (int j = 0; j < N; j++) s[r][j].store(c + r * ldc + j * V::W);
 }
-template <int N, int R = kTile> static void tiles(int rows, const float* a, size_t lda, const float* b, int depth, float* c, size_t ldc, bool more) {
-    for (; rows >= R; rows -= R, a += R * lda, c += R * ldc) tile<R, N>(a, lda, b, depth, c, ldc, more);
-    if constexpr (R > 1) if (rows) tiles<N, R - 1>(rows, a, lda, b, depth, c, ldc, more);
+template <int N, int R = kTile> static void tiles(int rows, const float* a, size_t lda, const float* b, const float* next, int depth, float* c, size_t ldc, bool more) {
+    for (; rows >= R; rows -= R, a += R * lda, c += R * ldc, next += depth * kNext) tile<R, N>(a, lda, b, next, depth, c, ldc, more);
+    if constexpr (R > 1) if (rows) tiles<N, R - 1>(rows, a, lda, b, next, depth, c, ldc, more);
 }
 static void multiply(const float* a, size_t lda, int rows, const float* panels, int depth, int width, float* c, size_t ldc) {
     for (int p = 0; p < width; p += kPanel) {
         const int w = std::min(kPanel, width - p); const float* b = panels + size_t(p) * depth;
         for (int k = 0; k < depth; k += kDeep) {
-            const int m = std::min(kDeep, depth - k); const float *x = a + k, *y = b + size_t(k) * w;
-            if (w == 16) tiles<kLanes>(rows, x, lda, y, m, c + p, ldc, k > 0);
-            else if constexpr (kPanel > 16) { if (w == 32) tiles<2 * kLanes>(rows, x, lda, y, m, c + p, ldc, k > 0); else tiles<3 * kLanes>(rows, x, lda, y, m, c + p, ldc, k > 0); }
+            const int m = std::min(kDeep, depth - k); const float *x = a + k, *y = b + size_t(k) * w, *z = y + size_t(m) * w;
+            if (w == 16) tiles<kLanes>(rows, x, lda, y, z, m, c + p, ldc, k > 0);
+            else if constexpr (kPanel > 16) { if (w == 32) tiles<2 * kLanes>(rows, x, lda, y, z, m, c + p, ldc, k > 0); else tiles<3 * kLanes>(rows, x, lda, y, z, m, c + p, ldc, k > 0); }
         }
     }
 }
