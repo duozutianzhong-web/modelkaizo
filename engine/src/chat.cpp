@@ -149,6 +149,14 @@ void ChatEngine::clean(bool alone) {
     }
     bin_.empty();
 }
+Json ChatEngine::taken(const Secret& who, bool all, bool here) const {
+    const auto t = places::taken(dir_, all ? "" : Owner(who).id, m_.opt.path); Json j = Json::object({{"chats", double(t.chats)}, {"again", double(t.again)}}); if (!all) return j;
+    j.set("models", double(t.models)); j.set("updates", double(t.updates)); if (here) { Json l = Json::array(); for (auto& p : places::spots(dir_, m_.opt.path)) l.a.push_back(Json(p)); j.set("places", l); }
+    return j;
+}
+bool ChatEngine::lighten(const Secret& who, bool all) {
+    std::unique_lock<std::mutex> l(queue_); lighten_.push_back(all ? "" : Owner(who).id); const int mine = ++to_lighten_; more_.notify_one(); return stored_.wait_for(l, std::chrono::seconds(5), [&] { return lightened_ >= mine; });
+}
 void ChatEngine::set_rules(const Secret& who, const std::string& text) {
     if (text.size() > 20000) throw std::runtime_error("長すぎます");
     const Room r = lobby(who); const std::string rules = text.find_first_not_of(" \t\r\n") == std::string::npos ? "" : text, file = r.dir + "/.rules"; std::error_code ec;
@@ -442,9 +450,11 @@ bool ChatEngine::keep(const Answer& a, Json& chat) const {
 void ChatEngine::work() {
     prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
     for (;;) {
-        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || now_s() - cleaned_ > clean_every; };
+        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || now_s() - cleaned_ > clean_every; };
         while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, cleaned_ + clean_every - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
-        if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; } if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else daily(); continue; }
+        if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
+            for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
+            if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else daily(); continue; }
         now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = false; if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();

@@ -76,7 +76,7 @@ test("only what the page needs reaches the PC", async () => {
   const chunks = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1e6)); } }); assert.equal((await raw("/api/sealed", { method: "POST", body: chunks, duplex: "half" })).status, 413); assert.deepEqual(seen, []);
 });
 test("everything that the page needs reaches the PC", async () => {
-  const paths = ["GET /", "GET /index.html", "GET /monitor", "GET /documents.js", "GET /tunnel.js", "DELETE /api/chats/1-a", "GET /api/files/17-2", "POST /api/early", "POST /api/stop"];
+  const paths = ["GET /", "GET /index.html", "GET /monitor", "GET /documents.js", "GET /tunnel.js", "DELETE /api/chats/1-a", "GET /api/files/17-2", "POST /api/early", "GET /api/place", "POST /api/place", "POST /api/stop"];
   for (const p of paths) { const [method, path] = p.split(" "); assert.equal((method == "POST" ? await post(path, {}) : await ask(path + (path.startsWith("/api") ? "" : "?1"), { method })).status, 200, p); } assert.deepEqual(seen, paths);
   const file = await post("/api/files", { text: "漢字😀\n".repeat(6e5) }); assert.equal(file.status, 200); assert.ok((await file.json()).whole);  // 7 MB
   assert.equal((await post("/api/files", { text: "x".repeat(10.6e6) })).status, 200);  // the largest picture, sealed

@@ -54,7 +54,8 @@ void take_over();                                 // the settings from data().ol
 std::string chats(const std::string& model, bool here);
 // A download begins; when its model is there, or it was given up, its files go. files: names of those that were not there before.
 void loading(const std::string& folder, const std::string& model, const std::vector<std::string>& files);
-void clean_data();  // the rest of them, and other remains; only for the one program that has claimed the folder
+bool claim();       // makes the folder this program's; false if another one works in it
+void clean_data(bool all = false);  // the rest of them, and other remains, if this program has the folder; all: also what could still go on
 
 // What is to go is first put into the folder .gone: that takes no time, however large it is, and happens at one stroke. There it is deleted
 // on a thread of its own.
@@ -75,6 +76,13 @@ void clean_chats(const std::string& folder, Bin& bin, bool alone, const std::str
 void clean_waiting(const std::string& files, bool alone = false);      // a folder .files
 constexpr uint64_t kSeenRoom = 1000000000; constexpr int kSeenDays = 90;  // for all .seen together; those not used for longest go first
 void clean_seen(const std::string& folder);
+// For people: what there is on the disk. again: what only saves time and can be made anew, as it was.
+struct Taken { uint64_t models = 0, chats = 0, again = 0, updates = 0; };
+Taken taken(const std::string& folder, const std::string& owner, const std::string& model);  // owner: only what is his, and nothing else; none: all, with the model that is open
+std::vector<std::string> spots(const std::string& folder, const std::string& model);         // where that is
+// Removes the latter, except of the conversation that is open and of those so long that the model has forgotten parts of them: more than
+// `most` tokens. Reading those again would take very long and might leave out other parts.
+void clear_again(const std::string& folder, Bin& bin, const std::string& owner, const std::string& open, int64_t most);
 // A folder with models.
 void clean_models(const std::string& folder);
 // The one in the user's profile: a file with a key that was not finished, and codes that are over.

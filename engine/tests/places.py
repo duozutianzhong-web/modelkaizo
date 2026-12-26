@@ -3,7 +3,7 @@
 import hashlib, http.server, random, shutil, sys, urllib.parse
 from tools import *
 program = os.path.abspath(sys.argv[1]); seed = int(sys.argv[2]) if len(sys.argv) > 2 else time.time_ns() % 100000; check = Checks(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; store = {}
-KEYS = r'(\.config/)?modelkaizo/(secret|relay|part-[0-9a-f]{16})'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/tiny\.(gguf|gguf\.part|mkp\.part)', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
+KEYS = r'(\.config/)?modelkaizo/(secret|part-[0-9a-f]{16})'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/tiny\.(gguf|gguf\.part|mkp\.part)', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
 
 class Hub(http.server.BaseHTTPRequestHandler):  # it has one model and takes its time
     def log_message(s, *_): pass
@@ -44,7 +44,7 @@ def unpacked(at, start=True):  # the program, in a folder of its own
 def one_folder(d):  # from nothing to a chat, stopped again and again on the way, and then everything one can do
     rng = random.Random(seed); out = Outside(os.path.join(d, 'out')); at = unpacked(os.path.join(d, 'my 日本 folder')); wrong = []; n = 0
     while not os.path.exists(os.path.join(at, 'settings.txt')) and n < 60:  # which is written when the model has proved to work
-        n += 1; s = Started(out, at, ['2', hub + '/some/tiny', '', 'y'] if not os.path.exists(os.path.join(at, 'models', 'tiny.mkp')) else ['1'], wait=False); time.sleep(rng.uniform(0.05, 0.9)); s.end(); s.said.close(); part = os.path.join(at, 'models', 'tiny.gguf.part'); size = lambda: os.path.getsize(part) if os.path.exists(part) else 0; x = size(); time.sleep(0.2); wrong += odd(tree(at), OURS + LOADING) + out.left() + ['it goes on'] * (size() != x)
+        n += 1; s = Started(out, at, ['2', hub + '/some/tiny', '', 'y'] if not os.path.exists(os.path.join(at, 'models', 'tiny.mkp')) else ['1'], wait=False); time.sleep(rng.uniform(0.05, 0.6 + n * 0.1)); s.end(); s.said.close(); part = os.path.join(at, 'models', 'tiny.gguf.part'); size = lambda: os.path.getsize(part) if os.path.exists(part) else 0; x = size(); time.sleep(0.2); wrong += odd(tree(at), OURS + LOADING) + out.left() + ['it goes on'] * (size() != x)
     check(not wrong and n > 2, f'a first start that is stopped {n} times leaves only what the next one goes on with (seed {seed})', wrong)
     if windows: out = Outside(os.path.join(d, 'out2'))  # from here on without the start that opens a browser: that one writes a lot into its home
     how = ('serve', os.path.join(at, 'models', 'tiny.mkp')) if windows else ('start',)

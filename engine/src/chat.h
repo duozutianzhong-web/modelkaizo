@@ -78,6 +78,9 @@ public:
     // empty. What lies in `dir` is only read; another program may be using it.
     struct Copied { int chats = 0; std::vector<std::string> unread; };
     static Copied copy_plain(const std::string& dir, const Secret& who, const std::string& to);
+    // What the disk holds: {models, chats, again, updates} in bytes, see places::Taken, and with here also {places}. all: not only of him.
+    Json taken(const Secret& who, bool all, bool here) const;
+    bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     const Activity& activity() const { return doing_; }
     double clean_every = 86400;  // seconds
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; };
@@ -113,6 +116,7 @@ private:
     std::string read_text(const Room& r) const;  // chat.json as it is
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);
+    std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's
     void clean(bool alone);                            // removes what nothing needs any more, see places.h
     void daily() { if (!*claim_) { claim_.reset(); claim_ = std::make_unique<Claim>(dir_); } if (*claim_) clean(false); else cleaned_ = now_s(); }
     std::string start_name(const std::vector<int>& known, const Room& kept) const;

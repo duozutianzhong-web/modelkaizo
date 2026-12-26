@@ -114,6 +114,7 @@ class Working { public: Working() {} };
 double now_s();
 double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
+uint64_t disk_bytes(const std::string& file);  // what it takes there: less than its size if parts of it were never written
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out

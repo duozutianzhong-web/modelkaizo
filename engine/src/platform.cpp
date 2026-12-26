@@ -302,6 +302,7 @@ bool read_line(std::string& line) {
 }
 void before_closing() { DWORD id; std::string line; if (GetConsoleProcessList(&id, 1) == 1) { std::printf("Enterを押すと閉じます。"); std::fflush(stdout); read_line(line); } }
 void open_browser(const std::string& url) { ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+uint64_t disk_bytes(const std::string& file) { DWORD high = 0; const DWORD low = GetCompressedFileSizeW(widen(file).c_str(), &high); return low == INVALID_FILE_SIZE && GetLastError() != NO_ERROR ? 0 : uint64_t(high) << 32 | low; }
 Claim::Claim(const std::string& folder) {  // a name that the system keeps, and no file
     std::error_code ec; auto p = std::filesystem::canonical(fs_path(folder), ec); if (ec) p = std::filesystem::absolute(fs_path(folder), ec);
     const std::wstring name = L"Global\\modelkaizo " + std::to_wstring(std::hash<std::wstring>()(p.wstring())); handle_ = CreateMutexW(nullptr, FALSE, name.c_str()); const DWORD e = GetLastError();
@@ -311,6 +312,7 @@ Claim::~Claim() { if (handle_) CloseHandle(handle_); }
 #else
 std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv + argc}; }
 bool read_line(std::string& line) { return next_line(line); }
+uint64_t disk_bytes(const std::string& file) { struct stat s; return ::stat(file.c_str(), &s) ? 0 : uint64_t(s.st_blocks) * 512; }
 void before_closing() {}
 void open_browser(const std::string& url) {
     std::string none; if (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it

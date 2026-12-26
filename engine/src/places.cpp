@@ -50,13 +50,15 @@ bool there(const fs::path& p) { std::error_code ec; return fs::exists(p, ec); }
 std::string text_of(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
 void write_whole(const std::string& path, const std::string& text) { { File f; f.create(path + ".tmp"); f.write_at(text.data(), text.size(), 0); f.sync(); } replace_file(path + ".tmp", path); }
 bool has_start(const fs::path& p) { return there(p / "start.sh") || there(p / "start.bat"); }
-fs::path program() {  // the folder it was unpacked into, or built in
+fs::path beside() {
 #ifdef _WIN32
-    std::wstring w(32768, 0); w.resize(GetModuleFileNameW(nullptr, w.data(), DWORD(w.size()))); const fs::path p = fs::path(w).parent_path();
+    std::wstring w(32768, 0); w.resize(GetModuleFileNameW(nullptr, w.data(), DWORD(w.size()))); return fs::path(w).parent_path();
 #else
-    std::error_code ec; const fs::path p = fs::read_symlink("/proc/self/exe", ec).parent_path();
+    std::error_code ec; return fs::read_symlink("/proc/self/exe", ec).parent_path();
 #endif
-    fs::path q = p; if (q.filename() == "Release") q = q.parent_path(); if (q.filename() == "build") q = q.parent_path(); return has_start(q) ? q : p;
+}
+fs::path program() {  // the folder it was unpacked into, or built in
+    const fs::path p = beside(); fs::path q = p; if (q.filename() == "Release") q = q.parent_path(); if (q.filename() == "build") q = q.parent_path(); return has_start(q) ? q : p;
 }
 fs::path of_user() {
 #ifdef _WIN32
@@ -87,6 +89,7 @@ std::pair<std::string, std::string> setting(std::string line, const fs::path& at
     const size_t e = line.find('='); if (e == std::string::npos || line[0] == '#') return {};
     std::string k = line.substr(0, e), v = line.substr(e + 1); if (!v.empty() && std::count(std::begin(kPaths), std::end(kPaths), k)) v = utf8((at / fs_path(v)).lexically_normal()); return {k, v};
 }
+bool held = false;
 std::string downloads() { return data().folder + "/downloads.json"; }
 Json unfinished() { try { const Json j = Json::parse(text_of(fs_path(downloads()))); if (j.type == Json::Array) return j; } catch (const std::exception&) {} return Json::array(); }
 }  // namespace
@@ -94,12 +97,12 @@ Json unfinished() { try { const Json j = Json::parse(text_of(fs_path(downloads()
 const Data& data(const std::string& asked) {
     static const Data d = [&] {
         if (!asked.empty()) return Data{utf8(fs::absolute(fs_path(asked)).lexically_normal()), "", ""};
-        std::error_code ec; const fs::path beside = program(), here = fs::current_path(ec), own = of_user(); std::string no = unfit(beside);
-        if (no.empty() && has_settings(beside)) return Data{utf8(beside), "", ""};
-        if (no.empty() && !has_start(beside)) no = "プログラムが専用のフォルダに入っていないため";
+        std::error_code ec; const fs::path at = program(), here = fs::current_path(ec), own = of_user(); std::string no = unfit(at);
+        if (no.empty() && has_settings(at)) return Data{utf8(at), "", ""};
+        if (no.empty() && !has_start(at)) no = "プログラムが専用のフォルダに入っていないため";
         if (!own.empty() && has_settings(own)) return Data{utf8(own), no, ""};
         if (has_settings(here) && unfit(here).empty()) return Data{utf8(here), "", ""};
-        const bool stay = no.empty() || own.empty(); Data r{utf8(stay ? beside : own), stay ? "" : no, ""}; for (auto& x : {beside, here}) if (r.old.empty() && has_settings(x)) r.old = utf8(x);
+        const bool stay = no.empty() || own.empty(); Data r{utf8(stay ? at : own), stay ? "" : no, ""}; for (auto& x : {at, here}) if (r.old.empty() && has_settings(x)) r.old = utf8(x);
         return r;
     }();
     return d;
@@ -133,7 +136,9 @@ void loading(const std::string& folder, const std::string& model, const std::vec
     Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
-void clean_data() try {
+bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
+void clean_data(bool all_of_them) try {
+    if (!held) return;
     const fs::path d = fs_path(data().folder); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n);
     for (auto& e : list(d / "temp")) if (e.name.starts_with("bench.") && older(e.path, std::chrono::hours(24))) drop(e.path);
     if (Json all = unfinished(), left = Json::array(); !all.a.empty()) {
@@ -141,7 +146,7 @@ void clean_data() try {
             const fs::path at = fs_path(j.str("folder")), model = at / fs_path(j.str("model")); if (!there(at)) { left.a.push_back(j); continue; }  // a drive that is not connected now
             const Json* f = j.find("files"); std::vector<std::string> names; if (f) for (auto& x : f->a) if (x.s.find_first_of("/\\") == std::string::npos && x.s.ends_with(".gguf")) names.push_back(x.s);
             std::string needed; const bool made = there(model); if (made) try { File p; p.open(utf8(model)); needed = read_pack_dir(p).ngram_file; } catch (const std::exception&) { left.a.push_back(j); continue; }
-            bool some = false, late = false; std::vector<fs::path> files; for (auto& n : names) for (auto& p : {at / fs_path(n), at / fs_path(n + ".part")}) if (there(p) && n != needed) { files.push_back(p); some = true; late |= !older(p, kLoading); }
+            bool some = false, late = false; std::vector<fs::path> files; for (auto& n : names) for (auto& p : {at / fs_path(n), at / fs_path(n + ".part")}) if (there(p) && n != needed) { files.push_back(p); some = true; late |= !all_of_them && !older(p, kLoading); }
             if (some && !made && late) { left.a.push_back(j); continue; }
             for (auto& p : files) { drop(p); if (there(p)) { left.a.push_back(j); break; } }
         }
@@ -149,6 +154,39 @@ void clean_data() try {
     }
     for (const char* n : {"temp", "models"}) drop(d / n);  // if empty
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+
+Taken taken(const std::string& folder, const std::string& owner, const std::string& model) {
+    Taken t; const auto size = [](const Entry& e) { return disk_bytes(utf8(e.path)); };
+    const auto files = [&](const fs::path& p) { for (auto& f : list(p)) (f.name.ends_with(".seen") ? t.again : t.chats) += size(f); };
+    const auto person = [&](const fs::path& p) {
+        for (auto& e : list(p)) {
+            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
+            else for (auto& x : list(e.path)) { if (x.folder) files(x.path); else (start || x.name.starts_with("state") || x.name.starts_with("memory.") ? t.again : t.chats) += size(x); }
+        }
+    };
+    if (!owner.empty()) { person(fs_path(folder) / owner); return t; }
+    person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path);
+    for (auto& e : list(fs_path(models()))) if (e.name.ends_with(".mkp") || e.name.ends_with(".gguf")) t.models += size(e); else if (e.name.ends_with(".part")) t.again += size(e);
+    if (const fs::path m = fs::absolute(fs_path(model)); !within(m, fs_path(models()))) { t.models += disk_bytes(utf8(m)); try { File f; f.open(utf8(m)); if (const std::string n = read_pack_dir(f).ngram_file; !n.empty()) t.models += disk_bytes(utf8(m.parent_path() / fs_path(n))); } catch (const std::exception&) {} }
+    for (auto& e : list(beside() / "updates")) t.updates += size(e);
+    return t;
+}
+std::vector<std::string> spots(const std::string& folder, const std::string& model) {
+    std::vector<std::string> r; const auto add = [&](const fs::path& p) { const std::string n = utf8(fs::absolute(p).lexically_normal().make_preferred()); if (there(p) && std::none_of(r.begin(), r.end(), [&](auto& x) { return within(p, fs_path(x)); })) r.push_back(n); };
+    if (held || inside(folder) || inside(model)) add(fs_path(data().folder));
+    add(fs_path(folder)); add(fs::absolute(fs_path(model)).parent_path()); return r;
+}
+void clear_again(const std::string& folder, Bin& bin, const std::string& owner, const std::string& open, int64_t most) {
+    const auto files = [&](const fs::path& p) { for (auto& f : list(p)) if (!f.folder && f.name.ends_with(".seen") && of_files(f.name)) drop(f.path); };
+    const auto person = [&](const fs::path& p) {
+        for (auto& e : list(p)) if (!e.folder || e.path == fs_path(open)) continue; else if (e.name.starts_with(kStart)) bin.take(e.path); else if (e.name == ".files") files(e.path); else if (is_id(e.name) && there(e.path / "chat.json")) {
+            files(e.path / "files"); std::error_code ec; const uint64_t log = fs::file_size(e.path / "tokens", ec); if (ec || log / 4 > uint64_t(most)) continue;
+            for (auto& x : list(e.path)) if (!x.folder && of_chat(x.name) && x.name != "chat.json" && x.name != "tokens" && !x.name.ends_with(".tmp")) drop(x.path);
+        }
+    };
+    if (owner.empty()) { person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path); } else person(fs_path(folder) / owner);
+    bin.empty();
+}
 
 bool is_id(const std::string& s) { return !s.empty() && s.size() <= 40 && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; }); }
 bool is_owner(const std::string& s) { return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }

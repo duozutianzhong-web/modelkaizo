@@ -118,7 +118,7 @@ bool chat_at(const std::string& url) { uint8_t r[32]; random_bytes(r, sizeof r);
 std::string model_to_start(std::map<std::string, std::string>& options) {
     const places::Data at = places::data(); std::error_code ec; fs::create_directories(fs_path(at.folder), ec); if (ec) throw Stopped("データのフォルダを作れませんでした: " + at.folder);
     std::printf("データの場所  %s%s\n", at.folder.c_str(), at.why.empty() ? "" : ("\n              (" + at.why + "、ここに置きます)").c_str());
-    static const Claim mine(at.folder); static const auto before = at.old.empty() ? nullptr : std::make_unique<Claim>(at.old); const bool alone = mine && (!before || *before);  // before: an earlier version may be running there
+    static const auto before = at.old.empty() ? nullptr : std::make_unique<Claim>(at.old); const bool alone = places::claim() && (!before || *before);  // before: an earlier version may be running there
     if (alone) places::take_over();
     auto o = places::settings(); options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
     if (!alone) {

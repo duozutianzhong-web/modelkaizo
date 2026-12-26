@@ -33,6 +33,20 @@ def remains(pack, d):  # what earlier versions, a stop, or a deleted conversatio
         for c in s.get('/api/chats'): s.ask('DELETE', '/api/chats/' + c['id'])
         quiet(s); left = [x for x in tree(h) if x != '.rules']; check(left == [x for x in (os.path.relpath(p, h).replace(os.sep, '/') for p in sorted(ours)) if x[:2] != '..'], 'of deleted conversations nothing is left', left)
 
+SEALED = 'import { tunnel } from %r; const [port, engine, secret] = process.argv.slice(1), plain = fetch; globalThis.fetch = (u, o) => plain(`http://127.0.0.1:${port}${u}`, o); console.log(await (await tunnel(engine, secret)("/api/place")).text())'
+def amounts(pack, d):  # what the page says of the disk, and its button
+    with Server(program, pack, d, '--ctx', '4096', '--search', 'https://127.0.0.1:1/') as s:
+        quiet(s); guest = s.me; own = s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; size = lambda names: sum(os.stat(os.path.join(d, x)).st_blocks * 512 if hasattr(os, 'getuid') else os.path.getsize(os.path.join(d, x)) for x in names)
+        long = send(s, text='lang ' * 5000); first = send(s, text='eins ' * 300, files=[text(s, 'x ' * 99)]); s.me = guest; other = send(s, text='zwei ' * 300); s.me = own; last = send(s, text='drei ' * 300); quiet(s); h = {x: next(os.path.join(d, a, x) for a in os.listdir(d) if os.path.exists(os.path.join(d, a, x))) for x in (long.id, first.id, other.id, last.id)}; [put(os.path.join(x, 'state-7'), os.urandom(40000)) for x in h.values()]  # so small a model reads so fast that it saves none by itself
+        p = s.get('/api/place'); all = tree(d); again = [x for x in all if re.search(r'/(state-\d+|memory\.\w+|state)$|\.seen$', x)]
+        check(abs(p['again'] - size(again)) < 9999 + p['again'] * (os.name == 'nt') and abs(p['chats'] - size(set(all) - set(again))) < 9999 + 9 * (os.name == 'nt') * p['chats'] and p['models'] >= os.path.getsize(pack) and p['updates'] == 0 and [os.path.realpath(x) for x in p['places']] == [os.path.realpath(x) for x in (d, os.path.dirname(pack))], 'says how much there is of everything, and where', [p, size(again), size(set(all) - set(again))])
+        s.me = guest; g = s.get('/api/place'); check(set(g) == {'chats', 'again'} and 0 < g['again'] < p['again'] and 0 < g['chats'] < p['chats'], 'to somebody else only what is his', g); s.me = own
+        if shutil.which('node'):
+            link = subprocess.run([program, 'link'], capture_output=True, encoding='utf-8', env=s.env).stdout.strip()[2:]; r = subprocess.run(['node', '--input-type=module', '-e', SEALED % ('file://' + os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', 'tunnel.js').replace(os.sep, '/')), str(s.port), link, own], capture_output=True, encoding='utf-8'); check(json.loads(r.stdout or '{}').get('models') == p['models'] and 'places' not in r.stdout, 'and where it lies to nobody who comes through a relay', r.stdout + r.stderr)
+        saves = lambda: {x for x, p in h.items() if any(f.startswith('state-') for f in os.listdir(p))}; had = saves()
+        s.me = guest; s.ask('POST', '/api/place', {}); check(saves() == had - {other.id} and s.get('/api/place')['again'] == 0, 'he removes only his own', [had, saves()]); s.me = own; s.ask('POST', '/api/place', {}); quiet(s); left = saves(); check(left == {long.id, last.id}, 'the owner that of all, but not of an open or a very long one', [had, left]); check(not [x for x in os.listdir(d) if x.startswith('.start-')], 'with what was prepared')
+        r = send(s, first.id, 'weiter'); check(r.done['read_tokens'] > 300 and len(s.get('/api/chats/' + first.id)['messages']) == 4, 'the conversation goes on all the same', r.done)
+
 def beside(pack, d):  # the folder with the model, and the profile with the key
     os.makedirs(d); mine = os.path.join(d, 'model.mkp'); shutil.copyfile(pack, mine); part = 'Qwen4-35B-A3B-abliterated-UD-Q6_K.gguf'
     go = {'old.mkp.part': 2}; stay = {'new.mkp.part': 0, 'film.mkv.part': 9999, 'size-test.txt': 9999, 'other.gguf.part': 9999, 'mine.gguf': 9999, 'size-test': 9999}
@@ -41,7 +55,7 @@ def beside(pack, d):  # the folder with the model, and the profile with the key
         quiet(s); p = os.path.join(s.profile.name, 'modelkaizo'); check(set(os.listdir(d)) == {'model.mkp', 'chats', *stay}, 'of a folder with models only what is ours goes', os.listdir(d)); s.end()
         os.remove(os.path.join(d, 'size-test')); open(os.path.join(d, 'size-test'), 'wb').close()
         for n, h in {'part-0123456789abcdef': 2, 'part-1123456789abcdef': 0, 'code-' + 'a' * 64: 2, 'part-x': 99, 'letter': 99}.items(): put(os.path.join(p, n), hours=h)
-        s.start(); quiet(s); check(set(os.listdir(p)) == {'secret', 'relay', 'part-1123456789abcdef', 'part-x', 'letter'}, 'and of the folder with the key', os.listdir(p)); check(not os.path.exists(os.path.join(d, 'size-test')), 'what a test of the disk left goes')
+        s.start(); quiet(s); check(set(os.listdir(p)) == {'secret', 'part-1123456789abcdef', 'part-x', 'letter'}, 'and of the folder with the key', os.listdir(p)); check(not os.path.exists(os.path.join(d, 'size-test')), 'what a test of the disk left goes')
 
 def killed(pack, d, eyes):  # stopped at any moment of anything; after the next start nothing half done is left, and whatever was answered is there
     rng = random.Random(seed)
@@ -65,5 +79,5 @@ def killed(pack, d, eyes):  # stopped at any moment of anything; after the next 
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     pack, sees = make(program, d, 'm', 'qwen4exp'), make(program, d, 'n', 'qwen4exp', json.dumps({x: 'tick ' for x in ('<think>', '</think>', 'tick ')})); eyes = os.path.join(d, 'eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
-    check.attempt('remains', lambda: remains(pack, os.path.join(d, 'a'))); check.attempt('beside', lambda: beside(make(program, d, 'l', 'llama'), os.path.join(d, 'c'))); check.attempt('killed', lambda: killed(sees, os.path.join(d, 'b'), eyes))
+    check.attempt('remains', lambda: remains(pack, os.path.join(d, 'a'))); check.attempt('amounts', lambda: amounts(pack, os.path.join(d, 'd'))); check.attempt('beside', lambda: beside(make(program, d, 'l', 'llama'), os.path.join(d, 'c'))); check.attempt('killed', lambda: killed(sees, os.path.join(d, 'b'), eyes))
 sys.exit(check.bad != 0)
