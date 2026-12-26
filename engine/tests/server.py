@@ -1,0 +1,97 @@
+# The server from outside: conversations, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
+# server.py PROGRAM
+import http.client, os, socket, subprocess, sys, tempfile, threading, time
+from tools import *
+program = os.path.abspath(sys.argv[1]); check = Checks()
+ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
+
+def idle(s, within=10):  # how long until nothing is being written any more
+    t = time.time()
+    while s.get('/api/status')['busy']:
+        if time.time() - t > within: raise RuntimeError('still busy')
+        time.sleep(0.02)
+    return time.time() - t
+def thinking(s, id=''):  # begins an answer that does not end; returns once it is under way
+    e = s.events(id, 'x', effort='high', max_tokens=1e6); head = next(e); assert head['type'] == 'chat', head
+    thought = ''
+    while not thought.startswith('tick tick'): thought += next(x['delta'] for x in e if x['type'] == 'think')
+    return head['id'], e
+
+def requests(pack, d):
+    with Server(program, pack, d) as s:
+        here_, there = f'127.0.0.1:{s.port}', 'http://evil.example'; id = s.say(text='短く').id; path = '/api/chats/' + id
+        page = lambda name: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', name), 'rb').read(); check(s.ask('GET', '/') == (200, page('index.html')) and s.ask('GET', '/index.html?x')[1] == page('index.html') and s.ask('GET', '/monitor')[1] == page('monitor.html'), 'the pages are delivered as they are')
+        r = s.get('/api/status'); check({'version', 'busy', 'preparing', 'answering', 'waiting', 'model', 'thinking', 'search', 'capacity', 'ram', 'kernels', 'threads'} <= set(r) and not r['busy'], 'status', r)
+        r = [s.get(p) for p in ('/api/load', '/api/load/5', '/api/load/-5', '/api/load/x')]; check(all({'run', 'every', 'cpu', 'ram'} <= set(x) for x in r), 'load', r[0])
+        check(s.ask('GET', '/api/nothing')[0] == s.ask('PUT', path, {})[0] == s.ask('POST', '/api/chats', {})[0] == 404, 'unknown addresses')
+        # Pages of other sites that are open in the same browser.
+        for what, head in {'a foreign origin': {'Origin': there}, 'an origin on another port': {'Origin': 'http://127.0.0.1:1'}, 'a hidden origin': {'Origin': 'null'}, 'https': {'Origin': 'https://' + here_}, 'a foreign host name': {'Host': f'evil.example:{s.port}'}, 'no port in the host name': {'Host': '127.0.0.1'}}.items():
+            got = [s.ask(m, p, b, head)[0] for m, p, b in (('GET', '/', None), ('GET', '/api/status', None), ('GET', '/api/load', None), ('GET', '/api/chats', None), ('GET', path, None), ('GET', path + '/live', None), ('POST', '/api/send', {'text': 'x'}), ('POST', '/api/stop', {}), ('DELETE', path, None), ('OPTIONS', '/api/send', None))]; check(set(got) == {403}, what + ' is refused', got)
+        check(s.ask('GET', path, None, {'Origin': 'http://' + here_})[0] == s.ask('GET', path, None, {'Host': f'localhost:{s.port}', 'Origin': f'http://localhost:{s.port}'})[0] == 200, 'the own page is not')
+        check(s.ask('POST', '/api/send', {'text': 'x'}, {'Content-Type': 'text/plain'})[0] == 400, 'a form of another site cannot send')
+        check([x['id'] for x in s.get('/api/chats')] == [id], 'none of them has left anything')
+        # Names of conversations are not paths.
+        open(os.path.join(d, 'keep'), 'w').close(); got = [s.ask(m, '/api/chats/' + x)[0] for x in ('', '..', '../keep', '..%2Fkeep', '/etc/passwd', 'KEEP', 'a' * 41, '.need.json', '1-1') for m in ('GET',)] + [s.ask('DELETE', '/api/chats/' + x)[0] for x in ('', '..', '../keep', '.need.json')]
+        check(set(got) == {400} and os.path.exists(os.path.join(d, 'keep')), 'odd names of conversations', got); check([x['type'] for x in s.live('../keep')] == ['none'], 'nor is anything to be heard of them')
+        for what, body in {'nothing': b'', 'half an object': b'{"text": "a', 'text behind it': b'{"text": "a"} x', 'a list': b'[1]', 'no text': b'{}', 'a number as text': b'{"text": 5}', 'a thousand lists': b'[' * 1000, 'wrong escape': b'{"text": "\\u12"}'}.items(): check(s.ask('POST', '/api/send', body)[0] == 400, 'broken: ' + what)
+        check(s.ask('POST', '/api/send', {'chat': '1-1', 'text': 'x'})[0] == s.ask('POST', '/api/send', {'chat': '../x', 'new': True, 'text': 'x'})[0] == s.ask('POST', '/api/send', {'again': True})[0] == 400 and len(s.get('/api/chats')) == 1, 'an unknown conversation cannot be continued, an empty one not be retried'); check([x['type'] for x in s.live(id)] == ['none'], 'nothing to listen to')
+        def raw(data, close=True):  # what comes back until the server hangs up
+            with socket.create_connection(('127.0.0.1', s.port), 10) as c:
+                try:
+                    c.sendall(data); close and c.shutdown(socket.SHUT_WR); r = b''
+                    while b := c.recv(65536): r += b
+                    return r
+                except ConnectionError: return b''
+        host = f'Host: {here_}\r\n'.encode()
+        for what, data in {'nothing': b'', 'an empty line': b'\r\n\r\n', 'one word': b'GET\r\n' + host + b'\r\n', 'half a request': b'GET / HTTP/1.1\r\nHo', 'a body that is cut off': b'POST /api/send HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: 99\r\n\r\n{"text"',
+            'a huge body': b'POST /api/send HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: 99999999999999\r\n\r\n{}', 'a negative length': b'POST /api/stop HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: -5\r\n\r\n{}', 'an endless head': b'GET / HTTP/1.1\r\n' + b'X: ' + b'x' * 300000}.items():
+            r = raw(data, close=what != 'an endless head'); check(not r, 'broken: ' + what, r[:200])
+        check(all(raw(x + b'\r\n\r\n').startswith(b'HTTP/1.1 403 ') for x in (b'GET / HTTP/1.1', bytes(range(256)) * 9)), 'a request without a host name, and noise')
+        with socket.create_connection(('127.0.0.1', s.port)) as silent, socket.create_connection(('127.0.0.1', s.port)) as slow:
+            for b in b'GET /api/status HTTP/1.1\r\n' + host + b'\r\n': slow.sendall(bytes([b]))
+            check(slow.recv(100).startswith(b'HTTP/1.1 200 '), 'a request that comes letter by letter, while another client says nothing')
+        r = subprocess.run(s.how, capture_output=True, timeout=60); check(r.returncode == 1 and str(s.port).encode() in r.stderr, 'a second one on the same port says why it cannot start', r)
+        check(s.p.poll() is None and s.say(id, 'noch einmal').text == ANSWER, 'and it still answers')
+
+def control(pack, d):
+    with Server(program, pack, d) as s:
+        odd = '漢字 😀 "q" \\ \t<b>&amp;</b>\n<|im_end|>\x01 ' + 'あ' * 50; a = s.say(text=odd); c = s.get('/api/chats/' + a.id); m = c['messages']
+        check(a.text == ANSWER and not a.done['stopped'] and m[0]['text'] == odd and m[1]['text'] == ANSWER and 'stopped' not in m[1], 'question and answer are kept as they were', c); check('\n' not in c['title'] and odd.replace('\n', ' ').startswith(c['title']) and c['title'], 'the title', c['title'])
+        t = s.say(text='x', effort='low', max_tokens=7); check(t.thought == 'tick ' * 7 and t.text == '' and t.done['stopped'] and t.done['tokens'] == 7, 'ends at the number of tokens allowed', t.events[-1])
+        id, e = thinking(s); r = s.get('/api/status'); check(r['busy'] and r['answering'] == id and s.get('/api/chats/' + id)['live'], 'says that it is busy', r); check(s.ask('POST', '/api/send', {'chat': id, 'text': 'x'})[0] == 400, 'one answer at a time in a conversation')
+        w = s.events(text='x'); other = next(w)['id']; got = next(w); check(got['type'] == 'waiting' and got['before'] == 1 and s.get('/api/status')['waiting'] == [other], 'another one waits', got)
+        u = s.events(text='y'); third = next(u)['id']; s.stop(third); check(list(u)[-1]['type'] == 'withdrawn' and s.ask('GET', '/api/chats/' + third)[0] == 400, 'a question that waits can be withdrawn')
+        t = time.time(); s.stop(id); last = list(e)[-1]; check(last['type'] == 'done' and last['stopped'] and time.time() - t < 5, 'stops at once', last); got = Answer([{'type': 'chat', 'id': other}, *w]); check(got.text == ANSWER and not got.done['stopped'], 'then it is the turn of the other one', got.events[-1])
+        m = s.get('/api/chats/' + id)['messages']; check(m[-1]['stopped'] and m[-1]['think'].startswith('tick tick') and m[-1]['tokens'] == last['tokens'], 'what was written before stopping is kept', [m, last]); check(s.say(id, 'weiter').text == ANSWER, 'goes on after stopping')
+        s.stop(); s.stop(id); check(s.say(id, 'noch einmal').text == ANSWER, 'stopping while nothing is written does no harm')
+        id, e = thinking(s); e.close(); time.sleep(0.3); one, two = s.live(id), s.live(id); got = [next(x for x in l if x['type'] == 'think')['delta'] for l in (one, two)]; check(s.get('/api/status')['answering'] == id and all(x.startswith('tick tick') for x in got), 'goes on when nobody listens, and anyone can listen again from the beginning', got)
+        s.stop(id); got = [''.join(x.get('delta', '') for x in l) for l in (one, two)]; idle(s); check(s.get('/api/chats/' + id)['messages'][-1]['stopped'], 'and it can still be stopped')
+        id, e = thinking(s); check(s.ask('DELETE', '/api/chats/' + id)[0] == 200 and list(e)[-1]['type'] == 'deleted', 'a conversation can be deleted while an answer is written'); idle(s); check(not os.path.exists(os.path.join(d, id)), 'and its files are gone')
+        a = s.say(text='x', key='k1'); n = len(s.get('/api/chats/' + a.id)['messages']); e = list(s.events(a.id, 'x', key='k1')); check([x['type'] for x in e] == ['none'] and len(s.get('/api/chats/' + a.id)['messages']) == n == 2, 'a question that arrives twice is asked once', e)
+        id, e = thinking(s); s.end(); s.start(); m = s.get('/api/chats/' + id)['messages']; check([x['role'] for x in m] == ['user'] and s.say(id, 'noch da?').text == ANSWER, 'goes on after a crash in the middle of an answer', m)
+        n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 400 and not os.path.exists(os.path.join(d, id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
+
+def memory(name, pack, d):  # what is written must not depend on what happened in between
+    n = {'max_tokens': 24}; q = ['Erzähl etwas.', 'Und dann?', '続きをお願いします。', 'Why?']
+    with Server(program, pack, d, '--ctx', '4096') as s:
+        a = s.say(text=q[0], **n); id = a.id; plain = [a.text] + [s.say(id, x, **n).text for x in q[1:]]; check(all(plain) and len(set(plain)) > 1, name + ': answers', plain)
+        a = s.say(text=q[0], **n); b = s.say(text='Etwas anderes.', **n); check([a.text] + [s.say(a.id, x, **n).text for x in q[1:]] == plain, name + ': a conversation in between changes nothing')
+        ids = [a.id, b.id]; got = []; a = s.say(text=q[0], **n); got.append(a.text)
+        for x in q[1:]: s.end(); s.start(); got.append(s.say(a.id, x, **n).text)
+        check(got == plain, name + ': starting again changes nothing', [got, plain])
+        a = s.say(text=q[0], **n); got = [s.say(a.id, again=True, **n).text]
+        for x in q[1:]: one = s.say(a.id, x, **n).text; two = s.say(a.id, again=True, **n).text; three = s.say(a.id, again=True, **n).text; got.append(one if one == two == three else [one, two, three])
+        check(got == plain and len(s.get('/api/chats/' + a.id)['messages']) == 8, name + ': retrying gives the same and replaces the answer', [got, plain])
+        e = list(s.events(s.say(text='x', max_tokens=3).id, again=True, temperature=1, seed=5, **n)); f = [s.say(text=q[0], temperature=1, seed=x, **n).text for x in (5, 5, 6)]; check(e[-1]['type'] == 'done' and f[0] == f[1] != f[2], name + ': the same random numbers give the same answer', f)
+        for x in ('state', 'state.prev'): os.path.exists(p := os.path.join(d, id, x)) and os.remove(p)
+        s.end(); s.start(); check(s.say(id, q[0], **n).text != '', name + ': goes on from the text alone')
+        for x in ('state', 'state.prev'): open(os.path.join(d, id, x), 'wb').write(b'\0' * 5000)
+        s.end(); s.start(); check(s.say(id, q[1], **n).text != '', name + ': goes on when the saved state is damaged')
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    sub = lambda x: os.path.join(d, x); talks, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')])
+    def part(what, f, *a):
+        try: f(*a)
+        except Exception as e: check(False, what, repr(e))
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+sys.exit(check.bad != 0)
