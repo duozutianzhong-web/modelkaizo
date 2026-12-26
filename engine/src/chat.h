@@ -11,6 +11,7 @@
 #include "decode.h"
 #include "json.h"
 #include "model.h"
+#include "search_need.h"
 #include "web_search.h"
 
 namespace mk {
@@ -35,12 +36,11 @@ private:
     void open(const std::string& id, const std::string& state_file);
     void render(ChatWriter& w, const Json& messages, size_t from, bool think) const;
     std::string recall(const std::string& text, Json& shown);
-    // Whether the question just read can only be answered well with facts from the web. The model is asked in words it then forgets again.
-    bool needs_search(bool think);
     struct Call { std::string name, goal, page; std::vector<std::string> queries; };
     static std::vector<Call> calls(const std::string& said);
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
     std::string look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit);
+    void learn_need();
     void run(const std::vector<int>& t, float* logits, const Emit& emit);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
     std::vector<int> beginning(int effort) const;
@@ -58,6 +58,7 @@ private:
     int effort_ = -1;
     int told_ = 0;              // the day on which the model was told how to search the web; 0: not at all
     WebSearch web_;
+    std::unique_ptr<SearchNeed> need_;
     double reading_ = 60;       // tokens read per second
     struct Reminder { int from, to, at; };  // tokens [from, to) were repeated at `at`
     std::vector<Reminder> reminders_;

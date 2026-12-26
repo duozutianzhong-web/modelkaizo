@@ -23,22 +23,6 @@ namespace mk {
 
 static const char* kEffort[] = {"off", "low", "high", "xhigh"};
 
-// Left alone, the model searches for only one in five of the questions that need it, and makes up the rest, down to the numbers of its
-// sources. Asked whether a search is needed, it knows: these two questions together told 40 that need one from 40 that do not without
-// an error, half of them not used when the limits were chosen. `limit` lies in the middle of the gap between the two groups.
-bool ChatEngine::needs_search(bool think) {
-    struct Probe { const char *text, *yes, *no; }; static const Probe probes[] = {{"[検索が必要か: ", "はい", "いいえ"}, {"Does a correct answer need facts from the web? ", "Yes", "No"}};
-    std::vector<int> before; if (think) { ChatWriter w(m_.tok); w.add(fmt_.answer(false)); w.flush(); before = w.tokens; }  // the reply has not been begun yet
-    std::vector<float> lg(m_.vocab_out()); double sum = 0; int asked = 0;
-    for (const Probe& p : probes) {
-        auto t = before; for (int x : m_.tok.encode(p.text)) t.push_back(x);
-        const auto yes = m_.tok.encode(p.yes), no = m_.tok.encode(p.no); if (t.size() > 16 || yes.empty() || no.empty()) continue;  // more could not be taken back
-        m_.forward(*st_, t.data(), (int)t.size(), lg.data(), 1); m_.accept(*st_, 0); sum += lg[yes[0]] - lg[no[0]]; asked++;
-        if (std::getenv("MK_DEBUG_SEARCH")) std::fprintf(stderr, "search needed? %.2f (%d tokens)\n", lg[yes[0]] - lg[no[0]], (int)t.size());
-    }
-    const double limit = asked == 2 ? 5.3 : 1.75; return asked && sum > limit;
-}
-
 // How the functions are described to the model: the layout its template prescribes, then when to use them.
 static const char* const kTools = R"T(# Tools
 
@@ -85,6 +69,7 @@ static std::string as_of(const std::tm& l, const std::string& question) {
 ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web) : m_(m), dir_(dir), web_(std::move(web)) {
     fs::create_directories(fs_path(dir_)); auto& t = m.tok; const auto& d = m.ws->dir;
     fmt_ = ChatFormat::of(d, t); think_ = t.special("<think>"); unthink_ = t.special("</think>"); if (unthink_ < 0) fmt_.thinking = ChatFormat::NEVER;
+    need_ = std::make_unique<SearchNeed>(m_, fmt_);
     for (const char* k : {"eos_token_id", "eot_token_id"}) if (d.i(k, -1) >= 0) stops_.push_back((int)d.i(k));
     for (auto& n : fmt_.stops) if (const int i = t.special(n); i >= 0) stops_.push_back(i);
 }
@@ -158,7 +143,7 @@ void ChatEngine::run(const std::vector<int>& t, float* logits, const Emit& emit)
 }
 
 std::vector<int> ChatEngine::beginning(int effort) const {
-    if (fmt_.thinking == ChatFormat::LEVELS && fmt_.effort_alone) return {};
+    if (fmt_.tool_a.empty() || (fmt_.thinking == ChatFormat::LEVELS && fmt_.effort_alone)) return {};
     ChatWriter w(m_.tok); w.add(fmt_.open(effort > 0)); w.add(fmt_.note((fmt_.thinking == ChatFormat::LEVELS ? fmt_.efforts[effort] + "\n\n" : "") + kTools + "\n\nToday")); w.flush();
     w.tokens.resize(w.tokens.size() > 40 ? w.tokens.size() - 32 : 0); return w.tokens;  // the end depends on what follows
 }
@@ -180,10 +165,14 @@ void ChatEngine::begin(const std::vector<int>& known) {
     } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); }
     if (!p.empty()) { for (auto& x : files) fs::remove(fs_path(p + x), ec); st_ = m_.new_state(p + "/memory"); st_->before_eviction = hook; }
 }
+void ChatEngine::learn_need() {
+    if (need_->known()) return;
+    const std::string f = dir_ + "/.need"; std::error_code ec; fs::create_directories(fs_path(dir_)); need_->learn(f + ".json", f); for (const char* x : {".kv", ".rec"}) fs::remove(fs_path(f + x), ec);
+}
 void ChatEngine::prepare() {
-    if (!web_.on() || fmt_.tool_a.empty()) return;
+    if (!web_.on()) return;
     std::unique_lock<std::mutex> l(busy_, std::try_to_lock); if (!l || st_) return;
-    preparing_ = true; try { if (const auto k = beginning(0); !k.empty()) begin(k); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } preparing_ = false;
+    preparing_ = true; try { learn_need(); if (const auto k = beginning(0); !k.empty()) begin(k); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } preparing_ = false;
 }
 
 // What the model has forgotten and may need for this question. A limited amount, however long the conversation is.
@@ -201,7 +190,7 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
 
 std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
     std::vector<Call> r; auto trim = [](std::string x) { const size_t a = x.find_first_not_of(" \t\r\n"); return a == std::string::npos ? "" : x.substr(a, x.find_last_not_of(" \t\r\n") + 1 - a); };
-    for (const char* a : kAsk) if (s.rfind(a, 0) == 0) { Call c; c.name = "web_search"; c.goal = trim(s.substr(std::strlen(a))); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
+    for (const char* a : kAsk) if (s.rfind(a, 0) == 0) { Call c; c.name = "web_search"; c.goal = s.substr(std::strlen(a)); if (c.goal.size() > 250) { while (!c.goal.empty() && (c.goal.back() & 0xC0) == 0x80) c.goal.pop_back(); if (!c.goal.empty() && (c.goal.back() & 0x80)) c.goal.pop_back(); } c.goal = trim(c.goal); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
     for (size_t p = 0; (p = s.find("<function=", p)) != std::string::npos;) {
         const size_t n = s.find('>', p), e = std::min(s.find("</function>", p), s.size()); if (n == std::string::npos || n > e) break;
         Call c; c.name = trim(s.substr(p + 10, n - p - 10)); std::map<std::string, std::string> a;
@@ -259,6 +248,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
             open(id, msgs.a.empty() ? "-" : p + "/state.prev"); std::error_code ec; fs::remove(fs_path(p + "/state"), ec);
             if (covered_ > msgs.a.size()) open(id, "-");  // the older state is not older after all: start over from the text
         } else open(id, "");
+        if (const Json* on = opt.find("search"); web_.on() && on && on->b && !need_->known() && !st_->len()) { st_.reset(); learn_need(); open_id_.clear(); open(id, again ? "-" : ""); }
         int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
         if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
         const bool think = effort > 0, fresh = pending_.empty() && !st_->len(); ChatWriter w(m_.tok); w.tokens = pending_;
@@ -289,7 +279,8 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
             const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked;
             if (!round && ask_first && pending_.empty() && !stop_) {
                 // An address in the question may have to be opened instead: then the model chooses the function.
-                const bool need = needs_search(think), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
+                std::vector<int> before; if (think) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }  // the reply has not been begun yet
+                const bool need = (*need_)(*st_, before, text), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
                 if (need) { asking = true; asked = !tools ? kAsk[in_japanese(text)] : named ? "<tool_call>\n<function=" : "<tool_call>\n<function=web_search>\n<parameter=goal>\n" + as_of(date, text); if (think) x.add(fmt_.answer(false)); x.layout(asked); } else if (think) x.add(fmt_.answer(true));
                 x.flush(); if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);
             }
@@ -308,6 +299,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
                 if (stop_ || made >= limit) return false;
                 made++;
                 // Once the last argument is complete the rest of a call is always the same: it is read together with the result instead of being written.
+                if (asking && asked.size() > (tools ? 3000 : 300)) { natural = true; return false; }  // it does not find an end
                 if (asking && !tools && m_.tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
                 if (asking && asked.size() > 12 && asked.compare(asked.size() - 12, 12, "</parameter>") == 0 && ((asked.find("<function=web_search>") != std::string::npos && asked.find("<parameter=goal>") != std::string::npos && asked.find("<parameter=queries>") != std::string::npos) || (asked.find("<function=open_page>") != std::string::npos && asked.find("<parameter=page>") != std::string::npos && asked.find("<parameter=goal>") != std::string::npos))) { rest = "\n</function>\n</tool_call>"; natural = true; return false; }
                 if (asking || (k == call_token && !thinking && k >= 0)) { if (!asking) flush(true); asking = true; asked += m_.tok.is_control(k) ? m_.tok.name(k) : m_.tok.bytes(k); return true; }
