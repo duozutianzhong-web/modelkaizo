@@ -1,8 +1,8 @@
 diff --git a/engine/src/weight_store.cpp b/engine/src/weight_store.cpp
-index 1361f49..98fa43e 100644
+index 6ec9a5c..3234a04 100644
 --- a/engine/src/weight_store.cpp
 +++ b/engine/src/weight_store.cpp
-@@ -290,7 +290,18 @@ void WeightStore::move_out(int s, bool over) {
+@@ -295,7 +295,18 @@ void WeightStore::move_out(int s, bool over) {
  }
  void WeightStore::release(int layer, const int* ids, int n) { for (int i = 0; i < n; i++) slots_[where_[key(layer, ids[i])]].pins--; }
  
@@ -23,11 +23,11 @@ index 1361f49..98fa43e 100644
      for (int i = 0; i < n; i++) { f.read_at(b.data(), b.size(), t.off + rows[i] * t.row_bytes); dequant_row(t.type, b.data(), out + i * stride, t.dim); }
  }
 diff --git a/engine/src/weight_store.h b/engine/src/weight_store.h
-index 09598bb..ac0ba00 100644
+index dac0e9a..c63086a 100644
 --- a/engine/src/weight_store.h
 +++ b/engine/src/weight_store.h
-@@ -54,7 +54,7 @@ public:
-     void tick();  // once per token: ages the usage statistics
+@@ -55,7 +55,7 @@ public:
+     void new_subject();  // what was used so far says little about what comes now
  
      // Fetches rows of the embedding / n-gram tables, dequantised.
 -    void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;

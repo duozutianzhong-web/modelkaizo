@@ -29,8 +29,9 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
-          'CXX=cl' >> $env:GITHUB_ENV
+          'CXX=clang-cl' >> $env:GITHUB_ENV
       - name: build
         shell: bash
         run: |
