@@ -210,6 +210,8 @@ std::vector<int> ChatEngine::beginning(int effort) const {
 }
 void ChatEngine::begin(const std::vector<int>& known) {
     uint64_t h = 1469598103934665603ull; for (int x : known) h = (h ^ uint64_t(x)) * 1099511628211ull;
+    // Other weights make something else of the same tokens, and their file can be of the same size. A look at 64 places tells them apart.
+    const File& weights = m_.ws->file(); uint64_t page[kPage / 8]; for (uint64_t i = 0; i < 64; i++) { weights.read_at(page, kPage, weights.size() / kPage * i / 64 * kPage); for (uint64_t x : page) h = (h ^ x) * 1099511628211ull; }
     char name[32]; std::snprintf(name, sizeof name, "/.start-%016llx", (unsigned long long)h); const std::string f = dir_ + name, files[] = {"/memory.kv", "/memory.rec"};
     const auto hook = st_ ? st_->before_eviction : nullptr; const std::string p = open_id_.empty() ? "" : path(open_id_); std::error_code ec; st_.reset();
     for (int attempt = 0; attempt < 2; attempt++) try {
