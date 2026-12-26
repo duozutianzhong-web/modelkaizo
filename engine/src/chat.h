@@ -54,7 +54,8 @@ public:
     std::shared_ptr<Answer> live(const Secret& who, const std::string& id) const;  // what is being written or waits in this conversation, if anything
     void hurry(const Secret& who, const std::string& id);  // enough thought: the reply is to begin
     void stop(const Secret& who, const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written for him.
-    void work();                       // answers what is asked; never returns
+    void work();                       // answers what is asked, until end() is called
+    void end() { std::lock_guard<std::mutex> l(queue_); end_ = true; more_.notify_all(); }  // work() returns when nothing waits any more
     Json status() const;                   // for anybody: whether it is busy
     Json status(const Secret& who) const;  // and which of his conversations are answered or wait
     // Conversations from before they were encrypted lie in the folder itself and belong to nobody. adopt() makes all of them his, one after
@@ -120,7 +121,7 @@ private:
     Activity doing_;
     std::string dir_;
     mutable std::mutex queue_, files_, adopting_;  // files_: held for a moment while chat.json is read or replaced
-    std::condition_variable more_, stored_;
+    std::condition_variable more_, stored_; bool end_ = false;
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
     std::deque<std::shared_ptr<Answer>> waiting_;
     bool preparing_ = true, storing_ = false;

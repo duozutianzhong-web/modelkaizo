@@ -278,7 +278,7 @@ bool ChatEngine::keep(const Answer& a, Json& chat) const {
 void ChatEngine::work() {
     prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
     for (;;) {
-        more_.wait(l, [&] { return !waiting_.empty(); });
+        more_.wait(l, [&] { return end_ || !waiting_.empty(); }); if (waiting_.empty()) return;
         now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = false; if (open_.dir != home(now_->owner) + "/" + now_->id) close();
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
