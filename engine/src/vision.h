@@ -11,7 +11,7 @@
 namespace mk {
 
 // What the model gets to see: one vector for every token of the picture, row by row.
-struct Seen {
+struct Sight {
     int cols = 0, rows = 0, dim = 0;
     std::vector<float> v;  // rows * cols * dim
     int tokens() const { return rows * cols; }
@@ -27,7 +27,7 @@ public:
     virtual Size fit(int width, int height) const = 0;
     // rgb: 3 bytes a pixel, rows from the top without gaps. A picture that does not have the size of fit() is scaled first.
     // The encoder's weights are only in memory during the call, `ram` bytes at most with everything else it needs.
-    virtual Seen encode(const uint8_t* rgb, int width, int height, uint64_t ram, const Cancel& cancel = {}) = 0;
+    virtual Sight encode(const uint8_t* rgb, int width, int height, uint64_t ram, const Cancel& cancel = {}) = 0;
 };
 std::unique_ptr<Vision> open_vision(const std::string& file, ThreadPool& pool);  // reads the description only; throws if the kind is unknown
 
