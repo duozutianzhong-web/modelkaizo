@@ -155,6 +155,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | `decode`、`tokenizer` | 文章の生成と、文字とトークンの変換 |
 | `chat`、`answer`、`chat_format`、`web_search`、`server`、`json` | 会話と順番待ち、作成中の返事、ネット検索、画面とのやり取り |
 | `web/index.html` | チャット画面 |
+| `web/documents.js` | 添付ファイルから文字を読み取る部品（PDF、Word、Excelなど） |
 | `engine/tests` | テスト |
 | `tools/share` | 画面を外から使うための道具 |
 
