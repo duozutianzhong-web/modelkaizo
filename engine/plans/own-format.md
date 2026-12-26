@@ -66,3 +66,4 @@ Download 70 GB in pieces (30 min at 40 MB/s, a sixth each: minutes, if the hub d
 - Original: Qwen/Qwen4-35B-A3B on Hugging Face, 113.65 GB bf16, 41 GB of it the n-gram table; readable in ranges, about 40 MB/s, few connections.
 - Our model = original + the public rank-2 LoRA (69 MB) in SC117/Qwen4-35B-A3B-abliterated-UD-GGUF; other tiers of the same repository hold the same tensors in other kinds.
 - Leave alone: routers, block indexer, n-gram projections (bf16, 110 MB).
+- First programs, tried on slices only and not part of the engine: `own-format/kern.cpp` (unpacking and products on AVX-512 and AVX2, checked against plain code), `trellis.py` (search for the best path), `real.py`, `dense.py` (error on real weights), `fetch.py` (reads slices of the original), `cand.py` (split of the bits).
