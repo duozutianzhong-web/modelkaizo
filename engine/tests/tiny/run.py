@@ -1,11 +1,12 @@
 # End-to-end check without a real model: run.py PROGRAM
 # Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
-# instruction set this machine has, and runs the engine's self-test on each. Then chats beyond the memory's capacity, with a restart.
+# instruction set this machine has, and runs the engine's self-test on each. Then chats beyond the memory's capacity, with a restart,
+# and packs a model that comes in two files.
 import json, os, subprocess, sys, tempfile, time, urllib.request
 here = os.path.dirname(os.path.abspath(__file__)); program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); bad = 0
 def run(*a, **env):
     r = subprocess.run([program, *a], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
-def chat(pack, folder, port=18473):
+def chat(pack, folder, port=20000 + os.getpid() % 10000):  # several may run at the same time
     def start():
         p = subprocess.Popen([program, 'serve', pack, '--ram', '1', '--ctx', '1024', '--port', str(port), '--dir', folder], stdout=subprocess.DEVNULL)
         for _ in range(100):
@@ -41,6 +42,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             if used in seen: continue
             seen.add(used); ok = code == 0 and got and list(map(int, got[0])) == want; bad += not ok; print(f'{arch:12} {used:8} {"ok" if ok else "FAILED"}' + ('' if ok else f' (exit {code})\n{text}'), flush=True)
         code, text = run('selftest', pack, '--ids', ids, '--dir', d, '--ram', '1'); bad += code != 0; print(f'{arch:12} selftest {"ok" if code == 0 else "FAILED"}' + ('' if code == 0 else f' (exit {code})\n{text}'), flush=True)
+        if arch == 'glm5-next':
+            whole = open(pack, 'rb').read(); make = lambda part: (f := os.path.join(d, part + '.gguf'), subprocess.run([sys.executable, os.path.join(here, 'make_tiny.py'), arch, f, part], check=True))[0]
+            main, ahead = make('main'), make('ahead')
+            for name, files in (('main+ahead', (main, ahead)), ('ahead+main', (ahead, main))):
+                code, text = run('pack', os.path.join(d, 'two.mkp'), *files); ok = code == 0 and open(os.path.join(d, 'two.mkp'), 'rb').read() == whole; bad += not ok; print(f'{arch:12} {name} {"ok" if ok else "FAILED: not the same model"}', flush=True)
         if arch in ('glm5-next', 'llama'):
             try: chat(pack, os.path.join(d, 'chats-' + arch)); print(f'{arch:12} chat     ok', flush=True)
             except Exception as e: bad += 1; print(f'{arch:12} chat     FAILED: {e!r}', flush=True)

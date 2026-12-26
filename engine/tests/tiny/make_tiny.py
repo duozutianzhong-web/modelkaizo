@@ -3,7 +3,7 @@ import sys, numpy as np
 import gguf
 arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7)
 if arch=='glm5-next':
-    import runpy,os; sys.argv=['glm.py',out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
+    import runpy,os; sys.argv=['glm.py',out,*sys.argv[3:]]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
 ds=arch=='deepseek2'
 D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320
 w=gguf.GGUFWriter(out,arch); A=arch

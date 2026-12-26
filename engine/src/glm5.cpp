@@ -17,7 +17,7 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
     if (I("attention.indexer.kpool") != 4 || I("hyper_connection.count") != 4 || I("ssm.conv_kernel") != 4 || d.i("rope.dimension_count", 0) || lat_ % 16 || size_t(lat_) * 8 > KvStore::kBlock || lin_dim_ % 64 || lin_dim_ > 256 || ix_.dim != 128 || ix_.heads > kIndexHeads)
         throw std::runtime_error("unsupported model dimensions");
     if (auto it = d.ints.find("attention.indexer.types"); it != d.ints.end() && std::count(it->second.begin(), it->second.end(), 0)) throw std::runtime_error("layers that share a block index are not supported yet");
-    const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft; const auto& kinds = d.ints.at("attention.head_count_kv"); int slots[2] = {};
+    const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft && d.mats.count("blk." + std::to_string(layers_) + ".nextn.eh_proj.weight"); const auto& kinds = d.ints.at("attention.head_count_kv"); int slots[2] = {};
     for (int l = 0; l < layers_ + ahead_; l++) { linear_.push_back(l < layers_ && kinds.at(l) == 0); (linear_[l] ? lin_layers_ : attn_layers_)++; }
     open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
     for (int l = 0; l < layers_ + ahead_; l++) {
