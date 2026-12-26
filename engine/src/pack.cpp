@@ -85,7 +85,7 @@ static void check_target(const std::vector<std::string>& paths, const std::strin
 
 static std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, "%.2f GB", n / 1e9); return s; }
 
-void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads) {
+void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads, const std::function<void(double)>& progress) {
     namespace fs = std::filesystem; auto to = fs_path(out_path); if (fs::is_symlink(to) && fs::exists(to)) to = fs::canonical(to);  // the file is replaced, not the link
     const auto part = fs_path(utf8(to) + ".part"); check_target(paths, out_path); check_target(paths, utf8(part)); Gguf g(paths); PackDir d; ThreadPool pool(threads);
     const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
@@ -132,6 +132,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         pool.dynamic(n, grain, [&](int a, int e) { if (failed) return; try { f(a, e); } catch (...) { std::lock_guard<std::mutex> l(m); if (!failed) bad = std::current_exception(); failed = true; } });
         if (bad) std::rethrow_exception(bad);
     };
+    uint64_t size = 0; auto wrote = [&] { if (write && progress) progress(std::min(1.0, double(pos) / size)); };
     auto add_mat = [&](const std::string& name, const GTensor& t) {
         PackMat m = desc(t, (int)t.rows()); m.off = pos; d.mats[name] = m; pos += m.bytes; if (!write) return;
         Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
@@ -144,21 +145,21 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
             const bool by_layer = name == "per_layer_token_embd.weight";
             if (by_layer && ahead) {  // too large to be copied
                 d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
-                d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
+                d.ngram_file = utf8(fs_path(paths[t.file]).filename()); continue;
             }
             pos = align_up(pos, kPage);
             if (by_layer || name == "token_embd.weight") {
                 (by_layer ? d.ngram : d.embed) = PackRows{t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
                 std::vector<uint8_t> b(64 << 20);
                 for (uint64_t o = 0; write && o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
-                pos += t.bytes(); continue;
+                pos += t.bytes(); wrote(); continue;
             }
             const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
-            if (small) { const uint64_t n = t.ne[0] * t.rows(); d.vecs[name] = {pos, n}; if (write) out.write_at(g.read_f32(t).data(), n * 4, pos); pos += n * 4; continue; }
-            add_mat(name, t);
+            if (small) { const uint64_t n = t.ne[0] * t.rows(); d.vecs[name] = {pos, n}; if (write) out.write_at(g.read_f32(t).data(), n * 4, pos); pos += n * 4; wrote(); continue; }
+            add_mat(name, t); wrote();
         }
         if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
-        if (write) std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
+        if (write && !progress) std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
         const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
         const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
@@ -180,10 +181,10 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
                 }
             });
             pos += sz * ne;
-            std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout);
+            wrote(); if (!progress) { std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout); }
         }
     };
-    place(); const uint64_t size = align_up(pos, kPage) + save(d).size();
+    place(); size = align_up(pos, kPage) + save(d).size();
     if (fs::exists(part)) fs::remove(part);  // from a run that was stopped
     std::error_code no; const uint64_t free = fs::space(to.has_parent_path() ? to.parent_path() : ".", no).available, need = size + size / 1000 + (1 << 20);  // a little for the drive's own books
     if (!no && free < need) throw std::runtime_error("not enough space for " + out_path + ": it needs " + gb(need) + " and " + gb(free) + " are free, so " + gb(need - free) + " are missing" + (fs::exists(to) ? " (the old one stays until the new one is complete)" : ""));
@@ -196,7 +197,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         if (!ok) throw std::runtime_error("the drive could not write all of " + utf8(part));
     } catch (...) { out.close(); fs::remove(part, no); throw; }
     fs::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + out_path + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
-    std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
+    if (progress) progress(1); else std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
 }
 
 }  // namespace mk

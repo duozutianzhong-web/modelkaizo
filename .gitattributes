@@ -1,0 +1,2 @@
+start.bat -text
+*.sh text eol=lf

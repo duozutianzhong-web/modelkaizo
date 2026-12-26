@@ -11,7 +11,7 @@ namespace mk {
 
 // Paths are UTF-8 everywhere in the engine.
 inline std::filesystem::path fs_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
-inline std::string utf8(const std::filesystem::path& p) { auto s = p.u8string(); return std::string(s.begin(), s.end()); }
+inline std::string utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
 
 class File {
 public:
@@ -69,13 +69,20 @@ struct Buffer {
 };
 
 // Runs a program with `input` as its standard input and collects its standard output. The program is looked for where the system keeps
-// its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds.
+// its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
 double now_s();
 uint64_t rss_bytes();
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
+uint64_t available_ram_bytes();  // what can be had without pushing other programs out
 int physical_cores();
+
+std::vector<std::string> utf8_args(int argc, char** argv);  // also prepares the console for UTF-8
+void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
+bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
+void open_browser(const std::string& url);                  // does nothing where there is no desktop
+bool claim_folder(const std::string& path);                 // false if another running program has claimed it
 
 }  // namespace mk
