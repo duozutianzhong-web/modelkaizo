@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "search_need.h"
 #include "source_numbers.h"
+#include "script.h"
 #include "web_search.h"
 
 using namespace mk;
@@ -32,6 +33,9 @@ int main(int n, char** v) {
         std::string all; for (int i = 0; i < 300; i++) all += "Sentence number " + std::to_string(i) + " about the tower and its height of " + std::to_string(i) + " metres.\n\n"; const size_t n1 = keep({all, all, talk}, "height of the tower", 700).size(); check(n1 > 400 && n1 < 800, "as much is kept as was allowed");
         std::vector<WebSource> twice{{"https://a.example/", "A", "", {"The tower is 634 metres tall.\n\nIt was opened in 2012 after four years of work."}, 3}, {"https://b.example/", "B", "", {"The tower stands in Sumida."}}};
         const std::string more = condense(tok, twice, "How tall is the tower?", 400, 7, "[3] A | a.example\nThe tower is 634 metres tall."); check(!has(more, "634") && has(more, "[3] A") && has(more, "2012") && has(more, "[7] B"), "what was shown before is left out, a page keeps its number");
+        std::vector<WebSource> now{{"https://c.example/", "C", "", {"The tower is near the river."}}, {"https://a.example/", "A", "", {"It has five floors."}}}, earlier{{"https://a.example/", "A", "", {"The tower is 634 metres tall.", "It was opened in 2012 after four years of work."}}, {"https://b.example/", "B", "", {"The tower stands in Sumida."}}};
+        join(now, earlier); check(now.size() == 3 && now[0].url == "https://c.example/" && now[1].excerpts.size() == 3 && now[2].url == "https://b.example/", "a second search gets the passages of the first one too, each page once");
+        const std::string rest = condense(tok, now, "When was the tower opened?", 400, 7, "[1] A | a.example\nThe tower is 634 metres tall."); check(has(rest, "2012") && has(rest, "Sumida") && !has(rest, "634"), "what the first search left out is weighed again, what was shown is not");
         const double t0 = now_s(); keep({std::string(300000, '[') + std::string(300000, '('), std::string(300000, '#'), std::string(300000, '<')}, "x", 500); check(now_s() - t0 < 5, "a page made of brackets does no harm");
     }
     {   // Only what the model has written may be sent.
@@ -70,6 +74,11 @@ int main(int n, char** v) {
         check(left_out("マイクラ 統合版 自動釣り機", "Minecraft統合版の最新バージョン").size() == 2 && left_out("マイクラ 統合版 自動釣り機", "Minecraft 統合版 自動釣り機").empty() && left_out("大谷翔平 成績", "打率").empty() && left_out("大谷翔平の去年のホームランは何本？", "大谷翔平 2025 本塁打").empty(), "search words that leave out the subject");
         { const std::string page = [] { std::string s; for (int i = 0; i < 40000; i++) s += "row 12 of 340, "; return s; }(); const double t0 = now_s(); reveals("5678 rows", page + call); check(now_s() - t0 < 5 && reveals("5678 rows", page + call), "also in a long text"); std::printf("  %.2f s for %zu bytes\n", now_s() - t0, page.size()); }
         check(left("大谷翔平 成績", "成績 大谷翔平", "成績・大谷翔平\n大谷翔平").find("成績") == std::string::npos && left("大谷翔平", "大谷翔平", "大谷翔平").empty(), "the user's words in another order are still the user's, and a name alone is not sent");
+        auto lines = [&](const std::string& queries) { auto c = ChatEngine::calls(qwen, a + "x" + m + queries + z); std::string r; for (auto& y : c.at(0).queries) r += y + "|"; return r; };
+        check(lines("[2026年12月 首相\nprime minister 2026]") == "2026年12月 首相|prime minister 2026|" && lines("[\"a b\", \"c d\"]") == "a b|c d|" && lines("{\"a b\", \"c d\"}") == "a b|c d|" && lines("{\"queries\": \"a b\",\n\"c d\"}") == "a b|c d|" && lines("\"a b\",\nc d,") == "a b|c d|", "the marks of a list are not sent");
+        check(lines("\"RTX 5090\" \"2026\" 価格\noperator[]\nstd::vector<int> v{1, 2}\n- first") == "\"RTX 5090\" \"2026\" 価格|operator[]|std::vector<int> v{1, 2}|first|" && lines("[]").empty() && lines("\"\"").empty(), "those that belong to a query are");
+        for (const char* s : {"東京 天気 明日", "RTX 5090 価格", "今日の円ドルは？", "日本の首相は誰"}) check(only_japanese(s), s);
+        for (const char* s : {"北京天气怎么样", "What is Rust?", "RTX 5090 price", "中国語で挨拶", "次の文を英訳して", "GTA6", "서울 날씨"}) check(!only_japanese(s), s);
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {

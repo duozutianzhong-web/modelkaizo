@@ -39,6 +39,9 @@ private:
 // Sources of which nothing is kept are removed; those without a number are numbered from `first` on. What `shown` says already is left out.
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown = "");
 
+// Puts the pages of an earlier search behind those of a new one; of a page in both the passages come together.
+void join(std::vector<WebSource>& now, const std::vector<WebSource>& earlier);
+
 // What of a text counts when two are compared: no spaces, no punctuation, no capitals.
 std::string letters(const std::string& s);
 // Whether a text is only one word or name, like 大谷翔平 or iPhone17: no space or mark in it, one script apart from digits.
