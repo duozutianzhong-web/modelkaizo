@@ -1,5 +1,6 @@
 // OS layer: positioned file reads (optionally bypassing the page cache), aligned memory, timing, RSS.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -20,7 +21,7 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
 
-    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned.
+    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned (not on Windows, but it is faster).
     // Falls back to buffered reads where the filesystem refuses direct access.
     void open(const std::string& path, bool direct = false);
     void create(const std::string& path);   // truncates, read-write
@@ -33,13 +34,18 @@ public:
     void write_at(const void* src, size_t n, uint64_t off);
     void sync();
     const std::string& path() const { return path_; }
-#ifndef _WIN32
+#ifdef _WIN32
+    // Begins a read, the end of which the completion port reports with the address `overlapped`. False if it did not begin.
+    bool begin_read(void* dst, size_t n, uint64_t off, void* port, void* overlapped) const;
+#else
     int fd() const { return fd_; }
 #endif
 
 private:
 #ifdef _WIN32
+    size_t load(void* dst, size_t n, uint64_t off) const;  // less than n only at the end of the file
     void* h_ = nullptr;
+    mutable std::atomic<void*> port_{nullptr};  // where the ends of its reads are reported
 #else
     int fd_ = -1;
 #endif
