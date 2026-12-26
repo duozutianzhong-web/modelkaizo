@@ -82,12 +82,14 @@ static inline uint64_t ninth3(const uint8_t* g, const GroupLayout& L, size_t c) 
 // the next places, and whoever makes the weights looks for the best way round the ring (16, 8 or 4 states).
 //   weight = value(window) * step[scale of the row for 64 inputs, 4 bits] * size of the row, a bfloat16
 //   product of a row: acc = fma(float(sum of value * q over 32 inputs), input scale * step, acc) over the rings in order from 0, then acc * size
-// Bytes of a group: per ring 64 for the rows with r & 2 = 0 and 64 for the others, eight words each, then 64 for each plane: byte
-// half * 32 + j * 8 + word, bit k. After all rings the scales, 8 bytes per 64 inputs, even rows in the low halves; then 16 sizes.
+// Bytes of a group: per ring 64 for the rows with r & 2 = 0 (half 0) and 64 for the others, eight words each, then 64 for each plane.
+// R3: byte word * 8 + k, bit half * 4 + j. R4: byte half * 64 + word * 8 + k, bits 2j and 2j + 1. After all rings the scales, 8 bytes per 64 inputs, even rows in the low halves; then 16 sizes.
 inline bool ring_layout(Fmt f) { return f == Fmt::R2 || f == Fmt::R3 || f == Fmt::R4; }
 inline int ring_planes(Fmt f) { return int(f) - int(Fmt::R2); }
 inline int ring_place(int input) { return 4 * (input & 7) + (input >> 3 & 3); }
 inline int ring_word(int row) { return (row & 1) | (row >> 2) << 1; }  // with half = row >> 1 & 1
+struct RingBits { size_t byte; int shift; };  // where the plane bits of input 8j + k of a ring are, from the ring's first byte on
+inline RingBits ring_bits(Fmt f, int row, int j, int k) { const int half = row >> 1 & 1; return {size_t(128 + (f == Fmt::R4 ? half * 64 : 0) + ring_word(row) * 8 + k), f == Fmt::R4 ? 2 * j : half * 4 + j}; }
 int ring_window(Fmt f, const uint8_t* g, int row, int input);
 inline int ring_value(const RingTable& t, int window) { return window < 32 ? t.value[window] : -t.value[63 - window]; }
 inline int ring_scale(const uint8_t* g, const GroupLayout& L, int row, int input) { return g[L.scales + size_t(input / 64) * 8 + row / 2] >> (4 * (row & 1)) & 15; }

@@ -261,15 +261,15 @@ static void expand_book3(Fmt f, const uint8_t* x3, int nc, uint8_t* n4) {
 void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst) { if (f == Fmt::X2) expand_x2_group(src, nc, dst); else expand_book3(f, src, nc, dst); }
 
 int ring_window(Fmt f, const uint8_t* g, int row, int input) {
-    const int p = ring_planes(f), half = row >> 1 & 1, w = ring_word(row), at = 2 * ring_place(input); g += size_t(input / 32) * (128 + 64 * p);
-    uint64_t u; std::memcpy(&u, g + half * 64 + w * 8, 8); int v = int((at ? u >> at | u << (64 - at) : u) & (63 >> p));
-    for (int i = 0; i < p; i++) v |= (g[128 + i * 64 + half * 32 + (input >> 3 & 3) * 8 + w] >> (input & 7) & 1) << (6 - p + i);
+    const int p = ring_planes(f), at = 2 * ring_place(input); g += size_t(input / 32) * (128 + 64 * p);
+    uint64_t u; std::memcpy(&u, g + (row >> 1 & 1) * 64 + ring_word(row) * 8, 8); int v = int((at ? u >> at | u << (64 - at) : u) & (63 >> p));
+    if (p) { const RingBits b = ring_bits(f, row, input >> 3 & 3, input & 7); v |= (g[b.byte] >> b.shift & ((1 << p) - 1)) << (6 - p); }
     return v;
 }
 void put_ring(Fmt f, uint8_t* g, int row, int ring, const uint8_t* bits) {
-    const int p = ring_planes(f), half = row >> 1 & 1, w = ring_word(row); g += size_t(ring) * (128 + 64 * p); uint64_t u = 0;
-    for (int at = 0; at < 32; at++) { u |= uint64_t(bits[at] & 3) << (2 * at); for (int i = 0; i < p; i++) g[128 + i * 64 + half * 32 + (at & 3) * 8 + w] |= uint8_t((bits[at] >> (2 + i) & 1) << (at >> 2)); }
-    std::memcpy(g + half * 64 + w * 8, &u, 8);
+    const int p = ring_planes(f); g += size_t(ring) * (128 + 64 * p); uint64_t u = 0;
+    for (int at = 0; at < 32; at++) { u |= uint64_t(bits[at] & 3) << (2 * at); if (p) { const RingBits b = ring_bits(f, row, at & 3, at >> 2); g[b.byte] |= uint8_t(bits[at] >> 2 << b.shift); } }
+    std::memcpy(g + (row >> 1 & 1) * 64 + ring_word(row) * 8, &u, 8);
 }
 
 void decode_group(const QMat& m, int gi, float* out) {
