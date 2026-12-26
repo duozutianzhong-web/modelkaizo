@@ -85,8 +85,8 @@ struct StateIn : StateSum {
 // The gated delta rule folds its updates into its matrix 16 tokens at a time. Of the updates [head][group & 1][token][width] only
 // those of the tokens in the unfinished group are still needed. counted: the older form has their number before them.
 template <class F> void open_group(F& f, float* p, int heads, int width, int64_t group, int64_t len, bool counted = false) {
-    if (f.whole(p, size_t(heads) * 2 * kGroup * width, counted)) return;
     const int64_t n = len - group * kGroup; if (n < 0 || n > kGroup) throw std::runtime_error("saved conversation is damaged");
+    if (f.whole(p, size_t(heads) * 2 * kGroup * width, counted)) return;
     for (int h = 0; h < heads; h++) f.floats(p + (size_t(h) * 2 + size_t(group & 1)) * kGroup * width, size_t(n) * width);
 }
 
