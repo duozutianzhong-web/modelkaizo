@@ -65,7 +65,7 @@ struct Reader {
     template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
     std::string str() {
         auto n = get<uint64_t>();
-        if (n > std::min(kMost, size - pos)) throw std::runtime_error(f.path() + (n > kMost || n >> 24 ? " is damaged: impossible length of a text in its header" : " ends within its header: its download is not complete"));
+        if (n > std::min(kMost, size - pos)) throw std::runtime_error(f.path() + (n >> 24 ? " is damaged: impossible length of a text in its header" : " ends within its header: its download is not complete"));
         std::string s(n, 0); bytes(s.data(), n); return s;
     }
 };
