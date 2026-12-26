@@ -128,7 +128,34 @@ def years(pack, d, eyes, older):  # the folder of a server for several people, w
             quiet(s); had = everything(s); check(all(r) and all(len(x[1]) == 3 for x in had.values()), 'and can go on', r); s.end(); turn(-turned)
         s.how[0] = older; s.start(); quiet(s); check(everything(s) == had, 'the version that made the folder reads all of it'); r = [send(s, i, 'zurueck').done['type'] for s.me in people for i in chats[s.me]]; quiet(s); check(set(r) == {'done'} and len(r) == 12, 'and goes on with it', r)
 
+def unread(pack, d):  # what cannot be read at one start is there at the next: conversations and rules from before they were encrypted, which are written anew then
+    if os.name == 'nt' or not held_back(d): return
+    for what in ('chat.json', 'files', '.rules'):
+        at = os.path.join(d, what); one = os.path.join(at, '1-1'); part = os.path.join(at if what == '.rules' else one, what); f = {'id': '5-5', 'name': 'a.txt', 'kind': 'text', 'tokens': 3}
+        put(os.path.join(one, 'chat.json'), json.dumps({'id': '1-1', 'title': 'alt', 'updated': 1, 'messages': [{'role': 'user', 'text': 'alt', 'files': [f]}, {'role': 'assistant', 'text': 'ja'}]})); put(os.path.join(one, 'files', '5-5'), json.dumps(f) + '\nwichtig'); put(os.path.join(at, '.rules'), 'meine Regel'); os.chmod(part, 0o300 if what == 'files' else 0)
+        with Server(program, pack, at, '--ctx', '8192', '--search', 'off') as s:
+            quiet(s); s.end(); part = part if os.path.exists(part) else os.path.join(home(at), '1-1', what); os.path.exists(part) and os.chmod(part, 0o700); s.start(); quiet(s); s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']
+            check(len(s.get('/api/chats/1-1').get('messages', [])) == 2 and s.get('/api/rules')['text'] == 'meine Regel' and any(re.fullmatch(OWNER + '/1-1/files/5-5', x) for x in tree(at)), f'{what} that cannot be read for a while is not taken for none', tree(at))
+            h = home(at); os.chmod(h, 0); check(s.ask('GET', '/api/chats')[0] != 200 and s.ask('GET', '/api/rules')[0] != 200, 'nor all that somebody has'); os.chmod(h, 0o700)
+def held_back(d):  # root can be, too
+    p = os.path.join(d, 'x'); os.makedirs(p); os.chmod(p, 0); r = not os.access(p, os.R_OK); os.rmdir(p); return r
+
+def full(pack, d):  # no room on the disk at any point of a question: what was there stays, nothing half written does, and with room it goes on
+    if not sys.platform.startswith('linux'): return
+    import resource
+    with Server(program, pack, d, '--ctx', '8192', '--search', 'off') as s:
+        s.end(); s.how = ['sh', '-c', 'trap "" XFSZ; exec "$0" "$@"', *s.how]; s.start(); quiet(s); a = send(s, text='eins ' * 100); s.ask('POST', '/api/rules', {'text': 'Regel'}); quiet(s); bad = []; ends = set(); limit = lambda n: resource.prlimit(s.p.pid, resource.RLIMIT_FSIZE, (n, resource.RLIM_INFINITY)); chat = os.path.join(home(d), a.id, 'chat.json')
+        for more in (-9999, 1, 30, 300, 900, 3000, 20000, 1 << 40):  # so much longer may a file become
+            had = s.get('/api/chats/' + a.id)['messages']; limit(max(0, os.path.getsize(chat) + more))
+            try: r = send(s, a.id, f'frage {more} ' * 50).done['type']
+            except RuntimeError: r = 'refused'
+            ends.add(r); s.ask('POST', '/api/rules', {'text': 'neu' * 4000}); limit(resource.RLIM_INFINITY); quiet(s); now = s.get('/api/chats/' + a.id).get('messages', []); rule = s.get('/api/rules')['text']
+            if now[:len(had)] != had or len(now) - len(had) != {'refused': 0, 'error': 1, 'done': 2}[r] or rule not in ('Regel', 'neu' * 4000) or odd(tree(d), CHATS): bad.append((more, r, len(had), len(now), rule[:9], odd(tree(d), CHATS)))
+            if len(now) % 2: s.say(a.id, again=True, max_tokens=8)
+            s.ask('POST', '/api/rules', {'text': 'Regel'})
+        check(not bad and ends == {'refused', 'error', 'done'}, 'a full disk takes nothing of what was there', [bad, ends])
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     pack, sees = make(program, d, 'm', 'qwen4exp'), make(program, d, 'n', 'qwen4exp', json.dumps({x: 'tick ' for x in ('<think>', '</think>', 'tick ')})); eyes = os.path.join(d, 'eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
-    check.attempt('remains', lambda: remains(pack, os.path.join(d, 'a'))); check.attempt('amounts', lambda: amounts(pack, os.path.join(d, 'd'))); check.attempt('beside', lambda: beside(make(program, d, 'l', 'llama'), os.path.join(d, 'c'))); check.attempt('years', lambda: years(sees, os.path.join(d, 'e'), eyes, older)); check.attempt('killed', lambda: killed(sees, os.path.join(d, 'b'), eyes))
+    check.attempt('remains', lambda: remains(pack, os.path.join(d, 'a'))); check.attempt('amounts', lambda: amounts(pack, os.path.join(d, 'd'))); check.attempt('beside', lambda: beside(make(program, d, 'l', 'llama'), os.path.join(d, 'c'))); check.attempt('unread', lambda: unread(pack, os.path.join(d, 'f'))); check.attempt('full', lambda: full(pack, os.path.join(d, 'g'))); check.attempt('years', lambda: years(sees, os.path.join(d, 'e'), eyes, older)); check.attempt('killed', lambda: killed(sees, os.path.join(d, 'b'), eyes))
 sys.exit(check.bad != 0)
