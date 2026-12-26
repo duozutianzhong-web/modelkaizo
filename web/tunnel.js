@@ -61,15 +61,18 @@ export function tunnel(engine, secret) {
     const f = frames(r.body, key); let first; try { first = (await f.next()).value; } catch (e) { if (e.name == "OperationError" || e.name == "InvalidCharacterError") return null; throw e; }
     if (first[0]) throw Error("no beginning"); const h = JSON.parse(dec.decode(first[1])); if (/^[0-9a-f]{64}$/.test(h.key)) passing = unhex(h.key); ahead = h.now - Date.now() / 1000; return [h, f];
   };
-  // Says that there is another passing key, and that nothing has been done. Sealed, so that only the engine can.
-  const again = async (r, { first, salt }) => { const a = r.status == 409 && await said(r, await derive(salt, first, "again", "decrypt")); if (a) await a[1].next(); return !!a; };
-  const hello = async () => { const b = await begin(), r = await send("/api/sealed/lapse", text64(b.mine.known), {}); return await again(r, b) ? null : refused(r); };
+  // Says that there is another passing key, and that nothing has been done. Sealed for this question, so that only the engine can, and only of this one.
+  const again = async (r, { first }, salt) => {
+    if (r.status != 409) return false; const t = await r.text(), i = t.indexOf("\n"); let random; try { random = bytes64(t.slice(0, Math.max(0, i))); } catch { return false; }
+    const a = await said(new Response(t.slice(i + 1)), await derive(join(salt, random), first, "again", "decrypt")).catch(() => null); if (a) await a[1].next(); return !!a;
+  };
+  const hello = async () => { const b = await begin(), r = await send("/api/sealed/lapse", text64(b.mine.known), {}); return await again(r, b, b.salt) ? null : refused(r); };
   const once = async (url, path, o) => {
     if (!passing) { const no = await (asking ??= hello().finally(() => { asking = null; })); if (no) return no.clone(); }
     const p = passing, b = await begin(), all = join(b.salt, p), key = join(b.first, await agree(b.mine, p)), answer = await derive(all, key, "answer", "decrypt");
     const head = JSON.stringify({ method: o.method || "GET", path, type: o.headers?.["Content-Type"] || "", now: Date.now() / 1000 + ahead }), text = padded(join(unhex(secret), enc.encode(head + "\n"), enc.encode(o.body || "")), 256);
     const r = await send(url, text64(join(b.mine.known, p, new Uint8Array(await sub.encrypt({ name: "AES-GCM", iv: nonce(0) }, await derive(all, key, "question", "encrypt"), text)))), o);
-    if (await again(r, b)) return null; const a = r.status == 200 && await said(r, answer); if (!a) return refused(r);
+    if (await again(r, b, all)) return null; const a = r.status == 200 && await said(r, answer); if (!a) return refused(r);
     const [h, f] = a; return new Response(new ReadableStream({
       async pull(c) { const { value: [kind, data] } = await f.next(); if (kind == 1) c.enqueue(data); else if (kind == 2) { c.close(); f.next(); } else throw Error("not a frame"); }, cancel() { return f.return(); }
     }), { status: h.status, headers: { "Content-Type": h.type } });

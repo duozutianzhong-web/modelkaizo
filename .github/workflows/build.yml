@@ -69,7 +69,7 @@ jobs:
         run: |
           mkdir out; if [ "$RUNNER_OS" = Linux ]; then cp build/modelkaizo out/; exit; fi
           cp build/modelkaizo.exe out/; clang-cl --version; needs=$(dumpbin -dependents out/modelkaizo.exe | grep -io '[^ ]*\.dll'); echo "$needs"
-          if grep -ivE '^(kernel32|ws2_32|shell32|psapi|bcrypt|api-ms-win-core-synch-l1-2-0)\.dll' <<< "$needs"; then exit 1; fi  # every Windows has these
+          if grep -ivE '^(kernel32|ws2_32|shell32|psapi|crypt32|bcrypt|api-ms-win-core-synch-l1-2-0)\.dll' <<< "$needs"; then exit 1; fi  # every Windows has these
           grep -q activeCodePage out/modelkaizo.exe  # the manifest
       - uses: actions/upload-artifact@v4
         if: startsWith(matrix.tests, 'parts')

@@ -22,9 +22,11 @@ struct Browser {  // written after the description, not after tunnel.cpp
     Browser(const std::string& engine_, const std::string& passing_) : engine((const char*)key(engine_).b, 32), passing(passing_.empty() ? "" : std::string((const char*)key(passing_).b, 32)) {
         random_bytes(e.b, 32); known = public_key(e); salt = engine + std::string((const char*)known.data(), 32) + passing; for (const std::string& p : {engine, passing}) if (!p.empty()) { char o[32]; x25519(e.b, (const uint8_t*)p.data(), (uint8_t*)o); agreed.append(o, 32); }
     }
-    Secret derived(const char* what, bool lasting = false) const { Secret s; const size_t n = lasting ? 32 : 64; hkdf(salt.data(), lasting ? 64 : 96, agreed.data(), n, std::string("modelkaizo tunnel 1 ") + what, s.b, 32); return s; }
+    Secret derived(const char* what, bool lasting = false, const std::string& with = "") const { Secret s; const size_t n = lasting ? 32 : 64; hkdf((salt + with).data(), salt.size() + with.size(), agreed.data(), n, std::string("modelkaizo tunnel 1 ") + what, s.b, 32); return s; }
     std::string raw(const std::string& text) const { return std::string((const char*)known.data(), 32) + passing + (passing.empty() ? "" : sealed(derived("question"), text)); }
     static std::string text(int64_t now, const std::string& body = "{}") { return std::string(32, 's') + "{\"method\":\"POST\",\"path\":\"/api/x\",\"type\":\"t\",\"now\":" + std::to_string(now) + "}\n" + body; }
+    // What is said when nothing was done: 32 random bytes on a line, which make its key another one each time, then frames
+    std::string told(const std::string& again, bool& right) const { std::string r; const size_t n = again.find('\n'); right = n != std::string::npos && from_base64(again.substr(0, n), r) && r.size() == 32; return right ? opened(derived("again", true, r), again.substr(n + 1), right) : ""; }
     // The frames of an answer, kinds first
     static std::string opened(const Secret& k, std::string lines, bool& right) {
         std::string r; right = true; uint64_t n = 0;
@@ -46,7 +48,7 @@ int main() {
 
     int64_t t = 1000000; Secret lasting; random_bytes(lasting.b, 32); auto engine = std::make_unique<Tunnel>(lasting, t); const std::string L = engine->address(); std::optional<Tunnel::Question> q; std::string again; bool right;
     const auto ask = [&](const std::string& raw) { try { auto a = engine->open(base64(raw), t, q, again); return std::string(a ? "yes" : "again"); } catch (const std::exception&) { return std::string("no"); } };
-    const auto passing = [&] { const Browser b(L, ""); if (ask(b.raw("")) != "again") return std::string(); const std::string s = Browser::opened(b.derived("again", true), again, right); if (!right || s.size() < 2 || s.back() != '2') return std::string(); return Json::parse(s.substr(1, s.size() - 2)).str("key"); };
+    const auto passing = [&] { const Browser b(L, ""); if (ask(b.raw("")) != "again") return std::string(); const std::string s = b.told(again, right); if (!right || s.size() < 2 || s.back() != '2') return std::string(); return Json::parse(s.substr(1, s.size() - 2)).str("key"); };
     const std::string p = passing(); check(p.size() == 64 && p != L, "a browser that comes first is told the passing key");
     { const Browser b(L, p); auto a = engine->open(base64(b.raw(Browser::text(t, "body \x80\0\0" + std::string(3, 0)))), t, q, again);
       check(a && q && q->method == "POST" && q->path == "/api/x" && q->secret.b[0] == 's' && q->secret.b[31] == 's' && q->type == "t" && q->body == "body \x80\0\0" + std::string(3, 0), "a question arrives whole"); std::string lines = a->head(200, "x/y"); for (const std::string& d : {std::string(100000, 'x'), std::string(), std::string("ab")}) lines += a->data(d);
@@ -56,6 +58,8 @@ int main() {
       Browser::opened(b.derived("answer"), lines.substr(0, two) + lines.substr(one), right); check(!right, "and one that comes twice"); }
     { const Browser b(L, p); const std::string r = b.raw(Browser::text(t)); bool ok = true; for (size_t i = 0; i < r.size(); i++) { std::string x = r; x[i] ^= 1; const std::string got = ask(x); ok &= i >= 32 && i < 64 ? got == "again" && !q : got == "no"; } check(ok, "a question that was changed anywhere is not done");
       ok = true; for (size_t n = 0; n < r.size(); n++) ok &= ask(r.substr(0, n)) == (n == 32 ? "again" : "no"); check(ok, "nor one that was cut"); check(ask(r) == "yes" && ask(r) == "no" && ask(r) == "no", "each is done once"); }
+    { const Browser b(L, p), hello(L, ""); const std::string r = b.raw(Browser::text(t)); bool ok = ask(r) == "yes" && ask(r.substr(0, 32)) == "again"; b.told(again, right); check(ok && !right, "that nothing was done is not to be had for a question that was");
+      const auto end = [](const std::string& s) { return s.substr(s.rfind('\n', s.size() - 2)); }; ok = ask(hello.raw("")) == "again"; const std::string one = again; t++; ok &= ask(hello.raw("")) == "again"; check(ok && end(one) != end(again), "no key seals two things with one number"); }
     check(ask(std::string(32, 0)) == "no" && ask("\1" + std::string(31, 0)) == "no", "points that give everybody the same key are refused");
     { Secret x; random_bytes(x.b, 32); const Point other = public_key(x); check(ask(Browser(hex(other.data(), 32), p).raw(Browser::text(t))) == "no", "a question for another engine"); }
     check(ask(Browser(L, p).raw(Browser::text(t - Tunnel::kLate))) == "again" && !q && ask(Browser(L, p).raw(Browser::text(t + Tunnel::kLate))) == "again" && ask(Browser(L, p).raw(Browser::text(t - Tunnel::kLate + 1))) == "yes" && ask(Browser(L, p).raw(std::string(32, 's') + "{}\n")) == "again", "one that was held back is not done");
