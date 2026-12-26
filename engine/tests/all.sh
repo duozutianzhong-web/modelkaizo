@@ -22,7 +22,7 @@ finish() {
     for w in "${failed[@]}"; do printf '\n== %s\n' "$w"; grep -av '^ok\| ok$' "$build/tests/$w.txt" | tail -n 100; done; [ ${#failed[@]} = 0 ]
 }
 compile() {  # the unit tests only for the groups that run them
-    local what=--target\ modelkaizo; [[ " ${only:-parts} " = *" parts "* || " $only " = *" older "* ]] && what=
+    local what=--target\ modelkaizo; [[ " $only " = *" update "* ]] && what+=' modelkaizo_trial'; [[ " ${only:-parts} " = *" parts "* || " $only " = *" older "* ]] && what=
     cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS" $what
 }
 modules() { "$python" -c 'import numpy, gguf' || { "$python" -m venv "$build/venv" && "$ours" -m pip install -q numpy gguf; }; }
@@ -35,7 +35,7 @@ aside modules modules; alone build compile; finish || exit 1
 "$python" -c 'import numpy, gguf' 2> /dev/null || python=$ours
 bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkaizo; [ -f "$program.exe" ] && program=$program.exe
 alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program" $(part models); alone server "$python" "$here/server.py" "$program"
-aside older older; aside start "$python" "$here/start/run.py" "$program"; aside search "$python" "$here/search.py" "$program"
+aside older older; aside start "$python" "$here/start/run.py" "$program"; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program"
 aside page node "$here/page/check.js"
 alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"
 for g in $only; do [[ $known = *" ${g%:*} "* ]] || { echo "no group $g, there are$known"; exit 1; }; done

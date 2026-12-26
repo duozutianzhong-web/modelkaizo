@@ -60,8 +60,13 @@ static std::string refused(double seconds, bool key) {
     return "検索サービスに断られました(使える量の上限)。あと約" + (m < 120 ? std::to_string(m) + "分" : std::to_string((m + 59) / 60) + "時間") + "は検索できません" + (key ? "" : "。--search-key-file で鍵を指定すると、上限が上がります");
 }
 
-std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel) const {
-    if (const double left = *closed_ - now_s(); left > 0) throw std::runtime_error(refused(left, !key_.empty()));
+std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel, const Wait& wait) const {
+    bool waited = false;
+    const auto opens = [&] {
+        for (double left; (left = *closed_ - now_s()) > 0; waited = true)
+            if (waited || left > kPatience || !wait || !wait(left)) throw std::runtime_error(refused(left, !key_.empty()));
+    };
+    opens();
     // Everything goes through standard input, where other programs cannot see it.
     std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
@@ -74,24 +79,24 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
         if (cancel && cancel()) return {};
         if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
         const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); after = p == std::string::npos || p + 5 > out.size() ? "" : out.substr(p + 5); if (p != std::string::npos) out.resize(p);
+        if (!code && status == 429) { *closed_ = now_s() + retry_after(after, (int64_t)std::time(nullptr)); opens(); continue; }
         if (again || (!code && status < 500) || now_s() - start > 10) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
-    if (status == 429) { const double wait = retry_after(after, (int64_t)std::time(nullptr)); *closed_ = now_s() + wait; throw std::runtime_error(refused(wait, !key_.empty())); }
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
 }
 static std::string request(const char* tool, Json arguments) {
     return Json::object({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", Json::object({{"name", tool}, {"arguments", std::move(arguments)}})}}).dump();
 }
-std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel) const {
+std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel, const Wait& wait) const {
     Json q = Json::array(); for (auto& s : queries) if (!s.empty() && q.a.size() < 5) q.a.push_back(s); if (q.a.empty()) q.a.push_back(goal);
-    return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel);
+    return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel, wait);
 }
-std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel) const {
+std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait) const {
     Json u = Json::array(); u.a.push_back(url); Json a = Json::object({{"urls", u}}); if (!goal.empty()) a.set("objective", cut(goal, 200));
-    return call(request("web_fetch", std::move(a)), cancel);
+    return call(request("web_fetch", std::move(a)), cancel, wait);
 }
 
 // [12] and [3, 5] are notes and literature in a page, but would be sources here: they become (12) and (3, 5), except in code.
@@ -214,7 +219,7 @@ namespace {
 // Kinds of figures that a text has or a question asks for.
 enum : int { MONEY = 1, SHARE = 2, DATE = 4, TIME = 8, COUNT = 16, VERSION = 32, SIZE = 64, AGE = 128 };
 struct Piece {
-    int source, order; std::string heading, table, text; int tokens = 0;
+    int source, order; std::string heading, table, text; std::string who{}; int tokens = 0, about = 0;
     std::unordered_map<uint64_t, float> has{};              // how often each term is in it
     std::unordered_set<uint64_t> figures{};                 // of the kinds asked for
     std::vector<std::pair<uint64_t, double>> fit{}; double score = 0;  // what it has of the terms that count, and how much that is
@@ -270,60 +275,184 @@ static int kinds_asked(const std::string& q) {
     if (has({"何歳", "年齢", "how old", " age"})) k |= AGE;
     return k;
 }
+static bool ends(const std::string& s, std::initializer_list<const char*> l) { const std::string_view v = s; for (const char* w : l) if (v.ends_with(w)) return true; return false; }
+// Whom or what a paragraph is about, if it begins with that: "Name: ...", "Name（reading）...", "- Name - ...".
+static std::string subject(const std::string& l) {
+    size_t e = std::string::npos; for (const char* z : {":", "：", "（", " (", " - ", " – ", " — ", "…"}) e = std::min(e, l.find(z)); size_t a = 0; while (a < l.size() && (l[a] == ' ' || l[a] == '-' || l[a] == '*' || starts(l, a, {"・", "•", "●", "■", "◆", "○"}))) a += (unsigned char)l[a] < 0x80 ? 1 : 3;
+    return e == std::string::npos || e <= a || e - a > 60 || std::count(l.begin() + (long)a, l.begin() + (long)e, ' ') > 4 || l.substr(a, e - a).find("。") != std::string::npos || l.substr(a, e - a).find(". ") != std::string::npos ? "" : l.substr(a, e - a);
+}
+// Lines that are only bold are headings, below the marked ones.
+static std::string bold_headings(const std::string& s) {
+    std::string r; for (size_t p = 0; p < s.size();) {
+        const size_t e = std::min(s.find('\n', p), s.size()); std::string l = s.substr(p, e - p); p = e + 1; while (!l.empty() && (l.back() == ' ' || l.back() == '\r')) l.pop_back();
+        if (l.size() > 5 && l.size() < 90 && l.rfind("**", 0) == 0 && l.find("**", 2) == l.size() - 2) l = "####### " + l.substr(2, l.size() - 4);
+        r += l + "\n";
+    }
+    return r;
+}
 // Whether one of them says all that the other says.
 static bool alike(const std::string& a, const std::string& b) { auto bare = [](std::string s) { s = folded(s); std::erase_if(s, [](char c) { return c == ' ' || c == '\n' || c == '\t'; }); return s; }; const std::string x = bare(a), y = bare(b); return x.find(y) != std::string::npos || y.find(x) != std::string::npos; }
+static std::vector<std::string> cells(const std::string& row) {
+    std::vector<std::string> r; for (size_t i = 1, e; i < row.size(); i = e + 1) { e = std::min(row.find('|', i), row.size()); const size_t a = row.find_first_not_of(' ', i), z = row.find_last_not_of(' ', e - 1); r.push_back(a < e ? row.substr(a, z + 1 - a) : ""); }
+    return r;
+}
+// A row of a table with the name of its column before every cell; as it is if the names do not fit.
+static std::string named(const std::string& row, const std::string& head) {
+    const auto h = cells(head), c = cells(row); if (c.size() < 3 || h.size() != c.size()) return row;
+    for (size_t i = 1; i < h.size(); i++) if (h[i].empty() || h[i].size() > 60) return row;
+    std::string r; for (size_t i = 0; i < c.size(); i++) if (!c[i].empty()) r += (r.empty() ? "" : " | ") + (h[i].empty() ? "" : h[i] + ": ") + c[i];
+    return r;
+}
+
+// Whether a heading or the beginning of an entry can be somebody's name.
+static bool name_like(const std::string& n) {
+    if (n.size() < 3 || n.size() > 60 || std::isdigit((unsigned char)n[0]) || has_any(n, {"。", "、", " = ", "画像", "引用", "目次", "担当", "引き", "による", "ため", "違い", "家族構成", "動画", "順位", "ページ", "＜", "<", "？", "?", "！", "「", "http", ", ", "とは", "について", "一覧", "まとめ", "する", "した", "です"}) || std::count(n.begin(), n.end(), ' ') > 4) return false;
+    return !has_any(" " + folded(n) + " ", {"性格", "能力", "経歴", "生い立ち", "概要", "外見", "容姿", "来歴", "関係", "特徴", "プロフィール", "登場", "キャラ", "人物", "あらすじ", "ストーリー", "作品", "誕生日", "身長", "年齢", "出典", "脚注", "関連", "情報", "紹介", "解説", "評価", "受賞", "声優", "体重", "血液型", "趣味", "好き", "一人称",
+        " life ", " career", "personality", "abilit", "history", "appearance", "background", "relationship", "plot", "trivia", "character", " cast", "biograph", "education", "award", "overview", "summary", "family", "reference", "see also", "skills", "powers", "traits", "early ", "season", "episode", "chapter", " and ", " the ", " in ", " age ", " height ", " voice", " role", "main ", "support", "quotes", "note", "gender", "species", "status", "occupation", " born ", " name ", " by ", " via ", " his ", " her "});
+}
+static bool of_someone(const std::string& s) { return has_any(" " + folded(s) + " ", {"歳", "声優", "年齢", "声 -", "声：", "声:", "cv", "演 -", "演：", "身長", "誕生日", "性格", "一人称", "少年", "少女", "彼女", "彼は", "彼の", "の娘", "の息子", "の兄", "の姉", "の妹", "の弟", " he ", " she ", " his ", " her ", "voiced by", "played by", "portrayed", "years old", "-year-old", " son of", "daughter of", "sister", "brother", "主人公"}); }
+static std::string without_reading(std::string n) { for (const char* z : {"【", "◆", "■", "●", "▼", "○", "★", "☆"}) if (n.rfind(z, 0) == 0) n.erase(0, 3); if (n.ends_with("】")) n.erase(n.size() - 3); if (const size_t q = n.find_first_not_of("0123456789#.) "); q && q != std::string::npos && q < 5 && !std::isdigit((unsigned char)n[q - 1])) n.erase(0, q); if (n.rfind("名前 ", 0) == 0) n.erase(0, 7); for (const char* z : {"（", "(", "【", "：", "…", " CV", " voiced by", " played by", " portrayed by"}) if (const size_t q = n.find(z); q != std::string::npos && q) n.erase(q); while (!n.empty() && (n.back() == ' ' || n.back() == ':')) n.pop_back(); return n; }
+// The same name with or without blanks and dots between its parts.
+static std::string same_name(const std::string& n) { std::string r = folded(n); for (const char* z : {" ", "・", "　", "=", "＝"}) for (size_t q; (q = r.find(z)) != std::string::npos;) r.erase(q, std::strlen(z)); return r; }
+// Who begins with a line: the name in a heading, before a reading or a long description, or alone on the line (weak).
+static std::string who_begins(const std::string& l, bool& weak) {
+    std::string n; weak = false; if (l[0] == '#') n = l.substr(std::min(l.size(), l.find_first_not_of("# "))); else if (l[0] == '|') return "";
+    else {
+        n = subject(l); if (n.empty() && l.size() <= 45) n = l, weak = true;
+        if (const size_t q = l.find(n) + n.size(); !weak && q < l.size() && (l[q] == ':' || starts(l, q, {"：", "…"})) && l.size() - q < 45) return "";  // a field like "Age: 17"
+    }
+    n = without_reading(n); return name_like(n) ? n : "";
+}
+// The persons that the pages treat one after the other: at least three, each with something said of them or asked for.
+static std::unordered_map<std::string, std::string> cast_of(const std::vector<std::vector<std::string>>& pages) {
+    std::unordered_map<std::string, std::string> r; for (auto& page : pages) {
+        std::unordered_map<std::string, std::pair<std::string, bool>> found; std::unordered_map<std::string, int> fields; std::unordered_set<std::string> loose; for (const std::string& x : page) {
+            std::string who, maybe; int lines = 0, few = 0; std::istringstream in(x); std::string l;
+            while (std::getline(in, l)) {
+                const size_t a = l.find_first_not_of(" \t\r"); if (a == std::string::npos) continue; l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); if (l == "...") { who.clear(); maybe.clear(); continue; }
+                bool weak; const std::string n = who_begins(l, weak); if (!n.empty()) { if (const size_t q = l.find(n) + n.size(); l[0] != '#' && q < l.size() && (l[q] == ':' || starts(l, q, {"："}))) fields[same_name(n)]++;
+                    found.insert({same_name(n), {n, false}}); if (weak) maybe = n, few = 0; else who = n, maybe.clear(), lines = 0; } else if (l[0] == '#') continue;
+                if (l == n || !of_someone(l)) { lines++; few++; continue; }
+                if (!who.empty() && lines++ < 8) found[same_name(who)].second = true;
+                if (!maybe.empty() && few++ < 3 && !found[same_name(maybe)].second) found[same_name(maybe)].second = true, loose.insert(same_name(maybe));
+            }
+        }
+        std::erase_if(found, [&](auto& x) { const size_t q = x.first.find("と"); return !x.second.second || (q != std::string::npos && found.count(x.first.substr(0, q)) && found.count(x.first.substr(q + 3))); });
+        for (auto& [k, n] : fields) if (n > 1) found.erase(k);  // "Age:" stands with everybody
+        const bool many = found.size() >= 3 + loose.size(); for (auto& [k, v] : found) if (!loose.count(k) || many) r.insert({k, v.first});
+    }
+    if (r.size() < 3) r.clear();
+    return r;
+}
+// How much of a piece is a person's profile: birthday, height, character, way of speaking.
+static int profile(const std::string& s) { const std::string f = folded(s); int n = 0; for (const char* w : {"誕生日", "年齢", "身長", "体重", "性格", "一人称", "口調", "趣味", "好き", "好物", "cv", "声優", "職業", "出身", "能力", "age", "height", "birthday", "born", "personality", "species", "gender", "voiced", "occupation", "abilit"}) n += f.find(w) != std::string::npos; return n; }
+
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown) {
     constexpr size_t kPiece = 300, kTitle = 110;  // bytes
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
+    std::vector<std::vector<std::string>> texts(sources.size());     for (size_t p = 0; p < sources.size(); p++) { for (const std::string& e : sources[p].excerpts) texts[p].push_back(plain(bold_headings(e))); }
+    const auto cast = cast_of(texts);
     // Pieces of a few lines, and every row of a table by itself. The heading they stand under and the first row of the table go with each.
     for (int s = 0; s < (int)sources.size(); s++) {
         int order = 0; std::unordered_set<std::string> before; bool text = false; std::string links;  // lines that are only links: menus, unless the page has nothing else
-        for (const std::string& excerpt : sources[s].excerpts) {
-            const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false, bare = false;  // bare: nothing has followed the heading yet
-            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); no_heads(now); if (now.size() > 8) text = true; if (now.size() > 8 && shown.find(now) == std::string::npos && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now}); now.clear(); };
+        for (const std::string& x : texts[s]) {
+            bool loose = true; std::string who, heading, table, last_table, now; bool in_table = false, bare = false; std::vector<std::pair<size_t, std::string>> path;  // bare: nothing has followed the heading yet
+            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); no_heads(now); if (now.size() > 8) text = true; if (now.size() > 8 && shown.find(now) == std::string::npos && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now, who}); else if (!now.empty()) order++; now.clear(); };
+            // A question or a label stays with what follows it.
+            auto rest = [&] { if (!ends(now, {":\n", "：\n", "?\n", "？\n"})) done(); };
+            // With all headings above it: the year or the person is often in an outer one.
+            auto above = [&] { heading.clear(); for (auto& [level, h] : path) if (&h == &path.back().second || (h.size() < 100 && !alike(h, sources[s].title))) heading += (heading.empty() ? "" : " > ") + h; };
             for (size_t p = 0; p < x.size();) {
                 const size_t e = std::min(x.find('\n', p), x.size()); std::string l; size_t linked = 0; int depth = 0;
                 for (; p < e; p++) if (x[p] == kLink) depth++; else if (x[p] == kLinked) depth -= depth > 0; else { l += x[p]; linked += depth > 0; }
                 p = e + 1; const size_t a = l.find_first_not_of(" \t\r");
-                if (a == std::string::npos || l == "...") { if (in_table || now.size() > kPiece / 2) done(); if (a != std::string::npos) in_table = false; continue; }
+                if (a != std::string::npos && (l.substr(a) == "..." || l.substr(a) == "…")) { done(); if (in_table) last_table = table; in_table = bare = false; path.clear(); heading.clear(); who.clear(); loose = true; order++; continue; }  // something is missing here, perhaps a heading, too
+                if (a == std::string::npos) { if (in_table) done(); else if (now.size() > (who.empty() ? kPiece / 2 : kPiece)) rest(); continue; }
                 l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); if (l.find_first_not_of("|-: ") == std::string::npos) continue;  // a rule
                 if (l[0] == '#') {
                     // In some documents every line is a heading: those that nothing follows are text.
-                    l.erase(0, std::min(l.size(), l.find_first_not_of("# "))); if (bare) now += heading + "\n"; else done();
-                    if (now.size() > kPiece) { heading.clear(); done(); }
-                    heading = l; bare = true; in_table = false; continue;
+                    const size_t level = std::min(l.size(), l.find_first_not_of('#')); l.erase(0, std::min(l.size(), l.find_first_not_of("# "))); if (l.empty()) continue;
+                    if (!bare) done(); else if (level <= path.back().first) now += path.back().second + "\n";
+                    if (now.size() > kPiece) { path.clear(); heading.clear(); done(); }
+                    while (!path.empty() && path.back().first >= level) path.pop_back();
+                    path.push_back({level, l}); above(); bare = true;
+                    who.clear(); for (auto& [n, h] : path) if (const std::string w = without_reading(h); cast.count(same_name(w))) who = w; loose = who.empty(); in_table = false; last_table.clear(); continue;
                 }
+                if (l[0] == '|' && !in_table && !cast.empty() && now.size() > kPiece) done();
                 if (bare && !now.empty()) { std::string h; h.swap(heading); done(); heading = h; }
                 bare = false;
-                if (l[0] == '|') { if (!in_table) { done(); in_table = true; table = l.size() < 300 ? l : ""; if (!table.empty()) continue; } } else if (in_table) { done(); in_table = false; }
+                if (l[0] == '|') { if (!in_table) { done(); in_table = true; const auto c = cells(l); const size_t after = std::min(x.find('\n', p), x.size()); const bool rule = p < x.size() && x[p] == '|' && x.substr(p, after - p).find_first_not_of("|-: \r") == std::string::npos;
+                    if (!rule && !last_table.empty() && cells(last_table).size() == c.size()) table = last_table; else table = l.size() < 300 && !(c.size() == 2 && c[1].find_first_of("0123456789") != std::string::npos) ? l : ""; if (table == l) continue; } } else if (in_table) { done(); in_table = false; }
+                if (bool weak; !cast.empty() && !in_table) if (const std::string n = who_begins(l, weak); !n.empty() && (!weak || loose) && same_name(n) != same_name(who) && cast.count(same_name(n))) { done(); who = n; loose = weak; }  // no short line inside of somebody's part begins another
                 // Bare addresses, what is only a link, and what belongs to the site instead of the page.
                 if (const size_t u = l.find("https://"); u < 40 && l.find(' ', u) == std::string::npos) continue;
                 if (!in_table && linked + 4 >= l.size() && l.size() < 60 && l.find_first_of("0123456789") == std::string::npos) { if (links.size() < kPiece) links += l + "\n"; continue; }
-                if (!in_table && l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "プライバシーポリシー", "目次", "広告"})) continue;
-                // A long paragraph is cut after a sentence.
-                std::string_view v = l;
-                while (v.size() > kPiece) {
-                    size_t end = std::string::npos; for (const char* z : {"。", ". ", "! ", "? ", "！", "？", "、", ", ", " "}) { const size_t q = v.rfind(z, kPiece); if (q != std::string::npos && q > kPiece / 3) { end = q + std::char_traits<char>::length(z); break; } }
-                    if (end == std::string::npos && !(end = cut(std::string(v.substr(0, kPiece + 1)), kPiece).size())) break;
+                if (!in_table && l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "出典：", "出典:", "引用元", "画像引用", "画像：", "【コミック】", "購入はこちら", "通販", "pic.twitter.com", "(@", "文字サイズ", "関連記事", "amazon", "楽天", "プライバシーポリシー", "目次", "広告"})) continue;
+                // A long paragraph is cut after a sentence, and inside one only if it does not end for long.
+                std::string_view v = l; const std::string whole = heading, about = in_table ? "" : subject(l); bool parted = false;
+                while (!in_table && v.size() > kPiece) {
+                    size_t end = std::string::npos; auto after = [&](size_t q, const char* z) { return q == std::string::npos ? q : q + std::strlen(z); };
+                    for (const char* z : {"。", ". ", "! ", "? ", "！", "？"}) if (const size_t q = v.rfind(z, kPiece); q != std::string::npos && q > kPiece / 3) end = end == std::string::npos ? after(q, z) : std::max(end, after(q, z));
+                    if (end == std::string::npos) for (const char* z : {"。", ". ", "! ", "? ", "！", "？"}) end = std::min(end, after(v.find(z, kPiece), z));
+                    if (end > 3 * kPiece) {
+                        if (v.size() <= 3 * kPiece) break;
+                        end = cut(std::string(v.substr(0, 3 * kPiece + 1)), 3 * kPiece).size(); if (!end) break;
+                        for (const char* z : {"、", ", ", " "}) if (const size_t q = v.rfind(z, end); q != std::string::npos && q > kPiece) { end = after(q, z); break; }
+                    }
+                    if (end >= v.size()) break;
                     now += v.substr(0, end); v.remove_prefix(end); done();
+                    if (!parted && !about.empty() && heading.find(about) == std::string::npos) heading += (heading.empty() ? "" : " > ") + about;
+                    parted = true;
                 }
                 l.erase(0, l.size() - v.size());
-                if (now.size() + l.size() > kPiece && now.size() > kPiece / 3) done();
-                if (l.size() < 20 || shown.find(l) == std::string::npos) now += l + "\n"; else text = true;
-                if (in_table) done();
+                if (now.size() + l.size() > (who.empty() ? kPiece : 2 * kPiece) && now.size() > kPiece / 3) rest();  // what is said of a person stays together
+                if (in_table && !table.empty()) if (std::string n = named(l, table); n != l) { now = std::move(n); std::string head; head.swap(table); done(); table = std::move(head); continue; }
+                if (l.size() < 20 || shown.find(l) == std::string::npos) now += l + "\n"; else text = true, order++;
+                if ((in_table && (who.empty() || cells(l).size() != 2)) || parted) done();
+                heading = whole;
             }
-            if (bare) { now += heading + "\n"; heading.clear(); }
-            done();
+            if (bare) { now += path.back().second + "\n"; heading.clear(); }
+            done(); order++;
         }
         if (!text && !links.empty() && shown.find(links) == std::string::npos) { links.pop_back(); no_heads(links); all.push_back({s, order++, "", "", links}); }
+    }
+    std::erase_if(all, [](const Piece& p) { std::string t = p.text; if (const size_t q = p.who.empty() ? t.npos : t.find(p.who); q != t.npos) t.erase(q, p.who.size()); return !p.who.empty() && letters(t).size() < 16; });  // no more than the name
+    // On a page of several persons what is said of somebody unknown is marked: it would be taken for the one before.
+    std::vector<std::unordered_set<std::string>> own(sources.size()); for (const Piece& p : all) if (!p.who.empty()) own[p.source].insert(p.who);
+    std::vector<std::string> called; for (auto& [k, n] : cast) { called.push_back(k); for (const char* z : {" ", "・"}) for (size_t b = 0, e; b < n.size(); b = e + std::strlen(z)) { e = std::min(n.find(z, b), n.size()); if (e - b > 3) called.push_back(folded(n.substr(b, e - b))); } }
+    if (!cast.empty()) {
+        auto names = [&](const std::string& t) { const std::string f = same_name(t); return std::any_of(called.begin(), called.end(), [&](const std::string& n) { return f.find(n) != std::string::npos; }); };
+        std::vector<char> titled; for (auto& x : sources) titled.push_back(names(x.title));
+        std::erase_if(all, [&](const Piece& p) { return p.who.empty() && p.heading.empty() && !titled[p.source] && (of_someone(p.text) || profile(p.text)) && !names(p.text); });
+        for (Piece& p : all) if (p.who.empty() && p.heading.empty() && own[p.source].size() > 1 && (of_someone(p.text) || profile(p.text))) p.who = "?";
+    }
+    // If the question names persons of a page, what the page says of others is left out: they would be taken for each other. A name counts
+    // only where no longer one is meant, and not if it is part of the page's title, which may be that of the work.
+    if (!cast.empty()) {
+        const auto bare = same_name;
+        const std::string q = bare(question); std::vector<std::unordered_map<std::string, std::pair<size_t, size_t>>> named(sources.size());
+        for (const Piece& p : all) if (!p.who.empty() && p.who != "?") {
+            auto [at, fresh] = named[p.source].insert({p.who, {0, 0}}); if (!fresh) continue;
+            // The whole name or one of its parts, at least two kanji, three kana or three letters.
+            std::vector<std::string> parts{p.who}; std::string part; for (const char* z : {" ", "・", "　", "＝"}) for (size_t b = 0, e; b < p.who.size(); b = e + std::strlen(z)) { e = std::min(p.who.find(z, b), p.who.size()); parts.push_back(p.who.substr(b, e - b)); }
+            if ((unsigned char)p.who[0] >= 0xe3) { const std::string w = bare(p.who); for (size_t n = 9; n + 3 <= w.size(); n += 3) if ((unsigned char)w[w.size() - n] >= 0xe0) parts.push_back(w.substr(w.size() - n)); if (w.size() >= 12) parts.push_back(w.substr(w.size() - 6)); }
+            for (auto& c : called) if (same_name(p.who).find(c) != std::string::npos) parts.push_back(c);
+            for (auto& x : parts) if (const std::string w = bare(x); w.size() > 2 && ((unsigned char)w[0] < 0x80 || w.size() > 5) && w.size() > at->second.second) if (const size_t f = q.find(w); f != std::string::npos) at->second = {f, w.size()};
+        }
+        std::vector<std::unordered_set<std::string>> meant(sources.size());
+        for (size_t s = 0; s < sources.size(); s++) { const std::string t = bare(sources[s].title); bool sure = false; for (auto& [n, a] : named[s]) {
+            bool inner = !a.second; for (auto& [m, b] : named[s]) inner = inner || (b.second > a.second && b.first <= a.first && b.first + b.second >= a.first + a.second);
+            if (!inner) { meant[s].insert(n); sure = sure || t.find(q.substr(a.first, a.second)) == std::string::npos; } }
+            if (!sure) meant[s].clear(); }
+        std::erase_if(all, [&](const Piece& p) { return !p.who.empty() && p.who != "?" && !meant[p.source].empty() && !meant[p.source].count(p.who); });
     }
     // How well a piece fits the question: by the terms they share, rare ones counting more. What the title says holds a little for every piece of its page.
     auto terms = [](std::unordered_map<uint64_t, float>& to, const std::string& s, float weight) { for_terms(folded(s), [&](uint64_t h, float) { to[h] += weight; }); };
     std::vector<std::unordered_map<uint64_t, float>> title(sources.size()); for (size_t s = 0; s < sources.size(); s++) terms(title[s], sources[s].title, 0.4f);
     std::unordered_map<uint64_t, int> in; double length = 0;
     for (Piece& p : all) {
-        terms(p.has, p.text, 1); terms(p.has, p.heading, 0.6f); terms(p.has, p.table, 0.6f); length += double(p.text.size()) / double(all.size()); for (auto& [h, n] : p.has) in[h]++;
-        figures(folded(p.text + "\n" + p.heading), [&](int k, const std::string& n) { if (k & kinds) p.figures.insert(std::hash<std::string>()(n)); }); p.tokens = (int)tok.encode(p.text).size() + 1;
+        terms(p.has, p.text, 1); terms(p.has, p.heading, 0.6f); if (p.heading.find(p.who) == std::string::npos) terms(p.has, p.who, 0.6f); terms(p.has, p.table, 0.6f); length += double(p.text.size()) / double(all.size()); for (auto& [h, n] : p.has) in[h]++;
+        figures(folded(p.text + "\n" + p.heading), [&](int k, const std::string& n) { if (k & kinds) p.figures.insert(std::hash<std::string>()(n)); }); p.tokens = (int)tok.encode(p.text).size() + 1; p.about = p.who.empty() ? 0 : p.who == "?" ? -1 : p.text.size() > 120 && of_someone(p.text) ? 9 : profile(p.text);
     }
     auto rare = [&](uint64_t h) { return std::log(1 + (double(all.size()) - in[h] + 0.5) / (in[h] + 0.5)); };
     std::unordered_map<uint64_t, double> weight, left_of; for_terms(asked, [&](uint64_t h, float w) { if (in.count(h)) weight.insert({h, w * rare(h)}); });
@@ -350,19 +479,24 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     for (Piece& p : all) fit(p);
     // Again and again the piece that adds most for the time it takes to read. What has been said counts less when it is said again.
     for (auto& [h, w] : weight) left_of[h] = 1;
-    std::vector<int> taken(sources.size()), opening(sources.size()); std::vector<const Piece*> keep; std::vector<char> used(all.size()); int spent = 0;
+    std::vector<int> taken(sources.size()), opening(sources.size()); std::unordered_map<std::string, int> told; std::vector<const Piece*> keep; std::vector<char> used(all.size()), stale(all.size()); int spent = 0;
+    bool top_first = true;  // the page the service puts first always has its say
     for (size_t s = 0; s < sources.size(); s++) opening[s] = (int)tok.encode(cut(sources[s].title, kTitle)).size() + 25;
     for (;;) {
         int best = -1, price = 0; double worth = 0;
-        for (size_t i = 0; i < all.size(); i++) if (!used[i]) {
+        for (size_t i = 0; i < all.size(); i++) if (!used[i] && (!top_first || !all[i].source)) {
             const Piece& p = all[i]; bool heading = p.heading.empty(), table = p.table.empty(); for (const Piece* k : keep) if (k->source == p.source) { heading = heading || k->heading == p.heading; table = table || k->table == p.table; }
             const int cost = p.tokens + (taken[p.source] ? 0 : opening[p.source]) + (heading ? 0 : (int)p.heading.size() / 4 + 2) + (table ? 0 : (int)p.table.size() / 3); if (spent + cost > most) continue;
             double v = 0.01; for (auto& [h, t] : p.fit) v += t * left_of[h];  // never nothing: question and page may be in different languages
             for (uint64_t f : p.figures) v += vote[f];
-            v *= rank(p) * std::pow(0.7, taken[p.source]) / std::pow(cost + 20, 0.6); if (v > worth) { worth = v; best = (int)i; price = cost; }
+            v *= stale[i] ? 0.2 : 1; v *= p.about == 9 ? 2.5 : p.about > 1 ? 2 : p.about < 0 ? 0.3 : 1;  // what a person is like, then the profile, before all else
+            v *= rank(p) * std::pow(0.7, p.who.empty() ? taken[p.source] : told[same_name(p.who)]) / std::pow(cost + 20, 0.6); if (v > worth) { worth = v; best = (int)i; price = cost; }
         }
+        if (best < 0 && top_first) { top_first = false; continue; }
         if (best < 0) break;
-        const Piece& p = all[best]; used[best] = 1; keep.push_back(&p); taken[p.source]++; spent += price;
+        top_first = false;
+        const Piece& p = all[best]; used[best] = 1; keep.push_back(&p); if (!p.who.empty()) for (size_t i = 0; i < all.size(); i++) if (!used[i] && !stale[i] && !all[i].who.empty() && copied(all[i].text, p.text)) stale[i] = 1;  // pages copy the official words
+        taken[p.source]++; told[same_name(p.who)]++; spent += price;
         for (auto& [h, t] : p.fit) if (p.has.count(h)) left_of[h] *= 0.6;
         for (uint64_t f : p.figures) vote[f] *= 0.5;
     }
@@ -372,13 +506,18 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
         WebSource& x = sources[s]; if (!x.number) x.number = first++; std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
         host = one_line(host); x.date = one_line(x.date); x.title = one_line(x.title); if (x.title.empty()) x.title = host;
         std::string title = unnumbered(x.title); if (title.size() > kTitle) title = cut(title, kTitle) + "…";
-        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + title + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
+        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + title + " | " + host + (x.date.empty() ? ", date unknown" : ", published " + x.date);
         std::vector<const Piece*> mine; for (const Piece* k : keep) if (k->source == (int)s) mine.push_back(k); std::sort(mine.begin(), mine.end(), [](auto* a, auto* b) { return a->order < b->order; });
-        std::string heading = title, table;  // each is written once
-        for (const Piece* k : mine) {
-            if (k->heading != heading && !k->heading.empty() && !alike(k->heading, x.title)) r += "\n# " + k->heading;
+        std::string heading = title, table, who;  // each is written once
+        for (int last = -1; const Piece* k : mine) {
+            if (last >= 0 && k->order != last + 1 && k->who == who) r += "\n…";  // something is left out here
+            last = k->order;
+            std::string under = k->heading.empty() || alike(k->heading, x.title) ? title : k->heading;  // under none that is known: the page's
+            if (!k->who.empty()) { const size_t q = under.rfind(" > "); under = "【" + k->who + "】" + (under == title || without_reading(under.substr(q == std::string::npos ? 0 : q + 3)) == k->who ? "" : " " + under); }
+            if (under != heading) r += k->who != who ? "\n\n" : "\n", r += k->who.empty() ? "# " + under : under;
+            who = k->who;
             if (k->table != table && !k->table.empty()) r += "\n" + k->table;
-            heading = k->heading; table = k->table; r += "\n" + k->text;
+            heading = under; table = k->table; r += "\n" + k->text;
         }
         left.push_back(std::move(x));
     }

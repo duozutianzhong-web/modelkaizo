@@ -18,7 +18,7 @@ for (let i = 0; i < 200; i++) { if ((await plain(c.site + "/", { headers: { cook
 const a = person(), b = person(), word = "Geheimnis vom blauen Wal", name = "Kassenbuch privat.txt", inside = "漢字 grünes Krokodil";
 const events = async r => (await r.text()).split("\n\n").filter(Boolean).map(x => JSON.parse(x.slice(6)));
 
-let s = await a.get("/api/status"); ok(s.shared === true && s.own === false, "the state of the engine", JSON.stringify(s));
+let s = await a.get("/api/status"); ok(s.shared === true && s.own === false, "the state of the engine", JSON.stringify(s)); ok((await a.post("/api/update", { install: true })).status == 403 && !("update" in s), "nobody from outside changes the program");
 const file = await (await a.post("/api/files", { name, text: inside + "\n漢字😀".repeat(3e5), size: 5 })).json(); await a.go("/api/files/" + file.id, { method: "DELETE" }); const f = await (await a.post("/api/files", { name, text: inside, size: 5 })).json();
 const early = person => person.post("/api/early", { chat: "1-1", files: [f.id], text: "a", options: {} }); let part = 0; for (const t = Date.now(); part < 1 && Date.now() - t < 60e3; await wait(50)) part = (await (await early(a)).json()).done; ok(part == 1 && (await early(b)).status == 404 && (await a.get("/api/files/" + f.id)).done == 1 && (await b.go("/api/files/" + f.id)).status == 404, "a file is read before the question, for its owner only", part + " " + JSON.stringify([await a.get("/api/status"), (await a.get("/api/load")).model]));
 const seen = await (await a.post("/api/files", { kind: "image", name: "Gartenzwerg.png", size: 9, width: 512, height: 512, rgb: Buffer.alloc(512 * 512 * 3, 99).toString("base64"), view: "data:image/jpeg;base64,AAAA" })).json(), parts = []; for (const t = Date.now(); Date.now() - t < 60e3 && !(parts.at(-1) >= 1);) { parts.push((await a.get("/api/files/" + seen.id)).done); await wait(20); }
@@ -37,7 +37,9 @@ const guest = person(), reached = async r => !(r.status == 404 && await r.text()
   const ways = path.startsWith("/api/sealed") ? [() => plain(c.site + path, { method: "POST", headers: { cookie, origin: c.site }, body: "x" })] : path.startsWith("/api/") ? ["GET", "POST", "DELETE"].map(method => () => guest.go(path, { method, body: method == "POST" ? "{}" : undefined })) : [() => plain(c.site + path, { headers: { cookie } })];
   let there = false; for (const w of ways) there ||= await reached(await w()); if (!there) lost.push(path);
 }
-ok(["/monitor", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
+ok(["/monitor", "/changes.json", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
+
+ok((await guest.go("/api/notes")).status == 403 && (await guest.post("/api/notes", { path: "/tmp" })).status == 403 && (await guest.post("/api/notes/save", { title: "x", text: "y" })).status == 403, "but nobody comes to the vault");
 
 // What a dishonest relay can do
 const [u, o] = last, again = await plain(c.site + u, { ...o, headers: { ...o.headers, cookie, origin: c.site } }); ok(again.status == 400, "what comes a second time is refused", again.status);

@@ -20,7 +20,7 @@ def thinking(s, id=''):  # begins an answer that does not end; returns once it i
 def requests(pack, d):
     with Server(program, pack, d) as s:
         here_, there = f'127.0.0.1:{s.port}', 'http://evil.example'; id = s.say(text='短く').id; path = '/api/chats/' + id
-        page = lambda name: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', name), 'rb').read(); check(s.ask('GET', '/') == (200, page('index.html')) and s.ask('GET', '/index.html?x')[1] == page('index.html') and s.ask('GET', '/monitor')[1] == page('monitor.html'), 'the pages are delivered as they are')
+        page = lambda name: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', name), 'rb').read(); check(s.ask('GET', '/') == (200, page('index.html')) and s.ask('GET', '/index.html?x')[1] == page('index.html') and s.ask('GET', '/monitor')[1] == page('monitor.html') and s.ask('GET', '/changes.json')[1] == page('changes.json'), 'the pages are delivered as they are')
         r = s.get('/api/status'); check({'version', 'busy', 'preparing', 'answering', 'waiting', 'model', 'thinking', 'search', 'capacity', 'ram', 'kernels', 'threads'} <= set(r) and not r['busy'], 'status', r)
         r = [s.get(p) for p in ('/api/load', '/api/load/5', '/api/load/-5', '/api/load/x')]; check(all({'run', 'every', 'cpu', 'ram'} <= set(x) for x in r), 'load', r[0])
         check(s.ask('GET', '/api/nothing')[0] == s.ask('PUT', path, {})[0] == s.ask('POST', '/api/chats', {})[0] == 404, 'unknown addresses')
