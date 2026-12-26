@@ -32,11 +32,12 @@ static bool many(const std::string& path) {
 }
 
 // What it is good for: a few pages from all over a file, one after the other and at once, the latter also while the file is written through
-// the cache; and what single writes cost either way. Medians of short bursts, because rented disks limit the reads per second.
+// the cache; and what single writes cost either way. Medians of short bursts, because rented disks limit the reads per second,
+// and in the folder it is started in, which in CI is on the faster disk.
 static void compare(const std::string& path) {
     constexpr size_t kPages = 16384, kReads = 64; Buffer b(kReads * kPage), all(kPages * kPage); std::mt19937 rng(3); for (size_t i = 0; i < all.n; i++) all.p[i] = uint8_t(i / 5);
-    std::filesystem::remove(fs_path(path)); { File f; f.open_rw(path, kOneWay); f.write_at(all.p, all.n, 0); f.sync(); }
-    double ms[6]; const auto since = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+    { File f; f.open_rw(path, kOneWay); f.write_at(all.p, all.n, 0); f.sync(); }
+    double ms[7]; const auto since = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
     const auto median = [](std::vector<double>& v) { std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); return v[v.size() / 2]; };
     for (int kind = 0; kind < 3; kind++) {
         File direct, rw; direct.open(path, true); rw.open_rw(path, kind < 2 && kOneWay); AsyncReader io(256, 8); std::vector<double> t, begun, written;
@@ -48,9 +49,10 @@ static void compare(const std::string& path) {
             else { for (size_t i = 0; i < kReads; i++) io.read(direct, b.p + i * kPage, kPage, at[i], &state[i], 1, 2); io.flush(); begun.push_back(since(t0)); for (auto& s : state) io.wait(s, 0); }
             t.push_back(since(t0));
         }
-        ms[kind] = median(t); if (kind) { ms[2 + kind] = median(written); if (kind == 1) ms[5] = median(begun); }
+        ms[kind] = median(t); if (kind) { ms[2 + kind] = median(written); ms[4 + kind] = median(begun); }
     }
-    std::printf("%zu pages: %.2f ms one by one, %.2f ms at once (%.2f ms to begin), %.2f ms at once with writes through the cache; a write %.3f ms, through the cache %.3f ms\n", kReads, ms[0], ms[1], ms[5], ms[2], ms[3], ms[4]);
+    std::printf("%zu pages: %.2f ms one by one, %.2f ms at once (%.2f ms to begin), %.2f ms (%.2f) with writes through the cache; a write %.3f ms, through the cache %.3f ms\n", kReads, ms[0], ms[1], ms[5], ms[2], ms[6], ms[3], ms[4]);
+    std::error_code e; std::filesystem::remove(fs_path(path), e);
 }
 
 int main(int argc, char** argv) {
@@ -72,5 +74,5 @@ int main(int argc, char** argv) {
         }
         stop = true; for (auto& x : t) x.join();
     }
-    bad = bad || !many(path); over = true; guard.join(); compare(path); std::error_code e; std::filesystem::remove(fs_path(path), e); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad;
+    bad = bad || !many(path); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); compare(utf8(fs_path(path).filename())); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad;
 }
