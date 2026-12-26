@@ -36,7 +36,8 @@ struct ChatFormat {
     Pieces note(const std::string& text) const;                  // tells the model something between questions; not with system_in_user
     Pieces question(const std::string& text, bool think, bool first) const;
     Pieces answer(bool think) const;                             // invites a reply
-    Pieces result(const std::string& text) const { return {{true, tool_a}, {false, text}, {true, tool_b}}; }  // of a function that was called
+    // Of a search. Models that know no functions get it as if the user had brought it.
+    Pieces result(const std::string& text) const { return tool_a.empty() ? question(text, true, false) : Pieces{{true, tool_a}, {false, text}, {true, tool_b}}; }
     Pieces answered(const std::string& thought, const std::string& text) const;  // a finished reply, except for its end
     std::string system_text(bool think) const;
 };
