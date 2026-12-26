@@ -23,7 +23,10 @@ if os.name == 'nt':
 def window(command, steps):  # returns a function that ends the program, or closes its window if told so, the text on the screen, and whether everything came
     if os.name == 'nt':
         r = subprocess.run([sys.executable, os.path.abspath(__file__), command, *steps], capture_output=True, encoding='utf-8'); pid, _, text = r.stdout.partition('\n')
-        return lambda close=False: subprocess.run([sys.executable, os.path.abspath(__file__), 'close', pid] if close else ['taskkill', '/T', '/F', '/PID', pid], capture_output=True, check=close), text + r.stderr, r.returncode == 0
+        def end(close=False):
+            e = subprocess.run([sys.executable, os.path.abspath(__file__), 'close', pid] if close else ['taskkill', '/T', '/F', '/PID', pid], capture_output=True, encoding='utf-8', errors='replace')
+            if close and e.returncode: raise RuntimeError('the window does not close: ' + e.stdout + e.stderr)
+        return end, text + r.stderr, r.returncode == 0
     import pty, select
     ours, theirs = pty.openpty(); p = subprocess.Popen(command, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True); os.close(theirs); got = b''
     def screen():
@@ -42,7 +45,8 @@ if __name__ == '__main__':
         pid = int(sys.argv[2]); k.OpenProcess.restype = k.GetConsoleWindow.restype = w.HWND; program = w.HANDLE(k.OpenProcess(0x100000, False, pid)); k.FreeConsole()
         if not k.AttachConsole(pid): sys.exit('it has no window')
         k.SetConsoleCtrlHandler(None, True); shown = k.GetConsoleWindow(); k.FreeConsole()  # out of it, so as not to be ended with it
-        ctypes.WinDLL('user32').PostMessageW(w.HWND(shown), 0x10, None, None); sys.exit(k.WaitForSingleObject(program, 60000))
+        u = ctypes.WinDLL('user32'); u.GetAncestor.restype = w.HWND; frame = w.HWND(u.GetAncestor(w.HWND(shown), 3)); name = ctypes.create_unicode_buffer(99); u.GetClassNameW(frame, name, 99)  # the one with the cross: with Windows Terminal it belongs to another program
+        sent = u.PostMessageW(frame, 0x10, None, None); sys.exit(f'{name.value} {shown} {frame.value} {sent}' if k.WaitForSingleObject(program, 60000) else 0)
     p = subprocess.Popen(sys.argv[1], creationflags=subprocess.CREATE_NEW_CONSOLE, stdin=None, close_fds=True); print(p.pid)
     k.FreeConsole()
     for _ in range(100):
