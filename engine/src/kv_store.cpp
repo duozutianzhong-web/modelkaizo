@@ -26,6 +26,7 @@ int KvStore::take(int64_t k) {
         if (e.pins) continue;
         if (e.key >= 0 && e.used) { e.used = false; continue; }
         if (e.key >= 0) where_[e.key] = -1;
+        if (size_t(i) >= high_) { high_ = size_t(i) + 1; if (claim_) claim_(ram_.p + high_ * kBlock); }
         e = {k, 1, true, false, 0}; where_[k] = i; return i;
     }
     throw std::runtime_error("attention cache exhausted: too many blocks are in use at once");
