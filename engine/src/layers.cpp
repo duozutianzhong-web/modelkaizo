@@ -109,10 +109,10 @@ private:
     }
     const Kernels& K; std::vector<One> at_;
 };
-void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y) {
+void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
-    auto act = [&](float* g, const float* u, int m) { R.clamp > 0 ? K.silu_mul_clamped(g, u, R.clamp, m) : K.silu_mul(g, u, m); };
-    float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, D, n, rl, RS);
+    auto act = [&](float* g, const float* u, int m) { R.clamp > 0 ? K.silu_mul_clamped(g, u, R.clamp, m) : R.gelu ? K.gelu_mul(g, u, m) : K.silu_mul(g, u, m); };
+    float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, router_x ? router_x : x, D, n, rl, RS);
     std::vector<int> pick(size_t(n) * T); std::vector<float> wt(size_t(n) * T);
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
         float* p = rl + size_t(t) * RS; if (R.sigmoid) for (int i = 0; i < E; i++) p[i] = sigmoid(p[i]); else K.softmax(p, E);
@@ -125,7 +125,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         }
         if (L.bias) for (int j = 0; j < T; j++) w[j] -= L.bias[id[j]];
         float s = 0; for (int j = 0; j < T; j++) s += w[j];
-        for (int j = 0; j < T; j++) w[j] = (R.normalize ? w[j] / s : w[j]) * R.scale;
+        for (int j = 0; j < T; j++) w[j] = (R.normalize ? w[j] / s : w[j]) * R.scale * (L.factor ? L.factor[id[j]] : 1.0f);
     } });
     std::vector<std::vector<int>> by(E); std::vector<int> ids; for (int i = 0; i < n * T; i++) by[pick[i]].push_back(i);  // token * T + rank
     for (int i = 0; i < E; i++) if (!by[i].empty()) ids.push_back(i);

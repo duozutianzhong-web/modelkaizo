@@ -5,6 +5,8 @@ arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7)
 if arch=='glm5-next':
     import runpy,os; sys.argv=['glm.py',out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
 ds=arch=='deepseek2'
+if arch.startswith('gemma4'):  # gemma4: heads by layer, the last layers share the memory of earlier ones, embeddings by layer; gemma4-moe: experts beside a feed-forward part
+    import runpy,os; sys.argv=['gemma4.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_gemma4.py')); sys.exit()
 D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320
 w=gguf.GGUFWriter(out,arch); A=arch
 def u(k,v): w.add_uint32(f'{A}.{k}',v)
@@ -32,9 +34,9 @@ f('rope.freq_base',10000.0)
 s=1/np.sqrt(D)
 T('token_embd.weight',V,D,scale=1.0 if not arch.startswith('gemma') else s); norm('output_norm.weight',D)
 if arch not in('gemma','gemma2','gemma3'): T('output.weight',V,D,scale=3*s)
-qb=arch in('qwen2','qwen2vl','qwen2moe','glm4','glm4moe','seed_oss'); qkn=arch in('qwen3vl','qwen3vlmoe','qwen3next','qwen35','qwen35moe','qwen3','qwen3moe','gemma3','hunyuan-dense','glm4moe'); fulln=arch in('olmoe','olmo2')
+qb=arch in('qwen2','qwen2vl','qwen2moe','glm4','glm4moe','seed_oss'); qkn=arch in('muse-glimmer','qwen3vl','qwen3vlmoe','qwen3next','qwen35','qwen35moe','qwen3','qwen3moe','gemma3','hunyuan-dense','glm4moe'); fulln=arch in('olmoe','olmo2')
 
-post=arch in('gemma2','gemma3','glm4','olmo2'); pre=arch!='olmo2'; fused=arch in('glm4','phi3'); lead=2 if arch in('glm4moe','deepseek2') else 0
+post=arch in('muse-glimmer','gemma2','gemma3','glm4','olmo2'); pre=arch!='olmo2'; fused=arch in('glm4','phi3'); lead=2 if arch in('glm4moe','deepseek2') else 0
 for l in range(NL):
     b=f'blk.{l}.'
     if pre: norm(b+'attn_norm.weight',D); norm(b+('post_attention_norm' if arch in('glm4moe','seed_oss') or net else 'ffn_norm')+'.weight',D)
@@ -57,7 +59,7 @@ for l in range(NL):
             if qb: bias(b+f'attn_{n}.bias',d)
     linear=net and l%4!=3
     if not ds and not linear: T(b+'attn_output.weight',D,H*HD,scale=s)
-    if arch=='seed_oss': pass
+    if arch=='muse-glimmer': T(b+'attn_gate.weight',H*HD,D,scale=s*2)
     if qkn and not linear: norm(b+'attn_q_norm.weight',HD); norm(b+'attn_k_norm.weight',HD)
     if fulln: norm(b+'attn_q_norm.weight',H*HD); norm(b+'attn_k_norm.weight',G*HD)
     if post: norm(b+'post_attention_norm.weight',D); norm(b+'post_ffw_norm.weight',D)
@@ -80,6 +82,9 @@ if arch.startswith('gemma') and arch!='gemma': u('attention.sliding_window',32)
 if arch=='gemma2': f('attn_logit_softcapping',50.0); f('final_logit_softcapping',30.0)
 if arch=='phi3':
     u('rope.scaling.original_context_length',2048); f('rope.scaling.attn_factor',1.19); w.add_tensor('rope_factors_long.weight',np.linspace(1,9,HD//2).astype(np.float32)); w.add_tensor('rope_factors_short.weight',np.linspace(1,2,HD//2).astype(np.float32))
+if arch=='mistral3':  # the attention gets sharper with every 32 tokens
+    w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',16.0); u('rope.scaling.original_context_length',32); f('rope.scaling.yarn_log_multiplier',1.0); f('attention.temperature_scale',0.1)
+if arch=='muse-glimmer': u('attention.sliding_window',32); f('final_logit_softcapping',20.0); f('logit_scale',0.6)
 import os
 if os.environ.get('YARN'):
     w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',8.0); u('rope.scaling.original_context_length',512)
