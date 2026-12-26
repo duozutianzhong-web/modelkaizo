@@ -165,12 +165,19 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 ## 確認のしかた
 
 ```
-ctest --test-dir build -C Release
-python engine/tests/tiny/run.py build/modelkaizo     # numpyとggufが必要
-node --test tools/share/test.mjs                     # 画面を外から使う道具
+engine/tests/all.sh
 ```
 
-1つ目は部品ごとのテストです。2つ目は、21種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。3つ目は、Cloudflareをまねた環境で中継を動かします。どれも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
+ビルドしてからすべてのテストを行い、種類ごとに結果を1行で出します。テストは4コアで1分半ほどです。WindowsではGit Bashで実行します。Pythonが必要で、numpyとggufがなければビルド用のフォルダーに入れます。
+
+- 部品ごと: 行列計算(qemu-userがあれば、古いCPUをまねた環境でも)、SSDの読み込み、会話の形式、ネット検索の部品など
+- `tiny/run.py`: 22種類の小さな乱数モデルを変換して動かし、llama.cpp(Qwen4はtransformers)が出したトークンと比べます。壊れたファイル、会話が記憶の上限を超えた場合、途中で再起動した場合も試します。
+- `tiny/sweep.py`: 実物と同じ重みの形式の小さなモデルで、命令セットごとに、スレッド数、まとめて読む量、メモリの上限、先読みのしかたを変えても、結果が最後の1ビットまで同じかを調べます。
+- `start/run.py`: モデルのダウンロードからチャットが開くまで
+- `server.py`: 停止、やり直し、削除、再起動、壊れた要求、よそのサイトからの要求
+- `search.py`: 手元に置いた偽の検索サービスを使ったネット検索(Linuxだけ)
+
+変更のたびに、GitHub ActionsがLinuxとWindowsで同じものを実行します。そのほかに、添付ファイルの読み取り(`node engine/tests/test_documents.mjs`)と、Cloudflareをまねた環境での中継(`node --test tools/share/test.mjs`)も試します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
 
 ## ライセンス
 
