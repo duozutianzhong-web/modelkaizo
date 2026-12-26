@@ -2,6 +2,7 @@
 // Questions are answered one after the other on a thread of their own, whether or not anybody is listening.
 #pragma once
 #include <atomic>
+#include <climits>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -27,7 +28,7 @@ namespace mk {
 class ChatEngine {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // what the model can do to search the web, and when it is to
-    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch(), std::unique_ptr<Vision> eyes = nullptr);
+    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch(), const std::string& sight = "");  // sight: the file of the encoder for pictures
 
     Json list() const;
     Json read(const std::string& id) const;
@@ -43,6 +44,13 @@ public:
     // nobody asks anything about is removed after two days. file: the text, or the view, of one that belongs to conversation `chat`.
     Json add_file(const Json& request);
     void remove_file(const std::string& id);
+    // Has the model look at an attached picture while nobody waits for it, and tells how far it is: {done}, 0 to 1. Who asks no more for ten
+    // seconds does not want it any longer. A question goes first, and what was not finished for it begins again afterwards.
+    Json prepare_file(const std::string& id);
+    // Reads the files that a first question will bring while it is still being written, and tells how far that is, as above. chat: the number the
+    // conversation will have, files, options: as in ask(), text: anything in the language the question will probably have. The question goes on
+    // from there if it begins with just these tokens, otherwise it is read as if nothing had been.
+    Json read_early(const Json& request);
     std::string file(const std::string& chat, const std::string& id) const;
     // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question,
     // files: [id] that come with it; with `again` they replace the last question, or without both that
@@ -59,7 +67,7 @@ public:
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
-    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun);
+    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {});  // of_files: numbers and addresses in them
 
 private:
     using Emit = std::function<void(const Json&)>;
@@ -68,6 +76,15 @@ private:
     std::string words(const std::string& chat, const Json& question) const;       // what the model reads of it
     bool can_see(const std::string& chat, const Json& file) const;
     ChatWriter::Picture place(const Json& file) const;  // of a picture that can be seen
+    void look_ahead(std::unique_lock<std::mutex>& l);  // at the first of wishes_; l: of queue_
+    bool wished();                                     // forgets those that nobody asks for any more; queue_ is held
+    bool wanted() const;                               // whether there is something to read early; queue_ is held
+    void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
+    bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
+    ChatWriter first(const std::string& text, int effort, const std::string& told, const std::vector<Function>& known) const;  // a conversation up to the end of its first question
+    bool load_seen(const std::string& file, uint64_t key, Sight& v) const;
+    void save_seen(const std::string& file, uint64_t key, const Sight& v) const;
+    Sight look(const std::string& file, const Vision::Watch& watch) const;  // only on the working thread
     std::string read_text(const std::string& id) const;  // chat.json as it is
     std::string create(std::string id);
     void discard(const std::string& id) const;
@@ -76,7 +93,7 @@ private:
     void prepare();                                      // reads ahead of time what conversations with web search begin with
     Json answer(Answer& a);                              // returns the last event
     bool keep(const Answer& a, Json& chat) const;        // false: the conversation has been deleted meanwhile
-    void close() { st_.reset(); open_id_.clear(); unseen_.clear(); sights_.clear(); }
+    void close();
     // What lies on disk of a conversation, in its own folder: chat.json (the text), tokens (exactly what the model has read and
     // written), and state-N with the memory files: what the model remembered after N tokens. The states only save time: the rest
     // of the tokens, or all of them, can be read again. The first two are always complete, whenever the program is stopped.
@@ -91,15 +108,16 @@ private:
     std::string recall(const std::string& text, Json& shown);
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit);
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Emit& emit);  // insists: it has been told that it searched for this before
     void learn_need();
-    void run(const std::vector<int>& t, float* logits, const Emit& emit);
+    void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
     std::vector<int> beginning(int effort) const;
     std::string opening(const std::tm& day) const;
     // Puts the empty conversation behind `known`, which must have been taken from beginning().
     void begin(const std::vector<int>& known);
-    void write_file(const std::string& file, const std::string& data) const;
+    void begin_known(std::vector<int>& t);  // does so if the tokens t of an empty conversation begin like that, and leaves the rest of them
+    void write_file(const std::string& file, std::string_view data, std::string_view more = {}) const;  // complete or not at all; more: what follows data
 
     Model& m_;
     Activity doing_;
@@ -110,9 +128,17 @@ private:
     std::deque<std::shared_ptr<Answer>> waiting_;
     bool preparing_ = true, storing_ = false;
     std::atomic<bool> stop_{false}, hurry_{false};
+    struct Wish { std::string file; double at; bool failed = false; };
+    std::vector<Wish> wishes_;          // attached pictures to look at, with the last time somebody asked; this and the next ones are guarded by queue_
+    std::string looking_, looking_in_;  // the one it is looking at, and the conversation whose waiting question has it
+    double looked_ = 0; bool look_stop_ = false;
+    struct Early { std::string id, what; Json question, options; double at = 0, done = 0; bool failed = false; };
+    Early early_;                       // what to read before it is asked, if anything; what: all of it as text, at: when somebody asked last
+    std::string reading_early_;         // the conversation this is being done for right now
     // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
     std::string open_id_;
     std::unique_ptr<State> st_;
+    bool unasked_ = false; std::vector<ChatWriter::Picture> shown_;  // st_ holds only what was read early, and the pictures of that
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     TurnLog log_;
     int64_t logged_ = 0, before_ = 0, kept_ = 0;  // in tokens: the length in log_, where its latest turn begins, and up to where nothing has to be read again
@@ -124,12 +150,14 @@ private:
     std::unique_ptr<SearchNeed> need_;
     double reading_ = 60;       // tokens read per second
     double seeing_ = 0;         // seconds that the pictures took in the latest run()
+    int64_t seen_ = 0;          // how many there were
     struct Reminder { int from, to, at; };  // tokens [from, to) were repeated at `at`
     std::vector<Reminder> reminders_;
     std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
+    uint64_t eyes_mark_ = 0;                        // which file it is
     std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
-    std::vector<Sight> sights_;                     // what the model is about to read of them
-    bool see(const std::vector<int>& t, int from, int n);  // prepares the pictures that begin among these tokens; false: stopped
+    std::deque<Sight> sights_;                      // what the model is about to read of them: of the pictures in st_ that still have a `v`, in this order
+    bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;

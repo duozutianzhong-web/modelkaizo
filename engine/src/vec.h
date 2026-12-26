@@ -29,10 +29,18 @@ inline V operator-(V a, V b) { return {_mm512_sub_ps(a.v, b.v)}; }
 inline V operator*(V a, V b) { return {_mm512_mul_ps(a.v, b.v)}; }
 inline V operator/(V a, V b) { return {_mm512_div_ps(a.v, b.v)}; }
 inline V fma(V a, V b, V c) { return {_mm512_fmadd_ps(a.v, b.v, c.v)}; }
+inline V fnma(V a, V b, V c) { return {_mm512_fnmadd_ps(a.v, b.v, c.v)}; }
 inline V vmin(V a, V b) { return {_mm512_min_ps(a.v, b.v)}; }
 inline V vmax(V a, V b) { return {_mm512_max_ps(a.v, b.v)}; }
 inline V rnd(V a) { return {_mm512_roundscale_ps(a.v, 8)}; }
 inline V pow2(V p, V n) { return {_mm512_scalef_ps(p.v, n.v)}; }
+inline V sums(const V (&x)[16]) {  // x[i].sum() in place i, added up in the same order
+    __m512 a[8], b[4], c[2];
+    for (int i = 0; i < 8; i++) { const __m512 p = x[i / 4 * 8 + i % 4].v, q = x[i / 4 * 8 + i % 4 + 4].v; a[i] = _mm512_add_ps(_mm512_shuffle_f32x4(p, q, 0x44), _mm512_shuffle_f32x4(p, q, 0xEE)); }
+    for (int i = 0; i < 4; i++) b[i] = _mm512_add_ps(_mm512_shuffle_f32x4(a[i], a[i + 4], 0x88), _mm512_shuffle_f32x4(a[i], a[i + 4], 0xDD));
+    for (int i = 0; i < 2; i++) { const __m512d p = _mm512_castps_pd(b[2 * i]), q = _mm512_castps_pd(b[2 * i + 1]); c[i] = _mm512_add_ps(_mm512_castpd_ps(_mm512_unpacklo_pd(p, q)), _mm512_castpd_ps(_mm512_unpackhi_pd(p, q))); }
+    return {_mm512_add_ps(_mm512_shuffle_ps(c[0], c[1], 0x88), _mm512_shuffle_ps(c[0], c[1], 0xDD))};
+}
 #elif defined(MK_AVX2)
 struct V {
     static constexpr int W = 8;
@@ -57,12 +65,19 @@ inline V operator-(V a, V b) { return {_mm256_sub_ps(a.v, b.v)}; }
 inline V operator*(V a, V b) { return {_mm256_mul_ps(a.v, b.v)}; }
 inline V operator/(V a, V b) { return {_mm256_div_ps(a.v, b.v)}; }
 inline V fma(V a, V b, V c) { return {_mm256_fmadd_ps(a.v, b.v, c.v)}; }
+inline V fnma(V a, V b, V c) { return {_mm256_fnmadd_ps(a.v, b.v, c.v)}; }
 inline V vmin(V a, V b) { return {_mm256_min_ps(a.v, b.v)}; }
 inline V vmax(V a, V b) { return {_mm256_max_ps(a.v, b.v)}; }
 inline V rnd(V a) { return {_mm256_round_ps(a.v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC)}; }
 inline V pow2(V p, V n) {
     __m256i e = _mm256_slli_epi32(_mm256_add_epi32(_mm256_cvtps_epi32(n.v), _mm256_set1_epi32(127)), 23);
     return {_mm256_mul_ps(p.v, _mm256_castsi256_ps(e))};
+}
+inline V sums(const V (&x)[8]) {  // x[i].sum() in place i, added up in the same order
+    __m256 a[4], b[2];
+    for (int i = 0; i < 4; i++) a[i] = _mm256_add_ps(_mm256_permute2f128_ps(x[i].v, x[i + 4].v, 0x20), _mm256_permute2f128_ps(x[i].v, x[i + 4].v, 0x31));
+    for (int i = 0; i < 2; i++) { const __m256d p = _mm256_castps_pd(a[2 * i]), q = _mm256_castps_pd(a[2 * i + 1]); b[i] = _mm256_add_ps(_mm256_castpd_ps(_mm256_unpacklo_pd(p, q)), _mm256_castpd_ps(_mm256_unpackhi_pd(p, q))); }
+    return {_mm256_add_ps(_mm256_shuffle_ps(b[0], b[1], 0x88), _mm256_shuffle_ps(b[0], b[1], 0xDD))};
 }
 #else
 struct V {
@@ -83,7 +98,9 @@ MK_OP(vmin, a.v[i] < b.v[i] ? a.v[i] : b.v[i]) MK_OP(vmax, a.v[i] > b.v[i] ? a.v
 MK_OP(pow2, std::ldexp(a.v[i], (int)b.v[i]))
 #undef MK_OP
 inline V fma(V a, V b, V c) { V r; for (int i = 0; i < V::W; i++) r.v[i] = a.v[i] * b.v[i] + c.v[i]; return r; }
+inline V fnma(V a, V b, V c) { V r; for (int i = 0; i < V::W; i++) r.v[i] = c.v[i] - a.v[i] * b.v[i]; return r; }
 inline V rnd(V a) { V r; for (int i = 0; i < V::W; i++) r.v[i] = std::nearbyint(a.v[i]); return r; }
+inline V sums(const V (&x)[8]) { V r; for (int i = 0; i < V::W; i++) r.v[i] = x[i].sum(); return r; }
 #endif
 
 inline V vexp(V x) {

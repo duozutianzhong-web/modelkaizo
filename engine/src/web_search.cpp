@@ -1,5 +1,8 @@
 #include "web_search.h"
 
+#include <regex>
+#include <set>
+#include <sstream>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -145,6 +148,58 @@ bool one_word(const std::string& s) {
     }
     // Hiragana, kanji and others may be a whole sentence without any space.
     return bytes && (kind <= KATAKANA || bytes < 24);
+}
+// Full-width forms and other dashes as ASCII, without dates.
+static std::string plain_marks(const std::string& words) {
+    std::string t; for (size_t i = 0; i < words.size(); i++) {
+        const unsigned char a = words[i], b = i + 2 < words.size() ? words[i + 1] : 0, c = i + 2 < words.size() ? words[i + 2] : 0;
+        if (a == 0xEF && (b == 0xBC || b == 0xBD) && (b == 0xBC ? c >= 0x81 : c <= 0x9E && c >= 0x80)) { t += char(b == 0xBC ? c - 0x81 + 0x21 : c - 0x80 + 0x60); i += 2; }
+        else if ((a == 0xE2 && b == 0x80 && c >= 0x90 && c <= 0x95) || (a == 0xE2 && b == 0x88 && c == 0x92) || (a == 0xE3 && b == 0x83 && c == 0xBC && !t.empty() && std::isdigit((unsigned char)t.back()))) { t += '-'; i += 2; }
+        else t += char(a);
+    }
+    static const std::regex date("(^|[^0-9-])(19|20)[0-9][0-9]([-/.](0?[1-9]|1[0-2])([-/.](0?[1-9]|[12][0-9]|3[01]))?|[-/.~](19|20)[0-9][0-9])?(?![-0-9])( ?\u5e74)?"), day("(^|[^0-9-])[0-9]{1,2}\u6708( ?[0-9]{1,2}\u65e5)?|(^|[^0-9-])[0-9]{1,2}\u65e5");
+    return std::regex_replace(std::regex_replace(t, date, "$1 "), day, "$1$3 ");
+}
+static const std::regex& of_persons() {
+    static const std::regex any("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,99}\\.[A-Za-z]{2,20}|[0-9]([-().]?[0-9]){6,30}|(^|[^0-9.])[+0][0-9]?[-() ]*([0-9][-(). ]{0,3}){5,30}[0-9]|[0-9]{3} [0-9]{3} [0-9]{4}|[0-9] ?(\u4e01\u76ee|\u756a\u5730)|(^|[^0-9-])[0-9]{1,4}-[0-9]{1,4}-[0-9]{1,4}(?![0-9])"
+        "|(\u90fd|\u9053|\u5e9c|\u770c|\u5e02|\u533a|\u753a|\u6751|\u90e1)[^0-9]{0,40}[0-9]{1,4}(-|\u756a)[0-9]{1,4}|[0-9]{1,5}[A-Za-z]? ([A-Z][a-z]+ ){1,3}(Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Boulevard|Blvd)(?![a-z])|(stra\u00dfe|strasse|str\\.) ?[0-9]");
+    return any;
+}
+bool personal(const std::string& words) { return words.size() > 4000 || std::regex_search(plain_marks(words), of_persons()); }
+std::vector<std::string> personal_in(const std::string& text) {
+    std::set<std::string> r; std::istringstream lines(text); std::string l;
+    while (std::getline(lines, l)) if (l.find_first_of("0123456789@") != l.npos || l.find("\xEF\xBC") != l.npos) { const std::string t = plain_marks(l); for (std::sregex_iterator i(t.begin(), t.end(), of_persons()), end; i != end; ++i) r.insert(i->str()); }
+    return {r.begin(), r.end()};
+}
+std::string without_personal(const std::string& text) { return personal_in(text).empty() ? text : std::regex_replace(plain_marks(text), of_persons(), " "); }
+bool reveals(const std::string& words, const std::vector<std::string>& things, const std::string& spared) {
+    if (things.empty()) return false;
+    auto digit = [](unsigned char c) { return c < 0x80 && std::isdigit(c) != 0; }; auto sign = [](unsigned char c) { return c < 0x80 && std::isalnum(c) != 0; };
+    auto runs = [](const std::string& s, auto in) { std::set<std::string> r; std::string at; for (const char c : s + " ") { if (in((unsigned char)c)) at += char(std::tolower((unsigned char)c)); else if (!at.empty()) r.insert(at), at.clear(); } return r; };
+    auto only = [](const std::string& s, auto in) { std::string r; for (const char c : s) if (in((unsigned char)c)) r += char(std::tolower((unsigned char)c)); return r; };
+    const std::string w = plain_marks(words); auto have = runs(w, sign), numbers = runs(w, digit); for (auto& x : runs(plain_marks(spared), digit)) have.erase(x), numbers.erase(x);
+    const std::string joined = only(w, sign); have.insert(numbers.begin(), numbers.end());
+    return std::any_of(things.begin(), things.end(), [&](const std::string& m) {
+        const std::string all = only(m, digit), back(all.rbegin(), all.rend()); size_t n = 0; for (auto& x : numbers) if (all.find(x) != all.npos || back.find(x) != back.npos) n += x.size();
+        const size_t at = m.find('@'); const std::string name = at == m.npos ? "" : only(m.substr(0, at), sign);
+        if (n > 3 || (name.size() > 3 && joined.find(name) != joined.npos)) return true;
+        n = 0; for (auto& x : runs(m, sign)) n += have.count(x); return n > 1;
+    });
+}
+// What is written in kanji, katakana, letters and digits.
+static std::vector<std::string> nouns(const std::string& s) {
+    std::vector<std::string> r; std::string at; size_t signs = 0; auto end = [&] { if (signs > 1 && std::find(r.begin(), r.end(), at) == r.end()) r.push_back(at); at.clear(); signs = 0; };
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char b = (unsigned char)s[i]; const int n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4; uint32_t c = n == 1 ? b : b & (0x7F >> n); for (int j = 1; j < n; j++) c = c << 6 | (i + j < s.size() ? (unsigned char)s[i + j] & 0x3F : 0);
+        if (c < 0x80 ? std::isalnum((int)c) || (c == '.' && signs && i + 1 < s.size() && std::isdigit((unsigned char)s[i + 1])) : c < 0x2000 ? c >= 0xC0 : c == 0x3005 || (c >= 0x30A1 && c <= 0x30FC && c != 0x30FB) || (c >= 0x3400 && !(c >= 0xFF00 && c < 0xFF10) && !(c >= 0xFF1A && c < 0xFF21) && c != 0xFF3B)) at += s.substr(i, n), signs++; else end();
+        i += n;
+    }
+    end(); return r;
+}
+std::vector<std::string> left_out(const std::string& question, const std::string& words) {
+    auto l = nouns(question.size() > 600 ? "" : question); if (l.size() < 3) return {};
+    const std::string w = letters(words); auto held = [&](const std::string& x) { return w.find(letters(x)) != w.npos; }; if (held(l[0]) || std::count_if(l.begin(), l.end(), held) > 1) return {};
+    std::erase_if(l, held); return l;
 }
 bool copied(const std::string& words, const std::string& written) {
     constexpr size_t kLong = 72;  // 24 Japanese characters, a dozen English words

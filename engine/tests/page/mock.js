@@ -92,14 +92,20 @@ async function write(j) {
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
 let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0;
+const files = {}, taken = []; const early = []; let asked = 0;  // files: how far each is; taken: those that came with a question; early: what was to be read before one
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
   if (u == '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return r.end(fs.readFileSync(page)); }
+  if (u == '/documents.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end(fs.readFileSync(page.replace(/[^/\\]*$/, 'documents.js'))); }
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
-  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts }); }
+  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats) }); }
   if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
-  if (u == '/api/status') return j({ version: 'd2e9db3 (2026-12-26)', busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4 });
+  if (u == '/api/status') return j({ version: 'd2e9db3 (2026-12-26)', busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4 });
+  // attachments; a picture is looked at as long as somebody asks how far that is: ten questions and it is done
+  if (u == '/api/files') { const id = 'f' + ++n; files[id] = 0; const { rgb, view, text, ...f } = m; return j({ ...f, id, tokens: 100 }); }
+  if (u == '/api/early') { early.push(m); return j({ done: Math.min(1, early.filter(x => x.chat == m.chat).length / 8) }); }
+  if (u.startsWith('/api/files/')) { const id = u.slice(11); if (q.method == 'DELETE') { delete files[id]; return j({}); } asked++; return id in files ? j({ done: Math.min(1, ++files[id] / 10) }) : no(400, 'no such file'); }
   if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
   if (u == '/api/answer-now') return j({});
@@ -110,7 +116,7 @@ http.createServer(async (q, r) => {
   if (u == '/api/stop') { const x = find(m.chat); if (x && x == current) stop = true; else if (x) { waiting.splice(waiting.indexOf(x), 1); if (x.added) { chats[x.id].messages.pop(); if (!chats[x.id].messages.length) delete chats[x.id]; } x.tell({ type: 'withdrawn' }, true); } return j({}); }
   if (u.startsWith('/api/chats/')) { chats[u.slice(11)].title = m.title; return j({}); }
   if (u != '/api/send') return no(404, 'not scripted: ' + u);
-  posts++; const id = m.chat || Date.now() + '-' + ++n; if (!chats[id]) { if (m.chat && !m.new) return no(400, 'no such conversation'); chats[id] = { id, title: m.text, updated: Date.now(), messages: [] }; }
+  posts++; for (const f of m.files || []) { delete files[f]; taken.push(f); } const id = m.chat || Date.now() + '-' + ++n; if (!chats[id]) { if (m.chat && !m.new) return no(400, 'no such conversation'); chats[id] = { id, title: m.text, updated: Date.now(), messages: [] }; }
   const c = chats[id]; let at = c.messages.findLastIndex(x => x.role == 'user'), x;
   if (at >= 0 && m.key && c.messages[at].key == m.key) x = find(id); else {
     if (find(id)) return no(400, 'この会話では、まだ返事を作成中です'); if (m.again && m.text) c.messages.length = at; if (m.text) at = c.messages.push({ role: 'user', text: m.text }) - 1; c.messages[at].key = m.key; c.updated = Date.now();

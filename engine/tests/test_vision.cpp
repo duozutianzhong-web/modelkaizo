@@ -62,7 +62,7 @@ static std::vector<double> plain(const Tensors& T, const uint8_t* rgb, int cols,
 
 static int measure(char** v, int threads) {
     ThreadPool pool(threads); auto e = open_vision(v[1], pool); const int w = std::atoi(v[3]), h = std::atoi(v[4]); std::ifstream f(v[2], std::ios::binary); std::stringstream s; s << f.rdbuf(); const std::string b = s.str(); if (b.size() != size_t(w) * h * 3) { std::printf("the file does not have that size\n"); return 1; }
-    const auto t0 = std::chrono::steady_clock::now(); const Sight r = e->encode((const uint8_t*)b.data(), w, h, 0); std::printf("%d x %d vectors, %.2f s, %s\n", r.cols, r.rows, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), vision_math().name);
+    const auto t0 = std::chrono::steady_clock::now(); const Sight r = e->encode((const uint8_t*)b.data(), w, h); std::printf("%d x %d vectors, %.2f s, %s\n", r.cols, r.rows, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), vision_math().name);
     std::ofstream(v[5], std::ios::binary).write((const char*)r.v.data(), r.v.size() * 4); return 0;
 }
 
@@ -80,14 +80,20 @@ int main(int argc, char** argv) {
     {
         ThreadPool one(1), three(3); auto a = open_vision(file, one), b = open_vision(file, three);
         for (auto [w, h] : {std::pair{128, 64}, {96, 224}, {320, 320}}) {
-            std::vector<uint8_t> rgb(size_t(w) * h * 3); for (auto& x : rgb) x = (uint8_t)rng(); const Sight s = a->encode(rgb.data(), w, h, 0), t = b->encode(rgb.data(), w, h, 0); const auto want = plain(T, rgb.data(), w / P, h / P);
+            std::vector<uint8_t> rgb(size_t(w) * h * 3); for (auto& x : rgb) x = (uint8_t)rng(); const Sight s = a->encode(rgb.data(), w, h), t = b->encode(rgb.data(), w, h); const auto want = plain(T, rgb.data(), w / P, h / P);
             double most = 0, size = 0; for (size_t i = 0; i < want.size(); i++) { most = std::max(most, std::abs(want[i] - s.v[i])); size += want[i] * want[i]; }
             check(s.cols == w / 32 && s.rows == h / 32 && s.dim == O && s.v.size() == want.size() && most < 2e-4 * std::sqrt(size / want.size()), "against double precision", most); check(s.v == t.v, "same bits with other threads", 0);
         }
-        std::vector<uint8_t> even(300 * 100 * 3, 77), flat(288 * 96 * 3, 77); check(a->encode(even.data(), 300, 100, 0).v == a->encode(flat.data(), 288, 96, 0).v, "scaling keeps an even picture", 0);
+        std::vector<uint8_t> even(300 * 100 * 3, 77), flat(288 * 96 * 3, 77); check(a->encode(even.data(), 300, 100).v == a->encode(flat.data(), 288, 96).v, "scaling keeps an even picture", 0);
         bool sizes = true; for (auto [w, h] : {std::pair{1, 1}, {31, 4000}, {4000, 3000}, {100000, 10}, {10, 100000}, {8000, 8000}, {1024, 1024}, {50, 50}}) { const auto z = a->fit(w, h), again = a->fit(z.width, z.height); sizes &= z.width >= 32 && z.height >= 32 && z.width % 32 == 0 && z.height % 32 == 0 && z.tokens == z.width / 32 * (z.height / 32) && z.tokens >= 8 && z.tokens <= 4096 && again.width == z.width && again.height == z.height; if (!sizes) std::printf("%d x %d -> %d x %d\n", w, h, z.width, z.height); }
-        check(sizes, "sizes", 0); bool stopped = false; try { a->encode(flat.data(), 288, 96, 0, [] { return true; }); } catch (const std::exception&) { stopped = true; } check(stopped, "can be cancelled", 0);
-        bool refused = false; try { a->encode(flat.data(), 288, 96, 1 << 20); } catch (const std::exception&) { refused = true; } check(refused, "keeps to the memory it is given", 0);
+        check(sizes, "sizes", 0); bool stopped = false; try { a->encode(flat.data(), 288, 96, nullptr, [](double) { return true; }); } catch (const std::exception&) { stopped = true; } check(stopped, "can be cancelled", 0);
+        double last = 0; int told = 0; bool rising = true; a->encode(flat.data(), 288, 96, nullptr, [&](double x) { rising &= x >= last && x <= 1; last = x; told++; return false; }); check(rising && last == 1 && told > L, "says how far it is", last);
+        // In memory it is given: nothing that lies there matters, and nothing behind it is touched.
+        bool within = true; for (auto [w, h] : {std::pair{96, 96}, {320, 320}, {64, 640}}) {
+            std::vector<uint8_t> rgb(size_t(w) * h * 3); for (auto& x : rgb) x = (uint8_t)rng(); const size_t n = b->needs(w, h); Buffer m(n + 4096); std::memset(m.p, 0xFF, m.n);
+            within &= b->encode(rgb.data(), w, h, m.p).v == b->encode(rgb.data(), w, h).v; for (size_t i = n; i < m.n; i++) within &= m.p[i] == 0xFF;
+        }
+        check(within, "keeps to the memory it is given", 0);
     }
     std::filesystem::remove_all(dir); std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }

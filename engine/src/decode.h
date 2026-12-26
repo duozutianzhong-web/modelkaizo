@@ -3,6 +3,8 @@
 // Every token comes from the main layers' own distribution, with random numbers that depend only on the position, so guesses never change what is
 // written. How far to guess is decided from measured costs and from how often guesses of a given confidence were right.
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <functional>
 
 #include "model.h"
@@ -39,10 +41,10 @@ public:
 
 private:
     static constexpr int kBins = 12, kEchoBins = 8, kMostEcho = kUndo - 1;
-    // How often guesses of class b are right: what was seen, and `expected` with the weight of six guesses.
-    double chance(int b, double expected) const { return (right_[b] + 6 * expected) / (seen_[b] + 6); }
-    // The same for a probability of the look-ahead layer, which is too sure of likely tokens and too doubtful of the others.
-    static double expected(double p) { return 1 / (1 + 1.65 * std::pow(1 / std::clamp(p, 1e-9, 1.0) - 1, 0.6)); }
+    // How often guesses of class b are right: what was seen, and `expected` with the weight of three guesses.
+    double chance(int b, double expected) const { return (right_[b] + 3 * expected) / (seen_[b] + 3); }
+    // The same for a probability of the look-ahead layer, which is too doubtful of unlikely tokens.
+    static double expected(double p) { return std::max(std::min(p, 0.99), 1 / (1 + 1.65 * std::pow(1 / std::clamp(p, 1e-9, 1.0) - 1, 0.6))); }
     static int echo_bin(int len) { return kBins + (len < 7 ? len - 3 : len < 9 ? 4 : len < 13 ? 5 : len < 21 ? 6 : 7); }
     static int bin(double p) { return p > 0.98 ? kBins - 1 : p > 0.95 ? kBins - 2 : std::min(int(p * 10), kBins - 3); }
     double per_token() const { return tokens_ > 0 ? time_ / tokens_ : 0.1; }
