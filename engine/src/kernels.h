@@ -43,7 +43,9 @@ constexpr int kIndexHeads = 32;  // most query heads index_scan takes
 
 struct Kernels {
     const char* name;
-    bool native_books;  // reads the codebook layouts directly; otherwise experts are expanded when loaded
+    // When the experts in codebook layouts stay compact in RAM instead of being expanded when loaded: if the cache could hold less than
+    // this share of them expanded. 0: never, 1: always.
+    float compact_below;
     void (*quantize)(const float* x, int nc, int8_t* q, int8_t* qp, float* scale, int32_t* sum16);
     // out[i][r - g0*16] = row r of m times input i, for the rows of groups [g0, g1).
     void (*matmul)(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1);

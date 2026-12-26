@@ -47,7 +47,10 @@ struct V {
         __m128 a = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
         a = _mm_add_ps(a, _mm_movehl_ps(a, a)); return _mm_cvtss_f32(_mm_add_ss(a, _mm_movehdup_ps(a)));
     }
-    float hmax() const { alignas(32) float t[8]; _mm256_store_ps(t, v); float m = t[0]; for (int i = 1; i < 8; i++) m = t[i] > m ? t[i] : m; return m; }
+    float hmax() const {
+        __m128 a = _mm_max_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
+        a = _mm_max_ps(a, _mm_movehl_ps(a, a)); return _mm_cvtss_f32(_mm_max_ss(a, _mm_movehdup_ps(a)));
+    }
 };
 inline V operator+(V a, V b) { return {_mm256_add_ps(a.v, b.v)}; }
 inline V operator-(V a, V b) { return {_mm256_sub_ps(a.v, b.v)}; }

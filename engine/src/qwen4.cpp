@@ -24,19 +24,19 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
     auto& rec = d.list("attention.recurrent_layers"); auto& ratio = d.list("attention.compress_ratios");
     c.block = 0; if ((int)std::min(rec.size(), ratio.size()) < c.layers) throw std::runtime_error("unsupported model shape");
     for (int l = 0; l < c.layers; l++) { c.linear.push_back(rec[l] != 0); if (!rec[l]) c.block = (int)ratio[l]; }
-    if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32 || c.heads % 2 || c.heads > 32 || c.ix_dim != 128 || c.ix_budget < 4 || c.lin_dim % 16 || c.lin_dim > 128 || c.dim % 16 || c.top_k > c.experts
+    if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32 || c.heads % 2 || c.heads > 32 || c.ix_dim != 128 || c.ix_budget < 4 || c.lin_dim % 64 || c.lin_dim > 128 || c.dim % 16 || c.top_k > c.experts
         || c.ngram < 2 || c.ngram > 8 || c.ple_layer < 0 || c.ple_layer >= c.layers || (int)ple_mul_.size() < c.ngram || (int)std::min(ple_off_.size(), ple_size_.size()) < c.ngram_heads) throw std::runtime_error("unsupported model shape");
     if (!d.ngram.rows) throw std::runtime_error("the model lacks per_layer_token_embd.weight, which may be in a file of its own");
     for (int h = 0; h < c.ngram_heads; h++) if (ple_size_[h] < 1 || ple_off_[h] < 0 || uint64_t(ple_off_[h]) + uint64_t(ple_size_[h]) > d.ngram.rows) throw std::runtime_error("unsupported model shape");
 
-    auto planes = [&](const std::string& n) {  // [channel][4] -> four planes
-        const float* w = ws->vec(n); int ch = int(ws->vec_len(n) / 4); std::vector<float> p(size_t(ch) * 4);
+    auto planes = [&](const std::string& n) -> const float* {  // [channel][4] -> four planes, in place
+        float* p = const_cast<float*>(ws->vec(n)); const int ch = int(ws->vec_len(n) / 4); const std::vector<float> w(p, p + size_t(ch) * 4);
         for (int i = 0; i < ch; i++) for (int k = 0; k < 4; k++) p[size_t(k) * ch + i] = w[i * 4 + k];
         return p;
     };
     ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
     ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff};
-    check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
+    check_shapes(); open_weights(uint64_t(128) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
     int nl = 0, na = 0; gates_.resize(c.linear.size());
     for (int l = 0; l < (int)c.linear.size(); l++) {
         Layer y{}; const std::string b = "blk." + std::to_string(l) + ".";
@@ -170,7 +170,7 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
     const int had = int(P % kGroup), all = had + n;  // k, delta and decay rows start at the group's first token
     float *kb = scratch(S_K, size_t(all) * kh * d), *qb = scratch(S_QH, size_t(n) * kh * d), *vb = scratch(S_V, size_t(n) * val);
     float *db = scratch(S_DELTA, size_t(all) * val), *ob = scratch(S_OUT, size_t(n) * val), *lo = scratch(S_LIN, size_t(n) * val);
-    float* hist = s.conv.as<float>(); const float* w[4]; for (int k = 0; k < 4; k++) w[k] = L.conv.data() + size_t(k) * conv;
+    float* hist = s.conv.as<float>(); const float* w[4]; for (int k = 0; k < 4; k++) w[k] = L.conv + size_t(k) * conv;
     auto row = [&](int t) -> const float* { return t < 0 ? hist + size_t(3 + t) * conv : qz + size_t(t) * wide; };
     const int parts = n <= pool.size() ? 8 : 1, cw = conv / parts;  // few tokens are split by channels
     const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup;
@@ -258,8 +258,9 @@ void Qwen4::key_scores(const float* qh, const Seen* z, int a, int e, float* p, b
         for (int g = 0; g < G; g++) { K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, w.data + (w.r * 2 + g) * 256, half_to_float(w.scale[w.r * 2 + g]), cs, sn, c.rot, r); for (int h = 0; h < gq; h++) p[size_t(g * gq + h) * most + i] = r[h]; }
     }
 }
-void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {  // heads sharing one key/value head
-    const int hd = c.head_dim, g = h0 / (c.heads / c.kv_heads), most = seen_max(); const int8_t* vp[64]; float vs[64];
+void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {
+    const int hd = c.head_dim, share = c.heads / c.kv_heads, g = h0 / share, most = seen_max(); const int8_t* vp[64]; float vs[64];
+    if (const int k = share - h0 % share; k < nh) { value_mix(z, m, p, h0, k, out); return value_mix(z, m, p, h0 + k, nh - k, out); }  // one key/value head at a time
     std::memset(out + size_t(h0) * hd, 0, size_t(nh) * hd * 4);
     for (int h = h0; h < h0 + nh; h++) K.softmax(p + size_t(h) * most, m);
     for (int i = 0; i < m; i += 64) {
@@ -334,7 +335,7 @@ void Qwen4::ple(Qwen4State& st, const int* tokens, int at, int n, float* res) {
             std::memset(o, 0, D * 4); K.add_scaled(o, val + size_t(t) * D, sigmoid(g), D); K.rms_norm(o, ple_nc_ + s * D, D, c.eps, gn + size_t(i) * D);
         }
     });
-    settle_ple(st, 0); float* hist = st.ple.as<float>(); const int H = 9; const float* w[4]; for (int k = 0; k < 4; k++) w[k] = ple_conv_.data() + size_t(k) * W;
+    settle_ple(st, 0); float* hist = st.ple.as<float>(); const int H = 9; const float* w[4]; for (int k = 0; k < 4; k++) w[k] = ple_conv_ + size_t(k) * W;
     auto row = [&](int t) -> const float* { return t < 0 ? hist + size_t(H + t) * W : gn + size_t(t) * W; };
     float* cv = scratch(S_PQ, size_t(n) * W);
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
