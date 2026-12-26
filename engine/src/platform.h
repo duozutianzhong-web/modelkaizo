@@ -74,11 +74,13 @@ struct Buffer {
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
 double now_s();
+double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
 int physical_cores();
+int usable_processors();  // logical ones, as far as this program is allowed on them
 
 std::vector<std::string> utf8_args(int argc, char** argv);  // also prepares the console for UTF-8
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it

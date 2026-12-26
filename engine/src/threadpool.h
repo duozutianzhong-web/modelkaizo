@@ -30,6 +30,7 @@ public:
     explicit ThreadPool(int n, int spin = 30000);
     ~ThreadPool();
     int size() const { return n_; }
+    void resize(int n);  // while nothing runs
     // Runs f(thread_index) on every thread, including the caller.
     template <class F> void run(F&& f) {
         using Fn = std::remove_reference_t<F>;
@@ -70,7 +71,9 @@ private:
     using Raw = void (*)(void*, int);
     void dispatch(Raw fn, void* arg);
     void worker(int t);
-    int n_, spin_;
+    void start(int n);
+    void stop();
+    int n_ = 0, spin_;
     struct alignas(64) Part { std::atomic<uint64_t> at{0}; };
     std::unique_ptr<Part[]> part_;
     std::vector<std::thread> th_;

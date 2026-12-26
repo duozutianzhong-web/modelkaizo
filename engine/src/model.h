@@ -20,8 +20,8 @@ struct Options {
     std::string path;
     bool draft = true;     // use the model's own look-ahead layer to guess tokens; never changes what is written
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
-    int threads = 0;       // 0 = physical cores
-    int io_threads = 8;
+    int threads = 0;       // 0 = physical cores; see tune.h
+    int io_threads = 8;    // reads at once where the system cannot do them without threads
     int max_batch = 2048;    // tokens whose experts are loaded together
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
@@ -117,8 +117,7 @@ std::unique_ptr<Model> open_model(const Options& o);
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
 inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; }  // takes the memory now, not as the conversation grows
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
-void bench_memory();
-void bench_passes(Model& m);
+void bench_computer(const Options& o);
 void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep = false);
 
 }  // namespace mk
