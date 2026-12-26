@@ -233,22 +233,22 @@ void Transformer::latent_attention(TransformerState& s, int il, int64_t P, const
 }
 
 // Softmax attention of n tokens' queries (one per head, already scaled) over everything each of them may see.
-void Transformer::look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o) {
-    const Layer& L = L_[il]; const int H = L.heads, G = L.kv_heads, R = H / G, kd = L.key, vd = L.value; const int64_t ring = s.ring[L.from], win = window(L); const uint16_t *kr = s.k[L.from].as<uint16_t>(), *vr = latent_ ? kr : s.v[L.from].as<uint16_t>();
+void Transformer::look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o, const Adjust& adjust) {
+    const Layer& L = L_[il]; const bool nothing = L.sinks || adjust; const int H = L.heads, G = L.kv_heads, R = H / G, kd = L.key, vd = L.value; const int64_t ring = s.ring[L.from], win = window(L); const uint16_t *kr = s.k[L.from].as<uint16_t>(), *vr = latent_ ? kr : s.v[L.from].as<uint16_t>();
     // Tiles of one kv head and a few tokens. Everything is aligned to positions, so a token's result does not depend on the tile it is in.
     const int64_t most = std::min<int64_t>(P + n, win) + 32; const int tt = (int)std::clamp<int64_t>((int64_t(1) << 19) / (R * most), 1, 16), tiles = (n + tt - 1) / tt;
     const size_t per = size_t(tt) * R * (most + tt + kd + vd); float* tb = scratch(S_THREAD, per * pool.size()); std::atomic<int> next{0};
     pool.run([&](int th) {
         for (int j; (j = next.fetch_add(1)) < tiles * G;) {
             const int g = j % G, t0 = j / G * tt, t1 = std::min(n, t0 + tt), m = (t1 - t0) * R; float *qb = tb + per * th, *out = qb + size_t(m) * kd, *p = out + size_t(m) * vd;
-            const int64_t A = std::max<int64_t>(0, P + t0 - win + 1) & ~int64_t(7), E = P + t1, E8 = (E + 7) & ~int64_t(7), w = E8 - A + (L.sinks ? 8 : 0);
+            const int64_t A = std::max<int64_t>(0, P + t0 - win + 1) & ~int64_t(7), E = P + t1, E8 = (E + 7) & ~int64_t(7), w = E8 - A + (nothing ? 8 : 0);
             for (int t = t0; t < t1; t++) std::memcpy(qb + size_t(t - t0) * R * kd, q + (size_t(t) * H + size_t(g) * R) * kd, size_t(R) * kd * 4);
             for (int64_t a = A; a < E;) { const int64_t sl = a % ring, c = std::min(E - a, ring - sl); K.half_scores(qb, kd, m, kd, kr + (g * ring + sl) * kd, (int)c, p + (a - A), w); a += c; }
             for (int i = 0; i < m; i++) {
                 const int64_t t = P + t0 + i / R, lo = std::max<int64_t>(0, t - win + 1) - A, hi = t + 1 - A; float* r = p + i * w;
                 if (attn_cap_ > 0) for (int64_t u = lo; u < hi; u++) r[u] = attn_cap_ * std::tanh(r[u] / attn_cap_);
-                std::fill(r, r + lo, 0.0f); std::fill(r + hi, r + w, 0.0f); if (L.sinks) r[hi] = L.sinks[g * R + i % R];
-                K.softmax(r + lo, int(hi - lo) + (L.sinks != nullptr)); if (L.sinks) r[hi] = 0;
+                std::fill(r, r + lo, 0.0f); std::fill(r + hi, r + w, 0.0f); if (L.sinks) r[hi] = L.sinks[g * R + i % R]; else if (adjust) r[hi] = adjust(t0 + i / R, g * R + i % R, r + lo, int(hi - lo));
+                K.softmax(r + lo, int(hi - lo) + nothing); if (nothing) r[hi] = 0;
             }
             std::memset(out, 0, size_t(m) * vd * 4);
             for (int64_t a = A; a < E8; a += 8) { const uint16_t* row[8]; for (int l = 0; l < 8; l++) row[l] = vr + (g * ring + (a + l) % ring) * vd; K.half_mix(p + (a - A), w, m, row, 8, vd, out, vd); }

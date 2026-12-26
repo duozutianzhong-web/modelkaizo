@@ -112,6 +112,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
 
     const bool ahead = arch == "qwen4exp" || arch == "glm5-next";  // these make use of the extra look-ahead layers at the end
     auto extra = [&](const std::string& n) { return !ahead && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
+    auto ends = [](const std::string& n, const std::string& with) { return n.size() >= with.size() && n.compare(n.size() - with.size(), std::string::npos, with) == 0; };
     auto is_bias = [](const std::string& n) { return n.find("_exps.") != std::string::npos; };  // of experts: one row for each
     auto add_mat = [&](const std::string& name, const GTensor& t) {
         PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
@@ -132,7 +133,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
             for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
             pos += t.bytes(); continue;
         }
-        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || name.find("shortconv.conv") != std::string::npos || name.find("compressor_ape") != std::string::npos;
+        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || name.find("compressor_ape") != std::string::npos;
         if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
         add_mat(name, t);
     }

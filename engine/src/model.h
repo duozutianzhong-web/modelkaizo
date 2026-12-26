@@ -78,7 +78,7 @@ public:
 
 protected:
     explicit Model(const Options& o);
-    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1
+    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; float situ = 0, situ_up = 0; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1; situ: the activation is bounded smoothly, the factors by these
     struct Limits { float gate = 0, up = 0; };  // of the two factors in a feed-forward part, before the activation; up = 0: none
     struct MoeLayer { Limits limits, shared_limits; QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST

@@ -113,6 +113,14 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
     auto act = [&](float* g, float* u, int m, Limits l) {
         if (l.up > 0) for (int i = 0; i < m; i++) { g[i] = std::min(g[i], l.gate); u[i] = std::clamp(u[i], -l.up, l.up); }
+        if (R.situ > 0) {  // b tanh(g / b) sigmoid(g) * c tanh(u / c), where b tanh(x / b) = 2 b sigmoid(2 x / b) - b
+            float a[64], s[64], t[64];
+            for (int i = 0; i < m; i += 64) {
+                const int w = (int)align_up(std::min(64, m - i), 16); auto bounded = [&](const float* x, float b, float* to) { for (int j = 0; j < w; j++) a[j] = 2 * x[j] / b, to[j] = 2 * b; K.sigmoid_mul(to, a, w); for (int j = 0; j < w; j++) to[j] -= b; };
+                bounded(g + i, R.situ, s); K.sigmoid_mul(s, g + i, w); bounded(u + i, R.situ_up, t); for (int j = 0; j < w; j++) g[i + j] = s[j] * t[j];
+            }
+            return;
+        }
         if (R.shifted) { for (int i = 0; i < m; i++) { const float a = std::min(g[i], R.clamp), b = std::clamp(u[i], -R.clamp, R.clamp) + 1.0f; g[i] = a * b; u[i] = 1.702f * a; } K.sigmoid_mul(g, u, m); return; }
         R.clamp > 0 ? K.silu_mul_clamped(g, u, R.clamp, m) : R.gelu ? K.gelu_mul(g, u, m) : K.silu_mul(g, u, m);
     };
