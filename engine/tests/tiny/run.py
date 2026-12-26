@@ -31,6 +31,7 @@ def damaged(arch, pack, folder):  # a few wrong numbers in a model file must giv
     return line(arch, 'damaged', not wrong, wrong)
 def chat(arch, pack, folder):
     for id, text in (('0-1', '{}'), ('0-2', '{"messages":[]}')): os.makedirs(os.path.join(folder, id)); open(os.path.join(folder, id, 'chat.json'), 'w').write(text)
+    with Server(program, pack, folder + '-free', threads=2) as s: s.say(text='one two', max_tokens=5)  # without --ctx
     with Server(program, pack, folder, '--ctx', '1024', threads=2) as s:
         if s.get('/api/chats'): return line(arch, 'chat', False, 'a damaged conversation is listed')
         s.say('0-2', 'one two', max_tokens=5)

@@ -35,7 +35,7 @@ public:
     void stretch(State& s, int64_t len, uint64_t seed) override;
 
 protected:
-    explicit BlockModel(const Options& o) : Model(o) { if (opt.context > 0) opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
+    explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
     enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from
     // scores: attention scores of heads x tokens [a, e) into p[head * seen_max() + token]; mix: softmax and weighted sum for heads [h0, h0 + nh)
