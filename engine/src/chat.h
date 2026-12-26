@@ -159,6 +159,10 @@ private:
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
+    void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
+    // What the model remembers can have been damaged on disk. Then it reads the whole conversation, t, once more: who waits for an answer only waits longer.
+    // To be called where e is caught; throws it again if that has been done already for this answer, or cannot help.
+    void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
     enum : int { WEB = 1, NOTES = 2 };  // which functions it may call
     static const std::vector<Function>& functions(int which);
@@ -195,6 +199,7 @@ private:
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     TurnLog log_;
     int64_t logged_ = 0, before_ = 0, kept_ = 0;  // in tokens: the length in log_, where its latest turn begins, and up to where nothing has to be read again
+    bool again_ = false; std::string begun_;     // whether read_again() has been needed; where the beginning of the conversation was taken from
     int64_t chosen_ = 0; int unread_ = 0;         // State::choices() of the latest saved state; the last tokens in log_, which are read together with the next question
     int effort_ = -1;
     int told_ = 0;              // the day on which the model was told how to look things up; 0: not at all
@@ -210,6 +215,7 @@ private:
     std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
     uint64_t eyes_mark_ = 0;                        // which file it is
     std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
+    std::vector<ChatWriter::Picture> read_;         // those of the pictures in st_, in the same order
     std::deque<Sight> sights_;                      // what the model is about to read of them: of the pictures in st_ that still have a `v`, in this order
     bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_
