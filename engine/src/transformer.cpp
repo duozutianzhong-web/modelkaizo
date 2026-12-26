@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "state_file.h"
+
 namespace mk {
 namespace {
 constexpr int kAll = 1 << 30;  // as a pattern: if there is a window, all layers have it unless the file says otherwise
@@ -19,18 +21,16 @@ const Kind kKinds[] = {
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
 // SiLU is limited after it was applied; as it grows from there on, that is the same as limiting what goes in.
 float before_silu(float limit) { double a = limit, b = a + 1; for (int i = 0; i < 60; i++) { const double m = (a + b) / 2; (m / (1 + std::exp(-m)) < limit ? a : b) = m; } return float(a); }
-constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
-struct Put { File& f; uint64_t at = 0; void raw(const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; } template <class T> void one(const T& v) { raw(&v, sizeof v); } };
-struct Get { File& f; uint64_t at = 0; void raw(void* p, size_t n) { if (n > f.size() - at) throw std::runtime_error("saved conversation is damaged"); if (n) f.read_at(p, n, at); at += n; } template <class T> T one() { T v; raw(&v, sizeof v); return v; } };
+constexpr uint64_t kMagic = 0x3253544b4dull, kOlder = 0x3153544b4dull;  // "MKTS2", "MKTS1"
 }  // namespace
 
 const std::vector<std::string>& Transformer::architectures() { static const auto v = [] { std::vector<std::string> r; for (auto& k : kKinds) r.push_back(k.name); return r; }(); return v; }
 
 Transformer::Transformer(const Options& o) : Model(o) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); const Kind& kind = kind_of(arch); name = d.text("name").empty() ? arch : d.text("name");
-    dim_ = d.count("embedding_length"); layers_ = d.count("layers"); { const auto& h = d.ints.at("attention.head_count"); const int64_t most = h.empty() ? 0 : *std::max_element(h.begin(), h.end()); if (most < 1 || most > 1 << 16) throw std::runtime_error("unsupported model shape"); heads_ = (int)most; } latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
+    dim_ = d.count("embedding_length"); layers_ = d.count("layers"); { const auto& h = d.list("attention.head_count"); const int64_t most = h.empty() ? 0 : *std::max_element(h.begin(), h.end()); if (most < 1 || most > 1 << 16) throw std::runtime_error("unsupported model shape"); heads_ = (int)most; } latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
     const int hd_local = (int)d.i("attention.key_length_swa", hd_), turned = (int)d.i("rope.dimension_count", hd_), rot = rope_[0].dims = arch == "step35" ? turned / 2 : turned; rope_[1].dims = (int)d.i("rope.dimension_count_swa", std::min(turned, hd_local));
-    const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; const bool nemotron = arch.rfind("nemotron_h", 0) == 0, mamba = nemotron || arch == "granitehybrid"; square_ = nemotron; eps_ = (float)d.reals.at(nemotron && !d.reals.count("attention.layer_norm_rms_epsilon") ? "attention.layer_norm_epsilon" : "attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu; erf_ = arch == "spark2_5";
+    const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; const bool nemotron = arch.rfind("nemotron_h", 0) == 0, mamba = nemotron || arch == "granitehybrid"; square_ = nemotron; eps_ = (float)d.real(nemotron && !d.reals.count("attention.layer_norm_rms_epsilon") ? "attention.layer_norm_epsilon" : "attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu; erf_ = arch == "spark2_5";
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
     embed_scale_ = kind.scale_embedding ? std::sqrt((float)dim_) : (float)d.r("embedding_scale", 1); residual_scale_ = (float)d.r("residual_scale", 1); logit_scale_ = (float)d.r("logit_scale", 1); if (!muse) logit_scale_ = 1 / logit_scale_;
     attn_cap_ = (float)d.r("attn_logit_softcapping", 0); final_cap_ = (float)d.r("final_logit_softcapping", 0);
@@ -59,7 +59,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     for (int i = 0; i < rope_[1].dims / 2; i++) rope_[1].freq.push_back(std::pow(base_local, -2.0 * i / rope_[1].dims) / (arch == "gemma2" ? stretch : 1));
     const bool oss = arch == "gpt-oss", flint = arch == "flint"; if (oss || flint) rope_[1] = rope_[0];
 
-    const auto &qh = d.ints.at("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
+    const auto &qh = d.list("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.list("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
     auto by_layer = [&](const std::vector<int64_t>& v) { return v.size() == 1 || (int64_t)v.size() >= layers_; };
     if (!by_layer(qh) || !by_layer(kvh) || (pat != d.ints.end() && (!by_layer(pat->second) || (pat->second.size() == 1 && pat->second[0] < 1)))) throw std::runtime_error("unsupported model shape");
     const int remembering = layers_ - (int)std::clamp<int64_t>(d.i("attention.shared_kv_layers", 0), 0, layers_);
@@ -70,7 +70,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     reach_ = d.count("shortconv.l_cache", 1) - 1; if (reach_ > 63) throw std::runtime_error("unsupported model shape");
     for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
         Layer y{}; y.from = l; y.heads = (int)std::clamp<int64_t>(qh[qh.size() > 1 ? l : 0], 0, 1 << 16); y.kv_heads = latent_ ? 1 : (int)std::clamp<int64_t>(kvh[kvh.size() > 1 ? l : 0], 0, y.heads + 1);
-        if (nemotron && d.ints.at("feed_forward_length").at(d.ints.at("feed_forward_length").size() > 1 ? l : 0) > 0) y.sort = Layer::Nothing; else if (mamba) { if (!y.kv_heads) y.sort = Layer::Mamba, y.slot = nets++; }
+        if (nemotron && d.list("feed_forward_length").at(d.list("feed_forward_length").size() > 1 ? l : 0) > 0) y.sort = Layer::Nothing; else if (mamba) { if (!y.kv_heads) y.sort = Layer::Mamba, y.slot = nets++; }
         else if (net_.dim && (rec != d.ints.end() ? rec->second.at(l) != 0 : (l + 1) % every != 0)) y.sort = Layer::Delta, y.slot = nets++; else if (reach_ > 0 && !y.kv_heads) y.sort = Layer::Conv, y.slot = (int)pasts_.size(), pasts_.push_back({dim_, reach_});
         if (y.sort != Layer::Attention) { y.kv_heads = 0; L_.push_back(y); continue; }
         if (!y.heads || !y.kv_heads || y.heads % y.kv_heads) throw std::runtime_error("unsupported model shape");
@@ -91,7 +91,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (!y.fn && y.pan && !y.pfn) std::swap(y.fn, y.pan);  // some files call the norm before the feed-forward part that
         y.full_norm = y.qn && ws->vec_len(b + "attn_q_norm.weight") > (uint64_t)y.key;
         const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
-        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (nemotron || (mamba && !d.i("rope.scaling.finetuned", 1))) y.rotate = false; if (flint) y.rotate = d.ints.at("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
+        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (nemotron || (mamba && !d.i("rope.scaling.finetuned", 1))) y.rotate = false; if (flint) y.rotate = d.list("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
         y.lgate = M("inp_gate"); y.lproj = M("proj"); y.lpn = V("post_norm.weight"); d.check(b, {{"layer_output_scale.weight", 1}}); const float* scale = V("layer_output_scale.weight"); y.scale = scale ? *scale : 1;
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias"); y.moe.tilt = V("ffn_gate_inp.bias"); y.moe.gb = V("ffn_gate_exps.bias"); y.moe.ub = V("ffn_up_exps.bias"); y.moe.db = V("ffn_down_exps.bias");
@@ -133,7 +133,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     if (std::any_of(L_.begin(), L_.end(), [](const Layer& y) { return y.experts; })) {
         const int ne = d.count("expert_count");
         for (int l = 0; l < layers_; l++) if (L_[l].experts && (d.experts[l].part[1].rows != d.experts.back().part[1].rows || L_[l].moe.router.nr != (int)align_up(ne, kRows))) throw std::runtime_error("layers with experts of different number or size are not supported yet");
-        for (int64_t k : d.ints.at("expert_used_count")) if (k != d.i("expert_used_count")) throw std::runtime_error("layers with experts of different number or size are not supported yet");
+        for (int64_t k : d.list("expert_used_count")) if (k != d.i("expert_used_count")) throw std::runtime_error("layers with experts of different number or size are not supported yet");
         rule_ = {dim_, ne, d.count("expert_used_count"), d.experts.back().part[1].rows}; for (auto& y : L_) if (y.low.data) rule_.dim = y.high.nc - y.high.pad, rule_.router_dim = dim_; rule_.square = square_; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || arch == "step35" || nemotron || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
         if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
@@ -176,7 +176,7 @@ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
     for (auto [width, reach] : pasts_) s->conv.emplace_back(width, reach);
-    if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
+    s->slots = slots(); if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
     return s;
 }
 
@@ -395,7 +395,7 @@ void Transformer::accept(State& base, int n) {
 
 // Copies tokens [a, b) between memory and the file. Sliding-window layers only hold the latest ones.
 void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write) {
-    const int64_t slots = align_up(capacity_ + opt.max_batch, 64), len = b; Buffer buf(record_ * 64);
+    const int64_t slots = s.slots, len = b; Buffer buf(record_ * 64);
     while (a < b) {
         const int m = (int)std::min<int64_t>({b - a, 64, slots - a % slots}); if (!write) s.file.read_at(buf.p, record_ * m, uint64_t(a % slots) * record_);
         pool.split(m, [&](int t0, int t1) { for (int t = t0; t < t1; t++) {
@@ -413,24 +413,18 @@ void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write)
 void Transformer::save(State& base, const std::string& path) {
     auto& s = static_cast<TransformerState&>(base); if (!s.file.is_open()) throw std::runtime_error("this conversation has no files to be saved in");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const int64_t slots = align_up(capacity_ + opt.max_batch, 64), len = s.len();
-    if (s.before_eviction && len - slots > std::max<int64_t>(0, s.last_saves[0] - capacity_)) s.before_eviction();
-    records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len; s.last_saves[0] = s.last_saves[1]; s.last_saves[1] = len;
-    std::vector<int64_t> h{(int64_t)kMagic, (int64_t)ws->file().size(), slots, (int64_t)record_, len, (int64_t)s.meta.size()};
-    File f; f.create(path + ".tmp"); Put o{f}; o.raw(h.data(), h.size() * 8); o.raw(s.tokens.data(), s.tokens.size() * 4); o.raw(s.meta.data(), s.meta.size() * 4);
-    for (auto& l : s.lin) l.save(o, len);
-    for (auto& c : s.conv) c.save(o);
-    o.one(kMagic); f.sync(); f.close(); replace_file(path + ".tmp", path);
+    const int64_t len = s.len(); if (s.before_eviction && len > s.slots) s.before_eviction(len - s.slots + capacity_);
+    records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;
+    StateOut o(path); o.one(kMagic); o.one(ws->mark()); o.one(s.slots); o.one(record_); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); } for (auto& c : s.conv) c.file(o);
+    o.done();
 }
 void Transformer::load(State& base, const std::string& path) {
-    auto& s = static_cast<TransformerState&>(base); File f; f.open(path); Get i{f}; int64_t h[6]; i.raw(h, sizeof h);
-    if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
-    const int64_t most = int64_t(f.size() / 4); if (h[4] < 0 || h[5] < 0 || h[4] > most || h[5] > most) throw std::runtime_error("saved conversation is damaged");
-    s.tokens.resize(h[4]); s.meta.resize(h[5]); i.raw(s.tokens.data(), h[4] * 4); i.raw(s.meta.data(), h[5] * 4);
-    for (auto& l : s.lin) { l.load(i); if (l.base < 0 || l.base > h[4] / kGroup) throw std::runtime_error("saved conversation is damaged"); }
-    for (auto& c : s.conv) c.load(i);
-    if (i.one<uint64_t>() != kMagic || i.at != f.size()) throw std::runtime_error("saved conversation is damaged");
-    s.mem_len = std::min(s.len(), capacity_); s.stored = s.last_saves[0] = s.last_saves[1] = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
+    auto& s = static_cast<TransformerState&>(base); StateIn i(path, kMagic, ws->mark(), kOlder, ws->file().size()); s.slots = i.one<int64_t>();
+    if ((s.slots != slots() && s.slots != (int64_t)align_up(capacity_ + opt.max_batch, 64)) || i.one<uint64_t>() != record_) throw std::runtime_error("the conversation was saved with a different context size");
+    if (i.older) { const uint64_t n = i.one<uint64_t>(), notes = i.one<uint64_t>(); i.vec(s.tokens, n); i.vec(s.older_notes, notes); } else i.vec(s.tokens);
+    for (auto& l : s.lin) l.file(i, net_, s.len());
+    for (auto& c : s.conv) c.file(i);
+    i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
 }
 
 }  // namespace mk

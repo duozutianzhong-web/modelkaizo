@@ -137,6 +137,7 @@ std::vector<Source> look_up(std::string url) {
 uint64_t loaded_before(const Source& s, const std::string& folder) { uint64_t n = 0; for (auto& f : s.files) { const std::string p = in_folder(folder, f); n += std::min(f.size, std::max(size_of(p), size_of(p + ".part"))); } return n; }
 uint64_t space_needed(const Source& s, const std::string& folder) { return s.bytes() + s.packed + kSpare - loaded_before(s, folder) - std::min(s.packed, size_of(utf8(fs_path(folder) / fs_path(s.name() + ".mkp.part")))); }
 std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell) {
+    Working working;
     std::vector<std::string> r; uint64_t before = 0; const uint64_t all = s.bytes();
     for (auto& f : s.files) {
         r.push_back(in_folder(folder, f));
@@ -147,6 +148,7 @@ std::vector<std::string> download(const Source& s, const std::string& folder, co
 }
 
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell) {
+    Working working;
     const std::string out = packed_name(files.at(0)); double told = 0; uint64_t all = 0; for (auto& f : files) all += size_of(f);
     write_pack(files, out, (int)std::thread::hardware_concurrency(), [&](double x) { if (x < 1 && now_s() - told < 0.5) return; told = now_s(); tell({Progress::Converting, uint64_t(x * all), all, 0}); });
     if (!ours) return out;

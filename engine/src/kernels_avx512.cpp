@@ -389,10 +389,11 @@ static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g, int s,
 constexpr int kTile = 6;
 struct Run { int32_t start[kTile]; float scale[kTile], least[kTile]; };
 struct Tile { const int8_t* q[kTile]; std::vector<Run> run; };
-template <int M, int R, bool LEAST> static void apply(const Panel& P, const Tile& t, int s, __m512* sa, __m512* sm) {
+template <int M, int R, bool LEAST> static void apply(const Panel& P, const Tile& t, int s, Ahead& f, __m512* sa, __m512* sm) {
     const int8_t* q[M]; __m512 a[M], l[M]; EACH { q[i] = t.q[i] + size_t(s) * kSuper; a[i] = sa[i]; if (LEAST) l[i] = sm[i]; }
     const Run* r = &t.run[size_t(s) * (64 / R)];
     for (int b = 0; b < 64 / R; b++, r++) {
+        f.step();
         // Two sums per input, so that few inputs do not wait for the previous addition.
         I n[M], m[M]; EACH { n[i] = _mm512_set1_epi32(r->start[i]); m[i] = _mm512_setzero_si512(); }
         for (ptrdiff_t c = b * R; c < b * R + R / 2; c++) { const I x = P.w[c], y = P.w[c + R / 2]; EACH { n[i] = dot(n[i], x, q[i] + 4 * c); m[i] = dot(m[i], y, q[i] + 4 * c + 2 * R); } }
@@ -403,14 +404,14 @@ template <int M, int R, bool LEAST> static void apply(const Panel& P, const Tile
     }
     EACH { sa[i] = a[i]; if (LEAST) sm[i] = l[i]; }
 }
-template <int R, bool LEAST> static void apply_all(const Panel& P, const Tile* t, int n, int s, __m512* sa, __m512* sm) {
-    for (; n >= kTile; n -= kTile, t++, sa += kTile, sm += kTile) apply<kTile, R, LEAST>(P, *t, s, sa, sm);
+template <int R, bool LEAST> static void apply_all(const Panel& P, const Tile* t, int n, int s, Ahead f, __m512* sa, __m512* sm) {
+    for (; n >= kTile; n -= kTile, t++, sa += kTile, sm += kTile) apply<kTile, R, LEAST>(P, *t, s, f, sa, sm);
     switch (n) {
-        case 5: return apply<5, R, LEAST>(P, *t, s, sa, sm);
-        case 4: return apply<4, R, LEAST>(P, *t, s, sa, sm);
-        case 3: return apply<3, R, LEAST>(P, *t, s, sa, sm);
-        case 2: return apply<2, R, LEAST>(P, *t, s, sa, sm);
-        case 1: return apply<1, R, LEAST>(P, *t, s, sa, sm);
+        case 5: return apply<5, R, LEAST>(P, *t, s, f, sa, sm);
+        case 4: return apply<4, R, LEAST>(P, *t, s, f, sa, sm);
+        case 3: return apply<3, R, LEAST>(P, *t, s, f, sa, sm);
+        case 2: return apply<2, R, LEAST>(P, *t, s, f, sa, sm);
+        case 1: return apply<1, R, LEAST>(P, *t, s, f, sa, sm);
     }
 }
 // Floating-point weights: turned into 32 bits once for all inputs, some columns at a time. The sums are the same as in bf() and ff().
@@ -441,21 +442,22 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
 }
 static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     constexpr int kMost = 60; const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
+    static thread_local Lines lines; lines.set(L, m.nc / kSuper);
     const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
     for (int from = 0; from < n; from += kMost) {
-        const int k = std::min(kMost, n - from);
+        const int k = std::min(kMost, n - from), steps = (k + kTile - 1) / kTile * (64 / S.share);
         for (int i = 0; i < k; i++) {
             const QInput& x = in[from + i]; Tile& t = tile[i / kTile]; const int j = i % kTile; t.q[j] = S.transposed ? x.qp : x.q; if ((int)t.run.size() < runs) t.run.resize(runs);
             for (int b = 0; b < runs; b++) { const bool wide = S.share == 8; const int32_t sum = wide ? x.sum16[2 * b] + x.sum16[2 * b + 1] : x.sum16[b]; const float sc = x.scale[wide ? b : b / 2]; Run& r = t.run[b]; r.start[j] = -S.shift * sum; r.scale[j] = sc; r.least[j] = sc * float(sum); }
         }
         for (int gi = g0; gi < g1; gi++) {
-            const uint8_t* g = m.data + L.stride * gi; __m512 acc[kMost], sa[kMost], sm[kMost]; Panel P; Fetch f(g, L, m.nc / kSuper); for (int i = 0; i < k; i++) acc[i] = _mm512_setzero_ps();
+            const uint8_t* g = m.data + L.stride * gi; __m512 acc[kMost], sa[kMost], sm[kMost]; Panel P; for (int i = 0; i < k; i++) acc[i] = _mm512_setzero_ps();
             for (int s = 0; s < m.nc / kSuper; s++) {
-                f.to(s);
+                const Ahead f(lines, g, s, steps);
                 unpack(m, L, g, s, P);
-                if (plain) { apply_all<8, false>(P, tile, k, s, acc, sm); continue; }
+                if (plain) { apply_all<8, false>(P, tile, k, s, f, acc, sm); continue; }
                 for (int i = 0; i < k; i++) sa[i] = sm[i] = _mm512_setzero_ps();
-                if (S.share == 8) S.least ? apply_all<8, true>(P, tile, k, s, sa, sm) : apply_all<8, false>(P, tile, k, s, sa, sm); else S.least ? apply_all<4, true>(P, tile, k, s, sa, sm) : apply_all<4, false>(P, tile, k, s, sa, sm);
+                if (S.share == 8) S.least ? apply_all<8, true>(P, tile, k, s, f, sa, sm) : apply_all<8, false>(P, tile, k, s, f, sa, sm); else S.least ? apply_all<4, true>(P, tile, k, s, f, sa, sm) : apply_all<4, false>(P, tile, k, s, f, sa, sm);
                 __m512 d = half16(g + L.d + size_t(s) * 32); if (unit != 1.0f) d = _mm512_mul_ps(d, _mm512_set1_ps(unit));
                 for (int i = 0; i < k; i++) acc[i] = _mm512_fmadd_ps(sa[i], d, acc[i]);
                 if (S.least) { const __m512 dm = half16(g + L.dmin + size_t(s) * 32); for (int i = 0; i < k; i++) acc[i] = _mm512_fnmadd_ps(sm[i], dm, acc[i]); }

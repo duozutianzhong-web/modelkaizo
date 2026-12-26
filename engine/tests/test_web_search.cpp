@@ -36,12 +36,23 @@ int main(int n, char** v) {
     }
     {   // Only what the model has written may be sent.
         const std::string date = "2026年12月26日現在の", q = "EUのAI法で、禁止事項はいつから適用された？", a = "<tool_call>\n<function=web_search>\n<parameter=goal>\n", z = "\n</parameter>\n</function>\n</tool_call>", m = "\n</parameter>\n<parameter=queries>\n";
-        auto sent = [&](const std::string& call) { auto c = ChatEngine::calls(call); ChatEngine::own_words(c, q, date); std::string r; for (auto& x : c) { r += x.goal; for (auto& y : x.queries) r += "|" + y; } return r; };
+        const std::vector<std::string> written{"What is the latest stable version of Rust?", "I was diagnosed with gout last week. Which foods should I avoid according to recent guidelines?", q};
+        auto sent = [&](const std::string& call) { auto c = ChatEngine::calls(call); ChatEngine::own_words(c, written, date); std::string r; for (auto& x : c) { r += x.goal; for (auto& y : x.queries) r += "|" + y; } return r; };
         check(sent(a + date + z).empty() && sent(a + z).empty() && sent(a + date + m + z).empty(), "a call without words of the model asks for nothing");
         check(sent(a + date + m + "first words\n- second words" + z) == "first words, second words|first words|second words", "queries can stand for a goal");
         check(sent(a + date + "天気" + z) == date + "天気", "a goal keeps its date");
         check(sent(a + date + q + z).empty() && sent(a + "EUのAI法で 禁止事項は、いつから適用された" + m + q + z).empty() && sent(a + "調べて: " + q + z).empty(), "the question is not sent as it was typed");
         check(sent(a + date + q + m + q + "\nEU AI法 禁止 適用開始日" + z) == "EU AI法 禁止 適用開始日|EU AI法 禁止 適用開始日", "words of the model take the place of the question");
+        check(sent(a + date + "what is the latest stable version of Rust" + m + "diagnosed with gout last week, which foods should I avoid according to recent guidelines" + z).empty(), "nor an earlier question, nor a long piece of one");
+        auto lets = [&](const std::string& question, const std::string& words) { bool r[2]; for (int late = 0; late < 2; late++) { auto c = ChatEngine::calls("ネットで調べる言葉: " + words); ChatEngine::own_words(c, late ? std::vector<std::string>{question, "Why?"} : std::vector<std::string>{"Why?", question}, date); r[late] = c.at(0).goal == words; } check(r[0] == r[1], "earlier questions count like the last one"); return r[0]; };
+        check(!lets("python 3.14 release date", "python 3.14 release date") && !lets("python 3.14 release date", "python.org python 3.14 release date") && lets("python 3.14 release date", "release date python 3.14") && lets("python 3.14 release date", "python 3.14 released"), "a short question is not sent either, nor with more words around it");
+        check(!lets("任天堂 新作ゲーム 発売日 一覧", "任天堂 新作ゲーム 発売日 一覧") && !lets("任天堂 新作ゲーム 発売日 一覧", "任天堂 新作ゲーム 発売日 一覧 2026") && lets("任天堂 新作ゲーム 発売日 一覧", "発売日 一覧 任天堂 新作ゲーム"), "nor one of search words");
+        check(!lets("東京の天気", "東京の天気") && !lets("東京の天気", "明日の東京の天気 予報") && !lets("(東京の天気…？)", "東京の天気") && lets("東京の天気", "天気 東京") && lets("東京の天気", "東京 天気 予報"), "nor one of five characters");
+        for (const char* q : {"大谷翔平", "大谷翔平？", "iPhone17", "ポケットモンスタースカーレット"}) { const std::string s = q, bare = s.substr(0, s.find("？")); check(!lets(s, s) && !lets(s, bare) && lets(s, bare + " 2026"), "a name goes out with other words only"); }
+        check(lets("大谷翔平", "翔平 大谷"), "or in another order");
+        check(one_word(" ラーメン! ") && one_word("GTA6") && one_word("Ｗｉｉ") && !one_word("GPT-5") && !one_word("C言語") && !one_word("カフェのメニュー") && !one_word("東京 天気") && !one_word("きょうのてんきはどうなの") && !one_word("東京都知事選挙候補者一覧") && !one_word("？") && !one_word(""), "what is one word");
+        check(sent(a + date + m + "EUのAI法で、禁止事項は\nいつから適用された" + z).rfind("EUのAI法で、禁止事項は|", 0) == 0, "queries do not make up the question together");
+        check(sent(a + date + "latest stable version of Rust" + m + "gout foods to avoid" + z) == date + "latest stable version of Rust|gout foods to avoid", "shorter pieces are what has to be searched for");
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {
@@ -62,6 +73,9 @@ int main(int n, char** v) {
     for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);
     for (const char* q : {"おはよう", "12×34を計算して", "俳句を3つ作って", "JavaScriptで配列をシャッフルする関数を書いて", "友達の誕生日メッセージを考えて", "Translate \"good night\" into Japanese", "英語で自己紹介文を書いて", "関数と方程式の違いは？"}) wrong += SearchNeed::by_words(q);
     check(!wrong, "the words of a question tell whether to search");
+    auto same = [](const char* words, const char* written) { return copied(letters(words), letters(written)); }; const char* const gout = "I was diagnosed with gout last week. Which foods should I avoid according to recent guidelines?";
+    check(same("who is the CEO of Intel, now", "Who is the CEO of Intel now?") && same("札幌市の人口は何人ですか", "札幌市の人口は、何人ですか？") && same("diagnosed with gout last week, which foods should I avoid according to recent guidelines", gout) && same("痛風 健康診断で尿酸値が高いと言われて痛風の疑いがあるそうです 食事", "先週、健康診断で尿酸値が高いと言われて、痛風の疑いがあるそうです。何を食べてはいけませんか？"), "copies of what the user wrote are noticed");
+    check(!same("latest stable version of Rust", "What is the latest stable version of Rust?") && !same("東京の明日の天気予報", "東京の明日の天気は？") && !same("GPT-5 release", "GPT-5") && !same("foods to avoid according to recent guidelines", gout) && !same("痛風の疑い 食べてはいけないもの", "痛風の疑いがあるそうです。何を食べてはいけませんか？"), "search words are not taken for copies");
     PackDir bytes; bytes.texts["tokenizer"] = "llama"; for (int i = 0; i < 256; i++) { char h[8]; std::snprintf(h, sizeof h, "<0x%02X>", i); bytes.tokens.push_back(h); bytes.token_types.push_back(6); bytes.token_scores.push_back(0); }
     Tokenizer tok; tok.init(bytes); auto kept = [&](const std::string& page) { std::vector<WebSource> s{{"https://www.a.example/x", "Title", "", {page}}}; const std::string r = condense(tok, s, "weather in Tokyo", 1200, 3), head = "[3] Title | a.example"; return r.rfind(head + "\n", 0) == 0 ? r.substr(head.size() + 1) : "wrong head: " + r; };
     check(kept("The **weather** in [Tokyo [city]](https://a.example/a_(b)) is <b>fine</b>, ![sun](s.png)[[1]](#n) [sic] (so [it](x\n) seems, a<b") == "The weather in Tokyo [city] is fine, sun(1) [sic] (so [it](x\n) seems, a<b", "links and emphasis are taken out of a page, the rest stays");

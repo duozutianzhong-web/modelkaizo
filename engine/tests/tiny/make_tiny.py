@@ -1,9 +1,11 @@
-# Random tiny models in the shape of real architectures: make_tiny.py ARCH OUT.gguf   (needs numpy and gguf)
+# Random tiny models in the shape of real architectures: make_tiny.py ARCH OUT.gguf [FORMATS] [WIDTH]   (needs numpy and gguf)
+# FORMATS: which the matrices get in turn, like Q4_K,IQ3_S; without them all are float32. They make the model four times as wide. WIDTH: of the layers without experts.
 import sys, numpy as np
 import gguf
+from blocks import blocks, Formats
 arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7)
-if arch=='glm5-next':
-    import runpy,os; sys.argv=['glm.py',out,*sys.argv[3:]]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
+if arch in('glm5-next','qwen4exp'):
+    import runpy,os; f='make_tiny_glm5.py' if arch=='glm5-next' else 'make_tiny_qwen4.py'; sys.argv=[f]+sys.argv[2:]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),f)); sys.exit()
 ds=arch=='deepseek2'
 if arch.startswith('gemma4'):  # gemma4: heads by layer, the last layers share the memory of earlier ones, embeddings by layer; gemma4-moe: experts beside a feed-forward part
     import runpy,os; sys.argv=['gemma4.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_gemma4.py')); sys.exit()
@@ -11,11 +13,14 @@ if arch in('nemotron_h','nemotron_h_moe','granitehybrid'):
     import runpy,os; sys.argv=['mamba.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_mamba.py')); sys.exit()
 if arch.startswith('inkling2'):
     import runpy,os; sys.argv=['inkling.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_inkling.py')); sys.exit()
-D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320
+formats=Formats(sys.argv[3] if len(sys.argv)>3 else '')
+D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320; wide=4 if formats.all and not ds else 1; D*=wide; HD*=wide; FF=int(sys.argv[4]) if len(sys.argv)>4 else FF*wide
 w=gguf.GGUFWriter(out,arch); A=arch
 def u(k,v): w.add_uint32(f'{A}.{k}',v)
 def f(k,v): w.add_float32(f'{A}.{k}',v)
-def T(n,*shape,scale=1.0): w.add_tensor(n,(rng.standard_normal(shape)*scale).astype(np.float32))   # numpy order: (out, in)
+def T(n,*shape,scale=1.0):  # numpy order: (out, in)
+    if t:=formats.next(shape): w.add_tensor(n,blocks(rng,t,shape,scale),raw_dtype=t)
+    else: w.add_tensor(n,(rng.standard_normal(shape)*scale).astype(np.float32))
 def norm(n,d): w.add_tensor(n,(1+0.3*rng.standard_normal(d)).astype(np.float32))
 def bias(n,d): w.add_tensor(n,(0.2*rng.standard_normal(d)).astype(np.float32))
 bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
@@ -32,7 +37,7 @@ lfm=arch.startswith('lfm'); conv=lambda l: lfm and l%3!=1  # short convolutions 
 if lfm: w.add_array(f'{A}.attention.head_count_kv',[0 if conv(l) else G for l in range(NL)]); u('shortconv.l_cache',3)
 else: u('attention.head_count_kv',G)
 u('attention.key_length',32+16 if ds else HD); u('attention.value_length',32 if ds else HD); f('attention.layer_norm_rms_epsilon',1e-5)
-net=arch in('qwen3next','qwen35','qwen35moe'); moe=arch in('qwen3vlmoe','qwen3next','qwen35moe','deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral','gpt-oss','flint','lfm2moe','step35'); ne,nu,fx=8,3,64; SH=96 if arch in('step35','flint','qwen2moe','qwen3next','qwen35moe') else 64
+net=arch in('qwen3next','qwen35','qwen35moe'); moe=arch in('qwen3vlmoe','qwen3next','qwen35moe','deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral','gpt-oss','flint','lfm2moe','step35'); ne,nu,fx=8,3,64*wide; SH=96 if arch in('step35','flint','qwen2moe','qwen3next','qwen35moe') else 64
 u('feed_forward_length',FF if not moe or arch in('lfm2moe','flint','glm4moe','deepseek2','step35') else fx)
 HD0=HD
 if ds:

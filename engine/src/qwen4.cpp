@@ -11,7 +11,7 @@
 namespace mk {
 
 Qwen4::Qwen4(const Options& o) : BlockModel(o) {
-    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); if (opt.context <= 0) opt.context = 1048576; auto I = [&](const char* k) { return d.count(k); };
+    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); auto I = [&](const char* k) { return d.count(k); };
     c.vocab = (int)d.tokens.size(); c.dim = I("embedding_length"); c.layers = I("layers");
     c.streams = I("hyper_connection.count"); c.lowrank = I("hyper_connection.low_rank");
     c.heads = I("attention.head_count"); c.kv_heads = I("attention.head_count_kv"); c.head_dim = I("attention.key_length"); c.rot = I("rope.dimension_count") / 2;
@@ -19,13 +19,14 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
     c.lin_k_heads = I("ssm.group_count"); c.lin_v_heads = I("ssm.time_step_rank"); c.lin_dim = I("ssm.state_size"); c.lin_conv = I("ssm.conv_kernel");
     c.experts = I("expert_count"); c.top_k = I("expert_used_count"); c.ff = I("expert_feed_forward_length");
     c.ple_layer = (int)d.i("ple.layers"); c.ngram = I("ple.ngram_size"); c.ngram_heads = I("ple.heads_per_ngram") * (c.ngram - 1); c.ple_dim = d.ngram.dim * c.ngram_heads;
-    c.ple_eos = d.i("ple.eos_token_id"); c.eps = (float)d.reals.at("attention.layer_norm_rms_epsilon"); c.rope_theta = d.reals.at("rope.freq_base");
-    ple_mul_ = d.ints.at("ple.layer_multipliers"); ple_off_ = d.ints.at("ple.head_offsets"); ple_size_ = d.ints.at("ple.head_vocab_sizes");
-    auto& rec = d.ints.at("attention.recurrent_layers"); auto& ratio = d.ints.at("attention.compress_ratios");
+    c.ple_eos = d.i("ple.eos_token_id"); c.eps = (float)d.real("attention.layer_norm_rms_epsilon"); c.rope_theta = d.real("rope.freq_base");
+    ple_mul_ = d.list("ple.layer_multipliers"); ple_off_ = d.list("ple.head_offsets"); ple_size_ = d.list("ple.head_vocab_sizes");
+    auto& rec = d.list("attention.recurrent_layers"); auto& ratio = d.list("attention.compress_ratios");
     c.block = 0; if ((int)std::min(rec.size(), ratio.size()) < c.layers) throw std::runtime_error("unsupported model shape");
     for (int l = 0; l < c.layers; l++) { c.linear.push_back(rec[l] != 0); if (!rec[l]) c.block = (int)ratio[l]; }
     if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32 || c.heads % 2 || c.heads > 32 || c.ix_dim != 128 || c.ix_budget < 4 || c.lin_dim % 16 || c.lin_dim > 128 || c.dim % 16 || c.top_k > c.experts
         || c.ngram < 2 || c.ngram > 8 || c.ple_layer < 0 || c.ple_layer >= c.layers || (int)ple_mul_.size() < c.ngram || (int)std::min(ple_off_.size(), ple_size_.size()) < c.ngram_heads) throw std::runtime_error("unsupported model shape");
+    if (!d.ngram.rows) throw std::runtime_error("the model lacks per_layer_token_embd.weight, which may be in a file of its own");
     for (int h = 0; h < c.ngram_heads; h++) if (ple_size_[h] < 1 || ple_off_[h] < 0 || uint64_t(ple_off_[h]) + uint64_t(ple_size_[h]) > d.ngram.rows) throw std::runtime_error("unsupported model shape");
 
     auto planes = [&](const std::string& n) {  // [channel][4] -> four planes

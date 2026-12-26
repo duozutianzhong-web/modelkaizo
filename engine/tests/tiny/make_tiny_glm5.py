@@ -1,18 +1,21 @@
-# Random tiny GLM-5.3; called by make_tiny.py: make_tiny.py glm5-next OUT.gguf [PART]
+# Random tiny GLM-5.3; called by make_tiny.py: make_tiny.py glm5-next OUT.gguf [PART] [FORMATS]
 # PART: main = without the look-ahead layer; ahead = only that layer, with rougher tables at both ends, as published separately; no-tail = with a setting the engine refuses
 import sys, numpy as np
 import gguf
-out=sys.argv[1]; part=sys.argv[2] if len(sys.argv)>2 else ''; A='glm5-next'; rng=np.random.default_rng(5)
+from blocks import blocks, Formats
+out,*how=sys.argv[1:]; part=next((x for x in how if x in('main','ahead','no-tail')),''); A='glm5-next'; rng=np.random.default_rng(5); formats=Formats(next((x for x in how if x!=part),''))
 D,H,NL,V,LD,C,R,KM,VM,XH,XD,TOP=64,4,5,320,64,64,48,32,32,8,128,256
 W=H*LD; FF,FX,NE,NU,LEAD=128,64,8,3,1; kinds=[0,0,1,0,1,1]
 w=gguf.GGUFWriter(out,A); N=NL+(part!='main')
-def add(n,x):
+def add(n,x,t=None):
     ahead=n.startswith(f'blk.{NL}.')
     if part=='main' and ahead or part=='ahead' and not ahead and n.startswith('blk.'): return
-    if part=='ahead' and not ahead: x=np.round(x*4)/4
-    w.add_tensor(n,x.astype(np.float32))
+    if part=='ahead' and not ahead and not t: x=np.round(x*4)/4
+    w.add_tensor(n,x if t else x.astype(np.float32),raw_dtype=t)
 u=lambda k,v: w.add_uint32(f'{A}.{k}',v); f=lambda k,v: w.add_float32(f'{A}.{k}',v)
-def T(n,*sh,scale=1.0): add(n,(rng.standard_normal(sh)*scale).astype(np.float32))
+def T(n,*sh,scale=1.0):
+    if t:=None if 'conv1d' in n or 'ape' in n else formats.next(sh): add(n,blocks(rng,t,sh,scale),t)
+    else: add(n,(rng.standard_normal(sh)*scale).astype(np.float32))
 def norm(n,d): add(n,(1+0.3*rng.standard_normal(d)).astype(np.float32))
 def bias(n,d,s=0.2): add(n,(s*rng.standard_normal(d)).astype(np.float32))
 bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0

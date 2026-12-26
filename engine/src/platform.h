@@ -1,5 +1,6 @@
 // OS layer: positioned file reads (optionally bypassing the page cache), aligned memory, timing, RSS.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -13,6 +14,14 @@ namespace mk {
 inline std::filesystem::path fs_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
 inline std::string utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
 
+// Windows makes an uncached read wait for the ones before it if the file is open through the cache as well. There such a file is opened
+// uncached only: open(path, kOneWay).
+#ifdef _WIN32
+constexpr bool kOneWay = true;
+#else
+constexpr bool kOneWay = false;
+#endif
+
 class File {
 public:
     File() = default;
@@ -20,33 +29,40 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
 
-    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned.
+    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned (not on Windows, but it is faster).
     // Falls back to buffered reads where the filesystem refuses direct access.
     void open(const std::string& path, bool direct = false);
     void create(const std::string& path);   // truncates, read-write
-    void open_rw(const std::string& path);  // creates if missing, keeps contents
+    void open_rw(const std::string& path, bool direct = false);  // creates if missing, keeps contents; direct: Windows only
     void close();
     bool is_open() const;
     bool is_direct() const { return direct_; }
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
-    bool sync();  // false if the system could not write everything
+    void sync();
     const std::string& path() const { return path_; }
-#ifndef _WIN32
+#ifdef _WIN32
+    // Begins a read, the end of which the completion port reports with the address `overlapped`. False if it did not begin.
+    bool begin_read(void* dst, size_t n, uint64_t off, void* port, void* overlapped) const;
+#else
     int fd() const { return fd_; }
 #endif
 
 private:
 #ifdef _WIN32
+    size_t load(void* dst, size_t n, uint64_t off) const;  // less than n only at the end of the file
     void* h_ = nullptr;
+    mutable std::atomic<void*> port_{nullptr};  // where the ends of its reads are reported
 #else
     int fd_ = -1;
 #endif
     bool direct_ = false;
     std::string path_;
 };
-void replace_file(const std::string& from, const std::string& to);  // renames; the old `to` stays until the new one is in its place
+
+// Puts a complete, synced file in the place of another. Whenever the power fails, one of the two is there; once this returns, the new one.
+void replace_file(const std::string& from, const std::string& to);
 
 constexpr size_t kPage = 4096;
 inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
@@ -73,6 +89,17 @@ struct Buffer {
 // its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
+// To be called first of all. Windows: text on the console is UTF-8, and the program keeps its full speed when its window is hidden.
+// While a Working exists, the PC does not go to sleep for lack of input, and other programs that want the processors get them first, so
+// that the PC stays usable.
+#ifdef _WIN32
+void start_program();
+struct Working { Working(); ~Working(); };
+#else
+inline void start_program() {}
+struct Working { Working() {} };
+#endif
+
 double now_s();
 uint64_t rss_bytes();
 uint64_t peak_rss_bytes();
@@ -80,7 +107,7 @@ uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
 int physical_cores();
 
-std::vector<std::string> utf8_args(int argc, char** argv);  // also prepares the console for UTF-8
+std::vector<std::string> utf8_args(int argc, char** argv);
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
 bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
 void open_browser(const std::string& url);                  // does nothing where there is no desktop

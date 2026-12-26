@@ -1,7 +1,8 @@
 # End-to-end check without a real model: run.py PROGRAM [PART/PARTS]
-# Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
-# instruction set this machine has, each with another number of threads, and runs the engine's self-test on each and damages its files. Then chats beyond the
-# memory's capacity, with a restart and a file that was cut off, and with listeners that come and go. PART/PARTS, like 2/3: only the second third of the models.
+# Packs random tiny models, compares what they write with the tokens llama.cpp, or for qwen4exp transformers, gave for the same files
+# (expected.json), on every instruction set this machine has, each with another number of threads, and runs the engine's self-test on
+# each and damages its files. Then chats beyond the memory's capacity, with a restart and a file that was cut off, and with listeners
+# that come and go. PART/PARTS, like 2/3: only the second third of the models.
 import json, os, random, socket, struct, subprocess, sys, tempfile, threading, time
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
@@ -30,6 +31,7 @@ def damaged(arch, pack, folder):  # a few wrong numbers in a model file must giv
     return line(arch, 'damaged', not wrong, wrong)
 def chat(arch, pack, folder):
     for id, text in (('0-1', '{}'), ('0-2', '{"messages":[]}')): os.makedirs(os.path.join(folder, id)); open(os.path.join(folder, id, 'chat.json'), 'w').write(text)
+    with Server(program, pack, folder + '-free', threads=2) as s: s.say(text='one two', max_tokens=5)  # without --ctx
     with Server(program, pack, folder, '--ctx', '1024', threads=2) as s:
         if s.get('/api/chats'): return line(arch, 'chat', False, 'a damaged conversation is listed')
         s.say('0-2', 'one two', max_tokens=5)
@@ -69,6 +71,12 @@ def chat(arch, pack, folder):
         if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': return line(arch, 'chat', False, f'the last question in other words: {m}')
         s.ask('DELETE', '/api/chats/1-6')
         if os.path.exists(os.path.join(folder, '1-6')): return line(arch, 'chat', False, 'a file outlives its conversation')
+        # A state that another model has saved is of no use, even if only one bit of the weights is different.
+        gguf, other = os.path.join(folder, 'other.gguf'), os.path.join(folder, 'other.mkp'); b = bytearray(open(pack[:-4] + '.gguf', 'rb').read()); b[len(b) // 2] ^= 1; open(gguf, 'wb').write(b); run(program, 'pack', other, gguf)
+        s.end(); s.start(); few = ' '.join(f'w{k}' for k in range(30)); id = ''; read = []
+        for _ in range(5): id = s.say(id, few, max_tokens=5).id
+        for m in (pack, other): s.end(); s.how[2] = m; s.start(); read.append(s.say(id, few, max_tokens=5).done['read_tokens'])
+        if read[1] < 2 * read[0]: return line(arch, 'chat', False, f'another model goes on with a state that is not its own: {read}')
         go = lambda id, n, **q: post('send', chat=id, options={'temperature': 0, 'max_tokens': n, 'effort': 'high', 'max_thoughts': 17}, **q); last = lambda id: get(id)['messages'][-1]; go('1-7', 40, new=True, text='w1 w2'); go('1-8', 11, new=True, text='w1 w2')
         for _ in range(9):
             if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
@@ -102,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True
     for (arch, want), pack in zip(models, at_once([lambda a=a: attempt(a, 'packing', lambda: make(program, d, a, a)) for a, _ in models])):
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
         work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
-        if arch in ('glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
+        if arch in ('qwen4exp', 'glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
         if arch == 'glm5-next': work.append((arch, 'parts', lambda a=arch, p=pack: in_parts(a, p, d)))
         if arch == 'llama' and os.name != 'nt': work.append((arch, 'search', lambda a=arch, p=pack: search(a, p, os.path.join(d, 'search'))))  # Windows takes curl from its own folder only
     for r in at_once([lambda w=w: attempt(*w) for w in work]):

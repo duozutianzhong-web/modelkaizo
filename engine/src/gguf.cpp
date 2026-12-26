@@ -18,6 +18,9 @@ const char* gtype_name(uint32_t t) {
         case G_Q4_K: return "Q4_K"; case G_Q5_K: return "Q5_K"; case G_Q6_K: return "Q6_K"; case G_IQ3_XXS: return "IQ3_XXS";
         case G_Q2_K: return "Q2_K"; case G_IQ2_XXS: return "IQ2_XXS"; case G_IQ2_XS: return "IQ2_XS"; case G_IQ2_S: return "IQ2_S";
         case G_IQ3_S: return "IQ3_S"; case G_IQ4_NL: return "IQ4_NL"; case G_IQ4_XS: return "IQ4_XS";
+        case G_Q4_1: return "Q4_1"; case G_Q5_1: return "Q5_1"; case G_IQ1_S: return "IQ1_S"; case G_IQ1_M: return "IQ1_M"; case G_TQ1_0: return "TQ1_0"; case G_TQ2_0: return "TQ2_0";
+        case G_MXFP4: return "MXFP4"; case G_NVFP4: return "NVFP4"; case G_Q1_0: return "Q1_0"; case G_Q2_0: return "Q2_0"; case G_F8_E4M3: return "F8_E4M3";
+        case G_I8: return "I8"; case G_I16: return "I16"; case G_I32: return "I32"; case G_I64: return "I64"; case G_F64: return "F64";
     }
     return "?";
 }
@@ -41,6 +44,20 @@ GTypeInfo gtype_info(uint32_t t) {
         case G_IQ3_S: return {256, 110};
         case G_IQ4_NL: return {32, 18};
         case G_IQ4_XS: return {256, 136};
+        case G_Q4_1: return {32, 20};
+        case G_Q5_1: return {32, 24};
+        case G_IQ1_S: return {256, 50};
+        case G_IQ1_M: return {256, 56};
+        case G_TQ1_0: return {256, 54};
+        case G_TQ2_0: return {256, 66};
+        case G_MXFP4: return {32, 17};
+        case G_NVFP4: return {64, 36};
+        case G_Q1_0: return {128, 18};
+        case G_Q2_0: return {64, 18};
+        case G_I8: case G_F8_E4M3: return {1, 1};
+        case G_I16: return {1, 2};
+        case G_I32: return {1, 4};
+        case G_I64: case G_F64: return {1, 8};
     }
     throw std::runtime_error("unsupported tensor type " + std::to_string(t));
 }
@@ -150,9 +167,10 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             auto nd = r.get<uint32_t>();
             if (nd == 0 || nd > 4) throw std::runtime_error("bad tensor rank in GGUF header");
             for (uint32_t d = 0; d < nd; d++) t.ne.push_back(r.get<uint64_t>());
-            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>(); uint64_t weights = 1;  // each takes more than two bits
-            for (uint64_t n : t.ne) { if (!n || n > r.size * 4 / weights) throw std::runtime_error("bad dimensions of tensor " + t.name); weights *= n; }
+            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>(); uint64_t weights = 1;  // each takes more than a bit
+            for (uint64_t n : t.ne) { if (!n || n > r.size * 8 / weights) throw std::runtime_error("bad dimensions of tensor " + t.name); weights *= n; }
             if (t.ne[0] % gtype_info(t.type).block) throw std::runtime_error("bad dimensions of tensor " + t.name);
+            if (nd == 4) while (t.ne.size() > 1 && t.ne.back() == 1) t.ne.pop_back();  // some programs write four dimensions for everything
             ts.push_back(std::move(t));
         }
         uint64_t al = part.kv.count("general.alignment") ? (uint64_t)part.kv["general.alignment"].i : 32;

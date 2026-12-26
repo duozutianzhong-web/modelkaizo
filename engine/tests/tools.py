@@ -1,9 +1,20 @@
 # What the test scripts share: running the engine, a server with its conversations, and doing several things at once.
-import concurrent.futures, json, os, random, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import concurrent.futures, contextlib, json, os, random, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 _here = os.path.dirname(os.path.abspath(__file__)); isas = ('avx512', 'avxvnni', 'avx2', 'scalar')
 
+_cores = int(os.environ.get('JOBS') or os.cpu_count()); _free = _cores; _change = threading.Condition()
+@contextlib.contextmanager
+def cores(n):  # waits until so many are free: threads that have to share one make each other wait
+    global _free; n = min(n, _cores)
+    with _change: _change.wait_for(lambda: _free >= n); _free -= n
+    try: yield
+    finally:
+        with _change: _free += n; _change.notify_all()
 def run(program, *a, **env):
-    r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
+    with cores(a[a.index('--threads') + 1] if '--threads' in a else 1):
+        try: r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}, timeout=120)
+        except subprocess.TimeoutExpired as e: return 'none, it still ran after 120 s', (e.stdout or b'').decode(errors='replace')
+    return r.returncode, r.stdout + r.stderr
 def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
     gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)
     code, text = run(program, 'pack', pack, gguf)
@@ -14,12 +25,12 @@ def written(text): return next(([int(x) for x in l.split()[1:]] for l in text.sp
 
 class Checks:  # one line for each; the exit code tells whether all were right
     def __init__(s): s.bad = 0
-    def __call__(s, ok, what, detail=''): s.bad += not ok; print(f'{"ok    " if ok else "FAILED"} {what}' + ('' if ok else f': {detail}'), flush=True); return ok
+    def __call__(s, ok, what, detail=''): s.bad += not ok; print(f'{"ok    " if ok else "FAILED"} {what}' + ('\n' if ok else f': {detail}\n'), end='', flush=True); return ok  # in one piece, as several threads write
     def attempt(s, what, f):
         try: f(); s(True, what)
         except Exception as e: s(False, what, f'{type(e).__name__} {e}')
-def at_once(work, jobs=0):  # runs functions side by side and yields their results in order
-    with concurrent.futures.ThreadPoolExecutor(jobs or int(os.environ.get('JOBS') or os.cpu_count())) as p:
+def at_once(work):  # runs functions side by side and yields their results in order
+    with concurrent.futures.ThreadPoolExecutor(_cores) as p:
         for f in [p.submit(w) for w in work]: yield f.result()
 
 _given = set()

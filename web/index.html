@@ -22,8 +22,7 @@ svg{flex:none;display:block}
 /* The one instrument on this page: a row of ticks that fills up. Without a known amount a few ticks wander. */
 .gauge{display:block;height:9px;width:100px;flex:none;overflow:hidden;background:var(--line);-webkit-mask:repeating-linear-gradient(90deg,#000 0 3px,transparent 3px 5px);mask:repeating-linear-gradient(90deg,#000 0 3px,transparent 3px 5px)}
 .gauge i{display:block;height:100%;width:0;background:var(--key)}
-.gauge.any i{width:25%;animation:wander 1.8s steps(20) infinite alternate}
-@keyframes wander{to{transform:translateX(300%)}}
+.gauge.any i{width:25%}
 
 aside{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding-left:env(safe-area-inset-left)}
 aside header{padding:14px 12px 10px;display:grid;gap:12px}
@@ -131,7 +130,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 @media(min-width:761px){#shade,#menu{display:none}}
 /* Fingers need larger targets, and iPhones zoom into fields with smaller letters. */
 @media(pointer:coarse){button,.btn,.row select,.switch,.meta button,.block button,.user button,#files button,#redo button,.menu button,#machine .btn{min-height:42px}#list .more{width:44px}#list li input{font-size:16px;min-height:42px}#files button{width:42px}.row select,#find,textarea{font-size:16px}#find{min-height:42px}#list .open{padding:10px 8px;font-size:15px}summary{padding:8px 0}.cite{padding:.3em .6em}.slide input{height:42px}.from{gap:0 14px}.from a{padding:7px 0}}
-@media(prefers-reduced-motion:reduce){.gauge.any i{animation:none;width:100%;opacity:.5}}
+@media(prefers-reduced-motion:reduce){.gauge.any i{transform:none!important;width:100%;opacity:.5}}
 </style>
 </head>
 <body>
@@ -222,7 +221,7 @@ class Growing{
 
 // --- Scrolling: follows the newest text until the reader scrolls away
 const log=$("log"),below=()=>log.scrollHeight-log.scrollTop-log.clientHeight;let follow=true,was=0;
-const toEnd=()=>{follow=true;log.scrollTop=log.scrollHeight;was=log.scrollTop;$("down").hidden=true},keep=()=>{if(follow)toEnd();else $("down").hidden=below()<200};
+const toEnd=()=>{follow=true;log.scrollTop=log.scrollHeight;was=log.scrollTop;if(!$("down").hidden)$("down").hidden=true},keep=()=>{if(follow)toEnd();else $("down").hidden=below()<200};
 log.addEventListener("scroll",()=>{const t=log.scrollTop,d=below();if(t<was-1)follow=false;if(d<12)follow=true;was=t;$("down").hidden=d<200;if(first>0&&t<300)older()},{passive:true});
 $("down").onclick=toEnd;
 
@@ -235,9 +234,11 @@ function looked(e,m){const n=m.sources?.length;e.hidden=!(n||m.searches?.length|
 function named(body,text){const u=[...new Set([...text.replace(/```[\s\S]*?(```|$)|`[^`\n]*`/g,"").matchAll(/\[(\d{1,3}(?:\s*[,、]\s*\d{1,3})*)\]/g)].flatMap(m=>m[1].split(/[^\d]+/)))].filter(n=>pages[n]);if(!u.length)return;const f=el("div","from");f.append(el("span","","出典"));for(const n of u){const a=link(pages[n],"",`${n} ${host(pages[n].url)}`);f.append(a)}body.after(f)}
 const long=m=>`${count(m.thoughts)}トークン・${lasts(m.thought_seconds)}`;
 function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("details","look"),d=el("details","think"),ds=el("summary"),t=el("div"),b=el("div","body"),f=el("div","meta"),n=button("考えるのをやめて答える",()=>{const w=n.textContent,on=o=>{n.disabled=o;n.textContent=o?"考えをまとめています":w};on(true);post("/api/answer-now",{chat}).then(r=>r.ok||on(false),()=>on(false))},"now"),head=()=>ds.textContent="考えた内容"+(m.thoughts?`(${long(m)}${m.hurried?"・途中で切り上げて回答":""})`:"");e.setAttribute("aria-label","返事");n.hidden=true;head();
+ // Thoughts come into the page when someone looks at them, line by line, so that only the last line is laid out again.
+ let thought="",last=null;const pour=ds.onclick=()=>{if(thought)for(const s of thought.split(/(?<=\n)/)){if(!last||last.data.endsWith("\n"))t.appendChild(el("div")).append(last=new Text);last.appendData(s)}thought=""};
  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
-  think(x){d.hidden=false;t.append(x)},ponders(on){n.hidden=!on},anew(){t.textContent=""},body:b,foot:f,
-  finish(last){n.remove();head();if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>m.text,"コピー"));c.title="返事の全文をコピー";f.append(c)}
+  think(x){const seen=d.open||d.hidden;thought+=x;d.hidden=false;if(d.open)pour();return seen},ponders(on){if(n.hidden==on)n.hidden=!on},anew(){t.textContent=thought="";last=null},body:b,foot:f,
+  finish(last){n.remove();pour();head();if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>m.text,"コピー"));c.title="返事の全文をコピー";f.append(c)}
    if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
  d.append(ds,t);e.append(r,k,d,n,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
 const example=[["文章","納期が3日遅れることをお詫びする、取引先へのメールを書いて"],["コード","フォルダの写真を撮影日ごとに分けるPythonのプログラムを書いて"],["調べもの","日経平均の直近の終値と、動いた理由を調べて"],["説明","円安になると家計はどう変わる？ 中学生にもわかるように教えて"]];
@@ -312,17 +313,19 @@ const hint=x=>$("hint").textContent=x||(touch.matches?"":"Enterで送信、Shift
 // Which conversations are being answered. Those that were and are not any more have an answer that waits to be read.
 let writes={answering:"",waiting:[]},timer=0;const ids=k=>new Set((store.get(k)||"").split(" ").filter(Boolean)),awaited=ids("awaited"),ready=ids("ready"),remember=()=>{store.set("awaited",[...awaited].join(" "));store.set("ready",[...ready].join(" "))};
 async function watch(){clearTimeout(timer);const mine=turn,was=busy;let next=4000;
- try{const s=await get("/api/status"),on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(!busy||info.lost)machine(s);writes={answering:s.answering,waiting:s.waiting};next=on.size||s.preparing?3000:20000;
+ try{const s=await get("/api/status"),on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(!busy||info.lost)machine(s);writes={answering:s.answering,waiting:s.waiting};next=s.preparing||[...on].some(id=>!busy||id!=chat)?3000:20000;
   for(const id of awaited)if(!on.has(id)){awaited.delete(id);if(id!=chat){ready.add(id);const c=chats.find(c=>c.id==id);if(c)$("say").textContent=`「${c.title}」の返事ができました`}}for(const id of on){awaited.add(id);ready.delete(id)}remember();
   hint(s.preparing?"モデルの準備中です。送ると、そのあとに答えます。":on.size&&!on.has(chat)?"別の会話の返事を作成中です。送ると、そのあとに答えます。":"");if(before!=JSON.stringify(writes))list();
   if(on.has(chat)&&!busy&&!was&&!opening&&mine==turn)openChat(chat)  // asked in another window
  }catch{machine({lost:true})}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
 
 // --- What the model is doing
-let since=0,clock=0;const lasts=t=>{const s=Math.floor(t);return s<60?s+"秒":`${Math.floor(s/60)}分${String(s%60).padStart(2,"0")}秒`},secs=()=>$("secs").textContent=lasts((Date.now()-since)/1000);
-function detail(x){if($("detail").textContent!=x)$("detail").textContent=x}
-function doing(what,more="",part=null){if($("live").textContent!=what){$("live").textContent=what;if(what)$("say").textContent=what;const w=document.querySelector(".wait span:last-child");if(w)w.textContent=what}detail(more);for(const g of document.querySelectorAll("#gauge,.wait .gauge")){g.classList.toggle("any",part==null);g.firstElementChild.style.width=part==null?"":100*part+"%"}}
-function working(on){busy=on;document.body.classList.toggle("busy",on);waits(false);$("now").hidden=!on;$("hint").hidden=on;clearInterval(clock);if(on){since=Date.now();secs();clock=setInterval(secs,500);doing("質問を読んでいます")}}
+let since=0,clock=0;const lasts=t=>{const s=Math.floor(t);return s<60?s+"秒":`${Math.floor(s/60)}分${String(s%60).padStart(2,"0")}秒`},say=(id,x)=>{if($(id).textContent!=x)$(id).textContent=x},secs=()=>say("secs",lasts((Date.now()-since)/1000));
+let told="";function doing(what,more="",part=null){const now=what+"\n"+more+"\n"+part;if(now==told)return;told=now;if($("live").textContent!=what){$("live").textContent=what;if(what)$("say").textContent=what;const w=document.querySelector(".wait span:last-child");if(w)w.textContent=what}say("detail",more);for(const g of document.querySelectorAll("#gauge,.wait .gauge")){g.classList.toggle("any",part==null);g.firstElementChild.style=part==null?"":`width:${100*part}%`}}
+// All that moves while an answer is written moves on one beat: the ticks without a known amount, the text that has come, the seconds. Eleven
+// pictures a second instead of one for every token and every frame, and none while nobody looks, leave the processor to the model.
+let step=0;function beat(){if(document.hidden)return;const x=15*(20-Math.abs(step++%40-20));for(const g of[$("gauge"),line?.gauge])if(g?.isConnected&&g.classList.contains("any"))g.firstElementChild.style.transform=`translateX(${x}%)`;secs();line?.paint?.()}
+function working(on){busy=on;document.body.classList.toggle("busy",on);waits(false);$("now").hidden=!on;$("hint").hidden=on;clearInterval(clock);if(on){since=Date.now();clock=setInterval(beat,90);secs();doing("質問を読んでいます")}}
 function waits(on){document.body.classList.toggle("waits",on);$("go").textContent=on?"取り消す":busy?"停止":"送信"}
 let line=null,halting=false,wake=()=>{};const pause=ms=>new Promise(ok=>{const t=setTimeout(ok,ms);wake=()=>{clearTimeout(t);ok()}}),leave=()=>{if(busy){awaited.add(chat);working(false)}line?.end();line=null};
 const quit=()=>post("/api/stop",{chat}).then(r=>!away(r),()=>false),
@@ -338,8 +341,8 @@ function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?
 // `edited`: it replaces the last one, was: the messages before that.
 async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortController,left=()=>line!=me,
   me=line={end(){if(!ask)stop.abort()},drop(){if(!ask)return;ask=null;leave();awaited.delete(chat);tab.set("sending","");v.e.remove();if(m.again){show(was);return edited&&rewrite(asked)}box.lastElementChild.remove();msgs.pop();giveBack(asked);if(!msgs.length)openChat("")}};  // drop: it never got there
- halting=false;working(true);const back=async()=>{await openChat(chat,true);edited?rewrite(asked):giveBack(asked)},m={again:ask?.again||ask?.more},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();
- let due=0,fin=null,thought="",waited=false,kind="",tries=0,quiet=0,mark=null;const paint=()=>{cancelAnimationFrame(due);due=0;if(thought){v.think(thought);thought=""}if(m.text){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}keep()};
+ halting=false;working(true);const back=async()=>{await openChat(chat,true);edited?rewrite(asked):giveBack(asked)},m={again:ask?.again||ask?.more},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();me.gauge=wg;
+ let fresh=false,fin=null,thought="",waited=false,kind="",tries=0,quiet=0,mark=null;const paint=me.paint=()=>{if(!fresh)return;fresh=false;let grew=!!m.text;if(thought){grew=v.think(thought)||grew;thought=""}if(m.text){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}if(grew)keep()};
  const hear=e=>{
   if(e.type=="chat"){tries=0;tab.set("sending","");if(ask){ask=null;list();watch()}if(left())return stop.abort();if(e.at!=msgs.length-1)return fin={type:"none"};history.replaceState(null,"","#"+chat);since=Date.now()-1000*e.seconds;secs();m.think=m.text=thought="";m.sources=m.searches=m.trouble=undefined;pages={};for(const x of msgs)know(x.sources);v.anew();if(halting)quit()}
   else if(e.type=="waiting"){waited=true;waits(true);doing(e.preparing?"モデルの準備が終わるのを待っています":e.before>1?`前の${e.before}件の返事が終わるのを待っています`:"前の返事が終わるのを待っています")}
@@ -349,8 +352,8 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="search_failed"){m.trouble="検索できませんでした: "+e.message;doing("検索できませんでした","わかる範囲で答えます");v.look();keep()}
   else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);doing(`${m.sources.length}件のページを読んでいます`);v.look();keep()}
   else if(e.type=="reading"){const t=Date.now()/1e3,pace=mark&&e.done>mark.done?(e.done-mark.done)/Math.max(t-mark.t,.1):reads();mark??={done:e.done,t};doing("読んでいます",`${count(e.done)} / ${count(e.total)}トークン・あと${span((e.total-e.done)/pace)}`,e.done/e.total)}
-  else if(e.type=="think"||e.type=="text"){v.ponders(e.type=="think"&&!halting);if(e.type!=kind){kind=e.type;info.pace=""}m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");if(!due)due=requestAnimationFrame(paint)}
-  else if(e.type=="speed"){info.pace=(kind=="think"&&e.thoughts?long(e)+"・":"")+`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;detail(info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
+  else if(e.type=="think"||e.type=="text"){v.ponders(e.type=="think"&&!halting);if(e.type!=kind){kind=e.type;info.pace=""}m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");fresh=true}
+  else if(e.type=="speed"){info.pace=(kind=="think"&&e.thoughts?long(e)+"・":"")+`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;say("detail",info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
   else if(/^(done|error|withdrawn|deleted|none)$/.test(e.type))fin=e};
  while(!fin){
   try{const r=await(ask?post("/api/send",{...ask,files:ask.files?.map(f=>f.id)},stop.signal):fetch(`/api/chats/${chat}/live`,{signal:stop.signal}));

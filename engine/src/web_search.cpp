@@ -1,6 +1,7 @@
 #include "web_search.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +10,7 @@
 #include <ctime>
 #include <initializer_list>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -124,6 +126,34 @@ static void no_heads(std::string& s) {
     for (size_t i = 0, e; i < s.size(); i++) if (s[i] == '[' && (!i || s[i - 1] == '\n') && (e = s.find_first_not_of("0123456789", i + 1)) != std::string::npos && e > i + 1 && s[e] == ']') { s[i] = '('; s[e] = ')'; }
 }
 static std::string one_line(const std::string& s) { std::string r; for (char c : s) { if ((unsigned char)c < ' ') c = ' '; if (c != ' ' || (!r.empty() && r.back() != ' ')) r += c; } return r; }
+
+std::string letters(const std::string& s) {
+    static constexpr std::string_view kMarks = "。、？！「」・　，．：；（）『』【】…～〜";  // three bytes each
+    std::string r; for (size_t i = 0; i < s.size(); i++) { const unsigned char c = s[i]; if (c >= 0xe0 && kMarks.find(std::string_view(s).substr(i, 3)) != kMarks.npos) i += 2; else if (c >= 0x80 || std::isalnum(c)) r += char(std::tolower(c)); }
+    return r;
+}
+bool one_word(const std::string& s) {
+    enum { MARK, ANY, LATIN, KATAKANA, HIRAGANA, KANJI, OTHER }; int kind = ANY; size_t bytes = 0; bool ended = false;
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char b = (unsigned char)s[i]; const int n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4; uint32_t c = n == 1 ? b : b & (0x7F >> n); for (int j = 1; j < n; j++) c = c << 6 | (i + j < s.size() ? (unsigned char)s[i + j] & 0x3F : 0);
+        i += n; if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;  // full-width forms of ASCII
+        const int k = c < 0x80 ? std::isdigit((int)c) ? ANY : std::isalpha((int)c) ? LATIN : MARK : c < 0xC0 ? MARK : c < 0x600 ? LATIN : c < 0x2000 ? OTHER : c < 0x3005 ? MARK : c == 0x3005 ? KANJI : c < 0x3041 ? MARK : c < 0x3097 ? HIRAGANA
+            : c == 0x30FC ? ANY : c >= 0x30A1 && c <= 0x30FA ? KATAKANA : c < 0x3400 ? MARK : c < 0xA000 || (c >= 0xF900 && c < 0xFB00) || c >= 0x20000 ? KANJI : c < 0xE000 ? OTHER : MARK;
+        if (k == MARK) { ended = bytes; continue; }
+        if (ended || (k != ANY && kind != ANY && k != kind)) return false;
+        bytes += n; if (k != ANY) kind = k;
+    }
+    // Hiragana, kanji and others may be a whole sentence without any space.
+    return bytes && (kind <= KATAKANA || bytes < 24);
+}
+bool copied(const std::string& words, const std::string& written) {
+    constexpr size_t kLong = 72;  // 24 Japanese characters, a dozen English words
+    if (words == written) return true;
+    std::unordered_set<std::string_view> pieces; const std::string_view a = words, b = written;
+    for (size_t i = 0; i + kLong <= a.size(); i++) pieces.insert(a.substr(i, kLong));
+    if (!pieces.empty()) for (size_t i = 0; i + kLong <= b.size(); i++) if (pieces.count(b.substr(i, kLong))) return true;
+    return false;
+}
 
 namespace {
 // Kinds of figures that a text has or a question asks for.

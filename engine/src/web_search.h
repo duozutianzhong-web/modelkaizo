@@ -39,4 +39,12 @@ private:
 // Sources of which nothing is kept are removed; those without a number are numbered from `first` on. What `shown` says already is left out.
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown = "");
 
+// What of a text counts when two are compared: no spaces, no punctuation, no capitals.
+std::string letters(const std::string& s);
+// Whether a text is only one word or name, like 大谷翔平 or iPhone17: no space or mark in it, one script apart from digits.
+bool one_word(const std::string& s);
+// Whether search words repeat what the user wrote, both as letters() gives them: all of it, or a piece as long as a sentence.
+// Shorter pieces may be in both: they are what is searched for.
+bool copied(const std::string& words, const std::string& written);
+
 }  // namespace mk
