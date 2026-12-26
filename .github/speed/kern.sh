@@ -9,9 +9,8 @@ if [ "$RUNNER_OS" = Windows ]; then
   powershell -c '(Get-CimInstance Win32_Processor | Select-Object Name | Format-List | Out-String).Trim()'
   vs=$(cygpath -m "$VSINSTALLDIR")/VC/Tools/Llvm/x64/bin/clang-cl.exe; for c in clang-cl "$vs"; do echo "COMPILER $c"; "$c" --version | head -1 || true; done
   build cl cl; CXXFLAGS="-DWIN32 -EHsc" build clang "$vs"
-else lscpu | grep 'Model name'; build gcc g++; build clang clang++; fi
-python .github/speed/kern.py 3 $programs
+else lscpu | grep 'Model name'; build gcc g++; fi
 python .github/speed/bits.py ${programs//kern/modelkaizo}
 python .github/speed/make.py m.gguf
 first=$(set -- $programs; echo ${1#*=}); ${first%kern}modelkaizo pack m.mkp m.gguf | tail -1; rm m.gguf
-for isa in avx512 avxvnni avx2; do echo "SPEED for ${isa:-what the CPU can}"; MK_ISA=$isa; export MK_ISA; [ -n "$isa" ] || unset MK_ISA; python .github/speed/run.py m.mkp 6 ${programs//kern/modelkaizo} || true; done
+python .github/speed/run.py m.mkp 8 ${programs//kern/modelkaizo}
