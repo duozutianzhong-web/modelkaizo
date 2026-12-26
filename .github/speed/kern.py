@@ -1,5 +1,5 @@
 # kern.py ROUNDS NAME=PROGRAM...: what the kernels take, the programs in turn; the others as a share of the first
-import collections, os, statistics as st, subprocess, sys
+import collections, hashlib, os, statistics as st, subprocess, sys
 programs = [a.split('=', 1) for a in sys.argv[2:]]; t = collections.defaultdict(list); bits = {}
 for k in range(int(sys.argv[1])):
     for name, prog in programs[::-1] if k % 2 else programs:
@@ -16,3 +16,5 @@ for isa, what in bits:
     other = [n for n, h in bits[isa, what].items() if h != bits[isa, what][first]]
     print(f'KERN {isa:8} {what:23} {base:9.4f}', *row, *(['other bits: ' + ' '.join(other)] if other else []))
 for (isa, n), r in shares.items(): print(f'KERN {isa:8} {n:8} geometric mean {st.geometric_mean(r):.2f}')
+for isa in dict.fromkeys(i for i, _ in bits):
+    for n, _ in programs: print(f'KERN {isa:8} {n:8} all bits', hashlib.sha1(' '.join(f'{w} {h.get(n)}' for (i, w), h in sorted(bits.items()) if i == isa and not w.startswith('vision')).encode()).hexdigest()[:12])
