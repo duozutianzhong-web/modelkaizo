@@ -111,13 +111,17 @@ int main(int argc, char** argv) try {
         std::vector<int64_t> sizes; std::string z = a.s("sizes", "8192,100000,500000,1040000,1500000"); for (size_t p = 0; p < z.size();) { size_t e = z.find(',', p); if (e == std::string::npos) e = z.size(); sizes.push_back(std::atoll(z.substr(p, e - p).c_str())); p = e + 1; }
         auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
     }
+    if (cmd == "verify") {  // MODEL: whether it is still as it was written, for example after copying it
+        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo verify MODEL.mkp");
+        std::printf(verify_pack(a.pos[0]) ? "%s is as it was written\n" : "%s is complete, but has no checksums: an earlier version wrote it\n", a.pos[0].c_str()); return 0;
+    }
     if (cmd == "tokenize") {  // MODEL < text
         File f; f.open(a.pos.at(0)); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
         std::string in; char b[65536]; for (size_t n; (n = std::fread(b, 1, sizeof b, stdin)) > 0;) in.append(b, n);
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: start, pack, serve, eval, bench, selftest, tokenize");
+    throw std::runtime_error("commands: start, pack, verify, serve, eval, bench, selftest, tokenize");
 } catch (const std::exception& e) {
     const bool guided = argc < 2 || std::string(argv[1]) == "start";
     if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());

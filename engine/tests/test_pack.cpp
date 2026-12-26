@@ -49,6 +49,12 @@ int main() {
     put(part, "MKPART01" + std::string(9999, '\0')); write_pack({a}, out, 2); check("what a stopped run left is replaced", bytes_of(out) == whole && !fs::exists(fs_path(part)));
     put(part, A); refuses("another file in the way", "is not a model file", [&] { write_pack({a}, out, 2); }); check("it stays", bytes_of(part) == A); fs::remove(fs_path(part));
 
+    check("checksums", verify_pack(out)); auto changed = [&](size_t at) { std::string x = whole; x[at] ^= 4; put(in("changed.mkp"), x); }; PackDir places; { File f; f.open(out); places = read_pack_dir(f); }
+    std::vector<size_t> bytes{4096, whole.size() - 1, places.embed.off + 9, places.vecs.at("output_norm.weight").off + 9, places.experts[0].off + 39 * places.expert_size(0) + 9}; for (auto& [n, m] : places.mats) bytes.push_back(m.off + m.bytes - 1);
+    for (size_t at : bytes) { changed(at); refuses("a changed byte", "damaged", [&] { verify_pack(in("changed.mkp")); }); }
+    put(in("changed.mkp"), whole.substr(0, whole.size() - 9)); refuses("a model cut off", "incomplete", [&] { verify_pack(in("changed.mkp")); });
+    { std::string x = whole; std::fill(x.begin() + 24, x.begin() + 40, '\0'); put(in("changed.mkp"), x); check("a model without checksums", !verify_pack(in("changed.mkp"))); }
+
     // A run that fails: the old model stays and nothing else is left.
     auto kept = [&](const std::string& what) { check(what + ": the old model stays", bytes_of(out) == whole && !fs::exists(fs_path(part))); };
     {   // Many large matrices that all lie in the same place of the file. Sixteen rows are stored for the one that each has.
