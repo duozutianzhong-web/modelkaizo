@@ -1,4 +1,5 @@
-# What a person does with the archive on Windows, with its virus scanner on: download, unpack, open start.bat, chat, close the window, open it again.
+# The rehearsal of a release on Windows, with its virus scanner on. What a person does with the archive: download, unpack, open start.bat, chat,
+# close the window, open it again; then the update to the next version by the button on the page.
 name: windows-try
 on:
   push:
@@ -41,7 +42,8 @@ jobs:
       - name: the program and its archive  # as the job `archives` of build.yml packs it: the files as they are in the repository, whatever git makes of line ends here
         shell: bash
         run: |
-          engine/tests/all.sh build build
+          git tag v0.0.1  # only here: as in a release, the program gets its version from the tag and looks for newer ones
+          engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial
           mkdir -p out windows/modelkaizo; cp build/modelkaizo.exe windows/modelkaizo/
           for file in THIRD_PARTY.md start.bat; do git cat-file blob "HEAD:$file" > "windows/modelkaizo/$file"; done
           git cat-file blob HEAD:docs/はじめかた.md > windows/modelkaizo/はじめかた.txt
@@ -56,7 +58,7 @@ jobs:
           Get-MpComputerStatus | Select-Object AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureLastUpdated | Format-List
           "Defender's real-time protection is $(if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'ON' } else { 'OFF: this run says nothing about it' })"
       - name: install
-        run: python engine/tests/start/install.py out
+        run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
       - name: what Defender found
         if: always()
         run: |
