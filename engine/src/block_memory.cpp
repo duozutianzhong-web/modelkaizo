@@ -19,7 +19,8 @@ bool BlockState::sound() const {
 }
 
 uint64_t BlockModel::block_bytes(int layers) const {
-    const uint64_t blocks = align_up(opt.context, 64) / 4; return blocks * layers * (32 + ix_.dim + 4) + std::min<uint64_t>(opt.kv_ram, blocks * layers * KvStore::kBlock);
+    // By layer and block: the scales, the key and its scale, where the block is in RAM. By block: its places in the lists of BlockState.
+    const uint64_t blocks = align_up(opt.context, 64) / 4; return blocks * (layers * (32 + ix_.dim + 4 + 4) + 5 * 4) + std::min<uint64_t>(opt.kv_ram, blocks * layers * KvStore::kBlock);
 }
 void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_path) const {
     s.key = ix_.dim; s.capacity = align_up(opt.context, 64); const size_t blocks = s.capacity / 4;
