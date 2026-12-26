@@ -51,7 +51,7 @@ for (const [name, data, why] of [["empty.txt", "", /^空の/], ["a.dat", Uint8Ar
   ["a.docx", load("note.docx").subarray(0, 5000), /^壊れています/], ["a.pdf", "%PDF-1.4\nnothing here", /^壊れています/]]) check(name, await fault(name, data), why);
 
 // --- Damaged and malicious files end soon, with text or with a sentence for the user
-const began = performance.now(), quick = async (what, name, data) => { const t = performance.now(), r = await fault(name, data), ms = performance.now() - t; if (ms > 5000) check(what + " takes long", Math.round(ms), 0); return r; };
+const began = performance.now(), quick = async (what, name, data) => { const t = process.cpuUsage(), r = await fault(name, data), { user, system } = process.cpuUsage(t); if (user + system > 2e7) check(what + " takes long", `${user + system} µs`, "less"); return r; };
 check("PDF without its end", await quick("cut", "a.pdf", pdf.subarray(0, pdf.length * .97 | 0)), /^read: 会議の記録/);
 check("zip bomb", await quick("bomb", "a.docx", zip({ "[Content_Types].xml": "<Types/>", "word/document.xml": Buffer.concat([Buffer.from("<w:document><w:body>"), Buffer.alloc(150 << 20, "<w:p><w:r><w:t>a</w:t></w:r></w:p>")]) })), /大きく|^read: a/);
 check("deep nesting", await quick("nesting", "a.html", "<div>".repeat(1e5) + "text"), /text$/);

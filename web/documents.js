@@ -264,7 +264,7 @@ async function office(z, progress) {
   const kind = z.parts.has("mimetype") ? latin(await z.get("mimetype")).trim() : "";
   if (kind.includes("epub") || z.parts.has("META-INF/container.xml")) return epub(z, progress);
   if (kind.includes("opendocument")) return odf(z);
-  const main = (await relations(z, "")).type("officeDocument")[0] ?? z.names(/^(word\/document|xl\/workbook|ppt\/presentation)\d*\.xml$/)[0] ?? "";
+  const main = [...(await relations(z, "")).type("officeDocument"), ...z.names(/^(word\/document|xl\/workbook|ppt\/presentation)\d*\.xml$/)].find(n => z.parts.has(n)) ?? "";
   if (/\.bin$/.test(main)) fail(".xlsb形式です。Excelで.xlsxとして保存し直すと読めます。");
   const type = /wordprocessingml|\/word\//.test("/" + main) ? word : /\/xl\//.test("/" + main) ? excel : /\/ppt\//.test("/" + main) ? slides : null;
   if (type && z.parts.has(main)) return type(z, main, progress);
@@ -495,7 +495,7 @@ async function excel(z, main, progress) {
 
 // --- PowerPoint: the title first, the rest from top to bottom
 async function slides(z, main, progress) {
-  const show = await z.xml(main), rel = await relations(z, main), out = [], list = [...show.all("sldId")].map(s => rel.id(s.a["r:id"])).filter(x => x);
+  const show = await z.xml(main), rel = await relations(z, main), out = [], list = [...show.all("sldId")].map(s => rel.id(s.a["r:id"])).filter(x => x); if (!list.length) list.push(...z.names(/^ppt\/slides\/slide\d+\.xml$/));
   const para = p => { let s = ""; for (const k of p.c) s += k.n == "r" || k.n == "fld" ? k.kid("t")?.text ?? "" : k.n == "br" ? "\n" : k.n == "AlternateContent" || k.n == "m" ? math(k.kid("Choice") ?? k) : ""; const l = +(p.kid("pPr")?.a.lvl ?? 0); return s.trim() && (l ? "  ".repeat(l) + "- " : "") + s.trim(); };
   const body = b => b.kids("p").map(para).filter(x => x).join("\n");
   const shapes = async (tree, r) => {
@@ -800,7 +800,7 @@ class Pdf {
     for (let i = 0; i < f.length && i < 8; i++) {
       const p = this.get(ps[i]) ?? {}, n = this.get(f[i]);
       if (n == "FlateDecode" || n == "Fl") b = predict(inflate(b, max), p, this); else if (n == "LZWDecode" || n == "LZW") b = predict(lzw(b, this.get(p.EarlyChange) ?? 1, max), p, this);
-      else if (n == "ASCII85Decode" || n == "A85") b = ascii85(b); else if (n == "ASCIIHexDecode" || n == "AHx") b = hexed(b); else if (n == "RunLengthDecode" || n == "RL") b = runs(b, max); else if (n == "Crypt") continue; else return new Uint8Array(0);  // a picture
+      else if (n == "ASCII85Decode" || n == "A85") b = ascii85(b, max); else if (n == "ASCIIHexDecode" || n == "AHx") b = hexed(b); else if (n == "RunLengthDecode" || n == "RL") b = runs(b, max); else if (n == "Crypt") continue; else return new Uint8Array(0);  // a picture
     }
     this.left -= b.length; return b;
   }
@@ -838,8 +838,10 @@ class Pdf {
 const join = (...a) => { const out = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a) out.set(x, p), p += x.length; return out; };
 const unpad = b => { const n = b[b.length - 1]; return n > 0 && n < 17 ? b.subarray(0, b.length - n) : b; };
 const hexed = b => { const out = new Uint8Array(b.length + 1 >> 1); let n = 0, h = -1; for (const c of b) { if (c == 62) break; const v = hexa(c); if (v < 0) continue; if (h < 0) h = v; else out[n++] = h << 4 | v, h = -1; } if (h >= 0) out[n++] = h << 4; return out.subarray(0, n); };
-const ascii85 = b => { const out = new Uint8Array(b.length * 4 + 4); let n = 0, v = 0, k = 0; for (let i = b[0] == 60 && b[1] == 126 ? 2 : 0; i < b.length; i++) { const c = b[i]; if (c == 126) break; if (c == 122 && !k) { n += 4; continue; } if (c < 33 || c > 117) continue; v = v * 85 + c - 33; if (++k == 5) { out[n++] = v >>> 24; out[n++] = v >>> 16; out[n++] = v >>> 8; out[n++] = v; v = k = 0; } } if (k > 1) { for (let i = k; i < 5; i++) v = v * 85 + 84; for (let i = 1; i < k; i++) out[n++] = Math.floor(v / 2 ** (32 - 8 * i)); } return out.subarray(0, n); };
-const runs = (b, max) => { const out = []; for (let i = 0; i < b.length && out.length < max;) { const n = b[i++]; if (n == 128) break; if (n < 128) { for (let k = 0; k <= n && i < b.length; k++) out.push(b[i++]); } else { const c = b[i++]; for (let k = 257 - n; k--;) out.push(c); } } return Uint8Array.from(out); };
+const ascii85 = (b, max) => { const out = new Uint8Array(Math.min(max, b.length * 4) + 4); let n = 0, v = 0, k = 0; for (let i = b[0] == 60 && b[1] == 126 ? 2 : 0; i < b.length && n < max; i++) { const c = b[i]; if (c == 126) break; if (c == 122 && !k) { n += 4; continue; } if (c < 33 || c > 117) continue; v = v * 85 + c - 33; if (++k == 5) { out[n++] = v >>> 24; out[n++] = v >>> 16; out[n++] = v >>> 8; out[n++] = v; v = k = 0; } } if (k > 1) { for (let i = k; i < 5; i++) v = v * 85 + 84; for (let i = 1; i < k; i++) out[n++] = Math.floor(v / 2 ** (32 - 8 * i)); } return out.subarray(0, n); };
+const runs = (b, max) => {
+  let out = null; for (;;) { let n = 0; for (let i = 0; i < b.length && n < max;) { const c = b[i++]; if (c == 128) break; const k = Math.min(max - n, c < 128 ? Math.min(c + 1, b.length - i) : 257 - c); if (c < 128) out?.set(b.subarray(i, i + k), n), i += c + 1; else out?.fill(b[i], n, n + k), i++; n += k; } if (out) return out; out = new Uint8Array(n); }
+};
 function lzw(b, early, max) {
   let out = new Uint8Array(Math.min(max, b.length * 6 + 1024)), n = 0, size = 9, next = 258, hold = 0, have = 0, old = -1; const from = new Uint32Array(4097), len = new Uint16Array(4097);
   for (let i = 0; i <= b.length;) {
@@ -958,13 +960,13 @@ const step = (v, k) => typeof v == "number" ? v + k : !k || !v ? v : v.length > 
 // What the font program itself says about its glyphs, when the file does not
 const be16 = (b, p) => b[p] << 8 | b[p + 1], be32 = (b, p) => (b[p] << 24 | b[p + 1] << 16 | b[p + 2] << 8 | b[p + 3]) >>> 0;
 function trueType(b) {
-  const t = {}, r = { maps: [], name: null }; if (be32(b, 0) == 0x74746366) b = b.subarray(be32(b, 12)); const n = be16(b, 4); for (let i = 0; i < n && i < 64; i++) { const p = 12 + i * 16; t[latin(b.subarray(p, p + 4))] = b.subarray(be32(b, p + 8), be32(b, p + 8) + be32(b, p + 12)); }
+  const t = {}, r = { maps: [], name: null }; let left = 4e5; if (be32(b, 0) == 0x74746366) b = b.subarray(be32(b, 12)); const n = be16(b, 4); for (let i = 0; i < n && i < 64; i++) { const p = 12 + i * 16; t[latin(b.subarray(p, p + 4))] = b.subarray(be32(b, p + 8), be32(b, p + 8) + be32(b, p + 12)); }
   if (t["CFF "]) return cff(t["CFF "]);
   const c = t.cmap; if (c) for (let i = 0, k = be16(c, 2); i < k && i < 32; i++) {
     const s = c.subarray(be32(c, 8 + i * 8)), f = be16(s, 0), m = new Map;
     if (f == 0) for (let j = 0; j < 256; j++) m.set(j, s[6 + j]); else if (f == 6) for (let j = 0, a = be16(s, 6), z = be16(s, 8); j < z && 11 + j * 2 < s.length; j++) m.set(a + j, be16(s, 10 + j * 2));
-    else if (f == 4) { const q = be16(s, 6); for (let j = 0; j < q; j += 2) { const z = be16(s, 14 + j), a = be16(s, 16 + q + j), d = be16(s, 16 + q * 2 + j), at = 16 + q * 3 + j, o = be16(s, at); if (at + 2 > s.length) break; for (let x = a; x <= z && x < 0xffff; x++) { const g = o ? be16(s, at + o + (x - a) * 2) : x; if (g && (!o || at + o + (x - a) * 2 + 1 < s.length)) m.set(x, g + d & 0xffff); } } }
-    else if (f == 12) for (let j = 0, z = Math.min(be32(s, 12), s.length / 12); j < z; j++) { const a = be32(s, 16 + j * 12), e = be32(s, 20 + j * 12), g = be32(s, 24 + j * 12); for (let x = a; x <= e && x < a + 65536; x++) m.set(x, g + x - a); }
+    else if (f == 4) { const q = be16(s, 6); for (let j = 0; j < q; j += 2) { const z = be16(s, 14 + j), a = be16(s, 16 + q + j), d = be16(s, 16 + q * 2 + j), at = 16 + q * 3 + j, o = be16(s, at); if (at + 2 > s.length) break; for (let x = a; x <= z && x < 0xffff && left-- > 0; x++) { const g = o ? be16(s, at + o + (x - a) * 2) : x; if (g && (!o || at + o + (x - a) * 2 + 1 < s.length)) m.set(x, g + d & 0xffff); } } }
+    else if (f == 12) for (let j = 0, z = Math.min(be32(s, 12), s.length / 12); j < z; j++) { const a = be32(s, 16 + j * 12), e = be32(s, 20 + j * 12), g = be32(s, 24 + j * 12); for (let x = a; x <= e && x < 0x110000 && left-- > 0; x++) m.set(x, g + x - a); }
     r.maps.push({ p: be16(c, 4 + i * 8), e: be16(c, 6 + i * 8), m });
   }
   const p = t.post; if (p && be32(p, 0) == 0x20000) { const k = be16(p, 32), s = []; for (let q = 34 + k * 2; q < p.length; q += p[q] + 1) s.push(latin(p.subarray(q + 1, q + 1 + p[q]))); r.name = g => { const i = g < k ? be16(p, 34 + g * 2) : 0; return i > 257 ? s[i - 258] : null; }; }
