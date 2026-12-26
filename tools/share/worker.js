@@ -87,7 +87,7 @@ export class Relay extends DurableObject {
     return gone;
   }
   async end(o, whole) {
-    if (!this.open.delete(o.id)) return; this.todo = this.todo.filter(q => q.id != o.id || q.method != "GET"); o.head(null);
+    if (!this.open.delete(o.id)) return; this.todo = this.todo.filter(q => q.id != o.id || q.method != "GET" && q.path != "/api/files"); o.head(null);  // what somebody decided is done even if the page has left
     if (!whole) await pause(500);  // an error overtakes what has not been sent yet
     try { if (whole) o.out.close(); else o.out.error(Error("the answer broke off")); } catch {}  // the page has gone
   }
