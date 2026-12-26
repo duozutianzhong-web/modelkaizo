@@ -7,7 +7,8 @@ namespace mk {
 
 // "調べて", "look it up": the user orders a search, also when a story or another text is to come of it. Not for his own files and programs.
 bool wants_search(const std::string& question);
-// The one page of the web whose address stands in a question. Empty if there are more, or if it is part of a program.
+// The one page of the web whose address stands in a question. Empty if there are more, or if it is part of a program. Only to see that there
+// is one: it is the user's text and is not sent.
 std::string address(const std::string& question);
 
 // The persons, works or things a question lists: A、B、CとD, "A, B and C", or one in a line. None if there are not two of them, or if it is

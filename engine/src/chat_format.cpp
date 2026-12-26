@@ -299,10 +299,6 @@ Pieces ChatFormat::call(const std::string& name, int number, const std::string& 
     else append(p, {{true, key_a}, {false, key}, {true, key_b}, {false, value}});
     return p;
 }
-Pieces ChatFormat::next(const std::string& key, const std::string& value) const {
-    if (key_a.empty()) { std::string s = Json(value).dump(); s.pop_back(); return {{true, "\", \"" + key + "\": "}, {false, s}}; }
-    return {{true, value_b + key_a}, {false, key}, {true, key_b}, {false, value}};
-}
 Pieces ChatFormat::result(const std::string& text, const Call& c, int number) const {
     if (list_at == NOWHERE) return question(text, true, false);
     Pieces p; const std::map<char, std::string> v{{'n', c.name}, {'i', c.id.empty() ? number_of(number, digits) : c.id}};

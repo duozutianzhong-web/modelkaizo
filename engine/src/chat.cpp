@@ -979,10 +979,10 @@ Json ChatEngine::answer(Answer& a) {
         auto add_call = [&](bool mark, const std::string& s) { asking = true; asked += s; if (!call.empty() && call.back().first == mark) call.back().second += s; else call.push_back({mark, s}); };
         for (auto& [mark, s] : begin) add_call(mark, s);
         if (!round && ask_first) {
-            // An address in the question is opened. With several the model chooses the function.
+            // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
             std::vector<int> before; if (!opened) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }
-            const std::string page = tools ? address(text) : ""; const bool need = pending_.empty() && !stop_ && (!page.empty() || wants_search(text) || (*need_)(*st_, before, text)), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
-            if (need) { for (auto& [mark, s] : !page.empty() ? fmt_.call("open_page", number, "page", page) : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!page.empty()) for (auto& [mark, s] : fmt_.next("goal", "")) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (!opened) x.add(fmt_.answer(think));
+            const bool page = tools && !address(text).empty(), need = pending_.empty() && !stop_ && (page || wants_search(text) || (*need_)(*st_, before, text)), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
+            if (need) { for (auto& [mark, s] : page ? fmt_.call("open_page", number, "page", "") : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (!opened) x.add(fmt_.answer(think));
             x.flush(); if (!pending_.empty()) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
         }
         read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / (took - seeing_) - reading_);
