@@ -1,9 +1,9 @@
 # The same model must write the same tokens however it is computed: sweep.py PROGRAM
 # Tiny models in the weight formats of real ones run with every instruction set of this machine and changing numbers of threads, batch
-# sizes, RAM budgets and ways of guessing. Every two settings occur together at least once; more threads than this machine may have
-# cores occur once for each model, as that takes long. With one instruction set the logits must be the same to the last bit. Between two
-# of them they may differ a little, as they add in another order; that is compared with float32 weights only, since for the other
-# formats inputs are rounded to 8 bits, where the smallest difference can become a whole step.
+# sizes, RAM budgets and ways of guessing. Every two settings occur together at least once, but as many threads as there may be cores
+# and more than that only once for each model, as that takes long. With one instruction set the logits must be the same to the last bit.
+# Between two of them they may differ a little, as they add in another order; that is compared with float32 weights only, since for the
+# other formats inputs are rounded to 8 bits, where the smallest difference can become a whole step.
 import itertools, json, os, sys, tempfile, numpy as np
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     for name, (pack, budget, firsts) in zip(models, at_once([lambda n=n: prepare(n) for n in models])):
         broken = [one[1] for one in firsts.values() if one[0] or not one[2] or not one[3]]; check(not broken, name + ' runs', '\n'.join(broken))
         if broken: continue
-        for row in [*pairs([here_isas, (1, 2, 3, 4), (256, 1, 3, 16, 100), ('least', 'little', 'enough'), list(guessing)]), (here_isas[0], 7, 16, 'little', 'as usual')]: work.append((name, pack, firsts[row[0]], (*row[:3], {'least': budget[row[0]], 'little': budget[row[0]] + 0.3 * os.path.getsize(pack) / 1e6, 'enough': 1000}[row[3]], row[4])))
+        for row in [*pairs([here_isas, (1, 2, 3), (256, 1, 3, 16, 100), ('least', 'little', 'enough'), list(guessing)]), (here_isas[0], 4, 100, 'least', 'always'), (here_isas[0], 7, 16, 'little', 'as usual')]: work.append((name, pack, firsts[row[0]], (*row[:3], {'least': budget[row[0]], 'little': budget[row[0]] + 0.3 * os.path.getsize(pack) / 1e6, 'enough': 1000}[row[3]], row[4])))
     for (name, pack, first, row), r in zip(work, at_once([lambda w=w: go(w[1], *w[3]) for w in work])):
         ok = r[0] == 0 and r[2:] == first[2:]; what = '{}: {}, {} threads, batches of {}, {:.1f} MB, guessing {}'.format(name, *row)
         if not ok: check(False, what, r[1] if r[0] or r[2] != first[2] else 'the logits differ')
