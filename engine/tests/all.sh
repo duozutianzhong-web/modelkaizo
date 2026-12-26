@@ -35,7 +35,7 @@ aside modules modules; alone build compile; finish || exit 1
 "$python" -c 'import numpy, gguf' 2> /dev/null || python=$ours
 bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkaizo; [ -f "$program.exe" ] && program=$program.exe
 alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program" $(part models); alone server "$python" "$here/server.py" "$program"
-aside older older; aside start "$python" "$here/start/run.py" "$program"; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"
+aside older older; aside start "$python" "$here/start/run.py" "$program"; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program"
 aside fetch "$python" "$here/fetch.py" "$program"
 aside page node "$here/page/check.js"
 alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"

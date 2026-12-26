@@ -167,7 +167,7 @@ void exchange() {
 }
 // Also where the file `to` is this very program, which Windows lets have another name, but not go.
 void put(const std::string& from, const std::string& to) {
-    try { replace_file(from, to); } catch (const std::exception&) {
+    try { replace_file(from, to, 0); } catch (const std::exception&) {
         std::error_code ec; if (!fs::exists(fs_path(from), ec)) throw;
         const std::string gone = named("gone-"); replace_file(to, gone); try { replace_file(from, to); } catch (const std::exception&) { replace_file(gone, to); throw; }
     }
