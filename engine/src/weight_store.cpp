@@ -148,7 +148,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
 
 QMat WeightStore::mat(const std::string& n) const {
     auto it = dir.mats.find(n); if (it == dir.mats.end()) throw std::runtime_error("missing matrix " + n); asked_.insert(n);
-    QMat m; m.fmt = it->second.fmt; m.lut = it->second.lut; m.nr = it->second.nr; m.nc = it->second.nc; m.pad = it->second.pad; m.data = mat_.at(n); return m;
+    QMat m; m.fmt = it->second.fmt; m.lut = it->second.lut; m.nr = it->second.nr; m.nc = it->second.nc; m.pad = it->second.pad; m.ring = ring(it->second); m.data = mat_.at(n); return m;
 }
 const float* WeightStore::vec(const std::string& n) const {
     auto it = vec_.find(n); if (it == vec_.end()) throw std::runtime_error("missing vector " + n); asked_.insert(n); return reinterpret_cast<const float*>(it->second);
@@ -160,7 +160,7 @@ void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
     auto& E = dir.experts[layer]; QMat* q[3] = {&s.e.gate, &s.e.up, &s.e.down}; size_t o = 0; const bool stored = as_stored(layer);
     for (int i = 0; i < 3; i++) {
         auto& m = E.part[i];
-        q[i]->fmt = held(m.fmt); q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc; q[i]->pad = m.pad;
+        q[i]->fmt = held(m.fmt); q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc; q[i]->pad = m.pad; q[i]->ring = ring(m);
         if (stored) o = m.off;
         q[i]->data = p + o; o += align_up(qmat_bytes(q[i]->fmt, m.rows, m.nc), 64);
     }
