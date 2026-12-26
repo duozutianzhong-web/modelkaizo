@@ -63,6 +63,10 @@ public:
     // read back and compared; whenever it is stopped, all of it is there in one form or the other. What fails stays where it is.
     int adopt(const Secret& who);
     int plain() const;                     // how many there are
+    // The way back: all of his conversations with their files, and his rules, as they were before they were encrypted, in `to`, which is new or
+    // empty. What lies in `dir` is only read; another program may be using it.
+    struct Copied { int chats = 0; std::vector<std::string> unread; };
+    static Copied copy_plain(const std::string& dir, const Secret& who, const std::string& to);
     const Activity& activity() const { return doing_; }
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; };
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for

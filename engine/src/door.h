@@ -14,6 +14,8 @@ namespace mk {
 
 bool read_secret(const std::string& hex, Secret& out);  // 64 small hexadecimal digits, as browsers send it. All zero is none: that would be a slip, not somebody
 
+bool saved_secret(const std::string& from, Secret& out);    // the same out of what the page saves; from: that file, or its text
+
 class Door {
 public:
     enum Kind { Own, Old, Passed };  // what a code gives: the secret in the profile, the old conversations, the secret of who had it made

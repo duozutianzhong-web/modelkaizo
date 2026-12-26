@@ -1,4 +1,4 @@
-# The server from outside: conversations, whose they are, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
+# The server from outside: conversations, whose they are, stopping, retrying, deleting, coming back after a crash, the way back to plain files, and requests that are broken or come from somewhere else.
 # server.py PROGRAM
 import copy, http.client, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from tools import *
@@ -147,6 +147,30 @@ def nowhere(s, d, used, what, but=()):  # in no file and nothing that was said
     s.end(); looks = [x for u in used for x in (u.encode(), u.upper().encode(), bytes.fromhex(u))]; files = [os.path.join(r, f) for top in (d, s.profile.name) for r, _, l in os.walk(top) for f in l]; got = [f for f in files if f not in but and any(x in open(f, 'rb').read() for x in looks)]
     check(len(files) > 3 and not got and not any(u in s.words().lower() for u in used), what + ': no secret is written anywhere', got)
 
+def plain(pack, d):  # taking over conversations from before they were encrypted, and the way back
+    old = {'id': '7-7', 'title': '前の題名 "x" 😀', 'updated': 1700000000000, 'messages': [{'role': 'user', 'text': '日本語 \\ <b>\n', 'files': [{'id': '8-8', 'name': 'a.txt', 'kind': 'text', 'size': 9, 'tokens': 4}]}, {'role': 'assistant', 'text': 'alte Ant', 'think': 'hm', 'tokens': 2, 'seconds': 1, 'stopped': True}]}
+    was = {'7-7/chat.json': json.dumps(old).encode(), '7-7/files/8-8': json.dumps(old['messages'][0]['files'][0]).encode() + b'\n' + '一行目\r\n\0'.encode() + b'x' * 3000, '.rules': 'いつも短く。\r\n'.encode()}; chats = os.path.join(d, 'chats')
+    for n, x in was.items(): p = os.path.join(chats, n); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'wb').write(x)
+    tree = lambda p: {os.path.relpath(os.path.join(r, f), p).replace(os.sep, '/'): open(os.path.join(r, f), 'rb').read() for r, _, l in os.walk(p) for f in l}
+    def everything(s): return [s.get('/api/rules'), {c['id']: (c, s.get('/api/chats/' + c['id']), [s.ask('GET', f"/api/chats/{c['id']}/files/{f['id']}") for m in s.get('/api/chats/' + c['id'])['messages'] for f in m.get('files', [])]) for c in s.get('/api/chats')}]
+    enter = lambda s: json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']
+    with Server(program, pack, chats) as s:
+        def back(name, *a): r = subprocess.run([program, 'plain', os.path.join(d, name), *a, '--dir', chats], capture_output=True, encoding='utf-8', env=s.env, timeout=60); return r.returncode, r.stdout + r.stderr, tree(os.path.join(d, name))
+        said = [l for l in s.words().splitlines() if '引き継ぎました' in l]; check(len(said) == 1 and '会話1件' in said[0] and 'はじめかた.md' in said[0], 'plain: it says how many old ones it has taken over', s.words())
+        b = copy.copy(s); b.say(text='von jemand anderem'); s.me = enter(s); check(not set(was) & set(tree(chats)), 'plain: nothing of them is left as it was'); code, text, got = back('same'); check(code == 0 and got == was and '会話1件' in text and s.me not in text, 'plain: what was taken over comes back byte for byte', [text, list(got)])
+        f = json.loads(s.ask('POST', '/api/files', {'name': 'neu', 'text': 'neue Datei'})[1])['id']; new = Answer(list(s.listen('/api/send', {'text': 'neu', 'files': [f], 'options': {'temperature': 0}}))).id; s.say('7-7', 'weiter'); id, e = thinking(s)
+        code, text, got = back('busy'); check(code == 0 and json.loads(got[id + '/chat.json'])['messages'][0]['text'] == 'x' and s.get('/api/status')['answering'] == id, 'plain: also while an answer is written', text); s.stop(id); list(e); idle(s)
+        now, before = everything(s), tree(chats); key = os.path.join(d, 'modelkaizoの鍵.txt'); open(key, 'w', encoding='utf-8', newline='').write(f'modelkaizoの会話の鍵です。\r\n{s.me}\r\n')
+        code, text, got = back('all'); check(code == 0 and '会話3件' in text and set(got) == {'.rules', '7-7/chat.json', '7-7/files/8-8', new + '/chat.json', f'{new}/files/{f}', id + '/chat.json'}, 'plain: all of one person, and nothing else', [text, list(got)])
+        if os.name != 'nt': top = os.path.join(d, 'all'); check(all(os.stat(os.path.join(r, x)).st_mode & 0o777 == 0o700 for r, l, _ in os.walk(top) for x in ['', *l]) and all(os.stat(os.path.join(r, x)).st_mode & 0o777 == 0o600 for r, _, l in os.walk(top) for x in l), 'plain: only for him')
+        r = [back('file', key), back('text', s.me)]; check(all(c == 0 and g == got and s.me not in t for c, t, g in r), 'plain: the same with the saved key', [x[1] for x in r]); code, text, one = back('other', b.me); check(code == 0 and len(one) == 1 and 'von jemand anderem' in str(one), 'plain: another key gives what is his', text)
+        r = [back('all'), back('none', secrets.token_hex(32)), back('none', s.me[1:])]; check([x[0] for x in r] == [1] * 3 and r[0][2] == got and not os.path.exists(os.path.join(d, 'none')) and s.me[1:] not in r[2][1], 'plain: no folder with anything in it, no unknown key, no half of one', [x[1] for x in r])
+        check(tree(chats) == before, 'plain: the encrypted ones stay as they are'); s.end()
+        for n in (new + '/chat.json', '7-7/files/8-8'): p = os.path.join(home_of(chats, new), n); x = bytearray(open(p, 'rb').read()); x[-1] ^= 1; open(p, 'wb').write(x)
+        code, text, less = back('less'); check(code == 1 and '会話2件' in text and set(text.strip().split('読めなかったもの: ')[-1].split('、')) == {'7-7/files/8-8', new} and set(less) == set(got) - {new + '/chat.json', f'{new}/files/{f}', '7-7/files/8-8'}, 'plain: names what cannot be read and writes the rest', [text, list(less)])
+    with Server(program, pack, os.path.join(d, 'all')) as s: s.me = enter(s); check(everything(s) == now, 'plain: and it can be taken over again', [everything(s), now]); check(s.say(id, 'weiter').text == ANSWER, 'plain: and goes on')
+def home_of(d, id): return next(os.path.join(d, x) for x in os.listdir(d) if os.path.exists(os.path.join(d, x, id)))
+
 def memory(name, pack, d):  # what is written must not depend on what happened in between
     n = {'max_tokens': 24}; q = ['Erzähl etwas.', 'Und dann?', '続きをお願いします。', 'Why?']
     with Server(program, pack, d, '--ctx', '4096') as s:
@@ -169,5 +193,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
 sys.exit(check.bad != 0)

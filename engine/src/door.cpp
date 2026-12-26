@@ -77,6 +77,11 @@ std::string new_code(Hash& hash) {
 }  // namespace
 
 bool read_secret(const std::string& s, Secret& out) { const Secret none{}; return read_hex(s, out.b) && !same(out.b, none.b, sizeof out.b); }
+bool saved_secret(const std::string& from, Secret& out) {
+    std::error_code ec; std::string s = fs::exists(fs_path(from), ec) ? all_of(fs_path(from)) : from; bool found = false;
+    for (size_t i = 0, n; i < s.size() && !found; i += n + 1) { n = 0; while (i + n < s.size() && digit(s[i + n]) >= 0) n++; if (n == 64) { std::string k = s.substr(i, n); found = read_secret(k, out); wipe(k.data(), k.size()); } }
+    wipe(s.data(), s.size()); return found;
+}
 int64_t Door::clock() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 std::string Door::profile() {
 #ifdef _WIN32
