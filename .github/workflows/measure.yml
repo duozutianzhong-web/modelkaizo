@@ -1,4 +1,4 @@
-# For a few runs: what the engine spends on its files on Windows, past the system's cache and through it
+# For a few runs: the test of the kernels' speed with each compiler, and with cl as it was before the repair
 name: measure
 on:
   push:
@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
+        copy: [1, 2, 3]  # they may meet different processors
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -31,22 +32,15 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=cl' >> $env:GITHUB_ENV
-      - name: build
+      - name: kernels
         shell: bash
         run: |
-          mkdir probe; cp -r engine web .github probe/; cd probe; python .github/measure/probe.py engine; cmake -S engine -B b > /dev/null
-          echo 'add_executable(writes ../.github/measure/writes.cpp)
-          target_link_libraries(writes PRIVATE mk)' >> engine/CMakeLists.txt
-          x=; [ "$RUNNER_OS" = Windows ] && x=.exe
-          one() { cmake --build b --target modelkaizo writes | tail -1; cp b/modelkaizo$x ../$1$x; }
-          one past; [ "$RUNNER_OS" = Windows ] || exit 0
-          sed -i 's/".kv", kOneWay/".kv"/' engine/src/kv_store.cpp; one kv
-          sed -i 's/, kOneWay)/)/' engine/src/{main,open_model,weight_store}.cpp; one both
-          sed -i 's/file_.open_rw(path + ".kv")/file_.open_rw(path + ".kv", kOneWay)/' engine/src/kv_store.cpp; one model
-      - name: writes
-        shell: bash
-        run: probe/b/writes
-      - name: disk
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then python .github/measure/disk.py past=past.exe kv=kv.exe model=model.exe both=both.exe; else python .github/measure/disk.py now=past; fi
+          cp .github/measure/test_speed.cpp engine/tests/; echo 'add_executable(test_speed tests/test_speed.cpp)
+          target_link_libraries(test_speed PRIVATE mk)' >> engine/CMakeLists.txt
+          compilers='g++ clang++'; if [ "$RUNNER_OS" = Windows ]; then compilers='cl clang-cl before'; powershell -c '(Get-CimInstance Win32_Processor).Name'; else grep -m1 'model name' /proc/cpuinfo; fi
+          for c in $compilers; do
+            f=; x=$c; [ $c = clang-cl ] && f='-DWIN32 -EHsc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
+            [ $c = before ] && { x=cl; git show 6dfae16 -- engine | git apply -R; }
+            cmake -S engine -B $c -DCMAKE_CXX_COMPILER=$x -DCMAKE_CXX_FLAGS="$f" > /dev/null && cmake --build $c --target test_speed > log.txt || { tail -30 log.txt; exit 1; }
+            for i in 1 2 3; do $c/test_speed | sed "s/^/SPEED $c $i: /"; done
+          done
