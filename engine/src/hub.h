@@ -11,7 +11,7 @@ namespace mk {
 struct Stopped : std::runtime_error { using std::runtime_error::runtime_error; };  // meant for the user: what() says all there is to say
 
 struct Remote { std::string path; uint64_t size; std::string sha256;  // empty: the hub does not say
-    uint64_t loads = 0; std::string rest = ""; int layer = -1; std::vector<int> experts = {};  // only with a list of our own experts. loads, rest: size and SHA-256 of what is left of the file without the experts that others replace. layer: whose experts these are. experts: only these are taken, instead of those in the file before it, which is of the same layer
+    uint64_t loads = 0; std::string rest = ""; int layer = -1; std::vector<int> ways = {};  // only with a list of our own experts. loads, rest: size and SHA-256 of what is left of the file without the experts that ours replace. layer: whose experts these are. ways: in which of the ways each is stored, numbered by their first expert; empty: all alike
     uint64_t bytes() const { return loads ? loads : size; }
 };
 struct Source {

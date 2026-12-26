@@ -60,20 +60,6 @@ Records read_records(const std::vector<std::string>& files, Places& places, cons
 struct Choice { int layer, small = 0, worse = 0, compared = 0; double error = 0; std::string what = "", other = ""; };  // small: how many experts got the small one; error: the sum of the shares of today's
 const std::string kSmaller = ".down3";
 bool smaller(const std::string& file) { const std::string end = kSmaller + ".groups"; return file.size() > end.size() && !file.compare(file.size() - end.size(), end.size(), end); }
-using Errors = std::map<int, std::array<double, 4>>;
-bool small_enough(const std::array<double, 4>& x, double limit) { return x[0] + x[2] <= limit * x[3]; }
-bool read_notes(const std::string& notes, int each, Errors& errors, Problems& bad) {
-    File f; f.open(notes); std::string text(f.size(), ' '); f.read_at(text.data(), text.size(), 0); std::istringstream lines(text);
-    for (std::string line; std::getline(lines, line);) {  // the last one counts: the maker adds to the file when it goes on
-        if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
-        std::istringstream in(line); int e = -1; std::array<double, 4> x{}; std::string more; const bool sound = bool(in >> e >> x[0] >> x[1] >> x[2] >> x[3]) && !(in >> more) && e >= 0 && e < each && std::all_of(x.begin() + 1, x.end(), [](double v) { return v >= 0 && std::isfinite(v); }) && std::isfinite(x[0]);
-        if (!sound) { bad.add(notes + ": this is not an expert with its four errors: " + line.substr(0, 100)); return false; }
-        errors[e] = x;
-    }
-    std::vector<int> none; for (int e = 0; e < each; e++) if (!errors.count(e)) none.push_back(e);
-    if (!none.empty()) bad.add(notes + ": experts are missing: " + ranges(none));
-    return none.empty();
-}
 std::vector<Choice> choose(Records& records, const std::vector<std::string>& files, Places& places, double limit) {
     std::vector<Choice> r; Problems bad; std::set<std::string> had;
     for (auto& p : files) {
@@ -81,19 +67,32 @@ std::vector<Choice> choose(Records& records, const std::vector<std::string>& fil
         const std::string name = small.begin()->first.first, notes = p.substr(0, p.size() - 6) + "notes"; const auto part = places.parts.find(name);
         if (small.begin()->first.first != small.rbegin()->first.first || part == places.parts.end() || part->second.second != 2) { bad.add(p + ": only the `down` of one layer can be there to choose from"); continue; }
         if (!had.insert(name).second) { bad.add(p + ": another file has the small ones of " + name + " as well"); continue; }
-        Errors errors; const bool told = read_notes(notes, places.each, errors, bad);
-        std::vector<int> none, large; for (int e = 0; e < places.each; e++) { if (!small.count({name, e})) none.push_back(e); if (!records.count({name, e})) large.push_back(e); }
+        std::map<int, std::array<double, 4>> errors; File f; f.open(notes); std::string text(f.size(), ' '); f.read_at(text.data(), text.size(), 0); std::istringstream lines(text); bool sound = true;
+        for (std::string line; std::getline(lines, line);) {  // the last one counts: the maker adds to the file when it goes on
+            if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+            std::istringstream in(line); int e = -1; std::array<double, 4> x{}; std::string more; sound = bool(in >> e >> x[0] >> x[1] >> x[2] >> x[3]) && !(in >> more) && e >= 0 && e < places.each && std::all_of(x.begin() + 1, x.end(), [](double v) { return v >= 0 && std::isfinite(v); }) && std::isfinite(x[0]);
+            if (!sound) { bad.add(notes + ": this is not an expert with its four errors: " + line.substr(0, 100)); break; }
+            errors[e] = x;
+        }
+        if (!sound) continue;
+        std::vector<int> none, large, quiet; for (int e = 0; e < places.each; e++) { if (!small.count({name, e})) none.push_back(e); if (!records.count({name, e})) large.push_back(e); if (!errors.count(e)) quiet.push_back(e); }
         if (!none.empty()) bad.add(p + ": experts are missing: " + ranges(none));
         if (!large.empty()) bad.add(p + ": no file has the large ones of the experts " + ranges(large));
-        if (!told || !none.empty() || !large.empty()) continue;
+        if (!quiet.empty()) bad.add(notes + ": experts are missing: " + ranges(quiet));
+        if (!none.empty() || !large.empty() || !quiet.empty()) continue;
         Choice c{part->second.first}; c.what = kind(small.begin()->second.h.fmt); c.other = kind(records.at({name, 0}).h.fmt);
         for (auto& [e, x] : errors) {
-            const bool take = small_enough(x, limit); const double error = x[0] + (take ? x[2] : x[1]); if (take) { records.at({name, e}) = small.at({name, e}); c.small++; }
+            const bool take = x[0] + x[2] <= limit * x[3]; const double error = x[0] + (take ? x[2] : x[1]); if (take) { records.at({name, e}) = small.at({name, e}); c.small++; }
             c.worse += error > x[3]; if (x[3] > 0) { c.error += error / x[3]; c.compared++; }
         }
         r.push_back(c);
     }
     bad.stop(); std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.layer < b.layer; }); return r;
+}
+
+Records chosen(const std::vector<std::string>& files, Places& places, double limit, std::vector<Choice>& choices, const std::function<void(double)>& progress) {
+    std::vector<std::string> main, small; for (auto& p : files) (smaller(p) ? small : main).push_back(p);
+    auto records = main.empty() && !small.empty() ? Records{} : read_records(main, places, progress); choices = choose(records, small, places, limit); return records;
 }
 
 void read_back(const std::string& path, const std::string& dir, const Records& records) {
@@ -109,8 +108,25 @@ void read_back(const std::string& path, const std::string& dir, const Records& r
 }
 }  // namespace
 
-std::vector<int> small_ones(const std::string& notes, int experts, double limit) {
-    Errors errors; Problems bad; read_notes(notes, experts, errors, bad); bad.stop(); std::vector<int> r; for (auto& [e, x] : errors) if (small_enough(x, limit)) r.push_back(e); return r;
+void merge(const std::string& model, const std::vector<std::string>& files, const std::string& to, double limit) {
+    namespace fs = std::filesystem; if (fs::exists(fs_path(to))) throw std::runtime_error(to + " is there already");
+    File in; in.open(model); PackDir d = read_pack_dir(in); Places places(d); std::vector<Choice> choices; const auto records = chosen(files, places, limit, choices, {});
+    std::map<int, std::vector<const Record*>> each; std::set<std::string> names; std::set<int> layers;
+    for (auto& [k, r] : records) { const auto at = places.parts.find(k.first); layers.insert(at == places.parts.end() ? -1 : at->second.first); names.insert(k.first); }
+    if (layers.size() != 1 || layers.count(-1)) throw std::runtime_error("a file is for the experts of one layer");
+    if (records.size() != names.size() * size_t(places.each)) throw std::runtime_error("experts are missing");
+    for (auto* p : kExpertParts) for (int x = 0; x < places.each; x++) if (const auto r = records.find({"blk." + std::to_string(*layers.begin()) + "." + p, x}); r != records.end()) each[x].push_back(&r->second);
+    const std::string part = to + ".part"; File out, src; std::vector<uint8_t> b; uint64_t at = 0;
+    try {
+        out.create(part);
+        for (auto& [x, all] : each) for (const Record* r : all) {
+            src.open(r->file); out.write_at(&r->h, sizeof r->h, at); at += sizeof r->h;
+            if (pass(src, r->at, r->h.bytes, b, &out, at) != r->h.sum) throw std::runtime_error(r->file + " has changed while it was read");
+            at += r->h.bytes;
+        }
+        out.sync(); out.close();
+    } catch (...) { std::error_code no; out.close(); fs::remove(fs_path(part), no); throw; }
+    replace_file(part, to);
 }
 
 Repacked repack(const std::string& from, const std::vector<std::string>& files, const std::string& to_path, const std::function<void(const char*, double)>& progress, double limit) {
@@ -119,8 +135,7 @@ Repacked repack(const std::string& from, const std::vector<std::string>& files, 
     check_pack_target(paths, to_path); check_pack_target(paths, part);
     File in; in.open(from); const PackDir old = read_pack_dir(in); const auto had = read_pack_pieces(in); PackDir d = old; Places places(d); Repacked result; std::error_code no;
     if (!d.ngram_file.empty() && !fs::exists(to.parent_path() / fs_path(d.ngram_file))) throw std::runtime_error("the model reads " + d.ngram_file + " as well, which must lie in the folder of the new file");
-    std::vector<std::string> main, small; for (auto& p : files) (smaller(p) ? small : main).push_back(p);
-    auto records = main.empty() && !small.empty() ? Records{} : read_records(main, places, [&](double x) { if (progress) progress("reading the matrices", x); }); const auto choices = choose(records, small, places, limit);
+    std::vector<Choice> choices; const auto records = chosen(files, places, limit, choices, [&](double x) { if (progress) progress("reading the matrices", x); });
 
     // The numbers of the tables: those of the old file keep theirs, new ones follow in the order of their contents.
     std::vector<Table> tables; std::map<Table, uint16_t> number; std::set<Table> fresh; for (auto& r : old.rings) { Table t; std::copy(r.value, r.value + 32, t.begin()); for (int i = 0; i < 16; i++) t[32 + i] = r.step[i] + 0.f; number.try_emplace(t, uint16_t(tables.size())); tables.push_back(t); }

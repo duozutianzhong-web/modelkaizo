@@ -190,17 +190,15 @@ static Source look_up_list(const std::string& url) {
     if (const Json* f = j.find("format"); f && f->s != kPackMagic && f->s != kMixedMagic) throw Stopped("このモデルを使うには、modelkaizoの新しい版が必要です。更新してから、もう一度始めてください。\n  " + url);
     const auto size = [&](const Json& x) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15)) throw wrong(); return (uint64_t)n; };
     const auto sum = [&](const Json& x) { const std::string h = x.str("sha256"); if (h.size() != 64 || h.find_first_not_of("0123456789abcdef") != std::string::npos) throw wrong(); return h; };
-    const auto add = [&](std::vector<Remote>& to, Remote f, const Json& x) { if (const Json* r = x.find("rest")) { f.loads = size(*r); f.rest = sum(*r); } to.push_back(std::move(f)); };
-    const Json *o = j.find("original"), *files = o ? o->find("files") : nullptr, *layers = j.find("layers"); if (!files || files->a.empty() || !layers) throw wrong();
+    const Json *o = j.find("original"), *files = o ? o->find("files") : nullptr, *layers = j.find("layers"); if (!layers) layers = j.find("mixed"); if (!files || files->a.empty() || !layers) throw wrong();
     Source s; s.repo = o->str("repo"); s.commit = o->str("commit"); s.licence = o->str("licence"); s.base = url.substr(0, url.rfind('/') + 1); if (s.repo.empty() || s.commit.empty()) throw wrong();
-    for (const Json& x : files->a) { add(s.files, {x.str("path"), size(x), sum(x)}, x); if (!ends_with(s.files.back().path, ".gguf")) throw wrong(); }
+    for (const Json& x : files->a) { s.files.push_back({x.str("path"), size(x), sum(x)}); if (!ends_with(s.files.back().path, ".gguf")) throw wrong(); if (const Json* r = x.find("rest")) { s.files.back().loads = size(*r); s.files.back().rest = sum(*r); } }
     s.title = j.str("name"); const std::string plain = packed_name(file_name(s.files[0].path)); if (s.title.empty() || s.title != file_name(s.title) || s.title[0] == '.' || s.title + ".mkp" == plain) throw wrong();  // the model without our experts keeps its name
     for (const Json& x : layers->a) {
         const double l = x.num("layer", -1); const std::string name = x.str("name"); if (!(l >= 0 && l < 4096) || name.empty() || name != file_name(name)) throw wrong();
-        std::vector<int> some; if (const Json* e = x.find("experts")) { for (const Json& k : e->a) { if (k.type != Json::Number || !(k.n > (some.empty() ? -1 : some.back()) && k.n < 1 << 16)) throw wrong(); some.push_back((int)k.n); } if (some.empty()) throw wrong(); }
-        if (const Remote& f = s.files.back(); !some.empty() && (f.layer != (int)l || !f.experts.empty())) throw wrong();
-        if (some.empty()) for (auto& f : s.files) if (f.layer == (int)l) throw wrong();  // versions before the mixed layers stop here for any second file
-        add(s.files, {name, size(x), sum(x), 0, "", (int)l, some}, x);
+        for (auto& f : s.files) if (f.layer == (int)l) throw wrong();
+        std::vector<int> ways; int next = 0; if (const Json* w = x.find("ways")) for (const Json& k : w->a) { if (k.type != Json::Number || !(k.n >= 0 && k.n <= next && k.n < 256) || k.n != (int)k.n) throw wrong(); ways.push_back((int)k.n); next += k.n == next; }
+        s.files.push_back({name, size(x), sum(x), 0, "", (int)l, ways});
     }
     s.packed = s.bytes() * 3 / 2; return s;
 }
