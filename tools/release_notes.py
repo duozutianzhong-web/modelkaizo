@@ -17,13 +17,18 @@ def notes(tag, versions):
     v = versions[0]; tag = 'v' + v['version'] if tag == 'newest' else tag
     if tag != 'v' + v['version'] or not v['date']: raise ValueError(f'web/changes.json begins with {v["version"]} ({v["date"] or "no date"}), but the tag is {tag}')
     return '## 変わったこと\n\n' + ''.join(f'- {c}\n' for c in v['changes']) + f'''
-## はじめて使う方
+## はじめかた
 
-Windowsは`modelkaizo-windows.zip`を、Linuxは`modelkaizo-linux.tar.gz`をダウンロードして展開し、中の`start.bat`(Linuxでは`start.sh`)を開きます。詳しくは[はじめかた]({HOME}/blob/{tag}/docs/%E3%81%AF%E3%81%98%E3%82%81%E3%81%8B%E3%81%9F.md)をご覧ください。
+Windowsは`modelkaizo-windows.zip`、Linuxは`modelkaizo-linux.tar.gz`を、下の「Assets」からダウンロードします。
 
-## もう使っている方
+1. Windowsでは、ZIPファイルを右クリックして「すべて展開」を選びます。Linuxでは、ファイルを展開します。
+2. できたフォルダの`start.bat`をダブルクリックします(Linuxでは、端末で`./start.sh`)。
+3. 青い画面で「WindowsによってPCが保護されました」と出たら、このページからダウンロードしたものだと確かめて、「詳細情報」→「実行」を押します。
+4. 質問に答えると、モデルのダウンロードが始まります。大きさは27.7GBで、SSDに約30GBの空きが必要です。終わると、そのままチャット画面が開きます。途中で切れたり閉じたりしても、もう一度`start.bat`を開けば続きから始まります。
 
-チャット画面に出る「更新する」を押すだけです。ダウンロードは要りません。
+詳しい説明は[はじめかた]({HOME}/blob/{tag}/docs/%E3%81%AF%E3%81%98%E3%82%81%E3%81%8B%E3%81%9F.md)にあります。もう使っている方は、チャット画面に出る「更新する」を押すだけです。
+
+標準のモデルは、研究用に、質問を断りにくくしたものです。危険な内容や誤った内容でも答えることがあります。モデルの配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。
 '''
 
 if __name__ == '__main__':
