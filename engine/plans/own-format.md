@@ -60,10 +60,10 @@ Side by side with today's kernels (further down) R3 and R4 are faster than today
 | | R2 | R3 | R4 | IQ3_XXS | Q4_K | Q6_K |
 |---|---|---|---|---|---|---|
 | AVX-512 | 242 / 515 / 704 (63) | 125 / 383 / 698 (48) | 105 / 330 / 700 (54) | 127 / 348 / 664 (49) | 103 / 324 / 666 (73) | 102 / 298 / 533 (84) |
-| AVX-VNNI | 84 / 182 / 387 (22) | 84 / 192 / 391 (32) | 76 / 189 / 390 (39) | 59 / 159 / 449 (23) | 86 / 261 / 425 (60) | 80 / 241 / 373 (65) |
-| AVX2 | 75 / 157 / 270 (19) | 77 / 169 / 273 (30) | 69 / 155 / 271 (35) | 53 / 142 / 322 (20) | 86 / 233 / 319 (60) | 79 / 201 / 286 (65) |
+| AVX-VNNI | 94 / 224 / 503 (24) | 95 / 230 / 531 (36) | 82 / 215 / 499 (42) | 59 / 159 / 449 (23) | 86 / 261 / 425 (60) | 80 / 241 / 373 (65) |
+| AVX2 | 81 / 173 / 316 (21) | 82 / 183 / 322 (32) | 73 / 180 / 320 (37) | 53 / 142 / 322 (20) | 86 / 233 / 319 (60) | 79 / 201 / 286 (65) |
 
-With 256 bits the unpacking is the limit here, not the memory: a CPU with less memory per core gains more from the smaller weights than this one.
+With 256 bits the unpacking is the limit here, not the memory: a CPU with less memory per core gains more from the smaller weights than this one. For 32 weights of R3 it takes about 10 operations (rotation and planes 1.5, lookup 8), against 5-6 in Q4_K; then AVX2 needs 3 per input for the products, Q4_K 2.3, since only one pair of 7-bit values fits into 16 bits. Another place of the bits saves at most 1.5 [C].
 
 **Candidates** [C, `cand.py`, `ssd.py`]. Own format with feedback .62, bits split for the fewest RAM bytes at EQUAL predicted distance. **The two columns of tok/s count the RAM only and are too high.** By tensor, without planned pieces, AVX2 | AVX-512: today 29 / 35 | 31 / 38 instead of 35 / 39; own, r = 1 (as fixed R3 and experts R3) 39 / 46 | 48 / 57 instead of 53 / 58. The other rows were not calculated anew:
 

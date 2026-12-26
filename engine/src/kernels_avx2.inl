@@ -366,15 +366,18 @@ alignas(16) static const uint8_t kTurn[4][16] = {{0, 127, 0, 127, 0, 127, 0, 127
     {0, 0, 0, 0, 127, 127, 127, 127, 0, 0, 0, 0, 127, 127, 127, 127}, {0, 0, 0, 0, 0, 0, 0, 0, 127, 127, 127, 127, 127, 127, 127, 127}};
 alignas(16) static const uint8_t kTurn4[2][16] = {{128, 0, 127, 255, 128, 0, 127, 255, 128, 0, 127, 255, 128, 0, 127, 255}, {128, 128, 128, 128, 0, 0, 0, 0, 127, 127, 127, 127, 255, 255, 255, 255}};
 static inline I both(const uint8_t* t) { return _mm256_broadcastsi128_si256(_mm_load_si128((const __m128i*)t)); }
-// Half h of the rows of a ring, words 0-3 or 4-7: their bits as they are and read on from bit 4, as circles; plane bits of the inputs, four to a byte.
-template <Fmt F> struct RingPart {
+template <int S> static inline I pick(I a, I b) { return _mm256_castps_si256(_mm256_shuffle_ps(_mm256_castsi256_ps(a), _mm256_castsi256_ps(b), S)); }
+// 32 inputs of eight rows, in two parts. RUNS: every second run of 4 inputs, the rows in their order; else all inputs of four rows, the words 0-3 or 4-7.
+// x: the bits of the words as they are and read on from bit 4, as circles. p: plane bits of the inputs, four to a byte.
+template <Fmt F, bool RUNS> struct RingPart {
     I x[2], p[2];
-    RingPart(const uint8_t* r, int h, int o) {
-        const I nib = _mm256_set1_epi8(15); x[0] = ld(r + h * 64 + o * 32); x[1] = _mm256_or_si256(_mm256_srli_epi64(x[0], 4), _mm256_slli_epi64(x[0], 60));
-        if (F == Fmt::R3) { const I v = ld(r + 128 + o * 32); p[0] = p[1] = _mm256_and_si256(h ? _mm256_srli_epi16(v, 4) : v, nib); }
-        if (F == Fmt::R4) { const I v = ld(r + 128 + h * 64 + o * 32); p[0] = _mm256_and_si256(v, nib); p[1] = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib); }
+    RingPart(const uint8_t* r, int o, int i) {
+        const I a = ld(r + o * 32), b = ld(r + 64 + o * 32), nib = _mm256_set1_epi8(15); auto take = [&](I u, I v) { return RUNS ? i ? pick<0xDD>(u, v) : pick<0x88>(u, v) : i ? v : u; };
+        x[0] = take(a, b); x[1] = RUNS ? _mm256_or_si256(_mm256_srli_epi32(x[0], 4), _mm256_slli_epi32(i ? pick<0x88>(a, b) : pick<0xDD>(a, b), 28)) : _mm256_or_si256(_mm256_srli_epi64(x[0], 4), _mm256_slli_epi64(x[0], 60));
+        if (F == Fmt::R3) { const I v = ld(r + 128 + o * 32); p[0] = p[1] = _mm256_and_si256(take(v, _mm256_srli_epi16(v, 4)), nib); }
+        if (F == Fmt::R4) { const I v = take(ld(r + 128 + o * 32), ld(r + 192 + o * 32)); p[0] = _mm256_and_si256(v, nib); p[1] = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib); }
     }
-    template <int J> inline I weights(const RingBook& book) const {  // of the inputs 8J..8J+7
+    template <int J> inline I weights(const RingBook& book) const {  // of the inputs 8J..8J+7, or four of them
         const I w = J % 2 ? _mm256_srli_epi16(x[J / 2], 2) : x[J / 2];
         if (F == Fmt::R4) {
             const I turn = _mm256_shuffle_epi8(both(kTurn4[J % 2]), p[J / 2]), i = _mm256_xor_si256(_mm256_and_si256(w, _mm256_set1_epi8(15)), turn);
@@ -385,9 +388,15 @@ template <Fmt F> struct RingPart {
         return book.look(i, _mm256_sub_epi8(i, _mm256_set1_epi8(16)), turn);
     }
 };
+// n + the doubled products of the weights. VNNI wants them doubled before, as in the panel, or the sums afterwards.
+#ifdef MK_VNNI
+constexpr bool kDoubled = true;
+static inline I twice(I n, I u, I s) { return dp(n, u, s); }
+#else
+constexpr bool kDoubled = false;
+static inline I twice(I n, I u, I s) { return now(_mm256_add_epi32(n, _mm256_madd_epi16(_mm256_maddubs_epi16(u, s), _mm256_set1_epi16(2)))); }
+#endif
 static inline I eight(const int8_t* q) { return _mm256_castpd_si256(_mm256_broadcast_sd((const double*)q)); }
-// The sums of eight rows, which have two in one of these, in the order of the rows. start: -127 times the sum of the inputs.
-static inline __m256 row_sums(I a, I b, I start) { const I s = _mm256_hadd_epi32(a, b); return _mm256_cvtepi32_ps(_mm256_add_epi32(_mm256_add_epi32(s, s), start)); }
 static inline __m256 sizes(const uint8_t* g, const GroupLayout& L, int o) { return _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(g + L.d + o * 16))), 16)); }
 template <int M, Fmt F> FLATTEN static void ring(const RingTable& table, const uint8_t* g, const GroupLayout& L, int nc, const Tile& t, float* const* out) {
     const RingBook book(table, F); __m256 acc[M][2], sc[2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
@@ -396,13 +405,17 @@ template <int M, Fmt F> FLATTEN static void ring(const RingTable& table, const u
         f.to(b); if (b % 2 == 0) book.scales(g, L, size_t(b), sc);
         const Run& r = t.run[b];
         for (int o = 0; o < 2; o++) {
-            I n[2][M];
-            for (int h = 0; h < 2; h++) {
-                const RingPart<F> part(g + b * per, h, o); I a[M]; EACH a[i] = _mm256_setzero_si256();
-                times<4>([&](auto j) { const I w = part.template weights<j>(book); EACH a[i] = dp(a[i], w, eight(t.q[i] + b * 32 + j * 8)); });
-                EACH n[h][i] = a[i];
+            const RingPart<F, (M > 2)> x(g + b * per, o, 0), y(g + b * per, o, 1); I n[M];
+            if constexpr (M > 2) {
+                EACH n[i] = kDoubled ? _mm256_setzero_si256() : all(r.start + i);
+                times<8>([&](auto c) { const I w = (c % 2 ? y : x).template weights<c / 2>(book); EACH n[i] = twice(n[i], w, four(t.q[i] + b * 32 + c * 4)); });
+            } else {
+                I m[M]; EACH n[i] = m[i] = kDoubled ? _mm256_setzero_si256() : _mm256_blend_epi32(_mm256_setzero_si256(), all(r.start + i), 0x55);
+                times<4>([&](auto j) { const I w = x.template weights<j>(book); EACH n[i] = twice(n[i], w, eight(t.q[i] + b * 32 + j * 8)); });
+                times<4>([&](auto j) { const I w = y.template weights<j>(book); EACH m[i] = twice(m[i], w, eight(t.q[i] + b * 32 + j * 8)); });
+                EACH n[i] = _mm256_hadd_epi32(n[i], m[i]);
             }
-            EACH acc[i][o] = _mm256_fmadd_ps(row_sums(n[0][i], n[1][i], all(r.start + i)), _mm256_mul_ps(sc[o], all(r.scale + i)), acc[i][o]);
+            EACH acc[i][o] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(kDoubled ? _mm256_add_epi32(_mm256_add_epi32(n[i], n[i]), all(r.start + i)) : n[i]), _mm256_mul_ps(sc[o], all(r.scale + i)), acc[i][o]);
         }
     }
     EACH for (int o = 0; o < 2; o++) _mm256_storeu_ps(out[i] + o * 8, _mm256_mul_ps(acc[i][o], sizes(g, L, o)));
@@ -434,7 +447,7 @@ template <int M> static void group_any(int k, const QMat& m, const GroupLayout& 
 }
 // Several inputs at once: the weights of a superblock are unpacked once and then applied to every input.
 struct Panel {
-    I w[64][2];                      // [run of 4 inputs][eight rows][row, input]; of the ring layouts [ring][half of the rows][run of 8 inputs][four words][word, input]
+    I w[64][2];                      // [run of 4 inputs][eight rows][row, input]
     __m256 scale[16][2], least[16][2];  // by run of inputs that share them
 };
 // share: how many runs of 4 inputs have one scale. shift: what was added to the weights to make them unsigned, or -1 if they stay
@@ -507,18 +520,13 @@ FLATTEN NOINLINE static void unpack2(const GroupLayout& L, const uint8_t* g, siz
     }
     for (int b = 0; b < 16; b++) scales3<Fmt::D3>(g, L, s * 16 + b, P.scale[b]);  // laid out alike
 }
-// n + the doubled products of the panel's weights, which VNNI takes doubled already. So nothing is left to be done to the sums.
-#ifdef MK_VNNI
-constexpr bool kDoubled = true;
-static inline I twice(I n, I u, I s) { return dp(n, u, s); }
-#else
-constexpr bool kDoubled = false;
-static inline I twice(I n, I u, I s) { return now(_mm256_add_epi32(n, _mm256_madd_epi16(_mm256_maddubs_epi16(u, s), _mm256_set1_epi16(2)))); }
-#endif
 template <Fmt F> FLATTEN NOINLINE static void unpack_ring(const RingTable& t, const GroupLayout& L, const uint8_t* g, size_t s, Panel& P) {
     const RingBook book(t, F); constexpr size_t per = F == Fmt::R2 ? 128 : F == Fmt::R3 ? 192 : 256;
     for (size_t b = 0; b < 8; b++) {
-        for (int h = 0; h < 2; h++) for (int o = 0; o < 2; o++) { const RingPart<F> part(g + (s * 8 + b) * per, h, o); times<4>([&](auto j) { const I w = part.template weights<j>(book); P.w[b * 8 + h * 4 + j][o] = kDoubled ? _mm256_add_epi8(w, w) : w; }); }
+        for (int o = 0; o < 2; o++) {
+            const uint8_t* r = g + (s * 8 + b) * per; const RingPart<F, true> x(r, o, 0), y(r, o, 1);
+            times<8>([&](auto c) { const I w = (c % 2 ? y : x).template weights<c / 2>(book); P.w[b * 8 + c][o] = kDoubled ? _mm256_add_epi8(w, w) : w; });
+        }
         book.scales(g, L, s * 8 + b, P.scale[b]);
     }
 }
@@ -604,16 +612,13 @@ template <int M> FLATTEN static void apply_ring(const Panel& P, const Tile& t, i
     const Run* r = &t.run[size_t(s) * 8]; const I (*w)[2] = P.w;
     for (int b = 0; b < 8; b++, r++, w += 8) {
         f.step();
-        I first[M]; EACH first[i] = _mm256_blend_epi32(_mm256_setzero_si256(), all(r->start + i), 0x55);
-        HALF {
-            I n[M][2]; EACH n[i][0] = n[i][1] = first[i];
-            times<4>([&](auto j) { const I x = w[j][o], y = w[4 + j][o]; EACH { const I v = eight(q[i] + 8 * j); n[i][0] = twice(n[i][0], x, v); n[i][1] = twice(n[i][1], y, v); } });
-            EACH sum[i][o] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_hadd_epi32(n[i][0], n[i][1])), _mm256_mul_ps(P.scale[b][o], all(r->scale + i)), sum[i][o]);
-        }
+        I n[M][2]; EACH HALF n[i][o] = all(r->start + i);
+        times<8>([&](auto c) { const I x = w[c][0], y = w[c][1]; EACH { const I v = four(q[i] + 4 * c); n[i][0] = twice(n[i][0], x, v); n[i][1] = twice(n[i][1], y, v); } });
+        EACH HALF sum[i][o] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(n[i][o]), _mm256_mul_ps(P.scale[b][o], all(r->scale + i)), sum[i][o]);
         EACH q[i] += 32;
     }
 }
-template <int M = kTile> static void apply_rings(const Panel& P, const Tile* t, int n, int s, Ahead f, __m256 (*sum)[2]) {
+template <int M = kWidth> static void apply_rings(const Panel& P, const Tile* t, int n, int s, Ahead f, __m256 (*sum)[2]) {
     for (; n >= M; n -= M, t++, sum += M) apply_ring<M>(P, *t, s, f, sum);
     if constexpr (M > 1) if (n) apply_rings<M - 1>(P, t, n, s, f, sum);
 }
@@ -668,8 +673,8 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
     }
 }
 static void several(const QMat& m, const GroupLayout& L, const Shape& S, const uint8_t* g, int k, float* out, size_t stride) {
-    __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; const int steps = (k + kTile - 1) / kTile * (64 / S.share);
-    const bool plain = m.fmt == Fmt::B8, rings = ring_layout(m.fmt); const float unit = m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || m.fmt == Fmt::X2 || book_layout(m.fmt) ? kLutUnit[m.lut] * float(S.by) : 1.0f;
+    __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; const bool plain = m.fmt == Fmt::B8, rings = ring_layout(m.fmt); const int each = rings ? kWidth : kTile, steps = (k + each - 1) / each * (64 / S.share);
+    const float unit = m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || m.fmt == Fmt::X2 || book_layout(m.fmt) ? kLutUnit[m.lut] * float(S.by) : 1.0f;
     for (int i = 0; i < k; i++) HALF acc[i][o] = _mm256_setzero_ps();
     for (int s = 0; s < m.nc / kSuper; s++) {
         const Ahead f(lines, g, s, steps);
@@ -719,10 +724,10 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
     if (n >= 3 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
     if (n >= 3 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     // Fewer inputs do not make up for the unpacking.
-    if (n >= (m.fmt == Fmt::X2 ? 1 : book_layout(m.fmt) || (kTile < 4 && ring_layout(m.fmt)) ? 4 : 5) && m.fmt != Fmt::T6) {
+    if (n >= (m.fmt == Fmt::X2 ? 1 : book_layout(m.fmt) ? 4 : 5) && m.fmt != Fmt::T6) {
         const Shape S = shape(m); lines.set(L, m.nc / kSuper);
         for (int from = 0; from < n; from += kMost) {
-            const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k, kTile);
+            const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k, ring_layout(m.fmt) ? kWidth : kTile);
             for (int gi = g0; gi < g1; gi++) several(m, L, S, m.data + L.stride * gi, k, out + from * stride + size_t(gi - g0) * kRows, stride);
         }
         return;
