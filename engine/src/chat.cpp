@@ -266,7 +266,7 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
 }
 
 std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
-    struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::thread> threads; int number = 0; std::vector<std::string> pages(c.size());
+    struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, (int)x.num("n")); });
     for (size_t i = 0; i < c.size(); i++) {
@@ -283,7 +283,7 @@ std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& q
         } else { got[i].error = "there is no function of this name"; continue; }
         threads.emplace_back([&, i] { try { const auto gone = [this] { return stop_.load(); }; got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone) : web_.open(pages[i], c[i].goal, gone); } catch (const std::exception& e) { got[i].error = e.what(); } });
     }
-    doing_.now(Activity::SEARCHING); for (auto& t : threads) t.join();
+    doing_.now(Activity::SEARCHING); threads.clear();
     // As much as is read in about twelve seconds.
     const int most = (int)std::clamp(reading_ * 12, 700.0, 1500.0) / std::max(1, (int)std::min<size_t>(c.size(), 3)); std::string r; Json fresh = Json::array();
     for (size_t i = 0; i < c.size(); i++) {
