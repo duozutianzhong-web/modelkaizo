@@ -2,37 +2,48 @@
 // SHARE_URL: the worker's address. SHARE_AGENT_KEY: its AGENT_KEY. PORT: where the chat server listens (8080).
 const url = process.env.SHARE_URL, key = process.env.SHARE_AGENT_KEY, local = `http://127.0.0.1:${process.env.PORT || 8080}`;
 if (!url || !key) throw Error("SHARE_URL and SHARE_AGENT_KEY are needed");
-const allowed = r => r.method == "GET" ? /^\/(index\.html|monitor|api\/status|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live)?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/chats\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop)$/.test(r.path);
+const allowed = r => r.method == "GET" ? /^\/(index\.html|monitor|documents\.js|api\/(status|rules)|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live|\/files\/[0-9-]{1,40})?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/(chats|files)\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop|files|rules|find|chats\/[0-9a-z-]{1,40})$/.test(r.path);
 const pause = ms => new Promise(ok => setTimeout(ok, ms)), running = new Map();
-let out = [], sending = false;
+const PER_DAY = 1e5;  // requests that Cloudflare's free plan allows in a day
+const out = new Map();  // number of a request -> the piece of its answer that has not been sent yet
+let used = 0, together = false, sending = false;
 
-// Pieces that arrive while the last ones are on their way go together.
+async function post(path, body, ms) {
+  const r = await fetch(url + path, { method: "POST", headers: { "x-agent-key": key, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw Error(`${path} ${r.status} ${(await r.text()).slice(0, 200)}`);
+  const a = await r.json(); used = a.used; for (const id of a.gone) running.get(id)?.abort(); return a;
+}
+const gathered = () => { const p = [...out.values()]; out.clear(); return p; };
+// Pieces that arrive while others are on their way go together. The more of the day's requests are used up, the longer they gather, so that these last until midnight (UTC).
 async function send() {
   if (sending) return; sending = true;
-  while (out.length) {
-    const batch = []; for (const p of out.splice(0)) { const l = batch.at(-1); if (l && l.id == p.id && !l.end) { l.data = (l.data || "") + (p.data || ""); l.end = p.end; } else batch.push(p); }
-    for (let i = 0; ; i++) try {
-      const r = await fetch(url + "/_agent/answer", { method: "POST", headers: { "x-agent-key": key, "content-type": "application/json" }, body: JSON.stringify(batch), signal: AbortSignal.timeout(30000) });
-      if (!r.ok) throw Error("answer " + r.status);
-      for (const id of await r.json()) running.get(id)?.abort(); break;
-    } catch (e) { if (i == 4) { console.error(String(e)); for (const p of batch) running.get(p.id)?.abort(); break; } await pause(300 << i); }
-    await pause(80);
+  while (out.size) {
+    const pieces = gathered();
+    for (let i = 0; ; i++) try { await post("/_agent/answer", { pieces }, 30000); break; }
+    catch (e) {
+      if (i < 8) { await pause(Math.min(10000, 300 << i)); continue; }
+      console.error(String(e)); for (const { id, at } of pieces) { out.set(id, { id, at, data: "", end: true, cut: true }); running.get(id)?.abort(); } break;  // the page has to hear that the rest is missing
+    }
+    await pause(Math.min(3000, 100 * 2 ** (5 * used / PER_DAY)));
   }
   sending = false;
 }
-const put = p => { out.push(p); send(); };
 async function handle(r) {
-  const stop = new AbortController(); running.set(r.id, stop);
+  const stop = new AbortController(); let at = 0, begun = false; running.set(r.id, stop);
+  const say = (data, more) => { const l = out.get(r.id); if (l) { l.data += data; Object.assign(l, more); } else out.set(r.id, { id: r.id, at, data, ...more }); at += data.length; if (!together) send(); };
+  const refuse = (status, why) => say(why, { status, type: "text/plain", end: true });
   try {
-    if (!allowed(r)) return put({ id: r.id, status: 404, type: "text/plain", data: "not found", end: true });
-    const a = await fetch(local + r.path, { method: r.method, headers: r.body == null ? {} : { "content-type": r.type }, body: r.body ?? undefined, signal: stop.signal }), text = new TextDecoder();
-    put({ id: r.id, status: a.status, type: a.headers.get("content-type") || "text/plain" });
-    for await (const c of a.body) put({ id: r.id, data: text.decode(c, { stream: true }) });
-    put({ id: r.id, end: true });
-  } catch (e) { if (!stop.signal.aborted) put({ id: r.id, status: 502, type: "text/plain", data: "the chat server does not answer", end: true }); }
+    if (!allowed(r)) return refuse(404, "not found");
+    const a = await fetch(local + r.path, { method: r.method, headers: r.method == "POST" ? { "content-type": r.type } : {}, body: r.method == "POST" ? r.body : undefined, redirect: "manual", signal: stop.signal }), text = new TextDecoder();
+    begun = true; say("", { status: a.status, type: a.headers.get("content-type") || "text/plain" });
+    for await (const c of a.body || []) say(text.decode(c, { stream: true }));
+    say("", { end: true });
+  } catch { if (begun) say("", { end: true, cut: true }); else refuse(502, "the chat server does not answer"); }
   finally { running.delete(r.id); }
 }
-for (let first = "?first=1", bad = 0; ;) try {
-  const r = await fetch(url + "/_agent/next" + first, { headers: { "x-agent-key": key }, signal: AbortSignal.timeout(60000) });
-  if (!r.ok) throw Error("next " + r.status); first = ""; for (const q of await r.json()) handle(q); if (bad) console.log("connected again"); bad = 0;
-} catch (e) { if (!bad++) console.error(String(e)); await pause(Math.min(30000, 500 << Math.min(bad, 6))); }
+// Answers that are complete at once go along with the question for more work: one request instead of two.
+for (let after = 0, pieces = [], bad = 0; ;) try {
+  const { todo } = await post("/_agent/next", { after, pieces }, 40000); pieces = []; if (bad) console.log("connected again"); bad = 0; if (todo.length) after = todo.at(-1).id;
+  together = true; await Promise.race([Promise.all(todo.map(handle)), pause(150)]); together = false;
+  if (!sending && [...out.values()].every(p => p.end)) pieces = gathered(); else send();
+} catch (e) { if (!bad++) console.error(String(e)); await pause(Math.min(15000, 250 * 2 ** bad)); }

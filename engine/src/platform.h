@@ -11,6 +11,7 @@ namespace mk {
 
 // Paths are UTF-8 everywhere in the engine.
 inline std::filesystem::path fs_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+inline std::string utf8(const std::filesystem::path& p) { auto s = p.u8string(); return std::string(s.begin(), s.end()); }
 
 class File {
 public:
@@ -30,7 +31,7 @@ public:
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
-    void sync();
+    bool sync();  // false if the system could not write everything
     const std::string& path() const { return path_; }
 #ifndef _WIN32
     int fd() const { return fd_; }
