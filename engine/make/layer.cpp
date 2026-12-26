@@ -34,8 +34,8 @@ bool held(int token) { return token / kPassage % kHeld == kHeld - 1; }
 // gain: error on what was held back, against that without feedback. ours, today: the same error as a share of the output, matrix by matrix, added up:
 // nearly what a whole expert has. It is that of a search that has not seen these words, so it is no better than what new text will get.
 struct Chosen { std::vector<uint8_t> groups; int way; double gain, ours, today; };
-// now: today's rows. parts: matrices with the same inputs, one below the other.
-Chosen best_search(Fmt f, const Mat& w, const Mat& now, int parts, int nc, const Mat& seen, const Mat& unseen, const Mat& usual, float usual_tokens, ThreadPool& pool) {
+// now: today's rows. parts: matrices with the same inputs, one below the other. only: the way already chosen, to have its errors again without the search of all rows.
+Chosen best_search(Fmt f, const Mat& w, const Mat& now, int parts, int nc, const Mat& seen, const Mat& unseen, const Mat& usual, float usual_tokens, ThreadPool& pool, int only = -1) {
     constexpr int kSome = 128; const RingTable& t = ring_table(f); const int rows = int(w.size() / nc), step = rows / kSome; Mat some, then; for (int r = step / 2; r < rows; r += step) for (auto& [to, x] : {std::pair(&some, &w), {&then, &now}}) to->insert(to->end(), &(*x)[size_t(r) * nc], &(*x)[size_t(r) * nc] + nc);
     auto moments = [&](const Mat& own, Trust k) { Mat H = own; for (size_t i = 0; i < H.size(); i++) H[i] += k.prior / usual_tokens * usual[i]; return H; };
     double size[2] = {}; auto share = [&](Mat y) { double e = 0; for (size_t k = 0; k < y.size(); k++) y[k] -= some[k]; for (int p = 0; p < parts; p++) e += output_size(&y[y.size() / parts * p], kSome / parts, nc, unseen, pool) / size[p]; return e; };
@@ -43,12 +43,18 @@ Chosen best_search(Fmt f, const Mat& w, const Mat& now, int parts, int nc, const
     if (!unseen.empty()) {
         for (int p = 0; p < parts; p++) size[p] = output_size(&some[some.size() / parts * p], kSome / parts, nc, unseen, pool) + 1e-30;
         c.today = share(then);
-        for (int i = 0; i < int(std::size(kTrust)); i++) { const double e = share(decode(f, t, search(f, t, some.data(), kSome, nc, factor(moments(seen, kTrust[i]), nc, kTrust[i].damp, i > 0, pool), pool), kSome, nc)); if (!i) plain = e; if (!i || e < c.ours) { c.ours = e; c.way = i; } }
+        for (int i = 0; i < int(std::size(kTrust)); i++) { if (only >= 0 && i != only) continue; const double e = share(decode(f, t, search(f, t, some.data(), kSome, nc, factor(moments(seen, kTrust[i]), nc, kTrust[i].damp, i > 0, pool), pool), kSome, nc)); if (!i) plain = e; if (!i || i == only || e < c.ours) { c.ours = e; c.way = i; } }
         c.gain = c.ours / std::max(plain, 1e-30);
     }
+    if (only >= 0) return c;
     Mat H = seen; for (size_t i = 0; i < unseen.size(); i++) H[i] += unseen[i];
     c.groups = search(f, t, w.data(), rows, nc, factor(moments(H, kTrust[c.way]), nc, kTrust[c.way].damp, c.way > 0, pool), pool); return c;
 }
+Mat sample(const Routed& r, int passages) {  // what the average input is taken from
+    Mat some; const int apart = std::max(8, passages * kPassage / 8192); for (int t = 0; t < passages * kPassage; t += apart) if (!held(t)) some.insert(some.end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);
+    return some;
+}
+void put(File& out, uint64_t at, const GroupHead& h, const std::vector<uint8_t>& g) { std::vector<uint8_t> all(sizeof h + g.size()); std::memcpy(all.data(), &h, sizeof h); std::memcpy(&all[sizeof h], g.data(), g.size()); out.write_at(all.data(), all.size(), at); }
 }  // namespace
 
 Today::Today(const std::string& path) { f.open(path); dir = read_pack_dir(f); }
@@ -96,7 +102,7 @@ void make_layer(Original& from, const Today& today, const std::string& inputs, i
     const double t0 = now_s(); fs::create_directories(fs_path(folder)); from.whole(layer); const double t1 = now_s(); File out; out.open_rw(part);
     std::vector<int> todo; for (int e = 0; e < kExperts; e++) { bool there = true; for (int k = 0; k < 3; k++) there = there && !read_part(out, kinds, layer, e, k).empty(); if (!there) todo.push_back(e); }
     const Routed r = routed(from, inputs, layer, 0, passages, pool); const std::string name = "blk." + std::to_string(layer) + ".";
-    Mat some; const int apart = std::max(8, passages * kPassage / 8192); for (int t = 0; t < passages * kPassage; t += apart) if (!held(t)) some.insert(some.end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);  // what the average input is taken from
+    const Mat some = sample(r, passages);
     const float count = float(some.size() / kDim); Mat usual; add_moments(some.data(), some.size() / kDim, kDim, 1, usual, pool); const double t2 = now_s(); std::mutex lock; int ways[2][std::size(kTrust)] = {}; double gain[2] = {};
     pool.dynamic((int)todo.size(), 1, [&](int a, int b) { ThreadPool one(1); for (int i = a; i < b; i++) {
         const int e = todo[i]; Mat w[3], now[3], own[2], H[2], G[2], Gu; for (int k = 0; k < 3; k++) { const std::string n = name + kExpertParts[k] + ".weight"; w[k] = from.rows(n, 0, rows_of(k), e); now[k] = today.rows(n, 0, rows_of(k), e); }
@@ -106,7 +112,7 @@ void make_layer(Original& from, const Today& today, const std::string& inputs, i
         for (auto* x : {w, now}) x[0].insert(x[0].end(), x[1].begin(), x[1].end());  // gate and up have the same inputs
         Chosen c[2] = {best_search(kinds[0], w[0], now[0], 2, kDim, H[0], H[1], usual, count, one), best_search(kinds[2], w[2], now[2], 1, kFf, G[0], G[1], Gu, count, one)};
         const auto half = c[0].groups.begin() + std::ptrdiff_t(bytes_of(kinds, 0)); const std::vector<uint8_t> g[3] = {{c[0].groups.begin(), half}, {half, c[0].groups.end()}, std::move(c[1].groups)};
-        for (int k = 0; k < 3; k++) { const GroupHead h = group_head(name + kExpertParts[k], e, kinds[k], rows_of(k), inputs_of(k), g[k]); std::vector<uint8_t> all(sizeof h + g[k].size()); std::memcpy(all.data(), &h, sizeof h); std::memcpy(&all[sizeof h], g[k].data(), g[k].size()); out.write_at(all.data(), all.size(), place(kinds, e, k)); }
+        for (int k = 0; k < 3; k++) put(out, place(kinds, e, k), group_head(name + kExpertParts[k], e, kinds[k], rows_of(k), inputs_of(k), g[k]), g[k]);
         std::lock_guard l(lock); { std::ofstream log(fs_path(notes), std::ios::app); log << e << ' ' << r.by[e].size() << ' ' << c[0].way << ' ' << c[1].way << ' ' << c[0].ours + c[1].ours << ' ' << c[0].today + c[1].today << '\n'; } for (int k = 0; k < 2; k++) { ways[k][c[k].way]++; gain[k] += c[k].gain; }
     } });
     out.sync(); out.close();
@@ -119,6 +125,34 @@ void make_layer(Original& from, const Today& today, const std::string& inputs, i
     std::printf("layer %d: %d experts in %.0f s, %.1f s of a core for each; %.0f s to read the original, %.0f s to sort the inputs; %.1f GB of RAM at most\n", layer, (int)todo.size(), now_s() - t2, (now_s() - t2) * pool.size() / n, t1 - t0, t2 - t1, double(peak_rss_bytes()) / 1e9);
     for (int k = 0; k < 2; k++) { std::printf("  %s: held back words %.2f of the error without feedback; experts by trust, from none:", k ? "down" : "gate and up", gain[k] / n); for (int x : ways[k]) std::printf(" %d", x); std::printf("\n"); }
     std::fflush(stdout);
+}
+
+void make_down(Original& from, const Today& today, const std::string& inputs, int passages, const std::string& folder, int layer, const Kinds& kinds, Fmt f, ThreadPool& pool) {
+    const std::string first = folder + "/layer-" + std::to_string(layer), base = first + ".down" + std::to_string(2 + ring_planes(f)), to = base + ".groups", part = to + ".part", name = "blk." + std::to_string(layer) + "." + kExpertParts[2];
+    uint64_t ours = 0, before = 0; for (int k = 0; k < 3; k++) { ours += bytes_of(kinds, k) * kExperts; before += today.dir.experts.at(layer).part[k].bytes * kExperts; }
+    if (ours <= before || fs::exists(fs_path(to))) return;
+    struct Note { int way; double ours, today; }; std::map<int, Note> notes; { std::ifstream in(fs_path(first + ".notes")); int e, words, a, b; double x, y; while (in >> e >> words >> a >> b >> x >> y) notes[e] = {b, x, y}; }
+    if (notes.size() != kExperts) throw std::runtime_error(first + ".notes does not name every expert");
+    auto read = [&] { std::map<int, std::array<double, 4>> all; std::ifstream in(fs_path(base + ".notes")); int e; double a, b, c, d; while (in >> e >> a >> b >> c >> d) all[e] = {a, b, c, d}; return all; };
+    const double t0 = now_s(); from.whole(layer); File out; out.open_rw(part); const uint64_t n = qmat_bytes(f, kDim, kFf), each = sizeof(GroupHead) + n; std::vector<int> todo; const auto have = read();
+    for (int e = 0; e < kExperts; e++) {
+        bool there = have.count(e) && out.size() >= each * (e + 1); if (there) { GroupHead h; std::vector<uint8_t> g(n); out.read_at(&h, sizeof h, each * e); out.read_at(g.data(), n, each * e + sizeof h); const GroupHead want = group_head(name, e, f, kDim, kFf, g); there = !std::memcmp(&h, &want, sizeof h); }
+        if (!there) todo.push_back(e);
+    }
+    const Routed r = routed(from, inputs, layer, 0, passages, pool); const Mat some = sample(r, passages); const float count = float(some.size() / kDim); std::mutex lock;
+    pool.dynamic((int)todo.size(), 1, [&](int a, int b) { ThreadPool one(1); for (int i = a; i < b; i++) {
+        const int e = todo[i]; Mat w[3], own[2], G[2], Gu; for (int k = 0; k < 3; k++) w[k] = from.rows("blk." + std::to_string(layer) + "." + kExpertParts[k] + ".weight", 0, rows_of(k), e);
+        const Mat now = today.rows(name + ".weight", 0, kDim, e); for (int t : r.by[e]) own[held(t)].insert(own[held(t)].end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);
+        for (int k = 0; k < 2; k++) if (!own[k].empty() || !k) { const Mat mid = middle(w[0], w[1], own[k], kDim, one); add_moments(mid.data(), mid.size() / kFf, kFf, 1, G[k], one); }
+        { const Mat mid = middle(w[0], w[1], some, kDim, one); add_moments(mid.data(), mid.size() / kFf, kFf, 1, Gu, one); }
+        const Chosen c = best_search(f, w[2], now, 1, kFf, G[0], G[1], Gu, count, one), big = best_search(kinds[2], w[2], now, 1, kFf, G[0], G[1], Gu, count, one, notes[e].way);
+        put(out, each * e, group_head(name, e, f, kDim, kFf, c.groups), c.groups);
+        std::lock_guard l(lock); std::ofstream(fs_path(base + ".notes"), std::ios::app) << e << ' ' << notes[e].ours - big.ours << ' ' << big.ours << ' ' << c.ours << ' ' << notes[e].today << '\n';
+    } });
+    out.sync(); out.close();
+    int near = 0; double all = 0, mixed = 0; for (const auto& [e, x] : read()) if (x[3] > 0) { const double small = (x[0] + x[2]) / x[3]; all += small; near += small < 1; mixed += small < 1 ? small : (x[0] + x[1]) / x[3]; }
+    const double less = double(bytes_of(kinds, 2) - n) / 1e6; char s[400]; std::snprintf(s, sizeof s, "layer %d, down in %d bits: %.2f of today's error on average, %d of %d experts nearer than today; %.1f MB instead of %.1f. Only for those: %.2f of today's error, %.1f MB; %.0f s\n", layer, 2 + ring_planes(f), all / kExperts, near, kExperts, double(ours) / 1e6 - less * kExperts, double(before) / 1e6, mixed / kExperts, double(ours) / 1e6 - less * near, now_s() - t0);
+    std::ofstream(fs_path(base + ".log")) << s; replace_file(part, to); std::printf("%s", s); std::fflush(stdout);
 }
 
 }  // namespace mk
