@@ -40,7 +40,7 @@ public:
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
-    bool sync();  // false if the system could not write everything
+    void sync();
     const std::string& path() const { return path_; }
 #ifdef _WIN32
     // Begins a read, the end of which the completion port reports with the address `overlapped`. False if it did not begin.
@@ -60,7 +60,9 @@ private:
     bool direct_ = false;
     std::string path_;
 };
-void replace_file(const std::string& from, const std::string& to);  // renames; the old `to` stays until the new one is in its place
+
+// Puts a complete, synced file in the place of another. Whenever the power fails, one of the two is there; once this returns, the new one.
+void replace_file(const std::string& from, const std::string& to);
 
 constexpr size_t kPage = 4096;
 inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }

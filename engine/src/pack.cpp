@@ -269,23 +269,31 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
     try {
         out.create(utf8(part)); out.write_at(kPart, 8, 0); pos = start; piece = 0; write = true; place();
         const std::string dir = save(d); Head h{}; std::memcpy(h.magic, kMagic, 8); h.dir = align_up(pos, kPage); h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = piece;
-        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); bool ok = out.sync();
-        out.write_at(&h, sizeof h, 0); ok = out.sync() && ok; out.close();  // the header goes last, so an interrupted run is never mistaken for a model
-        if (!ok) throw std::runtime_error("the drive could not write all of " + utf8(part));
+        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); out.sync();
+        out.write_at(&h, sizeof h, 0); out.sync(); out.close();  // the header goes last, so an interrupted run is never mistaken for a model
     } catch (...) { out.close(); fs::remove(part, no); throw; }
     fs::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + out_path + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
     if (progress) progress(1); else std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
     return d;
 }
 
+static std::vector<Sum> read_sums(const File& f, const Head& h) {
+    if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw std::runtime_error("damaged model file: " + f.path());
+    std::vector<Sum> s(h.pieces); f.read_at(s.data(), s.size() * sizeof(Sum), kPage); return s;
+}
+uint64_t pack_mark(const File& f) {
+    const Head h = read_head(f); if (h.pieces) { const auto s = read_sums(f, h); return checksum(s.data(), s.size() * sizeof(Sum)) ^ h.dir_sum; }
+    std::vector<uint8_t> b(h.dir_bytes + 256 * kPage); f.read_at(b.data(), h.dir_bytes, h.dir);  // without checksums the directory and a look at 256 places have to do
+    for (uint64_t i = 0; i < 256; i++) f.read_at(&b[h.dir_bytes + i * kPage], kPage, f.size() / kPage * i / 256 * kPage);
+    return checksum(b.data(), b.size());
+}
 bool verify_pack(const std::string& path) {
     File f; f.open(path); const PackDir d = read_pack_dir(f); const Head h = read_head(f); uint64_t bad = 0;
     if (!d.ngram_file.empty()) { File t; t.open(utf8(fs_path(path).parent_path() / fs_path(d.ngram_file))); if (t.size() < d.ngram.off + d.ngram.rows * d.ngram.row_bytes) throw std::runtime_error(t.path() + " is not complete"); }
     if (!h.pieces) return false;
-    const auto damaged = [&] { return std::runtime_error("damaged model file: " + path); }; if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw damaged();
-    constexpr uint64_t kOne = 64 << 20; std::vector<Sum> sums(h.pieces); f.read_at(sums.data(), sums.size() * sizeof(Sum), kPage); std::vector<uint8_t> b(kOne); uint64_t last = 0;
-    for (auto& s : sums) {
-        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw damaged();
+    constexpr uint64_t kOne = 64 << 20; std::vector<uint8_t> b(kOne); uint64_t last = 0;
+    for (auto& s : read_sums(f, h)) {
+        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw std::runtime_error("damaged model file: " + path);
         Check c; for (uint64_t o = 0; o < s.bytes; o += kOne) { const uint64_t n = std::min(kOne, s.bytes - o); f.read_at(b.data(), n, s.off + o); c.add(b.data(), n); }
         last = s.off + s.bytes; if (c.sum() != s.sum) bad += s.bytes;
     }

@@ -11,7 +11,7 @@
 namespace mk {
 
 Qwen4::Qwen4(const Options& o) : BlockModel(o) {
-    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); if (opt.context <= 0) opt.context = 1048576; auto I = [&](const char* k) { return d.count(k); };
+    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); auto I = [&](const char* k) { return d.count(k); };
     c.vocab = (int)d.tokens.size(); c.dim = I("embedding_length"); c.layers = I("layers");
     c.streams = I("hyper_connection.count"); c.lowrank = I("hyper_connection.low_rank");
     c.heads = I("attention.head_count"); c.kv_heads = I("attention.head_count_kv"); c.head_dim = I("attention.key_length"); c.rot = I("rope.dimension_count") / 2;

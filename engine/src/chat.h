@@ -18,6 +18,7 @@
 #include "json.h"
 #include "model.h"
 #include "search_need.h"
+#include "turn_log.h"
 #include "web_search.h"
 
 namespace mk {
@@ -67,7 +68,15 @@ private:
     Json answer(Answer& a);                              // returns the last event
     bool keep(const Answer& a, Json& chat) const;        // false: the conversation has been deleted meanwhile
     void close() { st_.reset(); open_id_.clear(); }
-    void open(const std::string& id, const std::string& state_file);
+    // What lies on disk of a conversation, in its own folder: chat.json (the text), tokens (exactly what the model has read and
+    // written), and state-N with the memory files: what the model remembered after N tokens. The states only save time: the rest
+    // of the tokens, or all of them, can be read again. The first two are always complete, whenever the program is stopped.
+    static std::vector<int64_t> saved(const std::string& path);  // the N of its states, longest first; what a stop left unfinished is removed
+    static void forget(const std::string& path);                 // all states
+    bool known(const std::vector<int>& tokens) const;  // whether the model has them all
+    void convert(const std::string& path, const Json& messages);
+    void open(const std::string& id, const Json& messages);
+    void store();
     bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run
     void render(ChatWriter& w, const std::string& id, const Json& messages, size_t from, bool think) const;
     std::string recall(const std::string& text, Json& shown);
@@ -87,15 +96,18 @@ private:
     Activity doing_;
     std::string dir_;
     mutable std::mutex queue_, files_;  // files_: held for a moment while chat.json is read or replaced
-    std::condition_variable more_;
+    std::condition_variable more_, stored_;
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
     std::deque<std::shared_ptr<Answer>> waiting_;
-    bool preparing_ = true;
+    bool preparing_ = true, storing_ = false;
     std::atomic<bool> stop_{false}, hurry_{false};
-    // The conversation in memory. It belongs to the working thread as long as that is preparing or answering, then to who holds queue_.
-    std::string open_id_, from_;        // from_: the file with the saved state it continues
+    // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
+    std::string open_id_;
     std::unique_ptr<State> st_;
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
+    TurnLog log_;
+    int64_t logged_ = 0, before_ = 0, kept_ = 0;  // in tokens: the length in log_, where its latest turn begins, and up to where nothing has to be read again
+    int64_t chosen_ = 0; int unread_ = 0;         // State::choices() of the latest saved state; the last tokens in log_, which are read together with the next question
     int effort_ = -1;
     int told_ = 0;              // the day on which the model was told how to search the web; 0: not at all
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none

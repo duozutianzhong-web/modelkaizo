@@ -38,13 +38,14 @@ constexpr int kChunk = 256;  // tokens computed together inside a layer
 struct State {
     std::vector<int> tokens;  // accepted tokens
     std::vector<int> fresh;   // from the latest forward(), not yet accepted
+    std::vector<int> older_notes;  // what the older form of saved states has besides: see ChatEngine::convert()
     int64_t capacity = 0, mem_len = 0;      // attention memory, in tokens; the conversation itself may be longer
-    std::function<void()> before_eviction;  // called once before memory that saved states refer to is reused
-    std::vector<int32_t> meta;              // the owner's notes, saved along
+    std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
     virtual std::vector<char> forgotten() const { return std::vector<char>(size_t(len() - mem_len) / 4, 1); }  // by 4 tokens of the conversation: no longer in the attention memory
+    virtual int64_t choices() const { return 0; }  // blocks dropped by use, not by age: which ones depends on the passes, so reading again may drop others
     virtual KvStore::Stats* disk() { return nullptr; }
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };

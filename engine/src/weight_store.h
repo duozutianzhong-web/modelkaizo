@@ -54,6 +54,7 @@ public:
     void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
     AsyncReader& io() { return io_; }
     const File& file() const { return buffered_; }
+    uint64_t mark() { return mark_ ? mark_ : mark_ = pack_mark(buffered_); }  // see there
     const File& ngram_file() const { return ngram_; }
 
     int slots() const { return (int)nslots_; }
@@ -91,6 +92,7 @@ private:
 
     File buffered_, direct_, ngram_;
     bool native_books_, hollow_ = false; Need need_; mutable std::set<std::string> asked_;
+    uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0;

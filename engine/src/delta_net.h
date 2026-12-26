@@ -1,7 +1,6 @@
 // Gated delta nets: attention of constant cost. What a layer remembers of a conversation is one square matrix per head;
 // every token first replaces what the matrix holds for its key, then reads what it holds for its query.
 #pragma once
-#include <stdexcept>
 #include <vector>
 
 #include "kernels.h"
@@ -34,11 +33,9 @@ struct DeltaState {
     static uint64_t bytes(const DeltaRule& r);
     void settle(int drop, int64_t len);  // drops the last `drop` tokens from the recent history, leaving `len` tokens processed
     size_t recent() const;               // bytes of conv to keep once settled
-    template <class Out> void save(Out& o, int64_t len) { settle(0, len); o.raw(S[cur].p, S[cur].n); o.one(base); o.raw(conv.p, recent()); o.raw(k.p, k.n); o.raw(delta.p, delta.n); o.template one<uint64_t>(decay.n / 4); o.raw(decay.p, decay.n); }
-    template <class In> void load(In& i) {
-        i.raw(S[0].p, S[0].n); cur = held = 0; base = i.template one<int64_t>(); i.raw(conv.p, recent()); i.raw(k.p, k.n); i.raw(delta.p, delta.n);
-        if (i.template one<uint64_t>() != decay.n / 4) throw std::runtime_error("saved conversation is damaged");
-        i.raw(decay.p, decay.n);
+    template <class F> void file(F& f, const DeltaRule& r, int64_t len) {  // writes or reads all of a settled state
+        f.floats(S[cur].as<float>(), S[cur].n / 4); f.same(base); f.floats(conv.as<float>(), recent() / 4);
+        open_group(f, k.as<float>(), r.key_heads, r.dim, base, len); open_group(f, delta.as<float>(), r.heads, r.dim, base, len); open_group(f, decay.as<float>(), r.heads, r.paces(), base, len, true);
     }
 };
 
