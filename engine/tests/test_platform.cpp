@@ -24,8 +24,8 @@ static int children(DWORD id) {
     CloseHandle(s); return n;
 }
 static void on_windows() {
-    const auto priority = [] { return GetPriorityClass(GetCurrentProcess()); };
-    { Working one; { Working two; } check(priority() == BELOW_NORMAL_PRIORITY_CLASS, "others come first while it works"); } check(priority() == NORMAL_PRIORITY_CLASS, "and not afterwards");
+    const auto awake = [] { const EXECUTION_STATE was = SetThreadExecutionState(ES_CONTINUOUS); SetThreadExecutionState(was | ES_CONTINUOUS); return (was & ES_SYSTEM_REQUIRED) != 0; };
+    { Working one; { Working two; } check(awake(), "the PC stays awake while it works"); } check(!awake(), "and not afterwards");
     // This program once more, which starts another one and is torn away.
     wchar_t self[1024]; GetModuleFileNameW(nullptr, self, 1024); std::wstring line = L"\"" + std::wstring(self) + L"\" child"; STARTUPINFOW s{}; s.cb = sizeof s; PROCESS_INFORMATION p{};
     if (!CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &s, &p)) return check(false, "it can start itself");
