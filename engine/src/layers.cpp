@@ -85,6 +85,13 @@ void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t
     } });
 }
 
+bool Model::foresee(int il, int n) const {
+    if (n <= 16) return ws->missing(il) > 1;
+    // The first layer gives the buffers their size, so it goes without. If the experts have to take turns, those read early would be gone again.
+    const int E = ws->experts(); if (n > kChunk || !il || ws->slots_for(il) < E) return false;
+    int gone = 0; for (int i = 0; i < E; i++) gone += !ws->resident(il, i);
+    return gone > E / 16;
+}
 std::function<void()> Model::expect(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n) {
     // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed.
     constexpr float kClear = 1.3f;
