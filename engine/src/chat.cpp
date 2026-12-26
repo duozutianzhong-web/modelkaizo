@@ -150,7 +150,7 @@ static std::string from_base64(const std::string& s) {
 Json ChatEngine::add_file(const Json& q) {
     const bool picture = q.str("kind") == "image"; const std::string dir = dir_ + "/.files", id = new_id(); std::string name = q.str("name"); for (char& c : name) if ((unsigned char)c < 32 || c == '"') c = ' ';
     fs::create_directories(fs_path(dir)); std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(dir), ec)) if (fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(48)) fs::remove(e.path(), ec);
-    Json head = Json::object({{"id", id}, {"name", name}, {"kind", picture ? "image" : "text"}, {"size", q.num("size")}}); std::string content = q.str("text");
+    std::string content = q.str("text"); Json head = Json::object({{"id", id}, {"name", name}, {"kind", picture ? "image" : "text"}, {"size", q.num("size", (double)content.size())}});
     if (picture) {
         const double w = q.num("width"), h = q.num("height"); const std::string rgb = from_base64(q.str("rgb")), view = q.str("view");
         if (w < 1 || h < 1 || double(rgb.size()) != w * h * 3 || view.rfind("data:image/jpeg;base64,", 0) != 0 || view.find('\n') != std::string::npos) throw std::runtime_error("画像を読めません");
