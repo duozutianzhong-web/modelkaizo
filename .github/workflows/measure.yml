@@ -37,7 +37,7 @@ jobs:
         run: |
           cp .github/measure/test_speed.cpp engine/tests/; echo 'add_executable(test_speed tests/test_speed.cpp)
           target_link_libraries(test_speed PRIVATE mk)' >> engine/CMakeLists.txt
-          compilers='g++ clang++'; if [ "$RUNNER_OS" = Windows ]; then compilers='cl clang-cl'; wmic cpu get name; else grep -m1 'model name' /proc/cpuinfo; fi
+          compilers='g++ clang++'; if [ "$RUNNER_OS" = Windows ]; then compilers='cl clang-cl'; powershell -c '(Get-CimInstance Win32_Processor).Name'; else grep -m1 'model name' /proc/cpuinfo; fi
           for c in $compilers; do
             f=; [ $c = clang-cl ] && f='-DWIN32 -EHsc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
             cmake -S engine -B $c -DCMAKE_CXX_COMPILER=$c -DCMAKE_CXX_FLAGS="$f" > /dev/null && cmake --build $c --target test_speed > log.txt || { tail -30 log.txt; exit 1; }

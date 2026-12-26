@@ -51,7 +51,7 @@ int main() {
     for (int i = 0; i < most; i++) { kernels().quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]); in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]}; }
     std::vector<std::unique_ptr<Kind>> all;
     for (auto* K : supported_kernels()) for (auto& t : types) {
-        const FmtChoice ch = choose_format(t.type, t.dense); const Fmt f = K->native_books ? ch.fmt : expanded(ch.fmt); const std::string name = std::string(K->name) + " " + names[int(f)] + (f == Fmt::N4 ? " table " + std::to_string(ch.lut) : "");
+        const FmtChoice ch = choose_format(t.type, t.dense); const Fmt f = ch.fmt; const std::string name = std::string(K->name) + " " + names[int(f)] + (f == Fmt::N4 ? " table " + std::to_string(ch.lut) : "");
         if (!std::strcmp(K->name, "scalar") || std::any_of(all.begin(), all.end(), [&](auto& k) { return k->name == name; })) continue;
         auto k = std::make_unique<Kind>(); k->name = name; k->K = K; k->m.fmt = f; k->m.lut = ch.lut; k->m.nr = nr; k->m.nc = nc; k->data.reset(qmat_bytes(f, nr, nc)); k->m.data = k->data.p; k->best.assign(std::size(counts), 1e30);
         for (size_t i = 0; i < k->data.n; i++) k->data.p[i] = uint8_t(f == Fmt::BF ? (i % 2 ? 0x3f : 0x80) : i * 37 % 64);
