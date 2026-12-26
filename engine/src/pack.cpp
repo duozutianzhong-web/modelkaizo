@@ -14,29 +14,10 @@
 
 namespace mk {
 namespace {
-constexpr char kMagic[] = "MKPACK01", kPart[] = "MKPART01";  // the second while it is being written
-
-// The first page of the file. Then come the checksums and the weights, and at the end the directory. Earlier versions had no checksums
-// and wrote only the first three fields.
-struct Head { char magic[8]; uint64_t dir, dir_bytes, dir_sum, pieces; };
-struct Sum { uint64_t off, bytes, sum; };  // of a piece
-
-struct Check {  // XXH64, but the last 32 bytes are filled up with zeros
-    static constexpr uint64_t a = 0x9E3779B185EBCA87u, b = 0xC2B2AE3D27D4EB4Fu, c = 0x165667B19E3779F9u, d = 0x85EBCA77C2B2AE63u;
-    uint64_t v[4] = {a + b, b, 0, 0 - a}, n = 0;
-    static uint64_t turn(uint64_t x, int k) { return x << k | x >> (64 - k); }
-    static uint64_t mix(uint64_t h, uint64_t x) { return turn(h + x * b, 31) * a; }
-    void add(const void* data, uint64_t more) {  // a multiple of 32 bytes, except the last time
-        const auto* p = static_cast<const uint8_t*>(data); n += more;
-        for (uint64_t i = 0; i < more; i += 32) { uint64_t x[4] = {}; if (more - i >= 32) std::memcpy(x, p + i, 32); else std::memcpy(x, p + i, more - i); for (int k = 0; k < 4; k++) v[k] = mix(v[k], x[k]); }
-    }
-    uint64_t sum() const {
-        uint64_t h = turn(v[0], 1) + turn(v[1], 7) + turn(v[2], 12) + turn(v[3], 18); for (uint64_t x : v) h = (h ^ mix(0, x)) * a + d;
-        h += n; h = (h ^ h >> 33) * b; h = (h ^ h >> 29) * c; return h ^ h >> 32;
-    }
-};
+constexpr const char *kMagic = kPackMagic, *kPart = kPartMagic;
+using Head = PackHead; using Sum = PackPiece; using Check = Digest;
 uint64_t checksum(const void* p, uint64_t n) { Check c; c.add(p, n); return c.sum(); }
-Head read_head(const File& f) { Head h{}; f.read_at(&h, std::min<uint64_t>(sizeof h, f.size()), 0); return h; }
+Head read_head(const File& f) { return read_pack_head(f); }
 bool is(const Head& h, const char* magic) { return !std::memcmp(h.magic, magic, 8); }
 
 struct Out {
@@ -52,6 +33,7 @@ struct In {
 };
 }  // namespace
 
+PackHead read_pack_head(const File& f) { PackHead h{}; f.read_at(&h, std::min<uint64_t>(sizeof h, f.size()), 0); return h; }
 std::string pack_dir_bytes(const PackDir& d) {
     Out o;
     o.pod<uint64_t>(d.ints.size()); for (auto& [k, v] : d.ints) { o.str(k); o.pod<uint64_t>(v.size()); for (auto x : v) o.pod(x); }
@@ -144,7 +126,7 @@ void check_supported(const std::string& arch) {
 }
 
 // Writing must not cost anybody a file: only a model file, finished or not, is replaced, and never one that is read.
-static void check_target(const std::vector<std::string>& paths, const std::string& out_path) {
+void check_pack_target(const std::vector<std::string>& paths, const std::string& out_path) {
     namespace fs = std::filesystem; const auto to = fs_path(out_path); if (!fs::exists(to)) return;
     for (auto& p : paths) if (fs::exists(fs_path(p)) && fs::equivalent(to, fs_path(p))) throw std::runtime_error(out_path + " is one of the files to convert, so it is not overwritten: name the new file first");
     Head h{}; if (fs::is_regular_file(to)) { File f; f.open(out_path); h = read_head(f); }
@@ -158,7 +140,7 @@ static PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::f
 PackDir plan_pack(const Gguf& g) { return pack(g, {}, {}, 1, {}); }
 void write_pack(const std::vector<std::string>& named, const std::string& out_path, int threads, const std::function<void(double)>& progress) {
     namespace fs = std::filesystem; auto to = fs_path(out_path); if (fs::is_symlink(to) && fs::exists(to)) to = fs::canonical(to);  // the file is replaced, not the link
-    const auto part = fs_path(utf8(to) + ".part"); const auto paths = gguf_parts(named); check_target(paths, out_path); check_target(paths, utf8(part));
+    const auto part = fs_path(utf8(to) + ".part"); const auto paths = gguf_parts(named); check_pack_target(paths, out_path); check_pack_target(paths, utf8(part));
     const Gguf g(paths); pack(g, to, part, threads, progress);
 }
 
@@ -291,13 +273,14 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
     return d;
 }
 
-static std::vector<Sum> read_sums(const File& f, const Head& h) {
+std::vector<PackPiece> read_pack_pieces(const File& f) {
+    const Head h = read_head(f);
     if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw std::runtime_error("damaged model file: " + f.path());
     std::vector<Sum> s(h.pieces); f.read_at(s.data(), s.size() * sizeof(Sum), kPage); return s;
 }
 uint64_t digest(const void* p, uint64_t n) { return checksum(p, n); }
 uint64_t pack_mark(const File& f) {
-    const Head h = read_head(f); if (h.pieces) { const auto s = read_sums(f, h); return checksum(s.data(), s.size() * sizeof(Sum)) ^ h.dir_sum; }
+    const Head h = read_head(f); if (h.pieces) { const auto s = read_pack_pieces(f); return checksum(s.data(), s.size() * sizeof(Sum)) ^ h.dir_sum; }
     std::vector<uint8_t> b(h.dir_bytes + 256 * kPage); f.read_at(b.data(), h.dir_bytes, h.dir);  // without checksums the directory and a look at 256 places have to do
     for (uint64_t i = 0; i < 256; i++) f.read_at(&b[h.dir_bytes + i * kPage], kPage, f.size() / kPage * i / 256 * kPage);
     return checksum(b.data(), b.size());
@@ -307,7 +290,7 @@ bool verify_pack(const std::string& path) {
     if (!d.ngram_file.empty()) { File t; t.open(utf8(fs_path(path).parent_path() / fs_path(d.ngram_file))); if (t.size() < d.ngram.off + d.ngram.rows * d.ngram.row_bytes) throw std::runtime_error(t.path() + " is not complete"); }
     if (!h.pieces) return false;
     constexpr uint64_t kOne = 64 << 20; std::vector<uint8_t> b(kOne); uint64_t last = 0;
-    for (auto& s : read_sums(f, h)) {
+    for (auto& s : read_pack_pieces(f)) {
         if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw std::runtime_error("damaged model file: " + path);
         Check c; for (uint64_t o = 0; o < s.bytes; o += kOne) { const uint64_t n = std::min(kOne, s.bytes - o); f.read_at(b.data(), n, s.off + o); c.add(b.data(), n); }
         last = s.off + s.bytes; if (c.sum() != s.sum) bad += s.bytes;
