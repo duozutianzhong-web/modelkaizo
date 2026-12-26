@@ -220,7 +220,8 @@ void Tokenizer::split(std::string_view text, std::vector<int>& out) const {
     auto blank_end = [&](size_t i) {
         size_t w = i, nl = 0; while (ws(w)) { w++; if (k[w - 1] == NEWLINE) nl = w; }
         if (R.kind == Rule::GPT2) nl = 0;
-        return nl ? nl : w == n || w - i == 1 ? w : w - 1;
+        const bool cut = w == n || (R.kind == Rule::GPT2 && R.digits && k[w] == NUMBER);  // these rules cut out the digits beforehand
+        return nl ? nl : cut || w - i == 1 ? w : w - 1;
     };
     auto cjk = [&](size_t i) { return i < n && ((cp[i] >= 0x4E00 && cp[i] <= 0x9FA5) || (cp[i] >= 0x3040 && cp[i] <= 0x309F) || (cp[i] >= 0x30A0 && cp[i] <= 0x30FF)); };
     for (size_t i = 0; i < n;) {
