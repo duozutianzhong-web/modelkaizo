@@ -23,7 +23,7 @@ public:
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
     // lend: how much borrow() must be able to give; without experts that much stays free.
-    void load(uint64_t ram, int layers, uint64_t lend = 0);
+    void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0));
 
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
     // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
@@ -45,9 +45,11 @@ public:
     uint8_t* borrow(size_t& bytes);
     void give_back();
     // Memory that others will need only later holds experts until then: move_in() returns the slots put there, in the order of their
-    // addresses. move_out() empties one of them; an expert that is worth more than another one takes its place.
+    // addresses. move_out() empties one of them; an expert that is worth more than another one takes its place. Only between the uses
+    // of experts, on the thread that runs the pass. over: the memory goes away, whatever a broken pass has left behind.
     std::vector<int> move_in(uint8_t* p, uint64_t bytes);
-    void move_out(int slot);
+    void move_out(int slot, bool over);
+    int guests() const { int n = 0; for (auto& p : pools_) n += (int)p.guests.size(); return n; }
     const uint8_t* slot_memory(int slot) const { return slots_[slot].p; }
     void tick();  // once per token: ages the usage statistics
 
@@ -55,6 +57,7 @@ public:
     void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
     AsyncReader& io() { return io_; }
     const File& file() const { return buffered_; }
+    uint64_t mark() { return mark_ ? mark_ : mark_ = pack_mark(buffered_); }  // see there
     const File& ngram_file() const { return ngram_; }
 
     int slots() const { return (int)nslots_; }
@@ -92,6 +95,7 @@ private:
 
     File buffered_, direct_, ngram_;
     bool native_books_, hollow_ = false; Need need_; mutable std::set<std::string> asked_;
+    uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0;

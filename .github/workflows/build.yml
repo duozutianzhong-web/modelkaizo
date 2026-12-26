@@ -7,47 +7,71 @@ on:
   workflow_call:
 permissions:
   contents: read
+concurrency:  # a newer push makes the older run of its branch useless, except on the main branch
+  group: build-${{ github.ref == 'refs/heads/claude/gifted-cerf-1ux70l' && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
+        tests: [parts server start search older, models kill, sweep]  # groups of all.sh; what they need is compiled once and then cached
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 100M
+      PYTHON: python
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      # On Linux without any shared library, so that the program runs on old and new distributions alike.
-      - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Linux' && '-DCMAKE_EXE_LINKER_FLAGS=-static' || '' }}
-      - run: cmake --build build --config Release --parallel 4
-      - run: ctest --test-dir build -C Release --verbose
-      - run: node --test tools/share/test.mjs
-      - name: older processors
+      - uses: actions/cache@v4  # what this branch compiled before, or else the main branch
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
+      - name: tools (Linux)  # qemu for the tests on older processors; no shared library, so that the program runs on old and new distributions alike
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y qemu-user
-          for cpu in Nehalem Haswell; do
-            echo "$cpu"; qemu-x86_64 -cpu $cpu build/test_kernels > kernels.txt || { cat kernels.txt; exit 1; }
-            qemu-x86_64 -cpu $cpu build/modelkaizo help > usage.txt || [ $? = 1 ]  # 1: no such command
-          done
-      - run: python -m pip install numpy gguf
-      - name: tiny models
-        shell: bash
+          sudo apt-get update && sudo apt-get install -y ccache qemu-user
+          echo LDFLAGS=-static >> "$GITHUB_ENV"
+      - name: tools (Windows)  # Ninja needs the environment of the compiler
+        if: runner.os == 'Windows'
         run: |
-          program=build/modelkaizo; [ -f build/Release/modelkaizo.exe ] && program=build/Release/modelkaizo.exe
-          python engine/tests/tiny/run.py "$program"
-          python engine/tests/tiny/sweep.py "$program"
-          python engine/tests/start/run.py "$program"
-          python engine/tests/server.py "$program"
-          [ "$RUNNER_OS" = Windows ] || python engine/tests/search.py "$program"  # curl on Windows trusts only the certificates of the system
-          mkdir out && cp "$program" out/
+          choco install ccache --no-progress --yes
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          'CXX=cl' >> $env:GITHUB_ENV
+      - run: python -m pip install numpy gguf
+      - name: build and test
+        shell: bash
+        run: engine/tests/all.sh build ${{ matrix.tests }}
+      - name: what the parts wrote
+        if: always()
+        shell: bash
+        run: cat build/tests/parts.txt || true; ccache --show-stats
+      - name: program
+        if: startsWith(matrix.tests, 'parts')
+        shell: bash
+        run: mkdir out && cp build/modelkaizo$([ "$RUNNER_OS" = Windows ] && echo .exe) out/
       - uses: actions/upload-artifact@v4
+        if: startsWith(matrix.tests, 'parts')
         with:
           name: modelkaizo-${{ runner.os }}
           path: out/
+  once:  # what does not depend on the system: reading files and the relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: node engine/tests/test_documents.mjs
+      - run: node --test tools/share/test.mjs
   archives:  # what release.yml publishes: unpack, double-click start.bat or start.sh
     needs: build
     runs-on: ubuntu-24.04

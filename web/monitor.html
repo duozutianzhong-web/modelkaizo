@@ -22,15 +22,15 @@ a.back{color:var(--ink);text-decoration:none;border:1px solid var(--line);border
 .panel{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
 #state{display:flex;justify-content:space-between;align-items:center;gap:8px 28px;flex-wrap:wrap}
 #what{font-size:28px;font-weight:700;line-height:1.35;display:flex;align-items:center;gap:12px}
-#what i{width:14px;height:14px;border-radius:50%;background:var(--other);flex:none}#what.on i{background:var(--own);animation:beat 1.4s ease-in-out infinite}
-@keyframes beat{50%{opacity:.35}}@media(prefers-reduced-motion:reduce){#what.on i{animation:none}}
+#what i{width:14px;height:14px;border-radius:50%;background:var(--other);flex:none}#what.on i{background:var(--own);animation:beat 1.4s steps(2,jump-none) infinite alternate}
+@keyframes beat{to{opacity:.35}}@media(prefers-reduced-motion:reduce){#what.on i{animation:none}}
 #speed{text-align:right}#speed b{font-size:48px;line-height:1.1;font-weight:600}#speed .u{margin-left:6px}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px}
 .card .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .card .v b{font-size:34px;line-height:1.2;font-weight:600}.card .v span{margin-left:3px}
 /* The row of ticks of the chat page. */
 .meter{display:flex;height:12px;overflow:hidden;background:var(--line);margin:8px 0 8px;-webkit-mask:repeating-linear-gradient(90deg,#000 0 3px,transparent 3px 5px);mask:repeating-linear-gradient(90deg,#000 0 3px,transparent 3px 5px)}
-.meter i{display:block;background:var(--own);transition:width .4s}.meter i+i{background:var(--other)}
+.meter i{display:block;background:var(--own)}.meter i+i{background:var(--other)}
 .keys{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:14px}.keys span{display:inline-flex;align-items:center;gap:6px}
 .keys i{width:10px;height:10px;border-radius:3px;background:var(--own);flex:none}.keys i.o{background:var(--other)}.keys i.n{display:none}.keys i.l{height:3px;width:14px}.keys i.d{height:0;width:14px;border-top:2px dashed var(--soft);background:none;border-radius:0}
 .say{font-size:14px;margin:8px 0 0;color:var(--soft)}.say.warn{color:var(--warn)}.say.crit{color:var(--bad)}.say b{border:1px solid;border-radius:5px;padding:0 6px;margin-right:6px;font-size:12px}

@@ -28,6 +28,7 @@ struct Options {
     int threads = 0;       // 0 = physical cores, or fewer while they are not worth it
     int io_threads = 8;
     int max_batch = 2048;    // tokens whose experts are loaded together
+    uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
 };
@@ -39,13 +40,14 @@ constexpr int kChunk = 256;  // tokens computed together inside a layer
 struct State {
     std::vector<int> tokens;  // accepted tokens
     std::vector<int> fresh;   // from the latest forward(), not yet accepted
+    std::vector<int> older_notes;  // what the older form of saved states has besides: see ChatEngine::convert()
     int64_t capacity = 0, mem_len = 0;      // attention memory, in tokens; the conversation itself may be longer
-    std::function<void()> before_eviction;  // called once before memory that saved states refer to is reused
-    std::vector<int32_t> meta;              // the owner's notes, saved along
+    std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
     virtual std::vector<char> forgotten() const { return std::vector<char>(size_t(len() - mem_len) / 4, 1); }  // by 4 tokens of the conversation: no longer in the attention memory
+    virtual int64_t choices() const { return 0; }  // blocks dropped by use, not by age: which ones depends on the passes, so reading again may drop others
     virtual KvStore::Stats* disk() { return nullptr; }
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };
@@ -76,7 +78,7 @@ public:
     int vocab = 0;
     std::string name;
     Tokenizer tok;
-    std::unique_ptr<WeightStore> ws;
+    std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
     const Kernels& K;
@@ -84,8 +86,9 @@ public:
 
 protected:
     explicit Model(const Options& o);
-    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1
-    struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
+    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; float situ = 0, situ_up = 0; bool square = false; int router_dim = 0; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1; situ: the activation is bounded smoothly, the factors by these; square: experts without a gate, relu(x)^2; router_dim: length of what the router reads, if not dim
+    struct Limits { float gate = 0, up = 0; };  // of the two factors in a feed-forward part, before the activation; up = 0: none
+    struct MoeLayer { Limits limits, shared_limits; QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
     // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused,

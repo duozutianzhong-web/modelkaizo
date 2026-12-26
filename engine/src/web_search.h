@@ -1,7 +1,9 @@
 // Searching the web for the model: asks a search service, and keeps of what comes back only the passages that bear on the question,
 // because every token has to be read by the model. No web site is contacted from this computer, only the search service.
 #pragma once
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -24,18 +26,23 @@ public:
 
     // Turns the service's answer into results; for tests.
     static std::vector<WebSource> parse(const std::string& answer);
+    // Seconds to wait by a Retry-After header, which holds a number or a date; a minute if it says nothing. `now`: seconds since 1970.
+    static double retry_after(const std::string& header, int64_t now);
 
 private:
     std::vector<WebSource> call(const std::string& body, const Cancel& cancel) const;
     std::string url_, key_;
+    std::shared_ptr<std::atomic<double>> closed_ = std::make_shared<std::atomic<double>>(0);  // the service has asked not to be asked before then
 };
 
 // The passages that say most about `question`, at most about `most` tokens of them, under the number, title and date of their source.
-// Sources of which nothing is kept are removed; the others are numbered from `first` on.
-std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first);
+// Sources of which nothing is kept are removed; those without a number are numbered from `first` on. What `shown` says already is left out.
+std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown = "");
 
 // What of a text counts when two are compared: no spaces, no punctuation, no capitals.
 std::string letters(const std::string& s);
+// Whether a text is only one word or name, like 大谷翔平 or iPhone17: no space or mark in it, one script apart from digits.
+bool one_word(const std::string& s);
 // Whether search words repeat what the user wrote, both as letters() gives them: all of it, or a piece as long as a sentence.
 // Shorter pieces may be in both: they are what is searched for.
 bool copied(const std::string& words, const std::string& written);

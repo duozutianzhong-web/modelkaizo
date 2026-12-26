@@ -103,8 +103,8 @@ const char* Tokenizer::match(const Step& s, const char* p, const char* end) cons
             if (k & (PUNCTUATION | SYMBOL) && (uint8_t)*p < 128) if (e = c.run_of(q, latin); e > q) return e;
             if (!(k & (LETTER | PUNCTUATION | SYMBOL)) && !line_break(*p) && c.kind(q) & (LETTER | MARK)) return c.run(q, LETTER | MARK);
             if (k & (LETTER | MARK)) return c.run(p, LETTER | MARK);
-            if (e = c.run(after, PUNCTUATION | SYMBOL); e > after) return c.line_breaks(e);
-            return c.blank(p, true);
+            if (e = c.run(after, PUNCTUATION | SYMBOL); e > after) return s.breaks ? c.line_breaks(e) : e;
+            return !s.breaks && line_break(*p) ? p + 1 : c.blank(p, s.breaks);
         }
         case Step::NUMBERS: for (int i = 0; i < s.digits && c.kind(e) & NUMBER; i++) e = Scan::next(e); return e;
         case Step::KANA_KANJI: return c.run_of(p, kana_or_kanji);
@@ -137,6 +137,7 @@ void Tokenizer::set_rule(const std::string& name) {
     else if (is({"gpt-4o", "llama4", "kanana2", "gigachat", "inkling2"})) { words.digits = 3; words.by_case = words.slash = words.suffix = true; words.contractions = false; whole_ = name == "inkling2"; }
     else if (name == "minicpm5") { digits.digits = words.digits = 3; steps_ = {digits, words}; }
     else if (is({"deepseek-v3", "hunyuan-dense", "joyai-llm"})) { digits.digits = 3; runs({Step::NUMBERS, Step::KANA_KANJI, Step::DEEPSEEK}); }
+    else if (name == "spark2_5") { digits.breaks = false; runs({Step::NUMBERS, Step::KANA_KANJI, Step::DEEPSEEK}); }
     else if (name == "deepseek-llm") runs({Step::BREAK, Step::SPACED_CASED, Step::SPACED_SIGNS, Step::TRAILING_SPACE, Step::EAST, Step::NUMBERS});
     else if (name == "deepseek-coder") runs({Step::BREAK, Step::SPACED_LETTERS, Step::SPACED_PUNCTUATION, Step::EAST, Step::NUMBERS});
     else if (name == "falcon-h1") { words.by_case = words.slash = true; words.contractions = false; digits.kind = Step::PUNCTUATION_RUN; steps_ = {digits, words}; }
