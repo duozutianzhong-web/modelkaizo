@@ -18,8 +18,8 @@ NAME_OF_VAULT = 'Vault'; vault = os.path.join(user, 'OneDrive', 'Documents', NAM
 def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok=True); open(os.path.join(*path), 'x', encoding='utf-8').write(text)
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
-# Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat' if windows else '^$', re.I)
+# MpSigStub.log is Defender's, when it gets its new signatures. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$' if windows else '^$', re.I)
 temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
 def files():  # with their size and time of writing, and the empty folders
     found = {}
