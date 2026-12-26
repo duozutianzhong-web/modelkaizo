@@ -85,5 +85,6 @@ struct Kernels {
 const Kernels& kernels();                     // best for this CPU, or the one named by MK_ISA
 const Kernels* kernels_by_name(const char* name);  // nullptr if unknown or unsupported here
 std::vector<const Kernels*> supported_kernels();
+struct CpuCrypto { bool aes = false, vaes = false; }; CpuCrypto cpu_crypto();  // what crypt.h can use here
 
 }  // namespace mk
