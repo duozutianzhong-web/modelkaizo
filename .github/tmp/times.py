@@ -1,12 +1,12 @@
 # Temporary: where the time of an answer goes on Windows. times.py patch | times.py TRIAL LABEL FOLDER COUNT
 import os, sys, time
 if sys.argv[1] == 'patch':
-    f = 'engine/src/platform.cpp'; s = open(f, encoding='utf-8', newline='').read()
+    f = 'engine/src/platform.cpp'; s = open(f, encoding='utf-8').read()
     def sub(a, b): global s; assert s.count(a) == 1, (a, s.count(a)); s = s.replace(a, b)
     lap = ('static void lap(const char* what, const std::string& path, double t0) { const double d = now_s() - t0; if (d > 0.02) { std::fprintf(stderr, "LAP %.3f %s %s\\n", d, what, path.substr(path.find_last_of("/\\\\") + 1).c_str()); std::fflush(stderr); } }\n')
     sub('void File::sync() { if (!FlushFileBuffers(h_)) fail("write", path_); }', lap + 'void File::sync() { const double t0 = now_s(); if (!FlushFileBuffers(h_)) fail("write", path_); lap("sync", path_, t0); }')
     sub('void replace_file(const std::string& from, const std::string& to, int patience) {\n    // Anyone', 'static void replace_(const std::string& from, const std::string& to, int patience);\nvoid replace_file(const std::string& from, const std::string& to, int patience) { const double t0 = now_s(); replace_(from, to, patience); lap("rename", to, t0); }\nstatic void replace_(const std::string& from, const std::string& to, int patience) {\n    // Anyone')
-    open(f, 'w', encoding='utf-8', newline='').write(s); sys.exit()
+    open(f, 'w', encoding='utf-8').write(s); sys.exit()
 trial, label, where, count = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3], int(sys.argv[4]); here = os.path.abspath('engine/tests/start/update.py')
 sys.argv = [here, trial]; __file__ = here; exec(open(here, encoding='utf-8').read().split('\nos.environ.update(NO_PROXY')[0])
 os.environ.update(NO_PROXY='127.0.0.1', no_proxy='127.0.0.1'); os.makedirs(where, exist_ok=True)
