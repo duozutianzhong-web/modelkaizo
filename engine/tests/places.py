@@ -94,7 +94,9 @@ def elsewhere(d):  # which folder it is
     s = os.path.join(a, 'settings.txt'); x = open(s, encoding='utf-8').read(); open(s, 'w', encoding='utf-8').write(''.join(l + '\n' for l in x.splitlines() if not l.startswith('model='))+ f'model={pack}\n'); case('also with another model', a, os.path.join(far, 'chats'), [], None, ['neu', 'alt'])
     os.rename(far, far + '2'); p = Started(Outside(os.path.join(d, 'gone')), a, [], wait=False); p.p.wait(60); check('会話のフォルダが見つかりません' in p.words() and not os.path.exists(far), 'if that is missing it does not begin a new one', p.words()); p.said.close()
 
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+d = tempfile.mkdtemp()
+try:
     store['pack'] = make(program, d, 'tiny', 'llama'); store['tiny.gguf'] = open(os.path.join(d, 'tiny.gguf'), 'rb').read(); web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); threading.Thread(target=web.serve_forever, daemon=True).start(); hub = f'http://127.0.0.1:{web.server_port}'
     check.attempt('one folder', lambda: one_folder(os.path.join(d, 'a'))); check.attempt('whole files', lambda: one_folder(os.path.join(d, 'e'), 'whole')); (windows or os.geteuid() == 0) or check.attempt('writable', lambda: writable(os.path.join(d, 'c'))); check.attempt('elsewhere', lambda: elsewhere(os.path.join(d, 'b')))
+finally: shutil.rmtree(d, ignore_errors=True)  # on Windows the browser may still write in it
 sys.exit(check.bad != 0)
