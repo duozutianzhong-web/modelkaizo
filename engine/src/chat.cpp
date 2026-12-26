@@ -45,7 +45,7 @@ static std::tm local_day(int& number) {
 // What a model that knows no functions is made to begin its reply with; the line it completes is what is searched for.
 static const char* const kUnread = "。この返事は何も調べずに、モデルの記憶だけで書いたものです";
 static const char* const kNoWords = "検索に使う言葉をモデルが自分で書かなかったので、何も送っていません";
-static const char* const kAsk[] = {"Search the web for: ", "ネットで調べる言葉: "};
+static const char* const kAsk[] = {"Search the web for:", "ネットで調べる言葉:"};
 static std::string today(const std::tm& l) { char b[64]; static const char* const day[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}; std::snprintf(b, sizeof b, "Today is %s, %04d-%02d-%02d.", day[l.tm_wday], l.tm_year + 1900, l.tm_mon + 1, l.tm_mday); return b; }
 
 static bool in_japanese(const std::string& s) { for (unsigned char c : s) if (c >= 0xE3 && c <= 0xE9) return true; return false; }
