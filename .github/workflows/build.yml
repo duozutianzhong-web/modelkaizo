@@ -139,8 +139,9 @@ jobs:
       - run: |
           chmod +x built/modelkaizo-Linux/modelkaizo; mkdir out
           for system in linux windows; do
-            mkdir -p $system/modelkaizo; cp THIRD_PARTY.md $system/modelkaizo/; cp docs/はじめかた.md $system/modelkaizo/はじめかた.txt
+            mkdir -p $system/modelkaizo; cp THIRD_PARTY.md $system/modelkaizo/
           done
+          cp docs/はじめかた.md linux/modelkaizo/はじめかた.txt; sed 's/$/\r/' docs/はじめかた.md > windows/modelkaizo/はじめかた.txt  # older editors of Windows need its line ends
           cp built/modelkaizo-Linux/modelkaizo start.sh linux/modelkaizo/
           cp /usr/share/common-licenses/LGPL-2.1 linux/modelkaizo/LGPL-2.1.txt
           cp built/modelkaizo-Windows/modelkaizo.exe start.bat windows/modelkaizo/
