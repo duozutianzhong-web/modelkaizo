@@ -28,8 +28,8 @@ lfm=arch.startswith('lfm'); conv=lambda l: lfm and l%3!=1  # short convolutions 
 if lfm: w.add_array(f'{A}.attention.head_count_kv',[0 if conv(l) else G for l in range(NL)]); u('shortconv.l_cache',3)
 else: u('attention.head_count_kv',G)
 u('attention.key_length',32+16 if ds else HD); u('attention.value_length',32 if ds else HD); f('attention.layer_norm_rms_epsilon',1e-5)
-net=arch in('qwen3next','qwen35','qwen35moe'); moe=arch in('qwen3vlmoe','qwen3next','qwen35moe','deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral','gpt-oss','flint','lfm2moe'); ne,nu,fx=8,3,64; SH=96 if arch in('flint','qwen2moe','qwen3next','qwen35moe') else 64
-u('feed_forward_length',FF if not moe or arch in('lfm2moe','flint','glm4moe','deepseek2') else fx)
+net=arch in('qwen3next','qwen35','qwen35moe'); moe=arch in('qwen3vlmoe','qwen3next','qwen35moe','deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral','gpt-oss','flint','lfm2moe','step35'); ne,nu,fx=8,3,64; SH=96 if arch in('step35','flint','qwen2moe','qwen3next','qwen35moe') else 64
+u('feed_forward_length',FF if not moe or arch in('lfm2moe','flint','glm4moe','deepseek2','step35') else fx)
 HD0=HD
 if ds:
     HD=48; u('attention.key_length_mla',HD); u('attention.value_length_mla',32); u('attention.q_lora_rank',48); u('attention.kv_lora_rank',32)
@@ -40,9 +40,9 @@ f('rope.freq_base',10000.0)
 s=1/np.sqrt(D)
 T('token_embd.weight',V,D,scale=1.0 if not arch.startswith('gemma') else s); norm('token_embd_norm.weight' if arch in('lfm2','lfm2moe') else 'output_norm.weight',D)
 if arch not in('gemma','gemma2','gemma3'): T('output.weight',V,D,scale=3*s)
-qb=arch in('gpt-oss','qwen2','qwen2vl','qwen2moe','glm4','glm4moe','seed_oss'); qkn=lfm or arch in('flint','muse-glimmer','qwen3vl','qwen3vlmoe','qwen3next','qwen35','qwen35moe','qwen3','qwen3moe','gemma3','hunyuan-dense','glm4moe'); fulln=arch in('olmoe','olmo2')
+qb=arch in('gpt-oss','qwen2','qwen2vl','qwen2moe','glm4','glm4moe','seed_oss'); qkn=lfm or arch in('step35','flint','muse-glimmer','qwen3vl','qwen3vlmoe','qwen3next','qwen35','qwen35moe','qwen3','qwen3moe','gemma3','hunyuan-dense','glm4moe'); fulln=arch in('olmoe','olmo2')
 
-post=arch in('lfm3','muse-glimmer','gemma2','gemma3','glm4','olmo2'); pre=arch!='olmo2'; fused=arch in('glm4','phi3'); lead=2 if arch in('lfm2moe','flint','glm4moe','deepseek2') else 0
+post=arch in('lfm3','muse-glimmer','gemma2','gemma3','glm4','olmo2'); pre=arch!='olmo2'; fused=arch in('glm4','phi3'); lead=2 if arch in('lfm2moe','step35','flint','glm4moe','deepseek2') else 0
 for l in range(NL):
     b=f'blk.{l}.'; H=HL[l]
     if pre: norm(b+'attn_norm.weight',D); norm(b+('post_attention_norm' if arch in('gpt-oss','glm4moe','seed_oss') or net else 'ffn_norm')+'.weight',D)
@@ -78,10 +78,10 @@ for l in range(NL):
         if arch=='gpt-oss':
             bias(b+'ffn_gate_inp.bias',ne)
             for n,d in(('gate',fx),('up',fx),('down',D)): T(b+f'ffn_{n}_exps.bias',ne,d,scale=0.3)
-        if arch in('flint','qwen2moe','glm4moe','deepseek2','qwen3next','qwen35moe'):
+        if arch in('step35','flint','qwen2moe','glm4moe','deepseek2','qwen3next','qwen35moe'):
             for n,o,i in(('gate',SH,D),('up',SH,D),('down',D,SH)): T(b+f'ffn_{n}_shexp.weight',o if n!='down' else D,i if n!='down' else SH,scale=s*2)
             if arch in('qwen2moe','qwen3next','qwen35moe'): T(b+'ffn_gate_inp_shexp.weight',1,D,scale=s)
-        if arch in('lfm2moe','flint','glm4moe','deepseek2'): bias(b+'exp_probs_b.bias',ne)
+        if arch in('lfm2moe','step35','flint','glm4moe','deepseek2'): bias(b+'exp_probs_b.bias',ne)
     else:
         if not fused: T(b+'ffn_gate.weight',FF,D,scale=s*2)
         T(b+'ffn_up.weight',FF*(2 if fused else 1),D,scale=s*2); T(b+'ffn_down.weight',D,FF,scale=s*2)
@@ -90,7 +90,7 @@ if moe: u('expert_count',ne); u('expert_used_count',nu); u('expert_feed_forward_
 if net: u('ssm.conv_kernel',4); u('ssm.inner_size',256); u('ssm.state_size',64); u('ssm.time_step_rank',4); u('ssm.group_count',2); u('full_attention_interval',4)
 if arch.startswith('qwen35') or 'vl' in arch: w.add_array(f'{A}.rope.dimension_sections',[3,3,2,0])
 if arch in('qwen2moe','qwen3next','qwen35moe'): u('expert_shared_feed_forward_length',96)
-if arch in('flint','glm4moe','deepseek2'): u('expert_shared_count',1); u('expert_shared_feed_forward_length',96); u('leading_dense_block_count',lead); f('expert_weights_scale',1.7); w.add_bool(f'{A}.expert_weights_norm',True); u('expert_gating_func',2)
+if arch in('step35','flint','glm4moe','deepseek2'): u('expert_shared_count',1); u('expert_shared_feed_forward_length',96); u('leading_dense_block_count',lead); f('expert_weights_scale',1.7); w.add_bool(f'{A}.expert_weights_norm',True); u('expert_gating_func',2)
 if arch.startswith('gemma') and arch!='gemma': u('attention.sliding_window',32)
 if arch=='gemma2': f('attn_logit_softcapping',50.0); f('final_logit_softcapping',30.0)
 if arch=='phi3':
@@ -99,7 +99,8 @@ if arch=='mistral3':  # the attention gets sharper with every 32 tokens
     w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',16.0); u('rope.scaling.original_context_length',32); f('rope.scaling.yarn_log_multiplier',1.0); f('attention.temperature_scale',0.1)
 if arch=='muse-glimmer': u('attention.sliding_window',32); f('final_logit_softcapping',20.0); f('logit_scale',0.6)
 if arch=='lfm2moe': u('leading_dense_block_count',lead); u('expert_gating_func',2)
-if spark: u('attention.sliding_window',32); w.add_array(f'{A}.attention.sliding_window_pattern',[l!=2 for l in range(NL)]); f('rope.freq_base_swa',500.0)
+if arch=='step35': w.add_array(f'{A}.swiglu_clamp_exp',[0.0,0.0,0.0,0.7,1.5]); w.add_array(f'{A}.swiglu_clamp_shexp',[0.0,0.0,0.5,0.0,0.9]); w.add_tensor('rope_freqs.weight',np.linspace(1,3,HD//2).astype(np.float32))
+if spark or arch=='step35': u('attention.sliding_window',32); w.add_array(f'{A}.attention.sliding_window_pattern',[l!=2 for l in range(NL)]); f('rope.freq_base_swa',500.0)
 if arch=='lfm3': u('attention.sliding_window',32); w.add_array(f'{A}.attention.sliding_window_pattern',[l!=4 for l in range(NL)]); f('rope.freq_base_swa',500.0); w.add_tensor('rope_freqs.weight',np.linspace(1,3,HD//2).astype(np.float32))
 if arch in('gpt-oss','flint'): u('attention.sliding_window',32)
 if arch=='gpt-oss': w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',32.0); u('rope.scaling.original_context_length',64); u('expert_gating_func',3)

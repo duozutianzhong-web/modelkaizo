@@ -14,9 +14,11 @@ const Kind kKinds[] = {
     {"llama", true}, {"mistral3", true}, {"qwen2", false}, {"qwen3", false}, {"qwen2moe", false, false, false, 0, false}, {"qwen3moe", false}, {"olmoe", false, false, false, 0, false}, {"olmo2", false, false, false, 4},
     {"granite", true}, {"granitemoe", true}, {"gemma", false, true, true}, {"gemma2", false, true, true, 2}, {"gemma3", false, true, true, 6},
     {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false}, {"muse-glimmer", true, false, false, 4}, {"gemma4", false, true, true, 6}, {"gpt-oss", false, false, false, 2}, {"flint", false, false, false, 2},
-    {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false}, {"lfm2", false, false, false, kAll}, {"lfm2moe", false}, {"lfm3", false, false, false, kAll}, {"spark2_5", false, false, false, kAll},
+    {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false}, {"lfm2", false, false, false, kAll}, {"lfm2moe", false}, {"lfm3", false, false, false, kAll}, {"spark2_5", false, false, false, kAll}, {"step35", false, false, false, kAll, false},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
+// SiLU is limited after it was applied; as it grows from there on, that is the same as limiting what goes in.
+float before_silu(float limit) { double a = limit, b = a + 1; for (int i = 0; i < 60; i++) { const double m = (a + b) / 2; (m / (1 + std::exp(-m)) < limit ? a : b) = m; } return float(a); }
 constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
 struct Put { File& f; uint64_t at = 0; void raw(const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; } template <class T> void one(const T& v) { raw(&v, sizeof v); } };
 struct Get { File& f; uint64_t at = 0; void raw(void* p, size_t n) { if (at + n > f.size()) throw std::runtime_error("saved conversation is damaged"); if (n) f.read_at(p, n, at); at += n; } template <class T> T one() { T v; raw(&v, sizeof v); return v; } };
@@ -27,7 +29,7 @@ const std::vector<std::string>& Transformer::architectures() { static const auto
 Transformer::Transformer(const Options& o) : Model(o) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); const Kind& kind = kind_of(arch); name = d.text("name").empty() ? arch : d.text("name");
     dim_ = (int)d.i("embedding_length"); layers_ = (int)d.i("layers"); heads_ = (int)d.i("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
-    const int hd_local = (int)d.i("attention.key_length_swa", hd_), rot = rope_[0].dims = (int)d.i("rope.dimension_count", hd_); rope_[1].dims = (int)d.i("rope.dimension_count_swa", std::min(rot, hd_local));
+    const int hd_local = (int)d.i("attention.key_length_swa", hd_), turned = (int)d.i("rope.dimension_count", hd_), rot = rope_[0].dims = arch == "step35" ? turned / 2 : turned; rope_[1].dims = (int)d.i("rope.dimension_count_swa", std::min(turned, hd_local));
     const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu; erf_ = arch == "spark2_5";
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
     embed_scale_ = kind.scale_embedding ? std::sqrt((float)dim_) : (float)d.r("embedding_scale", 1); residual_scale_ = (float)d.r("residual_scale", 1); logit_scale_ = (float)d.r("logit_scale", 1); if (!muse) logit_scale_ = 1 / logit_scale_;
@@ -88,6 +90,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias"); y.moe.tilt = V("ffn_gate_inp.bias"); y.moe.gb = V("ffn_gate_exps.bias"); y.moe.ub = V("ffn_up_exps.bias"); y.moe.db = V("ffn_down_exps.bias");
             y.moe.sg = M("ffn_gate_shexp"); y.moe.su = M("ffn_up_shexp"); y.moe.sd = M("ffn_down_shexp"); y.moe.shared = y.moe.sd.data; y.moe.sgate = V("ffn_gate_inp_shexp.weight"); const auto sg = d.mats.find(b + "ffn_gate_inp_shexp.weight");
             if (sg != d.mats.end()) { made_.push_back(std::make_unique<std::vector<float>>(size_t(dim_) * kRows)); auto& g = *made_.back(); decode_group(ws->mat(sg->first), 0, g.data()); y.moe.sgate = g.data(); } 
+            auto limits = [&](const std::string& k) { const float up = (float)d.r(k + "." + std::to_string(l), d.r(k, 0)); return up > 1e-6f ? Limits{before_silu(up), up} : Limits{}; }; y.moe.limits = limits("swiglu_clamp_exp"); y.moe.shared_limits = limits("swiglu_clamp_shexp");
             if (const float* r = V("ffn_gate_inp.scale")) {
                 made_.push_back(std::make_unique<std::vector<float>>(r, r + dim_)); for (float& x : *made_.back()) x /= std::sqrt((float)dim_);
                 y.router = made_.back()->data(); y.en = V("pre_ffw_norm_2.weight"); y.pen = V("post_ffw_norm_2.weight"); y.pdn = V("post_ffw_norm_1.weight"); y.moe.factor = V("ffn_down_exps.scale");
@@ -112,7 +115,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     if (own_) { own_proj_ = ws->mat("per_layer_model_proj.weight"); const float* w = ws->vec("per_layer_proj_norm.weight"); for (int i = 0; i < own_; i++) own_norm_.push_back(w[i] / std::sqrt(2.0f)); if (d.ngram.dim != layers_ * own_ || own_proj_.nr != layers_ * own_) throw std::runtime_error("unsupported embeddings of the layers"); }
     out_norm_ = ws->vec(d.vecs.count("output_norm.weight") ? "output_norm.weight" : "token_embd_norm.weight"); head_ = ws->mat("output.weight");
     if (const int ne = (int)d.i("expert_count", 0)) {
-        rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
+        rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || arch == "step35" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
         if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");

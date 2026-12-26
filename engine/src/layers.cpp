@@ -111,7 +111,8 @@ private:
 };
 void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
-    auto act = [&](float* g, float* u, int m) {
+    auto act = [&](float* g, float* u, int m, Limits l) {
+        if (l.up > 0) for (int i = 0; i < m; i++) { g[i] = std::min(g[i], l.gate); u[i] = std::clamp(u[i], -l.up, l.up); }
         if (R.shifted) { for (int i = 0; i < m; i++) { const float a = std::min(g[i], R.clamp), b = std::clamp(u[i], -R.clamp, R.clamp) + 1.0f; g[i] = a * b; u[i] = 1.702f * a; } K.sigmoid_mul(g, u, m); return; }
         R.clamp > 0 ? K.silu_mul_clamped(g, u, R.clamp, m) : R.gelu ? K.gelu_mul(g, u, m) : K.silu_mul(g, u, m);
     };
@@ -150,7 +151,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     if (!L.shared) std::memset(y, 0, size_t(n) * D * 4);
     for (int a = 0; a < n && L.shared && !together; a += kChunk) {
         const int m = std::min(kChunk, n - a); mm_ready(L.sg, &in[a], m, sg, H); mm_ready(L.su, &in[a], m, su, H);
-        for (int t = 0; t < m; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H);
+        for (int t = 0; t < m; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H, L.shared_limits);
         mm(L.sd, sg, H, m, sd, D);
         pool.split(m, [&](int b, int e) { add_shared(a, b, e); });
     }
@@ -174,7 +175,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
             auto busy = [&] { return next.load(std::memory_order_relaxed) < (int)jobs.size(); };
             if (together && th == 0) start();
             if (together && L.shared && th == pool.size() - 1) {
-                products.run(th, &L.sg, &L.su, in.data(), n, sg, su, H, busy); for (int t = 0; t < n; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H);
+                products.run(th, &L.sg, &L.su, in.data(), n, sg, su, H, busy); for (int t = 0; t < n; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H, L.shared_limits);
                 inputs(L.sd, sg, H, n, true); products.run(th, &L.sd, nullptr, qin_.data(), n, sd, nullptr, D, busy); add_shared(0, 0, n); left.fetch_sub(1, std::memory_order_release);
             }
             wait_until([&] { return open.load(std::memory_order_acquire) || (products.help(th), false); });
@@ -185,7 +186,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
                 QInput a[16], b[16]; for (int i = 0; i < m; i++) a[i] = in[at[i] / T];
                 products.run(th, &e->gate, &e->up, a, m, g, u, FP, busy);
                 for (int i = 0; i < m; i++) {
-                    float* f = g + i * FP; if (L.gb) { K.add_scaled(f, L.gb + size_t(J.expert) * F, 1, F); K.add_scaled(u + i * FP, L.ub + size_t(J.expert) * F, 1, F); } act(f, u + i * FP, F); std::memset(f + F, 0, size_t(FP - F) * 4);
+                    float* f = g + i * FP; if (L.gb) { K.add_scaled(f, L.gb + size_t(J.expert) * F, 1, F); K.add_scaled(u + i * FP, L.ub + size_t(J.expert) * F, 1, F); } act(f, u + i * FP, F, L.limits); std::memset(f + F, 0, size_t(FP - F) * 4);
                     uint8_t* p = qb + i * qst; auto* q = (int8_t*)p; auto* qp = q + align_up(FP, 64); auto* sc = (float*)(qp + align_up(FP, 64)); auto* sm = (int32_t*)((uint8_t*)sc + align_up(FP / 32 * 4, 64));
                     K.quantize(f, FP, q, qp, sc, sm); b[i] = {f, q, qp, sc, sm};
                 }
