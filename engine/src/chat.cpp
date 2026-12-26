@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "platform.h"
+#include "server.h"
 #include "recall.h"
 
 namespace fs = std::filesystem;
@@ -165,6 +166,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
 }
 
 Json ChatEngine::status() const {
-    return Json::object({{"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
+    std::unique_lock<std::mutex> l(busy_, std::try_to_lock);
+    return Json::object({{"version", kVersion}, {"busy", !l}, {"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
 }
 }  // namespace mk

@@ -103,7 +103,7 @@ function bot(m,last){const e=el("div","msg bot"),d=el("details"),t=el("div"),b=e
  if(m.tokens){f.append(el("span","",`${m.tokens}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}`));if(m.stopped)f.append(el("span","","途中で停止"))}
  if(last){const r=el("button","","やり直す");r.type="button";r.onclick=()=>send("",true);f.append(r)}
  return{e,d,t,b,f}}
-function show(msgs){const box=$("msgs");box.replaceChildren();if(!msgs.length){const h=el("div");h.id="hello";h.append(el("h2","","何を手伝いましょうか"),el("div","","文章もコードも、このPCの中だけで作成します。"));box.append(h)}
+function show(msgs){const box=$("msgs");box.replaceChildren();if(!msgs.length){const h=el("div");h.id="hello";h.append(el("h2","","何を手伝いましょうか"),el("div","",/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?"文章もコードも、このPCの中だけで作成します。":"開発中の最新版です。会話は予告なく消えることがあります。"));box.append(h)}
  msgs.forEach((m,i)=>box.append(m.role=="user"?el("div","msg user",m.text):bot(m,i==msgs.length-1).e));toEnd()}
 const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(await r.text());return r.json()};
 async function list(){const u=$("list");const c=await get("/api/chats");u.replaceChildren(...c.map(c=>{const li=el("li",c.id==chat?"on":""),o=el("button","open",c.title||"無題"),d=el("button","del","削除");o.type=d.type="button";o.title=c.title;o.onclick=()=>{if(!busy)openChat(c.id)};d.setAttribute("aria-label",`「${c.title}」を削除`);
@@ -112,7 +112,7 @@ async function openChat(id){chat=id;document.body.classList.remove("nav");show(i
 // Models differ in whether they can think first, and in how finely that can be set.
 function thinking(k){const e=$("effort"),v=e.value;e.parentNode.hidden=k=="none";if(k=="switch"){e.replaceChildren(new Option("なし","off"),new Option("あり","high"));e.value=v=="off"?"off":"high"}}
 const gb=b=>(b/1e9).toFixed(1)+"GB",man=n=>n>=1e4?(n/1e4).toFixed(n%1e4?1:0)+"万":n;
-function machine(s,used,total){if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);const m=$("machine");m.replaceChildren();if(s.model)machine.model=s.model;m.append(el("div","",machine.model||""),el("div","",`メモリ ${gb(s.ram)}`));if(used!=null){m.append(el("div","",`会話 ${man(used)} / ${man(capacity)}トークン`));if(total>used)m.append(el("div","",`これまでの合計 ${man(total)}トークン`))}}
+function machine(s,used,total){if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);const m=$("machine");m.replaceChildren();if(s.model)machine.model=s.model;if(s.version)machine.version=s.version;m.append(el("div","",machine.model||""),el("div","",`メモリ ${gb(s.ram)}`));if(machine.version)m.append(el("div","",`版 ${machine.version}`));if(used!=null){m.append(el("div","",`会話 ${man(used)} / ${man(capacity)}トークン`));if(total>used)m.append(el("div","",`これまでの合計 ${man(total)}トークン`))}}
 function working(on){busy=on;$("go").textContent=on?"停止":"送信";$("live").textContent=""}
 async function send(text,again){if(busy)return;working(true);const box=$("msgs");$("hello")?.remove();
  if(again)box.lastElementChild.remove();else{box.lastElementChild?.querySelector(".meta button")?.remove();box.append(el("div","msg user",text))}

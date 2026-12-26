@@ -38,7 +38,7 @@ private:
 
     Model& m_;
     std::string dir_;
-    std::mutex busy_;
+    mutable std::mutex busy_;
     std::atomic<bool> stop_{false};
     std::string open_id_;
     std::unique_ptr<State> st_;
