@@ -4,14 +4,15 @@
 # changes it for the next version. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, urllib.parse, zipfile
+import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 from playwright.sync_api import sync_playwright
-windows = os.name == 'nt'; check = Checks(); archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
+windows = os.name == 'nt'; check = Checks(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
 downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
-ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>'})
+ANSWER = 'はい、どうぞ。\n'; GOAL = '鯨の好物'
+SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '\n': GOAL, GOAL: '</parameter>\n<parameter=queries>\n鯨 好物\n</parameter>', '<think>': '</think>', '=': 'one more'})  # what it answers, and what it would search for; as in notes.py
 
 # Obsidian's list, and a vault of it where OneDrive puts the documents. They are there before anything is started, so that a change in them is one outside the program's folder.
 NAME_OF_VAULT = 'Vault'; vault = os.path.join(user, 'OneDrive', 'Documents', NAME_OF_VAULT); lists = os.path.join(os.environ['APPDATA'] if windows else os.path.join(user, '.config'), 'obsidian')
@@ -87,6 +88,14 @@ def nothing_outside(before):
     new = sorted(f for f, s in files().items() if before.get(f, 0) != s); ours = [f for f in new if not theirs.search(f) or 'modelkaizo' in f.lower()]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
     check([os.path.relpath(f, profile) for f in ours] == ['folders.json', 'secret'], 'nothing outside the folder but the key in the profile, and which folder it was', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
     left = odd(tree(home), ['THIRD_PARTY.md', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
+class Web:  # in place of the service that searches: it counts who comes, and hangs up
+    def __init__(s): s.asked = 0; s.at = socket.create_server(('127.0.0.1', 0)); s.port = s.at.getsockname()[1]; threading.Thread(target=s.hear, daemon=True).start()
+    def hear(s):
+        while True:
+            try: c, _ = s.at.accept(); s.asked += 1; c.close()
+            except OSError: return
+    def __enter__(s): return s
+    def __exit__(s, *_): s.at.close()
 def updates(trial):  # what update.py has: programs of any version, and a place where releases lie. It is a program itself; what it does begins with the first `with`
     m = types.ModuleType('update'); m.__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'update.py'); all = ast.parse(open(m.__file__, encoding='utf-8').read()); all.body = all.body[:next(i for i, x in enumerate(all.body) if isinstance(x, ast.With))]
     given = sys.argv; sys.argv = ['update.py', trial]; exec(compile(all, m.__file__, 'exec'), m.__dict__); sys.argv = given; return m
@@ -103,7 +112,12 @@ with sync_playwright() as p:
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問'); v.kill()
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問')  # after it was killed
-    with Visit(p.chromium, sys.argv[2]) as v: v.choose(NAME_OF_VAULT); v.p.check('#usenotes'); v.ask('鯨の好物は？'); v.noted()
+    with Web() as web:
+        f = os.path.join(home, 'settings.txt'); was = open(f, encoding='utf-8').read(); open(f, 'w', encoding='utf-8').write(was.replace('search=off', f'search=https://localhost:{web.port}/mcp'))
+        with Visit(p.chromium, sys.argv[2]) as v:
+            v.choose(NAME_OF_VAULT); v.p.check('#usenotes'); v.ask('鯨の好物は？'); v.noted(); check(not web.asked, 'the web hears nothing of a question that a note answers', web.asked)
+            v.p.click('.msg:last-child .meta >> text=ネットで調べる'); v.p.wait_for_function('() => !document.body.classList.contains("busy") && !document.querySelector(".bot:last-child a[href^=\\"obsidian:\\"]")'); check(web.asked and v.p.locator('.bot').count() == 1 and not v.wrong, 'until ネットで調べる is pressed under the answer', [web.asked, v.wrong, v.p.inner_text('#msgs')])
+        open(f, 'w', encoding='utf-8').write(was)
     with Visit(p.chromium, sys.argv[2]) as v:
         v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
         index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); check(not index(), 'switched off, nothing is left of it', index())
