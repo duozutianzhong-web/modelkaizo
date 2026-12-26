@@ -272,6 +272,13 @@ static int kinds_asked(const std::string& q) {
 }
 // Whether one of them says all that the other says.
 static bool alike(const std::string& a, const std::string& b) { auto bare = [](std::string s) { s = folded(s); std::erase_if(s, [](char c) { return c == ' ' || c == '\n' || c == '\t'; }); return s; }; const std::string x = bare(a), y = bare(b); return x.find(y) != std::string::npos || y.find(x) != std::string::npos; }
+void join(std::vector<WebSource>& now, const std::vector<WebSource>& earlier) {
+    for (auto& x : earlier) {
+        const auto y = std::find_if(now.begin(), now.end(), [&](auto& z) { return z.url == x.url; });
+        if (y == now.end()) now.push_back(x); else y->excerpts.insert(y->excerpts.end(), x.excerpts.begin(), x.excerpts.end());
+    }
+}
+
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown) {
     constexpr size_t kPiece = 300, kTitle = 110;  // bytes
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
