@@ -17,7 +17,8 @@ class Person:  # with a folder for the program, a profile, and a model somewhere
     def start(s, answers=(), at=None, *more): return Opened(s, list(answers), at or s.at, more)
 class Opened(Server):
     def __init__(s, p, answers, at, more):
-        s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace'); s.how = [os.path.join(at, NAME), 'start', '--port', str(s.port), '--ram', '1', '--ctx', '4096', '--threads', '1', '--search', 'off', *(more or ('--update', 'off'))]; s.answers = answers; s.chats = p.chats; s.here = p.here
+        s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace'); s.how = [os.path.join(at, NAME), 'start', '--port', str(s.port), '--ram', '1', '--ctx', '4096', '--threads', '1', '--search', 'off', *(more or ('--update', 'off'))]; s.answers = answers; s.chats = p.chats
+        s.here = p.here if at == p.at else at  # start.bat goes to its own folder; the first one is started from elsewhere
         s.env = {**os.environ, **at_home(p.profile), 'NO_PROXY': '127.0.0.1', 'no_proxy': '127.0.0.1', **({'OneDrive': os.path.join(p.d, 'cloud')} if p.where == 'cloud' else {})}; s.me = p.me or secrets.token_hex(32); s.start()
         try:
             if not p.me: s.me = p.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']
@@ -48,8 +49,20 @@ def replaced(d, where):  # by hand, as the guide allows
     with p.start() as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3, f'{where}: also after the program was killed', lost(had, now)); send(s, b, 'geht es?'); quiet(s); had = s.all()
     check(not [x for x in was if not os.path.exists(os.path.join(p.chats, x))] and len(os.listdir(home(p.chats))) >= 3, f'{where}: and they are where they were', tree(p.d)); p.program(OLD)
     with p.start(['1'] if where == 'cloud' else []) as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3, f'{where}: the earlier version opens them, too, with what has been added', [lost(had, now), s.words()])
+    # For folders that OneDrive copies there is one place in the profile, with the model in it: then it is the usual question for the model that Enter answers.
     b = os.path.join(p.d, 'cloud', 'neu'); os.makedirs(b); put(os.path.join(b, START)); p.program(NEW, b)
-    with p.start(['2', p.pack], b) as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3 and not os.path.exists(os.path.join(b, 'chats')), f'{where}: a new folder beside it finds them with the model', [lost(had, now), s.words()])
+    with p.start([''], b) as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3 and tree(b) == sorted([NAME, START] + ['settings.txt'] * (where != 'cloud')) and ('どのモデル' in s.words()) == (where == 'cloud'), f'{where}: a new folder goes on with them and the model after one Enter', [lost(had, now), tree(b), s.words()])
+
+def beside(d):  # as Windows unpacks the next archive when the earlier one is still there; the earlier version has left no word of where it was
+    p = Person(d, 'beside'); dl = os.path.join(d, 'Downloads'); a, b = (os.path.join(dl, x, 'modelkaizo') for x in ('modelkaizo-windows', 'modelkaizo-windows (1)'))
+    for x, f in ((a, OLD), (b, NEW)): os.makedirs(x); put(os.path.join(x, START)); p.program(f, x)
+    pack = os.path.join(a, 'models', 'tiny.mkp'); os.makedirs(os.path.dirname(pack)); shutil.copy(store, pack); p.chats = os.path.join(a, 'models', 'chats')
+    with p.start(['1'], a) as s: talk(s); had = s.all()
+    was = kept(p.chats); whole = tree(a)
+    with p.start([''], b) as s: quiet(s); now = s.all(); w = s.words(); check(now == had and f'見つかりました: {a}。' in w and 'どのモデル' not in w and kept(p.chats) == was, 'beside 1.0.0: the new one goes on with its model and conversations after one Enter', [had, now, w]); talk(s, 'neue'); had = s.all()
+    check(tree(b) == sorted([NAME, START, 'settings.txt']) and not set(whole) - set(tree(a)), 'beside 1.0.0: nothing is copied and nothing taken away', [tree(b), tree(a)])
+    with p.start([], b) as s: quiet(s); check(s.all() == had and '見つかりました' not in s.words(), 'beside 1.0.0: then it asks no more', s.words())
+    with p.start([], a) as s: quiet(s); check(not lost(had, s.all()), 'beside 1.0.0: the earlier one can still be used', s.words())
 
 def updated(d, where, does):  # by the button
     old, new = map(module, TRIALS); r = old.Releases(); r.has['1.1.0'] = old.archive(new.program('1.1.0', **{'from': r.at}, **({'does': does} if does else {}))); p = Person(d, where); f = os.path.join(d, 'old'); open(f, 'wb').write(old.program('1.0.0', **{'from': r.at})); p.program(f); what = f'{where}, {"a new version that does not work" if does else "by the button"}'
@@ -70,6 +83,7 @@ def module(trial):  # update.py up to its first case, for this program
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     store = make(OLD, d, 'tiny', 'llama')
+    check.attempt('beside 1.0.0', lambda: beside(os.path.join(d, 'two')))
     for w in ('beside', 'far', 'cloud'):
         check.attempt(f'{w}: replaced', lambda: replaced(os.path.join(d, w), w))
         for does in ('', 'ends') if TRIALS else (): check.attempt(f'{w}: updated {does}', lambda: updated(os.path.join(d, w + 'u' + does), w, does))
