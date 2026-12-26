@@ -68,7 +68,7 @@ static std::string as_of(const std::tm& l, const std::string& question) {
 
 ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web) : m_(m), dir_(dir), web_(std::move(web)) {
     fs::create_directories(fs_path(dir_)); auto& t = m.tok; const auto& d = m.ws->dir;
-    fmt_ = ChatFormat::of(d, t); think_ = t.special("<think>"); unthink_ = t.special("</think>"); if (unthink_ < 0) fmt_.thinking = ChatFormat::NEVER;
+    fmt_ = ChatFormat::of(d, t); think_ = t.special("<think>"); unthink_ = t.special(fmt_.think_end); head_end_ = fmt_.head_end.empty() ? -1 : t.special(fmt_.head_end); if (unthink_ < 0) fmt_.thinking = ChatFormat::NEVER;
     need_ = std::make_unique<SearchNeed>(m_, fmt_);
     for (const char* k : {"eos_token_id", "eot_token_id"}) if (d.i(k, -1) >= 0) stops_.push_back((int)d.i(k));
     for (auto& n : fmt_.stops) if (const int i = t.special(n); i >= 0) stops_.push_back(i);
@@ -285,7 +285,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
                 x.flush(); if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);
             }
             read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / took - reading_);
-            const size_t said_at = said.size(), thought_at = thought.size(); std::string batch, rest; bool thinking = think && !fmt_.think_on.empty() && !asking; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
+            const size_t said_at = said.size(), thought_at = thought.size(); std::string batch, rest; bool thinking = think && !fmt_.think_on.empty() && !asking, in_head = false; std::string head; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
             doing_.writing(m_);
             auto flush = [&](bool all) {
                 if (all) batch += u8.flush();
@@ -296,7 +296,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
                 batch.clear();
             };
             auto take = [&](int k) {
-                if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
+                if (!(thinking && k == unthink_) && std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
                 if (stop_ || made >= limit) return false;
                 made++;
                 // Once the last argument is complete the rest of a call is always the same: it is read together with the result instead of being written.
@@ -304,6 +304,11 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
                 if (asking && !tools && m_.tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
                 if (asking && asked.size() > 12 && asked.compare(asked.size() - 12, 12, "</parameter>") == 0 && ((asked.find("<function=web_search>") != std::string::npos && asked.find("<parameter=goal>") != std::string::npos && asked.find("<parameter=queries>") != std::string::npos) || (asked.find("<function=open_page>") != std::string::npos && asked.find("<parameter=page>") != std::string::npos && asked.find("<parameter=goal>") != std::string::npos))) { rest = "\n</function>\n</tool_call>"; natural = true; return false; }
                 if (asking || (k == call_token && !thinking && k >= 0)) { if (!asking) flush(true); asking = true; asked += m_.tok.is_control(k) ? m_.tok.name(k) : m_.tok.bytes(k); return true; }
+                if (head_end_ >= 0 && k != unthink_ && (in_head || m_.tok.is_control(k))) {  // between two parts of the reply
+                    if (!in_head) { flush(true); head.clear(); }
+                    in_head = k != head_end_; if (in_head) head += m_.tok.is_control(k) ? m_.tok.name(k) : m_.tok.bytes(k); else thinking = head.find(fmt_.thought_head) != std::string::npos;
+                    return true;
+                }
                 if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (k == think_ && said.size() == said_at) thinking = true; else if (!m_.tok.is_control(k)) { batch += u8.push(m_.tok.bytes(k)); flush(false); }
                 return true;
             };
@@ -314,7 +319,7 @@ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, 
                 if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "speed"}, {"tokens", made}, {"seconds", gen_s + told - t1}, {"used", st_->mem_len}, {"total", st_->len()}})); }
             }
             flush(true); gen_s += now_s() - t1;
-            if (thinking) pending_.push_back(unthink_);
+            if (thinking && fmt_.think_end != fmt_.reply_b) pending_.push_back(unthink_);
             ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
             Json step = Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}, {"call", asked}});
             const auto c = calls(asked); if (c.empty() || !natural || stop_ || round > kRounds) { steps.a.push_back(step); break; }
