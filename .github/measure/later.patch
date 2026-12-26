@@ -1,0 +1,146 @@
+diff --git a/engine/src/kv_store.cpp b/engine/src/kv_store.cpp
+index 9050af0..b6cb1e6 100644
+--- a/engine/src/kv_store.cpp
++++ b/engine/src/kv_store.cpp
+@@ -8,11 +8,12 @@
+ 
+ namespace mk {
+ 
+-KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads)
++KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads, bool later)
+     : layers_(layers), slots_(slots), ram_(std::min(ram_blocks, size_t(layers) * slots) * kBlock),
+       entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), io_(512, path.empty() ? 0 : io_threads) {
+     if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv", kOneWay); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec");
+         for (size_t i = 0; i < ram_.n; i += kPage) ((volatile uint8_t*)ram_.p)[i] = 0;  // take the memory now, not as the conversation grows
++        if ((later_ = later)) writer_ = std::thread([this] { write_later(); });
+     }
+     else if (entries_.size() < size_t(layers) * slots) throw std::runtime_error("attention memory needs a file when it does not fit in RAM");
+     else rec_ram_.reset(size_t(layers) * align_up(slots, kExtent) * sizeof(BlockRecord));
+@@ -52,14 +53,45 @@ void KvStore::finish(int layer, const int* slots, int n) {
+         else {
+             std::vector<uint8_t> v(size_t(m) * kBlock);
+             for (int j = 0; j < m; j++) std::memcpy(&v[size_t(j) * kBlock], ram_.p + size_t(where_[key(layer, slots[i + j])]) * kBlock, kBlock);
+-            file_.write_at(v.data(), v.size(), b * kBlock);
++            put(v.data(), v.size(), b * kBlock);
+         }
+         i += m;
+     }
+     for (int i = 0; i < n; i++) entries_[where_[key(layer, slots[i])]].pins--;
+ }
+ void KvStore::write(int layer, int slot) {
+-    if (file_.is_open()) file_.write_at(ram_.p + size_t(where_[key(layer, slot)]) * kBlock, kBlock, offset(key(layer, slot)));
++    if (file_.is_open()) put(ram_.p + size_t(where_[key(layer, slot)]) * kBlock, kBlock, offset(key(layer, slot)));
++}
++void KvStore::put(const uint8_t* p, size_t n, uint64_t off) {
++    if (!later_) { file_.write_at(p, n, off); return; }
++    for (size_t part; n; p += part, off += part, n -= part) {
++        part = std::min(n, kLater / 4); std::unique_lock<std::mutex> l(m_); size_t at = 0;
++        cv_.wait(l, [&] {  // for a place behind the last one, or at the beginning
++            if (queue_.empty() || !failed_.empty()) { at = 0; return true; }
++            const size_t from = queue_.front().at, to = queue_.back().at + queue_.back().n;
++            if (to > from) { at = to + part <= kLater ? to : 0; return at || part <= from; }
++            at = to; return to + part <= from;
++        });
++        if (!failed_.empty()) throw std::runtime_error(failed_);
++        std::memcpy(staging_.p + room() + at, p, part); queue_.push_back({off, at, part}); l.unlock(); cv_.notify_all();
++    }
++}
++void KvStore::write_later() {
++    for (std::unique_lock<std::mutex> l(m_);;) {
++        cv_.wait(l, [&] { return stop_ || !queue_.empty(); }); if (queue_.empty()) return;
++        const Late w = queue_.front(); std::string bad; l.unlock();
++        try { file_.write_at(staging_.p + room() + w.at, w.n, w.off); } catch (const std::exception& e) { bad = e.what(); }
++        l.lock(); if (bad.empty()) queue_.pop_front(); else { failed_ = bad; queue_.clear(); } cv_.notify_all();
++    }
++}
++bool KvStore::settle(uint64_t off, uint64_t n) {
++    if (!later_) return true;
++    std::unique_lock<std::mutex> l(m_); cv_.wait(l, [&] { return std::none_of(queue_.begin(), queue_.end(), [&](const Late& w) { return w.off < off + n && off < w.off + w.n; }); });
++    return failed_.empty();
++}
++KvStore::~KvStore() {
++    if (later_) { { std::lock_guard<std::mutex> l(m_); stop_ = true; } cv_.notify_all(); writer_.join(); }
++    if (claim_) claim_(ram_.p + ram_.n, true);
+ }
+ void KvStore::put_records(int layer, int slot, const BlockRecord* r, int n) {
+     for (int i = 0, m; i < n; i += m) {
+@@ -75,7 +107,7 @@ void KvStore::get_extents(int from, int n, BlockRecord* r) const {
+     if (!rec_.is_open()) { std::memcpy(r, rec_ram_.p + o, bytes); return; }
+     const uint64_t have = std::min(bytes, std::max(rec_.size(), o) - o); if (have) rec_.read_at(r, have, o); std::memset((uint8_t*)r + have, 0, bytes - have);
+ }
+-void KvStore::sync() { if (file_.is_open()) { file_.sync(); rec_.sync(); } }
++void KvStore::sync() { if (file_.is_open()) { if (!settle(0, UINT64_MAX)) throw std::runtime_error(failed_); file_.sync(); rec_.sync(); } }
+ void KvStore::discard(int layer, int slot) { auto& w = where_[key(layer, slot)]; if (w >= 0) { entries_[w] = {}; w = -1; } }
+ 
+ void KvStore::pin(int layer, const int* slots, int n, const int8_t** ptr) { if (start(layer, slots, n, ptr, false)) finish_reads(); }
+@@ -96,7 +128,7 @@ bool KvStore::start(int layer, const int* slots, int n, const int8_t** ptr, bool
+     for (int v : miss) { const int w = take(key(layer, v)); entries_[w].late = true; miss_.push_back(w); ptr[v] = ram_.as<int8_t>() + size_t(w) * kBlock; }
+     // Neighbouring blocks are fetched with one read.
+     for (int i = 0; i < (int)miss.size(); i++) {
+-        const bool joins = runs_.size() > r0 && runs_.back().n < 16 && block(layer, miss[i]) == block(layer, miss[i - 1]) + 1 && (!at_once || (staged + 2) * kBlock <= staging_.n);
++        const bool joins = runs_.size() > r0 && runs_.back().n < 16 && block(layer, miss[i]) == block(layer, miss[i - 1]) + 1 && (!at_once || (staged + 2) * kBlock <= room());
+         if (joins) staged += runs_.back().n++ == 1 ? 2 : 1; else { runs_.push_back({int(m0) + i, 1, nullptr}); done_.emplace_back(0); }
+         entries_[miss_[m0 + i]].run = (int)runs_.size() - 1;
+     }
+@@ -105,8 +137,9 @@ bool KvStore::start(int layer, const int* slots, int n, const int8_t** ptr, bool
+ void KvStore::ask() {  // as many reads as there is room for
+     size_t used = 0;
+     for (; asked_ < runs_.size(); asked_++) {
+-        Run& r = runs_[asked_]; const size_t need = r.n > 1 ? size_t(r.n) * kBlock : 0; if (used + need > staging_.n) break;
++        Run& r = runs_[asked_]; const size_t need = r.n > 1 ? size_t(r.n) * kBlock : 0; if (used + need > room()) break;
+         const int w = miss_[r.from]; r.at = need ? staging_.p + used : ram_.p + size_t(w) * kBlock; used += need;  // single blocks go straight to their place
++        if (!settle(offset(entries_[w].key), size_t(r.n) * kBlock)) { done_[asked_] = 2; continue; }
+         io_.read(read_, r.at, size_t(r.n) * kBlock, offset(entries_[w].key), &done_[asked_], 1, 2);
+     }
+     io_.flush();
+diff --git a/engine/src/kv_store.h b/engine/src/kv_store.h
+index 5597f29..9573251 100644
+--- a/engine/src/kv_store.h
++++ b/engine/src/kv_store.h
+@@ -1,9 +1,12 @@
+ // Attention memory on SSD with a fixed-size cache in RAM. One block = 4 tokens of one layer = exactly 4096 bytes.
+ // Next to it lives one small record per block (index key before rotation, plus the scales of the 8-bit values).
+ #pragma once
++#include <condition_variable>
+ #include <deque>
+ #include <functional>
++#include <mutex>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+ #include "async_read.h"
+@@ -19,7 +22,8 @@ public:
+     struct Stats { uint64_t hits = 0, misses = 0, reads = 0; double wait_s = 0; };
+ 
+     // `path` is a prefix for the files. Empty: nothing is written and ram_blocks must cover layers * slots.
+-    KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads);
++    // later: a thread of its own writes the blocks, in order. Windows takes 1 to 2 ms for a block written past its cache, which would hold up every layer.
++    KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads, bool later = kOneWay);
+ 
+     int8_t* create(int layer, int slot);  // a new block, held in RAM until finish() or discard()
+     int8_t* reopen(int layer, int slot);  // an existing block, to continue filling it
+@@ -59,7 +63,7 @@ public:
+     void lend(std::function<void(const uint8_t* end, bool over)> claim) { claim_ = std::move(claim); }
+     uint8_t* ram() const { return ram_.p; }
+     size_t ram_bytes() const { return ram_.n; }
+-    ~KvStore() { if (claim_) claim_(ram_.p + ram_.n, true); }
++    ~KvStore();
+     size_t ram_blocks() const { return entries_.size(); }
+     bool on_disk() const { return file_.is_open(); }
+     bool holds(int layer, int slot) const { return !on_disk() || file_.size() >= offset(key(layer, slot)) + kBlock; }  // the file goes as far as this block
+@@ -85,6 +89,14 @@ private:
+     std::vector<int> miss_; std::vector<Run> runs_; std::deque<std::atomic<int>> done_; size_t asked_ = 0, early_ = 0; bool open_ = false;  // reads under way; the first early_ were only expected
+     bool land(size_t run);
+     void ask();
++    // Blocks on their way to the file lie in the last part of staging_, as a ring. What fails there is reported by the next call that writes, reads or syncs.
++    static constexpr size_t kLater = size_t(1) << 20;
++    struct Late { uint64_t off; size_t at, n; };
++    void put(const uint8_t* p, size_t n, uint64_t off);
++    void write_later();
++    bool settle(uint64_t off, uint64_t n);  // waits until nothing for this part of the file is under way; false if writing has failed
++    size_t room() const { return staging_.n - (later_ ? kLater : 0); }  // of staging_, for reads
++    std::mutex m_; std::condition_variable cv_; std::deque<Late> queue_; std::string failed_; bool later_ = false, stop_ = false; std::thread writer_;
+     AsyncReader io_;
+ };
+ 

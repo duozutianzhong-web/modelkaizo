@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           mkdir old; cp -r engine web .github old/; cd old; [ "$RUNNER_OS" = Windows ] && git show 6dfae16 -- :/engine | git apply -R --directory=old
-          cmake -S engine -B b > /dev/null; cmake --build b --target test_speed | tail -1; for i in 1 2 3; do b/test_speed | sed "s/^/SPEED before $i: /"; done
+          cmake -S engine -B b > /dev/null; cmake --build b --target test_speed | tail -1; for i in 1 2 3; do b/test_speed | sed "s/^/SPEED before $i: /" || true; done
           cd ..; cmake -S engine -B now > /dev/null; cmake --build now --target test_speed | tail -1; for i in 1 2 3; do now/test_speed | sed "s/^/SPEED now $i: /"; done
       - name: build
         shell: bash
@@ -49,14 +49,15 @@ jobs:
           one() { cmake --build b --target modelkaizo writes kvread | tail -1; cp b/modelkaizo$x ../$1$x; cp b/kvread$x ../kvread-$1$x; }
           one past; [ "$RUNNER_OS" = Windows ] || exit 0
           sed -i 's/".kv", kOneWay/".kv"/' engine/src/kv_store.cpp; one kv
+          cp ../engine/src/kv_store.cpp engine/src/; git apply --directory=probe ../.github/measure/later.patch; one later
       - name: writes
         shell: bash
         run: probe/b/writes
       - name: reads
         shell: bash
-        run: for i in 1 2 3; do for v in past kv; do for n in 48 8; do [ ! -f kvread-$v* ] || ./kvread-$v $v $n; done; done; done
+        run: for i in 1 2 3; do for v in past kv later; do for n in 48 8; do ./kvread-$v $v $n; done; done; done
       - name: 40 layers
         shell: bash
         run: |
-          python .github/measure/deep.py deep.gguf; ./past pack deep.mkp deep.gguf | tail -1; python -c "import random; random.seed(1); print(*[random.randrange(3, 250) for _ in range(300)])" > ids
-          for i in 1 2 3 4; do for v in past kv; do [ -f $v ] || [ -f $v.exe ] || continue; rm -f dk*; ./$v eval deep.mkp --ids ids --gen 100 --ram 1 --ctx 4096 --threads 1 --kv dk | grep -aE "^generation|^prompt|tok/s" | sed "s/^/DEEP $v: /"; done; done
+          python -c "import random; random.seed(1); print(*[random.randrange(3, 250) for _ in range(300)])" > ids
+          for l in 10 40; do python .github/measure/deep.py deep.gguf $l; ./past pack deep$l.mkp deep.gguf | tail -1; for i in 1 2 3 4; do for v in past kv later; do rm -f dk*; ./$v eval deep$l.mkp --ids ids --gen 100 --ram 1 --ctx 4096 --threads 1 --kv dk | grep -aE "tok/s" | sed "s/^/DEEP $l $v: /"; done; done; done
