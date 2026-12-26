@@ -1,0 +1,29 @@
+# For one run: can threads that wait for the SSD bring the next weights into the caches? Takes the program from the main branch.
+name: gap
+on:
+  push:
+    branches: [claude/team-platform]
+    paths: ['.github/workflows/gap.yml']
+permissions:
+  contents: read
+jobs:
+  gap:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        copy: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/gifted-cerf-1ux70l
+      - if: runner.os == 'Linux'
+        run: g++ -O2 -std=c++17 .github/speed/gap.cpp -o gap -pthread && ./gap
+      - if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /O2 /EHsc /std:c++17 .github\speed\gap.cpp || exit /b 1
+          gap.exe
