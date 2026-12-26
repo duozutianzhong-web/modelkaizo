@@ -1,5 +1,6 @@
 // Float kernels and the prefetcher, shared by every instruction set. Lengths are multiples of the vector width unless map1 is used.
 #include <algorithm>
+#include <vector>
 
 namespace mk { namespace MK_NS {
 
@@ -20,6 +21,27 @@ struct Fetch {
         }
         for (const char* e = from + per * (i + 1); rest < e; rest += 64) MK_PREFETCH(rest);
     }
+};
+// The same for many inputs, which take turns with one superblock: meanwhile a later one is fetched, a few lines at a time. A CPU can
+// wait for a dozen or so at once and stands still when more are asked for.
+struct Lines {
+    std::vector<uint32_t> at;  // [superblock][n]: where the one 4 KB on lies, at least the next, seen from its group; the last are followed by the next group
+    int n = 0, supers = 0; size_t codes = 0, stride = 0;
+    void set(const GroupLayout& L, int count) {
+        if (supers == count && codes == L.extra && stride == L.stride) return;
+        const size_t d = size_t(count) * 32, part[] = {0, L.extra, L.scales, L.mins, L.d, L.dmin}; const int lead = std::max(1, std::min(count, int(4096 * size_t(count) / L.stride)));
+        supers = count; codes = L.extra; stride = L.stride; at.clear();
+        for (int s = lead; s < count + lead; s++) for (int p = 0; p < 6; p++) {
+            const size_t size = p < 4 ? part[p + 1] - part[p] : part[p] + d <= stride ? d : 0, i = s % count, base = part[p] + (s >= count ? stride : 0);
+            for (size_t x = (base + size * i / count) & ~size_t(63); x < base + size * (i + 1) / count; x += 64) at.push_back(uint32_t(x));
+        }
+        n = int(at.size()) / count;
+    }
+};
+struct Ahead {
+    const uint8_t* g; const uint32_t *next, *end; int per;
+    Ahead(const Lines& l, const uint8_t* group, int s, int steps) : g(group), next(l.at.data() + size_t(s) * l.n), end(next + l.n) { steps -= std::min(steps / 2, 8); per = (l.n + steps - 1) / steps; }  // done some steps early: the last ones have to arrive too
+    void step() { for (const uint32_t* e = std::min(next + per, end); next < e; next++) MK_PREFETCH(g + *next); }
 };
 
 static float sum_sq(const float* x, int n) {
