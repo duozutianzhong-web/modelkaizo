@@ -71,11 +71,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         try: got = urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=5).read().decode()
         except OSError as e: got = str(e)
         check('the page is there', '<html' in got, got[:500])
-        if not windows:
-            for _ in range(50):
-                if os.path.exists(opened): break
-                time.sleep(0.1)
-            check('the browser is opened', os.path.exists(opened) and open(opened).read() == f'http://127.0.0.1:{port}\n')
+        def asked_browser():  # what a browser was told to open
+            if not windows: return open(opened).read() if os.path.exists(opened) else ''
+            return subprocess.run(['powershell', '-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object Name -match 'edge|chrome|firefox|iexplore' | ForEach-Object CommandLine"], capture_output=True, encoding='utf-8', errors='replace').stdout
+        for _ in range(100):
+            if (url := f'http://127.0.0.1:{port}') in (told := asked_browser()): break
+            time.sleep(0.1)
+        check('the browser is opened', url in told, told)
     finally: end(); os.environ.pop('DISPLAY', None)
 with tempfile.TemporaryDirectory(dir='.', ignore_cleanup_errors=True) as d:  # not among the temporary files, where start.bat suspects an unpacked ZIP
     d = os.path.join(os.path.abspath(d), '日本 語'); os.mkdir(d); file = os.path.join(d, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file)
@@ -84,4 +86,8 @@ with tempfile.TemporaryDirectory(dir='.', ignore_cleanup_errors=True) as d:  # n
     exe = shutil.copy(program, os.path.join(d, 'modelkaizo' + '.exe' * windows))
     if windows: open(exe + ':Zone.Identifier', 'w').write('[ZoneTransfer]\nZoneId=3\n')  # as Windows marks what came from the internet
     code, text = double_click('9\n'); check(f'{name} starts the program', 'どのモデルを使いますか' in text and '1から2まで' in text, text)
+if windows:
+    with tempfile.TemporaryDirectory(dir=os.path.join(os.environ['LOCALAPPDATA'], 'Temp')) as d:  # where Explorer puts a file that is opened inside a ZIP
+        file = os.path.join(d, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file)
+        code, text = double_click('\n'); check('start.bat asks to unpack the ZIP first', code == 1 and 'すべて展開' in text and os.listdir(d) == [name], text)
 sys.exit(bad != 0)
