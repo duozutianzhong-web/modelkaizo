@@ -72,14 +72,15 @@ double SearchNeed::score(const std::vector<float>& a) const { double s = -limit_
 void SearchNeed::learn(const std::string& file, const std::string& work) {
     const bool own = what_ == OWN_LIFE; const auto examples = own ? std::span<const Example>(kOfOwn) : std::span<const Example>(kExamples);
     // Found on 78 other questions: it is wrong about one of the 39 own ones and one of the rest. To send an own one is worse than not to search.
-    if (own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOwn)) { weight_ = {1, 1}; limit_ = -3.6; known_ = able_ = true; return; }
+    // Of 53 about films, the weather and the like those of today look more like the own life than they are.
+    if (own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOwn)) { weight_ = {1, 1}; limit_ = -3.6; clear_ = 3.6; known_ = able_ = true; return; }
     // Found on 62 questions for this model. Of 100 others it then searched for 49 of the 50 that need it, many about characters, works and
     // products, and for 3 of the rest; the first two alone found 33.
     if (!own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 0, 0, 0, 1, 1}; limit_ = -2.5; known_ = able_ = true; return; }
     const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 3";  // the last: of the layout they were asked in
     try {
         std::ifstream f(fs_path(file)); std::stringstream s; s << f.rdbuf(); const Json j = Json::parse(s.str());
-        if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
+        if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); clear_ = j.num("clear"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
     } catch (const std::exception&) {}
     // The examples stand in one conversation; each gets a word for an answer.
     auto st = m_.new_state(work, Vault()); st->met = true; ChatWriter w(m_.tok); w.add(f_.open(0)); std::vector<std::vector<float>> a; std::vector<float> lg(m_.vocab_out());
@@ -95,9 +96,9 @@ void SearchNeed::learn(const std::string& file, const std::string& work) {
     // The limit with the fewest mistakes on the examples, in the middle of its gap. To search once too often does less harm than to miss it, and to send an own question is worse than to keep another in.
     limit_ = 0; auto yes = scores(true), no = scores(false); std::vector<double> all = yes; all.insert(all.end(), no.begin(), no.end()); std::sort(all.begin(), all.end()); double best = 1e9, at = 0;
     for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += (own ? 3 : 1.5) * (x <= c); for (double x : no) bad += x > c; bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
-    limit_ = at; known_ = true; able_ = best < 3;
+    double middle = 0; for (double x : all) middle += x / double(all.size()); limit_ = at; clear_ = std::max(0.0, middle - at); known_ = true; able_ = best < 3;
     if (std::getenv("MK_DEBUG_SEARCH")) { std::fprintf(stderr, "weights"); for (double x : weight_) std::fprintf(stderr, " %.3f", x); std::fprintf(stderr, ", limit %.2f, cost of mistakes %.1f\n", limit_, best); }
-    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); { std::ofstream f(fs_path(file + ".tmp")); f << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"able", able_}}).dump(); if (!f.flush()) return; } replace_file(file + ".tmp", file);
+    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); { std::ofstream f(fs_path(file + ".tmp")); f << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"clear", clear_}, {"able", able_}}).dump(); if (!f.flush()) return; } replace_file(file + ".tmp", file);
 }
 
 }  // namespace mk

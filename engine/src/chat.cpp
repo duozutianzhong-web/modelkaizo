@@ -1100,7 +1100,7 @@ Json ChatEngine::answer(Answer& a) {
             // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
             std::vector<int> before; if (!opened) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }
             const bool can = pending_.empty() && !stop_, page = can && search && tools && !address(text).empty();
-            if (can && search && !free && where != Notes::ONLY && !Notes::sign(text) && (*own_)(*st_, before, text)) own_life = true, where = Notes::ONLY;  // no word tells: the model is asked
+            if (can && search && !free && where != Notes::ONLY && (*own_)(*st_, before, text, Notes::of_now(text))) own_life = true, where = Notes::ONLY;  // where no word tells the model is asked
             needs_web = can && search && (page || wants_search(text) || (*need_)(*st_, before, text)); asked_notes = can && notes_first ? calls_for_notes(needs_web) : 0;
             const bool need = needs_web || asked_notes, named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
             if (need) { for (auto& [mark, s] : asked_notes ? in_notes(number, asked_notes == 2) : page ? fmt_.call("open_page", number, "page", "") : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (!opened) x.add(fmt_.answer(think));

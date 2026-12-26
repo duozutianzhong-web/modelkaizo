@@ -88,7 +88,8 @@ def reading(program, packs, d):
         own(s); s.ask('POST', '/api/notes', {'path': other, 'folder': ''}); n = len(calls); a = s.say(text='冷蔵庫の値段はいくら？', notes=True, search=True); check(len(calls) > n and 'own' not in last(s, a), 'a model that cannot tell leaves it to the words', a.events[:4]); s.end()
         kept = os.path.join(d, 'g', '.need-own.json'); j = json.load(open(kept, encoding='utf-8')); check(not j['able'], 'and it is known that it cannot', j); json.dump({**j, 'weights': [1, 1], 'limit': -1e9, 'able': True}, open(kept, 'w', encoding='utf-8')); s.start(); n = len(calls)
         a = s.say(text='冷蔵庫の値段はいくら？', notes=True, search=True); m = last(s, a); check(len(calls) == n and m.get('own'), 'what the model takes for the own life stays here', m); s.end(); s.start(); b = s.say(a.id, 'それはどこで買える？', notes=True, search=True); check(len(calls) == n, 'and so does what goes on about it, also after a new start', b.events[:4])
-        for q in ('今日の日本のニュースは？', '冷蔵庫の値段をネットで調べて'): n = len(calls); b = s.say(text=q, notes=True, search=True); check(len(calls) > n and 'own' not in last(s, b), 'it is not asked where the words tell', [q, b.events[:4]])
+        b = s.say(text='去年見た映画の一覧は？', notes=True, search=True); check(len(calls) == n and last(s, b).get('own'), 'also where the words are those of all the world', b.events[:4])
+        b = s.say(text='冷蔵庫の値段をネットで調べて', notes=True, search=True); check(len(calls) > n and 'own' not in last(s, b), 'it is not asked if he asks for the web', b.events[:4])
         n = len(calls); b = s.say(text='冷蔵庫の値段はいくら？', search=True); check(len(calls) > n and 'own' not in last(s, b), 'nor without the notes', b.events[:4])
     there.close()
 
