@@ -13,24 +13,32 @@
 namespace mk {
 namespace {
 using Pieces = ChatFormat::Pieces;
-std::string today(const char* how, int shift = 0) { const std::time_t t = std::time(nullptr) + shift; std::tm l{}; 
+// A place for the date, which is written when a conversation begins: the program may run for days.
+constexpr char kDate = 1;
+std::string today(const std::string& how, bool yesterday = false) { return kDate + std::string(yesterday ? "-" : "+") + how + kDate; }
+std::string with_dates(std::string s, std::time_t now) {
+    for (size_t a = 0, e; (a = s.find(kDate, a)) != std::string::npos && (e = s.find(kDate, a + 1)) != std::string::npos;) {
+        const std::time_t t = now - (s[a + 1] == '-' ? 86400 : 0); std::tm l{};
 #ifdef _WIN32
-    localtime_s(&l, &t);
+        localtime_s(&l, &t);
 #else
-    localtime_r(&t, &l);
+        localtime_r(&t, &l);
 #endif
-    char b[64]; const size_t n = std::strftime(b, sizeof b, how, &l); return {b, n}; }
+        char b[64]; const size_t n = std::strftime(b, sizeof b, s.substr(a + 2, e - a - 2).c_str(), &l); s.replace(a, e + 1 - a, b, n); a += n;
+    }
+    return s;
+}
 
 // The string expression starting at `p`: quoted pieces joined by + or ~, where the current date may be one of them. Returns whether all of it could be read.
 bool literal(const std::string& s, size_t& p, std::string& out) {
     out.clear(); auto skip = [&] { while (p < s.size() && std::string_view(" \t\r\n").find(s[p]) != std::string_view::npos) p++; };
     for (;;) {
         skip(); if (p >= s.size()) return false;
-        if (s.compare(p, 12, "strftime_now") == 0) { const size_t a = s.find_first_of("'\"", p), b = a == std::string::npos ? a : s.find(s[a], a + 1); if (b == std::string::npos) return false; out += today(s.substr(a + 1, b - a - 1).c_str()); p = s.find(')', b); if (p == std::string::npos) return false; p++; }
+        if (s.compare(p, 12, "strftime_now") == 0) { const size_t a = s.find_first_of("'\"", p), b = a == std::string::npos ? a : s.find(s[a], a + 1); if (b == std::string::npos) return false; out += today(s.substr(a + 1, b - a - 1)); p = s.find(')', b); if (p == std::string::npos) return false; p++; }
         else if (s[p] == '"' || s[p] == '\'') {
             const char q = s[p++]; for (; p < s.size() && s[p] != q; p++) { if (s[p] != '\\' || p + 1 >= s.size()) { out += s[p]; continue; } const char c = s[++p]; out += c == 'n' ? '\n' : c == 't' ? '\t' : c; }
             if (p++ >= s.size()) return false;
-        } else if (const bool now = s.compare(p, 5, "today") == 0; now || s.compare(p, 9, "yesterday") == 0) { out += today("%Y-%m-%d", now ? 0 : -86400); while (p < s.size() && (std::isalnum((unsigned char)s[p]) || s[p] == '_')) p++; }
+        } else if (const bool now = s.compare(p, 5, "today") == 0; now || s.compare(p, 9, "yesterday") == 0) { out += today("%Y-%m-%d", !now); while (p < s.size() && (std::isalnum((unsigned char)s[p]) || s[p] == '_')) p++; }
         else return false;
         skip(); if (p < s.size() && (s[p] == '+' || s[p] == '~')) p++; else return p < s.size() && (s[p] == '-' || s[p] == '%' || s[p] == '}');
     }
@@ -230,8 +238,8 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
     return f;
 }
 Pieces ChatFormat::open(int effort, const std::string& told, const std::vector<Function>& known) const {
-    Pieces p; const Pieces tools = known.empty() ? p : list(known); const bool think = effort > 0, within = !tools.empty() && (list_at == BEFORE || list_at == AFTER); const std::string &head = opening[think], &text = told.empty() ? system[think] : told;
-    const std::map<char, std::string> v{{'e', efforts.empty() ? "" : efforts[effort]}, {'c', tools.empty() ? "" : call_hint}, {'n', known.empty() ? "" : known[0].name}}; fill(p, begin, v); if (has_system == NONE) return p;
+    Pieces p; const Pieces tools = known.empty() ? p : list(known); const bool think = effort > 0, within = !tools.empty() && (list_at == BEFORE || list_at == AFTER); const std::time_t now = std::time(nullptr); const std::string head = with_dates(opening[think], now), text = told.empty() ? with_dates(system[think], now) : told;
+    const std::map<char, std::string> v{{'e', efforts.empty() ? "" : efforts[effort]}, {'c', tools.empty() ? "" : call_hint}, {'n', known.empty() ? "" : known[0].name}}; fill(p, with_dates(begin, now), v); if (has_system == NONE) return p;
     auto message = [&](const std::string& a, const std::string& s, bool list) {
         if (a.empty() && s.empty() && !list) return;
         p.push_back({true, system_a}); fill(p, a, v); if (!a.empty() && a.back() != '\n' && !s.empty()) p.push_back({true, "\n\n"});

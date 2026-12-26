@@ -1,6 +1,7 @@
 // Without arguments: checks the layouts of common models. With TEMPLATE_FILE BOS EOS THINK(0|1) SEARCH(0|1) [ARCHITECTURE]: prints a
 // conversation laid out for that template, to be compared with what the template itself produces.
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <sstream>
@@ -253,6 +254,25 @@ int main(int argc, char** argv) {
         const auto c = f.calls(whole + rest); auto b = f.calls(begun);
         check(name + ", calls", c.size() == 1 && b.size() == 1 ? c[0].name + "(" + c[0].args.at("what") + "," + c[0].args.at("where") + ")" + b[0].name + std::to_string(early) + std::to_string(done) : "not one call", "look(a \"b\"\nc,x)look01");
     }
+    // Two days, made by time zones that are a day apart, as the program runs on past midnight. A layout that was recognised yesterday tells today's date.
+    auto zone = [](const char* z) {
+#ifdef _WIN32
+        _putenv_s("TZ", z); _tzset();
+#else
+        z ? setenv("TZ", z, 1) : unsetenv("TZ"); tzset();
+#endif
+    };
+    const char* had = std::getenv("TZ"); const std::string home = had ? had : ""; int days = 0;
+    for (const Family& x : kFamilies) if (std::string(x.plain).find("{%") != std::string::npos || std::string(x.excerpt).find("today") != std::string::npos) {
+        zone("AAA12"); const ChatFormat f = ChatFormat::detect(x.arch, x.excerpt, x.bos, x.eos, false); const std::string before = flat(f.open(0));
+        zone("AAA-12"); const std::string after = flat(f.open(0)); check(std::string(x.name) + ", next day", after, flat(ChatFormat::detect(x.arch, x.excerpt, x.bos, x.eos, false).open(0))); check(std::string(x.name) + ", two dates", before == after ? "same" : "two", "two"); days++;
+    }
+#ifdef _WIN32
+    zone(home.c_str());
+#else
+    zone(had ? home.c_str() : nullptr);
+#endif
+    check("families with a date", days >= 4 ? "enough" : std::to_string(days), "enough");
     auto said = [&](const char* family, const std::string& s) { std::string r; for (auto& c : of.at(family).calls(s)) { r += c.name + (c.id.empty() ? "" : "#" + c.id) + "("; for (auto& [k, v] : c.args) r += k + "=" + v + ";"; r += ")"; } return r; };
     check("two calls", said("qwen3", "<tool_call>\n{\"name\": \"a\", \"arguments\": {\"x\": [\"1\", \"2\"], \"y\": 3}}\n</tool_call>\n<tool_call>{ \"name\" : \"b\", \"parameters\" : {} }"), "a(x=1\n2;y=3;)b()");
     check("tags", said("qwen4", "<tool_call>\n<function=a>\n<parameter=x>\n1 <b>\n2\n</parameter>\n<parameter=y>3</parameter></function>\n<function=b>\n</function>\n<parameter=x>\n4\n</parameter>"), "a(x=1 <b>\n2;y=3;)b()");
