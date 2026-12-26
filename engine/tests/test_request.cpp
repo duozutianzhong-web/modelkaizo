@@ -23,6 +23,10 @@ int main() {
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
 
+    const char* const before = "東京 人口 胡蝶しのぶ 鬼滅の刃 性格 Goku";
+    for (const char* q : {"大阪の人口は現在何人？", "大阪は？", "冨岡義勇は？", "What about Osaka?", "もう一度、大阪を調べて"}) check(std::to_string(asks_anew(q, before)), "1", std::string("asks about something else: ") + q);
+    for (const char* q : {"もっと詳しく", "もう一度調べて", "もう一度検索して", "詳細を説明して", "胡蝶しのぶの家族は？", "この4人で物語を書いて", "4人の物語を書いて", "その人の身長は？", "Tell me more", "Search again", "How tall is he?", "More about Goku", ""}) check(std::to_string(asks_anew(q, before)), "0", std::string("about the same: ") + q);
+
     const std::pair<const char*, const char*> pages[] = {{"https://example.com/page の価格は？", "https://example.com/page"}, {"https://example.com/pageを要約して", "https://example.com/page"}, {"見て(https://a.example/x)。", "https://a.example/x"}, {"Read https://a.example/x_(y).", "https://a.example/x_(y)"}, {"https://a.example/ と https://a.example/", "https://a.example/"},
         {"https://a.example/ と https://b.example/", ""}, {"https://ja.example/wiki/鬼滅の刃 を要約", ""}, {"http://localhost:8080/x が動かない", ""}, {"http://192.168.0.1/ を開く", ""}, {"fetch(\"https://a.example/x\")", ""}, {"https://user:pw@a.example/", ""}, {"httpとは", ""}, {"https://", ""}};
     for (auto& [q, page] : pages) check(address(q), page, std::string("address: ") + q);

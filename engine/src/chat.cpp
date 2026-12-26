@@ -753,6 +753,17 @@ static std::string once_more(const std::string& why, const std::string& asked, b
     size_t n = std::min<size_t>(question.size(), 600); while (n < question.size() && n && (question[n] & 0xC0) == 0x80) n--;
     return why + ("Write 2 or 3 short queries about exactly this question: " + question.substr(0, n)) + "\nIf it asks about several persons or things, write one line for each of them instead, as name: words. " + (question == asked ? "" : "Search for what helps without the number or address, for example how such a number is looked up. ") + "Keep what it is about, its names, products and places, and put other or more precise words around them. Not the question as it was typed, no addresses and no numbers of persons.";
 }
+static const char* const kFound = "These words were searched for already";
+// The sources a search has given, by their numbers; of: under the heading of one of several.
+static std::set<int> found_by(const std::string& result, const std::string& of) {
+    std::string s = result; if (const size_t a = s.find("===== " + of + " ====="), e = s.find("===== /" + of + " ====="); !of.empty() && a != s.npos && e != s.npos && a < e) s = s.substr(a, e - a);
+    std::set<int> r; std::stringstream lines(s); for (std::string l; std::getline(lines, l);) if (int n = 0, k = 0; std::sscanf(l.c_str(), "[%6d]%n", &n, &k) == 1 && k && l.compare(k, 1, " ") == 0 && l.find(" | ") != l.npos) r.insert(n);
+    return r;
+}
+static std::string numbers(const std::set<int>& l) {
+    std::string r; for (auto i = l.begin(); i != l.end();) { auto e = i; int last = *i; while (++e != l.end() && *e == last + 1) last++; r += (r.empty() ? "[" : ", [") + std::to_string(*i) + "]"; if (last > *i) r += (last > *i + 1 ? " to [" : ", [") + std::to_string(last) + "]"; i = e; }
+    return r;
+}
 // Whether one is the other in another order, as when words only change places.
 static bool same_signs(std::string a, std::string b) { std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); return a == b; }
 // Whether two calls look for the same: the same queries, or without any the same goal.
@@ -811,11 +822,22 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         std::vector<std::string> things = of_files; for (auto& w : written) for (auto& x : personal_in(w)) things.push_back(x);
         return once_more(std::any_of(meant.begin(), meant.end(), [&](const Call& x) { std::string l = x.goal; for (auto& q : x.queries) l += "\n" + q; return personal(l) || reveals(l, things); }) ? kPersonal : kOwnWords, question, insists);
     }
-    {  // a call that begins like an earlier one easily goes on like it, whatever the question is
-        const std::string date = letters(as_of(local_day(day), question)); std::vector<Call> before; std::string of;
-        for (const Json& m : msgs.a) { if (m.str("role") == "user") of = letters(m.str("text")); if (const Json* l = m.find("steps"); l && of != letters(question)) for (const Json& x : l->a) if (!x.str("result").starts_with("Nothing was searched for")) for (Call& y : calls(fmt_, words_of(x))) before.push_back(std::move(y)); }
-        if (std::all_of(c.begin(), c.end(), [&](const Call& x) { return std::any_of(before.begin(), before.end(), [&](const Call& y) { return same_search(x, y, date); }); })) {
-            return once_more(kSearched, question, insists);
+    {  // The same words find the same again. And a call that begins like an earlier one easily goes on like it, whatever the question is.
+        const std::string date = letters(as_of(local_day(day), question)); std::string of; std::set<int> given; bool told = false;
+        struct Past { Call c; std::set<int> found; bool here, there; }; std::vector<Past> past;  // here: in this answer; there: what was found is of today and still before the model as a whole
+        const auto add = [&](const Json& l, bool here) { for (const Json& x : l.a) if (const std::string s = x.str("result"); !s.empty() && !s.starts_with("Nothing was searched for") && !s.starts_with(kFound)) for (Call& y : calls(fmt_, words_of(x))) { auto f = found_by(s, y.of); past.push_back({std::move(y), std::move(f), here, here || (x.num("day") == day && st_->mem_len >= st_->len())}); } else told = told || (here && s.starts_with(kFound)); };
+        for (const Json& m : msgs.a) { if (m.str("role") == "user") of = letters(m.str("text")); if (const Json* l = m.find("steps"); l && of != letters(question)) add(*l, false); }
+        add(steps, true); std::string l; bool before = true, here = true, there = true;
+        for (const Call& x : c) {
+            bool b = false, h = false, t = false; for (const Past& y : past) if (same_search(x, y.c, date)) { b = true; if (y.found.empty()) continue; h = h || y.here; t = t || y.there; given.insert(y.found.begin(), y.found.end()); }
+            before = before && b; here = here && h; there = there && t; l += x.goal + "\n"; for (auto& q : x.queries) l += q + "\n";
+        }
+        const std::string by = there ? "They gave the sources " + numbers(given) + " above. " : "";
+        if (before && !here && asks_anew(question, l)) { if (!insists) return once_more(kSearched + by, question); if (there) return kSearched + by + "Do not search again. Answer now, from these sources as far as they are about the question, and say in one sentence what was not looked up."; }
+        else if (before && there) {
+            Json again = Json::array(); for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) if (given.count(number_of(x)) && std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.num("n"); })) { again.a.push_back(x); sources.a.push_back(x); }
+            if (!again.a.empty()) emit(Json::object({{"type", "sources"}, {"sources", again}}));
+            return std::string(kFound) + ": sources " + numbers(given) + " above. " + (told ? "Do not search again. Answer now from them, and say what they leave open." : "Answer from them. Only for what they leave open, search with other words.");
         }
     }
     std::vector<std::string> missing; const Listed who = listed(question); const bool named_here = !who.names.empty() && one_each(c, who, [&](std::vector<Call>& x) { own_words(x, written, as_of(local_day(day), question), of_files); }, results_of(msgs, steps), missing);
@@ -1033,7 +1055,7 @@ Json ChatEngine::answer(Answer& a) {
         if (!rest.empty()) add_call(true, rest);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.end(reader.part() == ReplyReader::THOUGHT, asking)); pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         auto whole = [](const std::string& s) { Utf8Stream u; std::string r = u.push(s); return r += u.flush(); };  // the service refuses half a character
-        steps.a.push_back(step()); if (asking) { Json l = Json::array(); for (auto& [mark, s] : call) { Json y = Json::array(); y.a = {mark, whole(s)}; l.a.push_back(y); } steps.a.back().set("call", l); }
+        steps.a.push_back(step()); if (asking) { steps.a.back().set("day", day); Json l = Json::array(); for (auto& [mark, s] : call) { Json y = Json::array(); y.a = {mark, whole(s)}; l.a.push_back(y); } steps.a.back().set("call", l); }
         asked = whole(asked); if (asked.empty() || !natural || stop_ || round > rounds) break;
         const size_t had = sources.a.size(); std::vector<Call> wanted = calls(fmt_, asked); std::string found = "No more searches are possible. Answer with what is known by now."; if (round < rounds) found = look_up(std::move(wanted), text, msgs, steps, sources, again, of_files(), tell); else if (wanted.size() > 1) { found += " Say in the answer that nothing was looked up about:"; for (auto& x : wanted) found += "\n" + x.goal; }
         // A search that was refused because the model has copied the user's or its own earlier words must not cost the user the search: it is made to try once more, and that does not count.
