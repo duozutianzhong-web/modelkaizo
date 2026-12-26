@@ -53,11 +53,11 @@ void show(const Progress& p) {
         char speed[96] = "届きました"; if (p.done < p.all) std::snprintf(speed, sizeof speed, "毎秒%.1fMB  残り%s", p.rate / 1e6, p.rate > 1e4 ? ("約" + time_text((p.all - p.done) / p.rate)).c_str() : "不明");
         std::printf("\r  %5.1f%%  %s / %s  %s          ", part, size_text(p.done).c_str(), size_text(p.all).c_str(), speed);
     } else if (p.step == Progress::Waiting) std::printf("\r  接続が切れました。自動で続きから再開します…");
+    else if (p.step == Progress::Changed) std::printf("  配布元のファイルが新しくなったので、最初からダウンロードします。");
     else if (p.step == Progress::Broken) std::printf("  届いたファイルが壊れていたので消しました。もう一度ダウンロードします。");
     else std::printf("\r  %s %3.0f%%   ", p.step == Progress::Checking ? "届いたファイルが正しいか確かめています" : "使える形に変換しています", part);
     std::fflush(stdout);
 }
-std::string converted(const std::vector<std::string>& files, bool ours) { const std::string m = convert(files, ours, show); std::printf("\n"); return m; }
 
 std::string ask_folder(const Source& s) {
     std::string dir = default_folder();
@@ -77,11 +77,11 @@ std::string from_hub(const Source& s) {
     const uint64_t have = loaded_before(s, dir), rest = s.bytes() - have;
     std::printf("\nこれからダウンロードするもの\n  モデル      %s\n  配布元      https://huggingface.co/%s\n  ライセンス  %s\n  大きさ      %s", s.name().c_str(), s.repo.c_str(), s.licence.empty() ? "記載なし(配布元のページを確かめてください)" : s.licence.c_str(), size_text(s.bytes()).c_str());
     if (have) std::printf("(うち%sは届いています)", size_text(have).c_str());
-    std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    作業中に最大で約%s使います。終わると減ります\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(s.bytes() + s.packed).c_str());
+    std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    約%s使います\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(s.bytes()).c_str());
     if (s.repo == kQwen4.repo) std::printf("  注意        研究用に、質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。\n              配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。\n");
-    std::printf("  届いた後、使える形に変換します。変換前のファイルのうち、いらなくなるものは自動で消します。\n  途中で窓を閉じても、次は続きから始まります。\n");
+    std::printf("  届いた分から順に、使える形に変換して置きます。変換前のファイルのうち、いらないものは残しません。\n  途中で窓を閉じても、次は続きから始まります。\n");
     if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
-    std::printf("\n"); return converted(download(s, dir, show), true);
+    std::printf("\n"); const std::string m = fetch(s, dir, show); std::printf("\n"); return m;
 }
 std::string from_disk(const fs::path& path) {
     const std::string p = utf8(path); if (!fs::is_regular_file(path)) throw Stopped("ファイルが見つかりませんでした: " + p);
@@ -92,7 +92,7 @@ std::string from_disk(const fs::path& path) {
     uint64_t need = 0; for (auto& f : files) need += size_of(f) * 3 / 2;
     if (const uint64_t room = fs::space(path.parent_path()).available; room < need) throw Stopped("空きが足りません。変換に約" + size_text(need) + "必要ですが、いまの空きは" + size_text(room) + "です。");
     if (!yes("\n使える形に変換したものを、同じフォルダに作ります。元のファイルは消しません。始めますか?")) throw Stopped("やめました。");
-    return converted(files, false);
+    const std::string m = convert(files, false, show); std::printf("\n"); return m;
 }
 
 std::string choose() {
