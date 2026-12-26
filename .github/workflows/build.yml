@@ -1,8 +1,10 @@
 name: build
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -18,7 +20,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release
+      # On Linux without any shared library, so that the program runs on old and new distributions alike.
+      - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Linux' && '-DCMAKE_EXE_LINKER_FLAGS=-static' || '' }}
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
       - run: node --test tools/share/test.mjs
@@ -28,7 +31,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y qemu-user
           for cpu in Nehalem Haswell; do
             echo "$cpu"; qemu-x86_64 -cpu $cpu build/test_kernels > kernels.txt || { cat kernels.txt; exit 1; }
-            qemu-x86_64 -cpu $cpu build/modelkaizo > usage.txt || [ $? = 1 ]  # 1: no command given
+            qemu-x86_64 -cpu $cpu build/modelkaizo help > usage.txt || [ $? = 1 ]  # 1: no such command
           done
       - run: python -m pip install numpy gguf
       - name: tiny models
@@ -36,8 +39,33 @@ jobs:
         run: |
           program=build/modelkaizo; [ -f build/Release/modelkaizo.exe ] && program=build/Release/modelkaizo.exe
           python engine/tests/tiny/run.py "$program"
+          python engine/tests/start/run.py "$program"
           mkdir out && cp "$program" out/
       - uses: actions/upload-artifact@v4
         with:
           name: modelkaizo-${{ runner.os }}
+          path: out/
+  archives:  # what release.yml publishes: unpack, double-click start.bat or start.sh
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - run: |
+          chmod +x built/modelkaizo-Linux/modelkaizo; mkdir out
+          for system in linux windows; do
+            mkdir -p $system/modelkaizo; cp THIRD_PARTY.md $system/modelkaizo/; cp docs/はじめかた.md $system/modelkaizo/はじめかた.txt
+          done
+          cp built/modelkaizo-Linux/modelkaizo start.sh linux/modelkaizo/
+          cp /usr/share/common-licenses/LGPL-2.1 linux/modelkaizo/LGPL-2.1.txt
+          cp built/modelkaizo-Windows/modelkaizo.exe start.bat windows/modelkaizo/
+          tar -C linux --owner=0 --group=0 -czf out/modelkaizo-linux.tar.gz modelkaizo
+          (cd windows && python3 -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo)  # marks the names as UTF-8
+          cd out && sha256sum * > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archives
           path: out/

@@ -47,6 +47,7 @@ public:
     // last one is that request, sent once more because the reply was lost; then the result is what live() returns.
     std::shared_ptr<Answer> ask(const Json& request);
     std::shared_ptr<Answer> live(const std::string& id) const;  // what is being written or waits in this conversation, if anything
+    void hurry(const std::string& id);  // enough thought: the reply is to begin
     void stop(const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written.
     void work();                       // answers what is asked; never returns
     Json status() const;
@@ -92,7 +93,7 @@ private:
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
     std::deque<std::shared_ptr<Answer>> waiting_;
     bool preparing_ = true;
-    std::atomic<bool> stop_{false};
+    std::atomic<bool> stop_{false}, hurry_{false};
     // The conversation in memory. It belongs to the working thread as long as that is preparing or answering, then to who holds queue_.
     std::string open_id_, from_;        // from_: the file with the saved state it continues
     std::unique_ptr<State> st_;

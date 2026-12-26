@@ -5,3 +5,7 @@ build-*/
 *.mks
 node_modules/
 __pycache__/
+/settings.txt
+/models/
+/modelkaizo
+/modelkaizo.exe

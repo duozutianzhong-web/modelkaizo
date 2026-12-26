@@ -1,0 +1,73 @@
+# What the test scripts share: running the engine, a server with its conversations, and doing several things at once.
+import concurrent.futures, json, os, random, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+_here = os.path.dirname(os.path.abspath(__file__)); isas = ('avx512', 'avxvnni', 'avx2', 'scalar')
+
+def run(program, *a, **env):
+    r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
+def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
+    gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)
+    code, text = run(program, 'pack', pack, gguf)
+    if code: raise RuntimeError(f'packing {name} failed\n{text}')
+    return pack
+def kernels(text): return text.split('kernels ')[-1].split(',')[0]
+def written(text): return next(([int(x) for x in l.split()[1:]] for l in text.splitlines() if l.startswith('gen:')), None)
+
+class Checks:  # one line for each; the exit code tells whether all were right
+    def __init__(s): s.bad = 0
+    def __call__(s, ok, what, detail=''): s.bad += not ok; print(f'{"ok    " if ok else "FAILED"} {what}' + ('' if ok else f': {detail}'), flush=True); return ok
+    def attempt(s, what, f):
+        try: f(); s(True, what)
+        except Exception as e: s(False, what, f'{type(e).__name__} {e}')
+def at_once(work, jobs=0):  # runs functions side by side and yields their results in order
+    with concurrent.futures.ThreadPoolExecutor(jobs or int(os.environ.get('JOBS') or os.cpu_count())) as p:
+        for f in [p.submit(w) for w in work]: yield f.result()
+
+_given = set()
+def free_port():  # below those that systems give to outgoing connections, so that it stays free until the server has it, also between two starts
+    while True:
+        port = random.randrange(20000, 32000)
+        if port in _given: continue
+        _given.add(port)
+        with socket.socket() as x:
+            try: x.bind(('127.0.0.1', port)); return port
+            except OSError: pass
+class Server:
+    def __init__(s, program, pack, folder, *a, threads=1, env={}):
+        s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace')
+        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.env = {**os.environ, **env}; s.start()
+    def start(s):
+        s.p = subprocess.Popen(s.how, stdout=subprocess.DEVNULL, stderr=s.said, env=s.env)
+        for _ in range(600):
+            try: s.get('/api/status'); return
+            except OSError: time.sleep(0.05)
+            if s.p.poll() is not None: break
+        s.end(); raise RuntimeError('the server does not answer: ' + s.words())
+    def end(s): s.p.kill(); s.p.wait()
+    def words(s): s.said.seek(0); return s.said.read()
+    def __enter__(s): return s
+    def __exit__(s, *_): s.end(); s.said.close()
+    def ask(s, method, path, body=None, head={}, timeout=60):  # status code and answer
+        data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
+        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', data, {**({'Content-Type': 'application/json'} if data is not None else {}), **head}, method=method)
+        try:
+            with urllib.request.urlopen(q, timeout=timeout) as r: return r.status, r.read()
+        except urllib.error.HTTPError as e: return e.code, e.read()
+    def get(s, path): return json.loads(s.ask('GET', path)[1])
+    def stop(s, id=''): return s.ask('POST', '/api/stop', {'chat': id})
+    def events(s, id='', text='', again=False, key='', new=False, **options):  # as they come
+        return s.listen('/api/send', {'chat': id, 'text': text, 'again': again, 'key': key, 'new': new, 'options': {'temperature': 0, **options}})
+    def live(s, id): return s.listen(f'/api/chats/{id}/live')  # of the answer that is being written there
+    def listen(s, path, body=None):
+        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', None if body is None else json.dumps(body).encode(), {'Content-Type': 'application/json'})
+        try: r = urllib.request.urlopen(q, timeout=60)
+        except urllib.error.HTTPError as e: raise RuntimeError(json.loads(e.read())['error']) from None
+        with r:
+            for l in r:
+                if l.startswith(b'data: '): yield json.loads(l[6:])
+    def say(s, id='', text='', **options):  # the whole answer
+        e = list(s.events(id, text, **options))
+        if e[-1]['type'] != 'done': raise RuntimeError(e[-1].get('message') or f'nothing after {e[-1]}' + ('' if s.p.poll() is None else f', the server ended with {s.p.returncode}: {s.words()}'))
+        return Answer(e)
+class Answer:
+    def __init__(s, e): s.events = e; s.id = e[0]['id']; s.done = e[-1]; s.text, s.thought = (''.join(x['delta'] for x in e if x['type'] == t) for t in ('text', 'think'))
+    def all(s, kind): return [x for x in s.events if x['type'] == kind]

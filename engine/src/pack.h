@@ -1,5 +1,7 @@
 // The engine's model file: matrices already interleaved, and every expert stored as one contiguous page-aligned read.
 #pragma once
+#include <functional>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <vector>
@@ -30,13 +32,20 @@ struct PackDir {
     int64_t i(const std::string& k) const;
     int64_t i(const std::string& k, int64_t otherwise) const { auto it = ints.find(k); return it == ints.end() || it->second.empty() ? otherwise : it->second[0]; }
     double r(const std::string& k, double otherwise) const { auto it = reals.find(k); return it == reals.end() ? otherwise : it->second; }
+    int count(const std::string& k, int64_t otherwise = 0) const;  // a number of things; throws if it cannot be one
+    struct Shape { const char* name; int64_t rows, inputs = 0; };  // without inputs: a vector
+    void check(const std::string& prefix, std::initializer_list<Shape> shapes) const;  // throws if one of them is there in another shape
+    void check_experts(int layer, int dim, int ff) const;
+    int rows(const std::string& k) const { auto it = mats.find(k); return it == mats.end() ? 0 : it->second.rows; }
     std::string text(const std::string& k) const { auto it = texts.find(k); return it == texts.end() ? "" : it->second; }
 };
 
 const std::vector<std::string>& known_architectures();  // see open_model.cpp
 void check_supported(const std::string& arch);
 void check_settings(const PackDir& d);  // throws if the model has a setting the engine does not follow; see open_model.cpp
-void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads);
+void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {});  // told the finished share instead of printing
+// Compares a model file with its checksums and throws if something has changed. False: it has none, being from an earlier version.
+bool verify_pack(const std::string& path);
 PackDir read_pack_dir(const File& f);
 
 }  // namespace mk

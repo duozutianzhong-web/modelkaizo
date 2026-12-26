@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 
 #include "iq_tables.h"
@@ -44,12 +46,13 @@ GTypeInfo gtype_info(uint32_t t) {
 }
 
 namespace {
+constexpr uint64_t kMost = uint64_t(1) << 27;  // elements of a list, bytes of a text: more than any model has, so a damaged number does not take all memory
 // Sequential reader over a File, 1MB at a time.
 struct Reader {
     const File& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
     explicit Reader(const File& file) : f(file), size(file.size()) {}
     void bytes(void* dst, size_t n) {
-        if (pos + n > size) throw std::runtime_error("truncated GGUF header: " + f.path());
+        if (n > size - pos) throw std::runtime_error(f.path() + " ends within its header: its download is not complete");
         auto* d = static_cast<char*>(dst);
         while (n) {
             if (pos < base || pos >= base + buf.size()) {
@@ -62,12 +65,13 @@ struct Reader {
     template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
     std::string str() {
         auto n = get<uint64_t>();
-        if (n > size - pos) throw std::runtime_error("bad string length in GGUF header");
+        if (n > std::min(kMost, size - pos)) throw std::runtime_error(f.path() + (n >> 24 ? " is damaged: impossible length of a text in its header" : " ends within its header: its download is not complete"));
         std::string s(n, 0); bytes(s.data(), n); return s;
     }
 };
 
 bool is_float_type(uint32_t t) { return t == 6 || t == 12; }
+int64_t whole(double d) { return std::fabs(d) < 9e18 ? (int64_t)d : 0; }
 void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
     switch (t) {
         case 0: case 7: i = r.get<uint8_t>(); break;
@@ -76,27 +80,52 @@ void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
         case 3: i = r.get<int16_t>(); break;
         case 4: i = r.get<uint32_t>(); break;
         case 5: i = r.get<int32_t>(); break;
-        case 6: d = r.get<float>(); i = (int64_t)d; return;
+        case 6: d = r.get<float>(); i = whole(d); return;
         case 10: i = (int64_t)r.get<uint64_t>(); break;
         case 11: i = r.get<int64_t>(); break;
-        case 12: d = r.get<double>(); i = (int64_t)d; return;
+        case 12: d = r.get<double>(); i = whole(d); return;
         default: throw std::runtime_error("bad GGUF value type");
     }
     d = (double)i;
 }
+// What a file is that does not begin like a GGUF file.
+const char* other_kind(const File& f) {
+    char b[16] = {}; f.read_at(b, std::min<uint64_t>(sizeof b, f.size()), 0); const std::string s(b, sizeof b);
+    if (!f.size()) return " is empty: its download is not complete";
+    if (s.substr(0, 4) == std::string(4, '\0')) return " begins with zeros: its download is not complete";
+    if (s.rfind("version https://", 0) == 0) return " is only a reference to the real file (Git LFS): download the file itself";
+    if (s[0] == '<') return " is a web page, not a model: the address it was downloaded from was not that of the file";
+    if (s.rfind("MKPACK", 0) == 0) return " is converted already: it can be started as it is";
+    if (s.substr(8, 2) == "{\"") return " is a safetensors file: only GGUF files can be converted";
+    return " is not a GGUF file";
+}
 }  // namespace
+
+std::vector<std::string> gguf_parts(const std::vector<std::string>& paths) {
+    std::vector<std::string> all; auto add = [&](const std::string& p) { if (std::find(all.begin(), all.end(), p) == all.end()) all.push_back(p); };
+    for (auto& p : paths) {
+        constexpr size_t kTail = 20; int no = 0, count = 0, end = 0; const std::string tail = p.size() > kTail ? p.substr(p.size() - kTail) : "";
+        if (std::sscanf(tail.c_str(), "-%5d-of-%5d.gguf%n", &no, &count, &end) != 2 || end != (int)kTail || no < 1 || no > count) { add(p); continue; }
+        for (int k = 1; k <= count; k++) {
+            char t[64]; std::snprintf(t, sizeof t, "-%05d-of-%05d.gguf", k, count); const std::string q = p.substr(0, p.size() - kTail) + t;
+            if (!std::filesystem::exists(fs_path(q))) throw std::runtime_error("the model consists of " + std::to_string(count) + " files, and " + q + " is not there");
+            add(q);
+        }
+    }
+    return all;
+}
 
 // A model may come as several files that follow each other, and with one more for its look-ahead layer alone. Which file is
 // which is seen from what is in it, so they can be given in any order.
 Gguf::Gguf(const std::vector<std::string>& paths) {
     struct Part { std::map<std::string, GValue> kv; std::vector<GTensor> tensors; int rank; };
-    std::vector<Part> all; std::map<int64_t, int64_t> split;  // of how many files each says to be one, and how many say so
+    std::vector<Part> all;
     for (auto& p : paths) {
         Part part;
         files.push_back(std::make_unique<File>());
         files.back()->open(p);
         Reader r(*files.back());
-        if (r.get<uint32_t>() != 0x46554747) throw std::runtime_error("not a GGUF file: " + p);
+        if (r.size < 4 || r.get<uint32_t>() != 0x46554747) throw std::runtime_error(p + other_kind(*files.back()));
         auto ver = r.get<uint32_t>();
         if (ver < 2 || ver > 3) throw std::runtime_error("unsupported GGUF version");
         auto nt = r.get<uint64_t>(), nk = r.get<uint64_t>();
@@ -105,7 +134,7 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             if (t == 8) v.s = r.str();
             else if (t == 9) {
                 auto et = r.get<uint32_t>(); auto n = r.get<uint64_t>();
-                if (n > r.size) throw std::runtime_error("bad array length in GGUF header");
+                if (n > std::min(kMost, r.size)) throw std::runtime_error("bad array length in GGUF header");
                 for (uint64_t e = 0; e < n; e++) {
                     if (et == 8) { v.as.push_back(r.str()); continue; }
                     int64_t i; double d; read_scalar(r, et, i, d);
@@ -120,22 +149,24 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             auto nd = r.get<uint32_t>();
             if (nd == 0 || nd > 4) throw std::runtime_error("bad tensor rank in GGUF header");
             for (uint32_t d = 0; d < nd; d++) t.ne.push_back(r.get<uint64_t>());
-            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>();
+            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>(); uint64_t weights = 1;  // each takes more than two bits
+            for (uint64_t n : t.ne) { if (!n || n > r.size * 4 / weights) throw std::runtime_error("bad dimensions of tensor " + t.name); weights *= n; }
+            if (t.ne[0] % gtype_info(t.type).block) throw std::runtime_error("bad dimensions of tensor " + t.name);
             ts.push_back(std::move(t));
         }
         uint64_t al = part.kv.count("general.alignment") ? (uint64_t)part.kv["general.alignment"].i : 32;
-        uint64_t base = align_up(r.pos, al);
+        if (!al || al > (1 << 20)) throw std::runtime_error("bad alignment in GGUF header");
+        const uint64_t base = align_up(r.pos, al), room = r.size - std::min(r.size, base);
         for (auto& t : ts) {
+            if (t.offset > room || t.bytes() > room - t.offset) throw std::runtime_error(p + " is not complete (" + t.name + " lies behind its end): continue its download, or download it again");
             t.offset += base;
-            if (t.offset + t.bytes() > r.size) throw std::runtime_error("tensor " + t.name + " runs past the end of " + p);
         }
         // What two files have in common comes from the earlier one: first those with the settings, last those with look-ahead layers
         // alone. The latter repeat the tables at both ends of the model, often with fewer bits.
         int first = 1 << 30, ahead = 1 << 30; for (auto& t : ts) if (t.name.rfind("blk.", 0) == 0) { const int l = std::atoi(t.name.c_str() + 4); first = std::min(first, l); if (t.name.find(".nextn.") != std::string::npos) ahead = std::min(ahead, l); }
-        part.rank = ahead < 1 << 30 && first >= ahead ? 2 : !part.kv.count("tokenizer.ggml.tokens"); if (part.kv.count("split.count")) split[part.kv["split.count"].i]++;
+        part.rank = ahead < 1 << 30 && first >= ahead ? 2 : !part.kv.count("tokenizer.ggml.tokens");
         all.push_back(std::move(part));
     }
-    for (auto& [of, have] : split) if (have < of) throw std::runtime_error("the model consists of " + std::to_string(of) + " files, but only " + std::to_string(have) + " of them were given");
     std::stable_sort(all.begin(), all.end(), [](const Part& a, const Part& b) { return a.rank < b.rank; });
     for (auto& part : all) {
         for (auto& [k, v] : part.kv) {

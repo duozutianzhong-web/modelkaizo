@@ -27,10 +27,10 @@ cmake --build build --config Release
 Qwen4-35B-A3Bの無検閲版を使う場合は、[SC117/Qwen4-35B-A3B-abliterated-UD-GGUF](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF)の`UD-Q2_K_XL`フォルダにある2つのファイル(16.2GBと11.5GB)を同じフォルダに置き、次を実行します。
 
 ```
-modelkaizo pack model.mkp Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf
+modelkaizo pack model.mkp Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf
 ```
 
-変換は並べ替えだけで、値は変わりません。終わったら`00001`のファイルは消せます。`00002`は実行中も使うので、`model.mkp`と同じフォルダに残してください。必要な空き容量は、変換中が約44GB、変換後が約28GBです。変換先の空きが足りないときは、足りない量を表示して、何も書かずに終わります。書き終わるまでは`model.mkp.part`という名前なので、途中で止まっても前の`model.mkp`は残ります。会話を1つ保存するごとに、さらに130〜200MBほど使います。長い会話ではもっと増えます。
+分割されたファイルは、1つだけ書けば残りを同じフォルダから見つけます。変換は並べ替えだけで、値は変わりません。終わったら`00001`のファイルは消せます。`00002`は実行中も使うので、`model.mkp`と同じフォルダに残してください。必要な空き容量は、変換中が約44GB、変換後が約28GBです。変換先の空きが足りないときは、足りない量を表示して、何も書かずに終わります。書き終わるまでは`model.mkp.part`という名前なので、途中で止まっても前の`model.mkp`は残ります。別のPCへコピーした後などは、`modelkaizo verify model.mkp`で壊れていないかを調べられます。会話を1つ保存するごとに、さらに130〜200MBほど使います。長い会話ではもっと増えます。
 
 ### 3. 起動する
 
@@ -155,7 +155,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |
 | `qwen4*`、`glm5`、`transformer`、`delta_net`、`layers`、`open_model` | モデルごとの計算と共通部分 |
 | `block_memory`、`kv_store`、`recall` | 長い会話の記憶、入れ替え、記録からの検索 |
-| `decode`、`tokenizer` | 文章の生成と、文字とトークンの変換 |
+| `decode`、`tokenizer`、`unicode` | 文章の生成と、文字とトークンの変換 |
 | `chat`、`answer`、`chat_format`、`web_search`、`server`、`json` | 会話と順番待ち、作成中の返事、ネット検索、画面とのやり取り |
 | `web/index.html` | チャット画面 |
 | `web/documents.js` | 添付ファイルから文字を読み取る部品（PDF、Word、Excelなど） |

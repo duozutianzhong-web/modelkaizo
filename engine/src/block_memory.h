@@ -1,6 +1,7 @@
 // Attention memory for models that look at a limited number of blocks of 4 tokens. The blocks lie on SSD; an index in RAM
 // finds the ones worth looking at. What is stored of a token, and how keys and queries are formed, is up to the model.
 #pragma once
+#include <algorithm>
 #include "model.h"
 
 namespace mk {
@@ -32,7 +33,7 @@ public:
     void stretch(State& s, int64_t len, uint64_t seed) override;
 
 protected:
-    using Model::Model;
+    explicit BlockModel(const Options& o) : Model(o) { if (opt.context > 0) opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
     enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from
     // scores: attention scores of heads x tokens [a, e) into p[head * seen_max() + token]; mix: softmax and weighted sum for heads [h0, h0 + nh)

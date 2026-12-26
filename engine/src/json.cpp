@@ -1,9 +1,9 @@
 #include "json.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <stdexcept>
 
 namespace mk {
@@ -66,8 +66,8 @@ struct Parser {
         if (c == 't') { word("true"); return Json(true); }
         if (c == 'f') { word("false"); return Json(false); }
         if (c == 'n') { word("null"); return Json(); }
-        char* e; const double v = std::strtod(t.c_str() + p, &e); if (e == t.c_str() + p) bad();
-        p = size_t(e - t.c_str()); return Json(v);
+        double v = 0; const auto [e, error] = std::from_chars(t.data() + p, t.data() + t.size(), v); if ((c != '-' && (c < '0' || c > '9')) || error != std::errc() || !std::isfinite(v)) bad();
+        p = size_t(e - t.data()); return Json(v);
     }
 };
 }  // namespace

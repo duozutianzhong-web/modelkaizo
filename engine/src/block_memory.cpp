@@ -223,9 +223,11 @@ void BlockModel::save_slots(Out& o, const BlockState& s) const {
 }
 void BlockModel::load_slots(In& i, BlockState& s) const {
     i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>(); i.vec(s.meta);
-    if (s.high > (int)s.pos.size() || (int64_t)s.slots.size() != (s.mem_len + 3) / 4) throw std::runtime_error("the conversation needs a larger context setting");
-    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use);
-    for (size_t b = 0; b < s.slots.size(); b++) { const int v = s.slots[b]; s.pos.at(v) = (int)b; s.origin[v] = org.at(b); s.use[v] = use.at(b); }
+    if (s.high > (int)s.pos.size()) throw std::runtime_error("the conversation needs a larger context setting");
+    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use); const size_t n = s.slots.size(); const int last = n ? *std::max_element(s.slots.begin(), s.slots.end()) : -1;
+    bool ok = s.mem_len >= 0 && (int64_t)n == (s.mem_len + 3) / 4 && org.size() == n && use.size() == n && last < s.high && (!n || *std::min_element(s.slots.begin(), s.slots.end()) >= 0);
+    for (size_t b = 0; ok && b < n; b++) { const int v = s.slots[b]; s.pos[v] = (int)b; s.origin[v] = org[b]; s.use[v] = use[b]; ok = use[b] >= 0; }
+    if (!ok || !s.sound() || (n && !s.kv->holds((int)s.attn.size() - 1, last))) throw std::runtime_error("saved conversation is damaged");
     s.free_slots.clear(); for (int v = (int)s.pos.size() - 1; v >= 0; v--) if (s.pos[v] < 0) s.free_slots.push_back(v);
 }
 // The unfinished block of a layer, if there is one. Finished ones are on disk already.

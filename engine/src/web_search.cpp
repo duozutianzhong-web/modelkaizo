@@ -89,6 +89,16 @@ std::vector<WebSource> WebSearch::open(const std::string& url, const std::string
     return call(request("web_fetch", std::move(a)), cancel);
 }
 
+// [12] and [3, 5] are notes and literature in a page, but would be sources here: they become (12) and (3, 5), except in code.
+static std::string unnumbered(std::string r) {
+    bool code = false;
+    for (size_t i = 0; i < r.size(); i++) {
+        if (r[i] == '`') code = !code;
+        if (r[i] != '[' || code || i + 1 == r.size() || !std::isdigit((unsigned char)r[i + 1])) continue;
+        if (const size_t e = r.find_first_not_of("0123456789,;- ", i + 1); e != std::string::npos && r[e] == ']') { r[i] = '('; r[e] = ')'; }
+    }
+    return r;
+}
 // Links and emphasis cost tokens and say nothing: [text](address) becomes text. Pages can hold anything, however deep and unfinished,
 // so this takes one pass.
 constexpr char kLink = 1, kLinked = 2;
@@ -107,14 +117,13 @@ static std::string plain(const std::string& s) {
         }
         if (s[i] != kLink && s[i] != kLinked) r += s[i];
     }
-    bool code = false;
-    for (size_t i = 0; i < r.size(); i++) {  // [12] and [3, 5] are notes and literature there, but would be sources here: they become (12) and (3, 5)
-        if (r[i] == '`') code = !code;
-        if (r[i] != '[' || code || i + 1 == r.size() || !std::isdigit((unsigned char)r[i + 1])) continue;
-        if (const size_t e = r.find_first_not_of("0123456789,;- ", i + 1); e != std::string::npos && r[e] == ']') { r[i] = '('; r[e] = ')'; }
-    }
-    return r;
+    return unnumbered(std::move(r));
 }
+// A line of a page that begins like the head of a source, "[3] Title | host", would be taken for one, also in code.
+static void no_heads(std::string& s) {
+    for (size_t i = 0, e; i < s.size(); i++) if (s[i] == '[' && (!i || s[i - 1] == '\n') && (e = s.find_first_not_of("0123456789", i + 1)) != std::string::npos && e > i + 1 && s[e] == ']') { s[i] = '('; s[e] = ')'; }
+}
+static std::string one_line(const std::string& s) { std::string r; for (char c : s) { if ((unsigned char)c < ' ') c = ' '; if (c != ' ' || (!r.empty() && r.back() != ' ')) r += c; } return r; }
 
 namespace {
 // Kinds of figures that a text has or a question asks for.
@@ -186,7 +195,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
         int order = 0; std::unordered_set<std::string> before; bool text = false; std::string links;  // lines that are only links: menus, unless the page has nothing else
         for (const std::string& excerpt : sources[s].excerpts) {
             const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false, bare = false;  // bare: nothing has followed the heading yet
-            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8) text = true; if (now.size() > 8 && shown.find(now) == std::string::npos && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now}); now.clear(); };
+            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); no_heads(now); if (now.size() > 8) text = true; if (now.size() > 8 && shown.find(now) == std::string::npos && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now}); now.clear(); };
             for (size_t p = 0; p < x.size();) {
                 const size_t e = std::min(x.find('\n', p), x.size()); std::string l; size_t linked = 0; int depth = 0;
                 for (; p < e; p++) if (x[p] == kLink) depth++; else if (x[p] == kLinked) depth -= depth > 0; else { l += x[p]; linked += depth > 0; }
@@ -207,11 +216,13 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
                 if (!in_table && linked + 4 >= l.size() && l.size() < 60 && l.find_first_of("0123456789") == std::string::npos) { if (links.size() < kPiece) links += l + "\n"; continue; }
                 if (!in_table && l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "プライバシーポリシー", "目次", "広告"})) continue;
                 // A long paragraph is cut after a sentence.
-                while (l.size() > kPiece) {
-                    size_t end = std::string::npos; for (const char* z : {"。", ". ", "! ", "? ", "！", "？", "、", ", ", " "}) { const size_t q = l.rfind(z, kPiece); if (q != std::string::npos && q > kPiece / 3) { end = q + std::char_traits<char>::length(z); break; } }
-                    if (end == std::string::npos && !(end = cut(l, kPiece).size())) break;
-                    now += l.substr(0, end); l.erase(0, end); done();
+                std::string_view v = l;
+                while (v.size() > kPiece) {
+                    size_t end = std::string::npos; for (const char* z : {"。", ". ", "! ", "? ", "！", "？", "、", ", ", " "}) { const size_t q = v.rfind(z, kPiece); if (q != std::string::npos && q > kPiece / 3) { end = q + std::char_traits<char>::length(z); break; } }
+                    if (end == std::string::npos && !(end = cut(std::string(v.substr(0, kPiece + 1)), kPiece).size())) break;
+                    now += v.substr(0, end); v.remove_prefix(end); done();
                 }
+                l.erase(0, l.size() - v.size());
                 if (now.size() + l.size() > kPiece && now.size() > kPiece / 3) done();
                 if (l.size() < 20 || shown.find(l) == std::string::npos) now += l + "\n"; else text = true;
                 if (in_table) done();
@@ -219,7 +230,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
             if (bare) { now += heading + "\n"; heading.clear(); }
             done();
         }
-        if (!text && !links.empty() && shown.find(links) == std::string::npos) { links.pop_back(); all.push_back({s, order++, "", "", links}); }
+        if (!text && !links.empty() && shown.find(links) == std::string::npos) { links.pop_back(); no_heads(links); all.push_back({s, order++, "", "", links}); }
     }
     // How well a piece fits the question: by the terms they share, rare ones counting more. What the title says holds a little for every piece of its page.
     auto terms = [](std::unordered_map<uint64_t, float>& to, const std::string& s, float weight) { for_terms(folded(s), [&](uint64_t h, float) { to[h] += weight; }); };
@@ -274,11 +285,11 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     for (size_t s = 0; s < sources.size(); s++) {
         if (!taken[s]) continue;
         WebSource& x = sources[s]; if (!x.number) x.number = first++; std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
-        std::string t; for (char c : x.title) { if (c == '\n' || c == '\t' || c == '\r') c = ' '; if (c != ' ' || (!t.empty() && t.back() != ' ')) t += c; } x.title = t.empty() ? host : t;
-        t = x.title; if (t.size() > kTitle) t = cut(t, kTitle) + "…";
-        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + t + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
+        host = one_line(host); x.date = one_line(x.date); x.title = one_line(x.title); if (x.title.empty()) x.title = host;
+        std::string title = unnumbered(x.title); if (title.size() > kTitle) title = cut(title, kTitle) + "…";
+        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + title + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
         std::vector<const Piece*> mine; for (const Piece* k : keep) if (k->source == (int)s) mine.push_back(k); std::sort(mine.begin(), mine.end(), [](auto* a, auto* b) { return a->order < b->order; });
-        std::string heading = x.title, table;  // each is written once
+        std::string heading = title, table;  // each is written once
         for (const Piece* k : mine) {
             if (k->heading != heading && !k->heading.empty() && !alike(k->heading, x.title)) r += "\n# " + k->heading;
             if (k->table != table && !k->table.empty()) r += "\n" + k->table;
