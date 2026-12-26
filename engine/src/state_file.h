@@ -19,9 +19,9 @@ struct BlockModel::Out {
 struct BlockModel::In {
     File f; uint64_t at = 0;
     explicit In(const std::string& p) { f.open(p); }
-    void raw(void* p, size_t n) { if (at + n > f.size()) throw std::runtime_error("saved conversation is damaged"); if (n) f.read_at(p, n, at); at += n; }
+    void raw(void* p, size_t n) { if (n > f.size() - at) throw std::runtime_error("saved conversation is damaged"); if (n) f.read_at(p, n, at); at += n; }
     template <class T> T one() { T v; raw(&v, sizeof v); return v; }
-    template <class T> void vec(std::vector<T>& v) { const uint64_t n = one<uint64_t>(); if (n * sizeof(T) > f.size()) throw std::runtime_error("saved conversation is damaged"); v.resize(n); raw(v.data(), n * sizeof(T)); }
+    template <class T> void vec(std::vector<T>& v) { const uint64_t n = one<uint64_t>(); if (n > f.size() / sizeof(T)) throw std::runtime_error("saved conversation is damaged"); v.resize(n); raw(v.data(), n * sizeof(T)); }
 };
 
 }  // namespace mk

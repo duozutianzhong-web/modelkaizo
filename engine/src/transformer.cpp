@@ -247,7 +247,7 @@ void Transformer::save(State& base, const std::string& path) {
 void Transformer::load(State& base, const std::string& path) {
     auto& s = static_cast<TransformerState&>(base); File f; f.open(path); int64_t h[6]; if (f.size() < sizeof h) throw std::runtime_error("saved conversation is damaged");
     f.read_at(h, sizeof h, 0); if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
-    if (h[4] < 0 || h[5] < 0 || f.size() != sizeof h + uint64_t(h[4] + h[5]) * 4 + 8) throw std::runtime_error("saved conversation is damaged");
+    const int64_t most = int64_t(f.size() / 4); if (h[4] < 0 || h[5] < 0 || h[4] > most || h[5] > most || f.size() != sizeof h + uint64_t(h[4] + h[5]) * 4 + 8) throw std::runtime_error("saved conversation is damaged");
     s.tokens.resize(h[4]); s.meta.resize(h[5]); if (h[4]) f.read_at(s.tokens.data(), h[4] * 4, sizeof h);
     if (h[5]) f.read_at(s.meta.data(), h[5] * 4, sizeof h + h[4] * 4);
     s.mem_len = std::min(s.len(), capacity_); s.stored = s.last_saves[0] = s.last_saves[1] = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);

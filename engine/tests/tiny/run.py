@@ -29,6 +29,7 @@ def chat(arch, pack, folder):
         e = s.say(id, 'What is the password of room 1?', max_tokens=20); texts = [t for x in e.all('recalled') for t in x['texts']]
         if e.done['total'] <= e.done['used']: return line(arch, 'chat', False, f'nothing was dropped: {e.done}')
         if not any('heron37' in t for t in texts): return line(arch, 'chat', False, f'the passage was not found: {texts}')
+        s.end(); kv = os.path.join(folder, id, 'memory.kv'); os.truncate(kv, os.path.getsize(kv) // 2); s.start(); s.say(id, 'And now?', max_tokens=20)  # is read again from its text
         def drop(id, text, n=600):  # asks and hangs up
             q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
             with socket.create_connection(('127.0.0.1', s.port)) as c: c.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); c.recv(1)

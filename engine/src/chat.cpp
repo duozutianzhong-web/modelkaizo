@@ -186,9 +186,11 @@ void ChatEngine::open(const std::string& id, const std::string& state_file) {
     for (auto& f : tries) if (fs::exists(fs_path(f))) try {
         st_ = m_.new_state(p + "/memory"); m_.load(*st_, f); if (st_->meta.size() < 2) throw std::runtime_error("incomplete");
         auto& t = st_->meta; covered_ = t[0]; effort_ = t[1] & 15; told_ = t[1] >> 4; size_t i = 2;
-        if (i < t.size() && t[i] < 0) for (int k = -t[i++]; k > 0; k--, i += 3) reminders_.push_back({t.at(i), t.at(i + 1), t.at(i + 2)});  // tokens are never negative
-        pending_.assign(t.begin() + i, t.end()); from_ = f; break;
-    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); covered_ = 0; effort_ = -1; told_ = 0; }
+        if (i < t.size() && t[i] < 0) for (int64_t k = -(int64_t)t[i++]; k > 0; k--, i += 3) reminders_.push_back({t.at(i), t.at(i + 1), t.at(i + 2)});  // tokens are never negative
+        pending_.assign(t.begin() + i, t.end());
+        for (auto* v : {&st_->tokens, &pending_}) for (int x : *v) if (x < 0 || x >= m_.vocab) throw std::runtime_error("damaged");
+        from_ = f; break;
+    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); pending_.clear(); reminders_.clear(); covered_ = 0; effort_ = -1; told_ = 0; }
     if (!st_) st_ = m_.new_state(p + "/memory");
     // Blocks that saved states refer to are about to be reused: those states must not be loaded any more.
     st_->before_eviction = [p] { std::error_code ec; fs::remove(fs_path(p + "/state"), ec); fs::remove(fs_path(p + "/state.prev"), ec); };

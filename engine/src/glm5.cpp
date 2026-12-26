@@ -289,9 +289,9 @@ void Glm5::load(State& base, const std::string& file) {
     auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_ * 4;
     In i(file); if (i.one<uint64_t>() != kMagic || i.one<uint64_t>() != ws->file().size() || i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
-    for (auto& l : s.lin) { i.raw(l.S[0].p, W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.raw(l.conv.p, 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) i.raw(b->p, W * 2 * kGroup); }
+    for (auto& l : s.lin) { i.raw(l.S[0].p, W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); if (l.base < 0 || l.base > s.len() / kGroup) throw std::runtime_error("saved conversation is damaged"); i.raw(l.conv.p, 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) i.raw(b->p, W * 2 * kGroup); }
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
-    if (i.one<uint8_t>()) { i.raw(s.h.p, size_t(dim_) * 4); s.ready = true; }
+    if (i.one<uint8_t>() && ahead_) { i.raw(s.h.p, size_t(dim_) * 4); s.ready = true; }
     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
     rebuild_index(s);
 }
