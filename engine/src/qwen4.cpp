@@ -118,12 +118,12 @@ void Qwen4::add_streams(float* res, const float* y, const float* inj, int n) {
 
 void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, float* y) {
     const Layer& L = L_[il]; auto& s = st.lin[lin_index_[il]];
-    const int d = c.lin_dim, kh = c.lin_k_heads, vh = c.lin_v_heads, conv = (2 * kh + vh) * d, val = vh * d, wide = conv + val;
-    float *qz = scratch(S_QKVZ, size_t(n) * wide), *ba = scratch(S_BA, size_t(n) * 2 * vh), *mixd = scratch(S_QKV, size_t(n) * conv);
+    const int d = c.lin_dim, kh = c.lin_k_heads, vh = c.lin_v_heads, conv = (2 * kh + vh) * d, val = vh * d, wide = conv + val, B = L.ba.nr;
+    float *qz = scratch(S_QKVZ, size_t(n) * wide), *ba = scratch(S_BA, size_t(n) * B), *mixd = scratch(S_QKV, size_t(n) * conv);
     const int had = int(P % kGroup), all = had + n;  // k, delta and decay rows start at the group's first token
     float *kb = scratch(S_K, size_t(all) * kh * d), *qb = scratch(S_QH, size_t(n) * kh * d), *vb = scratch(S_V, size_t(n) * val);
     float *db = scratch(S_DELTA, size_t(all) * val), *ob = scratch(S_OUT, size_t(n) * val), *lo = scratch(S_LIN, size_t(n) * val);
-    mm(L.qkvz, x, c.dim, n, qz, wide); mm(L.ba, x, c.dim, n, ba, 2 * vh);
+    mm(L.qkvz, x, c.dim, n, qz, wide); mm(L.ba, x, c.dim, n, ba, B);
 
     settle(s, 0, P);
     float* hist = s.conv.as<float>(); const float* w[4]; for (int k = 0; k < 4; k++) w[k] = L.conv.data() + size_t(k) * conv;
@@ -155,7 +155,7 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
         std::memcpy(dr, old_d + (g0 & 1) * kGroup * d, size_t(had) * d * 4); std::memcpy(dec, old_c + (g0 & 1) * kGroup, had * 4);
         for (int t = 0; t < n; t++) {
             std::memcpy(vb + (size_t(h) * n + t) * d, mixd + size_t(t) * conv + (2 * kh + h) * d, d * 4);
-            const float* p = ba + size_t(t) * 2 * vh; beta[t] = sigmoid(p[h]); dec[had + t] = std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h])));
+            const float* p = ba + size_t(t) * B; beta[t] = sigmoid(p[h]); dec[had + t] = std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h])));
         }
         int cur = s.cur; int64_t base = s.base; const size_t so = size_t(h) * d * d;
         for (int t = 0; t < n;) {
