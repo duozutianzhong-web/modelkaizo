@@ -83,10 +83,11 @@ std::string ChatEngine::read_text(const Room& r) const {
     std::lock_guard<std::mutex> l(files_); const std::string p = r.dir + "/chat.json"; if (!exists(p)) throw std::runtime_error("no such conversation");
     try { return read_sealed(p, r.vault); } catch (const Locked& e) { std::fprintf(stderr, "%s\n", e.what()); throw std::runtime_error("この会話のファイルの暗号を解けません。ファイルが壊れているか、鍵が違います"); }
 }
-Json ChatEngine::read(const Room& r) const {
-    Json c = Json::parse(read_text(r)); if (const Json* m = c.find("messages"); !m || m->type != Json::Array) throw std::runtime_error("この会話のファイルは壊れています");
+static Json talk(const std::string& text) {
+    Json c = Json::parse(text); if (const Json* m = c.find("messages"); !m || m->type != Json::Array) throw std::runtime_error("この会話のファイルは壊れています");
     return c;
 }
+Json ChatEngine::read(const Room& r) const { return talk(read_text(r)); }
 static int64_t unix_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 static std::string new_id() { return std::to_string(unix_ms()) + "-" + std::to_string(std::random_device{}() % 10000); }
 std::string ChatEngine::create(const Owner& who, std::string id) {
@@ -104,7 +105,7 @@ Json ChatEngine::search(const Secret& secret, const std::string& wanted) const {
     for (auto& e : fs::directory_iterator(fs_path(home(who)), ec)) if (const std::string id = utf8(e.path().filename()); valid(id)) try {
         const std::string raw = read_text(room(who, id)), all = folded(raw);  // only a file with all words is worth parsing
         if (!std::all_of(words.begin(), words.end(), [&](auto& w) { return w.find_first_of("\"\\") != std::string::npos || all.find(w) != std::string::npos; })) continue;
-        const Json c = Json::parse(raw); std::vector<char> seen(words.size()); auto look = [&](const std::string& s) { const std::string f = folded(s); int n = 0; for (size_t i = 0; i < words.size(); i++) if (f.find(words[i]) != std::string::npos) { n++; seen[i] = 1; } return n; };
+        const Json c = talk(raw); std::vector<char> seen(words.size()); auto look = [&](const std::string& s) { const std::string f = folded(s); int n = 0; for (size_t i = 0; i < words.size(); i++) if (f.find(words[i]) != std::string::npos) { n++; seen[i] = 1; } return n; };
         look(c.str("title")); int best = 0, at = 0, i = 0; std::string text;
         for (const Json& m : c.find("messages")->a) {
             std::string s = m.str("text"); if (const Json* f = m.find("files")) for (const Json& x : f->a) s += "\n" + x.str("name");
@@ -181,7 +182,7 @@ std::string ChatEngine::words(const Room& room, const Json& q) const {
 }
 
 static std::string title_of(const Json& question) {
-    const Json* f = question.find("files"); return beginning_of(question.str("text").empty() && f ? f->a[0].str("name") : question.str("text"), 90);
+    const Json* f = question.find("files"); return beginning_of(question.str("text").empty() && f && !f->a.empty() ? f->a[0].str("name") : question.str("text"), 90);
 }
 static bool is(const Answer& a, const Owner& who, const std::string& id) { return a.id == id && a.owner.id == who.id; }
 void ChatEngine::rename(const Secret& secret, const std::string& id, const std::string& title) {
@@ -209,7 +210,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Secret& secret, const Json& q) {
     const Owner who(secret); const Room front = lobby(who);
     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
     const Json* with = q.find("files"); const bool more = flag("more"), again = flag("again") || more, asks = !more && (!text.empty() || (with && !with->a.empty())); if (!asks && !again) throw std::runtime_error("質問がありません");
-    std::lock_guard<std::mutex> l(queue_);
+    std::unique_lock<std::mutex> l(queue_); stored_.wait(l, [&] { return !now_ || !now_->gone || !is(*now_, who, id); });  // the folder of a deleted conversation is cleared first: the new one of this name comes into the same
     Json files = Json::array(); std::vector<std::string> arrived; double tokens = 0;  // arrived: those that do not belong to the conversation yet
     if (with) for (const Json& x : with->a) {
         const std::string& f = x.s; if (std::any_of(files.a.begin(), files.a.end(), [&](auto& y) { return y.str("id") == f; })) continue;
@@ -218,7 +219,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Secret& secret, const Json& q) {
         files.a.push_back(file_head(file_path(there ? in : front, f), there ? in.vault : front.vault)); if (!there) arrived.push_back(f);
         if ((tokens += files.a.back().num("tokens")) > m_.opt.context) throw std::runtime_error("添付したファイルは、モデルが一度に覚えていられる長さを超えています");
     }
-    if (id.empty() || (flag("new") && !fs::exists(fs_path(room(who, id).dir + "/chat.json")))) id = create(who, id);
+    if (id.empty() || (flag("new") && !fs::exists(fs_path(room(who, id).dir + "/chat.json")))) { if (!asks) throw std::runtime_error("やり直せる発言がありません"); id = create(who, id); }
     const Room r = room(who, id); Json chat = read(r); if (!chat.find("title")) chat.set("title", "");  // now, as a new entry moves the others
     auto& msgs = const_cast<Json*>(chat.find("messages"))->a;
     size_t last = msgs.size(); while (last && msgs[last - 1].str("role") != "user") last--;  // the number behind it
@@ -253,12 +254,12 @@ void ChatEngine::stop(const Secret& secret, const std::string& id) {
     if (now_ && now_->owner.id == who.id && (id.empty() || now_->id == id)) { stop_ = true; return; }
     const auto i = std::find_if(waiting_.begin(), waiting_.end(), [&](auto& a) { return is(*a, who, id); }); if (i == waiting_.end()) return;
     const auto a = *i; waiting_.erase(i); line_up();
-    if (a->added) {
-        const Room r = room(who, id), front = lobby(who); Json chat = read(r); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
+    if (a->added) try {
+        const Room r = room(who, id), front = lobby(who); Json chat = read(r); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; if (msgs.empty()) throw std::runtime_error("この会話のファイルは壊れています"); const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
         for (auto& f : files_without(q, a->replaced)) try { fs::create_directories(fs_path(front.dir + "/.files")); reseal(file_path(r, f), r.vault, file_path(front, f), front.vault); fs::remove(fs_path(file_path(r, f))); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
         if (!a->at && !msgs.empty() && chat.str("title") == title_of(q)) chat.set("title", title_of(msgs[0]));
         if (msgs.empty()) discard(r.dir); else write_file(r, "chat.json", chat.dump());
-    }
+    } catch (const std::exception&) { over(*a, Json::object({{"type", "withdrawn"}})); throw; }  // whoever listens must not wait for ever
     over(*a, Json::object({{"type", "withdrawn"}}));
 }
 void ChatEngine::hurry(const Secret& secret, const std::string& id) { const Owner who(secret); std::lock_guard<std::mutex> l(queue_); if (now_ && is(*now_, who, id)) hurry_ = true; }
@@ -285,7 +286,7 @@ void ChatEngine::work() {
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
-        const auto done = std::move(now_); now_ = nullptr; over(*done, last);  // in this order: who hears of the end may ask the next question
+        const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
         storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
     }
 }
