@@ -41,6 +41,21 @@ At equal error that is worth about .2 bit in gate and up; the rest must come fro
 
 Not compared side by side with today's kernels; by the numbers in RESEARCH.md it is not slower.
 
+**The layout** is written down in `engine/src/qmat.h` (R2, R3, R4) with the plain code that reads it in `qmat.cpp`; `put_ring()` writes it. Differences from the figures above, squared error [C, `ring.cpp`, trained tables, not yet rounded to 7 bits, exact scales; "tails": a mixture with kurtosis of about 4.8]:
+
+| | Gaussian, 2 / 3 / 4 bits | tails, 2 / 3 / 4 bits |
+|---|---|---|
+| 3 new bits + the 3 before, no ring (the plan) | - / .0233 / - | |
+| 2 bits from a word that is read on, the rest from planes, no ring | .0806 / .0229 / .0067 | .0852 / .0249 / .0082 |
+| the same in rings of 32 weights | .0821 / .0231 / .0068 | .0866 / .0251 / .0082 |
+| and window 63 - w = the opposite of window w (**taken**) | .0814 / .0225 / .0071 | .0857 / .0245 / .0086 |
+
+- A ring stands for itself: no state to carry, any block can be read or fed back alone. The mirrored table halves the lookups of AVX2.
+- Values are odd numbers from -127 to 127 (7 bits, so that AVX2 can add two products in 16 bits). Rounding a value by d adds about d^2 to the error.
+- Scales: 4 bits per 64 weights into 16 free sizes (a quarter octave apart reaches 13.5-fold), and a bfloat16 per row. With 2,048 inputs 2.08 / 3.08 / 4.08 bits per weight in all, with 512 inputs 2.13 / 3.13 / 4.13.
+- In a model file: vector `ring.tables` with 48 numbers per table (32 values, then 16 steps); `lut` of a matrix is the number of its table. Inputs are padded to 256 and rows to 16 as in the other kinds; padding has no weight in the search, padded rows have size 0.
+- Not measured: the speed of kernels on this layout.
+
 **Candidates** [C, `cand.py`, `ssd.py`]. Own format with feedback .62, bits split for the fewest RAM bytes at EQUAL predicted distance:
 
 | | fixed / expert bits | fixed MB per pass | RAM MB per word | SSD MB per word | tok/s now | all pieces |

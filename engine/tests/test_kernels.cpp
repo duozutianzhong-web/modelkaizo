@@ -183,6 +183,29 @@ int main() {
         check(e < 1e-6, "limited activation", K->name, e);
     }
 
+    // The ring layouts, against a second reading of their definition in qmat.h, from bits that were put in one by one.
+    for (Fmt f : {Fmt::R2, Fmt::R3, Fmt::R4}) {
+        const int nc = 512, nr = 32, p = int(f) - int(Fmt::R2), own = 2 + p; const auto L = group_layout(f, nc); std::vector<uint8_t> d(qmat_bytes(f, nr, nc)), bits(size_t(nr) * nc); std::vector<float> w(16 * nc); RingTable t; double e = 0;
+        for (auto& v : t.value) v = int8_t(int(rng() % 128) * 2 - 127); for (int i = 0; i < 16; i++) t.step[i] = std::exp2(i * .25f);
+        for (auto& b : bits) b = uint8_t(rng() & ((1 << own) - 1)); QMat m; m.fmt = f; m.nr = nr; m.nc = nc; m.data = d.data(); m.ring = &t;
+        auto scale = [](int r, int c) { return (r * 7 + c / 64 * 5) & 15; }; auto size = [](int r) { return .001f * (r + 1); };
+        for (int r = 0; r < nr; r++) {
+            uint8_t* g = &d[r / 16 * L.stride]; for (int b = 0; b < nc / 32; b++) put_ring(f, g, r % 16, b, &bits[size_t(r) * nc + b * 32]);
+            for (int c = 0; c < nc; c += 64) g[L.scales + c / 64 * 8 + r % 16 / 2] |= uint8_t(scale(r, c) << (4 * (r & 1)));
+            const float s = size(r); std::memcpy(g + L.d + r % 16 * 2, (const char*)&s + 2, 2);
+        }
+        for (int r = 0; r < nr; r++) { if (r % 16 == 0) decode_group(m, r / 16, w.data()); for (int c = 0; c < nc; c++) {
+            const uint8_t* ring = &bits[size_t(r) * nc + c / 32 * 32]; const int at = c % 8 * 4 + c % 32 / 8; int win = 0;
+            for (int i = 0; i < 6 - p; i++) win |= (ring[(at + i / 2) % 32] >> (i % 2) & 1) << i;
+            win |= ring[at] >> 2 << (6 - p); const double want = (win < 32 ? t.value[win] : -t.value[63 - win]) * std::exp2(scale(r, c) * .25) * size(r);
+            e = std::max(e, std::fabs(w[r % 16 * nc + c] - want) / std::fabs(want)); } }
+        check(e < .008, "ring layout", p == 0 ? "R2" : p == 1 ? "R3" : "R4", e);  // the size of a row has 8 bits
+        std::vector<int8_t> q(nc); std::vector<float> xs(nc / 32), o(nr); for (auto& a : q) a = int8_t(int(rng() % 255) - 127); for (auto& a : xs) a = std::fabs(nrm()); QInput in; in.q = q.data(); in.scale = xs.data();
+        kernels_by_name("scalar")->matmul(m, &in, 1, o.data(), nr, 0, 2); e = 0;
+        for (int r = 0; r < nr; r++) { if (r % 16 == 0) decode_group(m, r / 16, w.data()); double a = 0, all = 0; for (int c = 0; c < nc; c++) { const double v = double(w[r % 16 * nc + c]) * q[c] * xs[c / 32]; a += v; all += std::fabs(v); } e = std::max(e, std::fabs(a - o[r]) / all); }
+        check(e < 1e-6, "ring layout, products", p == 0 ? "R2" : p == 1 ? "R3" : "R4", e);
+    }
+
     // Attention over stored int8 keys/values, and the block index.
     for (auto* K : supported_kernels()) {
         const int dim = 256, nq = 9, rot = 32, nt = 17; std::vector<float> Q(nq * dim), cs(rot), sn(rot), p(nq * nt), vs(nt), o(nq * dim), got(nq); std::vector<int8_t> kv(nt * dim);
