@@ -1,7 +1,8 @@
 # A program in a window of its own, as after a double click, read and answered like by someone who sits in front of it.
 # On Windows this runs as a program itself, because a process can look into one console only: window.py COMMAND SEEN ANSWER SEEN ANSWER ... SEEN
+# or window.py close PROCESS_ID, which closes its window as the cross in the corner does and waits until the program is gone.
 # Prints the process id and then all that was on the screen; the program goes on. Exits with 1 if something did not appear within a minute.
-import os, re, subprocess, sys, time
+import os, re, signal, subprocess, sys, time
 
 def plain(s): return re.sub(r'([^\x00-\x7f])\1', r'\1', re.sub(r'\s', '', s))  # a console may keep a wide letter twice, once for each of its cells
 def talk(screen, type_in, alive, steps):  # returns the whole text and whether everything came
@@ -19,10 +20,10 @@ if os.name == 'nt':
     class Key(ctypes.Structure): _fields_ = [('type', w.WORD), ('down', w.BOOL), ('repeat', w.WORD), ('key', w.WORD), ('scan', w.WORD), ('char', w.WCHAR), ('state', w.DWORD)]
     class Info(ctypes.Structure): _fields_ = [('width', w.SHORT), ('height', w.SHORT), ('x', w.SHORT), ('y', w.SHORT), ('colours', w.WORD), ('window', w.SMALL_RECT), ('most', w._COORD)]
 
-def window(command, steps):  # returns a function that ends the program, the text on the screen, and whether everything came
+def window(command, steps):  # returns a function that ends the program, or closes its window if told so, the text on the screen, and whether everything came
     if os.name == 'nt':
         r = subprocess.run([sys.executable, os.path.abspath(__file__), command, *steps], capture_output=True, encoding='utf-8'); pid, _, text = r.stdout.partition('\n')
-        return lambda: subprocess.run(['taskkill', '/T', '/F', '/PID', pid], capture_output=True), text + r.stderr, r.returncode == 0
+        return lambda close=False: subprocess.run([sys.executable, os.path.abspath(__file__), 'close', pid] if close else ['taskkill', '/T', '/F', '/PID', pid], capture_output=True, check=close), text + r.stderr, r.returncode == 0
     import pty, select
     ours, theirs = pty.openpty(); p = subprocess.Popen(command, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True); os.close(theirs); got = b''
     def screen():
@@ -32,11 +33,16 @@ def window(command, steps):  # returns a function that ends the program, the tex
         except OSError: pass  # it has closed the window
         return got.decode(errors='replace')
     text, ok = talk(screen, lambda s: os.write(ours, s.encode()), lambda: p.poll() is None, steps)
-    def end(): os.killpg(p.pid, 9); p.wait(); os.close(ours)
+    def end(close=False): os.killpg(p.pid, signal.SIGHUP if close else signal.SIGKILL); p.wait(); os.close(ours)
     return end, text, ok
 
 if __name__ == '__main__':
     k = ctypes.WinDLL('kernel32', use_last_error=True); k.CreateFileW.restype = w.HANDLE; sys.stdout.reconfigure(encoding='utf-8')
+    if sys.argv[1] == 'close':
+        pid = int(sys.argv[2]); k.OpenProcess.restype = k.GetConsoleWindow.restype = w.HWND; program = w.HANDLE(k.OpenProcess(0x100000, False, pid)); k.FreeConsole()
+        if not k.AttachConsole(pid): sys.exit('it has no window')
+        k.SetConsoleCtrlHandler(None, True); shown = k.GetConsoleWindow(); k.FreeConsole()  # out of it, so as not to be ended with it
+        ctypes.WinDLL('user32').PostMessageW(w.HWND(shown), 0x10, None, None); sys.exit(k.WaitForSingleObject(program, 60000))
     p = subprocess.Popen(sys.argv[1], creationflags=subprocess.CREATE_NEW_CONSOLE, stdin=None, close_fds=True); print(p.pid)
     k.FreeConsole()
     for _ in range(100):
