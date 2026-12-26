@@ -59,7 +59,7 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
     struct Open { ChatEngine e; std::thread t; Open(Model& m, const std::string& d) : e(m, d, WebSearch("")), t([this] { e.work(); }) {} ~Open() { e.end(); t.join(); } };
     auto ask = [&](ChatEngine& e, const Secret& who, const char* id, const std::string& text, Json files = Json::array()) {
         const auto a = e.ask(who, Json::object({{"chat", id}, {"new", true}, {"text", text}, {"files", files}, {"options", Json::object({{"temperature", 0}, {"max_tokens", 24}})}}));
-        std::string last; a->follow([&](const std::string& l) { last = l; return true; }); e.remove(who, "9-9");  // which waits until all is stored
+        std::string last; a->follow([&](const std::string& l) { const size_t p = l.size() < 3 ? l.npos : l.rfind("\n\n", l.size() - 3); last = p == l.npos ? l : l.substr(p + 2); return true; }); e.remove(who, "9-9");  // which waits until all is stored
         return last;
     };
     const std::string home = one + "/" + owner_id(anna), at = home + "/1-1", word = "Zebrafink", rule = "Immer mit Umlauten", name = "Steuerbescheid.txt", content = "Kontostand 471123 Euro"; std::string text = "Mein Kennwort ist " + word + ". "; for (int i = 0; i < 150; i++) text += "w" + std::to_string(i * 37 % 997) + " ";
