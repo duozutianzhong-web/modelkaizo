@@ -1,9 +1,11 @@
 #include "web_search.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -103,6 +105,20 @@ static void no_heads(std::string& s) {
     for (size_t i = 0, e; i < s.size(); i++) if (s[i] == '[' && (!i || s[i - 1] == '\n') && (e = s.find_first_not_of("0123456789", i + 1)) != std::string::npos && e > i + 1 && s[e] == ']') { s[i] = '('; s[e] = ')'; }
 }
 static std::string one_line(const std::string& s) { std::string r; for (char c : s) { if ((unsigned char)c < ' ') c = ' '; if (c != ' ' || (!r.empty() && r.back() != ' ')) r += c; } return r; }
+
+std::string letters(const std::string& s) {
+    static constexpr std::string_view kMarks = "。、？！「」・　";  // three bytes each
+    std::string r; for (size_t i = 0; i < s.size(); i++) { const unsigned char c = s[i]; if (c >= 0xe0 && kMarks.find(std::string_view(s).substr(i, 3)) != kMarks.npos) i += 2; else if (c >= 0x80 || std::isalnum(c)) r += char(std::tolower(c)); }
+    return r;
+}
+bool copied(const std::string& words, const std::string& written) {
+    constexpr size_t kLong = 72;  // 24 Japanese characters, a dozen English words
+    if (words == written) return true;
+    std::unordered_set<std::string_view> pieces; const std::string_view a = words, b = written;
+    for (size_t i = 0; i + kLong <= a.size(); i++) pieces.insert(a.substr(i, kLong));
+    if (!pieces.empty()) for (size_t i = 0; i + kLong <= b.size(); i++) if (pieces.count(b.substr(i, kLong))) return true;
+    return false;
+}
 
 namespace { struct Piece { int source, order; std::string heading, table, text; std::unordered_map<uint64_t, int> has; double score = 0; int tokens = 0; }; }
 

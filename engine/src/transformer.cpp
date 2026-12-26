@@ -26,7 +26,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); const Kind& kind = kind_of(arch); name = d.text("name").empty() ? arch : d.text("name");
     dim_ = d.count("embedding_length"); layers_ = d.count("layers"); heads_ = d.count("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
     const int hd_local = (int)d.i("attention.key_length_swa", hd_), rot = rope_[0].dims = (int)d.i("rope.dimension_count", hd_); rope_[1].dims = (int)d.i("rope.dimension_count_swa", std::min(rot, hd_local));
-    const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu;
+    const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; eps_ = (float)d.real("attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu;
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
     embed_scale_ = kind.scale_embedding ? std::sqrt((float)dim_) : (float)d.r("embedding_scale", 1); residual_scale_ = (float)d.r("residual_scale", 1); logit_scale_ = (float)d.r("logit_scale", 1); if (!muse) logit_scale_ = 1 / logit_scale_;
     attn_cap_ = (float)d.r("attn_logit_softcapping", 0); final_cap_ = (float)d.r("final_logit_softcapping", 0);
@@ -55,7 +55,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     for (int i = 0; i < rope_[1].dims / 2; i++) rope_[1].freq.push_back(std::pow(base_local, -2.0 * i / rope_[1].dims) / (arch == "gemma2" ? stretch : 1));
     const bool oss = arch == "gpt-oss", flint = arch == "flint"; if (oss || flint) rope_[1] = rope_[0];
 
-    const auto &qh = d.ints.at("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
+    const auto &qh = d.list("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.list("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
     auto by_layer = [&](const std::vector<int64_t>& v) { return v.size() == 1 || (int64_t)v.size() >= layers_; };
     if (!by_layer(qh) || !by_layer(kvh) || (pat != d.ints.end() && (!by_layer(pat->second) || (pat->second.size() == 1 && pat->second[0] < 1)))) throw std::runtime_error("unsupported model shape");
     const int remembering = layers_ - (int)std::clamp<int64_t>(d.i("attention.shared_kv_layers", 0), 0, layers_);
@@ -83,7 +83,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (!y.fn && y.pan && !y.pfn) std::swap(y.fn, y.pan);  // some files call the norm before the feed-forward part that
         y.full_norm = y.qn && ws->vec_len(b + "attn_q_norm.weight") > (uint64_t)y.key;
         const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
-        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (flint) y.rotate = d.ints.at("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
+        y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (flint) y.rotate = d.list("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
         y.lgate = M("inp_gate"); y.lproj = M("proj"); y.lpn = V("post_norm.weight"); d.check(b, {{"layer_output_scale.weight", 1}}); const float* scale = V("layer_output_scale.weight"); y.scale = scale ? *scale : 1;
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias"); y.moe.tilt = V("ffn_gate_inp.bias"); y.moe.gb = V("ffn_gate_exps.bias"); y.moe.ub = V("ffn_up_exps.bias"); y.moe.db = V("ffn_down_exps.bias");

@@ -1,5 +1,6 @@
 // OS layer: positioned file reads (optionally bypassing the page cache), aligned memory, timing, RSS.
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -13,6 +14,14 @@ namespace mk {
 inline std::filesystem::path fs_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
 inline std::string utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
 
+// Windows makes an uncached read wait for the ones before it if the file is open through the cache as well. There such a file is opened
+// uncached only: open(path, kOneWay).
+#ifdef _WIN32
+constexpr bool kOneWay = true;
+#else
+constexpr bool kOneWay = false;
+#endif
+
 class File {
 public:
     File() = default;
@@ -20,11 +29,11 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
 
-    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned.
+    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned (not on Windows, but it is faster).
     // Falls back to buffered reads where the filesystem refuses direct access.
     void open(const std::string& path, bool direct = false);
     void create(const std::string& path);   // truncates, read-write
-    void open_rw(const std::string& path);  // creates if missing, keeps contents
+    void open_rw(const std::string& path, bool direct = false);  // creates if missing, keeps contents; direct: Windows only
     void close();
     bool is_open() const;
     bool is_direct() const { return direct_; }
@@ -33,13 +42,18 @@ public:
     void write_at(const void* src, size_t n, uint64_t off);
     bool sync();  // false if the system could not write everything
     const std::string& path() const { return path_; }
-#ifndef _WIN32
+#ifdef _WIN32
+    // Begins a read, the end of which the completion port reports with the address `overlapped`. False if it did not begin.
+    bool begin_read(void* dst, size_t n, uint64_t off, void* port, void* overlapped) const;
+#else
     int fd() const { return fd_; }
 #endif
 
 private:
 #ifdef _WIN32
+    size_t load(void* dst, size_t n, uint64_t off) const;  // less than n only at the end of the file
     void* h_ = nullptr;
+    mutable std::atomic<void*> port_{nullptr};  // where the ends of its reads are reported
 #else
     int fd_ = -1;
 #endif

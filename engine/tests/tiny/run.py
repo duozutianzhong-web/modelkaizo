@@ -1,7 +1,8 @@
 # End-to-end check without a real model: run.py PROGRAM [PART/PARTS]
-# Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
-# instruction set this machine has, each with another number of threads, and runs the engine's self-test on each and damages its files. Then chats beyond the
-# memory's capacity, with a restart and a file that was cut off, and with listeners that come and go. PART/PARTS, like 2/3: only the second third of the models.
+# Packs random tiny models, compares what they write with the tokens llama.cpp, or for qwen4exp transformers, gave for the same files
+# (expected.json), on every instruction set this machine has, each with another number of threads, and runs the engine's self-test on
+# each and damages its files. Then chats beyond the memory's capacity, with a restart and a file that was cut off, and with listeners
+# that come and go. PART/PARTS, like 2/3: only the second third of the models.
 import json, os, random, socket, struct, sys, tempfile, threading, time
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
@@ -79,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True
     for (arch, want), pack in zip(models, at_once([lambda a=a: attempt(a, 'packing', lambda: make(program, d, a, a)) for a, _ in models])):
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
         work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
-        if arch in ('glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
+        if arch in ('qwen4exp', 'glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
     for r in at_once([lambda w=w: attempt(*w) for w in work]):
         if r: bad += not r[0]; print(r[1], flush=True)
 sys.exit(bad != 0)

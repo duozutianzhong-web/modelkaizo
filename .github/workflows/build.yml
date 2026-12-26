@@ -23,7 +23,7 @@ jobs:
       # On Linux without any shared library, so that the program runs on old and new distributions alike.
       - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Linux' && '-DCMAKE_EXE_LINKER_FLAGS=-static' || '' }}
       - run: cmake --build build --config Release --parallel 4
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: ctest --test-dir build -C Release --verbose
       - run: node --test tools/share/test.mjs
       - name: older processors
         if: runner.os == 'Linux'
@@ -39,7 +39,10 @@ jobs:
         run: |
           program=build/modelkaizo; [ -f build/Release/modelkaizo.exe ] && program=build/Release/modelkaizo.exe
           python engine/tests/tiny/run.py "$program"
+          python engine/tests/tiny/sweep.py "$program"
           python engine/tests/start/run.py "$program"
+          python engine/tests/server.py "$program"
+          [ "$RUNNER_OS" = Windows ] || python engine/tests/search.py "$program"  # curl on Windows trusts only the certificates of the system
           mkdir out && cp "$program" out/
       - uses: actions/upload-artifact@v4
         with:
