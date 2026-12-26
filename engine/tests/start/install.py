@@ -15,7 +15,7 @@ ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANS
 places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat' if windows else '^$', re.I)
 def files():  # with their size and time of writing, and the empty folders
     found = {}
-    for place in places:
+    for place in {os.path.realpath(p) for p in places}:
         for folder, inside, names in os.walk(place):
             if folder == downloads: inside.clear(); continue
             if not inside and not names: found[folder] = None
@@ -23,6 +23,9 @@ def files():  # with their size and time of writing, and the empty folders
                 try: s = os.lstat(p := os.path.join(folder, n)); found[p] = s.st_size, s.st_mtime_ns
                 except OSError: pass  # gone meanwhile
     return found
+def about(file):  # how large it is and how it begins
+    try: b = open(file, 'rb').read(); return f'{file}  {len(b)} bytes: {b[:60]!r}'
+    except OSError as e: return f'{file}  {e}'
 def marked(name): return os.path.exists(os.path.join(home, name) + ':Zone.Identifier')
 def unpack():
     file = os.path.join(downloads, archive); shutil.copy(os.path.join(archives, archive), file)
@@ -66,6 +69,6 @@ with sync_playwright() as p:
     except BaseException: end(); raise
     new = sorted(f for f, s in files().items() if before.get(f, 0) != s)
 ours = [f for f in new if not theirs.search(f) or 'modelkaizo' in f.lower()]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
-check([os.path.relpath(f, profile) for f in ours] == ['relay', 'secret'], 'nothing outside the folder but the two keys in the profile')
+check([os.path.relpath(f, profile) for f in ours] == ['relay', 'secret'], 'nothing outside the folder but the two keys in the profile', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
 print('inside the folder:', *sorted(os.path.relpath(os.path.join(d, f), home) for d, _, l in os.walk(home) for f in l), sep='\n  ')
 sys.exit(check.bad != 0)
