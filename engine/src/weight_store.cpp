@@ -14,6 +14,7 @@ namespace mk {
 // Both chosen from recorded runs: how many tokens it takes for a use to count 1/e as much, and how much more an expert is worth if its
 // layer comes next.
 static constexpr double kNear = 1;
+static constexpr double kOld = 0.1;  // what a use is still worth when the subject changes
 
 WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads) : compact_below_(compact_below), io_(256, io_threads) {
     buffered_.open(path, kOneWay); direct_.open(path, true); dir = read_pack_dir(buffered_);
@@ -142,7 +143,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
     }
     uint8_t* at = arena_.p;
     for (auto& p : pools_) for (int i = 0; i < p.count; i++, at += p.bytes) slots_[p.first + i].p = at;
-    where_.assign(size_t(layers) * per_layer_, -1); uses_.assign(where_.size(), {}); missing_.assign(layers, 0);
+    where_.assign(size_t(layers) * per_layer_, -1); uses_.assign(where_.size(), {}); missing_.assign(layers, 0); old_.assign(layers, 0);
 }
 
 QMat WeightStore::mat(const std::string& n) const {
@@ -168,6 +169,7 @@ void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
 // How much an expert deserves its place: what it was used for lately counts most, but one that is needed again and again stays
 // through a pause. Measured on recorded passes, this reads 4-6% less than a single memory of 32 tokens.
 double WeightStore::worth(int k) const { return uses_[k].lately / now_.lately + 0.3 * uses_[k].often / now_.often; }
+void WeightStore::new_subject() { std::fill(old_.begin(), old_.end(), 1); }
 void WeightStore::tick() {
     static const double a = std::exp(1 / 8.0), b = std::exp(1 / 128.0); now_.lately *= a; now_.often *= b;
     if (now_.lately > 1e200) { for (auto& u : uses_) { u.lately /= now_.lately; u.often /= now_.often; } now_ = {1, 1}; }
@@ -209,6 +211,8 @@ void WeightStore::expand(Slot& s) {
 }
 
 void WeightStore::acquire(int layer, int* ids, int n) {
+    // Layer by layer, because until a layer is reached the best guess for it is what the conversation before used.
+    if (old_[layer]) { for (int i = 0; i < per_layer_; i++) { auto& u = uses_[key(layer, i)]; u.lately *= kOld; u.often *= kOld; } old_[layer] = 0; }
     int front = 0, early = 0;
     for (int i = 0; i < n; i++) {  // pin what is here first, so loading the rest cannot evict it
         int k = key(layer, ids[i]), s = where_[k]; uses_[k].lately += now_.lately; uses_[k].often += now_.often;
@@ -266,17 +270,18 @@ uint8_t* WeightStore::borrow(size_t& bytes) {
 void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = 0; }
 std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
     std::vector<int> in; std::vector<double> had(pools_.size());
-    for (;;) {  // in turn, so that every size gets its share
+    for (bytes = bytes / kPage * kPage;;) {  // in turn, so that every size gets its share, and from the end, which is needed last
         int best = -1; for (size_t i = 0; i < pools_.size(); i++) if (pools_[i].bytes <= bytes && pools_[i].count + (int)pools_[i].guests.size() < std::count(pool_of_.begin(), pool_of_.end(), (int)i) * per_layer_ && (best < 0 || had[i] / pools_[i].count < had[best] / pools_[best].count)) best = (int)i;
-        if (best < 0) return in;
+        if (best < 0) { std::reverse(in.begin(), in.end()); return in; }
         if (unused_.empty()) { unused_.push_back((int)slots_.size()); slots_.emplace_back(); }
-        const int s = unused_.back(); unused_.pop_back(); slots_[s].p = p; pools_[best].guests.push_back(s); in.push_back(s);
-        had[best]++; p += pools_[best].bytes; bytes -= pools_[best].bytes;
+        const int s = unused_.back(); unused_.pop_back(); bytes -= pools_[best].bytes; had[best]++;
+        slots_[s].p = p + bytes; pools_[best].guests.push_back(s); in.push_back(s);
     }
 }
 void WeightStore::move_out(int s, bool over) {
     auto& x = slots_[s]; if (x.pins && !over) throw std::logic_error("an expert in use was to be moved");
-    io_.wait(x.state, LOADING); const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
+    io_.wait(x.state, LOADING); while (x.state.load(std::memory_order_acquire) == EXPANDING) std::this_thread::yield();
+    const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
     for (auto& p : pools_) if (auto i = std::find(p.guests.begin(), p.guests.end(), s); i != p.guests.end()) { p.guests.erase(i); pool = &p; }
     if (k >= 0) {
         std::vector<int> to; if (st != FAILED) find_victims(k / per_layer_, 1, worth(k), to);
