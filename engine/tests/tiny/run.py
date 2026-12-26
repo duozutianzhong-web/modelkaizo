@@ -33,7 +33,7 @@ def chat(pack, folder):
         def drop(id, text, n=600):  # asks and hangs up
             q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
             with socket.create_connection(('127.0.0.1', port)) as s: s.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); s.recv(1)
-        def post(path, **q): urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read().decode()
+        def post(path, **q): return urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read().decode()
         def rest(id):
             for _ in range(600):
                 c = get(id)
