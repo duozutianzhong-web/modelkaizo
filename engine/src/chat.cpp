@@ -396,6 +396,7 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
 }
 
 std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
+    if (c.empty()) { const char* const why = "the call was incomplete"; emit(Json::object({{"type", "search_failed"}, {"message", why}})); return std::string("Error: ") + why + ", nothing was looked up."; }
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, (int)x.num("n")); });
@@ -540,7 +541,7 @@ Json ChatEngine::answer(Answer& a) {
         if (thinking && fmt_.think_end != fmt_.reply_b) pending_.push_back(unthink_);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
-        steps.a.push_back(step(asked)); const auto c = calls(asked); if (c.empty() || !natural || stop_ || round > kRounds) break;
+        steps.a.push_back(step(asked)); const auto c = calls(asked); if (asked.empty() || !natural || stop_ || round > kRounds) break;
         std::string found = round < kRounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (found.find("[") != std::string::npos) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
