@@ -1,8 +1,10 @@
 #include "web_search.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -13,20 +15,21 @@
 namespace mk {
 
 static std::string quoted(const std::string& s) { std::string r = "\""; for (char c : s) { if (c == '\\' || c == '"') r += '\\'; if (c == '\n' || c == '\r') continue; r += c; } return r + "\""; }
+static std::string cut(std::string s, size_t most) { if (s.size() > most) { while (most && (s[most] & 0xC0) == 0x80) most--; s.resize(most); } return s; }  // between two characters
 
 std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     Json j; std::string text = answer;
     // The answer comes as it is or as a stream of events, the last of which has the result.
     if (const size_t p = text.rfind("\ndata: "); p != std::string::npos) text = text.substr(p + 7); else if (text.rfind("data: ", 0) == 0) text.erase(0, 6);
     try { j = Json::parse(text.substr(0, text.find('\n'))); } catch (const std::exception&) { throw std::runtime_error("検索サービスの返事を読めませんでした"); }
-    if (const Json* e = j.find("error")) throw std::runtime_error("検索サービスのエラー: " + e->str("message"));
+    if (const Json* e = j.find("error")) throw std::runtime_error("検索サービスのエラー: " + cut(e->str("message"), 300));
     const Json* r = j.find("result"); if (!r) throw std::runtime_error("検索サービスの返事を読めませんでした");
     const Json* content = r->find("content"); const std::string said = content && !content->a.empty() ? content->a[0].str("text") : "";
-    if (const Json* e = r->find("isError"); e && e->b) throw std::runtime_error("検索サービスのエラー: " + said.substr(0, 300));
+    if (const Json* e = r->find("isError"); e && e->b) throw std::runtime_error("検索サービスのエラー: " + cut(said, 300));
     Json inner; const Json* d = r->find("structuredContent"); if (!d || !d->find("results")) { try { inner = Json::parse(said); } catch (const std::exception&) { throw std::runtime_error("検索サービスの返事を読めませんでした"); } d = &inner; }
     std::vector<WebSource> out; const Json* list = d->find("results"); if (!list) return out;
     for (const Json& x : list->a) {
-        WebSource s; s.url = x.str("url"); s.title = x.str("title"); s.date = x.str("publish_date"); if (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0) continue;
+        WebSource s; s.url = x.str("url"); s.title = cut(x.str("title"), 200); s.date = cut(x.str("publish_date"), 30); if (s.url.size() > 2000 || (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0)) continue;
         if (const Json* e = x.find("excerpts")) for (const Json& t : e->a) if (t.type == Json::String) s.excerpts.push_back(t.s);
         if (!s.excerpts.empty()) out.push_back(std::move(s));
     }
@@ -35,15 +38,21 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
 
 std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel) const {
     // Everything goes through standard input, where other programs cannot see it.
-    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nretry = 1\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code}\"\n"
+    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
     if (!key_.empty()) c += "header = " + quoted("Authorization: Bearer " + key_) + "\n";
     c += "data-raw = " + quoted(body) + "\n";
-    std::string out; const int code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel);
-    if (cancel && cancel()) return {};
-    if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
+    // Tried again here if need be: curl would wait for as long as the service says, up to hours, and put the answers of both attempts one after the other.
+    std::string out; int code = 0, status = 0; const double start = now_s();
+    for (int attempt = 0; attempt < 2; attempt++) {
+        out.clear(); code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel);
+        if (cancel && cancel()) return {};
+        if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
+        const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); if (p != std::string::npos) out.resize(p);
+        if ((!code && status < 500) || now_s() - start > 10) break;
+        if (!attempt) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
-    const size_t p = out.rfind('\n'); const int status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); if (p != std::string::npos) out.resize(p);
     if (status == 429) throw std::runtime_error("検索サービスの無料枠を使い切りました。しばらく待つか、--search-key-file で鍵を指定してください");
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
@@ -56,8 +65,7 @@ std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vec
     return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel);
 }
 std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel) const {
-    std::string g = goal; if (g.size() > 200) { g.resize(200); while (!g.empty() && (g.back() & 0xC0) == 0x80) g.pop_back(); if (!g.empty() && (g.back() & 0x80)) g.pop_back(); }
-    Json u = Json::array(); u.a.push_back(url); Json a = Json::object({{"urls", u}}); if (!g.empty()) a.set("objective", g);
+    Json u = Json::array(); u.a.push_back(url); Json a = Json::object({{"urls", u}}); if (!goal.empty()) a.set("objective", cut(goal, 200));
     return call(request("web_fetch", std::move(a)), cancel);
 }
 
