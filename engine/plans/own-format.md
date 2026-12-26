@@ -54,7 +54,7 @@ Not compared side by side with today's kernels; by the numbers in RESEARCH.md it
 - Values are odd numbers from -127 to 127 (7 bits, so that AVX2 can add two products in 16 bits). Rounding a value by d adds about d^2 to the error.
 - Scales: 4 bits per 64 weights into 16 free sizes (a quarter octave apart reaches 13.5-fold), and a bfloat16 per row. With 2,048 inputs 2.08 / 3.08 / 4.08 bits per weight in all, with 512 inputs 2.13 / 3.13 / 4.13.
 - In a model file: vector `ring.tables` with 48 numbers per table (32 values, then 16 steps); `lut` of a matrix is the number of its table. Inputs are padded to 256 and rows to 16 as in the other kinds; padding has no weight in the search, padded rows have size 0.
-- Not measured: the speed of kernels on this layout.
+- The plane bits of the four inputs j share a byte. In a first version each j had bytes of its own: prototypes at 1 / 4 inputs, 2,048 wide, 4 threads, from L2, G products/s first -> now [M]: R3 AVX-512 211 -> 278 / 448 -> 470, AVX2 77 -> 90 / 158 -> 173; R4 177 -> 259 / 377 -> 458, 59 -> 90 / 135 -> 170. R2 has no planes: 319 / 525, 81 / 167.
 
 **Candidates** [C, `cand.py`, `ssd.py`]. Own format with feedback .62, bits split for the fewest RAM bytes at EQUAL predicted distance:
 
