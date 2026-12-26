@@ -136,6 +136,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
     for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
 }
+void File::resize(uint64_t n) { FILE_END_OF_FILE_INFO i; i.EndOfFile.QuadPart = (LONGLONG)n; if (!SetFileInformationByHandle(h_, FileEndOfFileInfo, &i, sizeof i)) fail("write", path_); }
 void File::sync() { if (!FlushFileBuffers(h_)) fail("write", path_); }
 void* big_alloc(size_t n) {
     void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -230,6 +231,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
         s += got; off += got; n -= got;
     }
 }
+void File::resize(uint64_t n) { if (ftruncate(fd_, (off_t)n)) fail("write", path_); }
 void File::sync() { if (fsync(fd_)) fail("write", path_); }
 void replace_file(const std::string& from, const std::string& to, int) {
     if (std::rename(from.c_str(), to.c_str())) fail("cannot replace", to);
@@ -302,17 +304,31 @@ bool read_line(std::string& line) {
 }
 void before_closing() { DWORD id; std::string line; if (GetConsoleProcessList(&id, 1) == 1) { std::printf("Enterを押すと閉じます。"); std::fflush(stdout); read_line(line); } }
 void open_browser(const std::string& url) { ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
-bool claim_folder(const std::string& path) {  // held until the program ends
-    return CreateFileW(widen(path + "\\running").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr) != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION;
+std::filesystem::path long_path(const std::string& path) {
+    std::error_code ec; auto p = std::filesystem::absolute(fs_path(path), ec).lexically_normal(); if (ec) p = fs_path(path); const std::wstring w = p.make_preferred().wstring();
+    return w.starts_with(LR"(\\?\)") || w.starts_with(LR"(\\.\)") ? p : std::filesystem::path(w.starts_with(LR"(\\)") ? LR"(\\?\UNC)" + w.substr(1) : LR"(\\?\)" + w);
 }
+bool in_cloud(const std::filesystem::path& p) { const DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE)); }
+uint64_t disk_bytes(const std::string& file) { DWORD high = 0; const DWORD low = GetCompressedFileSizeW(widen(file).c_str(), &high); return low == INVALID_FILE_SIZE && GetLastError() != NO_ERROR ? 0 : uint64_t(high) << 32 | low; }
+Claim::Claim(const std::string& folder) {  // a name that the system keeps, and no file
+    std::error_code ec; auto p = std::filesystem::canonical(fs_path(folder), ec); if (ec) p = std::filesystem::absolute(fs_path(folder), ec);
+    const std::wstring name = L"Global\\modelkaizo " + std::to_wstring(std::hash<std::wstring>()(p.wstring())); handle_ = CreateMutexW(nullptr, FALSE, name.c_str()); const DWORD e = GetLastError();
+    mine_ = handle_ ? e != ERROR_ALREADY_EXISTS : e != ERROR_ACCESS_DENIED; if (handle_ && !mine_) { CloseHandle(handle_); handle_ = nullptr; }  // denied: somebody else's
+    if (mine_) if (const HANDLE h = CreateFileW((p / L"running").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); h != INVALID_HANDLE_VALUE) CloseHandle(h); else mine_ = GetLastError() != ERROR_SHARING_VIOLATION;  // versions before 1.1 held such a file open instead
+}
+Claim::~Claim() { if (handle_) CloseHandle(handle_); }
 #else
 std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv + argc}; }
 bool read_line(std::string& line) { return next_line(line); }
+std::filesystem::path long_path(const std::string& path) { return fs_path(path); }
+bool in_cloud(const std::filesystem::path&) { return false; }
+uint64_t disk_bytes(const std::string& file) { struct stat s; return ::stat(file.c_str(), &s) ? 0 : uint64_t(s.st_blocks) * 512; }
 void before_closing() {}
 void open_browser(const std::string& url) {
     std::string none; if (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it
 }
-bool claim_folder(const std::string& path) { const int f = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); return f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; }  // held until the program ends
+Claim::Claim(const std::string& folder) { const int f = ::open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); mine_ = f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; handle_ = reinterpret_cast<void*>(intptr_t(f)); }
+Claim::~Claim() { if (const int f = int(reinterpret_cast<intptr_t>(handle_)); f >= 0) ::close(f); }
 #endif
 
 #ifdef _WIN32
@@ -352,9 +368,13 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     int in[2], out[2]; if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, in)) return -1;  // a socket: writing to it never raises a signal
     if (::pipe2(out, O_CLOEXEC)) { ::close(in[0]); ::close(in[1]); return -1; }
     std::vector<char*> v; for (auto& a : args) v.push_back(const_cast<char*>(a.c_str())); v.push_back(nullptr);
-    posix_spawn_file_actions_t f; posix_spawn_file_actions_init(&f); posix_spawn_file_actions_adddup2(&f, in[0], 0); posix_spawn_file_actions_adddup2(&f, out[1], 1); posix_spawn_file_actions_addopen(&f, 2, "/dev/null", O_WRONLY, 0);
-    pid_t pid = 0; const int bad = ::posix_spawnp(&pid, v[0], &f, nullptr, v.data(), environ); posix_spawn_file_actions_destroy(&f); ::close(in[0]); ::close(out[1]);
-    if (bad) { ::close(in[1]); ::close(out[0]); return -1; }
+    const pid_t me = ::getpid(), pid = ::vfork();  // which copies nothing of this program, however much memory it has
+    if (!pid) {  // It does not outlive this program: a download would go on, and the next start would write into the same file.
+        ::prctl(PR_SET_PDEATHSIG, SIGKILL); if (::getppid() != me) ::_exit(127);
+        ::dup2(in[0], 0); ::dup2(out[1], 1); ::dup2(::open("/dev/null", O_WRONLY | O_CLOEXEC), 2); ::execvp(v[0], v.data()); ::_exit(127);
+    }
+    ::close(in[0]); ::close(out[1]);
+    if (pid < 0) { ::close(in[1]); ::close(out[0]); return -1; }
     // Both directions at once: the program may write before it has read everything.
     size_t sent = 0; bool sending = true; auto end_input = [&] { ::close(in[1]); sending = false; }; if (input.empty()) end_input(); char b[16384];
     for (;;) {

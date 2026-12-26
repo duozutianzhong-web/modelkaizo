@@ -33,12 +33,13 @@ constexpr const char32_t* kWithin = U".-'=＝+#&!★☆";  // may stand in a nam
 
 // Words that stand in lists but are nobody's name. If what is listed are such, all of them say what is asked about one thing.
 bool trait(const U& s) {
-    return ends(s, {U"性格", U"口調", U"関係", U"設定", U"年齢", U"身長", U"体重", U"誕生日", U"一人称", U"能力", U"過去", U"生い立ち", U"外見", U"容姿", U"特徴", U"価格", U"値段", U"性能", U"発売日", U"評判", U"評価", U"場所", U"時間", U"住所", U"歴史", U"文化", U"意味", U"使い方", U"原因", U"対策", U"症状", U"治療", U"予防", U"費用", U"料金", U"人口", U"面積", U"気候", U"天気", U"予算", U"期間", U"日程", U"メリット", U"違い", U"比較", U"分析", U"要約", U"概要", U"理由", U"方法", U"手順", U"結果", U"経緯", U"背景", U"作者", U"声優", U"監督", U"キャスト", U"あらすじ", U"感想", U"スペック", U"サイズ", U"デザイン", U"機能", U"種類", U"情報", U"話し方", U"見た目", U"経歴", U"趣味", U"家族", U"名前", U"出身", U"職業", U"台詞", U"セリフ", U"口癖", U"武器", U"技", U"立場", U"役割", U"性別", U"血液型", U"歌詞", U"曲名", U"順位", U"成績", U"人数", U"割合", U"率", U"交通", U"観光", U"食事", U"宿泊", U"魅力", U"見どころ", U"注意点", U"問題点", U"課題", U"展開", U"結末", U"世界観", U"ストーリー", U"キャラ", U"キャラクター", U"登場人物"});
+    return at(s, 0, {U"主な", U"おもな"}) || ends(s, {U"生年", U"没年", U"生年月日", U"享年", U"死因", U"幼名", U"本名", U"別名", U"出身地", U"生まれ", U"国籍", U"学歴", U"業績", U"功績", U"代表作", U"重さ", U"重量", U"長さ", U"高さ", U"大きさ", U"容量", U"性格", U"口調", U"関係", U"設定", U"年齢", U"身長", U"体重", U"誕生日", U"一人称", U"能力", U"過去", U"生い立ち", U"外見", U"容姿", U"特徴", U"価格", U"値段", U"性能", U"発売日", U"評判", U"評価", U"場所", U"時間", U"住所", U"歴史", U"文化", U"意味", U"使い方", U"原因", U"対策", U"症状", U"治療", U"予防", U"費用", U"料金", U"人口", U"面積", U"気候", U"天気", U"予算", U"期間", U"日程", U"メリット", U"違い", U"比較", U"分析", U"要約", U"概要", U"理由", U"方法", U"手順", U"結果", U"経緯", U"背景", U"作者", U"声優", U"監督", U"キャスト", U"あらすじ", U"感想", U"スペック", U"サイズ", U"デザイン", U"機能", U"種類", U"情報", U"話し方", U"見た目", U"経歴", U"趣味", U"家族", U"名前", U"出身", U"職業", U"台詞", U"セリフ", U"口癖", U"武器", U"技", U"立場", U"役割", U"性別", U"血液型", U"歌詞", U"曲名", U"順位", U"成績", U"人数", U"割合", U"率", U"交通", U"観光", U"食事", U"宿泊", U"魅力", U"見どころ", U"注意点", U"問題点", U"課題", U"展開", U"結末", U"世界観", U"ストーリー", U"キャラ", U"キャラクター", U"登場人物"});
 }
 bool filler(const U& s) { return is(s, {U"今日", U"明日", U"昨日", U"今週", U"来週", U"今月", U"来月", U"今年", U"去年", U"来年", U"最近", U"現在", U"最新", U"今回", U"次回", U"前回", U"友達", U"家族", U"彼女", U"彼氏", U"子供", U"友人", U"自分", U"みんな", U"それ", U"これ", U"あれ", U"まず", U"そして", U"また", U"ただ", U"あと", U"さらに", U"例えば", U"たとえば", U"特に", U"実際", U"本当", U"最後", U"最初", U"以下", U"以上", U"全員", U"全部", U"はい", U"いや", U"でも", U"だから", U"なお", U"つまり", U"もし", U"ちなみに", U"できれば", U"その", U"あの", U"この", U"すみません", U"お願い", U"And", U"But", U"Please", U"Then", U"Also", U"However", U"Hello", U"Hi", U"Write", U"Tell", U"Compare", U"Find", U"Look", U"Search", U"What", U"Who", U"How", U"When", U"Where", U"Yes", U"No"}); }
 bool upper(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 0xC0 && c <= 0xDE); }
 bool capital(const U& w) { return std::any_of(w.begin(), w.end(), upper); }  // iPhone, too
 std::vector<U> split(const U& s) { std::vector<U> r; U w; for (char32_t c : s + U" ") if (kind(c) != BLANK) w += c; else if (!w.empty()) r.push_back(w), w.clear(); return r; }
+U once(const U& s) { std::vector<U> had; U r; for (auto& w : split(s)) if (const U x = small(w); std::find(had.begin(), had.end(), x) == had.end()) { had.push_back(x); r += (r.empty() ? U"" : U" ") + w; } return r; }  // each word a single time: a line about several says the same for each of them
 
 // Whether all of this can be one name.
 bool name(const U& s) {
@@ -110,6 +111,8 @@ Chain in_sentence(const U& s, const U& question) {
         const U whole = bare(p[i].s); const bool last = i + 1 == p.size();
         if (!now.names.empty()) {
             if (p[i].before == Part::AND) now.commas = false;
+            // 徳川家康の生年、没年、...: he is the last of them, and what is asked begins.
+            if (const size_t of = whole.rfind(U'の'); !last && of != whole.npos && name(whole.substr(0, of)) && trait(whole.substr(of + 1))) { add(whole.substr(0, of)); keep(whole.substr(of)); continue; }
             if (!last && name(whole) && (cut(whole) == whole.size() || (whole.size() <= 10 && whole.find(U'の') != whole.npos))) { add(whole); continue; }
             const U h = head(p[i].s); if (name(h)) { add(h); keep(p[i].s.substr(p[i].s.find(h) + h.size())); } else { if (trait(h)) now.names.clear(); keep(U()); }
         }
@@ -196,7 +199,7 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
     const auto give = [&](int n, const U& line, const std::vector<Found>& f) {
         // A line that has nothing in common with the goal lacks the work, or what is asked.
         const U mine = small(others(line, f)); bool shares = aim.empty(); U w; for (char32_t c : mine + U" ") if (kind(c) == KATA || kind(c) == KANJI || kind(c) == LATIN) w += c; else { shares = shares || (w.size() > 1 && low.find(w) != low.npos); w.clear(); }
-        r.of[n].push_back(narrow(shares ? line : aim + U" " + line)); r.any = true;
+        r.of[n].push_back(narrow(shares ? line : once(aim + U" " + line))); r.any = true;
     };
     for (size_t i = 0; i < l.size(); i++) { auto f = find(l[i], false); const auto p = people(f); if (p.size() == 1) give(p[0], l[i], f); else if (p.empty()) unsure.push_back(i); else mixed.push_back({l[i], std::move(f)}); }
     const auto meant = people(in_goal);
@@ -205,7 +208,7 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
         const auto f = find(l[i], true); if (const auto p = people(f); p.size() == 1 && r.of[p[0]].empty()) give(p[0], l[i], f); else r.rest.push_back(narrow(l[i]));  // the only name is in a title
     }
     for (size_t n = 0; n < names.size(); n++) if (r.of[n].empty()) for (auto& [text, f] : mixed) if (auto x = std::find_if(f.begin(), f.end(), [&](const Found& x) { return x.who == (int)n; }); x != f.end()) {
-        const U words = others(text, f); r.of[n].push_back(narrow(text.substr(x->at, x->size) + (words.empty() ? U() : U" " + words))); r.any = r.made[n] = true; break;
+        const U words = once(others(text, f)); r.of[n].push_back(narrow(text.substr(x->at, x->size) + (words.empty() ? U() : U" " + words))); r.any = r.made[n] = true; break;
     }
     return r;
 }
@@ -221,6 +224,19 @@ bool wants_search(const std::string& question) {
     for (const U w : {U"look up", U"look it up", U"look them up", U"look this up", U"look that up", U"search for", U"search the web", U"search online", U"search the internet", U"google it", U"google for", U"google the", U"find out", U"do some research", U"do research", U"research the"})
         if (const size_t i = q.find(w); i != q.npos && !ends(q.substr(0, i), {U"n't ", U"n’t ", U"not ", U"without ", U"never ", U"how to ", U"did i ", U"do i ", U"the ", U"in ", U"a "})) return true;
     return false;
+}
+
+bool asks_anew(const std::string& question, const std::string& words) {
+    if (!valid_utf8(question) || !valid_utf8(words)) return false;
+    U q = wide(question); const U l = small(wide(words)), padded = U" " + small(q) + U" "; if (has(q, {U"この", U"その", U"それ", U"あの", U"彼", U"同じ", U"さっき", U"先ほど", U"上の", U"続き", U"みんな", U"全員"}) || has(padded, {U" they ", U" them ", U" their ", U" he ", U" him ", U" his ", U" she ", U" her ", U" it ", U" its ", U" this ", U" these ", U" that ", U" those "})) return false;
+    for (const U x : {U"一度", U"再度", U"今度", U"調べ", U"検索", U"詳し", U"詳細"}) for (size_t i; (i = q.find(x)) != q.npos;) q.replace(i, x.size(), U" ");
+    std::vector<bool> held; U w; for (char32_t c : q + U"\n") {
+        if (const Kind k = kind(c); k == KANJI || k == KATA || k == LATIN) { w += c; continue; }
+        const bool latin = std::all_of(w.begin(), w.end(), [](char32_t c) { return kind(c) == LATIN; }), count = !w.empty() && w[0] >= '0' && w[0] <= '9' && !latin;
+        if (w.size() > 1 && !count && !filler(w) && (!latin || (capital(w) && !is(w, {U"More", U"Again", U"Now", U"Give", U"Can", U"Could", U"Is", U"Are", U"Do", U"Does", U"The", U"Explain", U"Describe"}))) && !is(w, {U"調査", U"情報", U"説明", U"結果", U"出典", U"確認", U"追加", U"質問", U"回答", U"返事", U"内容", U"部分", U"具体的", U"二人", U"三人", U"四人", U"ネット", U"ウェブ", U"ページ", U"サイト", U"ソース", U"物語", U"小説", U"会話", U"文章", U"紹介文", U"要約", U"比較", U"一覧", U"キャラ", U"人物", U"登場人物"})) held.push_back(l.find(small(w)) != l.npos);
+        w.clear();
+    }
+    return !held.empty() && !held[0] && std::count(held.begin(), held.end(), true) < 2;
 }
 
 std::string address(const std::string& question) {

@@ -40,12 +40,15 @@ std::vector<Passage> find_passages(const Tokenizer& tok, ThreadPool& pool, const
         }
     });
     std::vector<double> weight(T), in(T); for (auto& h : hits) for (auto& x : h) in[x.term]++;
-    double all = 0; for (auto& [h, x] : want) { const double k = in[x.first]; weight[x.first] = k ? x.second * std::log(1 + (count - k + 0.5) / (k + 0.5)) : 0; all += weight[x.first]; }
+    // Rare terms count much more than others: a question has one name and ten words like "value" or "code", which together must not outweigh
+    // it. A whole word (its hash is odd) says more than a pair of characters, of which a word has several.
+    const double top = std::log(1 + (count - 0.5) / 1.5);
+    double all = 0; for (auto& [h, x] : want) if (const double k = in[x.first]) { const double rare = std::log(1 + (count - k + 0.5) / (k + 0.5)), share = rare / top; all += weight[x.first] = x.second * rare * share * (h & 1 ? 3 * share : 1); }
     std::vector<Passage> found;
     for (int64_t p = 0; p < count; p++) {
         double score = 0; for (auto& x : hits[p]) score += weight[x.term] * x.times * 2.2 / (x.times + 1.2);
         // A single common word in common is no reason to bring something up.
-        if (score < std::max(0.25 * all, 1.5)) continue;
+        if (score < std::max(0.2 * all, 1.5)) continue;
         const int64_t a = p * step, e = std::min(n, a + size); int lost = 0; for (int64_t g = a / 4; g < e / 4 && g < (int64_t)gone.size(); g++) lost += gone[g];
         if (lost * 4 * 8 >= e - a && !known(a, e)) found.push_back({a, e, score, {}});
     }

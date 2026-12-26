@@ -66,7 +66,7 @@ public:
     virtual ~Model() = default;
     virtual std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) = 0;  // kv_path: a prefix for the files of its attention memory, which only v opens
     std::unique_ptr<State> new_state() { return new_state("", Vault()); }  // leaves nothing on disk
-    virtual std::vector<Memory> memory_files() const = 0;  // what new_state() adds to the prefix
+    virtual std::vector<Memory> memory_files(uint64_t form = 0) const = 0;  // what new_state() adds to the prefix; form: that of an older conversation, the number its saved states begin with
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
     virtual void forward(State& s, const int* tokens, int n, float* logits, int n_logits) = 0;
@@ -82,6 +82,7 @@ public:
     WeightStore::Need need() const { const auto n = ws->need(); return {n.least + besides_, n.whole + besides_}; }  // the same for the whole budget with the present context
     int vocab_out() const { return head_.nr; }
     void set_threads(int most, bool fewer) { pool.resize(most); crew_ = Crew(pool.most()); fewer_ = fewer; }  // fewer: while writing, whenever not all are worth it
+    void check(const float* logits) const;  // throws Spoiled unless all are numbers
     void best(const float* logits, int n, int most, std::vector<std::pair<float, int>>& top) const;  // the highest, best first
     void notice(int token) { if (size_t(token) / kRows < heat_.size()) heat_[token / kRows] = ++heat_clock_; }  // it is likely in this conversation
 

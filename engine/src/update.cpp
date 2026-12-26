@@ -14,6 +14,7 @@
 
 #include "crypt.h"
 #include "door.h"
+#include "places.h"
 #include "platform.h"
 #include "server.h"
 #include "start.h"
@@ -62,7 +63,8 @@ std::string read(const std::string& path) { File f; f.open(path); std::string r(
 void write(const std::string& path, const std::string& text) { File f; f.create(path); f.write_at(text.data(), text.size(), 0); f.sync(); }
 
 void load() {
-    std::ifstream f(folder() / "settings"); for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line == "auto=on") s.by_itself = true; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
+    std::ifstream f(folder() / "settings"); if (!f && !places::missing(folder() / "settings")) s.check = false;  // it may say so
+    for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line == "auto=on") s.by_itself = true; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
 }
 void save() {  // m is held
     const std::string to = utf8(folder() / "settings"); try { write(to + ".new", std::string("check=") + (s.check ? "on" : "off") + "\nauto=" + (s.by_itself ? "on" : "off") + "\nlast=" + s.last + "\n"); replace_file(to + ".new", to); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
@@ -214,6 +216,7 @@ std::optional<int> keep(const std::vector<std::string>& args) {
     if (!numbers(version())) return {};
     const std::string me = program_file(), ready = utf8(folder() / "ready"); std::error_code ec; fs::create_directories(folder(), ec); if (!ec && !claim_folder(utf8(folder()))) return {};  // where nothing can be written it is still told that there is a new version
     for (const char* x : {"part-", "new-", "gone-"}) drop(named(x));
+    drop(utf8(folder() / "settings.new"));
     std::vector<std::string> given(args.begin() + 1, args.end()), more; if (given.empty()) given = {"start"};
     given.push_back("--kept=" + this_process());
     for (bool fresh = fs::exists(fs_path(named("old-")), ec);;) {  // fresh: the one before is still there, as nobody has seen yet whether this one answers

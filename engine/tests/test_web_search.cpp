@@ -40,6 +40,25 @@ int main(int n, char** v) {
         check(has(keep({"Dora: " + filler + "She owns a sailing boat."}, "Who owns a sailing boat?", 500), "# Dora\n"), "the rest of a long entry keeps its name");
         check(has(keep({"| Name | Age | Town |\n|---|---|---|\n| Anna | 17 | Kiel |\n...\n| Ben | 19 | Bonn |\n| Cora | 21 | Ulm |"}, "How old is Ben?", 300), "Name: Ben | Age: 19 | Town: Bonn"), "a table that goes on after a gap keeps its columns");
         check(has(keep({"Date of the change:\n\n" + talk.substr(0, 60) + "\n\n1 October 2026 it is, for all."}, "date of the change", 400), "change:\n" + talk.substr(0, 60)), "a label stays with what follows it");
+        const std::string form = keep({"## アンナ\n年齢：17歳の少女\n### 二人称\nあなた、君、お前、名前、名字、師匠、様など\n## ベン\n年齢：19歳の少年\n## コラ\n年齢：21歳、彼女の口癖は「さあ」\n"}, "アンナの口調", 400); check(has(form, "17歳") && !has(form, "お前"), "a list of all choices is nobody's way of speaking");
+        std::string nine = "# The nine\n"; for (const char* n : {"Anna", "Ben", "Cora", "Dan", "Eva", "Finn", "Gus", "Hugo", "Ida"}) nine += std::string("## ") + n + "\n" + n + " is 17 years old. She sings in the choir of the village on the hill, and her brother keeps bees there.\n\nOn " + n + "'s birthday she likes to walk along the river with an old friend.\n\n";
+        const std::string everyone = keep({nine}, "Tell me about each of the nine", 1700), few = keep({nine}, "Tell me about each of the nine", 600); int there = 0, told = 0; for (const char* n : {"Anna", "Ben", "Cora", "Dan", "Eva", "Finn", "Gus", "Hugo", "Ida"}) { there += has(everyone, std::string("【") + n + "】"); told += has(few, n); }
+        check(there == 9 && !has(everyone, "Left out") && has(everyone, "(Every person and heading that was found on this page is above.)") && told == 9 && has(few, "(Left out here for want of room: "), "everybody of a list is shown, or named as left out");
+        std::string six; for (const char* n : {"安奈", "文太", "千代", "大吉", "英子", "福助", "銀次", "花子"}) six += std::string("## ") + n + "\n年齢：17歳\n" + (std::string("安奈大吉").find(n) == std::string::npos ? "騎士団の騎士の一人で、村の外れの丘の上に祖母と二人で住んでいる。\n" : "村の鍛冶屋の見習いで、いつも犬を二匹連れて川の近くを歩いている。\n");
+        bool first = true, noted = false, whole = false; for (int most = 100; most < 1600; most += 50) {  // however much there is room for
+            const std::string knights = keep({six}, "騎士を全員、それぞれまとめて", most); int k = 0, o = 0, named = 0; if (knights.empty()) continue;
+            for (const char* n : {"安奈", "文太", "千代", "大吉", "英子", "福助", "銀次", "花子"}) { const bool in = has(knights, std::string("【") + n + "】"); (std::string("安奈大吉").find(n) == std::string::npos ? k : o) += in; named += has(knights, n); }
+            first = first && (!o || k == 6) && named == 8; noted = noted || (k == 6 && !o && has(knights, "(Left out here for want of room: 安奈, 大吉.")); whole = k + o == 8;
+        }
+        check(first && noted && whole, "all of the kind that was asked for come before the others, nobody is missing without a word");
+        const std::string entries = keep({"# 楽団\n* **[安奈](https://a.example/1)** （あんな）\n楽団の歌い手。文太に誘われて入った。\n* **[文太](https://a.example/2)** （ぶんた）\n楽団の太鼓を叩く。朝が苦手。\n* **[千代](https://a.example/3)** （ちよ）\n**CV：山田**\n楽団の笛を吹き、時々ひとりで旅に出る。\n"}, "全員をまとめて", 600);
+        check(has(entries, "【安奈】") && has(entries, "【文太】") && has(entries, "【千代】") && !has(entries, "【CV"), "entries of a list that are links with a reading are persons");
+        const std::string box = keep({"## 安奈\n| 年齢 | 17歳 |\n| 所属 | 東国 |\n## 文太\n| 年齢 | 59歳 |\n| 所属 | 東国 |\n## 千代\n千代は村の学校の先生で、年齢は40歳。犬を二匹飼っていて、いつも一緒に歩いている。\n"}, "全員をまとめて", 600);
+        check(has(box, "(Only these facts are known of: 安奈, 文太. "), "of whom only a box of facts came is said, or a role would be made up");
+        std::string contents, parts, ranking; for (int i = 1; i <= 9; i++) { const std::string n = std::string("Knight ") + char('A' + i - 1); contents += "* " + std::to_string(i) + " " + n + "\n"; if (i != 5) parts += "## " + n + "\n" + n + " is a knight, 30 years old, and she keeps bees behind the castle.\n"; ranking += "* " + std::to_string(i) + " Town " + char('A' + i - 1) + "\n"; }
+        const std::string page = keep({contents + parts}, "Tell me about each of the knights", 1500), towns = keep({"# The largest towns\n" + ranking}, "Which are the largest towns?", 600);
+        check(!has(page, "* 1 Knight") && has(page, "nothing about them: Knight E.") && has(towns, "* 5 Town E"), "a list of contents is nobody's description, a ranking stays");
+        const std::string ranks = keep({"## 炎柱：杏太(きょうた)\n年齢：20歳\n## 上弦の壱：黒介(くろすけ)\n年齢：480歳\n## 錆助(さびすけ)\n年齢：13歳\n"}, "全員の年齢", 400); check(has(ranks, "【黒介】 上弦の壱：黒介") && has(ranks, "【錆助】\n"), "a name behind a rank is found, and the rank stays");
         const std::string prices = keep({"| Model | 128 GB | 256 GB |\n|---|---|---|\n| Pro | $999 | $1,099 |\n| Max | $1,199 | $1,299 |\n"}, "What does the Pro with 256 GB cost?", 300); check(has(prices, "Model: Pro | 128 GB: $999 | 256 GB: $1,099"), "a price stands with its variant");
         check(has(keep({"| | Anna | Ben |\n|---|---|---|\n| Age | 17 | 19 |\n| Height | 160 cm | 175 cm |\n"}, "Ben", 300), "Ben | Age: 19 | Height: 175 cm"), "of a table with a column for each person every one gets a line");
         const double t0 = now_s(); keep({std::string(300000, '[') + std::string(300000, '('), std::string(300000, '#'), std::string(300000, '<')}, "x", 500); check(now_s() - t0 < 5, "a page made of brackets does no harm");
@@ -89,7 +108,7 @@ int main(int n, char** v) {
         { std::string l; for (int i = 0; i < 20; i++) l += "人物" + std::to_string(i) + ": 性格\n"; check(ChatEngine::calls(qwen, a + "x" + m + l + z).size() == 20, "nor the twentieth"); }
         for (const char* s : {"Re:ゼロ レム\nRe:ゼロ エミリア", "NieR:Automata 2B\nsite:example.org 9S", "10:30 ニュース\n11:45 ニュース", "https://a.example/ x\nhttp://b.example/ y", "大谷翔平: 成績\n大谷翔平 本塁打", ": a\nb:"}) check(ChatEngine::calls(qwen, a + "x" + m + s + z).size() == 1 && each(s).starts_with("=x+"), s);
         check(sent(a + "x" + m + "Rust: " + written[0] + "\nEU: " + q + "\ngout: foods to avoid" + z) == "gout foods to avoid|gout foods to avoid", "what is the user's own stays here with several, too");
-        for (const char* s : {"東京 天気 明日", "RTX 5090 価格", "今日の円ドルは？", "日本の首相は誰"}) check(only_japanese(s), s);
+        for (const char* s : {"東京 天気 明日", "RTX 5090 価格", "今日の円ドルは？", "日本の首相は誰", "4人の短い物語を書いて", "申し訳ないと伝える手紙", "文字数の多い都道府県名"}) check(only_japanese(s), s);
         for (const char* s : {"北京天气怎么样", "What is Rust?", "RTX 5090 price", "中国語で挨拶", "次の文を英訳して", "GTA6", "서울 날씨"}) check(!only_japanese(s), s);
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
@@ -108,7 +127,9 @@ int main(int n, char** v) {
     check(WebSearch::retry_after("120", 0) == 120 && WebSearch::retry_after("", 0) == 60 && WebSearch::retry_after("%header{retry-after}", 0) == 60 && WebSearch::retry_after("Sat, 26 Dec 2026 10:00:30 GMT", 1798279200) == 30 && WebSearch::retry_after("9999999", 0) == 86400, "the service says how long to wait");
     int wrong = 0; for (const char* s : {"NaN", "[Infinity]", "-inf", "1e999", "0x10", "+1", ".5", "-", ""}) try { Json::parse(s); wrong++; } catch (const std::runtime_error&) {}
     check(!wrong && Json::parse("[-2.5e3]").a.at(0).n == -2500, "only numbers that JSON knows are read"); wrong = 0;
-    for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);
+    for (const char* q : {"\"The door creaked, and Ann held her breath\" - what does Ann feel here?", "「雨は朝から降り続き、駅には誰もいなかった。」この場面の気持ちは？", "次の文章の主人公は何歳？ 太郎は十歳になった。"}) check(SearchNeed::own_text(q), (std::string("about a text of the user's own: ") + q).c_str());
+    for (const char* q : {"「葬送のフリーレン」の作者は誰？", "\"The Lord of the Rings: The Two Towers\" cast", "Who said \"I think, therefore I am, and so I doubt it all\"?", "私の街の人口は？"}) check(!SearchNeed::own_text(q), (std::string("about facts: ") + q).c_str());
+    for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "名探偵ポアロの声優は誰", "犬夜叉の身長と誕生日", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);
     for (const char* q : {"おはよう", "12×34を計算して", "俳句を3つ作って", "JavaScriptで配列をシャッフルする関数を書いて", "友達の誕生日メッセージを考えて", "Translate \"good night\" into Japanese", "英語で自己紹介文を書いて", "関数と方程式の違いは？"}) wrong += SearchNeed::by_words(q);
     check(!wrong, "the words of a question tell whether to search");
     auto same = [](const char* words, const char* written) { return copied(letters(words), letters(written)); }; const char* const gout = "I was diagnosed with gout last week. Which foods should I avoid according to recent guidelines?";

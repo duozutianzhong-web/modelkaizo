@@ -35,9 +35,9 @@ def api(path, secret='1' * 64, body=None):  # status and answer
     except urllib.error.HTTPError as e: return e.code, e.read().decode()
 def codes(text): return re.findall(rf'http://127\.0\.0\.1:{port}/#code=(\w+)', text)
 def run(folder, answers, *more):  # for starts that end by themselves
-    r = subprocess.run(command(*more), cwd=folder, input='\n'.join(answers) + '\n', capture_output=True, encoding='utf-8', timeout=120); return r.returncode, r.stdout + r.stderr
+    r = subprocess.run(command('--data', '.', *more), cwd=folder, input='\n'.join(answers) + '\n', capture_output=True, encoding='utf-8', timeout=120); return r.returncode, r.stdout + r.stderr
 def serve(folder, answers):  # returns the process once the chat answers, and what it has said
-    log = open(os.path.join(folder, 'log'), 'w+', encoding='utf-8'); p = subprocess.Popen(command(), cwd=folder, stdin=subprocess.PIPE, stdout=log, stderr=log); p.stdin.write(('\n'.join(answers) + '\n').encode()); p.stdin.close()
+    log = open(os.path.join(folder, 'log'), 'w+', encoding='utf-8'); p = subprocess.Popen(command('--data', '.'), cwd=folder, stdin=subprocess.PIPE, stdout=log, stderr=log); p.stdin.write(('\n'.join(answers) + '\n').encode()); p.stdin.close()
     for _ in range(600):
         try: api('status'); break
         except OSError: time.sleep(0.1)
@@ -63,13 +63,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         if 'RAM' in line and '測っています' in line: break  # the file is there now
     p.kill(); p.wait(); p.stdout.close(); check('leaves no file when it is stopped', not os.listdir(spot), str(os.listdir(spot)))
 
-    code, text = run(home, ['2', page, '', 'n']); check('asks before it downloads', code == 1 and 'ダウンロードを始めますか' in text and '大きさ' in text and not os.listdir(models) and not any('/store/' in a[0] for a in asked), text)
+    code, text = run(home, ['2', page, '', 'n']); check('asks before it downloads', code == 1 and 'ダウンロードを始めますか' in text and '大きさ' in text and not os.path.exists(models) and not any('/store/' in a[0] for a in asked), text)
     code, text = run(home, ['2', hub + '/some/unknown']); check('refuses a kind of model it does not know', code == 1 and 'gpt2' in text, text)
     code, text = run(home, ['2', hub + '/some/damaged', '2', '', 'y']); check('throws a damaged file away', code == 1 and '2回とも' in text and not os.listdir(models), text)
     p, text = serve(home, ['2', page, '', 'ｙ'])
     try:
         left = sorted(os.listdir(models)); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
-        check('downloads, converts and opens the chat', p.poll() is None and left == ['chats', 'tiny model.mkp'], f'{left}\n{text}')
+        check('downloads, converts and opens the chat', p.poll() is None and left == ['tiny model.mkp'] and sorted(os.listdir(home)) == ['chats', 'log', 'models', 'settings.txt'], f'{left} {os.listdir(home)}\n{text}')
         check('continues a download that broke off', len(parts) > 1 and parts[1].startswith(f'bytes={len(files["Q8/tiny model-00001-of-00002.gguf"]) // 2}-'), str(parts))
         code, again = run(home, []); check('a second window leads to the chat that is running', code == 0 and f'http://127.0.0.1:{port}' in again, again)
         mine = [api('enter', body={'code': c}) for c in codes(text) + codes(again)]; own = mine[0][1]['secret']; check('the links of both windows give the secret of this user', len(mine) == 2 and all(m == (200, {'secret': own, 'own': True}) for m in mine) and re.fullmatch('[0-9a-f]{64}', own), str(mine))
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     finally: p.kill(); p.wait()
     n = len(asked); t = time.time(); p, text = serve(home, []); check(f'the next start asks nothing ({time.time() - t:.1f} s)', p.poll() is None and len(asked) == n and '入力' not in text.split('準備ができました')[0], text); check('and leads to the same secret', api('enter', body={'code': codes(text)[0]})[1]['secret'] == own); p.kill(); p.wait()
     other = os.path.join(d, 'other'); os.mkdir(other); os.rename(one, os.path.join(d, 'my file.gguf'))
-    p, text = serve(other, ['2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
+    p, text = serve(other, ['n', '2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and text.count('これを使いますか?') == 1 and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
     windows = os.name == 'nt'; name = 'start.bat' if windows else 'start.sh'
     # the start file, double-clicked in a freshly unpacked folder, up to the page
     new = os.path.join(d, '新しい フォルダー'); os.mkdir(new); file = os.path.join(new, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file); shutil.copy(program, os.path.join(new, 'modelkaizo' + '.exe' * windows))
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     if not windows:  # a browser that only notes what it is asked to open
         browser = os.path.join(d, 'bin', 'xdg-open'); os.mkdir(os.path.dirname(browser)); open(browser, 'w').write(f'#!/bin/sh\necho "$1" > "{opened}"\n'); os.chmod(browser, 0o755); os.environ.update(DISPLAY=':0', PATH=os.path.dirname(browser) + ':' + os.environ['PATH'])
     options = command()[2:]; line = f'cmd /c ""{file}" {" ".join(options)}"' if windows else [file, *options]
-    end, text, ok = window(line, ['どのモデルを使いますか?', '２', 'ファイルの場所(.gguf、.mkp)を入力してEnter:', page, 'モデルを置く場所', 'モデル置き場', 'ダウンロードを始めますか?', 'ｙ', '準備ができました。ブラウザの画面でお使いください。'])
+    end, text, ok = window(line, ['my file.mkp。これを使いますか?', 'n', 'はじめての モデル。これを使いますか?', 'いいえ', 'どのモデルを使いますか?', '２', 'ファイルの場所(.gguf、.mkp)を入力してEnter:', page, 'モデルを置く場所', 'モデル置き場', 'ダウンロードを始めますか?', 'ｙ', '準備ができました。ブラウザの画面でお使いください。'])
     try:
         check(f'{name} leads through the questions to the chat', ok and os.path.exists(os.path.join(new, 'モデル置き場', 'tiny model.mkp')), text)
         try: got = urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=5).read().decode()

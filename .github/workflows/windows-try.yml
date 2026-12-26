@@ -7,13 +7,14 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: windows-try-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   install:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       CMAKE_GENERATOR: Ninja
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -46,21 +47,32 @@ jobs:
           engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial
           mkdir -p out windows/modelkaizo; cp build/modelkaizo.exe windows/modelkaizo/
           for file in THIRD_PARTY.md start.bat; do git cat-file blob "HEAD:$file" > "windows/modelkaizo/$file"; done
-          git cat-file blob HEAD:docs/はじめかた.md > windows/modelkaizo/はじめかた.txt
+          git cat-file blob HEAD:docs/はじめかた.md | sed 's/$/\r/' > windows/modelkaizo/はじめかた.txt
           (cd windows && python -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo)
           cd out && sha256sum * > SHA256SUMS.txt
       - name: Defender as on a PC at home  # GitHub's machines have it off and all drives excluded
+        run: engine/tests/start/defender.ps1 on
+      - name: notes, with long paths switched off  # as Windows comes; GitHub has them on
         run: |
-          Get-MpPreference | Select-Object ExclusionPath, Disable* | Format-List
-          foreach ($path in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $path }
-          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false
-          for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep 1 }
-          Get-MpComputerStatus | Select-Object AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureLastUpdated | Format-List
-          "Defender's real-time protection is $(if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'ON' } else { 'OFF: this run says nothing about it' })"
+          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          python engine/tests/notes.py build/modelkaizo.exe
       - name: install
+        if: ${{ !cancelled() }}
         run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
+      - name: all in one folder
+        if: ${{ !cancelled() }}
+        run: python engine/tests/places.py build/modelkaizo.exe
+      - name: from 1.0.0 to this one
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern modelkaizo-windows.zip --dir old || gh run download 52007706199 --repo "$GITHUB_REPOSITORY" --name archives --dir old  # until it is published
+          python -m zipfile -e old/modelkaizo-windows.zip old
+          git fetch --depth 1 origin cbf38794f6dff0ec1630b1730cbd83afc49ade82 && git worktree add --detach old/src FETCH_HEAD
+          cmake -S old/src/engine -B old/build -DCMAKE_BUILD_TYPE=Release && cmake --build old/build --target modelkaizo_trial
+          python engine/tests/start/before.py old/modelkaizo/modelkaizo.exe build/modelkaizo.exe old/build/modelkaizo_trial.exe build/modelkaizo_trial.exe
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: what Defender found
         if: always()
-        run: |
-          "real-time protection at the end: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
-          $found = @(Get-MpThreatDetection); $found | Format-List; if ($found) { exit 1 }
+        run: engine/tests/start/defender.ps1 found

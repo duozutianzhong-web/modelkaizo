@@ -50,6 +50,7 @@ public:
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
+    void resize(uint64_t n);  // without writing what is between
     void sync();
     const std::string& path() const { return path_; }
 #ifdef _WIN32
@@ -134,6 +135,11 @@ class Working { public: Working() {} };
 double now_s();
 double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
+// The whole path in the form that Windows opens however long it is; without it 260 characters are the end on most PCs.
+std::filesystem::path long_path(const std::string& path);
+// Whether a file is only a name here, and reading it would download it: OneDrive and the like.
+bool in_cloud(const std::filesystem::path& p);
+uint64_t disk_bytes(const std::string& file);  // what it takes there: less than its size if parts of it were never written
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
@@ -145,6 +151,17 @@ std::vector<std::string> utf8_args(int argc, char** argv);
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
 bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
 void open_browser(const std::string& url);                  // does nothing where there is no desktop
-bool claim_folder(const std::string& path);                 // false if another running program has claimed it
+// Tells other programs of ours that this one works in a folder, until it is destroyed or the program ends in whatever way.
+class Claim {
+public:
+    explicit Claim(const std::string& folder);
+    ~Claim();
+    Claim(const Claim&) = delete;
+    Claim& operator=(const Claim&) = delete;
+    explicit operator bool() const { return mine_; }  // false if another one does
+private:
+    bool mine_; void* handle_ = nullptr;
+};
+inline bool claim_folder(const std::string& path) { return bool(*new Claim(path)); }  // for as long as the program runs
 
 }  // namespace mk

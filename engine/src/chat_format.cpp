@@ -299,6 +299,11 @@ Pieces ChatFormat::call(const std::string& name, int number, const std::string& 
     else append(p, {{true, key_a}, {false, key}, {true, key_b}, {false, value}});
     return p;
 }
+Pieces ChatFormat::call(const std::string& name, int number, const std::vector<std::pair<std::string, std::string>>& args) const {
+    Pieces p = call(name, number, args[0].first, args[0].second);
+    for (size_t i = 1; i < args.size(); i++) if (key_a.empty()) { std::string s = Json(args[i].second).dump(); s.pop_back(); append(p, {{true, "\", \"" + args[i].first + "\": "}, {false, s}}); } else append(p, {{true, value_b + key_a}, {false, args[i].first}, {true, key_b}, {false, args[i].second}});
+    p.push_back({true, key_a.empty() ? "\"}" : value_b.substr(0, value_b.find_last_not_of(" \n") + 1)}); return p;
+}
 Pieces ChatFormat::result(const std::string& text, const Call& c, int number) const {
     if (list_at == NOWHERE) return question(text, true, false);
     Pieces p; const std::map<char, std::string> v{{'n', c.name}, {'i', c.id.empty() ? number_of(number, digits) : c.id}};

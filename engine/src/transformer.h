@@ -12,6 +12,7 @@ struct TransformerState : State {
     std::vector<DeltaState> lin;   // of the layers that are delta nets
     std::vector<Recent> conv;      // of the layers that are short convolutions
     File file; std::unique_ptr<Units> units; int64_t stored = 0, slots = 0;  // the same on disk, one record per token, in a ring of `slots`; tokens before `stored` are there
+    std::vector<uint32_t> sums;    // the checksum of every record there, as the file has no seals and noise would be computed with unnoticed
 };
 
 class Transformer : public Model {
@@ -19,7 +20,7 @@ public:
     explicit Transformer(const Options& o);
     static const std::vector<std::string>& architectures();
     std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) override;
-    std::vector<Memory> memory_files() const override { if (!record_) return {}; return {{".kv", (size_t)record_}}; }
+    std::vector<Memory> memory_files(uint64_t) const override { if (!record_) return {}; return {{".kv", (size_t)record_}}; }
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
     void accept(State& s, int n) override;
@@ -68,7 +69,7 @@ protected:
     void look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o, const Adjust& adjust = {});
     void own_embeddings(const uint64_t* tokens, const float* x, int n, float* out);
     void feed_forward(const Layer& L, const float* x, int n, float* y);
-    void records(TransformerState& s, int64_t a, int64_t b, bool write);
+    void records(TransformerState& s, int64_t a, int64_t b, bool write, bool known = false);
     int64_t slots() const { return (int64_t)align_up(capacity_ + std::max<int64_t>(opt.max_batch, capacity_ / 4), 64); }  // in the file: some more than are needed, so that earlier states can still be loaded
 
     int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, erf_, square_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own

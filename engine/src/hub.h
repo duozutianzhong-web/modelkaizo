@@ -54,7 +54,6 @@ std::vector<std::string> pieces(const std::string& path);   // all files of the 
 std::string in_folder(const std::string& folder, const Remote& f);  // where a file of the hub is put
 std::string url_of(const Source& s, const Remote& f);
 std::string packed_name(const std::string& path);           // of the model made from it
-std::string default_folder();                               // for models: next to the program, or in the user's own folders where that does not do
 bool takes_large_files(const std::string& folder);          // more than 4GB, which FAT32 does not
 uint64_t size_of(const std::string& path);                  // 0 if there is no such file
 

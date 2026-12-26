@@ -1,6 +1,6 @@
 // What a conversation leaves on disk. Nobody reads it without the secret of the one it belongs to, nor changes it unnoticed, with one
-// exception: attention memory (Units) has no seals. What was changed there, or put back from before, becomes noise or older memory in
-// its place and can spoil an answer without a word; it cannot be made to say something chosen.
+// exception: attention memory (Units) has no seals. Damage there becomes noise, which its checksums tell (short_sum), but not if all of
+// it is put back as it was before: then older memory can spoil an answer without a word. It cannot be made to say something chosen.
 #pragma once
 #include <memory>
 #include <stdexcept>
@@ -30,12 +30,12 @@ struct Locked : FileError { explicit Locked(const std::string& file) : FileError
 class SealedOut {
 public:
     SealedOut(const std::string& path, const Vault& v);  // writes to path.tmp
-    ~SealedOut();                                        // without done() nothing remains
+    ~SealedOut();                                        // without done(), or if that fails, nothing remains, and what was at `path` is as it was
     void put(const void* p, size_t n);
     void done(bool safe = true);                         // puts it in its place; safe: returns once it is there whatever happens. Else a power cut can leave a damaged one
 private:
-    void piece(bool last);
-    std::string path_, label_; File f_; uint64_t at_ = 0, number_ = 0; std::unique_ptr<Gcm> gcm_; std::vector<uint8_t> buf_; size_t used_ = 0;
+    void piece(bool last); void drop();
+    std::string path_, label_; File f_; uint64_t at_ = 0, number_ = 0; std::unique_ptr<Gcm> gcm_; std::vector<uint8_t> buf_; size_t used_ = 0; bool whole_ = false;
 };
 class SealedIn {
 public:

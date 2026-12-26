@@ -6,7 +6,9 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <span>
 #include <sstream>
+#include <utility>
 
 #include "json.h"
 #include "platform.h"
@@ -15,17 +17,23 @@ namespace mk {
 namespace {
 constexpr int kUndone = 16;  // tokens that can be taken back
 struct Text { const char *ask, *yes, *no; };
-const Text kProbes[] = {{"[検索が必要か: ", "はい", "いいえ"}, {"Does a correct answer need facts from the web? ", "Yes", "No"}, {"Web search needed: ", "yes", "no"}, {"検索の必要性: ", "必要", "不要"}, {"(検索: ", "要", "不要"}};
+const Text kProbes[] = {{"[検索が必要か: ", "はい", "いいえ"}, {"Does a correct answer need facts from the web? ", "Yes", "No"}, {"Web search needed: ", "yes", "no"}, {"検索の必要性: ", "必要", "不要"}, {"(検索: ", "要", "不要"}, {"[事実を間違えると困る質問か: ", "はい", "いいえ"}};
+const Text kOwn[] = {{"[自分のことか、世の中のことか: ", "自分", "世"}, {"Personal matter or general knowledge? ", "Personal", "General"}};
 struct Example { const char* text; bool need; };
 const Example kExamples[] = {
     {"日本の今の首相は誰？", true}, {"こんにちは", false}, {"明日の大阪の天気は？", true}, {"Pythonでフィボナッチ数列を書いて", false}, {"円ドルの為替レートは？", true}, {"三平方の定理を説明して", false},
     {"Who is the CEO of Intel now?", true}, {"Write a short poem about the sea", false}, {"札幌市の人口は？", true}, {"退職の挨拶メールの例文を書いて", false}, {"おすすめの最新ノートPCを教えて", true}, {"「ありがとう」を英語とフランス語にして", false},
     {"What is the latest version of Node.js?", true}, {"What is 17 times 23?", false}, {"ふるさと納税の制度変更について教えて", true}, {"眠れないときはどうしたらいい？", false}, {"今年のノーベル物理学賞は誰？", true}, {"SQLで重複行を消す方法は？", false},
-    {"渋谷でおいしいラーメン屋を3つ教えて", true}, {"桃太郎のあらすじを教えて", false}};
+    {"渋谷でおいしいラーメン屋を3つ教えて", true}, {"桃太郎のあらすじを教えて", false},
+    {"ドラえもんの声優と身長を教えて", true}, {"私のキャラのミオは17歳で内気です。どんな口調がいい？", false}, {"Who wrote Dune, and how old is Paul in it?", true}, {"シャーロック・ホームズ風の短い話を書いて", false}};
+const Example kOfOwn[] = {
+    {"歯医者の次の予約はいつ？", true}, {"日本で一番長い川は？", false}, {"傘をどこに置いた？", true}, {"傘の正しい干し方は？", false}, {"先月の電気代はいくらだった？", true}, {"電気代の平均はいくら？", false}, {"送別会の参加者の一覧を出して", true}, {"送別会の挨拶の例文を書いて", false},
+    {"When did the plumber come?", true}, {"When did the Berlin Wall fall?", false}, {"テレビの保証はいつまで？", true}, {"おすすめのテレビは？", false}, {"家庭菜園の記録をまとめて", true}, {"トマトの育て方は？", false}, {"Where are the spare keys?", true}, {"Where is Machu Picchu?", false},
+    {"読書会で決まった本の題名は？", true}, {"夏目漱石の代表作は？", false}, {"新しいエアコンの設定を見せて", true}, {"エアコンの仕組みを説明して", false}};
 }  // namespace
 
-SearchNeed::SearchNeed(Model& m, const ChatFormat& f) : m_(m), f_(f) {
-    for (const Text& t : kProbes) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
+SearchNeed::SearchNeed(Model& m, const ChatFormat& f, What what) : m_(m), f_(f), what_(what) {
+    for (const Text& t : what == OWN_LIFE ? std::span<const Text>(kOwn) : std::span<const Text>(kProbes)) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
 }
 
 std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
@@ -38,41 +46,59 @@ std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
     if (std::getenv("MK_DEBUG_SEARCH")) { for (float x : r) std::fprintf(stderr, "%.2f ", x); std::fprintf(stderr, "-> %.2f\n", known_ ? score(r) : 0.0); }
     return r;
 }
+bool SearchNeed::own_text(const std::string& question) {
+    std::string q; for (char c : question) q += c >= 'A' && c <= 'Z' ? char(c + 32) : c;
+    auto has = [](const std::string& s, std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* w) { return s.find(w) != std::string::npos; }); };
+    if (has(q, {"本当", "事実", "正しい", "誰の", "出典", "true", "correct", "who said", "source", "fact"})) return false;  // whether it holds is a matter of facts
+    if (has(q, {"貼った文", "貼り付けた", "次の文", "以下の文", "この文章", "下の文", "i pasted", "following text", "following passage", "text below", "passage below"})) return true;
+    // A quotation with whole sentences; titles are quoted, too.
+    for (auto& [open, close] : {std::pair<const char*, const char*>{"「", "」"}, {"\"", "\""}, {"“", "”"}}) for (size_t a = q.find(open), e; a != std::string::npos; a = q.find(open, e)) {
+        a += std::string(open).size(); e = q.find(close, a); if (e == std::string::npos) break;
+        if (const std::string in = q.substr(a, e - a); in.size() > 40 && has(in, {"。", ", ", ". ", ",", "."})) return true;
+        e += std::string(close).size();
+    }
+    return false;
+}
 bool SearchNeed::by_words(const std::string& question) {
     std::string q = " "; for (char c : question.substr(0, 600)) q += c >= 'A' && c <= 'Z' ? char(c + 32) : c;
     auto has = [&](std::initializer_list<const char*> l) { int n = 0; for (const char* w : l) n += q.find(w) != std::string::npos; return n; };
     const int now = has({"最新", "最近", "今の", "今年", "今日", "明日", "昨日", "来年", "去年", "現在", "今いくら", "次の", "直近", "前回", "ニュース", "天気", "発売", "優勝", " latest", " current", " today", " tomorrow", " now", " news", " this year", " recent", " weather"});
-    const int facts = has({"誰", "だれ", "いつ", "いくら", "どこ", "何人", "価格", "値段", "料金", "人口", "社長", "大統領", "首相", "おすすめ", "制度", "法律", "期限", "バージョン", "版", " who ", " when ", " where ", " price", " cost", " population", " version", " ceo", " president"});
+    const int facts = has({"誰", "だれ", "いつ", "いくら", "どこ", "何人", "価格", "値段", "料金", "人口", "社長", "大統領", "首相", "おすすめ", "制度", "法律", "期限", "バージョン", "版", "声優", "作者", "監督", "身長", "誕生日", "プロフィール", " who ", " when ", " where ", " price", " cost", " population", " version", " ceo", " president", " voices ", " author"});
     const int own = has({"書いて", "作って", "考えて", "翻訳", "にして", "要約", "計算", "説明して", "コード", "例文", "意味", "とは", "あらすじ", "書き方", "励まして", "話をして", "こんにちは", "ありがとう", "あなた", " write ", " translate", " explain", " calculate", " thank", " hello", " code"});
     return 2 * now + facts > 2 * own;
 }
 double SearchNeed::score(const std::vector<float>& a) const { double s = -limit_; for (size_t i = 0; i < a.size(); i++) s += weight_[i] * a[i]; return s; }
 
 void SearchNeed::learn(const std::string& file, const std::string& work) {
-    // Found on 80 other questions for this model, which it then told apart without an error.
-    if (m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 1, 0, 0, 0}; limit_ = 5.3; known_ = able_ = true; return; }
-    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 2";  // the last: of the layout they were asked in
+    const bool own = what_ == OWN_LIFE; const auto examples = own ? std::span<const Example>(kOfOwn) : std::span<const Example>(kExamples);
+    // Found on 78 other questions: it is wrong about one of the 39 own ones and one of the rest. To send an own one is worse than not to search.
+    // Of 53 about films, the weather and the like those of today look more like the own life than they are.
+    if (own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOwn)) { weight_ = {1, 1}; limit_ = -3.6; clear_ = 3.6; known_ = able_ = true; return; }
+    // Found on 62 questions for this model. Of 100 others it then searched for 49 of the 50 that need it, many about characters, works and
+    // products, and for 3 of the rest; the first two alone found 33.
+    if (!own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 0, 0, 0, 1, 1}; limit_ = -2.5; known_ = able_ = true; return; }
+    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 3";  // the last: of the layout they were asked in
     try {
         std::ifstream f(fs_path(file)); std::stringstream s; s << f.rdbuf(); const Json j = Json::parse(s.str());
-        if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
+        if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); clear_ = j.num("clear"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
     } catch (const std::exception&) {}
     // The examples stand in one conversation; each gets a word for an answer.
     auto st = m_.new_state(work, Vault()); st->met = true; ChatWriter w(m_.tok); w.add(f_.open(0)); std::vector<std::vector<float>> a; std::vector<float> lg(m_.vocab_out());
     auto read = [&] { w.flush(); for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)m_.opt.max_batch); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; } w.tokens.clear(); };
-    for (const Example& e : kExamples) { w.add(f_.question(e.text, false, a.empty())); w.add(f_.answer(false)); read(); a.push_back(ask(*st, {})); w.text(f_.lead + "OK"); w.layout(f_.reply_b); }
+    for (const Example& e : examples) { w.add(f_.question(e.text, false, a.empty())); w.add(f_.answer(false)); read(); a.push_back(ask(*st, {})); w.text(f_.lead + "OK"); w.layout(f_.reply_b); }
     // Each question counts as much as it tells the two groups apart.
-    const size_t n = a.size(); weight_.assign(probes_.size(), 0); auto scores = [&](bool need) { std::vector<double> r; for (size_t i = 0; i < n; i++) if (kExamples[i].need == need) r.push_back(score(a[i])); return r; };
+    const size_t n = a.size(); weight_.assign(probes_.size(), 0); auto scores = [&](bool need) { std::vector<double> r; for (size_t i = 0; i < n; i++) if (examples[i].need == need) r.push_back(score(a[i])); return r; };
     for (size_t p = 0; p < probes_.size(); p++) {
-        double mean[2] = {}, var = 0; for (size_t i = 0; i < n; i++) mean[kExamples[i].need] += a[i][p] * 2.0 / double(n);
-        for (size_t i = 0; i < n; i++) var += (a[i][p] - mean[kExamples[i].need]) * (a[i][p] - mean[kExamples[i].need]) / double(n);
+        double mean[2] = {}, var = 0; for (size_t i = 0; i < n; i++) mean[examples[i].need] += a[i][p] * 2.0 / double(n);
+        for (size_t i = 0; i < n; i++) var += (a[i][p] - mean[examples[i].need]) * (a[i][p] - mean[examples[i].need]) / double(n);
         const double gap = mean[1] - mean[0]; if (gap / std::sqrt(var + 1e-6) > 1) weight_[p] = gap / (var + 0.1);
     }
-    // The limit with the fewest mistakes on the examples, in the middle of its gap. To search once too often does less harm than to miss it.
+    // The limit with the fewest mistakes on the examples, in the middle of its gap. To search once too often does less harm than to miss it, and to send an own question is worse than to keep another in.
     limit_ = 0; auto yes = scores(true), no = scores(false); std::vector<double> all = yes; all.insert(all.end(), no.begin(), no.end()); std::sort(all.begin(), all.end()); double best = 1e9, at = 0;
-    for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += 1.5 * (x <= c); for (double x : no) bad += x > c; bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
-    limit_ = at; known_ = true; able_ = best < 3;
+    for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += (own ? 3 : 1.5) * (x <= c); for (double x : no) bad += x > c; bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
+    double middle = 0; for (double x : all) middle += x / double(all.size()); limit_ = at; clear_ = std::max(0.0, middle - at); known_ = true; able_ = best < 3;
     if (std::getenv("MK_DEBUG_SEARCH")) { std::fprintf(stderr, "weights"); for (double x : weight_) std::fprintf(stderr, " %.3f", x); std::fprintf(stderr, ", limit %.2f, cost of mistakes %.1f\n", limit_, best); }
-    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); std::ofstream(fs_path(file)) << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"able", able_}}).dump();
+    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); { std::ofstream f(fs_path(file + ".tmp")); f << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"clear", clear_}, {"able", able_}}).dump(); if (!f.flush()) return; } replace_file(file + ".tmp", file);
 }
 
 }  // namespace mk
