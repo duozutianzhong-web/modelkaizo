@@ -108,7 +108,13 @@ public:
     explicit ChatWriter(const Tokenizer& t, bool cut = false) : t_(t), cut_(cut) {}
     void layout(std::string_view s);
     void add(const ChatFormat::Pieces& p, bool whole = false) { for (auto& [is_layout, s] : p) { is_layout ? layout(s) : text(s); if (cut_ && !whole) flush(); } }
-    void text(std::string_view s) { plain_ += s; }
+    void text(std::string_view s);
+    // Text may hold places of pictures, which become as many tokens as the picture has vectors.
+    struct Picture { std::string file; int tokens = 0; };
+    static std::string place_of(const Picture& p) { return kPlace + secret() + p.file + kPlace + std::to_string(p.tokens) + kPlace; }
+    static constexpr char kPlace = 1;
+    static const std::string& secret();  // differs in every run, so that no web page and no file can pretend to be a picture
+    std::vector<Picture> pictures;     // in the order of their tokens
     void flush();
     std::string take_tail() { return std::move(plain_); }  // plain text at the end that has not been encoded
     std::vector<int> tokens;

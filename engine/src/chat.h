@@ -20,13 +20,14 @@
 #include "search_need.h"
 #include "turn_log.h"
 #include "web_search.h"
+#include "vision.h"
 
 namespace mk {
 
 class ChatEngine {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // what the model can do to search the web, and when it is to
-    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch());
+    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch(), std::unique_ptr<Vision> eyes = nullptr);
 
     Json list() const;
     Json read(const std::string& id) const;
@@ -58,13 +59,15 @@ public:
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
-    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun);
+    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {});  // of_files: numbers and addresses in them
 
 private:
     using Emit = std::function<void(const Json&)>;
     std::string path(const std::string& id) const;
     std::string file_path(const std::string& chat, const std::string& id) const;  // no chat: of a file no question has taken along yet
     std::string words(const std::string& chat, const Json& question) const;       // what the model reads of it
+    bool can_see(const std::string& chat, const Json& file) const;
+    ChatWriter::Picture place(const Json& file) const;  // of a picture that can be seen
     std::string read_text(const std::string& id) const;  // chat.json as it is
     std::string create(std::string id);
     void discard(const std::string& id) const;
@@ -73,7 +76,7 @@ private:
     void prepare();                                      // reads ahead of time what conversations with web search begin with
     Json answer(Answer& a);                              // returns the last event
     bool keep(const Answer& a, Json& chat) const;        // false: the conversation has been deleted meanwhile
-    void close() { st_.reset(); open_id_.clear(); }
+    void close() { st_.reset(); open_id_.clear(); unseen_.clear(); sights_.clear(); }
     // What lies on disk of a conversation, in its own folder: chat.json (the text), tokens (exactly what the model has read and
     // written), and state-N with the memory files: what the model remembered after N tokens. The states only save time: the rest
     // of the tokens, or all of them, can be read again. The first two are always complete, whenever the program is stopped.
@@ -88,7 +91,7 @@ private:
     std::string recall(const std::string& text, Json& shown);
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit);
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Emit& emit);  // insists: it has been told that it searched for this before
     void learn_need();
     void run(const std::vector<int>& t, float* logits, const Emit& emit);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
@@ -120,8 +123,13 @@ private:
     WebSearch web_;
     std::unique_ptr<SearchNeed> need_;
     double reading_ = 60;       // tokens read per second
+    double seeing_ = 0;         // seconds that the pictures took in the latest run()
     struct Reminder { int from, to, at; };  // tokens [from, to) were repeated at `at`
     std::vector<Reminder> reminders_;
+    std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
+    std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
+    std::vector<Sight> sights_;                     // what the model is about to read of them
+    bool see(const std::vector<int>& t, int from, int n);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;

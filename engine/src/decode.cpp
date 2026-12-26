@@ -66,11 +66,11 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
         int len = 0; const int64_t from = echo && !always && (int)t.size() <= std::min(room, kMostEcho) ? echo_.find(s.tokens, t, len) : -1;
         if (from >= 0) {
             const int b = echo_bin(len); const double c = chance(b, kPrior[b - kBins]); const int64_t n = (int64_t)s.tokens.size();
-            if ((looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead) && sure * c * lambda > extra) { t.push_back(from < n ? s.tokens[from] : t[from - n]); bins.push_back(b); sure *= c; looking_back = true; stats.echoed++; continue; }
+            if ((looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead) && (!stats.steps || sure * c * lambda > extra)) { t.push_back(from < n ? s.tokens[from] : t[from - n]); bins.push_back(b); sure *= c; looking_back = true; stats.echoed++; continue; }
         }
         if (looking_back || (int)t.size() > ahead) break;
         const double before = now_s();
-        if (!always && !recent_.empty() && idle_ < 24) {  // is a guess worth making? judged by the latest ones
+        if (!always && recent_.size() >= 16 && idle_ < 24) {  // is a guess worth making? judged by the latest ones, once there are enough
             double gain = 0; for (double p : recent_) gain += std::max(0.0, sure * p * lambda - extra);
             if (gain / recent_.size() <= guess_cost_) break;
         }
