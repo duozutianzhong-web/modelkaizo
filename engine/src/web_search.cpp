@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <initializer_list>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -36,24 +41,39 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     return out;
 }
 
+double WebSearch::retry_after(const std::string& h, int64_t now) {
+    double s = 60; char month[4] = {}; int d = 0, y = 0, hour = 0, minute = 0, second = 0; static const std::string months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    if (!h.empty() && h.find_first_not_of("0123456789") == std::string::npos) s = std::atof(h.c_str());
+    else if (std::sscanf(h.c_str(), "%*3s, %d %3s %d %d:%d:%d GMT", &d, month, &y, &hour, &minute, &second) == 6)
+        if (const size_t m = months.find(month); m != std::string::npos && m % 3 == 0) s = double((std::chrono::sys_days(std::chrono::year(y) / (unsigned(m) / 3 + 1) / d).time_since_epoch().count() * 86400LL + hour * 3600 + minute * 60 + second) - now);
+    return std::clamp(s, 1.0, 86400.0);
+}
+
+// Said to the user, who can do something about it.
+static std::string refused(double seconds, bool key) {
+    const int m = (int)std::ceil(seconds / 60);
+    return "検索サービスに断られました(使える量の上限)。あと約" + (m < 120 ? std::to_string(m) + "分" : std::to_string((m + 59) / 60) + "時間") + "は検索できません" + (key ? "" : "。--search-key-file で鍵を指定すると、上限が上がります");
+}
+
 std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel) const {
+    if (const double left = *closed_ - now_s(); left > 0) throw std::runtime_error(refused(left, !key_.empty()));
     // Everything goes through standard input, where other programs cannot see it.
-    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code}\"\n"
+    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
     if (!key_.empty()) c += "header = " + quoted("Authorization: Bearer " + key_) + "\n";
     c += "data-raw = " + quoted(body) + "\n";
     // Tried again here if need be: curl would wait for as long as the service says, up to hours, and put the answers of both attempts one after the other.
-    std::string out; int code = 0, status = 0; const double start = now_s();
+    std::string out, after; int code = 0, status = 0; const double start = now_s();
     for (bool again = false;; again = true) {
         out.clear(); code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel);
         if (cancel && cancel()) return {};
         if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
-        const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); if (p != std::string::npos) out.resize(p);
+        const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); after = p == std::string::npos || p + 5 > out.size() ? "" : out.substr(p + 5); if (p != std::string::npos) out.resize(p);
         if (again || (!code && status < 500) || now_s() - start > 10) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
-    if (status == 429) throw std::runtime_error("検索サービスの無料枠を使い切りました。しばらく待つか、--search-key-file で鍵を指定してください");
+    if (status == 429) { const double wait = retry_after(after, (int64_t)std::time(nullptr)); *closed_ = now_s() + wait; throw std::runtime_error(refused(wait, !key_.empty())); }
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
 }
@@ -71,6 +91,7 @@ std::vector<WebSource> WebSearch::open(const std::string& url, const std::string
 
 // Links and emphasis cost tokens and say nothing: [text](address) becomes text. Pages can hold anything, however deep and unfinished,
 // so this takes one pass.
+constexpr char kLink = 1, kLinked = 2;
 static std::string plain(const std::string& s) {
     std::string r; std::vector<uint32_t> end(s.size()), open;  // end: where the bracket opened here is closed on the same line, 0: nowhere
     for (size_t i = 0; i < s.size(); i++) if (s[i] == '(') open.push_back((uint32_t)i); else if (s[i] == '\n') open.clear(); else if (s[i] == ')' && !open.empty()) { end[open.back()] = (uint32_t)i; open.pop_back(); }
@@ -82,71 +103,177 @@ static std::string plain(const std::string& s) {
         if (s[i] == '[') open.push_back((uint32_t)r.size());
         if (s[i] == ']' && !open.empty()) {
             const uint32_t from = open.back(); open.pop_back();
-            if (i + 1 < s.size() && s[i + 1] == '(' && end[i + 1]) { r[from] = '\0'; i = end[i + 1]; continue; }
+            if (i + 1 < s.size() && s[i + 1] == '(' && end[i + 1]) { r[from] = kLink; r += kLinked; i = end[i + 1]; continue; }
         }
-        r += s[i];
+        if (s[i] != kLink && s[i] != kLinked) r += s[i];
     }
-    std::erase(r, '\0'); return r;
+    return r;
 }
 
-namespace { struct Piece { int source, order; std::string heading, table, text; std::unordered_map<uint64_t, int> has; double score = 0; int tokens = 0; }; }
-
+namespace {
+// Kinds of figures that a text has or a question asks for.
+enum : int { MONEY = 1, SHARE = 2, DATE = 4, TIME = 8, COUNT = 16, VERSION = 32, SIZE = 64, AGE = 128 };
+struct Piece {
+    int source, order; std::string heading, table, text; int tokens = 0;
+    std::unordered_map<uint64_t, float> has{};              // how often each term is in it
+    std::unordered_set<uint64_t> figures{};                 // of the kinds asked for
+    std::vector<std::pair<uint64_t, double>> fit{}; double score = 0;  // what it has of the terms that count, and how much that is
+};
+}  // namespace
+static bool starts(const std::string& s, size_t i, std::initializer_list<const char*> l) { for (const char* w : l) if (s.compare(i, std::strlen(w), w) == 0) return true; return false; }
+static bool has_any(const std::string& s, std::initializer_list<const char*> l) { for (const char* w : l) if (s.find(w) != std::string::npos) return true; return false; }
+static bool digit(const std::string& s, size_t i) { return i < s.size() && s[i] >= '0' && s[i] <= '9'; }
+// Small letters, ASCII digits and signs, no commas in numbers: 1，280円 and 1,280 円 become 1280円.
+static std::string folded(const std::string& s) {
+    std::string r;
+    for (size_t i = 0; i < s.size(); i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == 0xEF && i + 2 < s.size() && ((unsigned char)s[i + 1] == 0xBC || (unsigned char)s[i + 1] == 0xBD)) { const int u = ((s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F)) + 0xF000; if (u >= 0xFF01 && u <= 0xFF5E) { c = (unsigned char)(u - 0xFEE0); i += 2; } }
+        if (c == ',' && !r.empty() && r.back() >= '0' && r.back() <= '9') { size_t k = i + 1; while (k < s.size() && s[k] == ' ') k++; if (digit(s, k) && digit(s, k + 1) && digit(s, k + 2) && !digit(s, k + 3)) { i = k - 1; continue; } }
+        r += c >= 'A' && c <= 'Z' ? char(c + 32) : (char)c;
+    }
+    return r;
+}
+// Calls f(kind, number) for each number.
+template <class F> static void figures(const std::string& s, F&& f) {
+    for (size_t i = 0; i < s.size();) {
+        if (!digit(s, i)) { i++; continue; }
+        const size_t from = i; int dots = 0, k = 0; while (digit(s, i) || (i < s.size() && s[i] == '.' && digit(s, i + 1))) dots += s[i++] == '.';
+        if (i + 2 < s.size() && s[i] == ':' && digit(s, i + 1) && digit(s, i + 2)) k |= TIME;
+        if (i + 2 < s.size() && (s[i] == '-' || s[i] == '/') && i - from == 4 && digit(s, i + 1)) k |= DATE;
+        size_t b = from; while (b && s[b - 1] == ' ') b--;
+        if (b && (s[b - 1] == '$' || (b > 1 && starts(s, b - 2, {"£", "¥"})) || (b > 2 && starts(s, b - 3, {"€", "￥"})))) k |= MONEY;
+        const size_t w = s.find_last_of(" \n(|,", b ? b - 1 : 0), word = w == std::string::npos ? 0 : w + 1; if (word < b && starts(s, word, {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"})) k |= DATE;
+        while (starts(s, i, {"万", "億", "千", "兆"})) { i += 3; k |= COUNT; while (digit(s, i)) i++; }
+        const size_t to = i;
+        while (i < s.size() && s[i] == ' ') i++;
+        if (starts(s, i, {"円", "ドル", "ユーロ", "yen", "usd", "dollar"})) k |= MONEY;
+        else if (starts(s, i, {"%", "パーセント", "percent", "割", "ポイント"})) k |= SHARE;
+        else if (starts(s, i, {"年", "月", "日", "jan", "feb", "march", "apr", "may ", "june", "july", "aug", "sep", "oct", "nov", "dec"})) k |= DATE;
+        else if (starts(s, i, {"時", "am", "pm", "a.m", "p.m"})) k |= TIME;
+        else if (starts(s, i, {"人", "名", "件", "本", "枚", "勝", "点", "million", "billion", "people", "passenger"})) k |= COUNT;
+        else if (starts(s, i, {"m ", "m)", "km", "cm", "メートル", "metre", "meter", "ft", "feet", "ha", "kg"})) k |= SIZE;
+        else if (starts(s, i, {"歳", "才", "-year-old", "years old", "years of age"})) k |= AGE;
+        else if (dots) k |= VERSION;
+        f(k, s.substr(from, to - from));
+    }
+}
+static int kinds_asked(const std::string& q) {
+    int k = 0; auto has = [&](std::initializer_list<const char*> l) { return has_any(q, l); };
+    if (has({"いくら", "料金", "値段", "価格", "費用", "賃金", "金額", "入場料", "入園料", "入浴料", "観覧料", "拝観料", "保険料", "何円", "安い", "高い", "price", "cost", "how much", "fee", "cheap", "expensive"})) k |= MONEY;
+    if (has({"パーセント", "%", "割合", "率は", "何割", "金利", "percent", " rate", "share"})) k |= SHARE;
+    if (has({"いつ", "何月", "何年", "何日", "日程", "期限", "期間", "when", "what date", "what day", "which year", "what year", "deadline", "how long"})) k |= DATE;
+    if (has({"何時", "時間", "営業", "hours", "what time", "open"})) k |= TIME;
+    if (has({"何人", "人口", "人数", "者数", "生数", "何件", "何個", "何本", "何勝", "population", "how many", "number of"})) k |= COUNT;
+    if (has({"バージョン", "最新版", "安定版", "version", "release"})) k |= VERSION | DATE;
+    if (has({"高さ", "長さ", "広さ", "距離", "メートル", "height", "tall", "metre", "meter", "how far", "long is"})) k |= SIZE;
+    if (has({"何歳", "年齢", "how old", " age"})) k |= AGE;
+    return k;
+}
+// Whether one of them says all that the other says.
+static bool alike(const std::string& a, const std::string& b) { auto bare = [](std::string s) { s = folded(s); std::erase_if(s, [](char c) { return c == ' ' || c == '\n' || c == '\t'; }); return s; }; const std::string x = bare(a), y = bare(b); return x.find(y) != std::string::npos || y.find(x) != std::string::npos; }
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first) {
-    std::unordered_map<uint64_t, float> want; for_terms(question, [&](uint64_t h, float w) { want.insert({h, w}); });
-    // Pieces of a few lines. The heading they stand under and the first row of a table go with each.
-    constexpr size_t kPiece = 420; std::vector<Piece> all;
+    constexpr size_t kPiece = 300, kTitle = 110;  // bytes
+    const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
+    // Pieces of a few lines, and every row of a table by itself. The heading they stand under and the first row of the table go with each.
     for (int s = 0; s < (int)sources.size(); s++) {
-        int order = 0;
+        int order = 0; std::unordered_set<std::string> before; std::string links;  // lines that are only links: menus, unless the page has nothing else
         for (const std::string& excerpt : sources[s].excerpts) {
-            const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false;
-            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8) all.push_back({s, order++, heading, in_table ? table : "", now, {}}); now.clear(); };
+            const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false, bare = false;  // bare: nothing has followed the heading yet
+            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8 && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now}); now.clear(); };
             for (size_t p = 0; p < x.size();) {
-                size_t e = x.find('\n', p); if (e == std::string::npos) e = x.size(); std::string l = x.substr(p, e - p); p = e + 1;
-                const size_t a = l.find_first_not_of(" \t"); if (a == std::string::npos || l == "...") { if (in_table || now.size() > kPiece / 2) done(); in_table = false; continue; }
+                const size_t e = std::min(x.find('\n', p), x.size()); std::string l; size_t linked = 0; int depth = 0;
+                for (; p < e; p++) if (x[p] == kLink) depth++; else if (x[p] == kLinked) depth -= depth > 0; else { l += x[p]; linked += depth > 0; }
+                p = e + 1; const size_t a = l.find_first_not_of(" \t\r");
+                if (a == std::string::npos || l == "...") { if (in_table || now.size() > kPiece / 2) done(); if (a != std::string::npos) in_table = false; continue; }
                 l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); if (l.find_first_not_of("|-: ") == std::string::npos) continue;  // a rule
-                if (l[0] == '#') { done(); l.erase(0, l.find_first_not_of("# ")); heading = l.size() < 160 ? l : ""; in_table = false; if (heading.empty()) now = l + "\n"; continue; }
-                if (l[0] == '|' && !in_table) { done(); in_table = true; table = l.size() < 200 ? l : ""; if (!table.empty()) continue; }
-                else if (l[0] != '|' && in_table) { done(); in_table = false; }
+                if (l[0] == '#') {
+                    // In some documents every line is a heading: those that nothing follows are text.
+                    l.erase(0, std::min(l.size(), l.find_first_not_of("# "))); if (bare) now += heading + "\n"; else done();
+                    if (now.size() > kPiece) { heading.clear(); done(); }
+                    heading = l; bare = true; in_table = false; continue;
+                }
+                if (bare && !now.empty()) { std::string h; h.swap(heading); done(); heading = h; }
+                bare = false;
+                if (l[0] == '|') { if (!in_table) { done(); in_table = true; table = l.size() < 300 ? l : ""; if (!table.empty()) continue; } } else if (in_table) { done(); in_table = false; }
+                // Bare addresses, what is only a link, and what belongs to the site instead of the page.
+                if (const size_t u = l.find("https://"); u < 40 && l.find(' ', u) == std::string::npos) continue;
+                if (!in_table && linked + 4 >= l.size() && l.size() < 60 && l.find_first_of("0123456789") == std::string::npos) { if (links.size() < kPiece) links += l + "\n"; continue; }
+                if (!in_table && l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "プライバシーポリシー", "目次", "広告"})) continue;
                 // A long paragraph is cut after a sentence.
                 while (l.size() > kPiece) {
-                    size_t cut = std::string::npos; for (const char* end : {"。", ". ", "! ", "? ", "！", "？", "、", ", ", " "}) { const size_t q = l.rfind(end, kPiece); if (q != std::string::npos && q > kPiece / 3) { cut = q + std::char_traits<char>::length(end); break; } }
-                    if (cut == std::string::npos) { cut = kPiece; while (cut && (l[cut] & 0xC0) == 0x80) cut--; if (!cut) break; }
-                    now += l.substr(0, cut); l.erase(0, cut); done();
+                    size_t end = std::string::npos; for (const char* z : {"。", ". ", "! ", "? ", "！", "？", "、", ", ", " "}) { const size_t q = l.rfind(z, kPiece); if (q != std::string::npos && q > kPiece / 3) { end = q + std::char_traits<char>::length(z); break; } }
+                    if (end == std::string::npos && !(end = cut(l, kPiece).size())) break;
+                    now += l.substr(0, end); l.erase(0, end); done();
                 }
                 if (now.size() + l.size() > kPiece && now.size() > kPiece / 3) done();
-                now += l + "\n";
+                now += l + "\n"; if (in_table) done();
             }
+            if (bare) { now += heading + "\n"; heading.clear(); }
             done();
         }
+        if (!order && !links.empty()) { links.pop_back(); all.push_back({s, order++, "", "", links}); }
     }
-    std::unordered_map<uint64_t, int> in; double length = 0; for (Piece& p : all) { for_terms(p.heading + "\n" + p.table + "\n" + p.text, [&](uint64_t h, float) { p.has[h]++; }); length += double(p.text.size()); for (auto& [h, n] : p.has) if (want.count(h)) in[h]++; }
-    const double N = double(all.size()); length /= std::max(1.0, N);
+    // How well a piece fits the question: by the terms they share, rare ones counting more. What the title says holds a little for every piece of its page.
+    auto terms = [](std::unordered_map<uint64_t, float>& to, const std::string& s, float weight) { for_terms(folded(s), [&](uint64_t h, float) { to[h] += weight; }); };
+    std::vector<std::unordered_map<uint64_t, float>> title(sources.size()); for (size_t s = 0; s < sources.size(); s++) terms(title[s], sources[s].title, 0.4f);
+    std::unordered_map<uint64_t, int> in; double length = 0;
     for (Piece& p : all) {
-        for (auto& [h, w] : want) if (auto i = p.has.find(h); i != p.has.end()) { const double k = in[h], t = i->second; p.score += w * std::log(1 + (N - k + 0.5) / (k + 0.5)) * t * 2.2 / (t + 1.2 * (0.4 + 0.6 * double(p.text.size()) / length)); }
-        // The service puts the best sources first, and pages say what matters most at their beginning.
-        p.score = (p.score + 0.5) * (1 + 0.6 / (1 + 0.5 * p.source)) * (p.order ? 1 : 1.25); p.tokens = (int)tok.encode(p.heading + p.table + p.text).size();
+        terms(p.has, p.text, 1); terms(p.has, p.heading, 0.6f); terms(p.has, p.table, 0.6f); length += double(p.text.size()) / double(all.size()); for (auto& [h, n] : p.has) in[h]++;
+        figures(folded(p.text + "\n" + p.heading), [&](int k, const std::string& n) { if (k & kinds) p.figures.insert(std::hash<std::string>()(n)); }); p.tokens = (int)tok.encode(p.text).size() + 1;
     }
-    std::vector<int> taken(sources.size()); std::vector<const Piece*> keep; std::vector<char> used(all.size()); int spent = 0; std::unordered_set<int> seen;
+    auto rare = [&](uint64_t h) { return std::log(1 + (double(all.size()) - in[h] + 0.5) / (in[h] + 0.5)); };
+    std::unordered_map<uint64_t, double> weight, left_of; for_terms(asked, [&](uint64_t h, float w) { if (in.count(h)) weight.insert({h, w * rare(h)}); });
+    double wanted = 0, top = 1e-9; for (auto& [h, w] : weight) wanted += w;
+    auto fit = [&](Piece& p) {
+        p.fit.clear(); p.score = 0;
+        for (auto& [h, w] : weight) {
+            double t = 0; if (auto i = p.has.find(h); i != p.has.end()) t = i->second; if (auto i = title[p.source].find(h); i != title[p.source].end()) t += i->second;
+            if (t) { t *= w * 2 / (t + 0.5 + 0.5 * double(p.text.size()) / length); p.fit.push_back({h, t}); p.score += t; }
+        }
+    };
+    auto rank = [](const Piece& p) { return 1 + 0.6 / (1 + 0.5 * p.source); };  // the service puts the best sources first
+    for (Piece& p : all) { fit(p); p.score *= rank(p); top = std::max(top, p.score); }
+    // What the best pieces of several sources say, too, is probably the answer. The 20 strongest of such terms count as well, and among
+    // the figures of the kind asked for every source has a vote.
+    std::unordered_map<uint64_t, std::unordered_map<int, double>> said, votes; auto raise = [](double& x, double v) { x = std::max(x, v); };
+    for (Piece& p : all) { const double good = p.score / top; if (good > 0.5) for (auto& [h, n] : p.has) if (!weight.count(h)) raise(said[h][p.source], good); for (uint64_t f : p.figures) raise(votes[f][p.source], good); }
+    std::vector<std::pair<double, uint64_t>> facts; for (auto& [h, by] : said) if (by.size() > 1) { double v = 0; for (auto& [s, x] : by) v += x; facts.push_back({v * rare(h), h}); }
+    std::sort(facts.rbegin(), facts.rend()); if (facts.size() > 20) facts.resize(20);
+    double sum = 0, strongest = 1e-9; for (auto& [v, h] : facts) sum += v;
+    for (auto& [v, h] : facts) weight[h] = 0.6 * wanted * v / sum;
+    std::unordered_map<uint64_t, double> vote; for (auto& [f, by] : votes) { double& v = vote[f]; for (auto& [s, x] : by) v += x * x; strongest = std::max(strongest, v); }
+    for (auto& [f, v] : vote) v *= 0.5 * wanted / strongest;
+    for (Piece& p : all) fit(p);
+    // Again and again the piece that adds most for the time it takes to read. What has been said counts less when it is said again.
+    for (auto& [h, w] : weight) left_of[h] = 1;
+    std::vector<int> taken(sources.size()), opening(sources.size()); std::vector<const Piece*> keep; std::vector<char> used(all.size()); int spent = 0;
+    for (size_t s = 0; s < sources.size(); s++) opening[s] = (int)tok.encode(cut(sources[s].title, kTitle)).size() + 25;
     for (;;) {
-        int best = -1; double top = 0;
-        for (size_t i = 0; i < all.size(); i++) if (!used[i]) { const double v = all[i].score * std::pow(0.75, taken[all[i].source]); if (v > top) { top = v; best = (int)i; } }
+        int best = -1, price = 0; double worth = 0;
+        for (size_t i = 0; i < all.size(); i++) if (!used[i]) {
+            const Piece& p = all[i]; bool heading = p.heading.empty(), table = p.table.empty(); for (const Piece* k : keep) if (k->source == p.source) { heading = heading || k->heading == p.heading; table = table || k->table == p.table; }
+            const int cost = p.tokens + (taken[p.source] ? 0 : opening[p.source]) + (heading ? 0 : (int)p.heading.size() / 4 + 2) + (table ? 0 : (int)p.table.size() / 3); if (spent + cost > most) continue;
+            double v = 0.01; for (auto& [h, t] : p.fit) v += t * left_of[h];  // never nothing: question and page may be in different languages
+            for (uint64_t f : p.figures) v += vote[f];
+            v *= rank(p) * std::pow(0.7, taken[p.source]) / std::pow(cost + 20, 0.6); if (v > worth) { worth = v; best = (int)i; price = cost; }
+        }
         if (best < 0) break;
-        used[best] = 1; const Piece& p = all[best]; const int cost = p.tokens + (taken[p.source] ? 2 : 40); if (spent + cost > most) { if (spent > most * 3 / 4) break; continue; }
-        // What another source has said almost word for word is not worth reading again.
-        bool again = false; for (const Piece* k : keep) { int same = 0; for (auto& [h, n] : p.has) same += (int)k->has.count(h); if (same > 0.8 * double(p.has.size())) { again = true; break; } }
-        if (again) continue;
-        keep.push_back(&p); taken[p.source]++; spent += cost;
+        const Piece& p = all[best]; used[best] = 1; keep.push_back(&p); taken[p.source]++; spent += price;
+        for (auto& [h, t] : p.fit) if (p.has.count(h)) left_of[h] *= 0.6;
+        for (uint64_t f : p.figures) vote[f] *= 0.5;
     }
     std::vector<WebSource> left; std::string r;
     for (size_t s = 0; s < sources.size(); s++) {
         if (!taken[s]) continue;
         WebSource& x = sources[s]; x.number = first + (int)left.size(); std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
         std::string t; for (char c : x.title) { if (c == '\n' || c == '\t' || c == '\r') c = ' '; if (c != ' ' || (!t.empty() && t.back() != ' ')) t += c; } x.title = t.empty() ? host : t;
-        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + x.title + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
+        t = x.title; if (t.size() > kTitle) t = cut(t, kTitle) + "…";
+        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + t + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
         std::vector<const Piece*> mine; for (const Piece* k : keep) if (k->source == (int)s) mine.push_back(k); std::sort(mine.begin(), mine.end(), [](auto* a, auto* b) { return a->order < b->order; });
         std::string heading = x.title, table;  // each is written once
         for (const Piece* k : mine) {
-            if (k->heading != heading && !k->heading.empty()) r += "\n# " + k->heading;
+            if (k->heading != heading && !k->heading.empty() && !alike(k->heading, x.title)) r += "\n# " + k->heading;
             if (k->table != table && !k->table.empty()) r += "\n" + k->table;
             heading = k->heading; table = k->table; r += "\n" + k->text;
         }
