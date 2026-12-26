@@ -255,6 +255,8 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     time.io_wait += w / pool.size();
 }
 
+static const char* const kNoNumber = "the model computed something that is not a number; its file may be damaged";
+void Model::check(const float* l) const { uint32_t top = 0, x; for (int i = 0; i < vocab; i++) { std::memcpy(&x, l + i, 4); top = std::max(top, x & 0x7f800000u); } if (top == 0x7f800000u) throw Spoiled(kNoNumber); }
 static bool better(const std::pair<float, int>& a, const std::pair<float, int>& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; }
 void Model::best(const float* l, int n, int most, std::vector<std::pair<float, int>>& top) const {
     constexpr int tile = 4096; int idx[tile + 16]; top.clear();
@@ -265,8 +267,8 @@ void Model::best(const float* l, int n, int most, std::vector<std::pair<float, i
             top.push_back({l[id], id}); std::push_heap(top.begin(), top.end(), better); if ((int)top.size() > most) { std::pop_heap(top.begin(), top.end(), better); top.pop_back(); }
         }
     }
-    if ((int)top.size() < std::min(n, most)) throw std::runtime_error("the model computed something that is not a number; its file may be damaged");
-    std::sort(top.begin(), top.end(), better);
+    if ((int)top.size() < std::min(n, most)) throw Spoiled(kNoNumber);
+    std::sort(top.begin(), top.end(), better); if (!top.empty() && !(top[0].first < INFINITY)) throw Spoiled(kNoNumber);
 }
 
 // The likeliest tokens, for a guess. Only looks at a part of the vocabulary of constant size, and finds the candidates by the top two

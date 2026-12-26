@@ -3,6 +3,7 @@
 #pragma once
 #include <deque>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -11,8 +12,13 @@
 
 namespace mk {
 
-struct BlockRecord { int8_t key[128]; uint16_t key_scale, scale[16], unused; };  // 164 bytes
-static_assert(sizeof(BlockRecord) == 164);
+// sum: the checksum of the block, own: that of all before it. The files have no seals, and noise in one would be computed with unnoticed.
+struct BlockRecord { int8_t key[128]; uint16_t key_scale, scale[16], unused; uint32_t sum, own; };
+constexpr size_t kOlderRecord = 164;  // the older form ends before the checksums
+static_assert(sizeof(BlockRecord) == kOlderRecord + 8);
+uint32_t short_sum(const void* p, size_t n);
+// What a conversation remembers, or what came of it, cannot be right. Reading the conversation again helps if a file was damaged.
+struct Spoiled : std::runtime_error { using std::runtime_error::runtime_error; };
 
 class KvStore {
 public:
@@ -24,6 +30,7 @@ public:
 
     int8_t* create(int layer, int slot);  // a new block, held in RAM until finish() or discard()
     int8_t* reopen(int layer, int slot);  // an existing block, to continue filling it
+    const int8_t* held(int layer, int slot) const { return ram_.as<int8_t>() + size_t(where_[key(layer, slot)]) * kBlock; }  // one that is in RAM
     void finish(int layer, const int* slots, int n);  // writes blocks out; the cache may then reuse their RAM
     void write(int layer, int slot);                  // writes a block that stays open
     void discard(int layer, int slot);
@@ -42,9 +49,14 @@ public:
     void finish_reads();
     void put_records(int layer, int slot, const BlockRecord* r, int n);
     void get_record(int layer, int slot, BlockRecord& r) const;
-    // All layers at once, in the order of the file, by place: r[(which * layers + layer) * extent() + place % extent()]. What was never written is zero.
-    void get_extents(int from, int n, BlockRecord* r) const;  // as they are on disk
-    void open_extent(int from, int x, BlockRecord* r) const;  // then decrypts the x-th of them, on any thread
+    // All layers at once, in the order of the file: extent which * layers + layer has the places [which * extent(), (which + 1) * extent()). What was never written is zero.
+    void get_extents(int from, int n, std::vector<uint8_t>& b) const;                 // as they are on disk
+    void open_extent(int from, int x, const std::vector<uint8_t>& b, BlockRecord* r) const;  // then decrypts the x-th of them, on any thread
+    // Checksums, which only files have. The older form has none, and conversations that began with it keep it.
+    uint32_t sum(int layer, int slot);                               // of a block in RAM that is complete, for its record
+    bool trust(int layer, int slot, const BlockRecord& r);           // false: the record is not what was written. From then on the block is compared with it whenever it is read
+    bool checked() const { return record_ == sizeof(BlockRecord); }
+    void unchecked() { record_ = kOlderRecord; }
     void sync();
     // A slot that gets new contents moves to another place in the files, the one given up longest ago. So the old block stays there
     // for a while, and with it what was saved earlier can still be used. Slots move when the conversation has `len` tokens; returns
@@ -78,6 +90,7 @@ private:
     Buffer ram_, rec_ram_;
     std::vector<Entry> entries_;
     std::vector<int32_t> where_, place_;  // place_: empty until the first slot moves
+    std::vector<uint32_t> sums_; size_t record_ = sizeof(BlockRecord);
     std::vector<Spare> spare_;            // places without a slot, given up longest ago first
     size_t hand_ = 0, high_ = 0;  // high_: entries that have been in use
     std::function<void(const uint8_t*, bool)> claim_;

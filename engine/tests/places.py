@@ -66,7 +66,7 @@ def one_folder(d, repo='some'):  # from nothing to a chat, stopped again and aga
             f = text(s, 'wartet'); s.ask('POST', '/api/early', {'chat': '1-1', 'files': [f], 'text': 'a', 'options': {}}); time.sleep(rng.uniform(0, 0.1)); s.end(); s.start(); s.ask('DELETE', '/api/files/' + f); quiet(s)
         left = odd(tree(at), OURS); check(not left and not out.left() and len(s.get('/api/chats')) == 3, 'and after all one can do with a chat, with stops in between', left + out.left()); s.ask('POST', '/api/rules', {'text': ''})
         for c in s.get('/api/chats'): s.ask('DELETE', '/api/chats/' + c['id'])
-        quiet(s); s.end(); left = [x for x in tree(at) if not re.fullmatch(rf'{NAME}|start\.sh|settings\.txt|models/tiny\.mkp|chats/(\.need\.json|\.start-.*)', x)]; check(not left, 'of deleted conversations nothing is left', left)
+        quiet(s); s.end(); left = [x for x in tree(at) if not re.fullmatch(rf'{NAME}|start\.sh|settings\.txt|models/tiny\.mkp|chats/(\.need(-own)?\.json|\.start-.*)', x)]; check(not left, 'of deleted conversations nothing is left', left)
 
 def writable(d):  # not where the program lies
     a = unpacked(os.path.join(d, 'fixed')); out = Outside(os.path.join(d, 'user')); os.chmod(a, 0o555)
@@ -94,7 +94,9 @@ def elsewhere(d):  # which folder it is
     s = os.path.join(a, 'settings.txt'); x = open(s, encoding='utf-8').read(); open(s, 'w', encoding='utf-8').write(''.join(l + '\n' for l in x.splitlines() if not l.startswith('model='))+ f'model={pack}\n'); case('also with another model', a, os.path.join(far, 'chats'), [], None, ['neu', 'alt'])
     os.rename(far, far + '2'); p = Started(Outside(os.path.join(d, 'gone')), a, [], wait=False); p.p.wait(60); check('会話のフォルダが見つかりません' in p.words() and not os.path.exists(far), 'if that is missing it does not begin a new one', p.words()); p.said.close()
 
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+d = tempfile.mkdtemp()
+try:
     store['pack'] = make(program, d, 'tiny', 'llama'); store['tiny.gguf'] = open(os.path.join(d, 'tiny.gguf'), 'rb').read(); web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); threading.Thread(target=web.serve_forever, daemon=True).start(); hub = f'http://127.0.0.1:{web.server_port}'
     check.attempt('one folder', lambda: one_folder(os.path.join(d, 'a'))); check.attempt('whole files', lambda: one_folder(os.path.join(d, 'e'), 'whole')); (windows or os.geteuid() == 0) or check.attempt('writable', lambda: writable(os.path.join(d, 'c'))); check.attempt('elsewhere', lambda: elsewhere(os.path.join(d, 'b')))
+finally: shutil.rmtree(d, ignore_errors=True)  # on Windows the browser may still write in it
 sys.exit(check.bad != 0)

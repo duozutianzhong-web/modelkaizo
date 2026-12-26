@@ -23,8 +23,12 @@ namespace {
 constexpr auto kWriting = std::chrono::hours(1), kWaiting = std::chrono::hours(48), kLoading = std::chrono::hours(24 * 14);
 
 struct Entry { fs::path path; std::string name; bool folder; };
-std::vector<Entry> list(const fs::path& p) {  // all at once, as some of it is removed meanwhile. A link is no folder: what lies behind it is not ours
-    std::vector<Entry> r; std::error_code ec, no; for (auto& e : fs::directory_iterator(p, ec)) r.push_back({e.path(), utf8(e.path().filename()), e.is_directory(no) && !e.is_symlink(no)}); return r;
+// All at once, as some of it is removed meanwhile. A link is no folder: what lies behind it is not ours. whole: false if the system did not
+// tell all of it, as too many files are open or the disk has a fault. What is missing in the list can be there all the same then.
+std::vector<Entry> list(const fs::path& p, bool* whole = nullptr) {
+    std::vector<Entry> r; std::error_code ec, no; for (fs::directory_iterator e(p, ec), end; !ec && e != end; e.increment(ec)) r.push_back({e->path(), utf8(e->path().filename()), e->is_directory(no) && !e->is_symlink(no)});
+    if (whole && ec) *whole = false;
+    return r;
 }
 bool cut(std::string& s, const char* end) { const std::string e = end; if (!s.ends_with(e)) return false; s.resize(s.size() - e.size()); return true; }
 bool before(const fs::path& p, Time t) { std::error_code ec; const Time at = fs::last_write_time(p, ec); return !ec && at < t; }
@@ -32,7 +36,8 @@ bool older(const fs::path& p, std::chrono::hours h) { return before(p, Time::clo
 void drop(const fs::path& p) { std::error_code ec; fs::remove(p, ec); }  // of folders only empty ones
 
 bool of_files(std::string n) { cut(n, ".tmp"); cut(n, ".seen"); return is_id(n); }
-bool lost(const Entry& e) { std::string p = utf8(e.path); std::error_code ec; return cut(p, ".seen") && !fs::exists(fs_path(p), ec) && !ec; }  // what was seen of a file that is gone
+bool lost(const Entry& e) { std::string p = utf8(e.path); return cut(p, ".seen") && missing(fs_path(p)); }  // what was seen of a file that is gone
+bool of_new_chat(const std::string& n) { const size_t m = n.find('-'); return m && m != std::string::npos && m + 1 < n.size() && n.find_first_not_of("0123456789", m + 1) == std::string::npos && n.find_first_not_of("0123456789") == m; }  // as new_id() makes them. An empty folder with another name is somebody else's
 bool of_chat(std::string n) {
     cut(n, ".tmp"); if (n.starts_with("state-")) return n.size() > 6 && n.size() < 26 && n.find_first_not_of("0123456789", 6) == std::string::npos;
     for (const char* x : {"chat.json", "tokens", "state", "state.prev", "memory.kv", "memory.rec"}) if (n == x) return true;
@@ -195,6 +200,7 @@ void clear_again(const std::string& folder, Bin& bin, const std::string& owner, 
     bin.empty();
 }
 
+bool missing(const fs::path& p) { std::error_code ec; return !fs::exists(p, ec) && !ec; }
 bool is_id(const std::string& s) { return !s.empty() && s.size() <= 40 && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; }); }
 bool is_owner(const std::string& s) { return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }
 
@@ -223,9 +229,9 @@ void clean_chats(const std::string& folder, Bin& bin, bool alone, const std::str
     const auto half = [&](const Entry& e) { return !e.folder && e.name.ends_with(".tmp") && (alone || older(e.path, kWriting)); };
     const auto conversation = [&](const Entry& c) {
         if (c.path == fs_path(open)) return;
-        const auto all = list(c.path);
-        bool there = false, ours = true; for (auto& e : all) { there |= e.name == "chat.json"; ours &= e.folder ? e.name == "files" : of_chat(e.name); if (e.folder && e.name == "files") for (auto& f : list(e.path)) ours &= !f.folder && of_files(f.name); }
-        if (!there && ours) bin.take(c.path);
+        bool there = false, whole = true, ours = of_new_chat(c.name); const auto all = list(c.path, &whole);
+        for (auto& e : all) { there |= e.name == "chat.json"; ours &= e.folder ? e.name == "files" : of_chat(e.name); if (e.folder && e.name == "files") for (auto& f : list(e.path, &whole)) ours &= !f.folder && of_files(f.name); }
+        if (!there && ours && whole && missing(c.path / "chat.json")) bin.take(c.path);
         if (there) for (auto& e : all) { if (half(e) && of_chat(e.name)) drop(e.path); if (e.folder && e.name == "files") for (auto& f : list(e.path)) if (of_files(f.name) && !f.folder && (half(f) || (alone && lost(f)))) drop(f.path); }
     };
     const auto common = [&](const Entry& e) {  // what lies in the folder of a person, or for nobody in particular beside these
@@ -233,7 +239,7 @@ void clean_chats(const std::string& folder, Bin& bin, bool alone, const std::str
         if (e.folder && e.name.starts_with(kStart)) { if (fs::exists(state, ec) ? before(state, starts) : alone || older(e.path, kWriting)) bin.take(e.path); }
         else if (e.folder && e.name == ".files") clean_waiting(utf8(e.path), alone);
         else if (e.folder && is_id(e.name)) conversation(e);
-        else if (half(e) && (e.name == ".rules.tmp" || e.name == ".notes.tmp" || e.name == ".need.json.tmp")) drop(e.path);
+        else if (half(e) && (e.name == ".rules.tmp" || e.name == ".notes.tmp" || e.name == ".need.json.tmp" || e.name == ".need-own.json.tmp")) drop(e.path);
         else if (!e.folder && alone && (e.name == ".need.kv" || e.name == ".need.rec")) drop(e.path);
     };
     for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) { for (auto& x : list(e.path)) common(x); if (alone) drop(e.path); } else common(e);

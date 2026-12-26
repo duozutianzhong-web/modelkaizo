@@ -51,14 +51,14 @@ struct StateOut : StateSum {
     template <class T> void vec(const std::vector<T>& v) { one<uint64_t>(v.size()); raw(v.data(), v.size() * sizeof(T)); }
     void floats(const float* p, size_t n) { add(p, n * 4); PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { z.pack(p); put(&z, z.size()); } put(p, n * 4); }
     bool whole(const float*, size_t, bool) { return false; }  // see StateIn
-    void done() { put(&sum, sizeof sum); f.done(); }
+    void done(const std::vector<uint32_t>& more = {}) { put(&sum, sizeof sum); put(more.data(), more.size() * 4); f.done(); }  // more: what earlier versions do not know, and do not read
 };
 struct StateIn : StateSum {
-    SealedIn f; uint64_t older = 0;  // older: the number that begins and ends a file of the older form, in which nothing is packed or left out; 0: this is not one
-    // The number a file begins with tells its form, the next one the model: mark, or before that the size of its file.
-    StateIn(const std::string& p, const Vault& v, uint64_t magic, uint64_t mark, uint64_t older_magic, uint64_t size) : f(p, v) {
-        const uint64_t m = one<uint64_t>(), w = one<uint64_t>(); if (m == older_magic) older = m;
-        if (older ? w != size : m != magic || w != mark) throw std::runtime_error("the conversation was saved with a different model or version");
+    SealedIn f; uint64_t form = 0, older = 0;  // form: the number the file begins with; older: the number that begins and ends a file of the older form, in which nothing is packed or left out; 0: this is not one
+    // The number a file begins with tells its form, the next one the model: mark, or before that the size of its file. also: another form that is read
+    StateIn(const std::string& p, const Vault& v, uint64_t magic, uint64_t mark, uint64_t older_magic, uint64_t size, uint64_t also = 0) : f(p, v) {
+        form = one<uint64_t>(); const uint64_t w = one<uint64_t>(); if (form == older_magic) older = form;
+        if (older ? w != size : (form != magic && (!also || form != also)) || w != mark) throw std::runtime_error("the conversation was saved with a different model or version");
     }
     void raw(void* p, size_t n) { get(p, n); add(p, n); }
     void get(void* p, size_t n) { f.get(p, n); }
@@ -72,6 +72,7 @@ struct StateIn : StateSum {
     }
     bool whole(float* p, size_t n, bool counted) { if (older) { if (counted) one<uint64_t>(); raw(p, n * 4); } return older; }
     void done() { const uint64_t is = older ? older : sum; if (uint64_t was; get(&was, sizeof was), was != is) throw std::runtime_error("saved conversation is damaged"); }
+    std::vector<uint32_t> more() { std::vector<uint32_t> r(f.left() / 4); get(r.data(), r.size() * 4); return r; }  // after done(): what StateOut::done() was given, none in files of earlier versions
 };
 
 // The gated delta rule folds its updates into its matrix 16 tokens at a time. Of the updates [head][group & 1][token][width] only
