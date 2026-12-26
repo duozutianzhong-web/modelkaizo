@@ -4,7 +4,6 @@ import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -16,12 +15,13 @@ const { default: worker, Relay } = await import("data:text/javascript," + encode
 const wait = ms => new Promise(ok => setTimeout(ok, ms)), listen = (s, port = 0) => new Promise(ok => s.listen(port, "127.0.0.1", () => ok(s.address().port)));
 async function until(f, what) { for (let i = 0; i < 400; i++) { if (await f()) return; await wait(25); } assert.fail(what); }
 
-// Cloudflare: one relay object behind the worker. `lose` says whose answer gets lost on its way back.
-let object, asked = [], lose = () => false; const env = { ACCESS_KEY: KEY, AGENT_KEY: AGENT, RELAY: { idFromName: n => n, get: () => ({ fetch: r => object.fetch(r) }) } };
+// Cloudflare: one relay object behind the worker. `lose` says whose answer gets lost on its way back, `fail` what does not even arrive.
+let object, asked = [], lose = () => false, fail = lose; const env = { ACCESS_KEY: KEY, AGENT_KEY: AGENT, RELAY: { idFromName: n => n, get: () => ({ fetch: r => object.fetch(r) }) } };
 const cloud = http.createServer(async (q, a) => {
   const stop = new AbortController(), body = ["GET", "HEAD"].includes(q.method) ? undefined : Readable.toWeb(q);
   a.on("close", () => { if (!a.writableFinished) stop.abort(); }); asked.push(q.url);
   try {
+    if (fail(q.url)) return a.destroy();
     const r = await worker.fetch(new Request(site + q.url, { method: q.method, headers: q.headers, body, duplex: "half", signal: stop.signal }), env);
     if (lose(q.url)) return a.destroy();
     a.writeHead(r.status, [...r.headers].flat()); if (!r.body) return a.end();
@@ -44,11 +44,12 @@ let seen = [], living = 0; const hall = http.createServer(async (q, a) => {
 });
 const port = await listen(hall);
 
-let agent; const start = () => { agent = spawn(process.execPath, [fileURLToPath(new URL("agent.mjs", import.meta.url))], { env: { ...process.env, SHARE_URL: site, SHARE_AGENT_KEY: AGENT, PORT: port, NODE_USE_ENV_PROXY: "" }, stdio: "ignore" }); };
+const program = readFileSync(new URL("agent.mjs", import.meta.url), "utf8").replace("300 << i", "3 << i");  // it tries again sooner, too
+let agent; const start = () => { agent = spawn(process.execPath, ["--input-type=module", "-e", program], { env: { ...process.env, SHARE_URL: site, SHARE_AGENT_KEY: AGENT, PORT: port, NODE_USE_ENV_PROXY: "" }, stdio: "ignore" }); };
 const session = (await fetch(`${site}/?key=${KEY}`, { redirect: "manual" })).headers.get("set-cookie").split(";")[0];
 const ask = (path, o = {}) => fetch(site + path, { redirect: "manual", ...o, headers: { cookie: session, origin: site, ...o.headers } }), post = (path, body, o) => ask(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), ...o });
 const answer = n => Array.from({ length: n }, (_, i) => `data: 返事${i}\n\n`).join("");
-beforeEach(async () => { lose = () => false; agent?.kill(); object = new Relay({}, env); start(); await until(async () => (await ask("/api/status")).ok, "the agent does not come"); seen = []; asked = []; });
+beforeEach(async () => { lose = fail = () => false; agent?.kill(); object = new Relay({}, env); start(); await until(async () => (await ask("/api/status")).ok, "the agent does not come"); seen = []; asked = []; });
 after(() => { agent.kill(); cloud.closeAllConnections(); hall.closeAllConnections(); cloud.close(); hall.close(); });
 
 test("the key opens the page and is not left anywhere", async () => {
@@ -60,6 +61,7 @@ test("the key opens the page and is not left anywhere", async () => {
   }
   const enter = key => fetch(site + "/_enter", { method: "POST", body: new URLSearchParams({ key }), redirect: "manual" });
   assert.equal((await enter(KEY)).headers.get("location"), site + "/"); assert.equal((await enter("wrong")).status, 401); assert.equal((await enter(KEY + "x".repeat(2000))).status, 401);
+  assert.equal((await ask("/_enter", { method: "POST", body: new URLSearchParams({ key: "wrong" }) })).status, 401);
   assert.equal(seen.length, 0);  // the PC has not been asked for any of it
 });
 test("cookies end, cannot be made up, and are renewed", async () => {
@@ -92,6 +94,10 @@ test("and only once when replies to the agent get lost", async () => {
   let n = 0; lose = path => path.startsWith("/_agent/") && ++n % 3 == 0; const all = await Promise.all([100, 200, 300].map(async n => (await post("/api/send", { n })).text()));
   assert.deepEqual(all, [100, 200, 300].map(answer)); assert.equal(seen.filter(x => x == "POST /api/send").length, 3);
 });
+test("an answer whose end cannot be sent breaks off", async () => {
+  let n = 0; const r = await post("/api/send", { n: 40 }); fail = path => path == "/_agent/answer" && ++n < 25;
+  assert.equal(await Promise.race([r.text().then(() => "whole", () => "cut"), wait(9000).then(() => "nothing")]), "cut"); assert.equal(object.open.size, 0);
+});
 test("several pages follow one stream, and leaving stops nothing else", async () => {
   const pages = await Promise.all([1, 2, 3].map(async () => { const stop = new AbortController(), r = await ask("/api/chats/a/live", { signal: stop.signal }); return { stop, from: r.body.getReader(), text: "" }; }));
   const read = async p => { p.text += new TextDecoder().decode((await p.from.read()).value); }; for (const p of pages) for (let i = 0; i < 3; i++) await read(p);
@@ -113,6 +119,12 @@ test("when the PC is off the page says so, and comes back by itself", async () =
   const page = await ask("/", { headers: { accept: "text/html,*/*" } }), html = await page.text(); assert.equal(page.status, 503); assert.match(html, /いまは止まっています/); assert.match(html, /http-equiv="refresh"/);
   const api = await ask("/api/status"); assert.equal(api.status, 503); assert.ok((await api.json()).error); assert.equal(await cut, "cut");
   start(); await until(async () => (await ask("/")).ok, "it does not come back");
+});
+test("a PC that wakes up does nothing that the page has given up", { skip: process.platform == "win32" }, async () => {
+  await until(() => object.held, "the agent does not wait"); agent.kill("SIGSTOP");
+  await ask("/api/status"); const all = [post("/api/send", { n: 3 }), post("/api/stop", {}), ask("/api/chats/a", { method: "DELETE" })]; for (const r of all) assert.equal((await r).status, 503);
+  const stop = new AbortController(), left = post("/api/send", { n: 3 }, { signal: stop.signal }).catch(() => {}); await until(() => object.open.size, "nothing asked"); stop.abort(); await left;  // nobody told this page anything
+  agent.kill("SIGCONT"); await until(async () => (await ask("/api/status")).ok, "it does not come back"); await wait(300); assert.deepEqual(seen.filter(x => x != "GET /api/status"), ["POST /api/send"]);
 });
 test("a new agent takes over what can be asked again", async () => {
   const slow = ask("/api/chats/slow"), send = post("/api/send", { n: 1e4 }); assert.equal((await send).status, 200); await until(() => seen.length == 2, "not asked"); agent.kill(); start();

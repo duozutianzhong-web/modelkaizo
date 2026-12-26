@@ -20,7 +20,10 @@ async function send() {
   while (out.size) {
     const pieces = gathered();
     for (let i = 0; ; i++) try { await post("/_agent/answer", { pieces }, 30000); break; }
-    catch (e) { if (i == 8) { console.error(String(e)); for (const p of pieces) running.get(p.id)?.abort(); break; } await pause(Math.min(10000, 300 << i)); }
+    catch (e) {
+      if (i < 8) { await pause(Math.min(10000, 300 << i)); continue; }
+      console.error(String(e)); for (const { id, at } of pieces) { out.set(id, { id, at, data: "", end: true, cut: true }); running.get(id)?.abort(); } break;  // the page has to hear that the rest is missing
+    }
     await pause(Math.min(3000, 100 * 2 ** (5 * used / PER_DAY)));
   }
   sending = false;

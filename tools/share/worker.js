@@ -40,7 +40,7 @@ export default {
     if (given && await same(given, key)) return new Response(null, { status: 303, headers: { ...HEAD, Location: u.origin + (form ? "/" : u.pathname), "Set-Cookie": await cookie(key) } });
     // Until February 2027 browsers may still hold the key itself, which they were given before there were signatures.
     const had = /(?:^|;\s*)mk=([^;]*)/.exec(req.headers.get("cookie") || "")?.[1], until = parseInt(had);
-    if (!await same(had, key) && !(key && until > Date.now() / 1000 && await same(had, await pass(key, until)))) return door(given);
+    if (form || !await same(had, key) && !(key && until > Date.now() / 1000 && await same(had, await pass(key, until)))) return door(given);
     // Other web sites may link to the page, but not ask for anything in its name.
     const from = req.headers.get("sec-fetch-site") || "none", visit = req.method == "GET" && req.headers.get("sec-fetch-mode") == "navigate";
     if (req.method != "GET" && req.headers.get("origin") != u.origin || !visit && from != "same-origin" && from != "none") return refuse(403, "forbidden");
@@ -99,10 +99,11 @@ export class Relay extends DurableObject {
     this.open.set(id, o); this.todo.push(asked); this.held?.(); this.watch();
     const h = await head; return !h || h.status == 502 ? off(req) : new Response(answer, { status: h.status, headers: { ...HEAD, "Content-Type": h.type } });
   }
-  // When the agent stays away, requests without an answer end after ten seconds and answers that have begun after a minute.
+  // When the agent stays away, requests without an answer end after ten seconds and answers that have begun after a minute. The page says then that
+  // it did not work, so a PC that wakes up must not do it after all.
   async watch() {
     if (this.watching) return; this.watching = true;
-    for (; this.open.size; await pause(1000)) { const now = Date.now(), quiet = this.held ? 0 : now - this.seen; for (const o of [...this.open.values()]) if (o.begun ? quiet > 60000 : quiet > 10000 && now - o.since > 3000) this.end(o); }
+    for (; this.open.size; await pause(1000)) { const now = Date.now(), quiet = this.held ? 0 : now - this.seen; for (const o of [...this.open.values()]) if (o.begun ? quiet > 60000 : quiet > 10000 && now - o.since > 3000) { this.end(o); this.todo = this.todo.filter(q => q.id != o.id); } }
     this.watching = false;
   }
 }
