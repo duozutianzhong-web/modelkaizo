@@ -1,5 +1,6 @@
-# Runs only when a tag such as v1.0 is pushed: builds and tests the program and puts the archives into a draft release. Publishing the
-# draft, by hand, makes them the ones that start.bat and start.sh download.
+# Runs only when a tag such as v1.2.3 is pushed: builds and tests the program and puts the archives into a draft release, with the changes
+# from web/changes.json as its text. Publishing the draft, by hand, makes them the ones that start.bat and start.sh download, and that
+# programs which run already offer as an update.
 name: release
 on:
   push:
@@ -7,7 +8,19 @@ on:
 permissions:
   contents: read
 jobs:
+  notes:  # first, so that a forgotten entry is told at once
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/release_notes.py "$GITHUB_REF_NAME" | tee notes.md
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
   build:
+    needs: notes
     uses: ./.github/workflows/build.yml
   draft:
     needs: build
@@ -20,6 +33,10 @@ jobs:
         with:
           name: archives
           path: out
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes out/*
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+      - run: tar -xzf out/modelkaizo-linux.tar.gz && [ "v$(modelkaizo/modelkaizo version)" = "$GITHUB_REF_NAME" ]  # what does not know its version never updates itself
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "modelkaizo ${GITHUB_REF_NAME#v}" --notes-file notes.md out/*
         env:
           GH_TOKEN: ${{ github.token }}
