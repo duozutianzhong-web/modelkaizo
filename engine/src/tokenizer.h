@@ -35,6 +35,7 @@ private:
         bool contractions = true; // 's, 've and so on are pieces of their own
         bool suffix = false;      // ... or belong to the word before them
         bool slash = false;       // punctuation takes following slashes along with line breaks
+        bool lines = true;        // punctuation and white space take line breaks along; otherwise each is a piece of its own
         bool whole = false;       // a piece that is itself a token is not merged from scratch
     };
     void plain(std::string_view text, std::vector<int>& out) const;

@@ -57,6 +57,7 @@ void Tokenizer::init(const PackDir& d) {
         else if (is({"gpt-2", "phi-2", "olmo", "mpt", "exaone4", "trillion", "granite-docling", "gigachat", "a.x-4.0", "mellum"})) { rule_.kind = Rule::GPT2; rule_.digits = 0; }
         else if (is({"starcoder", "refact", "command-r", "smollm", "codeshell", "exaone", "minerva-7b"})) rule_.kind = Rule::GPT2;
         else if (is({"deepseek-v3", "hunyuan-dense", "joyai-llm"})) { rule_.kind = Rule::DEEPSEEK; rule_.digits = 3; rule_.marks = true; }
+        else if (pre == "spark2_5") { rule_.kind = Rule::DEEPSEEK; rule_.marks = true; rule_.lines = false; }
         else throw std::runtime_error("unsupported tokenizer rule: " + pre);
     }
     // GPT-2 maps every byte to a printable character; undo it.
@@ -185,7 +186,7 @@ void Tokenizer::split(std::string_view text, std::vector<int>& out) const {
     // The reference patterns' alternatives, tried in order at every position:
     //  MODERN    (?i:'s|'t|'re|'ve|'m|'ll|'d) | [^\r\n\p{L}\p{N}]?\p{L}+ | \p{N}{1,digits} | ?[^\s\p{L}\p{N}]+[\r\n]* | \s*[\r\n]+ | \s+(?!\S) | \s+
     //  GPT2      's|'t|'re|'ve|'m|'ll|'d | ?\p{L}+ | ?\p{N}+ | ?[^\s\p{L}\p{N}]+ | \s+(?!\S) | \s+
-    //  DEEPSEEK  \p{N}{1,3} and runs of kana and kanji first, then [!-~ punctuation][A-Za-z]+ | [^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+ | ?[\p{P}\p{S}]+[\r\n]* | white space as above
+    //  DEEPSEEK  \p{N}{1,digits} and runs of kana and kanji first, then [!-~ punctuation][A-Za-z]+ | [^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+ | ?[\p{P}\p{S}]+[\r\n]* | white space as above
     std::vector<uint32_t> cp; std::vector<size_t> at; std::vector<Cls> k;
     for (size_t p = 0; p < text.size();) {
         int n = utf8_len(text[p]); unsigned char b = text[p];
@@ -237,16 +238,17 @@ void Tokenizer::split(std::string_view text, std::vector<int>& out) const {
             auto letter = [&](size_t j) { return word(j) && !cjk(j); };
             auto latin = [&](size_t j) { return j < n && (cp[j] | 32) >= 'a' && (cp[j] | 32) <= 'z'; };
             size_t stop = i; while (stop < n && k[stop] != NUMBER && !cjk(stop)) stop++;  // the first two rules cut the text beforehand
-            if (k[i] == NUMBER) { while (e < n && k[e] == NUMBER && e - i < 3) e++; }
+            if (k[i] == NUMBER) { while (e < n && k[e] == NUMBER && e - i < (size_t)R.digits) e++; }
             else if (cjk(i)) { while (cjk(e)) e++; }
             else if (cp[i] < 128 && punct(i) && latin(i + 1)) { e = i + 1; while (latin(e)) e++; }
             else if (k[i] != NEWLINE && !punct(i) && !letter(i) && letter(i + 1)) { e = i + 1; while (letter(e)) e++; }
             else if (letter(i)) { while (letter(e)) e++; }
             else {
                 const size_t j = cp[i] == ' ' ? i + 1 : i;
-                if (punct(j)) { e = j; while (punct(e)) e++; while (e < n && k[e] == NEWLINE) e++; }
+                if (punct(j)) { e = j; while (punct(e)) e++; while (R.lines && e < n && k[e] == NEWLINE) e++; }
+                else if (!R.lines && k[i] == NEWLINE) e = i + 1;
                 else if (ws(i)) {
-                    size_t w = i, nl = 0; while (w < stop && ws(w)) { w++; if (k[w - 1] == NEWLINE) nl = w; }
+                    size_t w = i, nl = 0; while (w < stop && ws(w)) { w++; if (R.lines && k[w - 1] == NEWLINE) nl = w; }
                     e = nl ? nl : w == stop || w - i == 1 ? w : w - 1;
                 } else e = i + 1;
             }

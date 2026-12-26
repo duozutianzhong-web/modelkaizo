@@ -20,7 +20,10 @@ for b in range(256):
 tok=[None]*256
 for b,c in zip(bs,cs): tok[b]=chr(c)
 tok+=['<|s%d|>'%i for i in range(V-256)]
-u('context_length',4096); u('embedding_length',D); u('block_count',NL); u('attention.head_count',H); G=1 if ds else H if arch=='olmoe' else G
+u('context_length',4096); u('embedding_length',D); u('block_count',NL); G=1 if ds else H if arch=='olmoe' else G
+spark=arch=='spark2_5'; HL=[H,2*H,H,2,H] if arch in('spark2_5','step35') else [H]*NL  # heads by layer
+if HL!=[H]*NL: w.add_array(f'{A}.attention.head_count',HL)
+else: u('attention.head_count',H)
 lfm=arch.startswith('lfm'); conv=lambda l: lfm and l%3!=1  # short convolutions in place of attention
 if lfm: w.add_array(f'{A}.attention.head_count_kv',[0 if conv(l) else G for l in range(NL)]); u('shortconv.l_cache',3)
 else: u('attention.head_count_kv',G)
@@ -41,7 +44,7 @@ qb=arch in('gpt-oss','qwen2','qwen2vl','qwen2moe','glm4','glm4moe','seed_oss'); 
 
 post=arch in('lfm3','muse-glimmer','gemma2','gemma3','glm4','olmo2'); pre=arch!='olmo2'; fused=arch in('glm4','phi3'); lead=2 if arch in('lfm2moe','flint','glm4moe','deepseek2') else 0
 for l in range(NL):
-    b=f'blk.{l}.'
+    b=f'blk.{l}.'; H=HL[l]
     if pre: norm(b+'attn_norm.weight',D); norm(b+('post_attention_norm' if arch in('gpt-oss','glm4moe','seed_oss') or net else 'ffn_norm')+'.weight',D)
     if ds:
         T(b+'attn_q_a.weight',48,D,scale=s*2); norm(b+'attn_q_a_norm.weight',48); T(b+'attn_q_b.weight',H*HD,48,scale=s*2); T(b+'attn_kv_a_mqa.weight',32+16,D,scale=s*2); norm(b+'attn_kv_a_norm.weight',32)
@@ -65,7 +68,7 @@ for l in range(NL):
     if not ds and not linear: T(b+'attn_output.weight',D,H*HD,scale=s)
     if arch in('gpt-oss','flint'): w.add_tensor(b+'attn_sinks.weight',(3+rng.standard_normal(H)).astype(np.float32))
     if arch=='gpt-oss': bias(b+'attn_output.bias',D)
-    if arch=='lfm3' and not linear: T(b+'attn_gate.weight',H,D,scale=s*3)
+    if arch in('lfm3','spark2_5','step35') and not linear: T(b+'attn_gate.weight',H,D,scale=s*3)
     if arch=='muse-glimmer': T(b+'attn_gate.weight',H*HD,D,scale=s*2)
     if qkn and not linear: norm(b+'attn_q_norm.weight',HD); norm(b+'attn_k_norm.weight',HD)
     if fulln: norm(b+'attn_q_norm.weight',H*HD); norm(b+'attn_k_norm.weight',G*HD)
@@ -96,6 +99,7 @@ if arch=='mistral3':  # the attention gets sharper with every 32 tokens
     w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',16.0); u('rope.scaling.original_context_length',32); f('rope.scaling.yarn_log_multiplier',1.0); f('attention.temperature_scale',0.1)
 if arch=='muse-glimmer': u('attention.sliding_window',32); f('final_logit_softcapping',20.0); f('logit_scale',0.6)
 if arch=='lfm2moe': u('leading_dense_block_count',lead); u('expert_gating_func',2)
+if spark: u('attention.sliding_window',32); w.add_array(f'{A}.attention.sliding_window_pattern',[l!=2 for l in range(NL)]); f('rope.freq_base_swa',500.0)
 if arch=='lfm3': u('attention.sliding_window',32); w.add_array(f'{A}.attention.sliding_window_pattern',[l!=4 for l in range(NL)]); f('rope.freq_base_swa',500.0); w.add_tensor('rope_freqs.weight',np.linspace(1,3,HD//2).astype(np.float32))
 if arch in('gpt-oss','flint'): u('attention.sliding_window',32)
 if arch=='gpt-oss': w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',32.0); u('rope.scaling.original_context_length',64); u('expert_gating_func',3)

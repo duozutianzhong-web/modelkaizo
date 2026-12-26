@@ -64,7 +64,7 @@ private:
     void feed_forward(const Layer& L, const float* x, int n, float* y);
     void records(TransformerState& s, int64_t a, int64_t b, bool write);
 
-    int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own
+    int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, erf_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own
     float embed_scale_ = 1, residual_scale_ = 1, logit_scale_ = 1, attn_scale_, attn_cap_ = 0, final_cap_ = 0, rope_mag_ = 1, temper_ = 0;
     int64_t window_ = 0, capacity_, temper_len_ = 1; uint64_t record_ = 0;
     Rope rope_[2];             // of layers that see everything and of those with a window
