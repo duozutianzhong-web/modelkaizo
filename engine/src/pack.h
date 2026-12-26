@@ -50,6 +50,44 @@ void check_settings(const PackDir& d);  // throws if the model has a setting the
 void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {});  // told the finished share instead of printing
 // Compares a model file with its checksums and throws if something has changed. False: it has none, being from an earlier version.
 bool verify_pack(const std::string& path);
+
+struct PackPiece { uint64_t off, bytes, sum; };  // what has a checksum of its own
+// Gives everything its place in a model file. The order of the calls is the order in the file; settings and texts are put into dir directly.
+class PackLayout {
+public:
+    PackDir dir; std::vector<PackPiece> pieces; uint64_t end = kPage;
+    void mat(const std::string& name, PackMat m);  // m.off is set here
+    void vec(const std::string& name, uint64_t n);
+    void table(PackRows& to, uint32_t type, int width, uint64_t rows);  // to: dir.embed or dir.ngram
+    void experts(int layer, int count, const PackMat (&parts)[3]);      // expert x of the layer begins at dir.experts[layer].off + x * dir.expert_size(layer)
+    uint64_t settle();                                                  // to be called once, after the last one: only then the places are known. Returns by how much they have moved
+    uint64_t size() const;                                              // of the whole file
+private:
+    uint64_t add(uint64_t bytes, uint64_t each);
+};
+// Writes that file, in any order and with pauses. It is called OUT.part and has no valid header until finish() has given it its name.
+class PackWriter {
+public:
+    PackWriter(const std::string& out_path, PackLayout settled, uint64_t source);  // goes on with what an earlier one has left of the same layout and source, a number that tells one model from another
+    const std::string& note() const { return note_; }  // of the last keep(), also of the earlier writer; empty: nothing is there yet
+    void write(const void* p, uint64_t n, uint64_t off);  // from any thread. What is never written is zero
+    void keep(const std::string& note);  // once it returns, all that has been written survives a power failure, together with this note of up to 996 bytes
+    void finish(const std::function<void(double)>& progress = {});  // reads all of it once for the checksums
+    static std::string kept(const std::string& out_path);  // the note, without going on
+private:
+    PackLayout L;
+    File out_; std::string to_, note_; uint64_t whose_ = 0, turn_ = 0;
+};
+// Which weights of a GGUF file go where: `rows` rows from row `first` on to `off`. As a matrix if m has inputs, else as float32 if `floats`, else as they are.
+struct PackTake { const GTensor* t; uint64_t first, rows; PackMat m; uint64_t off; bool floats = false; int layer = -1; };  // layer: of an expert
+struct PackPlan { PackLayout layout; std::vector<PackTake> takes; };  // settled; the takes in the order of the file
+PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fits16);  // fits16: whether a float matrix can be stored as bfloat16 without loss
+bool exact16(uint32_t type, const uint8_t* p, uint64_t bytes);  // the same of weights in F32, F16 or BF16
+void pack_rows(const PackTake& k, const uint8_t* raw, int rows, uint8_t* dst);  // converts rows of a matrix, beginning with one whose number is a multiple of 16; dst is zero
+
+class ThreadPool;
+void on_all(ThreadPool& pool, int n, int grain, const std::function<void(int, int)>& f);  // f(first, end) for all of them; what one throws comes out here
+
 PackDir plan_pack(const Gguf& g);  // the directory that the model file would get; float32 matrices may turn out smaller
 PackDir read_pack_dir(const File& f);
 uint64_t digest(const void* p, uint64_t n);  // the checksum that model files have, of anything
