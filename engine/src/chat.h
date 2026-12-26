@@ -133,9 +133,9 @@ private:
     std::string recall(const std::string& text, Json& shown);
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, std::vector<WebSource>& held, bool insists, const std::vector<std::string>& of_files, const Emit& emit);  // insists: it has been told that it searched for this before
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Emit& emit);  // insists: it has been told that it searched for this before
     void learn_need();
-    void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX, const std::vector<int>& undone = {});  // most: tokens at once; undone: read after them in the same pass and taken back, with logits for the last of t and each of these
+    void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
     std::vector<int> beginning(int effort, const std::string& rules) const;
     std::string opening(const std::tm& day) const;

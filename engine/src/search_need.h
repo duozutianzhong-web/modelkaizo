@@ -16,18 +16,14 @@ public:
     // `work`: a prefix for temporary files.
     void learn(const std::string& file, const std::string& work);
     // `before`: tokens to read first, which are undone too. Very small models cannot tell; then the words of the question decide.
-    // `answer`: what the model said to first(), if that has been read with the question already.
-    bool operator()(State& s, const std::vector<int>& before, const std::string& question, const float* answer = nullptr) { return known_ && able_ ? score(ask(s, before, answer)) > 0 : by_words(question); }
-    std::vector<int> first(const std::vector<int>& before) const;  // the first thing it asks; nothing if the words decide
+    bool operator()(State& s, const std::vector<int>& before, const std::string& question) { return known_ && able_ ? score(ask(s, before)) > 0 : by_words(question); }
     static bool by_words(const std::string& question);
-    std::vector<float> ask(State& s, const std::vector<int>& before, const float* answer = nullptr);  // for each question: how much rather yes than no
+    std::vector<float> ask(State& s, const std::vector<int>& before);  // for each question: how much rather yes than no
     double score(const std::vector<float>& a) const;                   // above 0: search
     bool known() const { return known_; }
 
 private:
     struct Probe { std::vector<int> tokens; int yes, no; };
-    std::vector<int> tokens(const Probe& p, const std::vector<int>& before) const;
-    bool asks(size_t i) const { return !known_ || weight_[i]; }
     Model& m_; const ChatFormat& f_; std::vector<Probe> probes_; std::vector<double> weight_; double limit_ = 0; bool known_ = false, able_ = true;
 };
 
