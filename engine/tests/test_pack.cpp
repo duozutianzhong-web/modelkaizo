@@ -1,0 +1,53 @@
+// Converts small random models. What must never happen: that a file is overwritten which is not a converted model.
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <sstream>
+
+#include "pack.h"
+
+using namespace mk;
+namespace fs = std::filesystem;
+
+static int bad = 0;
+static void check(const std::string& what, bool ok) { if (!ok) { std::printf("%s FAILED\n", what.c_str()); bad++; } }
+template <class F> static void refuses(const std::string& what, const std::string& reason, F&& f) {
+    try { f(); check(what + ": not refused", false); } catch (const std::exception& e) { check(what + ": " + e.what(), std::string(e.what()).find(reason) != std::string::npos); }
+}
+static std::string utf8(const fs::path& p) { auto s = p.u8string(); return std::string(s.begin(), s.end()); }
+static std::string bytes_of(const std::string& p) { std::ifstream f(fs_path(p), std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
+static void put(const std::string& p, const std::string& b) { std::ofstream(fs_path(p), std::ios::binary) << b; }
+
+struct Tensor { std::string name; std::vector<uint64_t> ne; uint32_t type; };
+struct Writer {
+    std::string b; template <class T> void pod(T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
+    void str(const std::string& s) { pod<uint64_t>(s.size()); b += s; }
+    void number(const std::string& k, uint32_t v) { str(k); pod<uint32_t>(4); pod(v); }
+    void text(const std::string& k, const std::string& v) { str(k); pod<uint32_t>(8); str(v); }
+};
+static std::string gguf(const std::vector<Tensor>& ts) {  // with random contents
+    Writer w; w.b = "GGUF"; w.pod<uint32_t>(3); w.pod<uint64_t>(ts.size()); w.pod<uint64_t>(4);
+    w.text("general.architecture", "qwen3"); w.number("qwen3.block_count", 1); w.number("tokenizer.ggml.eos_token_id", 1); w.str("tokenizer.ggml.tokens"); w.pod<uint32_t>(9); w.pod<uint32_t>(8); w.pod<uint64_t>(2); w.str("a"); w.str("b");
+    uint64_t off = 0; GTensor t;
+    for (auto& x : ts) { w.str(x.name); w.pod<uint32_t>((uint32_t)x.ne.size()); for (auto n : x.ne) w.pod(n); w.pod(x.type); w.pod(off); t.ne = x.ne; t.type = x.type; off = align_up(off + t.bytes(), 32); }
+    w.b.resize(align_up(w.b.size(), 32)); static std::mt19937 r(3); const size_t at = w.b.size(); w.b.resize(at + off); for (size_t i = at; i < w.b.size(); i++) w.b[i] = char(r() & 0xBF);  // so that no half float is infinite
+    return w.b;
+}
+
+int main() {
+    const auto dir = fs::temp_directory_path() / ("mk-pack-" + std::to_string(std::random_device()())); fs::create_directories(dir / "sub"); auto in = [&](const char* n) { return utf8(dir / fs_path(n)); };
+    const std::string A = gguf({{"token_embd.weight", {512, 100}, G_Q8_0}, {"output_norm.weight", {512}, G_F32}, {"blk.0.attn_q.weight", {512, 300}, G_Q4_K}}), a = in("a.gguf"), b = in("b.gguf"), out = in("m.mkp"); put(a, A); put(b, A);
+    write_pack({a}, out, 2); const std::string whole = bytes_of(out); check("a model", whole.substr(0, 8) == "MKPACK01"); write_pack({a}, out, 2); check("an older model is replaced", bytes_of(out) == whole);
+    put(out, "MKPART01" + std::string(9999, '\0')); write_pack({a}, out, 2); check("an unfinished model is replaced", bytes_of(out) == whole);
+
+    refuses("wrong order", "not overwritten", [&] { write_pack({out}, a, 2); }); refuses("a missing file", "cannot open", [&] { write_pack({in("none")}, out, 2); });
+    const std::string other[] = {"", "text", std::string(9999, '\0'), A, "MKPACK0"};
+    for (auto& x : other) { put(in("other"), x); refuses("another file", "is not a model file", [&] { write_pack({a}, in("other"), 2); }); check("another file stays", bytes_of(in("other")) == x); }
+    refuses("a folder", "is not a model file", [&] { write_pack({a}, in("sub"), 2); });
+    // The file to convert under another name, even if it looks like a model file.
+    auto itself = [&](const std::string& what, const std::string& to) { refuses(what, "one of the files to convert", [&] { write_pack({a, b}, to, 2); }); check(what + " stays", bytes_of(a) == A && bytes_of(b) == A); };
+    itself("the same name", a); itself("the second file", b); itself("another spelling", in("sub/../b.gguf")); refuses("a model as its own source", "one of the files to convert", [&] { write_pack({out}, out, 2); });
+    std::error_code e; fs::create_symlink(fs_path(b), dir / "link", e); if (!e) itself("a link", in("link")); e.clear(); fs::create_hard_link(fs_path(b), dir / "hard", e); if (!e) itself("a second name", in("hard"));
+    check("the model is as it was", bytes_of(out) == whole); fs::remove_all(dir); std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
+}

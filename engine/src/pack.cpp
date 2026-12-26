@@ -10,7 +10,7 @@
 
 namespace mk {
 namespace {
-constexpr char kMagic[8] = {'M', 'K', 'P', 'A', 'C', 'K', '0', '1'};
+constexpr char kMagic[] = "MKPACK01", kPart[] = "MKPART01";  // the second while it is being written
 
 struct Out {
     std::string b;
@@ -72,8 +72,16 @@ void check_supported(const std::string& arch) {
     throw std::runtime_error("unsupported architecture: " + arch + " (supported: " + all + ")");
 }
 
+// Writing must not cost anybody a file: only a model file, finished or not, is replaced, and never one that is read.
+static void check_target(const std::vector<std::string>& paths, const std::string& out_path) {
+    namespace fs = std::filesystem; const auto to = fs_path(out_path); if (!fs::exists(to)) return;
+    for (auto& p : paths) if (fs::exists(fs_path(p)) && fs::equivalent(to, fs_path(p))) throw std::runtime_error(out_path + " is one of the files to convert, so it is not overwritten: name the new file first");
+    char h[8] = {}; if (fs::is_regular_file(to)) { File f; f.open(out_path); f.read_at(h, std::min<uint64_t>(8, f.size()), 0); }
+    if (std::memcmp(h, kMagic, 8) && std::memcmp(h, kPart, 8)) throw std::runtime_error(out_path + " exists and is not a model file of modelkaizo, so it is not overwritten: choose another name or delete it");
+}
+
 void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads) {
-    Gguf g(paths); PackDir d; ThreadPool pool(threads);
+    check_target(paths, out_path); Gguf g(paths); PackDir d; ThreadPool pool(threads);
     const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
         std::string s = k.substr(arch.size() + 1);
@@ -88,7 +96,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     const int layers = int(d.i("block_count") - d.i("nextn_predict_layers", 0));
     d.ints["layers"] = {layers};
 
-    File out; out.create(out_path); uint64_t pos = kPage;
+    File out; out.create(out_path); out.write_at(kPart, 8, 0); uint64_t pos = kPage;
     std::map<std::string, FmtChoice> chosen;
     auto is_expert = [](const GTensor& t) { return t.name.find("_exps.") != std::string::npos; };  // stored as densely as they come
     auto format_of = [&](const GTensor& t) {  // float matrices become bfloat16 only where that loses nothing
