@@ -22,10 +22,11 @@ WeightStore::WeightStore(const std::string& path, bool native_books, int io_thre
     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
 }
 WeightStore::WeightStore(PackDir d, bool native_books) : dir(std::move(d)), native_books_(native_books), hollow_(true), io_(1, 0) { per_layer_ = (int)dir.i("expert_count", 0); }
-uint64_t WeightStore::mark() const {
+uint64_t WeightStore::mark() {
+    if (mark_) return mark_;
     uint64_t h = 1469598103934665603ull ^ buffered_.size(), page[kPage / 8];  // a look at 64 places will do
     for (uint64_t i = 0; i < 64; i++) { buffered_.read_at(page, kPage, buffered_.size() / kPage * i / 64 * kPage); for (uint64_t x : page) h = (h ^ x) * 1099511628211ull; }
-    return h;
+    return mark_ = h;
 }
 WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 
