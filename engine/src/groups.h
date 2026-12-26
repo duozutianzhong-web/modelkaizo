@@ -2,7 +2,9 @@
 // the matrix's groups as they stand in a model file. No index, little endian. `repack` puts them into a model file.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -34,5 +36,19 @@ inline void put_groups(File& f, uint64_t& at, const std::string& name, int exper
     if (ring_layout(m.fmt)) { std::copy(m.ring->value, m.ring->value + 32, h.table); std::copy(m.ring->step, m.ring->step + 16, h.table + 32); }
     f.write_at(m.data, h.bytes, at + sizeof h); f.write_at(&h, sizeof h, at); at += sizeof h + h.bytes;
 }
+
+// What it takes to read them.
+namespace groups {
+using Table = std::array<float, 48>;
+Table table_of(const GroupHead& h);  // without negative zeros
+bool ring(const GroupHead& h);       // whether the kind has a table of its own
+std::string kind(uint32_t f);        // its name
+struct Places {  // where in the directory a name belongs
+    PackDir& d; int each; std::map<std::string, std::pair<int, int>> parts;  // each: experts of a layer; parts: name -> layer, number of the part
+    explicit Places(PackDir& dir);
+    PackMat* find(const std::string& name);
+};
+std::string fault(const GroupHead& h, const std::string& name, Places& places);  // what is wrong with a head, or nothing
+}  // namespace groups
 
 }  // namespace mk

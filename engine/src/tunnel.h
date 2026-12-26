@@ -8,6 +8,7 @@
 // Besides times and lengths the relay learns one thing, from the path: that a question may lapse when the page has left (/lapse).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -42,6 +43,8 @@ public:
         Gcm box_; uint64_t n_ = 0;
     };
     Tunnel(const Secret& lasting, int64_t now) : lasting_(lasting), known_(public_key(lasting)) { turn(now); }
+    using Key = std::function<std::optional<Secret>()>;
+    explicit Tunnel(Key key) : key_(std::move(key)) { ready(); }  // asked for with every question until it is there: a PC that nobody has made a link to a relay for has none
     std::string address() const { return hex(known_.data(), known_.size()); }  // for the link
     void turn(int64_t now);  // from time to time, so that old keys go even when nobody asks
     // Fills q, and returns what seals the answer. Null: nothing is to be done with it, and `again` is what to say: which keys there are. Throws for
@@ -49,8 +52,10 @@ public:
     std::unique_ptr<Answer> open(const std::string& sealed, int64_t now, std::optional<Question>& q, std::string& again);
 
 private:
+    bool ready();
+    Key key_;
     struct Passing { Secret secret; Point known; int64_t since; std::set<Point> seen; };
-    Secret lasting_; Point known_;
+    Secret lasting_{}; Point known_{};
     std::mutex m_; std::vector<Passing> passing_;  // the newest one first
 };
 

@@ -64,6 +64,8 @@ Hash Sha256::done() {
     add(&one, 1); add(zero, (120 - n_ % 64) % 64); add(end, 8); Hash r; for (int i = 0; i < 8; i++) put32(&r[4 * i], h_[i]);
     return r;
 }
+void Sha256::save(uint8_t* to) const { std::memset(to, 0, kState); std::memcpy(to, &n_, 8); std::memcpy(to + 8, h_, 32); std::memcpy(to + 40, rest_, n_ % 64); }
+void Sha256::load(const uint8_t* from) { std::memcpy(&n_, from, 8); std::memcpy(h_, from + 8, 32); std::memcpy(rest_, from + 40, 64); }
 std::string hex(const void* p, size_t n) { std::string r; for (size_t i = 0; i < n; i++) for (int s : {4, 0}) r += "0123456789abcdef"[((const uint8_t*)p)[i] >> s & 15]; return r; }
 
 namespace {

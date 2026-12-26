@@ -116,7 +116,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 #panel>div{max-width:736px;margin:0 auto;background:var(--field);border:1px solid var(--soft);border-radius:12px;padding:16px 20px 18px;box-shadow:0 8px 28px #0003;max-height:70dvh;overflow:auto}
 #panel h2{font-size:16px;margin:0}#panel h3{font-size:15px;margin:14px 0 0}#panel .switch{padding:0;white-space:normal}#panel p{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}
 #rules{width:100%;resize:vertical;min-height:84px;max-height:40dvh;margin-top:6px;padding:8px 10px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:8px}#rulesay{margin-left:10px;font-size:13px;font-weight:400;color:var(--soft)}
-#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#panel #keys .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button{font-size:14px;white-space:nowrap}
+#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#placeat{overflow-wrap:anywhere;user-select:text}#panel #keys .row,#panel #place .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button,#place button{font-size:14px;white-space:nowrap}
 .fields{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;margin:8px 0 4px;font-size:14px}.fields select,.fields input{width:100%;min-width:0;min-height:38px;padding:4px 10px;background:var(--bg);border:1px solid var(--line);border-radius:7px}
 #panel header{display:flex;justify-content:space-between;align-items:center}
 .slide{display:flex;align-items:center;gap:14px;margin-top:4px}.slide input{flex:1;max-width:320px;min-width:0;height:32px;accent-color:var(--key)}
@@ -180,7 +180,12 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="updating" hidden><h3>更新</h3><p id="updatesay"></p><div class="row" hidden><button type="button" id="updateshow">内容を見て更新する</button></div>
         <h3><label class="switch"><input id="updatecheck" type="checkbox" role="switch" aria-describedby="updatewhy">新しい版を確かめる</label></h3>
         <p id="updatewhy">起動したときと1日に1回、配布元(GitHub)に新しい版があるかを聞きます。会話やこのPCのことは送りません。</p></div>
+      <div id="alone" hidden><h3><label class="switch"><input id="updateauto" type="checkbox" role="switch" aria-describedby="autowhy">自動で更新する</label></h3>
+        <p id="autowhy">新しい版が出たら、押さなくても入れ替えます。返事を書いている間は待ちます。</p></div>
       <details id="news"><summary>更新内容</summary></details>
+      <div id="place"><h3>ディスクの使用量</h3><p id="placeis"></p><p id="placeat" hidden></p>
+        <div class="row"><button type="button" id="placeclear" aria-describedby="placewhy">作り直せるものを消す</button></div><p id="placesay" role="status" hidden></p>
+        <p id="placewhy">消すのは、読み直しを省くための記録と、途中でやめたダウンロードだけです。会話、添付ファイル、モデルは残ります。前の会話を続けるときは、読み直すので最初の返事が遅くなります。</p></div>
     </div></div>
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
     <div id="hint"></div>
@@ -233,7 +238,7 @@ async function enter(code){history.replaceState(null,"",location.pathname);const
 for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
 for(const k of["web","pure","cites"]){const v=store.get(k),b=$(k),set=()=>{if(k=="cites")document.documentElement.classList.toggle("nocite",!b.checked)};if(v)b.checked=v=="on";set();b.onchange=()=>{store.set(k,b.checked?"on":"off");set()}}
 const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
-function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
+function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
 // The rules belong to the server, so that they hold on every device. known: what it has.
 let known="",later=0;async function keepRules(){clearTimeout(later);const text=$("rules").value;if($("rules").readOnly||text==known)return;const old=known;known=text;const r=await post("/api/rules",{text}).catch(()=>null);if(r?.ok)$("rulesay").textContent="保存しました";else{known=old;$("rulesay").textContent="保存できませんでした。つなぎ直しています";later=setTimeout(keepRules,3000)}}
 $("rules").oninput=()=>{$("rulesay").textContent="";clearTimeout(later);later=setTimeout(keepRules,700)};
@@ -241,6 +246,12 @@ $("set").onclick=()=>panel($("panel").hidden);$("shut").onclick=()=>{panel(false
 document.addEventListener("pointerdown",e=>{if(!$("panel").hidden&&!$("panel").contains(e.target)&&e.target!=$("set"))panel(false)});
 
 // The secret in a file, from a file, and as a link for another device.
+// What the disk holds. Where it is comes only to the PC itself.
+const room=b=>b<1e6?Math.ceil(b/1e3)+"KB":b<1e9?(b/1e6).toFixed(b<1e7?1:0)+"MB":(b/1e9).toFixed(1)+"GB";let again=0;
+function holds(p){again=p.again;$("placeis").textContent=[["モデル",p.models],["会話",p.chats],["作り直せるもの",again],["更新用",p.updates]].filter(x=>x[1]).map(([k,b])=>k+" "+room(b)).join("、")||"まだ何もありません。";$("placeat").hidden=!p.places;$("placeat").textContent=p.places?"場所: "+p.places.join("、"):"";$("placeclear").disabled=!again}
+const placesay=x=>{$("placesay").hidden=!x;$("placesay").textContent=x||""},placed=()=>{placesay();return get("/api/place").then(holds,()=>{$("placeis").textContent="調べられませんでした。"})};
+$("placeclear").onclick=async()=>{$("placeclear").disabled=true;const was=again,r=await post("/api/place",{}).catch(()=>null);if(!r?.ok){$("placeclear").disabled=false;return placesay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。")}
+ const p=await r.json();holds(p);placesay(p.later?"いまの返事が終わったら消します。":(was>again?room(was-again)+"を消しました。":"")+(again?"いま開いている会話と、とても長い会話の記録は残しました。":""))};
 const keysay=(...x)=>{$("keysay").hidden=!x.length;$("keysay").replaceChildren(...x)};
 $("keysave").onclick=()=>{const a=el("a"),u=a.href=URL.createObjectURL(new Blob([`modelkaizoの会話の鍵です。これを持つ人は、あなたの会話をすべて読めます。人に渡さないでください。\r\n${secret}\r\n`],{type:"text/plain"}));a.download="modelkaizoの鍵.txt";a.click();setTimeout(()=>URL.revokeObjectURL(u),6e4);keysay("ファイルに保存しました。人に見せないでください。")};
 $("relaywhy").hidden=here;$("keyload").onclick=()=>$("keyfile").click();
@@ -423,7 +434,7 @@ function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&changing;if(
   if(s.version!=mine&&!busy&&!opening&&(wished||document.hidden||!$("text").value&&!attached.length)){location.reload();return true}
   changing=/^(loading|waiting)$/.test(u.step);if(!changing)wished=false;
   const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
-  $("updating").hidden=false;$("updatecheck").checked=u.check;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
+  $("updating").hidden=false;$("updatecheck").checked=u.check;$("alone").hidden=!u.check;$("updateauto").checked=u.auto;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
  const now=JSON.stringify([u.step,u.version,u.done,u.why,lost,!!fresh]);if(now==drawn)return changing;drawn=now;
  const put=(...x)=>{const d=el("div");d.append(...x);b.replaceChildren(d);b.hidden=false},row=(...x)=>{const r=el("div","row");r.append(...x);return r},aside=(x,v)=>button(x,()=>{store.set("aside",v);b.hidden=true;$("text").focus()}),go=x=>button(x,()=>{wished=changing=true;update({install:true})},"yes"),seen=store.get("aside"),p=x=>el("p","",x);
  if(lost)put(el("h2","","新しい版に入れ替えています"),p("モデルを読み直すので、少し時間がかかります。画面は自動で開き直します。このままお待ちください。"));
@@ -435,7 +446,7 @@ function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&changing;if(
  else b.hidden=true;
  return changing}
 $("news").ontoggle=async()=>{const d=$("news");if(!d.open||d.children[1])return;let x;try{x=versions(await allchanges())}catch{x=el("p","","つながりません。少し待ってから、もう一度開いてください。")}if(d.children[1])return;d.append(x);if(x.matches("p"))d.addEventListener("toggle",()=>x.remove(),{once:true});x.scrollIntoView({block:"nearest"})};
-$("updateshow").onclick=()=>{store.set("aside","");drawn="";fresh=null;offer.why="";updates();panel(false);$("update").querySelector("button")?.focus()};$("updatecheck").onchange=()=>update({check:$("updatecheck").checked});
+$("updateshow").onclick=()=>{store.set("aside","");drawn="";fresh=null;offer.why="";updates();panel(false);$("update").querySelector("button")?.focus()};$("updatecheck").onchange=()=>update({check:$("updatecheck").checked});$("updateauto").onchange=()=>update({auto:$("updateauto").checked});
 
 // --- What the model is doing
 let since=0,clock=0;const lasts=t=>{const s=Math.floor(t);return s<60?s+"秒":`${Math.floor(s/60)}分${String(s%60).padStart(2,"0")}秒`},say=(id,x)=>{if($(id).textContent!=x)$(id).textContent=x},secs=()=>say("secs",lasts((Date.now()-since)/1000));

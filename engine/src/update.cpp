@@ -33,7 +33,7 @@ std::string trial(const std::string& key) {
 }
 void step(const char* name) { if (trial("cut") == name) std::_Exit(99); }
 const std::string kList = trial("from") + "/releases", kFiles = trial("from") + "/download/", kProto = "=http";
-const double kPatience = 4;
+const double kPatience = trial("patience").empty() ? 300 : std::atof(trial("patience").c_str());
 #else
 inline void step(const char*) {}
 const std::string kList = "https://api.github.com/repos/duozutianzhong-web/modelkaizo/releases?per_page=30", kFiles = "https://github.com/duozutianzhong-web/modelkaizo/releases/download/", kProto = "=https";
@@ -50,7 +50,7 @@ struct Failed : std::runtime_error { using std::runtime_error::runtime_error; };
 
 struct {
     std::mutex m; std::condition_variable wake; std::shared_mutex asking;  // m guards what follows
-    bool kept = false, page = false, wanted = false, check = true;
+    bool kept = false, page = false, wanted = false, check = true, by_itself = false;
     std::string step = "none", why, last; double done = 0; std::optional<Release> next; int64_t due = 0;  // last: the version it changed to, or tried to; due: when to look again
     int port = 0; std::function<bool()> idle;
 } s;
@@ -62,10 +62,10 @@ std::string read(const std::string& path) { File f; f.open(path); std::string r(
 void write(const std::string& path, const std::string& text) { File f; f.create(path); f.write_at(text.data(), text.size(), 0); f.sync(); }
 
 void load() {
-    std::ifstream f(folder() / "settings"); for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
+    std::ifstream f(folder() / "settings"); for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line == "auto=on") s.by_itself = true; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
 }
 void save() {  // m is held
-    const std::string to = utf8(folder() / "settings"); try { write(to + ".new", std::string("check=") + (s.check ? "on" : "off") + "\nlast=" + s.last + "\n"); replace_file(to + ".new", to); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    const std::string to = utf8(folder() / "settings"); try { write(to + ".new", std::string("check=") + (s.check ? "on" : "off") + "\nauto=" + (s.by_itself ? "on" : "off") + "\nlast=" + s.last + "\n"); replace_file(to + ".new", to); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 }
 
 // Sends nothing but the question itself. curl's exit code, or -1: there is no curl.
@@ -80,11 +80,13 @@ std::vector<std::string> lines(const std::string& text) {  // the points of a li
     }
     return r;
 }
+void wish() { if (s.step == "offered") { s.wanted = true; s.step = "loading"; s.done = 0; s.why.clear(); } }  // m is held
+void wish_itself() { if (s.by_itself && s.next && s.next->version != s.last) wish(); }                    // but not again what has failed
 bool look() {  // false: no network, or not now
     std::string got; if (fetch(kList, got)) return false;
     try {
         auto next = newest(Json::parse(got), version(), kArchive); std::lock_guard<std::mutex> l(s.m);
-        if (s.check && s.step != "loading" && s.step != "waiting") { s.step = next ? "offered" : "none"; s.next = std::move(next); }
+        if (s.check && s.step != "loading" && s.step != "waiting") { s.step = next ? "offered" : "none"; s.next = std::move(next); wish_itself(); }
         return true;
     } catch (const std::exception&) { return false; }
 }
@@ -167,8 +169,8 @@ void exchange() {
 }
 // Also where the file `to` is this very program, which Windows lets have another name, but not go.
 void put(const std::string& from, const std::string& to) {
-    try { replace_file(from, to, 0); } catch (const std::exception&) {
-        std::error_code ec; if (!fs::exists(fs_path(from), ec)) throw;
+    std::error_code ec; const bool taken = fs::exists(fs_path(to), ec); try { replace_file(from, to, taken ? 0 : 100); } catch (const std::exception&) {
+        if (!taken || !fs::exists(fs_path(from), ec)) throw;
         const std::string gone = named("gone-"); replace_file(to, gone); try { replace_file(from, to); } catch (const std::exception&) { replace_file(gone, to); throw; }
     }
 }
@@ -212,6 +214,7 @@ std::optional<int> keep(const std::vector<std::string>& args) {
     if (!numbers(version())) return {};
     const std::string me = program_file(), ready = utf8(folder() / "ready"); std::error_code ec; fs::create_directories(folder(), ec); if (!ec && !claim_folder(utf8(folder()))) return {};  // where nothing can be written it is still told that there is a new version
     for (const char* x : {"part-", "new-", "gone-"}) drop(named(x));
+    drop(utf8(folder() / "settings.new"));
     std::vector<std::string> given(args.begin() + 1, args.end()), more; if (given.empty()) given = {"start"};
     given.push_back("--kept=" + this_process());
     for (bool fresh = fs::exists(fs_path(named("old-")), ec);;) {  // fresh: the one before is still there, as nobody has seen yet whether this one answers
@@ -244,7 +247,7 @@ bool page_is_open() { return s.page; }
 
 std::optional<Json> state() {
     if (!s.kept) return {};
-    std::lock_guard<std::mutex> l(s.m); Json j = Json::object({{"step", s.step}, {"check", s.check}}); if (!s.why.empty()) j.set("why", s.why);
+    std::lock_guard<std::mutex> l(s.m); Json j = Json::object({{"step", s.step}, {"check", s.check}, {"auto", s.by_itself}}); if (!s.why.empty()) j.set("why", s.why);
     if (s.next) { j.set("version", s.next->version); j.set("changes", s.next->changes); }
     if (s.step == "loading") j.set("done", s.done);
     return j;
@@ -252,7 +255,8 @@ std::optional<Json> state() {
 void change(const Json& wish) {
     std::lock_guard<std::mutex> l(s.m); if (!s.kept) return;
     if (const Json* on = wish.find("check"); on && on->type == Json::Bool) { s.check = on->b; if (!s.check && s.step == "offered") { s.step = "none"; s.next.reset(); s.why.clear(); } s.due = 0; save(); }
-    if (const Json* now = wish.find("install"); now && now->b && s.step == "offered") { s.wanted = true; s.step = "loading"; s.done = 0; s.why.clear(); }
+    if (const Json* on = wish.find("auto"); on && on->type == Json::Bool) { s.by_itself = on->b; save(); wish_itself(); }
+    if (const Json* now = wish.find("install"); now && now->b) update::wish();
     s.wake.notify_all();
 }
 std::shared_lock<std::shared_mutex> question() { return std::shared_lock<std::shared_mutex>(s.asking); }

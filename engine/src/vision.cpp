@@ -158,10 +158,13 @@ private:
     void read_f32(const std::string& name, uint8_t* raw, float* to) const { const GTensor& t = g_.get(name); read(name, raw); const size_t n = t.bytes() / t.row_bytes(); for (size_t i = 0; i < n; i++) dequant_row(t.type, raw + i * t.row_bytes(), to + i * t.ne[0], (int)t.ne[0]); }
     void fetch(int l, const Places& at) const { for (int i = 0; i < 4; i++) read("v.blk." + std::to_string(l) + "." + kParts[i] + ".weight", at.raw[l % 2][i]); }
     void turned(const std::string& name, const uint8_t* raw, float* panels, Matrix& m) const {
-        const GTensor& t = g_.get(name + ".weight"); m.in = (int)t.ne[0]; m.out = (int)t.rows(); m.width = even(m.out, 16); m.panels = panels; std::fill_n(panels, size_t(m.in) * m.width, 0.0f); m.bias = g_.read_f32(g_.get(name + ".bias")); m.bias.resize(m.width);
+        const GTensor& t = g_.get(name + ".weight"); m.in = (int)t.ne[0]; m.out = (int)t.rows(); m.width = even(m.out, 16); m.panels = panels; m.bias = g_.read_f32(g_.get(name + ".bias")); m.bias.resize(m.width);
         pool_.dynamic((m.out + K.panel - 1) / K.panel, 1, [&](int a, int e) {
-            std::vector<float> row(m.in); for (int p = a; p < e; p++) { const int c = p * K.panel, w = std::min(K.panel, m.width - c); float* to = &m.panels[size_t(c) * m.in];
-                for (int j = 0; j < w && c + j < m.out; j++) { dequant_row(t.type, raw + (c + j) * t.row_bytes(), row.data(), m.in); for (int i = 0; i < m.in; i++) to[size_t(i) * w + j] = row[i]; } }
+            std::vector<float> rows(size_t(m.in) * 8); for (int p = a; p < e; p++) { const int c = p * K.panel, w = std::min(K.panel, m.width - c);
+                for (int j = 0; j < w; j += 8) {  // eight outputs at a time, in squares that stay in the nearest cache
+                    for (int k = 0; k < 8; k++) { float* y = &rows[size_t(k) * m.in]; const int o = c + j + k; const uint8_t* b = raw + std::min(o, m.out - 1) * t.row_bytes(); if (o >= m.out) std::fill_n(y, m.in, 0.0f); else if (t.type == G_F16) K.widen(b, y, m.in); else dequant_row(t.type, b, y, m.in); }
+                    float* to = panels + size_t(c) * m.in + j; for (int g = 0; g < m.in; g += 8) for (int i = g; i < g + 8; i++) for (int k = 0; k < 8; k++) to[size_t(i) * w + k] = rows[size_t(k) * m.in + i];
+                } }
         });
     }
     Matrix whole(const std::string& name, float* panels, uint8_t* raw) const { Matrix m; read(name + ".weight", raw); turned(name, raw, panels, m); return m; }

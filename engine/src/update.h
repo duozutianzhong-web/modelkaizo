@@ -41,8 +41,8 @@ void begin(const std::map<std::string, std::string>& options);
 void asking();                                                  // a person, and that can take time
 void serving(int port, const std::function<bool()>& idle);      // the chat answers; idle: nothing is being written
 bool page_is_open();
-std::optional<Json> state();                                    // {step: none|offered|loading|waiting, check} and version, changes, done, why
-void change(const Json& wish);                                  // {install: true} or {check: true|false}
+std::optional<Json> state();                                    // {step: none|offered|loading|waiting, check, auto} and version, changes, done, why
+void change(const Json& wish);                                  // {install: true}, {check: true|false} or {auto: true|false}
 std::shared_lock<std::shared_mutex> question();                 // to be held while a question is put: after the last look whether anything is being written, there must come none
 
 }  // namespace mk::update

@@ -75,7 +75,7 @@ Json check_model(const std::vector<std::string>& files, uint64_t ram) {
     if (!known) return done();
 
     // What the computation needs: the model is opened with weights that are all zero.
-    const auto open = [&](uint64_t budget, int64_t context) { Options o; o.hollow = d; o.threads = 1; o.ram = budget; o.context = context; return open_model(o); };
+    const auto open = [&](uint64_t budget, int64_t context, bool draft = true) { Options o; o.hollow = d; o.draft = draft; o.threads = 1; o.ram = budget; o.context = context; return open_model(o); };
     double once = 0; int64_t least = 0; const int layers = (int)d->i("layers"), used = (int)d->i("expert_used_count", 0);
     for (auto& [n, m] : d->mats) if (n.rfind("blk.", 0) != 0 || std::atoi(n.c_str() + 4) < layers) once += m.bytes;
     double experts = 0, of_experts = 0; for (size_t l = 0; l < d->experts.size(); l++) if (d->experts[l].part[0].nc) { of_experts += double(d->expert_size((int)l)) * d->i("expert_count"); if ((int)l < layers) experts += double(d->expert_size((int)l)) * used; }
@@ -83,7 +83,9 @@ Json check_model(const std::vector<std::string>& files, uint64_t ram) {
     if (const GTensor* t = g->find("per_layer_token_embd.weight"); t && d->ngram.rows) disk += d->ngram_file.empty() ? double(t->bytes()) : double(g->files[t->file]->size());  // the whole file is read where it is
     r.set("disk", disk); r.set("bytes_always", once); r.set("bytes_experts", experts);
     try {
-        const auto m = open(uint64_t(1) << 50, 4096); least = (int64_t)m->need().least; r.set("ram_least", least); r.set("ram_whole", (int64_t)m->need().whole);
+        const auto m = open(uint64_t(1) << 50, 4096); least = (int64_t)m->need().least;
+        try { const uint64_t few = open(uint64_t(1) << 50, 4096, false)->need().least; open(few, 4096); least = (int64_t)few; } catch (const std::exception&) {}  // some do without guesses when RAM is short
+        r.set("ram_least", least); r.set("ram_whole", (int64_t)m->need().whole);
         std::vector<std::string> left; for (auto& n : held) if (!m->ws->asked(n) && n.rfind("rope_factors_", 0) != 0) left.push_back(shown(pattern(n)));
         for (auto& [n, t] : g->tensors) if (!held.count(n) && n != "token_embd.weight" && n != "per_layer_token_embd.weight" && n.rfind("rope_factors_", 0) != 0 && (n.rfind("blk.", 0) != 0 || std::atoi(n.c_str() + 4) < layers) && n.find(".ffn_gate_up_exps.weight") == std::string::npos && !std::count_if(std::begin(kExpertParts), std::end(kExpertParts), [&](const char* p) { return n.find(std::string(".") + p + ".weight") != std::string::npos; })) left.push_back(shown(pattern(n)));
         std::sort(left.begin(), left.end()); left.erase(std::unique(left.begin(), left.end()), left.end());

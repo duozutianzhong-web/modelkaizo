@@ -23,6 +23,7 @@
 #include "json.h"
 #include "model.h"
 #include "notes.h"
+#include "places.h"
 #include "search_need.h"
 #include "turn_log.h"
 #include "web_search.h"
@@ -79,10 +80,14 @@ public:
     // empty. What lies in `dir` is only read; another program may be using it.
     struct Copied { int chats = 0; std::vector<std::string> unread; };
     static Copied copy_plain(const std::string& dir, const Secret& who, const std::string& to);
+    // What the disk holds: {models, chats, again, updates} in bytes, see places::Taken, and with here also {places}. all: not only of him.
+    Json taken(const Secret& who, bool all, bool here) const;
+    bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     const Activity& activity() const { return doing_; }
+    double clean_every = 86400;  // seconds
     void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
-    struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; };
+    struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; };  // of: the one of several persons or things that this search is for
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
@@ -113,9 +118,14 @@ private:
     void move_file(const Room& from, const Room& to, const std::string& id) const;  // with what the model has seen of it
     void move_seen(const Room& from, const Room& to, const std::string& id) const;
     std::string read_text(const Room& r) const;  // chat.json as it is
-    std::string create(const Owner& who, std::string id);
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);
+    std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's
+    void clean(bool alone);                            // removes what nothing needs any more, see places.h
+    void daily() { if (!*claim_) { claim_.reset(); claim_ = std::make_unique<Claim>(dir_); } if (*claim_) clean(false); else cleaned_ = now_s(); }
+    std::string start_name(const std::vector<int>& known, const Room& kept) const;
+    Room his_starts(const Owner& who) const { return {home(who), Vault(who.secret, ".start")}; }
+    void clear_starts(const Room& kept, const std::string& rules);  // whoever holds queue_, or the working thread
     void settle(const std::string& home) const;  // finishes what a stop of adopt() has left; whoever holds queue_, or is alone
     std::shared_ptr<Answer> find(const Owner& who, const std::string& id) const;
     void line_up() const;                                // tells the questions that wait how many are before them
@@ -150,7 +160,7 @@ private:
 
     Model& m_;
     Activity doing_;
-    std::string dir_;
+    std::string dir_; places::Bin bin_; std::unique_ptr<Claim> claim_; double cleaned_ = 0;  // claim_: false if another program is at work in dir_
     mutable std::mutex queue_, files_, adopting_;  // files_: held for a moment while chat.json is read or replaced
     std::condition_variable more_, stored_; bool end_ = false;
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_

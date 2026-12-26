@@ -155,6 +155,19 @@ ms of a pass of 3 tokens on PC a, AVX2 / AVX-512. PC b takes about 1.7 times as 
 Download 70 GB in pieces (30 min at 40 MB/s, a sixth each: minutes, if the hub does not slow us down). Calibration: 512,000 words layer by layer, about 1 h on six. Search with 8-16 states and error feedback: well under 1 h. Disk: a layer (1.8 GB) at a time plus 9-12 GB of result. Together **an estimated 3-6 h of machine time**, after the encoder, two kernels per instruction set and the pack kind are written. Training or distillation on top: not without GPU.
 
 
+## Made from the original: first results
+`engine/make/run.sh FIRST LAST` makes all experts of these layers, gate and up in R3, down in R4. Output of whole experts against the original's, squared and relative, on 36,900 words of other documents than the 200,000 that the search has seen [M]:
+
+| layer | today | ours | mean / median of the ratios | experts farther than today's | MB of the layer, today / ours |
+|---|---|---|---|---|---|
+| 5 (first settings of the feedback) | .0423 | .0199 | .47 / .45 | 4 of 256 | 321 / 345 |
+| 20 | .0447 | .0280 | .63 / .63 | none | 350 / 345 |
+| 20, R3 in all parts | .0447 | .0422 | .95 / .96 | 65 of 256 | 350 / 312 |
+
+- So this mixture is nearer to the original, not smaller. R3 in all parts (3.1 bits, `KINDS=333`) is smaller and as near as today's on average, a quarter of the experts farther (worst 1.39). After 50,000 words 24 experts of layers 5, 20 and 37 had .91 of today's error with it, layer 20 alone 1.08.
+- Feedback must not trust the words seen too much: with a light hand on 14,000 words it made new text worse than no feedback. How much is now chosen for each expert on words held back.
+- Fixed matrices, R3 with feedback against without: .15 to .75, mostly about .5; all of them still far from today's 5.6 to 8.5 bits.
+
 ## Sources
 - Original: Qwen/Qwen4-35B-A3B on Hugging Face, 113.65 GB bf16, 41 GB of it the n-gram table; readable in ranges, about 40 MB/s, few connections.
 - Our model = original + the public rank-2 LoRA (69 MB) in SC117/Qwen4-35B-A3B-abliterated-UD-GGUF; other tiers of the same repository hold the same tensors in other kinds.

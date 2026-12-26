@@ -83,13 +83,17 @@ std::string Tunnel::Answer::data(const std::string& d) {
     constexpr size_t most = 1 << 16; std::string r; for (size_t i = 0; i < d.size(); i += most) r += frame(1, d.data() + i, std::min(most, d.size() - i)); return r;
 }
 
+bool Tunnel::ready() {
+    std::lock_guard<std::mutex> l(m_); if (!key_) return true;
+    const auto k = key_(); if (k) { lasting_ = *k; known_ = public_key(*k); key_ = nullptr; } return !!k;
+}
 void Tunnel::turn(int64_t now) {
     std::lock_guard<std::mutex> l(m_); std::erase_if(passing_, [&](auto& p) { return now - p.since >= 2 * kTurn || now < p.since; });
     if (!passing_.empty() && now - passing_[0].since < kTurn && passing_[0].seen.size() < kMost) return;
     Passing p{}; random_bytes(p.secret.b, sizeof p.secret.b); p.known = public_key(p.secret); p.since = now; passing_.insert(passing_.begin(), std::move(p)); if (passing_.size() > 2) passing_.resize(2);
 }
 std::unique_ptr<Tunnel::Answer> Tunnel::open(const std::string& sealed, int64_t now, std::optional<Question>& q, std::string& again) {
-    const auto wrong = [] { return std::runtime_error("cannot be opened"); }; q.reset(); again.clear();
+    const auto wrong = [] { return std::runtime_error("cannot be opened"); }; q.reset(); again.clear(); if (!ready()) throw wrong();
     std::string s; if (!from_base64(sealed, s) || (s.size() != 32 && s.size() < 64 + Gcm::kTag)) throw wrong();
     Point browser; std::memcpy(browser.data(), s.data(), 32); turn(now); Secret passing{}; std::string keys; bool found = false, first = true;
     { std::lock_guard<std::mutex> l(m_); keys = hex(passing_[0].known.data(), 32); for (const Passing& p : passing_) if (s.size() > 32 && !std::memcmp(p.known.data(), s.data() + 32, 32)) { passing = p.secret; found = true; } }
