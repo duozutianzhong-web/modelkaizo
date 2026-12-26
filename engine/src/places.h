@@ -35,7 +35,8 @@ namespace mk::places {
 
 using Time = std::filesystem::file_time_type;
 constexpr const char* kStart = ".start-";
-bool missing(const std::filesystem::path& p);  // false, too, if the system cannot tell
+bool missing(const std::filesystem::path& p);  // false, too, if the system cannot tell. Only what is missing for certain may be made anew
+void remove_files(const std::string& folder);    // those of a conversation; what somebody else has put there stays, and the folder then, too
 bool is_id(const std::string& name);     // of a conversation or a file
 bool is_owner(const std::string& name);  // the folder of a person, see owner_id()
 inline double day() { const char* s = std::getenv("MK_DAY"); return s && *s ? std::atof(s) : 86400; }  // seconds from one clean-up to the next. Tests make it shorter
@@ -50,7 +51,8 @@ std::string temp();                               // creates it
 bool inside(const std::string& path);             // the one folder
 bool writable(const std::string& folder);
 std::string existing(const std::string& folder);  // or what it would be created in
-std::map<std::string, std::string> settings();    // what the file says; paths in it are complete
+std::map<std::string, std::string> settings();    // what the file says; paths in it are complete. An error if it is there and cannot be read
+std::string settings_text();
 void keep_settings(const std::string& text);
 void take_over();                                 // the settings from data().old
 // Where the conversations are: where some lie already, else in the one folder. They are never moved: an older version, too, must find them again.

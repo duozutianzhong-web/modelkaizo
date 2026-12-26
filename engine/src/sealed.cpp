@@ -14,9 +14,11 @@ struct Nonce { uint8_t b[Gcm::kNonce] = {}; Nonce(uint64_t number, bool last) { 
 std::string Vault::label(const std::string& file) const { return std::to_string(chat.size()) + ":" + chat + "/" + file; }
 
 SealedOut::SealedOut(const std::string& path, const Vault& v) : path_(path), label_(label_of(path, v)), buf_(kPiece + Gcm::kTag) {
-    uint8_t h[kHead]; std::memcpy(h, kMark, 8); random_bytes(h + 8, 32); gcm_ = gcm_for(v, h + 8); f_.create(path + ".tmp"); f_.write_at(h, kHead, 0); at_ = kHead;
+    uint8_t h[kHead]; std::memcpy(h, kMark, 8); random_bytes(h + 8, 32); gcm_ = gcm_for(v, h + 8); f_.create(path + ".tmp"); at_ = kHead;
+    try { f_.write_at(h, kHead, 0); } catch (...) { drop(); throw; }
 }
-SealedOut::~SealedOut() { wipe(buf_.data(), buf_.size()); if (f_.is_open()) { f_.close(); std::error_code ec; std::filesystem::remove(fs_path(path_ + ".tmp"), ec); } }
+SealedOut::~SealedOut() { wipe(buf_.data(), buf_.size()); if (!whole_) drop(); }
+void SealedOut::drop() { f_.close(); std::error_code ec; std::filesystem::remove(fs_path(path_ + ".tmp"), ec); }
 void SealedOut::piece(bool last) {
     gcm_->seal(Nonce(number_++, last).b, label_.data(), label_.size(), buf_.data(), used_, buf_.data(), &buf_[used_]);
     f_.write_at(buf_.data(), used_ + Gcm::kTag, at_); at_ += used_ + Gcm::kTag; used_ = 0;
@@ -24,7 +26,7 @@ void SealedOut::piece(bool last) {
 void SealedOut::put(const void* p, size_t n) {
     for (auto* b = (const uint8_t*)p; n;) { if (used_ == kPiece) piece(false); const size_t k = std::min(n, kPiece - used_); std::memcpy(&buf_[used_], b, k); used_ += k; b += k; n -= k; }
 }
-void SealedOut::done(bool safe) { piece(true); if (safe) f_.sync(); f_.close(); if (safe) replace_file(path_ + ".tmp", path_); else std::filesystem::rename(fs_path(path_ + ".tmp"), fs_path(path_)); }
+void SealedOut::done(bool safe) { piece(true); if (safe) f_.sync(); f_.close(); if (safe) replace_file(path_ + ".tmp", path_); else std::filesystem::rename(fs_path(path_ + ".tmp"), fs_path(path_)); whole_ = true; }
 
 SealedIn::SealedIn(const std::string& path, const Vault& v) : path_(path), label_(label_of(path, v)) {
     f_.open(path); const uint64_t n = f_.size(), whole = kPiece + Gcm::kTag; uint8_t h[kHead]; if (n < kHead + Gcm::kTag) throw Locked(path);

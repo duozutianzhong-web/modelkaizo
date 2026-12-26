@@ -53,8 +53,14 @@ fs::path said(const char* name) {  // by the system, in a variable
 }
 bool within(const fs::path& p, const fs::path& in) { std::error_code a, b; const auto r = fs::weakly_canonical(p, a).lexically_relative(fs::weakly_canonical(in, b)); return !a && !b && !r.empty() && *r.begin() != ".."; }
 bool there(const fs::path& p) { std::error_code ec; return fs::exists(p, ec); }
-std::string text_of(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
-void write_whole(const std::string& path, const std::string& text) { { File f; f.create(path + ".tmp"); f.write_at(text.data(), text.size(), 0); f.sync(); } replace_file(path + ".tmp", path); }
+std::string text_of(const fs::path& p) {  // empty if there is none; an error if it cannot be read, as whoever takes that for none writes over it
+    if (missing(p)) return "";
+    try { File f; f.open(utf8(p)); std::string s((size_t)f.size(), 0); if (!s.empty()) f.read_at(s.data(), s.size(), 0); return s; }
+    catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); throw std::runtime_error("ファイルを読めません: " + utf8(p) + "\nほかのアプリが開いているときは、閉じてからもう一度お試しください。"); }
+}
+void write_whole(const std::string& path, const std::string& text) {
+    try { { File f; f.create(path + ".tmp"); f.write_at(text.data(), text.size(), 0); f.sync(); } replace_file(path + ".tmp", path); } catch (...) { drop(fs_path(path + ".tmp")); throw; }
+}
 bool has_start(const fs::path& p) { return there(p / "start.sh") || there(p / "start.bat"); }
 fs::path beside() { return fs_path(program_file()).parent_path(); }
 fs::path program() {  // the folder it was unpacked into, or built in
@@ -76,7 +82,8 @@ std::string unfit(const fs::path& d) {
     return "";
 }
 bool has_chats(const fs::path& d) {
-    for (auto& e : list(d)) if (e.name == ".rules") return true; else if (e.folder && is_id(e.name)) {
+    bool whole = true; const auto all = list(d, &whole); if (!whole && !missing(d)) throw std::runtime_error("会話のフォルダを読めません: " + utf8(d));  // else new ones would begin elsewhere
+    for (auto& e : all) if (e.name == ".rules") return true; else if (e.folder && is_id(e.name)) {
         if (there(e.path / "chat.json")) return true;
         if (is_owner(e.name)) for (auto& x : list(e.path)) if (x.name == ".rules" || x.name == ".notes" || (x.folder && is_id(x.name) && there(x.path / "chat.json"))) return true;
     }
@@ -102,7 +109,7 @@ std::vector<fs::path> loaded(const Json& j, const std::string& needed) {  // wha
     for (auto& e : list(at)) if (!e.folder && of_making(e.name, j.str("model"))) r.push_back(e.path);
     return r;
 }
-Json unfinished() { try { const Json j = Json::parse(text_of(fs_path(downloads()))); if (j.type == Json::Array) return j; } catch (const std::exception&) {} return Json::array(); }
+Json unfinished() { const std::string s = text_of(fs_path(downloads())); try { const Json j = Json::parse(s); if (j.type == Json::Array) return j; } catch (const std::exception&) {} return Json::array(); }
 }  // namespace
 
 const Data& data(const std::string& asked) {
@@ -112,8 +119,9 @@ const Data& data(const std::string& asked) {
         if (no.empty() && has_settings(at)) return Data{utf8(at), "", ""};
         if (no.empty() && !has_start(at)) no = "プログラムが専用のフォルダに入っていないため";
         if (!own.empty() && has_settings(own)) return Data{utf8(own), no, ""};
-        if (has_settings(here) && unfit(here).empty()) return Data{utf8(here), "", ""};
-        const bool stay = no.empty() || own.empty(); Data r{utf8(stay ? at : own), stay ? "" : no, ""}; for (auto& x : {at, here}) if (r.old.empty() && has_settings(x)) r.old = utf8(x);
+        const auto other = [&] { try { return has_settings(here); } catch (const std::exception&) { return false; } }();  // it can be anybody's
+        if (other && unfit(here).empty()) return Data{utf8(here), "", ""};
+        const bool stay = no.empty() || own.empty(); Data r{utf8(stay ? at : own), stay ? "" : no, ""}; if (has_settings(at)) r.old = utf8(at); else if (other) r.old = utf8(here);
         return r;
     }();
     return d;
@@ -128,6 +136,7 @@ std::map<std::string, std::string> settings() {
     std::map<std::string, std::string> r; std::stringstream s(text_of(fs_path(settings_file()))); for (std::string l; std::getline(s, l);) if (const auto [k, v] = setting(l, fs_path(data().folder)); !k.empty()) r[k] = v;
     return r;
 }
+std::string settings_text() { return text_of(fs_path(settings_file())); }
 void keep_settings(const std::string& text) { write_whole(settings_file(), text); }
 void take_over() {
     const std::string& old = data().old; if (old.empty() || there(fs_path(settings_file()))) return;
@@ -214,6 +223,7 @@ void Bin::empty() {
     try { thread_ = std::thread([this] { std::error_code ec; for (auto& e : list(fs_path(at_))) fs::remove_all(e.path, ec); std::lock_guard<std::mutex> l(m_); drop(fs_path(at_)); }); } catch (const std::system_error&) {}  // another time
 }
 
+void remove_files(const std::string& folder) { for (auto& e : list(fs_path(folder))) if (!e.folder && of_files(e.name)) drop(e.path); drop(fs_path(folder)); }
 void clean_waiting(const std::string& files, bool alone) {
     for (auto& e : list(fs_path(files))) if (!e.folder && of_files(e.name) && (older(e.path, kWaiting) || (e.name.ends_with(".tmp") && (alone || older(e.path, kWriting))) || (alone && lost(e)))) drop(e.path);
     if (alone) drop(fs_path(files));
@@ -250,8 +260,8 @@ void clean_models(const std::string& folder) {
     for (auto& e : list(fs_path(folder))) if (!e.folder) {
         std::string n = e.name; std::error_code ec; const uint64_t size = fs::file_size(e.path, ec); if (ec) continue;
         if (of_making(n)) {  // with a plan it can go on
-            const std::string model = utf8(e.path.parent_path() / fs_path(n.substr(0, n.rfind(".mkp.") + 4))); const fs::path part = fs_path(model + ".part"), plan = fs_path(model + ".part.plan"); const auto old = [](const fs::path& p) { return !there(p) || older(p, kLoading); };
-            if ((e.path == part || e.path == plan) && there(plan) && !there(fs_path(model)) ? old(part) && old(plan) : older(e.path, kWriting)) drop(e.path);
+            const std::string model = utf8(e.path.parent_path() / fs_path(n.substr(0, n.rfind(".mkp.") + 4))); const fs::path part = fs_path(model + ".part"), plan = fs_path(model + ".part.plan"); const auto old = [](const fs::path& p) { return missing(p) || older(p, kLoading); };
+            if ((e.path == part || e.path == plan) && !missing(plan) && !there(fs_path(model)) ? old(part) && old(plan) : older(e.path, kWriting)) drop(e.path);
         }
         else if (n == "size-test" && (!size || size == uint64_t(5) << 30)) drop(e.path);  // versions before this one found out with it whether large files can lie here
         else if (cut(n, ".part") && older(e.path, kLoading) && std::any_of(kQwen4.files.begin(), kQwen4.files.end(), [&](auto& f) { return f.path.ends_with("/" + n); })) drop(e.path);

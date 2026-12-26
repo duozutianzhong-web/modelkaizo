@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <sstream>
 #include <vector>
 
 #include "door.h"
@@ -146,12 +146,12 @@ std::string chats_to_open(const std::string& model, const std::map<std::string, 
     return i->second;
 }
 
-void remember(const std::string& model, const std::string& chats) {
+void remember(const std::string& model, const std::string& chats) try {
     const auto o = places::settings(); const auto k = o.find("model"); const bool add = !chats.empty() && !o.count("dir"); const std::string m = utf8(fs::absolute(fs_path(model)).lexically_normal()); if (k != o.end() && k->second == m && !add) return;
-    std::string kept, line; for (std::ifstream f(fs_path(places::settings_file())); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line.rfind("model=", 0) != 0) kept += line + "\n"; }
+    std::string kept, line; for (std::istringstream f(places::settings_text()); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line.rfind("model=", 0) != 0) kept += line + "\n"; }
     if (kept.empty()) kept = "# modelkaizoの設定です。このファイルを消すと、次に開いたときにモデルを選び直せます。\n# 使うRAMの上限(GB)を決めるときは、次の行の先頭の # を消して、数字を書き換えてください。\n#ram=5\n";
     if (add) kept += "dir=" + chats + "\n";
     kept += "model=" + (places::inside(m) ? utf8(fs_path(m).lexically_relative(fs_path(places::data().folder))) : m) + "\n";  // so that the folder can be moved with all that is in it
-    try { places::keep_settings(kept); } catch (const std::exception&) { std::printf("設定を保存できませんでした。次に開いたときも、同じことを聞きます。\n"); }
-}
+    places::keep_settings(kept);
+} catch (const std::exception&) { std::printf("設定を保存できませんでした。次に開いたときも、同じことを聞きます。\n"); }
 }  // namespace mk
