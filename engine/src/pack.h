@@ -31,6 +31,7 @@ struct PackDir {
     std::string ngram_file;            // file holding the n-gram table, next to the pack
     std::map<std::string, std::string> texts;  // architecture, chat template and other settings that are not numbers
     std::vector<float> token_scores;
+    std::vector<RingTable> rings;  // from the vector ring.tables, 48 numbers each: 32 values, 16 steps. A matrix in R2, R3 or R4 has the number of its table in `lut`
     int64_t i(const std::string& k) const;
     int64_t i(const std::string& k, int64_t otherwise) const { auto it = ints.find(k); return it == ints.end() || it->second.empty() ? otherwise : it->second[0]; }
     double r(const std::string& k, double otherwise) const { auto it = reals.find(k); return it == reals.end() ? otherwise : it->second; }
@@ -90,6 +91,7 @@ void on_all(ThreadPool& pool, int n, int grain, const std::function<void(int, in
 
 PackDir plan_pack(const Gguf& g);  // the directory that the model file would get; float32 matrices may turn out smaller
 PackDir read_pack_dir(const File& f);
+std::string pack_dir_bytes(const PackDir& d);  // as it stands in the file
 uint64_t digest(const void* p, uint64_t n);  // the checksum that model files have, of anything
 uint64_t pack_mark(const File& f);  // tells this model from others, even if their files are of the same size
 

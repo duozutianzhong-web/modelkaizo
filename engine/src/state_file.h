@@ -3,13 +3,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
-#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "kernels.h"
-#include "platform.h"
+#include "sealed.h"
 
 namespace mk {
 
@@ -43,37 +42,30 @@ private:
     void next(uint64_t x) { sum = (sum ^ x) * 0x9e3779b97f4a7c15ull; sum ^= sum >> 32; }
 };
 struct StateOut : StateSum {
-    File f; uint64_t at = 0; std::vector<uint8_t> buf; std::string path;
-    explicit StateOut(const std::string& p) : path(p) { f.create(p + ".tmp"); }
-    ~StateOut() { if (f.is_open()) { f.close(); std::error_code ec; std::filesystem::remove(fs_path(path + ".tmp"), ec); } }  // it failed
+    SealedOut f;
+    StateOut(const std::string& path, const Vault& v) : f(path, v) {}
     void raw(const void* p, size_t n) { add(p, n); put(p, n); }
-    void put(const void* p, size_t n) { auto* b = (const uint8_t*)p; buf.insert(buf.end(), b, b + n); if (buf.size() > (size_t(4) << 20)) flush(); }
-    void flush() { if (!buf.empty()) f.write_at(buf.data(), buf.size(), at); at += buf.size(); buf.clear(); }
+    void put(const void* p, size_t n) { f.put(p, n); }
     template <class T> void one(const T& v) { raw(&v, sizeof v); }
     template <class T> void same(const T& v) { one(v); }  // what StateIn reads with the same call
     template <class T> void vec(const std::vector<T>& v) { one<uint64_t>(v.size()); raw(v.data(), v.size() * sizeof(T)); }
     void floats(const float* p, size_t n) { add(p, n * 4); PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { z.pack(p); put(&z, z.size()); } put(p, n * 4); }
     bool whole(const float*, size_t, bool) { return false; }  // see StateIn
-    void done() { put(&sum, sizeof sum); flush(); f.sync(); f.close(); replace_file(path + ".tmp", path); }
+    void done() { put(&sum, sizeof sum); f.done(); }
 };
 struct StateIn : StateSum {
-    File f; uint64_t at = 0; std::vector<uint8_t> buf; size_t used = 0, older = 0;  // older: the number that begins and ends a file of the older form, in which nothing is packed or left out; 0: this is not one
+    SealedIn f; uint64_t older = 0;  // older: the number that begins and ends a file of the older form, in which nothing is packed or left out; 0: this is not one
     // The number a file begins with tells its form, the next one the model: mark, or before that the size of its file.
-    StateIn(const std::string& p, uint64_t magic, uint64_t mark, uint64_t older_magic, uint64_t size) {
-        f.open(p); const uint64_t m = one<uint64_t>(), w = one<uint64_t>(); if (m == older_magic) older = m;
+    StateIn(const std::string& p, const Vault& v, uint64_t magic, uint64_t mark, uint64_t older_magic, uint64_t size) : f(p, v) {
+        const uint64_t m = one<uint64_t>(), w = one<uint64_t>(); if (m == older_magic) older = m;
         if (older ? w != size : m != magic || w != mark) throw std::runtime_error("the conversation was saved with a different model or version");
     }
     void raw(void* p, size_t n) { get(p, n); add(p, n); }
-    void get(void* p, size_t n) {
-        for (auto* d = (uint8_t*)p; n;) {
-            if (used == buf.size()) { buf.resize((size_t)std::min<uint64_t>(size_t(4) << 20, f.size() - at)); if (buf.empty()) throw std::runtime_error("saved conversation is damaged"); f.read_at(buf.data(), buf.size(), at); at += buf.size(); used = 0; }
-            const size_t k = std::min(n, buf.size() - used); std::memcpy(d, &buf[used], k); d += k; n -= k; used += k;
-        }
-    }
+    void get(void* p, size_t n) { f.get(p, n); }
     template <class T> T one() { T v; raw(&v, sizeof v); return v; }
     template <class T> void same(T& v) { v = one<T>(); }
     template <class T> void vec(std::vector<T>& v) { vec(v, one<uint64_t>()); }
-    template <class T> void vec(std::vector<T>& v, uint64_t n) { if (n > f.size() / sizeof(T)) throw std::runtime_error("saved conversation is damaged"); v.resize(n); raw(v.data(), n * sizeof(T)); }
+    template <class T> void vec(std::vector<T>& v, uint64_t n) { if (n > f.left() / sizeof(T)) throw std::runtime_error("saved conversation is damaged"); v.resize(n); raw(v.data(), n * sizeof(T)); }
     void floats(float* p, size_t n) {
         if (older) return raw(p, n * 4);
         float* const to = p; const size_t all = n; PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { get(&z, offsetof(PackedFloats, rare)); if (z.more > z.kCount) throw std::runtime_error("saved conversation is damaged"); get(z.rare, z.more); z.unpack(p); } get(p, n * 4); add(to, all * 4);

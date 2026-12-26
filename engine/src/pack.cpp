@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -49,8 +50,9 @@ struct In {
     template <class T> T pod() { need(sizeof(T)); T v; std::memcpy(&v, b.data() + p, sizeof v); p += sizeof v; return v; }
     std::string str() { auto n = pod<uint64_t>(); need(n); std::string s = b.substr(p, n); p += n; return s; }
 };
+}  // namespace
 
-std::string save(const PackDir& d) {
+std::string pack_dir_bytes(const PackDir& d) {
     Out o;
     o.pod<uint64_t>(d.ints.size()); for (auto& [k, v] : d.ints) { o.str(k); o.pod<uint64_t>(v.size()); for (auto x : v) o.pod(x); }
     o.pod<uint64_t>(d.reals.size()); for (auto& [k, v] : d.reals) { o.str(k); o.pod(v); }
@@ -64,7 +66,6 @@ std::string save(const PackDir& d) {
     o.pod<uint64_t>(d.token_scores.size()); for (float x : d.token_scores) o.pod(x);
     return o.b;
 }
-}  // namespace
 
 int64_t PackDir::i(const std::string& k) const {
     auto it = ints.find(k); if (it == ints.end() || it->second.empty()) throw std::runtime_error("model file lacks " + k); return it->second[0];
@@ -88,9 +89,10 @@ void PackDir::check_experts(int l, int dim, int ff) const {
 // Everything that is read later on must lie inside the file and have the size its shape says.
 static void check_places(const PackDir& d, uint64_t end) {
     auto fits = [&](uint64_t off, uint64_t bytes) { return off <= end && bytes <= end - off; };
+    const auto rings = d.vecs.find("ring.tables"); const uint64_t tables = rings == d.vecs.end() || rings->second.n % 48 ? 0 : rings->second.n / 48;
     auto sound = [&](const PackMat& m) {
         const bool floats = m.fmt == Fmt::BF || m.fmt == Fmt::FF; constexpr int kMost = 1 << 28;
-        return m.fmt <= Fmt::Y3 && m.fmt != Fmt::T6 && m.lut < 4 && m.nc > m.pad && m.nc <= kMost && (floats || m.nc % kSuper == 0) && m.rows > 0 && m.rows <= kMost && m.nr == (int)align_up(m.rows, kRows) && m.bytes == qmat_bytes(m.fmt, m.rows, m.nc);
+        return m.fmt <= Fmt::R4 && m.fmt != Fmt::T6 && m.lut < (ring_layout(m.fmt) ? tables : 4) && m.nc > m.pad && m.nc <= kMost && (floats || m.nc % kSuper == 0) && m.rows > 0 && m.rows <= kMost && m.nr == (int)align_up(m.rows, kRows) && m.bytes == qmat_bytes(m.fmt, m.rows, m.nc);
     };
     auto table = [&](const PackRows& t) { const auto k = gtype_info(t.type); return t.dim > 0 && t.dim % k.block == 0 && t.row_bytes == uint64_t(t.dim / k.block) * k.bytes && t.rows > 0 && t.rows <= ~uint64_t(0) / t.row_bytes; };
     bool ok = d.i("layers") > 0 && d.i("layers") <= 4096 && table(d.embed) && fits(d.embed.off, d.embed.rows * d.embed.row_bytes) && (d.ngram_file.empty() && !d.ngram.dim ? true : table(d.ngram) && (!d.ngram_file.empty() || fits(d.ngram.off, d.ngram.rows * d.ngram.row_bytes)));
@@ -102,6 +104,16 @@ static void check_places(const PackDir& d, uint64_t end) {
         ok = ok && at <= end && fits(E.off, d.expert_size((int)l) * each);
     }
     if (!ok) throw std::runtime_error("damaged model file");
+}
+
+static void read_rings(PackDir& d, const File& f) {
+    const auto it = d.vecs.find("ring.tables"); if (it == d.vecs.end()) return;
+    std::vector<float> x(it->second.n); f.read_at(x.data(), x.size() * 4, it->second.off); bool ok = !x.empty() && x.size() % 48 == 0; d.rings.resize(x.size() / 48);
+    for (size_t t = 0; t < d.rings.size(); t++) {
+        const float* v = &x[t * 48]; for (int i = 0; i < 32; i++) { ok = ok && v[i] >= -127 && v[i] <= 127 && std::fmod(std::fabs(v[i]), 2.f) == 1; d.rings[t].value[i] = ok ? int8_t(v[i]) : 1; }
+        for (int i = 0; i < 16; i++) { ok = ok && v[32 + i] >= 0 && std::isfinite(v[32 + i]); d.rings[t].step[i] = v[32 + i]; }
+    }
+    if (!ok) throw std::runtime_error("damaged model file: ring.tables");
 }
 
 PackDir read_pack_dir(const File& f) {
@@ -118,10 +130,10 @@ PackDir read_pack_dir(const File& f) {
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.vecs[k] = r.pod<PackVec>(); }
     for (auto n = r.pod<uint64_t>(); n--;) d.experts.push_back(r.pod<PackExperts>());
     d.expert_bytes = r.pod<uint64_t>(); d.embed = r.pod<PackRows>(); d.ngram = r.pod<PackRows>(); d.ngram_file = r.str();
-    if (r.p == b.size()) { d.texts["architecture"] = "qwen4exp"; check_places(d, h.dir); return d; }  // the first version knew only one kind of model
+    if (r.p == b.size()) { d.texts["architecture"] = "qwen4exp"; check_places(d, h.dir); read_rings(d, f); return d; }  // the first version knew only one kind of model
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.texts[k] = r.str(); }
     for (auto n = r.pod<uint64_t>(); n--;) d.token_scores.push_back(r.pod<float>());
-    check_places(d, h.dir); return d;
+    check_places(d, h.dir); read_rings(d, f); return d;
 }
 
 // Kinds of models the engine can run; the check comes first because packing takes a while.
@@ -161,7 +173,7 @@ uint64_t PackLayout::settle() {
     move(dir.embed.off); if (dir.ngram_file.empty()) move(dir.ngram.off);
     end = align_up(end + more, kPage); return more;
 }
-uint64_t PackLayout::size() const { return end + save(dir).size(); }
+uint64_t PackLayout::size() const { return end + pack_dir_bytes(dir).size(); }
 
 bool exact16(uint32_t type, const uint8_t* p, uint64_t bytes) {
     if (type == G_BF16) return true;
@@ -244,7 +256,7 @@ PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fi
 
 // The end of the work: directory, checksums, and once all of that is on the disk the header, so an interrupted run is never mistaken for a model.
 static void complete(File& out, const PackLayout& L, const std::filesystem::path& part, const std::filesystem::path& to) {
-    const std::string dir = save(L.dir); struct { Head h; char zeros[kPage - sizeof(Head)]; } first{}; Head& h = first.h; std::memcpy(h.magic, kMagic, 8); h.dir = L.end; h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = L.pieces.size();
+    const std::string dir = pack_dir_bytes(L.dir); struct { Head h; char zeros[kPage - sizeof(Head)]; } first{}; Head& h = first.h; std::memcpy(h.magic, kMagic, 8); h.dir = L.end; h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = L.pieces.size();
     out.write_at(dir.data(), dir.size(), h.dir); out.write_at(L.pieces.data(), h.pieces * sizeof(Sum), kPage); out.sync();
     out.write_at(&first, kPage, 0); out.sync(); out.close();
     std::error_code no; std::filesystem::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + utf8(to) + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
@@ -307,7 +319,7 @@ static Slot last_slot(const File& f) {
 }
 std::string PackWriter::kept(const std::string& out_path) { try { File f; f.open(out_path + ".part"); const Slot s = last_slot(f); return {s.note, s.bytes}; } catch (const std::exception&) { return ""; } }
 PackWriter::PackWriter(const std::string& out_path, PackLayout layout, uint64_t source) : L(std::move(layout)), to_(utf8(target(out_path))) {
-    const std::string part = to_ + ".part"; check_target({}, out_path); check_target({}, part); const std::string dir = save(L.dir); whose_ = checksum(dir.data(), dir.size()) ^ source;
+    const std::string part = to_ + ".part"; check_target({}, out_path); check_target({}, part); const std::string dir = pack_dir_bytes(L.dir); whose_ = checksum(dir.data(), dir.size()) ^ source;
     if (std::filesystem::exists(fs_path(part))) { out_.open_rw(part); if (const Slot s = last_slot(out_); s.turn && s.whose == whose_) { turn_ = s.turn; note_.assign(s.note, s.bytes); return; } }
     out_.create(part); const std::vector<uint8_t> none(kPage); out_.write_at(none.data(), kPage, 0); out_.write_at(kPart, 8, 0); keep("");
 }

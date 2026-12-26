@@ -11,19 +11,20 @@ struct TransformerState : State {
     std::vector<int64_t> ring;
     std::vector<DeltaState> lin;   // of the layers that are delta nets
     std::vector<Recent> conv;      // of the layers that are short convolutions
-    File file; int64_t stored = 0, slots = 0;  // the same on disk, one record per token, in a ring of `slots`; tokens before `stored` are there
+    File file; std::unique_ptr<Units> units; int64_t stored = 0, slots = 0;  // the same on disk, one record per token, in a ring of `slots`; tokens before `stored` are there
 };
 
 class Transformer : public Model {
 public:
     explicit Transformer(const Options& o);
     static const std::vector<std::string>& architectures();
-    std::unique_ptr<State> new_state(const std::string& kv_path) override;
+    std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) override;
+    std::vector<Memory> memory_files() const override { if (!record_) return {}; return {{".kv", (size_t)record_}}; }
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
     void accept(State& s, int n) override;
-    void save(State& s, const std::string& file) override;
-    void load(State& s, const std::string& file) override;
+    void save(State& s, const std::string& file, const Vault& v) override;
+    void load(State& s, const std::string& file, const Vault& v) override;
 
 protected:
     Transformer(const Options& o, std::nullptr_t) : Model(o) {}  // for models that share only the attention memory

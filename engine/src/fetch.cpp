@@ -9,10 +9,10 @@
 #include <random>
 #include <thread>
 
+#include "crypt.h"
 #include "hub.h"
 #include "pack.h"
 #include "platform.h"
-#include "sha256.h"
 #include "threadpool.h"
 
 namespace fs = std::filesystem;
@@ -43,8 +43,10 @@ struct Plan {
     }
 };
 struct Place { uint64_t file = 0, off = 0; Sha256 sum; };  // all before it is in the model
-Place place_in(const std::string& note) { Place p; if (note.size() == sizeof p) std::memcpy(static_cast<void*>(&p), note.data(), sizeof p); return p; }
+std::string note_of(const Place& p) { uint8_t b[16 + Sha256::kState]; std::memcpy(b, &p.file, 8); std::memcpy(b + 8, &p.off, 8); p.sum.save(b + 16); return {reinterpret_cast<const char*>(b), sizeof b}; }
+Place place_in(const std::string& note) { Place p; if (const auto* b = reinterpret_cast<const uint8_t*>(note.data()); note.size() == 16 + Sha256::kState) { std::memcpy(&p.file, b, 8); std::memcpy(&p.off, b + 8, 8); p.sum.load(b + 16); } return p; }
 
+std::string hash(Sha256 s) { const Hash h = s.done(); return hex(h.data(), h.size()); }
 uint64_t source_of(const Source& s) { std::string t = s.repo; for (auto& f : s.files) t += "\n" + f.path + "\n" + std::to_string(f.size) + "\n" + (f.sha256.empty() ? s.commit : f.sha256); return digest(t.data(), t.size()); }
 std::string out_of(const Source& s, const std::string& folder) { return utf8(fs_path(folder) / fs_path(s.name() + ".mkp")); }
 uint64_t on_disk(const std::string& path) { return std::max(size_of(path), size_of(path + ".part")); }
@@ -58,10 +60,12 @@ struct Fetcher {
     const Source& s; const std::string &folder; const Tell& tell; const std::string out, plan_path; const uint64_t all, piece; const size_t n;
     std::string way; Plan plan; std::vector<WebFile> files; std::vector<bool> twice; size_t apart; bool sure = false, parsing = true; double told = 0;  // apart: the file with the table that stays outside the model
     Fetcher(const Source& source, const std::string& dir, const Tell& t, uint64_t one) : s(source), folder(dir), tell(t), out(out_of(source, dir)), plan_path(out + ".part.plan"), all(source.bytes()), piece(one), n(source.files.size()), twice(n), apart(n) {
-        // A program that was killed may have left loaders that still write for a moment, so every run has names of its own.
-        const std::string mine = utf8(fs_path(out).filename()) + ".piece-"; std::error_code no; std::vector<fs::path> old; for (auto& e : fs::directory_iterator(fs_path(dir), no)) if (utf8(e.path().filename()).rfind(mine, 0) == 0) old.push_back(e.path());
+        sweep(); way = out + ".piece-" + std::to_string(std::random_device()()) + "-";
+    }
+    // A program that was killed may have left loaders that still write for a moment, so every run has names of its own.
+    void sweep() const {
+        const std::string mine = utf8(fs_path(out).filename()) + ".piece-"; std::error_code no; std::vector<fs::path> old; for (auto& e : fs::directory_iterator(fs_path(folder), no)) if (utf8(e.path().filename()).rfind(mine, 0) == 0) old.push_back(e.path());
         for (auto& p : old) fs::remove(p, no);
-        way = out + ".piece-" + std::to_string(std::random_device()()) + "-";
     }
     void begin_anew() { remove(out + ".part"); remove(plan_path); }
     std::string local(size_t i) const { return in_folder(folder, s.files[i]); }
@@ -106,7 +110,7 @@ struct Fetcher {
     }
     static bool whole(const std::string& path) { try { File f; f.open(path); read_pack_dir(f); return true; } catch (const std::exception&) { return false; } }
     void clean() {
-        remove(plan_path); std::string table; { File f; f.open(out); table = read_pack_dir(f).ngram_file; }
+        sweep(); remove(plan_path); std::string table; { File f; f.open(out); table = read_pack_dir(f).ngram_file; }
         for (size_t i = 0; i < n; i++) if (utf8(fs_path(local(i)).filename()) != table) { remove(local(i)); remove(local(i) + ".part"); }
     }
 
@@ -140,14 +144,14 @@ struct Fetcher {
                 struct Join { std::thread& t; ~Join() { if (t.joinable()) t.join(); } } join{sum};
                 on_all(pool, (int)parts.size(), 1, [&](int x, int y) { for (; x < y; x++) put(w, *parts[x].k, data.data() + (parts[x].from - a), parts[x].from - from(*parts[x].k), parts[x].n); });
                 if (sum.joinable()) sum.join();
-                const bool last = b == f.size; if (last && !f.sha256.empty() && at.sum.hex() != f.sha256) throw Damaged{r.file};
+                const bool last = b == f.size; if (last && !f.sha256.empty() && hash(at.sum) != f.sha256) throw Damaged{r.file};
                 if (last) at = {r.file + 1, 0, {}}; else at.off = b;
-                w.keep({reinterpret_cast<const char*>(&at), sizeof at}); if (last && r.file != apart) { remove(local(r.file)); remove(local(r.file) + ".part"); }
+                w.keep(note_of(at)); if (last && r.file != apart) { remove(local(r.file)); remove(local(r.file) + ".part"); }
             }, [&](Progress::Step step, uint64_t done, double rate) { tell({step, loaded + done, all, rate}); });
             return;
         } catch (const Damaged& d) {
-            remove(local(d.file)); remove(local(d.file) + ".part"); if (twice[d.file]) { begin_anew(); throw Stopped("届いたファイルが、配布元が示すものと2回とも違っていました。使わずに消しました。時間をおいて、もう一度試してください。"); }
-            twice[d.file] = true; at = {d.file, 0, {}}; w.keep({reinterpret_cast<const char*>(&at), sizeof at}); tell({Progress::Broken, 0, all, 0});
+            remove(local(d.file)); remove(local(d.file) + ".part"); if (twice[d.file]) throw;
+            twice[d.file] = true; at = {d.file, 0, {}}; w.keep(note_of(at)); tell({Progress::Broken, 0, all, 0});
         }
     }
     // Bytes of a tensor, from byte `at` of what is taken from it.
@@ -173,6 +177,7 @@ std::string fetch(const Source& s, const std::string& folder, const Tell& tell, 
     for (int again = 0;; again++) try { return f.run(); }
     catch (const NotExact&) { f.sure = true; f.begin_anew(); }
     catch (const WebChanged&) { f.begin_anew(); if (again == 2) throw; tell({Progress::Changed, 0, f.all, 0}); }
+    catch (const Damaged&) { f.begin_anew(); throw Stopped("届いたファイルが、配布元が示すものと2回とも違っていました。使わずに消しました。時間をおいて、もう一度試してください。"); }
     catch (const WebWhole&) { if (const Place p = place_in(PackWriter::kept(out)); p.file || p.off) throw; break; }  // what has been loaded was loaded in parts, so this passes
     f.begin_anew(); check_space(folder, s.bytes() + s.packed + kSpare - loaded_before(s, folder)); return convert(download(s, folder, tell), true, tell);
 }

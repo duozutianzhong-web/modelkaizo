@@ -148,6 +148,31 @@ What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sig
 | Fewer threads than cores on a free machine | 13.3 / 14.0 instead of 13.5 / 13.1 tok/s [M]; helps beside other programs (9.4 to 11.9) and is built in | - |
 | Results in blocks, gather, unaligned tables | [?] | - |
 
+### Attention index
+
+Each token scores every block of 4 tokens (128 + 4 bytes a block, 4 query heads) and looks at the best 512. What that costs, ms of the whole pass, at 5 GB with 4 threads, room for 1,048,576 tokens (98,000 and 1,000,000 stretched with noisy copies) [M: 80 passes of one token, 40 of three]:
+
+| tokens in memory | 8,000 | 98,000 | 1,000,000 |
+|---|---|---|---|
+| AVX2, 1 token | 0.8 of 94 | 3.3 of 102 | 14.5 of 121 |
+| AVX-512, 1 token | 0.7 of 85 | 3.1 of 95 | 13.0 of 111 |
+| AVX2, 3 tokens | 1.8 of 170 | 8.4 of 195 | 36.6 of 235 |
+| AVX-512, 3 tokens | 1.5 of 156 | 7.5 of 176 | 26.6 of 201 |
+
+The idea: a safe upper bound of each block's score, so that only blocks that can still be among the best 512 are read, with exactly the same choice. Share of the index bytes read, bounds included, 1 / 3 tokens in the pass, real text of 60,000 to 80,000 tokens, AVX-512, one run AVX2 [R]:
+
+| Idea | Number that closed it | To open it again |
+|---|---|---|
+| High 4 bits and the length of the rest first, then the rest | .67-.70 / .73-.76 | under .40 on real text of a million tokens; not possible here, .545 are always read |
+| High 3 bits, then the 4th, then the rest | .65-.70 / .74-.78; with the best cells instead of high bits .64-.65 / .72-.73; more directions of the rest stored gain nothing | the same; .424 are always read |
+| The first 32-96 of 128 values and the length of the rest | .98-1.03 / 1.00-1.03; the best directions stored besides 1.05-1.29 / 1.15-1.37 | - |
+| Groups of 4 / 16 / 64 neighbours, centre and radius | 1.24-1.26 / 1.06 / 1.02: almost no group can be left out | under .40 on real text of a million tokens |
+| The same with blocks sorted by likeness (2-means or nearest first) once per 4,096 blocks, groups of 16 / 64 | 1.06 / 1.02 of the sorted blocks: the radius is still .56-.66 of a key's length (up to .70 in a second run), by neighbours .60-.78. Per 16,384 blocks: not measured on real text, which was too short | the same |
+
+- Knowing the final limit beforehand or taking it from the best bounds first makes a difference of at most .004: the bounds are too wide, not the limit too low.
+- At .40 a million tokens would save at most about 8 of 111-121 ms per pass of one token [C].
+- `tools/index_bounds.cpp` measures all this, except for best cells and the first values, on a real conversation and prints only figures. Real text of a million tokens is still missing; keys of stretched conversations are noisy copies and say nothing about it.
+
 ### More tokens kept per pass
 
 | Idea | Number that closed it | To open it again |

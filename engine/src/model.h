@@ -64,14 +64,16 @@ struct Timing { double draft = 0, attn = 0, index = 0, linear = 0, moe = 0, mix 
 class Model {
 public:
     virtual ~Model() = default;
-    virtual std::unique_ptr<State> new_state(const std::string& kv_path = "") = 0;
+    virtual std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) = 0;  // kv_path: a prefix for the files of its attention memory, which only v opens
+    std::unique_ptr<State> new_state() { return new_state("", Vault()); }  // leaves nothing on disk
+    virtual std::vector<Memory> memory_files() const = 0;  // what new_state() adds to the prefix
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
     virtual void forward(State& s, const int* tokens, int n, float* logits, int n_logits) = 0;
     // Keeps the first n tokens of the latest forward(); the rest are undone.
     virtual void accept(State& s, int n) = 0;
-    virtual void save(State& s, const std::string& file) = 0;
-    virtual void load(State& s, const std::string& file) = 0;  // s: fresh from new_state() with the same files
+    virtual void save(State& s, const std::string& file, const Vault& v) = 0;
+    virtual void load(State& s, const std::string& file, const Vault& v) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
     virtual int sees() const { return 0; }  // length of the vectors it can read in place of the tokens of a picture; 0: none
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).

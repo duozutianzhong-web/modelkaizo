@@ -28,7 +28,11 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
         const uint64_t most = (opt.ram ? opt.ram : total_ram_bytes()) / 16; opt.context = d.i("context_length", 1048576); while (opt.context > 32768 && block_bytes(attn_layers_) > most) opt.context = (opt.context + 1) / 2;
         opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4));
     }
-    check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
+    const auto open = [&] { check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_); };
+    try { open(); } catch (const std::exception&) {  // guesses only save time: with too little RAM for the look-ahead layer as well, the model does without it
+        if (!ahead_ || need().least <= opt.ram) throw;
+        ahead_ = false; linear_.pop_back(); attn_layers_--; open();
+    }
     for (int l = 0; l < layers_ + ahead_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer L{};
         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); }; auto V = [&](const std::string& n) { return ws->vec(b + n); };
@@ -76,8 +80,8 @@ void Glm5::check_shapes() const {
 }
 
 uint64_t Glm5::state_bytes() const { return block_bytes(attn_layers_) + uint64_t(lin_layers_) * heads_ * lin_dim_ * 4 * (2 * lin_dim_ + 6 * kGroup + 3 * (3 + kUndo)); }
-std::unique_ptr<State> Glm5::new_state(const std::string& kv_path) {
-    auto s = std::make_unique<Glm5State>(); init_blocks(*s, attn_layers_, kv_path); const size_t W = size_t(heads_) * lin_dim_ * 4;
+std::unique_ptr<State> Glm5::new_state(const std::string& kv_path, const Vault& v) {
+    auto s = std::make_unique<Glm5State>(); init_blocks(*s, attn_layers_, kv_path, v); const size_t W = size_t(heads_) * lin_dim_ * 4;
     for (int l = 0; l < lin_layers_; l++) {
         Glm5State::Linear x; for (auto& S : x.S) { S.reset(W * lin_dim_); touch(S); } x.conv.reset(size_t(3 + kUndo) * 3 * W);
         for (Buffer* b : {&x.k, &x.decay, &x.delta}) b->reset(W * 2 * kGroup);
@@ -303,17 +307,17 @@ bool Glm5::guess(State& base, int i, int token, Guess& g) {
     K.rms_norm(res.data(), ahead_norm_, D, eps_, s.guessed.data()); quick_head(s.guessed.data(), 32, g); return true;
 }
 
-void Glm5::save(State& base, const std::string& file) {
+void Glm5::save(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Glm5State&>(base); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const size_t W = size_t(heads_) * lin_dim_; StateOut o(file); o.one(kMagic); o.one<uint64_t>(ws->mark()); o.one<uint32_t>((uint32_t)s.attn.size()); save_slots(o, s);
+    const size_t W = size_t(heads_) * lin_dim_; StateOut o(file, v); o.one(kMagic); o.one<uint64_t>(ws->mark()); o.one<uint32_t>((uint32_t)s.attn.size()); save_slots(o, s);
     for (auto& l : s.lin) { settle(l, 0, s.len()); o.floats(l.S[l.cur].as<float>(), W * lin_dim_); o.one(l.base); o.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(o, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) save_tail(o, s, l);
     o.one<uint8_t>(s.ready); if (s.ready) o.floats(s.h.as<float>(), dim_);
     s.kv->sync(); o.done();
 }
-void Glm5::load(State& base, const std::string& file) {
+void Glm5::load(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_;
-    StateIn i(file, kMagic, ws->mark(), kOlder, ws->file().size()); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
+    StateIn i(file, v, kMagic, ws->mark(), kOlder, ws->file().size()); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
     for (auto& l : s.lin) { i.floats(l.S[0].as<float>(), W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(i, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
