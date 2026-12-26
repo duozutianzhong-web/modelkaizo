@@ -29,7 +29,7 @@ void Qwen4::ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float
     float *res = scratch(S_ARES, size_t(std::min(n, kChunk)) * W), *cur = scratch(S_GUESS, size_t(kChunk) * c.dim);
     for (int a = 0; a < n; a += kChunk) {
         const int m = std::min(kChunk, n - a); ahead_input(tokens + a, m, [&](int t) { return a + t ? all + size_t(a + t - 1) * W : before; }, res);
-        mix(L_[il].attn_mix, res, m, cur, nullptr); quantize_all(cur, c.dim, m, c.dim, S_Q); remember(s, il, P + a, m, at.data(), fresh);
+        mix(L_[il].attn_mix, res, m, cur, nullptr); remember(s, il, P + a, cur, m, at.data(), fresh);
     }
     A.held = std::min(n, kUndo + 1); std::memcpy(A.h.as<float>() + W, all + size_t(n - A.held) * W, size_t(A.held) * W * 4);
 }
@@ -41,17 +41,15 @@ bool Qwen4::guess(State& base, int i, int token, Guess& g) {
     const int D = c.dim, H = c.heads, G = c.kv_heads, hd = c.head_dim, xh = c.ix_heads, xd = c.ix_dim; const int64_t P = s.mem_len + i;
     std::vector<float> cur(D), y(D), inj(c.streams), q(size_t(H) * 2 * hd), k(size_t(G) * hd), v(size_t(G) * hd), iq(size_t(xh) * xd), o(size_t(H) * hd); float* res = A.res.as<float>();
     ahead_input(&token, 1, [&](int) { return i ? res : A.h.as<float>(); }, res);
-    mix(L.attn_mix, res, 1, cur.data(), inj.data()); quantize_all(cur.data(), D, 1, D, S_Q);
-    mm_ready(L.q, qin_.data(), 1, q.data(), q.size()); mm_ready(L.k, qin_.data(), 1, k.data(), k.size()); mm_ready(L.v, qin_.data(), 1, v.data(), v.size()); mm_ready(L.ixq, qin_.data(), 1, iq.data(), iq.size());
+    mix(L.attn_mix, res, 1, cur.data(), inj.data()); { const Inputs in = places(cur.data(), D, 1, D, 0, S_Q); pool.steps(nullptr, filling(in), products(in, Product{&L.q, q.data(), q.size()}, Product{&L.k, k.data(), k.size()}, Product{&L.v, v.data(), v.size()}, Product{&L.ixq, iq.data(), iq.size()})); }
     // Keys and values of guesses stay in a buffer of their own, laid out like the stored blocks.
     int8_t* d = (int8_t*)A.kv.p + size_t(i / 4) * KvStore::kBlock; uint16_t* sc = A.scale + i / 4 * 16; const int r = i & 3; alignas(64) float nk[256];
     for (int j = 0; j < G; j++) { K.rms_norm(&k[size_t(j) * hd], L.kn, hd, c.eps, nk); sc[r * 2 + j] = quantize8(nk, hd, d + (r * 2 + j) * 256); sc[8 + r * 2 + j] = quantize8(&v[size_t(j) * hd], hd, d + 2048 + (r * 2 + j) * 256); }
-    std::vector<int8_t> qi; std::vector<float> qs, qh(size_t(H) * hd); index_queries(iq.data(), L, P, 1, qi, qs); query(L, P, q.data(), qh.data());
+    std::vector<int8_t> qi(iq.size()); std::vector<float> qs(xh), qh(size_t(H) * hd); index_query(iq.data(), L, P, qi.data(), qs.data()); query(L, P, q.data(), qh.data());
     gather_guess(s, al, i, qi.data(), qs.data(), A.kv.p, A.scale, looker(qh.data(), o.data()));
     for (int h = 0; h < H; h++) K.sigmoid_mul(&o[size_t(h) * hd], &q[size_t(2 * h + 1) * hd], hd);
-    mm(L.o, o.data(), o.size(), 1, y.data(), D); add_streams(res, y.data(), inj.data(), 1);
-    mix(L.ffn_mix, res, 1, cur.data(), inj.data()); moe(rule_, L.moe, il, cur.data(), 1, y.data()); add_streams(res, y.data(), inj.data(), 1);
-    mix(ahead_mix_, res, 1, cur.data(), nullptr); quick_head(cur.data(), 32, g); return true;
+    std::vector<float> to(c.streams); mm(L.o, o.data(), o.size(), 1, y.data(), D); mix(L.ffn_mix, res, 1, cur.data(), to.data(), nullptr, {y.data(), inj.data()});
+    moe(rule_, L.moe, il, cur.data(), 1, y.data()); mix(ahead_mix_, res, 1, cur.data(), nullptr, nullptr, {y.data(), to.data()}); quick_head(cur.data(), 32, g); return true;
 }
 
 }  // namespace mk

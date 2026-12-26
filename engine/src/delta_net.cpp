@@ -58,7 +58,7 @@ void Transformer::delta_net(const DeltaRule& r, const DeltaLayer& L, DeltaState&
         }
     } });
     const size_t per = align_up((size_t(all) + 2 * n + 5 * kGroup) * d + align_up(size_t(all) * D, 16) + n, 16); float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
-    pool.run([&](int th) {
+    pool.share([&](int th) {
         float *db = tb + per * th, *vb = db + size_t(all) * d, *ob = vb + size_t(n) * d, *tmp = ob + size_t(n) * d, *eb = tmp + size_t(5) * kGroup * d, *beta = eb + align_up(size_t(all) * D, 16);
         for (int h; (h = next.fetch_add(1)) < vh;) {
             const int k = r.grouped ? h / (vh / kh) : h % kh; const float *kr = kb + size_t(k) * all * d, *old_k = s.k.as<float>() + k * two * d; float *old_d = s.delta.as<float>() + h * two * d, *old_e = s.decay.as<float>() + h * two * D;
@@ -113,7 +113,7 @@ void Transformer::mamba(TransformerState& st, int il, int64_t P, const float* x,
         for (int i = 0; i <= in; i++) { float sum[16] = {}; for (int j = 0; j < dk; j += 16) for (int l = 0; l < 16; l++) sum[l] += q[j + l] * k[size_t(i) * dk + j + l]; to[i] = 0; for (float v : sum) to[i] += v; }
     } });
     const size_t per = align_up(size_t(all) * (d + 1) + dk + 32, 16); float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
-    pool.run([&](int th) {
+    pool.share([&](int th) {
         float *db = tb + per * th, *eb = db + size_t(all) * d, *ask = db + align_up(size_t(all) * (d + 1), 16);
         for (int h; (h = next.fetch_add(1)) < H;) {
             const int g = h / (H / G); const float *kr = kb + size_t(g) * all * dk, *old_k = s.k.as<float>() + g * two * dk; float *old_d = s.delta.as<float>() + h * two * d, *old_e = s.decay.as<float>() + h * two;

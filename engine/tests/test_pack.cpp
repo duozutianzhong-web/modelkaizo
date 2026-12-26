@@ -73,10 +73,11 @@ int main() {
         put(one, gguf(ts, false, 2)); refuses("a missing part", "s-00002-of-00002.gguf is not there", [&] { write_pack({one}, to, 2); });
         put(other, gguf(table, false, 2)); refuses("a part as target", "one of the files to convert", [&] { write_pack({one}, other, 2); }); write_pack({one, other}, to, 2); const std::string both = bytes_of(to); File f; f.open(to); const PackDir d = read_pack_dir(f); check("both parts are read", d.ngram_file == "s-00002-of-00002.gguf" && d.ngram.rows == 50 && d.embed.rows == 100); f.close();
         for (auto& p : {one, other}) { fs::remove(fs_path(to)); write_pack({p}, to, 2); check("one part is enough", bytes_of(to) == both); }
+        fs::rename(fs_path(other), fs_path(in("table.gguf"))); refuses("a part under another name", "is not there", [&] { write_pack({one}, to, 2); }); write_pack({one, in("table.gguf")}, to, 2); f.open(to); check("it can be named", read_pack_dir(f).ngram_file == "table.gguf"); f.close(); const std::string last = bytes_of(to);
         put(in("alone.gguf"), gguf(ts, false, 2)); refuses("a part alone", "name the others", [&] { write_pack({in("alone.gguf")}, to, 2); }); refuses("parts of two models", "do not belong together", [&] { write_pack({in("alone.gguf"), a}, to, 2); });
         auto broken = [&](const std::string& what, const std::string& reason, const std::string& content) { put(in("x.gguf"), content); refuses(what, reason, [&] { write_pack({in("x.gguf")}, to, 2); }); };
         broken("cut", "not complete", A.substr(0, A.size() - 99)); broken("cut header", "within its header", A.substr(0, 200)); broken("empty", "is empty", ""); broken("not started", "not complete", std::string(9999, '\0')); broken("something else", "not a GGUF", "Hello, world");
-        broken("reference", "Git LFS", "version https://git-lfs.github.com/spec/v1\noid sha256:0\n"); broken("web page", "web page", "<!DOCTYPE html>"); broken("model", "converted already", whole); check("the model stays", bytes_of(to) == both);
+        broken("reference", "Git LFS", "version https://git-lfs.github.com/spec/v1\noid sha256:0\n"); broken("web page", "web page", "<!DOCTYPE html>"); broken("model", "converted already", whole); check("the model stays", bytes_of(to) == last);
     }
 
     refuses("wrong order", "not overwritten", [&] { write_pack({out}, a, 2); }); refuses("a missing file", "cannot open", [&] { write_pack({in("none")}, out, 2); });

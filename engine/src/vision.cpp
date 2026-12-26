@@ -90,7 +90,7 @@ public:
             float* b = a + head_ / 2; const float *cy = &turn[size_t(py[t]) * 2 * quarter], *cx = &turn[size_t(px[t]) * 2 * quarter];
             for (int part = 0; part < 2; part++) { const float *c = part ? cx : cy, *s = c + quarter; for (int i = 0; i < quarter; i++) { const int j = part * quarter + i; const float r = a[j], m = b[j]; a[j] = r * c[i] - m * s[i]; b[j] = r * s[i] + m * c[i]; } }
         };
-        auto each = [&](int count, auto&& f) { std::atomic<int> next{0}; pool_.run([&](int th) { for (int a; (a = next.fetch_add(kRows, std::memory_order_relaxed)) < count;) f(a, std::min(kRows, count - a), scratch.data() + per * th); }); };
+        auto each = [&](int count, auto&& f) { std::atomic<int> next{0}; pool_.share([&](int th) { for (int a; (a = next.fetch_add(kRows, std::memory_order_relaxed)) < count;) f(a, std::min(kRows, count - a), scratch.data() + per * th); }); };
         const float scale = 1 / std::sqrt((float)head_); Layer L; auto coming = std::async(std::launch::async, [&] { return fetch(0); });
         for (int l = 0; l < layers_; l++) {
             check(); { const Raw raw = coming.get(); if (l + 1 < layers_) coming = std::async(std::launch::async, [&, l] { return fetch(l + 1); }); prepare(raw, L); }
@@ -105,7 +105,7 @@ public:
                 }
             });
             check(); std::vector<float>& o = mixed_; o.resize(size_t(n) * dim_); const int parts = (n + kRows - 1) / kRows; std::atomic<int> next{0};
-            pool_.run([&](int th) { for (int j; (j = next.fetch_add(1, std::memory_order_relaxed)) < parts * heads_;) {  // the threads share one head at a time
+            pool_.share([&](int th) { for (int j; (j = next.fetch_add(1, std::memory_order_relaxed)) < parts * heads_;) {  // the threads share one head at a time
                 const int h = j / parts, a = j % parts * kRows, m = std::min(kRows, n - a); float *s = scratch.data() + per * th, *f = s + size_t(kRows) * wide;
                 K.multiply(&q[(size_t(h) * n + a) * head_], head_, m, &k[size_t(h) * wide * head_], head_, wide, s, wide);
                 for (int t = 0; t < m; t++) { float* p = s + size_t(t) * wide; std::fill(p + n, p + wide, -1e30f); K.softmax(p, wide); }
