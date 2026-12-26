@@ -114,7 +114,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
     const bool post = r.method == "POST", get = r.method == "GET"; const std::string json = "application/json";
     const auto say = [&](const Json& j) { reply(w, 200, "application/json", j.dump()); };
     try {
-        if (get) if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : r.path == "/tunnel.js" ? &kTunnelJs : nullptr) return reply(w, 200, p == &kDocumentsJs || p == &kTunnelJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
+        if (get) if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : r.path == "/tunnel.js" ? &kTunnelJs : r.path == "/changes.json" ? &kChangesJson : nullptr) return reply(w, 200, p == &kDocumentsJs || p == &kTunnelJs ? "text/javascript; charset=utf-8" : p == &kChangesJson ? "application/json" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
         if (r.path.rfind("/api/", 0) != 0) return reply(w, 404, "text/plain", "not found");
         // Everything else belongs to somebody. The secret stays in memory, and only while it is needed.
         std::string& given = r.head["x-secret"]; const Secret none{}; const bool known = sealed ? !same(who.b, none.b, sizeof who.b) : read_secret(given, who); wipe(given.data(), given.size());

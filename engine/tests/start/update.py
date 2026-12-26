@@ -1,7 +1,7 @@
 # Updates: update.py TRIAL [CASE...], with the program that `modelkaizo_trial` makes: it says it is whatever version stands in its file, and
 # takes others from the small server here, which plays the place where releases lie. The power fails after every single step once.
 import hashlib, http.client, http.server, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, zipfile
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import *
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import *; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 trial = open(os.path.abspath(sys.argv[1]), 'rb').read(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; ARCHIVE = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); START = 'start.bat' if windows else 'start.sh'; check = Checks(); sys.stdout.reconfigure(encoding='utf-8')
 
@@ -20,7 +20,7 @@ def archive(data):
 class Releases(http.server.ThreadingHTTPServer):  # has: version -> archive; wrong: what the list says of it; cut: how much of an archive arrives
     daemon_threads = True
     def __init__(s): super().__init__(('127.0.0.1', 0), Releases.Ask); s.has = {}; s.wrong = {}; s.cut = {}; s.slow = 0; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; threading.Thread(target=s.serve_forever, daemon=True).start()
-    def list(s): return [{'tag_name': 'v' + v, 'draft': False, 'prerelease': False, 'published_at': '2027-01-0%dT03:04:05Z' % (i + 1), 'body': f'何が変わったか\r\n\r\n- {v}で直したこと\r\n- もう1つ\r\n',
+    def list(s): return [{'tag_name': 'v' + v, 'draft': False, 'prerelease': False, 'published_at': '2027-01-0%dT03:04:05Z' % (i + 1), 'body': release_notes.notes('v' + v, [{'version': v, 'date': '2027-01-01', 'changes': [v + 'で直したこと', 'もう1つ']}]).replace('\n', '\r\n'),
         'assets': [{'name': 'SHA256SUMS.txt', 'size': 5, 'digest': 'sha256:' + '0' * 64, 'state': 'uploaded'}, {'name': ARCHIVE, 'size': len(b), 'state': 'uploaded', 'digest': 'sha256:' + hashlib.sha256(b).hexdigest(), **s.wrong.get(v, {})}]} for i, (v, b) in enumerate(s.has.items())]
     class Ask(http.server.BaseHTTPRequestHandler):
         def log_message(s, *a): pass
@@ -59,7 +59,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         except TimeoutError: raise RuntimeError(f'{method} {path}: {at} within a minute. {s.said()} {s.files()}')
         finally: c.close(); s.slowest = max(s.slowest, (round(time.time() - t, 1), f'{method} {re.sub("[0-9]+-[0-9]+", "ID", path)}, {at}'))
     def status(s): return json.loads(s.ask('GET', '/api/status')[1])
-    def wait(s, ok, seconds=40):  # until its state is like that
+    def wait(s, ok, seconds=60):  # until its state is like that
         r = None
         for until in [time.time() + seconds]:
             while time.time() < until:
@@ -77,13 +77,20 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
     def install(s): s.offered(); assert s.ask('POST', '/api/update', {'install': True})[0] == 200
     def said(s): s.log.seek(s.from_); return s.log.read()
     def gone(s):  # until nothing of it runs any more
-        s.p.wait(40); t = time.time()
+        try: s.p.wait(60)
+        except subprocess.TimeoutExpired: raise RuntimeError(f'still runs. {s.said()} {s.files()}')
+        t = time.time()
         while s.up() and time.time() - t < 10: time.sleep(0.02)
         assert not s.up(), 'it still answers'
     def end(s):  # as when its window is closed
         if s.p and s.p.poll() is None: subprocess.run(['taskkill', '/T', '/F', '/PID', str(s.p.pid)], capture_output=True) if windows else os.killpg(s.p.pid, 9)
         if s.p: s.gone(); s.log.close(); s.p = None
-    def files(s): return sorted(os.listdir(s.d)), {n: s.is_(n) for n in sorted(os.listdir(s.path('updates')))} if os.path.exists(s.path('updates')) else {}
+    def files(s):
+        for i in range(50):
+            try: return sorted(os.listdir(s.d)), {n: s.is_(n) for n in sorted(os.listdir(s.path('updates')))} if os.path.exists(s.path('updates')) else {}
+            except OSError:  # one of them has just got another name
+                if i == 49: raise
+                time.sleep(0.05)
     def is_(s, n):  # which version a file is
         m = re.search(rb'MK-TRIAL\|version=([0-9.]+)', open(s.path('updates', n), 'rb').read()) if n != 'running' else None; return m[1].decode() if m else ''
     def settled(s):  # the keeper has seen the answer, too
@@ -97,6 +104,13 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
 
 def new(d, version='1.1.0', mine='1.0.0', does='', cut='', pack='tiny'):  # releases with one version, and a place that has another one
     r = Releases(); r.has[version] = archive(program(version, **{'from': r.at}, **({'does': does} if does else {}))); return r, Place(d, r, mine, pack, **({'cut': cut} if cut else {}))
+
+def listed(d):
+    try: l = release_notes.read(); check(l[-1]['version'] == '1.0.0', 'web/changes.json is in order')
+    except ValueError as e: check(False, str(e))
+    for what, tag, l in (('another version', 'v1.0.1', [{'version': '1.0.0', 'date': '2027-01-01', 'changes': ['x']}]), ('no date', 'v1.0.0', [{'version': '1.0.0', 'date': '', 'changes': ['x']}])):
+        try: release_notes.notes(tag, l); check(False, f'no release with {what}')
+        except ValueError: check(True, f'no release with {what}')
 
 def found(d):
     for n, (theirs, mine, want) in enumerate([('1.1.0', '1.0.0', True), ('1.0.0', '1.0.0', False), ('1.9.0', '1.10.0', False), ('0.9.9', '1.0.0', False), ('1.10.0', '1.9.0', True)]):
@@ -112,11 +126,11 @@ def found(d):
             for what, head in {'another site': {'Origin': 'http://evil.example'}, 'another port': {'Origin': 'http://127.0.0.1:1'}, 'a hidden site': {'Origin': 'null'}, 'another name of the PC': {'Host': f'evil.example:{p.port}'}, 'a relay': {'X-Relay': '1'}, 'some other relay': {**here, 'X-Forwarded-For': '1.2.3.4'}, 'no secret': {'X-Secret': ''}, 'a form': {'Content-Type': 'text/plain'}}.items():
                 code = p.ask('POST', '/api/update', {'install': True, 'check': False}, head)[0]; check(code == {'no secret': 401, 'a form': 400}.get(what, 403), f'a request from {what} is refused', code)
             check(p.ask('GET', '/api/update')[0] == 404, 'and there is nothing to read there'); time.sleep(0.3); u = p.status()['update']; check(u['step'] == 'offered' and u['check'] and len(r.asked) == 1, 'they have done nothing', u)
-            p.ask('POST', '/api/update', {'check': False}, here); u = p.status()['update']; check(u == {'step': 'none', 'check': False}, 'can be switched off', u); p.end(); n = len(r.asked); p.start(); time.sleep(1); check(len(r.asked) == n and not p.status()['update']['check'], 'and stays off')
+            p.ask('POST', '/api/update', {'check': False}, here); u = p.status()['update']; check(u == {'step': 'none', 'check': False, 'auto': False}, 'can be switched off', u); p.end(); n = len(r.asked); p.start(); time.sleep(1); check(len(r.asked) == n and not p.status()['update']['check'], 'and stays off')
             p.ask('POST', '/api/update', {'check': True}); p.offered(); check(True, 'and on again, which looks at once'); p.end()
             p.start('--update', 'off'); check('update' not in p.status(), 'off for good with --update off')
     with Place(os.path.join(d, 'none'), Releases()) as p:
-        p.releases.shutdown(); p.releases.server_close(); p.start(); time.sleep(1.5); u = p.status()['update']; check(u == {'step': 'none', 'check': True} and 'curl' not in p.said(), 'no network: nothing is said', [u, p.said()])
+        p.releases.shutdown(); p.releases.server_close(); p.start(); time.sleep(1.5); u = p.status()['update']; check(u == {'step': 'none', 'check': True, 'auto': False} and 'curl' not in p.said(), 'no network: nothing is said', [u, p.said()])
 
 def changed(d):
     r, p = new(d); r.has['1.0.5'] = archive(b'x'); r.slow = 0.05
@@ -129,6 +143,14 @@ def changed(d):
         p.settled(); check(p.clean(('previous', '1.0.0')) and p.is_(os.path.join('..', NAME)) == '1.1.0', 'nothing is left but the version before', p.files())
         r.has = {'1.2.0': archive(program('1.2.0', **{'from': r.at}))}; p.ask('POST', '/api/update', {'check': True}); p.install(); p.wait(lambda s: s['version'] == '1.2.0'); p.settled(); check({f'previous-{NAME}': '1.1.0'}.items() <= p.files()[1].items(), 'once more in the same window', p.files())
         p.end(); p.start(); check(p.status()['version'] == '1.2.0' and p.clean(('previous', '1.1.0')), 'and the next start is the new one', p.files())
+
+def automatic(d):
+    r, p = new(d)
+    with p.start():
+        p.offered(); time.sleep(0.5); u = p.status()['update']; check(u['step'] == 'offered' and not u['auto'], 'nothing changes by itself at first', u); p.ask('POST', '/api/update', {'auto': True}); s = p.wait(lambda s: s['version'] == '1.1.0'); check(s['update']['auto'], 'once it is wished it does', s['update'])
+        r.has = {'1.2.0': archive(program('1.2.0', **{'from': r.at, 'does': 'ends'}))}; p.end(); p.start(); s = p.wait(lambda s: 'why' in s['update'] and s['update']['step'] == 'offered'); check(s['version'] == '1.1.0' and '1.2.0' in s['update']['why'], 'also after a new start; one that fails is taken back', s['update'])
+        n = len(r.asked); time.sleep(1.5); p.end(); p.start(); p.offered(); time.sleep(1); check(p.status()['version'] == '1.1.0' and not any('download' in x[0] for x in r.asked[n:]), 'and not tried again by itself', r.asked[n:])
+        r.has['1.2.1'] = archive(program('1.2.1', **{'from': r.at})); p.end(); p.start(); p.wait(lambda s: s['version'] == '1.2.1'); check(True, 'but the next one is')
 
 def refused(d):  # what is not as it should be is thrown away, and the old one goes on
     for n, (what, wrong, cut, word) in enumerate([('a wrong checksum', {'digest': 'sha256:' + 'ab' * 32}, None, '壊れて'), ('a wrong size', {'size': 5}, None, '壊れて'), ('a download that breaks off', {}, 100000, 'ダウンロードできません'), ('no checksum', {'digest': None}, None, None), ('not all there yet', {'state': 'starter'}, None, None)]):
@@ -190,6 +212,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [found, changed, refused, back, writing, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)

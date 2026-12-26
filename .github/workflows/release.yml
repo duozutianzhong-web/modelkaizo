@@ -1,13 +1,31 @@
-# Runs only when a tag such as v1.0 is pushed: builds and tests the program and puts the archives into a draft release. Publishing the
-# draft, by hand, makes them the ones that start.bat and start.sh download.
+# Runs only when a tag such as v1.2.3 is pushed: builds and tests the program and puts the archives into a draft release, with the changes
+# from web/changes.json as its text. Publishing the draft, by hand, makes them the ones that start.bat and start.sh download, and that
+# programs which run already offer as an update.
+# Started by hand it is a rehearsal: the same, but with a program that knows no version, and the draft has the name try-NUMBER, which no
+# program takes for a release. Visitors do not see drafts. Remove it afterwards: gh release delete try-NUMBER
 name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: read
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
 jobs:
+  notes:  # first, so that a forgotten entry is told at once
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/release_notes.py "${TAG:-newest}" | tee notes.md
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
   build:
+    needs: notes
     uses: ./.github/workflows/build.yml
   draft:
     needs: build
@@ -20,6 +38,20 @@ jobs:
         with:
           name: archives
           path: out
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes out/*
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+      - name: the program knows its version  # one that does not never updates itself
+        run: tar -xzf out/modelkaizo-linux.tar.gz && modelkaizo/modelkaizo version && { [ -z "$TAG" ] || [ "v$(modelkaizo/modelkaizo version)" = "$TAG" ]; }
+      - name: the draft
+        run: |
+          if [ "$TAG" ]; then set -- "$TAG" --verify-tag --title "modelkaizo ${TAG#v}"; else set -- "try-$GITHUB_RUN_ID" --target "$GITHUB_SHA" --title "rehearsal, not to be published"; fi
+          gh release create "$@" --repo "$GITHUB_REPOSITORY" --draft --notes-file notes.md out/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: the checksums that updates are checked with  # GitHub makes them
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"${TAG:-try-$GITHUB_RUN_ID}\") | .assets[] | select(.name | startswith(\"modelkaizo-\")) | (.digest | ltrimstr(\"sha256:\")) + \"  \" + .name" | tee sums
+          [ "$(wc -l < sums)" = 2 ] && cd out && sha256sum -c ../sums
         env:
           GH_TOKEN: ${{ github.token }}

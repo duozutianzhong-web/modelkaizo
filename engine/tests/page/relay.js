@@ -3,7 +3,7 @@
 const crypto = require('crypto'), http = require('http'), path = require('path'), { spawn } = require('child_process'), share = path.join(__dirname, '../../../tools/share');
 const pair = () => { const { privateKey: k, publicKey: p } = crypto.generateKeyPairSync('x25519'), known = Buffer.from(p.export({ format: 'jwk' }).x, 'base64url'); return { known, with: b => crypto.diffieHellman({ privateKey: k, publicKey: crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: b.toString('base64url') }, format: 'jwk' }) }) }; };
 const derived = (salt, key, what) => Buffer.from(crypto.hkdfSync('sha256', key, salt, 'modelkaizo tunnel 1 ' + what, 32)), nonce = n => { const b = Buffer.alloc(12); b.writeUInt32BE(n, 8); return b; };
-const PAGES = ['/', '/monitor', '/documents.js', '/tunnel.js'];
+const PAGES = ['/', '/monitor', '/documents.js', '/tunnel.js', '/changes.json'];
 
 exports.relay = async (port, KEY = 'opens-the-page') => {
   const { cloud, listen } = await import('file://' + share + '/cloud.mjs'), lasting = pair(), passing = pair(), seen = new Set(), heard = [], said = [], secrets = new Set();
