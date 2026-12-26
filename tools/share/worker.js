@@ -92,7 +92,7 @@ export class Relay extends DurableObject {
     try { if (whole) o.out.close(); else o.out.error(Error("the answer broke off")); } catch {}  // the page has gone
   }
   async ask(req, path) {
-    const body = req.method == "POST" ? await text(req, 4e6) : ""; if (body == null) return refuse(413, "文章が長すぎます");
+    const body = req.method == "POST" ? await text(req, 8e6) : ""; if (body == null) return refuse(413, "文章が長すぎます");
     if (this.open.size >= 64) this.end(this.open.values().next().value);  // most likely a page that vanished without a word; a living one asks again
     const id = this.last = Math.max(this.last + 1, Date.now()), asked = { id, method: req.method, path, type: req.headers.get("content-type") || "", body }, o = { id, asked, at: 0, since: Date.now() }, head = new Promise(ok => { o.head = ok; }), leave = () => this.end(o);
     const answer = new ReadableStream({ start(c) { o.out = c; }, cancel: leave }, new ByteLengthQueuingStrategy({ highWaterMark: 16e6 })); req.signal?.addEventListener("abort", leave);

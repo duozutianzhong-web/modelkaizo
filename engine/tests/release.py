@@ -27,7 +27,7 @@ found = {'result': {'structuredContent': {'results': [{'url': 'https://example.o
 def talk(folder):
     curl = os.path.join(folder, 'curl'); open(curl, 'w').write(f'#!{sys.executable}\nimport sys\nsys.stdin.read(); print({json.dumps(found)!r}); print(200, end="")\n'); os.chmod(curl, 0o755)  # stands in for the search service
     tags = re.compile(r'</?(think|tool_call|function|parameter|file)\b|<\|')
-    with Server(new, model, os.path.join(folder, 'chats'), '--ram', str(ram), '--ctx', '8192', threads=0, env={'PATH': folder + os.pathsep + os.environ['PATH']}) as s:
+    with Server(new, model, os.path.join(folder, 'chats'), '--ram', str(ram), '--ctx', '8192', threads=os.cpu_count(), env={'PATH': folder + os.pathsep + os.environ['PATH']}) as s:
         def send(what, id, text='', most=60, act=None, **q):  # the reply; act: called with every event
             options = {k: q.pop(k) for k in ('effort', 'search') if k in q}; e = []
             for x in s.listen('/api/send', {'chat': id, 'text': text, **q, 'options': {'temperature': 0, 'max_tokens': most, **options}}):

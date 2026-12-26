@@ -15,8 +15,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
-        tests: [parts server start search older, models kill, sweep]  # groups of all.sh; what they need is compiled once and then cached
+        include:  # tests: groups of all.sh, so many jobs that none takes much over two minutes; what they need is compiled once and then cached
+          - { os: ubuntu-24.04, tests: parts models server start search older }
+          - { os: ubuntu-24.04, tests: 'kill sweep' }
+          - { os: windows-2025, tests: parts server start }
+          - { os: windows-2025, tests: models }
+          - { os: windows-2025, tests: 'sweep:1/2' }
+          - { os: windows-2025, tests: 'kill sweep:2/2' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -48,7 +53,7 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=cl' >> $env:GITHUB_ENV
-      - run: python -m pip install numpy gguf
+      - run: python -m pip install numpy gguf && ccache --zero-stats
       - name: build and test
         shell: bash
         run: engine/tests/all.sh build ${{ matrix.tests }}
@@ -65,13 +70,16 @@ jobs:
         with:
           name: modelkaizo-${{ runner.os }}
           path: out/
-  once:  # what does not depend on the system: reading files and the relay
+  once:  # what does not depend on the system: reading files, the relay, and the page in a browser against a scripted engine
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: node engine/tests/test_documents.mjs
       - run: node --test tools/share/test.mjs
+      - name: browser
+        run: npm install --global playwright@1.63 && playwright install --with-deps --only-shell chromium
+      - run: NODE_PATH=$(npm root -g) node engine/tests/page/check.js
   archives:  # what release.yml publishes: unpack, double-click start.bat or start.sh
     needs: build
     runs-on: ubuntu-24.04
