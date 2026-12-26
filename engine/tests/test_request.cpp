@@ -40,6 +40,7 @@ int main() {
         {"a line that lacks what the goal says gets it", four, "鬼滅の刃 胡蝶しのぶ、冨岡義勇、竈門炭治郎、不死川実弥 公式設定", {"胡蝶しのぶ", "冨岡義勇 水柱", "竈門炭治郎 公式設定", "不死川実弥"}, "鬼滅の刃 公式設定 胡蝶しのぶ; 鬼滅の刃 公式設定 冨岡義勇 水柱; 竈門炭治郎 公式設定; 鬼滅の刃 公式設定 不死川実弥", ""},
         {"whom the model did not name gets nothing", four, "登場人物の設定", {"胡蝶しのぶ 設定", "Giyu Tomioka personality", "竈門炭治郎と不死川実弥 口調"}, "胡蝶しのぶ 設定; ; 竈門炭治郎 口調; 不死川実弥 口調", "Giyu Tomioka personality"},
         {"lines without a name are his whom the goal names", four, "冨岡義勇の性格", {"鬼滅の刃 水柱 口調"}, "; 冨岡義勇の性格|鬼滅の刃 水柱 口調; ; ", ""},
+        {"a line about several says nothing twice", work, "登場人物の設定", {"葬送のフリーレン フェルン 性格 口調 葬送のフリーレン シュタルク 性格 口調 葬送のフリーレン 性格"}, "; フェルン 葬送のフリーレン 性格 口調; シュタルク 葬送のフリーレン 性格 口調", ""},
         {"nobody is named", four, "Demon Slayer", {"Shinobu Kocho"}, "; ; ; ", "Shinobu Kocho"},
         {"names in Latin letters", "Compare Java, JavaScript and Rust", "Java, JavaScript and Rust speed", {"JavaScript speed", "java speed"}, "java speed; JavaScript speed; Rust speed", ""}}) {
         const Shares s = share_out(listed(c.question), c.goal, c.lines); std::string is; for (size_t i = 0; i < s.of.size(); i++) is += (i ? "; " : "") + join(s.of[i]); check(is, c.of, c.what); check(join(s.rest), c.rest, "  and the rest");

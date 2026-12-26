@@ -39,6 +39,7 @@ bool filler(const U& s) { return is(s, {U"今日", U"明日", U"昨日", U"今�
 bool upper(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 0xC0 && c <= 0xDE); }
 bool capital(const U& w) { return std::any_of(w.begin(), w.end(), upper); }  // iPhone, too
 std::vector<U> split(const U& s) { std::vector<U> r; U w; for (char32_t c : s + U" ") if (kind(c) != BLANK) w += c; else if (!w.empty()) r.push_back(w), w.clear(); return r; }
+U once(const U& s) { std::vector<U> had; U r; for (auto& w : split(s)) if (const U x = small(w); std::find(had.begin(), had.end(), x) == had.end()) { had.push_back(x); r += (r.empty() ? U"" : U" ") + w; } return r; }  // each word a single time: a line about several says the same for each of them
 
 // Whether all of this can be one name.
 bool name(const U& s) {
@@ -196,7 +197,7 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
     const auto give = [&](int n, const U& line, const std::vector<Found>& f) {
         // A line that has nothing in common with the goal lacks the work, or what is asked.
         const U mine = small(others(line, f)); bool shares = aim.empty(); U w; for (char32_t c : mine + U" ") if (kind(c) == KATA || kind(c) == KANJI || kind(c) == LATIN) w += c; else { shares = shares || (w.size() > 1 && low.find(w) != low.npos); w.clear(); }
-        r.of[n].push_back(narrow(shares ? line : aim + U" " + line)); r.any = true;
+        r.of[n].push_back(narrow(shares ? line : once(aim + U" " + line))); r.any = true;
     };
     for (size_t i = 0; i < l.size(); i++) { auto f = find(l[i], false); const auto p = people(f); if (p.size() == 1) give(p[0], l[i], f); else if (p.empty()) unsure.push_back(i); else mixed.push_back({l[i], std::move(f)}); }
     const auto meant = people(in_goal);
@@ -205,7 +206,7 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
         const auto f = find(l[i], true); if (const auto p = people(f); p.size() == 1 && r.of[p[0]].empty()) give(p[0], l[i], f); else r.rest.push_back(narrow(l[i]));  // the only name is in a title
     }
     for (size_t n = 0; n < names.size(); n++) if (r.of[n].empty()) for (auto& [text, f] : mixed) if (auto x = std::find_if(f.begin(), f.end(), [&](const Found& x) { return x.who == (int)n; }); x != f.end()) {
-        const U words = others(text, f); r.of[n].push_back(narrow(text.substr(x->at, x->size) + (words.empty() ? U() : U" " + words))); r.any = r.made[n] = true; break;
+        const U words = once(others(text, f)); r.of[n].push_back(narrow(text.substr(x->at, x->size) + (words.empty() ? U() : U" " + words))); r.any = r.made[n] = true; break;
     }
     return r;
 }
