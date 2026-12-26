@@ -12,7 +12,8 @@ downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home =
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>'})
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat' if windows else '^$', re.I)
+# In the temporary folder that is what another program still holds open when ours has ended, and Edge's log.
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Temp\\([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp|cv_debug\.log)$' if windows else '^$', re.I)
 def files():  # with their size and time of writing, and the empty folders
     found = {}
     for place in {os.path.realpath(p) for p in places}:
