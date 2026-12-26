@@ -36,7 +36,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend) {
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) { kept += align_up(v.n * 4, kPage); all += align_up(v.n * 4, kPage); }
 
     // Matrices come before experts: each of their bytes is needed on every pass. The streamed layers are spread evenly over the model.
-    uint64_t least = least_cache(layers); if (least) least += lend; else ram -= std::min(ram, lend);
+    const uint64_t least = least_cache(layers, lend); if (!least) ram -= std::min(ram, lend);
     const uint64_t most = ram > least ? ram - least : 0; uint64_t slot = 0;
     for (int k = 0; all > most; k += kPlaces) {
         stream_.clear(); slot = 0; uint64_t need = kept; const int count = std::min(k + kPlaces, main);  // as many for each buffer, so that reading ahead never waits at the turn
@@ -89,12 +89,15 @@ uint64_t WeightStore::loaded_bytes(int l) const {
     for (auto& p : dir.experts[l].part) n += align_up(qmat_bytes(expanded(p.fmt), p.rows, p.nc), 64);
     return std::max(align_up(n, kPage), dir.expert_size(l));
 }
-// The least that lets a small batch of tokens run without evicting what it still needs.
+// The least that lets a small batch of tokens run without evicting what it still needs. A long pass takes turns anyway, so it gets by
+// with a few and has the rest as work space; the look-ahead layer has no part in it.
 static int least_slots(int layer, int main) { return layer < main ? 96 : 32; }
-uint64_t WeightStore::least_cache(int layers) const {
-    std::map<uint64_t, int> n; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) { int& x = n[loaded_bytes(l)]; x = std::max(x, std::min(per_layer_, least_slots(l, (int)dir.i("layers")))); }
-    uint64_t sum = 0; for (auto& [b, c] : n) sum += b * c;
-    return sum;
+static int few_slots(int layer, int main) { return layer < main ? 24 : 0; }
+uint64_t WeightStore::least_cache(int layers, uint64_t lend) const {
+    const int main = (int)dir.i("layers"); std::map<uint64_t, std::pair<int, int>> n;
+    for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) { auto& [a, b] = n[loaded_bytes(l)]; a = std::max(a, std::min(per_layer_, least_slots(l, main))); b = std::max(b, std::min(per_layer_, few_slots(l, main))); }
+    uint64_t least = 0, few = 0; for (auto& [b, c] : n) { least += b * c.first; few += b * c.second; }
+    return least ? std::max(least, few + lend) : 0;
 }
 void WeightStore::init_cache(uint64_t ram, int layers) {
     layers = std::min(layers, (int)dir.experts.size()); if (!layers) return;
@@ -103,10 +106,11 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
         if (!dir.experts[l].part[0].nc) { pool_of_.push_back(-1); continue; }  // a layer without experts
         const uint64_t b = loaded_bytes(l); size_t i = 0; while (i < pools_.size() && pools_[i].bytes != b) i++;
         if (i == pools_.size()) { pools_.push_back({b, 0, 0}); users.push_back(0); need.push_back(0); }
+        pools_[i].few = std::max(pools_[i].few, std::min(per_layer_, few_slots(l, (int)dir.i("layers"))));
         pool_of_.push_back((int)i); users[i]++; need[i] = std::max(need[i], std::min(per_layer_, least_slots(l, (int)dir.i("layers"))));
     }
     // What is left after the least is shared in proportion to the bytes each size stands for.
-    uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = pools_[i].least = need[i]; least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
+    uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = need[i]; least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
     if (ram < least) throw std::runtime_error("the RAM budget is too small: it must leave at least " + std::to_string(least / 1000000) + " MB for experts");
     uint64_t left = ram - least, total = 0; nslots_ = 0;
     for (size_t i = 0; i < pools_.size(); i++) {
@@ -222,22 +226,26 @@ const Expert& WeightStore::wait(int layer, int id) {
     return s.e;
 }
 uint8_t* WeightStore::borrow(size_t& bytes) {
-    if (pools_.empty()) return nullptr;
-    auto& p = *std::max_element(pools_.begin(), pools_.end(), [](const Pool& a, const Pool& b) { return a.bytes * a.count < b.bytes * b.count; });
-    const int n = int((bytes + p.bytes - 1) / p.bytes); if (n > p.count - p.lent - p.least) return nullptr;
-    io_.poll(); int from = -1, busy = 0; double sum = 0, best = 0; std::vector<double> v(p.count);  // -1: in use
-    for (int i = 0; i < p.count; i++) {
-        auto& x = slots_[p.first + i]; const int st = x.state.load(std::memory_order_acquire);
-        v[i] = x.pins || st == LOADING || st == EXPANDING ? -1 : st == FREE || st == FAILED ? 0 : worth(x.key);
-        busy += v[i] < 0; sum += std::max(v[i], 0.0); if (i >= n) { busy -= v[i - n] < 0; sum -= std::max(v[i - n], 0.0); }
-        if (i >= n - 1 && !busy && (from < 0 || sum < best)) { from = i - n + 1; best = sum; }
+    std::vector<Pool*> order; for (auto& p : pools_) order.push_back(&p);  // from where most is left
+    auto left = [](const Pool* p) { return p->bytes * (p->count - p->lent - p->few); }; std::sort(order.begin(), order.end(), [&](auto* a, auto* b) { return left(a) > left(b); });
+    for (bool again : {false, true}) for (Pool* q : order) {
+        auto& p = *q; const int n = int((bytes + p.bytes - 1) / p.bytes); if (n > p.count - p.lent - p.few) continue;
+        io_.poll(); int from = -1, busy = 0; double sum = 0, best = 0; std::vector<double> v(p.count);  // -1: in use
+        for (int i = 0; i < p.count; i++) {
+            auto& x = slots_[p.first + i]; if (again && !x.pins) io_.wait(x.state, LOADING);  // reads under way may stand between free slots
+            const int st = x.state.load(std::memory_order_acquire);
+            v[i] = x.pins || st == LOADING || st == EXPANDING ? -1 : st == FREE || st == FAILED ? 0 : worth(x.key);
+            busy += v[i] < 0; sum += std::max(v[i], 0.0); if (i >= n) { busy -= v[i - n] < 0; sum -= std::max(v[i - n], 0.0); }
+            if (i >= n - 1 && !busy && (from < 0 || sum < best)) { from = i - n + 1; best = sum; }
+        }
+        if (from < 0) continue;
+        for (int i = from; i < from + n; i++) {
+            auto& x = slots_[p.first + i]; if (x.key >= 0) where_[x.key] = -1;
+            x.key = -1; x.speculative = false; x.state.store(FREE, std::memory_order_release); x.pins = 1; lent_.push_back(p.first + i);
+        }
+        p.lent += n; bytes = n * p.bytes; return slots_[p.first + from].p;
     }
-    if (from < 0) return nullptr;
-    for (int i = from; i < from + n; i++) {
-        auto& x = slots_[p.first + i]; if (x.key >= 0) where_[x.key] = -1;
-        x.key = -1; x.speculative = false; x.state.store(FREE, std::memory_order_release); x.pins = 1; lent_.push_back(p.first + i);
-    }
-    p.lent += n; bytes = n * p.bytes; return slots_[p.first + from].p;
+    return nullptr;
 }
 void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = 0; }
 std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
