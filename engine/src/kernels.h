@@ -66,10 +66,11 @@ struct Kernels {
     void (*kda_decay)(float* x, const float* bias, float a, float low, int n);   // x = exp(low * sigmoid(-(x + bias) * a)); low = 0: exp(softplus(x + bias) * a)
     void (*silu_mul_clamped)(float* g, const float* u, float limit, int n);      // both are limited first: g from above, u on both sides
     void (*rope_angles)(const float* ac, const float* as, const float* bc, const float* bs, int n, float* oc, float* os);  // angle addition
-    // Dot products of nq queries with one stored key whose first 2*rot dimensions still need rotating.
-    void (*kv_scores)(const float* q, int nq, int dim, const int8_t* k, float ks, const float* cos, const float* sin, int rot, float* out);
-    // out[h] += sum_t p[h*ldp + t] * vs[t] * v[t]
-    void (*kv_accum)(const int8_t* const* v, const float* vs, int nt, const float* p, size_t ldp, int nq, int dim, float* out);
+    // Attention over keys and values stored in 8 bits, one row of `dim` (a multiple of 128) per token, as floats: out = a * scale,
+    // and the first 2*rot dimensions rotated.
+    void (*kv_floats)(const int8_t* a, float scale, const float* cos, const float* sin, int rot, int dim, float* out);
+    void (*kv_scores)(const float* q, int nq, int dim, const float* const* k, int nk, float* out, size_t ldo);  // out[h][t] = q_h . k_t
+    void (*kv_accum)(const float* const* v, int nv, const float* p, size_t ldp, int nq, int dim, float* out);     // out[h] += sum_t p[h][t] v[t]
     void (*gelu_mul)(float* g, const float* u, int n);  // g = gelu(g) * u
     // Attention over keys and values kept as half floats, one row of `dim` (a multiple of 16, at most 1024) per token.
     void (*to_half)(const float* x, uint16_t* h, int n);

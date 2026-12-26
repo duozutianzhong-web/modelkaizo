@@ -41,8 +41,8 @@ static uint64_t bits_of(const Kernels& K) {
     GdnHead g; g.S = S.data(); g.dk = g.dv = d; g.done = had; g.n = now; g.k = k.data(); g.decay = decay.data(); g.delta = delta.data(); g.q = v.data(); g.v = v.data(); g.beta = beta.data(); g.out = o.data(); g.tmp = tmp.data(); K.gdn(g); next();
     KdaHead c; c.S = S.data(); c.d = d; c.done = had; c.n = now; c.k = k.data(); c.decay = decay.data(); c.delta = delta.data(); c.q = v.data(); c.v = v.data(); c.beta = beta.data(); c.out = o.data(); c.tmp = tmp.data(); K.kda(c); next();
     K.gdn_fold(S.data(), to.data(), d, d, k.data(), v.data(), decay.data()); add(to); K.kda_fold(S.data(), to.data(), d, k.data(), v.data(), decay.data()); add(to); add(delta);
-    std::vector<int8_t> kv(8 * n); for (auto& z : kv) z = int8_t(raw() % 255 - 127); const int8_t* rows[8]; for (int i = 0; i < 8; i++) rows[i] = &kv[i * n];
-    K.kv_scores(a.data(), 4, n, kv.data(), .02f, &b[0], &b[n], 32, o.data()); next(); K.kv_accum(rows, b.data(), 7, a.data(), 8, 4, n, o.data()); next();
+    std::vector<int8_t> kv(8 * n); for (auto& z : kv) z = int8_t(raw() % 255 - 127); std::vector<float> key(n), val(8 * n); const float *one = key.data(), *rows[8]; for (int i = 0; i < 8; i++) { rows[i] = &val[i * n]; K.kv_floats(&kv[i * n], b[i], nullptr, nullptr, 0, n, &val[i * n]); }
+    K.kv_floats(kv.data(), .02f, &b[0], &b[n], 32, n, key.data()); K.kv_scores(a.data(), 4, n, &one, 1, o.data(), 1); next(); K.kv_accum(rows, 7, a.data(), 8, 4, n, o.data()); next();
     std::vector<uint16_t> half(4 * n); K.to_half(a.data(), half.data(), 4 * n); add(half); const uint16_t* hv[8]; for (int i = 0; i < 8; i++) hv[i] = &half[i % 4 * n];
     K.half_scores(b.data(), n, 4, n, half.data(), 4, o.data(), n); next(); K.half_mix(b.data(), 8, 4, hv, 8, n, o.data(), n); next();
     std::vector<uint8_t> keys(2 * 2048); for (auto& z : keys) z = uint8_t(1 + raw() % 255); K.index_scan(q.data(), a.data(), 8, 128, keys.data(), b.data(), 2, o.data()); next();
@@ -185,16 +185,21 @@ int main() {
 
     // Attention over stored int8 keys/values, and the block index.
     for (auto* K : supported_kernels()) {
-        const int dim = 256, nq = 8, rot = 32, nt = 6; std::vector<float> Q(nq * dim), cs(rot), sn(rot), p(nq * nt), vs(nt), o(nq * dim), got(nq); std::vector<int8_t> kv(nt * dim);
+        const int dim = 256, nq = 9, rot = 32, nt = 17; std::vector<float> Q(nq * dim), cs(rot), sn(rot), p(nq * nt), vs(nt), o(nq * dim), got(nq); std::vector<int8_t> kv(nt * dim);
         for (auto& a : Q) a = nrm(); for (auto& a : kv) a = (int8_t)(rng() % 255 - 127); for (auto& a : p) a = std::fabs(nrm()); for (auto& a : vs) a = 0.01f * std::fabs(nrm());
         for (int i = 0; i < rot; i++) { float a = nrm(); cs[i] = std::cos(a); sn[i] = std::sin(a); }
-        K->kv_scores(Q.data(), nq, dim, kv.data(), 0.02f, cs.data(), sn.data(), rot, got.data()); double e = 0;
+        std::vector<float> turned(nt * dim), plain(nt * dim), all(nq * nt), alone(nq * dim); const float *kp[nt], *vp[nt]; for (int i = 0; i < nt; i++) { kp[i] = &turned[i * dim]; vp[i] = &plain[i * dim]; }
+        for (int i = 0; i < nt; i++) { K->kv_floats(&kv[i * dim], 0.02f, cs.data(), sn.data(), rot, dim, &turned[i * dim]); K->kv_floats(&kv[i * dim], vs[i], nullptr, nullptr, 0, dim, &plain[i * dim]); }
+        K->kv_scores(Q.data(), nq, dim, kp, 1, got.data(), 1); double e = 0;
         for (int h = 0; h < nq; h++) { double w = 0; for (int i = 0; i < dim; i++) { double x = kv[i] * 0.02; if (i < rot) x = x * cs[i] - kv[i + rot] * 0.02 * sn[i]; else if (i < 2 * rot) x = x * cs[i - rot] + kv[i - rot] * 0.02 * sn[i - rot]; w += x * Q[h * dim + i]; } e = std::max(e, std::fabs(w - got[h])); }
         check(e < 1e-3, "attention scores", K->name, e);
-        const int8_t* vp[nt]; for (int i = 0; i < nt; i++) vp[i] = &kv[i * dim];
-        K->kv_accum(vp, vs.data(), nt, p.data(), nt, nq, dim, o.data()); e = 0;
+        K->kv_accum(vp, nt, p.data(), nt, nq, dim, o.data()); e = 0;
         for (int h = 0; h < nq; h++) for (int i = 0; i < dim; i++) { double w = 0; for (int t = 0; t < nt; t++) w += p[h * nt + t] * vs[t] * kv[t * dim + i]; e = std::max(e, std::fabs(w - o[h * dim + i])); }
         check(e < 1e-4, "attention values", K->name, e);
+        bool same = true;  // whatever comes with them
+        for (int q = 1; q <= nq; q++) for (int n = 1; n <= nt; n++) { K->kv_scores(Q.data(), q, dim, kp, n, all.data(), nt); for (int h = 0; h < q; h++) for (int t = 0; t < n; t++) { float one; K->kv_scores(&Q[h * dim], 1, dim, kp + t, 1, &one, 1); same &= one == all[h * nt + t]; } }
+        for (int t = 0; t < nt; t++) K->kv_accum(vp + t, 1, &p[t], nt, nq, dim, alone.data());
+        check(same && alone == o, "attention, together = one by one", K->name, 0);
         for (int nh : {4, 32}) {
         std::vector<uint8_t> keys(3 * 16 * 128); std::vector<int8_t> qi(nh * 128); std::vector<float> ks(48, 0.5f), sc(48), qs(nh); for (int h = 0; h < nh; h++) qs[h] = nh == 4 ? .1f * (h + 1) : nrm() / 32;
         for (auto& a : keys) a = (uint8_t)(1 + rng() % 255); for (auto& a : qi) a = (int8_t)(rng() % 255 - 127);
