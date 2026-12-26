@@ -404,8 +404,8 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
 static int number_of(const Json& source) { return (int)std::clamp(source.num("n"), 0.0, 1e6); }
 // What of a text counts when two are compared: no spaces, no punctuation, no capitals.
 static std::string letters(const std::string& s) {
-    std::string r; for (unsigned char c : s) if (c >= 0x80 || std::isalnum(c)) r += char(std::tolower(c));
-    for (const char* p : {"。", "、", "？", "！", "「", "」", "・", "　"}) for (size_t i; (i = r.find(p)) != std::string::npos;) r.erase(i, 3);
+    static constexpr std::string_view kMarks = "。、？！「」・　";  // three bytes each
+    std::string r; for (size_t i = 0; i < s.size(); i++) { const unsigned char c = s[i]; if (c >= 0xe0 && kMarks.find(std::string_view(s).substr(i, 3)) != kMarks.npos) i += 2; else if (c >= 0x80 || std::isalnum(c)) r += char(std::tolower(c)); }
     return r;
 }
 std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
