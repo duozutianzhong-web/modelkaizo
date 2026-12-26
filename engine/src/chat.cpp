@@ -48,6 +48,8 @@ const std::vector<Function>& ChatEngine::functions(int which) {
     static const std::vector<Function> none, both = [] { auto l = kFunctions; l.insert(l.end(), kNoteFunctions.begin(), kNoteFunctions.end()); return l; }();
     return which == (WEB | NOTES) ? both : which == WEB ? kFunctions : which == NOTES ? kNoteFunctions : none;
 }
+static bool one_name(const std::string& s) { return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '.' || c == '`'; }); }
+static bool names_function(std::string line, const std::vector<Function>& l) { while (!line.empty() && (line.back() == ' ' || line.back() == '`')) line.pop_back(); return one_name(line) && std::any_of(l.begin(), l.end(), [&](auto& f) { return line.ends_with(f.name); }); }
 static bool of_notes(const std::string& function) { return function == "search_notes" || function == "open_note"; }
 static std::tm local_day(int& number) {
     const std::time_t t = std::time(nullptr); std::tm l{};
@@ -983,13 +985,20 @@ Json ChatEngine::answer(Answer& a) {
         }
         read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / (took - seeing_) - reading_);
         const bool goes = a.more && round == begun; if (!goes) { said_at = said.size(); thought_at = thought.size(); }
-        std::string batch, rest; const auto part_now = asking ? ReplyReader::CALL : (goes ? in_thought : ponder && !(round && fmt_.goes_on)) ? ReplyReader::THOUGHT : ReplyReader::TEXT;
+        std::string batch, rest, held; const auto part_now = asking ? ReplyReader::CALL : (goes ? in_thought : ponder && !(round && fmt_.goes_on)) ? ReplyReader::THOUGHT : ReplyReader::TEXT;
         ReplyReader reader(fmt_, part_now, functions(tools ? may : 0), goes); bool thinking = reader.part() == ReplyReader::THOUGHT; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
         auto flush = [&](bool all) {
             if (all) batch += u8.flush();
             if (!thinking && may) { batch = cited.push(batch); if (all) batch += cited.flush(); }
             std::string& to = thinking ? thought : said; const size_t from = thinking ? thought_at : said_at;
-            if (to.size() == from) { batch.erase(0, batch.find_first_not_of(" \n")); if (from && !batch.empty()) batch = "\n\n" + batch; }
+            if (to.size() == from) {
+                batch = std::exchange(held, "") + batch; batch.erase(0, batch.find_first_not_of(" \n"));
+                if (!thinking && tools) {  // sometimes it writes the name of a function on a line of its own before it calls it: nobody needs to see that
+                    for (size_t n; !batch.empty() && ((n = batch.find('\n')) != batch.npos || all) && names_function(batch.substr(0, n), functions(may));) batch.erase(0, batch.find_first_not_of(" \n", std::min(n, batch.size())));
+                    if (!all && batch.size() < 60 && one_name(batch)) { held.swap(batch); batch.clear(); return; }
+                }
+                if (from && !batch.empty()) batch = "\n\n" + batch;
+            }
             if (batch.empty()) return;
             to += batch; emit(Json::object({{"type", thinking ? "think" : "text"}, {"delta", batch}}));
             batch.clear();
