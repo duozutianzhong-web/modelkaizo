@@ -106,7 +106,7 @@ private:
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;
-    int think_, unthink_;
+    int think_, unthink_, head_end_;
 };
 
 }  // namespace mk
