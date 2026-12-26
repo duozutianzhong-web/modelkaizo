@@ -19,7 +19,8 @@ static float nrm() { static std::normal_distribution<float> d; return d(rng); }
 int main() {
     const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_Q5_0, G_IQ4_NL, G_Q3_K, G_IQ2_XXS, G_IQ2_XS, G_IQ2_S, G_Q2_K, G_BF16};
     const int nr = 40, nc = 512, n = 7;  // 40 rows: the last group is half padding
-    for (uint32_t t : types) {
+    for (bool dense : {false, true}) for (uint32_t t : types) {
+        if (dense && choose_format(t, true).fmt == choose_format(t).fmt) continue;
         auto ti = gtype_info(t); size_t rb = size_t(nc / ti.block) * ti.bytes;
         std::vector<uint8_t> raw(rb * nr); for (auto& b : raw) b = (uint8_t)rng();
         auto half_at = [&](size_t off, float v) { uint16_t h = float_to_half(v); std::memcpy(&raw[off], &h, 2); };
@@ -34,13 +35,13 @@ int main() {
         std::vector<float> ref(size_t(nr) * nc);
         for (int r = 0; r < nr; r++) dequant_row(t, &raw[r * rb], &ref[size_t(r) * nc], nc);
 
-        auto ch = choose_format(t); QMat m; m.fmt = ch.fmt; m.lut = ch.lut; m.nr = 48; m.nc = nc;
+        auto ch = choose_format(t, dense); QMat m; m.fmt = ch.fmt; m.lut = ch.lut; m.nr = 48; m.nc = nc;
         Buffer packed(qmat_bytes(ch.fmt, nr, nc)); m.data = packed.p; size_t st = group_layout(ch.fmt, nc).stride;
-        for (int g = 0; g < 3; g++) pack_group(t, &raw[g * 16 * rb], rb, std::min(16, nr - g * 16), nc, packed.p + st * g);
+        for (int g = 0; g < 3; g++) pack_group(t, &raw[g * 16 * rb], rb, std::min(16, nr - g * 16), nc, packed.p + st * g, dense);
         std::vector<float> dec(size_t(16) * nc); double e = 0;
         for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++)
             e = std::max(e, (double)std::fabs(dec[r * nc + c] - (g * 16 + r < nr ? ref[size_t(g * 16 + r) * nc + c] : 0))); }
-        check(e < 1e-6, "repack is lossless", gtype_name(t), e);
+        check(e < 1e-6, dense ? "dense repack is lossless" : "repack is lossless", gtype_name(t), e);
 
         std::vector<QMat> mats{m}; Buffer ex;
         if (const Fmt to = expanded(ch.fmt); to != ch.fmt) {
@@ -70,7 +71,7 @@ int main() {
                 if (r < nr) for (int c = 0; c < nc; c++) want += (double)dec[size_t(r % 16) * nc + c] * (mm.fmt == Fmt::BF || mm.fmt == Fmt::FF ? x[i * nc + c] : q[i * nc + c] * sc[(i * nc + c) / 32]);
                 err = std::max(err, std::fabs(want - out[i * 48 + r])); mag = std::max(mag, std::fabs(want));
             }
-            std::string w = std::string("matmul ") + gtype_name(t) + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
+            std::string w = std::string("matmul ") + gtype_name(t) + (dense ? " dense" : "") + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
             check(err < 2e-6 * mag + 1e-6, w.c_str(), K->name, err / mag);
         }
     }

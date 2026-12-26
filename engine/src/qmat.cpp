@@ -24,6 +24,8 @@ GroupLayout group_layout(Fmt f, int nc) {
     };
     switch (f) {
         case Fmt::X3: lay(1024, 512, 128, 0, 32, 0); break;
+        case Fmt::D3: lay(1024, 448, 64, 0, 32, 0); break;
+        case Fmt::Y3: lay(1024, 640, 64, 0, 32, 0); break;
         case Fmt::N4: lay(2048, 0, 128, 0, 32, 0); break;
         case Fmt::X2: lay(1024, 0, 128, 0, 32, 0); break;
         case Fmt::S4: lay(2048, 0, 256, 0, 32, 0); break;
@@ -37,13 +39,13 @@ GroupLayout group_layout(Fmt f, int nc) {
     return l;
 }
 
-FmtChoice choose_format(uint32_t t) {
+FmtChoice choose_format(uint32_t t, bool dense) {
     switch (t) {
         case G_IQ2_XS: return {Fmt::X2, LUT_IQ2};
         case G_IQ2_XXS: case G_IQ2_S: return {Fmt::S4, LUT_IQ2};
         case G_Q2_K: return {Fmt::K2, 0};
-        case G_IQ3_XXS: return {Fmt::X3, LUT_IQ3XXS};
-        case G_IQ3_S: return {Fmt::N4, LUT_IQ3S};
+        case G_IQ3_XXS: return {dense ? Fmt::D3 : Fmt::X3, LUT_IQ3XXS};
+        case G_IQ3_S: return {dense ? Fmt::Y3 : Fmt::N4, LUT_IQ3S};
         case G_IQ4_XS: return {Fmt::N4, LUT_IQ4};
         case G_Q4_K: case G_Q5_K: return {Fmt::K5, 0};
         case G_Q6_K: case G_Q3_K: return {Fmt::K6, 0};
@@ -73,8 +75,8 @@ int x2_code(const uint8_t* g, int r, int c) {  // c = 0..31
     return ((kGridIQ2XS[e] >> (2 * i)) & 3) | ((k < 3 ? (three >> k) & 1 : parity4(three | par << 3)) ? 0 : 8);
 }
 
-void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, uint8_t* dst) {
-    auto ch = choose_format(gt);
+void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, uint8_t* dst, bool dense) {
+    auto ch = choose_format(gt, dense);
     auto L = group_layout(ch.fmt, nc);
     std::memset(dst, 0, L.stride);
     if (ch.fmt == Fmt::BF) {
@@ -108,6 +110,7 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                 continue;
             }
             const uint8_t* q = rows + r * rb + size_t(s) * gtype_info(gt).bytes;
+            auto small_scale = [&](int b, int v) { dst[L.scales + (s * 4 + b / 2) * kRows + r] |= uint8_t(v << (b & 1 ? 4 : 0)); };  // D3 and Y3: 2 v + 1
             auto scale = [&](int b) -> uint8_t& { return dst[L.scales + (s * 8 + b) * kRows + r]; };
             switch (gt) {
             case G_IQ2_XS:  // two 4-bit scales to a byte
@@ -129,13 +132,14 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                 put_d(L.d, rd16(q));
                 for (int b = 0; b < 8; b++) {
                     uint32_t u; std::memcpy(&u, q + 66 + 4 * b, 4);
-                    scale(b) = uint8_t(2 * (u >> 28) + 1);  // value = d * 0.25 * scale
+                    if (dense) small_scale(b, u >> 28); else scale(b) = uint8_t(2 * (u >> 28) + 1);  // value = d * 0.25 * scale
                     for (int g = 0; g < 8; g++) dst[L.codes + size_t((c0 + b * 32 + g * 4) / 16) * 64 + r * 4 + (g & 3)] = q[2 + b * 8 + g];
                     for (int i = 0; i < 32; i++) {
                         uint32_t sg = (u >> (7 * (i / 8))) & 127, par = sg; par ^= par >> 4; par ^= par >> 2; par ^= par >> 1; sg |= (par & 1) << 7;
                         // Sign planes: per 16 inputs, plane p = input index mod 4, bit = row*4 + input/4.
-                        int c = c0 + b * 32 + i;
-                        if ((sg >> (i & 7)) & 1) or64(dst + L.extra + size_t(c / 16) * 32 + (c & 3) * 8, r * 4 + ((c >> 2) & 3));
+                        int c = c0 + b * 32 + i; if (!((sg >> (i & 7)) & 1)) continue;
+                        if (dense) { const int half = (c >> 4) & 1, bit = r * 4 + ((c >> 2) & 3); uint8_t* p = dst + L.extra + size_t(c / 32) * 56; if ((c & 3) < 3) or64(p + (half * 3 + (c & 3)) * 8, bit); else if (!(bit & 1)) or64(p + 48, bit + half); }
+                        else or64(dst + L.extra + size_t(c / 16) * 32 + (c & 3) * 8, r * 4 + ((c >> 2) & 3));
                     }
                 }
                 break;
@@ -143,11 +147,14 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                 const uint8_t *ql = q + 2, *qh = q + 66, *sg = q + 74, *sc = q + 106;
                 put_d(L.d, rd16(q));
                 for (int b = 0; b < 8; b++) {
-                    scale(b) = uint8_t(1 + 2 * ((sc[b / 2] >> (4 * (b & 1))) & 15));
+                    const int v = (sc[b / 2] >> (4 * (b & 1))) & 15; if (dense) small_scale(b, v); else scale(b) = uint8_t(1 + 2 * v);
                     for (int i = 0; i < 32; i++) {
                         int gi = b * 8 + i / 4, idx = ql[gi] | (((qh[gi / 8] >> (gi & 7)) & 1) << 8);
                         int mag = (kGridIQ3S[idx] >> (3 * (i & 3))) & 7, neg = (sg[b * 4 + i / 8] >> (i & 7)) & 1;
-                        nib(r, c0 + b * 32 + i, mag | (neg ? 0 : 8));
+                        const int c = c0 + b * 32 + i, half = i >> 4, bit = r * 4 + ((c >> 2) & 3); uint8_t* p = dst + L.extra + size_t(c / 32) * 80;
+                        if (!dense) { nib(r, c, mag | (neg ? 0 : 8)); continue; }
+                        if (neg) or64(p + (half * 4 + (c & 3)) * 8, bit);
+                        if (!(c & 3)) { dst[L.codes + size_t(c / 16) * 64 + bit] = uint8_t(idx); if (idx >> 8) or64(p + 64 + half * 8, bit); }
                     }
                 }
                 break; }
@@ -192,12 +199,12 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
     }
 }
 
-static int x3_code(const uint8_t* g, const GroupLayout& L, int r, int c) {
-    int idx = g[L.codes + size_t(c / 16) * 64 + r * 4 + ((c >> 2) & 3)];
-    int bit = r * 4 + ((c >> 2) & 3);
-    int neg = (g[L.extra + size_t(c / 16) * 32 + (c & 3) * 8 + (bit >> 3)] >> (bit & 7)) & 1;
-    return ((kGridIQ3XXS[idx] >> (3 * (c & 3))) & 7) | (neg ? 0 : 8);
+int book3_code(Fmt f, const uint8_t* g, const GroupLayout& L, int r, int c) {
+    const int bit = r * 4 + ((c >> 2) & 3), low = g[L.codes + size_t(c / 16) * 64 + bit]; uint64_t neg[4]; signs3(f, g, L, c / 16, neg);
+    const int entry = f == Fmt::Y3 ? kGridIQ3S[low | ((ninth3(g, L, c / 16) >> bit) & 1) << 8] : kGridIQ3XXS[low];
+    return ((entry >> (3 * (c & 3))) & 7) | ((neg[c & 3] >> bit) & 1 ? 0 : 8);
 }
+int book3_scale(Fmt f, const uint8_t* g, const GroupLayout& L, int r, int b) { return f == Fmt::X3 ? g[L.scales + size_t(b) * kRows + r] : 2 * ((g[L.scales + size_t(b / 2) * kRows + r] >> (b & 1 ? 4 : 0)) & 15) + 1; }
 
 static void expand_x2_group(const uint8_t* x2, int nc, uint8_t* s4) {
     const auto A = group_layout(Fmt::X2, nc), B = group_layout(Fmt::S4, nc);
@@ -218,35 +225,35 @@ static void expand_x2_group(const uint8_t* x2, int nc, uint8_t* s4) {
     std::memcpy(s4 + B.d, x2 + A.d, nc / kSuper * 32);
 }
 
-static void expand_x3_group(const uint8_t* x3, int nc, uint8_t* n4) {
-    auto A = group_layout(Fmt::X3, nc), B = group_layout(Fmt::N4, nc);
+static void expand_book3(Fmt f, const uint8_t* x3, int nc, uint8_t* n4) {
+    auto A = group_layout(f, nc), B = group_layout(Fmt::N4, nc);
     // Four 4-bit codes per codebook entry, spread over four bytes.
     static const auto table = [] {
-        std::vector<uint32_t> t(256);
-        for (int i = 0; i < 256; i++) for (int k = 0; k < 4; k++) t[i] |= uint32_t((kGridIQ3XXS[i] >> (3 * k)) & 7) << (8 * k);
+        std::vector<uint32_t> t(768);  // first the small codebook, then the large one
+        for (int i = 0; i < 768; i++) for (int k = 0; k < 4; k++) t[i] |= uint32_t(((i < 256 ? kGridIQ3XXS[i] : kGridIQ3S[i - 256]) >> (3 * k)) & 7) << (8 * k);
         return t;
     }();
     for (int c = 0; c < nc / 16; c++) {
         const uint8_t* idx = x3 + A.codes + size_t(c) * 64;
-        uint64_t neg[4]; std::memcpy(neg, x3 + A.extra + size_t(c) * 32, 32);
+        uint64_t neg[4]; signs3(f, x3, A, c, neg); const uint64_t nine = f == Fmt::Y3 ? ninth3(x3, A, c) : 0; const uint32_t* from = table.data() + (f == Fmt::Y3 ? 256 : 0);
         for (int r = 0; r < kRows; r++) {
             uint32_t w[4];
             for (int g = 0; g < 4; g++) {
                 int bit = r * 4 + g;
                 uint32_t pos = 0;
                 for (int k = 0; k < 4; k++) pos |= uint32_t(((neg[k] >> bit) & 1) ^ 1) << (8 * k + 3);
-                w[g] = table[idx[bit]] | pos;
+                w[g] = from[idx[bit] | ((nine >> bit) & 1) << 8] | pos;
             }
             uint32_t a = w[0] | w[1] << 4, b = w[2] | w[3] << 4;
             std::memcpy(n4 + B.codes + size_t(c) * 128 + r * 4, &a, 4);
             std::memcpy(n4 + B.codes + size_t(c) * 128 + 64 + r * 4, &b, 4);
         }
     }
-    std::memcpy(n4 + B.scales, x3 + A.scales, nc / kSuper * 128);
+    for (int b = 0; b < nc / 32; b++) for (int r = 0; r < kRows; r++) n4[B.scales + size_t(b) * kRows + r] = uint8_t(book3_scale(f, x3, A, r, b));
     std::memcpy(n4 + B.d, x3 + A.d, nc / kSuper * 32);
 }
 
-void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst) { if (f == Fmt::X3) expand_x3_group(src, nc, dst); else expand_x2_group(src, nc, dst); }
+void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst) { if (f == Fmt::X2) expand_x2_group(src, nc, dst); else expand_book3(f, src, nc, dst); }
 
 void decode_group(const QMat& m, int gi, float* out) {
     auto L = group_layout(m.fmt, m.nc);
@@ -257,7 +264,7 @@ void decode_group(const QMat& m, int gi, float* out) {
         auto h16 = [&](size_t base, int i) { return half_to_float(rd16(g + base + i * 2)); };
         auto nib = [&] { return (g[L.codes + size_t(c / 8) * 64 + r * 4 + (c & 3)] >> ((c & 4) ? 4 : 0)) & 15; };
         switch (m.fmt) {
-        case Fmt::X3: v = h16(L.d, s * kRows + r) * 0.25f * g[L.scales + b * kRows + r] * kLut[LUT_IQ3XXS][x3_code(g, L, r, c)]; break;
+        case Fmt::X3: case Fmt::D3: case Fmt::Y3: v = h16(L.d, s * kRows + r) * kLutUnit[m.lut] * book3_scale(m.fmt, g, L, r, b) * kLut[m.lut][book3_code(m.fmt, g, L, r, c)]; break;
         case Fmt::N4: v = h16(L.d, s * kRows + r) * kLutUnit[m.lut] * (int8_t)g[L.scales + b * kRows + r] * kLut[m.lut][nib()]; break;
         case Fmt::S4: v = h16(L.d, s * kRows + r) * kLutUnit[m.lut] * (int8_t)g[L.scales + (c / 16) * kRows + r] * kLut[m.lut][nib()]; break;
         case Fmt::X2: v = h16(L.d, s * kRows + r) * kLutUnit[LUT_IQ2] * (2 * ((g[L.scales + b * kRows + r] >> (c & 16 ? 4 : 0)) & 15) + 1) * kLut[LUT_IQ2][x2_code(g + L.codes + size_t(c / 32) * 128, r, c & 31)]; break;

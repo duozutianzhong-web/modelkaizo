@@ -197,7 +197,7 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::BF: bf<M>(g, L, m.nc, o, in, out); break;
         case Fmt::FF: ff<M>(g, L, m.nc, o, in, out); break;
         case Fmt::T6: t6<M>(g, L, m.nc, o, in, out); break;
-        case Fmt::X3: case Fmt::X2: break;  // handled by the caller
+        case Fmt::X3: case Fmt::D3: case Fmt::Y3: case Fmt::X2: break;  // handled by the caller
     }
 }
 // Several inputs at once: the weights of a superblock are unpacked once and then applied to every input.
@@ -368,19 +368,25 @@ static void several(const QMat& m, const GroupLayout& L, const Shape& S, const u
     for (int i = 0; i < k; i++) HALF _mm256_storeu_ps(out + i * stride + o * 8, acc[i][o]);
 }
 #undef HALF
-// X3 to N4, eight rows at a time. Plain loads fetch the codebook entries: gather instructions are slow on many CPUs.
+// X3, D3 and Y3 to N4, eight rows at a time. Plain loads fetch the codebook entries: gather instructions are slow on many CPUs.
 static void expand(Fmt f, const uint8_t* src, int nc, uint8_t* dst) {
-    if (f != Fmt::X3) return expand_group(f, src, nc, dst);
-    static const struct Book { uint32_t t[256]; Book() { for (int i = 0; i < 256; i++) { t[i] = 0; for (int k = 0; k < 4; k++) t[i] |= uint32_t((kGridIQ3XXS[i] >> (3 * k)) & 7) << (8 * k); } } } book;
-    const uint32_t* T = book.t; const auto A = group_layout(Fmt::X3, nc), B = group_layout(Fmt::N4, nc);
+    if (f == Fmt::X2) return expand_group(f, src, nc, dst);
+    static const struct Book { uint32_t t[768]; Book() { for (int i = 0; i < 768; i++) { t[i] = 0; for (int k = 0; k < 4; k++) t[i] |= uint32_t(((i < 256 ? kGridIQ3XXS[i] : kGridIQ3S[i - 256]) >> (3 * k)) & 7) << (8 * k); } } } book;
+    const bool large = f == Fmt::Y3; const uint32_t* T = book.t + (large ? 256 : 0); const auto A = group_layout(f, nc), B = group_layout(Fmt::N4, nc);
     const I at = _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28), nib = _mm256_set1_epi32(15), low = _mm256_set1_epi32(0x01010101);
     for (int c = 0; c < nc / 16; c++) {
         _mm_prefetch((const char*)src + size_t(c) * 64 + 1024, _MM_HINT_T0);
+        uint64_t sign[4]; signs3(f, src, A, c, sign); const uint64_t nine = large ? ninth3(src, A, c) : 0;
         for (int o = 0; o < 2; o++) {
-            const uint8_t *e = src + size_t(c) * 64 + o * 32, *sg = src + A.extra + size_t(c) * 32 + o * 4;
+            alignas(32) uint16_t e[32];  // the entries
+            for (int k = 0; k < 2; k++) {
+                __m256i v = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(src + size_t(c) * 64 + o * 32 + k * 16)));
+                if (large) { const __m256i bit = _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, -32768); v = _mm256_or_si256(v, _mm256_slli_epi16(_mm256_srli_epi16(_mm256_cmpeq_epi16(_mm256_and_si256(_mm256_set1_epi16(int16_t(nine >> (o * 32 + k * 16))), bit), bit), 15), 8)); }
+                _mm256_store_si256((__m256i*)(e + 16 * k), v);
+            }
             // Byte k of a row: which of its four codes have a negative k-th weight.
             I neg = _mm256_setzero_si256();
-            for (int k = 0; k < 4; k++) { int32_t bits; std::memcpy(&bits, sg + 8 * k, 4); neg = _mm256_or_si256(neg, _mm256_sll_epi32(_mm256_and_si256(_mm256_srlv_epi32(_mm256_set1_epi32(bits), at), nib), _mm_cvtsi32_si128(8 * k))); }
+            for (int k = 0; k < 4; k++) { const int32_t bits = int32_t(sign[k] >> (32 * o)); neg = _mm256_or_si256(neg, _mm256_sll_epi32(_mm256_and_si256(_mm256_srlv_epi32(_mm256_set1_epi32(bits), at), nib), _mm_cvtsi32_si128(8 * k))); }
             I w[4];
             for (int g = 0; g < 4; g++) {
                 const I v = _mm256_setr_epi32(T[e[g]], T[e[4 + g]], T[e[8 + g]], T[e[12 + g]], T[e[16 + g]], T[e[20 + g]], T[e[24 + g]], T[e[28 + g]]);
@@ -390,7 +396,12 @@ static void expand(Fmt f, const uint8_t* src, int nc, uint8_t* dst) {
             _mm256_storeu_si256((I*)(dst + size_t(c) * 128 + 64 + o * 32), _mm256_or_si256(w[2], _mm256_slli_epi32(w[3], 4)));
         }
     }
-    std::memcpy(dst + B.scales, src + A.scales, size_t(nc / kSuper) * 128); std::memcpy(dst + B.d, src + A.d, size_t(nc / kSuper) * 32);
+    if (f == Fmt::X3) std::memcpy(dst + B.scales, src + A.scales, size_t(nc / kSuper) * 128);
+    else for (int b = 0; b < nc / 32; b++) {
+        const __m128i both = _mm_loadu_si128((const __m128i*)(src + A.scales + size_t(b >> 1) * kRows)), v = _mm_and_si128(b & 1 ? _mm_srli_epi16(both, 4) : both, _mm_set1_epi8(15));
+        _mm_storeu_si128((__m128i*)(dst + B.scales + size_t(b) * kRows), _mm_or_si128(_mm_add_epi8(v, v), _mm_set1_epi8(1)));
+    }
+    std::memcpy(dst + B.d, src + A.d, size_t(nc / kSuper) * 32);
 }
 static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     QMat m = m0; auto L = group_layout(m.fmt, m.nc); const size_t src = L.stride;

@@ -46,7 +46,8 @@ void Tokenizer::init(const PackDir& d) {
     if (!spm_ && !model.empty() && model != "gpt2" && model != "gemma4") throw std::runtime_error("unsupported tokenizer: " + model);
     auto is = [&](std::initializer_list<const char*> l) { return std::find(l.begin(), l.end(), pre) != l.end(); };
     if (!spm_) {
-        if (pre.empty() || pre == "qwen35") rule_.marks = true;
+        if (pre.empty() || pre == "qwen4") rule_.marks = rule_.whole = true;  // empty: packed when Qwen4 was the only kind of model
+        else if (pre == "qwen35") rule_.marks = true;
         else if (is({"qwen2", "deepseek-r1-qwen", "megrez", "stablelm2", "hunyuan", "solar-open", "grok-2"})) {}
         else if (is({"llama3", "llama-v3", "llama-bpe", "falcon3", "falcon-h1", "lfm2", "glm4", "glm5", "minicpm5"})) { rule_.digits = 3; rule_.whole = true; }
         else if (is({"chatglm-bpe", "dbrx", "smaug-bpe"})) rule_.digits = 3;

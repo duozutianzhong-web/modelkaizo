@@ -90,9 +90,10 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
 
     File out; out.create(out_path); uint64_t pos = kPage;
     std::map<std::string, FmtChoice> chosen;
+    auto is_expert = [](const GTensor& t) { return t.name.find("_exps.") != std::string::npos; };  // stored as densely as they come
     auto format_of = [&](const GTensor& t) {  // float matrices become bfloat16 only where that loses nothing
         auto it = chosen.find(t.name); if (it != chosen.end()) return it->second;
-        auto c = choose_format(t.type);
+        auto c = choose_format(t.type, is_expert(t));
         if (c.fmt == Fmt::BF && t.type != G_BF16) { auto v = g.read_f32(t); for (float x : v) { uint32_t u; std::memcpy(&u, &x, 4); if (u & 0xFFFF) { c.fmt = Fmt::FF; break; } } }
         return chosen[t.name] = c;
     };
@@ -102,7 +103,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         std::vector<uint8_t> raw(rb * rows); g.files[t.file]->read_at(raw.data(), have * rows, t.offset + first_row * have);
         if (rb != have) for (int r = rows - 1; r >= 0; r--) { std::memmove(&raw[r * rb], &raw[r * have], have); std::memset(&raw[r * rb + have], 0, rb - have); }
         if (c.fmt == Fmt::FF) { std::vector<float> f(nc); for (int r = 0; r < rows; r++) { dequant_row(t.type, &raw[r * rb], f.data(), nc); for (int i = 0; i < nc; i++) std::memcpy(dst + r / kRows * st + (size_t(i) * kRows + r % kRows) * 4, &f[i], 4); } return; }
-        for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw.data() + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st);
+        for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw.data() + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st, is_expert(t));
     };
     auto desc = [&](const GTensor& t, int rows) {
         auto c = format_of(t); PackMat m{}; m.fmt = c.fmt; m.lut = (uint16_t)c.lut; m.nc = inputs(t, c.fmt); m.pad = uint16_t(m.nc - (int)t.ne[0]); m.rows = rows; m.nr = (int)align_up(rows, kRows);

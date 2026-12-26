@@ -2,6 +2,7 @@
 // reads each group front to back and never needs a horizontal sum. Conversion from GGUF is lossless.
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "gguf.h"
@@ -23,6 +24,8 @@ enum class Fmt : uint32_t {
     X2 = 8,  // 512-entry codebook of eight 2-bit magnitudes + 7 sign bits (the eighth follows from them), 2.31 bits
     S4 = 9,  // N4 with a scale per 16 inputs, 4.56 bits
     K2 = 10,  // 2-bit unsigned with per-16 scale and minimum, 2.63 bits
+    D3 = 11,  // X3 as small as its source: seven signs of eight and 4-bit scales, 3.06 bits. For experts, which wait for the SSD
+    Y3 = 12,  // the same with a 512-entry codebook and all signs, 3.44 bits
 };
 
 // Value tables for N4. Codes 8..15 are the positive half, so bit 3 doubles as the sign.
@@ -47,14 +50,24 @@ GroupLayout group_layout(Fmt f, int nc);
 inline size_t qmat_bytes(Fmt f, int nr, int nc) { return group_layout(f, nc).stride * ((nr + kRows - 1) / kRows); }
 
 struct FmtChoice { Fmt fmt; uint32_t lut; };
-FmtChoice choose_format(uint32_t gtype);
+FmtChoice choose_format(uint32_t gtype, bool dense = false);  // dense: D3 and Y3 instead of what is faster
 
 // Interleaves up to 16 GGUF rows (raw bytes, `have` of them) into one group.
-void pack_group(uint32_t gtype, const uint8_t* rows, size_t row_bytes, int have, int nc, uint8_t* dst);
+void pack_group(uint32_t gtype, const uint8_t* rows, size_t row_bytes, int have, int nc, uint8_t* dst, bool dense = false);
 // The codebook layouts, X3 and X2, are expanded for CPUs without a fast lookup into large tables. The others stay as they are.
-inline Fmt expanded(Fmt f) { return f == Fmt::X3 ? Fmt::N4 : f == Fmt::X2 ? Fmt::S4 : f; }
+inline Fmt expanded(Fmt f) { return f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 ? Fmt::N4 : f == Fmt::X2 ? Fmt::S4 : f; }
 void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst);
 int x2_code(const uint8_t* block, int row, int input);  // the code in kLut[LUT_IQ2] of one of the 32 inputs that a block of X2 covers
+int book3_code(Fmt f, const uint8_t* g, const GroupLayout& L, int row, int input);  // the code in kLut[LUT_IQ3XXS or LUT_IQ3S] of a weight in X3, D3 or Y3
+int book3_scale(Fmt f, const uint8_t* g, const GroupLayout& L, int row, int block);
+// Signs of the inputs 16c..16c+15 in these layouts: bit row * 4 + k of neg[p] is about input 4k + p. In D3 the eighth sign of a run
+// of eight inputs is the parity of the others, so the last plane keeps only its even bits; those of two c share a word.
+static inline void signs3(Fmt f, const uint8_t* g, const GroupLayout& L, size_t c, uint64_t* neg) {
+    if (f != Fmt::D3) { std::memcpy(neg, g + L.extra + (f == Fmt::X3 ? c * 32 : (c >> 1) * 80 + (c & 1) * 32), 32); return; }
+    const uint8_t* p = g + L.extra + (c >> 1) * 56; uint64_t w; std::memcpy(neg, p + (c & 1) * 24, 24); std::memcpy(&w, p + 48, 8);
+    w = (w >> (c & 1)) & 0x5555555555555555u; const uint64_t x = neg[0] ^ neg[1] ^ neg[2] ^ w; neg[3] = w | ((x ^ (x << 1)) & 0xAAAAAAAAAAAAAAAAu);
+}
+static inline uint64_t ninth3(const uint8_t* g, const GroupLayout& L, size_t c) { uint64_t v; std::memcpy(&v, g + L.extra + (c >> 1) * 80 + 64 + (c & 1) * 8, 8); return v; }  // Y3: the ninth bits of the entries
 // Exact values of a group: out[row * nc + col].
 void decode_group(const QMat& m, int g, float* out);
 

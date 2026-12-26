@@ -1,10 +1,9 @@
 // Token-by-token generation. Tokens are guessed, by the model's look-ahead layer or by finding the latest words earlier in the
 // conversation, and the main layers then check them together.
-// Every token comes from the main layers' own distribution, one random draw per token, so guesses never change what is
+// Every token comes from the main layers' own distribution, with random numbers that depend only on the position, so guesses never change what is
 // written. How far to guess is decided from measured costs and from how often guesses of a given confidence were right.
 #pragma once
 #include <functional>
-#include <random>
 
 #include "model.h"
 
@@ -44,7 +43,7 @@ private:
     static int bin(double p) { return p > 0.98 ? kBins - 1 : p > 0.95 ? kBins - 2 : std::min(int(p * 10), kBins - 3); }
     double per_token() const { return tokens_ > 0 ? time_ / tokens_ : 0; }
     double per_guess() const;  // what one more token in a pass costs
-    Model& m_; Sampling sp_; std::mt19937_64 rng_; std::vector<float> lg_; std::vector<std::pair<float, int>> top_; Guess g_; Echo echo_;
+    Model& m_; Sampling sp_; uint64_t seed_, drawn_ = 0; std::vector<float> lg_; std::vector<std::pair<float, int>> top_; Guess g_; Echo echo_;
     double right_[kBins + kEchoBins] = {}, seen_[kBins + kEchoBins] = {};  // by confidence, then by the length that agreed
     double w_ = 0, wn_ = 0, wt_ = 0, wnn_ = 0, wnt_ = 0;  // passes: fading sums over their size n and duration t
     double time_ = 0, tokens_ = 0, guess_cost_ = 0;
