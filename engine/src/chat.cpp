@@ -122,7 +122,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     if (find(id)) throw std::runtime_error("この会話では、まだ返事を作成中です");
     if (again) { if (!last) throw std::runtime_error("やり直せる発言がありません"); last--; }
     else {
-        if (chat.str("title").empty()) { std::string s = text.substr(0, 90); while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back(); if (s.size() < text.size() && !s.empty() && (s.back() & 0x80)) s.pop_back(); std::replace(s.begin(), s.end(), '\n', ' '); chat.set("title", s); }
+        if (chat.str("title").empty()) { size_t n = std::min<size_t>(text.size(), 90); while (n && n < text.size() && (text[n] & 0xC0) == 0x80) n--; std::string s = text.substr(0, n); std::replace(s.begin(), s.end(), '\n', ' '); chat.set("title", s); }  // whole characters
         last = msgs.size(); msgs.push_back(Json::object({{"role", "user"}, {"text", text}}));
     }
     if (!key.empty()) msgs[last].set("key", key);
