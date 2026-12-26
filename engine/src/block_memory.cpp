@@ -186,7 +186,7 @@ void BlockModel::gather(BlockState& s, int al, int64_t P, int n, const std::vect
         for (int64_t p = end / 4 * 4; p < end; p++) { const int slot = s.slots[p / 4]; z.push_back({at[slot], ks + size_t(slot) * 16, p, int(p & 3), slot, false}); }
     };
     const bool few = n < 2 * pool.size();  // then the threads share each token instead of taking one each
-    const size_t each = size_t(f.heads) * seen_max(); float* p = scratch(S_THREAD, few ? each : each * pool.size()); std::vector<int> need; std::vector<Seen> one; const size_t room = store.ram_blocks() / 2;
+    const size_t each = size_t(f.heads) * seen_max(); const int by = few || !f.together ? 1 : std::clamp(n / (2 * pool.size()), 1, kTogether); float* p = scratch(S_THREAD, few ? each : each * by * pool.size()); std::vector<int> need; std::vector<Seen> one; const size_t room = store.ram_blocks() / 2;
     for (int t0 = 0; t0 < n;) {  // as many tokens at a time as the block cache can hold together
         need.clear(); mark++; int t1 = t0;
         for (; t1 < n; t1++) { const size_t had = need.size(); for (int v : picked[t1]) if (stamp[v] != mark) { stamp[v] = mark; need.push_back(v); } if (need.size() > room && t1 > t0) { need.resize(had); break; } }
@@ -195,7 +195,10 @@ void BlockModel::gather(BlockState& s, int al, int64_t P, int n, const std::vect
         if (few) for (int t = t0; t < t1; t++) { view(t, one); look(t, one, f, p, waiting ? &store : nullptr, al); waiting = false; }
         else {
             std::atomic<int> next{t0};
-            pool.share([&](int th) { std::vector<Seen> z; float* q = p + each * th; for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); f.scores(t, z.data(), 0, (int)z.size(), q, false); for (int h = 0; h < f.heads; h += 8) f.mix(t, z.data(), (int)z.size(), q, h, std::min(8, f.heads - h)); } });
+            pool.share([&](int th) { std::vector<Seen> zs[kTogether], &z = zs[0]; float* q = p + each * by * th; for (int t; (t = next.fetch_add(by)) < t1;) {
+                if (by > 1) { const int m = std::min(by, t1 - t); for (int i = 0; i < m; i++) view(t + i, zs[i]); f.together(t, zs, m, q); continue; }
+                view(t, z); f.scores(t, z.data(), 0, (int)z.size(), q, false); for (int h = 0; h < f.heads; h += 8) f.mix(t, z.data(), (int)z.size(), q, h, std::min(8, f.heads - h));
+            } });
         }
         store.unpin(al, need.data(), (int)need.size()); t0 = t1;
     }

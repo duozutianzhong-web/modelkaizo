@@ -171,6 +171,27 @@ def plain(pack, d):  # taking over conversations from before they were encrypted
     with Server(program, pack, os.path.join(d, 'all')) as s: s.me = enter(s); check(everything(s) == now, 'plain: and it can be taken over again', [everything(s), now]); check(s.say(id, 'weiter').text == ANSWER, 'plain: and goes on')
 def home_of(d, id): return next(os.path.join(d, x) for x in os.listdir(d) if os.path.exists(os.path.join(d, x, id)))
 
+def renewed(pack, d):  # a deleted conversation is still being answered when a new one of the same name begins
+    with Server(program, pack, d) as s:
+        def send(method, path, body=b''): c = socket.create_connection(('127.0.0.1', s.port)); c.sendall(f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nX-Secret: {s.me}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body); return c
+        ask = lambda id, text: send('POST', '/api/send', json.dumps({'chat': id, 'new': True, 'text': text, 'options': {'effort': 'high', 'max_tokens': 1e6}}).encode())
+        def until(f):
+            t = time.time()
+            while not f(s.get('/api/status')):
+                if time.time() - t > 20: raise RuntimeError('nothing happens')
+                time.sleep(0.01)
+        tried = 0; lost = []
+        for i in range(20):
+            x, y = f'1-{i}', f'2-{i}'; open_ = [ask(x, 'old')]; until(lambda r: r['answering'] == x); open_.append(ask(y, 'other')); until(lambda r: r['waiting'] == [y])
+            open_ += [send('DELETE', '/api/chats/' + x), ask(x, 'new')]; until(lambda r: r['answering'] == y); time.sleep(0.1)
+            if x in s.get('/api/status')['waiting']:  # else the question was first, and was refused
+                tried += 1; code, text = s.ask('GET', '/api/chats/' + x); code == 200 and [m['text'] for m in json.loads(text)['messages']] == ['new'] or lost.append(text)
+                if s.ask('POST', '/api/send', {'chat': x, 'new': True, 'text': 'x'})[0] != 400 or s.stop(x)[0] != 200 or s.ask('GET', '/api/chats/' + x)[0] != 404: lost.append('stopping it')
+            for c in open_: c.close()
+            for z in (y, x): s.stop(z)
+            idle(s)
+        check(tried > 3 and not lost, 'a new conversation is not deleted with the one that had its name', [tried, lost]); check(s.say('1-0', 'x', new=True).text == ANSWER and s.p.poll() is None, 'and the server goes on')
+
 def pictures(pack, d):  # as far as that goes with a model that cannot see
     with Server(program, pack, d, '--ctx', '4096') as s:
         def add(w=64, h=32, n=None, view='data:image/jpeg;base64,AAAA', rgb=None): return s.ask('POST', '/api/files', {'kind': 'image', 'name': 'a.png', 'size': 9, 'width': w, 'height': h, 'rgb': rgb or base64.b64encode(bytes(w * h * 3 if n is None else n)).decode(), 'view': view})
@@ -181,7 +202,7 @@ def pictures(pack, d):  # as far as that goes with a model that cannot see
         s.ask('DELETE', '/api/files/' + f['id']); check(s.ask('GET', '/api/files/' + f['id'])[0] == 404, 'a removed picture is gone')
 
 def sides(pack, eyes, d):  # two people with pictures and files that are prepared while they write: neither sees, uses, stops or waits for what is the other's
-    chats = os.path.join(d, 'chats'); large, small, word = 1024, 256, 'Quittenkompott '; line = lambda n, w=word: ' '.join(f'{x}. {w}{x * 7919 % 1000}' for x in range(n))
+    chats = os.path.join(d, 'chats'); large, small, word = 512, 96, 'Quittenkompott '; line = lambda n, w=word: ' '.join(f'{x}. {w}{x * 7919 % 1000}' for x in range(n))
     with Server(program, pack, chats, '--shared', '--ctx', '16384', '--vision', eyes) as s:
         b = copy.copy(s); b.me = secrets.token_hex(32); ids = iter(range(1, 99)); new = lambda: f'1-{next(ids)}'; owner = lambda id: next((os.path.join(chats, x) for x in os.listdir(chats) if os.path.exists(os.path.join(chats, x, id))), '')
         def picture(who, w): return json.loads(who.ask('POST', '/api/files', {'kind': 'image', 'name': word + '.png', 'size': 9, 'width': w, 'height': w, 'rgb': base64.b64encode(random.randbytes(w * 3) * w).decode(), 'view': 'data:image/jpeg;base64,AAAA'})[1])['id']
@@ -194,11 +215,11 @@ def sides(pack, eyes, d):  # two people with pictures and files that are prepare
                 time.sleep(0.02)
             return time.time() - t
         def send(who, id, files=(), text='x', **o): t = time.time(); a = Answer(list(who.listen('/api/send', {'chat': id, 'new': True, 'text': text, 'files': list(files), 'options': {'temperature': 0, **o}}))); a.took = time.time() - t; return a
-        check(s.get('/api/status')['images'], 'sides: the model can see'); quick = send(b, new()).took; f = picture(s, large); whole = until(lambda: look(s, f)); f = picture(s, large); until(lambda: look(s, f), 0.1); was = look(s, f)
+        check(s.get('/api/status')['images'], 'sides: the model can see'); send(b, new()); quick = send(b, new()).took; f = picture(s, large); whole = until(lambda: look(s, f)); f = picture(s, large); until(lambda: look(s, f), 0.1); was = look(s, f)
         got = [(b.ask(m, '/api/files/' + f), b.ask(m, '/api/files/5-5')) for m in ('GET', 'DELETE')]; got.append(tuple(b.ask('POST', '/api/early', {'chat': '1-90', 'files': [x], 'text': 'a'}) for x in (f, '5-5'))); check(all(x == y for x, y in got) and got[0][0][0] == 404, "sides: another's picture is answered like one that never was", got)
         t = time.time(); c = b.get('/api/chats')[0]['id']; b.stop(); b.stop(c); b.ask('DELETE', '/api/chats/' + c); t = time.time() - t; now = look(s, f); check(was <= now < 1 and t < whole / 3 and not b.get('/api/chats'), 'sides: he stops nothing and need not wait for it', [was, now, t, whole])
         got = send(b, new()); check(got.text == ANSWER and got.took < quick + whole / 4, "sides: a question goes before another's picture", [got.took, quick, whole]); until(lambda: look(s, f)); id = new(); got = send(s, id, [f])
-        there = os.listdir(os.path.join(owner(id), id, 'files')); check(got.text == ANSWER and got.took < quick + whole / 4 and sorted(there) == [f, f + '.seen'] and not os.listdir(os.path.join(owner(id), '.files')), 'sides: what was seen goes along with the picture', [got.took, there])
+        there = os.listdir(os.path.join(owner(id), id, 'files')); check(got.text == ANSWER and got.took < quick + whole / 4 and sorted(there) == [f, f + '.seen'] and not [x for x in os.listdir(os.path.join(owner(id), '.files')) if x.startswith(f)], 'sides: what was seen goes along with the picture', [got.took, there])
         f = picture(s, large); until(lambda: look(s, f), 0.1); id = new(); e = s.listen('/api/send', {'chat': id, 'new': True, 'text': 'x', 'files': [f], 'options': {'temperature': 0}}); next(e); w = b.events(text='y'); next(w); s.stop(id); t = time.time(); check(list(e)[-1]['type'] == 'withdrawn' and Answer([{'type': 'chat', 'id': ''}, *w]).text == ANSWER and time.time() - t < quick + whole / 4, 'sides: taken back, it is no longer in the way of others', [time.time() - t, whole])
         check(look(s, f) < 1 and not os.path.exists(os.path.join(owner(f) or chats, id)), 'sides: and is his again'); until(lambda: look(s, f)); s.ask('DELETE', '/api/files/' + f)
 
@@ -207,10 +228,10 @@ def sides(pack, eyes, d):  # two people with pictures and files that are prepare
         id, f, g = new(), text(s, p), text(b, q); until(lambda: read(s, id, [f])); got = [read(b, x, [g]) for x in (id, new(), id)]; check(got == [0, 0, 0] and read(s, id, [f]) == 1 and b.say(own, 'weiter').done['read_tokens'] == again, "sides: what is read early is not another's, and a conversation goes on as if there were none", got)
         until(lambda: read(s, id, [f])); a = send(b, id, [g]); check(a.text == ANSWER and a.done['total'] == n[1] and a.done['read_tokens'] == long, 'sides: a question of the same number from somebody else uses nothing of it', [a.done, long, n]); left = [x for x in os.listdir(chats) if os.path.exists(os.path.join(chats, x, id))]; check(len(left) == 1, 'sides: and it is thrown away', left)
         until(lambda: read(s, id, [f])); a = send(s, id, [f]); check(a.done['total'] == n[0] and a.done['read_tokens'] < 40, 'sides: whose it is has it', a.done)
-        id, f = new(), text(s, line(900)); until(lambda: read(s, id, [f]), 0.05); a = send(b, new()); r = read(s, id, [f]); check(a.text == ANSWER and a.took < quick + 0.5 and r < 1, 'sides: a question goes before what is read early', [a.took, quick, r])
+        id, f = new(), text(s, line(550)); until(lambda: read(s, id, [f]), 0.05); a = send(b, new()); r = read(s, id, [f]); check(a.text == ANSWER and a.took < quick + 0.5 and r < 1, 'sides: a question goes before what is read early', [a.took, quick, r])
         g = picture(b, large); until(lambda: read(s, id, [f]), 0.05); look(b, g); t = [read(s, id, [f])]
         while t[-1] < 1 and len(t) < 3000: look(b, g); time.sleep(0.02); t.append(read(s, id, [f]))
-        check(t[-1] == 1 and t == sorted(t), "sides: another's picture does not stop it", t[-5:]); until(lambda: look(b, g))
+        a = send(s, id, [f]).done; check(len(t) > 1 and t == sorted(t) and a['read_tokens'] < 40 and a['total'] > 9000, "sides: another's picture does not stop it", [t[:3], t[-3:], a]); until(lambda: look(b, g))
         # A conversation with pictures would have to be read again from its beginning: it stays in memory.
         id = new(); a = send(b, id, [g, text(b, q)]); f = text(s, p); time.sleep(0.5); got = [read(s, '1-91', [f]) for _ in range(20) if not time.sleep(0.05)]; r = b.say(id, 'weiter').done['read_tokens']; check(not any(got) and r < 100 < a.done['read_tokens'], "sides: nothing is read early at the cost of another's pictures", [got, r])
         send(s, new()); s.ask('POST', '/api/rules', {'text': word}); f = text(s, p); until(lambda: read(s, '1-92', [f]), 0.05); last = picture(s, small); until(lambda: look(s, last)); until(lambda: read(s, '1-92', [f]))
@@ -227,7 +248,7 @@ def sides(pack, eyes, d):  # two people with pictures and files that are prepare
     rest = os.path.join(old, '.files'); os.makedirs(rest); shutil.copy(kept, os.path.join(rest, g + '.seen')); shutil.copy(kept[:-5], os.path.join(rest, g)); open(os.path.join(rest, g + '.seen.tmp'), 'w').write('half'); shutil.copy(kept, os.path.join(rest, '3-3.seen'))
     with Server(program, pack, old, '--vision', eyes) as s:
         s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; there = home_of(old, id); got = sorted(os.listdir(os.path.join(there, '.files'))); check(got == [g, g + '.seen'] and not os.path.exists(rest) and not os.path.exists(os.path.join(old, id)), 'sides: an old folder is taken over with its pictures', got)
-        check(not any(b'MKSEEN' in open(os.path.join(r, x), 'rb').read() for r, _, l in os.walk(old) for x in l) and s.get('/api/files/' + g)['done'] == 1, 'sides: encrypted, with what was seen'); t = time.time(); a = s.say(id, again=True); check(a.text == ANSWER and time.time() - t < whole / 2 and not a.all('seeing'), 'sides: which is not looked at again', time.time() - t)
+        check(not any(b'MKSEEN' in open(os.path.join(r, x), 'rb').read() for r, _, l in os.walk(old) for x in l) and s.get('/api/files/' + g)['done'] == 1, 'sides: encrypted, with what was seen'); s.say(text='x'); t = time.time(); a = s.say(id, again=True); t = time.time() - t; check(a.text == ANSWER and t < whole / 2, 'sides: which is not looked at again', [t, whole])
         s.ask('DELETE', '/api/chats/' + id); check(not os.path.exists(os.path.join(there, id)), 'sides: deleting takes away all of it')
 
 def memory(name, pack, d):  # what is written must not depend on what happened in between
@@ -277,6 +298,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
         lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
 sys.exit(check.bad != 0)

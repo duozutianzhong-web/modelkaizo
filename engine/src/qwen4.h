@@ -79,6 +79,7 @@ private:
     void query(const Layer& L, int64_t pos, const float* q, float* qh) const;
     void key_scores(const float* qh, const Seen* z, int a, int e, float* p, bool skip_late) const;
     void value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const;
+    void attend(const float* qh, const std::vector<Seen>* z, int n, float* p, float* out) const;
     void ahead_input(const int* tokens, int n, const std::function<const float*(int)>& h, float* res);
     void ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float* all, int n);
     void ngram_rows(const Qwen4State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;

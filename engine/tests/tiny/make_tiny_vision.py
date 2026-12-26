@@ -1,7 +1,7 @@
 # A random encoder for pictures, for the models of make_tiny_qwen4.py: make_tiny_vision.py OUT.gguf. It is small but has many layers, so that a large picture takes a while.
 import sys, numpy as np
 import gguf
-D,H,F,L,P,O,SIDE=64,4,96,160,16,64,6; rng=np.random.default_rng(3); w=gguf.GGUFWriter(sys.argv[1],'clip'); w.add_string('clip.projector_type','qwen3vl_merger')
+D,H,F,L,P,O,SIDE=64,4,96,400,16,64,6; rng=np.random.default_rng(3); w=gguf.GGUFWriter(sys.argv[1],'clip'); w.add_string('clip.projector_type','qwen3vl_merger')
 for k,v in {'embedding_length':D,'attention.head_count':H,'feed_forward_length':F,'block_count':L,'patch_size':P,'projection_dim':O,'spatial_merge_size':2,'image_size':96}.items(): w.add_uint32('clip.vision.'+k,v)
 w.add_float32('clip.vision.attention.layer_norm_epsilon',1e-6)
 for k in('mean','std'): w.add_array('clip.vision.image_'+k,[0.5]*3)
