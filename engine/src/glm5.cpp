@@ -299,7 +299,7 @@ void Glm5::save(State& base, const std::string& file) {
     for (auto& l : s.lin) { settle(l, 0, s.len()); o.floats(l.S[l.cur].as<float>(), W * lin_dim_); o.one(l.base); o.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(o, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) save_tail(o, s, l);
     o.one<uint8_t>(s.ready); if (s.ready) o.floats(s.h.as<float>(), dim_);
-    o.one(kMagic); s.kv->sync(); o.done();
+    s.kv->sync(); o.done();
 }
 void Glm5::load(State& base, const std::string& file) {
     auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_;
@@ -308,8 +308,7 @@ void Glm5::load(State& base, const std::string& file) {
     for (auto& l : s.lin) { i.floats(l.S[0].as<float>(), W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(i, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
     if (i.one<uint8_t>() && ahead_) { i.floats(s.h.as<float>(), dim_); s.ready = true; }
-    if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
-    rebuild_index(s);
+    i.done(); rebuild_index(s);
 }
 
 }  // namespace mk

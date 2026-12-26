@@ -32,22 +32,34 @@ struct PackedFloats {
         std::memcpy(p, u, sizeof u);
     }
 };
-struct StateOut {
+// Both sides add up all they are given, numbers before packing and after unpacking. So what is loaded is exactly what was saved.
+struct StateSum {
+    uint64_t sum = 1469598103934665603ull;
+    void add(const void* p, size_t n) {
+        const auto* b = (const uint8_t*)p; uint64_t x = 0; for (; n >= 8; b += 8, n -= 8) { std::memcpy(&x, b, 8); next(x); }
+        if (n) { x = 0; std::memcpy(&x, b, n); next(x); }
+    }
+private:
+    void next(uint64_t x) { sum = (sum ^ x) * 0x9e3779b97f4a7c15ull; sum ^= sum >> 32; }
+};
+struct StateOut : StateSum {
     File f; uint64_t at = 0; std::vector<uint8_t> buf; std::string path;
     explicit StateOut(const std::string& p) : path(p) { f.create(p + ".tmp"); }
     ~StateOut() { if (f.is_open()) { f.close(); std::error_code ec; std::filesystem::remove(fs_path(path + ".tmp"), ec); } }  // it failed
-    void raw(const void* p, size_t n) { auto* b = (const uint8_t*)p; buf.insert(buf.end(), b, b + n); if (buf.size() > (size_t(4) << 20)) flush(); }
+    void raw(const void* p, size_t n) { add(p, n); put(p, n); }
+    void put(const void* p, size_t n) { auto* b = (const uint8_t*)p; buf.insert(buf.end(), b, b + n); if (buf.size() > (size_t(4) << 20)) flush(); }
     void flush() { if (!buf.empty()) f.write_at(buf.data(), buf.size(), at); at += buf.size(); buf.clear(); }
     template <class T> void one(const T& v) { raw(&v, sizeof v); }
     template <class T> void same(const T& v) { one(v); }  // what StateIn reads with the same call
     template <class T> void vec(const std::vector<T>& v) { one<uint64_t>(v.size()); raw(v.data(), v.size() * sizeof(T)); }
-    void floats(const float* p, size_t n) { PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { z.pack(p); raw(&z, z.size()); } raw(p, n * 4); }
-    void done() { flush(); f.sync(); f.close(); replace_file(path + ".tmp", path); }
+    void floats(const float* p, size_t n) { add(p, n * 4); PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { z.pack(p); put(&z, z.size()); } put(p, n * 4); }
+    void done() { put(&sum, sizeof sum); flush(); f.sync(); f.close(); replace_file(path + ".tmp", path); }
 };
-struct StateIn {
+struct StateIn : StateSum {
     File f; uint64_t at = 0; std::vector<uint8_t> buf; size_t used = 0;
     explicit StateIn(const std::string& p) { f.open(p); }
-    void raw(void* p, size_t n) {
+    void raw(void* p, size_t n) { get(p, n); add(p, n); }
+    void get(void* p, size_t n) {
         for (auto* d = (uint8_t*)p; n;) {
             if (used == buf.size()) { buf.resize((size_t)std::min<uint64_t>(size_t(4) << 20, f.size() - at)); if (buf.empty()) throw std::runtime_error("saved conversation is damaged"); f.read_at(buf.data(), buf.size(), at); at += buf.size(); used = 0; }
             const size_t k = std::min(n, buf.size() - used); std::memcpy(d, &buf[used], k); d += k; n -= k; used += k;
@@ -56,7 +68,8 @@ struct StateIn {
     template <class T> T one() { T v; raw(&v, sizeof v); return v; }
     template <class T> void same(T& v) { v = one<T>(); }
     template <class T> void vec(std::vector<T>& v) { const uint64_t n = one<uint64_t>(); if (n > f.size() / sizeof(T)) throw std::runtime_error("saved conversation is damaged"); v.resize(n); raw(v.data(), n * sizeof(T)); }
-    void floats(float* p, size_t n) { PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { raw(&z, offsetof(PackedFloats, rare)); if (z.more > z.kCount) throw std::runtime_error("saved conversation is damaged"); raw(z.rare, z.more); z.unpack(p); } raw(p, n * 4); }
+    void floats(float* p, size_t n) { float* const to = p; const size_t all = n; PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { get(&z, offsetof(PackedFloats, rare)); if (z.more > z.kCount) throw std::runtime_error("saved conversation is damaged"); get(z.rare, z.more); z.unpack(p); } get(p, n * 4); add(to, all * 4); }
+    void done() { uint64_t was; get(&was, sizeof was); if (was != sum) throw std::runtime_error("saved conversation is damaged"); }
 };
 
 // The gated delta rule folds its updates into its matrix 16 tokens at a time. Of the updates [head][group & 1][token][width] only

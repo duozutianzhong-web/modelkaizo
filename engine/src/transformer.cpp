@@ -356,13 +356,12 @@ void Transformer::save(State& base, const std::string& path) {
     const int64_t len = s.len(); if (s.before_eviction && len > slots()) s.before_eviction(len - slots() + capacity_);
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;
     StateOut o(path); for (int64_t v : key()) o.one(v); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); }
-    o.one(kMagic); o.done();
+    o.done();
 }
 void Transformer::load(State& base, const std::string& path) {
     auto& s = static_cast<TransformerState&>(base); StateIn i(path); for (int64_t v : key()) if (i.one<int64_t>() != v) throw std::runtime_error("the conversation was saved with a different model or context size");
     i.vec(s.tokens); for (auto& l : s.lin) l.file(i, net_, s.len());
-    if (i.one<int64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
-    s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
+    i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
 }
 
 }  // namespace mk

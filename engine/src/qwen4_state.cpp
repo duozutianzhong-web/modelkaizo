@@ -24,7 +24,7 @@ void Qwen4::save(State& base, const std::string& file) {
     settle_ple(s, 0); o.floats(s.ple.as<float>(), size_t(9) * c.dim * c.streams);
     for (int l = 0; l < (int)s.attn.size(); l++) save_tail(o, s, l);
     const bool ahead = s.ahead && s.ahead->ready; o.one<uint8_t>(ahead); if (ahead) o.floats(s.ahead->h.as<float>(), size_t(c.dim) * c.streams);
-    o.one(kMagic); s.kv->sync(); o.done();
+    s.kv->sync(); o.done();
 }
 
 // `s` must come fresh from new_state() with the same attention file the conversation was saved with.
@@ -40,8 +40,7 @@ void Qwen4::load(State& base, const std::string& file) {
     i.floats(s.ple.as<float>(), size_t(9) * c.dim * c.streams); s.ple_held = 0;
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
     if (i.one<uint8_t>() && s.ahead) { i.floats(s.ahead->h.as<float>(), size_t(c.dim) * c.streams); s.ahead->ready = true; }
-    if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
-    rebuild_index(s);
+    i.done(); rebuild_index(s);
 }
 
 void Qwen4::settle_all(State& base) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { settle(l, 0, 0x7fffffffffff); l.base = s.len() / kGroup; } }
