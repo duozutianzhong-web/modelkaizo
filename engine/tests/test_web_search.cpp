@@ -53,6 +53,14 @@ int main(int n, char** v) {
         check(one_word(" ラーメン! ") && one_word("GTA6") && one_word("Ｗｉｉ") && !one_word("GPT-5") && !one_word("C言語") && !one_word("カフェのメニュー") && !one_word("東京 天気") && !one_word("きょうのてんきはどうなの") && !one_word("東京都知事選挙候補者一覧") && !one_word("？") && !one_word(""), "what is one word");
         check(sent(a + date + m + "EUのAI法で、禁止事項は\nいつから適用された" + z).rfind("EUのAI法で、禁止事項は|", 0) == 0, "queries do not make up the question together");
         check(sent(a + date + "latest stable version of Rust" + m + "gout foods to avoid" + z) == date + "latest stable version of Rust|gout foods to avoid", "shorter pieces are what has to be searched for");
+        auto left = [&](const std::string& question, const std::string& goal, const std::string& queries) { auto c = ChatEngine::calls(qwen, a + goal + m + queries + z); ChatEngine::own_words(c, {question}, date); std::string r = c.at(0).goal; for (auto& y : c[0].queries) r += "|" + y; return r; };
+        const std::pair<const char*, const char*> asked[] = {{"大谷翔平 成績", "成績 大谷翔平 2026"}, {"RTX 5090 価格", "RTX 5090 値段"}, {"東京 天気 明日", "東京 明日 天気予報"}, {"iPhone 17 発売日", "iPhone 17 いつ発売"}, {"札幌駅 ラーメン おすすめ", "札幌駅 ラーメン 人気店"}, {"マイクラ 統合版 自動釣り機", "マイクラ 自動釣り機 作り方"}, {"python pandas 欠損値", "pandas 欠損値 補完"}, {"日本の総理大臣は誰", "総理大臣 日本 現在"}, {"最近ちょっと膝が痛いんだけど階段を降りるときだけなんだよね、これって何が原因でどうすれば治るのか教えてほしい", "膝 痛い 階段 降りる 原因"}};
+        int off_ = 0; for (auto& [question, good] : asked) { const std::string q = question, g = good; if (left(q, date + q, q + "\n" + g + "\n最新情報") != g + ", 最新情報|" + g + "|最新情報" || !left(q, date + q, q + "\n最新情報\nzzz").empty() || left(q, date + "xyz", g) != date + "xyz|" + g) { off_++; std::printf("  %s: %s\n", question, left(q, date + q, q + "\n" + g + "\n最新情報").c_str()); } }
+        check(!off_, "what is left without the question's words is still about it, or nothing is left");
+        for (const char* s : {"03-1234-5678", "０９０−１２３４−５６７８ 誰", "+81 90 1234 5678", "taro@example.org の住所", "4902370550733", "千代田区丸の内1-2-3", "丸の内 1丁目2番3号", "横浜市西区 4-10", "12 Main Street Springfield", "555 123 4567", "〒100-0001"}) check(personal(s), s);
+        for (const char* s : {"大谷翔平 2026年 打率 本塁打", "2026-12-26 天気", "2025-2026 シーズン", "RTX 5090 価格 2026", "python 3.14.0", "阪神 巨人 3-2", "2025 2026 2027 予定", "GPT-5 1,000,000 tokens", "As of 2026-12-26, price", "10 best road bikes"}) check(!personal(s), s);
+        check(left("この番号は誰？ 03-1234-5678", "電話番号 03-1234-5678 の持ち主", "0312345678\n電話番号 誰").find("5678") == std::string::npos, "a telephone number stays here");
+        check(reworded("RTX 5090 価格", "") == "価格 RTX 5090" && reworded("日本の総理大臣は誰", "現在の日本の首相") == "現在 首相 総理大臣 日本" && reworded("大谷翔平", "").empty() && reworded("大谷翔平", "大谷翔平の打撃成績") == "打撃成績 大谷翔平" && reworded("それはどう？", "").empty(), "other words of a question");
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {
