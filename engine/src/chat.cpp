@@ -169,7 +169,7 @@ void ChatEngine::render(ChatWriter& w, const Json& msgs, size_t from, bool think
         const Json& x = msgs.a[i];
         if (x.str("role") == "user") { const bool thought = i + 1 < msgs.a.size() ? !msgs.a[i + 1].str("think").empty() : think; w.add(fmt_.question(x.str("text"), thought, i == 0)); continue; }
         if (const Json* steps = x.find("steps"); steps) {
-            for (const Json& s : steps->a) { w.add(fmt_.answered(s.str("think"), s.str("text"))); w.layout(s.str("call")); w.layout(fmt_.reply_b); if (s.find("result")) w.add(fmt_.result(s.str("result"))); }
+            for (const Json& s : steps->a) { w.add(fmt_.answered(s.str("think"), s.str("text"))); w.add(fmt_.called(s.str("call"))); w.layout(fmt_.reply_b); if (s.find("result")) w.add(fmt_.result(s.str("result"))); }
             continue;
         }
         w.add(fmt_.answered(x.str("think"), x.str("text"))); w.layout(fmt_.reply_b);
