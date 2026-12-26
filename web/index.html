@@ -301,7 +301,7 @@ function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("de
  // Thoughts come into the page when someone looks at them, line by line, so that only the last line is laid out again.
  let thought="",last=null;const pour=ds.onclick=()=>{if(thought)for(const s of thought.split(/(?<=\n)/)){if(!last||last.data.endsWith("\n"))t.appendChild(el("div")).append(last=new Text);last.appendData(s)}thought=""};
  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
-  think(x){const seen=d.open||d.hidden;thought+=x;d.hidden=false;if(d.open)pour();return seen},ponders(on){if(n.hidden==on)n.hidden=!on},anew(){t.textContent=thought="";last=null},body:b,foot:f,
+  think(x){const seen=d.open||d.hidden;thought+=x;d.hidden=false;if(d.open)pour();return seen},ponders(on,s="考えるのをやめて答える"){if(!n.disabled)n.textContent=s;if(n.hidden==on)n.hidden=!on},anew(){t.textContent=thought="";last=null},body:b,foot:f,
   finish(last){n.remove();pour();head();if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>$("cites").checked?m.text:unnumbered(m.text),"コピー"));c.title="返事の全文をコピー";f.append(c)}
    if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
  d.append(ds,t);e.append(r,k,d,n,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
@@ -432,7 +432,8 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="begins"){waits(false);if(waited)since=Date.now();waited=false;doing("質問を読んでいます")}
   else if(e.type=="recalled"){m.recalled=e.texts;v.recalled();keep()}
   else if(e.type=="search"){v.ponders(false);(m.searches??=[]).push(e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.page?"ページを読んでいます":"検索しています",e.page&&http(e.page)?host(e.page):e.goal);v.look();keep()}
-  else if(e.type=="search_failed"){m.trouble="検索できませんでした: "+e.message;doing("検索できませんでした","わかる範囲で答えます");v.look();keep()}
+  else if(e.type=="search_waits"){v.ponders(e.seconds>0,"今ある情報で答える");e.seconds?doing("検索サービスが混み合っています",`あと${e.seconds}秒待って、もう一度検索します`):doing("もう一度検索しています")}
+  else if(e.type=="search_failed"){v.ponders(false);m.trouble="検索できませんでした: "+e.message;doing("検索できませんでした","わかる範囲で答えます");v.look();keep()}
   else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);doing(`${m.sources.length}件のページを読んでいます`);v.look();keep()}
   else if(e.type=="seeing")doing("画像を見ています",e.total>1?`${Math.min(e.total,Math.floor(e.done)+1)} / ${e.total}枚`:"",e.done/e.total);
   else if(e.type=="reading"){const t=Date.now()/1e3,pace=mark&&e.done>mark.done?(e.done-mark.done)/Math.max(t-mark.t,.1):reads();mark??={done:e.done,t};doing("読んでいます",`${count(e.done)} / ${count(e.total)}トークン・あと${span((e.total-e.done)/pace)}`,e.done/e.total)}

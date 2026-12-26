@@ -32,6 +32,7 @@ const behaviour = async (b, U, k, o) => {
   await p.fill('#text', '下書き'); await p.click('.again >> text=質問を直す'); say((await p.inputValue('#text')).includes('長いの') && await p.isVisible('#redo'), 'the question comes back to be changed'); await p.fill('#text', '短くして'); await p.click('#go'); await idle();
   say(await ev(() => document.querySelectorAll('.msg').length) == n && await ev(() => [...document.querySelectorAll('.user')].at(-1).textContent.includes('短くして')), 'and replaces the one before'); say(await p.inputValue('#text') == '下書き', 'the draft is there again'); await p.fill('#text', '');
   await ask('失敗する検索'); await idle(); say((await ev(() => [...document.querySelectorAll('.look')].at(-1).textContent)).includes('検索できませんでした'), 'a failed search is explained');
+  await ask('混雑'); await p.waitForFunction(() => /あと\d秒/.test(document.querySelector('#now').textContent)); say(await p.isVisible('.bot .now >> text=今ある情報で答える'), 'a busy search service: the wait is shown and can be cut short'); await p.waitForFunction(() => /もう一度検索しています/.test(document.querySelector('#now').textContent)); say(!await p.isVisible('.bot .now'), 'no longer than that'); await idle();
   // reload keeps the conversation
   const id = await ev(() => location.hash); await p.reload(); await p.waitForSelector('.bot .body'); say(await ev(() => location.hash) == id && (await p.textContent('#msgs')).includes('短く'), 'still there after reloading', id);
   // rules for every conversation
