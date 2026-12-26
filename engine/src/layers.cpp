@@ -7,7 +7,7 @@
 
 namespace mk {
 
-Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o), crew_(pool.most()) {
+Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o), crew_(pool.most()), fewer_(o.threads <= 0) {
     ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads);
     vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
 }
@@ -24,11 +24,11 @@ float* Model::scratch(int id, size_t floats) {
     b.n = n; return reinterpret_cast<float*>(b.p);
 }
 Model::Work::Work(Model& model, int n) : m(model), n_(n) {
-    m.borrow_ = n > kFew; if (m.opt.threads <= 0) m.pool.use(n <= Crew::kTokens ? m.crew_.next() : m.pool.most());
+    m.borrow_ = n > kFew; if (m.fewer_) m.pool.use(n <= Crew::kTokens ? m.crew_.next() : m.pool.most());
     t0_ = now_s(); wait_ = m.time.io_wait;
 }
 Model::Work::~Work() {
-    if (m.opt.threads <= 0 && n_ <= Crew::kTokens) m.crew_.done(m.pool.size(), n_, now_s() - t0_ - (m.time.io_wait - wait_));
+    if (m.fewer_ && n_ <= Crew::kTokens) m.crew_.done(m.pool.size(), n_, now_s() - t0_ - (m.time.io_wait - wait_));
     if (m.borrow_) { m.ws->give_back(); for (auto& b : m.scr_) { b.p = b.own.p; b.n = b.own.n; } } m.borrow_ = false; }
 
 uint16_t quantize8(const float* f, int len, int8_t* out) {

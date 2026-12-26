@@ -6,15 +6,18 @@
 #include "decode.h"
 #include "kernels.h"
 #include "model.h"
+#include "server.h"
+#include "system_load.h"
+#include "tune.h"
 
 namespace mk {
 
-// Reads far more than the caches hold, one word of every line, a little ahead of itself as the kernels do.
-void bench_memory() {
-    const size_t kSize = size_t(3) << 29, kPart = size_t(1) << 20; const int all = std::max(1, (int)std::thread::hardware_concurrency()), cores = physical_cores();
+// Reads far more than the caches hold, one word of every line, a little ahead of itself as the kernels do. Returns the best rate in GB/s.
+static double bench_memory() {
+    const size_t kSize = size_t(3) << 28, kPart = size_t(1) << 20; const int all = std::max(1, (int)std::thread::hardware_concurrency()), cores = physical_cores();
     Buffer b(kSize); std::memset(b.p, 1, kSize); std::printf("%d cores, %d threads\n\nreading from RAM\n%8s %8s\n", cores, all, "threads", "GB/s");
     std::vector<int> counts; for (int t = 1; t < all; t += t < 4 ? 1 : t < 16 ? 2 : 8) counts.push_back(t); counts.push_back(all); if (cores < all) counts.push_back(cores);
-    std::sort(counts.begin(), counts.end()); counts.erase(std::unique(counts.begin(), counts.end()), counts.end());
+    std::sort(counts.begin(), counts.end()); counts.erase(std::unique(counts.begin(), counts.end()), counts.end()); double top = 0;
     for (int t : counts) {
         ThreadPool pool(t); std::atomic<uint64_t> sum{0}; double best = 1e9;
         for (int round = 0; round < 7; round++) {
@@ -26,13 +29,14 @@ void bench_memory() {
             });
             best = std::min(best, now_s() - t0);
         }
-        if (sum.load() != 7 * (kSize / 64) * 0x0101010101010101u) throw std::runtime_error("the RAM returned something else than was written");
+        top = std::max(top, kSize / best / 1e9); if (sum.load() != 7 * (kSize / 64) * 0x0101010101010101u) throw std::runtime_error("the RAM returned something else than was written");
         std::printf("%8d %8.1f%s\n", t, kSize / best / 1e9, t == cores ? "  <- as many as cores, used for writing" : ""); std::fflush(stdout);
     }
+    return top;
 }
 
 // How long one pass takes that works on several tokens at once, as when guesses are checked.
-void bench_passes(Model& m) {
+static void bench_passes(Model& m) {
     static const char* const kText =
         "A lighthouse keeper once wrote down everything that passed his window: ships, storms, birds, and the slow change of the light. After thirty years the books filled a whole wall. "
         "昔、小さな港町に時計を直す職人がいました。毎朝六時に店を開け、窓を拭き、湯を沸かしてから、預かった時計を一つずつ机に並べます。町の人は、遅れた時計よりも職人の話を楽しみに通っていました。\n"
@@ -41,7 +45,7 @@ void bench_passes(Model& m) {
         "Water boils at a lower temperature on a mountain, because the air above it presses less. A cook in the Andes therefore waits longer for potatoes than one at the coast, unless the pot has a tight lid. "
         "光合成では、植物が光の力を使って水と二酸化炭素から糖を作り、酸素を外に出します。葉が緑に見えるのは、葉緑素が赤と青の光をよく吸い、緑の光をあまり吸わないからです。\n"
         "The committee met on Tuesday to discuss the new bridge. Costs had risen by twelve per cent since spring, mostly for steel, and two of the five members asked for a second offer before the vote. ";
-    const auto ids = m.tok.encode(kText); auto s = m.new_state(); const int V = m.vocab_out(), sizes[] = {1, 2, 4, 8, 16, 64}, times[] = {4, 2, 1, 1, 1, 1}; constexpr int kRounds = 6; size_t at = 0;
+    m.set_threads(m.pool.most(), false); const auto ids = m.tok.encode(kText); auto s = m.new_state(); const int V = m.vocab_out(), sizes[] = {1, 2, 4, 8, 16, 64}, times[] = {4, 2, 1, 1, 1, 1}; constexpr int kRounds = 6; size_t at = 0;
     struct Row { std::vector<double> ms; double wait = 0, read = 0; } rows[6]; std::vector<float> lg(size_t(64) * V); std::vector<int> in;
     for (int round = 0; round < kRounds; round++) for (int k = 0; k < 6; k++) for (int j = 0; j < times[k]; j++) {
         in.clear(); while ((int)in.size() < sizes[k]) in.push_back(ids[at++ % ids.size()]);
@@ -50,7 +54,32 @@ void bench_passes(Model& m) {
     }
     std::printf("\none pass, %s, %d threads\n%8s %8s %10s %12s %12s\n", m.K.name, m.pool.size(), "tokens", "ms", "ms/token", "SSD wait ms", "SSD read MB");
     for (int k = 0; k < 6; k++) { auto& r = rows[k]; std::sort(r.ms.begin(), r.ms.end()); const double n = (double)r.ms.size(), mid = r.ms[r.ms.size() / 2]; std::printf("%8d %8.1f %10.1f %12.1f %12.1f\n", sizes[k], mid, mid / sizes[k], r.wait / n, r.read / n); }
-    std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9);
+}
+
+// What limits the speed here, the settings that follow from it, and the speed they give.
+void bench_computer(const Options& o) {
+    const double ram = bench_memory(); Tuning t; auto mp = open_tuned(o, Tune::AGAIN, &t); Model& m = *mp;
+    if (!t.reads.empty()) { std::printf("\nreading 1.3 MB pieces from SSD\n%8s %8s\n", "at once", "MB/s"); for (auto& r : t.reads) std::printf("%8d %8.0f\n", r.at_once, r.rate / 1e6); }
+    if (!t.passes.empty()) {
+        std::printf("\nms for passes of so many tokens, and processor time of one of each\n%8s", "threads"); for (int n : kPassSizes) std::printf(" %7d", n); std::printf(" %8s\n", "CPU ms");
+        for (auto& p : t.passes) { std::printf("%8d", p.threads); for (double x : p.ms) std::printf(" %7.1f", x); std::printf(" %8.0f%s\n", p.cpu, p.threads == t.threads ? "  <- chosen" : ""); }
+    }
+    bench_passes(m);
+
+    static const char* const kStart[] = {
+        "The history of the lighthouse begins long before electricity. On rocky coasts, people lit fires on hills so that ships could find the harbour at night. In the following essay I describe how these fires became towers, who kept them burning, and why most of them stand empty today.\n\n",
+        "# A small LRU cache in Python with tests\nimport time\nfrom collections import OrderedDict\n\nclass LRUCache:\n    \"\"\"Keeps the most recently used items.\"\"\"\n    def __init__(self, capacity):\n        self.capacity = capacity\n        self.items = OrderedDict()\n\n    def get(self, key, default=None):\n"};
+    constexpr int kWrite = 128; double speed[2], wall = 0, cpu = 0, read = 0; std::vector<float> lg(m.vocab_out());
+    for (int k = 0; k < 2; k++) {
+        auto s = m.new_state(); const auto ids = m.tok.encode(kStart[k]); m.forward(*s, ids.data(), (int)ids.size(), lg.data(), 1); m.accept(*s, (int)ids.size());
+        Sampling sp; sp.temperature = 0; Decoder d(m, sp, 1); bool ended = false; int at = d.pick(lg.data()); m.ws->stats = {}; const double t0 = now_s(), c0 = cpu_seconds();
+        while (d.stats.tokens < kWrite) at = d.step(*s, at, [](int) { return true; }, ended);
+        const double dt = now_s() - t0; speed[k] = d.stats.tokens / dt; wall += dt; cpu += cpu_seconds() - c0; read += double(m.ws->stats.bytes_read) / d.stats.tokens / 2;
+    }
+    const Machine c = SystemLoad(".").machine(); double most = 0, one = 0; for (auto& r : t.reads) { most = std::max(most, r.rate); if (r.at_once == 1) one = r.rate; }
+    std::printf("\n---- modelkaizo bench: ここから下をコピーしてください ----\nversion    %s, %s\nmodel      %s\nCPU        %s, %d cores, %d threads\nRAM        %.1f GB, %.1f GB/s\n", kVersion, m.K.name, m.name.c_str(), c.cpu.c_str(), c.cores, c.threads, c.ram / 1e9, ram);
+    if (one > 0) std::printf("SSD        %.0f MB/s one by one, %.0f MB/s at best\n", one / 1e6, most / 1e6);
+    std::printf("settings   %d threads, %d reads at once, %.1f GB RAM%s\nspeed      text %.2f tokens/s, code %.2f tokens/s\nCPU load   %.0f%% of all processors\nSSD reads  %.1f GB per 1000 tokens\npeak RSS   %.2f GB\n---- ここまで ----\n", t.threads, t.io_threads, m.opt.ram / 1e9, t.disturbed ? " (other programs were busy)" : "", speed[0], speed[1], 100 * cpu / wall / std::max(1, c.threads), read / 1e6, peak_rss_bytes() / 1e9);
 }
 
 void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep) {

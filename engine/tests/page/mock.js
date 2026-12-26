@@ -1,0 +1,121 @@
+// A scripted engine for the page: node mock.js PAGE [PORT] prints the port it listens on. Words in the question choose what happens
+// (検索 or 首相, 失敗, エラー, 長文 = a long question, 長い = a long answer, 短く, 忘れ, 思い出); POST /test makes the network worse.
+// Environment: PACE = how many times faster, EMPTY = no conversations yet, NOSEARCH, THINKING = none|switch|levels.
+const http = require('http'), fs = require('fs'); let stop = false, n = 0; const [, , page, port] = process.argv; const FAST = +process.env.PACE || 1;
+const sleep = t => new Promise(r => setTimeout(r, t / FAST));
+const src = [{ n: 1, title: '内閣総理大臣 高市 早苗 | 首相官邸', url: 'https://www.kantei.go.jp/jp/105/meibo/daijin/takaichi_sanae.html' }, { n: 2, title: '<img src=x onerror=alert(1)> 歴代内閣総理大臣の一覧とその在任期間、内閣の構成についての詳しい解説', url: 'https://ja.wikipedia.org/wiki/x', date: '2026-02-18' }, { n: 3, title: 'BoJ raises its policy rate to around 1.5% by 7-2 vote', url: 'https://www.tokyobrief.com/a', date: '2026-12-20' }, { n: 4, title: 'https://daily-drops.com/articles/mt-fuji-climbing-fee-very-long-address', url: 'https://daily-drops.com/articles/x' }];
+const cited = '現在の首相は **高市早苗** さんです [1][2]。\n\n- 就任日: 2026年2月18日 [1, 2]\n- 第105代 [1]\n- 不明な番号 [9]、配列 `a[1]`、[リンク](https://example.com/)\n\n日本銀行は12月18日に政策金利を1.5%へ引き上げました [3]。\n';
+const longText = `# クイックソートの仕組みと実装
+
+クイックソートは、**基準の値(ピボット)**を1つ選び、それより小さい組と大きい組に分けることを繰り返して並べ替える方法です。平均の計算量は \`O(n log n)\` で、追加の記憶領域がほとんど要りません。
+
+## 手順
+
+1. 配列から基準の値を1つ選ぶ
+2. 基準より小さい値を左、大きい値を右に集める
+   - 等しい値はどちらに入れてもよい
+   - 真ん中に集めると、同じ値が多いときに速い
+3. 左右それぞれに同じことを繰り返す
+
+## C++での実装
+
+\`\`\`cpp
+#include <algorithm>
+#include <iostream>
+#include <vector>
+
+// 範囲 [first, last) を並べ替える。長い行がどう表示されるかを確かめるために、このコメントはわざと横に長く書いてあります。0123456789 0123456789
+template <class T> void quick_sort(std::vector<T>& v, int first, int last) {
+    if (last - first < 2) return;
+    const T pivot = v[first + (last - first) / 2];
+    int i = first, j = last - 1;
+    while (i <= j) {
+        while (v[i] < pivot) i++;
+        while (pivot < v[j]) j--;
+        if (i <= j) std::swap(v[i++], v[j--]);
+    }
+    quick_sort(v, first, j + 1);
+    quick_sort(v, i, last);
+}
+
+int main() {
+    std::vector<int> v{5, 3, 9, 1, 7};
+    quick_sort(v, 0, (int)v.size());
+    for (int x : v) std::cout << x << ' ';
+}
+\`\`\`
+
+## ほかの方法との比較
+
+| 方法 | 平均 | 最悪 | 追加の記憶 | 安定 | 向いている場面 |
+|---|---|---|---|---|---|
+| クイックソート | O(n log n) | O(n²) | O(log n) | いいえ | ふつうの配列 |
+| マージソート | O(n log n) | O(n log n) | O(n) | はい | 順序を保ちたいとき |
+| ヒープソート | O(n log n) | O(n log n) | O(1) | いいえ | 記憶が限られるとき |
+
+> 実際の開発では、まず標準ライブラリの \`std::sort\` を使ってください。自分で書くより速く、間違いもありません。
+
+---
+
+### まとめ
+
+- 平均では速いが、**選び方が悪いと遅くなる**ことがある
+- *安定ではない*ので、同じ値の順序は保たれない
+`;
+const now = Date.now(), day = 864e5, chats = {}; const titles = ['クイックソートをC++で書いて', '取引先へのお礼メール', '東京の消費税率は今何パーセント？ 国会で減税の議論はどうなっている？', '夏の思い出をテーマに詩を書いて', 'Pythonで家計簿', '光合成の仕組みを小学生に説明して', '退職の挨拶メールの例文', 'What is the current policy interest rate of the Bank of Japan?', '桃太郎のあらすじ', 'SQLで重複行を消す方法', '札幌市の人口', '猫の名前を10個考えて', '来月の旅行の計画', '読書感想文の書き方'];
+const msgs = q => [{ role: 'user', text: q }, { role: 'assistant', think: '', text: cited, sources: src, searches: ['現在の首相 (首相 2026 / 内閣)'], tokens: 160, seconds: 12 }];
+if (!process.env.EMPTY) titles.forEach((t, i) => { const id = '100-' + i; chats[id] = { id, title: t, updated: now - [0.01, 0.02, 0.1, 1, 1.2, 3, 4, 5, 12, 20, 31, 45, 80, 300][i] * day, messages: msgs(t) }; });
+const many = []; for (let i = 0; i < 100; i++) many.push({ role: 'user', text: `質問${i + 1}: 並べ替えについて教えて` }, { role: 'assistant', think: i % 5 ? '' : '少し考える。', text: longText, tokens: 700, seconds: 50 }); if (!process.env.EMPTY) chats['200-1'] = { id: '200-1', title: 'とても長い会話', updated: now - 2 * day, messages: many };
+
+// The same rules as the engine's: one answer after the other, on their own; anyone can listen from the beginning.
+let current = null; const waiting = [];
+class Job {
+  constructor(id, at, added, m) { Object.assign(this, { id, at, added, m, t: Date.now(), pieces: [], now: null, over: false, ears: new Set() }); }
+  tell(e, last) { if (this.over) return; if (/^(waiting|reading|speed)$/.test(e.type)) this.now = e; else { if (this.now && this.now.type != 'speed') this.now = null; const p = this.pieces.at(-1); if (/^(text|think)$/.test(e.type) && p?.type == e.type) this.pieces[this.pieces.length - 1] = { type: e.type, delta: p.delta + e.delta }; else this.pieces.push(e); } for (const r of this.ears) put(r, e); if (last) { this.over = true; for (const r of this.ears) r.end(); } }
+  follow(r) { r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'chat', id: this.id, at: this.at, seconds: (Date.now() - this.t) / 1000 }); for (const e of [...this.pieces, ...this.now ? [this.now] : []]) put(r, e); if (this.over) return r.end(); this.ears.add(r); r.on('close', () => this.ears.delete(r)); }
+}
+const put = (r, e) => r.write('data: ' + JSON.stringify(e) + '\n\n'), find = id => current?.id == id && !current.over ? current : waiting.find(j => j.id == id), lineUp = () => waiting.forEach((j, i) => { if (i || current) j.tell({ type: 'waiting', before: i + (current ? 1 : 0), preparing: false }); });
+async function next() { if (current || !waiting.length) return; current = waiting.shift(); stop = false; lineUp(); const j = current; j.t = Date.now(); j.tell({ type: 'begins' }); const last = await write(j); current = null; j.tell(last, true); next(); }
+async function write(j) {
+  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text; c.messages.length = j.at + 1; const a = { role: 'assistant', think: '', text: '', tokens: 0, seconds: 0 }; let used = 900;
+  const say = async (k, s, pace) => { for (const w of s.match(/[\s\S]{1,3}/g)) { if (stop) { a.stopped = true; return; } a[k] += w; a.tokens++; e({ type: k == 'think' ? 'think' : 'text', delta: w }); if (a.tokens % 8 == 0) e({ type: 'speed', tokens: a.tokens, seconds: a.tokens / 13.4, used, total: used + (text.includes('忘れ') ? 250000 : 0) }); await sleep(pace); } };
+  if (text.includes('思い出')) { a.recalled = ['(前の会話) 旅行は京都に行きたいと話した。', '(前の会話) 予算は5万円。']; e({ type: 'recalled', texts: a.recalled }); }
+  if (text.includes('長文')) for (let i = 1; i < 10 && !stop; i++) { e({ type: 'reading', done: i * 2048, total: 20480 }); await sleep(350); }
+  if (text.includes('エラー')) { await sleep(400); return { type: 'error', message: 'SSDに空きがありません' }; }
+  if (!m.options.search || !/首相|検索|失敗/.test(text)) await sleep(500);
+  if (m.options.search && /首相|検索|失敗/.test(text)) {
+    e({ type: 'search', goal: '2026年12月26日現在の日本の首相', queries: ['首相 2026', '内閣'] }); await sleep(900); a.searches = ['2026年12月26日現在の日本の首相 (首相 2026 / 内閣)'];
+    if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
+  }
+  if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
+  if (!stop) await say('text', text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
+  a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
+}
+let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0;
+http.createServer(async (q, r) => {
+  const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
+  if (u == '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return r.end(fs.readFileSync(page)); }
+  let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
+  // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
+  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts }); }
+  if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
+  if (u == '/api/status') return j({ version: 'd2e9db3 (2026-12-26)', busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4 });
+  if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
+  if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
+  if (u == '/api/answer-now') return j({});
+  if (u == '/api/find') return j(Object.values(chats).flatMap(c => { const at = c.messages.findIndex(x => x.text.includes(m.text)); if (at < 0) return []; const t = c.messages[at].text, i = t.indexOf(m.text), e = i + m.text.length; return [{ id: c.id, at, before: t.slice(Math.max(0, i - 10), i), hit: m.text, after: t.slice(e, e + 30) }]; }));
+  const l = u.match(/^\/api\/chats\/([^/]*)\/live$/); if (l) { const x = find(l[1]); if (x) return x.follow(r); r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id: l[1] }); return r.end(); }
+  if (q.method == 'GET') { const c = chats[u.slice(11)]; return c ? j({ ...c, live: !!find(c.id) }) : no(400, 'no such conversation'); }
+  if (q.method == 'DELETE') { const id = u.slice(11), x = find(id); if (x) { x.tell({ type: 'deleted' }, true); if (x == current) stop = true; else waiting.splice(waiting.indexOf(x), 1); } delete chats[id]; return j({}); }
+  if (u == '/api/stop') { const x = find(m.chat); if (x && x == current) stop = true; else if (x) { waiting.splice(waiting.indexOf(x), 1); if (x.added) { chats[x.id].messages.pop(); if (!chats[x.id].messages.length) delete chats[x.id]; } x.tell({ type: 'withdrawn' }, true); } return j({}); }
+  if (u.startsWith('/api/chats/')) { chats[u.slice(11)].title = m.title; return j({}); }
+  if (u != '/api/send') return no(404, 'not scripted: ' + u);
+  posts++; const id = m.chat || Date.now() + '-' + ++n; if (!chats[id]) { if (m.chat && !m.new) return no(400, 'no such conversation'); chats[id] = { id, title: m.text, updated: Date.now(), messages: [] }; }
+  const c = chats[id]; let at = c.messages.findLastIndex(x => x.role == 'user'), x;
+  if (at >= 0 && m.key && c.messages[at].key == m.key) x = find(id); else {
+    if (find(id)) return no(400, 'この会話では、まだ返事を作成中です'); if (m.again && m.text) c.messages.length = at; if (m.text) at = c.messages.push({ role: 'user', text: m.text }) - 1; c.messages[at].key = m.key; c.updated = Date.now();
+    x = new Job(id, at, !!m.text, m); waiting.push(x); if (current) lineUp(); else next();
+  }
+  if (cutPosts > 0) { cutPosts--; return q.socket.destroy(); }
+  if (x) x.follow(r); else { r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id }); r.end(); }
+}).on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); }).listen(+port || 0, '127.0.0.1', function () { console.log(this.address().port); });

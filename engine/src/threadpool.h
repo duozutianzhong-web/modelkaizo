@@ -33,6 +33,7 @@ public:
     ~ThreadPool();
     int size() const { return n_; }
     int most() const { return (int)th_.size() + 1; }
+    void resize(int n);  // while nothing runs
     // So many threads work from now on, the others sleep. Not while a region runs.
     void use(int n);
     // Runs f(thread_index) on the caller and on the threads that come before it is through, for work that anyone can take piece by
@@ -95,7 +96,9 @@ private:
     }
     void dispatch(Raw fn, void* arg);
     void worker(int t);
-    std::atomic<int> n_; int spin_;  // n_: threads at work
+    void start(int n);
+    void stop();
+    std::atomic<int> n_{0}; int spin_;  // n_: threads at work
     std::unique_ptr<Part[]> part_;
     std::vector<std::thread> th_;
     Raw fn_ = nullptr;

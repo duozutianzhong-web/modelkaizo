@@ -50,12 +50,12 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) 
     const uint64_t floor = std::min(stream(main), all), room = ram - std::min(ram, all); compact_ = compact_below_ > 0; const uint64_t compact = least_cache(layers, lend);
     compact_ = compact_below_ >= 1; const uint64_t large = least_cache(layers, lend); uint64_t experts = 0; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) experts += loaded_bytes(l) * per_layer_;
     compact_ = compact_ || (compact_below_ > 0 && ram >= floor + compact && (double(room) < compact_below_ * double(experts) || ram < floor + large)); const uint64_t least = compact_ ? compact : large;
-    need_ = {floor + (least ? std::min(compact, large) : lend), all + (least ? experts : lend)}; stream_.clear(); slot = 0; if (!least) ram -= std::min(ram, lend);
+    need_ = {floor + (least ? std::min(compact, large) : lend), all + (least ? std::max(experts, large) : lend)}; stream_.clear(); slot = 0; if (!least) ram -= std::min(ram, lend);
     const uint64_t most = ram > least ? ram - least : 0;
     for (int k = 0; all > most; k += kPlaces) {
         const int count = std::min(k + kPlaces, main); const uint64_t need = stream(count);  // as many for each buffer, so that reading ahead never waits at the turn
         if (need <= most) { all = need; break; }
-        if (count == main) throw std::runtime_error("the RAM budget is too small: this model needs at least " + std::to_string((ram + need - most) / 1000000) + " MB for its weights besides the conversation");
+        if (count == main) throw std::runtime_error("the RAM budget is too small: this model needs at least " + std::to_string(need_.least / 1000000) + " MB for its weights besides the conversation");
     }
     if (hollow_) {
         uint64_t n = kPage; for (auto& m : dir.mats) n = std::max(n, m.second.bytes); for (auto& v : dir.vecs) n = std::max(n, v.second.n * 4); hold_.reset(n);

@@ -2,13 +2,18 @@
 
 namespace mk {
 
-ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin), part_(new Part[kSteps * (n_ + 1)]) {
+ThreadPool::ThreadPool(int n, int spin) : spin_(spin) { start(n); }
+ThreadPool::~ThreadPool() { stop(); }
+void ThreadPool::resize(int n) { n = std::max(1, n); if (n == most()) use(n); else { stop(); start(n); } }
+void ThreadPool::start(int n) {
+    n_ = n = std::max(1, n); part_.reset(new Part[kSteps * (n + 1)]); gate_ = kClosed; stop_ = false;
     for (int t = 1; t < n; t++) th_.emplace_back([this, t] { worker(t); });
 }
-ThreadPool::~ThreadPool() {
+void ThreadPool::stop() {
     { std::lock_guard<std::mutex> l(m_); stop_ = true; n_ = most(); gate_.fetch_add(kRegion); }
     cv_.notify_all(); rest_.notify_all();
     for (auto& t : th_) t.join();
+    th_.clear();
 }
 void ThreadPool::use(int n) {
     n = std::clamp(n, 1, most()); if (n == n_) return;
