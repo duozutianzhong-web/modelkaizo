@@ -1,6 +1,6 @@
 # Runs only when a tag such as v1.2.3 is pushed: builds and tests the program and puts the archives into a draft release, with the changes
-# from web/changes.json as its text. Publishing the draft, by hand, makes them the ones that start.bat and start.sh download, and that
-# programs which run already offer as an update.
+# from web/changes.json as its text, after the archive for Windows has been opened there as a person does it. Publishing the draft, by hand,
+# makes them the ones that start.bat and start.sh download, and that programs which run already offer as an update.
 # Started by hand with a version it does the same without a tag: GitHub makes the tag when the draft is published. Without a version it is a
 # rehearsal: the program knows no version, and the draft has the name try-NUMBER, which no program takes for a release. Remove it afterwards.
 # Visitors do not see drafts.
@@ -34,8 +34,27 @@ jobs:
     needs: notes
     uses: ./.github/workflows/build.yml
     with: { version: '${{ inputs.version }}', commit: '${{ inputs.commit }}' }
-  draft:
+  try:  # its archive on Windows, as a person opens it: windows-try.yml without the update
     needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install numpy gguf playwright==1.63
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives
+          path: out
+      - run: engine/tests/start/defender.ps1 on
+      - run: python engine/tests/start/install.py out "${TAG#v}"
+        shell: bash
+        env: { PYTHONUTF8: 1 }
+      - run: engine/tests/start/defender.ps1 found
+  draft:
+    needs: [build, try]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

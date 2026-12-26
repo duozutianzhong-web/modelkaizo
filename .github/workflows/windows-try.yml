@@ -46,21 +46,13 @@ jobs:
           engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial
           mkdir -p out windows/modelkaizo; cp build/modelkaizo.exe windows/modelkaizo/
           for file in THIRD_PARTY.md start.bat; do git cat-file blob "HEAD:$file" > "windows/modelkaizo/$file"; done
-          git cat-file blob HEAD:docs/はじめかた.md > windows/modelkaizo/はじめかた.txt
+          git cat-file blob HEAD:docs/はじめかた.md | sed 's/$/\r/' > windows/modelkaizo/はじめかた.txt
           (cd windows && python -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo)
           cd out && sha256sum * > SHA256SUMS.txt
       - name: Defender as on a PC at home  # GitHub's machines have it off and all drives excluded
-        run: |
-          Get-MpPreference | Select-Object ExclusionPath, Disable* | Format-List
-          foreach ($path in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $path }
-          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false
-          for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep 1 }
-          Get-MpComputerStatus | Select-Object AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureLastUpdated | Format-List
-          "Defender's real-time protection is $(if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'ON' } else { 'OFF: this run says nothing about it' })"
+        run: engine/tests/start/defender.ps1 on
       - name: install
         run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
       - name: what Defender found
         if: always()
-        run: |
-          "real-time protection at the end: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
-          $found = @(Get-MpThreatDetection); $found | Format-List; if ($found) { exit 1 }
+        run: engine/tests/start/defender.ps1 found

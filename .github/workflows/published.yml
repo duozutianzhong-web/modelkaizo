@@ -1,0 +1,39 @@
+# When a release is published: does the version before it, as people have it, change itself for the new one by a click on the page?
+# By hand: with the version from which.
+name: published
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      from: { description: 'such as 1.0.0; empty: the one before the newest', default: '' }
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM: ${{ inputs.from }}
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: the two versions
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' | sort -rV | tee versions
+          next=$(sed -n 1p versions); from=${FROM:-$(sed -n 2p versions)}
+          [ "$from" ] || { echo "$next is the first one: nothing to change from"; exit 0; }
+          gh release download "v$from" --repo "$GITHUB_REPOSITORY" --dir out; printf 'OLD=%s\nNEXT=%s\n' "$from" "$next" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        if: env.OLD
+        with: { python-version: '3.12' }
+      - if: env.OLD
+        run: python -m pip install numpy gguf playwright==1.63
+      - if: env.OLD
+        run: engine/tests/start/defender.ps1 on
+      - if: env.OLD
+        run: python engine/tests/start/install.py out $env:OLD $env:NEXT
+      - if: env.OLD
+        run: engine/tests/start/defender.ps1 found
