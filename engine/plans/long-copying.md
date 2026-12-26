@@ -81,3 +81,7 @@ What the code does today (HEAD 666fa91): `kUndo` = 16 (model.h:38) limits everyt
 - Commits are not requests: a model also changes things nobody asked for, which would move changes closer together. Therefore step 0 counts on the model's own rewrites.
 - A hidden change is modelled as one that appears in the next pass and spoils the repair behind it with the same chance. 
 - The bytes of GLM's state are not counted. Packs whose matrices take floats would keep floats: 63 instead of 18 MB.
+
+## A possible fourth step: scouts
+Measured on 26 December [M, cloud machine, its SSD about 1.5 GB/s, 5 GB, reading in passes of 256]: AVX-512 18.2 ms per row, the SSD idle 28% of the time and the threads waiting for experts 37%; AVX2 25.2 ms per row, 48% and 20%. A pass reads 25.2 MB per row; 59% of the experts come from RAM.
+If the first quarter of the rows runs one layer ahead, its routers name experts for certain while the SSD would stand idle. Upper bound with perfect overlap [C]: 18.2 -> 13.0 ms (AVX-512), 25.1 -> 20.1 ms (AVX2). A faster SSD leaves less to gain. In passes of 2,048 rows nobody waits (4% and under 1%), so this pays only where 256 rows are forced, as in rewriting. To be looked at after step 2.
