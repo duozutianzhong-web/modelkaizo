@@ -66,8 +66,9 @@ void words() {
     check(Notes::days("東京の人口は3万人", t).empty() && Notes::days("2回の間に5/", t).empty(), "no days"); check(Notes::day_of("x 2026-02-30") == 0 && Notes::day_of("20261226_会議") == t && Notes::day_of("120261226") == 0, "what is a date");
     check(Notes::subjects("私の歯医者の予約はいつ？ 今日のノートから教えて") == std::vector<std::string>{"歯医者", "予約"}, "what a question is about"); check(Notes::subjects("母の好きな花は何？ 買うのは今？") == std::vector<std::string>{"母", "花"}, "words of one sign"); check(Notes::subjects("What did I write about the Berlin trip in my notes?") == std::vector<std::string>{"Berlin", "trip"}, "in English");
     for (const char* q : {"今日のノートを要約して", "議事録にある決定は", "メモを探して", "what is in my notes about Berlin", "[[計画]]の中身"}) check(Notes::about_notes(q), std::string("speaks of notes: ") + q);
-    for (const char* q : {"東京の人口は現在何人？", "明日の大阪の天気は？", "いまの首相は誰？", "皆さんが見ているニュースは？", "What is the population of Japan?", "次の会議で使う資料の作り方をネットで調べて", "https://example.com/ を要約して"}) check(Notes::is_public(q), std::string("may be asked on the web: ") + q);
-    for (const char* q : {"受付システムの切り替えはいつになった？", "ひまわり計画の締め切りは？", "佐藤さんの誕生日は？", "先月ネットで買った物は？", "会社のニュースレターの担当は？", "母の家の近くの天気は？", "When is my appointment?", "Who won the project?", "iPhoneの最新モデルは？", "もっと詳しく", "ノートの人口の話は？"}) check(!Notes::is_public(q), std::string("may not: ") + q);
+    for (const char* q : {"私の予定は？", "母が好きな花は？", "年末に母はいつ来るって言ってた？", "佐藤さんの誕生日", "東京駅の忘れ物どうなった？", "プロジェクトの締め切りは？", "先週の会議で決まったことは？", "歯医者の予約はいつ？", "うちのルーターが止まったら？", "図書館で借りた本は何？", "家の鍵はどこ？", "田中部長の内線は？", "受付の人が言ってたことは？", "今日のノートを要約して", "ひまわり計画の締め切りは？", "いつだっけ", "When is my appointment?", "What did I decide about the hotel?", "What happened in the meeting?"}) check(Notes::is_own(q), std::string("own: ") + q);
+    for (const char* q : {"日本で一番高い山は？", "『雪国』の作者は誰？", "東京の人口は現在何人？", "東京タワーの高さは？", "大谷翔平の年齢は？", "ロキソニンの副作用は？", "ピカチュウの進化先は？", "明日の大阪の天気は？", "今日のニュースは？", "いまの首相は誰？", "皆さんがよく使うアプリは？", "ゴッホの妻は誰？", "3つのうちどれが安い？", "マンハッタン計画はいつ始まった？", "国際会議の多い都市は？", "『私の家』という映画の監督は？", "徳川家康の息子は何人？", "大丈夫の語源は？", "確定申告の締め切りは？", "How tall is the Eiffel Tower?", "Who wrote Hamlet?", "When did World War II end?", "How do I boil an egg?", "What is the population of Japan?"}) check(!Notes::is_own(q), std::string("not own: ") + q);
+    check(Notes::asks_web("次の会議で使う資料の作り方をネットで調べて") && Notes::asks_web("https://example.com/ を要約して") && !Notes::asks_web("先月ネットで買った物は？"), "the web itself is asked for");
     for (const char* q : {"ノートPCのおすすめ", "メモリを増やすには", "what does this footnote mean", "東京の天気"}) check(!Notes::about_notes(q), std::string("does not: ") + q);
 }
 
@@ -83,6 +84,13 @@ void reading(const fs::path& d) {
     check(ask("ヒマラヤ").notes.empty() && ask("量子力学の歴史").notes.empty(), "hidden, thrown away, too large, others and outside: none of them", titles(ask("ヒマラヤ"))); check(f.notes[0].url == Notes::link("保管庫", "健康/歯医者.md") && f.notes[0].place == "健康/歯医者.md", "with its address");
     check(one->fit("歯医者の予約はいつ？").sure > 0.9 && one->fit("ブラジルの首都").any == 0 && one->fit("電気自動車の値段").any < 0.3 && one->fit("佐藤さんの誕生日").any >= 0.25, "how much a question is about the notes", std::to_string(one->fit("佐藤さんの誕生日").any));
     check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
+    // Where the answer to a question may be looked for: a title of a note, and who is spoken of in one, are as good as signs of the user's own life.
+    put(vault / fs_path("富士山.md"), "8月に登った。\n"); put(vault / fs_path("連絡.md"), "鈴木さんと大谷翔平さんに電話した。東京で会う。\n"); one->refresh(); eventually([&] { return one->fit("富士山").named; });
+    auto where = [&](const char* q, const char* words = "") { const int w = one->where(q, words); return std::string(w == Notes::ONLY ? "only" : w == Notes::FIRST ? "first" : "anywhere"); };
+    for (const char* q : {"富士山の高さは？", "大谷翔平の年齢は？", "鈴木の電話番号は？", "佐藤さんの誕生日", "東京駅の忘れ物どうなった？", "プロジェクトの締め切りは？", "歯医者の代金はいくら？", "ノートに東京の人口はある？"}) check(where(q) == "only", std::string("only in the notes: ") + q, where(q));
+    for (const char* q : {"日本で一番高い山は？", "雪国の作者は誰？", "東京の人口は現在何人？", "東京タワーの高さは？", "イチローの年齢は？", "ロキソニンの副作用は？", "ピカチュウの進化先は？", "いまの首相は誰？", "富士山の高さをネットで調べて", "How tall is the Eiffel Tower?"}) check(where(q) == "anywhere", std::string("as without notes: ") + q, where(q));
+    check(where("鶏肉と大根は何分煮る？") == "first" && where("ノートとネットで調べて") == "first", "first in the notes"); check(where("日本で一番高い山は？", "富士山 標高") == "only" && where("日本で一番高い山は？", "日本 最高峰 標高") == "anywhere", "what the model would search for counts, too");
+    fs::remove(vault / fs_path("富士山.md")); fs::remove(vault / fs_path("連絡.md")); one->refresh(); eventually([&] { return !one->fit("富士山").named; }); check(where("大谷翔平の年齢は？") == "anywhere", "until the note is gone");
     check(titles(one->open("家計", "x")) == "家計" && titles(one->open("[[berlin trip]]", "x")) == "Berlin trip" && titles(one->open("健康/歯医者.md", "x")) == "歯医者", "opened by name");
     for (const char* p : {"../outside/o", "../outside/o.md", "/etc/passwd", "C:\\Windows", ".obsidian/x", "out/o", "z.txt"}) check(one->open(p, "x").notes.empty(), std::string("not opened: ") + p);
     // changed, new, renamed and deleted

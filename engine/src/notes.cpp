@@ -91,7 +91,7 @@ void Notes::choose(const std::string& typed, const std::string& to) {
     if (path.empty()) { std::error_code ec; fs::remove(fs_path(file_), ec); }  // nothing is kept of what is not used
     else { fs::create_directories(fs_path(file_).parent_path()); write_sealed(file_, key_, Json::object({{"path", path}, {"folder", folder}}).dump()); }
     std::lock_guard<std::mutex> l(m_); folder_ = folder; if (path == path_) return;
-    drop(); path_ = path; choice_++; all_ = 0; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
+    drop(); path_ = path; choice_++; all_ = 0; whole_ = false; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
 }
 
 fs::path Notes::inside(const fs::path& root, const fs::path& p) {
@@ -140,7 +140,7 @@ Json Notes::save(const std::string& title, const std::string& text) const {
 namespace {
 constexpr uintmax_t kLargest = 2000000;         // bytes of a note
 constexpr size_t kPart = 2000000, kMost = 1000000, kText = 24000;  // numbers in a file of the index; notes; bytes of a note that are looked at closely
-constexpr uint32_t kForm = 0x4B4E0001;          // of the table
+constexpr uint32_t kForm = 0x4B4E0002;          // of the table
 using Days = std::chrono::sys_days;
 int number_of(Days d) { return (int)d.time_since_epoch().count(); }
 int number_of(int y, int m, int d) { const std::chrono::year_month_day x{std::chrono::year(y), std::chrono::month((unsigned)m), std::chrono::day((unsigned)d)}; return x.ok() ? number_of(Days(x)) : 0; }
@@ -172,6 +172,12 @@ bool stands_in(const std::string& s, const std::string& x) {
 }
 std::string without_date(const std::string& s) { static const std::regex date("^(19|20)[0-9]{2}[-/._ ]?[0-9]{2}([-/._ ]?[0-9]{2})?[-_ ]*"); return std::regex_replace(s, date, ""); }
 
+// The sign that begins at `i`, 0 at the end; and where the one before it begins.
+uint32_t sign_at(const std::string& s, size_t i) { if (i >= s.size()) return 0; const unsigned char b = (unsigned char)s[i]; const int n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4; uint32_t c = n == 1 ? b : b & (0x7F >> n); for (int k = 1; k < n && i + k < s.size(); k++) c = c << 6 | ((unsigned char)s[i + k] & 0x3F); return c; }
+size_t begin_of(const std::string& s, size_t i) { while (i && ((unsigned char)s[--i] & 0xC0) == 0x80) {} return i; }
+bool kanji(uint32_t c) { return c == 0x3005 || (c >= 0x3400 && c <= 0x9FFF); }
+bool katakana(uint32_t c) { return c >= 0x30A1 && c <= 0x30FF && c != 0x30FB; }
+bool latin(uint32_t c) { return c < 0x80 ? std::isalnum((int)c) : c >= 0xC0 && c < 0x2000; }
 struct Text { std::string all, title, said; int day = 0; };  // all: without the marks around what stands in front; title: other names of it, said: its tags
 Text parsed(std::string s) {
     if (s.starts_with("\xEF\xBB\xBF")) s.erase(0, 3);
@@ -192,9 +198,20 @@ void for_words(const std::string& s, const std::function<void(uint64_t, float)>&
         before = at; at = c; i += n;
     }
 }
+// Who is spoken of with a title: 田中さん, 山本部長. The index knows of these names that they are some.
+std::vector<std::string> called_in(const std::string& s) {
+    static const std::set<std::string> others{"患者", "業者", "店員", "医者", "大家", "読者", "看護師", "運転手"}; std::vector<std::string> r;
+    for (const char* x : {"さん", "ちゃん", "くん", "君", "様", "部長", "課長", "係長", "先輩", "先生"}) for (size_t p = 0; (p = s.find(x, p)) != s.npos; p += 3) {
+        size_t a = p; int n = 0; while (a && n < 12) { const size_t b = begin_of(s, a); const uint32_t c = sign_at(s, b); if (!kanji(c) && !katakana(c) && !(latin(c) && c >= 0xC0)) break; a = b; n++; }
+        if (n > 1) if (std::string name = folded(s.substr(a, p - a)); !others.count(name)) r.push_back(std::move(name));
+    }
+    return r;
+}
+uint32_t mark_of(const std::string& name) { uint64_t h = 14695981039346656037ull; for (unsigned char c : "\1" + name) h = (h ^ c) * 1099511628211ull; return uint32_t(h * 0x9E3779B97F4A7C15ull >> 38); }
 // The words of a note with their weights: those of its name, its headings and its tags count more than one that is only said.
 std::vector<uint32_t> words_of(const std::string& path, const Text& t) {
     std::unordered_map<uint32_t, float> w; auto add = [&](const std::string& s, float weight) { for_words(s, [&](uint64_t h, float) { w[uint32_t(h >> 38)] += weight; }); };
+    for (const std::string& of : {stem(path), t.all}) for (auto& x : called_in(of)) w[mark_of(x)] = 1;
     add(stem(path), 8); add(folder(path), 2); add(t.title, 8); add(t.said, 6); add(t.all, 1);
     for (size_t p = 0, e; p < t.all.size(); p = e + 1) {
         e = std::min(t.all.find('\n', p), t.all.size()); if (t.all[p] == '#') add(t.all.substr(p, e - p), t.all[p + 1] == '#' || t.all[p + 1] == ' ' ? 3 : 0);
@@ -253,13 +270,36 @@ std::vector<std::string> Notes::subjects(const std::string& question) {
     }
     return r;
 }
-bool Notes::is_public(const std::string& question) {
-    std::string s = lower(question); if (has(s, {"http://", "https://", "ネットで調べ", "ネットで検索", "ネットで探", "ネット検索", "ウェブで調べ", "ウェブで検索", "webで調べ", "webで検索", "web検索", "オンラインで調べ", "ググ", "search the web", "search online", "look up online", "on the web"})) return true;
-    for (const char* x : {"たくさん", "皆さん", "みなさん", "ちゃんと", "ニュースレター", "newsletter"}) for (size_t p; (p = s.find(x)) != s.npos;) s.erase(p, std::strlen(x));
-    static const std::regex mine("(^|[^a-z])(my|our|we|i|me|meeting|project|appointment|team|colleague|boss|wife|husband|mother|father|son|daughter|friend|notes?|diary)(?![a-z])"),
-        known("(^|[^a-z])(weather|forecast|news|president|prime minister|election|population|stock price|exchange rate|interest rate|inflation|olympics?|world cup|nobel|earthquake|typhoon)(?![a-z])");
-    if (has(s, {"私", "僕", "俺", "わたし", "自分", "うちの", "我が", "自宅", "実家", "っけ", "つもり", "さん", "ちゃん", "母", "父", "妻", "息子", "娘", "夫の", "夫は", "夫が", "家族", "友達", "友人", "同僚", "上司", "部下", "先輩", "後輩", "会社", "社内", "部署", "課の", "チーム", "会議", "打ち合わせ", "面接", "面談", "予約", "予定", "計画", "プロジェクト", "案件", "取引先", "締め切り", "締切", "日記", "メモ", "ノート", "議事録"}) || std::regex_search(s, mine)) return false;
-    return has(s, {"天気", "気温", "降水", "台風", "地震", "ニュース", "首相", "総理", "大統領", "大臣", "国会", "衆院選", "参院選", "総選挙", "知事選", "法律", "税率", "消費税", "人口", "株価", "為替", "円安", "円高", "政策金利", "日銀", "日本銀行", "相場", "物価", "最低賃金", "オリンピック", "ワールドカップ", "ノーベル賞", "世界記録", "祝日"}) || std::regex_search(s, known);
+// Whether `word` stands in `s` with a sign before it that `before` allows, and one behind it that `behind` does. 0: the begin or the end.
+template <class F> static bool stands(const std::string& s, std::initializer_list<const char*> words, F&& fits) {
+    for (const char* w : words) for (size_t p = 0; (p = s.find(w, p)) != s.npos; p++) if (fits(p ? sign_at(s, begin_of(s, p)) : 0u, sign_at(s, p + std::strlen(w)))) return true;
+    return false;
+}
+bool Notes::asks_web(const std::string& question) {
+    return has(lower(question), {"http://", "https://", "ネットで調べ", "ネットで検索", "ネットで探", "ネット検索", "ウェブで調べ", "ウェブで検索", "webで調べ", "webで検索", "web検索", "オンラインで調べ", "ググ", "search the web", "search online", "look up online", "on the web"});
+}
+// It only knows words. What is likely to be in notes counts as own, and in doubt it is.
+bool Notes::is_own(const std::string& question) {
+    std::string s = lower(question.substr(0, 4000)); for (size_t a; (a = s.find("『")) != s.npos;) { const size_t e = s.find("』", a); s.erase(a, e == s.npos ? 3 : e + 3 - a); }  // the title of a work
+    for (const char* x : {"たくさん", "皆さん", "みなさん", "赤ちゃん", "ちゃんと", "僕のヒーロー", "母の日", "父の日", "発売予定", "公開予定", "開催予定", "放送予定", "配信予定", "tell me", "give me", "show me", "let me", "help me", "how do i", "how can i", "can i", "do i need", "war ii", "war i"}) for (size_t p; (p = s.find(x)) != s.npos;) s.erase(p, std::strlen(x));
+    if (about_notes(question)) return true;
+    // The person and those around.
+    static const std::regex mine("(^|[^a-z'])(my|mine|our|ours|i|i'm|i've|me|we|remind)(?![a-z])");
+    if (has(s, {"わたし", "あたし", "自分の", "自分が", "自分は", "我が家", "我が社", "弊社", "当社", "自宅", "実家", "家族", "友達", "友人", "同僚", "上司", "部下", "社内", "部署", "取引先", "面接", "面談", "予約", "買った", "借りた", "貸した", "もらった", "あげた", "預けた", "頼んだ", "頼まれ", "言ってた", "言ってまし", "言っていた", "言われた", "決めた", "忘れ物", "落とし物", "失くした", "なくした", "荷物", "届いた", "つもり", "暗証番号", "内線", "議事録", "宿題"}) || std::regex_search(s, mine)) return true;
+    const auto word = [](uint32_t a, uint32_t b) { return !kanji(a) && !kanji(b); }; const auto called = [](uint32_t a, uint32_t b) { return kanji(a) || katakana(a) || latin(a) || (a >= 0x3041 && a <= 0x3096 && b != 0x307E && b != 0x307D && b != 0x3059); };  // not さんま, さんぽ, さんすう
+    if (stands(s, {"私", "僕", "俺"}, word) || stands(s, {"さん", "ちゃん", "くん"}, called) || stands(s, {"君"}, [](uint32_t a, uint32_t b) { return kanji(a) && !kanji(b); }) || stands(s, {"うち"}, [](uint32_t a, uint32_t b) { return a != 0x306E && a != 0x305D && b != 0x4E0A && !kanji(a) && !kanji(b); })) return true;  // not のうち, そのうち
+    if (stands(s, {"母", "父", "妻", "夫", "息子", "娘", "兄", "姉", "弟", "妹", "祖父", "祖母", "嫁", "旦那", "家"}, [&](uint32_t a, uint32_t b) { return word(a, b) && a != 0x306E; }) || stands(s, {"部長", "課長", "係長", "店長", "先輩", "後輩"}, [](uint32_t a, uint32_t) { return a != 0x623F; })) return true;  // ゴッホの妻, 官房長 are others
+    // Days, plans and appointments: but not those of the whole world.
+    static const std::regex soon("(^|[^a-z])(today|yesterday|tomorrow|(last|next|this) (week|month)|(the|this|that) (meeting|project|appointment|deadline|trip))(?![a-z])"), world("(^|[^a-z])(weather|forecast|news|president|prime minister|election|population|stock|exchange rate|interest rate|inflation|olympics?|world cup|nobel|earthquake|typhoon|release|movie|match|score)(?![a-z])");
+    if (has(s, {"天気", "気温", "降水", "台風", "地震", "ニュース", "首相", "総理", "大統領", "大臣", "国会", "選挙", "衆院選", "参院選", "知事選", "法律", "税率", "消費税", "人口", "株", "為替", "円安", "円高", "政策金利", "日銀", "日本銀行", "相場", "物価", "最低賃金", "オリンピック", "ワールドカップ", "ノーベル賞", "世界記録", "祝日", "何の日", "発売", "公開", "放送", "配信", "番組", "映画", "アニメ", "ゲーム", "ドラマ", "新作", "試合", "優勝", "事件", "裁判", "戦争", "情勢", "確定申告", "年末調整", "ふるさと納税", "共通テスト"}) || std::regex_search(s, world)) return false;
+    const auto plan = [](uint32_t a, uint32_t b) { return !katakana(a) && !latin(a) && !katakana(b); };  // マンハッタン計画, プロジェクトマネージャー are not
+    return std::regex_search(s, soon) || has(s, {"今日", "昨日", "明日", "一昨日", "おととい", "明後日", "あさって", "先週", "今週", "来週", "先月", "来月", "今度の", "この前", "この間", "さっき", "年末", "正月", "っけ", "予定", "打ち合わせ", "締め切り", "締切", "〆切", "案件", "進捗", "いくらだった", "どうなった", "どうなって", "会社の", "会社で", "会社に"})
+        || stands(s, {"計画", "プロジェクト"}, plan) || (!has(s, {"国際会議", "首脳会議", "閣僚会議", "平和会議", "軍縮会議"}) && stands(s, {"会議"}, plan));
+}
+Notes::Where Notes::where(const std::string& question, const std::string& words) {
+    if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
+    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, true} : fit(words); if (!q.whole || is_own(question) || q.named || w.named) return ONLY;
+    return std::max(q.any, w.any) >= 0.6 ? FIRST : ANYWHERE;
 }
 bool Notes::about_notes(const std::string& question) {
     std::string s = lower(question);
@@ -275,14 +315,14 @@ void Notes::work() {
     std::unique_lock<std::mutex> l(m_);
     for (;;) {
         turn_.wait_for(l, std::chrono::minutes(5), [&] { return end_ || wanted_ != done_; }); if (end_) return;
-        const uint64_t w = wanted_; if (!path_.empty()) { l.unlock(); try { update(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); } done_ = w; turn_.notify_all();
+        const uint64_t w = wanted_, c = choice_; if (!path_.empty()) { l.unlock(); bool good = true; try { update(); } catch (const std::exception& e) { good = false; std::fprintf(stderr, "%s\n", e.what()); } l.lock(); if (good && c == choice_ && !end_) whole_ = true; } done_ = w; turn_.notify_all();
     }
 }
 // While the model works it has the processor, unless somebody waits for the notes.
 void Notes::pause() { double until; { std::lock_guard<std::mutex> l(m_); until = hurry_; } if (busy_ && now_s() > until && busy_()) std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
 
 // The next six hold m_, or it is held for them.
-void Notes::drop() { notes_.clear(); notes_.shrink_to_fit(); parts_.clear(); fresh_.clear(); next_ = 1; std::error_code ec; fs::remove_all(fs_path(dir_), ec); }
+void Notes::drop() { whole_ = false; notes_.clear(); notes_.shrink_to_fit(); parts_.clear(); fresh_.clear(); next_ = 1; std::error_code ec; fs::remove_all(fs_path(dir_), ec); }
 void Notes::flush() {
     if (fresh_.empty()) return;
     fs::create_directories(fs_path(dir_)); const uint32_t n = next_++; write_sealed(part_file(n), key_, {(const char*)fresh_.data(), fresh_.size() * 4}, {}, false);
@@ -363,7 +403,7 @@ void Notes::update() {
     notes_.shrink_to_fit(); flush(); tidy();
 }
 
-std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries) {
+std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries, bool* named) {
     const size_t N = notes_.size(); if (!N) return {};
     struct Want { uint32_t word; float weight; int noun; double part; int in = 0; double rare = 0; }; std::vector<Want> want;
     auto add = [&](const std::string& s, float weight, int noun) {
@@ -371,7 +411,8 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
         for_words(s, [&](uint64_t h, float k) { const uint32_t x = uint32_t(h >> 38); auto i = std::find_if(want.begin(), want.end(), [&](auto& y) { return y.word == x; }); if (i != want.end()) i->weight = std::max(i->weight, weight * k); else if (want.size() < 60) want.push_back({x, weight * k, noun, 1.0 / n}); });
     };
     std::string all = question; for (auto& q : queries) all += "\n" + q;
-    const auto things = subjects(all); for (size_t i = 0; i < things.size(); i++) add(things[i], 1, (int)i);
+    const auto things = subjects(all); if (named) for (size_t i = 0; i < std::min<size_t>(things.size(), 20); i++) want.push_back({mark_of(folded(things[i])), 0, -2, 0});
+    for (size_t i = 0; i < things.size(); i++) add(things[i], 1, (int)i);
     add(all.substr(0, 2000), 0.2f, -1);
     // One pass over all notes. A hit: which note (20 bits), which word (6) and its weight there (6).
     std::vector<char> maybe(1 << 16); for (auto& w : want) maybe[w.word >> 10] = 1; std::vector<uint32_t> hits;
@@ -384,12 +425,14 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
         std::vector<uint32_t> w; for (size_t i = 0; i < parts_.size(); i += 2) { SealedIn f(part_file(parts_[i]), key_); while (f.left()) { uint32_t h[2]; f.get(h, sizeof h); if (uint64_t(h[1]) * 4 > f.left()) throw Locked(part_file(parts_[i])); w.resize(h[1]); f.get(w.data(), w.size() * 4); look(h[0], w.data(), w.size()); } }
     }
     double length = 0, total = 0, about = 0; for (auto& n : notes_) length += double(n.terms) / double(N); for (auto& w : want) { w.rare = w.weight * std::log(1 + (double(N) - w.in + 0.5) / (w.in + 0.5)); total += w.rare; if (w.noun >= 0) about += w.rare * w.part; }
+    if (named) *named = std::any_of(want.begin(), want.end(), [](auto& w) { return w.noun == -2 && w.in; });
     std::vector<float> score(N), held(N); for (uint32_t h : hits) { const uint32_t i = h >> 12; const Want& w = want[h >> 6 & 63]; const double t = (h & 63) / 2.0; score[i] += float(w.rare * t * 2.2 / (t + 1.2 * (0.4 + 0.6 * notes_[i].terms / length))); if (w.noun >= 0) held[i] += float(w.rare * w.part); }
     // A note whose name stands in the question, or whose day is meant, comes first whatever it says.
     const std::string asked = folded(all.substr(0, 2000)); const auto meant = days(question, today()); const double base = std::max(total, 2.0); std::vector<Scored> r; static const std::set<std::string> kinds{"のーと", "めも", "日記", "todo", "無題", "note", "notes", "memo", "untitled", "readme", "index"};
     for (size_t i = 0; i < N; i++) {
         const Note& n = notes_[i]; double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= 0.2; const std::string whole = folded(stem(n.path));
-        for (const std::string& name : {whole, without_date(whole)}) if (const size_t k = signs(name); k > 1 && (k > 2 || (unsigned char)name[0] > 127) && name.find_first_not_of("0123456789-_/. ") != name.npos && !kinds.count(name) && stands_in(asked, name)) { s += base * std::min(1.5, 0.3 + 0.2 * double(k)); sure = true; break; }
+        for (const std::string& name : {whole, without_date(whole)}) if (const size_t k = signs(name); k > 1 && (k > 2 || (unsigned char)name[0] > 127) && name.find_first_not_of("0123456789-_/. ") != name.npos && !kinds.count(name) && stands_in(asked, name)) { s += base * std::min(1.5, 0.3 + 0.2 * double(k)); sure = true; if (named) *named = true; break; }
+        if (named && !*named && signs(whole) < 9) *named = std::any_of(things.begin(), things.end(), [&](auto& t) { const size_t k = signs(t); return k > 1 && 2 * k >= signs(whole) && whole.starts_with(folded(t)); });  // 佐藤 of 佐藤美咲
         if (!meant.empty()) { const int day = n.day ? n.day : day_changed(n.changed); if (std::any_of(meant.begin(), meant.end(), [&](auto& d) { return day >= d.first && day <= d.second; })) { s += base * (n.day ? 1 : 0.3); sure = true; } }
         if (sure) r.push_back({(int)i, s, fit});
     }
@@ -404,9 +447,11 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     return r;
 }
 Notes::Fit Notes::fit(const std::string& question) {
-    std::lock_guard<std::mutex> l(m_); Fit best; if (path_.empty() || !loaded_) return best; const int now = today();
+    std::unique_lock<std::mutex> l(m_); Fit best; if (path_.empty()) return best; if (!whole_ && wanted_ == done_) start();
+    if (!whole_) { hurry_ = now_s() + 3; for (int i = 0; i < 25 && !whole_ && !end_; i++) turn_.wait_for(l, std::chrono::milliseconds(100)); }
+    best.whole = whole_; if (!loaded_) return best; const int now = today();
     if (subjects(question).empty()) { for (auto& d : days(question, now)) for (auto& n : notes_) best.past = best.past || (d.second < now && n.day >= d.first && n.day <= d.second); return best; }
-    try { for (auto& s : rank(question, {})) { best.any = std::max(best.any, s.fit); best.sure = std::max(best.sure, s.sure); } } catch (const std::exception&) { drop(); start(); }
+    try { for (auto& s : rank(question, {}, &best.named)) { best.any = std::max(best.any, s.fit); best.sure = std::max(best.sure, s.sure); } } catch (const std::exception&) { drop(); start(); }
     return best;
 }
 

@@ -1030,15 +1030,24 @@ Json ChatEngine::answer(Answer& a) {
         const std::string goal = beginning_of(text, 300); std::string q; for (auto& x : Notes::subjects(text)) if (q.size() < 100) q += (q.empty() ? "" : " ") + x;
         return !tools ? ChatFormat::Pieces{{false, kAskNotes[in_japanese(text)] + (own ? " " + goal : "")}} : own ? fmt_.call("search_notes", n, {{"goal", goal}, {"queries", q.empty() ? goal : q}}) : fmt_.call("search_notes", n, "goal", "");
     };
+    // While the notes may be read, a question that may be about the user's own life stays here, and so do the names in earlier ones of these.
+    const bool notes_first = (may & NOTES) != 0, free = !notes_first || guard == "allowed" || Notes::asks_web(text); Notes::Where where = notes_first ? notes->where(text) : Notes::ANYWHERE; std::vector<std::string> of_own;
+    if (!free) for (size_t i = 0; i < at; i++) if (const std::string s = msgs.a[i].str("text"); msgs.a[i].str("role") == "user" && !Notes::asks_web(s)) {
+        const Json* l = msgs.a[i + 1].find("steps"); if (!Notes::is_own(s) && !(l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.find("notes"); }))) continue;
+        for (auto& x : Notes::subjects(s)) if (text.find(x) == text.npos) of_own.push_back(x);
+        if (Notes::subjects(text).empty()) where = Notes::ONLY;  // "tell me more"
+    }
+    if (free && where == Notes::ONLY) where = Notes::FIRST;
     // 0: the question does not call for the notes. 1: it does, 2: and says itself what to look for. web: it seems to need facts from the web.
     auto calls_for_notes = [&](bool web) {
+        if (web && where != Notes::ONLY && !Notes::about_notes(text)) return where == Notes::FIRST ? 2 : 0;
         const auto fit = notes->fit(text); const std::string mine[] = {"私", "僕", "俺", "わたし", "自分の", "うちの", "我が家", "っけ", "つもり", "だった", "my ", "My ", "our ", "did I ", "should I "}; const bool named = Notes::about_notes(text), own = std::any_of(std::begin(mine), std::end(mine), [&](auto& x) { return text.find(x) != std::string::npos; });
         if (named) return fit.any >= 0.5 || !Notes::days(text, Notes::today()).empty() ? 2 : 1;
         if (fit.past || (!web && fit.any >= 0.6 && !Notes::days(text, Notes::today()).empty())) return 2;
-        return own ? (fit.any >= 0.25 ? 2 : 0) : fit.sure >= (!web ? 0.6 : Notes::subjects(text).size() > 1 ? 0.8 : 2) ? 2 : 0;
+        if (web) return Notes::subjects(text).empty() ? 1 : 2;
+        return own ? (fit.any >= 0.25 ? 2 : 0) : fit.sure >= 0.6 || (fit.any >= 0.5 && Notes::is_own(text)) ? 2 : 0;
     };
-    // While the notes may be read they are asked first, and the web only about what is public.
-    const bool notes_first = (may & NOTES) != 0, out = !notes_first || guard == "allowed" || Notes::is_public(text); int asked_notes = 0; bool needs_web = false; std::vector<std::string> read_notes; std::vector<std::string> private_all;
+    int asked_notes = 0; bool needs_web = false; std::vector<std::string> read_notes; std::vector<std::string> private_all;
     std::optional<std::vector<std::string>> private_; auto of_files = [&]() -> const std::vector<std::string>& {
         if (!private_) { private_.emplace(); for (const Json& m : msgs.a) if (const Json* l = m.find("files")) for (const Json& f : l->a) if (f.str("kind") != "image") try { for (auto& x : personal_in(file(here, f.str("id")))) private_->push_back(x); } catch (const std::exception&) {} }  // it is gone: the model cannot read it either
         return *private_;
@@ -1050,7 +1059,7 @@ Json ChatEngine::answer(Answer& a) {
         if (!round && ask_first) {
             // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
             std::vector<int> before; if (!opened) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }
-            const bool can = pending_.empty() && !stop_, page = can && search && tools && !address(text).empty(); needs_web = can && search && (page || wants_search(text) || (*need_)(*st_, before, text)); asked_notes = can && notes_first ? calls_for_notes(needs_web) : 0; if (needs_web && !out && !asked_notes) asked_notes = Notes::subjects(text).empty() ? 1 : 2;
+            const bool can = pending_.empty() && !stop_, page = can && search && tools && !address(text).empty(); needs_web = can && search && (page || wants_search(text) || (*need_)(*st_, before, text)); asked_notes = can && notes_first ? calls_for_notes(needs_web) : 0;
             const bool need = needs_web || asked_notes, named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
             if (need) { for (auto& [mark, s] : asked_notes ? in_notes(number, asked_notes == 2) : page ? fmt_.call("open_page", number, "page", "") : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (!opened) x.add(fmt_.answer(think));
             x.flush(); if (!pending_.empty() || asked_notes == 2) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
@@ -1114,11 +1123,13 @@ Json ChatEngine::answer(Answer& a) {
         auto whole = [](const std::string& s) { Utf8Stream u; std::string r = u.push(s); return r += u.flush(); };  // the service refuses half a character
         steps.a.push_back(step()); if (asking) { Json l = Json::array(); for (auto& [mark, s] : call) { Json y = Json::array(); y.a = {mark, whole(s)}; l.a.push_back(y); } steps.a.back().set("call", l); }
         asked = whole(asked); if (asked.empty() || !natural || stop_ || round > rounds) break;
-        const size_t had = sources.a.size(); auto wanted = calls(fmt_, asked); bool turned = false;
-        if (notes_first && search && std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); })) {
-            Call one; std::string words; for (auto& x : wanted) if (x.name == "web_search") { one.goal += (one.goal.empty() ? "" : ", ") + x.goal; words += x.goal; for (auto& q : x.queries) one.queries.push_back(q), words += "\n" + q; }
-            if (!words.empty() && (!out || std::max(notes->fit(text).any, notes->fit(words).any) >= 0.6)) { std::erase_if(wanted, [](auto& x) { return x.name == "web_search"; }); one.name = "search_notes"; wanted.insert(wanted.begin(), one); turned = true; }
+        const size_t had = sources.a.size(); auto wanted = calls(fmt_, asked); bool turned = false; Notes::Where to = where;
+        if (notes_first && search) {  // what the model would send counts, too
+            Call one; std::string words; for (auto& x : wanted) if (!of_notes(x.name)) { words += x.goal + "\n"; for (auto& q : x.queries) words += q + "\n"; if (x.name == "web_search") { one.goal += (one.goal.empty() ? "" : ", ") + x.goal; one.queries.insert(one.queries.end(), x.queries.begin(), x.queries.end()); } }
+            if (!free && where != Notes::ONLY && !words.empty()) to = std::any_of(of_own.begin(), of_own.end(), [&](auto& x) { return words.find(x) != words.npos; }) ? Notes::ONLY : notes->where(text, words);
+            if (to != Notes::ANYWHERE && !one.goal.empty() && std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); })) { std::erase_if(wanted, [](auto& x) { return x.name == "web_search"; }); one.name = "search_notes"; wanted.insert(wanted.begin(), one); turned = true; }
         }
+        const bool out = to != Notes::ONLY;
         const bool web_too = !std::all_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); }), before = guard == "read";
         if (search && web_too) {  // what it may know from the notes is treated like what the user has written, and like his files
             read_notes.clear(); private_all = of_files(); auto look = [&](const Json& l) { for (const Json& x : l.a) if (x.find("notes")) { read_notes.push_back(x.str("result")); for (auto& y : personal_in(x.str("result"))) private_all.push_back(y); } };
@@ -1129,7 +1140,7 @@ Json ChatEngine::answer(Answer& a) {
         else if (wanted.size() > 1) { found += " Say in the answer that nothing was looked up about:"; for (auto& x : wanted) found += "\n" + x.goal; }
         // A search that was refused because the model has copied the user's or its own earlier words must not cost the user the search: it is made to try once more, and that does not count.
         begin.clear(); if (!again && (found.starts_with(kOwnWords) || found.starts_with(kPersonal) || found.starts_with(kLeftOut) || found.starts_with(kSearched))) { again = true; rounds++; begin = first(number + 1); } else if (found.starts_with("Nothing was searched for")) tell(Json::object({{"type", "search_failed"}, {"message", found.starts_with(kPersonal) ? kNotSent : kNoWords}}));
-        if (begin.empty() && !round && asked_notes && needs_web && sources.a.size() == had && guard != "read" && out) begin = first(number + 1);  // then perhaps the web knows
+        if (begin.empty() && search && ((!round && asked_notes && needs_web) || turned) && sources.a.size() == had && guard != "read" && out) { begin = first(number + 1); rounds++; }  // now as if there were no notes
         if (!out && search && (needs_web || turned) && sources.a.size() == had && guard != "read") found += in_japanese(text) ? "\n\n(ユーザー自身のことの質問かもしれないので、ネットには何も送っていない。ノートに見つからなかったことを答えに書き、ネットで調べるなら質問に「ネットで調べて」と書くよう伝える)" : "\n\n(Nothing was sent to the web, because the question may be about the user's own things. Say that the notes hold nothing about it, and that the web is searched if the question says \"search the web\".)";
         if (guard == "read" && !before) { chat.set("notes", guard); emit(Json::object({{"type", "guard"}})); if (search) found += "\n\n(From now on the web cannot be searched in this conversation.)"; }
         if (round == rounds - 1) found += "\n\nThis was the last search. Answer now.";

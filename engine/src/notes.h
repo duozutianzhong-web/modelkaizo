@@ -40,11 +40,17 @@ public:
     void refresh();                                        // looks for changed files, soon
     Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {});  // waits a moment for changes to be read
     Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
-    struct Fit { double any = 0, sure = 0; bool past = false; };
+    struct Fit { double any = 0, sure = 0; bool past = false, named = false, whole = false; };
     // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single
     // words are in many notes. past: it names nothing but days that are over, and there are notes of them.
+    // named: it has the name of a note, or of somebody the notes speak of. whole: all notes are in the index; it waits a moment for that.
     Fit fit(const std::string& question);
-    static bool is_public(const std::string& question);    // it is surely about what everybody may know, or asks for the web itself
+    // Where the answer to a question may be looked for. ONLY: in the notes, as it may be about the user's own life; nothing goes to the web.
+    // FIRST: there first, as something in them fits. ANYWHERE: as if there were no notes. words: what the model would search the web for.
+    enum Where { ANYWHERE, FIRST, ONLY };
+    Where where(const std::string& question, const std::string& words = "");
+    static bool is_own(const std::string& question);       // it has signs of the user's own life
+    static bool asks_web(const std::string& question);     // it asks for the web itself
     static bool about_notes(const std::string& question);  // it speaks of notes itself
     static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask
     static std::vector<std::pair<int, int>> days(const std::string& question, int today);  // the days it means, from and to, counted since 1970
@@ -62,12 +68,12 @@ private:
     struct Scored { int note; double score, fit, sure = 0; };
     void work(); void update(); void load(); void drop(); void flush(); void tidy(); void write_table(); void pause(); void start();
     std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
-    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries);  // m_ is held
+    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, bool* named = nullptr);  // m_ is held
     WebSource read(const Note& n, const std::string& about) const;
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;
     mutable std::mutex m_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
-    std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false;
+    std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
     uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; files in the vault
     std::vector<Note> notes_; uint32_t next_ = 1; std::vector<uint32_t> parts_, fresh_;  // by id. A record: id, how many words, and for each 26 bits of its hash and 6 of its weight
 };
