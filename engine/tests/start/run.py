@@ -27,7 +27,7 @@ class Hub(http.server.BaseHTTPRequestHandler):
 
 def check(what, ok, text=''):
     global bad; bad += not ok; print(f'{what:62} {"ok" if ok else "FAILED"}' + ('' if ok else '\n' + text), flush=True)
-def command(*more): return [program, 'start', '--port', str(port), '--ram', '1', '--ctx', '1024', '--search', 'off', *more]
+def command(*more): return [program, 'start', '--port', str(port), '--ram', '1', '--ctx', '1024', '--search', 'off', '--update', 'off', *more]
 def api(path, secret='1' * 64, body=None):  # status and answer
     q = urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', None if body is None else json.dumps(body).encode(), {'X-Secret': secret, 'Content-Type': 'application/json'})
     try:

@@ -96,8 +96,28 @@ struct Buffer {
 };
 
 // Runs a program with `input` as its standard input and collects its standard output. The program is looked for where the system keeps
-// its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
+// its programs, unless it is given with its folder. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
+
+// Another program in the same window and with the same input. It ends when this one ends, in whatever way that happens.
+class Child {
+public:
+    Child(const std::string& file, const std::vector<std::string>& args);  // throws if it cannot be started
+    ~Child() { stop(); }
+    Child(const Child&) = delete;
+    Child& operator=(const Child&) = delete;
+    bool ended(int& code, double seconds = 1e9);  // waits so long for its end
+    void stop();
+private:
+#ifdef _WIN32
+    void* h_ = nullptr;
+#else
+    int pid_ = -1;
+#endif
+};
+std::string program_file();         // of this program, where it lay when it was asked for first
+std::string this_process();         // its number
+void end_with(const std::string& process);  // to be called by a Child, with the number of the one that started it
 
 // To be called first of all. Windows: text on the console is UTF-8, and the program keeps its full speed when its window is hidden.
 // While a Working exists, the PC does not go to sleep for lack of input. The priority stays normal: below it, Windows gives nothing to a
