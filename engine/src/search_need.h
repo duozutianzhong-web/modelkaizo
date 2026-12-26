@@ -16,7 +16,8 @@ public:
     // `work`: a prefix for temporary files.
     void learn(const std::string& file, const std::string& work);
     // `before`: tokens to read first, which are undone too. Very small models cannot tell; then the words of the question decide.
-    bool operator()(State& s, const std::vector<int>& before, const std::string& question) { return known_ && able_ ? score(ask(s, before)) > 0 : by_words(question); }
+    bool operator()(State& s, const std::vector<int>& before, const std::string& question) { return !own_text(question) && (known_ && able_ ? score(ask(s, before)) > 0 : by_words(question)); }
+    static bool own_text(const std::string& question);  // about a passage that stands in it: nothing to look up
     static bool by_words(const std::string& question);
     std::vector<float> ask(State& s, const std::vector<int>& before);  // for each question: how much rather yes than no
     double score(const std::vector<float>& a) const;                   // above 0: search
