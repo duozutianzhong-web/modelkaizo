@@ -114,8 +114,10 @@ Do not repeat these unless the last column has come true.
 | Exact check in long batches | stays at 62 MB per token up to 32 tokens [R] | guesses right for 100 tokens in a row |
 | Output head or other fixed weights on the SSD, more room for experts | head: 11 MB per token saved, 6.5-13 spent; others: 1 MB costs .25-.4 and saves .03 [C] | nothing known |
 | AVX2: the hottest experts expanded in RAM, the rest compact | about 3 ms per pass for text, under 1 for code, with more reads [C] | nothing known; from about 7 GB of RAM all are expanded anyway |
+| AVX2: a form between compact and expanded for gate and up: the 256 codebook entries renumbered so that each is the xor of entries of five 16-byte tables, which one shuffle reads | 8% more bytes per matrix, 5% per expert; one input takes 28-31% less time in cache, 22-23% less out of RAM, four inputs 6% [M, test program, random weights, one thread]. In the engine about 3 of 115 ms per pass with 4 threads, minus the reads of 5% larger experts: under 2% [C]. Not possible for down: nine tables reach 495 of its 512 entries | a machine whose RAM holds nearly all experts and whose passes have one token |
 | Choose guesses by what is in RAM | perfect knowledge is worth 0.03-1.3 ms per guess [R] | nothing known |
 | Join reads, other order on disk, polling, registered buffers | under 3% each [exact figures ?]; reads are already 1.3 MB in one piece | many small reads |
+| Compute experts in the order in which they arrive from the SSD; split their reads into 2-16 parts | about 1% and nothing: missing experts are asked for together and arrive together. A corrected replay explains 63 of the 73 ms that code waits per pass, mostly plain reads of experts known only after the router [R] | names of experts one or more layers earlier |
 
 ### Fewer bytes per pass
 
