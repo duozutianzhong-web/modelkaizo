@@ -123,6 +123,8 @@ add_test(NAME pack COMMAND test_pack)
 add_executable(test_tune tests/test_tune.cpp)
 target_link_libraries(test_tune PRIVATE mk)
 add_test(NAME tune COMMAND test_tune)
+add_executable(search_layouts EXCLUDE_FROM_ALL tests/search_layouts.cpp)  # needs the large model
+target_link_libraries(search_layouts PRIVATE mk)
 find_program(NODE node)
 if(NODE)
   add_test(NAME documents COMMAND ${NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_documents.mjs)
