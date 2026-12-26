@@ -12,5 +12,5 @@ change CMakeLists.txt '-O3 ' '-O1 -g1 '
 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=None -DCMAKE_CXX_FLAGS="$flags -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="$flags"
 cmake --build "$build" --parallel "${JOBS:-$(nproc)}"
 export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 TSAN_OPTIONS=history_size=4
-ctest --test-dir "$build" --output-on-failure
+ctest --test-dir "$build" --output-on-failure --exclude-regex '^speed$'  # code that checks itself is slow
 [ -z "$3" ] || "${PYTHON:-python3}" "$here/tiny/run.py" "$build/modelkaizo" "$3"

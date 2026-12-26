@@ -16,7 +16,42 @@ static void check(bool ok, const char* what, const char* isa, double err) {
 static std::mt19937 rng(7);
 static float nrm() { static std::normal_distribution<float> d; return d(rng); }
 
+// One number for the bits of everything a set of kernels computes from fixed inputs. It has to be the same with every compiler; only a
+// deliberate change of what a kernel computes changes it.
+static uint64_t bits_of(const Kernels& K) {
+    std::mt19937 raw(5); auto num = [&] { return (float(raw() % 20001) - 10000) / 4000; };  // the library's distributions differ
+    auto many = [&](size_t n, float by = 1) { std::vector<float> v(n); for (auto& x : v) x = num() * by; return v; };
+    uint64_t sum = 14695981039346656037u; auto add = [&](const auto& v) { const auto* p = (const uint8_t*)v.data(); for (size_t i = 0; i < v.size() * sizeof v[0]; i++) sum = (sum ^ p[i]) * 1099511628211u; };
+    const int nc = 512, N = 16, n = 256; const auto x = many(N * nc), a = many(4 * n), b = many(4 * n);
+    std::vector<int8_t> q(N * nc), qp(q); std::vector<float> scale(N * nc / 32); std::vector<int32_t> sums(N * nc / 16); std::vector<QInput> in(N);
+    for (int i = 0; i < N; i++) { in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]}; K.quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]); }
+    add(q); add(qp); add(scale); add(sums);
+    for (auto [f, lut] : {FmtChoice{Fmt::X3, 0}, {Fmt::N4, 0}, {Fmt::N4, 1}, {Fmt::N4, 2}, {Fmt::N4, 3}, {Fmt::K5, 0}, {Fmt::K6, 0}, {Fmt::B8, 0}, {Fmt::BF, 0}, {Fmt::FF, 0}, {Fmt::T6, 0}, {Fmt::X2, 3}, {Fmt::S4, 3}, {Fmt::K2, 0}, {Fmt::D3, 0}, {Fmt::Y3, 1}}) {
+        const auto L = group_layout(f, nc); Buffer w(L.stride * 2); for (size_t i = 0; i < w.n; i++) if ((w.p[i] = uint8_t(raw())) == 128 && f == Fmt::B8) w.p[i] = 0;
+        auto put = [&](size_t from, size_t bytes, int size) { for (int g = 0; g < 2; g++) for (size_t i = 0; i < bytes; i += size) { const float v = num(); const uint16_t h = float_to_half(v / 100); std::memcpy(w.p + g * L.stride + from + i, size == 4 ? (const char*)&v : f == Fmt::BF ? (const char*)&v + 2 : (const char*)&h, size); } };
+        if (f == Fmt::BF || f == Fmt::FF) put(0, L.stride, f == Fmt::FF ? 4 : 2); else if (f == Fmt::B8) put(L.scales, nc, 2); else { put(L.d, nc / 8, 2); if (f == Fmt::K5 || f == Fmt::K2) put(L.dmin, nc / 8, 2); }
+        QMat m; m.fmt = f; m.lut = lut; m.nr = 32; m.nc = nc; m.data = w.p; for (int k : {1, 2, 3, 4, 8, 16}) { std::vector<float> out(k * 32); K.matmul(m, in.data(), k, out.data(), 32, 0, 2); add(out); }
+    }
+    std::vector<float> o(4 * n); auto next = [&] { add(o); o = a; };
+    K.rms_norm(a.data(), b.data(), n, 1e-5f, o.data()); next(); K.l2_norm(a.data(), n, 1e-5f, 0.7f, o.data()); next(); K.silu(o.data(), n); next(); K.silu_mul(o.data(), b.data(), n); next(); K.gelu_mul(o.data(), b.data(), n); next();
+    K.sigmoid_mul(o.data(), b.data(), n); next(); K.softmax(o.data(), n); next(); K.add_scaled(o.data(), b.data(), 0.7f, n); next(); K.silu_mul_clamped(o.data(), b.data(), 1.5f, n); next(); K.kda_decay(o.data(), b.data(), -1.5f, -5, n); next();
+    K.gate_mean(a.data(), b.data(), 4, n, o.data()); next(); K.weighted_sum(a.data(), b.data(), 4, n, o.data()); next(); K.join_streams(o.data(), b.data(), b.data(), b.data() + 4, n); next(); K.rope_angles(&a[0], &a[n], &b[0], &b[n], n, &o[0], &o[n]); next();
+    const float *h[4] = {&a[0], &a[n], &a[2 * n], &a[3 * n]}, *w[4] = {&b[0], &b[n], &b[2 * n], &b[3 * n]}; K.conv4_silu(h, w, n, o.data()); next();
+    const int d = 64, had = 4, now = 3; const auto S = many(d * d, .1f), k = many(kGroup * d, .1f), v = many(kGroup * d), beta = many(kGroup, .1f); auto decay = many(kGroup * d, .01f), delta = many(kGroup * d), tmp = many(5 * kGroup * d), to = S; for (auto& z : decay) z += 0.97f;
+    GdnHead g; g.S = S.data(); g.dk = g.dv = d; g.done = had; g.n = now; g.k = k.data(); g.decay = decay.data(); g.delta = delta.data(); g.q = v.data(); g.v = v.data(); g.beta = beta.data(); g.out = o.data(); g.tmp = tmp.data(); K.gdn(g); next();
+    KdaHead c; c.S = S.data(); c.d = d; c.done = had; c.n = now; c.k = k.data(); c.decay = decay.data(); c.delta = delta.data(); c.q = v.data(); c.v = v.data(); c.beta = beta.data(); c.out = o.data(); c.tmp = tmp.data(); K.kda(c); next();
+    K.gdn_fold(S.data(), to.data(), d, d, k.data(), v.data(), decay.data()); add(to); K.kda_fold(S.data(), to.data(), d, k.data(), v.data(), decay.data()); add(to); add(delta);
+    std::vector<int8_t> kv(8 * n); for (auto& z : kv) z = int8_t(raw() % 255 - 127); const int8_t* rows[8]; for (int i = 0; i < 8; i++) rows[i] = &kv[i * n];
+    K.kv_scores(a.data(), 4, n, kv.data(), .02f, &b[0], &b[n], 32, o.data()); next(); K.kv_accum(rows, b.data(), 7, a.data(), 8, 4, n, o.data()); next();
+    std::vector<uint16_t> half(4 * n); K.to_half(a.data(), half.data(), 4 * n); add(half); const uint16_t* hv[8]; for (int i = 0; i < 8; i++) hv[i] = &half[i % 4 * n];
+    K.half_scores(b.data(), n, 4, n, half.data(), 4, o.data(), n); next(); K.half_mix(b.data(), 8, 4, hv, 8, n, o.data(), n); next();
+    std::vector<uint8_t> keys(2 * 2048); for (auto& z : keys) z = uint8_t(1 + raw() % 255); K.index_scan(q.data(), a.data(), 8, 128, keys.data(), b.data(), 2, o.data()); next();
+    return sum;
+}
+
 int main() {
+    const struct { const char* isa; uint64_t bits; } right[] = {{"avx512", 3395302822248930306u}, {"avxvnni", 1711413794709757577u}, {"avx2", 1711413794709757577u}, {"scalar", 15920753799506573264u}};
+    for (auto* K : supported_kernels()) for (auto& r : right) if (!std::strcmp(r.isa, K->name)) { const uint64_t got = bits_of(*K); check(got == r.bits, ("the same bits: " + std::to_string(got)).c_str(), K->name, 0); }
     const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_Q5_0, G_IQ4_NL, G_Q3_K, G_IQ2_XXS, G_IQ2_XS, G_IQ2_S, G_Q2_K, G_BF16};
     const int nr = 40, nc = 512, n = 17;  // 40 rows: the last group is half padding
     for (bool dense : {false, true}) for (uint32_t t : types) {
@@ -29,7 +64,7 @@ int main() {
             if (t == G_BF16) { float f = nrm(); std::memcpy(&raw[o], (char*)&f + 2, 2); }
             else if (t == G_Q6_K) half_at(o + 208, v); else if (t == G_Q3_K) half_at(o + 108, v); else if (t == G_Q2_K) { half_at(o + 80, v); half_at(o + 82, v); }
             else half_at(o, v);
-            if (t == G_Q5_K) half_at(o + 2, v * 3);
+            if (t == G_Q4_K || t == G_Q5_K) half_at(o + 2, v * 3);
             if (t == G_Q8_0) for (int i = 2; i < 34; i++) if (raw[o + i] == 128) raw[o + i] = 0;
         }
         std::vector<float> ref(size_t(nr) * nc);
