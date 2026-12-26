@@ -30,5 +30,8 @@ std::vector<float> middle(const std::vector<float>& gate, const std::vector<floa
 // Writes the file of a layer, which has another name until it is whole, and goes on with what an earlier run has left. One thread works on one expert.
 // FOLDER/layer-N.log names the experts that are farther from the original than today's on words that were held back.
 void make_layer(Original& from, const Today& today, const std::string& inputs, int passages, const std::string& folder, int layer, const Kinds& kinds, ThreadPool& pool);
+// Then, if that file is larger than the layer is today: `down` of all experts once more, in a smaller kind, as layer-N.downBITS.groups. In its .notes for
+// each expert the errors on words that were held back: gate and up, down as in the layer's file, down in the smaller kind, and all of today's.
+void make_down(Original& from, const Today& today, const std::string& inputs, int passages, const std::string& folder, int layer, const Kinds& kinds, Fmt smaller, ThreadPool& pool);
 
 }  // namespace mk
