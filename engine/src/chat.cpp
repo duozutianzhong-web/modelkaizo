@@ -251,7 +251,7 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
 std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
     std::vector<Call> r; auto trim = [](std::string x) { const size_t a = x.find_first_not_of(" \t\r\n"); return a == std::string::npos ? "" : x.substr(a, x.find_last_not_of(" \t\r\n") + 1 - a); };
     for (const char* a : kAsk) if (s.rfind(a, 0) == 0) { Call c; c.name = "web_search"; c.goal = s.substr(std::strlen(a)); if (c.goal.size() > 250) { while (!c.goal.empty() && (c.goal.back() & 0xC0) == 0x80) c.goal.pop_back(); if (!c.goal.empty() && (c.goal.back() & 0x80)) c.goal.pop_back(); } c.goal = trim(c.goal); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
-    for (size_t p = 0; (p = s.find("<function=", p)) != std::string::npos;) {
+    for (size_t p = 0; r.size() < 4 && (p = s.find("<function=", p)) != std::string::npos;) {  // each starts a program and brings something to read
         const size_t n = s.find('>', p), e = std::min(s.find("</function>", p), s.size()); if (n == std::string::npos || n > e) break;
         Call c; c.name = trim(s.substr(p + 10, n - p - 10)); std::map<std::string, std::string> a;
         for (size_t q = n; (q = s.find("<parameter=", q)) < e;) { const size_t m = s.find('>', q), z = std::min(s.find("</parameter>", q), e); if (m == std::string::npos || m > z) break; a[trim(s.substr(q + 11, m - q - 11))] = trim(s.substr(m + 1, z - m - 1)); q = z; }
