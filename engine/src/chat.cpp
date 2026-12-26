@@ -395,14 +395,24 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
     return r;
 }
 
-std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
+// What of a text counts when two are compared: no spaces, no punctuation, no capitals.
+static std::string letters(const std::string& s) {
+    std::string r; for (unsigned char c : s) if (c >= 0x80 || std::isalnum(c)) r += char(std::tolower(c));
+    for (const char* p : {"。", "、", "？", "！", "「", "」", "・", "　"}) for (size_t i; (i = r.find(p)) != std::string::npos;) r.erase(i, 3);
+    return r;
+}
+std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
     if (c.empty()) { const char* const why = "the call was incomplete"; emit(Json::object({{"type", "search_failed"}, {"message", why}})); return std::string("Error: ") + why + ", nothing was looked up."; }
+    // Only words that the model has made are sent: not the question word for word, nor the date alone which a search is made to begin with.
+    int day = 0; const std::string date = letters(as_of(local_day(day), question)), whole = letters(question);
+    auto own = [&](const std::string& s) { std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && x != whole && (whole.size() < 24 || x.find(whole) == std::string::npos); };
+    for (Call& x : c) { std::erase_if(x.queries, [&](auto& q) { return !own(q); }); if (!own(x.goal)) { x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; } }
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, (int)x.num("n")); });
     for (size_t i = 0; i < c.size(); i++) {
         if (c[i].name == "web_search") {
-            if (c[i].goal.empty()) { got[i].error = "goal and queries are needed"; continue; }
+            if (c[i].goal.empty()) { got[i].error = "search words are missing: they must be your own, as the question itself is not sent"; continue; }
             Json q = Json::array(); for (auto& x : c[i].queries) q.a.push_back(x); emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"queries", q}}));
         } else if (c[i].name == "open_page") {
             // Only what was found or what the user wrote: a page must not be able to make the model send something out in an address.
