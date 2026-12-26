@@ -47,6 +47,7 @@ int main() {
     struct Case { std::string text; std::vector<std::pair<std::vector<std::string>, std::string>> want; };
     const std::vector<Case> cases = {
         {"I'M it's DON'T 'll he'ſ ''s x'sy", {
+            {{"falcon-h1"}, "I|'|M| it|'|s| DON|'|T| |'|ll| he|'|ſ| |''|s| x|'|sy"},
             {{"qwen4", "qwen35", "qwen2", "llama-bpe", "seed-coder", "minicpm5"}, "I|'M| it|'s| DON|'T| '|ll| he|'ſ| ''|s| x|'s|y"},
             {{"tekken"}, "I|'M| it|'s| DON|'T| '|ll| he|'ſ| ''|s| x|'sy"},
             {{"gpt-4o"}, "I'M| it's| DON'T| '|ll| he'ſ| ''|s| x's|y"},
@@ -55,10 +56,12 @@ int main() {
             {{"deepseek-v3"}, "I|'M| it|'s| DON|'T| '|ll| he|'|ſ| ''|s| x|'sy"},
             {{"deepseek-llm", "deepseek-coder"}, "I|'|M| it|'|s| DON|'|T| '|ll| he|'|ſ| ''|s| x|'|sy"}}},
         {"a  b \n c\n\n  d \t\r\n\u3000\u3000e   ", {
+            {{"falcon-h1"}, "a| | b| \n| c|\n\n| | d| \t\r\n|\u3000|\u3000e|   "},
             {{"qwen4", "qwen35", "qwen2", "llama-bpe", "tekken", "gpt-4o", "seed-coder", "minicpm5", "deepseek-v3"}, "a| | b| \n| c|\n\n| | d| \t\r\n|\u3000|\u3000e|   "},
             {{"gpt-2", "olmo", "smollm", "falcon3"}, "a| | b| \n| c|\n\n | d| \t\r\n\u3000|\u3000|e|   "},
             {{"deepseek-llm", "deepseek-coder"}, "a| | b| |\n| c|\n|\n| | d| \t|\r|\n|\u3000|\u3000|e|   "}}},
         {"x 12345  67 ٣٤٥½ v2.0", {
+            {{"falcon-h1"}, "x| |1|2|3|4|5| | |6|7| |٣|٤|٥|½| v|2|.|0"},
             {{"qwen4", "qwen35", "qwen2", "tekken", "seed-coder"}, "x| |1|2|3|4|5| | |6|7| |٣|٤|٥|½| v|2|.|0"},
             {{"llama-bpe", "gpt-4o"}, "x| |123|45| | |67| |٣٤٥|½| v|2|.|0"},
             {{"minicpm5", "deepseek-v3"}, "x| |123|45|  |67| |٣٤٥|½| v|2|.|0"},
@@ -66,6 +69,7 @@ int main() {
             {{"smollm", "deepseek-llm", "deepseek-coder"}, "x| |1|2|3|4|5|  |6|7| |٣|٤|٥|½| v|2|.|0"},
             {{"falcon3"}, "x| |1|2|3|4|5| | |6|7| \331\243\331\244\331\245\302|\275| v|2|.|0"}}},
         {"getURLForID ABc Éa ǅx A\u0345B \u0301C o\u0301K's", {
+            {{"falcon-h1"}, "get|URLFor|ID| ABc| Éa| ǅx| A\u0345|B| \u0301|C| o\u0301|K|'|s"},
             {{"qwen4", "deepseek-v3"}, "getURLForID| ABc| Éa| ǅx| A\u0345B| \u0301C| o\u0301K|'s"},
             {{"qwen35"}, "getURLForID| ABc| Éa| ǅx| A\u0345B| \u0301C| óK|'s"},
             {{"qwen2", "seed-coder"}, "getURLForID| ABc| Éa| ǅx| A|\u0345B| \u0301|C| óK|'s"},
@@ -77,6 +81,7 @@ int main() {
             {{"falcon3", "deepseek-coder"}, "getURLForID| ABc| Éa| ǅx| A|\u0345|B| \u0301|C| o|\u0301|K|'|s"},
             {{"deepseek-llm"}, "getURLForID| ABc| É|a| ǅ|x| A|\u0345|B| \u0301|C| o|\u0301|K|'|s"}}},
         {"か\u3099き ア・イ漢字ー、 。です㌔ｶﾞ", {
+            {{"falcon-h1"}, "か\u3099き| ア|・|イ漢字ー|、| |。|です|㌔ｶﾞ"},
             {{"qwen4", "tekken", "gpt-4o"}, "か\u3099き| ア|・イ漢字ー|、| 。|です|㌔ｶﾞ"},
             {{"qwen35", "qwen2", "seed-coder"}, "がき| ア|・イ漢字ー|、| 。|です|㌔ｶﾞ"},
             {{"llama-bpe", "minicpm5"}, "か|\u3099き| ア|・イ漢字ー|、| 。|です|㌔ｶﾞ"},
@@ -87,6 +92,7 @@ int main() {
             {{"deepseek-llm"}, "か\u3099き| |ア・イ漢字ー|、| |。|です㌔|ｶﾞ"},
             {{"deepseek-coder"}, "か|\u3099|き| |ア|・|イ漢字ー|、| |。|です|㌔|ｶﾞ"}}},
         {"!!\u0301a --\r\n //\n/ #tag $$$ (x) ¿é", {
+            {{"falcon-h1"}, "!!|\u0301a| |--|\r\n| |//|\n|/| |#|tag| |$$$| |(|x|)| |¿|é"},
             {{"qwen4", "qwen35", "deepseek-v3"}, "!!|\u0301a| --\r\n| //\n|/| #|tag| $$$| (|x|)| ¿|é"},
             {{"qwen2", "llama-bpe", "minicpm5"}, "!!\u0301|a| --\r\n| //\n|/| #|tag| $$$| (|x|)| ¿|é"},
             {{"tekken", "gpt-4o"}, "!!\u0301|a| --\r\n| //\n/| #|tag| $$$| (|x|)| ¿|é"},
@@ -94,6 +100,7 @@ int main() {
             {{"falcon3"}, "!!|\u0301|a| |--|\r\n |//|\n|/| |#|tag| |$$$| |(|x|)| |¿|é"},
             {{"deepseek-llm", "deepseek-coder"}, "!!|\u0301|a| --|\r|\n| //|\n|/| #|tag| $$$| (|x|)| ¿|é"}}},
         {"\001\001a\u200b\u200b! 👍🏽\u200d👩 \ufe0f1", {
+            {{"falcon-h1"}, "\001\001|a|\u200b\u200b|!| 👍🏽\u200d👩| \ufe0f|1"},
             {{"qwen4", "qwen35", "qwen2", "llama-bpe", "tekken", "gpt-4o", "seed-coder", "minicpm5", "gpt-2", "olmo", "smollm"}, "\001\001|a|\u200b\u200b!| 👍🏽\u200d👩| \ufe0f|1"},
             {{"falcon3"}, "\001\001|a|\u200b\u200b|!| \360\237\221\215\360\237\217|\275|\u200d👩| \ufe0f|1"},
             {{"deepseek-v3"}, "\001|\001a|\u200b\u200b|!| 👍🏽|\u200d|👩| \ufe0f|1"},

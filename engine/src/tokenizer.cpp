@@ -131,7 +131,7 @@ void Tokenizer::set_rule(const std::string& name) {
     else if (is({"stablelm2", "solar-open"})) {}
     else if (name == "ufakzeka") words.contractions = false;
     else if (name == "seed-coder") { compose_ = true; words.breaks = false; }
-    else if (is({"llama3", "llama-v3", "llama-bpe", "smaug-bpe", "falcon-h1", "lfm2", "glm4", "glm5", "chatglm-bpe"})) { words.digits = 3; whole_ = true; }
+    else if (is({"llama3", "llama-v3", "llama-bpe", "smaug-bpe", "lfm2", "glm4", "glm5", "chatglm-bpe"})) { words.digits = 3; whole_ = true; }
     else if (is({"dbrx", "midm-2.0"})) words.digits = 3;
     else if (is({"tekken", "pixtral"})) { words.by_case = words.slash = whole_ = true; words.contractions = false; }
     else if (is({"gpt-4o", "llama4", "kanana2", "gigachat", "inkling2"})) { words.digits = 3; words.by_case = words.slash = words.suffix = true; words.contractions = false; whole_ = name == "inkling2"; }
@@ -139,6 +139,7 @@ void Tokenizer::set_rule(const std::string& name) {
     else if (is({"deepseek-v3", "hunyuan-dense", "joyai-llm"})) { digits.digits = 3; runs({Step::NUMBERS, Step::KANA_KANJI, Step::DEEPSEEK}); }
     else if (name == "deepseek-llm") runs({Step::BREAK, Step::SPACED_CASED, Step::SPACED_SIGNS, Step::TRAILING_SPACE, Step::EAST, Step::NUMBERS});
     else if (name == "deepseek-coder") runs({Step::BREAK, Step::SPACED_LETTERS, Step::SPACED_PUNCTUATION, Step::EAST, Step::NUMBERS});
+    else if (name == "falcon-h1") { words.by_case = words.slash = true; words.contractions = false; digits.kind = Step::PUNCTUATION_RUN; steps_ = {digits, words}; }
     else if (name == "falcon3") runs({Step::PUNCTUATION_RUN, Step::GPT2, Step::DIGIT_BYTES});
     else if (is({"starcoder", "smollm", "codeshell", "exaone", "command-r"})) { runs({Step::NUMBERS, Step::GPT2}); compose_ = name == "command-r"; }
     else if (is({"refact", "gpt-2", "phi-2", "olmo", "mpt", "exaone4", "trillion", "granite-docling", "a.x-4.0", "mellum", "minerva-7b"})) { runs({Step::GPT2}); compose_ = name == "olmo" || name == "mpt"; }  // refact: what converters call Granite's
