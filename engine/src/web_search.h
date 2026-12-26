@@ -57,8 +57,5 @@ std::string without_personal(const std::string& text);
 bool reveals(const std::string& words, const std::vector<std::string>& things, const std::string& spared = "");
 // What a question of several nouns is about, if the first of them and all others but one are missing in the search words.
 std::vector<std::string> left_out(const std::string& question, const std::string& words);
-// Search words made of what the model wrote as its goal: the words that only `goal` has, then the names and nouns of the question.
-// Empty if the goal has none of its own: the user's words alone are never sent, in no order.
-std::string reworded(const std::string& question, const std::string& goal);
 
 }  // namespace mk

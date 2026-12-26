@@ -64,14 +64,12 @@ int main(int n, char** v) {
         auto reveals = [](const std::string& w, const std::string& of) { return mk::reveals(w, personal_in(of)); };
         check(reveals("5678 番号 何度 電話 03 1234", call) && reveals("番号5678 誰", call) && reveals("03 1234 電話", call) && reveals("03 1234", full) && reveals("yamada taro example", mail) && reveals("芝公園 4 2 8", home) && reveals("1234 誰から 5678", call) && reveals("5678 の 1234", full) && reveals("８７６５ 番号", call) && reveals("0 3 1 2 3 4 5 6 7 8", call) && reveals("taroyamada", mail) && reveals("２０２６年 5678", call), "pieces of a number or an address are not sent");
         check(!reveals("迷惑電話 番号 調べ方 2026", call) && !reveals("芝公園 カフェ 2026", home) && !reveals("RTX 5090 最安値", "RTX 5090 価格") && !reveals("2026 12 26 天気", "2026-12-26 の天気") && !reveals("天気 2026年12月3日", call), "words around them are");
-        for (const std::string& q : {call, mail, home, full}) check(!reveals(reworded(q, "電話番号 " + q + " の持ち主"), q), "nor are they in words made of the question");
         check(left(call, "迷惑電話の番号の調べ方", "5678 番号 何度 電話 03 1234\n迷惑電話 番号 検索") == "迷惑電話の番号の調べ方|迷惑電話 番号 検索", "the other queries go");
         { auto two = [&](const std::string& words, const std::string& of_file) { auto c = ChatEngine::calls(qwen, a + words + z); ChatEngine::own_words(c, {call, "RTX 5090 の価格は？"}, date, personal_in(of_file)); return c.at(0).goal; };
           check(two("電話 1234 5678", "").empty() && two("担当 7788 電話", "山田 06-5544-7788\n次の行").empty() && two("担当 7788 電話", "山田").size() && two("RTX 5090 最安値", "090-5090-1111").size(), "nor a number of an earlier message or of a file"); }
         check(left_out("マイクラ 統合版 自動釣り機", "Minecraft統合版の最新バージョン").size() == 2 && left_out("マイクラ 統合版 自動釣り機", "Minecraft 統合版 自動釣り機").empty() && left_out("大谷翔平 成績", "打率").empty() && left_out("大谷翔平の去年のホームランは何本？", "大谷翔平 2025 本塁打").empty(), "search words that leave out the subject");
         { const std::string page = [] { std::string s; for (int i = 0; i < 40000; i++) s += "row 12 of 340, "; return s; }(); const double t0 = now_s(); reveals("5678 rows", page + call); check(now_s() - t0 < 5 && reveals("5678 rows", page + call), "also in a long text"); std::printf("  %.2f s for %zu bytes\n", now_s() - t0, page.size()); }
         check(left("大谷翔平 成績", "成績 大谷翔平", "成績・大谷翔平\n大谷翔平").find("成績") == std::string::npos && left("大谷翔平", "大谷翔平", "大谷翔平").empty(), "the user's words in another order are still the user's, and a name alone is not sent");
-        check(reworded("RTX 5090 価格", "").empty() && reworded("RTX 5090 価格", "RTX 5090 の価格").empty() && reworded("日本の総理大臣は誰", "現在の日本の首相") == "現在 首相 総理大臣 日本" && reworded("大谷翔平", "").empty() && reworded("大谷翔平", "大谷翔平の打撃成績") == "打撃成績 大谷翔平" && reworded("それはどう？", "").empty(), "other words of a question");
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {

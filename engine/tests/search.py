@@ -7,7 +7,7 @@ program = os.path.abspath(sys.argv[1]); check = Checks(); asked = []; mood = '' 
 if sys.platform == 'win32': print('curl on Windows trusts only the certificates of the system'); sys.exit(77)
 if not shutil.which('openssl'): print('needs openssl'); sys.exit(77)
 PAGE = 'https://example.com/page'; QUERIES = '</parameter>\n<parameter=queries>\n東京 人口\n- Tokyo population\n</parameter>'; OPEN = f'open_page>\n<parameter=page>\n{PAGE}\n</parameter>\n<parameter=goal>\nthe price\n</parameter>'; GOAL = '東京の人口'; ANSWER = '1400万人です [1]。'; UNREAD = '1400万人です。'  # without the number of a source that nobody gave
-SCRIPT, COPIES, PIECES = (json.dumps({'の': goal, goal: rest, '=': OPEN, '<think>': '</think>', '</think>': ANSWER, ANSWER: '<|im_end|>'}) for goal, rest in ((GOAL, QUERIES), ('人口は何人', '</parameter>\n</function>'), ('担当の人口', QUERIES.replace('東京', '7788 担当 5544'))))
+SCRIPT, COPIES, PIECES = (json.dumps({'\n': goal, goal: rest, '=': OPEN, '<think>': '</think>', '</think>': ANSWER, ANSWER: '<|im_end|>'}) for goal, rest in ((GOAL, QUERIES), ('人口は何人', '</parameter>\n</function>'), ('担当の人口', QUERIES.replace('東京', '7788 担当 5544'))))
 found = [{'url': 'https://tokyo.example/population', 'title': '東京都の\n人口', 'publish_date': '2026-12-01', 'excerpts': ['# 人口\n東京都の総人口は約**1400万人**です。[詳しく](https://tokyo.example/x)\n\n関係のない段落。']}, {'url': 'javascript:alert(1)', 'title': 'bad', 'excerpts': ['東京の人口 bad']}, {'url': 'https://second.example/', 'title': 'Second', 'excerpts': ['Tokyo population: 14 million people live in Tokyo.']}]
 
 class Service(http.server.BaseHTTPRequestHandler):
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def ask(s, text='東京の人口は現在何人？', id='', how='', **o): global mood; mood = how; return s.say(id, text, search=True, **o)
     def failure(what, a, *words): f = [x['message'] for x in a.all('search_failed')]; check(len(f) == 2 and all(w in f[0] for w in words) and f[1].startswith(f[0]) and '記憶だけ' in f[1] and a.text == UNREAD and not a.all('sources'), what, a.events)  # and in the end that the answer rests on nothing
     with Server(program, pack, os.path.join(d, 'a'), '--search', at, '--search-key-file', secret, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
-        a = ask(s); q, head, _ = asked[0]; e = a.all('search'); r = a.all('sources'); check(s.get('/api/status')['search'] is True and len(e) == 1 and re.fullmatch('\\d+年\\d+月\\d+日現在の' + GOAL, e[0]['goal']) and e[0]['queries'] == ['東京 人口', 'Tokyo population'], 'the model asks, and the page is told', a.events[:3])
+        a = ask(s); q, head, _ = asked[0]; e = a.all('search'); r = a.all('sources'); check(s.get('/api/status')['search'] is True and len(e) == 1 and e[0]['goal'] == GOAL and e[0]['queries'] == ['東京 人口', 'Tokyo population'], 'the model asks, and the page is told', a.events[:3])
         check(q['method'] == 'tools/call' and q['params'] == {'name': 'web_search', 'arguments': {'objective': e[0]['goal'], 'search_queries': e[0]['queries']}}, 'the service gets the question', q)
         check(head['Authorization'] == 'Bearer s3cret "key\\' and head['User-Agent'] == 'modelkaizo' and head['Content-Type'] == 'application/json' and 'text/event-stream' in head['Accept'], 'and the key', head)
         check([x['sources'] for x in r] == [[{'n': 1, 'title': '東京都の 人口', 'url': found[0]['url'], 'date': '2026-12-01'}, {'n': 2, 'title': 'Second', 'url': found[2]['url']}]], 'sources are numbered, others than web pages are left out', r); check(a.text == ANSWER and not a.done['stopped'], 'then the model answers', a.text)
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     with Server(program, pack, os.path.join(d, 'b'), '--search', at, env=direct) as s: failure('a certificate nobody vouches for is refused', ask(s), '60')
     with Server(program, pack, os.path.join(d, 'b'), '--search', at.replace('https', 'http'), env=direct) as s: failure('nothing goes out without encryption', ask(s), 'curl')
     with Server(program, make(program, d, 'copies', 'qwen4exp', COPIES), os.path.join(d, 'c'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
-        a = ask(s, '人口は何人？'); failure('a model that copies the question searches for nothing', a, '自分で'); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(len(m['steps']) == 3 and all('names, products' in x['result'] for x in m['steps'][:2]), 'though it was told and tried again', m)
+        a = ask(s, '人口は何人？'); failure('a model that copies the question searches for nothing', a, '自分で'); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(len(m['steps']) == 3 and 'names, products' in m['steps'][0]['result'] and 'Do not search again' in m['steps'][1]['result'], 'though it was told and tried again', m)
     check(len(asked) == n, 'the service heard nothing of these')
     with Server(program, make(program, d, 'pieces', 'qwen4exp', PIECES), os.path.join(d, 'e'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         add = lambda t: [json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': t})[1])['id']]; sent = lambda t: list(s.listen('/api/send', {'chat': '', 'text': '東京の人口は？', 'files': add(t), 'options': {'temperature': 0, 'search': True}})); heard = lambda: json.dumps([x[0]['params']['arguments'] for x in asked[n:]], ensure_ascii=False)
