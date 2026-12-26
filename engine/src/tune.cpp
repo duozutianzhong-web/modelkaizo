@@ -25,7 +25,7 @@ std::vector<Tuning::Passes> measure_threads(Model& m, double seconds) {
     auto pass = [&](int n) { const double t = now_s(); m.forward(*s, &ids[32], n, lg.data(), n); const double ms = (now_s() - t) * 1000; m.accept(*s, 0); return ms; };
     std::vector<One> tried; auto of = [&](int n) -> One& { for (auto& x : tried) if (x.threads == n) return x; tried.push_back({n, {}, {}}); return tried.back(); };
     auto visit = [&](int n) {
-        One& x = of(n); m.pool.resize(n); pass(1); const double c = cpu_seconds();
+        One& x = of(n); m.set_threads(n, false); pass(1); const double c = cpu_seconds();
         for (size_t k = 0; k < std::size(kPassSizes); k++) x.ms[k].push_back(pass(kPassSizes[k]));
         x.cpu.push_back((cpu_seconds() - c) * 1000);
     };
@@ -94,11 +94,12 @@ std::unique_ptr<Model> open_tuned(Options o, Tune when, Tuning* used) {
     if (free) o.threads = t.threads;
     auto m = open_model(o);
     if (measure) {
-        SystemLoad load("."); t.passes = measure_threads(*m, 15); const Load l = load.measure(); t.threads = choose_threads(t.passes); m->pool.resize(t.threads); m->time = {}; m->ws->stats = {};
+        SystemLoad load("."); t.passes = measure_threads(*m, 15); const Load l = load.measure(); t.threads = choose_threads(t.passes); m->time = {}; m->ws->stats = {};
         t.disturbed = l.cpu >= 0 && l.own_cpu >= 0 && (l.cpu - l.own_cpu) * load.machine().threads > 25;  // others used more than a quarter of a processor: good for now, but not for ever
         if (!t.disturbed) keep_tuning(o.path, key, t);
     }
-    t.threads = m->pool.size(); t.io_threads = o.io_threads; if (used) *used = t;
+    if (free) m->set_threads(t.threads > 0 ? t.threads : m->pool.most(), true);
+    t.threads = m->pool.most(); t.io_threads = o.io_threads; if (used) *used = t;
     return m;
 }
 

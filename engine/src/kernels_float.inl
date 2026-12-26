@@ -93,52 +93,56 @@ static float dot(const float* a, const float* b, int n) {
     V s = V::set(0); for (int i = 0; i < n; i += V::W) s = fma(V::load(a + i), V::load(b + i), s); return s.sum();
 }
 
-// A[i] = k_i^T S and B[i] = q_i^T S for n pairs of vectors.
+// A[i] = k_i^T S and B[i] = q_i^T S for n pairs of vectors. Some rows of S at a time stay in the first cache for all of them; the
+// ones after those are fetched meanwhile. dv is a multiple of four vectors.
 static void state_products(const float* S, int dk, int dv, int n, const float* kv, const float* qv, float* A, float* B) {
+    constexpr int kRowsAtOnce = 16;
     std::memset(A, 0, size_t(n) * dv * sizeof(float)); std::memset(B, 0, size_t(n) * dv * sizeof(float));
-    for (int r = 0; r < dk; r += 4) {
-        const float* s = S + size_t(r) * dv;
-        for (int i = 0; i < n; i++) {
-            const float *k = kv + i * dk + r, *q = qv + i * dk + r; float *pa = A + i * dv, *pb = B + i * dv;
-            V k0 = V::set(k[0]), k1 = V::set(k[1]), k2 = V::set(k[2]), k3 = V::set(k[3]);
-            V q0 = V::set(q[0]), q1 = V::set(q[1]), q2 = V::set(q[2]), q3 = V::set(q[3]);
-            for (int j = 0; j < dv; j += V::W) {
-                V s0 = V::load(s + j), s1 = V::load(s + dv + j), s2 = V::load(s + 2 * dv + j), s3 = V::load(s + 3 * dv + j);
-                fma(k3, s3, fma(k2, s2, fma(k1, s1, fma(k0, s0, V::load(pa + j))))).store(pa + j);
-                fma(q3, s3, fma(q2, s2, fma(q1, s1, fma(q0, s0, V::load(pb + j))))).store(pb + j);
-            }
+    for (int r0 = 0; r0 < dk; r0 += kRowsAtOnce) for (int i = 0; i < n; i++) for (int j = 0; j < dv; j += 4 * V::W) {
+        const float *k = kv + size_t(i) * dk, *q = qv + size_t(i) * dk, *s = S + size_t(r0) * dv + j; float *pa = A + size_t(i) * dv + j, *pb = B + size_t(i) * dv + j;
+        V a[4], b[4]; for (int l = 0; l < 4; l++) { a[l] = V::load(pa + l * V::W); b[l] = V::load(pb + l * V::W); }
+        for (int r = r0; r < std::min(r0 + kRowsAtOnce, dk); r++, s += dv) {
+            if (!i) for (int l = 0; l < 4 * V::W; l += 16) MK_PREFETCH(s + kRowsAtOnce * dv + l);
+            const V x = V::set(k[r]), y = V::set(q[r]);
+            for (int l = 0; l < 4; l++) { const V v = V::load(s + l * V::W); a[l] = fma(x, v, a[l]); b[l] = fma(y, v, b[l]); }
         }
+        for (int l = 0; l < 4; l++) { a[l].store(pa + l * V::W); b[l].store(pb + l * V::W); }
+    }
+}
+// x[t] = a . k_t and y[t] = b . k_t, four t at a time: each sum has to wait for its previous addition.
+static void dots(const float* a, const float* b, const float* k, int n, int d, float* x, float* y) {
+    for (int t = 0; t < n; t += 4) {
+        const int m = std::min(4, n - t); V p[4], q[4]; const float* c[4]; for (int l = 0; l < 4; l++) { p[l] = q[l] = V::set(0); c[l] = k + size_t(t + std::min(l, m - 1)) * d; }
+        for (int i = 0; i < d; i += V::W) { const V u = V::load(a + i), w = V::load(b + i); for (int l = 0; l < 4; l++) { const V z = V::load(c[l] + i); p[l] = fma(u, z, p[l]); q[l] = fma(w, z, q[l]); } }
+        for (int l = 0; l < m; l++) { x[t + l] = p[l].sum(); y[t + l] = q[l].sum(); }
     }
 }
 static void gdn(const GdnHead& a) {
     const int dk = a.dk, dv = a.dv, n = a.n; float *A = a.tmp, *B = a.tmp + size_t(n) * dv;
     state_products(a.S, dk, dv, n, a.k + size_t(a.done) * dk, a.q, A, B);
     for (int i = 0; i < n; i++) {
-        const int at = a.done + i; const float* ki = a.k + at * dk; float *mem = A + i * dv, *o = B + i * dv, *d = a.delta + at * dv;
+        const int at = a.done + i; const float *mem = A + size_t(i) * dv, *old = B + size_t(i) * dv, *v = a.v + size_t(i) * dv; float *d = a.delta + size_t(at) * dv, *out = a.out + size_t(i) * dv;
+        float ck[kGroup] = {}, cq[kGroup] = {}; dots(a.k + size_t(at) * dk, a.q + size_t(i) * dk, a.k, at + 1, dk, ck, cq); const V qk = V::set(cq[at]), b = V::set(a.beta[i]);
         float e = 1; for (int t = 0; t <= at; t++) e *= a.decay[t];
-        V m = V::set(e); for (int j = 0; j < dv; j += V::W) { (V::load(mem + j) * m).store(mem + j); (V::load(o + j) * m).store(o + j); }
-        float c = a.decay[at];  // decay accumulated since token t wrote its update
-        for (int t = at - 1; t >= 0; t--) {
-            add_scaled(mem, a.delta + t * dv, c * dot(ki, a.k + t * dk, dk), dv);
-            add_scaled(o, a.delta + t * dv, c * dot(a.q + i * dk, a.k + t * dk, dk), dv);
-            c *= a.decay[t];
-        }
-        V b = V::set(a.beta[i]), qk = V::set(dot(a.q + i * dk, ki, dk));
-        for (int j = 0; j < dv; j += V::W) {
-            V x = (V::load(a.v + i * dv + j) - V::load(mem + j)) * b;
-            x.store(d + j); fma(qk, x, V::load(o + j)).store(a.out + i * dv + j);
+        float c = a.decay[at]; for (int t = at - 1; t >= 0; t--) { ck[t] *= c; cq[t] *= c; c *= a.decay[t]; }  // c: decay accumulated since token t wrote its update
+        for (int j = 0; j < dv; j += 4 * V::W) {
+            V m[4], o[4]; for (int l = 0; l < 4; l++) { m[l] = V::load(mem + j + l * V::W) * V::set(e); o[l] = V::load(old + j + l * V::W) * V::set(e); }
+            for (int t = at - 1; t >= 0; t--) { const V x = V::set(ck[t]), y = V::set(cq[t]); for (int l = 0; l < 4; l++) { const V z = V::load(a.delta + size_t(t) * dv + j + l * V::W); m[l] = fma(z, x, m[l]); o[l] = fma(z, y, o[l]); } }
+            for (int l = 0; l < 4; l++) { const V x = (V::load(v + j + l * V::W) - m[l]) * b; x.store(d + j + l * V::W); fma(qk, x, o[l]).store(out + j + l * V::W); }
         }
     }
 }
-// to[r] = S[r] * dec(r) + sum_t coef(t, r) * delta[t], over a complete group
+// to[r] = S[r] * dec(r) + sum_t coef(t, r) * delta[t], over a complete group. Two rows at a time: one alone waits for its additions.
+// The rows eight further on are fetched meanwhile.
 template <class C, class E> inline void fold(const float* S, float* to, int dk, int dv, const float* delta, C coef, E dec) {
-    for (int r = 0; r < dk; r++) {
-        const float* in = S + size_t(r) * dv; float* out = to + size_t(r) * dv; const V e = V::set(dec(r));
-        V c[kGroup]; for (int t = 0; t < kGroup; t++) c[t] = V::set(coef(t, r));
+    for (int r = 0; r < dk; r += 2) {
+        const float* in = S + size_t(r) * dv; float* out = to + size_t(r) * dv; const V e = V::set(dec(r)), f = V::set(dec(r + 1));
+        float c[2][kGroup]; for (int t = 0; t < kGroup; t++) { c[0][t] = coef(t, r); c[1][t] = coef(t, r + 1); }
         for (int j = 0; j < dv; j += 4 * V::W) {
-            V x[4]; for (int l = 0; l < 4; l++) x[l] = V::load(in + j + l * V::W) * e;
-            for (int t = 0; t < kGroup; t++) { const float* d = delta + t * dv + j; for (int l = 0; l < 4; l++) x[l] = fma(c[t], V::load(d + l * V::W), x[l]); }
-            for (int l = 0; l < 4; l++) x[l].store(out + j + l * V::W);
+            for (int l = 0; l < 4 * V::W; l += 16) for (int k = 8; k < 10; k++) { MK_PREFETCH(in + j + l + k * dv); MK_PREFETCH(out + j + l + k * dv); }
+            V x[4], y[4]; for (int l = 0; l < 4; l++) { x[l] = V::load(in + j + l * V::W) * e; y[l] = V::load(in + dv + j + l * V::W) * f; }
+            for (int t = 0; t < kGroup; t++) { const V g = V::set(c[0][t]), h = V::set(c[1][t]); for (int l = 0; l < 4; l++) { const V d = V::load(delta + size_t(t) * dv + j + l * V::W); x[l] = fma(g, d, x[l]); y[l] = fma(h, d, y[l]); } }
+            for (int l = 0; l < 4; l++) { x[l].store(out + j + l * V::W); y[l].store(out + dv + j + l * V::W); }
         }
     }
 }
@@ -262,13 +266,28 @@ static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale
         const float* p = x + b * 32;
         V m = V::set(0); for (int i = 0; i < 32; i += V::W) { V a = V::load(p + i); m = vmax(m, vmax(a, V::set(0) - a)); }
         float mx = m.hmax(), inv = mx > 0 ? 127.0f / mx : 0.0f; scale[b] = mx / 127.0f;
-        float t[32]; V vi = V::set(inv); for (int i = 0; i < 32; i += V::W) rnd(V::load(p + i) * vi).store(t + i);
+        const V vi = V::set(inv);
+#if defined(MK_AVX512) || defined(MK_AVX2)
+#ifdef MK_AVX512
+        auto bytes = [&](int i) { return _mm512_cvtepi32_epi8(_mm512_cvtps_epi32((V::load(p + i) * vi).v)); };
+        const __m256i v = _mm256_inserti128_si256(_mm256_castsi128_si256(bytes(0)), bytes(16), 1);
+#else
+        auto words = [&](int i) { return _mm256_packs_epi32(_mm256_cvtps_epi32((V::load(p + i) * vi).v), _mm256_cvtps_epi32((V::load(p + i + 8) * vi).v)); };
+        const __m256i v = _mm256_permutevar8x32_epi32(_mm256_packs_epi16(words(0), words(16)), _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+#endif
+        const __m256i turned = _mm256_shuffle_epi8(v, _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15)));
+        _mm256_storeu_si256((__m256i*)(q + b * 32), v); _mm256_storeu_si256((__m256i*)(qp + b * 32), turned);
+        const __m256i sums = _mm256_sad_epu8(_mm256_xor_si256(v, _mm256_set1_epi8(-128)), _mm256_setzero_si256()), both = _mm256_add_epi32(sums, _mm256_unpackhi_epi64(sums, sums));  // of eight bytes, each 128 too high
+        sum16[b * 2] = _mm256_cvtsi256_si32(both) - 2048; sum16[b * 2 + 1] = _mm256_extract_epi32(both, 4) - 2048;
+#else
+        float t[32]; for (int i = 0; i < 32; i += V::W) rnd(V::load(p + i) * vi).store(t + i);
         for (int i = 0; i < 32; i++) q[b * 32 + i] = (int8_t)t[i];
         for (int h = 0; h < 2; h++) {
             const int8_t* s = q + b * 32 + h * 16; int8_t* d = qp + b * 32 + h * 16; int sum = 0;
             for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { d[4 * i + j] = s[4 * j + i]; sum += s[4 * i + j]; }
             sum16[b * 2 + h] = sum;
         }
+#endif
     }
 }
 

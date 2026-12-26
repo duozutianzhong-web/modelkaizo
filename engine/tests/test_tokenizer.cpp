@@ -131,6 +131,15 @@ int main() {
         check("a byte", t.bytes(t.size() - 1) == (kind == std::string("gpt2") ? "<0x41>" : "A") && t.name(1 << 20).empty());
     }
 
+    // What marks the parts of a conversation is found in the layout only, also if the vocabulary holds it as a mere addition.
+    {
+        Vocabulary v("qwen2"); v.d.texts["chat_template"] = "{{ '<answer>' }}"; std::string all; std::vector<int> seen;
+        for (const char* s : {"<think>", "<answer>", "<|x|>", "<b>", "   ", "<|end|>"}) { v.d.tokens.push_back(s); v.d.token_types.push_back(s == std::string("<|end|>") ? 3 : 4); all += s; }
+        Tokenizer t; t.init(v.d); const auto ids = t.encode(all); for (int i : ids) if (i > 255) seen.push_back(i - 256);
+        check("marks in a text", seen == std::vector<int>{3, 4} && t.decode(ids) == all); size_t n = 0; for (int i = 256; i < t.size(); i++) check("marks in the layout", t.special_at(v.d.tokens[i] + "a", n) == i && t.name(i) == v.d.tokens[i] && t.is_mark(i) == (i != 259 && i != 260));
+        check("marks that can be seen", t.bytes(256) == "<think>" && t.bytes(261).empty());
+    }
+
     // The composed form.
     for (auto [from, to] : {std::pair{"e\u0301", "é"}, {"か\u3099ハ\u309A", "がパ"}, {"a\u0323\u0302 a\u0302\u0323", "ậ ậ"}, {"\u1112\u1161\u11AB", "한"}, {"\uFA19\u2126", "神Ω"}, {"\u0958", "\u0915\u093C"}, {"\u0301\u0301a", "\u0301\u0301a"}, {"q\u0307\u0323", "q\u0323\u0307"}, {"\u0616\u08D3", "\u0616\u08D3"}, {"\u0344", "\u0308\u0301"}, {"漢字", "漢字"}}) check(std::string("composed ") + from, composed(from) == to && is_composed(from) == (std::string(from) == to && std::string(from) != "\u0301\u0301a" && std::string(from) != "\u0616\u08D3"));
 

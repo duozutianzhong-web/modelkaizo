@@ -14,19 +14,21 @@ struct PackDir;
 class Tokenizer {
 public:
     void init(const PackDir& d);
-    // Text only: control tokens written inside `text` stay plain text, so user input cannot forge them.
+    // Text only: what marks the parts of a conversation stays plain text in `text`, so nobody can forge it.
     std::vector<int> encode(std::string_view text) const;
     int special(std::string_view name) const;                     // a control or added token; -1 if absent
     int special_at(std::string_view text, size_t& length) const;  // the longest one `text` begins with
-    std::string name(int id) const { return std::string(id < size() && (role_[id] == CONTROL || role_[id] == ADDED) ? text(id) : ""); }  // of a control or added token
+    std::string name(int id) const { return std::string(id < size() && (is_mark(id) || role_[id] == ADDED) ? text(id) : ""); }  // of a control or added token
     bool starts_with_bos() const { return bos_first_; }
-    std::string_view bytes(int id) const { return role_[id] == PIECE || role_[id] == ADDED ? text(id) : std::string_view(); }  // empty for control tokens
+    std::string_view bytes(int id) const { return role_[id] == CONTROL || role_[id] == UNUSED ? std::string_view() : text(id); }  // empty for control tokens
     bool is_control(int id) const { return role_[id] == CONTROL || role_[id] == UNUSED; }
+    bool is_mark(int id) const { return role_[id] == CONTROL || role_[id] == LAYOUT; }  // of the layout; the latter can be seen, like <think>
+    bool space_first() const { return space_first_; }                                 // encode() puts a space before the text
     std::string decode(const std::vector<int>& ids) const;
     int size() const { return (int)role_.size(); }
 
 private:
-    enum Role : uint8_t { PIECE, ADDED, CONTROL, UNUSED };
+    enum Role : uint8_t { PIECE, ADDED, LAYOUT, CONTROL, UNUSED };
     // Text is cut into pieces before merging, in one or more steps, each cutting further what the ones before it left.
     struct Step {
         enum Kind : uint8_t {

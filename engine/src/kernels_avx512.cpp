@@ -518,5 +518,5 @@ static int filter(const float* x, int n, float a, int* idx) {
 
 namespace mk {
 extern const Kernels kAvx512;
-const Kernels kAvx512 = {"avx512", true, avx512::quantize, avx512::matmul, MK_FLOAT_KERNELS, avx512::index_scan, avx512::filter, expand_group};
+const Kernels kAvx512 = {"avx512", 1, avx512::quantize, avx512::matmul, MK_FLOAT_KERNELS, avx512::index_scan, avx512::filter, expand_group};
 }

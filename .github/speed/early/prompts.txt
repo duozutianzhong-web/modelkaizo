@@ -1,0 +1,16 @@
+T 琵琶湖の成り立ちと、周辺の暮らしとの関わりについて詳しく説明してください。
+C Python で、CSV ファイルを読み込み、列ごとの平均、中央値、標準偏差を求めて表にするプログラムを書いてください。
+T 初めて自転車通勤を始める人に、準備と注意点を順を追って教えてください。
+C Write a C++ class for an LRU cache with get, put and erase, and a small test program for it.
+T 江戸時代の参勤交代が地方の経済に与えた影響を説明してください。
+C Python で、迷路を幅優先探索で解き、最短経路を表示するプログラムを書いてください。
+T Explain how a refrigerator works and why it needs a compressor, for a curious reader.
+C Write a JavaScript function that parses a query string into nested objects, with comments and examples.
+T 短い物語を書いてください。主人公は灯台で暮らす老人と、迷い込んだ一羽の鳥です。
+C SQL と Python を使って、図書館の貸し出しを管理する小さなプログラムを書いてください。
+T コーヒーの味が豆の産地と焙煎によってどう変わるか、くわしく教えてください。
+C Write a Python script that watches a folder and renames new pictures by the date they were taken.
+T 地震に備えて家庭でできることを、優先順位をつけて説明してください。
+C Rust で、テキストファイルの単語の出現回数を数えて多い順に表示するプログラムを書いてください。
+T Describe the history of paper, from its beginnings to today's recycling.
+C Python で、二分探索木のクラスを作り、挿入、検索、削除とテストを書いてください。

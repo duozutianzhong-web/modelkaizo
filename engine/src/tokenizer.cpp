@@ -28,6 +28,12 @@ uint64_t pair_of(int a, int b) { return mix(uint64_t(uint32_t(a)) << 32 | uint32
 size_t pair_bit(const char* before, const char* p) { return size_t(mix(uint64_t(utf8_char(before)) << 32 | utf8_char(p)) & 0xFFFFF); }  // two neighbouring characters
 void plain_spaces(std::string_view s, std::string& to) { for (size_t p = 0, q; p < s.size(); p = q + 3) { q = std::min(s.find("\u2581", p), s.size()); to.append(s, p, q - p); if (q < s.size()) to += ' '; } }  // SentencePiece writes a space as U+2581
 bool line_break(char c) { return c == '\r' || c == '\n'; }
+// Many vocabularies hold such tokens as mere additions: HTML and runs of spaces, which are part of the text, but also marks of the chat layout.
+bool marks_layout(const std::string& t, const std::string& chat_template) {
+    if (t.size() < 3 || (t[0] != '<' && t[0] != '[')) return false;
+    for (const char* a : {"<|", "<\uFF5C", "<think>", "</think>", "<tool_call>", "</tool_call>", "<tool_response>", "</tool_response>"}) if (t.starts_with(a)) return true;
+    return chat_template.find(t) != t.npos;
+}
 
 struct Scan {
     const CharKinds& K; const char* end;
@@ -149,7 +155,7 @@ void Tokenizer::set_rule(const std::string& name) {
 }
 
 void Tokenizer::init(const PackDir& d) {
-    const auto& tokens = d.tokens; const std::string model = d.text("tokenizer"), rule = d.text("splitting"); const int n = (int)tokens.size();
+    const auto& tokens = d.tokens; const std::string model = d.text("tokenizer"), rule = d.text("splitting"), chat = d.text("chat_template"); const int n = (int)tokens.size();
     enum { NORMAL = 1, CONTROL_TOKEN = 3, USER_DEFINED = 4, BYTE = 6 };
     if (model == "llama") {  // scores of pieces are their rank, or the logarithm of how likely they are
         method_ = SCORES; for (int i = 0; i < n && i < (int)d.token_scores.size(); i++) if (i < (int)d.token_types.size() && d.token_types[i] == NORMAL && d.token_scores[i] != std::floor(d.token_scores[i])) method_ = LIKELIEST;
@@ -171,7 +177,7 @@ void Tokenizer::init(const PackDir& d) {
     for (int i = 0; i < n; i++, at_.push_back((uint32_t)text_.size())) {
         const std::string& t = tokens[i]; const int type = i < (int)d.token_types.size() ? (int)d.token_types[i] : NORMAL; int byte = -1;
         if (method_ != BYTES && (type == BYTE || method_ == CHARACTERS) && t.size() == 6 && !t.compare(0, 3, "<0x") && t[5] == '>' && hex(t[3]) >= 0 && hex(t[4]) >= 0) byte = hex(t[3]) * 16 + hex(t[4]);
-        if (type == USER_DEFINED && !t.empty()) role_[i] = ADDED; else if (type == NORMAL || type == BYTE) role_[i] = PIECE; else if (type == CONTROL_TOKEN) role_[i] = CONTROL; else continue;
+        if (type == USER_DEFINED && !t.empty()) role_[i] = marks_layout(t, chat) ? LAYOUT : ADDED; else if (type == NORMAL || type == BYTE) role_[i] = PIECE; else if (type == CONTROL_TOKEN) role_[i] = CONTROL; else continue;
         if (byte >= 0) { text_ += (char)byte; byte_id_[byte] = i; continue; }
         const bool escaped = method_ == BYTES && role_[i] == PIECE, good = escaped ? plain_bytes(t, text_) : valid_utf8(t);
         if (method_ != BYTES) plain_spaces(t, text_); else if (!escaped || !good) text_ += t;

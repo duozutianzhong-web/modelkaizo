@@ -45,7 +45,7 @@ static void bench_passes(Model& m) {
         "Water boils at a lower temperature on a mountain, because the air above it presses less. A cook in the Andes therefore waits longer for potatoes than one at the coast, unless the pot has a tight lid. "
         "光合成では、植物が光の力を使って水と二酸化炭素から糖を作り、酸素を外に出します。葉が緑に見えるのは、葉緑素が赤と青の光をよく吸い、緑の光をあまり吸わないからです。\n"
         "The committee met on Tuesday to discuss the new bridge. Costs had risen by twelve per cent since spring, mostly for steel, and two of the five members asked for a second offer before the vote. ";
-    const auto ids = m.tok.encode(kText); auto s = m.new_state(); const int V = m.vocab_out(), sizes[] = {1, 2, 4, 8, 16, 64}, times[] = {4, 2, 1, 1, 1, 1}; constexpr int kRounds = 6; size_t at = 0;
+    m.set_threads(m.pool.most(), false); const auto ids = m.tok.encode(kText); auto s = m.new_state(); const int V = m.vocab_out(), sizes[] = {1, 2, 4, 8, 16, 64}, times[] = {4, 2, 1, 1, 1, 1}; constexpr int kRounds = 6; size_t at = 0;
     struct Row { std::vector<double> ms; double wait = 0, read = 0; } rows[6]; std::vector<float> lg(size_t(64) * V); std::vector<int> in;
     for (int round = 0; round < kRounds; round++) for (int k = 0; k < 6; k++) for (int j = 0; j < times[k]; j++) {
         in.clear(); while ((int)in.size() < sizes[k]) in.push_back(ids[at++ % ids.size()]);

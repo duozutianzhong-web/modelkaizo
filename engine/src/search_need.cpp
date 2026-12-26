@@ -51,13 +51,13 @@ double SearchNeed::score(const std::vector<float>& a) const { double s = -limit_
 void SearchNeed::learn(const std::string& file, const std::string& work) {
     // Found on 80 other questions for this model, which it then told apart without an error.
     if (m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 1, 0, 0, 0}; limit_ = 5.3; known_ = able_ = true; return; }
-    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 1";
+    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 2";  // the last: of the layout they were asked in
     try {
         std::ifstream f(fs_path(file)); std::stringstream s; s << f.rdbuf(); const Json j = Json::parse(s.str());
         if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
     } catch (const std::exception&) {}
     // The examples stand in one conversation; each gets a word for an answer.
-    auto st = m_.new_state(work); ChatWriter w(m_.tok); w.add(f_.open(false)); std::vector<std::vector<float>> a; std::vector<float> lg(m_.vocab_out());
+    auto st = m_.new_state(work); ChatWriter w(m_.tok); w.add(f_.open(0)); std::vector<std::vector<float>> a; std::vector<float> lg(m_.vocab_out());
     auto read = [&] { w.flush(); for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)m_.opt.max_batch); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; } w.tokens.clear(); };
     for (const Example& e : kExamples) { w.add(f_.question(e.text, false, a.empty())); w.add(f_.answer(false)); read(); a.push_back(ask(*st, {})); w.text(f_.lead + "OK"); w.layout(f_.reply_b); }
     // Each question counts as much as it tells the two groups apart.
