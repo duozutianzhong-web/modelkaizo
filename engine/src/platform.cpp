@@ -200,7 +200,14 @@ void File::open_rw(const std::string& path, bool) {
     if (fd_ < 0) fail("cannot open", path);
 }
 void File::create_temporary(const std::string& folder) {
-    close(); path_ = "temporary file"; direct_ = false; const std::string name = utf8(fs_path(folder) / fs_path("modelkaizo-" + std::to_string(getpid()) + ".tmp"));
+    close(); path_ = "temporary file"; direct_ = false;
+#ifdef O_TMPFILE  // without a name nothing can stay behind, not even if the power fails. Some file systems do not have it
+    if (fd_ = ::open(folder.c_str(), O_RDWR | O_TMPFILE | O_CLOEXEC, 0600); fd_ >= 0) {
+        if (const int d = ::open(("/proc/self/fd/" + std::to_string(fd_)).c_str(), O_RDWR | O_DIRECT | O_CLOEXEC); d >= 0) { ::close(fd_); fd_ = d; direct_ = true; }
+        return;
+    }
+#endif
+    const std::string name = utf8(fs_path(folder) / fs_path("modelkaizo-" + std::to_string(getpid()) + ".tmp"));
     fd_ = ::open(name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600); if (fd_ < 0) fail("cannot create", path_);
 #ifdef O_DIRECT
     if (const int d = ::open(name.c_str(), O_RDWR | O_DIRECT | O_CLOEXEC); d >= 0) { ::close(fd_); fd_ = d; direct_ = true; }

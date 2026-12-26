@@ -750,10 +750,10 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
     const int64_t n = st_->len(), most = std::min<int64_t>(768, st_->capacity / 8); if (st_->mem_len >= n) return "";
     std::erase_if(reminders_, [&](auto& r) { return n - r.at > st_->capacity / 2; });  // may be forgotten again by now
     auto known = [&](int64_t a, int64_t e) { for (auto& r : reminders_) if ((a < r.to && r.from < e) || (a < r.at + most * 2 && r.at < e)) return true; return false; };
-    std::string s; int i = 0;
+    std::string s;  // between two of them stands no number: a later search would find it when a number is asked for
     for (auto& p : find_passages(m_.tok, m_.pool, st_->tokens, st_->forgotten(), known, text, (int)most)) {
         if (p.text.empty()) continue;
-        s += (s.empty() ? "" : "\n\n") + ("(" + std::to_string(++i) + ")\n") + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
+        s += std::string(s.empty() ? "" : "\n\n") + "---\n" + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
     }
     return s.empty() ? s : "この会話のずっと前の部分からの抜粋(古い順)。次の発言に関係があれば使ってください。\n\n" + s;
 }
