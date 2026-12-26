@@ -180,7 +180,7 @@ Nothing at 5 GB: every idea that was measured or calculated so far stands above.
 - **Small matrix in front of the guess head:** -0.1 (text) and -0.6 points (code) of right guesses on replies that were not used for training, at best +0.5 / +0.3 as rank 128 [M: 9,339 words, 4,000 per fit]. A matrix fitted to 30,128 words gained 1.5 points, which made the engine .3-.8% faster.
 - **Weighing guesses by how often such guesses are right** is in the engine since cd70706: text +7%, code and copying unchanged in replies of 60 tokens at temperature 0 [M]. Whether guessing pays is judged only after 16 guesses; judged after one, code lost 24%.
 
-## 6. Two rounds on the foundations (26 December, evening)
+## 5. Two rounds on the foundations (26 December, evening)
 
 A group of nine asked again whether 100 tok/s can be had for new text, for Qwen4 and for GLM-5.3-Flash, at 5 GB on an ordinary PC (DDR5-5600, 8 cores, SSD of 7 GB/s). Everything here is [C] or [R] unless marked. Uncertainty -30 / +15% for Qwen4, +-50% for GLM.
 
