@@ -25,10 +25,10 @@ float* Model::scratch(int id, size_t floats) {
 }
 Model::Work::Work(Model& model, int n) : m(model), n_(n) {
     m.borrow_ = n > kFew; if (m.fewer_) m.pool.use(n <= Crew::kTokens ? m.crew_.next() : m.pool.most());
-    t0_ = now_s(); wait_ = m.time.io_wait;
+    t0_ = now_s(); wait_ = m.time.io_wait; cpu_ = cpu_seconds();
 }
 Model::Work::~Work() {
-    if (m.fewer_ && n_ <= Crew::kTokens) m.crew_.done(m.pool.size(), n_, now_s() - t0_ - (m.time.io_wait - wait_));
+    if (m.fewer_ && n_ <= Crew::kTokens) m.crew_.done(m.pool.size(), n_, now_s() - t0_ - (m.time.io_wait - wait_), cpu_seconds() - cpu_);
     if (m.borrow_) { m.ws->give_back(); for (auto& b : m.scr_) { b.p = b.own.p; b.n = b.own.n; } } m.borrow_ = false; }
 
 uint16_t quantize8(const float* f, int len, int8_t* out) {
