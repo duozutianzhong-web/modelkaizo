@@ -173,7 +173,9 @@ The idea: a safe upper bound of each block's score, so that only blocks that can
 
 - Knowing the final limit beforehand or taking it from the best bounds first makes a difference of at most .004: the bounds are too wide, not the limit too low.
 - At .40 a million tokens would save at most about 8 of 111-121 ms per pass of one token [C].
-- `tools/index_bounds.cpp` measures all this, except for best cells and the first values, on a real conversation and prints only figures. Real text of a million tokens is still missing; keys of stretched conversations are noisy copies and say nothing about it.
+- `tools/index_bounds.cpp` measures all this, except for best cells and the first values, on a real conversation and prints only figures. Keys of stretched conversations are noisy copies and say nothing about it.
+- On real text of 1,254,495 tokens (992,351 in the memory, novels in Japanese and Python code) it is the same: .506 for one token and .547 for three with high bits, 1.01 to 1.21 with groups [R]. So it stays closed: about 6 of 80 ms, and only near a million tokens [C].
+- Finding the blocks takes 12.4 of 81.7 ms there [M]. All threads are at it already; 11 layers with 33 MB each have to be read, and scoring alone, with all of it in the cache, takes 11 ms (on a machine that was not idle) [M]. So neither more threads nor fewer bytes alone could halve it.
 
 ### More tokens kept per pass
 

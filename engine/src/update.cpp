@@ -14,6 +14,7 @@
 
 #include "crypt.h"
 #include "door.h"
+#include "places.h"
 #include "platform.h"
 #include "server.h"
 #include "start.h"
@@ -62,7 +63,8 @@ std::string read(const std::string& path) { File f; f.open(path); std::string r(
 void write(const std::string& path, const std::string& text) { File f; f.create(path); f.write_at(text.data(), text.size(), 0); f.sync(); }
 
 void load() {
-    std::ifstream f(folder() / "settings"); for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line == "auto=on") s.by_itself = true; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
+    std::ifstream f(folder() / "settings"); if (!f && !places::missing(folder() / "settings")) s.check = false;  // it may say so
+    for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line == "auto=on") s.by_itself = true; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
 }
 void save() {  // m is held
     const std::string to = utf8(folder() / "settings"); try { write(to + ".new", std::string("check=") + (s.check ? "on" : "off") + "\nauto=" + (s.by_itself ? "on" : "off") + "\nlast=" + s.last + "\n"); replace_file(to + ".new", to); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }

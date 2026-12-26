@@ -9,7 +9,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <fstream>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -25,7 +24,7 @@ namespace fs = std::filesystem;
 namespace mk {
 namespace {
 constexpr size_t kLongest = 150;  // bytes of a name: 50 Japanese characters, so that Windows can still open it some folders down
-std::string all_of(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::ostringstream s; s << f.rdbuf(); return s.str(); }
+std::string all_of(const fs::path& p) { File f; f.open(utf8(p)); std::string s(size_t(f.size()), 0); f.read_at(s.data(), s.size(), 0); return s; }  // throws if another program holds it
 std::string name_of(const std::string& path) { const fs::path p = fs_path(path).lexically_normal(); return utf8(p.has_filename() ? p.filename() : p.parent_path().filename()); }
 
 // Names that stand for devices on Windows, whatever follows behind a dot.
@@ -66,7 +65,7 @@ std::vector<Notes::Place> Notes::vaults() {
     struct Known { Place at; double used; }; std::vector<Known> r; std::error_code ec;
     for (auto& f : lists()) if (fs::exists(f, ec)) try {
         const Json j = Json::parse(all_of(f)); const Json* v = j.find("vaults"); if (!v) continue;
-        for (auto& [id, x] : v->o) if (const std::string p = x.str("path"); !p.empty() && fs::is_directory(fs_path(p), ec) && std::none_of(r.begin(), r.end(), [&](auto& y) { return y.at.path == p; })) { const Json* open = x.find("open"); r.push_back({{name_of(p), p}, x.num("ts") + (open && open->b ? 1e15 : 0)}); }
+        for (auto& [id, x] : v->o) if (const std::string p = x.str("path"); !p.empty() && fs::is_directory(long_path(p), ec) && std::none_of(r.begin(), r.end(), [&](auto& y) { return y.at.path == p; })) { const Json* open = x.find("open"); r.push_back({{name_of(p), p}, x.num("ts") + (open && open->b ? 1e15 : 0)}); }
     } catch (const std::exception&) {}  // not as expected: then the folder can still be typed
     std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.used > b.used; }); std::vector<Place> all; for (auto& x : r) all.push_back(x.at);
     return all;
@@ -84,7 +83,7 @@ void Notes::choose(const std::string& typed, const std::string& to) {
     if (!path.empty()) {
         const fs::path p = fs_path(path).lexically_normal(); std::error_code ec;
         if (!p.is_absolute()) throw std::runtime_error("フォルダの場所を、最初から全部入力してください。例: C:\\Users\\名前\\Documents\\ノート");
-        if (!fs::is_directory(p, ec)) throw std::runtime_error("このフォルダが見つかりません: " + path);
+        if (!fs::is_directory(long_path(utf8(p)), ec)) throw std::runtime_error("このフォルダが見つかりません: " + path);
         if (p.relative_path().empty()) throw std::runtime_error("ドライブ全体は選べません。保管庫のフォルダを選んでください。");
         path = utf8(p);
     }
@@ -130,7 +129,7 @@ Json Notes::save(const std::string& title, const std::string& text) const {
     std::unique_lock<std::mutex> l(m_); const std::string path = path_, folder = folder_; l.unlock();
     if (path.empty()) throw std::runtime_error("先に、「設定」のObsidianで保管庫を選んでください。");
     if (text.size() > 8000000) throw std::runtime_error("長すぎます");
-    const fs::path root = fs_path(path); fs::path dir = root; std::error_code ec; if (!fs::is_directory(root, ec)) throw std::runtime_error("保管庫のフォルダが見つかりません: " + path);
+    const fs::path root = long_path(path); fs::path dir = root; std::error_code ec; if (!fs::is_directory(root, ec)) throw std::runtime_error("保管庫のフォルダが見つかりません: " + path);
     std::istringstream parts(folder); for (std::string p; std::getline(parts, p, '/');) { dir /= fs_path(p); fs::create_directory(dir, ec); inside(root, dir); }  // one after the other: nothing is made behind a link that leads elsewhere
     const std::string name = file_name(title);
     for (int i = 1; i < 10000; i++) if (const std::string n = i == 1 ? name : name + " " + std::to_string(i); write_new(dir / fs_path(n + ".md"), text)) { const std::string file = (folder.empty() ? "" : folder + "/") + n; return Json::object({{"file", file + ".md"}, {"url", link(name_of(path), file)}}); }
@@ -228,7 +227,7 @@ std::vector<std::string> links_in(const std::string& s) {
 
 // A note as it is now. The index knows only what lies in the vault, but a link may have come into its place.
 static std::string text_at(const fs::path& base, const std::string& path) {
-    const fs::path p = base / fs_path(path); std::error_code ec; Notes::inside(base, p.parent_path()); if (fs::symlink_status(p, ec).type() != fs::file_type::regular || fs::file_size(p, ec) > kLargest || ec) throw std::runtime_error("no such note");
+    const fs::path p = long_path(utf8(base / fs_path(path))); std::error_code ec; Notes::inside(base, p.parent_path()); if (in_cloud(p) || fs::symlink_status(p, ec).type() != fs::file_type::regular || fs::file_size(p, ec) > kLargest || ec) throw std::runtime_error("no such note");
     return all_of(p);
 }
 int Notes::today() { return local_day(std::time(nullptr)); }
@@ -376,15 +375,15 @@ void Notes::tidy() {
 }
 
 void Notes::update() {
-    std::unique_lock<std::mutex> l(m_); if (!loaded_) load(); const uint64_t choice = choice_; const fs::path root = fs_path(path_); l.unlock();
-    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; bool whole = true; std::error_code none; const fs::path base = fs::canonical(root, none); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
+    std::unique_lock<std::mutex> l(m_); if (!loaded_) load(); const uint64_t choice = choice_; const fs::path root = long_path(path_); l.unlock();
+    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
     for (std::vector<std::string> folders{""}; !folders.empty();) {
-        const std::string at = folders.back(); folders.pop_back(); std::error_code ec; const fs::path dir = root / fs_path(at); fs::directory_iterator i(dir, ec), end; if (ec) { if (at.empty()) throw std::runtime_error("the vault cannot be read: " + ec.message()); whole = false; continue; }
+        const std::string at = folders.back(); folders.pop_back(); std::error_code ec; const fs::path dir = long_path(utf8(root / fs_path(at))); fs::directory_iterator i(dir, ec), end; if (ec) { if (at.empty()) throw std::runtime_error("the vault cannot be read: " + ec.message()); whole = false; continue; }
         for (; i != end; i.increment(ec)) try {
             const std::string name = utf8(i->path().filename()), path = at + name; Utf8Stream u; if (name.empty() || name[0] == '.' || u.push(name) + u.flush() != name) continue;
             std::error_code e; const auto kind = i->symlink_status(e).type();  // a link leads somewhere else
             if (kind == fs::file_type::directory) { inside(base, i->path()); folders.push_back(path + "/"); }
-            else if (const uintmax_t n = kind == fs::file_type::regular && name.size() > 3 && lower(name.substr(name.size() - 3)) == ".md" ? i->file_size(e) : kLargest + 1; !e && n <= kLargest && seen.size() < kMost) { const auto t = i->last_write_time(e); if (!e) seen.push_back({path, (int64_t)t.time_since_epoch().count(), (uint32_t)n}); }
+            else if (const uintmax_t n = kind == fs::file_type::regular && name.size() > 3 && lower(name.substr(name.size() - 3)) == ".md" ? i->file_size(e) : kLargest + 1; !e && n <= kLargest && seen.size() < kMost && !in_cloud(i->path())) { const auto t = i->last_write_time(e); if (!e) seen.push_back({path, (int64_t)t.time_since_epoch().count(), (uint32_t)n}); }
         } catch (const std::exception&) {}  // a name that cannot be written, or not in the vault
         if (ec) whole = false;
     }
@@ -468,7 +467,7 @@ Notes::Fit Notes::fit(const std::string& question) {
 
 WebSource Notes::read(const Note& n, const std::string& about) const {
     std::unique_lock<std::mutex> l(m_); const std::string path = path_; l.unlock(); WebSource r; r.url = link(name_of(path), n.path); r.title = stem(n.path); r.place = n.path; r.date = date_of(n.day ? n.day : day_changed(n.changed));
-    std::string s = parsed(text_at(fs::canonical(fs_path(path)), n.path)).all;
+    std::string s = parsed(text_at(long_path(utf8(fs::canonical(long_path(path)))), n.path)).all;
     if (s.size() > kText) {  // the parts that have most of the words, in their order
         struct Cut { size_t at, n; double worth; }; std::vector<Cut> cuts; std::unordered_map<uint64_t, float> want; for_words(about, [&](uint64_t h, float w) { want.insert({h, w}); });
         for (size_t p = 0; p < s.size();) { size_t e = s.size() - p > 2000 ? s.rfind('\n', p + 2000) : s.size(); if (e == s.npos || e <= p) { e = p + 2000; while (e < s.size() && ((unsigned char)s[e] & 0xC0) == 0x80) e++; } auto left = want; double v = p ? 0 : 1e-3; for_words(s.substr(p, e - p), [&](uint64_t h, float) { if (auto i = left.find(h); i != left.end()) { v += i->second; i->second *= 0.5f; } }); cuts.push_back({p, e - p, v}); p = e; }

@@ -3,7 +3,7 @@
 import hashlib, http.server, random, shutil, sys, urllib.parse
 from tools import *
 program = os.path.abspath(sys.argv[1]); seed = int(sys.argv[2]) if len(sys.argv) > 2 else time.time_ns() % 100000; check = Checks(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; store = {}
-KEYS = r'(\.config/)?modelkaizo/(secret|part-[0-9a-f]{16})'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/tiny\.(gguf|gguf\.part|mkp\.part|mkp\.part\.plan(\.new)?|mkp\.piece-\d+-\d*)', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
+KEYS = r'(\.config/)?modelkaizo/(secret|part-[0-9a-f]{16}|folders\.json(\.tmp)?)'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/tiny\.(gguf|gguf\.part|mkp\.part|mkp\.part\.plan(\.new)?|mkp\.piece-\d+-\d*)', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
 
 class Hub(http.server.BaseHTTPRequestHandler):  # it has one model and takes its time. Files in /whole are only sent as a whole
     def log_message(s, *_): pass
@@ -90,13 +90,56 @@ def elsewhere(d):  # which folder it is
     case('OneDrive does not get to see any of it, and the old conversations are there', a, os.path.join(m, 'chats'), [], out, ['alt'], ['OneDrive'], env={'OneDrive': os.path.join(d, 'cloud')}); check(sorted(os.listdir(a)) == sorted([NAME, 'start.sh']) and 'ram=1' in open(os.path.join(out.data(), 'settings.txt')).read(), 'the settings have moved out of there', os.listdir(a))
     a = unpacked(os.path.join(d, 'old')); shutil.copytree(os.path.dirname(pack), os.path.join(a, 'models')); f = old(a, 'models/tiny.mkp', os.path.join(a, 'models', 'chats')); was = open(f, 'rb').read(); case('what lay beside the program stays there', a, os.path.join(a, 'models', 'chats'), [], None, ['alt']); check(open(f, 'rb').read() == was and not os.path.exists(os.path.join(a, 'chats')), 'as it was')
     out = Outside(os.path.join(d, 'cwd')); shutil.copytree(os.path.dirname(pack), os.path.join(out.here, 'models')); old(out.here, 'models/tiny.mkp', os.path.join(out.here, 'models', 'chats')); b = unpacked(os.path.join(d, 'other')); case('so does what lay in the folder it was started in', b, os.path.join(out.here, 'models', 'chats'), [], out, ['alt']); check(sorted(os.listdir(b)) == sorted([NAME, 'start.sh']), 'with nothing beside the program', os.listdir(b))
+    a = unpacked(os.path.join(d, 'held')); f = os.path.join(a, 'settings.txt'); put(f, f'dir={d}/gone\nmodel={pack}\n'); os.chmod(f, 0)
+    if not os.access(f, os.R_OK): p = Started(Outside(os.path.join(d, 'holder')), a, ['1'], wait=False); p.p.wait(60); os.chmod(f, 0o600); check('ファイルを読めません' in p.words() and open(f).read() == f'dir={d}/gone\nmodel={pack}\n' and not os.path.exists(os.path.join(a, 'chats')), 'settings that cannot be read are not begun anew', p.words()); p.said.close()  # not as root, nor on Windows
     far = os.path.join(d, 'far'); shutil.copytree(os.path.dirname(pack), far); a = unpacked(os.path.join(d, 'near')); old(a, os.path.join(far, 'tiny.mkp'), os.path.join(far, 'chats')); case('and what lies beside a model elsewhere', a, os.path.join(far, 'chats'), [], None, ['alt'], [os.path.join(far, 'chats')])
     s = os.path.join(a, 'settings.txt'); x = open(s, encoding='utf-8').read(); open(s, 'w', encoding='utf-8').write(''.join(l + '\n' for l in x.splitlines() if not l.startswith('model='))+ f'model={pack}\n'); case('also with another model', a, os.path.join(far, 'chats'), [], None, ['neu', 'alt'])
     os.rename(far, far + '2'); p = Started(Outside(os.path.join(d, 'gone')), a, [], wait=False); p.p.wait(60); check('会話のフォルダが見つかりません' in p.words() and not os.path.exists(far), 'if that is missing it does not begin a new one', p.words()); p.said.close()
 
+def new_folder(d):  # whoever unpacks a new version into another folder goes on with the model and the conversations he has
+    me = secrets.token_hex(32); found = lambda what, at: f'前に使っていた{what}が見つかりました: {at}。これを使いますか?'; ask = 'どのモデル'
+    def model(at): os.makedirs(os.path.join(at, 'models')); shutil.copyfile(store['pack'], os.path.join(at, 'models', 'tiny.mkp')); return at
+    def start(out, at, answers=(), chats=None): return Started(out, at, list(answers), chats, me)
+    def titles(s): quiet(s); return sorted(c['title'] for c in s.get('/api/chats'))
+    out = Outside(os.path.join(d, 'user')); note = os.path.join(out.home, *['.config'] * (not windows), 'modelkaizo', 'folders.json'); known = lambda: [os.path.basename(x['folder']) for x in json.load(open(note, encoding='utf-8'))]
+    a = model(unpacked(os.path.join(d, 'eins', '前の modelkaizo'))); chats = os.path.join(a, 'chats')
+    with start(out, a, ['1']) as s: check('見つかりました' not in s.words(), 'a first start offers nothing', s.words()); send(s, text='alt'); quiet(s)
+    f = os.path.join(a, 'settings.txt'); open(f, 'ab').write(b'ram=1\n'); was = os.stat(note).st_mtime_ns
+    with start(out, a) as s: quiet(s)
+    check(known() == [os.path.basename(a)] and os.stat(note).st_mtime_ns == was, 'the folder is remembered, and that is only written when it is another one', known()); before = {x: open(os.path.join(a, x), 'rb').read() for x in ('settings.txt', 'models/tiny.mkp')}
+    b = unpacked(os.path.join(d, 'zwei', 'neu'))
+    with start(out, b, [''], chats) as s: t = titles(s); send(s, text='neu'); quiet(s); w = s.words(); check(t == ['alt'] and found('モデルと会話', a) in w and ask not in w and 'ダウンロード' not in w, 'in a new folder Enter goes on with all of it', [t, w])
+    check(tree(b) == sorted([NAME, 'settings.txt', 'start.sh']) and 'ram=1' in open(os.path.join(b, 'settings.txt'), encoding='utf-8').read() and before == {x: open(os.path.join(a, x), 'rb').read() for x in before}, 'nothing is copied, and the settings come along', tree(b)); check(not out.left(), 'and nothing lies elsewhere', out.left())
+    with start(out, b, [], chats) as s: t = titles(s); check(t == ['alt', 'neu'] and '見つかりました' not in s.words(), 'then it asks no more', [t, s.words()])
+    with start(out, a) as s:
+        t = titles(s); check(t == ['alt', 'neu'], 'the old folder goes on, too', t)
+        p = Started(out, unpacked(os.path.join(d, 'besetzt')), ['', ''], wait=False); p.p.wait(60); check('その窓を閉じてから' in p.words() and tree(os.path.join(d, 'besetzt')) == sorted([NAME, 'start.sh']), 'but not both at once', p.words()); p.said.close()
+    with start(out, b, [], chats) as s:
+        f = text(s, 'wartet'); o = start(out, a)
+        with o: quiet(o); send(o, text='zwei'); send(s, text='mit', files=[f]); quiet(s); quiet(o); t = titles(s); check(t == titles(o) == ['alt', 'mit', 'neu', 'zwei'] and any(x.endswith('/files/' + f) for x in tree(chats)), 'opened later, it takes nothing away from the new one', [t, tree(chats)])
+    c = unpacked(os.path.join(d, 'drei'))
+    with start(out, c, ['n', '2', os.path.join(a, 'models', 'tiny.mkp')]) as s: t = titles(s); w = s.words(); check(not t and w.count('見つかりました') == 1 and ask in w, 'whoever does not want it is asked once and begins anew', [t, w]); send(s, text='drei'); quiet(s)
+    os.rename(a, a + '2'); e = unpacked(os.path.join(d, 'vier')); far = os.path.join(d, 'weit.mkp'); shutil.copyfile(store['pack'], far)
+    with start(out, e, ['', '2', far], os.path.join(c, 'chats')) as s: t = titles(s); w = s.words(); check(t == ['drei'] and found('会話', c) in w and w.count('見つかりました') == 1 and ask in w and known() == ['vier', 'drei'], 'what is gone is not offered and forgotten, and conversations without their model are there', [t, w, known()])
+    for x in (c, e): shutil.rmtree(x)
+    with start(out, unpacked(os.path.join(d, 'ohne')), ['']) as s: t = titles(s); check(not t and found('モデル', far) in s.words(), 'a model that lies elsewhere is offered also when the folder is gone', [t, s.words()])
+    shutil.rmtree(os.path.join(d, 'ohne')); os.remove(far)
+    with start(out, unpacked(os.path.join(d, 'leer')), ['2', store['pack']]) as s: t = titles(s); check(not t and '見つかりました' not in s.words() and known() == ['leer'], 'if all is gone it is a first start', [t, s.words()])
+    open(note, 'w').write('{'); shutil.rmtree(os.path.join(d, 'leer'))
+    with start(out, unpacked(os.path.join(d, 'kaputt')), ['2', store['pack']]) as s: check(not titles(s) and known() == ['kaputt'], 'a damaged list is no list', s.words())
+    # Version 1.0.0 left no word of itself. This is how Windows unpacks its archive, and the next one.
+    dl = os.path.join(d, 'Downloads'); alt = [os.path.join(dl, *x) for x in (('modelkaizo-windows', 'modelkaizo'), ('anderes', 'modelkaizo'), ('modelkaizo-x', 'y', 'z'))]
+    for n, x in enumerate(alt):
+        model(unpacked(x)); put(os.path.join(x, 'settings.txt'), '# modelkaizo\r\nmodel=models/tiny.mkp\r\n')
+        with Server(program, store['pack'], os.path.join(x, 'models', 'chats')) as s: s.me = me; s.say(text=f'alt {n}', max_tokens=4); quiet(s)
+    for n, (answers, where) in enumerate(((['n', '2', store['pack']], None), ([''], os.path.join(alt[0], 'models', 'chats')))):
+        out = Outside(os.path.join(d, f'user{n}')); x = unpacked(os.path.join(dl, 'modelkaizo-windows (1)', 'modelkaizo'))
+        with start(out, x, answers, where) as s: t = titles(s); w = s.words(); check(t == ['alt 0'] * n and w.count('見つかりました') == 1 and found('モデルと会話', alt[0]) in w, ('of 1.0.0 only what lies beside it is offered', 'and used')[n], [t, w])
+        shutil.rmtree(os.path.dirname(x))
+
 d = tempfile.mkdtemp()
 try:
     store['pack'] = make(program, d, 'tiny', 'llama'); store['tiny.gguf'] = open(os.path.join(d, 'tiny.gguf'), 'rb').read(); web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); threading.Thread(target=web.serve_forever, daemon=True).start(); hub = f'http://127.0.0.1:{web.server_port}'
-    check.attempt('one folder', lambda: one_folder(os.path.join(d, 'a'))); check.attempt('whole files', lambda: one_folder(os.path.join(d, 'e'), 'whole')); (windows or os.geteuid() == 0) or check.attempt('writable', lambda: writable(os.path.join(d, 'c'))); check.attempt('elsewhere', lambda: elsewhere(os.path.join(d, 'b')))
+    check.attempt('one folder', lambda: one_folder(os.path.join(d, 'a'))); check.attempt('whole files', lambda: one_folder(os.path.join(d, 'e'), 'whole')); (windows or os.geteuid() == 0) or check.attempt('writable', lambda: writable(os.path.join(d, 'c'))); check.attempt('new folder', lambda: new_folder(os.path.join(d, 'f'))); check.attempt('elsewhere', lambda: elsewhere(os.path.join(d, 'b')))
 finally: shutil.rmtree(d, ignore_errors=True)  # on Windows the browser may still write in it
 sys.exit(check.bad != 0)
