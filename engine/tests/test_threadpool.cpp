@@ -10,12 +10,12 @@
 
 using namespace mk;
 
-// Times of a pass on 1 to 4 threads while 0, 1 and 2 of 4 cores are busy with something else, as measured; every pass is off by some percent.
+// Times of a pass, and of all processors in it, on 1 to 4 threads while 0, 1 and 2 of 4 cores are busy with something else, as measured; every pass is off by some percent.
 static bool finds_number() {
-    const double ms[3][5] = {{0, 190, 101, 74, 61}, {0, 190, 102, 75, 107}, {0, 192, 104, 145, 183}}; std::mt19937 rng(1); Crew crew(4); bool ok = true;
+    const double ms[3][5] = {{0, 190, 101, 74, 61}, {0, 190, 102, 75, 107}, {0, 192, 104, 145, 183}}, cpu[3][5] = {{0, 194, 205, 216, 227}, {0, 194, 206, 222, 304}, {0, 194, 207, 289, 361}}; std::mt19937 rng(1); Crew crew(4); bool ok = true;
     for (int busy : {0, 1, 2, 1, 0}) {
         int right = 0; const int best = 4 - busy;
-        for (int i = 0; i < 300; i++) { const int n = rng() % 3 ? 1 : 1 + rng() % 16, k = crew.next(); crew.done(k, n, ms[busy][k] * (0.7 + 0.3 * n) * (0.92 + rng() % 17 * 0.01)); right += i >= 100 && k == best; }
+        for (int i = 0; i < 300; i++) { const int n = rng() % 3 ? 1 : 1 + rng() % 16, k = crew.next(); const double x = (0.7 + 0.3 * n) * (0.92 + rng() % 17 * 0.01); crew.done(k, n, ms[busy][k] * x, cpu[busy][k] * x); right += i >= 100 && k == best; }
         if (right < 160) { std::printf("%d busy cores: %d threads in only %d of 200 passes\n", busy, best, right); ok = false; }
     }
     return ok;

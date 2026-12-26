@@ -102,7 +102,7 @@ protected:
     float* scratch(int id, size_t floats);
     // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused,
     // and a short one as many threads as are worth it.
-    struct Work { Model& m; Work(Model& model, int n); ~Work(); int n_; double t0_, wait_; };
+    struct Work { Model& m; Work(Model& model, int n); ~Work(); int n_; double t0_, wait_, cpu_; };
     void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0, bool here = false);  // to qin_; the last `pad` inputs are zeros that x does not have; here: on this thread alone
     // Quantised inputs as steps of a region: places() says where they will be, fill() computes [from, end) of one, a multiple of 32 apart.
     struct Inputs { const float* x; size_t stride; int nc, pad; std::vector<QInput> at; };

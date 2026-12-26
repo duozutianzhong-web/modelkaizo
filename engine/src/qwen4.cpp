@@ -250,29 +250,74 @@ void Qwen4::query(const Layer& L, int64_t pos, const float* q, float* qh) const 
     const int hd = c.head_dim; const float scale = 1.0f / std::sqrt((float)hd); alignas(64) float cs[32], sn[32]; rope(pos, cs, sn);
     for (int h = 0; h < c.heads; h++) { K.rms_norm(q + size_t(2 * h) * hd, L.qn, hd, c.eps, qh + h * hd); rotate(qh + h * hd, cs, sn, c.rot); for (int i = 0; i < hd; i++) qh[h * hd + i] *= scale; }
 }
+constexpr int kRowsAtOnce = 16;  // as floats they fit into the L1 cache
+static const int8_t* key_row(const Seen& w, int g) { return w.data + (w.r * 2 + g) * 256; }
+static const int8_t* value_row(const Seen& w, int g) { return w.data + 2048 + (w.r * 2 + g) * 256; }
 void Qwen4::key_scores(const float* qh, const Seen* z, int a, int e, float* p, bool skip_late) const {
-    const int hd = c.head_dim, G = c.kv_heads, gq = c.heads / G, most = seen_max(); alignas(64) float cs[32], sn[32]; float r[16];
-    for (int i = a; i < e; i++) {
-        const Seen& w = z[i]; if (skip_late && w.late) continue;
-        rope(w.pos, cs, sn);
-        for (int g = 0; g < G; g++) { K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, w.data + (w.r * 2 + g) * 256, half_to_float(w.scale[w.r * 2 + g]), cs, sn, c.rot, r); for (int h = 0; h < gq; h++) p[size_t(g * gq + h) * most + i] = r[h]; }
+    const int hd = c.head_dim, G = c.kv_heads, gq = c.heads / G, most = seen_max(); alignas(64) float turns[kRowsAtOnce][2][32], k[kRowsAtOnce][256]; const float* row[kRowsAtOnce];
+    for (int i = a, m; i < e; i += m) {
+        if (skip_late && z[i].late) { m = 1; continue; }
+        for (m = 0; m < kRowsAtOnce && i + m < e && !(skip_late && z[i + m].late); m++) rope(z[i + m].pos, turns[m][0], turns[m][1]);
+        for (int g = 0; g < G; g++) {
+            for (int j = 0; j < m; j++) { const Seen& w = z[i + j]; K.kv_floats(key_row(w, g), half_to_float(w.scale[w.r * 2 + g]), turns[j][0], turns[j][1], c.rot, hd, k[j]); row[j] = k[j]; }
+            K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, row, m, p + size_t(g) * gq * most + i, most);
+        }
     }
 }
 void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {
-    const int hd = c.head_dim, share = c.heads / c.kv_heads, g = h0 / share, most = seen_max(); const int8_t* vp[64]; float vs[64];
+    const int hd = c.head_dim, share = c.heads / c.kv_heads, g = h0 / share, most = seen_max(); alignas(64) float v[kRowsAtOnce][256]; const float* row[kRowsAtOnce];
     if (const int k = share - h0 % share; k < nh) { value_mix(z, m, p, h0, k, out); return value_mix(z, m, p, h0 + k, nh - k, out); }  // one key/value head at a time
     std::memset(out + size_t(h0) * hd, 0, size_t(nh) * hd * 4);
     for (int h = h0; h < h0 + nh; h++) K.softmax(p + size_t(h) * most, m);
-    for (int i = 0; i < m; i += 64) {
-        const int w = std::min(64, m - i);
-        for (int j = 0; j < w; j++) { const Seen& u = z[i + j]; vp[j] = u.data + 2048 + (u.r * 2 + g) * 256; vs[j] = half_to_float(u.scale[8 + u.r * 2 + g]); }
-        K.kv_accum(vp, vs, w, p + size_t(h0) * most + i, most, nh, hd, out + size_t(h0) * hd);
+    for (int i = 0; i < m; i += kRowsAtOnce) {
+        const int w = std::min(kRowsAtOnce, m - i);
+        for (int j = 0; j < w; j++) { const Seen& u = z[i + j]; K.kv_floats(value_row(u, g), half_to_float(u.scale[8 + u.r * 2 + g]), nullptr, nullptr, 0, hd, v[j]); row[j] = v[j]; }
+        K.kv_accum(row, w, p + size_t(h0) * most + i, most, nh, hd, out + size_t(h0) * hd);
+    }
+}
+// Both for n tokens, a few blocks at a time: what several of them look at is turned into floats once.
+void Qwen4::attend(const float* qh, const std::vector<Seen>* z, int n, float* p, float* out) const {
+    const int hd = c.head_dim, G = c.kv_heads, gq = c.heads / G, most = seen_max(); const size_t w = size_t(c.heads) * hd, each = size_t(c.heads) * most;
+    alignas(64) float turns[kRowsAtOnce][2][32], a[kRowsAtOnce][256]; const Seen* seen[kRowsAtOnce]; const float* row[kTogether][kRowsAtOnce]; int at[kTogether], took[kTogether], rows;
+    // The next blocks by age, up to four: seen[] are their tokens, and row[t] those that t looks at, which are the next took[t] of its list.
+    auto next = [&] {
+        rows = 0; std::fill_n(took, n, 0);
+        while (rows <= kRowsAtOnce - 4) {
+            const Seen* first = nullptr; for (int t = 0; t < n; t++) if (const int i = at[t] + took[t]; i < (int)z[t].size() && (!first || z[t][i].pos < first->pos)) first = &z[t][i];
+            if (!first) break;
+            int most_rows = 0;
+            for (int t = 0; t < n; t++) {
+                int k = 0; for (int i = at[t] + took[t]; i + k < (int)z[t].size() && z[t][i + k].slot == first->slot; k++) { row[t][took[t] + k] = a[rows + k]; seen[rows + k] = &z[t][i + k]; }
+                took[t] += k; most_rows = std::max(most_rows, k);
+            }
+            rows += most_rows;
+        }
+        return rows > 0;
+    };
+    std::fill_n(at, n, 0);
+    while (next()) {
+        for (int j = 0; j < rows; j++) rope(seen[j]->pos, turns[j][0], turns[j][1]);
+        for (int g = 0; g < G; g++) {
+            for (int j = 0; j < rows; j++) { const Seen& u = *seen[j]; K.kv_floats(key_row(u, g), half_to_float(u.scale[u.r * 2 + g]), turns[j][0], turns[j][1], c.rot, hd, a[j]); }
+            for (int t = 0; t < n; t++) if (took[t]) K.kv_scores(qh + t * w + size_t(g) * gq * hd, gq, hd, row[t], took[t], p + t * each + size_t(g) * gq * most + at[t], most);
+        }
+        for (int t = 0; t < n; t++) at[t] += took[t];
+    }
+    std::memset(out, 0, n * w * 4); for (int t = 0; t < n; t++) for (int h = 0; h < c.heads; h++) K.softmax(p + t * each + size_t(h) * most, (int)z[t].size());
+    std::fill_n(at, n, 0);
+    while (next()) {
+        for (int g = 0; g < G; g++) {
+            for (int j = 0; j < rows; j++) { const Seen& u = *seen[j]; K.kv_floats(value_row(u, g), half_to_float(u.scale[8 + u.r * 2 + g]), nullptr, nullptr, 0, hd, a[j]); }
+            for (int t = 0; t < n; t++) if (took[t]) K.kv_accum(row[t], took[t], p + t * each + size_t(g) * gq * most + at[t], most, gq, hd, out + t * w + size_t(g) * gq * hd);
+        }
+        for (int t = 0; t < n; t++) at[t] += took[t];
     }
 }
 // qh: the tokens' queries from query(), [token][head][dim]
 BlockModel::Look Qwen4::looker(const float* qh, float* o) const {
     const size_t w = size_t(c.heads) * c.head_dim;
-    return {c.heads, [=, this](int t, const Seen* z, int a, int e, float* p, bool skip) { key_scores(qh + t * w, z, a, e, p, skip); }, [=, this](int t, const Seen* z, int m, float* p, int h0, int nh) { value_mix(z, m, p, h0, nh, o + t * w); }};
+    return {c.heads, [=, this](int t, const Seen* z, int a, int e, float* p, bool skip) { key_scores(qh + t * w, z, a, e, p, skip); }, [=, this](int t, const Seen* z, int m, float* p, int h0, int nh) { value_mix(z, m, p, h0, nh, o + t * w); },
+        [=, this](int t, const std::vector<Seen>* z, int n, float* p) { attend(qh + t * w, z, n, p, o + t * w); }};
 }
 void Qwen4::index_query(const float* iq, const Layer& L, int64_t pos, int8_t* qi, float* qs) const {
     const int xd = c.ix_dim; alignas(64) float cs[32], sn[32], f[128]; rope(pos, cs, sn);

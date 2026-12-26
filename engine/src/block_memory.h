@@ -47,7 +47,9 @@ protected:
     enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from
     // scores: attention scores of heads x tokens [a, e) into p[head * seen_max() + token]; mix: softmax and weighted sum for heads [h0, h0 + nh)
-    struct Look { int heads; std::function<void(int t, const Seen* z, int a, int e, float* p, bool skip_late)> scores; std::function<void(int t, const Seen* z, int m, float* p, int h0, int nh)> mix; };
+    // together: both for the tokens [t, t + n), at most kTogether, with a list and a p of its own for each; optional, for tokens that share blocks
+    static constexpr int kTogether = 8;
+    struct Look { int heads; std::function<void(int t, const Seen* z, int a, int e, float* p, bool skip_late)> scores; std::function<void(int t, const Seen* z, int m, float* p, int h0, int nh)> mix; std::function<void(int t, const std::vector<Seen>* z, int n, float* p)> together = {}; };
     int seen_max() const { return (int)align_up(ix_.top * 4 + 3 + kUndo, 16); }
     virtual void place(float* /*key*/, int64_t /*block*/) const {}  // adapts an index key to the block's position
     uint64_t block_bytes(int layers) const;

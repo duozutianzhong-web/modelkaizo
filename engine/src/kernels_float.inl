@@ -65,7 +65,8 @@ static void sigmoid_mul(float* x, const float* g, int n) {
     for (int i = 0; i < n; i += V::W) (V::load(x + i) * vsigmoid(V::load(g + i))).store(x + i);
 }
 static void softmax(float* x, int n) {
-    float m = x[0]; for (int i = 1; i < n; i++) m = std::max(m, x[i]);
+    V top = V::set(x[0]); int k = 0; for (; k + V::W <= n; k += V::W) top = vmax(top, V::load(x + k));
+    float m = top.hmax(); for (; k < n; k++) m = std::max(m, x[k]);
     V vm = V::set(m); map1(x, x, n, [vm](V a, int) { return vexp(a - vm); });
     V a = V::set(0); int i = 0; for (; i + V::W <= n; i += V::W) a = a + V::load(x + i);
     float s = a.sum(); for (; i < n; i++) s += x[i];
@@ -191,34 +192,43 @@ static void rope_angles(const float* ac, const float* as, const float* bc, const
         fnma(b, d, a * c).store(oc + i); fma(b, c, a * d).store(os + i);
     }
 }
-static void kv_scores(const float* q, int nq, int dim, const int8_t* k, float ks, const float* cs, const float* sn, int rot, float* out) {
-    alignas(64) float t[1024];
-    V s = V::set(ks);
+static void kv_floats(const int8_t* a, float scale, const float* cs, const float* sn, int rot, int dim, float* out) {
+    const V s = V::set(scale);
     for (int i = 0; i < rot; i += V::W) {
-        V a = V::i8(k + i) * s, b = V::i8(k + rot + i) * s, c = V::load(cs + i), d = V::load(sn + i);
-        fnma(b, d, a * c).store(t + i); fma(b, c, a * d).store(t + rot + i);
+        const V x = V::i8(a + i) * s, y = V::i8(a + rot + i) * s, c = V::load(cs + i), d = V::load(sn + i);
+        fnma(y, d, x * c).store(out + i); fma(y, c, x * d).store(out + rot + i);
     }
-    for (int i = 2 * rot; i < dim; i += V::W) (V::i8(k + i) * s).store(t + i);
-    for (int h = 0; h < nq; h++) {
-        const float* p = q + h * dim; V a[4]; for (V& x : a) x = V::set(0);
-        for (int i = 0; i < dim; i += 4 * V::W) for (int l = 0; l < 4; l++) a[l] = fma(V::load(p + i + l * V::W), V::load(t + i + l * V::W), a[l]);
-        out[h] = (a[0] + a[1] + (a[2] + a[3])).sum();
+    for (int i = 2 * rot; i < dim; i += V::W) (V::i8(a + i) * s).store(out + i);
+}
+// Four sums per query and key, each over every fourth vector. A few queries and four keys at a time, whose W results make one vector.
+static void kv_scores(const float* q, int nq, int dim, const float* const* k, int nk, float* out, size_t ldo) {
+    constexpr int H = V::W / 4;
+    for (int j = 0; j < nk; j += 4) {
+        const int mk = std::min(4, nk - j); const float* r[4]; for (int u = 0; u < 4; u++) r[u] = k[j + std::min(u, mk - 1)];
+        for (int h = 0; h < nq; h += H) {
+            const int mq = std::min(H, nq - h); const float* p[H]; for (int g = 0; g < H; g++) p[g] = q + size_t(h + std::min(g, mq - 1)) * dim;
+            V part[3][V::W];
+            for (int l = 0; l < 4; l++) {
+                V a[V::W]; for (V& x : a) x = V::set(0);
+                for (int i = l * V::W; i < dim; i += 4 * V::W) {
+                    const V b0 = V::load(r[0] + i), b1 = V::load(r[1] + i), b2 = V::load(r[2] + i), b3 = V::load(r[3] + i);
+                    for (int g = 0; g < H; g++) { const V y = V::load(p[g] + i); a[4 * g] = fma(y, b0, a[4 * g]); a[4 * g + 1] = fma(y, b1, a[4 * g + 1]); a[4 * g + 2] = fma(y, b2, a[4 * g + 2]); a[4 * g + 3] = fma(y, b3, a[4 * g + 3]); }
+                }
+                // 0 + 1 + (2 + 3)
+                if (l == 1) for (int c = 0; c < V::W; c++) part[1][c] = part[0][c] + a[c];
+                else if (l == 3) for (int c = 0; c < V::W; c++) part[0][c] = part[1][c] + (part[2][c] + a[c]);
+                else for (int c = 0; c < V::W; c++) part[l][c] = a[c];
+            }
+            float t[V::W]; sums(part[0]).store(t); for (int g = 0; g < mq; g++) std::memcpy(out + size_t(h + g) * ldo + j, t + 4 * g, size_t(mk) * 4);
+        }
     }
 }
-static void kv_accum(const int8_t* const* v, const float* vs, int nt, const float* p, size_t ldp, int nq, int dim, float* out) {
-    alignas(64) float t[4][1024];
-    for (int b = 0; b < nt; b += 4) {
-        int m = std::min(4, nt - b);
-        for (int u = 0; u < 4; u++) {
-            if (u >= m) { std::memset(t[u], 0, dim * sizeof(float)); continue; }
-            V s = V::set(vs[b + u]); for (int i = 0; i < dim; i += V::W) (V::i8(v[b + u] + i) * s).store(t[u] + i);
-        }
-        for (int h = 0; h < nq; h++) {
-            V w[4]; for (int u = 0; u < 4; u++) w[u] = V::set(u < m ? p[h * ldp + b + u] : 0.0f);
-            float* o = out + h * dim;
-            for (int i = 0; i < dim; i += V::W)
-                fma(w[3], V::load(t[3] + i), fma(w[2], V::load(t[2] + i), fma(w[1], V::load(t[1] + i), fma(w[0], V::load(t[0] + i), V::load(o + i))))).store(o + i);
-        }
+static void kv_accum(const float* const* v, int nv, const float* p, size_t ldp, int nq, int dim, float* out) {
+    constexpr int U = V::W;  // as many as there are registers for
+    for (int h = 0; h < nq; h++, out += dim, p += ldp) for (int i = 0; i < dim; i += U * V::W) {
+        V a[U]; for (int u = 0; u < U; u++) a[u] = V::load(out + i + u * V::W);
+        for (int t = 0; t < nv; t++) { const V w = V::set(p[t]); const float* x = v[t] + i; for (int u = 0; u < U; u++) a[u] = fma(w, V::load(x + u * V::W), a[u]); }
+        for (int u = 0; u < U; u++) a[u].store(out + i + u * V::W);
     }
 }
 // tanh-shaped GELU, as the models were trained with
@@ -294,5 +304,5 @@ static void quantize(const float* x, int nc, int8_t* q, int8_t* qp, float* scale
 } }  // namespace mk::MK_NS
 
 #define MK_FLOAT_KERNELS MK_NS::rms_norm, MK_NS::l2_norm, MK_NS::silu, MK_NS::silu_mul, MK_NS::sigmoid_mul, MK_NS::softmax, \
-    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::gdn_fold, MK_NS::kda, MK_NS::kda_fold, MK_NS::kda_decay, MK_NS::silu_mul_clamped, MK_NS::rope_angles, MK_NS::kv_scores, MK_NS::kv_accum, \
+    MK_NS::add_scaled, MK_NS::gate_mean, MK_NS::conv4_silu, MK_NS::gdn, MK_NS::gdn_fold, MK_NS::kda, MK_NS::kda_fold, MK_NS::kda_decay, MK_NS::silu_mul_clamped, MK_NS::rope_angles, MK_NS::kv_floats, MK_NS::kv_scores, MK_NS::kv_accum, \
     MK_NS::gelu_mul, MK_NS::to_half, MK_NS::half_scores, MK_NS::half_mix, MK_NS::weighted_sum, MK_NS::join_streams
