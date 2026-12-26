@@ -1,5 +1,6 @@
 // Small JSON value: enough for the chat files and the local web API.
 #pragma once
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>

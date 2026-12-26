@@ -21,5 +21,7 @@ int main(int argc, char** argv) {
     check("llama 3", talk(of("{{bos_token}}{{'<|start_header_id|>'}}", "<|begin_of_text|>", "<|eot_id|>"), false), "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nHello<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\nHi there<|eot_id|><|start_header_id|>user<|end_header_id|>\n\nHow are you?<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n");
     check("glm 5.3", talk(of("[gMASK]<sop><|system|>Reasoning Effort: {{ e }}{{ '<think></think>' }}{{ content.strip() }}<|user|>{{ c }}<|assistant|>{{- '<think>' -}}"), true), "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hello<|assistant|><think></think>Hi there<|user|>How are you?<|assistant|><think>");
     check("gemma", talk(of("{{ bos_token }}{{'<start_of_turn>' + role}}", "<bos>", "<eos>"), false), "<bos><start_of_turn>user\nHello<end_of_turn>\n<start_of_turn>model\nHi there<end_of_turn>\n<start_of_turn>user\nHow are you?<end_of_turn>\n<start_of_turn>model\n");
+    auto marked = [](const std::string& s) { std::string r; for (auto& [layout, x] : ChatFormat::called(s)) r += layout ? "{" + x + "}" : x; return r; };
+    check("call", marked("<tool_call>\na<|im_end|></tool_call><tool_call>b\n</tool_call>") + marked("<tool_call>\na") + marked("Search: <tool_call>"), "{<tool_call>}\na<|im_end|></tool_call><tool_call>b\n{</tool_call>}{<tool_call>}\na{}Search: <tool_call>");
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }

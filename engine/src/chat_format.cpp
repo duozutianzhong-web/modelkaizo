@@ -123,6 +123,12 @@ ChatFormat::Pieces ChatFormat::answered(const std::string& thought, const std::s
     if (thought.empty()) return {{true, reply_a}, {true, think_off + lead}, {false, s}};
     return {{true, reply_a}, {true, think_on.empty() ? "<think>\n" : think_on}, {false, thought}, {true, "</think>"}, {false, thinking == LEVELS ? s : "\n\n" + s}};
 }
+// Only the marks at both ends belong to the layout: what stands between them the model may have copied from anywhere.
+ChatFormat::Pieces ChatFormat::called(const std::string& s) {
+    const std::string a = "<tool_call>", b = "</tool_call>"; const bool begun = s.rfind(a, 0) == 0, ended = begun && s.size() >= a.size() + b.size() && s.compare(s.size() - b.size(), b.size(), b) == 0;
+    if (!begun) return {{false, s}};
+    return {{true, a}, {false, s.substr(a.size(), s.size() - a.size() - (ended ? b.size() : 0))}, {true, ended ? b : ""}};
+}
 ChatFormat ChatFormat::of(const PackDir& d, const Tokenizer& t) {
     const auto name = [&](const char* k) { const int64_t i = d.i(k, -1); return i < 0 ? std::string() : t.name((int)i); };
     ChatFormat f = detect(d.text("architecture"), d.text("chat_template"), name("bos_token_id"), name("eos_token_id"), t.starts_with_bos());

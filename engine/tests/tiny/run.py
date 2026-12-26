@@ -1,11 +1,13 @@
 # End-to-end check without a real model: run.py PROGRAM
 # Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
-# instruction set this machine has, and runs the engine's self-test on each. Then chats beyond the memory's capacity, with a restart.
-import json, os, subprocess, sys, tempfile, time, urllib.request
+# instruction set this machine has, and runs the engine's self-test on each. Then chats beyond the memory's capacity, with a restart, and with
+# listeners that come and go.
+import json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
 here = os.path.dirname(os.path.abspath(__file__)); program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); bad = 0
 def run(*a, **env):
     r = subprocess.run([program, *a], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
-def chat(pack, folder, port=18473):
+def chat(pack, folder):
+    with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]  # a free one
     def start():
         p = subprocess.Popen([program, 'serve', pack, '--ram', '1', '--ctx', '1024', '--port', str(port), '--dir', folder], stdout=subprocess.DEVNULL)
         for _ in range(100):
@@ -26,6 +28,25 @@ def chat(pack, folder, port=18473):
         e = say(id, 'What is the password of room 1?'); texts = [t for x in e if x['type'] == 'recalled' for t in x['texts']]
         if e[-1]['total'] <= e[-1]['used']: raise RuntimeError(f'nothing was dropped: {e[-1]}')
         if not any('heron37' in t for t in texts): raise RuntimeError(f'the passage was not found: {texts}')
+        at = f'http://127.0.0.1:{port}/api/chats/'; get = lambda id: json.loads(urllib.request.urlopen(at + id, timeout=60).read())
+        def hear(id, out): out.append([json.loads(l[6:]) for l in urllib.request.urlopen(at + id + '/live', timeout=60) if l.startswith(b'data: ')])
+        def drop(id, text, n=600):  # asks and hangs up
+            q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
+            with socket.create_connection(('127.0.0.1', port)) as s: s.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); s.recv(1)
+        def rest(id):
+            for _ in range(600):
+                c = get(id)
+                if not c['live']: return c['messages']
+                time.sleep(0.05)
+            raise RuntimeError('it never ends')
+        drop('1-1', 'one two three'); drop('1-1', 'one two three'); drop('1-2', 'one two three'); heard = []
+        for k in range(6): t = threading.Thread(target=hear, args=(f'1-{k % 2 + 1}', heard)); t.start(); time.sleep(0.05)
+        a, b = rest('1-1'), rest('1-2'); t.join(); full = [''.join(x.get('delta', '') for x in e) for e in heard if e[-1]['type'] == 'done']
+        if len(a) != 2 or len(b) != 2 or not a[1]['text'] or a[1]['text'] != b[1]['text'] or any(x != a[1]['text'] for x in full): raise RuntimeError(f'an answer without listeners differs: {a} {b} {full}')
+        drop('1-3', 'four', 100000); drop('1-4', 'five', 100000)
+        for id in ('1-4', '1-3'): urllib.request.urlopen(urllib.request.Request(at + id, method='DELETE'), timeout=60)
+        drop('1-1', 'six', 20)
+        if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
