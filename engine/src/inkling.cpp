@@ -13,16 +13,16 @@ float dot(const float* a, const float* b, int n) { float s[16] = {}; for (int i 
 
 Inkling::Inkling(const Options& o) : Transformer(o, nullptr) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); name = d.text("name").empty() ? arch : d.text("name");
-    dim_ = d.count("embedding_length"); real_ = layers_ = d.count("layers"); hd_ = (int)d.i("attention.key_length", dim_ / d.count("attention.head_count")); eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); latent_ = 0; ff_ = 0;
+    dim_ = d.count("embedding_length"); real_ = layers_ = d.count("layers"); hd_ = (int)d.i("attention.key_length", dim_ / d.count("attention.head_count")); eps_ = (float)d.real("attention.layer_norm_rms_epsilon"); latent_ = 0; ff_ = 0;
     block_ = d.count("attn_res.block_size"); relative_ = d.count("attention.relative_length"); taps_ = d.count("shortconv.l_cache"); window_ = d.i("attention.sliding_window");
-    qk_clip_ = (float)d.reals.at("attention.qk_clip"); rel_limit_ = (float)d.reals.at("attention.relative_clip"); log_floor_ = (float)d.i("attention.log_scale_floor"); log_alpha_ = (float)d.reals.at("attention.log_scale_alpha"); final_cap_ = (float)d.r("final_logit_softcapping", 0);
+    qk_clip_ = (float)d.real("attention.qk_clip"); rel_limit_ = (float)d.real("attention.relative_clip"); log_floor_ = (float)d.i("attention.log_scale_floor"); log_alpha_ = (float)d.real("attention.log_scale_alpha"); final_cap_ = (float)d.r("final_logit_softcapping", 0);
     if (arch == "inkling2_loop") {
         start_ = (int)d.i("loop.start"); end_ = (int)d.i("loop.end"); passes_ = d.count("loop.count"); if (passes_ > 256) throw std::runtime_error("unsupported model shape"); layers_ += (passes_ - 1) * (end_ - start_);
         if (start_ < 1 || start_ >= end_ || end_ > real_ || passes_ < 1 || block_ < 1 || start_ % block_ || end_ % block_) throw std::runtime_error("unsupported model shape");
     }
     if (dim_ % 16 || hd_ < 16 || hd_ % 16 || hd_ > 1024 || taps_ < 2 || taps_ > 64 || relative_ > 4096 || window_ < 1 || window_ > 1 << 20 || log_floor_ < 1) throw std::runtime_error("unsupported model shape");
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
-    const auto &qh = d.ints.at("attention.head_count"), &kvh = d.ints.at("attention.head_count_kv"), &local = d.ints.at("attention.sliding_window_pattern");
+    const auto &qh = d.list("attention.head_count"), &kvh = d.list("attention.head_count_kv"), &local = d.list("attention.sliding_window_pattern");
     for (int l = 0; l < layers_; l++) {  // every run of a layer remembers for itself
         const int p = physical(l); Layer y{}; y.heads = (int)std::clamp<int64_t>(qh.size() > 1 ? qh.at(p) : qh.at(0), 0, 1 << 16); y.kv_heads = (int)std::clamp<int64_t>(kvh.size() > 1 ? kvh.at(p) : kvh.at(0), 0, y.heads + 1); y.key = y.value = hd_; y.from = l; y.local = local.at(p) != 0; y.slot = l * 4;
         if (!y.heads || !y.kv_heads || y.heads % y.kv_heads) throw std::runtime_error("unsupported model shape");
@@ -51,7 +51,7 @@ Inkling::Inkling(const Options& o) : Transformer(o, nullptr) {
     in_norm_ = ws->vec("token_embd_norm.weight"); last_query_ = ws->vec("output_res_query.weight"); out_norm_ = ws->vec("output_norm.weight"); head_ = ws->mat("output.weight");
     rule_ = {dim_, d.count("expert_count"), d.count("expert_used_count"), d.experts.back().part[0].rows}; if (rule_.top_k > rule_.experts || !rule_.ff) throw std::runtime_error("unsupported model shape");
     d.check("", {{"token_embd_norm.weight", dim_}, {"output_res_query.weight", dim_}, {"output_norm.weight", dim_}, {"output.weight", d.rows("output.weight"), dim_}}); rule_.sigmoid = rule_.normalize = true; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
-    rule_.situ = (float)d.reals.at("activation.situ_beta"); rule_.situ_up = (float)d.reals.at("activation.situ_linear_beta"); ones_.assign(std::max(dim_, hd_), 1.0f);
+    rule_.situ = (float)d.real("activation.situ_beta"); rule_.situ_up = (float)d.real("activation.situ_linear_beta"); ones_.assign(std::max(dim_, hd_), 1.0f);
 }
 
 void Inkling::level(const float* x, int n, float* out) { pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) K.rms_norm(x + size_t(t) * dim_, ones_.data(), dim_, kLevelEps, out + size_t(t) * dim_); }); }

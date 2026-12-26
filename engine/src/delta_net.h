@@ -2,7 +2,6 @@
 // every token first replaces what the matrix holds for its key, then reads what it holds for its query.
 #pragma once
 #include <cstring>
-#include <stdexcept>
 #include <vector>
 
 #include "kernels.h"
@@ -34,8 +33,7 @@ struct Recent {
     void settle(int drop) { if (held) std::memmove(rows.p, rows.p + size_t(held - drop) * width * 4, kept()); held = 0; }
     void add(const float* x, size_t step, int n);  // the inputs of n more tokens
     size_t kept() const { return size_t(reach) * width * 4; }  // bytes, once settled
-    template <class Out> void save(Out& o) { settle(0); o.raw(rows.p, kept()); }
-    template <class In> void load(In& i) { held = 0; i.raw(rows.p, kept()); }
+    template <class F> void file(F& f) { settle(0); f.floats(rows.as<float>(), kept() / 4); }  // writes or reads them
 };
 // What a layer makes of its n input tokens; each with the distance between tokens.
 struct DeltaInput { const float* qkv; size_t qkv_step; const float* beta; size_t beta_step; const float* pace; size_t pace_step; const float* gate; size_t gate_step; };
@@ -49,11 +47,9 @@ struct DeltaState {
     explicit DeltaState(const DeltaRule& r);
     static uint64_t bytes(const DeltaRule& r);
     void settle(int drop, int64_t len);  // drops the last `drop` tokens from the recent history, leaving `len` tokens processed
-    template <class Out> void save(Out& o, int64_t len) { settle(0, len); o.raw(S[cur].p, S[cur].n); o.one(base); conv.save(o); o.raw(k.p, k.n); o.raw(delta.p, delta.n); o.template one<uint64_t>(decay.n / 4); o.raw(decay.p, decay.n); }
-    template <class In> void load(In& i) {
-        i.raw(S[0].p, S[0].n); cur = 0; base = i.template one<int64_t>(); conv.load(i); i.raw(k.p, k.n); i.raw(delta.p, delta.n);
-        if (i.template one<uint64_t>() != decay.n / 4) throw std::runtime_error("saved conversation is damaged");
-        i.raw(decay.p, decay.n);
+    template <class F> void file(F& f, const DeltaRule& r, int64_t len) {  // writes or reads all of a settled state
+        f.floats(S[cur].as<float>(), S[cur].n / 4); f.same(base); conv.file(f);
+        open_group(f, k.as<float>(), r.key_heads, r.key_dim(), base, len); open_group(f, delta.as<float>(), r.heads, r.dim, base, len); open_group(f, decay.as<float>(), r.heads, r.paces(), base, len, true);
     }
 };
 

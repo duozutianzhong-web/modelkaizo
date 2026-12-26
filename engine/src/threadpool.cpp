@@ -15,9 +15,10 @@ void ThreadPool::dispatch(Raw fn, void* arg) {
     fn_ = fn; arg_ = arg;
     gate_.store((gate_.load(std::memory_order_relaxed) / kRegion + 1) * kRegion, std::memory_order_seq_cst);
     if (sleeping_.load(std::memory_order_seq_cst)) { std::lock_guard<std::mutex> l(m_); cv_.notify_all(); }
-    fn(arg, 0);
+    std::exception_ptr error; try { fn(arg, 0); } catch (...) { error = std::current_exception(); }  // the others may still be at work on the caller's data
     gate_.fetch_or(kClosed, std::memory_order_acq_rel);
     wait_until([&] { return gate_.load(std::memory_order_acquire) % kClosed == 0; });
+    if (error) std::rethrow_exception(error);
 }
 void ThreadPool::worker(int t) {
     uint64_t seen = 0, g;

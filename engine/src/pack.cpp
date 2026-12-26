@@ -70,6 +70,8 @@ int64_t PackDir::i(const std::string& k) const {
     auto it = ints.find(k); if (it == ints.end() || it->second.empty()) throw std::runtime_error("model file lacks " + k); return it->second[0];
 }
 
+const std::vector<int64_t>& PackDir::list(const std::string& k) const { auto it = ints.find(k); if (it == ints.end()) throw std::runtime_error("model file lacks " + k); return it->second; }
+double PackDir::real(const std::string& k) const { auto it = reals.find(k); if (it == reals.end()) throw std::runtime_error("model file lacks " + k); return it->second; }
 int PackDir::count(const std::string& k, int64_t otherwise) const {
     const int64_t n = i(k, otherwise); if (n < 1 || n > 1 << 24) throw std::runtime_error("the model file has no usable value for " + k); return (int)n;
 }
@@ -139,13 +141,21 @@ static void check_target(const std::vector<std::string>& paths, const std::strin
 
 static std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, "%.2f GB", n / 1e9); return s; }
 
+static PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesystem::path& part, int threads, const std::function<void(double)>& progress);  // without a name nothing is read or written
+
+PackDir plan_pack(const Gguf& g) { return pack(g, {}, {}, 1, {}); }
 void write_pack(const std::vector<std::string>& named, const std::string& out_path, int threads, const std::function<void(double)>& progress) {
     namespace fs = std::filesystem; auto to = fs_path(out_path); if (fs::is_symlink(to) && fs::exists(to)) to = fs::canonical(to);  // the file is replaced, not the link
     const auto part = fs_path(utf8(to) + ".part"); const auto paths = gguf_parts(named); check_target(paths, out_path); check_target(paths, utf8(part));
-    Gguf g(paths); if (g.has("split.count") && g.meta("split.count").i > (int64_t)paths.size()) throw std::runtime_error("the model consists of " + std::to_string(g.meta("split.count").i) + " files, but " + std::to_string(paths.size()) + " of them were named: name the others too");
+    const Gguf g(paths); pack(g, to, part, threads, progress);
+}
+
+PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesystem::path& part, int threads, const std::function<void(double)>& progress) {
+    namespace fs = std::filesystem; const std::string out_path = utf8(to);
+    if (g.has("split.count") && g.meta("split.count").i > (int64_t)g.files.size()) throw std::runtime_error("the model consists of " + std::to_string(g.meta("split.count").i) + " files, but " + std::to_string(g.files.size()) + " of them were named: name the others too");
     if (g.has("split.tensors.count") && g.meta("split.tensors.count").i != (int64_t)g.tensors.size() - g.extra) throw std::runtime_error("these files do not belong together: they hold " + std::to_string(g.tensors.size()) + " of the model's " + std::to_string(g.meta("split.tensors.count").i) + " tensors");
     PackDir d; ThreadPool pool(threads);
-    const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
+    const std::string arch = g.meta("general.architecture").s; if (!to.empty()) check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
         std::string s = k.substr(arch.size() + 1);
         if (!v.ai.empty()) d.ints[s] = v.ai; else if (!v.s.empty()) d.texts[s] = v.s; else if (!v.af.empty()) for (size_t i = 0; i < v.af.size(); i++) d.reals[s + "." + std::to_string(i)] = v.af[i]; else if (v.af.empty() && v.as.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
@@ -156,8 +166,8 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
     for (auto& [k, name] : std::map<std::string, std::string>{{"tokenizer.ggml.model", "tokenizer"}, {"tokenizer.ggml.pre", "splitting"}, {"tokenizer.chat_template", "chat_template"}, {"general.name", "name"}}) if (g.has(k)) d.texts[name] = g.meta(k).s;
     for (const char* k : {"eos_token_id", "eot_token_id", "bos_token_id", "add_bos_token", "add_space_prefix"}) if (g.has("tokenizer.ggml." + std::string(k))) d.ints[k] = {g.meta("tokenizer.ggml." + std::string(k)).i};
     d.ints["eos"] = {d.i("eos_token_id", -1)};
-    const int layers = int(d.count("block_count") - std::clamp<int64_t>(d.i("nextn_predict_layers", 0), 0, 1 << 24)); if (layers < 1 || layers > 4096) throw std::runtime_error("unsupported number of layers");
-    d.ints["layers"] = {layers}; check_settings(d);
+    const int layers = int(d.count("block_count") - std::clamp<int64_t>(d.i("nextn_predict_layers", 0), 0, 1 << 24)); if (layers < 1 || d.i("block_count") > 4096) throw std::runtime_error("unsupported number of layers");
+    d.ints["layers"] = {layers}; if (!to.empty()) check_settings(d);
 
     File out; uint64_t pos = kPage; bool write = false;  // the first time everything only gets its place
     std::map<std::string, FmtChoice> chosen;
@@ -165,7 +175,7 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
     auto format_of = [&](const GTensor& t) {  // float matrices become bfloat16 only where that loses nothing
         auto it = chosen.find(t.name); if (it != chosen.end()) return it->second;
         auto c = choose_format(t.type, is_expert(t));
-        if (c.fmt == Fmt::BF && t.type != G_BF16) { auto v = g.read_f32(t); for (float x : v) { uint32_t u; std::memcpy(&u, &x, 4); if (u & 0xFFFF) { c.fmt = Fmt::FF; break; } } }
+        if (c.fmt == Fmt::BF && t.type != G_BF16) { if (to.empty()) c.fmt = Fmt::FF; else { auto v = g.read_f32(t); for (float x : v) { uint32_t u; std::memcpy(&u, &x, 4); if (u & 0xFFFF) { c.fmt = Fmt::FF; break; } } } }
         return chosen[t.name] = c;
     };
     auto inputs = [](const GTensor& t, Fmt f) { return f == Fmt::BF || f == Fmt::FF ? (int)t.ne[0] : (int)align_up(t.ne[0], kSuper); };
@@ -211,7 +221,7 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
             const bool by_layer = name == "per_layer_token_embd.weight";
             if (by_layer && ahead) {  // too large to be copied
                 d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
-                d.ngram_file = utf8(fs_path(paths[t.file]).filename()); continue;
+                d.ngram_file = utf8(fs_path(g.files[t.file]->path()).filename()); continue;
             }
             pos = align_up(pos, kPage);
             if (by_layer || name == "token_embd.weight") {
@@ -227,8 +237,7 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
         if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
         if (write && !progress) std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
-        const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
-        const int ne = d.i("expert_count", 0) ? d.count("expert_count") : 0, all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
+        const auto& parts = kExpertParts; const int ne = d.i("expert_count", 0) ? d.count("expert_count") : 0, all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
         for (int l = 0; l < all; l++) {
             const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
             if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
@@ -253,7 +262,8 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
             if (write && !progress) { std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout); }
         }
     };
-    place(); sums.resize(piece); const uint64_t start = kPage + align_up(piece * sizeof(Sum), kPage); size = start - kPage + align_up(pos, kPage) + save(d).size();
+    place(); if (to.empty()) return d;
+    sums.resize(piece); const uint64_t start = kPage + align_up(piece * sizeof(Sum), kPage); size = start - kPage + align_up(pos, kPage) + save(d).size();
     if (fs::exists(part)) fs::remove(part);  // from a run that was stopped
     std::error_code no; const uint64_t free = fs::space(to.has_parent_path() ? to.parent_path() : ".", no).available, need = size + size / 1000 + (1 << 20);  // a little for the drive's own books
     if (!no && free < need) throw std::runtime_error("not enough space for " + out_path + ": it needs " + gb(need) + " and " + gb(free) + " are free, so " + gb(need - free) + " are missing" + (fs::exists(to) ? " (the old one stays until the new one is complete)" : ""));
@@ -261,22 +271,31 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
     try {
         out.create(utf8(part)); out.write_at(kPart, 8, 0); pos = start; piece = 0; write = true; place();
         const std::string dir = save(d); Head h{}; std::memcpy(h.magic, kMagic, 8); h.dir = align_up(pos, kPage); h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = piece;
-        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); bool ok = out.sync();
-        out.write_at(&h, sizeof h, 0); ok = out.sync() && ok; out.close();  // the header goes last, so an interrupted run is never mistaken for a model
-        if (!ok) throw std::runtime_error("the drive could not write all of " + utf8(part));
+        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); out.sync();
+        out.write_at(&h, sizeof h, 0); out.sync(); out.close();  // the header goes last, so an interrupted run is never mistaken for a model
     } catch (...) { out.close(); fs::remove(part, no); throw; }
     fs::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + out_path + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
     if (progress) progress(1); else std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
+    return d;
 }
 
+static std::vector<Sum> read_sums(const File& f, const Head& h) {
+    if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw std::runtime_error("damaged model file: " + f.path());
+    std::vector<Sum> s(h.pieces); f.read_at(s.data(), s.size() * sizeof(Sum), kPage); return s;
+}
+uint64_t pack_mark(const File& f) {
+    const Head h = read_head(f); if (h.pieces) { const auto s = read_sums(f, h); return checksum(s.data(), s.size() * sizeof(Sum)) ^ h.dir_sum; }
+    std::vector<uint8_t> b(h.dir_bytes + 256 * kPage); f.read_at(b.data(), h.dir_bytes, h.dir);  // without checksums the directory and a look at 256 places have to do
+    for (uint64_t i = 0; i < 256; i++) f.read_at(&b[h.dir_bytes + i * kPage], kPage, f.size() / kPage * i / 256 * kPage);
+    return checksum(b.data(), b.size());
+}
 bool verify_pack(const std::string& path) {
     File f; f.open(path); const PackDir d = read_pack_dir(f); const Head h = read_head(f); uint64_t bad = 0;
     if (!d.ngram_file.empty()) { File t; t.open(utf8(fs_path(path).parent_path() / fs_path(d.ngram_file))); if (t.size() < d.ngram.off + d.ngram.rows * d.ngram.row_bytes) throw std::runtime_error(t.path() + " is not complete"); }
     if (!h.pieces) return false;
-    const auto damaged = [&] { return std::runtime_error("damaged model file: " + path); }; if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw damaged();
-    constexpr uint64_t kOne = 64 << 20; std::vector<Sum> sums(h.pieces); f.read_at(sums.data(), sums.size() * sizeof(Sum), kPage); std::vector<uint8_t> b(kOne); uint64_t last = 0;
-    for (auto& s : sums) {
-        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw damaged();
+    constexpr uint64_t kOne = 64 << 20; std::vector<uint8_t> b(kOne); uint64_t last = 0;
+    for (auto& s : read_sums(f, h)) {
+        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw std::runtime_error("damaged model file: " + path);
         Check c; for (uint64_t o = 0; o < s.bytes; o += kOne) { const uint64_t n = std::min(kOne, s.bytes - o); f.read_at(b.data(), n, s.off + o); c.add(b.data(), n); }
         last = s.off + s.bytes; if (c.sum() != s.sum) bad += s.bytes;
     }

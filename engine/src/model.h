@@ -21,11 +21,13 @@ namespace mk {
 
 struct Options {
     std::string path;
+    std::shared_ptr<const PackDir> hollow;  // instead of the path: see WeightStore
     bool draft = true;     // use the model's own look-ahead layer to guess tokens; never changes what is written
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
     int threads = 0;       // 0 = physical cores
     int io_threads = 8;
     int max_batch = 2048;    // tokens whose experts are loaded together
+    uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
 };
@@ -37,13 +39,14 @@ constexpr int kChunk = 256;  // tokens computed together inside a layer
 struct State {
     std::vector<int> tokens;  // accepted tokens
     std::vector<int> fresh;   // from the latest forward(), not yet accepted
+    std::vector<int> older_notes;  // what the older form of saved states has besides: see ChatEngine::convert()
     int64_t capacity = 0, mem_len = 0;      // attention memory, in tokens; the conversation itself may be longer
-    std::function<void()> before_eviction;  // called once before memory that saved states refer to is reused
-    std::vector<int32_t> meta;              // the owner's notes, saved along
+    std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
     virtual std::vector<char> forgotten() const { return std::vector<char>(size_t(len() - mem_len) / 4, 1); }  // by 4 tokens of the conversation: no longer in the attention memory
+    virtual int64_t choices() const { return 0; }  // blocks dropped by use, not by age: which ones depends on the passes, so reading again may drop others
     virtual KvStore::Stats* disk() { return nullptr; }
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };
@@ -66,6 +69,7 @@ public:
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).
     virtual bool guess(State&, int /*i*/, int /*token*/, Guess&) { return false; }
     virtual void stretch(State&, int64_t /*len*/, uint64_t /*seed*/) { throw std::runtime_error("not available for this model"); }  // test aid, see bench.cpp
+    WeightStore::Need need() const { const auto n = ws->need(); return {n.least + besides_, n.whole + besides_}; }  // the same for the whole budget with the present context
     int vocab_out() const { return head_.nr; }
     void best(const float* logits, int n, int most, std::vector<std::pair<float, int>>& top) const;  // the highest, best first
     void notice(int token) { if (size_t(token) / kRows < heat_.size()) heat_[token / kRows] = ++heat_clock_; }  // it is likely in this conversation
@@ -73,7 +77,7 @@ public:
     int vocab = 0;
     std::string name;
     Tokenizer tok;
-    std::unique_ptr<WeightStore> ws;
+    std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
     const Kernels& K;
@@ -130,6 +134,7 @@ protected:
     std::vector<QInput> qin_;
 
 private:
+    uint64_t besides_ = 0;  // RAM for other things than weights
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
     static constexpr int kFew = 64;
     struct Scratch { Buffer own; uint8_t* p = nullptr; size_t n = 0; };  // p, n: the memory in use, own or borrowed
