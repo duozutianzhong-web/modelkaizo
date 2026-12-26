@@ -107,6 +107,8 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     }
 }
 bool File::sync() { return FlushFileBuffers(h_); }
+void File::resize(uint64_t n) { LARGE_INTEGER z; z.QuadPart = (LONGLONG)n; if (!SetFilePointerEx(h_, z, nullptr, FILE_BEGIN) || !SetEndOfFile(h_)) fail("resize", path_); }
+bool File::lock() { OVERLAPPED o{}; o.OffsetHigh = 0x7FFFFFFF; return LockFileEx(h_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &o); }  // a byte far behind the contents
 void* big_alloc(size_t n) {
     void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!p) throw std::bad_alloc();
@@ -176,6 +178,8 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     }
 }
 bool File::sync() { return !fsync(fd_); }
+void File::resize(uint64_t n) { if (::ftruncate(fd_, (off_t)n)) fail("resize", path_); }
+bool File::lock() { return !::flock(fd_, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; }  // some network drives have no locks
 void replace_file(const std::string& from, const std::string& to) { std::filesystem::rename(fs_path(from), fs_path(to)); }
 static constexpr size_t kHuge = size_t(2) << 20;
 // Large blocks come straight from the kernel: zeroed, and only counted as used once touched.

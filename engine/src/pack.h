@@ -10,7 +10,7 @@
 
 namespace mk {
 
-struct PackMat { Fmt fmt; uint16_t lut, pad; int nr, nc, rows; uint64_t off, bytes; };  // rows = before padding; pad = added inputs
+struct PackMat { Fmt fmt; uint16_t lut, pad; int nr, nc, rows, unused; uint64_t off, bytes; };  // rows = before padding; pad = added inputs
 struct PackVec { uint64_t off, n; };                                                  // float32
 struct PackRows { uint32_t type = 0; int dim = 0; uint64_t rows = 0, off = 0, row_bytes = 0; };
 struct PackExperts { uint64_t off = 0; PackMat part[3]; };  // gate, up, down; part[i].off is relative to the expert
@@ -46,7 +46,9 @@ struct PackDir {
 
 const std::vector<std::string>& known_architectures();  // see open_model.cpp
 void check_supported(const std::string& arch);
-void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {});  // told the finished share instead of printing
+// Writes OUT.part and gives it its name at the end. If it is stopped, the next call with the same files goes on from there: what was
+// written is safe after every `save_after` bytes.
+void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {}, uint64_t save_after = 512 << 20);  // told the finished share instead of printing
 // Compares a model file with its checksums and throws if something has changed. False: it has none, being from an earlier version.
 bool verify_pack(const std::string& path);
 PackDir plan_pack(const Gguf& g);  // the directory that the model file would get; float32 matrices may turn out smaller

@@ -13,11 +13,12 @@
 
 namespace mk {
 namespace {
+static_assert(sizeof(PackMat) == 40 && sizeof(PackExperts) == 128);  // no gaps, whose contents would be random
 constexpr char kMagic[] = "MKPACK01", kPart[] = "MKPART01";  // the second while it is being written
 
 // The first page of the file. Then come the checksums and the weights, and at the end the directory. Earlier versions had no checksums
-// and wrote only the first three fields.
-struct Head { char magic[8]; uint64_t dir, dir_bytes, dir_sum, pieces; };
+// and wrote only the first three fields. The last two are for continuing: how many pieces are safe, and what they were made from.
+struct Head { char magic[8]; uint64_t dir, dir_bytes, dir_sum, pieces, done, source; };
 struct Sum { uint64_t off, bytes, sum; };  // of a piece
 
 struct Check {  // XXH64, but the last 32 bytes are filled up with zeros
@@ -105,7 +106,7 @@ static void check_places(const PackDir& d, uint64_t end) {
 }
 
 PackDir read_pack_dir(const File& f) {
-    const Head h = read_head(f); if (is(h, kPart)) throw std::runtime_error("the conversion of this model was not finished: " + f.path());
+    const Head h = read_head(f); if (is(h, kPart)) throw std::runtime_error("the conversion of this model is not finished, and the command that began it goes on with it: " + f.path());
     if (!is(h, kMagic)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
     if (h.dir > f.size() || h.dir_bytes != f.size() - h.dir) throw std::runtime_error("incomplete model file (was copying interrupted?): " + f.path());
     std::string b(h.dir_bytes <= 1 << 28 ? h.dir_bytes : 0, 0); f.read_at(b.data(), b.size(), h.dir); if (h.pieces && checksum(b.data(), b.size()) != h.dir_sum) throw std::runtime_error("damaged model file: " + f.path());
@@ -132,27 +133,19 @@ void check_supported(const std::string& arch) {
 }
 
 // Writing must not cost anybody a file: only a model file, finished or not, is replaced, and never one that is read.
-static void check_target(const std::vector<std::string>& paths, const std::string& out_path) {
+static void check_target(const std::vector<std::string>& paths, const std::string& out_path, bool empty = false) {
     namespace fs = std::filesystem; const auto to = fs_path(out_path); if (!fs::exists(to)) return;
     for (auto& p : paths) if (fs::exists(fs_path(p)) && fs::equivalent(to, fs_path(p))) throw std::runtime_error(out_path + " is one of the files to convert, so it is not overwritten: name the new file first");
-    Head h{}; if (fs::is_regular_file(to)) { File f; f.open(out_path); h = read_head(f); }
+    Head h{}; if (fs::is_regular_file(to)) { File f; f.open(out_path); if (empty && !f.size()) return; h = read_head(f); }
     if (!is(h, kMagic) && !is(h, kPart)) throw std::runtime_error(out_path + " exists and is not a model file of modelkaizo, so it is not overwritten: choose another name or delete it");
 }
 
 static std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, "%.2f GB", n / 1e9); return s; }
 
-static PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesystem::path& part, int threads, const std::function<void(double)>& progress);  // without a name nothing is read or written
-
-PackDir plan_pack(const Gguf& g) { return pack(g, {}, {}, 1, {}); }
-void write_pack(const std::vector<std::string>& named, const std::string& out_path, int threads, const std::function<void(double)>& progress) {
+void write_pack(const std::vector<std::string>& named, const std::string& out_path, int threads, const std::function<void(double)>& progress, uint64_t save_after) {
     namespace fs = std::filesystem; auto to = fs_path(out_path); if (fs::is_symlink(to) && fs::exists(to)) to = fs::canonical(to);  // the file is replaced, not the link
-    const auto part = fs_path(utf8(to) + ".part"); const auto paths = gguf_parts(named); check_target(paths, out_path); check_target(paths, utf8(part));
-    const Gguf g(paths); pack(g, to, part, threads, progress);
-}
-
-PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesystem::path& part, int threads, const std::function<void(double)>& progress) {
-    namespace fs = std::filesystem; const std::string out_path = utf8(to);
-    if (g.has("split.count") && g.meta("split.count").i > (int64_t)g.files.size()) throw std::runtime_error("the model consists of " + std::to_string(g.meta("split.count").i) + " files, but " + std::to_string(g.files.size()) + " of them were named: name the others too");
+    const auto part = fs_path(utf8(to) + ".part"); const auto paths = gguf_parts(named); check_target(paths, out_path); check_target(paths, utf8(part), true);
+    Gguf g(paths); if (g.has("split.count") && g.meta("split.count").i > (int64_t)paths.size()) throw std::runtime_error("the model consists of " + std::to_string(g.meta("split.count").i) + " files, but " + std::to_string(paths.size()) + " of them were named: name the others too");
     if (g.has("split.tensors.count") && g.meta("split.tensors.count").i != (int64_t)g.tensors.size()) throw std::runtime_error("these files do not belong together: they hold " + std::to_string(g.tensors.size()) + " of the model's " + std::to_string(g.meta("split.tensors.count").i) + " tensors");
     PackDir d; ThreadPool pool(threads);
     const std::string arch = g.meta("general.architecture").s; if (!to.empty()) check_supported(arch); d.texts["architecture"] = arch;
@@ -200,11 +193,13 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
         pool.dynamic(n, grain, [&](int a, int e) { if (failed) return; try { f(a, e); } catch (...) { std::lock_guard<std::mutex> l(m); if (!failed) bad = std::current_exception(); failed = true; } });
         if (bad) std::rethrow_exception(bad);
     };
-    uint64_t size = 0; size_t piece = 0; std::vector<Sum> sums;
+    uint64_t size = 0, saved = 0; size_t piece = 0; std::vector<Sum> sums; Head h{};
+    auto save_head = [&](const Head& x) { const bool ok = out.sync(); out.write_at(&x, sizeof x, 0); if (!out.sync() || !ok) throw std::runtime_error("the drive could not write all of " + utf8(part)); };  // it never says more than what is safe
     auto put = [&](size_t i, const void* p, uint64_t n, uint64_t off) { out.write_at(p, n, off); sums[i] = {off, n, checksum(p, n)}; };
-    auto pieces = [&](size_t n, auto&& f) {  // the next n of them, which end at pos: f(number of the first)
-        const size_t i = piece; piece += n; if (!write) return;
-        f(i); if (progress) progress(std::min(1.0, double(pos) / size));
+    auto pieces = [&](size_t n, auto&& f) {  // the next n of them, which end at pos, unless an earlier run made them: f(number of the first)
+        const size_t i = piece; piece += n; if (!write || piece <= h.done) return;
+        f(i); if (pos - saved >= save_after) { out.write_at(sums.data(), piece * sizeof(Sum), kPage); h.done = piece; save_head(h); saved = pos; }
+        if (progress) progress(std::min(1.0, double(pos) / size));
     };
     auto add_mat = [&](const std::string& name, const GTensor& t) {
         PackMat m = desc(t, (int)t.rows()); m.off = pos; d.mats[name] = m; pos += m.bytes;
@@ -260,19 +255,22 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
             if (write && !progress) { std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout); }
         }
     };
-    place(); if (to.empty()) return d;
-    sums.resize(piece); const uint64_t start = kPage + align_up(piece * sizeof(Sum), kPage); size = start - kPage + align_up(pos, kPage) + save(d).size();
-    if (fs::exists(part)) fs::remove(part);  // from a run that was stopped
-    std::error_code no; const uint64_t free = fs::space(to.has_parent_path() ? to.parent_path() : ".", no).available, need = size + size / 1000 + (1 << 20);  // a little for the drive's own books
-    if (!no && free < need) throw std::runtime_error("not enough space for " + out_path + ": it needs " + gb(need) + " and " + gb(free) + " are free, so " + gb(need - free) + " are missing" + (fs::exists(to) ? " (the old one stays until the new one is complete)" : ""));
+    place(); sums.resize(piece); const uint64_t start = kPage + align_up(piece * sizeof(Sum), kPage); size = start - kPage + align_up(pos, kPage) + save(d).size();
+    std::string from = save(d); for (auto& f : g.files) from += std::to_string(f->size()) + ' ' + std::to_string(fs::last_write_time(fs_path(f->path())).time_since_epoch().count()) + '\n';
+    for (auto& [name, t] : g.tensors) from += name + ' ' + std::to_string(t.file) + ' ' + std::to_string(t.offset) + '\n';
+    std::memcpy(h.magic, kPart, 8); h.pieces = piece; h.source = checksum(from.data(), from.size());
 
+    std::error_code no; out.open_rw(utf8(part)); if (!out.lock() || !fs::exists(part)) throw std::runtime_error("another run is writing " + out_path);
     try {
-        out.create(utf8(part)); out.write_at(kPart, 8, 0); pos = start; piece = 0; write = true; place();
-        const std::string dir = save(d); Head h{}; std::memcpy(h.magic, kMagic, 8); h.dir = align_up(pos, kPage); h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = piece;
-        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); bool ok = out.sync();
-        out.write_at(&h, sizeof h, 0); ok = out.sync() && ok; out.close();  // the header goes last, so an interrupted run is never mistaken for a model
-        if (!ok) throw std::runtime_error("the drive could not write all of " + utf8(part));
-    } catch (...) { out.close(); fs::remove(part, no); throw; }
+        if (const Head was = read_head(out); is(was, kPart) && was.source == h.source && was.pieces == h.pieces && was.done <= h.pieces) h.done = was.done;
+        const uint64_t free = fs::space(to.has_parent_path() ? to.parent_path() : ".", no).available + out.size(), need = size + size / 1000 + (1 << 20);  // a little for the drive's own books
+        if (!no && free < need) throw std::runtime_error("not enough space for " + out_path + ": it needs " + gb(need) + " and " + gb(free) + " are free, so " + gb(need - free) + " are missing" + (fs::exists(to) ? " (the old one stays until the new one is complete)" : ""));
+        if (h.done) out.read_at(sums.data(), h.done * sizeof(Sum), kPage); else out.resize(0);
+        if (h.done && !progress) std::printf("going on where an earlier run was stopped\n");
+        save_head(h); pos = saved = start; piece = 0; write = true; place();
+        const std::string dir = save(d); Head end{}; std::memcpy(end.magic, kMagic, 8); end.dir = align_up(pos, kPage); end.dir_bytes = dir.size(); end.dir_sum = checksum(dir.data(), dir.size()); end.pieces = piece;
+        out.write_at(dir.data(), dir.size(), end.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); save_head(end); out.close();  // the name of a model goes last, so an unfinished file is never mistaken for one
+    } catch (...) { out.close(); if (!h.done) fs::remove(part, no); else if (!progress) std::printf("\nwhat is done is kept in %s: the same command goes on from there\n", utf8(part).c_str()); throw; }
     fs::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + out_path + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
     if (progress) progress(1); else std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
     return d;
