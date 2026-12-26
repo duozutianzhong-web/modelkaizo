@@ -4,6 +4,7 @@ import hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, th
 import numpy as np, gguf
 from window import window
 program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); port = 18573; bad = 0; asked = []; files = {}
+sys.stdout.reconfigure(encoding='utf-8')  # what the program says is Japanese, whatever the console can show
 
 class Hub(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
