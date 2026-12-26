@@ -63,7 +63,7 @@ dialog{border:0;padding:0;width:100dvw;height:100dvh;max-width:none;max-height:n
 .user pre{margin:4px 0 0;padding:10px 12px;max-height:22em;overflow:auto;background:var(--field);border-radius:8px;font:13px/1.6 ui-monospace,"Cascadia Code",Menlo,Consolas,"Noto Sans Mono CJK JP",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .bot{overflow-wrap:anywhere}.bot a{color:var(--key);text-underline-offset:3px}
 .bot p{margin:0 0 .95em}.bot h1,.bot h2,.bot h3,.bot h4{line-height:1.45;margin:1.6em 0 .55em;font-weight:700;display:block;letter-spacing:0}.bot h1{font-size:1.35em}.bot h2{font-size:1.2em}.bot h3{font-size:1.07em}.bot h4{font-size:1em}
-.body>:first-child{margin-top:0}.body>:last-child{margin-bottom:0}.body{min-height:1.8em}
+.body>:first-child,.part:first-child>:first-child{margin-top:0}.body>:last-child,.part:last-child>:last-child{margin-bottom:0}.past{content-visibility:auto;overflow-clip-margin:6px}.body{min-height:1.8em}
 .bot ul,.bot ol{padding-left:1.7em;margin:0 0 .95em}.bot li{margin:.2em 0}.bot li>ul,.bot li>ol{margin:0}.bot li::marker{color:var(--soft)}
 .bot hr{border:0;border-top:1px solid var(--line);margin:1.7em 0}
 .bot code{background:var(--code);border-radius:4px;padding:.12em .35em;font:.9em/1.5 ui-monospace,"Cascadia Code",Menlo,Consolas,"Noto Sans Mono CJK JP",monospace}
@@ -210,16 +210,21 @@ function blocks(box,src){const L=src.split("\n");let i=0;const cells=r=>r.trim()
   if(/^\s*([-*+]|\d+[.)]) /.test(l)){const stack=[];while(i<L.length&&(m=L[i].match(/^(\s*)([-*+]|\d+[.)]) (.*)/))){const d=m[1].length;while(stack.length&&stack.at(-1).d>d)stack.pop();if(!stack.length||stack.at(-1).d<d){const u=el(/\d/.test(m[2])?"ol":"ul");if(/\d/.test(m[2]))u.start=parseInt(m[2]);(stack.length?stack.at(-1).u.lastElementChild:box).append(u);stack.push({d,u})}const li=el("li");let s=m[3];i++;while(i<L.length&&/^\s+\S/.test(L[i])&&!special(L[i]))s+="\n"+L[i++].trim();inline(li,s);stack.at(-1).u.append(li)}continue}
   const s=[l];i++;while(i<L.length&&L[i].trim()&&!special(L[i]))s.push(L[i++]);const p=el("p");inline(p,s.join("\n"));p.style.whiteSpace="pre-wrap";box.append(p)}}
 // Text that is still being written. An empty line outside a code block ends every block, so what stands before the last one is final and
-// is not touched again; a code block that is still open only gets the new letters.
+// is not touched again; a code block that is still open only gets the new letters. Of what is final the browser passes over the parts out of
+// sight, so that a long answer costs little more than a short one. No part begins with a list or a heading, as their margin above would not
+// collapse there.
 class Growing{
- constructor(box){this.box=box;this.src="";this.done=0;this.kept=0;this.code=null}
+ constructor(box){this.box=box;this.src="";this.done=0;this.part=null;this.code=null}
  set(src){const box=this.box,c=this.code;if(src==this.src)return;
   if(c){const from=src.lastIndexOf("\n",this.src.length-1)+1;if(!src.slice(from).split("\n").some(l=>l.trim().startsWith(c.fence))){c.text.appendData(src.slice(this.src.length));this.src=src;return}}
   let end=this.done,fence="";for(let p=this.done,e;(e=src.indexOf("\n",p))>=0;p=e+1){const l=src.slice(p,e).trim();if(fence){if(l.startsWith(fence))fence=""}else{const m=l.match(/^(```+|~~~+)/);if(m)fence=m[1];else if(!l)end=e+1}}
-  while(box.childNodes.length>this.kept)box.lastChild.remove();
-  if(end>this.done){blocks(box,src.slice(this.done,end));this.done=end;this.kept=box.childNodes.length}
+  while(box.lastChild!=this.part)box.lastChild.remove();
+  const more=src.slice(this.done,end);this.done=end;if(more.trim()){const p=this.part;if(!p||p.children.length>20&&!/^\s*([-*+#]|\d+[.)])/.test(more)){box.append(this.part=el("div","part"));
+    if(p){p.style.containIntrinsicSize=`auto ${p.getBoundingClientRect().height+parseFloat(getComputedStyle(p.lastChild).marginBottom)}px`;p.classList.add("past")}}
+   blocks(this.part,more)}
   blocks(box,src.slice(end));this.src=src;this.code=null;
   if(fence){const n=box.lastChild.querySelector("pre code");this.code={fence,text:n.firstChild||n.appendChild(new Text(""))}}}
+ end(){for(const p of this.box.querySelectorAll(".past"))p.className="part"}
 }
 
 // --- Scrolling: follows the newest text until the reader scrolls away
@@ -369,7 +374,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
    for(;;){clearTimeout(quiet);quiet=setTimeout(()=>rd.cancel(),45e3);const{done,value}=await rd.read();heard=Date.now();if(done)break;buf+=dec.decode(value,{stream:true});let k;while(!fin&&(k=buf.indexOf("\n\n"))>=0){hear(JSON.parse(buf.slice(6,k)));buf=buf.slice(k+2)}if(fin)break}}catch{}finally{clearTimeout(quiet)}
   if(stop.signal.aborted||(left()&&!ask))return;if(fin)break;
   if(!left()&&tries)doing(halting?"止めています":"つなぎ直しています",tries>3?"つながりしだい、続きを表示します":"");await pause(Math.min(5000,300*2**tries++));if(stop.signal.aborted||(left()&&!ask))return}
- tab.set("sending","");if(left())return;ask=null;if(fin.type=="none")return opening||openChat(chat);paint();w.remove();const mine=turn;
+ tab.set("sending","");if(left())return;ask=null;if(fin.type=="none")return opening||openChat(chat);paint();g.end();w.remove();const mine=turn;
  if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more,hurried:fin.hurried,thoughts:fin.thoughts,thought_seconds:fin.thought_seconds});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
  else if(fin.type=="error"){if(!m.text&&!m.think)v.e.remove();else named(v.body,m.text);box.append(fin.refused?trouble("エラー: "+fin.message,"質問を入力欄に戻す",back):trouble("エラー: "+fin.message,"もう一度答えてもらう",()=>send("",true)));$("say").textContent="エラー: "+fin.message}
  line=null;info.pace="";working(false);keep();awaited.delete(chat);remember();
