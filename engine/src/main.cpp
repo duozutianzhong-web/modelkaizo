@@ -18,6 +18,7 @@
 #include "hub.h"
 #include "model.h"
 #include "pack.h"
+#include "places.h"
 #include "platform.h"
 #include "server.h"
 #include "start.h"
@@ -57,6 +58,8 @@ void report(Model& m, State* st, const char* what, int n, double s, double cpu) 
 
 int main(int argc, char** argv) try {
     start_program(); const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
+    if (!a.s("data").empty()) places::data(a.s("data"));
+    const bool named = !a.s("dir").empty();  // whoever starts it says where the conversations are
     if (cmd == "pack") {
         if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN.gguf\nOf a model split as NAME-00001-of-00003.gguf one file is enough: the others are found next to it.");
         Working working; double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
@@ -73,17 +76,20 @@ int main(int argc, char** argv) try {
     }
     if (guided) {  // the options of `serve`; the model is asked for and remembered
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
-        a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
+        a.opt["dir"] = chats_to_open(a.pos[0], a.opt); if (!places::inside(a.s("dir"))) std::printf("会話の場所    %s\n", a.s("dir").c_str());
     }
-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--update off] [--shared]: for people who come through a relay, none of whom is at home here
-        Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel(relay_key(), Door::clock());
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--data FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--update off] [--shared]: for people who come through a relay, none of whom is at home here
+        if (a.s("dir").empty()) { a.opt["dir"] = places::chats(a.pos.at(0), true); std::printf("会話の場所: %s\n", a.s("dir").c_str()); }
+        Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel([] { std::error_code ec; return std::filesystem::exists(fs_path(Door::profile()) / "relay", ec) ? std::optional(relay_key()) : std::nullopt; });
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::string sight = a.s("vision"); if (sight.empty()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
         if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
-        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
-        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats"));
-        const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir", "chats")) / n); };
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir"));
+        std::thread([at = utf8(std::filesystem::absolute(fs_path(o.path)).parent_path())] { for (;;) { places::clean_models(at); places::clean_data(); std::this_thread::sleep_for(std::chrono::hours(24)); } }).detach();  // only now, as whoever still chooses a model may go on with what is there
+        std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
+        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
+        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir"));
+        const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         if (door.own()) chat.open_notes(*door.own());
         serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
@@ -95,11 +101,12 @@ int main(int argc, char** argv) try {
         std::printf("前からある会話を引き継ぐブラウザで、次のリンクを開いてください。1時間以内に1回だけ使えます。人に見せないでください。\n%s%s%s%s\n", at.c_str(), has ? "&" : "", code.c_str(), us.c_str()); return 0;
     }
     if (cmd == "plain") {  // OUT_FOLDER [KEY] [--dir FOLDER]: all conversations of one person as they were before they were encrypted. KEY: what the page saves, the file or its text; without it, who runs this
-        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo plain OUT_FOLDER [KEY_FILE] [--dir chats]");
+        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo plain OUT_FOLDER [KEY_FILE] [--dir FOLDER]");
         Secret who; if (a.pos.size() > 1) { if (!saved_secret(a.pos[1], who)) throw std::runtime_error("指定されたファイルや文字に、会話の鍵がありません"); }
         else if (!std::filesystem::exists(fs_path(Door::profile()) / "secret")) throw std::runtime_error("このPCに会話の鍵がありません。画面の「鍵を保存」でできたファイルを、フォルダの後ろに書いてください");
         else who = *Door(Door::profile(), true).own();
-        const auto r = ChatEngine::copy_plain(a.s("dir", "chats"), who, a.pos[0]); std::string left; for (auto& x : r.unread) left += (left.empty() ? "" : "、") + x;
+        if (!named) { const auto o = places::settings(); const auto m = o.find("model"), d = o.find("dir"); a.opt["dir"] = d != o.end() ? d->second : places::chats(m == o.end() ? "" : m->second, true); }
+        const auto r = ChatEngine::copy_plain(a.s("dir"), who, a.pos[0]); std::string left; for (auto& x : r.unread) left += (left.empty() ? "" : "、") + x;
         std::printf("会話%d件を暗号のない形で書き出しました: %s。%s%s\n", r.chats, a.pos[0].c_str(), left.empty() ? "読めなかったものはありません。" : "読めなかったもの: ", left.c_str()); return r.unread.empty() ? 0 : 1;
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
@@ -124,7 +131,7 @@ int main(int argc, char** argv) try {
         if (dec.stats.guessed) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs, cpu); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
     if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1]: undoing, resuming and dropping old blocks must not change what comes next
-        Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
+        Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir"); if (!named) throw std::runtime_error("--dir FOLDER is missing"); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
         auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
         auto check = [&](const char* what, bool ok) { std::printf("%-58s %s\n", what, ok ? "ok" : "FAILED"); std::fflush(stdout); fails += !ok; };
         auto diff = [&] { double e = 0; for (int i = 0; i < m.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
@@ -168,7 +175,7 @@ int main(int argc, char** argv) try {
     if (cmd == "bench") {  // MODEL --ids FILE --dir DIR [--sizes 8192,100000,...]: cost per token as the conversation grows
         Options o = options(a); if (a.s("ctx").empty()) o.context = 1048576;
         std::vector<int64_t> sizes; std::string z = a.s("sizes", "8192,100000,500000,1040000,1500000"); for (size_t p = 0; p < z.size();) { size_t e = z.find(',', p); if (e == std::string::npos) e = z.size(); sizes.push_back(std::atoll(z.substr(p, e - p).c_str())); p = e + 1; }
-        auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
+        auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), named ? a.s("dir") : places::temp(), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
     }
     if (cmd == "verify") {  // MODEL: whether it is still as it was written, for example after copying it
         if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo verify MODEL.mkp");

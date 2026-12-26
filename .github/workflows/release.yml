@@ -1,13 +1,10 @@
-# Runs only when a tag such as v1.2.3 is pushed: builds and tests the program and puts the archives into a draft release, with the changes
-# from web/changes.json as its text, after the archive for Windows has been opened there as a person does it. Publishing the draft, by hand,
-# makes them the ones that start.bat and start.sh download, and that programs which run already offer as an update.
-# Started by hand with a version it does the same without a tag: GitHub makes the tag when the draft is published. Without a version it is a
-# rehearsal: the program knows no version, and the draft has the name try-NUMBER, which no program takes for a release. Remove it afterwards.
-# Visitors do not see drafts.
+# Started by hand with a version such as 1.2.3: builds and tests the program and puts the archives into a draft release, with the changes from
+# web/changes.json as its text, after the archive for Windows has been opened there as a person does it. Publishing the draft, by hand, makes
+# the tag, and makes them the ones that start.bat and start.sh download, and that programs which run already offer as an update. Hence no
+# start by a tag: it would build everything again after that. Without a version it is a rehearsal: the program knows no version, and the
+# draft has the name try-NUMBER, which no program takes for a release. Remove it afterwards. Visitors do not see drafts.
 name: release
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       version: { description: 'such as 1.2.3; empty: rehearsal', default: '' }
@@ -15,7 +12,7 @@ on:
 permissions:
   contents: read
 env:
-  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version && format('v{0}', inputs.version) || '' }}
+  TAG: ${{ inputs.version && format('v{0}', inputs.version) || '' }}
   COMMIT: ${{ inputs.commit || github.sha }}
 jobs:
   notes:  # first, so that a forgotten entry is told at once

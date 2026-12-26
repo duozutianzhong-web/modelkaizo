@@ -7,6 +7,7 @@
 #include <numeric>
 #include <random>
 
+#include "fixed.h"
 #include "layer.h"
 #include "record.h"
 
@@ -51,33 +52,24 @@ struct Measure {
         }
     }
     // Every expert of a finished layer on the test: layer, expert, its words, those of the test, today's error and ours.
-    void judge(const std::string& folder, int layer) {
+    void judge(const std::string& folder, int layer, const Kinds& kinds) {
         const Routed z = routed(from, test, layer, first, tests, pool), x = routed(from, cal, layer, 0, cals, pool); const int D = z.dim, F = 512; File f; f.open(layer_file(folder, layer)); from.whole(layer);
         for (int e = 0; e < 256; e++) {
             Mat in, y[3]; for (int t : z.by[e]) in.insert(in.end(), &z.x[size_t(t) * D], &z.x[size_t(t) * D] + D);
             for (int s = 0; s < 3; s++) {
-                Mat w[3]; for (int k = 0; k < 3; k++) { const std::string n = "blk." + std::to_string(layer) + "." + kExpertParts[k] + ".weight"; const int rows = k < 2 ? F : D; w[k] = !s ? from.rows(n, 0, rows, e) : s < 2 ? today.rows(n, 0, rows, e) : decode(kExpertKinds[k], ring_table(kExpertKinds[k]), read_part(f, layer, e, k), rows, k < 2 ? D : F); }
+                Mat w[3]; for (int k = 0; k < 3; k++) { const std::string n = "blk." + std::to_string(layer) + "." + kExpertParts[k] + ".weight"; const int rows = k < 2 ? F : D; w[k] = !s ? from.rows(n, 0, rows, e) : s < 2 ? today.rows(n, 0, rows, e) : decode(kinds[k], ring_table(kinds[k]), read_part(f, kinds, layer, e, k), rows, k < 2 ? D : F); }
                 y[s] = times(w[2], F, middle(w[0], w[1], in));
             }
             double all = 1e-30, d[2] = {}; for (size_t i = 0; i < y[0].size(); i++) { all += y[0][i] * y[0][i]; for (int s = 0; s < 2; s++) d[s] += (y[s + 1][i] - y[0][i]) * (y[s + 1][i] - y[0][i]); }
             std::printf("%d %d %zu %zu %.6f %.6f\n", layer, e, x.by[e].size(), z.by[e].size(), d[0] / all, d[1] / all);
         }
     }
-    void fixed() {
-        struct One { const char *name, *in; int nc; }; std::string last; Mat H, Ht;
-        for (const One& o : {One{"blk.20.attn_qkv_gate", "blk.20.attn_qkv_gate", 2048}, {"blk.20.ssm_beta_alpha", "blk.20.attn_qkv_gate", 2048}, {"blk.20.ssm_out", "blk.20.ssm_out", 4096}, {"blk.20.hc_attn_down_inject", "blk.20.hc_attn_down_inject", 8192}, {"blk.20.hc_attn_up", "blk.20.hc_attn_up", 256},
-                 {"blk.19.attn_q", "blk.19.attn_q", 2048}, {"blk.19.attn_k", "blk.19.attn_q", 2048}, {"blk.19.attn_v", "blk.19.attn_q", 2048}, {"blk.19.attn_output", "blk.19.attn_output", 4096},
-                 {"blk.20.ffn_gate_shexp", "blk.20.ffn_gate_inp", 2048}, {"blk.20.ffn_up_shexp", "blk.20.ffn_gate_inp", 2048}, {"blk.20.ffn_down_shexp", "", 512}, {"output", "output", 2048}}) {
-            const std::string W = ".weight", n = o.name + W; const int rows = std::min(today.dir.mats.at(n).rows, 8192);
-            if (last != o.in) {
-                last = o.in; H = Ht = {}; const std::string b = "blk.20.ffn_"; Mat g, u; if (last.empty()) { g = from.rows(b + "gate_shexp.weight", 0, 512); u = from.rows(b + "up_shexp.weight", 0, 512); }
-                auto add = [&](const std::string& f, int a, int n, Mat& to) { for (int p = a; p < a + n; p++) { const Mat x = last.empty() ? middle(g, u, recorded(f, b + "gate_inp.weight", 2048, 1, p)) : recorded(f, last + W, o.nc, 1, p); add_moments(x.data(), x.size() / o.nc, o.nc, 1, to, pool); } };
-                add(cal, 0, cals, H); add(test, first, tests, Ht);
-            }
-            matrix(o.name, from.rows(n, 0, rows), today.rows(n, 0, rows), o.nc, H, Ht);
-        }
-    }
 };
+Kinds kinds_of(const std::string& s) {  // such as 334: bits of gate, up and down
+    Kinds k; if (s.size() != 3 || s[0] != s[1]) throw std::runtime_error("kinds are three digits, the first two the same");
+    for (int i = 0; i < 3; i++) { if (s[i] < '2' || s[i] > '4') throw std::runtime_error("kinds have 2 to 4 bits"); k[i] = kFmts[s[i] - '2']; }
+    return k;
+}
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -94,12 +86,25 @@ int main(int argc, char** argv) try {
     if (cmd == "record" && a.size() > 7) {  // MODEL TEXT FOLDER PASSAGES SECONDS NAME...: goes on where it was stopped
         record(a[2], a[3], a[4], {a.begin() + 7, a.end()}, std::atoi(a[5].c_str()), std::atof(a[6].c_str()), 9.5); return 0;
     }
-    if (cmd == "make" && a.size() > 7) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT LAYER...: goes on where it was stopped
-        ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]); for (size_t i = 7; i < a.size(); i++) { make_layer(o, t, a[4], std::atoi(a[5].c_str()), a[6], std::atoi(a[i].c_str()), pool); o.clear(); }
+    if (cmd == "make" && a.size() > 8) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT KINDS LAYER...: goes on where it was stopped
+        ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]); for (size_t i = 8; i < a.size(); i++) { make_layer(o, t, a[4], std::atoi(a[5].c_str()), a[6], std::atoi(a[i].c_str()), kinds_of(a[7]), pool); o.clear(); }
         return 0;
     }
-    if (cmd == "judge" && a.size() > 9) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST PASSAGES OUT LAYER...
-        Measure m{Today(a[2]), Original(a[3]), ThreadPool(4), a[4], a[6], std::atoi(a[5].c_str()), std::atoi(a[7].c_str()), 0, 0, 0}; for (size_t i = 9; i < a.size(); i++) m.judge(a[8], std::atoi(a[i].c_str()));
+    if (cmd == "judge" && a.size() > 10) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST PASSAGES OUT KINDS LAYER...
+        Measure m{Today(a[2]), Original(a[3]), ThreadPool(4), a[4], a[6], std::atoi(a[5].c_str()), std::atoi(a[7].c_str()), 0, 0, 0}; for (size_t i = 10; i < a.size(); i++) m.judge(a[8], std::atoi(a[i].c_str()), kinds_of(a[9]));
+        return 0;
+    }
+    if (cmd == "gather" && a.size() == 5) {  // MODEL FOLDER_OF_THE_ORIGINAL FOLDER: turns what `record` left there into moments; `record` can then go on
+        ThreadPool pool(physical_cores()); Original o(a[3]); gather(o, Today(a[2]), a[4], pool); return 0;
+    }
+    if (cmd == "fixed" && a.size() > 6) {  // MODEL FOLDER_OF_THE_ORIGINAL MOMENTS OUT NAME:BITS...: matrices that are not experts, in 2 to 4 bits
+        ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]);
+        for (size_t i = 6; i < a.size(); i++) { const size_t c = a[i].find(':'); const int bits = c == std::string::npos ? 0 : std::atoi(a[i].c_str() + c + 1); if (bits < 2 || bits > 4) throw std::runtime_error("bits are 2 to 4: " + a[i]); make_fixed(o, t, a[4], a[5], a[i].substr(0, c), kFmts[bits - 2], pool); }
+        return 0;
+    }
+    if (cmd == "distance" && a.size() > 6) {  // MODEL FOLDER_OF_THE_ORIGINAL MOMENTS_OF_OTHER_WORDS OUT NAME...: bits, today's error, ours, MB saved
+        ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]);
+        for (size_t i = 6; i < a.size(); i++) { const Distance d = distance(o, t, a[4], a[5], a[i], pool); std::printf("%-36s R%d %.6f %.6f %.3f\n", a[i].c_str(), ring_planes(d.fmt) + 2, d.today, d.ours, (double(d.before) - double(d.after)) / 1e6); std::fflush(stdout); }
         return 0;
     }
     if (cmd == "table") {  // trains the tables and says how good they are, rounding included
@@ -110,10 +115,10 @@ int main(int argc, char** argv) try {
         }
         return 0;
     }
-    if (cmd == "measure" && a.size() > 11) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST FIRST PASSAGES PRIOR DAMP fixed|LAYER...
+    if (cmd == "measure" && a.size() > 11) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST FIRST PASSAGES PRIOR DAMP LAYER...
         Measure m{Today(a[2]), Original(a[3]), ThreadPool(4), a[4], a[6], std::atoi(a[5].c_str()), std::atoi(a[8].c_str()), std::atoi(a[7].c_str()), (float)std::atof(a[9].c_str()), (float)std::atof(a[10].c_str())};
-        for (size_t i = 11; i < a.size(); i++) if (a[i] == "fixed") m.fixed(); else m.experts(std::atoi(a[i].c_str()));
+        for (size_t i = 11; i < a.size(); i++) m.experts(std::atoi(a[i].c_str()));
         return 0;
     }
-    std::fprintf(stderr, "commands: check, record, table, make, judge, measure\n"); return 2;
+    std::fprintf(stderr, "commands: check, record, gather, table, make, fixed, judge, distance, measure\n"); return 2;
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }

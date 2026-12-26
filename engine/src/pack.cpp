@@ -173,7 +173,7 @@ void pack_rows(const PackTake& k, const uint8_t* raw, int rows, uint8_t* dst) {
     for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st, is_expert(t));
 }
 
-static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& fits16, bool to_run) {
+static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& fits16, bool to_run, const OwnExperts& own = {}) {
     if (g.has("split.count") && g.meta("split.count").i > (int64_t)g.from.size()) throw std::runtime_error("the model consists of " + std::to_string(g.meta("split.count").i) + " files, but " + std::to_string(g.from.size()) + " of them were named: name the others too");
     if (g.has("split.tensors.count") && g.meta("split.tensors.count").i != (int64_t)g.tensors.size() - g.extra) throw std::runtime_error("these files do not belong together: they hold " + std::to_string(g.tensors.size()) + " of the model's " + std::to_string(g.meta("split.tensors.count").i) + " tensors");
     PackPlan plan; PackLayout& L = plan.layout; PackDir& d = L.dir;
@@ -220,20 +220,21 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
     for (int l = 0; l < all; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
         if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
-        const GTensor* t[3]; int rows[3]; PackMat m[3];
+        const GTensor* t[3]; int rows[3]; PackMat m[3]; bool ours[3];
         for (int p = 0; p < 3; p++) {
             const bool none = !p && !both && !g.find(b + parts[0] + ".weight");  // experts without a gate: a table without rows
             t[p] = both && p < 2 ? both : &g.get(b + parts[none ? 1 : p] + ".weight"); if (t[p]->ne.size() != 3 || t[p]->ne[2] != (uint64_t)ne || (t[p] == both && t[p]->ne[1] % 2)) throw std::runtime_error("unexpected shape of " + t[p]->name);
-            rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1); m[p] = desc(*t[p], rows[p]);
+            rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1); const auto o = own.layers.find(l); ours[p] = o != own.layers.end() && o->second.part[p].nc; m[p] = ours[p] ? o->second.part[p] : desc(*t[p], rows[p]);
         }
         L.experts(l, ne, m); const auto& E = d.experts[l];
-        for (int x = 0; x < ne; x++) for (int p = 0; p < 3; p++) plan.takes.push_back({t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), (uint64_t)rows[p], E.part[p], E.off + uint64_t(x) * d.expert_size(l) + E.part[p].off, false, l});
+        for (int x = 0; x < ne; x++) for (int p = 0; p < 3; p++) if (!ours[p]) plan.takes.push_back({t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), (uint64_t)rows[p], E.part[p], E.off + uint64_t(x) * d.expert_size(l) + E.part[p].off, false, l});
     }
+    if (!own.tables.empty()) L.vec("ring.tables", own.tables.size());
     return plan;
 }
 PackDir plan_pack(const Gguf& g) { return plan(g, [](const GTensor&) { return false; }, false).layout.dir; }
-PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fits16) {
-    PackPlan p = plan(g, fits16, true); const uint64_t more = p.layout.settle(); for (auto& k : p.takes) k.off += more; return p;
+PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fits16, const OwnExperts& own) {
+    PackPlan p = plan(g, fits16, true, own); const uint64_t more = p.layout.settle(); for (auto& k : p.takes) k.off += more; return p;
 }
 
 // The end of the work: directory, checksums, and once all of that is on the disk the header, so an interrupted run is never mistaken for a model.

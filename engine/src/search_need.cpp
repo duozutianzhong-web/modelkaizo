@@ -88,7 +88,7 @@ void SearchNeed::learn(const std::string& file, const std::string& work) {
     for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += 1.5 * (x <= c); for (double x : no) bad += x > c; bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
     limit_ = at; known_ = true; able_ = best < 3;
     if (std::getenv("MK_DEBUG_SEARCH")) { std::fprintf(stderr, "weights"); for (double x : weight_) std::fprintf(stderr, " %.3f", x); std::fprintf(stderr, ", limit %.2f, cost of mistakes %.1f\n", limit_, best); }
-    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); std::ofstream(fs_path(file)) << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"able", able_}}).dump();
+    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); { std::ofstream f(fs_path(file + ".tmp")); f << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"able", able_}}).dump(); if (!f.flush()) return; } replace_file(file + ".tmp", file);
 }
 
 }  // namespace mk

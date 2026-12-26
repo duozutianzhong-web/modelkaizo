@@ -23,6 +23,10 @@ int main() {
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
 
+    const char* const before = "東京 人口 胡蝶しのぶ 鬼滅の刃 性格 Goku";
+    for (const char* q : {"大阪の人口は現在何人？", "大阪は？", "冨岡義勇は？", "What about Osaka?", "もう一度、大阪を調べて"}) check(std::to_string(asks_anew(q, before)), "1", std::string("asks about something else: ") + q);
+    for (const char* q : {"もっと詳しく", "もう一度調べて", "もう一度検索して", "詳細を説明して", "胡蝶しのぶの家族は？", "この4人で物語を書いて", "4人の物語を書いて", "その人の身長は？", "Tell me more", "Search again", "How tall is he?", "More about Goku", ""}) check(std::to_string(asks_anew(q, before)), "0", std::string("about the same: ") + q);
+
     const std::pair<const char*, const char*> pages[] = {{"https://example.com/page の価格は？", "https://example.com/page"}, {"https://example.com/pageを要約して", "https://example.com/page"}, {"見て(https://a.example/x)。", "https://a.example/x"}, {"Read https://a.example/x_(y).", "https://a.example/x_(y)"}, {"https://a.example/ と https://a.example/", "https://a.example/"},
         {"https://a.example/ と https://b.example/", ""}, {"https://ja.example/wiki/鬼滅の刃 を要約", ""}, {"http://localhost:8080/x が動かない", ""}, {"http://192.168.0.1/ を開く", ""}, {"fetch(\"https://a.example/x\")", ""}, {"https://user:pw@a.example/", ""}, {"httpとは", ""}, {"https://", ""}};
     for (auto& [q, page] : pages) check(address(q), page, std::string("address: ") + q);
@@ -36,6 +40,7 @@ int main() {
         {"a line that lacks what the goal says gets it", four, "鬼滅の刃 胡蝶しのぶ、冨岡義勇、竈門炭治郎、不死川実弥 公式設定", {"胡蝶しのぶ", "冨岡義勇 水柱", "竈門炭治郎 公式設定", "不死川実弥"}, "鬼滅の刃 公式設定 胡蝶しのぶ; 鬼滅の刃 公式設定 冨岡義勇 水柱; 竈門炭治郎 公式設定; 鬼滅の刃 公式設定 不死川実弥", ""},
         {"whom the model did not name gets nothing", four, "登場人物の設定", {"胡蝶しのぶ 設定", "Giyu Tomioka personality", "竈門炭治郎と不死川実弥 口調"}, "胡蝶しのぶ 設定; ; 竈門炭治郎 口調; 不死川実弥 口調", "Giyu Tomioka personality"},
         {"lines without a name are his whom the goal names", four, "冨岡義勇の性格", {"鬼滅の刃 水柱 口調"}, "; 冨岡義勇の性格|鬼滅の刃 水柱 口調; ; ", ""},
+        {"a line about several says nothing twice", work, "登場人物の設定", {"葬送のフリーレン フェルン 性格 口調 葬送のフリーレン シュタルク 性格 口調 葬送のフリーレン 性格"}, "; フェルン 葬送のフリーレン 性格 口調; シュタルク 葬送のフリーレン 性格 口調", ""},
         {"nobody is named", four, "Demon Slayer", {"Shinobu Kocho"}, "; ; ; ", "Shinobu Kocho"},
         {"names in Latin letters", "Compare Java, JavaScript and Rust", "Java, JavaScript and Rust speed", {"JavaScript speed", "java speed"}, "java speed; JavaScript speed; Rust speed", ""}}) {
         const Shares s = share_out(listed(c.question), c.goal, c.lines); std::string is; for (size_t i = 0; i < s.of.size(); i++) is += (i ? "; " : "") + join(s.of[i]); check(is, c.of, c.what); check(join(s.rest), c.rest, "  and the rest");

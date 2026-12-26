@@ -37,7 +37,7 @@ const guest = person(), reached = async r => !(r.status == 404 && await r.text()
   const ways = path.startsWith("/api/sealed") ? [() => plain(c.site + path, { method: "POST", headers: { cookie, origin: c.site }, body: "x" })] : path.startsWith("/api/") ? ["GET", "POST", "DELETE"].map(method => () => guest.go(path, { method, body: method == "POST" ? "{}" : undefined })) : [() => plain(c.site + path, { headers: { cookie } })];
   let there = false; for (const w of ways) there ||= await reached(await w()); if (!there) lost.push(path);
 }
-ok(["/monitor", "/changes.json", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
+ok(["/monitor", "/changes.json", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/place", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
 
 ok((await guest.go("/api/notes")).status == 403 && (await guest.post("/api/notes", { path: "/tmp" })).status == 403 && (await guest.post("/api/notes/save", { title: "x", text: "y" })).status == 403, "but nobody comes to the vault");
 

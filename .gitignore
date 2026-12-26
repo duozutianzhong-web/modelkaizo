@@ -7,6 +7,10 @@ node_modules/
 __pycache__/
 /settings.txt
 /models/
+/chats/
+/temp/
+/updates/
+/downloads.json
 /modelkaizo
 /modelkaizo.exe
 /updates/

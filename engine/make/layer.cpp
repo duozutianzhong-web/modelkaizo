@@ -20,8 +20,8 @@ using Mat = std::vector<float>;
 constexpr int kDim = 2048, kFf = 512, kExperts = 256;
 int rows_of(int part) { return part < 2 ? kFf : kDim; }
 int inputs_of(int part) { return part < 2 ? kDim : kFf; }
-uint64_t bytes_of(int part) { return qmat_bytes(kExpertKinds[part], rows_of(part), inputs_of(part)); }
-uint64_t place(int expert, int part) { uint64_t all = 0, before = 0; for (int k = 0; k < 3; k++) { const uint64_t n = sizeof(GroupHead) + bytes_of(k); if (k < part) before += n; all += n; } return all * expert + before; }
+uint64_t bytes_of(const Kinds& kinds, int part) { return qmat_bytes(kinds[part], rows_of(part), inputs_of(part)); }
+uint64_t place(const Kinds& kinds, int expert, int part) { uint64_t all = 0, before = 0; for (int k = 0; k < 3; k++) { const uint64_t n = sizeof(GroupHead) + bytes_of(kinds, k); if (k < part) before += n; all += n; } return all * expert + before; }
 RingTable ring(std::initializer_list<int> v, float step) { RingTable t; std::copy(v.begin(), v.end(), t.value); for (int i = 0; i < 16; i++) t.step[i] = step * std::exp2(float(i - 8) / 8); return t; }
 
 // How far the words seen are trusted. prior: how many tokens the average input of the layer counts for besides the expert's own; damp: see factor().
@@ -72,10 +72,10 @@ GroupHead group_head(const std::string& name, int expert, Fmt f, int rows, int n
     if (name.size() >= sizeof h.name || g.size() != qmat_bytes(f, rows, nc)) throw std::runtime_error("cannot store " + name);
     std::memcpy(h.name, name.data(), name.size()); return h;
 }
-std::vector<uint8_t> read_part(const File& f, int layer, int expert, int part) {
-    const uint64_t at = place(expert, part), n = bytes_of(part); if (f.size() < at + sizeof(GroupHead) + n) return {};
+std::vector<uint8_t> read_part(const File& f, const Kinds& kinds, int layer, int expert, int part) {
+    const uint64_t at = place(kinds, expert, part), n = bytes_of(kinds, part); if (f.size() < at + sizeof(GroupHead) + n) return {};
     GroupHead h; f.read_at(&h, sizeof h, at); std::vector<uint8_t> g(n); f.read_at(g.data(), n, at + sizeof h);
-    const GroupHead want = group_head("blk." + std::to_string(layer) + "." + kExpertParts[part], expert, kExpertKinds[part], rows_of(part), inputs_of(part), g); return std::memcmp(&h, &want, sizeof h) ? std::vector<uint8_t>() : g;
+    const GroupHead want = group_head("blk." + std::to_string(layer) + "." + kExpertParts[part], expert, kinds[part], rows_of(part), inputs_of(part), g); return std::memcmp(&h, &want, sizeof h) ? std::vector<uint8_t>() : g;
 }
 std::string layer_file(const std::string& folder, int layer) { return folder + "/layer-" + std::to_string(layer) + ".groups"; }
 
@@ -91,10 +91,10 @@ Mat middle(const Mat& gate, const Mat& up, const Mat& x, int dim, ThreadPool& po
     return g;
 }
 
-void make_layer(Original& from, const Today& today, const std::string& inputs, int passages, const std::string& folder, int layer, ThreadPool& pool) {
+void make_layer(Original& from, const Today& today, const std::string& inputs, int passages, const std::string& folder, int layer, const Kinds& kinds, ThreadPool& pool) {
     const std::string to = layer_file(folder, layer), part = to + ".part", notes = folder + "/layer-" + std::to_string(layer) + ".notes"; if (fs::exists(fs_path(to))) return;
     const double t0 = now_s(); fs::create_directories(fs_path(folder)); from.whole(layer); const double t1 = now_s(); File out; out.open_rw(part);
-    std::vector<int> todo; for (int e = 0; e < kExperts; e++) { bool there = true; for (int k = 0; k < 3; k++) there = there && !read_part(out, layer, e, k).empty(); if (!there) todo.push_back(e); }
+    std::vector<int> todo; for (int e = 0; e < kExperts; e++) { bool there = true; for (int k = 0; k < 3; k++) there = there && !read_part(out, kinds, layer, e, k).empty(); if (!there) todo.push_back(e); }
     const Routed r = routed(from, inputs, layer, 0, passages, pool); const std::string name = "blk." + std::to_string(layer) + ".";
     Mat some; const int apart = std::max(8, passages * kPassage / 8192); for (int t = 0; t < passages * kPassage; t += apart) if (!held(t)) some.insert(some.end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);  // what the average input is taken from
     const float count = float(some.size() / kDim); Mat usual; add_moments(some.data(), some.size() / kDim, kDim, 1, usual, pool); const double t2 = now_s(); std::mutex lock; int ways[2][std::size(kTrust)] = {}; double gain[2] = {};
@@ -104,15 +104,15 @@ void make_layer(Original& from, const Today& today, const std::string& inputs, i
         for (int k = 0; k < 2; k++) { const size_t m = own[k].size() / kDim; if (!m && k) continue; const Mat mid = middle(w[0], w[1], own[k], kDim, one); add_moments(own[k].data(), m, kDim, 1, H[k], one); add_moments(mid.data(), m, kFf, 1, G[k], one); }
         { const Mat mid = middle(w[0], w[1], some, kDim, one); add_moments(mid.data(), mid.size() / kFf, kFf, 1, Gu, one); }
         for (auto* x : {w, now}) x[0].insert(x[0].end(), x[1].begin(), x[1].end());  // gate and up have the same inputs
-        Chosen c[2] = {best_search(kExpertKinds[0], w[0], now[0], 2, kDim, H[0], H[1], usual, count, one), best_search(kExpertKinds[2], w[2], now[2], 1, kFf, G[0], G[1], Gu, count, one)};
-        const auto half = c[0].groups.begin() + std::ptrdiff_t(bytes_of(0)); const std::vector<uint8_t> g[3] = {{c[0].groups.begin(), half}, {half, c[0].groups.end()}, std::move(c[1].groups)};
-        for (int k = 0; k < 3; k++) { const GroupHead h = group_head(name + kExpertParts[k], e, kExpertKinds[k], rows_of(k), inputs_of(k), g[k]); std::vector<uint8_t> all(sizeof h + g[k].size()); std::memcpy(all.data(), &h, sizeof h); std::memcpy(&all[sizeof h], g[k].data(), g[k].size()); out.write_at(all.data(), all.size(), place(e, k)); }
+        Chosen c[2] = {best_search(kinds[0], w[0], now[0], 2, kDim, H[0], H[1], usual, count, one), best_search(kinds[2], w[2], now[2], 1, kFf, G[0], G[1], Gu, count, one)};
+        const auto half = c[0].groups.begin() + std::ptrdiff_t(bytes_of(kinds, 0)); const std::vector<uint8_t> g[3] = {{c[0].groups.begin(), half}, {half, c[0].groups.end()}, std::move(c[1].groups)};
+        for (int k = 0; k < 3; k++) { const GroupHead h = group_head(name + kExpertParts[k], e, kinds[k], rows_of(k), inputs_of(k), g[k]); std::vector<uint8_t> all(sizeof h + g[k].size()); std::memcpy(all.data(), &h, sizeof h); std::memcpy(&all[sizeof h], g[k].data(), g[k].size()); out.write_at(all.data(), all.size(), place(kinds, e, k)); }
         std::lock_guard l(lock); { std::ofstream log(fs_path(notes), std::ios::app); log << e << ' ' << r.by[e].size() << ' ' << c[0].way << ' ' << c[1].way << ' ' << c[0].ours + c[1].ours << ' ' << c[0].today + c[1].today << '\n'; } for (int k = 0; k < 2; k++) { ways[k][c[k].way]++; gain[k] += c[k].gain; }
     } });
     out.sync(); out.close();
     std::map<int, std::array<double, 2>> all; { std::ifstream in(fs_path(notes)); double e, words, a, b, ours, then; while (in >> e >> words >> a >> b >> ours >> then) all[int(e)] = {ours, then}; }
     std::string worse; double ratio = 0; int bad = 0; for (auto& [e, x] : all) if (x[1] > 0) { ratio += x[0] / x[1]; if (x[0] > x[1]) { worse += " " + std::to_string(e); bad++; } }
-    uint64_t ours = 0, before = 0, more = 0; for (int k = 0; k < 3; k++) { ours += bytes_of(k) * kExperts; more += (qmat_bytes(Fmt::R4, rows_of(k), inputs_of(k)) - bytes_of(k)) * bad; before += today.dir.experts.at(layer).part[k].bytes * kExperts; }
+    uint64_t ours = 0, before = 0, more = 0; for (int k = 0; k < 3; k++) { ours += bytes_of(kinds, k) * kExperts; more += (qmat_bytes(Fmt::R4, rows_of(k), inputs_of(k)) - bytes_of(kinds, k)) * bad; before += today.dir.experts.at(layer).part[k].bytes * kExperts; }
     { char s[400]; std::snprintf(s, sizeof s, "layer %d, on held back words: %.2f of today's error on average over %zu experts; %.1f MB instead of %.1f; R4 in all parts for those that are worse would take %.2f MB more\nworse than today, %d:", layer, ratio / std::max<double>(1, double(all.size())), all.size(), double(ours) / 1e6, double(before) / 1e6, double(more) / 1e6, bad);
       std::ofstream(fs_path(folder + "/layer-" + std::to_string(layer) + ".log")) << s << worse << '\n'; std::printf("%s%s\n", s, worse.c_str()); }
     const double n = std::max<double>(1, double(todo.size())); replace_file(part, to);

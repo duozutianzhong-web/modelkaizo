@@ -10,7 +10,7 @@
 #include <random>
 #include <sstream>
 
-#include "../make/groups.h"
+#include "groups.h"
 #include "../make/repack.h"
 #include "model.h"
 

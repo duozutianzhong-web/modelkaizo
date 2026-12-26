@@ -4,7 +4,7 @@ import functools, hashlib, http.server, json, os, random, re, shutil, struct, su
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, here)
 import numpy as np, gguf
 from tools import *
-program = os.path.abspath(sys.argv[1]); fetch = os.path.join(os.path.dirname(program), 'fetch' + '.exe' * (os.name == 'nt')); check = Checks(); known = json.load(open(os.path.join(here, 'tiny', 'expected.json')))['models']
+program = os.path.abspath(sys.argv[1]); fetch = os.path.join(os.path.dirname(program), 'fetch' + '.exe' * (os.name == 'nt')); repack = os.path.join(os.path.dirname(program), 'repack' + '.exe' * (os.name == 'nt')); check = Checks(); known = json.load(open(os.path.join(here, 'tiny', 'expected.json')))['models']
 
 class Repo:  # files: name -> bytes. mood(repo, name, first, last) may change what is sent: bytes, or a status
     def __init__(s, files, sums=True, mood=None, ranges=True, slow=0): s.files, s.sums, s.mood, s.ranges, s.slow, s.asked, s.sent, s.visits = dict(files), sums, mood, ranges, slow, [], 0, 0
@@ -22,7 +22,9 @@ class Hub(http.server.BaseHTTPRequestHandler):
         if w[1] == 'api':
             b = json.dumps({'sha': 'c0ffee', 'siblings': [{'rfilename': n, 'size': len(b), **({'lfs': {'sha256': r.sums[n] if type(r.sums) is dict else hashlib.sha256(b).hexdigest()}} if r.sums else {})} for n, b in r.files.items()]}).encode()
             self.head(200, len(b)); return self.wfile.write(b)
-        name = '/'.join(w[5:]) if w[1] == 'some' else '/'.join(w[3:]); b = r.files[name]; tag = {'X_Linked_ETag': f'"{sha(b)}"'} if not r.sums else {}
+        name = '/'.join(w[5:]) if w[1] == 'some' else '/'.join(w[3:]); b = r.files.get(name)
+        if b is None: return self.head(404, 0)
+        tag = {'X_Linked_ETag': f'"{sha(b)}"'} if not r.sums else {}
         if w[1] == 'some': r.visits += 1; self.head(302, 1054, Location=f'/store/{w[2]}/{urllib.parse.quote(name)}?visit={r.visits}', **tag); return self.wfile.write(b' ' * 1054)
         m = re.fullmatch(r'bytes=(\d+)-(\d*)', self.headers.get('Range') or ''); a, e = (int(m[1]), min(len(b), int(m[2] or len(b)) + 1)) if m and r.ranges else (0, len(b))
         r.asked.append((name, a, e)); part = b[a:e]; got = r.mood(r, name, a, e) if r.mood else None
@@ -57,17 +59,17 @@ def mixed(path, fits):  # float matrices of every kind; those named 'late' fit i
     w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close(); return open(path, 'rb').read()
 
 with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True) as d:
-    count = 0
+    count = 0; ours = {}  # repos with a list of our own experts
     def folder(): global count; count += 1; f = os.path.join(d, f'to {count}'); os.mkdir(f); return f
     def truth(files):  # as it has been done all along
         f = folder(); [open(os.path.join(f, n), 'wb').write(b) for n, b in files.items()]; code, text = run(program, 'pack', os.path.join(f, 'x.mkp'), *(os.path.join(f, n) for n in files))
         if code: raise RuntimeError(text)
         b = open(os.path.join(f, 'x.mkp'), 'rb').read(); shutil.rmtree(f); return b
-    def start(repo, f, piece): return subprocess.Popen([fetch, os.environ['HF_ENDPOINT'] + '/some/' + repo, f, str(piece)], stdout=subprocess.PIPE, encoding='utf-8')
+    def start(repo, f, piece): return subprocess.Popen([fetch, os.environ['HF_ENDPOINT'] + ('/store/' + repo + '/list.json' if repo in ours else '/some/' + repo), f, str(piece)], stdout=subprocess.PIPE, encoding='utf-8')
     def end(p): text = p.stdout.read(); p.stdout.close(); return p.wait(), text
     def right(what, repo, f, want, piece, left=(), also=lambda text: True):
-        code, text = end(start(repo, f, piece)); model = os.path.join(f, 'm.mkp'); is_ = open(model, 'rb').read() if os.path.exists(model) else b''
-        return check(not code and is_ == want and sorted(os.listdir(f)) == sorted(['m.mkp', *left]) and also(text), what, f'{text}\n{len(is_)} bytes, {len(want)} expected; {os.listdir(f)}')
+        name = ours.get(repo, 'm') + '.mkp'; code, text = end(start(repo, f, piece)); model = os.path.join(f, name); is_ = open(model, 'rb').read() if os.path.exists(model) else b''
+        return check(not code and is_ == want and sorted(os.listdir(f)) == sorted([name, *left]) and also(text), what, f'{text}\n{len(is_)} bytes, {len(want)} expected; {os.listdir(f)}')
 
     def tiny(arch):
         g = os.path.join(d, arch + '.gguf'); subprocess.run([sys.executable, os.path.join(here, 'tiny', 'make_tiny.py'), arch, g], check=True); names = [t.name for t in gguf.GGUFReader(g).tensors]
@@ -126,6 +128,50 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
 
     # Float matrices, of which only the end may show how they are stored
     for fits in (True, False): b = {'m.gguf': mixed(os.path.join(d, 'mixed.gguf'), fits)}; r = repos[f'mixed{fits}'] = Repo(b); right('float matrices' + ('' if fits else ', some of them exact only at their beginning'), f'mixed{fits}', folder(), truth(b), 100000, also=lambda t: fits == (r.sent < len(b['m.gguf']) + (2 << 20)))
+
+    # Some layers with experts of our own: the original is read without theirs. The list comes from make/list.py, the experts are any numbers
+    def own(arch, layers):  # -> the original, what lies next to the list, and the model
+        original, plain, left = made[arch]; f = folder(); repos['plain'] = Repo(original); open(os.path.join(f, 'plain.mkp'), 'wb').write(plain); mine = os.path.join(f, 'ours'); os.mkdir(mine); groups = [os.path.join(mine, f'layer-{l}.groups') for l in layers]
+        for l, g in zip(layers, groups): subprocess.run([fetch, 'make', os.path.join(f, 'plain.mkp'), str(l), g], check=True)
+        [open(os.path.join(f, n), 'wb').write(original[n]) for n in left]; code, text = run(repack, os.path.join(f, 'plain.mkp'), os.path.join(f, 'direct.mkp'), *groups)
+        if code: raise RuntimeError(text)
+        direct = open(os.path.join(f, 'direct.mkp'), 'rb').read(); [os.remove(os.path.join(f, n)) for n in ('direct.mkp', *left)]
+        code, text = run(sys.executable, os.path.join(here, '..', 'make', 'list.py'), mine, 'm-own', 'some/plain', 'c0ffee', *original)
+        if code: raise RuntimeError(text)
+        return original, {n: open(os.path.join(mine, n), 'rb').read() for n in os.listdir(mine)}, f, direct, left
+    def offer(repo, original, beside, **k):  # the list names the repository
+        l = json.loads(beside['list.json']); l['original']['repo'] = 'some/' + repo; ours[repo] = l['name']; r = repos[repo] = Repo({**original, **beside, 'list.json': json.dumps(l).encode()}, **k); return r
+    for arch, layers in (('qwen4exp', None), ('glm5-next', None), ('large', [1]), ('large', [0, 2]), ('large', [0, 1, 2])):
+        if arch == 'large': made[arch] = files, want, []
+        else: layers = [int(re.search(r'blk\.(\d+)\.ffn_down_exps', t.name)[1]) for t in gguf.GGUFReader(os.path.join(d, arch + '.gguf')).tensors if 'ffn_down_exps.weight' in t.name][::2]
+        original, beside, f, whole, left = own(arch, layers); repo = f'own-{arch}-{len(layers)}'; r = offer(repo, original, beside); piece = 100000; code, text = end(start(repo, f, piece)); model = os.path.join(f, 'm-own.mkp')
+        got = open(model, 'rb').read() if not code else b''; l = json.loads(beside['list.json']); loads = sum(x.get('rest', x)['size'] for x in l['original']['files']) + sum(x['size'] for x in l['layers']); skipped = sum(map(len, original.values())) + sum(x['size'] for x in l['layers']) - loads
+        check(got == whole and skipped > 0 and f'before 0 of {loads}\n' in text and f'loaded {loads}\n' in text and sorted(os.listdir(f)) == sorted(['plain.mkp', 'ours', 'm-own.mkp', *left]) and r.sent < loads + (len(layers) + 2) * (1 << 20) + (3 << 19), f'{arch} with our own experts in layers {layers}, as repack makes it', f'{text}\n{len(got)} bytes, {len(whole)} expected, {r.sent} sent, {loads} needed, {skipped} left out; {os.listdir(f)}')
+    def moody_own(r, name, a, e): x = rng.random(); return 503 if x < 0.05 and name != 'list.json' else r.files[name][a:a + (e - a) // 2] if x < 0.2 and name != 'list.json' else None
+    offer('own-moody', original, beside, mood=moody_own); right('our own experts and connections that break', 'own-moody', folder(), whole, 200000, also=lambda t: 'waiting' in t)
+    r = offer('own-slow', original, beside, slow=3); f = folder(); model = os.path.join(f, 'm-own.mkp'); kills = 0
+    while kills < 12 and not os.path.exists(model): until('own-slow', f, 60000, r.sent + (0 if os.path.exists(model + '.part') else 5 << 20) + rng.randrange(loads // 8)); kills += 1
+    r.slow = 0; right(f'our own experts and {kills} kills', 'own-slow', f, whole, 60000, also=lambda t: r.sent < loads * 1.1 + kills * 6 * 60000 + (7 << 20))
+    r = offer('own-late', original, beside, slow=2); f = folder(); groups_from = sum(map(len, original.values())) - skipped + (4 << 20); until('own-late', f, 60000, groups_from + loads // 5); r.slow = 0; was = r.sent; right('a stop among our own experts', 'own-late', f, whole, 60000, also=lambda t: r.sent - was < loads // 2 and 'before 0 ' not in t)
+    layer = 'layer-1.groups'; end_ = len(beside[layer]) // 2
+    def flip(b, at): b = bytearray(b); b[at] ^= 1; return bytes(b)
+    def wrong_own(times):  # the first look at the file may already meet it
+        seen = [0]
+        def mood(r, name, a, e):
+            if name == layer and a <= end_ < e and seen[0] < times: seen[0] += 1; return flip(r.files[name][a:e], end_ - a)
+        return mood
+    offer('own-once', original, beside, mood=wrong_own(2)); right('a damaged file of ours is loaded again', 'own-once', folder(), whole, 60000, also=lambda t: 'broken' in t)
+    offer('own-always', original, beside, mood=wrong_own(99)); f = folder(); code, text = end(start('own-always', f, 60000)); check(code == 1 and '2回とも違って' in text and layer in text and not os.path.exists(os.path.join(f, 'm-own.mkp')), 'one that stays damaged is not used, and named', text)
+    r = offer('own-always', original, beside); right('and the rest is kept', 'own-always', f, whole, 60000, also=lambda t: r.sent < loads)
+    def refused_own(what, says, repo, most=6 << 20): f = folder(); r = repos[repo]; code, text = end(start(repo, f, 60000)); check(code == 1 and says in text and r.sent < most and not any(x.endswith('.mkp') for x in os.listdir(f)), what, f'{text}\n{r.sent} sent; {os.listdir(f)}')
+    offer('own-gone', original, {n: b for n, b in beside.items() if n != layer}); refused_own('a layer that is not there', '404', 'own-gone')
+    l = json.loads(beside['list.json']); swapped = {**l, 'layers': [{**x, 'name': l['layers'][(i + 1) % 3]['name'], 'size': l['layers'][(i + 1) % 3]['size'], 'sha256': l['layers'][(i + 1) % 3]['sha256']} for i, x in enumerate(l['layers'])]}
+    offer('own-swapped', original, {**beside, 'list.json': json.dumps(swapped).encode()}); refused_own('experts of another layer', '元のモデルに合いません', 'own-swapped')
+    offer('own-version', {n: flip(b, len(b) - 9) for n, b in original.items()}, beside, sums=False); refused_own('another version of the original', '版と違う', 'own-version')
+    lost = json.loads(beside['list.json']); lost['original']['files'][[i for i, x in enumerate(lost['original']['files']) if 'rest' in x][0]].pop('rest'); offer('own-rest', original, {**beside, 'list.json': json.dumps(lost).encode()}); refused_own('a list that cannot check the original', '一覧が、元のモデルに合いません', 'own-rest')
+    for what, change in (('no list', b'<html>'), ('a list with a path', json.dumps({**l, 'layers': [{**l['layers'][0], 'name': '../layer-0.groups'}]}).encode()), ('a list with the name of the original', json.dumps({**l, 'name': 'm'}).encode()), ('a list with a layer twice', json.dumps({**l, 'layers': l['layers'][:1] * 2}).encode())):
+        ours['own-list'] = 'm-own'; repos['own-list'] = Repo({'list.json': change}); refused_own(what, '一覧の内容が正しくありません', 'own-list')
+    offer('own-whole', original, beside, ranges=False); refused_own('our own experts from a server without ranges', '一部だけ', 'own-whole', 1 << 40)
 
     # A model that no disk has room for
     class Endless(bytes):

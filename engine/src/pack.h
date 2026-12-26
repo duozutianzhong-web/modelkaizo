@@ -105,8 +105,9 @@ private:
 };
 // Which weights of a GGUF file go where: `rows` rows from row `first` on to `off`. As a matrix if m has inputs, else as float32 if `floats`, else as they are.
 struct PackTake { const GTensor* t; uint64_t first, rows; PackMat m; uint64_t off; bool floats = false; int layer = -1; };  // layer: of an expert
+struct OwnExperts { struct Layer { PackMat part[3] = {}; }; std::map<int, Layer> layers; std::vector<float> tables; };  // parts with inputs take the place of the file's; tables: for ring.tables
 struct PackPlan { PackLayout layout; std::vector<PackTake> takes; };  // settled; the takes in the order of the file
-PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fits16);  // fits16: whether a float matrix can be stored as bfloat16 without loss
+PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fits16, const OwnExperts& own = {});  // fits16: whether a float matrix can be stored as bfloat16 without loss. There are no takes for what is our own
 bool exact16(uint32_t type, const uint8_t* p, uint64_t bytes);  // the same of weights in F32, F16 or BF16
 void pack_rows(const PackTake& k, const uint8_t* raw, int rows, uint8_t* dst);  // converts rows of a matrix, beginning with one whose number is a multiple of 16; dst is zero
 

@@ -39,6 +39,7 @@ bool filler(const U& s) { return is(s, {U"今日", U"明日", U"昨日", U"今�
 bool upper(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 0xC0 && c <= 0xDE); }
 bool capital(const U& w) { return std::any_of(w.begin(), w.end(), upper); }  // iPhone, too
 std::vector<U> split(const U& s) { std::vector<U> r; U w; for (char32_t c : s + U" ") if (kind(c) != BLANK) w += c; else if (!w.empty()) r.push_back(w), w.clear(); return r; }
+U once(const U& s) { std::vector<U> had; U r; for (auto& w : split(s)) if (const U x = small(w); std::find(had.begin(), had.end(), x) == had.end()) { had.push_back(x); r += (r.empty() ? U"" : U" ") + w; } return r; }  // each word a single time: a line about several says the same for each of them
 
 // Whether all of this can be one name.
 bool name(const U& s) {
@@ -196,7 +197,7 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
     const auto give = [&](int n, const U& line, const std::vector<Found>& f) {
         // A line that has nothing in common with the goal lacks the work, or what is asked.
         const U mine = small(others(line, f)); bool shares = aim.empty(); U w; for (char32_t c : mine + U" ") if (kind(c) == KATA || kind(c) == KANJI || kind(c) == LATIN) w += c; else { shares = shares || (w.size() > 1 && low.find(w) != low.npos); w.clear(); }
-        r.of[n].push_back(narrow(shares ? line : aim + U" " + line)); r.any = true;
+        r.of[n].push_back(narrow(shares ? line : once(aim + U" " + line))); r.any = true;
     };
     for (size_t i = 0; i < l.size(); i++) { auto f = find(l[i], false); const auto p = people(f); if (p.size() == 1) give(p[0], l[i], f); else if (p.empty()) unsure.push_back(i); else mixed.push_back({l[i], std::move(f)}); }
     const auto meant = people(in_goal);
@@ -205,7 +206,7 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
         const auto f = find(l[i], true); if (const auto p = people(f); p.size() == 1 && r.of[p[0]].empty()) give(p[0], l[i], f); else r.rest.push_back(narrow(l[i]));  // the only name is in a title
     }
     for (size_t n = 0; n < names.size(); n++) if (r.of[n].empty()) for (auto& [text, f] : mixed) if (auto x = std::find_if(f.begin(), f.end(), [&](const Found& x) { return x.who == (int)n; }); x != f.end()) {
-        const U words = others(text, f); r.of[n].push_back(narrow(text.substr(x->at, x->size) + (words.empty() ? U() : U" " + words))); r.any = r.made[n] = true; break;
+        const U words = once(others(text, f)); r.of[n].push_back(narrow(text.substr(x->at, x->size) + (words.empty() ? U() : U" " + words))); r.any = r.made[n] = true; break;
     }
     return r;
 }
@@ -221,6 +222,19 @@ bool wants_search(const std::string& question) {
     for (const U w : {U"look up", U"look it up", U"look them up", U"look this up", U"look that up", U"search for", U"search the web", U"search online", U"search the internet", U"google it", U"google for", U"google the", U"find out", U"do some research", U"do research", U"research the"})
         if (const size_t i = q.find(w); i != q.npos && !ends(q.substr(0, i), {U"n't ", U"n’t ", U"not ", U"without ", U"never ", U"how to ", U"did i ", U"do i ", U"the ", U"in ", U"a "})) return true;
     return false;
+}
+
+bool asks_anew(const std::string& question, const std::string& words) {
+    if (!valid_utf8(question) || !valid_utf8(words)) return false;
+    U q = wide(question); const U l = small(wide(words)), padded = U" " + small(q) + U" "; if (has(q, {U"この", U"その", U"それ", U"あの", U"彼", U"同じ", U"さっき", U"先ほど", U"上の", U"続き", U"みんな", U"全員"}) || has(padded, {U" they ", U" them ", U" their ", U" he ", U" him ", U" his ", U" she ", U" her ", U" it ", U" its ", U" this ", U" these ", U" that ", U" those "})) return false;
+    for (const U x : {U"一度", U"再度", U"今度", U"調べ", U"検索", U"詳し", U"詳細"}) for (size_t i; (i = q.find(x)) != q.npos;) q.replace(i, x.size(), U" ");
+    std::vector<bool> held; U w; for (char32_t c : q + U"\n") {
+        if (const Kind k = kind(c); k == KANJI || k == KATA || k == LATIN) { w += c; continue; }
+        const bool latin = std::all_of(w.begin(), w.end(), [](char32_t c) { return kind(c) == LATIN; }), count = !w.empty() && w[0] >= '0' && w[0] <= '9' && !latin;
+        if (w.size() > 1 && !count && !filler(w) && (!latin || (capital(w) && !is(w, {U"More", U"Again", U"Now", U"Give", U"Can", U"Could", U"Is", U"Are", U"Do", U"Does", U"The", U"Explain", U"Describe"}))) && !is(w, {U"調査", U"情報", U"説明", U"結果", U"出典", U"確認", U"追加", U"質問", U"回答", U"返事", U"内容", U"部分", U"具体的", U"二人", U"三人", U"四人", U"ネット", U"ウェブ", U"ページ", U"サイト", U"ソース", U"物語", U"小説", U"会話", U"文章", U"紹介文", U"要約", U"比較", U"一覧", U"キャラ", U"人物", U"登場人物"})) held.push_back(l.find(small(w)) != l.npos);
+        w.clear();
+    }
+    return !held.empty() && !held[0] && std::count(held.begin(), held.end(), true) < 2;
 }
 
 std::string address(const std::string& question) {

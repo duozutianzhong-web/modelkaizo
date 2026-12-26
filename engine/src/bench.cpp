@@ -86,7 +86,8 @@ void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir
         std::printf("%10lld %10lld %10.1f %+7.1f%% | %9.2f %9.2f %9.2f %9.1f %9.3f | %+6.1f%%\n", (long long)s->len(), (long long)s->mem_len, ms, (ms / first - 1) * 100, m.time.attn * 1000 / gen, m.time.index * 1000 / gen, disk.wait_s * 1000 / gen, double(disk.misses) / gen, rss, (rss / first_rss - 1) * 100); std::fflush(stdout);
         while (s->len() % 16) run(1);
     }
-    if (keep) m.save(*s, dir + "/bench.state", Vault());
+    if (keep) { m.save(*s, dir + "/bench.state", Vault()); return; }
+    s.reset(); std::error_code ec; for (const char* x : {".kv", ".rec"}) std::filesystem::remove(fs_path(dir + "/bench" + x), ec);
 }
 
 }  // namespace mk
