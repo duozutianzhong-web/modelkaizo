@@ -26,12 +26,19 @@ enum class Fmt : uint32_t {
     K2 = 10,  // 2-bit unsigned with per-16 scale and minimum, 2.63 bits
     D3 = 11,  // X3 as small as its source: seven signs of eight and 4-bit scales, 3.06 bits. For experts, which wait for the SSD
     Y3 = 12,  // the same with a 512-entry codebook and all signs, 3.44 bits
+    R2 = 13, R3 = 14, R4 = 15,  // our own: entries of a table of 64, each chosen by a window of 6 bits of which 2, 3 or 4 are new; 2.08, 3.08 and 4.08 bits. See below
 };
 
 // Value tables for N4. Codes 8..15 are the positive half, so bit 3 doubles as the sign.
 enum : uint32_t { LUT_IQ3XXS = 0, LUT_IQ3S = 1, LUT_IQ4 = 2, LUT_IQ2 = 3 };
 extern const int8_t kLut[4][16];
 extern const float kLutUnit[4];  // what a table's values are multiplied by
+
+// What R2, R3 and R4 need besides their bits; a model file holds one or more of these and every matrix names its own in `lut`.
+struct RingTable {
+    int8_t value[32];  // odd numbers. Window 63 - w means the opposite of window w, so half of the 64 are enough
+    float step[16];    // the sizes that a scale can have
+};
 
 struct QMat {
     Fmt fmt = Fmt::BF;
@@ -40,6 +47,7 @@ struct QMat {
     int nc = 0;  // inputs, for quantised layouts including zero padding up to a multiple of 256
     int pad = 0;  // how many of them are padding
     const uint8_t* data = nullptr;
+    const RingTable* ring = nullptr;  // of R2, R3 and R4
     int groups() const { return nr / kRows; }
 };
 
@@ -67,6 +75,25 @@ static inline void signs3(Fmt f, const uint8_t* g, const GroupLayout& L, size_t 
     w = (w >> (c & 1)) & 0x5555555555555555u; const uint64_t x = neg[0] ^ neg[1] ^ neg[2] ^ w; neg[3] = w | ((x ^ (x << 1)) & 0xAAAAAAAAAAAAAAAAu);
 }
 static inline uint64_t ninth3(const uint8_t* g, const GroupLayout& L, size_t c) { uint64_t v; std::memcpy(&v, g + L.extra + (c >> 1) * 80 + 64 + (c & 1) * 8, 8); return v; }  // Y3: the ninth bits of the entries
+
+// R2, R3, R4. The 32 inputs that start at input 32b are the 32 places of a ring, in a row for itself: input 8j + k stands at place 4k + j.
+// Every place has 2 bits of a 64-bit word that is read as a circle, and 0, 1 or 2 bits in planes. The window of a place is its own 2 bits
+// and the ones after them (6, 5 or 4 in all, from place 31 on to place 0), lowest first, with the plane bits above. So 4, 3 or 2 bits are shared with
+// the next places, and whoever makes the weights looks for the best way round the ring (16, 8 or 4 states).
+//   weight = value(window) * step[scale of the row for 64 inputs, 4 bits] * size of the row, a bfloat16
+//   product of a row: acc = fma(float(sum of value * q over 32 inputs), input scale * step, acc) over the rings in order from 0, then acc * size
+// Bytes of a group: per ring 64 for the rows with r & 2 = 0 (half 0) and 64 for the others, eight words each, then 64 for each plane.
+// R3: byte word * 8 + k, bit half * 4 + j. R4: byte half * 64 + word * 8 + k, bits 2j and 2j + 1. After all rings the scales, 8 bytes per 64 inputs, even rows in the low halves; then 16 sizes.
+inline bool ring_layout(Fmt f) { return f == Fmt::R2 || f == Fmt::R3 || f == Fmt::R4; }
+inline int ring_planes(Fmt f) { return int(f) - int(Fmt::R2); }
+inline int ring_place(int input) { return 4 * (input & 7) + (input >> 3 & 3); }
+inline int ring_word(int row) { return (row & 1) | (row >> 2) << 1; }  // with half = row >> 1 & 1
+struct RingBits { size_t byte; int shift; };  // where the plane bits of input 8j + k of a ring are, from the ring's first byte on
+inline RingBits ring_bits(Fmt f, int row, int j, int k) { const int half = row >> 1 & 1; return {size_t(128 + (f == Fmt::R4 ? half * 64 : 0) + ring_word(row) * 8 + k), f == Fmt::R4 ? 2 * j : half * 4 + j}; }
+int ring_window(Fmt f, const uint8_t* g, int row, int input);
+inline int ring_value(const RingTable& t, int window) { return window < 32 ? t.value[window] : -t.value[63 - window]; }
+inline int ring_scale(const uint8_t* g, const GroupLayout& L, int row, int input) { return g[L.scales + size_t(input / 64) * 8 + row / 2] >> (4 * (row & 1)) & 15; }
+void put_ring(Fmt f, uint8_t* g, int row, int ring, const uint8_t* bits);  // the 32 places' own bits: 2 of the word, planes above. g must be zero there
 // Exact values of a group: out[row * nc + col].
 void decode_group(const QMat& m, int g, float* out);
 

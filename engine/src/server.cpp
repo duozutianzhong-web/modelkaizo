@@ -43,68 +43,114 @@ bool send_all(Sock s, const std::string& d) {
     for (size_t i = 0; i < d.size();) { auto n = ::send(s, d.data() + i, (int)std::min<size_t>(d.size() - i, 1 << 20), MSG_NOSIGNAL); if (n <= 0) return false; i += size_t(n); }
     return true;
 }
+// Where an answer goes: as it is, or sealed, so that a relay learns nothing but its length.
+struct Wire {
+    Sock s; std::unique_ptr<Tunnel::Answer> box;
+    bool begin(int code, const std::string& type) { return send_all(s, "HTTP/1.1 200 OK\r\nContent-Type: " + (box ? "text/plain" : type) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" + (box ? box->head(code, type) : "")); }
+    bool send(const std::string& d) { return send_all(s, box ? box->data(d) : d); }
+    void end() { if (box) send_all(s, box->end()); }
+};
 void reply(Sock s, int code, const char* type, const std::string& body) {
-    const char* why = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
-    send_all(s, "HTTP/1.1 " + std::to_string(code) + " " + why + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
-        "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + body);
+    const char* why = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
+    std::string all = "HTTP/1.1 " + std::to_string(code) + " " + why + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
+        "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + body;
+    send_all(s, all); wipe(all.data(), all.size());  // it can hold a secret
 }
-bool receive(Sock s, Request& r) {
-    std::string b; char buf[16384]; size_t end;
+void reply(Wire& w, int code, const char* type, const std::string& body) {
+    if (w.box) reply(w.s, 200, "text/plain", w.box->whole(code, type, body)); else reply(w.s, code, type, body);
+}
+bool receive(Sock s, Request& r) {  // leaves somebody's secret only in r
+    std::string b; b.reserve(65536 + 16384 + 1); char buf[16384]; size_t end;  // never moves
     while ((end = b.find("\r\n\r\n")) == std::string::npos) { auto n = ::recv(s, buf, sizeof buf, 0); if (n <= 0 || b.size() > 65536) return false; b.append(buf, size_t(n)); }
     size_t e = b.find("\r\n"); const std::string line = b.substr(0, e); const size_t a = line.find(' '), z = line.rfind(' '); if (a == std::string::npos || z <= a) return false;
     r.method = line.substr(0, a); r.path = line.substr(a + 1, z - a - 1); r.path = r.path.substr(0, r.path.find('?'));
     for (size_t p = e + 2; p < end + 2;) {
-        const size_t q = b.find("\r\n", p); const std::string h = b.substr(p, q - p); const size_t c = h.find(':');
-        if (c != std::string::npos) { std::string k = h.substr(0, c), v = h.substr(c + 1); for (char& x : k) x = (char)std::tolower((unsigned char)x); v.erase(0, v.find_first_not_of(' ')); r.head[k] = v; }
+        const size_t q = b.find("\r\n", p); std::string h = b.substr(p, q - p); const size_t c = h.find(':');
+        if (c != std::string::npos) { std::string k = h.substr(0, c), v = h.substr(c + 1); for (char& x : k) x = (char)std::tolower((unsigned char)x); v.erase(0, v.find_first_not_of(' ')); r.head[k] = v; wipe(v.data(), v.size()); }
+        wipe(h.data(), h.size());
         p = q + 2;
     }
     const size_t len = std::strtoull(r.head["content-length"].c_str(), nullptr, 10); if (len > (size_t(64) << 20)) return false;
-    r.body = b.substr(end + 4); while (r.body.size() < len) { auto n = ::recv(s, buf, sizeof buf, 0); if (n <= 0) return false; r.body.append(buf, size_t(n)); }
+    r.body = b.substr(end + 4); wipe(b.data(), b.size()); wipe(buf, sizeof buf); while (r.body.size() < len) { auto n = ::recv(s, buf, sizeof buf, 0); if (n <= 0) return false; r.body.append(buf, size_t(n)); }
     r.body.resize(len); return true;
 }
 
-void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
+// A relay hands on requests from outside. Whoever sets one up without our agent is found by what others add.
+bool from_outside(const Request& r) {
+    for (const char* k : {"x-relay", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "via", "cf-ray", "cf-connecting-ip"}) if (r.head.count(k)) return true;
+    return false;
+}
+int code_of(const std::exception& e) { return std::strncmp(e.what(), "no such ", 8) ? 400 : 404; }
+std::string error(const std::exception& e) {
+    const std::string s = for_guests(e); if (s != e.what()) std::fprintf(stderr, "%s\n", e.what()); return Json::object({{"error", s}}).dump();
+}
+
+void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel& tunnel, int port) {
     Request r; if (!receive(s, r)) return;
     // Other web sites open in the same browser must not be able to talk to the engine.
     const std::string p = std::to_string(port), host = r.head["host"], origin = r.head["origin"];
     if (host != "localhost:" + p && host != "127.0.0.1:" + p) return reply(s, 403, "text/plain", "forbidden");
     if (!origin.empty() && origin != "http://" + host) return reply(s, 403, "text/plain", "forbidden");
-    const bool post = r.method == "POST"; const std::string json = "application/json";
+    Wire w{s, nullptr}; Secret who{}; const bool sealed = r.path == "/api/sealed" || r.path == "/api/sealed/lapse", outside = sealed || from_outside(r); const auto now = Door::clock();
+    if (sealed) {  // everything that comes through a relay
+        std::optional<Tunnel::Question> q; std::string again; if (r.method != "POST") return reply(s, 404, "text/plain", "not found");
+        try { w.box = tunnel.open(r.body, now, q, again); } catch (const std::exception&) { return reply(s, 400, "text/plain", "cannot be opened"); }
+        if (!q) return reply(s, 409, "text/plain", again);
+        r.method = q->method; r.path = q->path.substr(0, q->path.find('?')); r.head["content-type"] = q->type; who = q->secret; r.body = std::move(q->body);
+    } else if (outside && r.path.rfind("/api/", 0) == 0) return reply(s, 403, "application/json", Json::object({{"error", "中継を通すときは、暗号化が要ります。画面を読み込み直してください。"}}).dump());
+    const bool post = r.method == "POST", get = r.method == "GET"; const std::string json = "application/json";
+    const auto say = [&](const Json& j) { reply(w, 200, "application/json", j.dump()); };
     try {
-        if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(s, 400, "text/plain", "JSON expected");
-        if (r.method == "GET") if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : nullptr) return reply(s, 200, p == &kDocumentsJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
-        if (r.method == "GET" && r.path == "/api/load") return reply(s, 200, "application/json", monitor.json().dump());
-        if (r.method == "GET" && r.path.rfind("/api/load/", 0) == 0) return reply(s, 200, "application/json", monitor.json(std::atoll(r.path.c_str() + 10)).dump());  // only what is newer
-        if (r.method == "GET" && r.path == "/api/status") return reply(s, 200, "application/json", chat.status().dump());
-        if (r.method == "GET" && r.path == "/api/chats") return reply(s, 200, "application/json", chat.list().dump());
+        if (get) if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : r.path == "/tunnel.js" ? &kTunnelJs : nullptr) return reply(w, 200, p == &kDocumentsJs || p == &kTunnelJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
+        if (r.path.rfind("/api/", 0) != 0) return reply(w, 404, "text/plain", "not found");
+        // Everything else belongs to somebody. The secret stays in memory, and only while it is needed.
+        std::string& given = r.head["x-secret"]; const Secret none{}; const bool known = sealed ? !same(who.b, none.b, sizeof who.b) : read_secret(given, who); wipe(given.data(), given.size());
+        if (!known) return reply(w, 401, "application/json", Json::object({{"error", "会話の鍵が届いていません。画面を読み込み直してください。"}}).dump());
+        if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(w, 400, "text/plain", "JSON expected");
+        if (get && (r.path == "/api/load" || r.path.rfind("/api/load/", 0) == 0)) {  // with a number: only what is newer
+            // What the model does is told to the person it does it for, and to the one whose PC it is.
+            const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) return say(monitor.json(from));
+            const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
+        }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); return say(j); }
+        // A code is worth a secret, or the conversations from before there were any.
+        if (post && r.path == "/api/enter") {
+            const auto e = door.enter(Json::parse(r.body).str("code"), outside);
+            if (!e) return reply(w, 403, "application/json", Json::object({{"error", "このリンクはもう使えません。使えるのは1回だけで、1時間以内です。新しいリンクを作ってください。"}}).dump());
+            if (e->kind == Door::Old) { const int n = chat.adopt(who); return say(Json::object({{"adopted", n}, {"left", chat.plain()}})); }
+            std::string h = hex(e->secret.b, sizeof e->secret.b), answer; answer.reserve(128); answer += "{\"secret\":\""; answer += h; answer += e->kind == Door::Own ? "\",\"own\":true}" : "\",\"own\":false}"; reply(w, 200, "application/json", answer); wipe(h.data(), h.size()); return wipe(answer.data(), answer.size());
+        }
+        if (post && r.path == "/api/code") return say(Json::object({{"code", door.code(Door::Passed, &who)}}));
+        if (get && r.path == "/api/chats") return say(chat.list(who));
         // Listens to the answer that is being written there. What the conversation says of it is not complete yet and is left out by the listener.
         auto follow = [&](const std::string& id, const std::shared_ptr<Answer>& a) {
-            const auto send = [&](const std::string& d) { return send_all(s, d); };
-            if (send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")) a ? a->follow(send) : (void)send(Answer::line(Json::object({{"type", "none"}, {"id", id}})));
+            const auto send = [&](const std::string& d) { return w.send(d); };
+            if (w.begin(200, "text/event-stream; charset=utf-8")) a ? a->follow(send) : (void)send(Answer::line(Json::object({{"type", "none"}, {"id", id}})));
+            w.end();
         };
-        if (r.method == "GET" && r.path.rfind("/api/chats/", 0) == 0) {
-            std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(id)); }
-            if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(s, 200, "text/plain; charset=utf-8", chat.file(id.substr(0, e), id.substr(e + 7)));
-            const bool live = chat.live(id) != nullptr; Json c = chat.read(id); c.set("live", live); return reply(s, 200, "application/json", c.dump());  // in this order: what is not live any more is complete
+        if (get && r.path.rfind("/api/chats/", 0) == 0) {
+            std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(who, id)); }
+            if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(w, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
+            const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); return say(c);  // in this order: what is not live any more is complete
         }
-        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
-        if (r.method == "GET" && r.path == "/api/rules") return reply(s, 200, "application/json", Json::object({{"text", chat.rules()}}).dump());
-        if (post && r.path == "/api/rules") { chat.set_rules(Json::parse(r.body).str("text")); return reply(s, 200, "application/json", "{}"); }
-        if (post && r.path == "/api/find") return reply(s, 200, "application/json", chat.search(Json::parse(r.body).str("text")).dump());
-        if (post && r.path == "/api/files") return reply(s, 200, "application/json", chat.add_file(Json::parse(r.body)).dump());
-        if (post && r.path == "/api/early") return reply(s, 200, "application/json", chat.read_early(Json::parse(r.body)).dump());
-        if (r.method == "GET" && r.path.rfind("/api/files/", 0) == 0) return reply(s, 200, "application/json", chat.prepare_file(r.path.substr(11)).dump());
-        if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
-        if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(r.path.substr(11), Json::parse(r.body).str("title")); return reply(s, 200, "application/json", "{}"); }
-        if (post && r.path == "/api/answer-now") { chat.hurry(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
-        if (post && r.path == "/api/stop") { chat.stop(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
-        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(q); return follow(a ? a->id : q.str("chat"), a); }
-        reply(s, 404, "text/plain", "not found");
-    } catch (const std::exception& e) { reply(s, 400, "application/json", Json::object({{"error", e.what()}}).dump()); }
+        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
+        if (get && r.path == "/api/rules") return say(Json::object({{"text", chat.rules(who)}}));
+        if (post && r.path == "/api/rules") { chat.set_rules(who, Json::parse(r.body).str("text")); return say(Json::object()); }
+        if (post && r.path == "/api/find") return say(chat.search(who, Json::parse(r.body).str("text")));
+        if (post && r.path == "/api/files") return say(chat.add_file(who, Json::parse(r.body)));
+        if (post && r.path == "/api/early") return say(chat.read_early(who, Json::parse(r.body)));
+        if (get && r.path.rfind("/api/files/", 0) == 0) return say(chat.prepare_file(who, r.path.substr(11)));
+        if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(who, r.path.substr(11)); return say(Json::object()); }
+        if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(who, r.path.substr(11), Json::parse(r.body).str("title")); return say(Json::object()); }
+        if (post && r.path == "/api/answer-now") { chat.hurry(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
+        if (post && r.path == "/api/stop") { chat.stop(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
+        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(who, q); return follow(a ? a->id : q.str("chat"), a); }
+        reply(w, 404, "text/plain", "not found");
+    } catch (const std::exception& e) { reply(w, code_of(e), "application/json", error(e)); }
 }
 }  // namespace
 
-void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
+void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int port, bool guided) {
 #ifdef _WIN32
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
     const DWORD patience = 60000;
@@ -118,15 +164,15 @@ void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int others = guided ? 20 : 0; bool bound; while (!(bound = !::bind(l, (sockaddr*)&a, sizeof a)) && others-- > 0) a.sin_port = htons((uint16_t)++port);
     if (!bound || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
-    const std::string url = "http://127.0.0.1:" + std::to_string(port);
-    if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください: %s\n  終わるときは、この窓を閉じてください。\n", url.c_str()); else std::printf("ブラウザで開いてください: %s\n", url.c_str());
-    std::fflush(stdout); if (guided) open_browser(url);
-    std::thread([&chat] { chat.work(); }).detach();
+    const std::string address = "http://127.0.0.1:" + std::to_string(port); const auto url = [&] { return address + (door.own() ? "/#code=" + door.code(Door::Own) : ""); };  // each is good for one browser
+    if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
+    std::fflush(stdout); if (guided) open_browser(url());
+    std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
         for (int way : {SO_RCVTIMEO, SO_SNDTIMEO}) ::setsockopt(s, SOL_SOCKET, way, (const char*)&patience, sizeof patience);
-        try { std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach(); } catch (const std::system_error&) { close_sock(s); }
+        try { std::thread([s, &chat, &monitor, &door, &tunnel, port] { try { handle(s, chat, monitor, door, tunnel, port); } catch (...) {} close_sock(s); }).detach(); } catch (const std::system_error&) { close_sock(s); }
     }
 }
 }  // namespace mk

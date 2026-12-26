@@ -1,6 +1,7 @@
 #include "hub.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -13,10 +14,10 @@
 #include <sstream>
 #include <thread>
 
+#include "crypt.h"
 #include "json.h"
 #include "pack.h"
 #include "platform.h"
-#include "sha256.h"
 
 namespace fs = std::filesystem;
 namespace mk {
@@ -43,7 +44,7 @@ namespace {
 std::string sha256(const std::string& path, const std::function<void(uint64_t)>& tell) {
     File f; f.open(path); const uint64_t n = f.size(); Sha256 s; std::vector<uint8_t> b(4 << 20);
     for (uint64_t at = 0; at < n; tell(at)) { const size_t k = (size_t)std::min<uint64_t>(b.size(), n - at); f.read_at(b.data(), k, at); s.add(b.data(), k); at += k; }
-    return s.hex();
+    const Hash h = s.done(); return hex(h.data(), h.size());
 }
 
 std::string only_safe() { return hub().rfind("https://", 0) == 0 ? "=https" : "=http,https"; }  // no way from https to anything else

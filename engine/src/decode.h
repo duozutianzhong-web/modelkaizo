@@ -12,7 +12,7 @@
 
 namespace mk {
 
-struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64_t seed = 0; Script home = Script::NONE; };  // home: see script.h
+struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64_t seed = 0; Script home = Script::NONE; bool latin = true; };  // home, latin: see script.h
 
 // Finds where the end of a text occurred before. Only looks at the last kSpan tokens of a conversation, so its cost is constant.
 class Echo {

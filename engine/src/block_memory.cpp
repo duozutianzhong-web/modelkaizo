@@ -22,7 +22,7 @@ uint64_t BlockModel::block_bytes(int layers) const {
     // By layer and block: the scales, the key and its scale, where the block is in RAM. By block: its places in the lists of BlockState.
     const uint64_t blocks = align_up(opt.context, 64) / 4; return blocks * (layers * (32 + ix_.dim + 4 + 4) + 5 * 4) + std::min<uint64_t>(opt.kv_ram, blocks * layers * KvStore::kBlock);
 }
-void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_path) const {
+void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_path, const Vault& v) const {
     s.key = ix_.dim; s.capacity = align_up(opt.context, 64); const size_t blocks = s.capacity / 4;
     for (int l = 0; l < layers; l++) {
         BlockState::Attn a; a.scale.reset(blocks * 16 * 2); a.index.reset(blocks * ix_.dim); a.index_scale.reset(blocks * 4);
@@ -30,7 +30,7 @@ void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_pa
     }
     s.pos.assign(blocks, -1); s.origin.assign(blocks, 0); s.use.assign(blocks, 0); s.slots.reserve(blocks);
     for (int i = (int)blocks - 1; i >= 0; i--) s.free_slots.push_back(i);
-    s.kv = std::make_unique<KvStore>(layers, (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, 32);
+    s.kv = std::make_unique<KvStore>(layers, (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, v, 32);
     // Most conversations never fill it, so until then it holds experts.
     for (auto& a : s.attn) { a.of_scale.lend(ws, a.scale.p, a.scale.n); a.of_index.lend(ws, a.index.p, a.index.n); }  // first: it stays unused the longest
     BlockState::Lent kv; kv.lend(ws, s.kv->ram(), std::min<uint64_t>(s.kv->ram_bytes(), opt.kv_ram));
@@ -80,9 +80,9 @@ void BlockModel::rebuild_index(BlockState& s) {
     const int size = s.kv->extent(), most = 1024 / size; const int extents = int((slot.size() + size - 1) / size); std::vector<BlockRecord> r(size_t(std::min(most, extents)) * layers * size); slot.resize(size_t(extents) * size, -1);
     for (int from = 0; from < extents; from += most) {
         const int n = std::min(most, extents - from); s.kv->get_extents(from, n, r.data());
-        pool.dynamic(n * layers, 1, [&](int x, int e) { for (; x < e; x++) for (int i = 0; i < size; i++) if (const int v = slot[size_t(from + x / layers) * size + i]; v >= 0) {
+        pool.dynamic(n * layers, 1, [&](int x, int e) { for (; x < e; x++) { s.kv->open_extent(from, x, &r[size_t(x) * size]); for (int i = 0; i < size; i++) if (const int v = slot[size_t(from + x / layers) * size + i]; v >= 0) {
             auto& a = s.attn[x % layers]; const BlockRecord& b = r[size_t(x) * size + i]; std::memcpy(a.scale.as<uint16_t>() + size_t(v) * 16, b.scale, 32); index_put(a, v, b, s.pos[v]);
-        } });
+        } } });
     }
 }
 // Frees at least `blocks` slots by dropping the blocks recent tokens looked at least, not the oldest ones.
