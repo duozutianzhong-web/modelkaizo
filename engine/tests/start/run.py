@@ -1,7 +1,8 @@
 # The way from nothing to a running chat, as someone without a command line would go it: run.py PROGRAM
 # A small web server plays the model hub. It breaks the first download off, so that it has to be continued, and one of its files is damaged.
-import hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 import numpy as np, gguf
+from window import window
 program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); port = 18573; bad = 0; asked = []; files = {}
 
 class Hub(http.server.BaseHTTPRequestHandler):
@@ -57,4 +58,30 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     n = len(asked); t = time.time(); p, text = serve(home, []); check(f'the next start asks nothing ({time.time() - t:.1f} s)', p.poll() is None and len(asked) == n and '入力' not in text.split('準備ができました')[0], text); p.kill(); p.wait()
     other = os.path.join(d, 'other'); os.mkdir(other); os.rename(one, os.path.join(d, 'my file.gguf'))
     p, text = serve(other, ['2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
+    windows = os.name == 'nt'; name = 'start.bat' if windows else 'start.sh'
+    # the start file, double-clicked in a freshly unpacked folder, up to the page
+    new = os.path.join(d, '新しい フォルダー'); os.mkdir(new); file = os.path.join(new, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file); shutil.copy(program, os.path.join(new, 'modelkaizo' + '.exe' * windows))
+    opened = os.path.join(d, 'opened')
+    if not windows:  # a browser that only notes what it is asked to open
+        browser = os.path.join(d, 'bin', 'xdg-open'); os.mkdir(os.path.dirname(browser)); open(browser, 'w').write(f'#!/bin/sh\necho "$1" > "{opened}"\n'); os.chmod(browser, 0o755); os.environ.update(DISPLAY=':0', PATH=os.path.dirname(browser) + ':' + os.environ['PATH'])
+    options = command()[2:]; line = f'cmd /c ""{file}" {" ".join(options)}"' if windows else [file, *options]
+    end, text, ok = window(line, ['どのモデルを使いますか?', '２', 'ファイルの場所(.gguf、.mkp)を入力してEnter:', page, 'モデルを置く場所', 'モデル置き場', 'ダウンロードを始めますか?', 'ｙ', '準備ができました。ブラウザの画面でお使いください。'])
+    try:
+        check(f'{name} leads through the questions to the chat', ok and os.path.exists(os.path.join(new, 'モデル置き場', 'tiny model.mkp')), text)
+        try: got = urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=5).read().decode()
+        except OSError as e: got = str(e)
+        check('the page is there', '<html' in got, got[:500])
+        if not windows:
+            for _ in range(50):
+                if os.path.exists(opened): break
+                time.sleep(0.1)
+            check('the browser is opened', os.path.exists(opened) and open(opened).read() == f'http://127.0.0.1:{port}\n')
+    finally: end(); os.environ.pop('DISPLAY', None)
+with tempfile.TemporaryDirectory(dir='.', ignore_cleanup_errors=True) as d:  # not among the temporary files, where start.bat suspects an unpacked ZIP
+    d = os.path.join(os.path.abspath(d), '日本 語'); os.mkdir(d); file = os.path.join(d, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file)
+    def double_click(answers): r = subprocess.run(['cmd', '/c', file] if windows else [file], input=answers, capture_output=True, encoding='utf-8', errors='replace', timeout=60); return r.returncode, r.stdout + r.stderr
+    code, text = double_click('n\n'); check(f'{name} asks before it downloads the program', code == 1 and 'このフォルダにありません' in text and os.listdir(d) == [name], text)
+    exe = shutil.copy(program, os.path.join(d, 'modelkaizo' + '.exe' * windows))
+    if windows: open(exe + ':Zone.Identifier', 'w').write('[ZoneTransfer]\nZoneId=3\n')  # as Windows marks what came from the internet
+    code, text = double_click('9\n'); check(f'{name} starts the program', 'どのモデルを使いますか' in text and '1から2まで' in text, text)
 sys.exit(bad != 0)
