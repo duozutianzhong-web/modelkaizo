@@ -51,7 +51,7 @@ double SearchNeed::score(const std::vector<float>& a) const { double s = -limit_
 void SearchNeed::learn(const std::string& file, const std::string& work) {
     // Found on 80 other questions for this model, which it then told apart without an error.
     if (m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 1, 0, 0, 0}; limit_ = 5.3; known_ = able_ = true; return; }
-    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 1";
+    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 2";  // the last: of the layout they were asked in
     try {
         std::ifstream f(fs_path(file)); std::stringstream s; s << f.rdbuf(); const Json j = Json::parse(s.str());
         if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }

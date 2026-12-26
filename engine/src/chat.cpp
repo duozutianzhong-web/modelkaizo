@@ -278,6 +278,11 @@ void ChatEngine::work() {
 // Only needed when the saved state is missing: rebuilds the conversation's tokens from its text.
 // How many calls had a result before message `to`.
 static int results(const Json& msgs, size_t to) { int n = 0; for (size_t i = 0; i < to; i++) if (const Json* l = msgs.a[i].find("steps")) for (const Json& x : l->a) n += x.find("result") != nullptr; return n; }
+// From before the parts of a call were kept: only the marks at both ends were part of the layout.
+static ChatFormat::Pieces older_call(const std::string& s) {
+    const std::string a = "<tool_call>", b = "</tool_call>"; const size_t from = s.starts_with(a) ? a.size() : 0, to = s.size() - (from && s.ends_with(b) ? b.size() : 0);
+    return {{true, s.substr(0, from)}, {false, s.substr(from, to - from)}, {true, s.substr(to)}};
+}
 void ChatEngine::render(ChatWriter& w, const std::string& id, const Json& msgs, size_t from, bool think, const std::string& told, const std::vector<Function>& known) const {
     int number = results(msgs, from);
     for (size_t i = from; i < msgs.a.size(); i++) {
@@ -286,7 +291,7 @@ void ChatEngine::render(ChatWriter& w, const std::string& id, const Json& msgs, 
         if (const Json* steps = x.find("steps"); steps) {
             bool after = false;
             for (const Json& s : steps->a) {
-                ChatFormat::Pieces call; std::string said; if (const Json* c = s.find("call")) { for (const Json& y : c->a) { call.push_back({y.a.at(0).b, y.a.at(1).s}); said += y.a[1].s; } if (!c->s.empty()) call.push_back({false, said = c->s}); }  // the latter: from before the parts were kept
+                ChatFormat::Pieces call; std::string said; if (const Json* c = s.find("call")) { for (const Json& y : c->a) { call.push_back({y.a.at(0).b, y.a.at(1).s}); said += y.a[1].s; } if (!c->s.empty()) call = older_call(said = c->s); }
                 w.add(fmt_.answered(s.str("think"), s.str("text"), !call.empty(), after)); w.add(call, true); w.layout(fmt_.end(false, !call.empty()));
                 if (after = s.find("result"); after) w.add(fmt_.result(s.str("result"), first_call(said), number++));
             }
