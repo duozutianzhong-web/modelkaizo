@@ -119,7 +119,7 @@ int main(int argc, char** argv) try {
         std::printf(verify_pack(a.pos[0]) ? "%s is as it was written\n" : "%s is complete, but has no checksums: an earlier version wrote it\n", a.pos[0].c_str()); return 0;
     }
     if (cmd == "tokenize") {  // MODEL < text
-        File f; f.open(a.pos.at(0)); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
+        File f; f.open(a.pos.at(0), kOneWay); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
         std::string in; char b[65536]; for (size_t n; (n = std::fread(b, 1, sizeof b, stdin)) > 0;) in.append(b, n);
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;

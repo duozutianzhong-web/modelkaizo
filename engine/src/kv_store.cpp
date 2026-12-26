@@ -10,7 +10,7 @@ namespace mk {
 KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads)
     : layers_(layers), slots_(slots), ram_(std::min(ram_blocks, size_t(layers) * slots) * kBlock),
       entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), io_(512, path.empty() ? 0 : io_threads) {
-    if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv"); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec");
+    if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv", kOneWay); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec");
         for (size_t i = 0; i < ram_.n; i += kPage) ((volatile uint8_t*)ram_.p)[i] = 0;  // take the memory now, not as the conversation grows
     }
     else if (entries_.size() < size_t(layers) * slots) throw std::runtime_error("attention memory needs a file when it does not fit in RAM");
