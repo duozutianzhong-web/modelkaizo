@@ -79,6 +79,12 @@ GGUF形式のファイルを変換して使います。
 | Llama、Mistral、Mixtral、Qwen2/3とそのMoE版、Gemma 1〜3、GLM-4、GLM-4 MoE、DeepSeek-V2/V3、Phi-3、OLMo 2、OLMoE、Granite、SmolLM3、InternLM2、Seed-OSS、Hunyuan、ERNIE 4.5 | 小さな乱数モデルでllama.cppと照合。一部は実物でも確認 |
 | Mistral 3(`mistral3`。Devstral Small 2、Ministral 3)、Muse Glimmer(`muse-glimmer`)、Gemma 4(`gemma4`。31B、E2B/E4B、26B-A4B) | 小さな乱数モデルでllama.cppと照合。文字の分け方は、公開されている実物のファイルの語彙で照合。実物の重みではまだ動かしていません |
 | gpt-oss(`gpt-oss`)、Flint(`flint`) | 小さな乱数モデルでllama.cppと照合。実物の重みでも、実物の語彙でもまだ確かめていません。gpt-ossでよく配られているMXFP4形式の重みは、まだ読めません |
+| LFM2(`lfm2`)とそのMoE版(`lfm2moe`)、LFM3(`lfm3`) | 小さな乱数モデルで照合しただけです。実物の重みでは確かめていません |
+| Spark 2.5(`spark2_5`) | 小さな乱数モデルで照合しただけです。実物の重みでは確かめていません |
+| Step 3.5(`step35`) | 小さな乱数モデルで照合しただけです。実物の重みでは確かめていません |
+| Inkling 2(`inkling2`、`inkling2_loop`) | 小さな乱数モデルで照合しただけです。実物の重みでは確かめていません |
+| Nemotron-H(`nemotron_h`、`nemotron_h_moe`) | 小さな乱数モデルで照合しただけです。実物の重みでは確かめていません |
+| Granite 4 Hybrid(`granitehybrid`。MoE版は未確認) | 小さな乱数モデルで照合しただけです。実物の重みでは確かめていません |
 
 重みの形式は、IQ2_XXS、IQ2_XS、IQ2_S、IQ3_XXS、IQ3_S、IQ4_XS、IQ4_NL、Q2_K〜Q6_K、Q4_0、Q5_0、Q8_0、BF16、F16、F32を読めます。
 
@@ -170,7 +176,7 @@ python engine/tests/tiny/run.py build/modelkaizo     # numpyとggufが必要
 node --test tools/share/test.mjs                     # 画面を外から使う道具
 ```
 
-1つ目は部品ごとのテストです。2つ目は、21種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。3つ目は、Cloudflareをまねた環境で中継を動かします。どれも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
+1つ目は部品ごとのテストです。2つ目は、31種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。3つ目は、Cloudflareをまねた環境で中継を動かします。どれも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
 
 ## ライセンス
 
