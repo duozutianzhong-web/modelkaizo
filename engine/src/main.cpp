@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "bench_pc.h"
 #include "check.h"
 #include "decode.h"
 #include "hub.h"
@@ -133,6 +134,7 @@ int main(int argc, char** argv) try {
         }
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }
+    if (cmd == "bench" && a.pos.empty() && a.s("ids").empty()) { bench_pc(a.s("dir", "."), uint64_t(std::clamp(a.f("size", 4), 0.1, 4.0) * 1e9)); return 0; }  // [--dir FOLDER] [--size GB]: the same without a model, in about a minute
     if (cmd == "bench" && a.s("ids").empty()) { bench_computer(options(a)); return 0; }  // MODEL [--ram GB]: what limits the speed on this computer; also chooses the settings anew
     if (cmd == "bench") {  // MODEL --ids FILE --dir DIR [--sizes 8192,100000,...]: cost per token as the conversation grows
         Options o = options(a); if (a.s("ctx").empty()) o.context = 1048576;

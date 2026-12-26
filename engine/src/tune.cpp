@@ -50,17 +50,20 @@ std::string key_of(const Options& o) {
 }
 }  // namespace
 
-std::vector<Tuning::Reads> measure_reads(const std::string& path) {
-    constexpr size_t kRead = 1300000 / kPage * kPage; std::vector<Tuning::Reads> r; File f; f.open(path, true); if (f.size() < 64 * kRead) return r;
-    const uint64_t places = (f.size() - kRead) / kPage; Buffer b(kRead * kMostReads);
-    for (int n = 1; n <= kMostReads; n *= 2) {
+std::vector<Tuning::Reads> measure_reads(const File& f, size_t size, const std::vector<int>& at_once, double seconds) {
+    std::vector<Tuning::Reads> r; const uint64_t places = (f.size() - size) / kPage + 1; Buffer b(size * *std::max_element(at_once.begin(), at_once.end()));
+    for (int n : at_once) {
         std::atomic<uint64_t> got{0}; std::atomic<bool> bad{false}; const double t = now_s(); std::vector<std::thread> th;
-        for (int i = 0; i < n; i++) th.emplace_back([&, i] { std::mt19937_64 at(uint64_t(n * 100 + i)); try { while (now_s() < t + 0.4) { f.read_at(b.p + i * kRead, kRead, at() % places * kPage); got += kRead; } } catch (...) { bad = true; } });
+        for (int i = 0; i < n; i++) th.emplace_back([&, i] { std::mt19937_64 at(uint64_t(n * 100 + i)); try { while (now_s() < t + seconds) { f.read_at(b.p + i * size, size, at() % places * kPage); got += size; } } catch (...) { bad = true; } });
         for (auto& x : th) x.join();
         if (bad) return {};
         r.push_back({n, double(got) / (now_s() - t)});
     }
     return r;
+}
+std::vector<Tuning::Reads> measure_reads(const std::string& path) {
+    constexpr size_t kRead = 1300000 / kPage * kPage; File f; f.open(path, true); if (f.size() < 64 * kRead) return {};
+    return measure_reads(f, kRead, {1, 2, 4, 8, kMostReads}, 0.4);
 }
 // The fewest that are nearly as fast as any. At least 4, for the short reads of the attention memory gain more from company.
 int choose_reads(const std::vector<Tuning::Reads>& r) {

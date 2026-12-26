@@ -45,6 +45,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     home = os.path.join(d, 'はじめての モデル'); os.mkdir(home); models = os.path.join(home, 'models')
     page = hub + '/some/tiny'
 
+    spot = os.path.join(d, 'secret name'); os.mkdir(spot); bench = [program, 'bench', '--dir', spot, '--size', '0.1']  # what this computer can do, before there is a model
+    r = subprocess.run(bench, cwd=d, capture_output=True, encoding='utf-8', timeout=300); block = r.stdout.split('ここから下をコピーしてください')[-1].split('ここまで')[0]
+    check('measures the computer without a model', r.returncode == 0 and all(x in block for x in ('CPU  ', 'RAM read', 'SSD  ', 'expert  ', '見込み')) and not os.listdir(spot), r.stdout + r.stderr)
+    check('says nothing about the person', not any(x and x.lower() in r.stdout.lower() for x in (spot, 'secret', os.path.expanduser('~'))), r.stdout)
+    p = subprocess.Popen(bench, cwd=d, stdout=subprocess.PIPE, encoding='utf-8')
+    for line in p.stdout:
+        if 'RAM' in line and '測っています' in line: break  # the file is there now
+    p.kill(); p.wait(); p.stdout.close(); check('leaves no file when it is stopped', not os.listdir(spot), str(os.listdir(spot)))
+
     code, text = run(home, ['2', page, '', 'n']); check('asks before it downloads', code == 1 and 'ダウンロードを始めますか' in text and '大きさ' in text and not os.listdir(models) and not any('/store/' in a[0] for a in asked), text)
     code, text = run(home, ['2', hub + '/some/unknown']); check('refuses a kind of model it does not know', code == 1 and 'gpt2' in text, text)
     code, text = run(home, ['2', hub + '/some/damaged', '2', '', 'y']); check('throws a damaged file away', code == 1 and '2回とも' in text and not os.listdir(models), text)

@@ -138,6 +138,8 @@ python tools/check_models.py --engine build/modelkaizo Qwen/Qwen3-8B-GGUF
 
 `modelkaizo bench model.mkp --ram 5`は、この設定を測り直し、RAMとSSDの速さ、まとめて計算するときの時間、文章とコードを書く速さを2〜3分で調べます。最後に、そのままコピーして送れる形でまとめを表示します。
 
+モデルがまだなくても、`modelkaizo bench`だけで、そのPCのCPU、RAM、SSDの速さを約1分で測れます。最後に、RAM 5GBでQwen4-35B-A3Bを動かしたときの速さの見込み(計算値)も出ます。SSDは一時ファイル(最大4GB)で測り、終わると消します。途中で止めても残りません。別のディスクを測るときは`--dir フォルダ`を付けます。結果には名前やファイルの場所は入らず、どこにも送りません。
+
 ## しくみ
 
 - **専門家のキャッシュ**: 1トークンに使う専門家は一部だけなので、よく使うものをRAMに残し、残りは計算の裏でSSDから読みます。
@@ -169,7 +171,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 
 | 場所 | 内容 |
 |---|---|
-| `engine/src/main.cpp`、`bench.cpp` | コマンドと計測 |
+| `engine/src/main.cpp`、`bench.cpp`、`bench_pc.cpp` | コマンドと計測 |
 | `gguf`、`pack`、`check` | GGUFの読み取りと変換、変換前の確認 |
 | `weight_store`、`async_read`、`platform` | 重みの置き場所、SSDの読み込み、OSごとの処理 |
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |

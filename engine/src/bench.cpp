@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "bench_pc.h"
 #include "decode.h"
 #include "kernels.h"
 #include "model.h"
@@ -12,26 +13,12 @@
 
 namespace mk {
 
-// Reads far more than the caches hold, one word of every line, a little ahead of itself as the kernels do. Returns the best rate in GB/s.
+// The best rate in GB/s.
 static double bench_memory() {
-    const size_t kSize = size_t(3) << 28, kPart = size_t(1) << 20; const int all = std::max(1, (int)std::thread::hardware_concurrency()), cores = physical_cores();
-    Buffer b(kSize); std::memset(b.p, 1, kSize); std::printf("%d cores, %d threads\n\nreading from RAM\n%8s %8s\n", cores, all, "threads", "GB/s");
+    const int all = std::max(1, (int)std::thread::hardware_concurrency()), cores = physical_cores(); const Buffer b = ram_to_read(); std::printf("%d cores, %d threads\n\nreading from RAM\n%8s %8s\n", cores, all, "threads", "GB/s");
     std::vector<int> counts; for (int t = 1; t < all; t += t < 4 ? 1 : t < 16 ? 2 : 8) counts.push_back(t); counts.push_back(all); if (cores < all) counts.push_back(cores);
     std::sort(counts.begin(), counts.end()); counts.erase(std::unique(counts.begin(), counts.end()), counts.end()); double top = 0;
-    for (int t : counts) {
-        ThreadPool pool(t); std::atomic<uint64_t> sum{0}; double best = 1e9;
-        for (int round = 0; round < 7; round++) {
-            const double t0 = now_s();
-            pool.dynamic(int(kSize / kPart), 1, [&](int a, int e) {
-                const auto* p = b.as<const uint64_t>(); uint64_t s = 0;
-                for (size_t i = a * kPart / 8, end = e * kPart / 8; i < end; i += 32) { for (int k = 0; k < 32; k += 8) MK_PREFETCH(p + i + k + 256); s += p[i] + p[i + 8] + p[i + 16] + p[i + 24]; }
-                sum.fetch_add(s, std::memory_order_relaxed);
-            });
-            best = std::min(best, now_s() - t0);
-        }
-        top = std::max(top, kSize / best / 1e9); if (sum.load() != 7 * (kSize / 64) * 0x0101010101010101u) throw std::runtime_error("the RAM returned something else than was written");
-        std::printf("%8d %8.1f%s\n", t, kSize / best / 1e9, t == cores ? "  <- as many as cores, used for writing" : ""); std::fflush(stdout);
-    }
+    for (int t : counts) { const double rate = ram_rate(b, t); top = std::max(top, rate); std::printf("%8d %8.1f%s\n", t, rate, t == cores ? "  <- as many as cores, used for writing" : ""); std::fflush(stdout); }
     return top;
 }
 

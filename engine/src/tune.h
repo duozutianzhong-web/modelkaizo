@@ -22,6 +22,8 @@ enum class Tune { NEVER, ONCE, AGAIN };  // whether to measure what is not chose
 std::unique_ptr<Model> open_tuned(Options o, Tune when, Tuning* used = nullptr);
 
 std::vector<Tuning::Reads> measure_reads(const std::string& path);
+// Reads of `size` bytes, whole pages, from anywhere in the file, so many at once and for so long each. Empty if a read fails.
+std::vector<Tuning::Reads> measure_reads(const File& f, size_t size, const std::vector<int>& at_once, double seconds);
 int choose_reads(const std::vector<Tuning::Reads>& r);
 int choose_threads(const std::vector<Tuning::Passes>& p);
 bool keep_tuning(const std::string& path, const std::string& key, const Tuning& t);  // false if it cannot be written
