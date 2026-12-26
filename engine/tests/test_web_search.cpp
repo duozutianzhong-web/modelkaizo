@@ -44,6 +44,14 @@ int main(int n, char** v) {
         check(sent(a + date + q + z).empty() && sent(a + "EUのAI法で 禁止事項は、いつから適用された" + m + q + z).empty() && sent(a + "調べて: " + q + z).empty(), "the question is not sent as it was typed");
         check(sent(a + date + q + m + q + "\nEU AI法 禁止 適用開始日" + z) == "EU AI法 禁止 適用開始日|EU AI法 禁止 適用開始日", "words of the model take the place of the question");
         check(sent(a + date + "what is the latest stable version of Rust" + m + "diagnosed with gout last week, which foods should I avoid according to recent guidelines" + z).empty(), "nor an earlier question, nor a long piece of one");
+        auto lets = [&](const std::string& question, const std::string& words) { bool r[2]; for (int late = 0; late < 2; late++) { auto c = ChatEngine::calls("ネットで調べる言葉: " + words); ChatEngine::own_words(c, late ? std::vector<std::string>{question, "Why?"} : std::vector<std::string>{"Why?", question}, date); r[late] = c.at(0).goal == words; } check(r[0] == r[1], "earlier questions count like the last one"); return r[0]; };
+        check(!lets("python 3.14 release date", "python 3.14 release date") && !lets("python 3.14 release date", "python.org python 3.14 release date") && lets("python 3.14 release date", "release date python 3.14") && lets("python 3.14 release date", "python 3.14 released"), "a short question is not sent either, nor with more words around it");
+        check(!lets("任天堂 新作ゲーム 発売日 一覧", "任天堂 新作ゲーム 発売日 一覧") && !lets("任天堂 新作ゲーム 発売日 一覧", "任天堂 新作ゲーム 発売日 一覧 2026") && lets("任天堂 新作ゲーム 発売日 一覧", "発売日 一覧 任天堂 新作ゲーム"), "nor one of search words");
+        check(!lets("東京の天気", "東京の天気") && !lets("東京の天気", "明日の東京の天気 予報") && !lets("(東京の天気…？)", "東京の天気") && lets("東京の天気", "天気 東京") && lets("東京の天気", "東京 天気 予報"), "nor one of five characters");
+        for (const char* q : {"大谷翔平", "大谷翔平？", "iPhone17", "ポケットモンスタースカーレット"}) { const std::string s = q, bare = s.substr(0, s.find("？")); check(!lets(s, s) && !lets(s, bare) && lets(s, bare + " 2026"), "a name goes out with other words only"); }
+        check(lets("大谷翔平", "翔平 大谷"), "or in another order");
+        check(one_word(" ラーメン! ") && one_word("GTA6") && one_word("Ｗｉｉ") && !one_word("GPT-5") && !one_word("C言語") && !one_word("カフェのメニュー") && !one_word("東京 天気") && !one_word("きょうのてんきはどうなの") && !one_word("東京都知事選挙候補者一覧") && !one_word("？") && !one_word(""), "what is one word");
+        check(sent(a + date + m + "EUのAI法で、禁止事項は\nいつから適用された" + z).rfind("EUのAI法で、禁止事項は|", 0) == 0, "queries do not make up the question together");
         check(sent(a + date + "latest stable version of Rust" + m + "gout foods to avoid" + z) == date + "latest stable version of Rust|gout foods to avoid", "shorter pieces are what has to be searched for");
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }

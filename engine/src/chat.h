@@ -54,8 +54,8 @@ public:
     const Activity& activity() const { return doing_; }
     struct Call { std::string name, goal, page; std::vector<std::string> queries; };
     static std::vector<Call> calls(const std::string& said);  // what the model asks for
-    // Leaves only words that the model has made: none of what the user has written word for word, the question at hand last, no long piece
-    // of it, nor `begun` alone, the date which a search is made to begin with.
+    // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
+    // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
     static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun);
 
 private:
