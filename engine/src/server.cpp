@@ -68,7 +68,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
     const bool post = r.method == "POST"; const std::string json = "application/json";
     try {
         if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(s, 400, "text/plain", "JSON expected");
-        if (r.method == "GET") if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : nullptr) return reply(s, 200, "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
+        if (r.method == "GET") if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : nullptr) return reply(s, 200, p == &kDocumentsJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
         if (r.method == "GET" && r.path == "/api/load") return reply(s, 200, "application/json", monitor.json().dump());
         if (r.method == "GET" && r.path.rfind("/api/load/", 0) == 0) return reply(s, 200, "application/json", monitor.json(std::atoll(r.path.c_str() + 10)).dump());  // only what is newer
         if (r.method == "GET" && r.path == "/api/status") return reply(s, 200, "application/json", chat.status().dump());
@@ -80,9 +80,16 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
         };
         if (r.method == "GET" && r.path.rfind("/api/chats/", 0) == 0) {
             std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(id)); }
+            if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(s, 200, "text/plain; charset=utf-8", chat.file(id.substr(0, e), id.substr(e + 7)));
             const bool live = chat.live(id) != nullptr; Json c = chat.read(id); c.set("live", live); return reply(s, 200, "application/json", c.dump());  // in this order: what is not live any more is complete
         }
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
+        if (r.method == "GET" && r.path == "/api/rules") return reply(s, 200, "application/json", Json::object({{"text", chat.rules()}}).dump());
+        if (post && r.path == "/api/rules") { chat.set_rules(Json::parse(r.body).str("text")); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path == "/api/find") return reply(s, 200, "application/json", chat.search(Json::parse(r.body).str("text")).dump());
+        if (post && r.path == "/api/files") return reply(s, 200, "application/json", chat.add_file(Json::parse(r.body)).dump());
+        if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(r.path.substr(11), Json::parse(r.body).str("title")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/stop") { chat.stop(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(q); return follow(a ? a->id : q.str("chat"), a); }
         reply(s, 404, "text/plain", "not found");
