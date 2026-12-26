@@ -184,9 +184,9 @@ uint64_t PackLayout::add(uint64_t bytes, uint64_t each) {
 void PackLayout::mat(const std::string& name, PackMat m) { m.off = add(m.bytes, m.bytes); dir.mats[name] = m; }
 void PackLayout::vec(const std::string& name, uint64_t n) { dir.vecs[name] = {add(n * 4, n * 4), n}; }
 void PackLayout::table(PackRows& to, uint32_t type, int width, uint64_t rows) { const auto k = gtype_info(type); to = {type, width, rows, 0, uint64_t(width) / k.block * k.bytes}; to.off = add(rows * to.row_bytes, 64 << 20); }
-void PackLayout::experts(int layer, int count, const PackMat (&parts)[3]) {
-    uint64_t size = 0; PackExperts e{}; for (int p = 0; p < 3; p++) { e.part[p] = parts[p]; e.part[p].off = size; size += align_up(parts[p].bytes, 64); }
-    size = align_up(size, kPage); e.off = add(size * count, size); dir.expert_bytes = std::max(dir.expert_bytes, size); if (dir.experts.size() <= (size_t)layer) dir.experts.resize(layer + 1); dir.experts[layer] = e;
+void PackLayout::experts(int layer, const std::vector<PackExperts>& each) {
+    if (dir.experts.size() <= (size_t)layer) dir.experts.resize(layer + 1);
+    dir.set_experts(layer, each); dir.experts[layer].off = add(0, 0); for (size_t x = 0; x < each.size(); x++) { const uint64_t size = dir.expert_size(layer, (int)x); add(size, size); dir.expert_bytes = std::max(dir.expert_bytes, size); }
 }
 uint64_t PackLayout::settle() {
     const uint64_t more = align_up(pieces.size() * sizeof(Sum), kPage); auto move = [&](uint64_t& off) { if (off) off += more; };
@@ -262,14 +262,14 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
     for (int l = 0; l < all; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
         if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
-        const GTensor* t[3]; int rows[3]; PackMat m[3]; bool ours[3];
+        const GTensor* t[3]; int rows[3]; bool ours[3]; const auto o = own.layers.find(l); std::vector<PackExperts> each = o == own.layers.end() ? std::vector<PackExperts>(ne) : o->second;
         for (int p = 0; p < 3; p++) {
             const bool none = !p && !both && !g.find(b + parts[0] + ".weight");  // experts without a gate: a table without rows
             t[p] = both && p < 2 ? both : &g.get(b + parts[none ? 1 : p] + ".weight"); if (t[p]->ne.size() != 3 || t[p]->ne[2] != (uint64_t)ne || (t[p] == both && t[p]->ne[1] % 2)) throw std::runtime_error("unexpected shape of " + t[p]->name);
-            rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1); const auto o = own.layers.find(l); ours[p] = o != own.layers.end() && o->second.part[p].nc; m[p] = ours[p] ? o->second.part[p] : desc(*t[p], rows[p]);
+            rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1); ours[p] = each[0].part[p].nc; if (!ours[p]) { const PackMat m = desc(*t[p], rows[p]); for (auto& e : each) e.part[p] = m; }
         }
-        L.experts(l, ne, m); const auto& E = d.experts[l];
-        for (int x = 0; x < ne; x++) for (int p = 0; p < 3; p++) if (!ours[p]) plan.takes.push_back({t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), (uint64_t)rows[p], E.part[p], E.off + uint64_t(x) * d.expert_size(l) + E.part[p].off, false, l});
+        L.experts(l, each);
+        for (int x = 0; x < ne; x++) for (int p = 0; p < 3; p++) if (!ours[p]) plan.takes.push_back({t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), (uint64_t)rows[p], d.expert(l, x).part[p], d.expert_off(l, x) + d.expert(l, x).part[p].off, false, l});
     }
     if (!own.tables.empty()) L.vec("ring.tables", own.tables.size());
     return plan;

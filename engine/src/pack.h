@@ -94,7 +94,7 @@ public:
     void mat(const std::string& name, PackMat m);  // m.off is set here
     void vec(const std::string& name, uint64_t n);
     void table(PackRows& to, uint32_t type, int width, uint64_t rows);  // to: dir.embed or dir.ngram
-    void experts(int layer, int count, const PackMat (&parts)[3]);      // expert x of the layer begins at dir.experts[layer].off + x * dir.expert_size(layer)
+    void experts(int layer, const std::vector<PackExperts>& each);      // where expert x of the layer begins says dir.expert_off(layer, x)
     uint64_t settle();                                                  // to be called once, after the last one: only then the places are known. Returns by how much they have moved
     uint64_t size() const;                                              // of the whole file
 private:
@@ -115,7 +115,7 @@ private:
 };
 // Which weights of a GGUF file go where: `rows` rows from row `first` on to `off`. As a matrix if m has inputs, else as float32 if `floats`, else as they are.
 struct PackTake { const GTensor* t; uint64_t first, rows; PackMat m; uint64_t off; bool floats = false; int layer = -1; };  // layer: of an expert
-struct OwnExperts { struct Layer { PackMat part[3] = {}; }; std::map<int, Layer> layers; std::vector<float> tables; };  // parts with inputs take the place of the file's; tables: for ring.tables
+struct OwnExperts { std::map<int, std::vector<PackExperts>> layers; std::vector<float> tables; };  // layers: every expert; parts with inputs take the place of the file's, for all experts or none. tables: for ring.tables
 struct PackPlan { PackLayout layout; std::vector<PackTake> takes; };  // settled; the takes in the order of the file
 PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fits16, const OwnExperts& own = {});  // fits16: whether a float matrix can be stored as bfloat16 without loss. There are no takes for what is our own
 bool exact16(uint32_t type, const uint8_t* p, uint64_t bytes);  // the same of weights in F32, F16 or BF16

@@ -15,5 +15,7 @@ struct Repacked { std::vector<std::string> replaced, chosen; size_t tables = 0; 
 // gets the small one if its error with it is at most `limit` times today's.
 // Throws, before anything is written, if a record does not fit or is damaged. The new file is read back before it gets its name.
 Repacked repack(const std::string& from, const std::vector<std::string>& files, const std::string& to, const std::function<void(const char* what, double share)>& progress = {}, double limit = 1);
+// The experts that get the small one by these notes: the same choice for make/list.py.
+std::vector<int> small_ones(const std::string& notes, int experts, double limit);
 
 }  // namespace mk

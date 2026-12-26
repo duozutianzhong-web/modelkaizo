@@ -1,5 +1,6 @@
 // repack MODEL.mkp NEW.mkp [--limit LIMIT] FILE...: a new model file with the matrices of the FILEs, see ../../src/groups.h, instead of the old ones.
 // If FILEs are called NAME.down3.groups, see ../repack.h: LIMIT is how much of today's error an expert may have with the small `down`, 1 if not given.
+// repack --small EXPERTS NAME.down3.notes [--limit LIMIT]: only the numbers of those that get it, of a layer with so many, for ../list.py.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -13,7 +14,7 @@ int main(int argc, char** argv) try {
     mk::start_program(); auto a = mk::utf8_args(argc, argv); double limit = 1; bool ok = true;
     if (const auto i = std::find(a.begin(), a.end(), "--limit"); i != a.end()) { char* end = nullptr; ok = i + 1 != a.end() && !(i + 1)->empty(); if (ok) { limit = std::strtod((i + 1)->c_str(), &end); ok = !*end && limit >= 0 && std::isfinite(limit); a.erase(i, i + 2); } }
     if (!ok || a.size() < 4) { std::fprintf(stderr, "repack MODEL.mkp NEW.mkp [--limit LIMIT] FILE_OF_MATRICES...\n"); return 2; }
-   
+    if (a[1] == "--small" && a.size() == 4) { for (int e : mk::small_ones(a[3], std::atoi(a[2].c_str()), limit)) std::printf("%d ", e); return 0; }
     const double t = mk::now_s(); int last = -1; std::string now;
     const auto r = mk::repack(a[1], {a.begin() + 3, a.end()}, a[2], [&](const char* what, double x) { const int p = int(std::floor(x * 100)); if (what == now && p == last) return; if (!now.empty() && what != now) std::fprintf(stderr, "\n"); now = what; last = p; std::fprintf(stderr, "\r%s: %d%%", what, p); }, limit);
     std::fprintf(stderr, "\n"); for (auto* v : {&r.replaced, &r.chosen}) for (auto& x : *v) std::printf("%s\n", x.c_str());
