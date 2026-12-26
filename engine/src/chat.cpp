@@ -102,6 +102,17 @@ void ChatEngine::discard(const std::string& id) const {
     std::error_code ec; fs::remove(fs_path(path(id)), ec);
 }
 
+// The beginning of a text on one line, in whole characters.
+static std::string title_of(std::string s) {
+    size_t n = std::min<size_t>(s.size(), 90); while (n && n < s.size() && (s[n] & 0xC0) == 0x80) n--;
+    s.resize(n); for (char& c : s) if ((unsigned char)c < 32) c = ' '; return s;
+}
+void ChatEngine::rename(const std::string& id, const std::string& title) {
+    if (title.find_first_not_of(" \t\r\n") == std::string::npos) throw std::runtime_error("名前がありません");
+    std::lock_guard<std::mutex> l(queue_); if (now_ && now_->id == id) now_->title = title_of(title);  // or the answer would bring back the old one
+    Json chat = read(id); chat.set("title", title_of(title)); write_file(path(id) + "/chat.json", chat.dump());
+}
+
 // --- Questions and their turns
 std::shared_ptr<Answer> ChatEngine::find(const std::string& id) const {
     if (now_ && now_->id == id && !now_->gone) return now_;
@@ -123,7 +134,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     if (find(id)) throw std::runtime_error("この会話では、まだ返事を作成中です");
     if (again) { if (!last) throw std::runtime_error("やり直せる発言がありません"); last--; }
     else {
-        if (chat.str("title").empty()) { const std::string from = text.empty() ? files.a[0].str("name") : text; size_t n = std::min<size_t>(from.size(), 90); while (n && n < from.size() && (from[n] & 0xC0) == 0x80) n--; std::string s = from.substr(0, n); std::replace(s.begin(), s.end(), '\n', ' '); chat.set("title", s); }  // whole characters
+        if (chat.str("title").empty()) chat.set("title", title_of(text.empty() ? files.a[0].str("name") : text));
         last = msgs.size(); msgs.push_back(Json::object({{"role", "user"}, {"text", text}})); if (!files.a.empty()) msgs[last].set("files", files);
     }
     if (!key.empty()) msgs[last].set("key", key);
@@ -148,9 +159,10 @@ void ChatEngine::remove(const std::string& id) {
     if (!now_ && !preparing_ && open_id_ == id) close();
     discard(id);
 }
-bool ChatEngine::keep(const Answer& a, const Json& chat) const {
-    const std::string s = chat.dump(); std::lock_guard<std::mutex> l(queue_); if (a.gone) return false;
-    write_file(path(a.id) + "/chat.json", s); return true;
+bool ChatEngine::keep(const Answer& a, Json& chat) const {
+    std::lock_guard<std::mutex> l(queue_); if (a.gone) return false;
+    if (!a.title.empty()) chat.set("title", a.title);
+    write_file(path(a.id) + "/chat.json", chat.dump()); return true;
 }
 void ChatEngine::work() {
     prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;

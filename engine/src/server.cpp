@@ -83,6 +83,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
             const bool live = chat.live(id) != nullptr; Json c = chat.read(id); c.set("live", live); return reply(s, 200, "application/json", c.dump());  // in this order: what is not live any more is complete
         }
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(r.path.substr(11), Json::parse(r.body).str("title")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/stop") { chat.stop(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(q); return follow(a ? a->id : q.str("chat"), a); }
         reply(s, 404, "text/plain", "not found");

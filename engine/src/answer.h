@@ -16,7 +16,8 @@ public:
     // Question number `at` of conversation `id`; `added`: it was put there for this answer.
     Answer(std::string id, int at, bool added, Json options);
     const std::string id; const int at; const bool added; const Json options;
-    bool gone = false;  // the conversation has been deleted; guarded by the engine
+    bool gone = false;  // the conversation has been deleted; this and the next one are guarded by the engine
+    std::string title;  // the conversation was given this one meanwhile
 
     void begin();                       // waiting is over
     void tell(const Json& event);

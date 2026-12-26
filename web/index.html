@@ -39,8 +39,10 @@ h1{font-size:17px;margin:0 4px;font-weight:700;letter-spacing:.01em;display:flex
 #list li.on .open{font-weight:600}
 #list .open{flex:1;min-width:0;border:0;background:none;justify-content:start;text-align:left;white-space:nowrap;padding:6px 8px;font-size:14px}#list .open span{overflow:hidden;text-overflow:ellipsis}
 #list small{flex:none;margin-left:auto;font-size:12px;font-weight:600;color:var(--soft)}#list .ready small{color:var(--key)}#list .ready .open{font-weight:600}
-#list .del{border:0;background:none;color:var(--soft);padding:4px 10px;font-size:13px}#list .del:hover{color:var(--bad)}
-@media(hover:hover){#list .del{position:absolute;opacity:0;pointer-events:none}#list li:hover .del,#list .del:focus-visible{position:static;opacity:1;pointer-events:auto}}
+#list .more{border:0;background:none;color:var(--soft);padding:0;width:34px;flex:none}
+@media(hover:hover){#list .more{position:absolute;opacity:0;pointer-events:none}#list li:hover .more,#list .more:focus-visible,#list .more[aria-expanded=true]{position:static;opacity:1;pointer-events:auto}}
+#list li input{flex:1;min-width:0;font-size:14px;padding:4px 8px;min-height:36px;background:var(--field);border:1px solid var(--key);border-radius:7px;outline:0}
+.menu{position:fixed;z-index:4;display:grid;min-width:190px;padding:5px;background:var(--field);border:1px solid var(--soft);border-radius:10px;box-shadow:0 8px 28px #0003}.menu button{border:0;justify-content:start;font-size:14px;padding:4px 12px}.menu .err:hover{background:color-mix(in srgb,var(--bad) 10%,transparent)}
 #list p{margin:14px 8px;font-size:14px;color:var(--soft)}
 #machine{border-top:1px solid var(--line);padding:12px 14px calc(12px + env(safe-area-inset-bottom));font-size:13px;line-height:1.6}
 #machine .top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}#machine .top b{overflow-wrap:anywhere}
@@ -125,7 +127,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 }
 @media(min-width:761px){#shade,#menu{display:none}}
 /* Fingers need larger targets, and iPhones zoom into fields with smaller letters. */
-@media(pointer:coarse){button,.btn,.row select,.switch,.meta button,.block button,.user button,#files button,#machine .btn{min-height:42px}#files button{width:42px}.row select,#find,textarea{font-size:16px}#find{min-height:42px}#list .open{padding:10px 8px;font-size:15px}summary{padding:8px 0}.cite{padding:.3em .6em}.slide input{height:42px}.from{gap:0 14px}.from a{padding:7px 0}}
+@media(pointer:coarse){button,.btn,.row select,.switch,.meta button,.block button,.user button,#files button,.menu button,#machine .btn{min-height:42px}#list .more{width:44px}#list li input{font-size:16px;min-height:42px}#files button{width:42px}.row select,#find,textarea{font-size:16px}#find{min-height:42px}#list .open{padding:10px 8px;font-size:15px}summary{padding:8px 0}.cite{padding:.3em .6em}.slide input{height:42px}.from{gap:0 14px}.from a{padding:7px 0}}
 @media(prefers-reduced-motion:reduce){.gauge.any i{animation:none;width:100%;opacity:.5}}
 </style>
 </head>
@@ -245,11 +247,22 @@ function giveBack(q){const t=$("text");t.value=[q.text,t.value].filter(Boolean).
 const get=async u=>{const r=await fetch(u);if(!r.ok)throw Object.assign(Error(await problem(r)),{status:r.status});return r.json()},away=r=>r.status>=500||r.status==429;
 async function problem(r){const t=await r.text().catch(()=>"");if(r.status==401)return"合い鍵が無効です。リンクからページを開き直してください。";try{return JSON.parse(t).error||t}catch{return t||"エラー "+r.status}}
 function when(ms){const d=new Date;d.setHours(0,0,0,0);const n=(d-ms)/864e5;return n<=0?"今日":n<=1?"昨日":n<=7?"この1週間":n<=30?"この1か月":"それより前"}
-function draw(){const u=$("list"),q=$("find").value.trim().toLowerCase(),top=u.scrollTop;$("find").hidden=chats.length<8&&!q;let group="",ul;u.replaceChildren();
+// While a menu is open or a name is being written the list stays as it is.
+let shut=null;const icon=(w,d)=>{const s=document.createElementNS("http://www.w3.org/2000/svg","svg"),p=s.appendChild(document.createElementNS(s.namespaceURI,"path"));s.setAttribute("viewBox",`0 0 ${w} ${w}`);s.setAttribute("width",w);s.setAttribute("height",w);s.setAttribute("aria-hidden","true");p.setAttribute("d",d);p.setAttribute("fill","currentColor");return s},
+ at=(id,what)=>$("list").querySelector(`[data-id="${id}"] ${what}`);
+function draw(){if(shut)return;const near=document.activeElement.closest("#list li"),which=document.activeElement.className||"open",u=$("list"),q=$("find").value.trim().toLowerCase(),top=u.scrollTop;$("find").hidden=chats.length<8&&!q;let group="",ul;u.replaceChildren();
  for(const c of chats){const title=c.title||"無題";if(q&&!title.toLowerCase().includes(q))continue;const g=when(c.updated);if(g!=group){group=g;ul=el("ul");u.append(el("h2","",g),ul)}
-  const mark=c.id==writes.answering?"作成中":writes.waiting.includes(c.id)?"順番待ち":ready.has(c.id)?"返事あり":"",li=el("li",(c.id==chat?"on":"")+(mark=="返事あり"?" ready":"")),o=button("",()=>openChat(c.id),"open"),d=button("削除",()=>drop(c),"del");o.title=title;o.append(el("span","",title));if(mark)o.append(el("small","",mark));if(c.id==chat)o.setAttribute("aria-current","true");d.setAttribute("aria-label",`「${title}」を削除`);li.append(o,d);ul.append(li)}
- if(!group)u.append(el("p","",q?"見つかりません":"まだ会話はありません"));u.scrollTop=top;const t=chats.find(c=>c.id==chat)?.title;$("name").textContent=t||"新しい会話";document.title=t?t+" - modelkaizo":"modelkaizo";document.body.classList.toggle("news",chats.some(c=>ready.has(c.id)))}
+  const mark=c.id==writes.answering?"作成中":writes.waiting.includes(c.id)?"順番待ち":ready.has(c.id)?"返事あり":"",li=el("li",(c.id==chat?"on":"")+(mark=="返事あり"?" ready":"")),o=button("",()=>openChat(c.id),"open"),d=button("",()=>menu(c,d),"more");li.dataset.id=c.id;d.append(icon(16,"M2 8a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0m4.600 0a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0m4.600 0a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0"));d.setAttribute("aria-expanded",false);o.title=title;o.append(el("span","",title));if(mark)o.append(el("small","",mark));if(c.id==chat)o.setAttribute("aria-current","true");d.setAttribute("aria-label",`「${title}」の名前の変更と削除`);li.append(o,d);ul.append(li)}
+ if(!group)u.append(el("p","",q?"見つかりません":"まだ会話はありません"));u.scrollTop=top;if(near)at(near.dataset.id,"."+which)?.focus();const t=chats.find(c=>c.id==chat)?.title;$("name").textContent=t||"新しい会話";document.title=t?t+" - modelkaizo":"modelkaizo";document.body.classList.toggle("news",chats.some(c=>ready.has(c.id)))}
 async function list(){try{chats=await get("/api/chats")}catch{}draw()}
+function menu(c,b){if(shut)return shut(b.getAttribute("aria-expanded")=="true");const m=el("div","menu"),r=b.getBoundingClientRect(),item=(x,f,k)=>m.append(button(x,()=>{shut(true);f()},k));
+ shut=back=>{shut=null;m.remove();draw();if(back)at(c.id,".more")?.focus()};item("名前を変える",()=>rename(c));item("削除",()=>drop(c),"err");b.setAttribute("aria-expanded",true);b.after(m);
+ m.style.top=Math.min(r.bottom+3,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px";m.firstChild.focus()}
+function rename(c){const o=at(c.id,".open"),i=el("input"),old=c.title||"";i.value=old;i.maxLength=60;i.setAttribute("aria-label","会話の名前");o.nextSibling.remove();o.replaceWith(i);
+ shut=async back=>{shut=null;const t=i.value.trim();if(back||!t||t==old)return draw();c.title=t;draw();
+  const r=await fetch("/api/chats/"+c.id,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:t})}).catch(()=>null);if(!r?.ok){c.title=old;draw();alert("名前を変えられませんでした。少し待ってからもう一度お試しください。")}list()};
+ i.onblur=()=>shut?.();i.onkeydown=e=>{if(e.key=="Enter"&&!e.isComposing&&e.keyCode!=229){e.preventDefault();shut();at(c.id,".open")?.focus()}};i.focus();i.select()}
+document.addEventListener("pointerdown",e=>{if(shut&&!e.target.closest(".menu,.more,#list input"))shut()});$("list").addEventListener("scroll",()=>{if($("list").querySelector(".menu"))shut()},{passive:true});
 async function drop(c){if(!confirm(`「${c.title||"無題"}」を削除しますか？${c.id==writes.answering?"作成中の返事も止まります。":""}元に戻せません。`))return;const r=await fetch("/api/chats/"+c.id,{method:"DELETE"}).catch(()=>null);if(!r?.ok)alert("削除できませんでした。少し待ってからもう一度お試しください。");else if(chat==c.id)openChat("");list()}
 // Another conversation can be opened at any time: the answer in this one goes on being written.
 let turn=0,opening=false;async function openChat(id,quiet){const mine=++turn;let c={messages:[]};opening=true;
@@ -355,7 +368,7 @@ addEventListener("dragover",e=>{if(carries(e)){e.preventDefault();e.dataTransfer
 $("text").addEventListener("paste",e=>{const f=[...e.clipboardData.files];if(f.length&&!e.clipboardData.types.includes("text/plain")){e.preventDefault();attach(f)}});
 $("text").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!touch.matches&&!e.isComposing&&e.keyCode!=229){e.preventDefault();if(!busy)$("foot").requestSubmit()}};
 $("foot").onsubmit=e=>{e.preventDefault();panel(false);if(busy)return halt();const t=$("text").value.trim(),f=attached;if(!t&&!f.length)return $("text").focus();$("text").value="";grow();attached=[];chips();send(t,false,f)};
-document.addEventListener("keydown",e=>{if(e.key!="Escape"||e.isComposing)return;if(!$("panel").hidden){panel(false);$("set").focus()}else if(document.body.classList.contains("nav"))nav(false);else if(e.target!=$("find"))halt()});
+document.addEventListener("keydown",e=>{if(e.key!="Escape"||e.isComposing)return;if(shut)shut(true);else if(!$("panel").hidden){panel(false);$("set").focus()}else if(document.body.classList.contains("nav"))nav(false);else if(e.target!=$("find"))halt()});
 
 hint();$("text").value=tab.get("draft")||"";grow();chips();watch();
 (async()=>{let o;try{o=JSON.parse(tab.get("sending"))}catch{}await list();await openChat(o?.chat||(/^#[0-9a-z-]{1,40}$/.test(location.hash)?location.hash.slice(1):""),!!o);

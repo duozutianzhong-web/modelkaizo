@@ -29,9 +29,10 @@ public:
     Json list() const;
     Json read(const std::string& id) const;
     void remove(const std::string& id);
+    void rename(const std::string& id, const std::string& title);
     // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question,
-    // files: [{name, text}] that come with it; or with `again` the last one is answered anew. key: a request with the same key as the last one is that request, sent once more because
-    // the reply was lost; then the result is what live() returns.
+    // files: [{name, text}] that come with it; or with `again` the last one is answered anew. key: a request with the same key as the last
+    // one is that request, sent once more because the reply was lost; then the result is what live() returns.
     std::shared_ptr<Answer> ask(const Json& request);
     std::shared_ptr<Answer> live(const std::string& id) const;  // what is being written or waits in this conversation, if anything
     void stop(const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written.
@@ -48,7 +49,7 @@ private:
     void line_up() const;                                // tells the questions that wait how many are before them
     void prepare();                                      // reads ahead of time what conversations with web search begin with
     Json answer(Answer& a);                              // returns the last event
-    bool keep(const Answer& a, const Json& chat) const;  // false: the conversation has been deleted meanwhile
+    bool keep(const Answer& a, Json& chat) const;        // false: the conversation has been deleted meanwhile
     void close() { st_.reset(); open_id_.clear(); }
     void open(const std::string& id, const std::string& state_file);
     void render(ChatWriter& w, const Json& messages, size_t from, bool think) const;

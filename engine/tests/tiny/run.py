@@ -33,6 +33,7 @@ def chat(pack, folder):
         def drop(id, text, n=600):  # asks and hangs up
             q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
             with socket.create_connection(('127.0.0.1', port)) as s: s.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); s.recv(1)
+        def post(path, **q): urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read()
         def rest(id):
             for _ in range(600):
                 c = get(id)
@@ -47,6 +48,8 @@ def chat(pack, folder):
         for id in ('1-4', '1-3'): urllib.request.urlopen(urllib.request.Request(at + id, method='DELETE'), timeout=60)
         drop('1-1', 'six', 20)
         if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
+        drop('1-5', 'seven', 200); post('chats/1-5', title='A name'); rest('1-5')
+        if get('1-5')['title'] != 'A name': raise RuntimeError('renaming while answering')
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
