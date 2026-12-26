@@ -177,7 +177,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
     // Pieces of a few lines, and every row of a table by itself. The heading they stand under and the first row of the table go with each.
     for (int s = 0; s < (int)sources.size(); s++) {
-        int order = 0; std::unordered_set<std::string> before;
+        int order = 0; std::unordered_set<std::string> before; std::string links;  // lines that are only links: menus, unless the page has nothing else
         for (const std::string& excerpt : sources[s].excerpts) {
             const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false, bare = false;  // bare: nothing has followed the heading yet
             auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8 && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now}); now.clear(); };
@@ -198,7 +198,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
                 if (l[0] == '|') { if (!in_table) { done(); in_table = true; table = l.size() < 300 ? l : ""; if (!table.empty()) continue; } } else if (in_table) { done(); in_table = false; }
                 // Bare addresses, what is only a link, and what belongs to the site instead of the page.
                 if (const size_t u = l.find("https://"); u < 40 && l.find(' ', u) == std::string::npos) continue;
-                if (!in_table && linked + 4 >= l.size() && l.size() < 60 && l.find_first_of("0123456789") == std::string::npos) continue;
+                if (!in_table && linked + 4 >= l.size() && l.size() < 60 && l.find_first_of("0123456789") == std::string::npos) { if (links.size() < kPiece) links += l + "\n"; continue; }
                 if (!in_table && l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "プライバシーポリシー", "目次", "広告"})) continue;
                 // A long paragraph is cut after a sentence.
                 while (l.size() > kPiece) {
@@ -212,6 +212,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
             if (bare) { now += heading + "\n"; heading.clear(); }
             done();
         }
+        if (!order && !links.empty()) { links.pop_back(); all.push_back({s, order++, "", "", links}); }
     }
     // How well a piece fits the question: by the terms they share, rare ones counting more. What the title says holds a little for every piece of its page.
     auto terms = [](std::unordered_map<uint64_t, float>& to, const std::string& s, float weight) { for_terms(folded(s), [&](uint64_t h, float) { to[h] += weight; }); };
