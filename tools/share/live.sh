@@ -7,7 +7,8 @@ umask 077; mkdir -p "$live"; url=$(cat "$keys/url")
 cmake -S "$here/../../engine" -B "$live/build" -DCMAKE_BUILD_TYPE=Release > /dev/null; cmake --build "$live/build" -j"$(nproc)" --target modelkaizo > "$live/build.log" 2>&1 || { tail -20 "$live/build.log"; exit 1; }
 busy() { curl -s -m 5 "http://127.0.0.1:$port/api/status" | grep -q '"busy":true'; }
 for _ in $(seq 120); do busy || break; sleep 5; done  # let a reply finish
-stop() { [ -f "$live/$1.pid" ] && kill "$(cat "$live/$1.pid")" 2>/dev/null || true; rm -f "$live/$1.pid"; }
+# After a restart of the PC the number in the file can belong to another program.
+stop() { local p; p=$(cat "$live/$1.pid" 2>/dev/null) && grep -qzx keep "/proc/$p/cmdline" 2>/dev/null && kill "$p" || true; rm -f "$live/$1.pid"; }
 stop server; stop agent; sleep 1; cp "$live/build/modelkaizo" "$live/modelkaizo"
 # Each runs in a loop, so that it comes back by itself; stopping the loop stops the program.
 keep() { setsid bash -c 'trap "kill \$p 2>/dev/null; exit" TERM; while :; do "$@" & p=$!; wait $p; sleep 2; done' keep "$@" < /dev/null >> "$live/$name.log" 2>&1 & echo $! > "$live/$name.pid"; }
