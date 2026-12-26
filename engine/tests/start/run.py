@@ -46,6 +46,7 @@ def serve(folder, answers):  # returns the process once the chat answers, and wh
 
 web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); threading.Thread(target=web.serve_forever, daemon=True).start(); hub = f'http://127.0.0.1:{web.server_port}'
 os.environ.update(HF_ENDPOINT=hub, NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
+own = os.environ.get('LOCALAPPDATA', '')
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     os.environ.update(at_home(os.path.join(d, 'profile'))); one, two = os.path.join(d, 'one.gguf'), os.path.join(d, 'two.gguf'); subprocess.run([sys.executable, tiny, 'llama', one], check=True)
     w = gguf.GGUFWriter(two, 'llama'); w.add_tensor('spare.weight', np.ones((16, 64), np.float32)); w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
@@ -96,7 +97,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         for _ in range(100):
             if (url := f'http://127.0.0.1:{port}') in (told := asked_browser()): break
             time.sleep(0.1)
-        check('the browser is opened', url in told, told); check('with a code of its own', any(api('enter', body={'code': c})[0] == 200 for c in codes(told)) and not set(codes(told)) & set(codes(text)), told)
+        # On Windows a real browser runs, which may have used up the code already.
+        check('the browser is opened', url in told, told); check('with a code of its own', (windows and codes(told) or any(api('enter', body={'code': c})[0] == 200 for c in codes(told))) and not set(codes(told)) & set(codes(text)), told)
     finally: end(); os.environ.pop('DISPLAY', None)
 with tempfile.TemporaryDirectory(dir='.', ignore_cleanup_errors=True) as d:  # not among the temporary files, where start.bat suspects an unpacked ZIP
     d = os.path.join(os.path.abspath(d), '日本 語'); os.mkdir(d); file = os.path.join(d, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file)
@@ -106,7 +108,7 @@ with tempfile.TemporaryDirectory(dir='.', ignore_cleanup_errors=True) as d:  # n
     if windows: open(exe + ':Zone.Identifier', 'w').write('[ZoneTransfer]\nZoneId=3\n')  # as Windows marks what came from the internet
     code, text = double_click('9\n'); check(f'{name} starts the program', 'どのモデルを使いますか' in text and '1から2まで' in text, text)
 if windows:
-    with tempfile.TemporaryDirectory(dir=os.path.join(os.environ['LOCALAPPDATA'], 'Temp')) as d:  # where Explorer puts a file that is opened inside a ZIP
+    with tempfile.TemporaryDirectory(dir=os.path.join(own, 'Temp')) as d:  # where Explorer puts a file that is opened inside a ZIP
         file = os.path.join(d, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file)
         code, text = double_click('\n'); check('start.bat asks to unpack the ZIP first', code == 1 and 'すべて展開' in text and os.listdir(d) == [name], text)
 sys.exit(bad != 0)
