@@ -1,8 +1,9 @@
 // Runs next to `modelkaizo serve` and connects it with worker.js. Only what the chat page needs is passed on.
+// The chat server has to know that a request comes from outside (x-relay); it needs --shared, so that nobody is at home there.
 // SHARE_URL: the worker's address. SHARE_AGENT_KEY: its AGENT_KEY. PORT: where the chat server listens (8080).
 const url = process.env.SHARE_URL, key = process.env.SHARE_AGENT_KEY, local = `http://127.0.0.1:${process.env.PORT || 8080}`;
 if (!url || !key) throw Error("SHARE_URL and SHARE_AGENT_KEY are needed");
-const allowed = r => r.method == "GET" ? /^\/(index\.html|monitor|documents\.js|api\/(status|rules)|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live|\/files\/[0-9-]{1,40})?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/(chats|files)\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop|answer-now|files|rules|find|chats\/[0-9a-z-]{1,40})$/.test(r.path);
+const allowed = r => r.method == "GET" ? /^\/(index\.html|monitor|documents\.js|api\/(status|rules)|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live|\/files\/[0-9-]{1,40})?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/(chats|files)\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop|answer-now|files|rules|find|enter|code|chats\/[0-9a-z-]{1,40})$/.test(r.path);
 const pause = ms => new Promise(ok => setTimeout(ok, ms)), running = new Map();
 const PER_DAY = 1e5;  // requests that Cloudflare's free plan allows in a day
 const out = new Map();  // number of a request -> the piece of its answer that has not been sent yet
@@ -34,7 +35,7 @@ async function handle(r) {
   const refuse = (status, why) => say(why, { status, type: "text/plain", end: true });
   try {
     if (!allowed(r)) return refuse(404, "not found");
-    const a = await fetch(local + r.path, { method: r.method, headers: r.method == "POST" ? { "content-type": r.type } : {}, body: r.method == "POST" ? r.body : undefined, redirect: "manual", signal: stop.signal }), text = new TextDecoder();
+    const a = await fetch(local + r.path, { method: r.method, headers: { "x-relay": "1", ...(r.secret && { "x-secret": r.secret }), ...(r.method == "POST" && { "content-type": r.type }) }, body: r.method == "POST" ? r.body : undefined, redirect: "manual", signal: stop.signal }), text = new TextDecoder();
     begun = true; say("", { status: a.status, type: a.headers.get("content-type") || "text/plain" });
     for await (const c of a.body || []) say(text.decode(c, { stream: true }));
     say("", { end: true });

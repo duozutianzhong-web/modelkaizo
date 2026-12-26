@@ -67,12 +67,20 @@ int main(int argc, char** argv) try {
         std::printf("modelkaizo %s\n\n", kVersion); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
         a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
     }
-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE]
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--shared]: for people who come through a relay, none of whom is at home here
+        Door door(Door::profile(), a.f("shared", 0) == 0);
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         std::string sight = a.s("vision"); if (sight.empty() && m.sees()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), sight.empty() ? nullptr : open_vision(sight, m.pool));
-        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats")); serve(chat, monitor, (int)a.f("port", 8080), guided);
+        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats"));
+        const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir", "chats")) / n); };
+        if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); chat.adopt(*door.own()); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
+        serve(chat, monitor, door, (int)a.f("port", 8080), guided);
+    }
+    if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets
+        const std::string at = a.pos.empty() ? "http://127.0.0.1:" + std::to_string((int)a.f("port", 8080)) : a.pos[0].substr(0, a.pos[0].find_last_not_of('/') + 1);
+        std::printf("前からある会話を引き継ぐブラウザで、次のリンクを開いてください。1時間以内に1回だけ使えます。人に見せないでください。\n%s/#code=%s\n", at.c_str(), Door::leave(Door::profile(), Door::Old).c_str()); return 0;
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
@@ -152,7 +160,7 @@ int main(int argc, char** argv) try {
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: start, check, pack, verify, serve, eval, bench, selftest, tokenize");
+    throw std::runtime_error("commands: start, check, pack, verify, serve, code, eval, bench, selftest, tokenize");
 } catch (const std::exception& e) {
     const bool guided = argc < 2 || std::string(argv[1]) == "start";
     if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());
