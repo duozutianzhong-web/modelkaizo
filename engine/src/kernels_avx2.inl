@@ -346,20 +346,25 @@ template <int M, Fmt F> FLATTEN NOINLINE static void book3(const uint8_t* g, con
 // and turned back: value(63 - w) = -value(w).
 struct RingBook {
     I t[2]; __m256 step[2];
-    explicit RingBook(const RingTable& r) {
+    explicit RingBook(const RingTable& r, Fmt f) {
         const I v = _mm256_add_epi8(ld((const uint8_t*)r.value), _mm256_set1_epi8(127)), u = _mm256_and_si256(_mm256_srli_epi16(v, 1), _mm256_set1_epi8(127));
-        t[0] = _mm256_permute2x128_si256(u, u, 0x00); t[1] = _mm256_permute2x128_si256(u, u, 0x11); step[0] = _mm256_loadu_ps(r.step); step[1] = _mm256_loadu_ps(r.step + 8);
+        t[0] = _mm256_permute2x128_si256(u, u, 0x00); t[1] = _mm256_xor_si256(t[0], _mm256_permute2x128_si256(u, u, 0x11));
+        if (f == Fmt::R4) for (auto& x : t) x = _mm256_or_si256(x, _mm256_set1_epi8(-128));
+        step[0] = _mm256_loadu_ps(r.step); step[1] = _mm256_loadu_ps(r.step + 8);
     }
+    // i: a number of 0..31, of which a shuffle takes the lower four bits. more: the same with the top bit set, which gives 0, where it is below 16.
+    // So the second table holds what the upper 16 values differ in; in R4 all have a top bit as well, against the one that is in `turn`.
+    inline I look(I i, I more, I turn) const { return _mm256_xor_si256(_mm256_xor_si256(_mm256_shuffle_epi8(t[0], i), _mm256_shuffle_epi8(t[1], more)), turn); }
     inline void scales(const uint8_t* g, const GroupLayout& L, size_t b, __m256* to) const {  // of the inputs 32b..32b+31
         const __m128i v = _mm_loadl_epi64((const __m128i*)(g + L.scales + (b >> 1) * 8)), n = _mm_unpacklo_epi8(v, _mm_srli_epi16(v, 4));
         for (int o = 0; o < 2; o++) { const I k = _mm256_cvtepu8_epi32(o ? _mm_srli_si128(n, 8) : n); to[o] = _mm256_blendv_ps(_mm256_permutevar8x32_ps(step[0], k), _mm256_permutevar8x32_ps(step[1], k), _mm256_castsi256_ps(_mm256_slli_epi32(k, 28))); }
     }
 };
-// From four plane bits: 127 where bit J of them says that the window is to be turned round. For R4, from two pairs of them, what is to be
-// flipped in the lower four bits of the window, with 128 for the upper 16 of the 32, and the 127.
+// From four plane bits: 127 where bit J of them says that the window is to be turned round. For R4, from two pairs of them, the same with 128
+// where the lower 16 of the 32 are meant.
 alignas(16) static const uint8_t kTurn[4][16] = {{0, 127, 0, 127, 0, 127, 0, 127, 0, 127, 0, 127, 0, 127, 0, 127}, {0, 0, 127, 127, 0, 0, 127, 127, 0, 0, 127, 127, 0, 0, 127, 127},
     {0, 0, 0, 0, 127, 127, 127, 127, 0, 0, 0, 0, 127, 127, 127, 127}, {0, 0, 0, 0, 0, 0, 0, 0, 127, 127, 127, 127, 127, 127, 127, 127}};
-alignas(16) static const uint8_t kFlip4[2][16] = {{0, 128, 143, 15, 0, 128, 143, 15, 0, 128, 143, 15, 0, 128, 143, 15}, {0, 0, 0, 0, 128, 128, 128, 128, 143, 143, 143, 143, 15, 15, 15, 15}};
+alignas(16) static const uint8_t kTurn4[2][16] = {{128, 0, 127, 255, 128, 0, 127, 255, 128, 0, 127, 255, 128, 0, 127, 255}, {128, 128, 128, 128, 0, 0, 0, 0, 127, 127, 127, 127, 255, 255, 255, 255}};
 static inline I both(const uint8_t* t) { return _mm256_broadcastsi128_si256(_mm_load_si128((const __m128i*)t)); }
 // Half h of the rows of a ring, words 0-3 or 4-7: their bits as they are and read on from bit 4, as circles; plane bits of the inputs, four to a byte.
 template <Fmt F> struct RingPart {
@@ -370,14 +375,14 @@ template <Fmt F> struct RingPart {
         if (F == Fmt::R4) { const I v = ld(r + 128 + h * 64 + o * 32); p[0] = _mm256_and_si256(v, nib); p[1] = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib); }
     }
     template <int J> inline I weights(const RingBook& book) const {  // of the inputs 8J..8J+7
-        const I w = J % 2 ? _mm256_srli_epi16(x[J / 2], 2) : x[J / 2];  // a shuffle gives 0 where the top bit of the number is set
+        const I w = J % 2 ? _mm256_srli_epi16(x[J / 2], 2) : x[J / 2];
         if (F == Fmt::R4) {
-            const I i = _mm256_xor_si256(_mm256_and_si256(w, _mm256_set1_epi8(15)), _mm256_shuffle_epi8(both(kFlip4[J % 2]), p[J / 2]));
-            return _mm256_xor_si256(_mm256_or_si256(_mm256_shuffle_epi8(book.t[0], i), _mm256_shuffle_epi8(book.t[1], _mm256_xor_si256(i, _mm256_set1_epi8(-128)))), _mm256_shuffle_epi8(both(kTurn[J % 2 * 2 + 1]), p[J / 2]));
+            const I turn = _mm256_shuffle_epi8(both(kTurn4[J % 2]), p[J / 2]), i = _mm256_xor_si256(_mm256_and_si256(w, _mm256_set1_epi8(15)), turn);
+            return book.look(_mm256_and_si256(i, _mm256_set1_epi8(127)), i, turn);
         }
         const I turn = F == Fmt::R3 ? _mm256_shuffle_epi8(both(kTurn[J]), p[0]) : _mm256_and_si256(_mm256_cmpgt_epi8(_mm256_setzero_si256(), _mm256_slli_epi16(w, 2)), _mm256_set1_epi8(127));
         const I i = _mm256_and_si256(_mm256_xor_si256(w, turn), _mm256_set1_epi8(31));
-        return _mm256_xor_si256(_mm256_or_si256(_mm256_shuffle_epi8(book.t[0], _mm256_add_epi8(i, _mm256_set1_epi8(112))), _mm256_shuffle_epi8(book.t[1], _mm256_sub_epi8(i, _mm256_set1_epi8(16)))), turn);
+        return book.look(i, _mm256_sub_epi8(i, _mm256_set1_epi8(16)), turn);
     }
 };
 static inline I eight(const int8_t* q) { return _mm256_castpd_si256(_mm256_broadcast_sd((const double*)q)); }
@@ -385,7 +390,7 @@ static inline I eight(const int8_t* q) { return _mm256_castpd_si256(_mm256_broad
 static inline __m256 row_sums(I a, I b, I start) { const I s = _mm256_hadd_epi32(a, b); return _mm256_cvtepi32_ps(_mm256_add_epi32(_mm256_add_epi32(s, s), start)); }
 static inline __m256 sizes(const uint8_t* g, const GroupLayout& L, int o) { return _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(g + L.d + o * 16))), 16)); }
 template <int M, Fmt F> FLATTEN static void ring(const RingTable& table, const uint8_t* g, const GroupLayout& L, int nc, const Tile& t, float* const* out) {
-    const RingBook book(table); __m256 acc[M][2], sc[2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
+    const RingBook book(table, F); __m256 acc[M][2], sc[2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
     Fetch f(g, L, nc / 32); const size_t per = L.scales / (nc / 32);
     for (int b = 0; b < nc / 32; b++) {
         f.to(b); if (b % 2 == 0) book.scales(g, L, size_t(b), sc);
@@ -511,7 +516,7 @@ constexpr bool kDoubled = false;
 static inline I twice(I n, I u, I s) { return now(_mm256_add_epi32(n, _mm256_madd_epi16(_mm256_maddubs_epi16(u, s), _mm256_set1_epi16(2)))); }
 #endif
 template <Fmt F> FLATTEN NOINLINE static void unpack_ring(const RingTable& t, const GroupLayout& L, const uint8_t* g, size_t s, Panel& P) {
-    const RingBook book(t); constexpr size_t per = F == Fmt::R2 ? 128 : F == Fmt::R3 ? 192 : 256;
+    const RingBook book(t, F); constexpr size_t per = F == Fmt::R2 ? 128 : F == Fmt::R3 ? 192 : 256;
     for (size_t b = 0; b < 8; b++) {
         for (int h = 0; h < 2; h++) for (int o = 0; o < 2; o++) { const RingPart<F> part(g + (s * 8 + b) * per, h, o); times<4>([&](auto j) { const I w = part.template weights<j>(book); P.w[b * 8 + h * 4 + j][o] = kDoubled ? _mm256_add_epi8(w, w) : w; }); }
         book.scales(g, L, s * 8 + b, P.scale[b]);
