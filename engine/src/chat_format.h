@@ -13,10 +13,14 @@ struct PackDir;
 struct ChatFormat {
     enum Thinking { NEVER, SWITCH, LEVELS };
     std::string begin;                       // once, at the very start
+    std::string begin_think;                 // instead of `begin` when thinking
     std::string system_think;                // instead of `system` when thinking
     std::string system, system_a, system_b;  // what the model expects to be told first, and what surrounds such a message
     std::string user_a, user_b, reply_a, reply_b;
     std::string think_on, think_off;         // what a reply starts with
+    std::string think_end = "</think>", after_think = "\n\n";  // one token that ends the thoughts, and what stands between it and the answer
+    // Some models write a reply in several parts, each with a head that ends with this token. Parts whose head contains thought_head are thoughts.
+    std::string head_end, thought_head;
     std::string user_off;                    // appended to the question when thinking is off
     std::string lead;                        // the model itself starts a reply with this
     bool system_in_user = false;             // no messages of the system kind: such text goes in front of the question

@@ -34,7 +34,7 @@ const off = req => (req.headers.get("accept") || "").includes("text/html") ? pag
 
 export default {
   async fetch(req, env) {
-    const u = new URL(req.url), key = env.ACCESS_KEY, relay = env.RELAY.get(env.RELAY.idFromName("one"));
+    const u = new URL(req.url), key = env.ACCESS_KEY, relay = env.RELAY.get(env.RELAY.idFromName(env.BUILD || "one"));  // a new object for every worker.js: Cloudflare can keep the old one, with the old code, for as long as the agent asks it for work
     if (u.pathname.startsWith("/_agent/")) return await same(req.headers.get("x-agent-key"), env.AGENT_KEY) ? relay.fetch(req).catch(e => refuse(503, String(e))) : refuse(403, "forbidden");
     const form = u.pathname == "/_enter" && req.method == "POST", given = form ? new URLSearchParams(await text(req, 1000) || "").get("key") : u.searchParams.get("key");
     if (given && await same(given, key)) return new Response(null, { status: 303, headers: { ...HEAD, Location: u.origin + (form ? "/" : u.pathname), "Set-Cookie": await cookie(key) } });
@@ -87,7 +87,7 @@ export class Relay extends DurableObject {
     return gone;
   }
   async end(o, whole) {
-    if (!this.open.delete(o.id)) return; this.todo = this.todo.filter(q => q.id != o.id || q.method != "GET"); o.head(null);
+    if (!this.open.delete(o.id)) return; this.todo = this.todo.filter(q => q.id != o.id || q.method != "GET" && q.path != "/api/files"); o.head(null);  // what somebody decided is done even if the page has left
     if (!whole) await pause(500);  // an error overtakes what has not been sent yet
     try { if (whole) o.out.close(); else o.out.error(Error("the answer broke off")); } catch {}  // the page has gone
   }
