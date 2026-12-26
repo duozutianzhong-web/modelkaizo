@@ -258,7 +258,7 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
         c.goal = a["goal"]; c.page = a["page"]; std::string q = a["queries"];
         if (!q.empty() && q[0] == '[') try { std::string l; for (const Json& x : Json::parse(q).a) l += x.s + "\n"; q = l; } catch (const std::exception&) {}
         for (size_t k = 0; (k = q.find("\\n", k)) != std::string::npos;) q.replace(k, 2, "\n");  // a line break written out
-        std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); if (const size_t k = l.find_first_not_of("-*0123456789. "); k != std::string::npos && (l[0] == '-' || l[0] == '*' || l.compare(0, 3, "1. ") == 0 || l.compare(0, 3, "2. ") == 0 || l.compare(0, 3, "3. ") == 0)) l.erase(0, k); if (!l.empty()) c.queries.push_back(l); }
+        std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
         if (c.goal.empty() && !c.queries.empty()) c.goal = c.queries[0];
         r.push_back(std::move(c)); p = e;
     }
