@@ -118,6 +118,12 @@ def unreadable(pack, d):  # what goes wrong with a file is told without where it
         b = copy.copy(s); b.me = secrets.token_hex(32); b.ask('POST', '/api/rules', {'text': 'r'}); his = next(x for x in os.listdir(d) if re.fullmatch('[0-9a-f]{32}', x) and x != os.path.basename(h)); open(os.path.join(d, his, '.files'), 'w').close(); lines[his] = [told(b.ask('POST', '/api/files', {'name': 'a', 'text': 'b'})[1])]
         said = s.words().replace('\\', '/'); check(all(re.search('[ぁ-ん]', x) and not any(y in x for y in (d, h, n, '/', '\\')) for n, l in lines.items() for x in l), 'an error with a file names no path', lines); check(all(n in said for n in lines), 'but the program does, where it runs', [list(lines), said])
 
+def starts(pack, d):  # what is read ahead for one person: each has a key of its own, or who sees the disk would see where two of them are alike
+    with Server(program, pack, d, '--shared', '--search', 'https://127.0.0.1:1/', '--ctx', '4096') as s:
+        say = lambda effort: (idle(s, 60), s.say(text='hi', search=True, effort=effort, max_tokens=12), idle(s, 60))[1].events[-1]['read_tokens']
+        idle(s, 60); s.ask('POST', '/api/rules', {'text': 'kurz'}); first = [say(e) for e in ('off', 'low')]; h = home(d); a, b = (os.path.join(h, x) for x in os.listdir(h) if x.startswith('.start-')); s.end(); c = os.path.join(h, 'c'); os.rename(a, c); os.rename(b, a); os.rename(c, b); s.start()
+        again = [say(e) for e in ('off', 'low')]; said = s.words(); check(all(os.path.basename(x) + '/state: cannot be decrypted' in said for x in (a, b)) and again == first, 'no two beginnings share a key, and one that cannot be opened is read again', [first, again, said])
+
 def owners(pack, d):  # people side by side: what is not theirs does not exist for them
     old = {'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes Geheimnis'}, {'role': 'assistant', 'text': 'alte Antwort', 'tokens': 2, 'seconds': 1}]}
     os.makedirs(os.path.join(d, '7-7')); json.dump(old, open(os.path.join(d, '7-7', 'chat.json'), 'w')); open(os.path.join(d, '.rules'), 'w').write('alte Regel')
@@ -240,5 +246,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
 sys.exit(check.bad != 0)

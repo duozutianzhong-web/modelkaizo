@@ -469,18 +469,19 @@ std::vector<int> ChatEngine::beginning(int effort, const std::string& own) const
 }
 void ChatEngine::begin(const std::vector<int>& known, const Room& kept) {
     std::vector<int> all = known; const uint64_t mark = m_.ws->mark(); for (int i : {0, 32}) all.push_back(int(uint32_t(mark >> i)));  // other weights make something else of the same tokens
-    const Hash h = hmac(kept.vault.key.b, 32, all.data(), all.size() * sizeof(int)); const std::string f = kept.dir + "/.start-" + hex(h.data(), 8), p = open_.dir; const Room at = open_;
+    const Hash h = hmac(kept.vault.key.b, 32, all.data(), all.size() * sizeof(int)); const std::string name = ".start-" + hex(h.data(), 8), f = kept.dir + "/" + name, p = open_.dir; const Room at = open_;
+    const Vault key = kept.vault.chat.empty() ? kept.vault : Vault(kept.vault.key, name);  // of its own: under one key, equal blocks in two of them would look equal
     const auto hook = st_ ? st_->before_eviction : nullptr; const auto files = m_.memory_files(); std::error_code ec; st_.reset();
     for (int attempt = 0; attempt < 2; attempt++) try {
         if (attempt || !fs::exists(fs_path(f + "/state"))) {
             for (auto& e : fs::directory_iterator(fs_path(kept.dir), ec)) if (utf8(e.path().filename()).rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * (fmt_.daily() ? 1 : 30))) fs::remove_all(e.path(), ec);  // of older versions
-            fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory", kept.vault); doing_.reading((int64_t)known.size());
+            fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory", key); doing_.reading((int64_t)known.size());
             for (size_t i = 0; i < known.size();) { const int k = (int)std::min(known.size() - i, (size_t)m_.opt.max_batch); m_.forward(*s, &known[i], k, lg.data(), 0); i += k; }
-            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/state", kept.vault);
+            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/state", key);
         }
         if (p.empty()) return;
-        for (auto& x : files) if (const std::string n = "/memory" + x.end; exists(f + n)) { const Units u(kept.vault, x.end); copy_units(f + n, &u, p + n, Units(at.vault, x.end), x.unit); }
-        st_ = m_.new_state(p + "/memory", at.vault); m_.load(*st_, f + "/state", kept.vault); if (st_->tokens != known) throw std::runtime_error("holds something else");
+        for (auto& x : files) if (const std::string n = "/memory" + x.end; exists(f + n)) { const Units u(key, x.end); copy_units(f + n, &u, p + n, Units(at.vault, x.end), x.unit); }
+        st_ = m_.new_state(p + "/memory", at.vault); m_.load(*st_, f + "/state", key); if (st_->tokens != known) throw std::runtime_error("holds something else");
         st_->before_eviction = hook; return;
     } catch (const std::exception& e) { tell(f, e); st_.reset(); }
     if (!p.empty()) { for (auto& x : files) fs::remove(fs_path(p + "/memory" + x.end), ec); st_ = m_.new_state(p + "/memory", at.vault); st_->before_eviction = hook; }
