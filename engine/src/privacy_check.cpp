@@ -1,5 +1,6 @@
 // What `selftest` does to find out whether conversations stay with the person they belong to.
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -78,13 +79,25 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
         ok &= mine.find("\"done\"") != std::string::npos && e.read(anna, "2-2").find("messages")->a.size() == 2 && e.read(bert, "2-2").find("messages")->a.size() == 2 && e.read(bert, "2-2").str("title") == "x"; e.remove(bert, "2-2"); ok &= e.list(anna).a.size() == 2; e.remove(anna, "2-2");
         check("what is somebody else's does not exist", ok);
     }
+    {   // Files are read while the question is still being written, for two people under the same name.
+        bool ok = true; auto add = [&](const Secret& who, const std::string& what) { Json l = Json::array(); l.a.push_back(Json(e.add_file(who, Json::object({{"name", name}, {"text", content + what + content}})).str("id"))); return l; };
+        auto early = [&](const Secret& who, const char* id, const Json& files) { return e.read_early(who, Json::object({{"chat", id}, {"text", "a"}, {"files", files}, {"options", Json::object({})}})).num("done"); };
+        auto all = [&](const Secret& who, const char* id, const Json& files) { for (int i = 0; i < 6000; i++) { if (early(who, id, files) == 1) return true; std::this_thread::sleep_for(std::chrono::milliseconds(5)); } return false; };
+        auto turns = [&](const Secret& who, const std::string& id) { return TurnLog(one + "/" + owner_id(who) + "/" + id + "/tokens", m.ws->mark(), Vault(who, id)).read(); }; auto read = [](const std::string& l) { return Json::parse(l.substr(6)).num("read_tokens"); };
+        const char* const q = "What does it say?"; ask(e, anna, "4-1", q, add(anna, " anna ")); const std::string whole = ask(e, bert, "4-1", q, add(bert, " his own "));
+        const Json a = add(anna, " anna "), b = add(bert, " his own "); ok &= all(anna, "4-2", a) && !early(bert, "4-2", b) && fs::exists(fs_path(home + "/4-2/memory.kv")) == !m.memory_files().empty() && !found(one, secrets);
+        const std::string his = ask(e, bert, "4-2", q, b); ok &= read(his) == read(whole) && turns(bert, "4-2") == turns(bert, "4-1") && !fs::exists(fs_path(home + "/4-2"));
+        ok &= all(anna, "4-2", a); const std::string mine = ask(e, anna, "4-2", q, a); ok &= read(mine) < 40 && !turns(anna, "4-1").empty() && turns(anna, "4-2") == turns(anna, "4-1") && turns(anna, "4-2") != turns(bert, "4-2") && !found(one, secrets);
+        for (const char* id : {"4-1", "4-2"}) { e.remove(anna, id); e.remove(bert, id); } check("what is read early changes nothing and stays with whose it is", ok);
+    }
     {   // The program is stopped at every place where names change while a conversation is taken over.
         bool ok = true; const std::string mine = two + "/" + owner_id(anna); put_bytes(two + "/1-1/notes.md", "not ours"); fs::create_directories(fs_path(two + "/1-3")); put_bytes(two + "/1-3/chat.json", "{\"messages\":[]}");
         fs::create_directories(fs_path(mine + "/.new-1-1")); put_bytes(mine + "/.new-1-1/chat.json", "half");
         Open second(m, two); ChatEngine& x = second.e; ok &= !fs::exists(fs_path(mine + "/.new-1-1")) && x.plain() == 2 && x.list(anna).a.empty() && x.adopt(anna) == 2 && !x.plain() && x.rules(anna) == rule && x.read(anna, "1-1").dump() == said.dump() && x.read(anna, "1-3").find("messages")->a.empty() && bytes_of(fs_path(two + "/1-1/notes.md")) == "not ours" && x.adopt(bert) == 0;
         check("plain conversations are taken over", ok && !found(two, secrets));
         fs::copy(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1"), fs::copy_options::recursive); make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::remove_all(fs_path(mine + "/1-1")); const ChatEngine y(m, two, WebSearch("")); ok &= y.read(anna, "1-1").dump() == said.dump() && !found(two, secrets);
-        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); const ChatEngine z(m, two, WebSearch("")); ok &= z.read(anna, "1-1").dump() == said.dump() && !found(two, secrets); check("whenever that is stopped", ok);
+        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); const ChatEngine z(m, two, WebSearch("")); ok &= z.read(anna, "1-1").dump() == said.dump() && !found(two, secrets);
+        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::rename(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1")); fs::create_directories(fs_path(mine + "/1-1")); put_bytes(mine + "/1-1/memory.kv", "read early"); const ChatEngine u(m, two, WebSearch("")); ok &= u.read(anna, "1-1").dump() == said.dump() && !found(two, secrets); check("whenever that is stopped", ok);
         const std::string a = ask(e, anna, "1-1", "Und weiter?"), b = ask(x, anna, "1-1", "Und weiter?"); auto read = [](const std::string& l) { return Json::parse(l.substr(6)).num("read_tokens"); };
         check("and go on as they would have", read(a) > 0 && read(a) == read(b) && e.read(anna, "1-1").find("messages")->a.back().str("text") == x.read(anna, "1-1").find("messages")->a.back().str("text"));
     }

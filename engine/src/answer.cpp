@@ -14,8 +14,8 @@ void Answer::end(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_
 
 void Answer::add(const Json& e) {
     const std::string type = e.str("type");
-    if (type == "waiting" || type == "reading" || type == "speed") { now_ = line(e); passing_ = type != "speed"; count_++; return; }
-    if (passing_) now_.clear();  // waiting and reading are over once anything else happens
+    if (type == "waiting" || type == "seeing" || type == "reading" || type == "speed") { now_ = line(e); passing_ = type != "speed"; count_++; return; }
+    if (passing_) now_.clear();  // waiting, seeing and reading are over once anything else happens
     if (type != "text" && type != "think") { pieces_.push_back({"", line(e)}); return; }
     if (pieces_.empty() || pieces_.back().type != type) pieces_.push_back({type, ""});
     pieces_.back().text += e.str("delta");

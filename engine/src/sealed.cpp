@@ -24,7 +24,7 @@ void SealedOut::piece(bool last) {
 void SealedOut::put(const void* p, size_t n) {
     for (auto* b = (const uint8_t*)p; n;) { if (used_ == kPiece) piece(false); const size_t k = std::min(n, kPiece - used_); std::memcpy(&buf_[used_], b, k); used_ += k; b += k; n -= k; }
 }
-void SealedOut::done() { piece(true); f_.sync(); f_.close(); replace_file(path_ + ".tmp", path_); }
+void SealedOut::done(bool safe) { piece(true); if (safe) f_.sync(); f_.close(); if (safe) replace_file(path_ + ".tmp", path_); else std::filesystem::rename(fs_path(path_ + ".tmp"), fs_path(path_)); }
 
 SealedIn::SealedIn(const std::string& path, const Vault& v) : path_(path), label_(label_of(path, v)) {
     f_.open(path); const uint64_t n = f_.size(), whole = kPiece + Gcm::kTag; uint8_t h[kHead]; if (n < kHead + Gcm::kTag) throw Locked(path);
@@ -42,8 +42,8 @@ void SealedIn::get(void* p, size_t n) {
     for (auto* b = (uint8_t*)p; n;) { if (used_ == have_) piece(); const size_t k = std::min(n, have_ - used_); std::memcpy(b, &buf_[used_], k); used_ += k; left_ -= k; b += k; n -= k; }
 }
 
-void reseal(const std::string& from, const Vault& a, const std::string& to, const Vault& b) {
-    SealedIn i(from, a); SealedOut o(to, b); std::vector<uint8_t> v(65536); while (i.left()) { const size_t k = (size_t)std::min<uint64_t>(v.size(), i.left()); i.get(v.data(), k); o.put(v.data(), k); } o.done();
+void reseal(const std::string& from, const Vault& a, const std::string& to, const Vault& b, bool safe) {
+    SealedIn i(from, a); SealedOut o(to, b); std::vector<uint8_t> v(65536); while (i.left()) { const size_t k = (size_t)std::min<uint64_t>(v.size(), i.left()); i.get(v.data(), k); o.put(v.data(), k); } o.done(safe);
 }
 void seal_plain(const std::string& from, const std::string& to, const Vault& v) {
     File f; f.open(from); const uint64_t n = f.size(); std::vector<uint8_t> a(65536), b(a.size());
@@ -52,7 +52,7 @@ void seal_plain(const std::string& from, const std::string& to, const Vault& v) 
     for (uint64_t at = 0; ok && at < n; at += a.size()) { const size_t k = (size_t)std::min<uint64_t>(a.size(), n - at); f.read_at(a.data(), k, at); i.get(b.data(), k); ok = !std::memcmp(a.data(), b.data(), k); }
     if (!ok) throw std::runtime_error(to + ": is not what was written");
 }
-void write_sealed(const std::string& path, const Vault& v, const std::string& data) { SealedOut o(path, v); o.put(data.data(), data.size()); o.done(); }
+void write_sealed(const std::string& path, const Vault& v, std::string_view data, std::string_view more, bool safe) { SealedOut o(path, v); o.put(data.data(), data.size()); o.put(more.data(), more.size()); o.done(safe); }
 std::string read_sealed(const std::string& path, const Vault& v) { SealedIn i(path, v); std::string s((size_t)i.left(), 0); i.get(s.data(), s.size()); return s; }
 
 bool Units::empty(const void* p, size_t n) { auto* b = (const uint8_t*)p; return !b[0] && !std::memcmp(b, b + 1, n - 1); }

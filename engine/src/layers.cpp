@@ -13,7 +13,7 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     if (!opt.ram) opt.ram = std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);
-    const uint64_t ram = opt.ram, other = besides_ = work + state_bytes();
+    const uint64_t ram = opt.ram, other = besides_ = work + state_bytes() + opt.besides;
     ws->load(ram > other ? ram - other : 0, layers, batch, opt.cache);
 }
 
@@ -28,7 +28,7 @@ Model::Work::Work(Model& model, int n) : m(model), n_(n) {
     t0_ = now_s(); wait_ = m.time.io_wait;
 }
 Model::Work::~Work() {
-    if (m.fewer_ && n_ <= Crew::kTokens) m.crew_.done(m.pool.size(), n_, now_s() - t0_ - (m.time.io_wait - wait_));
+    if (m.fewer_ && n_ <= Crew::kTokens && !m.halt) m.crew_.done(m.pool.size(), n_, now_s() - t0_ - (m.time.io_wait - wait_));
     if (m.borrow_) { m.ws->give_back(); for (auto& b : m.scr_) { b.p = b.own.p; b.n = b.own.n; } } m.borrow_ = false; }
 
 uint16_t quantize8(const float* f, int len, int8_t* out) {

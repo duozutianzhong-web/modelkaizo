@@ -201,13 +201,6 @@ std::vector<std::string> left_out(const std::string& question, const std::string
     const std::string w = letters(words); auto held = [&](const std::string& x) { return w.find(letters(x)) != w.npos; }; if (held(l[0]) || std::count_if(l.begin(), l.end(), held) > 1) return {};
     std::erase_if(l, held); return l;
 }
-std::string reworded(const std::string& question, const std::string& goal) {
-    auto a = nouns(without_personal(question)), b = nouns(without_personal(goal)); if (a.size() > 6) a.resize(6);
-    std::string r; int n = 0, own = 0; auto add = [&](const std::string& s) { r += (r.empty() ? "" : " ") + s; n++; };
-    for (auto& x : b) if (own < 3 && question.find(x) == std::string::npos) add(x), own++;
-    if (!a.empty()) { add(a.back()); a.pop_back(); for (auto& x : a) add(x); } else return "";
-    return own ? r : "";
-}
 bool copied(const std::string& words, const std::string& written) {
     constexpr size_t kLong = 72;  // 24 Japanese characters, a dozen English words
     if (words == written) return true;

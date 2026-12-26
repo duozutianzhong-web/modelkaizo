@@ -3,6 +3,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "crypt.h"
@@ -29,7 +30,7 @@ public:
     SealedOut(const std::string& path, const Vault& v);  // writes to path.tmp
     ~SealedOut();                                        // without done() nothing remains
     void put(const void* p, size_t n);
-    void done();                                         // puts it in its place; returns once it is safely there
+    void done(bool safe = true);                         // puts it in its place; safe: returns once it is there whatever happens. Else a power cut can leave a damaged one
 private:
     void piece(bool last);
     std::string path_, label_; File f_; uint64_t at_ = 0, number_ = 0; std::unique_ptr<Gcm> gcm_; std::vector<uint8_t> buf_; size_t used_ = 0;
@@ -44,9 +45,9 @@ private:
     void piece();
     std::string path_, label_; File f_; uint64_t at_ = 0, number_ = 0, left_ = 0; std::unique_ptr<Gcm> gcm_; std::vector<uint8_t> buf_; size_t used_ = 0, have_ = 0;
 };
-void reseal(const std::string& from, const Vault& a, const std::string& to, const Vault& b);  // the same file for another conversation
+void reseal(const std::string& from, const Vault& a, const std::string& to, const Vault& b, bool safe = true);  // the same file for another conversation
 void seal_plain(const std::string& from, const std::string& to, const Vault& v);         // and one that was not encrypted; returns once it has been read back and compared
-void write_sealed(const std::string& path, const Vault& v, const std::string& data);
+void write_sealed(const std::string& path, const Vault& v, std::string_view data, std::string_view more = {}, bool safe = true);  // more: what follows data
 std::string read_sealed(const std::string& path, const Vault& v);
 
 // A file that is written in place, in units of one size with a number each. What was never written is a gap: zeros, before and after.

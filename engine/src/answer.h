@@ -21,6 +21,7 @@ public:
     bool gone = false;  // the conversation has been deleted; this and the next one are guarded by the engine
     std::string title;  // the conversation was given this one meanwhile
     bool more = false;  // the stopped reply goes on
+    int pictures = 0;   // that came with the question
     std::vector<Json> replaced;  // the question that this one replaces, and what followed it
 
     void begin();                       // waiting is over
