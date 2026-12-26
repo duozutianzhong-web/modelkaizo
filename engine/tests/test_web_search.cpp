@@ -28,11 +28,14 @@ int main(int n, char** v) {
     check(kept(many("[", 200000) + "Tokyo weather" + many("](u)", 200000)) == "Tokyo weather" && kept("Tokyo weather\n\n" + many("[", 200000)).rfind("Tokyo weather", 0) == 0 && kept("Tokyo weather\n\n" + many("[a](", 200000)).rfind("Tokyo weather", 0) == 0 && now_s() - begun < 10, "no page takes forever or exhausts the memory");
     { std::vector<WebSource> s = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/x","title":")" + many("天気", 9999) + R"(","publish_date":")" + many("1", 9999) + R"(","excerpts":["Tokyo weather"]},{"url":"https://)" + many("a", 9999) + R"(","excerpts":["Tokyo weather"]}]}}})"); check(s.size() == 1 && condense(tok, s, "Tokyo", 1200, 1).size() < 400 && s[0].title == many("天気", 33), "titles, dates and addresses cannot fill the memory of the model"); }
     std::string said; try { WebSearch::parse(R"({"result":{"isError":true,"content":[{"type":"text","text":"a)" + many("天", 200) + "\"}]}}"); } catch (const std::exception& e) { said = e.what(); } Utf8Stream whole; check(whole.push(said) + whole.flush() == said, "messages are cut between characters");
-#ifndef _WIN32
-    std::string out; check(run_program({"cat"}, std::string(300000, 'x') , out) == 0 && out.size() == 300000, "a program gets its input and its output comes back");
-    out.clear(); check(run_program({"no-such-program-here"}, "", out) == -1, "a missing program is noticed");
-    out.clear(); const double t = now_s(); check(run_program({"sleep", "20"}, "", out, [] { return true; }) != 0 && now_s() - t < 5, "a program can be stopped");
+#ifdef _WIN32
+    const std::vector<std::string> repeat{"findstr", "x"}, slow{"ping", "-n", "20", "127.0.0.1"};
+#else
+    const std::vector<std::string> repeat{"cat"}, slow{"sleep", "20"};
 #endif
+    std::string in, out; for (int i = 0; i < 10000; i++) in += "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n"; check(run_program(repeat, in, out) == 0 && out == in, "a program gets its input and its output comes back");
+    out.clear(); check(run_program({"no-such-program-here"}, "", out) == -1, "a missing program is noticed");
+    out.clear(); const double t = now_s(); check(run_program(slow, "", out, [] { return true; }) != 0 && now_s() - t < 5, "a program can be stopped");
     if (n > 2) {  // MODEL.mkp QUESTION
         File f; f.open(v[1]); tok = Tokenizer(); tok.init(read_pack_dir(f)); double t0 = now_s(); auto r = WebSearch().search(v[2], {v[2]}, {}); const double a = now_s() - t0; size_t all = 0; for (auto& s : r) for (auto& e : s.excerpts) all += tok.encode(e).size();
         t0 = now_s(); const int most = n > 3 ? std::atoi(v[3]) : 1200; const std::string s = condense(tok, r, v[2], most, 1); std::printf("%s\n--- search %.2f s, choosing %.4f s, %zu tokens found, %zu kept\n", s.c_str(), a, now_s() - t0, all, tok.encode(s).size());

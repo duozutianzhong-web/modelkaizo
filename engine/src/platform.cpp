@@ -16,7 +16,6 @@
 #include <windows.h>
 #include <psapi.h>
 #include <shellapi.h>
-#include <mutex>
 #else
 #include <cerrno>
 #include <csignal>
@@ -257,16 +256,18 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     wchar_t dir[MAX_PATH]; const UINT n = GetSystemDirectoryW(dir, MAX_PATH); if (!n || n >= MAX_PATH) return -1;
     const std::wstring file = std::wstring(dir, n) + L"\\" + widen(args.at(0)).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
     for (size_t i = 1; i < args.size(); i++) line += L" \"" + std::wstring(widen(args[i]).c_str()) + L"\"";  // only plain words are passed this way
-    static std::mutex one; HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{};
-    {   // One at a time, so that no other program inherits these ends.
-        std::lock_guard<std::mutex> l(one); SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
-        if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
-        if (!CreatePipe(&out[0], &out[1], &a, 1 << 20)) { CloseHandle(in[0]); CloseHandle(in[1]); return -1; }
-        SetHandleInformation(in[1], HANDLE_FLAG_INHERIT, 0); SetHandleInformation(out[0], HANDLE_FLAG_INHERIT, 0);
-        STARTUPINFOW s{}; s.cb = sizeof s; s.dwFlags = STARTF_USESTDHANDLES; s.hStdInput = in[0]; s.hStdOutput = out[1]; s.hStdError = nullptr;
-        const BOOL ok = CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &s, &p); CloseHandle(in[0]); CloseHandle(out[1]);
-        if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
-    }
+    HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{}; SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
+    if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
+    if (!CreatePipe(&out[0], &out[1], &a, 1 << 20)) { CloseHandle(in[0]); CloseHandle(in[1]); return -1; }
+    // The program gets its two ends and nothing else: sockets are inherited unless told otherwise, and would stay open as long as it runs.
+    HANDLE ends[2] = {in[0], out[1]}; SIZE_T size = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &size); std::vector<char> room(size); const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
+    STARTUPINFOEXW s{}; s.StartupInfo.cb = sizeof s; s.StartupInfo.dwFlags = STARTF_USESTDHANDLES; s.StartupInfo.hStdInput = in[0]; s.StartupInfo.hStdOutput = out[1]; s.lpAttributeList = list;
+    BOOL ok = InitializeProcThreadAttributeList(list, 1, 0, &size);
+    if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
+    CloseHandle(in[0]); CloseHandle(out[1]); if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
+    // The program must not outlive this one, whichever way that ends.
+    static const HANDLE job = [] { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; HANDLE j = CreateJobObjectW(nullptr, nullptr); SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); return j; }();
+    AssignProcessToJobObject(job, p.hProcess);
     // Both directions at once: the program may write before it has read everything.
     std::thread sender([&] { for (size_t i = 0; i < input.size();) { DWORD w = 0; if (!WriteFile(in[1], input.data() + i, (DWORD)(input.size() - i), &w, nullptr) || !w) break; i += w; } CloseHandle(in[1]); }); char b[16384];
     for (;;) {
