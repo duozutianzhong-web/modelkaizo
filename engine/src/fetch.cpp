@@ -53,7 +53,7 @@ uint64_t on_disk(const std::string& path) { return std::max(size_of(path), size_
 void remove(const std::string& path) { std::error_code no; fs::remove(fs_path(path), no); }
 void check_space(const std::string& folder, uint64_t need) {
     std::error_code no; const uint64_t room = fs::space(fs_path(folder), no).available; if (no || room >= need) return;
-    char b[256]; std::snprintf(b, sizeof b, "空きが足りません。あと%.1fGB必要ですが、いまの空きは%.1fGBです。\nファイルを整理するか、別のドライブのフォルダを選んで、もう一度始めてください。", double(need) / 1e9, double(room) / 1e9); throw Stopped(b);
+    char b[256]; std::snprintf(b, sizeof b, "空きが足りません。あと%.1fGB必要ですが、いまの空きは%.1fGBです。", double(need) / 1e9, double(room) / 1e9); throw NoSpace(b);
 }
 
 struct Fetcher {
@@ -70,7 +70,7 @@ struct Fetcher {
     void begin_anew() { remove(out + ".part"); remove(plan_path); }
     std::string local(size_t i) const { return in_folder(folder, s.files[i]); }
     bool seldom() { if (now_s() - told < 0.5) return false; told = now_s(); return true; }
-    uint64_t before(const Place& p, bool with_apart) const { uint64_t r = p.off; for (size_t i = 0; i < n; i++) if (i == apart ? with_apart : i < p.file) r += s.files[i].size; return r; }
+    uint64_t before(const Place& p, bool with_apart) const { uint64_t r = p.file == apart ? 0 : p.off; for (size_t i = 0; i < n; i++) if (i == apart ? with_apart : i < p.file) r += s.files[i].size; return r; }
 
     // The beginning of a file is kept as far as its header goes.
     void read(size_t i, uint8_t* dst, uint64_t k, uint64_t off) {
@@ -85,6 +85,15 @@ struct Fetcher {
         read_ranges(files, ranges, way, [&](const WebRange& r, const std::vector<uint8_t>& b) { const GTensor& t = *at.at({r.file, r.from}); if (!exact16(t.type, b.data(), b.size())) plan.fits[t.name] = false; }, [&](Progress::Step step, uint64_t, double) { tell({step, 0, all, 0}); });
     }
 
+    // What is still missing of a model of this size, when all before `at` is in it.
+    uint64_t space(uint64_t size, const Place& at) const {
+#ifdef _WIN32
+        const uint64_t taken = size_of(out + ".part"); (void)at;  // there a file takes all of its length
+#else
+        const uint64_t taken = uint64_t(double(size) * double(before(at, false)) / double(std::max<uint64_t>(1, before({n, 0, {}}, false))));
+#endif
+        const uint64_t table = apart < n ? s.files[apart].size : 0; return size + size / 1000 + 5 * piece + kSpare - std::min(size, taken) + table - (table ? std::min(table, on_disk(local(apart))) : 0);
+    }
     std::string run() {
         plan = Plan::load(plan_path); const bool known = plan.source == source_of(s) && plan.marks.size() == n;
         if (!known) { begin_anew(); plan = {}; plan.source = source_of(s); plan.marks.resize(n); plan.heads.resize(n); }
@@ -94,18 +103,12 @@ struct Fetcher {
         const Gguf g(std::move(from)); parsing = false; for (size_t i = 0; i < n; i++) if (plan.marks[i] = files[i].mark; plan.marks[i].size() == 64 && s.files[i].sha256.size() == 64 && plan.marks[i] != s.files[i].sha256) throw Stopped(WebChanged());
         look(g); PackPlan p = plan_model(g, [&](const GTensor& t) { return plan.fits.at(t.name); }); const std::string& table = p.layout.dir.ngram_file; apart = n; for (size_t i = 0; i < n; i++) if (!table.empty() && utf8(fs_path(local(i)).filename()) == table) apart = i;
 
-        const Place at = known ? place_in(PackWriter::kept(out)) : Place{}; const uint64_t size = p.layout.size(), loaded = before(at, false), had = apart < n ? on_disk(local(apart)) : 0;
-#ifdef _WIN32
-        const uint64_t taken = size_of(out + ".part");  // there a file takes all of its length
-#else
-        const uint64_t taken = uint64_t(double(size) * double(loaded) / double(std::max<uint64_t>(1, before({n, 0, {}}, false))));
-#endif
-        check_space(folder, size + size / 1000 + 5 * piece + kSpare - std::min(size, taken) + (apart < n ? s.files[apart].size - std::min(s.files[apart].size, had) : 0));
+        check_space(folder, space(p.layout.size(), known ? place_in(PackWriter::kept(out)) : Place{}));
         if (!known) { const std::string b = plan.bytes(), fresh = plan_path + ".new"; File f; f.create(fresh); f.write_at(b.data(), b.size(), 0); f.sync(); f.close(); replace_file(fresh, plan_path); }
-        if (apart < n) { Source one = s; one.files = {s.files[apart]}; files[apart].beside = download(one, folder, [&](const Progress& x) { tell(x.step == Progress::Checking ? x : Progress{x.step, loaded + x.done, all, x.rate}); })[0]; }
+        if (apart < n) { const uint64_t loaded = known ? before(place_in(PackWriter::kept(out)), false) : 0; Source one = s; one.files = {s.files[apart]}; files[apart].beside = download(one, folder, [&](const Progress& x) { tell(x.step == Progress::Checking ? x : Progress{x.step, loaded + x.done, all, x.rate}); })[0]; }
 
         std::string marks; for (auto& m : plan.marks) marks += m + "\n";
-        { PackWriter w(out, std::move(p.layout), plan.source ^ digest(marks.data(), marks.size())); load(p.takes, w); w.finish([&](double x) { if (seldom() || x == 1) tell({Progress::Checking, uint64_t(x * double(size)), size, 0}); }); }
+        { const uint64_t size = p.layout.size(); PackWriter w(out, std::move(p.layout), plan.source ^ digest(marks.data(), marks.size())); load(p.takes, w); w.finish([&](double x) { if (seldom() || x == 1) tell({Progress::Checking, uint64_t(x * double(size)), size, 0}); }); }
         clean(); return out;
     }
     static bool whole(const std::string& path) { try { File f; f.open(path); read_pack_dir(f); return true; } catch (const std::exception&) { return false; } }
@@ -147,7 +150,7 @@ struct Fetcher {
                 const bool last = b == f.size; if (last && !f.sha256.empty() && hash(at.sum) != f.sha256) throw Damaged{r.file};
                 if (last) at = {r.file + 1, 0, {}}; else at.off = b;
                 w.keep(note_of(at)); if (last && r.file != apart) { remove(local(r.file)); remove(local(r.file) + ".part"); }
-            }, [&](Progress::Step step, uint64_t done, double rate) { tell({step, loaded + done, all, rate}); });
+            }, [&](Progress::Step step, uint64_t done, double rate) { tell({step, std::min(all, loaded + done), all, rate}); });  // weights in the file with the table are read once more
             return;
         } catch (const Damaged& d) {
             remove(local(d.file)); remove(local(d.file) + ".part"); if (twice[d.file]) throw;
@@ -169,7 +172,11 @@ uint64_t loaded_before(const Source& s, const std::string& folder) {
     for (size_t i = 0; i < s.files.size(); i++) r += i < at.file ? s.files[i].size : std::min(s.files[i].size, std::max(i == at.file ? at.off : 0, on_disk(in_folder(folder, s.files[i]))));
     return r;
 }
-uint64_t space_needed(const Source& s, const std::string& folder) { return s.bytes() + kSpare - loaded_before(s, folder); }
+uint64_t space_needed(const Source& s, const std::string& folder) {
+    const Tell none = [](const Progress&) {}; const std::string out = out_of(s, folder); Fetcher f(s, folder, none, 32 << 20); if (s.table >= 0) f.apart = (size_t)s.table;
+    const Place at = Plan::load(f.plan_path).source == source_of(s) ? place_in(PackWriter::kept(out)) : Place{};
+    return f.space(s.table >= 0 ? s.packed : s.bytes() / 2, at);  // only float32 can shrink, to half its size
+}
 
 std::string fetch(const Source& s, const std::string& folder, const Tell& tell, uint64_t piece) {
     Working working; const std::string out = out_of(s, folder); if (fs::exists(fs_path(out))) return out;
@@ -179,6 +186,11 @@ std::string fetch(const Source& s, const std::string& folder, const Tell& tell, 
     catch (const WebChanged&) { f.begin_anew(); if (again == 2) throw; tell({Progress::Changed, 0, f.all, 0}); }
     catch (const Damaged&) { f.begin_anew(); throw Stopped("届いたファイルが、配布元が示すものと2回とも違っていました。使わずに消しました。時間をおいて、もう一度試してください。"); }
     catch (const WebWhole&) { if (const Place p = place_in(PackWriter::kept(out)); p.file || p.off) throw; break; }  // what has been loaded was loaded in parts, so this passes
+    catch (const Stopped&) { throw; }
+    catch (const std::exception&) {
+        std::error_code no; if (fs::space(fs_path(folder), no).available > 2 * piece || no) throw;
+        throw Stopped("ディスクがいっぱいになりました。空きを増やしてからもう一度始めると、続きから進みます。");
+    }
     f.begin_anew(); check_space(folder, s.bytes() + s.packed + kSpare - loaded_before(s, folder)); return convert(download(s, folder, tell), true, tell);
 }
 }  // namespace mk

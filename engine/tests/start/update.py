@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 trial = open(os.path.abspath(sys.argv[1]), 'rb').read(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; ARCHIVE = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); START = 'start.bat' if windows else 'start.sh'; check = Checks(); sys.stdout.reconfigure(encoding='utf-8')
 
-def program(version, **more):  # its file, which says that it is this version; more: from, does, cut
+def program(version, **more):  # its file, which says that it is this version; more: from, does, cut, patience
     at = trial.index(b'MK-TRIAL|'); text = 'MK-TRIAL|' + ''.join(f'{k}={v}|' for k, v in {'version': version, **more}.items()); assert len(text) < 256 and trial.count(b'MK-TRIAL|') == 1
     return trial[:at] + text.encode().ljust(256, b'\0') + trial[at + 256:]
 def archive(data):
@@ -103,7 +103,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
     def talk(s, **q): return json.loads(b'[' + b','.join(l[6:] for l in s.ask('POST', '/api/send', {'options': {'max_tokens': 8, 'temperature': 0}, **q})[1].split(b'\n\n') if l) + b']')
 
 def new(d, version='1.1.0', mine='1.0.0', does='', cut='', pack='tiny'):  # releases with one version, and a place that has another one
-    r = Releases(); r.has[version] = archive(program(version, **{'from': r.at}, **({'does': does} if does else {}))); return r, Place(d, r, mine, pack, **({'cut': cut} if cut else {}))
+    r = Releases(); r.has[version] = archive(program(version, **{'from': r.at}, **({'does': does} if does else {}))); return r, Place(d, r, mine, pack, **({'cut': cut} if cut else {}), **({'patience': 10} if does == 'hangs' else {}))
 
 def listed(d):
     try: l = release_notes.read(); check(l[-1]['version'] == '1.0.0', 'web/changes.json is in order')
@@ -118,7 +118,9 @@ def found(d):
         with p.start():
             t = time.time()
             while not r.asked and time.time() - t < 20: time.sleep(0.02)
-            time.sleep(0.3); u = p.status()['update']; check(u['step'] == ('offered' if want else 'none') and u.get('version') == (theirs if want else None), f'{theirs} is {"" if want else "not "}offered to {mine}', u)
+            if want: p.offered()
+            else: time.sleep(1)
+            u = p.status()['update']; check(u['step'] == ('offered' if want else 'none') and u.get('version') == (theirs if want else None), f'{theirs} is {"" if want else "not "}offered to {mine}', u)
             if n: continue
             check(u['changes'] == [{'version': '1.1.0', 'date': '2027-01-01', 'changes': ['1.1.0で直したこと', 'もう1つ']}], 'with what has changed', u)
             (path, head), = r.asked; check(path == '/releases' and set(head) <= {'Host', 'User-Agent', 'Accept'} and head['User-Agent'] == 'modelkaizo', 'nothing about the person or the PC is sent', head)
@@ -206,7 +208,7 @@ def power(d):  # it fails after every step, once with a new version that is good
     for _ in at_once([lambda c=c, g=g: one(c, g, True) for c, both in STEPS for g in ((1, 0) if both and c in ('placed', 'started') else (both,))]): pass
 
 os.environ.update(NO_PROXY='127.0.0.1', no_proxy='127.0.0.1'); os.environ.pop('DISPLAY', None); os.environ.pop('WAYLAND_DISPLAY', None)
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1])) if windows else None, ignore_cleanup_errors=True) as d:  # there, as the other disk of GitHub's Windows takes seconds for each write that has to be safe
     whole = os.path.join(d, NAME); open(whole, 'wb').write(trial); os.chmod(whole, 0o755); PACKS = {'tiny': make(whole, d, 'tiny', 'llama'), 'talks': make(whole, d, 'talks', 'qwen4exp', json.dumps({'<think>': 'tick ', 'tick ': 'tick '}))}
     def case(f):
         os.makedirs(os.path.join(d, f.__name__))

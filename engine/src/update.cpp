@@ -33,7 +33,7 @@ std::string trial(const std::string& key) {
 }
 void step(const char* name) { if (trial("cut") == name) std::_Exit(99); }
 const std::string kList = trial("from") + "/releases", kFiles = trial("from") + "/download/", kProto = "=http";
-const double kPatience = 20;  // on a busy test machine a new version has taken more than 4
+const double kPatience = trial("patience").empty() ? 300 : std::atof(trial("patience").c_str());
 #else
 inline void step(const char*) {}
 const std::string kList = "https://api.github.com/repos/duozutianzhong-web/modelkaizo/releases?per_page=30", kFiles = "https://github.com/duozutianzhong-web/modelkaizo/releases/download/", kProto = "=https";

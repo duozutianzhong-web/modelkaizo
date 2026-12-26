@@ -1,23 +1,29 @@
 # Runs only when a tag such as v1.2.3 is pushed: builds and tests the program and puts the archives into a draft release, with the changes
 # from web/changes.json as its text. Publishing the draft, by hand, makes them the ones that start.bat and start.sh download, and that
 # programs which run already offer as an update.
-# Started by hand it is a rehearsal: the same, but with a program that knows no version, and the draft has the name try-NUMBER, which no
-# program takes for a release. Visitors do not see drafts. Remove it afterwards: gh release delete try-NUMBER
+# Started by hand with a version it does the same without a tag: GitHub makes the tag when the draft is published. Without a version it is a
+# rehearsal: the program knows no version, and the draft has the name try-NUMBER, which no program takes for a release. Remove it afterwards.
+# Visitors do not see drafts.
 name: release
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version: { description: 'such as 1.2.3; empty: rehearsal', default: '' }
+      commit: { description: 'the commit to build; empty: the newest', default: '' }
 permissions:
   contents: read
 env:
-  TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version && format('v{0}', inputs.version) || '' }}
+  COMMIT: ${{ inputs.commit || github.sha }}
 jobs:
   notes:  # first, so that a forgotten entry is told at once
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
       - run: python3 tools/release_notes.py "${TAG:-newest}" | tee notes.md
         shell: bash
       - uses: actions/upload-artifact@v4
@@ -27,6 +33,7 @@ jobs:
   build:
     needs: notes
     uses: ./.github/workflows/build.yml
+    with: { version: '${{ inputs.version }}', commit: '${{ inputs.commit }}' }
   draft:
     needs: build
     runs-on: ubuntu-24.04
@@ -45,7 +52,7 @@ jobs:
         run: tar -xzf out/modelkaizo-linux.tar.gz && modelkaizo/modelkaizo version && { [ -z "$TAG" ] || [ "v$(modelkaizo/modelkaizo version)" = "$TAG" ]; }
       - name: the draft
         run: |
-          if [ "$TAG" ]; then set -- "$TAG" --verify-tag --title "modelkaizo ${TAG#v}"; else set -- "try-$GITHUB_RUN_ID" --target "$GITHUB_SHA" --title "rehearsal, not to be published"; fi
+          if [ "$TAG" ]; then set -- "$TAG" --target "$COMMIT" --title "modelkaizo ${TAG#v}"; else set -- "try-$GITHUB_RUN_ID" --target "$COMMIT" --title "rehearsal, not to be published"; fi
           gh release create "$@" --repo "$GITHUB_REPOSITORY" --draft --notes-file notes.md out/*
         env:
           GH_TOKEN: ${{ github.token }}

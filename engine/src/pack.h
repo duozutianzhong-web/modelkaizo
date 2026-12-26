@@ -45,6 +45,31 @@ struct PackDir {
     std::string text(const std::string& k) const { auto it = texts.find(k); return it == texts.end() ? "" : it->second; }
 };
 
+// What a program needs that writes model files in its own way, like make/repack.cpp.
+inline constexpr const char *kPackMagic = "MKPACK01", *kPartMagic = "MKPART01";  // the second while it is being written
+// The first page of the file. Then come the checksums and the weights, and at the end the directory. Earlier versions had no checksums
+// and wrote only the first three fields.
+struct PackHead { char magic[8]; uint64_t dir, dir_bytes, dir_sum, pieces; };
+struct PackPiece { uint64_t off, bytes, sum; };  // a part of the file and its checksum
+
+struct Digest {  // XXH64, but the last 32 bytes are filled up with zeros
+    static constexpr uint64_t a = 0x9E3779B185EBCA87u, b = 0xC2B2AE3D27D4EB4Fu, c = 0x165667B19E3779F9u, d = 0x85EBCA77C2B2AE63u;
+    uint64_t v[4] = {a + b, b, 0, 0 - a}, n = 0;
+    static uint64_t turn(uint64_t x, int k) { return x << k | x >> (64 - k); }
+    static uint64_t mix(uint64_t h, uint64_t x) { return turn(h + x * b, 31) * a; }
+    void add(const void* data, uint64_t more) {  // a multiple of 32 bytes, except the last time
+        const auto* p = static_cast<const uint8_t*>(data); n += more;
+        for (uint64_t i = 0; i < more; i += 32) { uint64_t x[4] = {}; if (more - i >= 32) std::memcpy(x, p + i, 32); else std::memcpy(x, p + i, more - i); for (int k = 0; k < 4; k++) v[k] = mix(v[k], x[k]); }
+    }
+    uint64_t sum() const {
+        uint64_t h = turn(v[0], 1) + turn(v[1], 7) + turn(v[2], 12) + turn(v[3], 18); for (uint64_t x : v) h = (h ^ mix(0, x)) * a + d;
+        h += n; h = (h ^ h >> 33) * b; h = (h ^ h >> 29) * c; return h ^ h >> 32;
+    }
+};
+PackHead read_pack_head(const File& f);
+std::vector<PackPiece> read_pack_pieces(const File& f);  // in the order of their places
+void check_pack_target(const std::vector<std::string>& paths, const std::string& out_path);  // throws if writing there would cost anybody a file, such as one of `paths`
+
 const std::vector<std::string>& known_architectures();  // see open_model.cpp
 void check_supported(const std::string& arch);
 void check_settings(const PackDir& d);  // throws if the model has a setting the engine does not follow; see open_model.cpp
@@ -52,7 +77,6 @@ void write_pack(const std::vector<std::string>& gguf_paths, const std::string& o
 // Compares a model file with its checksums and throws if something has changed. False: it has none, being from an earlier version.
 bool verify_pack(const std::string& path);
 
-struct PackPiece { uint64_t off, bytes, sum; };  // what has a checksum of its own
 // Gives everything its place in a model file. The order of the calls is the order in the file; settings and texts are put into dir directly.
 class PackLayout {
 public:
