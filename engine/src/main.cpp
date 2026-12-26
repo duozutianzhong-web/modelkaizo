@@ -48,7 +48,7 @@ void report(Model& m, State* st, const char* what, int n, double s) {
 int main(int argc, char** argv) try {
     std::string cmd = argc > 1 ? argv[1] : ""; Args a(argc, argv);
     if (cmd == "pack") {
-        if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN-1.gguf [IN-2.gguf ...]");
+        if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN.gguf\nOf a model split as NAME-00001-of-00003.gguf one file is enough: the others are found next to it.");
         double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
         std::printf("done in %.0f s\n", now_s() - t); return 0;
     }
