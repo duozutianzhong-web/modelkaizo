@@ -32,6 +32,16 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                 }
                 std::memcpy(o, acc, sizeof acc); continue;
             }
+            if (ring_layout(m.fmt)) {
+                for (int r = 0; r < kRows; r++) {
+                    for (int b = 0; b < m.nc / 32; b++) {
+                        int32_t a = 0; for (int c = b * 32; c < b * 32 + 32; c++) a += ring_value(*m.ring, ring_window(m.fmt, g, r, c)) * x.q[c];
+                        acc[r] = std::fma(float(a), x.scale[b] * m.ring->step[ring_scale(g, L, r, b * 32)], acc[r]);
+                    }
+                    uint16_t h; std::memcpy(&h, g + L.d + r * 2, 2); const uint32_t u = uint32_t(h) << 16; float size; std::memcpy(&size, &u, 4); acc[r] *= size;
+                }
+                std::memcpy(o, acc, sizeof acc); continue;
+            }
             for (int s = 0; s < m.nc / kSuper; s++) {
                 float sa[kRows] = {}, sm[kRows] = {};
                 const bool fine = m.fmt == Fmt::K6 || m.fmt == Fmt::S4 || m.fmt == Fmt::K2 || m.fmt == Fmt::X2; const int step = fine ? 16 : 32;

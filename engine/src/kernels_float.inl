@@ -32,7 +32,7 @@ struct Lines {
         const size_t d = size_t(count) * 32, part[] = {0, L.extra, L.scales, L.mins, L.d, L.dmin}; const int lead = std::max(1, std::min(count, int(4096 * size_t(count) / L.stride)));
         supers = count; codes = L.extra; stride = L.stride; at.clear();
         for (int s = lead; s < count + lead; s++) for (int p = 0; p < 6; p++) {
-            const size_t size = p < 4 ? part[p + 1] - part[p] : part[p] + d <= stride ? d : 0, i = s % count, base = part[p] + (s >= count ? stride : 0);
+            const size_t size = p < 5 ? part[p + 1] - part[p] : part[p] + d <= stride ? d : 0, i = s % count, base = part[p] + (s >= count ? stride : 0);
             for (size_t x = (base + size * i / count) & ~size_t(63); x < base + size * (i + 1) / count; x += 64) at.push_back(uint32_t(x));
         }
         n = int(at.size()) / count;

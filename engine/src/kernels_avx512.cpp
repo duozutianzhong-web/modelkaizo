@@ -77,6 +77,56 @@ struct X2Tables {
     }
 };
 static constexpr X2Tables kX2;
+// Two lookups in the codebook turn 64 entries into the 2-bit magnitudes of 512 weights, a third kind adds the signs. The weights
+// are taken + 43 to make them unsigned, which the sums of the inputs put right.
+struct Book2 {
+    I A[8], B[8], W[4], two = _mm512_set1_epi8(3), b6 = _mm512_set1_epi8(64), ninth = _mm512_set1_epi16(int16_t(0x8800)), top = _mm512_set1_epi16(int16_t(0x8000));
+    __m512 odd = _mm512_setr_ps(1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31);
+    Book2() { for (int j = 0; j < 8; j++) { A[j] = ld(kX2.first + 64 * j); B[j] = ld(kX2.last + 64 * j); } for (int k = 0; k < 4; k++) W[k] = ld(kX2.t[k]); }
+    struct Block { I mag[2], sign[2]; };  // of 32 inputs
+    ALWAYS_INLINE Block block(const uint8_t* at) const {
+        const I e = ld(at), h = ld(at + 64);
+        const __mmask64 m6 = _mm512_test_epi8_mask(e, b6), m7 = _mm512_movepi8_mask(e), m8 = _mm512_movepi8_mask(_mm512_ternarylogic_epi64(top, h, _mm512_srli_epi16(h, 4), 0xCA));
+        auto look = [&](const I* T) {
+            auto pair = [&](int j) { return _mm512_mask_permutexvar_epi8(_mm512_permutexvar_epi8(e, T[j]), m6, e, T[j + 1]); };
+            return _mm512_mask_blend_epi8(m8, _mm512_mask_blend_epi8(m7, pair(0), pair(2)), _mm512_mask_blend_epi8(m7, pair(4), pair(6)));
+        };
+        const I a = look(A), z = look(B), signs = _mm512_ternarylogic_epi64(ninth, _mm512_slli_epi16(h, 8), h, 0xCA);
+        return {{_mm512_unpacklo_epi8(a, z), _mm512_unpackhi_epi8(a, z)}, {_mm512_slli_epi16(signs, 2), _mm512_srli_epi16(signs, 2)}};
+    }
+    ALWAYS_INLINE void weights(const Block& x, int half, I* w) const {  // of sixteen of them
+        const I m = x.mag[half], s = x.sign[half]; auto part = [&](I m, int k) { return _mm512_permutexvar_epi8(_mm512_ternarylogic_epi64(two, m, s, 0xCA), W[k]); };
+        w[0] = part(m, 0); w[1] = part(_mm512_srli_epi16(m, 2), 1); w[2] = part(_mm512_srli_epi16(m, 4), 2); w[3] = part(_mm512_srli_epi16(m, 6), 3);
+    }
+    ALWAYS_INLINE __m512 scale(const uint8_t* at, int half) const { const I both = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)at)); return _mm512_permutexvar_ps(half ? _mm512_srli_epi32(both, 4) : both, odd); }
+};
+// R2, R3 and R4. The weights are made unsigned by adding 127. A window comes out of its word with one instruction, which reads it as a circle.
+alignas(32) static constexpr uint8_t kBack[32] = {31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
+template <Fmt F> struct Ring {
+    I value, own = _mm512_set1_epi8(F == Fmt::R3 ? 31 : 15), at[4]; __m512 step;
+    explicit Ring(const RingTable& t) {
+        const __m256i v = _mm256_add_epi8(_mm256_loadu_si256((const __m256i*)t.value), _mm256_set1_epi8(127));
+        value = _mm512_inserti64x4(_mm512_castsi256_si512(v), _mm256_sub_epi8(_mm256_set1_epi8(-2), _mm256_permutexvar_epi8(_mm256_load_si256((const __m256i*)kBack), v)), 1); step = _mm512_loadu_ps(t.step);
+        for (int j = 0; j < 4; j++) at[j] = _mm512_set1_epi64(0x3830282018100800 + 0x0202020202020202 * j);
+    }
+    ALWAYS_INLINE void weights(const uint8_t* r, I* w) const {  // of a ring: w[4h + j] holds the inputs 8j..8j+7 of the rows of half h
+        for (int h = 0; h < 2; h++) {
+            const I x = ld(r + h * 64), p = F == Fmt::R2 ? x : ld(r + 128 + (F == Fmt::R4 ? h * 64 : 0));
+            for (int j = 0; j < 4; j++) {
+                I i = _mm512_multishift_epi64_epi8(at[j], x);
+                if (F != Fmt::R2) i = _mm512_ternarylogic_epi64(shl(p, F == Fmt::R3 ? 5 - 4 * h - j : 4 - 2 * j), i, own, 0xD8);  // own ? i : plane bits
+                w[4 * h + j] = _mm512_permutexvar_epi8(i, value);
+            }
+        }
+    }
+    ALWAYS_INLINE __m512 scale(const uint8_t* g, const GroupLayout& L, size_t b) const {
+        const __m128i v = _mm_loadl_epi64((const __m128i*)(g + L.scales + (b >> 1) * 8)); return _mm512_permutexvar_ps(_mm512_cvtepu8_epi32(_mm_unpacklo_epi8(v, _mm_srli_epi16(v, 4))), step);
+    }
+};
+static inline __m512 sizes(const uint8_t* g, const GroupLayout& L) { return _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(g + L.d))), 16)); }
+// The two sums that each row has in one of these, in the order of the rows.
+static inline __m512 row_sums(I a, I b) { const __m512 x = _mm512_castsi512_ps(a), y = _mm512_castsi512_ps(b); return _mm512_cvtepi32_ps(_mm512_add_epi32(_mm512_castps_si512(_mm512_shuffle_ps(x, y, 0x88)), _mm512_castps_si512(_mm512_shuffle_ps(x, y, 0xDD)))); }
+static inline I eight(const int8_t* q) { int64_t v; std::memcpy(&v, q, 8); return _mm512_set1_epi64(v); }
 
 #define EACH for (int i = 0; i < M; i++)
 
@@ -235,35 +285,19 @@ template <int M> static void k2(const uint8_t* g, const GroupLayout& L, int nc, 
     EACH _mm512_storeu_ps(out[i], acc[i]);
 }
 
-// Two lookups in the codebook turn 64 entries into the 2-bit magnitudes of 512 weights, a third kind adds the signs. The weights
-// are taken + 43 to make them unsigned, which the sums of the inputs put right.
 template <int M> static void x2(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
-    I A[8], B[8], W[4]; for (int j = 0; j < 8; j++) { A[j] = ld(kX2.first + 64 * j); B[j] = ld(kX2.last + 64 * j); }
-    for (int k = 0; k < 4; k++) W[k] = ld(kX2.t[k]);
-    const I two = _mm512_set1_epi8(3), b6 = _mm512_set1_epi8(64), ninth = _mm512_set1_epi16(int16_t(0x8800)), top = _mm512_set1_epi16(int16_t(0x8000));
-    const __m512 odd = _mm512_setr_ps(1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31);
-    Fetch f(g, L, nc / 32);
+    const Book2 book; Fetch f(g, L, nc / 32);
     for (int s = 0; s < nc / kSuper; s++) {
         __m512 sa[M]; alignas(64) int32_t off[M][16];
         EACH { sa[i] = _mm512_setzero_ps(); _mm512_store_si512(off[i], _mm512_mullo_epi32(_mm512_loadu_si512(in[i].sum16 + s * 16), _mm512_set1_epi32(-43))); }
         for (int b = 0; b < 8; b++) {
-            f.to(s * 8 + b); const uint8_t* at = g + size_t(s * 8 + b) * 128; const I e = ld(at), h = ld(at + 64);
-            const __mmask64 m6 = _mm512_test_epi8_mask(e, b6), m7 = _mm512_movepi8_mask(e), m8 = _mm512_movepi8_mask(_mm512_ternarylogic_epi64(top, h, _mm512_srli_epi16(h, 4), 0xCA));
-            auto look = [&](const I* T) {
-                auto pair = [&](int j) { return _mm512_mask_permutexvar_epi8(_mm512_permutexvar_epi8(e, T[j]), m6, e, T[j + 1]); };
-                return _mm512_mask_blend_epi8(m8, _mm512_mask_blend_epi8(m7, pair(0), pair(2)), _mm512_mask_blend_epi8(m7, pair(4), pair(6)));
-            };
-            const I a = look(A), z = look(B), signs = _mm512_ternarylogic_epi64(ninth, _mm512_slli_epi16(h, 8), h, 0xCA);
-            const __m128i both = _mm_loadu_si128((const __m128i*)(g + L.scales + size_t(s * 8 + b) * kRows)); const I scales = _mm512_cvtepu8_epi32(both);
-            for (int half = 0; half < 2; half++) {  // sixteen inputs each
-                const I mag = half ? _mm512_unpackhi_epi8(a, z) : _mm512_unpacklo_epi8(a, z), sign = half ? _mm512_srli_epi16(signs, 2) : _mm512_slli_epi16(signs, 2);
-                const I w0 = _mm512_permutexvar_epi8(_mm512_ternarylogic_epi64(two, mag, sign, 0xCA), W[0]), w1 = _mm512_permutexvar_epi8(_mm512_ternarylogic_epi64(two, _mm512_srli_epi16(mag, 2), sign, 0xCA), W[1]);
-                const I w2 = _mm512_permutexvar_epi8(_mm512_ternarylogic_epi64(two, _mm512_srli_epi16(mag, 4), sign, 0xCA), W[2]), w3 = _mm512_permutexvar_epi8(_mm512_ternarylogic_epi64(two, _mm512_srli_epi16(mag, 6), sign, 0xCA), W[3]);
-                const __m512 scale = _mm512_permutexvar_ps(half ? _mm512_srli_epi32(scales, 4) : scales, odd);
+            f.to(s * 8 + b); const auto x = book.block(g + size_t(s * 8 + b) * 128);
+            for (int half = 0; half < 2; half++) {
+                I w[4]; book.weights(x, half, w); const __m512 scale = book.scale(g + L.scales + size_t(s * 8 + b) * kRows, half);
                 EACH {
                     const int8_t* q = in[i].qp + (s * 16 + b * 2 + half) * 16; I n = _mm512_set1_epi32(off[i][b * 2 + half]);
-                    n = _mm512_dpbusd_epi32(n, w0, four(q)); n = _mm512_dpbusd_epi32(n, w1, four(q + 4)); n = _mm512_dpbusd_epi32(n, w2, four(q + 8)); n = _mm512_dpbusd_epi32(n, w3, four(q + 12));
+                    for (int k = 0; k < 4; k++) n = _mm512_dpbusd_epi32(n, w[k], four(q + k * 4));
                     sa[i] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(n), _mm512_mul_ps(scale, _mm512_set1_ps(in[i].scale[s * 8 + b])), sa[i]);
                 }
             }
@@ -292,6 +326,18 @@ template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, 
     EACH _mm512_storeu_ps(out[i], acc[i]);
 }
 
+template <int M, Fmt F> static void ring(const RingTable& t, const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
+    __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    const Ring<F> ring(t); Fetch f(g, L, nc / 32); const size_t per = L.scales / (nc / 32); __m512 sc = acc[0];
+    for (int b = 0; b < nc / 32; b++) {
+        f.to(b); I w[8]; ring.weights(g + b * per, w); I n[M][2]; EACH n[i][0] = n[i][1] = _mm512_maskz_mov_epi32(0x5555, start(in[i], b, 127));
+        for (int j = 0; j < 4; j++) EACH { const I q = eight(in[i].q + b * 32 + j * 8); n[i][0] = _mm512_dpbusd_epi32(n[i][0], w[j], q); n[i][1] = _mm512_dpbusd_epi32(n[i][1], w[4 + j], q); }
+        if (b % 2 == 0) sc = ring.scale(g, L, size_t(b));
+        EACH acc[i] = _mm512_fmadd_ps(row_sums(n[i][0], n[i][1]), _mm512_mul_ps(sc, _mm512_set1_ps(in[i].scale[b])), acc[i]);
+    }
+    EACH _mm512_storeu_ps(out[i], _mm512_mul_ps(acc[i], sizes(g, L)));
+}
+
 template <int M> static void group(const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
     switch (m.fmt) {
         case Fmt::X3: book3<M, Fmt::X3>(g, L, m.nc, in, out); break;
@@ -307,12 +353,15 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::BF: bf<M>(g, L, m.nc, in, out); break;
         case Fmt::FF: ff<M>(g, L, m.nc, in, out); break;
         case Fmt::T6: t6<M>(g, L, m.nc, in, out); break;
+        case Fmt::R2: ring<M, Fmt::R2>(*m.ring, g, L, m.nc, in, out); break;
+        case Fmt::R3: ring<M, Fmt::R3>(*m.ring, g, L, m.nc, in, out); break;
+        case Fmt::R4: ring<M, Fmt::R4>(*m.ring, g, L, m.nc, in, out); break;
     }
 }
 // For several inputs at once: a superblock's weights are unpacked once, to unsigned bytes, and then every input costs one instruction
 // per 64 weights. Being unsigned adds `shift` to each weight, which the sums of the inputs put right.
 struct Panel {
-    I w[64];                     // [run of 4 inputs][row][input]
+    I w[64];                     // [run of 4 inputs][row][input]; of the ring layouts [ring][half of the rows][run of 8 inputs][row][input]
     __m512 scale[16], least[16];  // by run of inputs that share them
 };
 struct Shape { int share, shift; bool least, transposed; };  // share: how many runs of 4 inputs have one scale; transposed: the inputs are taken in the order of qp
@@ -324,6 +373,8 @@ static Shape shape(const QMat& m) {
         case Fmt::K5: return {8, 0, true, false};
         case Fmt::K6: return {4, 32, false, false};
         case Fmt::K2: return {4, 0, true, false};
+        case Fmt::X2: return {4, 43, false, true};
+        case Fmt::R2: case Fmt::R3: case Fmt::R4: return {8, 127, false, false};
         default: return {8, 128, false, false};  // B8
     }
 }
@@ -331,12 +382,20 @@ template <Fmt F> static void unpack3(const GroupLayout& L, const uint8_t* g, int
     const Book<F> book; for (int c = 0; c < 16; c++) book.weights(g, L, size_t(s) * 16 + c, &P.w[c * 4]);
     for (int b = 0; b < 8; b++) P.scale[b] = book.scale(g, L, size_t(s) * 8 + b);
 }
+template <Fmt F> static void unpack_ring(const RingTable& t, const GroupLayout& L, const uint8_t* g, size_t s, Panel& P) {
+    const Ring<F> ring(t); constexpr size_t per = F == Fmt::R2 ? 128 : F == Fmt::R3 ? 192 : 256;
+    for (size_t b = 0; b < 8; b++) { ring.weights(g + (s * 8 + b) * per, &P.w[b * 8]); P.scale[b] = ring.scale(g, L, s * 8 + b); }
+}
 static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g, int s, Panel& P) {
     const I nib = _mm512_set1_epi8(15); const size_t blocks = size_t(s) * (kSuper / 32);
     switch (m.fmt) {
         case Fmt::X3: unpack3<Fmt::X3>(L, g, s, P); break;
         case Fmt::D3: unpack3<Fmt::D3>(L, g, s, P); break;
         case Fmt::Y3: unpack3<Fmt::Y3>(L, g, s, P); break;
+        case Fmt::R2: unpack_ring<Fmt::R2>(*m.ring, L, g, size_t(s), P); break;
+        case Fmt::R3: unpack_ring<Fmt::R3>(*m.ring, L, g, size_t(s), P); break;
+        case Fmt::R4: unpack_ring<Fmt::R4>(*m.ring, L, g, size_t(s), P); break;
+        case Fmt::X2: { const Book2 book; for (size_t b = 0; b < 8; b++) { const auto x = book.block(g + (blocks + b) * 128); for (int h = 0; h < 2; h++) { book.weights(x, h, &P.w[b * 8 + h * 4]); P.scale[b * 2 + h] = book.scale(g + L.scales + (blocks + b) * kRows, h); } } break; }
         case Fmt::N4: case Fmt::S4: {
             alignas(16) uint8_t t[16]; for (int i = 0; i < 16; i++) t[i] = uint8_t(kLut[m.lut][i] + 128);
             const I T = lut16((const int8_t*)t); const int n = m.fmt == Fmt::S4 ? 16 : 8;
@@ -404,6 +463,26 @@ template <int M, int R, bool LEAST> static void apply(const Panel& P, const Tile
     }
     EACH { sa[i] = a[i]; if (LEAST) sm[i] = l[i]; }
 }
+template <int M> static void apply_ring(const Panel& P, const Tile& t, int s, Ahead& f, __m512* sum) {
+    const int8_t* q[M]; __m512 a[M]; EACH { q[i] = t.q[i] + size_t(s) * kSuper; a[i] = sum[i]; }
+    const Run* r = &t.run[size_t(s) * 8];
+    for (int b = 0; b < 8; b++, r++) {
+        f.step(); I n[M], m[M]; EACH n[i] = m[i] = _mm512_maskz_set1_epi32(0x5555, r->start[i]);
+        for (ptrdiff_t j = 0; j < 4; j++) { const I x = P.w[b * 8 + j], y = P.w[b * 8 + 4 + j]; EACH { const I v = eight(q[i] + b * 32 + j * 8); n[i] = _mm512_dpbusd_epi32(n[i], x, v); m[i] = _mm512_dpbusd_epi32(m[i], y, v); } }
+        EACH a[i] = _mm512_fmadd_ps(row_sums(n[i], m[i]), _mm512_mul_ps(P.scale[b], _mm512_set1_ps(r->scale[i])), a[i]);
+    }
+    EACH sum[i] = a[i];
+}
+static void apply_rings(const Panel& P, const Tile* t, int n, int s, Ahead f, __m512* sum) {
+    for (; n >= kTile; n -= kTile, t++, sum += kTile) apply_ring<kTile>(P, *t, s, f, sum);
+    switch (n) {
+        case 5: return apply_ring<5>(P, *t, s, f, sum);
+        case 4: return apply_ring<4>(P, *t, s, f, sum);
+        case 3: return apply_ring<3>(P, *t, s, f, sum);
+        case 2: return apply_ring<2>(P, *t, s, f, sum);
+        case 1: return apply_ring<1>(P, *t, s, f, sum);
+    }
+}
 template <int R, bool LEAST> static void apply_all(const Panel& P, const Tile* t, int n, int s, Ahead f, __m512* sa, __m512* sm) {
     for (; n >= kTile; n -= kTile, t++, sa += kTile, sm += kTile) apply<kTile, R, LEAST>(P, *t, s, f, sa, sm);
     switch (n) {
@@ -443,7 +522,7 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
 static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
     static thread_local Lines lines; lines.set(L, m.nc / kSuper);
-    const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
+    const bool plain = m.fmt == Fmt::B8, rings = ring_layout(m.fmt); const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || m.fmt == Fmt::X2 ? kLutUnit[m.lut] : 1.0f;
     for (int from = 0; from < n; from += kMost) {
         const int k = std::min(kMost, n - from), steps = (k + kTile - 1) / kTile * (64 / S.share);
         for (int i = 0; i < k; i++) {
@@ -455,6 +534,7 @@ static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n
             for (int s = 0; s < m.nc / kSuper; s++) {
                 const Ahead f(lines, g, s, steps);
                 unpack(m, L, g, s, P);
+                if (rings) { apply_rings(P, tile, k, s, f, acc); continue; }
                 if (plain) { apply_all<8, false>(P, tile, k, s, f, acc, sm); continue; }
                 for (int i = 0; i < k; i++) sa[i] = sm[i] = _mm512_setzero_ps();
                 if (S.share == 8) S.least ? apply_all<8, true>(P, tile, k, s, f, sa, sm) : apply_all<8, false>(P, tile, k, s, f, sa, sm); else S.least ? apply_all<4, true>(P, tile, k, s, f, sa, sm) : apply_all<4, false>(P, tile, k, s, f, sa, sm);
@@ -462,6 +542,7 @@ static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n
                 for (int i = 0; i < k; i++) acc[i] = _mm512_fmadd_ps(sa[i], d, acc[i]);
                 if (S.least) { const __m512 dm = half16(g + L.dmin + size_t(s) * 32); for (int i = 0; i < k; i++) acc[i] = _mm512_fnmadd_ps(sm[i], dm, acc[i]); }
             }
+            if (rings) for (int i = 0; i < k; i++) acc[i] = _mm512_mul_ps(acc[i], sizes(g, L));
             for (int i = 0; i < k; i++) _mm512_storeu_ps(out + (from + i) * stride + size_t(gi - g0) * kRows, acc[i]);
         }
     }
@@ -470,7 +551,7 @@ static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n
 static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     const auto L = group_layout(m.fmt, m.nc);
     // Fewer inputs do not make up for the unpacking.
-    if (n >= 5 && m.fmt != Fmt::X2 && m.fmt != Fmt::T6 && m.fmt != Fmt::BF && m.fmt != Fmt::FF) return several(m, L, in, n, out, stride, g0, g1);
+    if (n >= 5 && m.fmt != Fmt::T6 && m.fmt != Fmt::BF && m.fmt != Fmt::FF) return several(m, L, in, n, out, stride, g0, g1);
     if (n >= 5 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
     if (n >= 5 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     for (int gi = g0; gi < g1; gi++) {

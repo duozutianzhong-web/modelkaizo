@@ -33,6 +33,7 @@ GroupLayout group_layout(Fmt f, int nc) {
         case Fmt::K5: lay(2048, 512, 128, 128, 32, 32); break;
         case Fmt::K6: case Fmt::T6: lay(2048, 1024, 256, 0, 32, 0); break;
         case Fmt::B8: lay(4096, 0, 256, 0, 0, 0); break;
+        case Fmt::R2: case Fmt::R3: case Fmt::R4: lay(1024 + 512 * ring_planes(f), 0, 32, 0, 0, 0); l.dmin = l.d + 2 * kRows; l.stride = align_up(l.dmin, 64); break;
         case Fmt::BF: l.stride = align_up((size_t)nc * kRows * 2, 64); break;
         case Fmt::FF: l.stride = (size_t)nc * kRows * 4; break;
     }
@@ -259,6 +260,18 @@ static void expand_book3(Fmt f, const uint8_t* x3, int nc, uint8_t* n4) {
 
 void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst) { if (f == Fmt::X2) expand_x2_group(src, nc, dst); else expand_book3(f, src, nc, dst); }
 
+int ring_window(Fmt f, const uint8_t* g, int row, int input) {
+    const int p = ring_planes(f), at = 2 * ring_place(input); g += size_t(input / 32) * (128 + 64 * p);
+    uint64_t u; std::memcpy(&u, g + (row >> 1 & 1) * 64 + ring_word(row) * 8, 8); int v = int((at ? u >> at | u << (64 - at) : u) & (63 >> p));
+    if (p) { const RingBits b = ring_bits(f, row, input >> 3 & 3, input & 7); v |= (g[b.byte] >> b.shift & ((1 << p) - 1)) << (6 - p); }
+    return v;
+}
+void put_ring(Fmt f, uint8_t* g, int row, int ring, const uint8_t* bits) {
+    const int p = ring_planes(f); g += size_t(ring) * (128 + 64 * p); uint64_t u = 0;
+    for (int at = 0; at < 32; at++) { u |= uint64_t(bits[at] & 3) << (2 * at); if (p) { const RingBits b = ring_bits(f, row, at & 3, at >> 2); g[b.byte] |= uint8_t(bits[at] >> 2 << b.shift); } }
+    std::memcpy(g + (row >> 1 & 1) * 64 + ring_word(row) * 8, &u, 8);
+}
+
 void decode_group(const QMat& m, int gi, float* out) {
     auto L = group_layout(m.fmt, m.nc);
     const uint8_t* g = m.data + L.stride * gi;
@@ -281,6 +294,7 @@ void decode_group(const QMat& m, int gi, float* out) {
             v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (q - 32); break; }
         case Fmt::B8: v = h16(L.scales, b * kRows + r) * (int8_t)g[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)]; break;
         case Fmt::T6: v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (((g[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) * 16 - 24.5f); break;
+        case Fmt::R2: case Fmt::R3: case Fmt::R4: { const uint32_t u = uint32_t(rd16(g + L.d + r * 2)) << 16; std::memcpy(&v, &u, 4); v *= m.ring->step[ring_scale(g, L, r, c)] * ring_value(*m.ring, ring_window(m.fmt, g, r, c)); break; }
         case Fmt::BF: { uint32_t u = uint32_t(rd16(g + (size_t(c) * kRows + r) * 2)) << 16; std::memcpy(&v, &u, 4); break; }
         case Fmt::FF: std::memcpy(&v, g + (size_t(c) * kRows + r) * 4, 4); break;
         }

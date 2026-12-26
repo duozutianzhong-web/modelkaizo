@@ -46,24 +46,26 @@ struct Kind { std::string name; const Kernels* K; QMat m; Buffer data; std::vect
 
 int main() {
     std::mt19937 rng(7); const int nr = 32, nc = 512, counts[] = {1, 2, 3, 4, 8}, most = 8;
-    static const char* const names[] = {"X3", "N4", "K5", "K6", "B8", "BF", "FF", "T6", "X2", "S4", "K2", "D3", "Y3"};
-    const struct { uint32_t type; bool dense; } types[] = {{G_IQ3_XXS, false}, {G_IQ3_XXS, true}, {G_IQ3_S, true}, {G_IQ4_XS, false}, {G_Q5_K, false}, {G_Q6_K, false}, {G_Q8_0, false}, {G_IQ2_XS, false}, {G_Q4_0, false}, {G_Q2_K, false}, {G_BF16, false}};
+    static const char* const names[] = {"X3", "N4", "K5", "K6", "B8", "BF", "FF", "T6", "X2", "S4", "K2", "D3", "Y3", "R2", "R3", "R4"};
+    std::vector<FmtChoice> kinds; for (uint32_t t : {G_IQ3_XXS, G_IQ4_XS, G_Q5_K, G_Q6_K, G_Q8_0, G_IQ2_XS, G_Q4_0, G_Q2_K, G_BF16}) kinds.push_back(choose_format(t));
+    kinds.insert(kinds.begin() + 1, {choose_format(G_IQ3_XXS, true), choose_format(G_IQ3_S, true)}); for (Fmt f : {Fmt::R2, Fmt::R3, Fmt::R4}) kinds.push_back({f, 0});
+    RingTable ring; for (int i = 0; i < 32; i++) ring.value[i] = int8_t(4 * i - 63); std::fill(ring.step, ring.step + 16, 1.f);
     std::vector<float> x(size_t(most) * nc), out(size_t(most) * nr); for (auto& v : x) v = float(int(rng() % 2001) - 1000) / 500;
     std::vector<int8_t> q(x.size()), qp(x.size()); std::vector<float> sc(x.size() / 32); std::vector<int32_t> su(x.size() / 16); std::vector<QInput> in(most);
     for (int i = 0; i < most; i++) { kernels().quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]); in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]}; }
     std::vector<std::unique_ptr<Kind>> all;
-    for (auto* K : supported_kernels()) for (auto& t : types) {
-        const FmtChoice ch = choose_format(t.type, t.dense); const Fmt f = ch.fmt; const std::string name = std::string(K->name) + " " + names[int(f)] + (f == Fmt::N4 ? " table " + std::to_string(ch.lut) : "");
+    for (auto* K : supported_kernels()) for (auto& ch : kinds) {
+        const Fmt f = ch.fmt; const std::string name = std::string(K->name) + " " + names[int(f)] + (f == Fmt::N4 ? " table " + std::to_string(ch.lut) : "");
         if (!std::strcmp(K->name, "scalar") || std::any_of(all.begin(), all.end(), [&](auto& k) { return k->name == name; })) continue;
-        auto k = std::make_unique<Kind>(); k->name = name; k->K = K; k->m.fmt = f; k->m.lut = ch.lut; k->m.nr = nr; k->m.nc = nc; k->data.reset(qmat_bytes(f, nr, nc)); k->m.data = k->data.p; k->best.assign(std::size(counts), 1e30);
+        auto k = std::make_unique<Kind>(); k->name = name; k->K = K; k->m.fmt = f; k->m.lut = ch.lut; k->m.nr = nr; k->m.nc = nc; k->data.reset(qmat_bytes(f, nr, nc)); k->m.data = k->data.p; k->m.ring = &ring; k->best.assign(std::size(counts), 1e30);
         for (size_t i = 0; i < k->data.n; i++) k->data.p[i] = uint8_t(f == Fmt::BF ? (i % 2 ? 0x3f : 0x80) : i * 37 % 64);
         all.push_back(std::move(k));
     }
     if (all.empty()) { std::printf("no AVX2 here\n"); return 0; }
     const std::vector<uint8_t> bytes(size_t(nr) * nc, 3); const uint8_t* volatile at = bytes.data(); volatile int sink = 0; double base = 1e30;
-    // What a product takes at most, for each input: a layout has to be unpacked once for all of them, X2 with a slow lookup.
+    // What a product takes at most, for each input: a layout has to be unpacked once for all of them.
     const auto allowed = [](const Kind& k, int n) {
-        const Fmt f = k.m.fmt; const double once = f == Fmt::X2 ? 23 : f == Fmt::BF ? 12 : f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 ? 7 : 2, each = f == Fmt::BF ? 3 : 2.2;
+        const Fmt f = k.m.fmt; const double once = f == Fmt::BF ? 12 : f == Fmt::X2 || f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 ? 7 : ring_layout(f) ? 3 : 2, each = f == Fmt::BF ? 3 : 2.2;
         return (once + each * n) / n * (std::strcmp(k.K->name, "avx512") ? 2 : 1.5) * (n > 4 ? 1.3 : 1);
     };
     const double start = now(); bool good = false;

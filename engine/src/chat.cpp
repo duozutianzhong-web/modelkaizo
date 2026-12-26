@@ -244,7 +244,7 @@ Json ChatEngine::read_early(const Json& q) {
     std::lock_guard<std::mutex> l(queue_); const auto done = [](double x) { return Json::object({{"done", x}}); }; const std::string id = checked(q.str("chat")); if (fs::exists(fs_path(path(id) + "/chat.json"))) return done(1);
     Json files = Json::array(); if (const Json* f = q.find("files")) for (const Json& x : f->a) files.a.push_back(file_head(file_path("", x.s))); if (files.a.empty()) return done(1);
     const Json* o = q.find("options"); Early e{id, "", Json::object({{"text", q.str("text")}, {"files", files}}), o && o->type == Json::Object ? *o : Json::object()}; const Json* on = e.options.find("search");
-    e.what = id + (on && on->b ? "+" : "-") + e.options.str("effort") + e.question.dump(); if (e.id != early_.id && now_s() - early_.at < kWish) return done(0);  // another window was first
+    e.what = id + (on && on->b ? "+" : "-") + e.options.str("effort") + e.question.dump(); if (e.id < early_.id && now_s() - early_.at < kWish) return done(0);  // the newest window counts (the numbers begin with the time): one that is left open must not keep the others from it
     if (e.what != early_.what) early_ = std::move(e);
     early_.at = now_s(); more_.notify_one(); return done(early_.failed ? 1 : early_.done);
 }

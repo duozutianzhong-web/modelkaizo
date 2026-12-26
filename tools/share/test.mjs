@@ -82,14 +82,14 @@ test("other sites can link to the page and nothing else", async () => {
 });
 test("only what the page needs reaches the PC", async () => {
   assert.equal((await fetch(site + "/_agent/next", { method: "POST", body: "{}" })).status, 403);
-  for (const path of ["/secret", "/api/chats/a/b", "/api/chats/%2e%2e%2fx", "/api/chats/a/files/", "/api/chats/a/files/../../b/files", "/api/chats//files/1", "/api/chats/a/files/.rules", "/api/files/1", "/documents.jsx", "/api/send"]) assert.equal((await ask(path)).status, 404);
+  for (const path of ["/secret", "/api/chats/a/b", "/api/chats/%2e%2e%2fx", "/api/chats/a/files/", "/api/chats/a/files/../../b/files", "/api/chats//files/1", "/api/chats/a/files/.rules", "/api/files", "/api/files/", "/api/files/a", "/documents.jsx", "/api/send", "/api/early"]) assert.equal((await ask(path)).status, 404);
   for (const path of ["/api/chats", "/api/chats/a/live", "/api/files/1", "/api/status"]) assert.equal((await post(path, {})).status, 404); assert.equal((await ask("/api/send", { method: "PUT", body: "x" })).status, 404); assert.deepEqual(seen, []);
   assert.equal((await post("/api/send", { n: 0, x: "x".repeat(8e6) })).status, 413);
   const chunks = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1e6)); } }); assert.equal((await ask("/api/send", { method: "POST", body: chunks, duplex: "half" })).status, 413); assert.deepEqual(seen, []);
 });
 test("everything that the page needs reaches the PC", async () => {
-  const paths = ["GET /", "GET /index.html", "GET /monitor", "GET /documents.js", "GET /api/status", "GET /api/load", "GET /api/load/12", "GET /api/rules", "GET /api/chats", "GET /api/chats/1-a", "GET /api/chats/1-a/files/17-2",
-    "DELETE /api/chats/1-a", "DELETE /api/files/17-2", "POST /api/stop", "POST /api/answer-now", "POST /api/find", "POST /api/rules", "POST /api/chats/1-a"];
+  const paths = ["GET /", "GET /index.html", "GET /monitor", "GET /documents.js", "GET /api/status", "GET /api/load", "GET /api/load/12", "GET /api/rules", "GET /api/chats", "GET /api/chats/1-a", "GET /api/chats/1-a/files/17-2", "GET /api/files/17-2",
+    "DELETE /api/chats/1-a", "DELETE /api/files/17-2", "POST /api/stop", "POST /api/answer-now", "POST /api/early", "POST /api/find", "POST /api/rules", "POST /api/chats/1-a"];
   for (const p of paths) { const [method, path] = p.split(" "); assert.equal((method == "POST" ? await post(path, {}) : await ask(path + "?1", { method })).status, 200, p); } assert.deepEqual(seen, paths);
   const file = await post("/api/files", { text: "漢字😀\n".repeat(6e5) }); assert.equal(file.status, 200); assert.ok((await file.json()).whole);  // 7 MB
 });

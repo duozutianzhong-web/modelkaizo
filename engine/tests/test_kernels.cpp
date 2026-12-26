@@ -53,7 +53,7 @@ int main() {
     const struct { const char* isa; uint64_t bits; } right[] = {{"avx512", 3395302822248930306u}, {"avxvnni", 1711413794709757577u}, {"avx2", 1711413794709757577u}, {"scalar", 15920753799506573264u}};
     for (auto* K : supported_kernels()) for (auto& r : right) if (!std::strcmp(r.isa, K->name)) { const uint64_t got = bits_of(*K); check(got == r.bits, ("the same bits: " + std::to_string(got)).c_str(), K->name, 0); }
     const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_Q5_0, G_IQ4_NL, G_Q3_K, G_IQ2_XXS, G_IQ2_XS, G_IQ2_S, G_Q2_K, G_BF16};
-    const int nr = 40, nc = 512, n = 17;  // 40 rows: the last group is half padding
+    const int nr = 40, nc = 512, n = kMost + 1;  // 40 rows: the last group is half padding
     for (bool dense : {false, true}) for (uint32_t t : types) {
         if (dense && choose_format(t, true).fmt == choose_format(t).fmt) continue;
         auto ti = gtype_info(t); size_t rb = size_t(nc / ti.block) * ti.bytes;
@@ -110,7 +110,7 @@ int main() {
             std::string w = std::string("matmul ") + gtype_name(t) + (dense ? " dense" : "") + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
             check(err < 2e-6 * mag + 1e-6, w.c_str(), K->name, err / mag);
             std::vector<float> some(out.size()); double off = 0;  // the same down to the last bit, however many inputs are worked on together
-            for (int k = 1; k < n; k++) { K->matmul(mm, &in[n - k], k, some.data(), 48, 0, 3); for (int i = 0; i < k * 48; i++) off += std::memcmp(&some[i], &out[(n - k) * 48 + i], 4) != 0; }
+            for (int k = 1; k < n; k += k < 17 ? 1 : k < 25 ? 8 : k < 60 ? 35 : 1) { K->matmul(mm, &in[n - k], k, some.data(), 48, 0, 3); for (int i = 0; i < k * 48; i++) off += std::memcmp(&some[i], &out[(n - k) * 48 + i], 4) != 0; }
             if (off) check(false, (w + ", other batches").c_str(), K->name, off);
             if (&mm == &mats[0]) compact = out;
             else if (mm.fmt == expanded(ch.fmt)) check(!std::memcmp(compact.data(), out.data(), out.size() * 4), (w + " = compact").c_str(), K->name, 0);  // which of the two is in RAM depends on the budget
@@ -181,6 +181,47 @@ int main() {
         y = g; K->silu_mul_clamped(y.data(), u.data(), 10, 64); e = 0;
         for (int i = 0; i < 64; i++) { const double a = std::min(g[i], 10.0f), w = a / (1 + std::exp(-a)) * std::clamp(u[i], -10.0f, 10.0f); e = std::max(e, std::fabs(w - y[i]) / (1 + std::fabs(w))); }
         check(e < 1e-6, "limited activation", K->name, e);
+    }
+
+    // The ring layouts, against a second reading of their definition in qmat.h, from bits that were put in one by one.
+    for (Fmt f : {Fmt::R2, Fmt::R3, Fmt::R4}) {
+        const int nc = 512, nr = 32, p = int(f) - int(Fmt::R2), own = 2 + p; const auto L = group_layout(f, nc); std::vector<uint8_t> d(qmat_bytes(f, nr, nc)), bits(size_t(nr) * nc); std::vector<float> w(16 * nc); RingTable t; double e = 0;
+        for (auto& v : t.value) v = int8_t(int(rng() % 128) * 2 - 127); for (int i = 0; i < 16; i++) t.step[i] = std::exp2(i * .25f);
+        for (auto& b : bits) b = uint8_t(rng() & ((1 << own) - 1)); QMat m; m.fmt = f; m.nr = nr; m.nc = nc; m.data = d.data(); m.ring = &t;
+        auto scale = [](int r, int c) { return (r * 7 + c / 64 * 5) & 15; }; auto size = [](int r) { return .001f * (r + 1); };
+        for (int r = 0; r < nr; r++) {
+            uint8_t* g = &d[r / 16 * L.stride]; for (int b = 0; b < nc / 32; b++) put_ring(f, g, r % 16, b, &bits[size_t(r) * nc + b * 32]);
+            for (int c = 0; c < nc; c += 64) g[L.scales + c / 64 * 8 + r % 16 / 2] |= uint8_t(scale(r, c) << (4 * (r & 1)));
+            const float s = size(r); std::memcpy(g + L.d + r % 16 * 2, (const char*)&s + 2, 2);
+        }
+        for (int r = 0; r < nr; r++) { if (r % 16 == 0) decode_group(m, r / 16, w.data()); for (int c = 0; c < nc; c++) {
+            const uint8_t* ring = &bits[size_t(r) * nc + c / 32 * 32]; const int at = c % 8 * 4 + c % 32 / 8; int win = 0;
+            for (int i = 0; i < 6 - p; i++) win |= (ring[(at + i / 2) % 32] >> (i % 2) & 1) << i;
+            win |= ring[at] >> 2 << (6 - p); const double want = (win < 32 ? t.value[win] : -t.value[63 - win]) * std::exp2(scale(r, c) * .25) * size(r);
+            e = std::max(e, std::fabs(w[r % 16 * nc + c] - want) / std::fabs(want)); } }
+        check(e < .008, "ring layout", p == 0 ? "R2" : p == 1 ? "R3" : "R4", e);  // the size of a row has 8 bits
+        std::vector<int8_t> q(nc); std::vector<float> xs(nc / 32), o(nr); for (auto& a : q) a = int8_t(int(rng() % 255) - 127); for (auto& a : xs) a = std::fabs(nrm()); QInput in; in.q = q.data(); in.scale = xs.data();
+        kernels_by_name("scalar")->matmul(m, &in, 1, o.data(), nr, 0, 2); e = 0;
+        for (int r = 0; r < nr; r++) { if (r % 16 == 0) decode_group(m, r / 16, w.data()); double a = 0, all = 0; for (int c = 0; c < nc; c++) { const double v = double(w[r % 16 * nc + c]) * q[c] * xs[c / 32]; a += v; all += std::fabs(v); } e = std::max(e, std::fabs(a - o[r]) / all); }
+        check(e < 1e-6, "ring layout, products", p == 0 ? "R2" : p == 1 ? "R3" : "R4", e);
+    }
+
+    // The ring layouts everywhere the same down to the last bit, with whatever tables, however many inputs and groups are worked on together.
+    for (Fmt f : {Fmt::R2, Fmt::R3, Fmt::R4}) for (int nc : {256, 512, 2048}) for (int kind = 0; kind < 4; kind++) {
+        const int groups = 3, nr = groups * 16; const auto L = group_layout(f, nc); Buffer d(L.stride * groups); for (size_t i = 0; i < d.n; i++) d.p[i] = uint8_t(rng());
+        RingTable t; for (int i = 0; i < 32; i++) t.value[i] = int8_t(kind == 0 ? 127 : kind == 1 ? (i & 1 ? 127 : -127) : int(rng() % 128) * 2 - 127); for (auto& v : t.step) v = std::exp2(nrm());
+        for (int g = 0; g < groups; g++) for (int r = 0; r < 16; r++) { const float s = nrm() * .01f; std::memcpy(d.p + g * L.stride + L.d + r * 2, (const char*)&s + 2, 2); }
+        std::vector<float> x(size_t(n) * nc), sc(x.size() / 32); std::vector<int8_t> q(x.size()), qp(q); std::vector<int32_t> su(x.size() / 16); std::vector<QInput> in(n); const Kernels& S = *kernels_by_name("scalar");
+        for (int i = 0; i < n; i++) { for (int c = 0; c < nc; c++) x[i * nc + c] = i % 8 == 1 ? 1.f : i % 8 == 2 ? -1.f : i % 8 == 3 ? (rng() & 1 ? 1.f : -1.f) : nrm(); S.quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]); in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]}; }
+        QMat m; m.fmt = f; m.nr = nr; m.nc = nc; m.data = d.p; m.ring = &t; std::vector<float> want(size_t(n) * nr), got(want.size()); S.matmul(m, in.data(), n, want.data(), nr, 0, groups);
+        for (auto* K : supported_kernels()) {
+            size_t off = 0;
+            for (int k = 1; k <= n; k += k < 17 ? 1 : k < 25 ? 8 : k < 60 ? 35 : 1) for (int from = 0; from < 2; from++) {  // all groups at once, then without the first
+                std::fill(got.begin(), got.end(), 0.f); K->matmul(m, &in[n - k], k, got.data(), nr, from, groups);
+                for (int i = 0; i < k; i++) off += std::memcmp(&got[size_t(i) * nr], &want[size_t(n - k + i) * nr + from * 16], (groups - from) * 16 * sizeof(float)) != 0;
+            }
+            check(!off, ("ring layout R" + std::to_string(ring_planes(f) + 2) + ", " + std::to_string(nc) + " inputs = plain code").c_str(), K->name, double(off));
+        }
     }
 
     // Attention over stored int8 keys/values, and the block index.

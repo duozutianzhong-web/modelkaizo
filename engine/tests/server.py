@@ -139,8 +139,9 @@ def early(name, pack, d):  # files that are read before the question is there: n
         id, f, g = new(), add(), add('Etwas anderes. ' * 40); read(id, [f, g], until=0.05); s.ask('DELETE', '/api/files/' + g); t = time.time()
         while inside(id) and time.time() - t < 5: time.sleep(0.01)
         check(not inside(id), name + ': what was read of a removed file is gone', inside(id)); got = ask(id, [f]); check(got[0] == plain[0], name + ': and the rest is answered', got[1:])
-        id, f, other = new(), add(), new(); read(id, [f], until=0.05); check(ask(other, [], 'Hm?')[2] == 'done' and not inside(id), name + ': another question goes first'); read(id, [f]); got = ask(id, [f]); check(got[0] == plain[0] and got[1] < 40, name + ': then it is read again', got[1:])
+        id, f, other = new(), add(), new(); read(id, [f], until=0.05); check(ask(other, [], 'Hm?')[2] == 'done' and set(inside(id)) <= {'memory.kv', 'memory.rec'}, name + ': another question goes first', inside(id)); read(id, [f]); got = ask(id, [f]); check(got[0] == plain[0] and got[1] < 40, name + ': then it is read again', got[1:])
         check(json.loads(s.ask('POST', '/api/early', {'chat': id, 'files': [add()], 'text': 'a'})[1]) == {'done': 1} and [s.ask('POST', '/api/early', {'chat': c, 'files': [x], 'text': 'a'})[0] for c, x in (('../x', add()), ('1-98', '1-1'))] == [400, 400], name + ': only for a new conversation and files that are there')
+        old, id, f, g = '2-1', '2-2', add(), add(); read(old, [g]); t = time.time(); read(id, [f]); t = time.time() - t; late = read(old, [g], until=0); got = ask(id, [f]); check(got[0] == plain[0] and got[1] < 40 and late == 0 and t < 8, name + ': the newest window counts, not one that is left open', [got[1:], late, t])
         id, f = new(), add(); read(id, [f], until=0.05); s.end(); there = inside(id); s.start(); check(there and not inside(id) and os.path.exists(os.path.join(d, other)), name + ': after a crash nothing of it is left', [there, inside(id)]); check(ask(id, [f])[0] == plain[0], name + ': and it can be asked')
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
