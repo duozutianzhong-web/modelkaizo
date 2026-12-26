@@ -4,6 +4,7 @@ import hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, th
 import numpy as np, gguf
 from window import window
 program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); port = 18573; bad = 0; asked = []; files = {}
+sys.stdout.reconfigure(encoding='utf-8')  # what the program says is Japanese, whatever the console can show
 
 class Hub(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -59,7 +60,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     code, text = run(home, ['2', hub + '/some/damaged', '2', '', 'y']); check('throws a damaged file away', code == 1 and '2回とも' in text and not os.listdir(models), text)
     p, text = serve(home, ['2', page, '', 'ｙ'])
     try:
-        left = sorted(x for x in os.listdir(models) if not x.endswith('.tune')); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
+        left = sorted(os.listdir(models)); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
         check('downloads, converts and opens the chat', p.poll() is None and left == ['chats', 'tiny model.mkp'], f'{left}\n{text}')
         check('continues a download that broke off', len(parts) == 2 and parts[1] == f'bytes={len(files["Q8/tiny model-00001-of-00002.gguf"]) // 2}-', str(parts))
         code, text = run(home, []); check('a second window leads to the chat that is running', code == 0 and f'http://127.0.0.1:{port}' in text, text)

@@ -1,17 +1,19 @@
 #include "bench_pc.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <random>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include "kernels.h"
 #include "server.h"
 #include "system_load.h"
-#include "tune.h"
 
 namespace mk {
 
@@ -31,6 +33,18 @@ double ram_rate(const Buffer& b, int threads) {
     }
     if (sum.load() != kRounds * (b.n / 64) * 0x0101010101010101u) throw std::runtime_error("the RAM returned something else than was written");
     return b.n / best / 1e9;
+}
+
+std::vector<Reads> measure_reads(const File& f, size_t size, const std::vector<int>& at_once, double seconds) {
+    std::vector<Reads> r; const uint64_t places = (f.size() - size) / kPage + 1; Buffer b(size * *std::max_element(at_once.begin(), at_once.end()));
+    for (int n : at_once) {
+        std::atomic<uint64_t> got{0}; std::atomic<bool> bad{false}; const double t = now_s(); std::vector<std::thread> th;
+        for (int i = 0; i < n; i++) th.emplace_back([&, i] { std::mt19937_64 at(uint64_t(n * 100 + i)); try { while (now_s() < t + seconds) { f.read_at(b.p + i * size, size, at() % places * kPage); got += size; } } catch (...) { bad = true; } });
+        for (auto& x : th) x.join();
+        if (bad) return {};
+        r.push_back({n, double(got) / (now_s() - t)});
+    }
+    return r;
 }
 
 // ---- the calculation
@@ -149,7 +163,7 @@ void bench_pc(const std::string& folder, uint64_t most) {
     const struct { Fmt f; double mb; } fixed[] = {{Fmt::K5, 619}, {Fmt::B8, 962}, {Fmt::K6, 417}};  // the weights of every pass, in MB of each layout
     double each[3], work = 320 * expert[1][2]; for (int k = 0; k < 3; k++) { const Matrices m({shape(fixed[k].f, 512, 2048)}); each[k] = m.time(all, 4, kSeconds) / m.mb(); work += fixed[k].mb * each[k]; }
 
-    std::vector<Tuning::Reads> large, small;  // last, so that the SSD has put away what was written
+    std::vector<Reads> large, small;  // last, so that the SSD has put away what was written
     if (trouble.empty()) say("SSDを測っています...\n");
     careful([&] {
         if (!f.is_direct()) throw std::runtime_error("this folder can only be read through the cache");
