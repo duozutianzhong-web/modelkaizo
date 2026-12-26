@@ -38,6 +38,7 @@ constexpr int kChunk = 256;  // tokens computed together inside a layer
 struct State {
     std::vector<int> tokens;  // accepted tokens
     std::vector<int> fresh;   // from the latest forward(), not yet accepted
+    std::vector<int> older_notes;  // what the older form of saved states has besides: see ChatEngine::convert()
     int64_t capacity = 0, mem_len = 0;      // attention memory, in tokens; the conversation itself may be longer
     std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
     int64_t len() const { return (int64_t)tokens.size(); }

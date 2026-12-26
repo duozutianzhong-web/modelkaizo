@@ -53,11 +53,16 @@ struct StateOut : StateSum {
     template <class T> void same(const T& v) { one(v); }  // what StateIn reads with the same call
     template <class T> void vec(const std::vector<T>& v) { one<uint64_t>(v.size()); raw(v.data(), v.size() * sizeof(T)); }
     void floats(const float* p, size_t n) { add(p, n * 4); PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { z.pack(p); put(&z, z.size()); } put(p, n * 4); }
+    bool whole(const float*, size_t, bool) { return false; }  // see StateIn
     void done() { put(&sum, sizeof sum); flush(); f.sync(); f.close(); replace_file(path + ".tmp", path); }
 };
 struct StateIn : StateSum {
-    File f; uint64_t at = 0; std::vector<uint8_t> buf; size_t used = 0;
-    explicit StateIn(const std::string& p) { f.open(p); }
+    File f; uint64_t at = 0; std::vector<uint8_t> buf; size_t used = 0, older = 0;  // older: the number that begins and ends a file of the older form, in which nothing is packed or left out; 0: this is not one
+    // The number a file begins with tells its form, the next one the model: mark, or before that the size of its file.
+    StateIn(const std::string& p, uint64_t magic, uint64_t mark, uint64_t older_magic, uint64_t size) {
+        f.open(p); const uint64_t m = one<uint64_t>(), w = one<uint64_t>(); if (m == older_magic) older = m;
+        if (older ? w != size : m != magic || w != mark) throw std::runtime_error("the conversation was saved with a different model or version");
+    }
     void raw(void* p, size_t n) { get(p, n); add(p, n); }
     void get(void* p, size_t n) {
         for (auto* d = (uint8_t*)p; n;) {
@@ -67,14 +72,20 @@ struct StateIn : StateSum {
     }
     template <class T> T one() { T v; raw(&v, sizeof v); return v; }
     template <class T> void same(T& v) { v = one<T>(); }
-    template <class T> void vec(std::vector<T>& v) { const uint64_t n = one<uint64_t>(); if (n > f.size() / sizeof(T)) throw std::runtime_error("saved conversation is damaged"); v.resize(n); raw(v.data(), n * sizeof(T)); }
-    void floats(float* p, size_t n) { float* const to = p; const size_t all = n; PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { get(&z, offsetof(PackedFloats, rare)); if (z.more > z.kCount) throw std::runtime_error("saved conversation is damaged"); get(z.rare, z.more); z.unpack(p); } get(p, n * 4); add(to, all * 4); }
-    void done() { uint64_t was; get(&was, sizeof was); if (was != sum) throw std::runtime_error("saved conversation is damaged"); }
+    template <class T> void vec(std::vector<T>& v) { vec(v, one<uint64_t>()); }
+    template <class T> void vec(std::vector<T>& v, uint64_t n) { if (n > f.size() / sizeof(T)) throw std::runtime_error("saved conversation is damaged"); v.resize(n); raw(v.data(), n * sizeof(T)); }
+    void floats(float* p, size_t n) {
+        if (older) return raw(p, n * 4);
+        float* const to = p; const size_t all = n; PackedFloats z; for (; n >= z.kCount; p += z.kCount, n -= z.kCount) { get(&z, offsetof(PackedFloats, rare)); if (z.more > z.kCount) throw std::runtime_error("saved conversation is damaged"); get(z.rare, z.more); z.unpack(p); } get(p, n * 4); add(to, all * 4);
+    }
+    bool whole(float* p, size_t n, bool counted) { if (older) { if (counted) one<uint64_t>(); raw(p, n * 4); } return older; }
+    void done() { const uint64_t is = older ? older : sum; if (uint64_t was; get(&was, sizeof was), was != is) throw std::runtime_error("saved conversation is damaged"); }
 };
 
 // The gated delta rule folds its updates into its matrix 16 tokens at a time. Of the updates [head][group & 1][token][width] only
-// those of the tokens in the unfinished group are still needed.
-template <class F> void open_group(F& f, float* p, int heads, int width, int64_t group, int64_t len) {
+// those of the tokens in the unfinished group are still needed. counted: the older form has their number before them.
+template <class F> void open_group(F& f, float* p, int heads, int width, int64_t group, int64_t len, bool counted = false) {
+    if (f.whole(p, size_t(heads) * 2 * kGroup * width, counted)) return;
     const int64_t n = len - group * kGroup; if (n < 0 || n > kGroup) throw std::runtime_error("saved conversation is damaged");
     for (int h = 0; h < heads; h++) f.floats(p + (size_t(h) * 2 + size_t(group & 1)) * kGroup * width, size_t(n) * width);
 }

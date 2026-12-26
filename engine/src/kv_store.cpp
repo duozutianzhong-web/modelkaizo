@@ -24,7 +24,7 @@ int64_t KvStore::move(const std::vector<int>& slots, int64_t len) {
     spare_.erase(spare_.begin(), spare_.begin() + n); return least;
 }
 void KvStore::set_places() {
-    if (place_.size() > (size_t)slots_ || place_.empty() != spare_.empty()) throw std::runtime_error("the conversation needs a larger context setting");
+    if ((extent_ != kExtent && extent_ != kOlderExtent) || place_.size() > (size_t)slots_ || place_.empty() != spare_.empty()) throw std::runtime_error("the conversation needs a larger context setting");
     if (!place_.empty()) for (int p = int(place_.size() + spare_.size()); (int)place_.size() < slots_;) place_.push_back(p++);
 }
 int KvStore::take(int64_t k) {
@@ -71,7 +71,7 @@ void KvStore::get_record(int layer, int slot, BlockRecord& r) const {
     const uint64_t o = block(layer, slot) * sizeof r; if (rec_.is_open()) rec_.read_at(&r, sizeof r, o); else std::memcpy(&r, rec_ram_.p + o, sizeof r);
 }
 void KvStore::get_extents(int from, int n, BlockRecord* r) const {
-    const uint64_t o = uint64_t(from) * layers_ * kExtent * sizeof *r, bytes = uint64_t(n) * layers_ * kExtent * sizeof *r;
+    const uint64_t o = uint64_t(from) * layers_ * extent_ * sizeof *r, bytes = uint64_t(n) * layers_ * extent_ * sizeof *r;
     if (!rec_.is_open()) { std::memcpy(r, rec_ram_.p + o, bytes); return; }
     const uint64_t have = std::min(bytes, std::max(rec_.size(), o) - o); if (have) rec_.read_at(r, have, o); std::memset((uint8_t*)r + have, 0, bytes - have);
 }

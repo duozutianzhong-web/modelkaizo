@@ -8,7 +8,7 @@
 
 namespace mk {
 namespace {
-constexpr uint64_t kMagic = 0x3453534b4dull;  // "MKSS4"
+constexpr uint64_t kMagic = 0x3453534b4dull, kOlder = 0x3353534b4dull;  // "MKSS4", "MKSS3"
 }  // namespace
 
 void Qwen4::save(State& base, const std::string& file) {
@@ -31,11 +31,11 @@ void Qwen4::save(State& base, const std::string& file) {
 void Qwen4::load(State& base, const std::string& file) {
     auto& s = static_cast<Qwen4State&>(base);
     const size_t d = c.lin_dim, conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * d;
-    StateIn i(file); if (i.one<uint64_t>() != kMagic || i.one<uint64_t>() != ws->mark() || i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
+    StateIn i(file, kMagic, ws->mark(), kOlder, ws->file().size()); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
     for (auto& l : s.lin) {
         i.floats(l.S[0].as<float>(), size_t(c.lin_v_heads) * d * d); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 3 * conv);
-        open_group(i, l.k.as<float>(), c.lin_k_heads, d, l.base, s.len()); open_group(i, l.delta.as<float>(), c.lin_v_heads, d, l.base, s.len()); open_group(i, l.decay.data(), c.lin_v_heads, 1, l.base, s.len());
+        open_group(i, l.k.as<float>(), c.lin_k_heads, d, l.base, s.len()); open_group(i, l.delta.as<float>(), c.lin_v_heads, d, l.base, s.len()); open_group(i, l.decay.data(), c.lin_v_heads, 1, l.base, s.len(), true);
     }
     i.floats(s.ple.as<float>(), size_t(9) * c.dim * c.streams); s.ple_held = 0;
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);

@@ -70,7 +70,7 @@ void BlockModel::rebuild_index(BlockState& s) {
     for (int v = 0; v < s.high; v++)
         if (s.pos[v] >= 0 && s.pos[v] < done) { const size_t p = s.kv->place(v); if (slot.size() <= p) slot.resize(p + 1, -1); slot[p] = v; }
         else for (auto& a : s.attn) a.index_scale.as<float>()[v] = 0;
-    constexpr int size = KvStore::kExtent, most = 16; const int extents = int((slot.size() + size - 1) / size); std::vector<BlockRecord> r(size_t(std::min(most, extents)) * layers * size); slot.resize(size_t(extents) * size, -1);
+    const int size = s.kv->extent(), most = 1024 / size; const int extents = int((slot.size() + size - 1) / size); std::vector<BlockRecord> r(size_t(std::min(most, extents)) * layers * size); slot.resize(size_t(extents) * size, -1);
     for (int from = 0; from < extents; from += most) {
         const int n = std::min(most, extents - from); s.kv->get_extents(from, n, r.data());
         pool.dynamic(n * layers, 1, [&](int x, int e) { for (; x < e; x++) for (int i = 0; i < size; i++) if (const int v = slot[size_t(from + x / layers) * size + i]; v >= 0) {
@@ -219,13 +219,13 @@ void BlockModel::save_slots(StateOut& o, const BlockState& s) const {
     o.vec(org); o.vec(use); s.kv->save_places(o);
 }
 void BlockModel::load_slots(StateIn& i, BlockState& s) const {
-    i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>();
+    i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>(); if (i.older) i.vec(s.older_notes);
     if (s.high > (int)s.pos.size()) throw std::runtime_error("the conversation needs a larger context setting");
-    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use); s.kv->load_places(i); const size_t n = s.slots.size(); const int last = n ? *std::max_element(s.slots.begin(), s.slots.end()) : -1;
-    const int far = n ? *std::max_element(s.slots.begin(), s.slots.end(), [&](int a, int b) { return s.kv->place(a) < s.kv->place(b); }) : 0;  // the one that lies last in the file
+    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use); if (i.older) s.kv->older_order(); else s.kv->load_places(i); const size_t n = s.slots.size(); const int last = n ? *std::max_element(s.slots.begin(), s.slots.end()) : -1;
     bool ok = s.mem_len >= 0 && (int64_t)n == (s.mem_len + 3) / 4 && org.size() == n && use.size() == n && last < s.high && (!n || *std::min_element(s.slots.begin(), s.slots.end()) >= 0);
     for (size_t b = 0; ok && b < n; b++) { const int v = s.slots[b]; s.pos[v] = (int)b; s.origin[v] = org[b]; s.use[v] = use[b]; ok = use[b] >= 0; }
-    if (!ok || !s.sound() || (n && !s.kv->holds((int)s.attn.size() - 1, far))) throw std::runtime_error("saved conversation is damaged");
+    if (ok && n) ok = s.kv->holds((int)s.attn.size() - 1, *std::max_element(s.slots.begin(), s.slots.end(), [&](int a, int b) { return s.kv->place(a) < s.kv->place(b); }));  // the one that lies last in the file
+    if (!ok || !s.sound()) throw std::runtime_error("saved conversation is damaged");
     s.free_slots.clear(); for (int v = (int)s.pos.size() - 1; v >= 0; v--) if (s.pos[v] < 0) s.free_slots.push_back(v);
 }
 // The unfinished block of a layer, if there is one. Finished ones are on disk already.
@@ -235,7 +235,7 @@ void BlockModel::save_tail(StateOut& o, BlockState& s, int al) const {
     for (int j = 0; j < tail; j++) o.raw(&a.raw[size_t((s.mem_len - tail + j) % (2 * kChunk)) * ix_.raw], size_t(ix_.raw) * 4);
 }
 void BlockModel::load_tail(StateIn& i, BlockState& s, int al) const {
-    auto& a = s.attn[al]; a.open_from = s.mem_len / 4; const int tail = int(s.mem_len & 3); if (!tail) return;
+    auto& a = s.attn[al]; a.open_from = s.mem_len / 4; if (i.older) i.one<float>(); const int tail = int(s.mem_len & 3); if (!tail) return;
     const int v = s.slots.back(); s.kv->reopen(al, v); i.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
     for (int j = 0; j < tail; j++) i.raw(&a.raw[size_t((s.mem_len - tail + j) % (2 * kChunk)) * ix_.raw], size_t(ix_.raw) * 4);
 }

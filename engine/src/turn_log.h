@@ -12,7 +12,7 @@ struct Turn { int64_t from = 0; std::vector<int> tokens, notes; };  // takes the
 class TurnLog {
 public:
     TurnLog() = default;
-    TurnLog(std::string file, uint64_t key) : file_(std::move(file)), key_(key) {}  // key: a file written with another one counts as empty
+    TurnLog(std::string file, uint64_t key) : file_(std::move(file)), key_(key), sum_(key) {}  // key: a file written with another one counts as empty
     std::vector<Turn> read();  // the turns that make up the conversation, up to the first one not written completely
     void add(const Turn& t);   // returns once it is safely on disk
 private:

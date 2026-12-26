@@ -74,6 +74,7 @@ private:
     static std::vector<int64_t> saved(const std::string& path);  // the N of its states, longest first; what a stop left unfinished is removed
     static void forget(const std::string& path);                 // all states
     bool known(const std::vector<int>& tokens) const;  // whether the model has them all
+    void convert(const std::string& path, const Json& messages);
     void open(const std::string& id, const Json& messages);
     void store();
     bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run

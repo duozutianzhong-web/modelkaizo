@@ -6,7 +6,7 @@
 #include "state_file.h"
 
 namespace mk {
-namespace { constexpr uint64_t kMagic = 0x32474b4dull; }
+namespace { constexpr uint64_t kMagic = 0x32474b4dull, kOlder = 0x31474b4dull; }
 
 Glm5::Glm5(const Options& o) : BlockModel(o) {
     const auto& d = ws->dir; auto I = [&](const std::string& k) { return d.count(k); };
@@ -303,7 +303,7 @@ void Glm5::save(State& base, const std::string& file) {
 }
 void Glm5::load(State& base, const std::string& file) {
     auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_;
-    StateIn i(file); if (i.one<uint64_t>() != kMagic || i.one<uint64_t>() != ws->mark() || i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
+    StateIn i(file, kMagic, ws->mark(), kOlder, ws->file().size()); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
     for (auto& l : s.lin) { i.floats(l.S[0].as<float>(), W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(i, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);

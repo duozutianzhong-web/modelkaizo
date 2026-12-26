@@ -321,10 +321,36 @@ static void spoil(const std::string& state) {
 static int mark(const Json& m) { uint64_t h = 1469598103934665603ull; for (unsigned char c : m.str("think") + '\0' + m.str("text")) h = (h ^ c) * 1099511628211ull; return int(h >> 33); }
 
 bool ChatEngine::known(const std::vector<int>& tokens) const { return std::all_of(tokens.begin(), tokens.end(), [&](int t) { return t >= 0 && t < m_.vocab; }); }
+static bool older(const std::string& p) { return fs::exists(fs_path(p + "/state")) || fs::exists(fs_path(p + "/state.prev")); }
+// The older form had all of it in one file, `state`, and the same from before the last question in `state.prev`. Both stay until
+// they have been written in the new form and read again. The attention memory remains as it is.
+void ChatEngine::convert(const std::string& p, const Json& msgs) {
+    if (!older(p)) return;
+    for (int64_t n : saved(p)) spoil(p + "/state-" + std::to_string(n));  // from a conversion that was stopped
+    fs::remove(fs_path(p + "/tokens")); TurnLog log(p + "/tokens", m_.ws->mark()); std::vector<int> all;
+    for (const char* name : {"/state.prev", "/state"}) if (fs::exists(fs_path(p + name))) {
+        auto s = m_.new_state(p + "/memory"); Turn turn;
+        try {
+            m_.load(*s, p + name); const auto& t = s->older_notes; const int covered = t.at(0); if (covered > (int)msgs.a.size()) continue;  // with the answer that is being replaced
+            turn.notes = {covered, mark(msgs.a.at(covered - 1)), t.at(1), 0, 0}; size_t i = 2; constexpr int kRules = 1 << 24;
+            if (i < t.size() && t[i] <= -kRules) { turn.notes[3] = 1 - t[i] - kRules; turn.notes[4] = t.at(i + 1); i += 2; }
+            if (i < t.size() && t[i] < 0) for (int64_t k = -3 * int64_t(t[i++]); k > 0; k--) turn.notes.push_back(t.at(i++));  // reminders; tokens are never negative
+            turn.tokens = s->tokens; turn.tokens.insert(turn.tokens.end(), t.begin() + i, t.end()); if (!known(turn.tokens)) throw std::runtime_error("saved conversation is damaged");
+        } catch (const std::exception& e) { std::fprintf(stderr, "%s%s: %s\n", p.c_str(), name, e.what()); continue; }
+        auto& t = turn.tokens; const std::string to = p + "/state-" + std::to_string(s->len());
+        if (t.size() > all.size() && std::equal(all.begin(), all.end(), t.begin())) { turn.from = (int64_t)all.size(); all = t; t.erase(t.begin(), t.begin() + turn.from); } else all = t;
+        log.add(turn); if (s->len() > reading_ * kWait) { m_.save(*s, to); s.reset(); s = m_.new_state(p + "/memory"); m_.load(*s, to); }
+    }
+    std::vector<int> back; for (auto& t : log.read()) back.insert(back.end(), t.tokens.begin(), t.tokens.end());
+    if (back != all) throw std::runtime_error("the conversation could not be written in the new form");
+    for (const char* name : {"/state.prev", "/state"}) if (fs::exists(fs_path(p + name))) replace_file(p + name, p + "/state.tmp");  // a power cut can bring back what is only deleted
+    fs::remove(fs_path(p + "/state.tmp"));
+}
+
 // Makes `id`, of which `msgs` is the text, the conversation in memory. Of its tokens, those that no saved state covers are left in pending_.
 void ChatEngine::open(const std::string& id, const Json& msgs) {
     const std::string p = path(id); if (open_id_ == id && st_ && covered_ <= msgs.a.size()) return;
-    close(); pending_.clear(); reminders_.clear(); effort_ = -1; told_ = rules_ = 0; covered_ = 0; kept_ = before_ = 0; std::vector<int> all;
+    close(); convert(p, msgs); pending_.clear(); reminders_.clear(); effort_ = -1; told_ = rules_ = 0; covered_ = 0; kept_ = before_ = 0; std::vector<int> all;
     auto belongs = [&](const std::vector<int>& n) { return n.size() > 4 && n[0] > 0 && (size_t)n[0] <= msgs.a.size() && n[1] == mark(msgs.a[n[0] - 1]); };
     log_ = TurnLog(p + "/tokens", m_.ws->mark()); auto turns = log_.read(); turns.erase(std::find_if(turns.begin(), turns.end(), [&](const Turn& t) { return !known(t.tokens); }), turns.end()); while (!turns.empty() && !belongs(turns.back().notes)) turns.pop_back();
     for (auto& t : turns) all.insert(all.end(), t.tokens.begin(), t.tokens.end());
@@ -357,7 +383,7 @@ void ChatEngine::store() {
     // States of conversations that are not open go where little is lost: if reading again is quick, or if they have not been used for long.
     struct Old { fs::file_time_type used; uint64_t bytes; std::string path; }; std::vector<Old> old; uint64_t sum = 0; std::error_code ec;
     for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) {
-        const std::string id = utf8(e.path().filename()), p = dir_ + "/" + id; if (!valid(id) || id == open_id_ || !fs::exists(fs_path(p + "/chat.json"), ec)) continue;
+        const std::string id = utf8(e.path().filename()), p = dir_ + "/" + id; if (!valid(id) || id == open_id_ || !fs::exists(fs_path(p + "/chat.json"), ec) || older(p)) continue;
         const auto states = saved(p); const uint64_t log = fs::file_size(fs_path(p + "/tokens"), ec); const double again = ec ? 0 : double(log / 4) / reading_;
         if (ec || states.empty()) { forget(p); continue; }
         if (again < 20) for (size_t i = 1; i < states.size(); i++) fs::remove(fs_path(p + "/state-" + std::to_string(states[i])), ec);

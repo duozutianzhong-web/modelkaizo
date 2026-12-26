@@ -17,7 +17,7 @@ const Kind kKinds[] = {
     {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
-constexpr int64_t kMagic = 0x3253544b4dll;  // "MKTS2"
+constexpr uint64_t kMagic = 0x3253544b4dull, kOlder = 0x3153544b4dull;  // "MKTS2", "MKTS1"
 }  // namespace
 
 const std::vector<std::string>& Transformer::architectures() { static const auto v = [] { std::vector<std::string> r; for (auto& k : kKinds) r.push_back(k.name); return r; }(); return v; }
@@ -145,7 +145,7 @@ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
         const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.slot >= 0) s->lin.emplace_back(net_);
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
-    if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
+    s->slots = slots(); if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
     return s;
 }
 
@@ -333,7 +333,7 @@ void Transformer::accept(State& base, int n) {
 
 // Copies tokens [a, b) between memory and the file. Sliding-window layers only hold the latest ones.
 void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write) {
-    const int64_t slots = this->slots(), len = b; Buffer buf(record_ * 64);
+    const int64_t slots = s.slots, len = b; Buffer buf(record_ * 64);
     while (a < b) {
         const int m = (int)std::min<int64_t>({b - a, 64, slots - a % slots}); if (!write) s.file.read_at(buf.p, record_ * m, uint64_t(a % slots) * record_);
         pool.split(m, [&](int t0, int t1) { for (int t = t0; t < t1; t++) {
@@ -348,19 +348,19 @@ void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write)
         a += m;
     }
 }
-// What the files of a conversation depend on.
-std::array<int64_t, 4> Transformer::key() const { return {kMagic, (int64_t)ws->mark(), slots(), (int64_t)record_}; }
 void Transformer::save(State& base, const std::string& path) {
     auto& s = static_cast<TransformerState&>(base); if (!s.file.is_open()) throw std::runtime_error("this conversation has no files to be saved in");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const int64_t len = s.len(); if (s.before_eviction && len > slots()) s.before_eviction(len - slots() + capacity_);
+    const int64_t len = s.len(); if (s.before_eviction && len > s.slots) s.before_eviction(len - s.slots + capacity_);
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;
-    StateOut o(path); for (int64_t v : key()) o.one(v); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); }
+    StateOut o(path); o.one(kMagic); o.one(ws->mark()); o.one(s.slots); o.one(record_); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); }
     o.done();
 }
 void Transformer::load(State& base, const std::string& path) {
-    auto& s = static_cast<TransformerState&>(base); StateIn i(path); for (int64_t v : key()) if (i.one<int64_t>() != v) throw std::runtime_error("the conversation was saved with a different model or context size");
-    i.vec(s.tokens); for (auto& l : s.lin) l.file(i, net_, s.len());
+    auto& s = static_cast<TransformerState&>(base); StateIn i(path, kMagic, ws->mark(), kOlder, ws->file().size()); s.slots = i.one<int64_t>();
+    if ((s.slots != slots() && s.slots != (int64_t)align_up(capacity_ + opt.max_batch, 64)) || i.one<uint64_t>() != record_) throw std::runtime_error("the conversation was saved with a different context size");
+    if (i.older) { const uint64_t n = i.one<uint64_t>(), notes = i.one<uint64_t>(); i.vec(s.tokens, n); i.vec(s.older_notes, notes); } else i.vec(s.tokens);
+    for (auto& l : s.lin) l.file(i, net_, s.len());
     i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
 }
 

@@ -35,7 +35,7 @@ struct DeltaState {
     size_t recent() const;               // bytes of conv to keep once settled
     template <class F> void file(F& f, const DeltaRule& r, int64_t len) {  // writes or reads all of a settled state
         f.floats(S[cur].as<float>(), S[cur].n / 4); f.same(base); f.floats(conv.as<float>(), recent() / 4);
-        open_group(f, k.as<float>(), r.key_heads, r.dim, base, len); open_group(f, delta.as<float>(), r.heads, r.dim, base, len); open_group(f, decay.as<float>(), r.heads, r.paces(), base, len);
+        open_group(f, k.as<float>(), r.key_heads, r.dim, base, len); open_group(f, delta.as<float>(), r.heads, r.dim, base, len); open_group(f, decay.as<float>(), r.heads, r.paces(), base, len, true);
     }
 };
 
