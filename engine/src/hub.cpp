@@ -132,9 +132,7 @@ std::string convert(const std::vector<std::string>& files, bool ours, const Tell
     return out;
 }
 
-bool takes_large_files(const std::string& folder) {
-    const fs::path t = fs_path(folder) / "size-test"; std::error_code ec, gone; std::ofstream(t).close(); fs::resize_file(t, uint64_t(5) << 30, ec); fs::remove(t, gone); return !ec;
-}
+bool takes_large_files(const std::string& folder) { try { File f; f.create_temporary(folder); f.resize(uint64_t(5) << 30); return true; } catch (const std::exception&) { return false; } }
 std::string default_folder() {
     const fs::path here = fs::current_path(); std::error_code ec; fs::create_directories(here / "models", ec); bool elsewhere = !!ec;  // folders that OneDrive copies are no place for models: it would send them to its servers
     for (const char* k : {"OneDrive", "OneDriveConsumer", "OneDriveCommercial"}) if (const char* v = std::getenv(k)) { const auto r = here.lexically_relative(v); elsewhere |= !r.empty() && *r.begin() != ".."; }

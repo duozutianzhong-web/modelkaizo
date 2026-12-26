@@ -37,6 +37,6 @@ bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkai
 alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program" $(part models); alone server "$python" "$here/server.py" "$program"
 aside older older; aside start "$python" "$here/start/run.py" "$program"; aside search "$python" "$here/search.py" "$program"
 aside page node "$here/page/check.js"
-alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"
+alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"; alone files "$python" "$here/files.py" "$program"
 for g in $only; do [[ $known = *" ${g%:*} "* ]] || { echo "no group $g, there are$known"; exit 1; }; done
 finish; bad=$?; echo "$([ $bad = 0 ] && echo 'all passed' || echo 'NOT all passed') in $SECONDS s"; exit $bad

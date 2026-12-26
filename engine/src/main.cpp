@@ -18,6 +18,7 @@
 #include "hub.h"
 #include "model.h"
 #include "pack.h"
+#include "places.h"
 #include "platform.h"
 #include "server.h"
 #include "start.h"
@@ -74,7 +75,9 @@ int main(int argc, char** argv) try {
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::string sight = a.s("vision"); if (sight.empty()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
         if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path);
+        std::thread([at = utf8(fs_path(o.path).parent_path())] { for (;;) { places::clean_models(at); std::this_thread::sleep_for(std::chrono::hours(24)); } }).detach();  // only now, as whoever still chooses a model may go on with what is there
+        std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
         Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats"));
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir", "chats")) / n); };

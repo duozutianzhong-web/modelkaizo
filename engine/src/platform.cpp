@@ -135,6 +135,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
     for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
 }
+void File::resize(uint64_t n) { FILE_END_OF_FILE_INFO i; i.EndOfFile.QuadPart = (LONGLONG)n; if (!SetFileInformationByHandle(h_, FileEndOfFileInfo, &i, sizeof i)) fail("write", path_); }
 void File::sync() { if (!FlushFileBuffers(h_)) fail("write", path_); }
 void* big_alloc(size_t n) {
     void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -229,6 +230,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
         s += got; off += got; n -= got;
     }
 }
+void File::resize(uint64_t n) { if (ftruncate(fd_, (off_t)n)) fail("write", path_); }
 void File::sync() { if (fsync(fd_)) fail("write", path_); }
 void replace_file(const std::string& from, const std::string& to) {
     if (std::rename(from.c_str(), to.c_str())) fail("cannot replace", to);
@@ -301,9 +303,12 @@ bool read_line(std::string& line) {
 }
 void before_closing() { DWORD id; std::string line; if (GetConsoleProcessList(&id, 1) == 1) { std::printf("Enterを押すと閉じます。"); std::fflush(stdout); read_line(line); } }
 void open_browser(const std::string& url) { ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
-bool claim_folder(const std::string& path) {  // held until the program ends
-    return CreateFileW(widen(path + "\\running").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr) != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION;
+Claim::Claim(const std::string& folder) {  // a name that the system keeps, and no file
+    std::error_code ec; auto p = std::filesystem::canonical(fs_path(folder), ec); if (ec) p = std::filesystem::absolute(fs_path(folder), ec);
+    const std::wstring name = L"Global\\modelkaizo " + std::to_wstring(std::hash<std::wstring>()(p.wstring())); handle_ = CreateMutexW(nullptr, FALSE, name.c_str()); const DWORD e = GetLastError();
+    mine_ = handle_ ? e != ERROR_ALREADY_EXISTS : e != ERROR_ACCESS_DENIED; if (handle_ && !mine_) { CloseHandle(handle_); handle_ = nullptr; }  // denied: somebody else's
 }
+Claim::~Claim() { if (handle_) CloseHandle(handle_); }
 #else
 std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv + argc}; }
 bool read_line(std::string& line) { return next_line(line); }
@@ -311,7 +316,8 @@ void before_closing() {}
 void open_browser(const std::string& url) {
     std::string none; if (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it
 }
-bool claim_folder(const std::string& path) { const int f = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); return f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; }  // held until the program ends
+Claim::Claim(const std::string& folder) { const int f = ::open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); mine_ = f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; handle_ = reinterpret_cast<void*>(intptr_t(f)); }
+Claim::~Claim() { if (const int f = int(reinterpret_cast<intptr_t>(handle_)); f >= 0) ::close(f); }
 #endif
 
 #ifdef _WIN32

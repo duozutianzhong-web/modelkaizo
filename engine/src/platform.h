@@ -50,6 +50,7 @@ public:
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
+    void resize(uint64_t n);  // without writing what is between
     void sync();
     const std::string& path() const { return path_; }
 #ifdef _WIN32
@@ -124,6 +125,17 @@ std::vector<std::string> utf8_args(int argc, char** argv);
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
 bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
 void open_browser(const std::string& url);                  // does nothing where there is no desktop
-bool claim_folder(const std::string& path);                 // false if another running program has claimed it
+// Tells other programs of ours that this one works in a folder, until it is destroyed or the program ends in whatever way.
+class Claim {
+public:
+    explicit Claim(const std::string& folder);
+    ~Claim();
+    Claim(const Claim&) = delete;
+    Claim& operator=(const Claim&) = delete;
+    explicit operator bool() const { return mine_; }  // false if another one does
+private:
+    bool mine_; void* handle_ = nullptr;
+};
+inline bool claim_folder(const std::string& path) { return bool(*new Claim(path)); }  // for as long as the program runs
 
 }  // namespace mk

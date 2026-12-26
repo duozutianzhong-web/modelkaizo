@@ -17,9 +17,9 @@ jobs:
       matrix:
         include:  # tests: groups of all.sh, so many jobs that none takes much over two minutes; what they need is compiled once and then cached
           - { os: ubuntu-24.04, tests: parts models server start search older }
-          - { os: ubuntu-24.04, tests: 'kill sweep' }
+          - { os: ubuntu-24.04, tests: 'kill files sweep' }
           - { os: windows-2025, tests: parts server start }
-          - { os: windows-2025, tests: models }
+          - { os: windows-2025, tests: 'files models' }
           - { os: windows-2025, tests: 'sweep:1/2' }
           - { os: windows-2025, tests: 'kill sweep:2/2' }
           - { os: windows-2025, tests: 'models parts', cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
