@@ -1,4 +1,4 @@
-# For a few runs: the test of the kernels' speed with each compiler, and with cl as it was before the repair
+# For a few runs: what the attention memory costs on Windows, past the system's cache and through it; and the test of the kernels as they were
 name: measure
 on:
   push:
@@ -12,7 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
-        copy: [1, 2, 3]  # they may meet different processors
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -32,15 +31,32 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=cl' >> $env:GITHUB_ENV
-      - name: kernels
+      - name: speed test with the kernels as they were  # has to fail with cl on Windows
         shell: bash
         run: |
-          cp .github/measure/test_speed.cpp engine/tests/; echo 'add_executable(test_speed tests/test_speed.cpp)
-          target_link_libraries(test_speed PRIVATE mk)' >> engine/CMakeLists.txt
-          compilers='g++ clang++'; if [ "$RUNNER_OS" = Windows ]; then compilers='cl clang-cl before'; powershell -c '(Get-CimInstance Win32_Processor).Name'; else grep -m1 'model name' /proc/cpuinfo; fi
-          for c in $compilers; do
-            f=; x=$c; [ $c = clang-cl ] && f='-DWIN32 -EHsc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
-            [ $c = before ] && { x=cl; git show 6dfae16 -- engine | git apply -R; }
-            cmake -S engine -B $c -DCMAKE_CXX_COMPILER=$x -DCMAKE_CXX_FLAGS="$f" > /dev/null && cmake --build $c --target test_speed > log.txt || { tail -30 log.txt; exit 1; }
-            for i in 1 2 3; do $c/test_speed | sed "s/^/SPEED $c $i: /"; done
-          done
+          mkdir old; cp -r engine web .github old/; cd old; [ "$RUNNER_OS" = Windows ] && git show 6dfae16 -- engine | git apply -R --directory=old
+          cmake -S engine -B b > /dev/null; cmake --build b --target test_speed | tail -1; for i in 1 2 3; do b/test_speed | sed "s/^/SPEED before $i: /"; done
+          cd ..; cmake -S engine -B now > /dev/null; cmake --build now --target test_speed | tail -1; for i in 1 2 3; do now/test_speed | sed "s/^/SPEED now $i: /"; done
+      - name: build
+        shell: bash
+        run: |
+          mkdir probe; cp -r engine web .github probe/; cd probe; python .github/measure/probe.py engine; cmake -S engine -B b > /dev/null
+          echo 'add_executable(writes ../.github/measure/writes.cpp)
+          target_link_libraries(writes PRIVATE mk)
+          add_executable(kvread ../.github/measure/kvread.cpp)
+          target_link_libraries(kvread PRIVATE mk)' >> engine/CMakeLists.txt
+          x=; [ "$RUNNER_OS" = Windows ] && x=.exe
+          one() { cmake --build b --target modelkaizo writes kvread | tail -1; cp b/modelkaizo$x ../$1$x; cp b/kvread$x ../kvread-$1$x; }
+          one past; [ "$RUNNER_OS" = Windows ] || exit 0
+          sed -i 's/".kv", kOneWay/".kv"/' engine/src/kv_store.cpp; one kv
+      - name: writes
+        shell: bash
+        run: probe/b/writes
+      - name: reads
+        shell: bash
+        run: for i in 1 2 3; do for v in past kv; do for n in 48 8; do [ ! -f kvread-$v* ] || ./kvread-$v $v $n; done; done; done
+      - name: 40 layers
+        shell: bash
+        run: |
+          python .github/measure/deep.py deep.gguf; ./past pack deep.mkp deep.gguf | tail -1; python -c "import random; random.seed(1); print(*[random.randrange(3, 250) for _ in range(300)])" > ids
+          for i in 1 2 3 4; do for v in past kv; do [ -f $v ] || [ -f $v.exe ] || continue; rm -f dk*; ./$v eval deep.mkp --ids ids --gen 100 --ram 1 --ctx 4096 --threads 1 --kv dk | grep -aE "^generation|^prompt|tok/s" | sed "s/^/DEEP $v: /"; done; done
