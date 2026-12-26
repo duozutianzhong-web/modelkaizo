@@ -9,6 +9,9 @@
 
 namespace mk {
 
+// Today's model file. rows(): of a matrix, as the engine reads them; for several threads.
+struct Today { File f; PackDir dir; explicit Today(const std::string& path); std::vector<float> rows(const std::string& name, int first, int n, int expert = 0) const; };
+
 const RingTable& ring_table(Fmt f);  // one for each kind, for all matrices
 constexpr Fmt kExpertKinds[3] = {Fmt::R3, Fmt::R3, Fmt::R4};
 
@@ -28,6 +31,7 @@ Routed routed(Original& from, const std::string& folder, int layer, int first, i
 std::vector<float> middle(const std::vector<float>& gate, const std::vector<float>& up, const std::vector<float>& x, int dim, ThreadPool& pool);  // what `down` multiplies
 
 // Writes the file of a layer, which has another name until it is whole, and goes on with what an earlier run has left. One thread works on one expert.
-void make_layer(Original& from, const std::string& inputs, int passages, const std::string& folder, int layer, ThreadPool& pool);
+// FOLDER/layer-N.log names the experts that are farther from the original than today's on words that were held back.
+void make_layer(Original& from, const Today& today, const std::string& inputs, int passages, const std::string& folder, int layer, ThreadPool& pool);
 
 }  // namespace mk
