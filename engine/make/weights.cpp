@@ -51,17 +51,18 @@ struct Measure {
             for (int fb = 0; fb < 2; fb++) for (int g = 0; g < 3; g++) for (int u = 0; u < 3; u++) { const Mat mid = middle(r[0][g][fb], r[1][u][fb], out); for (int d = 0; d < 3; d++) line(b + "expert" + at, ("R" + std::to_string(g + 2) + std::to_string(u + 2) + std::to_string(d + 2) + (fb ? " feedback" : " plain")).c_str(), whole(mid, r[2][d][fb])); }
         }
     }
-    // Every expert of a finished layer on the test: layer, expert, its words, those of the test, today's error and ours.
-    void judge(const std::string& folder, int layer, const Kinds& kinds) {
-        const Routed z = routed(from, test, layer, first, tests, pool), x = routed(from, cal, layer, 0, cals, pool); const int D = z.dim, F = 512; File f; f.open(layer_file(folder, layer)); from.whole(layer);
+    // Every expert of a finished layer on the test: layer, expert, then for each kind of text as in texts.py (Japanese, code, English, conversations) its words, today's error and ours.
+    void judge(const std::string& folder, int layer, const Kinds& kinds, const std::vector<uint8_t>& sort) {
+        const Routed z = routed(from, test, layer, first, tests, pool); const int D = z.dim, F = 512; File f; f.open(layer_file(folder, layer)); from.whole(layer);
         for (int e = 0; e < 256; e++) {
             Mat in, y[3]; for (int t : z.by[e]) in.insert(in.end(), &z.x[size_t(t) * D], &z.x[size_t(t) * D] + D);
             for (int s = 0; s < 3; s++) {
                 Mat w[3]; for (int k = 0; k < 3; k++) { const std::string n = "blk." + std::to_string(layer) + "." + kExpertParts[k] + ".weight"; const int rows = k < 2 ? F : D; w[k] = !s ? from.rows(n, 0, rows, e) : s < 2 ? today.rows(n, 0, rows, e) : decode(kinds[k], ring_table(kinds[k]), read_part(f, kinds, layer, e, k), rows, k < 2 ? D : F); }
                 y[s] = times(w[2], F, middle(w[0], w[1], in));
             }
-            double all = 1e-30, d[2] = {}; for (size_t i = 0; i < y[0].size(); i++) { all += y[0][i] * y[0][i]; for (int s = 0; s < 2; s++) d[s] += (y[s + 1][i] - y[0][i]) * (y[s + 1][i] - y[0][i]); }
-            std::printf("%d %d %zu %zu %.6f %.6f\n", layer, e, x.by[e].size(), z.by[e].size(), d[0] / all, d[1] / all);
+            double all[4], d[4][2] = {}; int words[4] = {}; std::fill(all, all + 4, 1e-30);
+            for (size_t i = 0; i < z.by[e].size(); i++) { const int k = sort.at(size_t(z.by[e][i])); words[k]++; for (int r = 0; r < D; r++) { const float o = y[0][i * D + r]; all[k] += o * o; for (int s = 0; s < 2; s++) { const float a = y[s + 1][i * D + r] - o; d[k][s] += a * a; } } }
+            std::printf("%d %d", layer, e); for (int k = 0; k < 4; k++) std::printf(" %d %.6f %.6f", words[k], d[k][0] / all[k], d[k][1] / all[k]); std::printf("\n");
         }
     }
 };
@@ -93,8 +94,10 @@ int main(int argc, char** argv) try {
         }
         return 0;
     }
-    if (cmd == "judge" && a.size() > 10) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST PASSAGES OUT KINDS LAYER...
-        Measure m{Today(a[2]), Original(a[3]), ThreadPool(4), a[4], a[6], std::atoi(a[5].c_str()), std::atoi(a[7].c_str()), 0, 0, 0}; for (size_t i = 10; i < a.size(); i++) m.judge(a[8], std::atoi(a[i].c_str()), kinds_of(a[9]));
+    if (cmd == "judge" && a.size() > 8) {  // MODEL FOLDER_OF_THE_ORIGINAL TEXT INPUTS PASSAGES OUT KINDS LAYER...
+        const int n = std::atoi(a[6].c_str()); Measure m{Today(a[2]), Original(a[3]), ThreadPool(4), "", a[5], 0, n, 0, 0, 0}; const auto sort = text_kinds(a[2], a[4], n);
+        for (int k = 0; k < 4; k++) std::fprintf(stderr, "kind %d: %.3f of the text\n", k, double(std::count(sort.begin(), sort.end(), k)) / double(sort.size()));
+        for (size_t i = 9; i < a.size(); i++) { m.judge(a[7], std::atoi(a[i].c_str()), kinds_of(a[8]), sort); m.from.clear(); }
         return 0;
     }
     if (cmd == "gather" && a.size() == 5) {  // MODEL FOLDER_OF_THE_ORIGINAL FOLDER: turns what `record` left there into moments; `record` can then go on
