@@ -1,4 +1,4 @@
-# For a few runs: what the attention memory costs on Windows, past the system's cache and through it; and the test of the kernels as they were
+# For a few runs: what the attention memory costs on Windows, past the system's cache and through it
 name: measure
 on:
   push:
@@ -31,22 +31,16 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=cl' >> $env:GITHUB_ENV
-      - name: speed test with the kernels as they were  # has to fail with cl on Windows
-        shell: bash
-        run: |
-          mkdir old; cp -r engine web .github old/; cd old; [ "$RUNNER_OS" = Windows ] && git show 6dfae16 -- :/engine | git apply -R --directory=old
-          cmake -S engine -B b > /dev/null; cmake --build b --target test_speed | tail -1; for i in 1 2 3; do b/test_speed | sed "s/^/SPEED before $i: /" || true; done
-          cd ..; cmake -S engine -B now > /dev/null; cmake --build now --target test_speed | tail -1; for i in 1 2 3; do now/test_speed | sed "s/^/SPEED now $i: /"; done
       - name: build
         shell: bash
         run: |
-          mkdir probe; cp -r engine web .github probe/; cd probe; python .github/measure/probe.py engine; cmake -S engine -B b > /dev/null
+          mkdir probe; cp -r engine web .github probe/; cd probe; cmake -S engine -B b > /dev/null
           echo 'add_executable(writes ../.github/measure/writes.cpp)
           target_link_libraries(writes PRIVATE mk)
           add_executable(kvread ../.github/measure/kvread.cpp)
           target_link_libraries(kvread PRIVATE mk)' >> engine/CMakeLists.txt
           x=; [ "$RUNNER_OS" = Windows ] && x=.exe
-          one() { cmake --build b --target modelkaizo writes kvread | tail -1; cp b/modelkaizo$x ../$1$x; cp b/kvread$x ../kvread-$1$x; }
+          one() { cmake --build b --target modelkaizo writes kvread > log.txt || { tail -40 log.txt; exit 1; }; cp b/modelkaizo$x ../$1$x; cp b/kvread$x ../kvread-$1$x; }
           one past; [ "$RUNNER_OS" = Windows ] || exit 0
           sed -i 's/".kv", kOneWay/".kv"/' engine/src/kv_store.cpp; one kv
           cp ../engine/src/kv_store.cpp engine/src/; git apply --directory=probe ../.github/measure/later.patch; one later
