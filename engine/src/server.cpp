@@ -135,7 +135,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             if (of_notes(chat, who, r, say)) return;
         }
         // What was read in notes does not leave the PC with the conversation, not even for the same person.
-        if (outside && chat.notes) {
+        if (outside) {
             const std::string id = r.path.rfind("/api/chats/", 0) == 0 && !post && r.method != "DELETE" ? r.path.substr(11, r.path.find('/', 11) - 11) : post && r.path == "/api/send" ? Json::parse(r.body).str("chat") : "";
             if (!id.empty() && chat.private_to_pc(who, id)) return reply(w, 403, "application/json", Json::object({{"error", "Obsidianのノートを読んだ会話は、modelkaizoを動かしているPCの画面でだけ開けます。"}}).dump());
         }

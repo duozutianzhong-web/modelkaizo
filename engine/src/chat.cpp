@@ -465,7 +465,7 @@ void ChatEngine::allow(const Secret& secret, const std::string& id) {
 }
 bool ChatEngine::private_to_pc(const Secret& secret, const std::string& id) const {
     const Owner who(secret); std::lock_guard<std::mutex> l(queue_); if (const auto a = find(who, id); a && (wishes(a->options, who) & NOTES)) return true;
-    try { return read(room(who, id)).find("notes"); } catch (const std::exception&) { return false; }  // there is none
+    const std::string file = home(who) + "/" + id + "/chat.json"; try { return read(room(who, id)).find("notes"); } catch (const std::exception&) { return valid(id) && exists(file); }  // one that cannot be read now may have them
 }
 void ChatEngine::hurry(const Secret& secret, const std::string& id) { const Owner who(secret); std::lock_guard<std::mutex> l(queue_); if (now_ && is(*now_, who, id)) hurry_ = true; }
 void ChatEngine::remove(const Secret& secret, const std::string& id) {
@@ -804,9 +804,10 @@ static const char* const kOwnWords = "Nothing was searched for, because these ar
 static const char* const kClosed = "the web is closed to this conversation, because notes of the user were read in it: search words could carry what stands in them. Do not try again. Answer with the notes and what you know, and if something has to be looked up on the web, say so.", * const kOff = "searching the web is switched off.",
     * const kNotOut = "nothing was sent to the web, because the question may be about the user's own things. Do not try again. Say that the notes hold nothing about it, and that the web is searched if the button ネットで調べる below the answer is pressed.";
 static const char* const kFromNotes = "From the user's notes.";
-// The first question before `at` whose answer has read notes, or `at`.
+// The first question before `at` whose answer has read notes, or names one as it was stopped just then, or `at`.
 static size_t first_notes(const Json& msgs, size_t at) {
-    for (size_t i = 1; i < at; i++) if (const Json* l = msgs.a[i].find("steps")) for (const Json& x : l->a) if (x.str("result").find(kFromNotes) != std::string::npos) { while (i && msgs.a[i].str("role") != "user") i--; return i; }
+    const auto any = [](const Json* l, auto&& f) { return l && std::any_of(l->a.begin(), l->a.end(), f); };
+    for (size_t i = 1; i < at; i++) if (any(msgs.a[i].find("steps"), [](const Json& x) { return x.str("result").find(kFromNotes) != std::string::npos; }) || any(msgs.a[i].find("sources"), [](const Json& x) { return x.find("note") != nullptr; })) { while (i && msgs.a[i].str("role") != "user") i--; return i; }
     return at;
 }
 static const char* const kLeftOut = "Nothing was searched for, because the words leave out what the question is about: ";
@@ -914,7 +915,8 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, number_of(x)); });
     for (size_t i = 0; i < c.size(); i++) {
-        if (c[i].name == "open_page") known([&](const Json& x) { if (x.find("note") && (c[i].page == std::to_string(number_of(x)) || c[i].page == x.str("url"))) { c[i].name = "open_note"; c[i].page = std::to_string(number_of(x)); } });
+        std::string want = c[i].page; while (!want.empty() && (want.front() == '[' || want.front() == ' ')) want.erase(0, 1); while (!want.empty() && (want.back() == ']' || want.back() == ' ')) want.pop_back();
+        if (c[i].name == "open_page") known([&](const Json& x) { if (x.find("note") && (want == std::to_string(number_of(x)) || want == x.str("url"))) { c[i].name = "open_note"; c[i].page = std::to_string(number_of(x)); } });  // its address has the names of the vault and the file
         if (of_notes(c[i].name)) continue;  // below
         if (!web) { got[i].error = may.shut; continue; }  // nothing goes out
         if (c[i].name == "web_search") {
@@ -922,7 +924,6 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             Json q = Json::array(); for (auto& x : c[i].queries) if (c[i].of.empty() || x != c[i].goal) q.a.push_back(x); emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"queries", q}}));
         } else if (c[i].name == "open_page") {
             // Only what was found or what the user wrote: a page must not be able to make the model send something out in an address.
-            std::string want = c[i].page; while (!want.empty() && (want.front() == '[' || want.front() == ' ')) want.erase(0, 1); while (!want.empty() && (want.back() == ']' || want.back() == ' ')) want.pop_back();
             known([&](const Json& x) { if (want == std::to_string(number_of(x)) || want == x.str("url")) pages[i] = x.str("url"); });
             if (pages[i].empty() && want.size() > 10 && (want.rfind("https://", 0) == 0 || want.rfind("http://", 0) == 0)) { bool named = question.find(want) != std::string::npos; for (const Json& m : msgs.a) named = named || (m.str("role") == "user" && m.str("text").find(want) != std::string::npos); if (named) pages[i] = want; }
             if (pages[i].empty()) { got[i].error = "this page was neither found by a search nor named by the user"; continue; }
@@ -1019,7 +1020,7 @@ Json ChatEngine::answer(Answer& a) {
     }
     int effort = effort_of(opt); if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
-    std::string guard = web_now ? "" : chat.str("notes"); const int wished = wishes(opt, a.owner), may = (goes_on ? able_ : wished) & (guard == "read" ? NOTES : WEB | NOTES);
+    std::string guard = web_now ? "" : chat.str("notes"); const int wished = wishes(opt, a.owner), may = (goes_on ? able_ & wished : wished) & (guard == "read" ? NOTES : WEB | NOTES);
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
@@ -1218,7 +1219,9 @@ Json ChatEngine::answer(Answer& a) {
         const bool web_too = !std::all_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); }), before = guard == "read";
         went = went || (search && web_too && out && !before);
         if (search && web_too) {  // what it may know from the notes is treated like what the user has written, and like his files
-            read_notes.clear(); private_all = of_files(); auto look = [&](const Json& l) { for (const Json& x : l.a) if (x.find("notes")) { read_notes.push_back(x.str("result")); for (auto& y : personal_in(x.str("result"))) private_all.push_back(y); } };
+            // Line by line, too: one of them alone would be the note as it stands there. So are the rules, which he has typed.
+            read_notes.clear(); const auto keep_in = [&](const std::string& s) { read_notes.push_back(s); std::stringstream lines(s); for (std::string l; std::getline(lines, l);) if (letters(l).size() >= 15 || one_word(l)) read_notes.push_back(l); }; if (!rules.empty()) keep_in(rules);
+            private_all = of_files(); auto look = [&](const Json& l) { for (const Json& x : l.a) if (x.find("notes")) { keep_in(x.str("result")); for (auto& y : personal_in(x.str("result"))) private_all.push_back(y); } };
             for (const Json& m : msgs.a) if (const Json* l = m.find("steps")) look(*l);
             look(steps);
         }
