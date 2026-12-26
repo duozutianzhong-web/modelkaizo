@@ -1,0 +1,38 @@
+// An answer on its way. It belongs to the engine and not to the connection that asked for it: any number of listeners can follow it, from
+// whatever moment on, and none of them holds up the writing or the others.
+#pragma once
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "json.h"
+
+namespace mk {
+
+class Answer {
+public:
+    // Question number `at` of conversation `id`; `added`: it was put there for this answer.
+    Answer(std::string id, int at, bool added, Json options);
+    const std::string id; const int at; const bool added; const Json options;
+    bool gone = false;  // the conversation has been deleted; guarded by the engine
+
+    void begin();                       // waiting is over
+    void tell(const Json& event);
+    void end(const Json& last);         // later events are ignored
+    // Hands `send` everything that has happened and then what happens, in lines of an event stream, until the end or until `send`
+    // returns false. When nothing happens for a while it gets a sign of life.
+    void follow(const std::function<bool(const std::string&)>& send);
+    static std::string line(const Json& event) { return "data: " + event.dump() + "\n\n"; }
+    static constexpr int kQuiet = 15;   // seconds
+
+private:
+    struct Piece { std::string type, text; };  // of an answer: its type and all of its text so far; anything else: no type and the finished line
+    void add(const Json& event);
+    std::mutex m_; std::condition_variable changed_;
+    std::vector<Piece> pieces_; std::string now_; bool passing_ = false; size_t count_ = 0;  // now_: how far it is, of which only the latest news counts
+    double since_; bool over_ = false;
+};
+
+}  // namespace mk

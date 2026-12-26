@@ -3,10 +3,11 @@
 #include <string>
 
 #include "chat.h"
+#include "system_load.h"
 
 namespace mk {
-void serve(ChatEngine& chat, int port);  // returns only on error
-extern const char* const kIndexHtml;     // web/index.html, embedded at build time
-extern const unsigned long kIndexHtmlSize;
-extern const char* const kVersion;  // the commit it was built from, or empty
+void serve(ChatEngine& chat, Monitor& monitor, int port);  // returns only on error
+struct Page { const unsigned char* text; size_t size; };
+extern const Page kIndexHtml, kMonitorHtml;  // web/*.html, embedded at build time
+extern const char* const kVersion;           // the commit it was built from, or empty
 }  // namespace mk
