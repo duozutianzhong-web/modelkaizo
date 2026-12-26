@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include <shellapi.h>
+#include <mutex>
 #else
 #include <cerrno>
 #include <csignal>
@@ -24,6 +25,7 @@
 #include <spawn.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sched.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -117,7 +119,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
     for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
 }
-bool File::sync() { return FlushFileBuffers(h_); }
+void File::sync() { if (!FlushFileBuffers(h_)) fail("write", path_); }
 void* big_alloc(size_t n) {
     void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!p) throw std::bad_alloc();
@@ -126,15 +128,28 @@ void* big_alloc(size_t n) {
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
 void replace_file(const std::string& from, const std::string& to) {
     // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
-    for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING); i++) {
+    for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); i++) {
         if (const DWORD e = GetLastError(); i == 100 || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
         Sleep(20);
     }
 }
+static UINT old_page = 0;
+static void restore_page() { if (old_page) SetConsoleOutputCP(old_page); }  // the console outlives the program
+void start_program() {
+    old_page = GetConsoleOutputCP(); SetConsoleOutputCP(CP_UTF8); std::atexit(restore_page); SetConsoleCtrlHandler([](DWORD) -> BOOL { restore_page(); return FALSE; }, TRUE);
+    // Without this, a program behind other windows counts as unimportant: low clock rate and, where there are any, efficiency cores.
+    PROCESS_POWER_THROTTLING_STATE p{}; p.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION; p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p);
+}
+static std::mutex at_work; static int working = 0;
+Working::Working() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); std::lock_guard<std::mutex> l(at_work); if (!working++) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
+Working::~Working() { std::lock_guard<std::mutex> l(at_work); if (!--working) SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS); SetThreadExecutionState(ES_CONTINUOUS); }
 uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
+double cpu_seconds() { FILETIME a, b, k, u; auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; }; return GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u) ? s(k) + s(u) : 0; }
 uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
 uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
 uint64_t available_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullAvailPhys; }
+int usable_processors() { return std::max(1, (int)std::thread::hardware_concurrency()); }
 int physical_cores() {
     DWORD len = 0; GetLogicalProcessorInformation(nullptr, &len);
     std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> v(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
@@ -186,8 +201,12 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
         s += got; off += got; n -= got;
     }
 }
-bool File::sync() { return !fsync(fd_); }
-void replace_file(const std::string& from, const std::string& to) { std::filesystem::rename(fs_path(from), fs_path(to)); }
+void File::sync() { if (fsync(fd_)) fail("write", path_); }
+void replace_file(const std::string& from, const std::string& to) {
+    if (std::rename(from.c_str(), to.c_str())) fail("cannot replace", to);
+    const std::string dir = fs_path(to).parent_path().string();
+    if (const int fd = ::open(dir.empty() ? "." : dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); fd >= 0) { fsync(fd); ::close(fd); }  // the names are kept in the directory
+}
 static constexpr size_t kHuge = size_t(2) << 20;
 // Large blocks come straight from the kernel: zeroed, and only counted as used once touched.
 void* big_alloc(size_t n) {
@@ -209,6 +228,7 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t n) { if (n < kHuge) free(p); else munmap(p, align_up(n, kHuge)); }
+double cpu_seconds() { struct rusage u; getrusage(RUSAGE_SELF, &u); return double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1e-6; }
 uint64_t peak_rss_bytes() {
     struct rusage u; getrusage(RUSAGE_SELF, &u);
     return uint64_t(u.ru_maxrss) * 1024;
@@ -223,9 +243,9 @@ int physical_cores() {
         if (l.rfind("physical id", 0) == 0) phys = atoi(l.c_str() + c + 1);
         if (l.rfind("core id", 0) == 0) s.insert({phys, atoi(l.c_str() + c + 1)});
     }
-    int hw = (int)std::thread::hardware_concurrency();
-    return s.empty() ? (hw ? hw : 1) : (int)s.size();
+    return s.empty() ? usable_processors() : std::min((int)s.size(), usable_processors());
 }
+int usable_processors() { cpu_set_t c; const int n = sched_getaffinity(0, sizeof c, &c) ? 0 : CPU_COUNT(&c); return n ? n : std::max(1, (int)std::thread::hardware_concurrency()); }
 uint64_t total_ram_bytes() { return uint64_t(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE); }
 uint64_t available_ram_bytes() {
     std::ifstream f("/proc/meminfo"); std::string k; uint64_t v = 0;
@@ -237,7 +257,7 @@ uint64_t available_ram_bytes() {
 static bool next_line(std::string& line) { if (!std::getline(std::cin, line)) return false; if (!line.empty() && line.back() == '\r') line.pop_back(); return true; }
 #ifdef _WIN32
 std::vector<std::string> utf8_args(int, char**) {
-    SetConsoleOutputCP(CP_UTF8); int n = 0; wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n);
+    int n = 0; wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n);
     std::vector<std::string> r; for (int i = 0; i < n; i++) r.push_back(narrow(w[i]));
     LocalFree(w); return r;
 }

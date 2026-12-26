@@ -6,8 +6,8 @@ from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks(); asked = []; mood = ''  # how the service behaves
 if sys.platform == 'win32': print('curl on Windows trusts only the certificates of the system'); sys.exit(77)
 if not shutil.which('openssl'): print('needs openssl'); sys.exit(77)
-PAGE = 'https://example.com/page'; QUERIES = '</parameter>\n<parameter=queries>\n東京 人口\n- Tokyo population\n</parameter>'; OPEN = f'open_page>\n<parameter=page>\n{PAGE}\n</parameter>\n<parameter=goal>\nthe price\n</parameter>'; GOAL = '東京の人口'; ANSWER = '1400万人です [1]。'
-SCRIPT = json.dumps({'の': GOAL, GOAL: QUERIES, '=': OPEN, '<think>': '</think>', '</think>': ANSWER, ANSWER: '<|im_end|>'})
+PAGE = 'https://example.com/page'; QUERIES = '</parameter>\n<parameter=queries>\n東京 人口\n- Tokyo population\n</parameter>'; OPEN = f'open_page>\n<parameter=page>\n{PAGE}\n</parameter>\n<parameter=goal>\nthe price\n</parameter>'; GOAL = '東京の人口'; ANSWER = '1400万人です [1]。'; UNREAD = '1400万人です。'  # without the number of a source that nobody gave
+SCRIPT, COPIES = (json.dumps({'の': goal, goal: rest, '=': OPEN, '<think>': '</think>', '</think>': ANSWER, ANSWER: '<|im_end|>'}) for goal, rest in ((GOAL, QUERIES), ('人口は何人', '</parameter>\n</function>')))
 found = [{'url': 'https://tokyo.example/population', 'title': '東京都の\n人口', 'publish_date': '2026-12-01', 'excerpts': ['# 人口\n東京都の総人口は約**1400万人**です。[詳しく](https://tokyo.example/x)\n\n関係のない段落。']}, {'url': 'javascript:alert(1)', 'title': 'bad', 'excerpts': ['東京の人口 bad']}, {'url': 'https://second.example/', 'title': 'Second', 'excerpts': ['Tokyo population: 14 million people live in Tokyo.']}]
 
 class Service(http.server.BaseHTTPRequestHandler):
@@ -16,6 +16,7 @@ class Service(http.server.BaseHTTPRequestHandler):
     def do_POST(s):
         q = json.loads(s.rfile.read(int(s.headers['Content-Length']))); a = q['params']['arguments']; again = asked and asked[-1][0]['params'] == q['params'] and asked[-1][2] == mood; asked.append((q, dict(s.headers), mood)); code = 200; result = {'structuredContent': {'results': found}}
         if mood == 'slow': time.sleep(30)
+        if mood.startswith('new'): result = {'structuredContent': {'results': [{**x, 'url': x['url'] + '?' + mood} for x in found]}}
         if mood == 'empty': result = {'structuredContent': {'results': []}}
         if mood == 'text': result = {'content': [{'type': 'text', 'text': json.dumps({'results': found})}]}
         if mood == 'refuses': result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
@@ -25,32 +26,34 @@ class Service(http.server.BaseHTTPRequestHandler):
         if mood == 'broken' or mood == 'broken once' and not again: code = 503
         if mood == 'noise': body = '<html>busy</html>'
         if mood == 'stream': body = 'event: message\ndata: {"jsonrpc":"2.0","method":"progress"}\n\nevent: message\ndata: ' + body + '\n\n'
-        body = body.encode(); s.send_response(code); s.send_header('Content-Type', 'application/json'); s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
+        body = body.encode(); s.send_response(code); s.send_header('Content-Type', 'application/json'); code == 429 and s.send_header('Retry-After', '8'); s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     key, cert, secret = (os.path.join(d, x) for x in ('key', 'cert', 'secret')); subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', cert, '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True); open(secret, 'w').write('s3cret "key\\ \n')
     web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Service); web.daemon_threads = True; tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(cert, key); web.socket = tls.wrap_socket(web.socket, server_side=True); web.handle_error = lambda *_: None; threading.Thread(target=web.serve_forever, daemon=True).start()
     at = f'https://localhost:{web.server_port}/mcp'; pack = make(program, d, 'm', 'qwen4exp', SCRIPT); direct = {'NO_PROXY': 'localhost', 'no_proxy': 'localhost'}
     def ask(s, text='東京の人口は現在何人？', id='', how='', **o): global mood; mood = how; return s.say(id, text, search=True, **o)
-    def failure(what, a, *words): f = a.all('search_failed'); check(len(f) == 1 and all(w in f[0]['message'] for w in words) and a.text == ANSWER and not a.all('sources'), what, a.events[:4])
+    def failure(what, a, *words): f = [x['message'] for x in a.all('search_failed')]; check(len(f) == 2 and all(w in f[0] for w in words) and f[1].startswith(f[0]) and '記憶だけ' in f[1] and a.text == UNREAD and not a.all('sources'), what, a.events)  # and in the end that the answer rests on nothing
     with Server(program, pack, os.path.join(d, 'a'), '--search', at, '--search-key-file', secret, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         a = ask(s); q, head, _ = asked[0]; e = a.all('search'); r = a.all('sources'); check(s.get('/api/status')['search'] is True and len(e) == 1 and re.fullmatch('\\d+年\\d+月\\d+日現在の' + GOAL, e[0]['goal']) and e[0]['queries'] == ['東京 人口', 'Tokyo population'], 'the model asks, and the page is told', a.events[:3])
         check(q['method'] == 'tools/call' and q['params'] == {'name': 'web_search', 'arguments': {'objective': e[0]['goal'], 'search_queries': e[0]['queries']}}, 'the service gets the question', q)
         check(head['Authorization'] == 'Bearer s3cret "key\\' and head['User-Agent'] == 'modelkaizo' and head['Content-Type'] == 'application/json' and 'text/event-stream' in head['Accept'], 'and the key', head)
         check([x['sources'] for x in r] == [[{'n': 1, 'title': '東京都の 人口', 'url': found[0]['url'], 'date': '2026-12-01'}, {'n': 2, 'title': 'Second', 'url': found[2]['url']}]], 'sources are numbered, others than web pages are left out', r); check(a.text == ANSWER and not a.done['stopped'], 'then the model answers', a.text)
         m = s.get('/api/chats/' + a.id)['messages'][-1]; step = m['steps'][0]; check(m['sources'] == r[0]['sources'] and len(m['searches']) == 1 and '東京都の総人口は約1400万人です。詳しく' in step['result'] and 'bad' not in step['result'] and step['call'].endswith('</function>\n</tool_call>'), 'all of it is kept with the conversation', m)
-        b = ask(s, id=a.id); check([x['n'] for x in b.all('sources')[0]['sources']] == [3, 4], 'a second search goes on counting', b.all('sources')); check(not s.say(a.id, '名古屋の人口は現在何人？', search=False).all('search') and not ask(s, 'ありがとう', a.id).all('search'), 'no search if it is switched off or nothing is asked')
+        b = ask(s, id=a.id); check([x['n'] for x in b.all('sources')[0]['sources']] == [1, 2], 'a page that is found again keeps its number', b.all('sources')); b = ask(s, id=a.id, how='new'); check([x['n'] for x in b.all('sources')[0]['sources']] == [3, 4], 'others go on counting', b.all('sources')); check(not s.say(a.id, '名古屋の人口は現在何人？', search=False).all('search') and not ask(s, 'ありがとう', a.id).all('search'), 'no search if it is switched off or nothing is asked')
         c = ask(s, effort='high'); check(len(c.all('sources')) == 1 and c.text == ANSWER, 'the same when it may think', c.events[:3])
         b = ask(s, how='text'); check(len(b.all('sources')) == 1, 'an answer in the other form', b.events[:4]); b = ask(s, how='stream'); check(len(b.all('sources')) == 1, 'an answer as a stream', b.events[:4])
-        b = ask(s, how='empty'); check(not b.all('sources') and not b.all('search_failed') and 'Nothing was found.' in s.get('/api/chats/' + b.id)['messages'][-1]['steps'][0]['result'] and b.text == ANSWER, 'nothing found', b.events[:4])
-        failure('too many requests', ask(s, how='limit'), '無料枠'); n = len(asked); failure('a service that is out of order, asked twice', ask(s, how='broken'), '503'); check(len(asked) == n + 2, 'not more often'); b = ask(s, how='broken once'); check(len(b.all('sources')) == 1 and not b.all('search_failed'), 'a service that is out of order for a moment', b.events[:5]); failure('an answer that is no answer', ask(s, how='noise'), '読めません'); failure('a refusal', ask(s, how='refuses'), 'not today')
+        b = ask(s, how='empty'); check(not b.all('sources') and not b.all('search_failed') and 'Nothing was found.' in s.get('/api/chats/' + b.id)['messages'][-1]['steps'][0]['result'] and b.text == UNREAD, 'nothing found', b.events[:4])
+        failure('too many requests', ask(s, how='limit'), '上限', '約1分'); n = len(asked); failure('until the time it gave is over', ask(s), '上限'); check(len(asked) == n, 'it is not asked again'); time.sleep(8); failure('a service that is out of order, asked twice', ask(s, how='broken'), '503'); check(len(asked) == n + 2, 'not more often'); b = ask(s, how='broken once'); check(len(b.all('sources')) == 1 and not b.all('search_failed'), 'a service that is out of order for a moment', b.events[:5]); failure('an answer that is no answer', ask(s, how='noise'), '読めません'); failure('a refusal', ask(s, how='refuses'), 'not today')
         n = len(asked); b = ask(s, PAGE + ' の価格は現在いくら？'); check(len(asked) == n + 1 and asked[-1][0]['params'] == {'name': 'web_fetch', 'arguments': {'urls': [PAGE], 'objective': 'the price'}} and b.all('sources')[0]['sources'][0]['url'] == PAGE, 'a page the user named is opened', b.events[:4])
         n = len(asked); failure('a page nobody named is not', ask(s, 'https://other.example/ の価格は現在いくら？'), 'neither found'); check(len(asked) == n, 'and nothing is sent')
         mood = 'slow'; e = s.events(text='東京の人口は現在何人？', search=True); next(x for x in e if x['type'] == 'search'); time.sleep(0.3); t = time.time(); s.stop(); last = list(e)[-1]; check(last['type'] == 'done' and last['stopped'] and time.time() - t < 5, 'a search can be stopped', last); check(ask(s).text == ANSWER, 'and the next one works')
-        s.end(); s.start(); check([x['n'] for x in ask(s, id=a.id).all('sources')[0]['sources']] == [5, 6], 'counting goes on after starting again')
+        s.end(); s.start(); check([x['n'] for x in ask(s, id=a.id, how='new again').all('sources')[0]['sources']] == [5, 6], 'counting goes on after starting again')
     n = len(asked)
     with Server(program, pack, os.path.join(d, 'b'), '--search', at, env=direct) as s: failure('a certificate nobody vouches for is refused', ask(s), '60')
     with Server(program, pack, os.path.join(d, 'b'), '--search', at.replace('https', 'http'), env=direct) as s: failure('nothing goes out without encryption', ask(s), 'curl')
+    with Server(program, make(program, d, 'copies', 'qwen4exp', COPIES), os.path.join(d, 'c'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        a = ask(s, '人口は何人？'); failure('a model that copies the question searches for nothing', a, '自分で'); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(len(m['steps']) == 3 and all('your own' in x['result'] for x in m['steps'][:2]), 'though it was told and tried again', m)
     with Server(program, pack, os.path.join(d, 'b'), '--search', 'off') as s: check(s.get('/api/status')['search'] is False and ask(s).text == ANSWER, 'switched off')
     check(len(asked) == n, 'the service heard nothing of these')
 sys.exit(check.bad != 0)

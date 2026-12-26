@@ -7,11 +7,41 @@
 
 #include "platform.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
+
 using namespace mk;
 static int bad = 0;
 static void check(bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
 
-int main() {
+#ifdef _WIN32
+// How many programs run that the process `id` has started.
+static int children(DWORD id) {
+    const HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); PROCESSENTRY32W e{}; e.dwSize = sizeof e; int n = 0;
+    for (BOOL more = Process32FirstW(s, &e); more; more = Process32NextW(s, &e)) n += e.th32ParentProcessID == id && !lstrcmpiW(e.szExeFile, L"ping.exe");
+    CloseHandle(s); return n;
+}
+static void on_windows() {
+    const auto priority = [] { return GetPriorityClass(GetCurrentProcess()); };
+    { Working one; { Working two; } check(priority() == BELOW_NORMAL_PRIORITY_CLASS, "others come first while it works"); } check(priority() == NORMAL_PRIORITY_CLASS, "and not afterwards");
+    // This program once more, which starts another one and is torn away.
+    wchar_t self[1024]; GetModuleFileNameW(nullptr, self, 1024); std::wstring line = L"\"" + std::wstring(self) + L"\" child"; STARTUPINFOW s{}; s.cb = sizeof s; PROCESS_INFORMATION p{};
+    if (!CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &s, &p)) return check(false, "it can start itself");
+    DWORD code = 0; WaitForSingleObject(p.hProcess, 20000); GetExitCodeProcess(p.hProcess, &code); int left = 1; for (int i = 0; i < 100 && left; i++) { left = children(p.dwProcessId); if (left) Sleep(50); }
+    check(code == 7 && !left, "a program it has started ends with it"); CloseHandle(p.hThread); CloseHandle(p.hProcess);
+}
+#endif
+
+int main(int argc, char**) {
+    start_program();
+#ifdef _WIN32
+    if (argc > 1) { std::string out; int asked = 0; run_program({"ping", "-n", "60", "127.0.0.1"}, "", out, [&] { if (++asked > 50) TerminateProcess(GetCurrentProcess(), children(GetCurrentProcessId()) == 1 ? 7 : 8); return false; }); return 9; }
+    on_windows();
+#else
+    (void)argc; { Working working; }
+#endif
     const auto dir = std::filesystem::temp_directory_path() / fs_path("mk 会話 " + std::to_string((unsigned long long)std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(dir); const std::string path = utf8(dir / fs_path("模型①.bin"));
     std::vector<uint8_t> want(5 * kPage + 1000); for (size_t i = 0; i < want.size(); i++) want[i] = uint8_t(i * 7 + i / 251);

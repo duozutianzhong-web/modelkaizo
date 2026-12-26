@@ -18,7 +18,7 @@ static float nrm() { static std::normal_distribution<float> d; return d(rng); }
 
 int main() {
     const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_Q5_0, G_IQ4_NL, G_Q3_K, G_IQ2_XXS, G_IQ2_XS, G_IQ2_S, G_Q2_K, G_BF16};
-    const int nr = 40, nc = 512, n = 7;  // 40 rows: the last group is half padding
+    const int nr = 40, nc = 512, n = 17;  // 40 rows: the last group is half padding
     for (bool dense : {false, true}) for (uint32_t t : types) {
         if (dense && choose_format(t, true).fmt == choose_format(t).fmt) continue;
         auto ti = gtype_info(t); size_t rb = size_t(nc / ti.block) * ti.bytes;
@@ -56,6 +56,7 @@ int main() {
         if (ch.fmt == Fmt::K6) { QMat x = m; x.fmt = Fmt::T6; mats.push_back(x); }
         if (ch.fmt == Fmt::BF) { QMat x = m; x.fmt = Fmt::FF; ex.reset(qmat_bytes(Fmt::FF, nr, nc)); x.data = ex.p; for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++) x.data ? void(std::memcpy(ex.p + (size_t(g) * nc * 16 + c * 16 + r) * 4, &dec[size_t(r) * nc + c], 4)) : void(); } mats.push_back(x); }
         std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm();
+        std::vector<float> compact;
         for (auto* K : supported_kernels()) for (auto& mm : mats) {
             std::vector<int8_t> q(x.size()), qp(x.size()); std::vector<float> sc(x.size() / 32); std::vector<int32_t> su(x.size() / 16);
             std::vector<QInput> in(n);
@@ -73,9 +74,11 @@ int main() {
             }
             std::string w = std::string("matmul ") + gtype_name(t) + (dense ? " dense" : "") + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
             check(err < 2e-6 * mag + 1e-6, w.c_str(), K->name, err / mag);
-            std::vector<float> one(48); double off = 0;  // the same down to the last bit, however many inputs are worked on together
-            for (int i = 0; i < n; i++) { K->matmul(mm, &in[i], 1, one.data(), 48, 0, 3); for (int r = 0; r < 48; r++) off += std::memcmp(&one[r], &out[i * 48 + r], 4) != 0; }
-            if (off) check(false, (w + ", one by one").c_str(), K->name, off);
+            std::vector<float> some(out.size()); double off = 0;  // the same down to the last bit, however many inputs are worked on together
+            for (int k = 1; k < n; k++) { K->matmul(mm, &in[n - k], k, some.data(), 48, 0, 3); for (int i = 0; i < k * 48; i++) off += std::memcmp(&some[i], &out[(n - k) * 48 + i], 4) != 0; }
+            if (off) check(false, (w + ", other batches").c_str(), K->name, off);
+            if (&mm == &mats[0]) compact = out;
+            else if (mm.fmt == expanded(ch.fmt)) check(!std::memcmp(compact.data(), out.data(), out.size() * 4), (w + " = compact").c_str(), K->name, 0);  // which of the two is in RAM depends on the budget
         }
     }
 

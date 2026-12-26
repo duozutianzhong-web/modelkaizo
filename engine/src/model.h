@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "crew.h"
 #include "kernels.h"
 #include "kv_store.h"
 #include "threadpool.h"
@@ -24,8 +25,8 @@ struct Options {
     std::shared_ptr<const PackDir> hollow;  // instead of the path: see WeightStore
     bool draft = true;     // use the model's own look-ahead layer to guess tokens; never changes what is written
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
-    int threads = 0;       // 0 = physical cores
-    int io_threads = 8;
+    int threads = 0;       // 0 = physical cores, or fewer while they are not worth it; see tune.h
+    int io_threads = 8;    // reads at once where the system cannot do them without threads
     int max_batch = 2048;    // tokens whose experts are loaded together
     uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
@@ -39,13 +40,16 @@ constexpr int kChunk = 256;  // tokens computed together inside a layer
 struct State {
     std::vector<int> tokens;  // accepted tokens
     std::vector<int> fresh;   // from the latest forward(), not yet accepted
+    std::vector<int> older_notes;  // what the older form of saved states has besides: see ChatEngine::convert()
     int64_t capacity = 0, mem_len = 0;      // attention memory, in tokens; the conversation itself may be longer
-    std::function<void()> before_eviction;  // called once before memory that saved states refer to is reused
-    std::vector<int32_t> meta;              // the owner's notes, saved along
+    std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
+    struct Picture { int64_t first; int cols, rows; const float* v; };  // stands for cols * rows tokens of the conversation, from `first` on, which are read as these vectors instead; v: only needed until they have been
+    std::vector<Picture> pictures;          // in order; the owner adds one before its first token is read
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
     virtual std::vector<char> forgotten() const { return std::vector<char>(size_t(len() - mem_len) / 4, 1); }  // by 4 tokens of the conversation: no longer in the attention memory
+    virtual int64_t choices() const { return 0; }  // blocks dropped by use, not by age: which ones depends on the passes, so reading again may drop others
     virtual KvStore::Stats* disk() { return nullptr; }
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };
@@ -65,11 +69,13 @@ public:
     virtual void save(State& s, const std::string& file) = 0;
     virtual void load(State& s, const std::string& file) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
+    virtual int sees() const { return 0; }  // length of the vectors it can read in place of the tokens of a picture; 0: none
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).
     virtual bool guess(State&, int /*i*/, int /*token*/, Guess&) { return false; }
     virtual void stretch(State&, int64_t /*len*/, uint64_t /*seed*/) { throw std::runtime_error("not available for this model"); }  // test aid, see bench.cpp
     WeightStore::Need need() const { const auto n = ws->need(); return {n.least + besides_, n.whole + besides_}; }  // the same for the whole budget with the present context
     int vocab_out() const { return head_.nr; }
+    void set_threads(int most, bool fewer) { pool.resize(most); crew_ = Crew(pool.most()); fewer_ = fewer; }  // fewer: while writing, whenever not all are worth it
     void best(const float* logits, int n, int most, std::vector<std::pair<float, int>>& top) const;  // the highest, best first
     void notice(int token) { if (size_t(token) / kRows < heat_.size()) heat_[token / kRows] = ++heat_clock_; }  // it is likely in this conversation
 
@@ -84,12 +90,14 @@ public:
 
 protected:
     explicit Model(const Options& o);
-    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1
-    struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
+    struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; float situ = 0, situ_up = 0; bool square = false; int router_dim = 0; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1; situ: the activation is bounded smoothly, the factors by these; square: experts without a gate, relu(x)^2; router_dim: length of what the router reads, if not dim
+    struct Limits { float gate = 0, up = 0; };  // of the two factors in a feed-forward part, before the activation; up = 0: none
+    struct MoeLayer { Limits limits, shared_limits; QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
-    // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused.
-    struct Work { Model& m; Work(Model& model, int n) : m(model) { m.borrow_ = n > kFew; } ~Work(); };
+    // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused,
+    // and a short one as many threads as are worth it.
+    struct Work { Model& m; Work(Model& model, int n); ~Work(); int n_; double t0_, wait_; };
     void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0, bool here = false);  // to qin_; the last `pad` inputs are zeros that x does not have; here: on this thread alone
     // Quantised inputs as steps of a region: places() says where they will be, fill() computes [from, end) of one, a multiple of 32 apart.
     struct Inputs { const float* x; size_t stride; int nc, pad; std::vector<QInput> at; };
@@ -136,7 +144,7 @@ private:
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
     static constexpr int kFew = 64;
     struct Scratch { Buffer own; uint8_t* p = nullptr; size_t n = 0; };  // p, n: the memory in use, own or borrowed
-    std::vector<Scratch> scr_; bool borrow_ = false;
+    std::vector<Scratch> scr_; bool borrow_ = false; Crew crew_; bool fewer_;
     std::vector<int64_t> heat_; int64_t heat_clock_ = 0;  // when each group was last noticed
     std::vector<std::pair<int, int>> hot_; int hot_age_ = 0;  // ranges of groups
 };
@@ -145,8 +153,7 @@ std::unique_ptr<Model> open_model(const Options& o);
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
 inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; }  // takes the memory now, not as the conversation grows
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
-void bench_memory();
-void bench_passes(Model& m);
+void bench_computer(const Options& o);
 void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep = false);
 
 }  // namespace mk

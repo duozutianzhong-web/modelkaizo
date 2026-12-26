@@ -46,10 +46,12 @@ struct PackDir {
 
 const std::vector<std::string>& known_architectures();  // see open_model.cpp
 void check_supported(const std::string& arch);
+void check_settings(const PackDir& d);  // throws if the model has a setting the engine does not follow; see open_model.cpp
 void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {});  // told the finished share instead of printing
 // Compares a model file with its checksums and throws if something has changed. False: it has none, being from an earlier version.
 bool verify_pack(const std::string& path);
 PackDir plan_pack(const Gguf& g);  // the directory that the model file would get; float32 matrices may turn out smaller
 PackDir read_pack_dir(const File& f);
+uint64_t pack_mark(const File& f);  // tells this model from others, even if their files are of the same size
 
 }  // namespace mk

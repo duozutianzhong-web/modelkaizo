@@ -11,7 +11,7 @@
 namespace mk {
 
 Qwen4::Qwen4(const Options& o) : BlockModel(o) {
-    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); if (opt.context <= 0) opt.context = 1048576; auto I = [&](const char* k) { return d.count(k); };
+    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); auto I = [&](const char* k) { return d.count(k); };
     c.vocab = (int)d.tokens.size(); c.dim = I("embedding_length"); c.layers = I("layers");
     c.streams = I("hyper_connection.count"); c.lowrank = I("hyper_connection.low_rank");
     c.heads = I("attention.head_count"); c.kv_heads = I("attention.head_count_kv"); c.head_dim = I("attention.key_length"); c.rot = I("rope.dimension_count") / 2;
@@ -103,9 +103,32 @@ std::unique_ptr<State> Qwen4::new_state(const std::string& kv_path) {
     return s;
 }
 
-void Qwen4::rope(int64_t pos, float* cs, float* sn) const {
+void Qwen4::turn(int64_t pos, float* cs, float* sn) const {
     const float* a = &rope_hi_[size_t(pos >> 10) * 2 * c.rot]; const float* b = &rope_lo_[size_t(pos & 1023) * 2 * c.rot];
     K.rope_angles(a, a + c.rot, b, b + c.rot, c.rot, cs, sn);
+}
+// Rows and columns of which nothing is left do not count, as with dropped blocks: so time never gets ahead of the count.
+void Qwen4::locate(const Qwen4State& s) {
+    spans_.clear(); int64_t lag = 0;  // how far time is behind the count
+    for (auto& p : s.pictures) {
+        const int64_t end = p.first + int64_t(p.cols) * p.rows; Span x{-1, 0, 0, {}}; std::vector<int> row(p.rows, -1), col(p.cols, -1);
+        for (auto i = std::lower_bound(s.slots.begin(), s.slots.end(), p.first / 4, [&](int slot, int64_t b) { return s.origin[slot] < b; }); i != s.slots.end() && int64_t(s.origin[*i]) * 4 < end; ++i) for (int r = 0; r < 4; r++) {
+            const int64_t t = int64_t(s.origin[*i]) * 4 + r; if (t < p.first || t >= end) continue;
+            if (x.from < 0) { x.from = (i - s.slots.begin()) * 4 + r; x.time = x.from - lag; }
+            const int at = int(t - p.first); x.cell.push_back({at / p.cols, at % p.cols}); row[at / p.cols] = col[at % p.cols] = 0;
+        }
+        if (x.from < 0) continue;
+        int rows = 0, cols = 0; for (int& r : row) if (!r) r = rows++;
+        for (int& r : col) if (!r) r = cols++;
+        for (auto& [r, k] : x.cell) { r = row[r]; k = col[k]; }
+        x.size = std::max(rows, cols); lag += (int64_t)x.cell.size() - x.size; spans_.push_back(std::move(x));
+    }
+}
+void Qwen4::rope(int64_t count, float* cs, float* sn) const {
+    auto i = std::upper_bound(spans_.begin(), spans_.end(), count, [](int64_t n, const Span& x) { return n < x.from; }); if (i == spans_.begin()) return turn(count, cs, sn);
+    const Span& x = *--i; const int64_t in = count - x.from; if (in >= (int64_t)x.cell.size()) return turn(in - (int64_t)x.cell.size() + x.time + x.size, cs, sn);
+    const auto [row, col] = x.cell[size_t(in)]; alignas(64) float a[2][2][32]; turn(x.time, cs, sn); turn(x.time + row, a[0][0], a[0][1]); turn(x.time + col, a[1][0], a[1][1]);
+    for (int k = 0; k < c.rot; k++) if (k % 3) { cs[k] = a[k % 3 - 1][0][k]; sn[k] = a[k % 3 - 1][1][k]; }  // time, row and column take turns
 }
 
 
@@ -235,8 +258,9 @@ void Qwen4::key_scores(const float* qh, const Seen* z, int a, int e, float* p, b
         for (int g = 0; g < G; g++) { K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, w.data + (w.r * 2 + g) * 256, half_to_float(w.scale[w.r * 2 + g]), cs, sn, c.rot, r); for (int h = 0; h < gq; h++) p[size_t(g * gq + h) * most + i] = r[h]; }
     }
 }
-void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {  // heads sharing one key/value head
-    const int hd = c.head_dim, g = h0 / (c.heads / c.kv_heads), most = seen_max(); const int8_t* vp[64]; float vs[64];
+void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {
+    const int hd = c.head_dim, share = c.heads / c.kv_heads, g = h0 / share, most = seen_max(); const int8_t* vp[64]; float vs[64];
+    if (const int k = share - h0 % share; k < nh) { value_mix(z, m, p, h0, k, out); return value_mix(z, m, p, h0 + k, nh - k, out); }  // one key/value head at a time
     std::memset(out + size_t(h0) * hd, 0, size_t(nh) * hd * 4);
     for (int h = h0; h < h0 + nh; h++) K.softmax(p + size_t(h) * most, m);
     for (int i = 0; i < m; i += 64) {
@@ -329,12 +353,18 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     if (n_logits > std::min(n, kChunk)) throw std::runtime_error("too many logits requested at once");
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    Work work(*this, n); add_blocks(s, n); const int64_t P = s.mem_len; const int D = c.dim, W = D * c.streams; ngram_start(s, tokens, n);
+    for (auto& p : s.pictures) if (!p.v && p.first < s.len() + n && p.first + int64_t(p.cols) * p.rows > s.len()) throw std::runtime_error("a picture is missing");
+    const size_t gone = s.evicted.size(); spans_.clear();
+    Work work(*this, n); add_blocks(s, n); if (!s.pictures.empty()) { locate(s); if (s.evicted.size() != gone) rebuild_index(s); }  // counts have moved
+    const int64_t P = s.mem_len; const int D = c.dim, W = D * c.streams; ngram_start(s, tokens, n);
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     float *all = scratch(S_RES, size_t(n) * W), *mid = scratch(S_X, size_t(n) * D), *inj = scratch(S_INJ, size_t(n) * c.streams), *y = scratch(S_Y, size_t(n) * D);
     float *cur = scratch(S_CUR, size_t(kChunk) * D), *cinj = scratch(S_BINJ, size_t(kChunk) * c.streams);
     { std::vector<uint64_t> r(tokens, tokens + n);
-      ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, W); for (int t = 0; t < n; t++) for (int k = 1; k < c.streams; k++) std::memcpy(all + size_t(t) * W + k * D, all + size_t(t) * W, D * 4); }
+      ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, W);
+      for (auto& p : s.pictures) for (int64_t t = std::max(p.first, s.len()), e = std::min(p.first + int64_t(p.cols) * p.rows, s.len() + n); t < e; t++)
+          std::memcpy(all + size_t(t - s.len()) * W, p.v + size_t(t - p.first) * D, D * 4);
+      for (int t = 0; t < n; t++) for (int k = 1; k < c.streams; k++) std::memcpy(all + size_t(t) * W + k * D, all + size_t(t) * W, D * 4); }
     lap(time.embed);
     for (int l = 0; l < c.layers; l++) {
         enter(l); t0 = now_s(); const bool last = l + 1 == c.layers;
@@ -377,6 +407,7 @@ void Qwen4::accept(State& base, int n) {
     settle_ple(s, drop);
     if (s.ahead) { auto& a = *s.ahead; const size_t W = size_t(c.dim) * c.streams * 4; if (n && a.held) { std::memcpy(a.h.p, a.h.p + size_t(a.held - drop) * W, W); a.ready = true; } a.held = 0; }
     accept_blocks(s, n);
+    if (drop) while (!s.pictures.empty() && s.pictures.back().first >= s.len()) s.pictures.pop_back();
 }
 
 }  // namespace mk

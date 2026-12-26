@@ -82,7 +82,7 @@ void PackDir::check(const std::string& prefix, std::initializer_list<Shape> shap
     }
 }
 void PackDir::check_experts(int l, int dim, int ff) const {
-    if ((size_t)l < experts.size()) for (int p = 0; p < 3; p++) if (const auto& m = experts[l].part[p]; m.nc && (m.rows != (p < 2 ? ff : dim) || m.nc - m.pad != (p < 2 ? dim : ff))) throw std::runtime_error("unexpected shape of the experts in layer " + std::to_string(l));
+    if ((size_t)l < experts.size()) for (int p = 0; p < 3; p++) if (const auto& m = experts[l].part[p]; m.nc && (p || m.rows) && (m.rows != (p < 2 ? ff : dim) || m.nc - m.pad != (p < 2 ? dim : ff))) throw std::runtime_error("unexpected shape of the experts in layer " + std::to_string(l));
 }
 
 // Everything that is read later on must lie inside the file and have the size its shape says.
@@ -98,7 +98,7 @@ static void check_places(const PackDir& d, uint64_t end) {
     for (auto& [n, v] : d.vecs) ok = ok && v.n <= end / 4 && fits(v.off, v.n * 4);
     const int64_t each = d.experts.empty() ? 0 : d.i("expert_count"); ok = ok && each >= 0 && each <= 1 << 16;
     for (size_t l = 0; l < d.experts.size() && ok; l++) if (const auto& E = d.experts[l]; E.part[0].nc) {
-        uint64_t at = 0; for (auto& m : E.part) { ok = ok && sound(m) && m.off == at; at += align_up(m.bytes, 64); }
+        uint64_t at = 0; for (auto& m : E.part) { ok = ok && (sound(m) || (at == 0 && !m.rows && !m.nr && !m.bytes && &m == E.part)) && m.off == at; at += align_up(m.bytes, 64); }
         ok = ok && at <= end && fits(E.off, d.expert_size((int)l) * each);
     }
     if (!ok) throw std::runtime_error("damaged model file");
@@ -153,7 +153,7 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
 PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesystem::path& part, int threads, const std::function<void(double)>& progress) {
     namespace fs = std::filesystem; const std::string out_path = utf8(to);
     if (g.has("split.count") && g.meta("split.count").i > (int64_t)g.files.size()) throw std::runtime_error("the model consists of " + std::to_string(g.meta("split.count").i) + " files, but " + std::to_string(g.files.size()) + " of them were named: name the others too");
-    if (g.has("split.tensors.count") && g.meta("split.tensors.count").i != (int64_t)g.tensors.size()) throw std::runtime_error("these files do not belong together: they hold " + std::to_string(g.tensors.size()) + " of the model's " + std::to_string(g.meta("split.tensors.count").i) + " tensors");
+    if (g.has("split.tensors.count") && g.meta("split.tensors.count").i != (int64_t)g.tensors.size() - g.extra) throw std::runtime_error("these files do not belong together: they hold " + std::to_string(g.tensors.size()) + " of the model's " + std::to_string(g.meta("split.tensors.count").i) + " tensors");
     PackDir d; ThreadPool pool(threads);
     const std::string arch = g.meta("general.architecture").s; if (!to.empty()) check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
@@ -167,7 +167,7 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
     for (const char* k : {"eos_token_id", "eot_token_id", "bos_token_id", "add_bos_token", "add_space_prefix"}) if (g.has("tokenizer.ggml." + std::string(k))) d.ints[k] = {g.meta("tokenizer.ggml." + std::string(k)).i};
     d.ints["eos"] = {d.i("eos_token_id", -1)};
     const int layers = int(d.count("block_count") - std::clamp<int64_t>(d.i("nextn_predict_layers", 0), 0, 1 << 24)); if (layers < 1 || d.i("block_count") > 4096) throw std::runtime_error("unsupported number of layers");
-    d.ints["layers"] = {layers};
+    d.ints["layers"] = {layers}; if (!to.empty()) check_settings(d);
 
     File out; uint64_t pos = kPage; bool write = false;  // the first time everything only gets its place
     std::map<std::string, FmtChoice> chosen;
@@ -194,6 +194,7 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
 
     const bool ahead = arch == "qwen4exp" || arch == "glm5-next";  // these make use of the extra look-ahead layers at the end
     auto extra = [&](const std::string& n) { return !ahead && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
+    auto ends = [](const std::string& n, const std::string& with) { return n.size() >= with.size() && n.compare(n.size() - with.size(), std::string::npos, with) == 0; };
     auto is_bias = [](const std::string& n) { return n.find("_exps.") != std::string::npos; };  // of experts: one row for each
     auto each = [&](int n, int grain, auto&& f) {  // on all threads; what one of them throws comes out here
         std::exception_ptr bad; std::atomic<bool> failed{false}; std::mutex m;
@@ -229,7 +230,7 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
                 pieces((t.bytes() + kOne - 1) / kOne, [&](size_t i) { std::vector<uint8_t> b(kOne); for (uint64_t o = 0; o < t.bytes(); o += kOne) { const size_t n = std::min(kOne, t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); put(i++, b.data(), n, from + o); } });
                 continue;
             }
-            const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
+            const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos;
             if (small) { const uint64_t n = t.ne[0] * t.rows(), from = pos; d.vecs[name] = {from, n}; pos += n * 4; pieces(1, [&](size_t i) { put(i, g.read_f32(t).data(), n * 4, from); }); continue; }
             add_mat(name, t);
         }
@@ -239,11 +240,12 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
         const auto& parts = kExpertParts; const int ne = d.i("expert_count", 0) ? d.count("expert_count") : 0, all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
         for (int l = 0; l < all; l++) {
             const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
-            if (!both && !g.find(b + parts[0] + ".weight")) continue;  // a layer without experts
+            if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
             const GTensor* t[3]; int rows[3]; uint64_t sz = 0; auto& E = d.experts[l];
             for (int p = 0; p < 3; p++) {
-                t[p] = both && p < 2 ? both : &g.get(b + parts[p] + ".weight"); if (t[p]->ne.size() != 3 || t[p]->ne[2] != (uint64_t)ne || (t[p] == both && t[p]->ne[1] % 2)) throw std::runtime_error("unexpected shape of " + t[p]->name);
-                rows[p] = (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
+                const bool none = !p && !both && !g.find(b + parts[0] + ".weight");  // experts without a gate: a table without rows
+                t[p] = both && p < 2 ? both : &g.get(b + parts[none ? 1 : p] + ".weight"); if (t[p]->ne.size() != 3 || t[p]->ne[2] != (uint64_t)ne || (t[p] == both && t[p]->ne[1] % 2)) throw std::runtime_error("unexpected shape of " + t[p]->name);
+                rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
                 E.part[p] = desc(*t[p], rows[p]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
             }
             sz = align_up(sz, kPage);
@@ -269,23 +271,31 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
     try {
         out.create(utf8(part)); out.write_at(kPart, 8, 0); pos = start; piece = 0; write = true; place();
         const std::string dir = save(d); Head h{}; std::memcpy(h.magic, kMagic, 8); h.dir = align_up(pos, kPage); h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = piece;
-        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); bool ok = out.sync();
-        out.write_at(&h, sizeof h, 0); ok = out.sync() && ok; out.close();  // the header goes last, so an interrupted run is never mistaken for a model
-        if (!ok) throw std::runtime_error("the drive could not write all of " + utf8(part));
+        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); out.sync();
+        out.write_at(&h, sizeof h, 0); out.sync(); out.close();  // the header goes last, so an interrupted run is never mistaken for a model
     } catch (...) { out.close(); fs::remove(part, no); throw; }
     fs::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + out_path + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
     if (progress) progress(1); else std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
     return d;
 }
 
+static std::vector<Sum> read_sums(const File& f, const Head& h) {
+    if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw std::runtime_error("damaged model file: " + f.path());
+    std::vector<Sum> s(h.pieces); f.read_at(s.data(), s.size() * sizeof(Sum), kPage); return s;
+}
+uint64_t pack_mark(const File& f) {
+    const Head h = read_head(f); if (h.pieces) { const auto s = read_sums(f, h); return checksum(s.data(), s.size() * sizeof(Sum)) ^ h.dir_sum; }
+    std::vector<uint8_t> b(h.dir_bytes + 256 * kPage); f.read_at(b.data(), h.dir_bytes, h.dir);  // without checksums the directory and a look at 256 places have to do
+    for (uint64_t i = 0; i < 256; i++) f.read_at(&b[h.dir_bytes + i * kPage], kPage, f.size() / kPage * i / 256 * kPage);
+    return checksum(b.data(), b.size());
+}
 bool verify_pack(const std::string& path) {
     File f; f.open(path); const PackDir d = read_pack_dir(f); const Head h = read_head(f); uint64_t bad = 0;
     if (!d.ngram_file.empty()) { File t; t.open(utf8(fs_path(path).parent_path() / fs_path(d.ngram_file))); if (t.size() < d.ngram.off + d.ngram.rows * d.ngram.row_bytes) throw std::runtime_error(t.path() + " is not complete"); }
     if (!h.pieces) return false;
-    const auto damaged = [&] { return std::runtime_error("damaged model file: " + path); }; if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw damaged();
-    constexpr uint64_t kOne = 64 << 20; std::vector<Sum> sums(h.pieces); f.read_at(sums.data(), sums.size() * sizeof(Sum), kPage); std::vector<uint8_t> b(kOne); uint64_t last = 0;
-    for (auto& s : sums) {
-        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw damaged();
+    constexpr uint64_t kOne = 64 << 20; std::vector<uint8_t> b(kOne); uint64_t last = 0;
+    for (auto& s : read_sums(f, h)) {
+        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw std::runtime_error("damaged model file: " + path);
         Check c; for (uint64_t o = 0; o < s.bytes; o += kOne) { const uint64_t n = std::min(kOne, s.bytes - o); f.read_at(b.data(), n, s.off + o); c.add(b.data(), n); }
         last = s.off + s.bytes; if (c.sum() != s.sum) bad += s.bytes;
     }

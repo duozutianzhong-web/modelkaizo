@@ -6,6 +6,7 @@
 
 namespace mk {
 
+struct StateOut; struct StateIn;  // state_file.h
 struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r, slot; bool late; };  // one token of attention memory: the r-th of its block; late: not yet read from disk
 
 // Blocks lie in fixed slots. A block's position is its rank by age, so the positions the model sees stay within the
@@ -31,6 +32,7 @@ struct BlockState : State {
     int batch = 0;                                     // size of the latest forward()
     std::vector<std::pair<int64_t, int32_t>> looked;   // which slots its last tokens looked at: counted once they are accepted
     int64_t room() const override { return int64_t(slots.size() + free_slots.size()) * 4 - mem_len; }
+    int64_t choices() const override { return (int64_t)evicted.size(); }
     std::vector<char> forgotten() const override { std::vector<char> r(size_t(len()) / 4); for (int o : evicted) if (size_t(o) < r.size()) r[o] = 1; return r; }
     KvStore::Stats* disk() override { return &kv->stats; }
     bool sound() const override;
@@ -41,7 +43,7 @@ public:
     void stretch(State& s, int64_t len, uint64_t seed) override;
 
 protected:
-    explicit BlockModel(const Options& o) : Model(o) { if (opt.context > 0) opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
+    explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
     enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from
     // scores: attention scores of heads x tokens [a, e) into p[head * seen_max() + token]; mix: softmax and weighted sum for heads [h0, h0 + nh)
@@ -62,9 +64,8 @@ protected:
     void look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al);
     void rebuild_index(BlockState& s);
     virtual void settle_all(State&) {}  // stretch(): the rest of the state just carries on
-    struct Out; struct In;
-    void save_slots(Out& o, const BlockState& s) const; void load_slots(In& i, BlockState& s) const;
-    void save_tail(Out& o, BlockState& s, int al) const; void load_tail(In& i, BlockState& s, int al) const;
+    void save_slots(StateOut& o, const BlockState& s) const; void load_slots(StateIn& i, BlockState& s) const;
+    void save_tail(StateOut& o, BlockState& s, int al) const; void load_tail(StateIn& i, BlockState& s, int al) const;
 
 private:
     void index_put(BlockState::Attn& a, int slot, const BlockRecord& r, int64_t block) const;

@@ -48,6 +48,7 @@ public:
     void save(State& s, const std::string& file) override;
     void load(State& s, const std::string& file) override;
     bool can_guess() const override { return ahead_; }
+    int sees() const override { return c.dim; }
     bool guess(State& s, int i, int token, Guess& g) override;
     Config c;
 
@@ -85,7 +86,13 @@ private:
     void ple(Qwen4State& s, const int* tokens, int at, int n, float* res);
     void settle(Qwen4State::Linear& l, int drop, int64_t len) const;
     void settle_ple(Qwen4State& s, int drop) const;
-    void rope(int64_t pos, float* cs, float* sn) const;
+    // Pictures: a token of one stands at a time, a row and a column; all of its tokens share the time. The attention memory only counts
+    // tokens, so rope() finds out what a count means, from where the pictures of the conversation at hand are.
+    struct Span { int64_t from, time; int size; std::vector<std::pair<int, int>> cell; };  // tokens still remembered: count and time of the first; how much time passes; row and column of each
+    std::vector<Span> spans_;
+    void locate(const Qwen4State& s);
+    void rope(int64_t count, float* cs, float* sn) const;
+    void turn(int64_t pos, float* cs, float* sn) const;
 
     MoeRule rule_;
     std::vector<Layer> L_; std::vector<std::vector<float>> gates_;  // gates_: by layer, those of the mix before the experts lately

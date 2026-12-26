@@ -1,5 +1,6 @@
 // Threads wait for reads while another one collects finished reads for a moment and then goes away. Every wait must end, also when
 // that collector was in the way just as a waiting thread wanted to collect, and then found nothing.
+// Reads that fail must end every wait too, and say so.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -8,13 +9,31 @@
 #include <cstring>
 #include <filesystem>
 #include <random>
+#include <thread>
 #include <vector>
 
 #include "async_read.h"
 #include "threadpool.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <ctime>
+#endif
+
 using namespace mk;
 using Clock = std::chrono::steady_clock;
+
+static bool tells_failure() {
+    File closed; AsyncReader io(16, 2); ThreadPool pool(4); std::vector<uint8_t> to(4096); bool told = true;
+    for (int round = 0; round < 20 && told; round++) {
+        std::vector<std::atomic<int>> state(8); std::atomic<bool> asked{false}; std::atomic<int> failed{0}; for (auto& s : state) s = 1;
+        pool.steps([&] { for (auto& s : state) io.read(closed, to.data(), to.size(), 0, &s, 2, 3); io.flush(); asked = true; },
+            pool.step(8, 1, [&](int a, int e) { if (round % 2) wait_until([&] { return asked.load(); }); for (; a < e; a++) { io.wait(state[a], 1); failed += state[a] == 3; } }));
+        told = failed == 8;
+    }
+    return told;
+}
 
 // More reads at once than there is room for, past the cache, the last of them longer than what is left; and one that cannot succeed.
 static bool many(const std::string& path) {
@@ -31,6 +50,13 @@ static bool many(const std::string& path) {
     return ok;
 }
 
+static double cpu_s() {  // of the whole program
+#ifdef _WIN32
+    FILETIME a, b, k, u; GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u); const auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; }; return s(k) + s(u);
+#else
+    return double(std::clock()) / CLOCKS_PER_SEC;
+#endif
+}
 // What it is good for: a few pages from all over a file, one after the other and at once, the latter also while the file is written through
 // the cache; and what single writes cost either way. Medians of short bursts, because rented disks limit the reads per second,
 // and in the folder it is started in, which in CI is on the faster disk.
@@ -52,6 +78,15 @@ static void compare(const std::string& path) {
         ms[kind] = median(t); if (kind) { ms[2 + kind] = median(written); ms[4 + kind] = median(begun); }
     }
     std::printf("%zu pages: %.2f ms one by one, %.2f ms at once (%.2f ms to begin), %.2f ms (%.2f) with writes through the cache; a write %.3f ms, through the cache %.3f ms\n", kReads, ms[0], ms[1], ms[5], ms[2], ms[6], ms[3], ms[4]);
+    {   // Pieces as large as an expert, 2 GB of them.
+        constexpr size_t kPiece = 128 * kPage, kCount = 4096, kRoom = 32; Buffer room(kRoom * kPiece); File direct; direct.open(path, true); AsyncReader io(256, 8); std::atomic<int> state[kRoom];
+        const auto t0 = Clock::now(); const double c0 = cpu_s();
+        for (size_t i = 0; i < kCount + kRoom; i++) {
+            auto& s = state[i % kRoom]; if (i >= kRoom) io.wait(s, 0);
+            if (i < kCount) { s = 0; io.read(direct, room.p + i % kRoom * kPiece, kPiece, i * 7 % (kPages / 128) * kPiece, &s, 1, 2); io.flush(); }
+        }
+        std::printf("pieces of 512 KB: %.2f s per GB, CPU %.3f s per GB\n", since(t0) / 2000, (cpu_s() - c0) / 2);
+    }
     std::error_code e; std::filesystem::remove(fs_path(path), e);
 }
 
@@ -74,5 +109,5 @@ int main(int argc, char** argv) {
         }
         stop = true; for (auto& x : t) x.join();
     }
-    bad = bad || !many(path); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); compare(utf8(fs_path(path).filename())); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad;
+    bad = bad || !many(path) || !tells_failure(); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); compare(utf8(fs_path(path).filename())); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED" : "ok"); return bad;
 }

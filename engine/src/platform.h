@@ -40,7 +40,7 @@ public:
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
-    bool sync();  // false if the system could not write everything
+    void sync();
     const std::string& path() const { return path_; }
 #ifdef _WIN32
     // Begins a read, the end of which the completion port reports with the address `overlapped`. False if it did not begin.
@@ -60,7 +60,9 @@ private:
     bool direct_ = false;
     std::string path_;
 };
-void replace_file(const std::string& from, const std::string& to);  // renames; the old `to` stays until the new one is in its place
+
+// Puts a complete, synced file in the place of another. Whenever the power fails, one of the two is there; once this returns, the new one.
+void replace_file(const std::string& from, const std::string& to);
 
 constexpr size_t kPage = 4096;
 inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
@@ -87,14 +89,27 @@ struct Buffer {
 // its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
+// To be called first of all. Windows: text on the console is UTF-8, and the program keeps its full speed when its window is hidden.
+// While a Working exists, the PC does not go to sleep for lack of input, and other programs that want the processors get them first, so
+// that the PC stays usable.
+#ifdef _WIN32
+void start_program();
+struct Working { Working(); ~Working(); };
+#else
+inline void start_program() {}
+struct Working { Working() {} };
+#endif
+
 double now_s();
+double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
 int physical_cores();
+int usable_processors();  // logical ones, as far as this program is allowed on them
 
-std::vector<std::string> utf8_args(int argc, char** argv);  // also prepares the console for UTF-8
+std::vector<std::string> utf8_args(int argc, char** argv);
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
 bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
 void open_browser(const std::string& url);                  // does nothing where there is no desktop
