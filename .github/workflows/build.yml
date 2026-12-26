@@ -25,6 +25,14 @@ jobs:
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --verbose
       - run: node --test tools/share/test.mjs
+      - name: reads before and after the completion port  # for one run
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git fetch -q --depth 1 origin 9c1dbe746565e2a694235f7b542bbcda713e80b3; mkdir before; git archive FETCH_HEAD engine/src | tar x -C before
+          cmake -S .github/ab -B ab -Dold="$(pwd -W)/before/engine/src" -Dnew="$(pwd -W)/engine/src" && cmake --build ab --config Release
+          ab/Release/new f1 make; ab/Release/new f2 make
+          for i in 1 2 3 4 5; do ab/Release/old f1 old; ab/Release/new f2 new; done; rm f1 f2
       - name: older processors
         if: runner.os == 'Linux'
         run: |
