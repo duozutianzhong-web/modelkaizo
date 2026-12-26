@@ -7,6 +7,7 @@
 #include "pack.h"
 #include "platform.h"
 #include "search_need.h"
+#include "source_numbers.h"
 #include "web_search.h"
 
 using namespace mk;
@@ -36,6 +37,18 @@ int main(int n, char** v) {
         c = ChatEngine::calls(a + date + "\n</parameter>\n<parameter=queries>\nfirst words\n- second words" + z, date); check(c.size() == 1 && c[0].goal == "first words" && c[0].queries == std::vector<std::string>{"first words", "second words"}, "queries can stand for a goal");
         c = ChatEngine::calls(a + date + "天気" + z, date); check(c.size() == 1 && c[0].goal == date + "天気", "a goal keeps its date");
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(ChatEngine::calls(s, date).empty(), "nor does an empty line of a model that knows no functions");
+    }
+    {
+        int off = 0; auto same = [&](const std::string& in, const std::string& out) {
+            for (int whole = 0; whole < 2; whole++) {
+                SourceNumbers f([](int k) { return k == 2 || k == 12; }); std::string r; if (whole) r = f.push(in); else for (size_t i = 0; i < in.size();) { const size_t k = (in[i] & 0x80) == 0 ? 1 : (in[i] & 0xE0) == 0xC0 ? 2 : (in[i] & 0xF0) == 0xE0 ? 3 : 4; r += f.push(in.substr(i, k)); i += k; }
+                r += f.flush(); if (r != out) { off++; std::printf("  %s\n  gave %s\n", in.c_str(), r.c_str()); }
+            }
+        };
+        same("on **2 August 2026** [1][3][4].", "on **2 August 2026**."); same("です[1]。次は[2]です [3]", "です。次は[2]です"); same("both [1, 2] and [2、12] and [2][7]", "both [2] and [2、12] and [2]"); same("one [1] two", "one two"); same("the Act[1] says", "the Act says");
+        same("see [1](https://a.example/x) and [2](https://b.example/)", "see and [2](https://b.example/)"); same("[1] first\n[3] third", "first\nthird");
+        for (const char* s : {"take `a[1]` and a[1], f(row[3]) or x = row[1][3]", "x = [1]", "```\nint b = a[1];\nprint [1]\n```\ndone", "[x] done, [ ] open, [2026], [a], [", "`a [1]`, ``b` [1]``", "a  b [", "end  "}) same(s, s);
+        check(!off, "numbers of sources that nobody gave are taken out, programs stay as they are");
     }
     int wrong = 0;
     for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);

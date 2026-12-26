@@ -16,6 +16,7 @@
 
 #include "platform.h"
 #include "server.h"
+#include "source_numbers.h"
 #include "recall.h"
 #include "text_find.h"
 
@@ -489,6 +490,12 @@ Json ChatEngine::answer(Answer& a) {
         if (!searches.a.empty()) r.set("searches", searches);
         return r;
     };
+    // Numbers of sources that nobody gave are left out. Without web search every number is just text.
+    SourceNumbers cited([&](int n) {
+        const std::string mark = "[" + std::to_string(n) + "]"; auto of = [&](const Json& m) { if (const Json* l = m.find("sources")) for (const Json& x : l->a) if ((int)x.num("n") == n) return true; return m.str("role") == "user" && words(id, m).find(mark) != std::string::npos; };
+        return std::any_of(sources.a.begin(), sources.a.end(), [&](const Json& x) { return (int)x.num("n") == n; }) || std::any_of(msgs.a.begin(), msgs.a.end(), of);
+    });
+    cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
     const int call_token = search && tools ? m_.tok.special("<tool_call>") : -1; constexpr int kRounds = 5;
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
         const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked;
@@ -504,6 +511,7 @@ Json ChatEngine::answer(Answer& a) {
         std::string batch, rest; bool thinking = goes ? in_thought : think && !fmt_.think_on.empty() && !asking, in_head = false; std::string head; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
         auto flush = [&](bool all) {
             if (all) batch += u8.flush();
+            if (!thinking && search) { batch = cited.push(batch); if (all) batch += cited.flush(); }
             std::string& to = thinking ? thought : said; const size_t from = thinking ? thought_at : said_at;
             if (to.size() == from) { batch.erase(0, batch.find_first_not_of(" \n")); if (from && !batch.empty()) batch = "\n\n" + batch; }
             if (batch.empty()) return;
