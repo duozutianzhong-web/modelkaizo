@@ -29,8 +29,8 @@ public:
     Json list() const;
     Json read(const std::string& id) const;
     void remove(const std::string& id);
-    // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question, or
-    // with `again` the last one is answered anew. key: a request with the same key as the last one is that request, sent once more because
+    // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question,
+    // files: [{name, text}] that come with it; or with `again` the last one is answered anew. key: a request with the same key as the last one is that request, sent once more because
     // the reply was lost; then the result is what live() returns.
     std::shared_ptr<Answer> ask(const Json& request);
     std::shared_ptr<Answer> live(const std::string& id) const;  // what is being written or waits in this conversation, if anything
