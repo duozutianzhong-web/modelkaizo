@@ -10,14 +10,18 @@ namespace mk {
 
 struct Stopped : std::runtime_error { using std::runtime_error::runtime_error; };  // meant for the user: what() says all there is to say
 
-struct Remote { std::string path; uint64_t size; std::string sha256; };  // sha256 empty: the hub does not say
+struct Remote { std::string path; uint64_t size; std::string sha256;  // empty: the hub does not say
+    uint64_t loads = 0; std::string rest = ""; int layer = -1;  // only with a list of our own experts. loads, rest: size and SHA-256 of what is left of the file without the experts that ours replace. layer: whose experts these are
+    uint64_t bytes() const { return loads ? loads : size; }
+};
 struct Source {
     std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed; int table = -1;  // packed: size of the model file, estimated from above; exact if the file is known here that is still needed next to it, the table
-    uint64_t bytes() const { uint64_t n = 0; for (auto& f : files) n += f.size; return n; }
+    std::string title = "", base = "";  // of such a list: the name of the model, and the address of the folder with the list. The files with experts come last
+    uint64_t bytes() const { uint64_t n = 0; for (auto& f : files) n += f.bytes(); return n; }
     std::string name() const;
 };
 extern const Source kQwen4;
-std::vector<Source> look_up(std::string address);  // what a page or one file of it offers, smallest first; never empty
+std::vector<Source> look_up(std::string address);  // what a page or one file of it offers, smallest first; never empty. An address that ends in .json is that of a list made by make/list.py: a model of which some layers have experts of our own
 
 struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting, Changed } step; uint64_t done, all; double rate; };  // Waiting: for the connection; Broken: a file was damaged and is loaded again; Changed: another one has taken its place, and all begins anew
 using Tell = std::function<void(const Progress&)>;  // called about twice a second; may throw, which stops the work and leaves what can be continued
