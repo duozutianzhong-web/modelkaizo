@@ -1,9 +1,11 @@
-# Whether a new program may be published: release.py NEW OLD MODEL.mkp [RAM in GB]. About three minutes with the real model on a computer that does
+# Whether a new program may be published: release.py NEW OLD MODEL.mkp [RAM in GB]. About four minutes with the real model on a computer that does
 # nothing else. Both must write the same tokens, with AVX2 alone as well; then the new one has a conversation about a PDF, in which an answer is stopped and goes on.
 import re, resource
 from tools import *
 new, old, model = map(os.path.abspath, sys.argv[1:4]); ram = float(sys.argv[4]) if len(sys.argv) > 4 else 5; check = Checks(); here = os.path.dirname(os.path.abspath(__file__))
 prompts = {'text': '昔、小さな港町に時計を直す職人がいました。ある冬の朝、', 'code': 'def moving_average(values, width):\n    """Mean of every `width` neighbours."""\n'}
+rows = ''.join(f'    "{n}": {{"seats": {k}, "price": {k * 35 + 120}, "open": True}},\n' for n, k in (('harbour', 4), ('garden', 6), ('library', 12), ('terrace', 8), ('cellar', 20), ('gallery', 16)))
+prompts['copy'] = f'# rooms.py\nROOMS = {{\n{rows}}}\n\n# rooms.py again, with "price" renamed to "cost" and nothing else changed\nROOMS = {{\n'  # many tokens in each pass
 
 def generate(program, ids, n=60, **env):  # tokens, speed, peak memory, processor time of all threads
     spent = lambda: sum(resource.getrusage(resource.RUSAGE_CHILDREN)[:2]); was = spent(); code, text = run(program, 'eval', model, '--ids', ids, '--gen', n, '--ram', ram, **env); cpu = spent() - was
