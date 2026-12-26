@@ -21,13 +21,18 @@ int main(int n, char** v) {
     for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);
     for (const char* q : {"おはよう", "12×34を計算して", "俳句を3つ作って", "JavaScriptで配列をシャッフルする関数を書いて", "友達の誕生日メッセージを考えて", "Translate \"good night\" into Japanese", "英語で自己紹介文を書いて", "関数と方程式の違いは？"}) wrong += SearchNeed::by_words(q);
     check(!wrong, "the words of a question tell whether to search");
+    PackDir bytes; bytes.texts["tokenizer"] = "llama"; for (int i = 0; i < 256; i++) { char h[8]; std::snprintf(h, sizeof h, "<0x%02X>", i); bytes.tokens.push_back(h); bytes.token_types.push_back(6); bytes.token_scores.push_back(0); }
+    Tokenizer tok; tok.init(bytes); auto kept = [&](const std::string& page) { std::vector<WebSource> s{{"https://www.a.example/x", "Title", "", {page}}}; const std::string r = condense(tok, s, "weather in Tokyo", 1200, 3), head = "[3] Title | a.example"; return r.rfind(head + "\n", 0) == 0 ? r.substr(head.size() + 1) : "wrong head: " + r; };
+    check(kept("The **weather** in [Tokyo [city]](https://a.example/a_(b)) is <b>fine</b>, ![sun](s.png)[[1]](#n) [sic] (so [it](x\n) seems, a<b") == "The weather in Tokyo [city] is fine, sun[1] [sic] (so [it](x\n) seems, a<b", "links and emphasis are taken out of a page, the rest stays");
+    auto many = [](const char* s, int n) { std::string r; while (n--) r += s; return r; }; const double begun = now_s();
+    check(kept(many("[", 200000) + "Tokyo weather" + many("](u)", 200000)) == "Tokyo weather" && kept("Tokyo weather\n\n" + many("[", 200000)).rfind("Tokyo weather", 0) == 0 && kept("Tokyo weather\n\n" + many("[a](", 200000)).rfind("Tokyo weather", 0) == 0 && now_s() - begun < 10, "no page takes forever or exhausts the memory");
 #ifndef _WIN32
     std::string out; check(run_program({"cat"}, std::string(300000, 'x') , out) == 0 && out.size() == 300000, "a program gets its input and its output comes back");
     out.clear(); check(run_program({"no-such-program-here"}, "", out) == -1, "a missing program is noticed");
     out.clear(); const double t = now_s(); check(run_program({"sleep", "20"}, "", out, [] { return true; }) != 0 && now_s() - t < 5, "a program can be stopped");
 #endif
     if (n > 2) {  // MODEL.mkp QUESTION
-        File f; f.open(v[1]); const PackDir d = read_pack_dir(f); Tokenizer tok; tok.init(d); double t0 = now_s(); auto r = WebSearch().search(v[2], {v[2]}, {}); const double a = now_s() - t0; size_t all = 0; for (auto& s : r) for (auto& e : s.excerpts) all += tok.encode(e).size();
+        File f; f.open(v[1]); tok = Tokenizer(); tok.init(read_pack_dir(f)); double t0 = now_s(); auto r = WebSearch().search(v[2], {v[2]}, {}); const double a = now_s() - t0; size_t all = 0; for (auto& s : r) for (auto& e : s.excerpts) all += tok.encode(e).size();
         t0 = now_s(); const int most = n > 3 ? std::atoi(v[3]) : 1200; const std::string s = condense(tok, r, v[2], most, 1); std::printf("%s\n--- search %.2f s, choosing %.4f s, %zu tokens found, %zu kept\n", s.c_str(), a, now_s() - t0, all, tok.encode(s).size());
     }
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;

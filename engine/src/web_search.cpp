@@ -61,23 +61,24 @@ std::vector<WebSource> WebSearch::open(const std::string& url, const std::string
     return call(request("web_fetch", std::move(a)), cancel);
 }
 
-// Links and emphasis cost tokens and say nothing: [text](address) becomes text.
+// Links and emphasis cost tokens and say nothing: [text](address) becomes text. Pages can hold anything, however deep and unfinished,
+// so this takes one pass.
 static std::string plain(const std::string& s) {
-    std::string r;
+    std::string r; std::vector<uint32_t> end(s.size()), open;  // end: where the bracket opened here is closed on the same line, 0: nowhere
+    for (size_t i = 0; i < s.size(); i++) if (s[i] == '(') open.push_back((uint32_t)i); else if (s[i] == '\n') open.clear(); else if (s[i] == ')' && !open.empty()) { end[open.back()] = (uint32_t)i; open.pop_back(); }
+    open.clear();  // from here on: where in r the text of a link may have begun
     for (size_t i = 0; i < s.size(); i++) {
         if (s.compare(i, 2, "**") == 0 || s.compare(i, 2, "__") == 0) { i++; continue; }
         if (s[i] == '!' && i + 1 < s.size() && s[i + 1] == '[') continue;
-        if (s[i] == '<') { const size_t z = s.find('>', i); if (z != std::string::npos && z - i < 12 && i + 1 < s.size() && (std::isalpha((unsigned char)s[i + 1]) || s[i + 1] == '/')) { i = z; continue; } }
-        if (s[i] == '[') {
-            int depth = 1; size_t e = i + 1; for (; e < s.size() && depth; e++) depth += s[e] == '[' ? 1 : s[e] == ']' ? -1 : 0;
-            if (!depth && e < s.size() && s[e] == '(') {
-                size_t z = e + 1; for (depth = 1; z < s.size() && depth && s[z] != '\n'; z++) depth += s[z] == '(' ? 1 : s[z] == ')' ? -1 : 0;
-                if (!depth) { r += plain(s.substr(i + 1, e - i - 2)); i = z - 1; continue; }
-            }
+        if (s[i] == '<') { const size_t z = s.substr(i, 12).find('>'); if (z != std::string::npos && (std::isalpha((unsigned char)s[i + 1]) || s[i + 1] == '/')) { i += z; continue; } }
+        if (s[i] == '[') open.push_back((uint32_t)r.size());
+        if (s[i] == ']' && !open.empty()) {
+            const uint32_t from = open.back(); open.pop_back();
+            if (i + 1 < s.size() && s[i + 1] == '(' && end[i + 1]) { r[from] = '\0'; i = end[i + 1]; continue; }
         }
         r += s[i];
     }
-    return r;
+    std::erase(r, '\0'); return r;
 }
 
 namespace { struct Piece { int source, order; std::string heading, table, text; std::unordered_map<uint64_t, int> has; double score = 0; int tokens = 0; }; }
