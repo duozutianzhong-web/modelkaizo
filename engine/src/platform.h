@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace mk {
 
@@ -64,6 +66,10 @@ struct Buffer {
     void reset(size_t bytes);
     template <class T> T* as() const { return reinterpret_cast<T*>(p); }
 };
+
+// Runs a program with `input` as its standard input and collects its standard output. The program is looked for where the system keeps
+// its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds.
+int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
 double now_s();
 uint64_t rss_bytes();

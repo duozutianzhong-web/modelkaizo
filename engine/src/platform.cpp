@@ -16,14 +16,20 @@
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
-#include <vector>
+#include <mutex>
 #else
 #include <cerrno>
+#include <csignal>
 #include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 namespace mk {
@@ -196,6 +202,53 @@ int physical_cores() {
     return s.empty() ? (hw ? hw : 1) : (int)s.size();
 }
 uint64_t total_ram_bytes() { return uint64_t(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE); }
+#endif
+
+#ifdef _WIN32
+int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel) {
+    wchar_t dir[MAX_PATH]; const UINT n = GetSystemDirectoryW(dir, MAX_PATH); if (!n || n >= MAX_PATH) return -1;
+    const std::wstring file = std::wstring(dir, n) + L"\\" + widen(args.at(0)).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
+    for (size_t i = 1; i < args.size(); i++) line += L" \"" + std::wstring(widen(args[i]).c_str()) + L"\"";  // only plain words are passed this way
+    static std::mutex one; HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{};
+    {   // One at a time, so that no other program inherits these ends.
+        std::lock_guard<std::mutex> l(one); SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
+        if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
+        if (!CreatePipe(&out[0], &out[1], &a, 1 << 20)) { CloseHandle(in[0]); CloseHandle(in[1]); return -1; }
+        SetHandleInformation(in[1], HANDLE_FLAG_INHERIT, 0); SetHandleInformation(out[0], HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOW s{}; s.cb = sizeof s; s.dwFlags = STARTF_USESTDHANDLES; s.hStdInput = in[0]; s.hStdOutput = out[1]; s.hStdError = nullptr;
+        const BOOL ok = CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &s, &p); CloseHandle(in[0]); CloseHandle(out[1]);
+        if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
+    }
+    // Both directions at once: the program may write before it has read everything.
+    std::thread sender([&] { for (size_t i = 0; i < input.size();) { DWORD w = 0; if (!WriteFile(in[1], input.data() + i, (DWORD)(input.size() - i), &w, nullptr) || !w) break; i += w; } CloseHandle(in[1]); }); char b[16384];
+    for (;;) {
+        DWORD ready = 0, r = 0; if (!PeekNamedPipe(out[0], nullptr, 0, nullptr, &ready, nullptr)) break;  // the other end is closed
+        if (ready) { if (!ReadFile(out[0], b, sizeof b, &r, nullptr) || !r) break; output.append(b, r); continue; }
+        if (cancel && cancel()) { TerminateProcess(p.hProcess, 1); break; }
+        Sleep(10);
+    }
+    WaitForSingleObject(p.hProcess, INFINITE); sender.join(); DWORD code = 1; GetExitCodeProcess(p.hProcess, &code); CloseHandle(out[0]); CloseHandle(p.hThread); CloseHandle(p.hProcess); return (int)code;
+}
+#else
+int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel) {
+    int in[2], out[2]; if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, in)) return -1;  // a socket: writing to it never raises a signal
+    if (::pipe2(out, O_CLOEXEC)) { ::close(in[0]); ::close(in[1]); return -1; }
+    std::vector<char*> v; for (auto& a : args) v.push_back(const_cast<char*>(a.c_str())); v.push_back(nullptr);
+    posix_spawn_file_actions_t f; posix_spawn_file_actions_init(&f); posix_spawn_file_actions_adddup2(&f, in[0], 0); posix_spawn_file_actions_adddup2(&f, out[1], 1); posix_spawn_file_actions_addopen(&f, 2, "/dev/null", O_WRONLY, 0);
+    pid_t pid = 0; const int bad = ::posix_spawnp(&pid, v[0], &f, nullptr, v.data(), environ); posix_spawn_file_actions_destroy(&f); ::close(in[0]); ::close(out[1]);
+    if (bad) { ::close(in[1]); ::close(out[0]); return -1; }
+    // Both directions at once: the program may write before it has read everything.
+    size_t sent = 0; bool sending = true; auto end_input = [&] { ::close(in[1]); sending = false; }; if (input.empty()) end_input(); char b[16384];
+    for (;;) {
+        pollfd p[2] = {{out[0], POLLIN, 0}, {sending ? in[1] : -1, POLLOUT, 0}}; const int r = ::poll(p, 2, 50);
+        if (r > 0 && p[1].revents) { const ssize_t n = ::send(in[1], input.data() + sent, input.size() - sent, MSG_NOSIGNAL | MSG_DONTWAIT); if (n > 0) sent += size_t(n); if ((n <= 0 && errno != EINTR && errno != EAGAIN) || sent == input.size()) end_input(); }
+        if (r > 0 && p[0].revents) { const ssize_t n = ::read(out[0], b, sizeof b); if (n < 0 && errno == EINTR) continue; if (n <= 0) break; output.append(b, size_t(n)); }
+        else if (cancel && cancel()) { ::kill(pid, SIGKILL); break; }
+    }
+    if (sending) end_input();
+    ::close(out[0]); int st = 0; while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(st) ? (WEXITSTATUS(st) == 127 ? -1 : WEXITSTATUS(st)) : 1;
+}
 #endif
 
 double now_s() {

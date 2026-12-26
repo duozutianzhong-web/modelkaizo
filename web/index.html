@@ -44,6 +44,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0}
 details{color:var(--soft);margin:0 0 .8em;font-size:15px}summary{cursor:pointer}details div{white-space:pre-wrap;border-left:2px solid var(--line);padding-left:14px;margin-top:6px}
 .meta{font-size:13px;color:var(--soft);display:flex;gap:14px;align-items:center;flex-wrap:wrap}.meta button{font-size:13px;padding:2px 10px}
 .err{color:var(--bad)}
+.cite{font-size:.78em;text-decoration:none;color:var(--key);border:1px solid var(--line);border-radius:5px;padding:0 .4em;margin:0 .12em;white-space:nowrap}.cite:hover{border-color:var(--key)}
+.look ol{margin:6px 0 0;padding:0;list-style:none}.look li{display:flex;gap:8px;align-items:baseline;line-height:1.55;margin:0 0 4px}.look li a{color:var(--ink)}.look li small{color:var(--soft);white-space:nowrap}.look p{margin:4px 0 0}
+#web{width:auto;margin:0 4px 0 0;vertical-align:-1px;accent-color:var(--key)}
 #hello{margin-top:18vh;color:var(--soft)}#hello h2{color:var(--ink);font-size:22px;margin:0 0 6px}
 form{border-top:1px solid var(--line);padding:14px 20px 16px}
 #box{background:var(--field);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
@@ -72,6 +75,7 @@ textarea{width:100%;border:0;background:none;resize:none;outline:0;max-height:40
         <button id="menu" type="button">会話一覧</button>
         <label>思考 <select id="effort"><option value="off">なし</option><option value="low">軽め</option><option value="high">標準</option><option value="xhigh">深い</option></select></label>
         <label>ゆらぎ <input id="temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+        <label id="webon" hidden title="調べる必要があるとモデルが判断したときだけ、検索の言葉を外部の検索サービス(Parallel)に送ります"><input id="web" type="checkbox" checked>ネット検索</label>
         <span class="gap"></span><span id="live"></span><button id="go">送信</button>
       </div>
     </div>
@@ -81,9 +85,12 @@ textarea{width:100%;border:0;background:none;resize:none;outline:0;max-height:40
 const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 let chat="",busy=false,capacity=0;
 for(const k of["effort","temp"]){const v=localStorage.getItem(k);if(v)$(k).value=v;$(k).onchange=()=>localStorage.setItem(k,$(k).value)}
+$("web").checked=localStorage.getItem("web")!="off";$("web").onchange=()=>localStorage.setItem("web",$("web").checked?"on":"off");
+let pages={};const http=u=>/^https?:\/\//.test(u);  // the numbered sources of this conversation
+const know=s=>{for(const x of s||[])if(http(x.url))pages[x.n]=x},link=(x,c,t)=>{const a=el("a",c,t);a.href=x.url;a.title=x.title;a.target="_blank";a.rel="noreferrer noopener";return a};
 
 // Markdown to DOM nodes. Text only ever enters through textContent, so model output cannot inject markup.
-function inline(p,s){const re=/(`+)([\s\S]+?)\1|\*\*([\s\S]+?)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;let i=0,m;while(m=re.exec(s)){p.append(s.slice(i,m.index));if(m[1])p.append(el("code","",m[2]));else if(m[3]){const b=el("strong");inline(b,m[3]);p.append(b)}else if(m[4])p.append(el("em","",m[4]));else{const a=el("a","",m[5]);a.href=m[6];a.target="_blank";a.rel="noreferrer";p.append(a)}i=re.lastIndex}p.append(s.slice(i))}
+function inline(p,s){const re=/(`+)([\s\S]+?)\1|\*\*([\s\S]+?)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\[(\d{1,3}(?:\s*[,、]\s*\d{1,3})*)\]/g;let i=0,m;while(m=re.exec(s)){p.append(s.slice(i,m.index));if(m[1])p.append(el("code","",m[2]));else if(m[3]){const b=el("strong");inline(b,m[3]);p.append(b)}else if(m[4])p.append(el("em","",m[4]));else if(m[7]){for(const n of m[7].split(/[^\d]+/))p.append(pages[n]?link(pages[n],"cite",n):`[${n}]`)}else{const a=el("a","",m[5]);a.href=m[6];a.target="_blank";a.rel="noreferrer";p.append(a)}i=re.lastIndex}p.append(s.slice(i))}
 function markdown(box,src){box.replaceChildren();const L=src.split("\n");let i=0;const cells=r=>r.trim().replace(/^\||\|$/g,"").split("|").map(x=>x.trim());
  const special=l=>/^\s*(```|~~~|#{1,4} |[-*+] |\d+[.)] |>|\|)|^\s*(-{3,}|\*{3,})\s*$/.test(l);
  while(i<L.length){const l=L[i];let m;
@@ -99,11 +106,12 @@ function markdown(box,src){box.replaceChildren();const L=src.split("\n");let i=0
 const atEnd=()=>$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<80,toEnd=()=>$("log").scrollTop=$("log").scrollHeight;
 function bot(m,last){const e=el("div","msg bot"),d=el("details"),t=el("div"),b=el("div"),f=el("div","meta");d.append(el("summary","","考えた内容"),t);d.hidden=!m.think;t.textContent=m.think||"";markdown(b,m.text||"");
  if(m.recalled?.length){const r=el("details"),t=el("div","",m.recalled.join("\n\n———\n\n"));r.append(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),t);e.append(r)}
+ if(m.sources?.length||m.searches?.length||m.trouble){const r=el("details","look"),o=el("ol"),h=u=>new URL(u).hostname.replace(/^www\./,"");for(const s of m.searches||[])r.append(el("p","","調べたこと: "+s));for(const x of m.sources||[])if(http(x.url)){const l=el("li"),n=el("span");n.append(link(x,"cite",x.n));l.append(n,link(x,"",x.title),el("small","",h(x.url)+(x.date?" "+x.date:"")));o.append(l)}if(m.trouble)r.append(el("p","err",m.trouble));r.prepend(el("summary","",m.sources?.length?`ネットで調べたページ(${m.sources.length}件)`:"ネット検索"));r.append(o);e.append(r)}
  e.append(d,b,f);
  if(m.tokens){f.append(el("span","",`${m.tokens}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}`));if(m.stopped)f.append(el("span","","途中で停止"))}
  if(last){const r=el("button","","やり直す");r.type="button";r.onclick=()=>send("",true);f.append(r)}
  return{e,d,t,b,f}}
-function show(msgs){const box=$("msgs");box.replaceChildren();if(!msgs.length){const h=el("div");h.id="hello";h.append(el("h2","","何を手伝いましょうか"),el("div","",/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?"文章もコードも、このPCの中だけで作成します。":"開発中の最新版です。会話は予告なく消えることがあります。"));box.append(h)}
+function show(msgs){const box=$("msgs");box.replaceChildren();pages={};for(const m of msgs)know(m.sources);if(!msgs.length){const h=el("div");h.id="hello";h.append(el("h2","","何を手伝いましょうか"),el("div","",/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?"文章もコードも、このPCの中だけで作成します。ネット検索を使うときだけ、検索の言葉が外部の検索サービスに送られます。":"開発中の最新版です。会話は予告なく消えることがあります。"));box.append(h)}
  msgs.forEach((m,i)=>box.append(m.role=="user"?el("div","msg user",m.text):bot(m,i==msgs.length-1).e));toEnd()}
 const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(await r.text());return r.json()};
 async function list(){const u=$("list");const c=await get("/api/chats");u.replaceChildren(...c.map(c=>{const li=el("li",c.id==chat?"on":""),o=el("button","open",c.title||"無題"),d=el("button","del","削除");o.type=d.type="button";o.title=c.title;o.onclick=()=>{if(!busy)openChat(c.id)};d.setAttribute("aria-label",`「${c.title}」を削除`);
@@ -112,16 +120,19 @@ async function openChat(id){chat=id;document.body.classList.remove("nav");show(i
 // Models differ in whether they can think first, and in how finely that can be set.
 function thinking(k){const e=$("effort"),v=e.value;e.parentNode.hidden=k=="none";if(k=="switch"){e.replaceChildren(new Option("なし","off"),new Option("あり","high"));e.value=v=="off"?"off":"high"}}
 const gb=b=>(b/1e9).toFixed(1)+"GB",man=n=>n>=1e4?(n/1e4).toFixed(n%1e4?1:0)+"万":n;
-function machine(s,used,total){if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);const m=$("machine");m.replaceChildren();if(s.model)machine.model=s.model;if(s.version)machine.version=s.version;m.append(el("div","",machine.model||""),el("div","",`メモリ ${gb(s.ram)}`));if(machine.version)m.append(el("div","",`版 ${machine.version}`));if(used!=null){m.append(el("div","",`会話 ${man(used)} / ${man(capacity)}トークン`));if(total>used)m.append(el("div","",`これまでの合計 ${man(total)}トークン`))}}
+function machine(s,used,total){if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=!s.search;const m=$("machine");m.replaceChildren();if(s.model)machine.model=s.model;if(s.version)machine.version=s.version;m.append(el("div","",machine.model||""),el("div","",`メモリ ${gb(s.ram)}`));if(machine.version)m.append(el("div","",`版 ${machine.version}`));if(used!=null){m.append(el("div","",`会話 ${man(used)} / ${man(capacity)}トークン`));if(total>used)m.append(el("div","",`これまでの合計 ${man(total)}トークン`))}}
 function working(on){busy=on;$("go").textContent=on?"停止":"送信";$("live").textContent=""}
 async function send(text,again){if(busy)return;working(true);const box=$("msgs");$("hello")?.remove();
  if(again)box.lastElementChild.remove();else{box.lastElementChild?.querySelector(".meta button")?.remove();box.append(el("div","msg user",text))}
  const v=bot({}),m={think:"",text:""};box.append(v.e);toEnd();let dirty=false,fin=null;
  const paint=()=>{dirty=false;const end=atEnd();if(m.think){v.d.hidden=false;v.t.textContent=m.think}markdown(v.b,m.text);if(end)toEnd()};
- try{const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat,text,again:!!again,options:{effort:$("effort").value,temperature:+$("temp").value}})});if(!r.ok)throw Error(await r.text());
+ try{const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat,text,again:!!again,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked}})});if(!r.ok)throw Error(await r.text());
   const rd=r.body.getReader(),dec=new TextDecoder;let buf="";for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let k;while((k=buf.indexOf("\n\n"))>=0){const e=JSON.parse(buf.slice(6,k));buf=buf.slice(k+2);
    if(e.type=="chat"){if(chat!=e.id){chat=e.id;list()}}
    else if(e.type=="recalled")m.recalled=e.texts;
+   else if(e.type=="search"){(m.searches??=[]).push(e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));$("live").textContent=e.page?"ページを読んでいます":"検索しています"}
+   else if(e.type=="search_failed")m.trouble="検索できませんでした: "+e.message;
+   else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);$("live").textContent=`${m.sources.length}件のページを読んでいます`}
    else if(e.type=="reading")$("live").textContent=`読み込み中 ${e.done} / ${e.total}`;
    else if(e.type=="think"||e.type=="text"){if(e.type=="think"&&!m.think)v.d.open=true;if(e.type=="text"&&!m.text)v.d.open=false;m[e.type]+=e.delta;if(!dirty){dirty=true;requestAnimationFrame(paint)}}
    else if(e.type=="speed")$("live").textContent=`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;

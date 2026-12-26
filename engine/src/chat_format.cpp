@@ -54,6 +54,7 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
     if (arch == "qwen4exp") {
         around("<|im_start|>", "\n", "<|im_end|>\n"); f.thinking = LEVELS; f.think_on = "<think>"; f.think_off = "<think></think>"; f.trim = false;
         for (const char* e : {"off", "low", "high", "xhigh"}) f.efforts.push_back(std::string("Reasoning effort is set to ") + e + ".");
+        f.tool_a = "<|im_start|>tool\n"; f.tool_b = "\n<|im_end|>\n";
     } else if (has("<|im_start|>")) {
         if (has("<|im_sep|>")) around("<|im_start|>", "<|im_sep|>", "<|im_end|>"); else around("<|im_start|>", "\n", "<|im_end|>\n");
         if (const std::string a = "<|im_start|>system\\n"; size_t p = t.find("'" + a) != std::string::npos ? t.find("'" + a) : t.find("\"" + a)) if (p != std::string::npos)

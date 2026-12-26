@@ -98,6 +98,7 @@ void serve(ChatEngine& chat, int port) {
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (::bind(l, (sockaddr*)&a, sizeof a) || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
     std::printf("ブラウザで開いてください: http://localhost:%d\n", port); std::fflush(stdout);
+    std::thread([&chat] { chat.prepare(); }).detach();
     for (;;) {
         Sock s = ::accept(l, nullptr, nullptr); if (s == (Sock)-1) continue;
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);

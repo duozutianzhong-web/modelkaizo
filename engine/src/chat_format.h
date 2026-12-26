@@ -25,6 +25,7 @@ struct ChatFormat {
     std::vector<std::string> efforts;        // with LEVELS: what tells the model to think not at all, a little, much, very much
     bool effort_alone = false;               // and whether that is a message of its own
     std::vector<std::string> stops;          // besides the end-of-text tokens
+    std::string tool_a, tool_b;              // what surrounds the result of a function the model called; empty if it cannot call any
 
     static ChatFormat detect(const std::string& architecture, const std::string& chat_template, const std::string& bos, const std::string& eos, bool add_bos);
     static ChatFormat of(const PackDir& d, const Tokenizer& t);
@@ -35,6 +36,7 @@ struct ChatFormat {
     Pieces note(const std::string& text) const;                  // tells the model something between questions; not with system_in_user
     Pieces question(const std::string& text, bool think, bool first) const;
     Pieces answer(bool think) const;                             // invites a reply
+    Pieces result(const std::string& text) const { return {{true, tool_a}, {false, text}, {true, tool_b}}; }  // of a function that was called
     Pieces answered(const std::string& thought, const std::string& text) const;  // a finished reply, except for its end
     std::string system_text(bool think) const;
 };

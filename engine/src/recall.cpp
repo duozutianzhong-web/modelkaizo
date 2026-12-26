@@ -6,7 +6,6 @@
 
 namespace mk {
 
-// Calls f(hash, weight) for every term of a text: words for scripts that put spaces between them, otherwise pairs of characters.
 template <class F> static void terms(const std::string& s, F&& f) {
     uint64_t word = 0, before = 0; bool before_kana = false, digit = false; int length = 0;
     auto end_word = [&] { if (length > 1 || (length && digit)) f(word | 1, 1.0f); word = 0; length = 0; };
@@ -23,6 +22,8 @@ template <class F> static void terms(const std::string& s, F&& f) {
     }
     end_word();
 }
+
+void for_terms(const std::string& text, const std::function<void(uint64_t, float)>& f) { terms(text, f); }
 
 std::vector<Passage> find_passages(const Tokenizer& tok, ThreadPool& pool, const std::vector<int>& tokens, const std::vector<char>& gone, const std::function<bool(int64_t, int64_t)>& known, const std::string& question, int most) {
     // Of a very long question the beginning and the end count: that is where it is asked.

@@ -161,8 +161,8 @@ int main() {
         std::vector<uint8_t> keys(3 * 16 * 128); std::vector<int8_t> qi(nh * 128); std::vector<float> ks(48, 0.5f), sc(48), qs(nh); for (int h = 0; h < nh; h++) qs[h] = nh == 4 ? .1f * (h + 1) : nrm() / 32;
         for (auto& a : keys) a = (uint8_t)(1 + rng() % 255); for (auto& a : qi) a = (int8_t)(rng() % 255 - 127);
         K->index_scan(qi.data(), qs.data(), nh, 128, keys.data(), ks.data(), 3, sc.data()); e = 0;
-        for (int b = 0; b < 48; b++) { double w = 0; for (int h = 0; h < nh; h++) { int d = 0; for (int c = 0; c < 128; c++) d += (keys[(b / 16) * 2048 + (c / 4) * 64 + (b % 16) * 4 + c % 4] - 128) * qi[h * 128 + c]; if (d > 0) w += d * (double)qs[h]; } e = std::max(e, std::fabs(w * 0.5 - sc[b]) / (1 + std::fabs(w))); }
-        check(e < 1e-5, nh == 4 ? "block index scan" : "block index scan, 32 heads", K->name, e);
+        for (int b = 0; b < 48; b++) { double w = 0, sum = 0; for (int h = 0; h < nh; h++) { int d = 0; for (int c = 0; c < 128; c++) d += (keys[(b / 16) * 2048 + (c / 4) * 64 + (b % 16) * 4 + c % 4] - 128) * qi[h * 128 + c]; if (d > 0) { w += d * (double)qs[h]; sum += d * std::fabs((double)qs[h]); } } e = std::max(e, std::fabs(w * 0.5 - sc[b]) / (1 + sum)); }  // positive and negative parts may cancel
+        check(e < 1e-6, nh == 4 ? "block index scan" : "block index scan, 32 heads", K->name, e);
         }
     }
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
