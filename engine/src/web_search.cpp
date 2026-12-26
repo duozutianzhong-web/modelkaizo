@@ -191,9 +191,8 @@ bool reveals(const std::string& words, const std::vector<std::string>& things, c
         n = 0; for (auto& x : runs(m, sign)) n += have.count(x); return n > 1;
     });
 }
-// What is written in kanji, katakana, letters and digits.
-static std::vector<std::string> nouns(const std::string& s) {
-    std::vector<std::string> r; std::string at; size_t signs = 0; auto end = [&] { if (signs > 1 && std::find(r.begin(), r.end(), at) == r.end()) r.push_back(at); at.clear(); signs = 0; };
+std::vector<std::string> nouns(const std::string& s, size_t least) {
+    std::vector<std::string> r; std::string at; size_t signs = 0; auto end = [&] { if (signs >= least && std::find(r.begin(), r.end(), at) == r.end()) r.push_back(at); at.clear(); signs = 0; };
     for (size_t i = 0; i < s.size();) {
         const unsigned char b = (unsigned char)s[i]; const int n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4; uint32_t c = n == 1 ? b : b & (0x7F >> n); for (int j = 1; j < n; j++) c = c << 6 | (i + j < s.size() ? (unsigned char)s[i + j] & 0x3F : 0);
         if (c < 0x80 ? std::isalnum((int)c) || (c == '.' && signs && i + 1 < s.size() && std::isdigit((unsigned char)s[i + 1])) : c < 0x2000 ? c >= 0xC0 : c == 0x3005 || (c >= 0x30A1 && c <= 0x30FC && c != 0x30FB) || (c >= 0x3400 && !(c >= 0xFF00 && c < 0xFF10) && !(c >= 0xFF1A && c < 0xFF21) && c != 0xFF3B)) at += s.substr(i, n), signs++; else end();
@@ -499,13 +498,15 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     constexpr size_t kPiece = 300, kTitle = 110;  // bytes
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
     std::vector<std::vector<std::string>> texts(sources.size());     for (size_t p = 0; p < sources.size(); p++) { for (const std::string& e : sources[p].excerpts) texts[p].push_back(plain(bold_headings(e))); }
-    const auto cast = cast_of(texts);
+    const bool of_user = !sources.empty() && !sources[0].place.empty();  // notes: nothing in them is left out because of whom it seems to be about
+    const auto cast = of_user ? decltype(cast_of(texts))() : cast_of(texts);
     // Pieces of a few lines, and every row of a table by itself. The heading they stand under and the first row of the table go with each.
     for (int s = 0; s < (int)sources.size(); s++) {
+        const size_t least = of_user ? 1 : 8;  // in a note every line was written on purpose
         int order = 0; std::unordered_set<std::string> before; bool text = false; std::string links;  // lines that are only links: menus, unless the page has nothing else
         for (const std::string& x : texts[s]) {
             bool loose = true; std::string who, heading, last_table, now; bool bare = false; std::vector<std::pair<size_t, std::string>> path;  // bare: nothing has followed the heading yet
-            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); no_heads(now); if (now.size() > 8) text = true; if (now.size() > 8 && shown.find(now) == std::string::npos && before.insert(now).second) all.push_back({s, order++, heading, now, who}); else if (!now.empty()) order++; now.clear(); };
+            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); no_heads(now); if (now.size() > least) text = true; if (now.size() > least && shown.find(now) == std::string::npos && before.insert(now).second) all.push_back({s, order++, heading, now, who}); else if (!now.empty()) order++; now.clear(); };
             // A question or a label stays with what follows it.
             auto rest = [&] { if (!ends(now, {":\n", "：\n", "?\n", "？\n"})) done(); };
             // With all headings above it: the year or the person is often in an outer one.
@@ -541,11 +542,11 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
                 }
                 if (bool weak; !cast.empty()) if (const std::string n = who_begins(l, weak); !n.empty() && (!weak || loose) && same_name(n) != same_name(who) && cast.count(same_name(n))) { done(); who = n; loose = weak; }  // no short line inside of somebody's part begins another
                 // Bare addresses, what is only a link, and what belongs to the site instead of the page.
-                if (const size_t u = l.find("https://"); u < 40 && l.find(' ', u) == std::string::npos) continue;
-                if (linked + 4 >= l.size() && l.size() < 60 && l.find_first_of("0123456789") == std::string::npos) { if (links.size() < kPiece) links += l + "\n"; continue; }
-                if (l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "出典：", "出典:", "引用元", "画像引用", "画像：", "【コミック】", "購入はこちら", "通販", "pic.twitter.com", "(@", "文字サイズ", "関連記事", "amazon", "楽天", "プライバシーポリシー", "目次", "広告"})) continue;
+                if (const size_t u = l.find("https://"); !of_user && u < 40 && l.find(' ', u) == std::string::npos) continue;
+                if (!of_user && linked + 4 >= l.size() && l.size() < 60 && l.find_first_of("0123456789") == std::string::npos) { if (links.size() < kPiece) links += l + "\n"; continue; }
+                if (!of_user && l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "出典：", "出典:", "引用元", "画像引用", "画像：", "【コミック】", "購入はこちら", "通販", "pic.twitter.com", "(@", "文字サイズ", "関連記事", "amazon", "楽天", "プライバシーポリシー", "目次", "広告"})) continue;
                 // Of a long address inside a line only the host: the rest costs more than all the figures beside it.
-                for (size_t u = 0; (u = l.find("https://", u)) != std::string::npos; u += 8) { const size_t z = std::min(l.find_first_of(" \"'<>)|,", u), l.size()), h = l.find('/', u + 8); if (z > u + 48 && h < z) l.replace(h, z - h, "/…"); }
+                if (!of_user) for (size_t u = 0; (u = l.find("https://", u)) != std::string::npos; u += 8) { const size_t z = std::min(l.find_first_of(" \"'<>)|,", u), l.size()), h = l.find('/', u + 8); if (z > u + 48 && h < z) l.replace(h, z - h, "/…"); }
                 if (!cast.empty() && all_choices(l)) continue;
                 // A long paragraph is cut after a sentence, and inside one only if it does not end for long.
                 std::string_view v = l; const std::string whole = heading, about = subject(l); bool parted = false;
@@ -644,22 +645,26 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     for (Piece& p : all) fit(p);
     // Again and again the piece that adds most for the time it takes to read. What has been said counts less when it is said again.
     for (auto& [h, w] : weight) left_of[h] = 1;
-    std::vector<int> taken(sources.size()), opening(sources.size()); std::unordered_map<std::string, int> told; std::vector<const Piece*> keep; std::vector<char> used(all.size()), stale(all.size()); int spent = 0;
-    bool top_first = true;  // the page the service puts first always has its say, and the piece that says most, not the shortest
+    std::vector<int> taken(sources.size()), opening(sources.size()); std::unordered_map<std::string, int> told; std::vector<const Piece*> keep; std::vector<char> used(all.size()), stale(all.size()); int spent = 0; double most_worth = 0;
+    bool top_first = !of_user;  // the page the service puts first always has its say, and the piece that says most, not the shortest
     for (size_t s = 0; s < sources.size(); s++) opening[s] = (int)tok.encode(cut(sources[s].title, kTitle)).size() + 25;
-    for (;;) {
+    // The best note is known by its name, its tags and its day, too: it comes first, and whole if it is short.
+    int first_left = 0, first_long = 0; if (of_user) for (const Piece& p : all) if (!p.source) first_left++, first_long += p.tokens;
+    if (first_long > most / 2) first_left = 1;
+    for (;; first_left--) {
         int best = -1, price = 0; double worth = 0;
-        for (size_t i = 0; i < all.size(); i++) if (!used[i] && (!top_first || !all[i].source)) {
+        for (size_t i = 0; i < all.size(); i++) if (!used[i] && ((!top_first && first_left <= 0) || !all[i].source)) {
             const Piece& p = all[i]; bool heading = p.heading.empty(); for (const Piece* k : keep) if (k->source == p.source) { heading = heading || k->heading == p.heading; }
             const int cost = p.tokens + (taken[p.source] ? 0 : opening[p.source]) + (heading ? 0 : (int)p.heading.size() / 4 + 2); if (spent + cost > most) continue;
-            double v = 0.01; for (auto& [h, t] : p.fit) v += t * left_of[h];  // never nothing: question and page may be in different languages
+            double v = of_user ? 0.05 * wanted / (1 + 0.1 * p.order) + 0.01 : 0.01; for (auto& [h, t] : p.fit) v += t * left_of[h];  // never nothing: question and page may be in different languages
             for (uint64_t f : p.figures) v += vote[f];
             v *= stale[i] ? 0.2 : 1; if (asked_for.size() > 1) for (auto& [n, had] : asked_for) if (!had && of(p, n)) { v *= 3; break; }
             v *= p.about == 9 ? 2.5 : p.about > 1 ? 2 : p.about < 0 ? 0.3 : 1;  // what a person is like, then the profile, before all else
             v *= rank(p) * std::pow(0.7, p.who.empty() ? taken[p.source] : told[same_name(p.who)]) / std::pow(cost + 20, top_first ? 0.2 : 0.6); if (v > worth) { worth = v; best = (int)i; price = cost; }
         }
-        if (best < 0 && top_first) { top_first = false; continue; }
+        if (best < 0 && (top_first || first_left > 0)) { top_first = false; continue; }
         if (best < 0) break;
+        most_worth = std::max(most_worth, worth); if (of_user && first_left <= 0 && spent > most / 3 && worth < 0.1 * most_worth) break;  // notes have few words in common with what they do not speak of
         top_first = top_first && spent + price < 300;
         const Piece& p = all[best]; used[best] = 1; keep.push_back(&p); if (!p.who.empty()) for (size_t i = 0; i < all.size(); i++) if (!used[i] && !stale[i] && !all[i].who.empty() && copied(all[i].text, p.text)) stale[i] = 1;  // pages copy the official words
         for (auto& [n, had] : asked_for) had = had || (p.tokens > 40 && of(p, n));
@@ -671,9 +676,10 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     for (size_t s = 0; s < sources.size(); s++) {
         if (!taken[s]) continue;
         WebSource& x = sources[s]; if (!x.number) x.number = first++; std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
+        if (!x.place.empty()) { const size_t e = x.place.rfind('/'); host = e == std::string::npos ? "note" : "note in " + cut(x.place.substr(0, e), 100); }
         host = one_line(host); x.date = one_line(x.date); x.title = one_line(x.title); if (x.title.empty()) x.title = host;
         std::string title = unnumbered(x.title); if (title.size() > kTitle) title = cut(title, kTitle) + "…";
-        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + title + " | " + host + (x.date.empty() ? ", date unknown" : ", published " + x.date);
+        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + title + " | " + host + (!x.place.empty() ? (x.date.empty() ? "" : ", " + x.date) : x.date.empty() ? ", date unknown" : ", published " + x.date);
         std::vector<const Piece*> mine; for (const Piece* k : keep) if (k->source == (int)s) mine.push_back(k); std::sort(mine.begin(), mine.end(), [](auto* a, auto* b) { return a->order < b->order; });
         std::string heading = title, who;  // each is written once
         for (int last = -1; const Piece* k : mine) {
