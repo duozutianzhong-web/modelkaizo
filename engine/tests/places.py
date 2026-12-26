@@ -15,10 +15,11 @@ class Hub(http.server.BaseHTTPRequestHandler):  # it has one model and takes its
             for i in range(first, end if 'resolve' in path else len(body), len(body) // 20 + 1): s.wfile.write(body[i:min(end, len(body), i + len(body) // 20 + 1) if 'resolve' in path else len(body)]); time.sleep(0.08 * ('resolve' in path))
         except OSError: pass
 
+BROWSER = re.compile(r'(AppData(/Local(Low)?)?(/|$))?(Microsoft(/.*)?)?|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp') if windows else re.compile('')  # what Edge, which the program opens, may leave when it comes so far
 class Outside:  # where a program could leave something: fresh folders for a home, for temporary files and to start in
     def __init__(s, at): s.at = at; [os.makedirs(os.path.join(at, x)) for x in ('home', 'temp', 'here')]; s.home, s.temp, s.here = (os.path.join(at, x) for x in ('home', 'temp', 'here'))
     def env(s, **more): return {**{k: v for k, v in os.environ.items() if not k.startswith('XDG_') and k not in ('DISPLAY', 'WAYLAND_DISPLAY')}, 'HOME': s.home, **{k: s.temp for k in ('TMPDIR', 'TMP', 'TEMP')}, **({'LOCALAPPDATA': s.home, 'APPDATA': s.home, 'USERPROFILE': s.home} if windows else {}), 'HF_ENDPOINT': hub, 'NO_PROXY': '127.0.0.1', 'no_proxy': '127.0.0.1', **more}
-    def left(s): return odd(tree(s.home), [KEYS]) + tree(s.temp) + tree(s.here) + folders(s.temp) + folders(s.here) + [x for x in folders(s.home) if not re.fullmatch(r'\.config|(\.config/)?modelkaizo', x)]
+    def left(s): return [x for x in odd(tree(s.home), [KEYS]) + tree(s.temp) + tree(s.here) + folders(s.temp) + folders(s.here) + [x for x in folders(s.home) if not re.fullmatch(r'\.config|(\.config/)?modelkaizo', x)] if not BROWSER.fullmatch(x)]
     def data(s): return os.path.join(s.home, 'modelkaizo') if windows else os.path.join(s.home, '.local', 'share', 'modelkaizo')
 
 class Started(Server):  # by a double click, by somebody who answers what he is asked
