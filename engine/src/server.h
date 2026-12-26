@@ -6,7 +6,7 @@
 #include "system_load.h"
 
 namespace mk {
-void serve(ChatEngine& chat, Monitor& monitor, int port);  // returns only on error
+void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided = false);  // returns only on error. guided: takes the next free port and opens the browser
 struct Page { const unsigned char* text; size_t size; };
 extern const Page kIndexHtml, kMonitorHtml, kDocumentsJs;  // web/*, embedded at build time
 extern const char* const kVersion;           // the commit it was built from, or empty

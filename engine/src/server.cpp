@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <thread>
 
+#include "platform.h"
+
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -97,7 +99,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
 }
 }  // namespace
 
-void serve(ChatEngine& chat, Monitor& monitor, int port) {
+void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
 #ifdef _WIN32
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
     const DWORD patience = 60000;
@@ -109,8 +111,11 @@ void serve(ChatEngine& chat, Monitor& monitor, int port) {
     ::setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof on);
 #endif
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (::bind(l, (sockaddr*)&a, sizeof a) || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
-    std::printf("ブラウザで開いてください: http://localhost:%d\n", port); std::fflush(stdout);
+    int others = guided ? 20 : 0; bool bound; while (!(bound = !::bind(l, (sockaddr*)&a, sizeof a)) && others-- > 0) a.sin_port = htons((uint16_t)++port);
+    if (!bound || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
+    const std::string url = "http://127.0.0.1:" + std::to_string(port);
+    if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください: %s\n  終わるときは、この窓を閉じてください。\n", url.c_str()); else std::printf("ブラウザで開いてください: %s\n", url.c_str());
+    std::fflush(stdout); if (guided) open_browser(url);
     std::thread([&chat] { chat.work(); }).detach();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) continue;
