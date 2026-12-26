@@ -1,7 +1,7 @@
-# What a person does with the archive of a release: install.py FOLDER_OF_THE_ARCHIVES VERSION TRIAL. Needs numpy, gguf and playwright.
+# What a person does with the archive of a release: install.py FOLDER_OF_THE_ARCHIVES VERSION [TRIAL | NEXT]. Needs numpy, gguf and playwright.
 # Unpacks it in the downloads, opens start.bat or start.sh, chats in a real browser, closes the window, and does it again: the conversation
 # is still there. Then the same with TRIAL, the program that `modelkaizo_trial` makes, in place of the one in the archive: a click on the page
-# changes it for the next version. Nothing may lie outside the program's folder but the two keys in the profile. VERSION: what the program in
+# changes it for the next version. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the program's folder but the two keys in the profile. VERSION: what the program in
 # the archive has to say it is. It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
 import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import Checks, free_port, make
@@ -47,7 +47,7 @@ def unpack(data):
         subprocess.run(['powershell', '-NoProfile', '-Command', '$s = New-Object -ComObject Shell.Application; $s.NameSpace($env:TO).CopyHere($s.NameSpace($env:ZIP).Items(), 0x614)'], env={**os.environ, 'TO': downloads, 'ZIP': file}, check=True, timeout=120)  # Explorer's own way, without its windows
         check(marked(START) and marked(NAME), 'Explorer hands the mark of the internet on to the files')
     else: tarfile.open(file).extractall(downloads, filter='tar')
-    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside)
+    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
 
@@ -81,7 +81,7 @@ def updates(trial):  # what update.py has: programs of any version, and a place 
     given = sys.argv; sys.argv = ['update.py', trial]; exec(compile(all, m.__file__, 'exec'), m.__dict__); sys.argv = given; return m
 
 sums = dict(reversed(l.split(maxsplit=1)) for l in open(os.path.join(archives, 'SHA256SUMS.txt'), encoding='utf-8').read().splitlines()); whole = open(os.path.join(archives, archive), 'rb').read()
-check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(whole).hexdigest(), 'the checksum is right', sums); u = updates(sys.argv[3])
+check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(whole).hexdigest(), 'the checksum is right', sums); more = ''.join(sys.argv[3:]); NEXT = more if re.fullmatch(r'[\d.]+', more) else '1.1.0'
 if os.path.exists(downloads) or os.path.exists(profile): sys.exit(f'{downloads} or {profile} is there already')
 os.makedirs(temporary['TEMP'])
 if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
@@ -91,9 +91,11 @@ with sync_playwright() as p:
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問')
     nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 
-    r = u.Releases(); r.has['1.1.0'] = with_program(u.program('1.1.0', **{'from': r.at})); unpack(with_program(u.program('1.0.0', **{'from': r.at})))
-    with Visit(p.chromium, '1.0.0') as v: v.ask('最初の質問'); v.update('1.1.0'); v.there('最初の質問'); v.ask('次の質問')
-    with Visit(p.chromium, '1.1.0') as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
+    if not more: sys.exit(check.bad != 0)
+    if more == NEXT: old = sys.argv[2]; unpack(whole)
+    else: old = '1.0.0'; u = updates(more); r = u.Releases(); r.has[NEXT] = with_program(u.program(NEXT, **{'from': r.at})); unpack(with_program(u.program(old, **{'from': r.at})))
+    with Visit(p.chromium, old) as v: v.ask('最初の質問'); v.update(NEXT); v.there('最初の質問'); v.ask('次の質問')
+    with Visit(p.chromium, NEXT) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
     # `ready`, where the program says its port, stays when its window is closed; the next start takes it away
     left = set(os.listdir(os.path.join(home, 'updates'))); check(left - {'ready'} == {'previous-' + NAME, 'settings'} and (not windows or marked(NAME)), 'only the version before is left, and the new one has the mark of the old one', left); nothing_outside(before)
 sys.exit(check.bad != 0)
