@@ -93,8 +93,9 @@ Download 70 GB in pieces (30 min at 40 MB/s, a sixth each: minutes, if the hub d
 |---|---|---|---|---|---|
 | 5 (first settings of the feedback) | .0423 | .0199 | .47 / .45 | 4 of 256 | 321 / 345 |
 | 20 | .0447 | .0280 | .63 / .63 | none | 350 / 345 |
+| 20, R3 in all parts | .0447 | .0422 | .95 / .96 | 65 of 256 | 350 / 312 |
 
-- So this mixture is nearer to the original, not smaller. With 3.1 bits (R3 in all parts) 24 experts of layers 5, 20 and 37 had .91 of today's error after 50,000 words, layer 20 alone 1.08.
+- So this mixture is nearer to the original, not smaller. R3 in all parts (3.1 bits, `KINDS=333`) is smaller and as near as today's on average, a quarter of the experts farther (worst 1.39). After 50,000 words 24 experts of layers 5, 20 and 37 had .91 of today's error with it, layer 20 alone 1.08.
 - Feedback must not trust the words seen too much: with a light hand on 14,000 words it made new text worse than no feedback. How much is now chosen for each expert on words held back.
 - Fixed matrices, R3 with feedback against without: .15 to .75, mostly about .5; all of them still far from today's 5.6 to 8.5 bits.
 
