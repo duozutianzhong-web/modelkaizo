@@ -60,12 +60,12 @@ public:
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Pool { uint64_t bytes; int first, count, least = 0, lent = 0; };  // experts of the same size share slots
+    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0; };  // experts of the same size share slots; few: how many borrow() leaves
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
     static constexpr int kPlaces = 2;
-    uint64_t least_cache(int layers) const;
+    uint64_t least_cache(int layers, uint64_t lend) const;
     void init_cache(uint64_t ram, int layers);
     void read_ahead();
     void settle(Place& p);

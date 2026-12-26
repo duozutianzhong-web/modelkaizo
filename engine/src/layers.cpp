@@ -126,6 +126,12 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         float s = 0; for (int j = 0; j < T; j++) s += w[j];
         for (int j = 0; j < T; j++) w[j] = (R.normalize ? w[j] / s : w[j]) * R.scale;
     } });
+    // All buffers first: they may be borrowed from the expert cache, which then has less room, and not around pinned experts.
+    const int DP = (int)align_up(D, kSuper), FP = (int)align_up(F, kSuper); quantize_all(x, D, n, DP, S_QMOE, DP - D);  // its own buffer: the shared expert below quantises again
+    std::vector<QInput> in(qin_.begin(), qin_.begin() + n);
+    const int H = L.sg.nr, m0 = std::min(n, kChunk); float *sg = scratch(S_SG, size_t(m0) * H), *su = scratch(S_SU, size_t(m0) * H), *sd = scratch(S_SD, size_t(m0) * D);
+    const size_t qst = qinput_bytes(FP), per = size_t(16) * (2 * FP + D) + (16 * qst + 3) / 4; float* tb = scratch(S_QEXP, per * pool.size());
+    scratch(S_EXP, size_t(std::min(n * T, std::max(n, 2048))) * D); if (L.shared) scratch(S_Q, m0 * (qinput_bytes(L.sd.nc) + align_up(L.sd.nc * 4, 64)) / 4);
     std::vector<std::vector<int>> by(E); std::vector<int> ids; for (int i = 0; i < n * T; i++) by[pick[i]].push_back(i);  // token * T + rank
     for (int i = 0; i < E; i++) if (!by[i].empty()) ids.push_back(i);
     const std::vector<int> order = ids; std::vector<char> ready(E);
@@ -134,11 +140,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     auto ask = [&](size_t to) { for (to = std::min(to, all); asked < to;) { const size_t m = std::min(turn, all - asked); int* p = ids.data() + asked; ws->acquire(il, p, (int)m); for (size_t i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); asked += m; } };
     auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + freed, int(to - freed)); freed = std::max(freed, to); };
     // With few tokens one parallel region does everything: the first thread asks for the experts while the others start with the shared one.
-    const bool together = n <= 16 && all <= room; scratch(S_EXP, size_t(std::min(n * T, std::max(n, 2048))) * D); if (!together) ask(1);  // the buffer first: later it could only be borrowed around the pinned experts
-
-    const int DP = (int)align_up(D, kSuper), FP = (int)align_up(F, kSuper); quantize_all(x, D, n, DP, S_QMOE, DP - D);  // its own buffer: the shared expert below quantises again
-    std::vector<QInput> in(qin_.begin(), qin_.begin() + n);
-    const int H = L.sg.nr, m0 = std::min(n, kChunk); float *sg = scratch(S_SG, size_t(m0) * H), *su = scratch(S_SU, size_t(m0) * H), *sd = scratch(S_SD, size_t(m0) * D);
+    const bool together = n <= 16 && all <= room; if (!together) ask(1);
     auto add_shared = [&](int a, int b, int e) { for (int t = b; t < e; t++) {
         const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
         std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? sigmoid(g) : 1.0f, D);
@@ -152,7 +154,6 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     }
     // Experts are added in id order, whatever order they finish in: the result depends neither on timing nor on batching.
     struct Job { int expert, from, count, out; };
-    const size_t qst = qinput_bytes(FP), per = size_t(16) * (2 * FP + D) + (16 * qst + 3) / 4; float* tb = scratch(S_QEXP, per * pool.size());
     std::vector<double> waited(pool.size() * 8); std::atomic<bool> bad{false}; std::exception_ptr error; Products products(K, pool.size());
     for (size_t e0 = 0; e0 < order.size();) {
         std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> first; const size_t end = std::min(all, (e0 / turn + 1) * turn);
