@@ -27,7 +27,7 @@ int main(int n, char** v) {
         auto keep = [&](std::vector<std::string> pages, const std::string& q, int most) { std::vector<WebSource> s; for (auto& p : pages) s.push_back({"https://" + std::to_string(s.size()) + ".example/a", "Page", "", {p}}); return condense(tok, s, q, most, 1); };
         auto has = [](const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }; std::string rows = "| 都道府県 | 最低賃金 |\n|---|---|\n", talk;
         for (int i = 0; i < 40; i++) { rows += "| 県" + std::to_string(i) + " | " + std::to_string(900 + i) + "円 |\n"; talk += "この文は天気の話で、質問とは関係がありません。"; }
-        const std::string row = keep({talk + "\n\n" + rows + "| 東京 | 1，234円 |\n"}, "東京の最低賃金はいくら？", 300); check(has(row, "| 都道府県 | 最低賃金 |\n") && has(row, "| 東京 | 1，234円 |") && !has(row, "天気"), "a row of a table is kept with its header");
+        const std::string row = keep({talk + "\n\n" + rows + "| 東京 | 1，234円 |\n"}, "東京の最低賃金はいくら？", 300); check(has(row, "都道府県: 東京 | 最低賃金: 1，234円") && !has(row, "天気"), "a row of a table is kept with its header");
         const std::string pdf = keep({"### The bank met on Friday.\n### It raised the rate to 1.5 percent.\n### Two members voted against it.\n"}, "To how many percent was the rate raised?", 400); check(has(pdf, "1.5 percent") && has(pdf, "Two members"), "lines that are all marked as headings are text");
         check(has(keep({"The tower is 634 metres tall."}, "高さは？", 200), "634"), "a page in another language than the question is not thrown away");
         std::string all; for (int i = 0; i < 300; i++) all += "Sentence number " + std::to_string(i) + " about the tower and its height of " + std::to_string(i) + " metres.\n\n"; const size_t n1 = keep({all, all, talk}, "height of the tower", 700).size(); check(n1 > 400 && n1 < 800, "as much is kept as was allowed");
@@ -40,6 +40,8 @@ int main(int n, char** v) {
         check(has(keep({"Dora: " + filler + "She owns a sailing boat."}, "Who owns a sailing boat?", 500), "# Dora\n"), "the rest of a long entry keeps its name");
         check(has(keep({"| Name | Age | Town |\n|---|---|---|\n| Anna | 17 | Kiel |\n...\n| Ben | 19 | Bonn |\n| Cora | 21 | Ulm |"}, "How old is Ben?", 300), "Name: Ben | Age: 19 | Town: Bonn"), "a table that goes on after a gap keeps its columns");
         check(has(keep({"Date of the change:\n\n" + talk.substr(0, 60) + "\n\n1 October 2026 it is, for all."}, "date of the change", 400), "change:\n" + talk.substr(0, 60)), "a label stays with what follows it");
+        const std::string prices = keep({"| Model | 128 GB | 256 GB |\n|---|---|---|\n| Pro | $999 | $1,099 |\n| Max | $1,199 | $1,299 |\n"}, "What does the Pro with 256 GB cost?", 300); check(has(prices, "Model: Pro | 128 GB: $999 | 256 GB: $1,099"), "a price stands with its variant");
+        check(has(keep({"| | Anna | Ben |\n|---|---|---|\n| Age | 17 | 19 |\n| Height | 160 cm | 175 cm |\n"}, "Ben", 300), "Ben | Age: 19 | Height: 175 cm"), "of a table with a column for each person every one gets a line");
         const double t0 = now_s(); keep({std::string(300000, '[') + std::string(300000, '('), std::string(300000, '#'), std::string(300000, '<')}, "x", 500); check(now_s() - t0 < 5, "a page made of brackets does no harm");
     }
     {   // Only what the model has written may be sent.
