@@ -31,11 +31,20 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=cl' >> $env:GITHUB_ENV
+      - name: build
+        shell: bash
+        run: |
+          mkdir probe; cp -r engine web probe/; python .github/measure/probe.py probe/engine
+          cmake -S engine -B now > /dev/null; cmake --build now --target modelkaizo | tail -1; cmake -S probe/engine -B probed > /dev/null; cmake --build probed --target modelkaizo | tail -1
       - name: phases
         shell: bash
         run: |
-          cmake -S engine -B now > /dev/null; cmake --build now --target modelkaizo | tail -1
-          python .github/measure/phases.py now/modelkaizo$([ "$RUNNER_OS" = Windows ] && echo .exe)
+          x=$([ "$RUNNER_OS" = Windows ] && echo .exe) || true; python .github/measure/phases.py now/modelkaizo$x probed/modelkaizo$x plain
+      - name: phases without the virus scanner  # only to see its part
+        if: runner.os == 'Windows'
+        run: |
+          Get-MpComputerStatus | Format-List AMRunningMode, RealTimeProtectionEnabled, OnAccessProtectionEnabled; Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
+          Add-MpPreference -ExclusionPath $env:TEMP, "$env:GITHUB_WORKSPACE"; python .github/measure/phases.py now/modelkaizo.exe probed/modelkaizo.exe unscanned
       - name: priority
         if: runner.os == 'Windows'
         shell: bash
