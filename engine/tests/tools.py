@@ -46,7 +46,7 @@ def at_home(folder): return {'XDG_CONFIG_HOME': folder, 'LOCALAPPDATA': folder} 
 class Server:  # me: the secret of the browser it plays
     def __init__(s, program, pack, folder, *a, threads=1, env={}):
         s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace')
-        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); s.env = {**os.environ, **at_home(s.profile.name), **env}; s.me = secrets.token_hex(32); s.start()
+        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), '--update', 'off', *a]; s.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); s.env = {**os.environ, **at_home(s.profile.name), **env}; s.me = secrets.token_hex(32); s.start()
     def start(s):
         s.p = subprocess.Popen(s.how, stdout=s.said, stderr=s.said, env=s.env)
         for _ in range(1500):

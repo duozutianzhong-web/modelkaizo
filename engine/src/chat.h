@@ -66,6 +66,7 @@ public:
     void stop(const Secret& who, const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written for him.
     void work();                       // answers what is asked, until end() is called
     void end() { std::lock_guard<std::mutex> l(queue_); end_ = look_stop_ = true; if (!reading_early_.empty()) stop_ = m_.halt = true; more_.notify_all(); }  // work() returns when nothing waits any more
+    bool idle() const { std::lock_guard<std::mutex> l(queue_); return !preparing_ && !now_ && waiting_.empty() && !storing_; }  // nothing would be lost by an end
     Json status() const;                   // for anybody: whether it is busy
     Json status(const Secret& who) const;  // and which of his conversations are answered or wait
     // Conversations from before they were encrypted lie in the folder itself and belong to nobody. adopt() makes all of them his, one after

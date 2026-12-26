@@ -1,7 +1,7 @@
 // A scripted engine for the page: node mock.js PAGE [PORT] prints the port it listens on. Words in the question choose what happens
 // (検索 or 首相, 失敗, エラー, 長文 = a long question, 長い = a long answer, 短く, 忘れ, 思い出); POST /test makes the network worse.
 // The conversations belong to who comes first with a secret; others have none. Codes: own, old, passed (each once).
-// Environment: SHARED = no secret of its own, PACE = how many times faster, EMPTY = no conversations yet, NOSEARCH, THINKING = none|switch|levels.
+// Environment: SHARED = no secret of its own, UPDATE = a release with a newer one ("fails": which does not run), PACE = how many times faster, EMPTY = no conversations yet, NOSEARCH, THINKING = none|switch|levels.
 const http = require('http'), fs = require('fs'); let stop = false, n = 0; const [, , page, port] = process.argv; const FAST = +process.env.PACE || 1;
 const sleep = t => new Promise(r => setTimeout(r, t / FAST));
 const src = [{ n: 1, title: '内閣総理大臣 高市 早苗 | 首相官邸', url: 'https://www.kantei.go.jp/jp/105/meibo/daijin/takaichi_sanae.html' }, { n: 2, title: '<img src=x onerror=alert(1)> 歴代内閣総理大臣の一覧とその在任期間、内閣の構成についての詳しい解説', url: 'https://ja.wikipedia.org/wiki/x', date: '2026-02-18' }, { n: 3, title: 'BoJ raises its policy rate to around 1.5% by 7-2 vote', url: 'https://www.tokyobrief.com/a', date: '2026-12-20' }, { n: 4, title: 'https://daily-drops.com/articles/mt-fuji-climbing-fee-very-long-address', url: 'https://daily-drops.com/articles/x' }];
@@ -94,6 +94,9 @@ async function write(j) {
 }
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
 let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0;
+let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
+let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
+async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(2); if (process.env.UPDATE == 'fails') update = { ...update, step: 'offered', why: '新しい版(1.2.0)が動かなかったので、前の版に戻しました。会話と設定はそのままです。' }; else { version = '1.2.0'; update = { step: 'none', check: true }; } down = false; }
 const files = {}, taken = []; const early = []; let asked = 0;  // files: how far each is; taken: those that came with a question; early: what was to be read before one
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
@@ -102,6 +105,7 @@ http.createServer(async (q, r) => {
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
   if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats) }); }
+  if (u == '/api/status') looks++;
   if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
   const who = q.headers['x-secret'] || ''; if (!/^[0-9a-f]{64}$/.test(who)) return no(401, 'no secret with ' + u); if (!came.includes(who)) came.push(who);
   if (u == '/test/came') return j({ came, codes: [...codes] });
@@ -109,13 +113,14 @@ http.createServer(async (q, r) => {
   if (u == '/api/code') return j({ code: 'passed' });
   if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN };
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
-  if (u == '/api/status') return j({ version: 'd2e9db3 (2026-12-26)', busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ });
+  if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ });
   // attachments; a picture is looked at as long as somebody asks how far that is: ten questions and it is done
   if (u == '/api/files') { const id = 'f' + ++n; files[id] = 0; const { rgb, view, text, ...f } = m; return j({ ...f, id, tokens: 100 }); }
   if (u == '/api/early') { early.push(m); return j({ done: Math.min(1, early.filter(x => x.chat == m.chat).length / 8) }); }
   if (u.startsWith('/api/files/')) { const id = u.slice(11); if (q.method == 'DELETE') { delete files[id]; return j({}); } asked++; return id in files ? j({ done: Math.min(1, ++files[id] / 10) }) : no(400, 'no such file'); }
   if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
+  if (u == '/api/update') { if (m.install) install(); if (m.check === false) update = { step: 'none', check: false }; if (m.check) update = { step: 'none', check: true }; return j({}); }
   if (u == '/api/answer-now') return j({});
   if (u == '/api/find') return j(Object.values(chats).flatMap(c => { const at = c.messages.findIndex(x => x.text.includes(m.text)); if (at < 0) return []; const t = c.messages[at].text, i = t.indexOf(m.text), e = i + m.text.length; return [{ id: c.id, at, before: t.slice(Math.max(0, i - 10), i), hit: m.text, after: t.slice(e, e + 30) }]; }));
   const l = u.match(/^\/api\/chats\/([^/]*)\/live$/); if (l) { const x = find(l[1]); if (x) return x.follow(r); r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id: l[1] }); return r.end(); }
