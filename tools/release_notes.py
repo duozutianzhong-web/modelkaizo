@@ -1,4 +1,4 @@
-# The text of a release, out of the list of changes that the program shows, too: release_notes.py v1.2.3. Fails if the list is not in order
+# The text of a release, out of the list of changes that the program shows, too: release_notes.py v1.2.3, or `newest` for a rehearsal. Fails if the list is not in order
 # or does not begin with this version and its date. The program reads the points after "- " and nothing else.
 import json, os, re, sys
 
@@ -14,7 +14,7 @@ def read(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'we
         if i and number(v['version']) >= number(versions[i - 1]['version']): raise ValueError(what + 'the newest version comes first')
     return versions
 def notes(tag, versions):
-    v = versions[0]
+    v = versions[0]; tag = 'v' + v['version'] if tag == 'newest' else tag
     if tag != 'v' + v['version'] or not v['date']: raise ValueError(f'web/changes.json begins with {v["version"]} ({v["date"] or "no date"}), but the tag is {tag}')
     return '## 変わったこと\n\n' + ''.join(f'- {c}\n' for c in v['changes']) + f'''
 ## はじめて使う方
