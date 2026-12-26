@@ -2,7 +2,7 @@
 # Unpacks it in the downloads, opens start.bat or start.sh, chats in a real browser, closes the window, and does it again: the conversation
 # is still there. Then the same with TRIAL, the program that `modelkaizo_trial` makes, in place of the one in the archive: a click on the page
 # changes it for the next version. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
-# program's folder but the key in the profile and the list of folders used, with 1.0.0 no list but a key for a relay. VERSION: what the program in the archive has to say it is.
+# program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
 import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
@@ -83,9 +83,9 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
         if kind: s.end(); return
         s.end(close=True); left = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {NAME}'] if windows else ['pgrep', '-af', home], capture_output=True, encoding='utf-8', errors='replace').stdout
         with socket.socket() as x: check('modelkaizo.exe' not in left and (windows or not left) and x.connect_ex(('127.0.0.1', port)), 'closing the window ends the program', left)
-def nothing_outside(before, version):  # version: of the program that ran last
+def nothing_outside(before):
     new = sorted(f for f, s in files().items() if before.get(f, 0) != s); ours = [f for f in new if not theirs.search(f) or 'modelkaizo' in f.lower()]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
-    check([os.path.relpath(f, profile) for f in ours] == ['folders.json'] * (version != '1.0.0') + ['relay'] * (sys.argv[2] == '1.0.0') + ['secret'], 'nothing outside the folder but the key in the profile, and which folder it was', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
+    check([os.path.relpath(f, profile) for f in ours] == ['folders.json', 'secret'], 'nothing outside the folder but the key in the profile, and which folder it was', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
     left = odd(tree(home), ['THIRD_PARTY.md', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
 def updates(trial):  # what update.py has: programs of any version, and a place where releases lie. It is a program itself; what it does begins with the first `with`
     m = types.ModuleType('update'); m.__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'update.py'); all = ast.parse(open(m.__file__, encoding='utf-8').read()); all.body = all.body[:next(i for i, x in enumerate(all.body) if isinstance(x, ast.With))]
@@ -103,12 +103,11 @@ with sync_playwright() as p:
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問'); v.kill()
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問')  # after it was killed
-    if sys.argv[2] != '1.0.0':  # which could not read notes
-        with Visit(p.chromium, sys.argv[2]) as v: v.choose(NAME_OF_VAULT); v.p.check('#usenotes'); v.ask('鯨の好物は？'); v.noted()
-        with Visit(p.chromium, sys.argv[2]) as v:
-            v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
-            index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); check(not index(), 'switched off, nothing is left of it', index())
-    nothing_outside(before, sys.argv[2]); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
+    with Visit(p.chromium, sys.argv[2]) as v: v.choose(NAME_OF_VAULT); v.p.check('#usenotes'); v.ask('鯨の好物は？'); v.noted()
+    with Visit(p.chromium, sys.argv[2]) as v:
+        v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
+        index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); check(not index(), 'switched off, nothing is left of it', index())
+    nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 
     if not more: sys.exit(check.bad != 0)
     if more == NEXT: old = sys.argv[2]; unpack(whole)
@@ -116,5 +115,5 @@ with sync_playwright() as p:
     with Visit(p.chromium, old) as v: v.ask('最初の質問'); v.update(NEXT); v.there('最初の質問'); v.ask('次の質問')
     with Visit(p.chromium, NEXT) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
     # `ready`, where the program says its port, stays when its window is closed; the next start takes it away
-    left = set(os.listdir(os.path.join(home, 'updates'))); check(left - {'ready'} == {'previous-' + NAME, 'settings'} and (not windows or marked(NAME)), 'only the version before is left, and the new one has the mark of the old one', left); nothing_outside(before, NEXT)
+    left = set(os.listdir(os.path.join(home, 'updates'))); check(left - {'ready'} == {'previous-' + NAME, 'settings'} and (not windows or marked(NAME)), 'only the version before is left, and the new one has the mark of the old one', left); nothing_outside(before)
 sys.exit(check.bad != 0)
