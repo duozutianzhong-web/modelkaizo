@@ -63,6 +63,7 @@ static void norm(const float* x, const float* w, const float* b, int n, float ep
     const V r = V::set(1.0f / std::sqrt(q.sum() / float(n) + eps));
     for (int i = 0; i < n; i += V::W) fma((V::load(x + i) - mean) * r, V::load(w + i), V::load(b + i)).store(out + i);
 }
+static void widen(const void* half, float* x, int n) { for (int i = 0; i < n; i += V::W) V::half((const uint16_t*)half + i).store(x + i); }
 
 } }  // namespace mk::MK_NS
-#define MK_VISION_MATH(name) {name, MK_NS::kPanel, MK_NS::multiply, MK_NS::softmax, MK_NS::gelu, MK_NS::norm}
+#define MK_VISION_MATH(name) {name, MK_NS::kPanel, MK_NS::multiply, MK_NS::softmax, MK_NS::gelu, MK_NS::norm, MK_NS::widen}
