@@ -76,11 +76,11 @@ public:
 
     uint64_t needs(int width, int height) const override { const Size z = fit(width, height); return lay(nullptr, z.width / patch_ * (z.height / patch_)).bytes; }
 
-    Sight encode(const uint8_t* rgb, int width, int height, uint8_t* work, const Cancel& cancel) override {
+    Sight encode(const uint8_t* rgb, int width, int height, uint8_t* work, const Watch& watch) override {
         const Size z = fit(width, height); std::vector<uint8_t> small; if (z.width != width || z.height != height) { small = scaled(rgb, width, height, z.width, z.height, pool_); rgb = small.data(); }
         const int cols = z.width / patch_, rows = z.height / patch_, n = cols * rows, wide = even(n, 16), hw = even(head_, 16);
         Buffer own; if (!work) { own.reset(lay(nullptr, n).bytes); work = own.p; } const Places at = lay(work, n);
-        auto check = [&] { if (cancel && cancel()) throw std::runtime_error("cancelled"); };
+        auto check = [&](double layers) { if (watch && watch(layers / layers_)) throw std::runtime_error("cancelled"); };
 
         // The patches in the order of the vectors they end up in, four for each.
         std::vector<int> px(n), py(n); for (int i = 0, y = 0; y < rows; y += 2) for (int x = 0; x < cols; x += 2) for (int k = 0; k < 4; k++, i++) { px[i] = x + (k & 1); py[i] = y + (k >> 1); }
@@ -98,7 +98,7 @@ public:
         auto each = [&](int count, auto&& f) { std::atomic<int> next{0}; pool_.share([&](int th) { for (int a; (a = next.fetch_add(kRows, std::memory_order_relaxed)) < count;) f(a, std::min(kRows, count - a), at.scratch + per * th); }); };
         const float scale = 1 / std::sqrt((float)head_); Layer L; auto coming = std::async(std::launch::async, [&] { fetch(0, at); });
         for (int l = 0; l < layers_; l++) {
-            check(); coming.get(); if (l + 1 < layers_) coming = std::async(std::launch::async, [&, l] { fetch(l + 1, at); }); prepare(l, at, L);
+            check(l); coming.get(); if (l + 1 < layers_) coming = std::async(std::launch::async, [&, l] { fetch(l + 1, at); }); prepare(l, at, L);
             each(n, [&](int a, int m, float* s) {
                 float* f = s + size_t(kRows) * dim_; for (int t = 0; t < m; t++) K.norm(&x[size_t(a + t) * dim_], L.norm[0].data(), L.norm[1].data(), dim_, eps_, s + size_t(t) * dim_);
                 product(L.qkv, s, m, f);
@@ -109,7 +109,7 @@ public:
                     for (int c = 0; c < head_; c += K.panel) { const int u = std::min(K.panel, hw - c); std::memcpy(&v[size_t(h) * n * hw + size_t(c) * n + size_t(to) * u], vt + c, std::min(u, head_ - c) * 4); }
                 }
             });
-            check(); const int parts = (n + kRows - 1) / kRows; std::atomic<int> next{0};
+            check(l + 0.3); const int parts = (n + kRows - 1) / kRows; std::atomic<int> next{0};
             pool_.share([&](int th) { for (int j; (j = next.fetch_add(1, std::memory_order_relaxed)) < parts * heads_;) {  // the threads share one head at a time
                 const int h = j / parts, a = j % parts * kRows, m = std::min(kRows, n - a); float *s = at.scratch + per * th, *f = s + size_t(kRows) * wide;
                 K.multiply(&q[(size_t(h) * n + a) * head_], head_, m, &k[size_t(h) * wide * head_], head_, wide, s, wide);
@@ -117,13 +117,13 @@ public:
                 K.multiply(s, wide, m, &v[size_t(h) * n * hw], n, hw, f, hw);
                 for (int t = 0; t < m; t++) std::memcpy(&o[size_t(a + t) * dim_ + h * head_], f + size_t(t) * hw, head_ * 4);
             } });
-            check(); each(n, [&](int a, int m, float* s) {
+            check(l + 0.7); each(n, [&](int a, int m, float* s) {
                 float *f = s + size_t(kRows) * dim_, *X = &x[size_t(a) * dim_]; product(L.join, &o[size_t(a) * dim_], m, s); for (size_t i = 0; i < size_t(m) * dim_; i++) X[i] += s[i];
                 for (int t = 0; t < m; t++) K.norm(X + size_t(t) * dim_, L.norm[2].data(), L.norm[3].data(), dim_, eps_, s + size_t(t) * dim_);
                 product(L.up, s, m, f); K.gelu(f, m * ff_); product(L.down, f, m, s); for (size_t i = 0; i < size_t(m) * dim_; i++) X[i] += s[i];
             });
         }
-        check();
+        check(layers_);
         const auto nw = g_.read_f32(g_.get("v.post_ln.weight")), nb = g_.read_f32(g_.get("v.post_ln.bias")); const Matrix a = whole("mm.0", at.first, at.last_raw), b = whole("mm.2", at.second, at.last_raw); const int four = 4 * dim_;
         Sight seen{cols / 2, rows / 2, out_, std::vector<float>(size_t(n / 4) * out_)};
         pool_.dynamic(n / 4, 8, [&](int from, int to) {

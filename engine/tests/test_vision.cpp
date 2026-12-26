@@ -86,7 +86,8 @@ int main(int argc, char** argv) {
         }
         std::vector<uint8_t> even(300 * 100 * 3, 77), flat(288 * 96 * 3, 77); check(a->encode(even.data(), 300, 100).v == a->encode(flat.data(), 288, 96).v, "scaling keeps an even picture", 0);
         bool sizes = true; for (auto [w, h] : {std::pair{1, 1}, {31, 4000}, {4000, 3000}, {100000, 10}, {10, 100000}, {8000, 8000}, {1024, 1024}, {50, 50}}) { const auto z = a->fit(w, h), again = a->fit(z.width, z.height); sizes &= z.width >= 32 && z.height >= 32 && z.width % 32 == 0 && z.height % 32 == 0 && z.tokens == z.width / 32 * (z.height / 32) && z.tokens >= 8 && z.tokens <= 4096 && again.width == z.width && again.height == z.height; if (!sizes) std::printf("%d x %d -> %d x %d\n", w, h, z.width, z.height); }
-        check(sizes, "sizes", 0); bool stopped = false; try { a->encode(flat.data(), 288, 96, nullptr, [] { return true; }); } catch (const std::exception&) { stopped = true; } check(stopped, "can be cancelled", 0);
+        check(sizes, "sizes", 0); bool stopped = false; try { a->encode(flat.data(), 288, 96, nullptr, [](double) { return true; }); } catch (const std::exception&) { stopped = true; } check(stopped, "can be cancelled", 0);
+        double last = 0; int told = 0; bool rising = true; a->encode(flat.data(), 288, 96, nullptr, [&](double x) { rising &= x >= last && x <= 1; last = x; told++; return false; }); check(rising && last == 1 && told > L, "says how far it is", last);
         // In memory it is given: nothing that lies there matters, and nothing behind it is touched.
         bool within = true; for (auto [w, h] : {std::pair{96, 96}, {320, 320}, {64, 640}}) {
             std::vector<uint8_t> rgb(size_t(w) * h * 3); for (auto& x : rgb) x = (uint8_t)rng(); const size_t n = b->needs(w, h); Buffer m(n + 4096); std::memset(m.p, 0xFF, m.n);

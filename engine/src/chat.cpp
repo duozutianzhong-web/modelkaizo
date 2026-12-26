@@ -215,12 +215,13 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
     const Json* with = q.find("files"); const bool more = flag("more"), again = flag("again") || more, asks = !more && (!text.empty() || (with && !with->a.empty())); if (!asks && !again) throw std::runtime_error("質問がありません");
     std::lock_guard<std::mutex> l(queue_);
-    Json files = Json::array(); std::vector<std::string> arrived; double tokens = 0;  // arrived: those that do not belong to the conversation yet
+    Json files = Json::array(); std::vector<std::string> arrived; double tokens = 0; int pictures = 0;  // arrived: those that do not belong to the conversation yet
     if (with) for (const Json& x : with->a) {
         const std::string& f = x.s; if (std::any_of(files.a.begin(), files.a.end(), [&](auto& y) { return y.str("id") == f; })) continue;
         const bool there = !id.empty() && fs::exists(fs_path(file_path(id, f)));
         if (!there && !fs::exists(fs_path(file_path("", f)))) throw std::runtime_error("添付したファイルがもうありません。もう一度添付してください");
         files.a.push_back(file_head(file_path(there ? id : "", f))); if (!there) arrived.push_back(f);
+        if (files.a.back().str("kind") == "image" && ++pictures > 8) throw std::runtime_error("画像は1回に8枚までです");
         if ((tokens += files.a.back().num("tokens")) > m_.opt.context) throw std::runtime_error("添付したファイルは、モデルが一度に覚えていられる長さを超えています");
     }
     if (id.empty() || (flag("new") && !fs::exists(fs_path(path(id) + "/chat.json")))) id = create(id);
@@ -410,7 +411,7 @@ void ChatEngine::store() {
     for (auto& o : old) { if (sum <= kRoom) break; forget(o.path); sum -= o.bytes; }
 }
 
-bool ChatEngine::see(const std::vector<int>& t, int from, int n) {
+bool ChatEngine::see(const std::vector<int>& t, int from, int n, const Emit& emit) {
     if (!eyes_) return true;
     const int token = m_.tok.special("<|image_pad|>"); const int64_t start = st_->len() + (int64_t)st_->fresh.size() - from;
     for (int i = from; i < from + n;) {
@@ -419,20 +420,24 @@ bool ChatEngine::see(const std::vector<int>& t, int from, int n) {
         if (unseen_.empty()) throw std::runtime_error("a picture is missing");
         std::string s; const Json head = file_head(file_path(open_id_, unseen_.front().file), &s); const int w = (int)head.num("width"), h = (int)head.num("height"); const size_t at = s.find('\n') + 1;
         if (!at || s.size() - at != size_t(w) * h * 3) throw std::runtime_error("画像を読めません");
-        const double t0 = now_s(); {
+        const double t0 = now_s(); double told = 0; {
             struct Loan { WeightStore& w; ~Loan() { w.give_back(); } } loan{*m_.ws};  // it works where otherwise experts lie, so that no RAM has to wait for it unused
             size_t bytes = eyes_->needs(w, h); uint8_t* work = m_.ws->borrow(bytes); if (!work) throw std::runtime_error("画像を読むためのメモリが足りません。使うメモリを増やすか、小さい画像にしてください");
-            try { sights_.push_back(eyes_->encode((const uint8_t*)s.data() + at, w, h, work, [this] { return stop_.load(); })); } catch (const std::exception&) { if (stop_) return false; throw; }
+            try { sights_.push_back(eyes_->encode((const uint8_t*)s.data() + at, w, h, work, [&](double part) {
+                if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "seeing"}, {"done", double(seen_) + part}, {"total", seen_ + int64_t(unseen_.size())}})); }
+                return stop_.load();
+            })); } catch (const std::exception&) { if (stop_) return false; throw; }
         }
         seeing_ += now_s() - t0; const Sight& v = sights_.back(); if (v.tokens() != unseen_.front().tokens) throw std::runtime_error("画像を読めません");
-        st_->pictures.push_back({start + i, v.cols, v.rows, v.v.data()}); unseen_.pop_front(); i += v.tokens();
+        st_->pictures.push_back({start + i, v.cols, v.rows, v.v.data()}); unseen_.pop_front(); seen_++; i += v.tokens();
     }
     return true;
 }
 void ChatEngine::run(const std::vector<int>& t, float* logits, const Emit& emit) {
-    const int n = (int)t.size(); double told = 0; seeing_ = 0; doing_.reading(n); if (n > 1000) emit(Json::object({{"type", "reading"}, {"done", 0}, {"total", n}}));
+    const int n = (int)t.size(); double told = 0; seeing_ = 0; seen_ = 0; doing_.reading(n); if (n > 1000) emit(Json::object({{"type", "reading"}, {"done", 0}, {"total", n}}));
     for (int i = 0; i < n;) {
-        const int k = std::min(n - i, m_.opt.max_batch); if (!see(t, i, k)) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
+        const int k = std::min(n - i, m_.opt.max_batch); const int64_t before = seen_; if (!see(t, i, k, emit)) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
+        if (seen_ != before) emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}}));  // no longer looking
         m_.forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
         if (i < n && stop_) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }

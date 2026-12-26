@@ -19,7 +19,7 @@ struct Sight {
 
 class Vision {
 public:
-    using Cancel = std::function<bool()>;
+    using Watch = std::function<bool(double)>;  // told several times a second how much is done, 0 to 1; true: stop, which throws
     virtual ~Vision() = default;
     // The size at which a picture of width x height is read: same shape, sides that the model can divide, neither tiny nor beyond
     // the limit. The browser scales to it, which it does better and faster than we would.
@@ -30,7 +30,7 @@ public:
     // The encoder's weights are only in memory during the call. They and all it computes with lie in `work`, of needs() bytes, in
     // steps of 64; without one it takes that memory itself. Only the result and small things come on top.
     virtual uint64_t needs(int width, int height) const = 0;
-    virtual Sight encode(const uint8_t* rgb, int width, int height, uint8_t* work = nullptr, const Cancel& cancel = {}) = 0;
+    virtual Sight encode(const uint8_t* rgb, int width, int height, uint8_t* work = nullptr, const Watch& watch = {}) = 0;
 };
 std::unique_ptr<Vision> open_vision(const std::string& file, ThreadPool& pool);  // reads the description only; throws if the kind is unknown
 

@@ -121,12 +121,13 @@ private:
     std::unique_ptr<SearchNeed> need_;
     double reading_ = 60;       // tokens read per second
     double seeing_ = 0;         // seconds that the pictures took in the latest run()
+    int64_t seen_ = 0;          // how many there were
     struct Reminder { int from, to, at; };  // tokens [from, to) were repeated at `at`
     std::vector<Reminder> reminders_;
     std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
     std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
     std::vector<Sight> sights_;                     // what the model is about to read of them
-    bool see(const std::vector<int>& t, int from, int n);  // prepares the pictures that begin among these tokens; false: stopped
+    bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;
