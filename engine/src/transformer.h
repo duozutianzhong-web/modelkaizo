@@ -32,6 +32,7 @@ private:
         int kv_heads, key, value;  // the last two: length of what is remembered per head
         bool full_norm, local, rotate, experts;
     };
+    void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
     enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
     int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }

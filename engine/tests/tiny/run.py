@@ -1,8 +1,8 @@
 # End-to-end check without a real model: run.py PROGRAM [PART/PARTS]
 # Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
-# instruction set this machine has, each with another number of threads, and runs the engine's self-test on each. Then chats beyond the
-# memory's capacity, with a restart, and with listeners that come and go. PART/PARTS, like 2/3: only the second third of the models.
-import json, os, socket, sys, tempfile, threading, time
+# instruction set this machine has, each with another number of threads, and runs the engine's self-test on each and damages its files. Then chats beyond the
+# memory's capacity, with a restart and a file that was cut off, and with listeners that come and go. PART/PARTS, like 2/3: only the second third of the models.
+import json, os, random, socket, struct, sys, tempfile, threading, time
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
 program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); part, parts = map(int, (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/')); bad = 0
@@ -17,6 +17,16 @@ def tokens(arch, pack, want, isa, threads):
     return line(arch, isa, code == 0 and (written(text) or [])[:len(want)] == want, f'exit {code}, {want} expected\n{text}')
 def selftest(arch, pack, folder):
     os.mkdir(folder); code, text = run(program, 'selftest', pack, '--ids', ids, '--dir', folder, '--ram', 1, '--threads', 2); return line(arch, 'selftest', code == 0, f'exit {code}\n{text}')
+def damaged(arch, pack, folder):  # a few wrong numbers in a model file must give a message and no crash
+    os.mkdir(folder); r = random.Random(1); at, size = struct.unpack('<QQ', open(pack, 'rb').read(24)[8:]); x, wrong = os.path.join(folder, 'x'), ''
+    for file, first, last, command in ((pack, at, at + size, ('eval', x, '--ids', ids, '--gen', 1, '--ram', 1, '--ctx', 1024, '--threads', 1)), (pack[:-4] + '.gguf', 0, 8000, ('pack', x + '.mkp', x))):
+        whole = open(file, 'rb').read()
+        for i in range(10):
+            b = bytearray(whole)
+            for _ in range(1 + i % 3): b[(p := r.randrange(first, last - 8)):p + 8] = struct.pack('<q', r.choice([0, 1, -1, 7, 1 << 31, 1 << 40, 1 << 62, r.getrandbits(16)]))
+            open(x, 'wb').write(b[:r.randrange(last)] if i == 9 else b); code, text = run(program, *command)
+            if code not in (0, 1): wrong += f'{command[0]}, variant {i}: exit {code}\n{text}'
+    return line(arch, 'damaged', not wrong, wrong)
 def chat(arch, pack, folder):
     for id, text in (('0-1', '{}'), ('0-2', '{"messages":[]}')): os.makedirs(os.path.join(folder, id)); open(os.path.join(folder, id, 'chat.json'), 'w').write(text)
     with Server(program, pack, folder, '--ctx', '1024', threads=2) as s:
@@ -51,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); models = list(known['models'].items())[part - 1::parts]; work = []
     for (arch, want), pack in zip(models, at_once([lambda a=a: attempt(a, 'packing', lambda: make(program, d, a, a)) for a, _ in models])):
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
-        work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a)))]
+        work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
         if arch in ('glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
     for r in at_once([lambda w=w: attempt(*w) for w in work]):
         if r: bad += not r[0]; print(r[1], flush=True)

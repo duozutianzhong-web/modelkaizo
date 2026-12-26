@@ -11,20 +11,22 @@
 namespace mk {
 
 Qwen4::Qwen4(const Options& o) : BlockModel(o) {
-    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); if (opt.context <= 0) opt.context = 1048576; auto I = [&](const char* k) { return (int)d.i(k); };
+    auto& d = ws->dir; name = d.text("name").empty() ? "Qwen4" : d.text("name"); if (opt.context <= 0) opt.context = 1048576; auto I = [&](const char* k) { return d.count(k); };
     c.vocab = (int)d.tokens.size(); c.dim = I("embedding_length"); c.layers = I("layers");
     c.streams = I("hyper_connection.count"); c.lowrank = I("hyper_connection.low_rank");
     c.heads = I("attention.head_count"); c.kv_heads = I("attention.head_count_kv"); c.head_dim = I("attention.key_length"); c.rot = I("rope.dimension_count") / 2;
     c.ix_heads = I("attention.indexer.head_count"); c.ix_dim = I("attention.indexer.key_length"); c.ix_budget = I("attention.indexer.top_k");
     c.lin_k_heads = I("ssm.group_count"); c.lin_v_heads = I("ssm.time_step_rank"); c.lin_dim = I("ssm.state_size"); c.lin_conv = I("ssm.conv_kernel");
     c.experts = I("expert_count"); c.top_k = I("expert_used_count"); c.ff = I("expert_feed_forward_length");
-    c.ple_layer = I("ple.layers"); c.ngram = I("ple.ngram_size"); c.ngram_heads = I("ple.heads_per_ngram") * (c.ngram - 1); c.ple_dim = d.ngram.dim * c.ngram_heads;
+    c.ple_layer = (int)d.i("ple.layers"); c.ngram = I("ple.ngram_size"); c.ngram_heads = I("ple.heads_per_ngram") * (c.ngram - 1); c.ple_dim = d.ngram.dim * c.ngram_heads;
     c.ple_eos = d.i("ple.eos_token_id"); c.eps = (float)d.reals.at("attention.layer_norm_rms_epsilon"); c.rope_theta = d.reals.at("rope.freq_base");
     ple_mul_ = d.ints.at("ple.layer_multipliers"); ple_off_ = d.ints.at("ple.head_offsets"); ple_size_ = d.ints.at("ple.head_vocab_sizes");
     auto& rec = d.ints.at("attention.recurrent_layers"); auto& ratio = d.ints.at("attention.compress_ratios");
-    c.block = 0;
+    c.block = 0; if ((int)std::min(rec.size(), ratio.size()) < c.layers) throw std::runtime_error("unsupported model shape");
     for (int l = 0; l < c.layers; l++) { c.linear.push_back(rec[l] != 0); if (!rec[l]) c.block = (int)ratio[l]; }
-    if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32) throw std::runtime_error("unsupported model shape");
+    if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32 || c.heads % 2 || c.heads > 32 || c.ix_dim != 128 || c.ix_budget < 4 || c.lin_dim % 16 || c.lin_dim > 128 || c.dim % 16 || c.top_k > c.experts
+        || c.ngram < 2 || c.ngram > 8 || c.ple_layer < 0 || c.ple_layer >= c.layers || (int)ple_mul_.size() < c.ngram || (int)std::min(ple_off_.size(), ple_size_.size()) < c.ngram_heads) throw std::runtime_error("unsupported model shape");
+    for (int h = 0; h < c.ngram_heads; h++) if (ple_size_[h] < 1 || ple_off_[h] < 0 || uint64_t(ple_off_[h]) + uint64_t(ple_size_[h]) > d.ngram.rows) throw std::runtime_error("unsupported model shape");
 
     auto planes = [&](const std::string& n) {  // [channel][4] -> four planes
         const float* w = ws->vec(n); int ch = int(ws->vec_len(n) / 4); std::vector<float> p(size_t(ch) * 4);
@@ -33,7 +35,7 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
     };
     ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
     ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff};
-    open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
+    check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
     int nl = 0, na = 0; gates_.resize(c.linear.size());
     for (int l = 0; l < (int)c.linear.size(); l++) {
         Layer y{}; const std::string b = "blk." + std::to_string(l) + ".";
@@ -65,6 +67,22 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
         for (int p = 0; p < 1024; p++) { rope_lo_[(p * 2) * c.rot + i] = (float)std::cos(p * f); rope_lo_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * f); }
         for (int p = 0; p < 2048; p++) { rope_hi_[(p * 2) * c.rot + i] = (float)std::cos(p * 1024.0 * f); rope_hi_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * 1024.0 * f); }
     }
+}
+
+void Qwen4::check_shapes() const {
+    const auto& d = ws->dir; const int D = c.dim, S = c.streams, W = D * S, R = c.lowrank, conv = (2 * c.lin_k_heads + c.lin_v_heads) * c.lin_dim, val = c.lin_v_heads * c.lin_dim, H = c.heads * c.head_dim, G = c.kv_heads * c.head_dim, xd = c.ix_dim, hd = c.head_dim;
+    for (int l = 0; l < (int)c.linear.size(); l++) {
+        const std::string b = "blk." + std::to_string(l) + "."; const int F = d.rows(b + "ffn_up_shexp.weight");
+        d.check(b, {{"hc_attn_norm.weight", W}, {"hc_attn_down_inject.weight", R + S, W}, {"hc_attn_up.weight", W, R}, {"hc_ffn_norm.weight", W}, {"hc_ffn_down_inject.weight", R + S, W}, {"hc_ffn_up.weight", W, R},
+            {"ffn_gate_inp.weight", c.experts, D}, {"ffn_gate_shexp.weight", F, D}, {"ffn_up_shexp.weight", F, D}, {"ffn_down_shexp.weight", D, F}, {"ffn_gate_inp_shexp.weight", D}});
+        if (c.linear[l]) d.check(b, {{"attn_qkv_gate.weight", conv + val, D}, {"ssm_beta_alpha.weight", 2 * c.lin_v_heads, D}, {"ssm_out.weight", D, val}, {"ssm_a", c.lin_v_heads}, {"ssm_dt.bias", c.lin_v_heads}, {"ssm_norm.weight", c.lin_dim}, {"ssm_conv1d.weight", 4 * conv}});
+        else d.check(b, {{"attn_q.weight", 2 * H, D}, {"attn_k.weight", G, D}, {"attn_v.weight", G, D}, {"attn_output.weight", D, H}, {"indexer.q_proj.weight", c.ix_heads * xd, D}, {"indexer.k_proj.weight", xd, D},
+            {"attn_q_norm.weight", hd}, {"attn_k_norm.weight", hd}, {"indexer.q_norm.weight", xd}, {"indexer.k_norm.weight", xd}});
+        d.check_experts(l, D, c.ff);
+    }
+    d.check("", {{"output_hc_norm.weight", W}, {"output_hc_down.weight", R, W}, {"output_hc_up.weight", W, R}, {"output.weight", d.rows("output.weight"), D}});
+    d.check("blk." + std::to_string(c.ple_layer) + ".ple_", {{"key.weight", W, c.ple_dim}, {"value.weight", D, c.ple_dim}, {"conv1d.weight", 4 * W}, {"norm_key.weight", W}, {"norm_query.weight", W}, {"norm_conv.weight", W}});
+    d.check("blk." + std::to_string(c.layers) + ".nextn.", {{"eh_proj.weight", D, 2 * D}, {"enorm.weight", D}, {"hnorm.weight", W}, {"hc_head_norm.weight", W}, {"hc_head_down.weight", R, W}, {"hc_head_up.weight", W, R}});
 }
 
 uint64_t Qwen4::state_bytes() const {

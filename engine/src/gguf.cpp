@@ -44,12 +44,13 @@ GTypeInfo gtype_info(uint32_t t) {
 }
 
 namespace {
+constexpr uint64_t kMost = uint64_t(1) << 27;  // elements of a list, bytes of a text: more than any model has, so a damaged number does not take all memory
 // Sequential reader over a File, 1MB at a time.
 struct Reader {
     const File& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
     explicit Reader(const File& file) : f(file), size(file.size()) {}
     void bytes(void* dst, size_t n) {
-        if (pos + n > size) throw std::runtime_error("truncated GGUF header: " + f.path());
+        if (n > size - pos) throw std::runtime_error("truncated GGUF header: " + f.path());
         auto* d = static_cast<char*>(dst);
         while (n) {
             if (pos < base || pos >= base + buf.size()) {
@@ -62,12 +63,13 @@ struct Reader {
     template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
     std::string str() {
         auto n = get<uint64_t>();
-        if (n > size - pos) throw std::runtime_error("bad string length in GGUF header");
+        if (n > std::min(kMost, size - pos)) throw std::runtime_error("bad string length in GGUF header");
         std::string s(n, 0); bytes(s.data(), n); return s;
     }
 };
 
 bool is_float_type(uint32_t t) { return t == 6 || t == 12; }
+int64_t whole(double d) { return std::fabs(d) < 9e18 ? (int64_t)d : 0; }
 void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
     switch (t) {
         case 0: case 7: i = r.get<uint8_t>(); break;
@@ -76,10 +78,10 @@ void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
         case 3: i = r.get<int16_t>(); break;
         case 4: i = r.get<uint32_t>(); break;
         case 5: i = r.get<int32_t>(); break;
-        case 6: d = r.get<float>(); i = (int64_t)d; return;
+        case 6: d = r.get<float>(); i = whole(d); return;
         case 10: i = (int64_t)r.get<uint64_t>(); break;
         case 11: i = r.get<int64_t>(); break;
-        case 12: d = r.get<double>(); i = (int64_t)d; return;
+        case 12: d = r.get<double>(); i = whole(d); return;
         default: throw std::runtime_error("bad GGUF value type");
     }
     d = (double)i;
@@ -100,7 +102,7 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             if (t == 8) v.s = r.str();
             else if (t == 9) {
                 auto et = r.get<uint32_t>(); auto n = r.get<uint64_t>();
-                if (n > r.size) throw std::runtime_error("bad array length in GGUF header");
+                if (n > std::min(kMost, r.size)) throw std::runtime_error("bad array length in GGUF header");
                 for (uint64_t e = 0; e < n; e++) {
                     if (et == 8) { v.as.push_back(r.str()); continue; }
                     int64_t i; double d; read_scalar(r, et, i, d);
@@ -115,15 +117,17 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             auto nd = r.get<uint32_t>();
             if (nd == 0 || nd > 4) throw std::runtime_error("bad tensor rank in GGUF header");
             for (uint32_t d = 0; d < nd; d++) t.ne.push_back(r.get<uint64_t>());
-            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>();
+            t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>(); uint64_t weights = 1;  // each takes more than two bits
+            for (uint64_t n : t.ne) { if (!n || n > r.size * 4 / weights) throw std::runtime_error("bad dimensions of tensor " + t.name); weights *= n; }
+            if (t.ne[0] % gtype_info(t.type).block) throw std::runtime_error("bad dimensions of tensor " + t.name);
             ts.push_back(std::move(t));
         }
         uint64_t al = kv.count("general.alignment") ? (uint64_t)kv["general.alignment"].i : 32;
-        uint64_t base = align_up(r.pos, al);
+        if (!al || al > (1 << 20)) throw std::runtime_error("bad alignment in GGUF header");
+        const uint64_t base = align_up(r.pos, al), room = r.size - std::min(r.size, base);
         for (auto& t : ts) {
-            t.offset += base;
-            if (t.offset + t.bytes() > r.size) throw std::runtime_error("tensor " + t.name + " runs past the end of " + p);
-            tensors[t.name] = t;
+            if (t.offset > room || t.bytes() > room - t.offset) throw std::runtime_error("tensor " + t.name + " runs past the end of " + p);
+            t.offset += base; tensors[t.name] = t;
         }
     }
 }

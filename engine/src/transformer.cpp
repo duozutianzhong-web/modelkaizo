@@ -21,14 +21,14 @@ const std::vector<std::string>& Transformer::architectures() { static const auto
 
 Transformer::Transformer(const Options& o) : Model(o) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); const Kind& kind = kind_of(arch); name = d.text("name").empty() ? arch : d.text("name");
-    dim_ = (int)d.i("embedding_length"); layers_ = (int)d.i("layers"); heads_ = (int)d.i("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
+    dim_ = d.count("embedding_length"); layers_ = d.count("layers"); heads_ = d.count("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
     rot_ = (int)d.i("rope.dimension_count", hd_); eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu;
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
     embed_scale_ = kind.scale_embedding ? std::sqrt((float)dim_) : (float)d.r("embedding_scale", 1); residual_scale_ = (float)d.r("residual_scale", 1); logit_scale_ = 1 / (float)d.r("logit_scale", 1);
     attn_cap_ = (float)d.r("attn_logit_softcapping", 0); final_cap_ = (float)d.r("final_logit_softcapping", 0);
     attn_scale_ = (float)d.r("attention.scale", 0); if (attn_scale_ == 0) attn_scale_ = 1 / std::sqrt((float)hd_);
     if ((arch == "gemma2" && layers_ == 46) || (arch == "gemma3" && layers_ == 62)) attn_scale_ = 1 / std::sqrt(float(dim_ / heads_));  // the 27B sizes
-    if (dim_ % 16 || hd_ % 16 || hd_ > 1024 || latent_ % 16 || latent_ + rot_ > 1024 || (latent_ && rot_ % 16) || rot_ % 2 || rot_ > hd_) throw std::runtime_error("unsupported model shape");
+    if (dim_ % 16 || hd_ < 16 || hd_ % 16 || hd_ > 1024 || vd_ < 16 || vd_ % 16 || vd_ > 1024 || latent_ < 0 || latent_ % 16 || latent_ > 1024 - rot_ || rot_ < 0 || (latent_ && rot_ % 16) || rot_ % 2 || rot_ > hd_) throw std::runtime_error("unsupported model shape");
     if (kind.pattern) window_ = d.i("attention.sliding_window", arch == "gemma2" ? 4096 : 0);
 
     const double base = d.r("rope.freq_base", 10000), base_local = d.r("rope.freq_base_swa", arch == "gemma3" ? 10000 : base); const std::string scaling = d.text("rope.scaling.type");
@@ -43,13 +43,15 @@ Transformer::Transformer(const Options& o) : Model(o) {
         const double grow = 1 + 0.1 * std::log(k_yarn), all = 1 + lm * std::log(k_yarn); if (!lm) rope_mag_ = (float)grow; else if (arch != "deepseek2") rope_mag_ = float(grow / all);
         if (arch == "deepseek2") attn_scale_ *= float(lm ? all * all : grow * grow);
     }
+    if (!factor.empty() && (int)factor.size() < rot_ / 2) throw std::runtime_error("the model lacks some of its rotation factors");
     for (int i = 0; i < rot_ / 2; i++) { const double e = -2.0 * i / rot_; freq_.push_back(std::pow(base, e) / stretch / (factor.empty() ? 1 : factor[i])); freq_local_.push_back(std::pow(base_local, e) / (arch == "gemma2" ? stretch : 1));
         if (yarn) { const double keep = 1 - std::clamp((i - from) / std::max(0.001, to - from), 0.0, 1.0); freq_.back() *= keep + (1 - keep) / k_yarn; } }
 
     const auto& kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : d.ints.at("attention.head_count"); const auto pat = d.ints.find("attention.sliding_window_pattern");
+    if (kvh.empty() || (kvh.size() > 1 && (int)kvh.size() < layers_) || (pat != d.ints.end() && (pat->second.empty() || pat->second[0] < (pat->second.size() == 1) || (pat->second.size() > 1 && (int)pat->second.size() < layers_)))) throw std::runtime_error("unsupported model shape");
     for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
-        Layer y{}; y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]); y.key = y.value = latent_ ? latent_ + rot_ : hd_;
-        if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
+        Layer y{}; y.kv_heads = latent_ ? 1 : (int)std::clamp<int64_t>(kvh[kvh.size() > 1 ? l : 0], 0, heads_ + 1); if (!y.kv_heads || heads_ % y.kv_heads) throw std::runtime_error("unsupported model shape"); y.key = y.value = latent_ ? latent_ + rot_ : hd_;
+        if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second[l] != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
         record_ += uint64_t(y.kv_heads) * (y.key + (latent_ ? 0 : y.value)) * 2; L_.push_back(y);
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : total_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
@@ -68,17 +70,31 @@ Transformer::Transformer(const Options& o) : Model(o) {
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias");
             y.moe.sg = M("ffn_gate_shexp"); y.moe.su = M("ffn_up_shexp"); y.moe.sd = M("ffn_down_shexp"); y.moe.shared = y.moe.sd.data; y.moe.sgate = V("ffn_gate_inp_shexp.weight"); const auto sg = d.mats.find(b + "ffn_gate_inp_shexp.weight");
-            if (sg != d.mats.end()) { gates_.push_back(std::make_unique<std::vector<float>>(size_t(dim_) * kRows)); auto& g = *gates_.back(); decode_group(ws->mat(sg->first), 0, g.data()); y.moe.sgate = g.data(); } 
+            if (sg != d.mats.end()) { const QMat m = ws->mat(sg->first); gates_.push_back(std::make_unique<std::vector<float>>(size_t(m.nc) * kRows)); auto& g = *gates_.back(); decode_group(m, 0, g.data()); y.moe.sgate = g.data(); } 
             if (!y.moe.router.data) throw std::runtime_error("the model lacks an expert router"); }
-        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && y.k.data && y.v.data)) || !(y.experts || (y.up.data && y.down.data)) || heads_ % y.kv_heads) throw std::runtime_error("unsupported layer structure");
+        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && y.k.data && y.v.data)) || !(y.experts || (y.up.data && y.down.data))) throw std::runtime_error("unsupported layer structure");
     }
     out_norm_ = ws->vec("output_norm.weight"); head_ = ws->mat("output.weight");
-    if (const int ne = (int)d.i("expert_count", 0)) {
-        rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2;
+    if (std::any_of(L_.begin(), L_.end(), [](const Layer& y) { return y.experts; })) {
+        rule_ = {dim_, d.count("expert_count"), d.count("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2;
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
         if (gating > 2 || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
     if (d.r("attention.temperature_scale", 0) != 0) throw std::runtime_error("this model's attention temperature is not supported yet");
+    check_shapes();
+}
+
+void Transformer::check_shapes() const {
+    const auto& d = ws->dir; const int D = dim_, H = heads_, Q = H * hd_, E = rule_.experts;
+    for (int l = 0; l < layers_; l++) {
+        const Layer& y = L_[l]; const std::string b = "blk." + std::to_string(l) + "."; const int W = y.kv_heads * hd_, R = d.rows(b + "attn_q_a.weight"), U = d.rows(b + "ffn_up.weight"), S = d.rows(b + "ffn_up_shexp.weight");
+        d.check(b, {{"attn_q.weight", Q, D}, {"attn_k.weight", W, D}, {"attn_v.weight", W, D}, {"attn_qkv.weight", Q + 2 * W, D}, {"attn_output.weight", D, latent_ ? H * vd_ : Q}, {"attn_q_a.weight", R, D}, {"attn_q_b.weight", Q, R}, {"attn_kv_a_mqa.weight", y.key, D},
+            {"attn_k_b.weight", H * latent_, hd_ - rot_}, {"attn_v_b.weight", H * vd_, latent_}, {"attn_q_a_norm.weight", R}, {"attn_kv_a_norm.weight", latent_}, {"attn_q_norm.weight", y.full_norm ? Q : hd_}, {"attn_k_norm.weight", y.full_norm ? W : hd_},
+            {"attn_q.bias", Q}, {"attn_k.bias", W}, {"attn_v.bias", W}, {"attn_output.bias", D}, {"attn_qkv.bias", Q + 2 * W}, {"attn_norm.weight", D}, {"post_attention_norm.weight", D}, {"ffn_norm.weight", D}, {"post_ffw_norm.weight", D}});
+        if (!y.experts) { d.check(b, {{"ffn_gate.weight", U, D}, {"ffn_up.weight", U, D}, {"ffn_down.weight", D, y.gate.data ? U : U / 2}}); continue; }
+        d.check(b, {{"ffn_gate_inp.weight", E, D}, {"exp_probs_b.bias", E}, {"ffn_gate_shexp.weight", S, D}, {"ffn_up_shexp.weight", S, D}, {"ffn_down_shexp.weight", D, S}, {"ffn_gate_inp_shexp.weight", 1, D}}); d.check_experts(l, D, rule_.ff);
+    }
+    d.check("", {{"output_norm.weight", D}, {"output.weight", d.rows("output.weight"), D}}); if (rule_.top_k > E) throw std::runtime_error("unsupported model shape");
 }
 
 uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto& L : L_) n += uint64_t(ring(L)) * L.kv_heads * (L.key + (latent_ ? 0 : L.value)) * 2; return n; }
