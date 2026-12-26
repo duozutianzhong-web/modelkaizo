@@ -2,37 +2,38 @@
 
 namespace mk {
 
-ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin), part_(new Part[n < 1 ? 1 : n]) {
+ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin), part_(new Part[kSteps * (n_ + 1)]) {
     for (int t = 1; t < n_; t++) th_.emplace_back([this, t] { worker(t); });
 }
 ThreadPool::~ThreadPool() {
-    { std::lock_guard<std::mutex> l(m_); stop_ = true; epoch_.fetch_add(1); }
+    { std::lock_guard<std::mutex> l(m_); stop_ = true; gate_.fetch_add(kRegion); }
     cv_.notify_all();
     for (auto& t : th_) t.join();
 }
 void ThreadPool::dispatch(Raw fn, void* arg) {
     if (n_ == 1) { fn(arg, 0); return; }
     fn_ = fn; arg_ = arg;
-    left_.store(n_ - 1, std::memory_order_relaxed);
-    epoch_.fetch_add(1, std::memory_order_seq_cst);
+    gate_.store((gate_.load(std::memory_order_relaxed) / kRegion + 1) * kRegion, std::memory_order_seq_cst);
     if (sleeping_.load(std::memory_order_seq_cst)) { std::lock_guard<std::mutex> l(m_); cv_.notify_all(); }
     fn(arg, 0);
-    wait_until([&] { return !left_.load(std::memory_order_acquire); });
+    gate_.fetch_or(kClosed, std::memory_order_acq_rel);
+    wait_until([&] { return gate_.load(std::memory_order_acquire) % kClosed == 0; });
 }
 void ThreadPool::worker(int t) {
-    uint32_t seen = 0;
+    uint64_t seen = 0, g;
     for (;;) {
-        for (int i = 0; epoch_.load(std::memory_order_acquire) == seen; i++) {
+        for (int i = 0; (g = gate_.load(std::memory_order_acquire)) / kRegion == seen; i++) {
             if (i < spin_) { MK_PAUSE(); continue; }
             std::unique_lock<std::mutex> l(m_);
             sleeping_.fetch_add(1, std::memory_order_seq_cst);
-            cv_.wait(l, [&] { return epoch_.load(std::memory_order_seq_cst) != seen; });
+            cv_.wait(l, [&] { return gate_.load(std::memory_order_seq_cst) / kRegion != seen; });
             sleeping_.fetch_sub(1);
         }
-        seen++;
         if (stop_) return;
+        while (!(g & kClosed) && !gate_.compare_exchange_weak(g, g + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {}
+        seen = g / kRegion; if (g & kClosed) continue;
         fn_(arg_, t);
-        left_.fetch_sub(1, std::memory_order_acq_rel);
+        gate_.fetch_sub(1, std::memory_order_release);
     }
 }
 
