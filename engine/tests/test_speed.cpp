@@ -61,9 +61,9 @@ int main() {
     }
     if (all.empty()) { std::printf("no AVX2 here\n"); return 0; }
     const std::vector<uint8_t> bytes(size_t(nr) * nc, 3); const uint8_t* volatile at = bytes.data(); volatile int sink = 0; double base = 1e30;
-    // What a product takes at most, for each input: a layout has to be unpacked once for all of them, X2 with a slow lookup.
+    // What a product takes at most, for each input: a layout has to be unpacked once for all of them.
     const auto allowed = [](const Kind& k, int n) {
-        const Fmt f = k.m.fmt; const double once = f == Fmt::X2 ? 23 : f == Fmt::BF ? 12 : f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 ? 7 : 2, each = f == Fmt::BF ? 3 : 2.2;
+        const Fmt f = k.m.fmt; const double once = f == Fmt::BF ? 12 : f == Fmt::X2 || f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 ? 7 : 2, each = f == Fmt::BF ? 3 : 2.2;
         return (once + each * n) / n * (std::strcmp(k.K->name, "avx512") ? 2 : 1.5) * (n > 4 ? 1.3 : 1);
     };
     const double start = now(); bool good = false;
