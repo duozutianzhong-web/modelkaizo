@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
 
 namespace mk {
 namespace {
@@ -243,7 +242,7 @@ void Transformer::save(State& base, const std::string& path) {
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len; s.last_saves[0] = s.last_saves[1]; s.last_saves[1] = len;
     std::vector<int64_t> h{(int64_t)kMagic, (int64_t)ws->file().size(), slots, (int64_t)record_, len, (int64_t)s.meta.size()};
     File f; f.create(path + ".tmp"); uint64_t at = 0; auto put = [&](const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; };
-    put(h.data(), h.size() * 8); put(s.tokens.data(), s.tokens.size() * 4); put(s.meta.data(), s.meta.size() * 4); put(h.data(), 8); f.sync(); f.close(); std::filesystem::rename(fs_path(path + ".tmp"), fs_path(path));
+    put(h.data(), h.size() * 8); put(s.tokens.data(), s.tokens.size() * 4); put(s.meta.data(), s.meta.size() * 4); put(h.data(), 8); f.sync(); f.close(); replace_file(path + ".tmp", path);
 }
 void Transformer::load(State& base, const std::string& path) {
     auto& s = static_cast<TransformerState&>(base); File f; f.open(path); int64_t h[6]; if (f.size() < sizeof h) throw std::runtime_error("saved conversation is damaged");

@@ -80,7 +80,7 @@ std::string ChatEngine::path(const std::string& id) const {
 void ChatEngine::write_file(const std::string& file, const std::string& data) const {
     std::lock_guard<std::mutex> l(files_);
     { std::ofstream f(fs_path(file + ".tmp"), std::ios::binary); f << data; f.flush(); if (!f) throw std::runtime_error("cannot write " + file); }
-    fs::rename(fs_path(file + ".tmp"), fs_path(file));
+    replace_file(file + ".tmp", file);
 }
 Json ChatEngine::read(const std::string& id) const {
     std::stringstream s; { std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(path(id) + "/chat.json"), std::ios::binary); if (!f) throw std::runtime_error("no such conversation"); s << f.rdbuf(); }
@@ -224,7 +224,7 @@ void ChatEngine::begin(const std::vector<int>& known) {
             for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (utf8(e.path().filename()).rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * 30)) fs::remove_all(e.path(), ec);  // of older versions
             fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory"); doing_.reading((int64_t)known.size());
             for (size_t i = 0; i < known.size();) { const int k = (int)std::min(known.size() - i, (size_t)m_.opt.max_batch); m_.forward(*s, &known[i], k, lg.data(), 0); i += k; }
-            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/new"); s.reset(); fs::rename(fs_path(f + "/new"), fs_path(f + "/state"));
+            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/new"); s.reset(); replace_file(f + "/new", f + "/state");
         }
         if (p.empty()) return;
         for (auto& x : files) if (fs::exists(fs_path(f + x))) copy_with_gaps(f + x, p + x);
