@@ -86,8 +86,11 @@ int main(int argc, char** argv) try {
     if (cmd == "record" && a.size() > 7) {  // MODEL TEXT FOLDER PASSAGES SECONDS NAME...: goes on where it was stopped
         record(a[2], a[3], a[4], {a.begin() + 7, a.end()}, std::atoi(a[5].c_str()), std::atof(a[6].c_str()), 9.5); return 0;
     }
-    if (cmd == "make" && a.size() > 8) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT KINDS LAYER...: goes on where it was stopped
-        ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]); for (size_t i = 8; i < a.size(); i++) { make_layer(o, t, a[4], std::atoi(a[5].c_str()), a[6], std::atoi(a[i].c_str()), kinds_of(a[7]), pool); o.clear(); }
+    if (cmd == "make" && a.size() > 8) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT KINDS LAYER...: goes on where it was stopped; KINDS 334+3: see make_down
+        const Kinds kinds = kinds_of(a[7].substr(0, 3)); const bool extra = a[7].size() > 3; if (extra && (a[7].size() != 5 || a[7][3] != '+' || a[7][4] < '2' || a[7][4] >= a[7][2])) throw std::runtime_error("after + stands one digit, smaller than that of down");
+        ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]); for (size_t i = 8; i < a.size(); i++) {
+            const int l = std::atoi(a[i].c_str()), passages = std::atoi(a[5].c_str()); make_layer(o, t, a[4], passages, a[6], l, kinds, pool); if (extra) make_down(o, t, a[4], passages, a[6], l, kinds, kFmts[a[7][4] - '2'], pool); o.clear();
+        }
         return 0;
     }
     if (cmd == "judge" && a.size() > 10) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST PASSAGES OUT KINDS LAYER...
