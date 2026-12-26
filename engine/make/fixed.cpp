@@ -69,10 +69,10 @@ Distance distance(Original& from, const Today& today, const std::string& moments
     File f; f.open(folder + "/" + name + ".groups"); GroupHead h; f.read_at(&h, sizeof h, 0); std::vector<uint8_t> g(h.bytes); f.read_at(g.data(), g.size(), sizeof h); const Fmt k = Fmt(h.fmt); const int rows = int(h.rows), nc = int(h.nc);
     if (const GroupHead want = group_head(name, -1, k, rows, nc, g); std::memcmp(&h, &want, sizeof h)) throw std::runtime_error("damaged: " + name);
     Gathered t = gathered(moments, name); for (size_t i = 0; i < t.seen.size(); i++) t.seen[i] += t.held[i];
-    double all = 0, d[2] = {}; const size_t row = g.size() / rows;
+    double all = 0, d[2] = {}; const size_t group = qmat_bytes(k, kRows, nc);
     for (int r = 0; r < rows; r += kSlice) {
         const int n = std::min(kSlice, rows - r); const Mat w = from.rows(name, r, n); all += output_size(w.data(), n, nc, t.seen, pool);
-        for (int s = 0; s < 2; s++) { Mat y = s ? decode(k, ring_table(k), {g.begin() + std::ptrdiff_t(row * r), g.begin() + std::ptrdiff_t(row * (r + n))}, n, nc) : today.rows(name, r, n); for (size_t i = 0; i < y.size(); i++) y[i] -= w[i]; d[s] += output_size(y.data(), n, nc, t.seen, pool); }
+        for (int s = 0; s < 2; s++) { Mat y = s ? decode(k, ring_table(k), {g.begin() + std::ptrdiff_t(group * (r / kRows)), g.begin() + std::ptrdiff_t(group * ((r + n + kRows - 1) / kRows))}, n, nc) : today.rows(name, r, n); for (size_t i = 0; i < y.size(); i++) y[i] -= w[i]; d[s] += output_size(y.data(), n, nc, t.seen, pool); }
     }
     return {d[0] / all, d[1] / all, today.dir.mats.at(name).bytes, h.bytes, k};
 }
