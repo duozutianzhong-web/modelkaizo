@@ -30,6 +30,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     attn_scale_ = (float)d.r("attention.scale", 0); if (attn_scale_ == 0) attn_scale_ = 1 / std::sqrt((float)hd_);
     if ((arch == "gemma2" && layers_ == 46) || (arch == "gemma3" && layers_ == 62)) attn_scale_ = 1 / std::sqrt(float(dim_ / heads_));  // the 27B sizes
     if (dim_ % 16 || hd_ % 16 || hd_ > 1024 || latent_ % 16 || latent_ + rot_ > 1024 || (latent_ && rot_ % 16) || rot_ % 2 || rot_ > hd_) throw std::runtime_error("unsupported model shape");
+    if (temper_ = (float)d.r("attention.temperature_scale", 0); temper_ != 0) temper_len_ = d.i("rope.scaling.original_context_length", trained);
     if (kind.pattern) window_ = d.i("attention.sliding_window", arch == "gemma2" ? 4096 : 0);
 
     const double base = d.r("rope.freq_base", 10000), base_local = d.r("rope.freq_base_swa", arch == "gemma3" ? 10000 : base); const std::string scaling = d.text("rope.scaling.type");
@@ -38,7 +39,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     if (d.vecs.count(longer)) { factor = ws->read_vec(capacity_ > d.i("rope.scaling.original_context_length", 0) ? longer : "rope_factors_short.weight"); rope_mag_ = (float)d.r("rope.scaling.attn_factor", 1); }
     double from = 0, to = 0, k_yarn = 0; const bool yarn = scaling == "yarn" && d.r("rope.scaling.factor", 1) > 1;
     if (yarn) {  // slow rotations are stretched to the longer context, fast ones kept, with a ramp in between
-        k_yarn = d.r("rope.scaling.factor", 1); const double old = (double)d.i("rope.scaling.original_context_length", d.i("context_length")), lm = d.r("rope.scaling.yarn_log_multiplier", 0);
+        k_yarn = d.r("rope.scaling.factor", 1); const double old = (double)d.i("rope.scaling.original_context_length", d.i("context_length")), lm = d.r("rope.scaling.yarn_log_multiplier", 0) * (arch == "deepseek2" ? 1 : 0.1);
         auto corner = [&](double turns) { return rot_ * std::log(old / (turns * 2 * 3.14159265358979323846)) / (2 * std::log(base)); };
         from = std::max(0.0, std::floor(corner(d.r("rope.scaling.yarn_beta_fast", 32)))); to = std::min(rot_ - 1.0, std::ceil(corner(d.r("rope.scaling.yarn_beta_slow", 1))));
         const double grow = 1 + 0.1 * std::log(k_yarn), all = 1 + lm * std::log(k_yarn); if (!lm) rope_mag_ = (float)grow; else if (arch != "deepseek2") rope_mag_ = float(grow / all);
@@ -79,7 +80,6 @@ Transformer::Transformer(const Options& o) : Model(o) {
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
         if (gating > 2 || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
-    if (d.r("attention.temperature_scale", 0) != 0) throw std::runtime_error("this model's attention temperature is not supported yet");
 }
 
 uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto& L : L_) n += uint64_t(ring(L)) * L.kv_heads * (L.key + (latent_ ? 0 : L.value)) * 2; return n; }
@@ -93,6 +93,7 @@ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
     return s;
 }
 
+float Transformer::sharpness(int64_t pos) const { return temper_ == 0 ? attn_scale_ : attn_scale_ * float(1 + temper_ * std::log(1.0 + double(pos / temper_len_))); }
 void Transformer::rotate(float* x, const float* cs, const float* sn) const {
     const int h = rot_ / 2;
     if (pairs_) for (int i = 0; i < h; i++) { const float a = x[2 * i], b = x[2 * i + 1]; x[2 * i] = a * cs[i] - b * sn[i]; x[2 * i + 1] = a * sn[i] + b * cs[i]; }
@@ -120,7 +121,7 @@ void Transformer::attention(TransformerState& s, int il, int64_t P, const float*
             if (L.rotate) rotate(p, cs, sn);
             if (w && norm_last_) K.rms_norm(p, w, hd, eps_, p);
         };
-        for (int h = 0; h < H; h++) { float* p = qt + h * hd; turn(p, L.qn); for (int i = 0; i < hd; i++) p[i] *= attn_scale_; }
+        const float sharp = sharpness(P + t); for (int h = 0; h < H; h++) { float* p = qt + h * hd; turn(p, L.qn); for (int i = 0; i < hd; i++) p[i] *= sharp; }
         const int64_t slot = (P + t) % ring;
         for (int g = 0; g < G; g++) {
             float* p = kt + g * hd; turn(p, L.kn);
@@ -144,7 +145,7 @@ void Transformer::latent_attention(TransformerState& s, int il, int64_t P, const
     mm(L.kva, x, dim_, n, k, L.kva.nr); mm_heads(L.kup, H, q, size_t(H) * hd_, hd_, n, z, size_t(H) * W, W);
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
         const float* cs = &angles_[(size_t(P - s.len()) + t) * 2 * half]; float* kt = k + size_t(t) * L.kva.nr; K.rms_norm(kt, L.kvan, C, eps_, kt); if (rot_) rotate(kt + C, cs, cs + half); K.to_half(kt, kr + ((P + t) % ring) * W, W);
-        for (int h = 0; h < H; h++) { float* p = z + (size_t(t) * H + h) * W; if (rot_) { std::memcpy(p + C, q + (size_t(t) * H + h) * hd_ + plain, rot_ * 4); rotate(p + C, cs, cs + half); } for (int i = 0; i < W; i++) p[i] *= attn_scale_; }
+        const float sharp = sharpness(P + t); for (int h = 0; h < H; h++) { float* p = z + (size_t(t) * H + h) * W; if (rot_) { std::memcpy(p + C, q + (size_t(t) * H + h) * hd_ + plain, rot_ * 4); rotate(p + C, cs, cs + half); } for (int i = 0; i < W; i++) p[i] *= sharp; }
     } });
     look(s, il, P, z, n, o); mm_heads(L.vup, H, o, size_t(H) * W, W, n, q, size_t(H) * vd_, vd_); mm(L.o, q, size_t(H) * vd_, n, y, dim_);
 }

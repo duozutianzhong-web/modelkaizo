@@ -26,8 +26,8 @@ bool literal(const std::string& s, size_t p, std::string& out) {
         else if (s[p] == '"' || s[p] == '\'') {
             const char q = s[p++]; for (; p < s.size() && s[p] != q; p++) { if (s[p] != '\\' || p + 1 >= s.size()) { out += s[p]; continue; } const char c = s[++p]; out += c == 'n' ? '\n' : c == 't' ? '\t' : c; }
             if (p++ >= s.size()) return false;
-        } else if (s.compare(p, 5, "today") == 0) { out += today("%Y-%m-%d"); p += 5; }
-        else if (s.compare(p, 9, "yesterday") == 0) { out += today("%Y-%m-%d", -86400); p += 9; }
+        } else if (s.compare(p, 5, "today") == 0) { out += today("%Y-%m-%d"); p += s.compare(p, 10, "today_date") ? 5 : 10; }
+        else if (s.compare(p, 9, "yesterday") == 0) { out += today("%Y-%m-%d", -86400); p += s.compare(p, 14, "yesterday_date") ? 9 : 14; }
         else return false;
         skip(); if (p < s.size() && s[p] == '+') p++; else return p < s.size() && (s[p] == '-' || s[p] == '%');
     }

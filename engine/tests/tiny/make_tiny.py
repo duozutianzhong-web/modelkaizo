@@ -68,6 +68,8 @@ if arch.startswith('gemma') and arch!='gemma': u('attention.sliding_window',32)
 if arch=='gemma2': f('attn_logit_softcapping',50.0); f('final_logit_softcapping',30.0)
 if arch=='phi3':
     u('rope.scaling.original_context_length',2048); f('rope.scaling.attn_factor',1.19); w.add_tensor('rope_factors_long.weight',np.linspace(1,9,HD//2).astype(np.float32)); w.add_tensor('rope_factors_short.weight',np.linspace(1,2,HD//2).astype(np.float32))
+if arch=='mistral3':  # the attention gets sharper with every 32 tokens
+    w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',16.0); u('rope.scaling.original_context_length',32); f('rope.scaling.yarn_log_multiplier',1.0); f('attention.temperature_scale',0.1)
 import os
 if os.environ.get('YARN'):
     w.add_string(f'{A}.rope.scaling.type','yarn'); f('rope.scaling.factor',8.0); u('rope.scaling.original_context_length',512)
