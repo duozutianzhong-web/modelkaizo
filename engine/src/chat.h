@@ -25,6 +25,7 @@ namespace mk {
 
 class ChatEngine {
 public:
+    static const std::vector<Function> kFunctions; static const char* const kUse;  // what the model can do to search the web, and when it is to
     ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch());
 
     Json list() const;

@@ -109,7 +109,7 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
         around("<|im_start|>", "\n", "<|im_end|>\n"); f.thinking = LEVELS; f.think_on = f.thought_a = "<think>"; f.think_off = "<think></think>"; f.thought_b = "</think>"; f.trim = false; f.cut = true;
         f.opening[0] = f.opening[1] = "%e"; for (const char* e : {"off", "low", "high", "xhigh"}) f.efforts.push_back(std::string("Reasoning effort is set to ") + e + ".");
         // Its own encoder writes the effort and the functions in a message before what is told: apart = 1, list_at = AFTER.
-        // When to search was measured with everything in one message.
+        // When to search was measured with everything in one message: see tests/search_layouts.cpp.
         tagged_calls(); f.list_at = BEFORE; f.item = "%j\n"; f.result_a = "<|im_start|>tool\n"; f.result_b = "\n<|im_end|>\n";
         f.list_a = kTools + "\n";
         f.list_b = "</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>";
