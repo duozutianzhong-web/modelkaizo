@@ -153,7 +153,7 @@ int main(int argc, char** argv) try {
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
         }
-        { Options q = o; q.context = 1024; check_privacy(*open_model(q).release(), dir, ids, a.f("people", 0) != 0, check); }  // its threads stay until the end
+        { Options q = o; q.context = 1024; q.max_batch = 256; check_privacy(*open_model(q).release(), dir, ids, a.f("people", 0) != 0, check); }  // its threads stay until the end
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }
     if (cmd == "bench" && a.pos.empty() && a.s("ids").empty()) { bench_pc(a.s("dir", "."), uint64_t(std::clamp(a.f("size", 4), 0.1, 4.0) * 1e9)); return 0; }  // [--dir FOLDER] [--size GB]: the same without a model, in about a minute
