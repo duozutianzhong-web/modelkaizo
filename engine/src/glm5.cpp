@@ -106,7 +106,7 @@ void Glm5::linear(Glm5State& st, const Layer& L, int64_t P, const float* x, int 
       s.held = keep; }
 
     const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup, per = size_t(3 * all + 3 * n + 5 * kGroup) * d + n; float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
-    pool.run([&](int th) {
+    pool.share([&](int th) {
         float *kb = tb + per * th, *eb = kb + size_t(all) * d, *db = eb + size_t(all) * d, *qb = db + size_t(all) * d, *vb = qb + size_t(n) * d, *ob = vb + size_t(n) * d, *tmp = ob + size_t(n) * d, *be = tmp + size_t(5) * kGroup * d;
         for (int h; (h = next.fetch_add(1)) < H;) {
             float* old[3]; const size_t ho = h * two * d; old[0] = s.k.as<float>() + ho; old[1] = s.decay.as<float>() + ho; old[2] = s.delta.as<float>() + ho; float* rows[3] = {kb, eb, db};
@@ -220,7 +220,7 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + a * W, *z = y + size_t(a) * D, *f = x + size_t(a) * D;
-            if (!L.up.data && foresee(l, n)) { split(L.ffn_mix, res, m, f, jo); norm(f, L.ffn_norm, m); expect(L.rule, L.moe, l, f, m); lap(time.moe); }
+            if (!L.up.data && foresee(l, n)) { split(L.ffn_mix, res, m, f, jo); norm(f, L.ffn_norm, m); expect(L.rule, L.moe, l, f, m)(); lap(time.moe); }
             split(L.attn_mix, res, m, cur, jc); norm(cur, L.attn_norm, m); lap(time.mix);
             if (linear_[l]) { linear(s, L, s.len() + a, cur, m, z); lap(time.linear); } else { attention(s, L, P + a, cur, m, z); lap(time.attn); }
             join(res, z, jc, m); split(L.ffn_mix, res, m, f, jo + size_t(a) * 20); norm(f, L.ffn_norm, m); lap(time.mix);

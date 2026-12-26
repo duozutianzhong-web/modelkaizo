@@ -60,15 +60,18 @@ private:
         MoeLayer moe;
     };
     enum { S_RES = S_BLOCK_FIRST, S_XN, S_LO, S_GATE, S_CUR, S_INJ, S_Y, S_QKVZ, S_BA, S_QKV, S_K, S_QH, S_V, S_DELTA, S_OUT, S_LIN, S_ATTN_Q, S_ATTN_QH, S_ATTN_K, S_ATTN_V, S_IXQ, S_IXK,
-           S_PLE, S_PK, S_PV, S_PQ, S_PG, S_PN, S_X, S_BINJ, S_AIN, S_ARES };
-    void mix(const Mix& m, const float* res, int n, float* cur, float* inject, std::vector<float>* usual = nullptr);
-    void mix_guess(int layer, const float* res, int n, float* cur);
-    void add_streams(float* res, const float* y, const float* inject, int n);
+           S_PLE, S_PK, S_PV, S_PQ, S_PG, S_PN, S_X, S_BINJ, S_AIN, S_ARES, S_QLO };
+    struct Sum { const float *y, *inject; };  // a layer's result and how much of it each stream takes up
+    void take_up(float* res, const Sum& add, int i) const { if (add.y) K.add_scaled(res + size_t(i) * c.dim, add.y + size_t(i / c.streams) * c.dim, add.inject[i], c.dim); }  // i: token * streams + stream
+    void add_streams(float* res, const Sum& add, int n);
+    void mix(const Mix& m, float* res, int n, float* cur, float* inject, std::vector<float>* usual = nullptr, const Sum& add = {}, const std::function<void()>& own = [] {});
+    void mix_guess(int layer, float* res, int n, float* cur, const Sum& add);
     void linear(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
     void attention(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
-    void remember(Qwen4State& s, int il, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh);
+    template <class Each, class... More> void remember(Qwen4State& s, int il, int64_t P, const float* x, int n, const int8_t** at, std::vector<int8_t*>& fresh, int extra, const Each& each, const More&... more);
+    void remember(Qwen4State& s, int il, int64_t P, const float* x, int n, const int8_t** at, std::vector<int8_t*>& fresh);
     Look looker(const float* qh, float* o) const;
-    void index_queries(const float* iq, const Layer& L, int64_t P, int n, std::vector<int8_t>& qi, std::vector<float>& qs);
+    void index_query(const float* iq, const Layer& L, int64_t pos, int8_t* qi, float* qs) const;  // iq, qi: [head][dim], qs: [head]
     void place(float* key, int64_t block) const override;
     void settle_all(State& s) override;
     void query(const Layer& L, int64_t pos, const float* q, float* qh) const;
