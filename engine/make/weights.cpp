@@ -13,15 +13,6 @@
 using namespace mk;
 
 namespace {
-struct Today { File f; PackDir dir; explicit Today(const std::string& path) { f.open(path); dir = read_pack_dir(f); }
-    std::vector<float> rows(const std::string& name, int first, int n, int expert = 0) {  // as the engine reads them
-        const PackMat* m = nullptr; uint64_t off = 0; for (int k = 0; k < 3; k++) if (name.find(kExpertParts[k]) != std::string::npos) { const auto& e = dir.experts.at(std::atoi(name.c_str() + 4)); m = &e.part[k]; off = e.off + dir.expert_size(std::atoi(name.c_str() + 4)) * expert + m->off; }
-        if (!m) { m = &dir.mats.at(name); off = m->off; }
-        const size_t st = group_layout(m->fmt, m->nc).stride; std::vector<uint8_t> b(st); QMat q; q.fmt = m->fmt; q.lut = m->lut; q.nr = kRows; q.nc = m->nc; q.data = b.data(); std::vector<float> g(size_t(kRows) * m->nc), w;
-        for (int r = first / kRows * kRows; r < first + n; r += kRows) { f.read_at(b.data(), st, off + uint64_t(r / kRows) * st); decode_group(q, 0, g.data()); for (int i = 0; i < kRows; i++) if (r + i >= first && r + i < first + n) w.insert(w.end(), &g[size_t(i) * m->nc], &g[size_t(i) * m->nc] + m->nc); }
-        return w;
-    }
-};
 constexpr Fmt kFmts[3] = {Fmt::R2, Fmt::R3, Fmt::R4};
 
 // How far the outputs of matrices are from the original's, squared and relative, today's file against ours, on text that the search has not seen.
@@ -103,8 +94,8 @@ int main(int argc, char** argv) try {
     if (cmd == "record" && a.size() > 7) {  // MODEL TEXT FOLDER PASSAGES SECONDS NAME...: goes on where it was stopped
         record(a[2], a[3], a[4], {a.begin() + 7, a.end()}, std::atoi(a[5].c_str()), std::atof(a[6].c_str()), 9.5); return 0;
     }
-    if (cmd == "make" && a.size() > 6) {  // FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT LAYER...: goes on where it was stopped
-        ThreadPool pool(physical_cores()); Original o(a[2]); for (size_t i = 6; i < a.size(); i++) { make_layer(o, a[3], std::atoi(a[4].c_str()), a[5], std::atoi(a[i].c_str()), pool); o.clear(); }
+    if (cmd == "make" && a.size() > 7) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT LAYER...: goes on where it was stopped
+        ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]); for (size_t i = 7; i < a.size(); i++) { make_layer(o, t, a[4], std::atoi(a[5].c_str()), a[6], std::atoi(a[i].c_str()), pool); o.clear(); }
         return 0;
     }
     if (cmd == "judge" && a.size() > 9) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST PASSAGES OUT LAYER...
