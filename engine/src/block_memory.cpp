@@ -66,17 +66,16 @@ void BlockModel::index_put(BlockState::Attn& a, int slot, const BlockRecord& r, 
 }
 // Recomputes everything derived from the block records: after loading, or after positions have moved.
 void BlockModel::rebuild_index(BlockState& s) {
-    for (int l = 0; l < (int)s.attn.size(); l++) {
-        auto& a = s.attn[l]; const int64_t done = s.mem_len / 4;
-        int high = 0; for (int v = 0; v < s.high; v++) if (s.pos[v] >= 0 && s.pos[v] < done) high = v + 1; else a.index_scale.as<float>()[v] = 0;  // slots after the last complete block may never have been written
-        for (int at = 0; at < high; at += 4096) {
-            const int n = std::min(4096, high - at); std::vector<BlockRecord> r(n); s.kv->get_records(l, at, r.data(), n);
-            pool.split((n + 15) / 16, [&](int g0, int g1) { for (int i = g0 * 16; i < std::min(n, g1 * 16); i++) {
-                const int slot = at + i, p = s.pos[slot];
-                if (p < 0 || p >= done) { a.index_scale.as<float>()[slot] = 0; continue; }
-                std::memcpy(a.scale.as<uint16_t>() + size_t(slot) * 16, r[i].scale, 32); index_put(a, slot, r[i], p);
-            } });
-        }
+    const int64_t done = s.mem_len / 4; const int layers = (int)s.attn.size(); std::vector<int32_t> slot;  // of the complete blocks, by place on disk
+    for (int v = 0; v < s.high; v++)
+        if (s.pos[v] >= 0 && s.pos[v] < done) { const size_t p = s.kv->place(v); if (slot.size() <= p) slot.resize(p + 1, -1); slot[p] = v; }
+        else for (auto& a : s.attn) a.index_scale.as<float>()[v] = 0;
+    constexpr int size = KvStore::kExtent, most = 16; const int extents = int((slot.size() + size - 1) / size); std::vector<BlockRecord> r(size_t(std::min(most, extents)) * layers * size); slot.resize(size_t(extents) * size, -1);
+    for (int from = 0; from < extents; from += most) {
+        const int n = std::min(most, extents - from); s.kv->get_extents(from, n, r.data());
+        pool.dynamic(n * layers, 1, [&](int x, int e) { for (; x < e; x++) for (int i = 0; i < size; i++) if (const int v = slot[size_t(from + x / layers) * size + i]; v >= 0) {
+            auto& a = s.attn[x % layers]; const BlockRecord& b = r[size_t(x) * size + i]; std::memcpy(a.scale.as<uint16_t>() + size_t(v) * 16, b.scale, 32); index_put(a, v, b, s.pos[v]);
+        } });
     }
 }
 // Frees at least `blocks` slots by dropping the blocks recent tokens looked at least, not the oldest ones.
@@ -87,7 +86,7 @@ void BlockModel::make_room(BlockState& s, int blocks) {
     if (last - first < want) throw std::runtime_error("the attention memory is too small for this much input at once");
     std::vector<int32_t> cand(s.slots.begin() + first, s.slots.begin() + last);
     std::nth_element(cand.begin(), cand.begin() + want - 1, cand.end(), [&](int a, int b) { return s.use[a] != s.use[b] ? s.use[a] < s.use[b] : s.pos[a] < s.pos[b]; });
-    if (s.before_eviction) s.before_eviction();
+    std::vector<int> moved(cand.begin(), cand.begin() + want); std::sort(moved.begin(), moved.end()); if (const int64_t n = s.kv->move(moved, s.len()); n && s.before_eviction) s.before_eviction(n);
     std::vector<int32_t> gone;
     for (int i = 0; i < want; i++) { const int v = cand[i]; gone.push_back(s.origin[v]); s.pos[v] = -1; s.use[v] = 0; s.free_slots.push_back(v); for (int l = 0; l < (int)s.attn.size(); l++) { s.kv->discard(l, v); s.attn[l].index_scale.as<float>()[v] = 0; } }
     std::sort(gone.begin(), gone.end()); s.evicted.insert(s.evicted.end(), gone.begin(), gone.end());
@@ -214,28 +213,29 @@ void BlockModel::look(int t, const std::vector<Seen>& z, const Look& f, float* p
     if (reading) reading->finish_reads();
 }
 
-void BlockModel::save_slots(Out& o, const BlockState& s) const {
-    o.vec(s.tokens); o.one(s.mem_len); o.vec(s.slots); o.vec(s.evicted); o.one(s.high); o.vec(s.meta);
+void BlockModel::save_slots(StateOut& o, const BlockState& s) const {
+    o.vec(s.tokens); o.one(s.mem_len); o.vec(s.slots); o.vec(s.evicted); o.one(s.high);
     std::vector<int32_t> org; std::vector<float> use; for (int v : s.slots) { org.push_back(s.origin[v]); use.push_back(s.use[v]); }
-    o.vec(org); o.vec(use);
+    o.vec(org); o.vec(use); s.kv->save_places(o);
 }
-void BlockModel::load_slots(In& i, BlockState& s) const {
-    i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>(); i.vec(s.meta);
+void BlockModel::load_slots(StateIn& i, BlockState& s) const {
+    i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>();
     if (s.high > (int)s.pos.size()) throw std::runtime_error("the conversation needs a larger context setting");
-    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use); const size_t n = s.slots.size(); const int last = n ? *std::max_element(s.slots.begin(), s.slots.end()) : -1;
+    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use); s.kv->load_places(i); const size_t n = s.slots.size(); const int last = n ? *std::max_element(s.slots.begin(), s.slots.end()) : -1;
+    const int far = n ? *std::max_element(s.slots.begin(), s.slots.end(), [&](int a, int b) { return s.kv->place(a) < s.kv->place(b); }) : 0;  // the one that lies last in the file
     bool ok = s.mem_len >= 0 && (int64_t)n == (s.mem_len + 3) / 4 && org.size() == n && use.size() == n && last < s.high && (!n || *std::min_element(s.slots.begin(), s.slots.end()) >= 0);
     for (size_t b = 0; ok && b < n; b++) { const int v = s.slots[b]; s.pos[v] = (int)b; s.origin[v] = org[b]; s.use[v] = use[b]; ok = use[b] >= 0; }
-    if (!ok || !s.sound() || (n && !s.kv->holds((int)s.attn.size() - 1, last))) throw std::runtime_error("saved conversation is damaged");
+    if (!ok || !s.sound() || (n && !s.kv->holds((int)s.attn.size() - 1, far))) throw std::runtime_error("saved conversation is damaged");
     s.free_slots.clear(); for (int v = (int)s.pos.size() - 1; v >= 0; v--) if (s.pos[v] < 0) s.free_slots.push_back(v);
 }
 // The unfinished block of a layer, if there is one. Finished ones are on disk already.
-void BlockModel::save_tail(Out& o, BlockState& s, int al) const {
-    auto& a = s.attn[al]; o.one(-1.0f); const int tail = int(s.mem_len & 3); if (!tail) return;
+void BlockModel::save_tail(StateOut& o, BlockState& s, int al) const {
+    auto& a = s.attn[al]; const int tail = int(s.mem_len & 3); if (!tail) return;
     const int v = s.slots.back(); s.kv->write(al, v); o.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
     for (int j = 0; j < tail; j++) o.raw(&a.raw[size_t((s.mem_len - tail + j) % (2 * kChunk)) * ix_.raw], size_t(ix_.raw) * 4);
 }
-void BlockModel::load_tail(In& i, BlockState& s, int al) const {
-    auto& a = s.attn[al]; a.open_from = s.mem_len / 4; i.one<float>(); const int tail = int(s.mem_len & 3); if (!tail) return;
+void BlockModel::load_tail(StateIn& i, BlockState& s, int al) const {
+    auto& a = s.attn[al]; a.open_from = s.mem_len / 4; const int tail = int(s.mem_len & 3); if (!tail) return;
     const int v = s.slots.back(); s.kv->reopen(al, v); i.raw(a.scale.as<uint16_t>() + size_t(v) * 16, 32);
     for (int j = 0; j < tail; j++) i.raw(&a.raw[size_t((s.mem_len - tail + j) % (2 * kChunk)) * ix_.raw], size_t(ix_.raw) * 4);
 }
@@ -257,7 +257,7 @@ void BlockModel::stretch(State& base, int64_t len, uint64_t seed) {
         for (int l = 0; l < (int)s.attn.size(); l++) {
             s.kv->pin(l, need.data(), (int)need.size(), at.data());
             for (int i = 0; i < m; i++) {
-                std::memcpy(s.kv->create(l, to[i]), at[from[i]], KvStore::kBlock); BlockRecord r; s.kv->get_records(l, from[i], &r, 1);
+                std::memcpy(s.kv->create(l, to[i]), at[from[i]], KvStore::kBlock); BlockRecord r; s.kv->get_record(l, from[i], r);
                 for (auto& k : r.key) k = (int8_t)std::clamp(int(k) + int(rng() % 21) - 10, -127, 127);
                 s.kv->put_records(l, to[i], &r, 1);
             }

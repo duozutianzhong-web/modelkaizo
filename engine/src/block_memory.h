@@ -6,6 +6,7 @@
 
 namespace mk {
 
+struct StateOut; struct StateIn;  // state_file.h
 struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r, slot; bool late; };  // one token of attention memory: the r-th of its block; late: not yet read from disk
 
 // Blocks lie in fixed slots. A block's position is its rank by age, so the positions the model sees stay within the
@@ -54,9 +55,8 @@ protected:
     void look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al);
     void rebuild_index(BlockState& s);
     virtual void settle_all(State&) {}  // stretch(): the rest of the state just carries on
-    struct Out; struct In;
-    void save_slots(Out& o, const BlockState& s) const; void load_slots(In& i, BlockState& s) const;
-    void save_tail(Out& o, BlockState& s, int al) const; void load_tail(In& i, BlockState& s, int al) const;
+    void save_slots(StateOut& o, const BlockState& s) const; void load_slots(StateIn& i, BlockState& s) const;
+    void save_tail(StateOut& o, BlockState& s, int al) const; void load_tail(StateIn& i, BlockState& s, int al) const;
 
 private:
     void index_put(BlockState::Attn& a, int slot, const BlockRecord& r, int64_t block) const;

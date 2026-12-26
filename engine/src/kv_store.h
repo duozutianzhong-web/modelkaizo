@@ -15,7 +15,7 @@ static_assert(sizeof(BlockRecord) == 164);
 
 class KvStore {
 public:
-    static constexpr int kBlock = 4096;
+    static constexpr int kBlock = 4096, kExtent = 64;  // blocks of one layer that lie next to each other in the files
     struct Stats { uint64_t hits = 0, misses = 0, reads = 0; double wait_s = 0; };
 
     // `path` is a prefix for the files. Empty: nothing is written and ram_blocks must cover layers * slots.
@@ -40,8 +40,18 @@ public:
     void await(int layer, int slot);
     void finish_reads();
     void put_records(int layer, int slot, const BlockRecord* r, int n);
-    void get_records(int layer, int slot, BlockRecord* r, int n) const;
+    void get_record(int layer, int slot, BlockRecord& r) const;
+    // All layers at once, in the order of the file, by place: r[(extent * layers + layer) * kExtent + place % kExtent]. What was never written is zero.
+    void get_extents(int from, int n, BlockRecord* r) const;
     void sync();
+    // A slot that gets new contents moves to another place in the files, the one given up longest ago. So the old block stays there
+    // for a while, and with it what was saved earlier can still be used. Slots move when the conversation has `len` tokens; returns
+    // how many tokens a state needs to have in order to stay usable.
+    int64_t move(const std::vector<int>& slots, int64_t len);
+    int place(int slot) const { return place_.empty() ? slot : place_[slot]; }
+    struct Spare { int64_t place, since; };
+    template <class F> void save_places(F& o) const { o.vec(place_); o.vec(spare_); }
+    template <class F> void load_places(F& i) { i.vec(place_); i.vec(spare_); set_places(); }
     // `claim` will be called with the end of the RAM needed so far each time before more of it is used, and with the end of all when it goes.
     void lend(std::function<void(const uint8_t*)> claim) { claim_ = std::move(claim); }
     uint8_t* ram() const { return ram_.p; }
@@ -55,13 +65,15 @@ public:
 private:
     struct Entry { int64_t key = -1; int pins = 0; bool used = false, late = false; int run = 0; };
     int64_t key(int layer, int slot) const { return int64_t(layer) * slots_ + slot; }
-    uint64_t offset(int64_t key) const;
-    uint64_t record_offset(int layer, int slot) const { return (uint64_t(slot / 1024) * layers_ + layer) * 1024 * sizeof(BlockRecord) + uint64_t(slot % 1024) * sizeof(BlockRecord); }
+    uint64_t offset(int64_t key) const { return block(int(key / slots_), int(key % slots_)) * kBlock; }
+    uint64_t block(int layer, int slot) const { const int p = place(slot); return (uint64_t(p / kExtent) * layers_ + layer) * kExtent + p % kExtent; }  // its number in the files
+    void set_places();
     int take(int64_t key);
     int layers_, slots_;
     Buffer ram_, rec_ram_;
     std::vector<Entry> entries_;
-    std::vector<int32_t> where_;
+    std::vector<int32_t> where_, place_;  // place_: empty until the first slot moves
+    std::vector<Spare> spare_;            // places without a slot, given up longest ago first
     size_t hand_ = 0, high_ = 0;  // high_: entries that have been in use
     std::function<void(const uint8_t*)> claim_;
     File file_, read_, rec_;

@@ -110,7 +110,9 @@ int main(int argc, char** argv) try {
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;
           const auto x = greedy(*r, 8); std::printf("  after %lld tokens with room for 4096: %s\n", (long long)r->len(), m.tok.decode(x).c_str()); check("keeps going past the context limit", ok);
-          m.save(*r, dir + "/b.state"); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); }
+          m.save(*r, dir + "/b.state"); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); q.reset();
+          int64_t least = 0; r->before_eviction = [&](int64_t k) { least = std::max(least, k); }; m.forward(*r, big.data(), 300, lg.data(), 1); m.save(*r, dir + "/c.state"); r.reset();
+          q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume from before more blocks were dropped", least <= N && greedy(*q, 8) == y); }
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }
     if (cmd == "bench" && a.s("ids").empty()) { bench_memory(); auto mp = open_model(options(a)); bench_passes(*mp); return 0; }  // MODEL [--ram GB]: what limits the speed on this computer

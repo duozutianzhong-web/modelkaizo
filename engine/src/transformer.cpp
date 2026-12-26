@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "state_file.h"
+
 namespace mk {
 namespace {
 // What the metadata does not say.
@@ -15,9 +17,7 @@ const Kind kKinds[] = {
     {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
-constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
-struct Put { File& f; uint64_t at = 0; void raw(const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; } template <class T> void one(const T& v) { raw(&v, sizeof v); } };
-struct Get { File& f; uint64_t at = 0; void raw(void* p, size_t n) { if (n > f.size() - at) throw std::runtime_error("saved conversation is damaged"); if (n) f.read_at(p, n, at); at += n; } template <class T> T one() { T v; raw(&v, sizeof v); return v; } };
+constexpr int64_t kMagic = 0x3253544b4dll;  // "MKTS2"
 }  // namespace
 
 const std::vector<std::string>& Transformer::architectures() { static const auto v = [] { std::vector<std::string> r; for (auto& k : kKinds) r.push_back(k.name); return r; }(); return v; }
@@ -333,7 +333,7 @@ void Transformer::accept(State& base, int n) {
 
 // Copies tokens [a, b) between memory and the file. Sliding-window layers only hold the latest ones.
 void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write) {
-    const int64_t slots = align_up(capacity_ + opt.max_batch, 64), len = b; Buffer buf(record_ * 64);
+    const int64_t slots = this->slots(), len = b; Buffer buf(record_ * 64);
     while (a < b) {
         const int m = (int)std::min<int64_t>({b - a, 64, slots - a % slots}); if (!write) s.file.read_at(buf.p, record_ * m, uint64_t(a % slots) * record_);
         pool.split(m, [&](int t0, int t1) { for (int t = t0; t < t1; t++) {
@@ -348,25 +348,21 @@ void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write)
         a += m;
     }
 }
+// What the files of a conversation depend on.
+std::array<int64_t, 4> Transformer::key() const { return {kMagic, (int64_t)ws->mark(), slots(), (int64_t)record_}; }
 void Transformer::save(State& base, const std::string& path) {
     auto& s = static_cast<TransformerState&>(base); if (!s.file.is_open()) throw std::runtime_error("this conversation has no files to be saved in");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const int64_t slots = align_up(capacity_ + opt.max_batch, 64), len = s.len();
-    if (s.before_eviction && len - slots > std::max<int64_t>(0, s.last_saves[0] - capacity_)) s.before_eviction();
-    records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len; s.last_saves[0] = s.last_saves[1]; s.last_saves[1] = len;
-    std::vector<int64_t> h{(int64_t)kMagic, (int64_t)ws->file().size(), slots, (int64_t)record_, len, (int64_t)s.meta.size()};
-    File f; f.create(path + ".tmp"); Put o{f}; o.raw(h.data(), h.size() * 8); o.raw(s.tokens.data(), s.tokens.size() * 4); o.raw(s.meta.data(), s.meta.size() * 4);
-    for (auto& l : s.lin) l.save(o, len);
-    o.one(kMagic); f.sync(); f.close(); replace_file(path + ".tmp", path);
+    const int64_t len = s.len(); if (s.before_eviction && len > slots()) s.before_eviction(len - slots() + capacity_);
+    records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;
+    StateOut o(path); for (int64_t v : key()) o.one(v); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); }
+    o.one(kMagic); o.done();
 }
 void Transformer::load(State& base, const std::string& path) {
-    auto& s = static_cast<TransformerState&>(base); File f; f.open(path); Get i{f}; int64_t h[6]; i.raw(h, sizeof h);
-    if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
-    const int64_t most = int64_t(f.size() / 4); if (h[4] < 0 || h[5] < 0 || h[4] > most || h[5] > most) throw std::runtime_error("saved conversation is damaged");
-    s.tokens.resize(h[4]); s.meta.resize(h[5]); i.raw(s.tokens.data(), h[4] * 4); i.raw(s.meta.data(), h[5] * 4);
-    for (auto& l : s.lin) { l.load(i); if (l.base < 0 || l.base > h[4] / kGroup) throw std::runtime_error("saved conversation is damaged"); }
-    if (i.one<uint64_t>() != kMagic || i.at != f.size()) throw std::runtime_error("saved conversation is damaged");
-    s.mem_len = std::min(s.len(), capacity_); s.stored = s.last_saves[0] = s.last_saves[1] = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
+    auto& s = static_cast<TransformerState&>(base); StateIn i(path); for (int64_t v : key()) if (i.one<int64_t>() != v) throw std::runtime_error("the conversation was saved with a different model or context size");
+    i.vec(s.tokens); for (auto& l : s.lin) l.file(i, net_, s.len());
+    if (i.one<int64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
+    s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
 }
 
 }  // namespace mk

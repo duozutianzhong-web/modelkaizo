@@ -1,6 +1,8 @@
 // The common transformer: attention over all earlier tokens (or a sliding window), or a gated delta net, followed by a
 // feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
 #pragma once
+#include <array>
+
 #include "delta_net.h"
 #include "model.h"
 
@@ -11,7 +13,6 @@ struct TransformerState : State {
     std::vector<int64_t> ring;
     std::vector<DeltaState> lin;   // of the layers that are delta nets
     File file; int64_t stored = 0;  // the same on disk, one record per token; tokens before `stored` are there
-    int64_t last_saves[2] = {0, 0};
 };
 
 class Transformer : public Model {
@@ -61,6 +62,8 @@ private:
     void own_embeddings(const uint64_t* tokens, const float* x, int n, float* out);
     void feed_forward(const Layer& L, const float* x, int n, float* y);
     void records(TransformerState& s, int64_t a, int64_t b, bool write);
+    int64_t slots() const { return (int64_t)align_up(capacity_ + std::max<int64_t>(opt.max_batch, capacity_ / 4), 64); }  // in the file: some more than are needed, so that earlier states can still be loaded
+    std::array<int64_t, 4> key() const;
 
     int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own
     float embed_scale_ = 1, residual_scale_ = 1, logit_scale_ = 1, attn_scale_, attn_cap_ = 0, final_cap_ = 0, rope_mag_ = 1, temper_ = 0;

@@ -39,8 +39,7 @@ struct State {
     std::vector<int> tokens;  // accepted tokens
     std::vector<int> fresh;   // from the latest forward(), not yet accepted
     int64_t capacity = 0, mem_len = 0;      // attention memory, in tokens; the conversation itself may be longer
-    std::function<void()> before_eviction;  // called once before memory that saved states refer to is reused
-    std::vector<int32_t> meta;              // the owner's notes, saved along
+    std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
