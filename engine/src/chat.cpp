@@ -84,7 +84,8 @@ void ChatEngine::write_file(const std::string& file, const std::string& data) co
 }
 Json ChatEngine::read(const std::string& id) const {
     std::stringstream s; { std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(path(id) + "/chat.json"), std::ios::binary); if (!f) throw std::runtime_error("no such conversation"); s << f.rdbuf(); }
-    return Json::parse(s.str());
+    Json c = Json::parse(s.str()); if (const Json* m = c.find("messages"); !m || m->type != Json::Array) throw std::runtime_error("この会話のファイルは壊れています");
+    return c;
 }
 static int64_t unix_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 std::string ChatEngine::create(std::string id) {
@@ -116,7 +117,8 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     const bool again = flag("again"); if (text.empty() && !again) throw std::runtime_error("質問がありません");
     std::lock_guard<std::mutex> l(queue_);
     if (id.empty() || (flag("new") && !fs::exists(fs_path(path(id) + "/chat.json")))) id = create(id);
-    Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a;
+    Json chat = read(id); if (!chat.find("title")) chat.set("title", "");  // now, as a new entry moves the others
+    auto& msgs = const_cast<Json*>(chat.find("messages"))->a;
     size_t last = msgs.size(); while (last && msgs[last - 1].str("role") != "user") last--;  // the number behind it
     if (last && !key.empty() && msgs[last - 1].str("key") == key) return find(id);
     if (find(id)) throw std::runtime_error("この会話では、まだ返事を作成中です");
@@ -272,10 +274,11 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
     return r;
 }
 
+static int number_of(const Json& source) { return (int)std::clamp(source.num("n"), 0.0, 1e6); }
 std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
-    known([&](const Json& x) { number = std::max(number, (int)x.num("n")); });
+    known([&](const Json& x) { number = std::max(number, number_of(x)); });
     for (size_t i = 0; i < c.size(); i++) {
         if (c[i].name == "web_search") {
             if (c[i].goal.empty()) { got[i].error = "goal and queries are needed"; continue; }
@@ -283,7 +286,7 @@ std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& q
         } else if (c[i].name == "open_page") {
             // Only what was found or what the user wrote: a page must not be able to make the model send something out in an address.
             std::string want = c[i].page; while (!want.empty() && (want.front() == '[' || want.front() == ' ')) want.erase(0, 1); while (!want.empty() && (want.back() == ']' || want.back() == ' ')) want.pop_back();
-            known([&](const Json& x) { if (want == std::to_string((int)x.num("n")) || want == x.str("url")) pages[i] = x.str("url"); });
+            known([&](const Json& x) { if (want == std::to_string(number_of(x)) || want == x.str("url")) pages[i] = x.str("url"); });
             if (pages[i].empty() && want.size() > 10 && (want.rfind("https://", 0) == 0 || want.rfind("http://", 0) == 0)) { bool named = question.find(want) != std::string::npos; for (const Json& m : msgs.a) named = named || (m.str("role") == "user" && m.str("text").find(want) != std::string::npos); if (named) pages[i] = want; }
             if (pages[i].empty()) { got[i].error = "this page was neither found by a search nor named by the user"; continue; }
             emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"page", pages[i]}}));
@@ -376,7 +379,7 @@ Json ChatEngine::answer(Answer& a) {
             if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (k == think_ && said.size() == said_at) thinking = true; else if (!m_.tok.is_control(k)) { batch += u8.push(m_.tok.bytes(k)); flush(false); }
             return true;
         };
-        Decoder dec(m_, sp, opt.find("seed") ? (uint64_t)opt.num("seed") : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
+        Decoder dec(m_, sp, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
         doing_.writing(m_);
         bool ended = !pending_.empty(); int last = 0; if (!ended) { last = dec.pick(lg.data()); ended = !take(last); }
         while (!ended) {

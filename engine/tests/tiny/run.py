@@ -18,7 +18,10 @@ def tokens(arch, pack, want, isa, threads):
 def selftest(arch, pack, folder):
     os.mkdir(folder); code, text = run(program, 'selftest', pack, '--ids', ids, '--dir', folder, '--ram', 1, '--threads', 2); return line(arch, 'selftest', code == 0, f'exit {code}\n{text}')
 def chat(arch, pack, folder):
+    for id, text in (('0-1', '{}'), ('0-2', '{"messages":[]}')): os.makedirs(os.path.join(folder, id)); open(os.path.join(folder, id, 'chat.json'), 'w').write(text)
     with Server(program, pack, folder, '--ctx', '1024', threads=2) as s:
+        if s.get('/api/chats'): return line(arch, 'chat', False, 'a damaged conversation is listed')
+        s.say('0-2', 'one two', max_tokens=5)
         id = ''
         for i in range(12):
             e = s.say(id, (f'The password of room {i} is heron{i * 37}. ' if i < 3 else '') + ' '.join(f'w{(i * 91 + k * k) % 997}' for k in range(60)), max_tokens=20); id = e.id
