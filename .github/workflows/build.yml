@@ -23,7 +23,7 @@ jobs:
       # On Linux without any shared library, so that the program runs on old and new distributions alike.
       - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Linux' && '-DCMAKE_EXE_LINKER_FLAGS=-static' || '' }}
       - run: cmake --build build --config Release --parallel 4
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: ctest --test-dir build -C Release --verbose
       - name: older processors
         if: runner.os == 'Linux'
         run: |
