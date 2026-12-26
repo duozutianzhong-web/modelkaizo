@@ -43,6 +43,7 @@ struct ChatFormat {
     // Of a search. Models that know no functions get it as if the user had brought it.
     Pieces result(const std::string& text) const { return tool_a.empty() ? question(text, true, false) : Pieces{{true, tool_a}, {false, text}, {true, tool_b}}; }
     Pieces answered(const std::string& thought, const std::string& text) const;  // a finished reply, except for its end
+    static Pieces called(const std::string& call);               // how the model called a function; follows answered()
     std::string system_text(bool think) const;
 };
 

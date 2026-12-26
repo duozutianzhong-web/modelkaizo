@@ -44,13 +44,13 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
     c += "data-raw = " + quoted(body) + "\n";
     // Tried again here if need be: curl would wait for as long as the service says, up to hours, and put the answers of both attempts one after the other.
     std::string out; int code = 0, status = 0; const double start = now_s();
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (bool again = false;; again = true) {
         out.clear(); code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel);
         if (cancel && cancel()) return {};
         if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
         const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); if (p != std::string::npos) out.resize(p);
-        if ((!code && status < 500) || now_s() - start > 10) break;
-        if (!attempt) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (again || (!code && status < 500) || now_s() - start > 10) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
     if (status == 429) throw std::runtime_error("検索サービスの無料枠を使い切りました。しばらく待つか、--search-key-file で鍵を指定してください");
@@ -69,23 +69,24 @@ std::vector<WebSource> WebSearch::open(const std::string& url, const std::string
     return call(request("web_fetch", std::move(a)), cancel);
 }
 
-// Links and emphasis cost tokens and say nothing: [text](address) becomes text.
+// Links and emphasis cost tokens and say nothing: [text](address) becomes text. Pages can hold anything, however deep and unfinished,
+// so this takes one pass.
 static std::string plain(const std::string& s) {
-    std::string r;
+    std::string r; std::vector<uint32_t> end(s.size()), open;  // end: where the bracket opened here is closed on the same line, 0: nowhere
+    for (size_t i = 0; i < s.size(); i++) if (s[i] == '(') open.push_back((uint32_t)i); else if (s[i] == '\n') open.clear(); else if (s[i] == ')' && !open.empty()) { end[open.back()] = (uint32_t)i; open.pop_back(); }
+    open.clear();  // from here on: where in r the text of a link may have begun
     for (size_t i = 0; i < s.size(); i++) {
         if (s.compare(i, 2, "**") == 0 || s.compare(i, 2, "__") == 0) { i++; continue; }
         if (s[i] == '!' && i + 1 < s.size() && s[i + 1] == '[') continue;
-        if (s[i] == '<') { const size_t z = s.find('>', i); if (z != std::string::npos && z - i < 12 && i + 1 < s.size() && (std::isalpha((unsigned char)s[i + 1]) || s[i + 1] == '/')) { i = z; continue; } }
-        if (s[i] == '[') {
-            int depth = 1; size_t e = i + 1; for (; e < s.size() && depth; e++) depth += s[e] == '[' ? 1 : s[e] == ']' ? -1 : 0;
-            if (!depth && e < s.size() && s[e] == '(') {
-                size_t z = e + 1; for (depth = 1; z < s.size() && depth && s[z] != '\n'; z++) depth += s[z] == '(' ? 1 : s[z] == ')' ? -1 : 0;
-                if (!depth) { r += plain(s.substr(i + 1, e - i - 2)); i = z - 1; continue; }
-            }
+        if (s[i] == '<') { const size_t z = s.substr(i, 12).find('>'); if (z != std::string::npos && (std::isalpha((unsigned char)s[i + 1]) || s[i + 1] == '/')) { i += z; continue; } }
+        if (s[i] == '[') open.push_back((uint32_t)r.size());
+        if (s[i] == ']' && !open.empty()) {
+            const uint32_t from = open.back(); open.pop_back();
+            if (i + 1 < s.size() && s[i + 1] == '(' && end[i + 1]) { r[from] = '\0'; i = end[i + 1]; continue; }
         }
         r += s[i];
     }
-    return r;
+    std::erase(r, '\0'); return r;
 }
 
 namespace { struct Piece { int source, order; std::string heading, table, text; std::unordered_map<uint64_t, int> has; double score = 0; int tokens = 0; }; }
@@ -139,7 +140,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     std::vector<WebSource> left; std::string r;
     for (size_t s = 0; s < sources.size(); s++) {
         if (!taken[s]) continue;
-        WebSource& x = sources[s]; x.number = first + (int)left.size(); std::string host = x.url.substr(x.url.find("//") + 2); host = host.substr(0, host.find_first_of("/?#")); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
+        WebSource& x = sources[s]; x.number = first + (int)left.size(); std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
         std::string t; for (char c : x.title) { if (c == '\n' || c == '\t' || c == '\r') c = ' '; if (c != ' ' || (!t.empty() && t.back() != ' ')) t += c; } x.title = t.empty() ? host : t;
         r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + x.title + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
         std::vector<const Piece*> mine; for (const Piece* k : keep) if (k->source == (int)s) mine.push_back(k); std::sort(mine.begin(), mine.end(), [](auto* a, auto* b) { return a->order < b->order; });
