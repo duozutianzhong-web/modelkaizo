@@ -1,14 +1,16 @@
-# The same model must write the same tokens however it is computed: sweep.py PROGRAM
+# The same model must write the same tokens however it is computed: sweep.py PROGRAM [PART/PARTS]
 # Tiny models in the weight formats of real ones run with every instruction set of this machine and changing numbers of threads, batch
 # sizes, RAM budgets and ways of guessing. Every two settings occur together at least once, but as many threads as there may be cores
 # and more than that only once for each model, as that takes long. With one instruction set the logits must be the same to the last bit.
 # Between two of them they may differ a little, as they add in another order; that is compared with float32 weights only, since for the
 # other formats inputs are rounded to 8 bits, where the smallest difference can become a whole step.
+# PART/PARTS, like 2/2: only the second half of the models.
 import itertools, json, os, sys, tempfile, numpy as np
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
 program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); GEN = 32
 models = {'qwen4exp': ('qwen4exp', 'mixed'), 'glm5-next': ('glm5-next', 'Q8_0,Q4_0,IQ4_NL'), 'qwen3moe': ('qwen3moe', 'Q4_K,Q5_K,Q6_K,Q3_K,Q2_K,IQ4_XS,IQ3_S,IQ3_XXS,IQ2_S,IQ2_XS,IQ2_XXS'), 'llama, streamed': ('llama', 'Q8_0,Q6_K', '4096')}
+part, parts = map(int, (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/')); models = dict(list(models.items())[part - 1::parts])
 guessing = {'as usual': [], 'always': ['--always', 1], 'never': ['--draft', 0, '--echo', 0]}
 
 def pairs(options):  # rows with one of each option, few of them, but such that every two values meet
