@@ -188,7 +188,7 @@ static void silu_mul_clamped(float* g, const float* u, float limit, int n) {
 static void rope_angles(const float* ac, const float* as, const float* bc, const float* bs, int n, float* oc, float* os) {
     for (int i = 0; i < n; i += V::W) {
         V a = V::load(ac + i), b = V::load(as + i), c = V::load(bc + i), d = V::load(bs + i);
-        (a * c - b * d).store(oc + i); fma(b, c, a * d).store(os + i);
+        fnma(b, d, a * c).store(oc + i); fma(b, c, a * d).store(os + i);
     }
 }
 static void kv_scores(const float* q, int nq, int dim, const int8_t* k, float ks, const float* cs, const float* sn, int rot, float* out) {
@@ -196,7 +196,7 @@ static void kv_scores(const float* q, int nq, int dim, const int8_t* k, float ks
     V s = V::set(ks);
     for (int i = 0; i < rot; i += V::W) {
         V a = V::i8(k + i) * s, b = V::i8(k + rot + i) * s, c = V::load(cs + i), d = V::load(sn + i);
-        (a * c - b * d).store(t + i); fma(b, c, a * d).store(t + rot + i);
+        fnma(b, d, a * c).store(t + i); fma(b, c, a * d).store(t + rot + i);
     }
     for (int i = 2 * rot; i < dim; i += V::W) (V::i8(k + i) * s).store(t + i);
     for (int h = 0; h < nq; h++) {
@@ -224,7 +224,7 @@ static void kv_accum(const int8_t* const* v, const float* vs, int nt, const floa
 // tanh-shaped GELU, as the models were trained with
 static void gelu_mul(float* g, const float* u, int n) {
     for (int i = 0; i < n; i += V::W) {
-        V a = V::load(g + i), t = a * V::set(0.79788456080286535588f) * (V::set(1.0f) + V::set(0.044715f) * a * a);
+        V a = V::load(g + i), t = a * V::set(0.79788456080286535588f) * fma(V::set(0.044715f) * a, a, V::set(1.0f));
         (a * vsigmoid(t + t) * V::load(u + i)).store(g + i);  // (1 + tanh(t)) / 2 = sigmoid(2t)
     }
 }
