@@ -313,6 +313,10 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::X3: case Fmt::D3: case Fmt::Y3: case Fmt::X2: break;  // handled by the caller
     }
 }
+template <int M> static void group_any(int k, const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
+    if constexpr (M > 1) if (k < M) return group_any<M - 1>(k, m, L, g, in, out);
+    group<M>(m, L, g, in, out);
+}
 // Several inputs at once: the weights of a superblock are unpacked once and then applied to every input.
 struct Panel {
     I w[64][2];                      // [run of 4 inputs][eight rows][row, input]
@@ -532,7 +536,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
     if (n >= 3 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
     if (n >= 3 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     // Fewer inputs do not make up for the unpacking.
-    if (n >= (book ? 4 : 3) && m.fmt != Fmt::T6) {
+    if (n >= 5 && m.fmt != Fmt::T6) {
         const Shape S = shape(m); lines.set(L, m.nc / kSuper);
         for (int from = 0; from < n; from += kMost) {
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k);
@@ -543,7 +547,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
         }
         return;
     }
-    if (book && m0.fmt != Fmt::X2) {
+    if (book && n < 4 && m0.fmt != Fmt::X2) {
         const auto A = group_layout(m0.fmt, m0.nc);
         for (int gi = g0; gi < g1; gi++) for (int i = 0; i < n;) {
             const int k = std::min(n - i, 3); float* o[3]; for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;
@@ -555,10 +559,9 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
         const uint8_t* g = m0.data + src * gi;
         if (book) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
         for (int i = 0; i < n;) {
-            const int k = n - i >= 2 ? 2 : 1; float* o[2];
+            const int k = std::min(n - i, 4); float* o[4];
             for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;
-            if (k == 2) group<2>(m, L, g, in + i, o); else group<1>(m, L, g, in + i, o);
-            i += k;
+            group_any<4>(k, m, L, g, in + i, o); i += k;
         }
     }
 }
