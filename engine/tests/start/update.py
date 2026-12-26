@@ -106,7 +106,7 @@ def new(d, version='1.1.0', mine='1.0.0', does='', cut='', pack='tiny'):  # rele
     r = Releases(); r.has[version] = archive(program(version, **{'from': r.at}, **({'does': does} if does else {}))); return r, Place(d, r, mine, pack, **({'cut': cut} if cut else {}), **({'patience': 10} if does == 'hangs' else {}))
 
 def listed(d):
-    try: l = release_notes.read(); check(l[-1]['version'] == '1.0.0', 'web/changes.json is in order')
+    try: l = release_notes.read(); check(l[-1]['version'] == '1.1.0', 'web/changes.json is in order')
     except ValueError as e: check(False, str(e))
     for what, tag, l in (('another version', 'v1.0.1', [{'version': '1.0.0', 'date': '2027-01-01', 'changes': ['x']}]), ('no date', 'v1.0.0', [{'version': '1.0.0', 'date': '', 'changes': ['x']}])):
         try: release_notes.notes(tag, l); check(False, f'no release with {what}')
