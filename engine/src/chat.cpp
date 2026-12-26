@@ -340,12 +340,12 @@ Json ChatEngine::answer(Answer& a) {
     const int call_token = search && tools ? m_.tok.special("<tool_call>") : -1; constexpr int kRounds = 5;
     for (int round = 0;; round++) {  // the model may ask for searches before it answers
         const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked;
-        if (!round && ask_first && pending_.empty() && !stop_) {
+        if (!round && ask_first) {
             // An address in the question may have to be opened instead: then the model chooses the function.
             std::vector<int> before; if (think) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }  // the reply has not been begun yet
-            const bool need = (*need_)(*st_, before, text), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
+            const bool need = pending_.empty() && !stop_ && (*need_)(*st_, before, text), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
             if (need) { asking = true; asked = !tools ? kAsk[in_japanese(text)] : named ? "<tool_call>\n<function=" : "<tool_call>\n<function=web_search>\n<parameter=goal>\n" + as_of(date, text); if (think) x.add(fmt_.answer(false)); x.layout(asked); } else if (think) x.add(fmt_.answer(true));
-            x.flush(); if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);
+            x.flush(); if (!pending_.empty()) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
         }
         read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / took - reading_);
         said_at = said.size(); thought_at = thought.size(); std::string batch, rest; bool thinking = think && !fmt_.think_on.empty() && !asking; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
