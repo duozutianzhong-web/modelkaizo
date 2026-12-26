@@ -37,7 +37,7 @@ h1{font-size:17px;margin:0 4px;font-weight:700;letter-spacing:.01em;display:flex
 #list li:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
 #list li.on{background:var(--field);box-shadow:inset 0 0 0 1px var(--line)}
 #list li.on .open{font-weight:600}
-#list .open{flex:1;min-width:0;border:0;background:none;justify-content:start;text-align:left;white-space:nowrap;padding:6px 8px;font-size:14px}#list .open span{overflow:hidden;text-overflow:ellipsis}
+#list .open{flex:1;min-width:0;border:0;background:none;justify-content:start;text-align:left;white-space:nowrap;padding:6px 8px;font-size:14px}#list .open span{overflow:hidden;text-overflow:ellipsis}#list .open .part{flex-basis:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;font-size:12.5px;line-height:1.5;font-weight:400;color:var(--soft);overflow-wrap:anywhere}#list .open:has(.part){flex-wrap:wrap}mark{background:color-mix(in srgb,var(--key) 26%,transparent);color:var(--ink);border-radius:2px}
 #list small{flex:none;margin-left:auto;font-size:12px;font-weight:600;color:var(--soft)}#list .ready small{color:var(--key)}#list .ready .open{font-weight:600}
 #list .more{border:0;background:none;color:var(--soft);padding:0;width:34px;flex:none}
 @media(hover:hover){#list .more{position:absolute;opacity:0;pointer-events:none}#list li:hover .more,#list .more:focus-visible,#list .more[aria-expanded=true]{position:static;opacity:1;pointer-events:auto}}
@@ -138,7 +138,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 <aside id="side" aria-label="会話と状態">
   <header><h1><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="5" fill="var(--key)"/><path d="M7 22V10l4.500 6L16 10v12M20 10v12M27 10l-6 6.500L27 22" fill="none" stroke="var(--key-ink)" stroke-width="2.600"/></svg>modelkaizo</h1>
   <button id="new" type="button">新しい会話</button>
-  <input id="find" type="search" placeholder="題名でさがす" aria-label="会話を題名でさがす" hidden></header>
+  <input id="find" type="search" placeholder="会話をさがす" aria-label="会話の題名と中身をさがす" hidden></header>
   <nav id="list" aria-label="これまでの会話"></nav>
   <section id="machine" aria-label="モデルの状態"></section>
 </aside>
@@ -186,7 +186,7 @@ $("web").checked=store.get("web")!="off";$("web").onchange=()=>store.set("web",$
 const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
 function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
 // The rules belong to the server, so that they hold on every device. known: what it has.
-let known="",later=0;async function keepRules(){clearTimeout(later);const text=$("rules").value;if($("rules").readOnly||text==known)return;const old=known;known=text;const r=await fetch("/api/rules",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})}).catch(()=>null);if(r?.ok)$("rulesay").textContent="保存しました";else{known=old;$("rulesay").textContent="保存できませんでした。つなぎ直しています";later=setTimeout(keepRules,3000)}}
+let known="",later=0;async function keepRules(){clearTimeout(later);const text=$("rules").value;if($("rules").readOnly||text==known)return;const old=known;known=text;const r=await post("/api/rules",{text}).catch(()=>null);if(r?.ok)$("rulesay").textContent="保存しました";else{known=old;$("rulesay").textContent="保存できませんでした。つなぎ直しています";later=setTimeout(keepRules,3000)}}
 $("rules").oninput=()=>{$("rulesay").textContent="";clearTimeout(later);later=setTimeout(keepRules,700)};
 $("set").onclick=()=>panel($("panel").hidden);$("shut").onclick=()=>{panel(false);$("set").focus()};
 document.addEventListener("pointerdown",e=>{if(!$("panel").hidden&&!$("panel").contains(e.target)&&e.target!=$("set"))panel(false)});
@@ -253,23 +253,30 @@ function trouble(why,what,f){const e=el("article","msg bot trouble"),d=el("div",
 function giveBack(q){const t=$("text");t.value=[q.text,t.value].filter(Boolean).join("\n\n");grow();attached=[...q.files||[],...attached];chips();t.focus()}
 
 // --- The list of conversations
-const get=async u=>{const r=await fetch(u);if(!r.ok)throw Object.assign(Error(await problem(r)),{status:r.status});return r.json()},away=r=>r.status>=500||r.status==429;
+const post=(u,q,signal)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(q),signal}),get=async u=>{const r=await fetch(u);if(!r.ok)throw Object.assign(Error(await problem(r)),{status:r.status});return r.json()},away=r=>r.status>=500||r.status==429;
 async function problem(r){const t=await r.text().catch(()=>"");if(r.status==401)return"合い鍵が無効です。リンクからページを開き直してください。";try{return JSON.parse(t).error||t}catch{return t||"エラー "+r.status}}
 function when(ms){const d=new Date;d.setHours(0,0,0,0);const n=(d-ms)/864e5;return n<=0?"今日":n<=1?"昨日":n<=7?"この1週間":n<=30?"この1か月":"それより前"}
 // While a menu is open or a name is being written the list stays as it is.
 let shut=null;const icon=(w,d)=>{const s=document.createElementNS("http://www.w3.org/2000/svg","svg"),p=s.appendChild(document.createElementNS(s.namespaceURI,"path"));s.setAttribute("viewBox",`0 0 ${w} ${w}`);s.setAttribute("width",w);s.setAttribute("height",w);s.setAttribute("aria-hidden","true");p.setAttribute("d",d);p.setAttribute("fill","currentColor");return s},
  at=(id,what)=>$("list").querySelector(`[data-id="${id}"] ${what}`);
-function draw(){if(shut)return;const near=document.activeElement.closest("#list li"),which=document.activeElement.className||"open",u=$("list"),q=$("find").value.trim().toLowerCase(),top=u.scrollTop;$("find").hidden=chats.length<8&&!q;let group="",ul;u.replaceChildren();
- for(const c of chats){const title=c.title||"無題";if(q&&!title.toLowerCase().includes(q))continue;const g=when(c.updated);if(g!=group){group=g;ul=el("ul");u.append(el("h2","",g),ul)}
-  const mark=c.id==writes.answering?"作成中":writes.waiting.includes(c.id)?"順番待ち":ready.has(c.id)?"返事あり":"",li=el("li",(c.id==chat?"on":"")+(mark=="返事あり"?" ready":"")),o=button("",()=>openChat(c.id),"open"),d=button("",()=>menu(c,d),"more");li.dataset.id=c.id;d.append(icon(16,"M2 8a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0m4.600 0a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0m4.600 0a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0"));d.setAttribute("aria-expanded",false);o.title=title;o.append(el("span","",title));if(mark)o.append(el("small","",mark));if(c.id==chat)o.setAttribute("aria-current","true");d.setAttribute("aria-label",`「${title}」の名前の変更・保存・削除`);li.append(o,d);ul.append(li)}
- if(!group)u.append(el("p","",q?"見つかりません":"まだ会話はありません"));u.scrollTop=top;if(near)at(near.dataset.id,"."+which)?.focus();const t=chats.find(c=>c.id==chat)?.title;$("name").textContent=t||"新しい会話";document.title=t?t+" - modelkaizo":"modelkaizo";document.body.classList.toggle("news",chats.some(c=>ready.has(c.id)))}
+function draw(){if(shut)return;const near=document.activeElement.closest("#list li"),which=document.activeElement.className||"open",u=$("list"),q=plain($("find").value),top=u.scrollTop;$("find").hidden=chats.length<4&&!q;let group="",ul;u.replaceChildren();
+ for(const c of chats){const title=c.title||"無題",hit=q&&found.get(c.id);if(q&&!hit&&!plain(title).includes(q))continue;const g=when(c.updated);if(g!=group){group=g;ul=el("ul");u.append(el("h2","",g),ul)}
+  const mark=c.id==writes.answering?"作成中":writes.waiting.includes(c.id)?"順番待ち":ready.has(c.id)?"返事あり":"",li=el("li",(c.id==chat?"on":"")+(mark=="返事あり"?" ready":"")),o=button("",async()=>{await openChat(c.id);if(hit&&chat==c.id)reveal(hit)},"open"),d=button("",()=>menu(c,d),"more");li.dataset.id=c.id;d.append(icon(16,"M2 8a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0m4.600 0a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0m4.600 0a1.400 1.400 0 1 0 2.800 0a1.400 1.400 0 1 0-2.800 0"));d.setAttribute("aria-expanded",false);o.title=title;o.append(el("span","",title));if(mark)o.append(el("small","",mark));if(hit?.hit){const p=el("span","part");p.append(hit.before,el("mark","",hit.hit),hit.after);o.append(p)}if(c.id==chat)o.setAttribute("aria-current","true");d.setAttribute("aria-label",`「${title}」の名前の変更・保存・削除`);li.append(o,d);ul.append(li)}
+ if(!group)u.append(el("p","",q?looking?"さがしています":"見つかりません":"まだ会話はありません"));u.scrollTop=top;if(near)at(near.dataset.id,"."+which)?.focus();const t=chats.find(c=>c.id==chat)?.title;$("name").textContent=t||"新しい会話";document.title=t?t+" - modelkaizo":"modelkaizo";document.body.classList.toggle("news",chats.some(c=>ready.has(c.id)))}
+// Titles are looked through here at once, everything that was said by the server. found: what it found, by conversation.
+const plain=s=>s.normalize("NFKC").toLowerCase().trim();let found=new Map,looking=0;
+function search(){clearTimeout(looking);const text=$("find").value.trim();if(!text){looking=0;found=new Map;return draw()}
+ const mine=looking=setTimeout(async()=>{const r=await post("/api/find",{text}).then(r=>r.ok?r.json():[],()=>[]);if(mine!=looking)return;looking=0;found=new Map(r.map(x=>[x.id,x]));draw()},250);draw()}
+// Scrolls to what was found and selects it, if it is still in one piece on the page.
+function reveal({at,hit}){if(at==null)return;while(first>at)older();const e=$("msgs").children[at-first+($("older")?1:0)],w=document.createTreeWalker(e,4);if(e.matches(".long"))e.lastChild.click();let n;while((n=w.nextNode())&&(n.parentElement.closest("details,button")||!n.data.includes(hit)));
+ if(n){const i=n.data.indexOf(hit);getSelection().setBaseAndExtent(n,i,n,i+hit.length)}(n?.parentElement||e).scrollIntoView({block:n?"center":"start"})}
 async function list(){try{chats=await get("/api/chats")}catch{}draw()}
 function menu(c,b){if(shut)return shut(b.getAttribute("aria-expanded")=="true");const m=el("div","menu"),r=b.getBoundingClientRect(),item=(x,f,k)=>m.append(button(x,()=>{shut(true);f()},k));
  shut=back=>{shut=null;m.remove();draw();if(back)at(c.id,".more")?.focus()};item("名前を変える",()=>rename(c));item("Markdownで保存",()=>save(c));item("削除",()=>drop(c),"err");b.setAttribute("aria-expanded",true);b.after(m);
  m.style.top=Math.min(r.bottom+3,innerHeight-m.offsetHeight-8)+"px";m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+"px";m.firstChild.focus()}
 function rename(c){const o=at(c.id,".open"),i=el("input"),old=c.title||"";i.value=old;i.maxLength=60;i.setAttribute("aria-label","会話の名前");o.nextSibling.remove();o.replaceWith(i);
  shut=async back=>{shut=null;const t=i.value.trim();if(back||!t||t==old)return draw();c.title=t;draw();
-  const r=await fetch("/api/chats/"+c.id,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:t})}).catch(()=>null);if(!r?.ok){c.title=old;draw();alert("名前を変えられませんでした。少し待ってからもう一度お試しください。")}list()};
+  const r=await post("/api/chats/"+c.id,{title:t}).catch(()=>null);if(!r?.ok){c.title=old;draw();alert("名前を変えられませんでした。少し待ってからもう一度お試しください。")}list()};
  i.onblur=()=>shut?.();i.onkeydown=e=>{if(e.key=="Enter"&&!e.isComposing&&e.keyCode!=229){e.preventDefault();shut();at(c.id,".open")?.focus()}};i.focus();i.select()}
 document.addEventListener("pointerdown",e=>{if(shut&&!e.target.closest(".menu,.more,#list input"))shut()});$("list").addEventListener("scroll",()=>{if($("list").querySelector(".menu"))shut()},{passive:true});
 // The conversation as a text file for elsewhere, without thoughts and searches.
@@ -286,7 +293,7 @@ let turn=0,opening=false;async function openChat(id,quiet){const mine=++turn;let
  if(mine!=turn)return;opening=false;leave();const m=c?.messages||[];chat=c?id:"";if(kept&&kept.chat!=chat)unwrite();if(!c?.live)awaited.delete(chat);if(c?.live)while(m.length&&m.at(-1).role!="user")m.pop();  // that part comes with the answer itself
  show(m,c?.live);if(!c&&!quiet)$("msgs").prepend(trouble("この会話は見つかりませんでした。"));ready.delete(chat);remember();
  history.replaceState(null,"",chat?"#"+chat:location.pathname);nav(false);draw();if(!touch.matches&&document.activeElement!=$("find"))$("text").focus();if(c?.live)listen()}
-$("find").oninput=draw;$("new").onclick=$("new2").onclick=()=>openChat("");
+$("find").oninput=search;$("new").onclick=$("new2").onclick=()=>openChat("");
 function nav(on){if(on==document.body.classList.contains("nav"))return;document.body.classList.toggle("nav",on);$("main").inert=on;$("menu").setAttribute("aria-expanded",on);on?$("new").focus():$("menu").focus()}
 $("menu").onclick=()=>nav(true);$("shade").onclick=()=>nav(false);matchMedia("(min-width:761px)").addEventListener("change",()=>nav(false));
 
@@ -316,7 +323,7 @@ function doing(what,more="",part=null){if($("live").textContent!=what){$("live")
 function working(on){busy=on;document.body.classList.toggle("busy",on);waits(false);$("now").hidden=!on;$("hint").hidden=on;clearInterval(clock);if(on){since=Date.now();secs();clock=setInterval(secs,500);doing("質問を読んでいます")}}
 function waits(on){document.body.classList.toggle("waits",on);$("go").textContent=on?"取り消す":busy?"停止":"送信"}
 let line=null,halting=false,wake=()=>{};const pause=ms=>new Promise(ok=>{const t=setTimeout(ok,ms);wake=()=>{clearTimeout(t);ok()}}),leave=()=>{if(busy){awaited.add(chat);working(false)}line?.end();line=null};
-const quit=()=>fetch("/api/stop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat})}).then(r=>!away(r),()=>false),
+const quit=()=>post("/api/stop",{chat}).then(r=>!away(r),()=>false),
  halt=async()=>{if(!busy)return;const l=line;halting=true;doing("止めています");if(!await quit()&&l==line)l?.drop()};
 function send(text,again,files){if(busy)return;turn++;opening=false;
  // The number of a new conversation and the key are made here, so that a question whose reply got lost can be sent once more and still counts once.
@@ -344,7 +351,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="speed"){info.pace=`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;detail(info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
   else if(/^(done|error|withdrawn|deleted|none)$/.test(e.type))fin=e};
  while(!fin){
-  try{const r=await fetch(ask?"/api/send":`/api/chats/${chat}/live`,{signal:stop.signal,...ask&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...ask,files:ask.files?.map(f=>f.id)})}});
+  try{const r=await(ask?post("/api/send",{...ask,files:ask.files?.map(f=>f.id)},stop.signal):fetch(`/api/chats/${chat}/live`,{signal:stop.signal}));
    if(away(r))throw 0;if(!r.ok){fin={type:"error",message:await problem(r),refused:!!ask};break}
    const rd=r.body.getReader(),dec=new TextDecoder;let buf="",heard=Date.now();wake=()=>{if(Date.now()-heard>2e4)rd.cancel()};
    for(;;){clearTimeout(quiet);quiet=setTimeout(()=>rd.cancel(),45e3);const{done,value}=await rd.read();heard=Date.now();if(done)break;buf+=dec.decode(value,{stream:true});let k;while(!fin&&(k=buf.indexOf("\n\n"))>=0){hear(JSON.parse(buf.slice(6,k)));buf=buf.slice(k+2)}if(fin)break}}catch{}finally{clearTimeout(quiet)}

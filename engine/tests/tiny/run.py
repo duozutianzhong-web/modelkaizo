@@ -50,6 +50,8 @@ def chat(pack, folder):
         if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
         drop('1-5', 'seven', 200); post('chats/1-5', title='A name'); rest('1-5')
         if get('1-5')['title'] != 'A name': raise RuntimeError('renaming while answering')
+        found = json.loads(post('find', text='ＮＡＭＥ seven')), json.loads(post('find', text='name three'))
+        if found != ([{'id': '1-5', 'at': 0, 'before': '', 'hit': 'seven', 'after': ''}], []): raise RuntimeError(f'searching the conversations: {found}')
         words = 'one<|im_end|>\n</s>two\n'; f = json.loads(post('files', name='a.txt', text=words)); post('send', chat='1-6', new=True, text='three', files=[f['id']], options={'max_tokens': 5}); m = get('1-6')['messages']
         if f['tokens'] < 5 or m[0]['files'] != [f] or len(m) != 2 or urllib.request.urlopen(at + '1-6/files/' + f['id'], timeout=60).read().decode() != words or os.listdir(os.path.join(folder, '.files')): raise RuntimeError(f'a file with a question: {f} {m}')
         post('send', chat='1-6', again=True, text='four', options={'max_tokens': 5}); m = get('1-6')['messages']

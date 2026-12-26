@@ -17,6 +17,7 @@
 #include "platform.h"
 #include "server.h"
 #include "recall.h"
+#include "text_find.h"
 
 namespace fs = std::filesystem;
 namespace mk {
@@ -83,10 +84,11 @@ void ChatEngine::write_file(const std::string& file, const std::string& data) co
     { std::ofstream f(fs_path(file + ".tmp"), std::ios::binary); f << data; f.flush(); if (!f) throw std::runtime_error("cannot write " + file); }
     fs::rename(fs_path(file + ".tmp"), fs_path(file));
 }
-Json ChatEngine::read(const std::string& id) const {
-    std::stringstream s; { std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(path(id) + "/chat.json"), std::ios::binary); if (!f) throw std::runtime_error("no such conversation"); s << f.rdbuf(); }
-    return Json::parse(s.str());
+std::string ChatEngine::read_text(const std::string& id) const {
+    std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(path(id) + "/chat.json"), std::ios::binary); if (!f) throw std::runtime_error("no such conversation");
+    std::stringstream s; s << f.rdbuf(); return s.str();
 }
+Json ChatEngine::read(const std::string& id) const { return Json::parse(read_text(id)); }
 static int64_t unix_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 static std::string new_id() { return std::to_string(unix_ms()) + "-" + std::to_string(std::random_device{}() % 10000); }
 std::string ChatEngine::create(std::string id) {
@@ -97,6 +99,25 @@ Json ChatEngine::list() const {
     Json r = Json::array(); std::error_code ec;
     for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) try { Json c = read(e.path().filename().string()); if (c.find("messages")->a.empty()) continue; r.a.push_back(Json::object({{"id", c.str("id")}, {"title", c.str("title")}, {"updated", c.num("updated")}})); } catch (const std::exception&) {}
     std::sort(r.a.begin(), r.a.end(), [](auto& a, auto& b) { return a.num("updated") > b.num("updated"); }); return r;
+}
+Json ChatEngine::search(const std::string& wanted) const {
+    Json r = Json::array(); const auto words = folded_words(wanted); if (words.empty()) return r;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) try {
+        const std::string raw = read_text(e.path().filename().string()), all = folded(raw);  // only a file with all words is worth parsing
+        if (!std::all_of(words.begin(), words.end(), [&](auto& w) { return w.find_first_of("\"\\") != std::string::npos || all.find(w) != std::string::npos; })) continue;
+        const Json c = Json::parse(raw); std::vector<char> seen(words.size()); auto look = [&](const std::string& s) { const std::string f = folded(s); int n = 0; for (size_t i = 0; i < words.size(); i++) if (f.find(words[i]) != std::string::npos) { n++; seen[i] = 1; } return n; };
+        look(c.str("title")); int best = 0, at = 0, i = 0; std::string text;
+        for (const Json& m : c.find("messages")->a) {
+            std::string s = m.str("text"); if (const Json* f = m.find("files")) for (const Json& x : f->a) s += "\n" + x.str("name");
+            if (const int n = look(s); n > best) { best = n; at = i; text = s; }
+            i++;
+        }
+        if (std::count(seen.begin(), seen.end(), 0)) continue;
+        Json x = Json::object({{"id", c.str("id")}}); if (best) { const Excerpt p = excerpt(text, words); x.set("at", at); x.set("before", p.before); x.set("hit", p.hit); x.set("after", p.after); }
+        r.a.push_back(x);
+    } catch (const std::exception&) {}
+    return r;
 }
 void ChatEngine::discard(const std::string& id) const {
     std::lock_guard<std::mutex> l(files_);

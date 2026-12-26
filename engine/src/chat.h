@@ -28,6 +28,8 @@ public:
 
     Json list() const;
     Json read(const std::string& id) const;
+    // The conversations that contain all of the words: [{id}], and if one is in a message {at: its number, before, hit, after}.
+    Json search(const std::string& words) const;
     void remove(const std::string& id);
     void rename(const std::string& id, const std::string& title);
     // What the user wants the model to keep to in every conversation.
@@ -55,6 +57,7 @@ private:
     std::string path(const std::string& id) const;
     std::string file_path(const std::string& chat, const std::string& id) const;  // no chat: of a file no question has taken along yet
     std::string words(const std::string& chat, const Json& question) const;       // what the model reads of it
+    std::string read_text(const std::string& id) const;  // chat.json as it is
     std::string create(std::string id);
     void discard(const std::string& id) const;
     std::shared_ptr<Answer> find(const std::string& id) const;

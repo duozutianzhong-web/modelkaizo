@@ -2,7 +2,7 @@
 // SHARE_URL: the worker's address. SHARE_AGENT_KEY: its AGENT_KEY. PORT: where the chat server listens (8080).
 const url = process.env.SHARE_URL, key = process.env.SHARE_AGENT_KEY, local = `http://127.0.0.1:${process.env.PORT || 8080}`;
 if (!url || !key) throw Error("SHARE_URL and SHARE_AGENT_KEY are needed");
-const allowed = r => r.method == "GET" ? /^\/(index\.html|monitor|documents\.js|api\/(status|rules)|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live|\/files\/[0-9-]{1,40})?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/(chats|files)\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop|files|rules|chats\/[0-9a-z-]{1,40})$/.test(r.path);
+const allowed = r => r.method == "GET" ? /^\/(index\.html|monitor|documents\.js|api\/(status|rules)|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live|\/files\/[0-9-]{1,40})?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/(chats|files)\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop|files|rules|find|chats\/[0-9a-z-]{1,40})$/.test(r.path);
 const pause = ms => new Promise(ok => setTimeout(ok, ms)), running = new Map();
 const PER_DAY = 1e5;  // requests that Cloudflare's free plan allows in a day
 const out = new Map();  // number of a request -> the piece of its answer that has not been sent yet
