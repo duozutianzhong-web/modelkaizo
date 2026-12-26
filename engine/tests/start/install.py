@@ -12,8 +12,8 @@ downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home =
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>'})
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
-# In the temporary folder that is what another program still holds open when ours has ended, and Edge's log.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Temp\\([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp|cv_debug\.log)$' if windows else '^$', re.I)
+# Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat' if windows else '^$', re.I)
 def files():  # with their size and time of writing, and the empty folders
     found = {}
     for place in {os.path.realpath(p) for p in places}:
@@ -43,8 +43,9 @@ def start(what):  # returns what ends it and the address to open
 def stop(end):
     end(close=True); left = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq modelkaizo.exe'] if windows else ['pgrep', '-af', home], capture_output=True, encoding='utf-8', errors='replace').stdout
     with socket.socket() as s: check('modelkaizo.exe' not in left and (windows or not left) and s.connect_ex(('127.0.0.1', port)), 'closing the window ends the program', left)
+temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
 def chat(browser, link, question, earlier=None):  # one visit of the page
-    c = browser.launch_persistent_context(os.path.join(downloads, 'browser'), channel='msedge' if windows else None); p = c.new_page(); wrong = []; p.on('pageerror', lambda e: wrong.append(e.message)); p.set_default_timeout(60000)
+    c = browser.launch_persistent_context(os.path.join(downloads, 'browser'), channel='msedge' if windows else None, env=temporary); p = c.new_page(); wrong = []; p.on('pageerror', lambda e: wrong.append(e.message)); p.set_default_timeout(60000)
     try:
         p.goto(link)
         if earlier:
@@ -57,7 +58,9 @@ def chat(browser, link, question, earlier=None):  # one visit of the page
 sums = dict(reversed(l.split(maxsplit=1)) for l in open(os.path.join(archives, 'SHA256SUMS.txt'), encoding='utf-8').read().splitlines())
 check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(open(os.path.join(archives, archive), 'rb').read()).hexdigest(), 'the checksum is right', sums)
 if os.path.exists(downloads) or os.path.exists(profile): sys.exit(f'{downloads} or {profile} is there already')
-os.makedirs(downloads); unpack(); inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt'] + (['modelkaizo.exe', 'start.bat'] if windows else ['LGPL-2.1.txt', 'modelkaizo', 'start.sh'])), 'unpacked', inside)
+os.makedirs(temporary['TEMP'])
+if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
+unpack(); inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt'] + (['modelkaizo.exe', 'start.bat'] if windows else ['LGPL-2.1.txt', 'modelkaizo', 'start.sh'])), 'unpacked', inside)
 models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, 'modelkaizo' + '.exe' * windows), models, 'tiny', 'qwen4exp', SCRIPT)
 open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
 with sync_playwright() as p:
