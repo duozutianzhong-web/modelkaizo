@@ -258,8 +258,9 @@ void Qwen4::key_scores(const float* qh, const Seen* z, int a, int e, float* p, b
         for (int g = 0; g < G; g++) { K.kv_scores(qh + size_t(g) * gq * hd, gq, hd, w.data + (w.r * 2 + g) * 256, half_to_float(w.scale[w.r * 2 + g]), cs, sn, c.rot, r); for (int h = 0; h < gq; h++) p[size_t(g * gq + h) * most + i] = r[h]; }
     }
 }
-void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {  // heads sharing one key/value head
-    const int hd = c.head_dim, g = h0 / (c.heads / c.kv_heads), most = seen_max(); const int8_t* vp[64]; float vs[64];
+void Qwen4::value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const {
+    const int hd = c.head_dim, share = c.heads / c.kv_heads, g = h0 / share, most = seen_max(); const int8_t* vp[64]; float vs[64];
+    if (const int k = share - h0 % share; k < nh) { value_mix(z, m, p, h0, k, out); return value_mix(z, m, p, h0 + k, nh - k, out); }  // one key/value head at a time
     std::memset(out + size_t(h0) * hd, 0, size_t(nh) * hd * 4);
     for (int h = h0; h < h0 + nh; h++) K.softmax(p + size_t(h) * most, m);
     for (int i = 0; i < m; i += 64) {

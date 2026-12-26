@@ -15,13 +15,13 @@ namespace mk {
 // layer comes next.
 static constexpr double kNear = 1;
 
-WeightStore::WeightStore(const std::string& path, bool native_books, int io_threads) : native_books_(native_books), io_(256, io_threads) {
+WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads) : compact_below_(compact_below), io_(256, io_threads) {
     buffered_.open(path, kOneWay); direct_.open(path, true); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
     if (const auto& t = dir.ngram; !dir.ngram_file.empty() && (t.off > ngram_.size() || t.rows > (ngram_.size() - t.off) / t.row_bytes)) throw std::runtime_error("incomplete file: " + dir.ngram_file);
     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
 }
-WeightStore::WeightStore(PackDir d, bool native_books) : dir(std::move(d)), native_books_(native_books), hollow_(true), io_(1, 0) { per_layer_ = (int)dir.i("expert_count", 0); }
+WeightStore::WeightStore(PackDir d, float compact_below) : dir(std::move(d)), compact_below_(compact_below), hollow_(true), io_(1, 0) { per_layer_ = (int)dir.i("expert_count", 0); }
 WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
@@ -36,6 +36,11 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) 
     }
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) { kept += align_up(v.n * 4, kPage); all += align_up(v.n * 4, kPage); }
 
+    // Compact experts take longer to compute, expanded ones leave more to be read, which counts the more the smaller the cache is.
+    compact_ = compact_below_ >= 1; uint64_t experts = 0; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) experts += loaded_bytes(l) * per_layer_;
+    const uint64_t larger = least_cache(layers, lend); compact_ = compact_below_ > 0; const uint64_t smaller = least_cache(layers, lend);
+    compact_ = compact_below_ >= 1 || (compact_ && double(ram - std::min(ram, all)) < std::max(compact_below_ * double(experts), double(larger))); const uint64_t least = compact_ ? smaller : larger;
+
     // Matrices come before experts: each of their bytes is needed on every pass. The streamed layers are spread evenly over the model.
     uint64_t slot = 0; const auto stream = [&](int count) {  // returns the RAM it takes
         stream_.clear(); slot = 0; uint64_t need = kept;
@@ -45,8 +50,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) 
         }
         return need + slot * kPlaces;
     };
-    const uint64_t least = least_cache(layers, lend); uint64_t experts = 0; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) experts += loaded_bytes(l) * per_layer_;
-    need_ = {std::min(stream(main), all) + (least ? least : lend), all + (least ? std::max(experts, least) : lend)}; stream_.clear(); slot = 0; if (!least) ram -= std::min(ram, lend);
+    need_ = {std::min(stream(main), all) + (least ? smaller : lend), all + (least ? std::max(experts, larger) : lend)}; stream_.clear(); slot = 0; if (!least) ram -= std::min(ram, lend);
     const uint64_t most = ram > least ? ram - least : 0;
     for (int k = 0; all > most; k += kPlaces) {
         const int count = std::min(k + kPlaces, main); const uint64_t need = stream(count);  // as many for each buffer, so that reading ahead never waits at the turn
@@ -97,8 +101,8 @@ void WeightStore::use(int layer) {
 }
 
 uint64_t WeightStore::loaded_bytes(int l) const {
-    uint64_t n = 0; if (native_books_) return dir.expert_size(l);
-    for (auto& p : dir.experts[l].part) n += align_up(qmat_bytes(expanded(p.fmt), p.rows, p.nc), 64);
+    uint64_t n = 0; if (as_stored(l)) return dir.expert_size(l);
+    for (auto& p : dir.experts[l].part) n += align_up(qmat_bytes(held(p.fmt), p.rows, p.nc), 64);
     return std::max(align_up(n, kPage), dir.expert_size(l));
 }
 // The least that lets a small batch of tokens run without evicting what it still needs. A long pass takes turns anyway, so it gets by
@@ -152,11 +156,11 @@ const float* WeightStore::vec(const std::string& n) const {
 std::vector<float> WeightStore::read_vec(const std::string& n) const { const auto& v = dir.vecs.at(n); std::vector<float> x(v.n); asked_.insert(n); if (!hollow_) buffered_.read_at(x.data(), v.n * 4, v.off); return x; }
 
 void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
-    auto& E = dir.experts[layer]; QMat* q[3] = {&s.e.gate, &s.e.up, &s.e.down}; size_t o = 0;
+    auto& E = dir.experts[layer]; QMat* q[3] = {&s.e.gate, &s.e.up, &s.e.down}; size_t o = 0; const bool stored = as_stored(layer);
     for (int i = 0; i < 3; i++) {
         auto& m = E.part[i];
-        q[i]->fmt = native_books_ ? m.fmt : expanded(m.fmt); q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc; q[i]->pad = m.pad;
-        if (native_books_) o = m.off;
+        q[i]->fmt = held(m.fmt); q[i]->lut = m.lut; q[i]->nr = m.nr; q[i]->nc = m.nc; q[i]->pad = m.pad;
+        if (stored) o = m.off;
         q[i]->data = p + o; o += align_up(qmat_bytes(q[i]->fmt, m.rows, m.nc), 64);
     }
 }
@@ -188,15 +192,15 @@ void WeightStore::start_load(int k, int s, bool urgent) {
     const int layer = k / per_layer_; auto& x = slots_[s]; if (x.key >= 0) where_[x.key] = -1;
     x.key = k; x.pins = 0; x.speculative = !urgent; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, layer, x.p);
     // The compact form goes to the end of the slot, so that it can be expanded in place from the front.
-    const size_t n = dir.expert_size(layer); const uint64_t off = dir.experts[layer].off + uint64_t(k % per_layer_) * n;
-    io_.read(direct_, native_books_ ? x.p : x.p + pools_[pool_of_[layer]].bytes - n, n, off, &x.state, native_books_ ? READY : RAW, FAILED); stats.bytes_read += n;
+    const size_t n = dir.expert_size(layer); const uint64_t off = dir.experts[layer].off + uint64_t(k % per_layer_) * n; const bool stored = as_stored(layer);
+    io_.read(direct_, stored ? x.p : x.p + pools_[pool_of_[layer]].bytes - n, n, off, &x.state, stored ? READY : RAW, FAILED); stats.bytes_read += n;
 }
 void WeightStore::expand(Slot& s) {
     const int layer = s.key / per_layer_; uint8_t* p = s.p; auto& E = dir.experts[layer]; const size_t n = dir.expert_size(layer);
     static thread_local std::vector<uint8_t> tmp; tmp.resize(n); std::memcpy(tmp.data(), p + pools_[pool_of_[layer]].bytes - n, n); size_t o = 0;
     for (auto& m : E.part) {
         const uint8_t* src = tmp.data() + m.off;
-        if (const Fmt to = expanded(m.fmt); to != m.fmt) {
+        if (const Fmt to = held(m.fmt); to != m.fmt) {
             const size_t a = group_layout(m.fmt, m.nc).stride, b = group_layout(to, m.nc).stride;
             for (int g = 0; g < m.nr / kRows; g++) kernels().expand(m.fmt, src + a * g, m.nc, p + o + b * g);
             o += align_up(b * (m.nr / kRows), 64);
