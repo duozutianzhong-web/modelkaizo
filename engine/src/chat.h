@@ -67,7 +67,7 @@ public:
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
-    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun);
+    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {});  // of_files: numbers and addresses in them
 
 private:
     using Emit = std::function<void(const Json&)>;
@@ -106,7 +106,7 @@ private:
     std::string recall(const std::string& text, Json& shown);
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const Emit& emit);  // insists: it has been told that it searched for this before
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Emit& emit);  // insists: it has been told that it searched for this before
     void learn_need();
     void run(const std::vector<int>& t, float* logits, const Emit& emit);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
