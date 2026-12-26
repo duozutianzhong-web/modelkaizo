@@ -95,21 +95,19 @@ void AsyncReader::flush() {
 #endif
     cv_.notify_all();
 }
-bool AsyncReader::harvest() {
+void AsyncReader::harvest() {
 #ifdef MK_URING
-    unsigned h = *cq_head_; const unsigned t = __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE); if (h == t) return false;
+    unsigned h = *cq_head_; const unsigned t = __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE); if (h == t) return;
     std::lock_guard<std::mutex> l(m_);
     for (; h != t; h++) { const auto& c = static_cast<io_uring_cqe*>(cqes_)[h & *cq_mask_]; const int id = (int)c.user_data; finish(req_[id], c.res); free_.push_back(id); }
-    __atomic_store_n(cq_head_, h, __ATOMIC_RELEASE); return true;
-#else
-    return false;
+    __atomic_store_n(cq_head_, h, __ATOMIC_RELEASE);
 #endif
 }
 void AsyncReader::poll() {
 #ifdef MK_URING
     if (ring_ < 0 || __atomic_load_n(cq_head_, __ATOMIC_RELAXED) == __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE)) return;
     if (reaping_.exchange(true, std::memory_order_acquire)) return;
-    const bool any = harvest(); reaping_.store(false, std::memory_order_release); if (any) beat();
+    harvest(); reaping_.store(false, std::memory_order_release); beat();  // even if there was nothing: a thread in wait() may have found the place taken meanwhile and gone to sleep
 #endif
 }
 void AsyncReader::wait(const std::atomic<int>& s, int while_) {
