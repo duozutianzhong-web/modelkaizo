@@ -4,7 +4,7 @@
 # changes it for the next version. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
 # program's folder but the key in the profile, with 1.0.0 also the one for a relay. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, zipfile
+import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 from playwright.sync_api import sync_playwright
@@ -12,6 +12,10 @@ windows = os.name == 'nt'; check = Checks(); archives = os.path.abspath(sys.argv
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
 downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>'})
+
+# Obsidian's list, and a vault of it where OneDrive puts the documents. They are there before anything is started, so that a change in them is one outside the program's folder.
+NAME_OF_VAULT = 'Vault'; vault = os.path.join(user, 'OneDrive', 'Documents', NAME_OF_VAULT); lists = os.path.join(os.environ['APPDATA'] if windows else os.path.join(user, '.config'), 'obsidian')
+def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok=True); open(os.path.join(*path), 'x', encoding='utf-8').write(text)
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
 # Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
@@ -65,6 +69,10 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
         said = s.p.locator('.bot .body').last.inner_text(); check(said.strip() == ANSWER.strip() and not s.wrong, f'the page answers {question}', f'{said} {s.wrong}')
     def there(s, *questions):  # the conversation that is open
         s.p.wait_for_function('n => document.querySelectorAll(".bot .body").length == n', arg=len(questions)); seen = s.p.inner_text('#msgs'); check(all(q in seen for q in questions) and seen.count(ANSWER.strip()) == len(questions), 'the conversation is still there', seen)
+    def choose(s, name):  # a vault in the settings
+        s.p.click('#set'); s.p.select_option('#vault', label=name); s.p.locator('#vaultsay', has_text='Obsidianは使いません' if name == '使わない' else f'「{name}」').wait_for(); s.p.click('#shut')
+    def noted(s):  # the last answer has the note, and its number opens it in Obsidian
+        to = [urllib.parse.unquote(a.get_attribute('href')) for a in s.p.locator('.bot').last.locator('a[href^="obsidian:"]').all()]; check(to and set(to) == {f'obsidian://open?vault={NAME_OF_VAULT}&file=生き物/鯨'}, 'answered from the note, with a link that opens it', to)
     def update(s, version):  # by the button of the page, which then comes back by itself
         s.p.evaluate('window.before = true'); s.p.click('#update .yes >> text=更新する'); s.p.locator('#update h2', has_text=f'更新しました({version})').wait_for(); check(s.p.evaluate('!window.before'), f'a click changes it for {version}, and the page comes back', s.p.inner_text('body'))
     def kill(s): s.c.close(); s.c = None; s.end()
@@ -85,7 +93,9 @@ def updates(trial):  # what update.py has: programs of any version, and a place 
 
 sums = dict(reversed(l.split(maxsplit=1)) for l in open(os.path.join(archives, 'SHA256SUMS.txt'), encoding='utf-8').read().splitlines()); whole = open(os.path.join(archives, archive), 'rb').read()
 check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(whole).hexdigest(), 'the checksum is right', sums); more = ''.join(sys.argv[3:]); NEXT = more if re.fullmatch(r'[\d.]+', more) else '1.1.0'
-if os.path.exists(downloads) or os.path.exists(profile): sys.exit(f'{downloads} or {profile} is there already')
+for f in (downloads, profile, vault, lists):
+    if os.path.exists(f): sys.exit(f'{f} is there already')
+put(json.dumps({'vaults': {'x': {'path': vault, 'ts': 1}}}), lists, 'obsidian.json'); put('# 鯨\n鯨の好物はイカ。\n', vault, '生き物', '鯨.md'); put('鯨の設定', vault, '.obsidian', 'x.md')
 os.makedirs(temporary['TEMP'])
 if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
 with sync_playwright() as p:
@@ -93,6 +103,11 @@ with sync_playwright() as p:
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問'); v.kill()
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問')  # after it was killed
+    if sys.argv[2] != '1.0.0':  # which could not read notes
+        with Visit(p.chromium, sys.argv[2]) as v: v.choose(NAME_OF_VAULT); v.p.check('#usenotes'); v.ask('鯨の好物は？'); v.noted()
+        with Visit(p.chromium, sys.argv[2]) as v:
+            v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
+            index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); check(not index(), 'switched off, nothing is left of it', index())
     nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 
     if not more: sys.exit(check.bad != 0)

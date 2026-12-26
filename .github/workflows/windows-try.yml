@@ -52,6 +52,10 @@ jobs:
           cd out && sha256sum * > SHA256SUMS.txt
       - name: Defender as on a PC at home  # GitHub's machines have it off and all drives excluded
         run: engine/tests/start/defender.ps1 on
+      - name: notes, with long paths switched off  # as Windows comes; GitHub has them on
+        run: |
+          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          python engine/tests/notes.py build/modelkaizo.exe
       - name: install
         run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
       - name: all in one folder
