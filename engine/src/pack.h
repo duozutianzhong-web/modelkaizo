@@ -51,5 +51,6 @@ void write_pack(const std::vector<std::string>& gguf_paths, const std::string& o
 bool verify_pack(const std::string& path);
 PackDir plan_pack(const Gguf& g);  // the directory that the model file would get; float32 matrices may turn out smaller
 PackDir read_pack_dir(const File& f);
+uint64_t pack_mark(const File& f);  // tells this model from others, even if their files are of the same size
 
 }  // namespace mk

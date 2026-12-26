@@ -277,14 +277,23 @@ PackDir pack(const Gguf& g, const std::filesystem::path& to, const std::filesyst
     return d;
 }
 
+static std::vector<Sum> read_sums(const File& f, const Head& h) {
+    if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw std::runtime_error("damaged model file: " + f.path());
+    std::vector<Sum> s(h.pieces); f.read_at(s.data(), s.size() * sizeof(Sum), kPage); return s;
+}
+uint64_t pack_mark(const File& f) {
+    const Head h = read_head(f); if (h.pieces) { const auto s = read_sums(f, h); return checksum(s.data(), s.size() * sizeof(Sum)) ^ h.dir_sum; }
+    std::vector<uint8_t> b(h.dir_bytes + 256 * kPage); f.read_at(b.data(), h.dir_bytes, h.dir);  // without checksums the directory and a look at 256 places have to do
+    for (uint64_t i = 0; i < 256; i++) f.read_at(&b[h.dir_bytes + i * kPage], kPage, f.size() / kPage * i / 256 * kPage);
+    return checksum(b.data(), b.size());
+}
 bool verify_pack(const std::string& path) {
     File f; f.open(path); const PackDir d = read_pack_dir(f); const Head h = read_head(f); uint64_t bad = 0;
     if (!d.ngram_file.empty()) { File t; t.open(utf8(fs_path(path).parent_path() / fs_path(d.ngram_file))); if (t.size() < d.ngram.off + d.ngram.rows * d.ngram.row_bytes) throw std::runtime_error(t.path() + " is not complete"); }
     if (!h.pieces) return false;
-    const auto damaged = [&] { return std::runtime_error("damaged model file: " + path); }; if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw damaged();
-    constexpr uint64_t kOne = 64 << 20; std::vector<Sum> sums(h.pieces); f.read_at(sums.data(), sums.size() * sizeof(Sum), kPage); std::vector<uint8_t> b(kOne); uint64_t last = 0;
-    for (auto& s : sums) {
-        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw damaged();
+    constexpr uint64_t kOne = 64 << 20; std::vector<uint8_t> b(kOne); uint64_t last = 0;
+    for (auto& s : read_sums(f, h)) {
+        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw std::runtime_error("damaged model file: " + path);
         Check c; for (uint64_t o = 0; o < s.bytes; o += kOne) { const uint64_t n = std::min(kOne, s.bytes - o); f.read_at(b.data(), n, s.off + o); c.add(b.data(), n); }
         last = s.off + s.bytes; if (c.sum() != s.sum) bad += s.bytes;
     }

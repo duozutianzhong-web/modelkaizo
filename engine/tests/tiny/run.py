@@ -70,6 +70,12 @@ def chat(arch, pack, folder):
         if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': return line(arch, 'chat', False, f'the last question in other words: {m}')
         s.ask('DELETE', '/api/chats/1-6')
         if os.path.exists(os.path.join(folder, '1-6')): return line(arch, 'chat', False, 'a file outlives its conversation')
+        # A state that another model has saved is of no use, even if only one bit of the weights is different.
+        gguf, other = os.path.join(folder, 'other.gguf'), os.path.join(folder, 'other.mkp'); b = bytearray(open(pack[:-4] + '.gguf', 'rb').read()); b[len(b) // 2] ^= 1; open(gguf, 'wb').write(b); run(program, 'pack', other, gguf)
+        s.end(); s.start(); few = ' '.join(f'w{k}' for k in range(30)); id = ''; read = []
+        for _ in range(5): id = s.say(id, few, max_tokens=5).id
+        for m in (pack, other): s.end(); s.how[2] = m; s.start(); read.append(s.say(id, few, max_tokens=5).done['read_tokens'])
+        if read[1] < 2 * read[0]: return line(arch, 'chat', False, f'another model goes on with a state that is not its own: {read}')
         go = lambda id, n, **q: post('send', chat=id, options={'temperature': 0, 'max_tokens': n, 'effort': 'high', 'max_thoughts': 17}, **q); last = lambda id: get(id)['messages'][-1]; go('1-7', 40, new=True, text='w1 w2'); go('1-8', 11, new=True, text='w1 w2')
         for _ in range(9):
             if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
