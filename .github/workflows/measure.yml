@@ -1,0 +1,48 @@
+# For a few runs: where tiny/kill.py spends its time on Windows, and what the lower priority there brings
+name: measure
+on:
+  push:
+    branches: [claude/team-platform]
+    paths: ['.github/measure/**', '.github/workflows/measure.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_BUILD_TYPE: Release
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy gguf
+      - if: runner.os == 'Windows'
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          'CXX=cl' >> $env:GITHUB_ENV
+      - name: phases
+        shell: bash
+        run: |
+          cmake -S engine -B now > /dev/null; cmake --build now --target modelkaizo | tail -1
+          python .github/measure/phases.py now/modelkaizo$([ "$RUNNER_OS" = Windows ] && echo .exe)
+      - name: priority
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python .github/speed/make.py m.gguf; now/modelkaizo.exe pack m.mkp m.gguf | tail -1
+          for v in without=51e0528~1 with=51e0528; do
+            mkdir src-${v%%=*}; git archive ${v#*=} engine web | tar x -C src-${v%%=*}
+            cmake -S src-${v%%=*}/engine -B ${v%%=*} > /dev/null; cmake --build ${v%%=*} --target modelkaizo | tail -1
+          done
+          python .github/measure/busy.py m.mkp 5 without=without/modelkaizo.exe with=with/modelkaizo.exe
