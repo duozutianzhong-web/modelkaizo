@@ -174,7 +174,7 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
             if (k.size() > 12 && k.ends_with(".block_count")) { if (v.i > w.i) w = v; }  // with the look-ahead layers
             else if (v.ai.size() > w.ai.size() || v.af.size() > w.af.size()) w = v;       // one value per layer
         }
-        for (auto& t : part.tensors) tensors.try_emplace(t.name, t);
+        for (auto& t : part.tensors) if (tensors.try_emplace(t.name, t).second && part.rank == 2) extra++;
     }
 }
 
