@@ -1,9 +1,11 @@
-# Whether a new program may be published: release.py NEW OLD MODEL.mkp [RAM in GB]. About three minutes with the real model on a computer that does
+# Whether a new program may be published: release.py NEW OLD MODEL.mkp [RAM in GB]. About five minutes with the real model on a computer that does
 # nothing else. Both must write the same tokens, with AVX2 alone as well; then the new one has a conversation about a PDF, in which an answer is stopped and goes on.
 import re, resource
 from tools import *
 new, old, model = map(os.path.abspath, sys.argv[1:4]); ram = float(sys.argv[4]) if len(sys.argv) > 4 else 5; check = Checks(); here = os.path.dirname(os.path.abspath(__file__))
 prompts = {'text': '昔、小さな港町に時計を直す職人がいました。ある冬の朝、', 'code': 'def moving_average(values, width):\n    """Mean of every `width` neighbours."""\n'}
+rows = ''.join(f'    "{n}": {{"seats": {k}, "price": {k * 35 + 120}, "open": True}},\n' for n, k in (('harbour', 4), ('garden', 6), ('library', 12), ('terrace', 8), ('cellar', 20), ('gallery', 16)))
+prompts['copy'] = f'# rooms.py\nROOMS = {{\n{rows}}}\n\n# rooms.py again, with "price" renamed to "cost" and nothing else changed\nROOMS = {{\n'  # many tokens in each pass
 
 def generate(program, ids, n=60, **env):  # tokens, speed, peak memory, processor time of all threads
     spent = lambda: sum(resource.getrusage(resource.RUSAGE_CHILDREN)[:2]); was = spent(); code, text = run(program, 'eval', model, '--ids', ids, '--gen', n, '--ram', ram, **env); cpu = spent() - was
@@ -13,11 +15,13 @@ load = {new: [], old: []}  # processor seconds for 100 tokens
 def equal(name, folder):
     ids = os.path.join(folder, name); open(ids, 'w').write(subprocess.run([old, 'tokenize', model], input=prompts[name].encode(), capture_output=True, check=True).stdout.decode()); got = {new: [], old: []}
     for p in (old, new, new, old): got[p].append(generate(p, ids))
-    check(len({tuple(g[0]) for p in got for g in got[p]}) == 1, f'{name}: the same tokens', got); a, b = (generate(p, ids, MK_ISA='avx2') for p in (old, new)); check(a[0] == b[0] and a[4] == b[4] == 'avx2', f'{name}: the same tokens with AVX2', [a, b])
+    check(len({tuple(g[0]) for p in got for g in got[p]}) == 1, f'{name}: the same tokens', got); two = {new: [], old: []}
+    for p in (old, new, new, old): two[p].append(generate(p, ids, MK_ISA='avx2'))
+    check(len({tuple(g[0]) for p in two for g in two[p]}) == 1 and all(g[4] == 'avx2' for p in two for g in two[p]), f'{name}: the same tokens with AVX2', two)
     for p in (old, new):
         load[p].append((min(g[3] for g in got[p]) - generate(p, ids, 2)[3]) / 58 * 100)  # without loading and reading
-        print(f'       {"new" if p == new else "old"}: ' + ', '.join(f'{g[1]} tok/s' for g in got[p]) + f', with AVX2 {(b if p == new else a)[1]}; peak RSS {max(g[2] for g in got[p])} GB')
-    check(max(g[2] for g in got[new] + [b]) <= ram * 1.1, f'{name}: memory within its budget')
+        print(f'       {"new" if p == new else "old"}: ' + ', '.join(f'{g[1]} tok/s' for g in got[p]) + f', with AVX2 ' + ', '.join(f'{g[1]} tok/s' for g in two[p]) + f'; peak RSS {max(g[2] for g in got[p])} GB')
+    check(max(g[2] for g in got[new] + two[new]) <= ram * 1.1, f'{name}: memory within its budget')
 def words_of_pdf():
     reader, node = os.path.join(here, '..', '..', 'web', 'documents.js'), "import{readFileSync}from'node:fs';const[r,p]=process.argv.slice(1),{read}=await import('file://'+r);process.stdout.write((await read(new File([readFileSync(p)],'note.pdf'))).text)"
     return subprocess.run(['node', '--input-type=module', '-e', node, os.path.abspath(reader), os.path.join(here, 'documents', 'note.pdf')], capture_output=True, check=True).stdout.decode()
@@ -27,7 +31,7 @@ found = {'result': {'structuredContent': {'results': [{'url': 'https://example.o
 def talk(folder):
     curl = os.path.join(folder, 'curl'); open(curl, 'w').write(f'#!{sys.executable}\nimport sys\nsys.stdin.read(); print({json.dumps(found)!r}); print(200, end="")\n'); os.chmod(curl, 0o755)  # stands in for the search service
     tags = re.compile(r'</?(think|tool_call|function|parameter|file)\b|<\|')
-    with Server(new, model, os.path.join(folder, 'chats'), '--ram', str(ram), '--ctx', '8192', threads=os.cpu_count(), env={'PATH': folder + os.pathsep + os.environ['PATH']}) as s:
+    with Server(new, model, os.path.join(folder, 'chats'), '--ram', str(ram), '--ctx', '8192', threads=0, env={'PATH': folder + os.pathsep + os.environ['PATH']}) as s:
         def send(what, id, text='', most=60, act=None, **q):  # the reply; act: called with every event
             options = {k: q.pop(k) for k in ('effort', 'search') if k in q}; e = []
             for x in s.listen('/api/send', {'chat': id, 'text': text, **q, 'options': {'temperature': 0, 'max_tokens': most, **options}}):
