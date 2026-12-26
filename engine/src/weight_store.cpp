@@ -25,7 +25,7 @@ WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
 
-void WeightStore::load(uint64_t ram, int layers, uint64_t lend) {
+void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) {
     constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
     const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
     for (auto& [n, m] : dir.mats) {
@@ -59,7 +59,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend) {
         for (auto& s : stream_) if (s.layer == l) mat_[n] = place_[s.place].p + (m.off - s.off);
     }
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) vec_[n] = load(v.off, v.n * 4);
-    init_cache(ram > all ? ram - all : 0, layers); read_ahead();
+    init_cache(std::min(cache, ram > all ? ram - all : 0), layers); read_ahead();
 }
 
 void WeightStore::settle(Place& p) { for (auto& g : p.got) io_.wait(g, 0); }
@@ -258,8 +258,9 @@ std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
         had[best]++; p += pools_[best].bytes; bytes -= pools_[best].bytes;
     }
 }
-void WeightStore::move_out(int s) {
-    auto& x = slots_[s]; io_.wait(x.state, LOADING); const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
+void WeightStore::move_out(int s, bool over) {
+    auto& x = slots_[s]; if (x.pins && !over) throw std::logic_error("an expert in use was to be moved");
+    io_.wait(x.state, LOADING); const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
     for (auto& p : pools_) if (auto i = std::find(p.guests.begin(), p.guests.end(), s); i != p.guests.end()) { p.guests.erase(i); pool = &p; }
     if (k >= 0) {
         std::vector<int> to; if (st != FAILED) find_victims(k / per_layer_, 1, worth(k), to);
@@ -269,7 +270,7 @@ void WeightStore::move_out(int s) {
             std::memcpy(y.p, x.p, pool->bytes); y.key = k; y.speculative = x.speculative; bind(y, k / per_layer_, y.p); y.state.store(st, std::memory_order_release); where_[k] = to[0];
         }
     }
-    x.key = -1; x.speculative = false; x.state.store(FREE, std::memory_order_release); unused_.push_back(s);
+    x.key = -1; x.pins = 0; x.speculative = false; x.state.store(FREE, std::memory_order_release); unused_.push_back(s);
 }
 void WeightStore::release(int layer, const int* ids, int n) { for (int i = 0; i < n; i++) slots_[where_[key(layer, ids[i])]].pins--; }
 

@@ -26,6 +26,7 @@ struct Options {
     int threads = 0;       // 0 = physical cores
     int io_threads = 8;
     int max_batch = 2048;    // tokens whose experts are loaded together
+    uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
 };
@@ -73,7 +74,7 @@ public:
     int vocab = 0;
     std::string name;
     Tokenizer tok;
-    std::unique_ptr<WeightStore> ws;
+    std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
     const Kernels& K;

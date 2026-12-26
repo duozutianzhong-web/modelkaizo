@@ -42,11 +42,12 @@ public:
     void put_records(int layer, int slot, const BlockRecord* r, int n);
     void get_records(int layer, int slot, BlockRecord* r, int n) const;
     void sync();
-    // `claim` will be called with the end of the RAM needed so far each time before more of it is used, and with the end of all when it goes.
-    void lend(std::function<void(const uint8_t*)> claim) { claim_ = std::move(claim); }
+    // `claim` will be called with the end of the RAM needed so far each time before more of it is used, always on the thread that runs
+    // the pass, and with the end of all and `over` when it goes.
+    void lend(std::function<void(const uint8_t* end, bool over)> claim) { claim_ = std::move(claim); }
     uint8_t* ram() const { return ram_.p; }
     size_t ram_bytes() const { return ram_.n; }
-    ~KvStore() { if (claim_) claim_(ram_.p + ram_.n); }
+    ~KvStore() { if (claim_) claim_(ram_.p + ram_.n, true); }
     size_t ram_blocks() const { return entries_.size(); }
     bool on_disk() const { return file_.is_open(); }
     bool holds(int layer, int slot) const { return !on_disk() || file_.size() >= offset(key(layer, slot)) + kBlock; }  // the file goes as far as this block
@@ -63,7 +64,7 @@ private:
     std::vector<Entry> entries_;
     std::vector<int32_t> where_;
     size_t hand_ = 0, high_ = 0;  // high_: entries that have been in use
-    std::function<void(const uint8_t*)> claim_;
+    std::function<void(const uint8_t*, bool)> claim_;
     File file_, read_, rec_;
     Buffer staging_;  // for runs of neighbouring blocks
     struct Run { int from, n; uint8_t* at; };
