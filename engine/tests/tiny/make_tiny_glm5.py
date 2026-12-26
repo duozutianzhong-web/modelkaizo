@@ -1,12 +1,15 @@
 # Random tiny GLM-5.3; called by make_tiny.py
 import sys, numpy as np
 import gguf
-out=sys.argv[1]; A='glm5-next'; rng=np.random.default_rng(5)
+from blocks import blocks, Formats
+out=sys.argv[1]; A='glm5-next'; rng=np.random.default_rng(5); formats=Formats(sys.argv[2] if len(sys.argv)>2 else '')
 D,H,NL,V,LD,C,R,KM,VM,XH,XD,TOP=64,4,5,320,64,64,48,32,32,8,128,256
 W=H*LD; FF,FX,NE,NU,LEAD=128,64,8,3,1; kinds=[0,0,1,0,1,1]
 w=gguf.GGUFWriter(out,A)
 u=lambda k,v: w.add_uint32(f'{A}.{k}',v); f=lambda k,v: w.add_float32(f'{A}.{k}',v)
-def T(n,*sh,scale=1.0): w.add_tensor(n,(rng.standard_normal(sh)*scale).astype(np.float32))
+def T(n,*sh,scale=1.0):
+    if t:=None if 'conv1d' in n or 'ape' in n else formats.next(sh): w.add_tensor(n,blocks(rng,t,sh,scale),raw_dtype=t)
+    else: w.add_tensor(n,(rng.standard_normal(sh)*scale).astype(np.float32))
 def norm(n,d): w.add_tensor(n,(1+0.3*rng.standard_normal(d)).astype(np.float32))
 def bias(n,d,s=0.2): w.add_tensor(n,(s*rng.standard_normal(d)).astype(np.float32))
 bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
