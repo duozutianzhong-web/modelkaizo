@@ -92,6 +92,7 @@ private:
     void start_load(int k, int s, bool urgent);
     void bind(Slot& s, int layer, uint8_t* p) const;
     uint64_t loaded_bytes(int layer) const;
+    const RingTable* ring(const PackMat& m) const { return ring_layout(m.fmt) ? &dir.rings[m.lut] : nullptr; }
     Fmt held(Fmt f) const { return compact_ && (f != Fmt::X2 || compact_below_ >= 1) ? f : expanded(f); }  // in RAM. X2 is slow without a fast lookup
     bool as_stored(int layer) const { for (auto& p : dir.experts[layer].part) if (held(p.fmt) != p.fmt) return false; return true; }
     void expand(Slot& s);
@@ -99,7 +100,7 @@ private:
 
     File buffered_, direct_, ngram_;
     float compact_below_; bool compact_ = false;  // experts keep their codebook layouts
-    bool hollow_ = false; Need need_; mutable std::set<std::string> asked_;
+    bool hollow_ = false; Need need_; mutable std::set<std::string> asked_{"ring.tables"};
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
