@@ -231,9 +231,10 @@ bool ChatEngine::can_see(const std::string& chat, const Json& file) const { retu
 ChatWriter::Picture ChatEngine::place(const Json& file) const { return {file.str("id"), eyes_->fit((int)file.num("width"), (int)file.num("height")).tokens}; }
 // The files first, then what was typed. The text of a file cannot end its own part and go on as if the user had typed it.
 std::string ChatEngine::words(const std::string& chat, const Json& q) const {
+    // A picture stands without a name around it, as in training: with one, the model at times thought aloud although it was not to.
     std::string r, typed = q.str("text"); bool text = false; const auto clean = [](std::string s) { std::erase(s, ChatWriter::kPlace); return s; };
     if (const Json* files = q.find("files")) for (const Json& f : files->a) {
-        std::string s; if (f.str("kind") == "image") s = can_see(chat, f) ? ChatWriter::place_of(place(f)) : "(A picture. You cannot see it.)"; else try { s = clean(file(chat, f.str("id"))); text = true; } catch (const std::exception&) { s = "(This file is missing.)"; }
+        std::string s; if (f.str("kind") == "image") { if (can_see(chat, f)) { r += ChatWriter::place_of(place(f)); continue; } s = "(A picture. You cannot see it.)"; } else try { s = clean(file(chat, f.str("id"))); text = true; } catch (const std::exception&) { s = "(This file is missing.)"; }
         r += "<file name=\"" + clean(f.str("name")) + "\">\n";
         for (size_t i = 0; i < s.size(); i++) { r += s[i]; if (s[i] == '<' && !s.compare(i, 7, "</file>")) r += '\\'; }
         r += std::string(s.ends_with('\n') ? "" : "\n") + "</file>\n\n";
