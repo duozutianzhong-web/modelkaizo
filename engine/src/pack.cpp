@@ -20,14 +20,21 @@ constexpr char kMagic[] = "MKPACK01", kPart[] = "MKPART01";  // the second while
 struct Head { char magic[8]; uint64_t dir, dir_bytes, dir_sum, pieces; };
 struct Sum { uint64_t off, bytes, sum; };  // of a piece
 
-uint64_t checksum(const void* data, uint64_t n) {  // XXH64, but the last 32 bytes are filled up with zeros
-    constexpr uint64_t a = 0x9E3779B185EBCA87u, b = 0xC2B2AE3D27D4EB4Fu, c = 0x165667B19E3779F9u, d = 0x85EBCA77C2B2AE63u;
-    auto turn = [](uint64_t x, int k) { return x << k | x >> (64 - k); }; auto mix = [&](uint64_t h, uint64_t x) { return turn(h + x * b, 31) * a; };
-    uint64_t v[4] = {a + b, b, 0, 0 - a}; const auto* p = static_cast<const uint8_t*>(data);
-    for (uint64_t i = 0; i < n; i += 32) { uint64_t x[4] = {}; if (n - i >= 32) std::memcpy(x, p + i, 32); else std::memcpy(x, p + i, n - i); for (int k = 0; k < 4; k++) v[k] = mix(v[k], x[k]); }
-    uint64_t h = turn(v[0], 1) + turn(v[1], 7) + turn(v[2], 12) + turn(v[3], 18); for (uint64_t x : v) h = (h ^ mix(0, x)) * a + d;
-    h += n; h = (h ^ h >> 33) * b; h = (h ^ h >> 29) * c; return h ^ h >> 32;
-}
+struct Check {  // XXH64, but the last 32 bytes are filled up with zeros
+    static constexpr uint64_t a = 0x9E3779B185EBCA87u, b = 0xC2B2AE3D27D4EB4Fu, c = 0x165667B19E3779F9u, d = 0x85EBCA77C2B2AE63u;
+    uint64_t v[4] = {a + b, b, 0, 0 - a}, n = 0;
+    static uint64_t turn(uint64_t x, int k) { return x << k | x >> (64 - k); }
+    static uint64_t mix(uint64_t h, uint64_t x) { return turn(h + x * b, 31) * a; }
+    void add(const void* data, uint64_t more) {  // a multiple of 32 bytes, except the last time
+        const auto* p = static_cast<const uint8_t*>(data); n += more;
+        for (uint64_t i = 0; i < more; i += 32) { uint64_t x[4] = {}; if (more - i >= 32) std::memcpy(x, p + i, 32); else std::memcpy(x, p + i, more - i); for (int k = 0; k < 4; k++) v[k] = mix(v[k], x[k]); }
+    }
+    uint64_t sum() const {
+        uint64_t h = turn(v[0], 1) + turn(v[1], 7) + turn(v[2], 12) + turn(v[3], 18); for (uint64_t x : v) h = (h ^ mix(0, x)) * a + d;
+        h += n; h = (h ^ h >> 33) * b; h = (h ^ h >> 29) * c; return h ^ h >> 32;
+    }
+};
+uint64_t checksum(const void* p, uint64_t n) { Check c; c.add(p, n); return c.sum(); }
 Head read_head(const File& f) { Head h{}; f.read_at(&h, std::min<uint64_t>(sizeof h, f.size()), 0); return h; }
 bool is(const Head& h, const char* magic) { return !std::memcmp(h.magic, magic, 8); }
 
@@ -99,7 +106,7 @@ PackDir read_pack_dir(const File& f) {
     const Head h = read_head(f); if (is(h, kPart)) throw std::runtime_error("the conversion of this model was not finished: " + f.path());
     if (!is(h, kMagic)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
     if (h.dir > f.size() || h.dir_bytes != f.size() - h.dir) throw std::runtime_error("incomplete model file (was copying interrupted?): " + f.path());
-    std::string b(h.dir_bytes, 0); f.read_at(b.data(), b.size(), h.dir); if (h.pieces && checksum(b.data(), b.size()) != h.dir_sum) throw std::runtime_error("damaged model file: " + f.path());
+    std::string b(h.dir_bytes <= 1 << 28 ? h.dir_bytes : 0, 0); f.read_at(b.data(), b.size(), h.dir); if (h.pieces && checksum(b.data(), b.size()) != h.dir_sum) throw std::runtime_error("damaged model file: " + f.path());
     In r{b}; PackDir d;
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); auto& v = d.ints[k]; for (auto m = r.pod<uint64_t>(); m--;) v.push_back(r.pod<int64_t>()); }
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.reals[k] = r.pod<double>(); }
@@ -264,11 +271,12 @@ bool verify_pack(const std::string& path) {
     File f; f.open(path); const PackDir d = read_pack_dir(f); const Head h = read_head(f); uint64_t bad = 0;
     if (!d.ngram_file.empty()) { File t; t.open(utf8(fs_path(path).parent_path() / fs_path(d.ngram_file))); if (t.size() < d.ngram.off + d.ngram.rows * d.ngram.row_bytes) throw std::runtime_error(t.path() + " is not complete"); }
     if (!h.pieces) return false;
-    if (h.pieces > f.size() / sizeof(Sum)) throw std::runtime_error("damaged model file: " + path);
-    std::vector<Sum> sums(h.pieces); f.read_at(sums.data(), sums.size() * sizeof(Sum), kPage); std::vector<uint8_t> b(1);
+    const auto damaged = [&] { return std::runtime_error("damaged model file: " + path); }; if (h.pieces > std::min<uint64_t>(1 << 22, h.dir / sizeof(Sum))) throw damaged();
+    constexpr uint64_t kOne = 64 << 20; std::vector<Sum> sums(h.pieces); f.read_at(sums.data(), sums.size() * sizeof(Sum), kPage); std::vector<uint8_t> b(kOne); uint64_t last = 0;
     for (auto& s : sums) {
-        if (s.off > f.size() || s.bytes > f.size() - s.off) throw std::runtime_error("damaged model file: " + path);
-        b.resize(s.bytes); f.read_at(b.data(), s.bytes, s.off); if (checksum(b.data(), s.bytes) != s.sum) bad += s.bytes;
+        if (s.off < last || s.off > h.dir || s.bytes > h.dir - s.off) throw damaged();
+        Check c; for (uint64_t o = 0; o < s.bytes; o += kOne) { const uint64_t n = std::min(kOne, s.bytes - o); f.read_at(b.data(), n, s.off + o); c.add(b.data(), n); }
+        last = s.off + s.bytes; if (c.sum() != s.sum) bad += s.bytes;
     }
     if (bad) throw std::runtime_error("damaged model file: " + gb(bad) + " of " + path + " are not as they were written: copy it or convert it again");
     return true;
