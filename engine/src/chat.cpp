@@ -532,7 +532,7 @@ static bool same_search(const ChatEngine::Call& a, const ChatEngine::Call& b, co
 }
 void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun) {
     const std::string date = letters(begun); std::vector<std::pair<std::string, bool>> user; for (auto& w : written) if (auto x = letters(w); !x.empty()) user.push_back({std::move(x), one_word(w)});
-    auto own = [&](const std::string& s) { if (personal(s)) return false; std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && std::none_of(user.begin(), user.end(), [&](auto& w) { return copied(x, w.first) || (!w.second && x.find(w.first) != std::string::npos) || same_signs(x, w.first); }); };
+    auto own = [&](const std::string& s) { if (personal(s) || std::any_of(written.begin(), written.end(), [&](auto& w) { return reveals(s, w); })) return false; std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && std::none_of(user.begin(), user.end(), [&](auto& w) { return copied(x, w.first) || (!w.second && x.find(w.first) != std::string::npos) || same_signs(x, w.first); }); };
     for (Call& x : c) {
         const bool taken = std::erase_if(x.queries, [&](auto& q) { return !own(q); }) || (!own(x.goal) && date.find(letters(x.goal)) == std::string::npos); if (!own(x.goal)) { x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; if (!own(x.goal) && !x.queries.empty()) x.goal = x.queries[0]; }  // together they could be the question again
         // What is left when others are gone must still be about the question.
@@ -546,7 +546,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     if (c.empty()) { emit(Json::object({{"type", "search_failed"}, {"message", kNoWords}})); return "Error: the call was incomplete, nothing was looked up."; }
     const std::vector<Call> meant = c; int day = 0; std::vector<std::string> written; for (const Json& m : msgs.a) if (m.str("role") == "user") written.push_back(m.str("text")); written.push_back(question); own_words(c, written, as_of(local_day(day), question));
     if (std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" && x.goal.empty(); })) {
-        if (!insists) return once_more(std::any_of(meant.begin(), meant.end(), [](const Call& x) { return personal(x.goal + "\n" + (x.queries.empty() ? "" : x.queries[0])); }) ? kPersonal : kOwnWords, question);
+        if (!insists) return once_more(std::any_of(meant.begin(), meant.end(), [&](const Call& x) { std::string l = x.goal; for (auto& q : x.queries) l += "\n" + q; return personal(l) || std::any_of(written.begin(), written.end(), [&](auto& w) { return reveals(l, w); }); }) ? kPersonal : kOwnWords, question);
         const std::string begun = as_of(local_day(day), question), goal = meant[0].goal.substr(meant[0].goal.starts_with(begun) ? begun.size() : 0);
         c.resize(1); c[0].queries = {reworded(question, personal(goal) ? "" : goal)}; c[0].goal = c[0].queries[0]; own_words(c, written, as_of(local_day(day), question)); if (c[0].goal.empty()) return once_more(kOwnWords, question);
     }

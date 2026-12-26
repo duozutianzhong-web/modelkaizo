@@ -1,6 +1,7 @@
 #include "web_search.h"
 
 #include <regex>
+#include <set>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -147,19 +148,34 @@ bool one_word(const std::string& s) {
     // Hiragana, kanji and others may be a whole sentence without any space.
     return bytes && (kind <= KATAKANA || bytes < 24);
 }
-bool personal(const std::string& words) {
-    std::string t; for (size_t i = 0; i < words.size(); i++) {  // full-width forms and other dashes as ASCII
+// Full-width forms and other dashes as ASCII, without dates.
+static std::string plain_marks(const std::string& words) {
+    std::string t; for (size_t i = 0; i < words.size(); i++) {
         const unsigned char a = words[i], b = i + 2 < words.size() ? words[i + 1] : 0, c = i + 2 < words.size() ? words[i + 2] : 0;
         if (a == 0xEF && (b == 0xBC || b == 0xBD) && (b == 0xBC ? c >= 0x81 : c <= 0x9E && c >= 0x80)) { t += char(b == 0xBC ? c - 0x81 + 0x21 : c - 0x80 + 0x60); i += 2; }
         else if ((a == 0xE2 && b == 0x80 && c >= 0x90 && c <= 0x95) || (a == 0xE2 && b == 0x88 && c == 0x92) || (a == 0xE3 && b == 0x83 && c == 0xBC && !t.empty() && std::isdigit((unsigned char)t.back()))) { t += '-'; i += 2; }
         else t += char(a);
     }
-    if (t.size() > 4000) return true;  // no search words
     static const std::regex date("(^|[^0-9-])(19|20)[0-9][0-9]([-/.](0?[1-9]|1[0-2])([-/.](0?[1-9]|[12][0-9]|3[01]))?|[-/.~](19|20)[0-9][0-9])(?![-0-9])");
-    t = std::regex_replace(t, date, "$1 ");
-    static const std::regex any("[A-Za-z0-9._%+-]@[A-Za-z0-9-]+\\.[A-Za-z]|[0-9]([-().]?[0-9]){6}|(^|[^0-9.])[+0][0-9]?[-() ]*([0-9][-(). ]*){5}[0-9]|[0-9]{3} [0-9]{3} [0-9]{4}|[0-9] ?(\u4e01\u76ee|\u756a\u5730)|(^|[^0-9-])[0-9]{1,4}-[0-9]{1,4}-[0-9]{1,4}(?![0-9])"
+    return std::regex_replace(t, date, "$1 ");
+}
+static const std::regex& of_persons() {
+    static const std::regex any("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,99}\\.[A-Za-z]{2,20}|[0-9]([-().]?[0-9]){6,30}|(^|[^0-9.])[+0][0-9]?[-() ]*([0-9][-(). ]{0,3}){5,30}[0-9]|[0-9]{3} [0-9]{3} [0-9]{4}|[0-9] ?(\u4e01\u76ee|\u756a\u5730)|(^|[^0-9-])[0-9]{1,4}-[0-9]{1,4}-[0-9]{1,4}(?![0-9])"
         "|(\u90fd|\u9053|\u5e9c|\u770c|\u5e02|\u533a|\u753a|\u6751|\u90e1)[^0-9]{0,40}[0-9]{1,4}(-|\u756a)[0-9]{1,4}|[0-9]{1,5}[A-Za-z]? ([A-Z][a-z]+ ){1,3}(Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Boulevard|Blvd)(?![a-z])|(stra\u00dfe|strasse|str\\.) ?[0-9]");
-    return std::regex_search(t, any);
+    return any;
+}
+bool personal(const std::string& words) { return words.size() > 4000 || std::regex_search(plain_marks(words), of_persons()); }
+bool reveals(const std::string& words, const std::string& written) {
+    if (written.find_first_of("0123456789@") == std::string::npos && written.find("\xEF\xBC") == std::string::npos) return false;
+    auto runs = [](const std::string& s, auto in) { std::set<std::string> r; std::string at; for (const char c : s + " ") { if (in((unsigned char)c)) at += char(std::tolower((unsigned char)c)); else if (!at.empty()) r.insert(at), at.clear(); } return r; };
+    auto digit = [](unsigned char c) { return c < 0x80 && std::isdigit(c) != 0; }; auto sign = [](unsigned char c) { return c < 0x80 && std::isalnum(c) != 0; };
+    const std::string w = plain_marks(words), t = plain_marks(written); auto have = runs(w, sign); const auto numbers = runs(w, digit); have.insert(numbers.begin(), numbers.end());
+    for (std::sregex_iterator i(t.begin(), t.end(), of_persons()), end; i != end; ++i) {
+        const std::string m = i->str(); std::string all; for (const char c : m) if (digit((unsigned char)c)) all += c;
+        if (std::any_of(numbers.begin(), numbers.end(), [&](auto& n) { return n.size() > 3 && all.find(n) != std::string::npos; })) return true;
+        int n = 0; for (auto& x : runs(m, sign)) n += (int)have.count(x); if (n > 1) return true;
+    }
+    return false;
 }
 std::string reworded(const std::string& question, const std::string& goal) {
     auto nouns = [](const std::string& s) {  // what is written in kanji, katakana, letters and digits
@@ -171,7 +187,7 @@ std::string reworded(const std::string& question, const std::string& goal) {
         }
         end(); return r;
     };
-    auto a = nouns(question), b = nouns(goal); if (a.size() > 6) a.resize(6);
+    auto bare = [](const std::string& s) { return std::regex_replace(plain_marks(s), of_persons(), " "); }; auto a = nouns(bare(question)), b = nouns(bare(goal)); if (a.size() > 6) a.resize(6);
     std::string r; int n = 0, own = 0; auto add = [&](const std::string& s) { r += (r.empty() ? "" : " ") + s; n++; };
     for (auto& x : b) if (own < 3 && question.find(x) == std::string::npos) add(x), own++;
     if (!a.empty()) { add(a.back()); a.pop_back(); for (auto& x : a) add(x); } else return "";
