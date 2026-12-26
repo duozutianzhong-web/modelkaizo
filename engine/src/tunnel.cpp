@@ -94,17 +94,19 @@ std::unique_ptr<Tunnel::Answer> Tunnel::open(const std::string& sealed, int64_t 
     Point browser; std::memcpy(browser.data(), s.data(), 32); turn(now); Secret passing{}; std::string keys; bool found = false, first = true;
     { std::lock_guard<std::mutex> l(m_); keys = hex(passing_[0].known.data(), 32); for (const Passing& p : passing_) if (s.size() > 32 && !std::memcmp(p.known.data(), s.data() + 32, 32)) { passing = p.secret; found = true; } }
     const Secret one = agreed(lasting_, browser.data()); Wiped both; both.s.reserve(64); both.s.assign((const char*)one.b, 32); std::string salt((const char*)known_.data(), 32); salt.append(s, 0, 32);
-    // Under the key that lasts alone, which the relay does not know either: nothing but this is ever said that way.
-    const auto ask_again = [&] { Answer a(derived(salt, both.s, "again")); a.now = now; a.key = keys; again = a.whole(409, "", ""); return nullptr; };
+    if (s.size() > 32) salt.append(s, 32, 32);
+    // Under the key that lasts alone, which the relay does not know either: nothing but this is ever said that way. For this passing key only, or a
+    // relay could ask for it without one, after the question was done; and with random bytes, as the same may be asked twice.
+    const auto ask_again = [&] { std::string r(32, 0); random_bytes(r.data(), r.size()); Answer a(derived(salt + r, both.s, "again")); a.now = now; a.key = keys; again = base64(r) + "\n" + a.whole(409, "", ""); return nullptr; };
     if (!found) return ask_again();
-    { const Secret two = agreed(passing, browser.data()); both.s.append((const char*)two.b, 32); salt.append(s, 32, 32); }
+    { const Secret two = agreed(passing, browser.data()); both.s.append((const char*)two.b, 32); }
     Wiped text{std::string(s.size() - 64 - Gcm::kTag, 0)}; const uint8_t nonce[Gcm::kNonce] = {};
     if (!Gcm(derived(salt, both.s, "question")).open(nonce, nullptr, 0, s.data() + 64, text.s.size(), text.s.data(), bytes(s) + s.size() - Gcm::kTag)) throw wrong();
     { std::lock_guard<std::mutex> l(m_); found = false; for (Passing& p : passing_) if (!std::memcmp(p.known.data(), s.data() + 32, 32)) { found = true; first = p.seen.insert(browser).second; } }
-    if (!found) { both.s.resize(32); salt.resize(64); return ask_again(); }  // its time was over just now
+    if (!found) { both.s.resize(32); return ask_again(); }  // its time was over just now
     if (!first) throw std::runtime_error("has come before");
     size_t n = text.s.size(); while (n && !text.s[n - 1]) n--; const size_t line = text.s.find('\n', std::min<size_t>(32, text.s.size())); if (!n || text.s[n - 1] != char(0x80) || line >= n) throw wrong();
-    const Json j = Json::parse(text.s.substr(32, line - 32)); if (const double t = j.num("now"); !(t > double(now - kLate) && t < double(now + kLate))) { both.s.resize(32); salt.resize(64); return ask_again(); }
+    const Json j = Json::parse(text.s.substr(32, line - 32)); if (const double t = j.num("now"); !(t > double(now - kLate) && t < double(now + kLate))) { both.s.resize(32); return ask_again(); }
     q.emplace(); q->method = j.str("method"); q->path = j.str("path"); q->type = j.str("type"); std::memcpy(q->secret.b, text.s.data(), 32); q->body = text.s.substr(line + 1, n - line - 2);
     auto a = std::make_unique<Answer>(derived(salt, both.s, "answer")); a->now = now; a->key = keys; return a;
 }

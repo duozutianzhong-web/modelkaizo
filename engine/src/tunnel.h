@@ -4,6 +4,7 @@
 //
 // Question: B | P | sealed(the secret of the person, 32 bytes, then JSON on a line, then the body), or only B to be told the passing keys. Answer: lines, each a sealed frame with the next
 // number: a kind (0 = {status,type,now,key}, 1 = data, 2 = the end), then its content. Keys: HKDF(salt = L|B|P, DH(L,B)|DH(P,B)). All of it in base64.
+// When nothing was done: 32 random bytes R on a line, then such frames with HKDF(salt = L|B|P|R, DH(L,B)); P as the question had it, if it did.
 // Besides times and lengths the relay learns one thing, from the path: that a question may lapse when the page has left (/lapse).
 #pragma once
 #include <cstdint>
