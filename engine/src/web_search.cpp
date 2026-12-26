@@ -495,7 +495,7 @@ static bool all_choices(const std::string& l) {
 }
 
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown) {
-    constexpr size_t kPiece = 300, kTitle = 110;  // bytes
+    constexpr size_t kPiece = 300, kTitle = 60;  // bytes
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
     std::vector<std::vector<std::string>> texts(sources.size());     for (size_t p = 0; p < sources.size(); p++) { for (const std::string& e : sources[p].excerpts) texts[p].push_back(plain(bold_headings(e))); }
     const bool of_user = !sources.empty() && !sources[0].place.empty();  // notes: nothing in them is left out because of whom it seems to be about
