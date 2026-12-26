@@ -29,7 +29,8 @@ def chat(pack, folder, port=18473):
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
-    for arch, want in known['models'].items():
+    part, parts = (int(x) for x in (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/'))  # 2/3: the second third of the models
+    for arch, want in list(known['models'].items())[part - 1::parts]:
         gguf, pack = (os.path.join(d, arch + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(here, 'make_tiny.py'), arch, gguf], check=True)
         code, text = run('pack', pack, gguf)
         if code: print(f'{arch}: packing failed\n{text}'); bad += 1; continue
