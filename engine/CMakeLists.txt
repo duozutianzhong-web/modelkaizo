@@ -142,8 +142,17 @@ add_test(NAME pack COMMAND test_pack)
 add_executable(test_bench_pc tests/test_bench_pc.cpp)
 target_link_libraries(test_bench_pc PRIVATE mk)
 add_test(NAME bench_pc COMMAND test_bench_pc)
+add_executable(fetch tests/fetch.cpp)  # for tests/fetch.py
+target_link_libraries(fetch PRIVATE mk)
 add_executable(search_layouts EXCLUDE_FROM_ALL tests/search_layouts.cpp)  # needs the large model
 target_link_libraries(search_layouts PRIVATE mk)
+# Makes weights in the layouts R2, R3 and R4 from the original model; see make/weights.cpp. Only on Linux with AVX-512.
+file(GLOB MAKE CONFIGURE_DEPENDS make/*.cpp)
+add_executable(weights EXCLUDE_FROM_ALL ${MAKE})
+target_link_libraries(weights PRIVATE mk)
+target_link_options(weights PRIVATE -Wl,--wrap=_ZN2mk7kernelsEv)  # `record` listens to the engine's matrix products
+set_source_files_properties(make/search.cpp PROPERTIES COMPILE_OPTIONS "${F_512}")
+target_compile_options(weights PRIVATE -O3 -ffp-contract=off -Wall -Wextra)
 find_program(NODE node)
 if(NODE)
   add_test(NAME documents COMMAND ${NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_documents.mjs)

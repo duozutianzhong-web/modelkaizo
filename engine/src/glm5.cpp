@@ -28,7 +28,11 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
         const uint64_t most = (opt.ram ? opt.ram : total_ram_bytes()) / 16; opt.context = d.i("context_length", 1048576); while (opt.context > 32768 && block_bytes(attn_layers_) > most) opt.context = (opt.context + 1) / 2;
         opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4));
     }
-    check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
+    const auto open = [&] { check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_); };
+    try { open(); } catch (const std::exception&) {  // guesses only save time: with too little RAM for the look-ahead layer as well, the model does without it
+        if (!ahead_ || need().least <= opt.ram) throw;
+        ahead_ = false; linear_.pop_back(); attn_layers_--; open();
+    }
     for (int l = 0; l < layers_ + ahead_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer L{};
         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); }; auto V = [&](const std::string& n) { return ws->vec(b + n); };

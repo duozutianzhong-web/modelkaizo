@@ -20,10 +20,10 @@ class Hub(http.server.BaseHTTPRequestHandler):
         if path.startswith('/some/'): return self.send(302, Location='/store/' + path.split('/resolve/c0ffee/')[1])
         body = files.get(urllib.parse.unquote(path[len('/store/'):]))
         if body is None: return self.send(404)
-        start = int((self.headers.get('Range') or 'bytes=0-').split('=')[1].split('-')[0]); first = sum(a[0] == self.path for a in asked) == 1
-        self.send_response(206 if start else 200); self.send_header('Content-Length', len(body) - start)
-        if start: self.send_header('Content-Range', f'bytes {start}-{len(body) - 1}/{len(body)}')
-        self.end_headers(); self.wfile.write(body[start:start + (len(body) - start) // 2] if first else body[start:])
+        start, end = (self.headers.get('Range') or 'bytes=0-').split('=')[1].split('-'); start, end = int(start), min(len(body), int(end or len(body)) + 1); first = sum(a[0] == self.path for a in asked) == 1
+        self.send_response(206 if self.headers.get('Range') else 200); self.send_header('Content-Length', end - start)
+        if self.headers.get('Range'): self.send_header('Content-Range', f'bytes {start}-{end - 1}/{len(body)}')
+        self.end_headers(); self.wfile.write(body[start:start + (end - start) // 2] if first else body[start:end])
 
 def check(what, ok, text=''):
     global bad; bad += not ok; print(f'{what:62} {"ok" if ok else "FAILED"}' + ('' if ok else '\n' + text), flush=True)
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     try:
         left = sorted(os.listdir(models)); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
         check('downloads, converts and opens the chat', p.poll() is None and left == ['chats', 'tiny model.mkp'], f'{left}\n{text}')
-        check('continues a download that broke off', len(parts) == 2 and parts[1] == f'bytes={len(files["Q8/tiny model-00001-of-00002.gguf"]) // 2}-', str(parts))
+        check('continues a download that broke off', len(parts) > 1 and parts[1].startswith(f'bytes={len(files["Q8/tiny model-00001-of-00002.gguf"]) // 2}-'), str(parts))
         code, again = run(home, []); check('a second window leads to the chat that is running', code == 0 and f'http://127.0.0.1:{port}' in again, again)
         mine = [api('enter', body={'code': c}) for c in codes(text) + codes(again)]; own = mine[0][1]['secret']; check('the links of both windows give the secret of this user', len(mine) == 2 and all(m == (200, {'secret': own, 'own': True}) for m in mine) and re.fullmatch('[0-9a-f]{64}', own), str(mine))
         check('each of them once', [api('enter', body={'code': c})[0] for c in codes(text) + codes(again)] == [403, 403]); r = api('status', own)[1]; check('the server knows whose PC it is', r['own'] and not r['shared'] and not api('status')[1]['own'], str(r))
