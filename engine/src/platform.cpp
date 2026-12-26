@@ -72,7 +72,8 @@ static std::string narrow(const std::wstring& w) {
 }
 // Always overlapped: on any other handle, reads and writes wait for each other, whichever threads they come from.
 static void* open_win(const std::string& p, DWORD access, DWORD disp, bool direct) {
-    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
+    // Another thread may remove a file while this one reads it, as elsewhere: what somebody has taken back must not stay for that.
+    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
     return h == INVALID_HANDLE_VALUE ? nullptr : h;
 }
 void File::open(const std::string& path, bool direct) {

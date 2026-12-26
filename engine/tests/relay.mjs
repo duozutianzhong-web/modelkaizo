@@ -1,9 +1,9 @@
 // The engine through the relay, asked with the page's own tunnel.js: node relay.mjs PORT LINK CODE FOLDER. server.py starts it beside a shared server.
 // CODE: for the conversations from before. Says `restart` when it wants a new start of the engine, and goes on after a line.
-import { spawn } from "node:child_process"; import { randomBytes } from "node:crypto"; import { createInterface } from "node:readline"; import { cloud } from "../../tools/share/cloud.mjs";
+import { spawn } from "node:child_process"; import { randomBytes } from "node:crypto"; import { readdirSync, readFileSync } from "node:fs"; import { createInterface } from "node:readline"; import { cloud } from "../../tools/share/cloud.mjs";
 import { native, own, tunnel, x25519, hex, unhex } from "../../web/tunnel.js";
 const [port, link, code] = process.argv.slice(2), KEY = "opens-the-page", AGENT = "for-the-agent", engine = /^e=([0-9a-f]{64})$/.exec(link)[1], heard = [], plain = globalThis.fetch;
-let bad = 0; const ok = (c, w, x = "") => { if (!c) bad++; console.log(c ? "ok    " : "FAILED", "relay: " + w, c ? "" : x); }, wait = ms => new Promise(ok => setTimeout(ok, ms)), line = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+let bad = 0; const ok = (c, w, x = "") => { if (!c) bad++; console.log(c ? "ok    " : "FAILED", "relay: " + w, c ? "" : String(x).replace(/[0-9a-f]{24,}/g, m => m.slice(0, 6) + "...")); }, wait = ms => new Promise(ok => setTimeout(ok, ms)), line = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 
 // The arithmetic: published values, and the two ways a browser may have
 const times = (k, p) => hex(x25519(unhex(k), unhex(p)));
@@ -20,13 +20,24 @@ const events = async r => (await r.text()).split("\n\n").filter(Boolean).map(x =
 
 let s = await a.get("/api/status"); ok(s.shared === true && s.own === false, "the state of the engine", JSON.stringify(s));
 const file = await (await a.post("/api/files", { name, text: inside + "\n漢字😀".repeat(3e5), size: 5 })).json(); await a.go("/api/files/" + file.id, { method: "DELETE" }); const f = await (await a.post("/api/files", { name, text: inside, size: 5 })).json();
-const early = person => person.post("/api/early", { chat: "1-1", files: [f.id], text: "a", options: {} }); let part = 0; for (let i = 0; i < 100 && part < 1; i++, await wait(50)) part = (await (await early(a)).json()).done; ok(part == 1 && (await early(b)).status == 404 && (await a.get("/api/files/" + f.id)).done == 1 && (await b.go("/api/files/" + f.id)).status == 404, "a file is read before the question, for its owner only", part);
+const early = person => person.post("/api/early", { chat: "1-1", files: [f.id], text: "a", options: {} }); let part = 0; for (const t = Date.now(); part < 1 && Date.now() - t < 60e3; await wait(50)) part = (await (await early(a)).json()).done; ok(part == 1 && (await early(b)).status == 404 && (await a.get("/api/files/" + f.id)).done == 1 && (await b.go("/api/files/" + f.id)).status == 404, "a file is read before the question, for its owner only", part + " " + JSON.stringify([await a.get("/api/status"), (await a.get("/api/load")).model]));
+const seen = await (await a.post("/api/files", { kind: "image", name: "Gartenzwerg.png", size: 9, width: 512, height: 512, rgb: Buffer.alloc(512 * 512 * 3, 99).toString("base64"), view: "data:image/jpeg;base64,AAAA" })).json(), parts = []; for (const t = Date.now(); Date.now() - t < 60e3 && !(parts.at(-1) >= 1);) { parts.push((await a.get("/api/files/" + seen.id)).done); await wait(20); }
+ok(parts.at(-1) == 1 && parts.some(x => x > 0 && x < 1) && parts.every((x, i) => !i || x >= parts[i - 1]) && (await b.go("/api/files/" + seen.id)).status == 404 && (await b.go("/api/files/5-5")).status == 404, "how far the model is with a picture, for its owner only", parts.slice(-9).join());
+await a.go("/api/files/" + seen.id, { method: "DELETE" });
 const e = await events(await a.post("/api/send", { text: word, files: [f.id], options: { temperature: 0, max_tokens: 30 } })), id = e[0].id, text = e.filter(x => x.type == "text").map(x => x.delta).join(""); ok(e.at(-1).type == "done" && text, "an answer", JSON.stringify(e.at(-1)));
 const chat = await a.get("/api/chats/" + id); ok(chat.messages[0].text == word && chat.messages[1].text == text && await (await a.go(`/api/chats/${id}/files/${f.id}`)).text() == inside, "is kept, with its file"); ok((await (await a.post("/api/find", { text: "blauen" })).json()).length == 1 && (await a.get("/api/load")).model, "finding, and the load"); await a.post("/api/rules", { text: "immer kurz und geheim" });
 ok((await b.get("/api/chats")).length == 0 && (await b.go("/api/chats/" + id)).status == 404, "somebody else has nothing of it");
 const given = (await (await a.post("/api/code", {})).json()).code, taken = await (await b.post("/api/enter", { code: given })).json(); ok(taken.secret == a.secret && (await b.post("/api/enter", { code: given })).status == 403, "a link for another device, once"); ok((await (await b.post("/api/enter", { code })).json()).adopted === 1, "the conversations from before");
 const live = await a.post("/api/send", { chat: id, text: "noch einmal", options: { temperature: 0, max_tokens: 4000 } }), from = live.body.getReader(); await from.read(); await a.post("/api/stop", { chat: id }); let d; for (; !(d = await from.read()).done;); ok(true, "stopping ends the answer");
 const both = async () => Promise.all([1, 2, 3].map(() => a.get("/api/chats"))); ok((await both()).every(x => x.length == 1), "several at once");
+
+// Every address that stands in the pages and their scripts gets to the engine from outside, the way the page asks for it. A new one is found here by itself.
+const web = new URL("../../web/", import.meta.url), asked = new Set(readdirSync(web).filter(n => /\.(html|js)$/.test(n)).flatMap(n => [...readFileSync(new URL(n, web), "utf8").matchAll(/(["'`])(\/[a-z][^"'`\s]*)\1/g)].map(m => m[2].replace(/\$\{[^}]*\}/g, "1-1").replace(/\?.*/, "").replace(/\/$/, "/1-1"))));
+const guest = person(), reached = async r => !(r.status == 404 && await r.text() == "not found"), lost = []; for (const path of asked) {
+  const ways = path.startsWith("/api/sealed") ? [() => plain(c.site + path, { method: "POST", headers: { cookie, origin: c.site }, body: "x" })] : path.startsWith("/api/") ? ["GET", "POST", "DELETE"].map(method => () => guest.go(path, { method, body: method == "POST" ? "{}" : undefined })) : [() => plain(c.site + path, { headers: { cookie } })];
+  let there = false; for (const w of ways) there ||= await reached(await w()); if (!there) lost.push(path);
+}
+ok(["/monitor", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
 
 // What a dishonest relay can do
 const [u, o] = last, again = await plain(c.site + u, { ...o, headers: { ...o.headers, cookie, origin: c.site } }); ok(again.status == 400, "what comes a second time is refused", again.status);
@@ -47,5 +58,5 @@ const more = median(t[1]) - median(t[0]); ok(more < 20, `a question takes ${more
 
 // What passed through it: not one word, as it is, in JSON or in base64
 const all = Buffer.concat(heard), ways = x => { const b = Buffer.from(x), l = [b, Buffer.from(JSON.stringify(x).slice(1, -1))]; for (let i = 0; i < 3; i++) l.push(Buffer.from(Buffer.concat([Buffer.alloc(i), b]).toString("base64").slice(i && i + 1, -4))); if (/^[0-9a-f]{64}$/.test(x)) l.push(Buffer.from(x, "hex")); return l.filter(w => w.length > 5); };
-const known = [word, name, inside, text, "noch einmal", "immer kurz und geheim", "blauen", a.secret, b.secret, engine, code, given, id, f.id], found = known.filter(x => ways(x).some(w => all.includes(w))); ok(all.includes("/api/sealed") && all.length > 1e6 && !found.length, "it sees no word, no file name, no secret and no code", found.join());
+const known = [word, name, inside, text, "noch einmal", "immer kurz und geheim", "blauen", a.secret, b.secret, engine, code, given, id, f.id, seen.id, "Gartenzwerg"], found = known.filter(x => ways(x).some(w => all.includes(w))); ok(all.includes("/api/sealed") && all.length > 1e6 && !found.length, "it sees no word, no file name, no secret and no code", found.join());
 agent.kill(); c.server.closeAllConnections(); c.server.close(); console.log(bad ? bad + " failed" : "all passed"); process.exit(bad ? 1 : 0);

@@ -160,7 +160,12 @@ static Json file_head(const std::string& path, const Vault& v, std::string* cont
 }
 // What the model gets to see of a picture is kept beside it, so that it looks only once: 15 MB for the largest from the page.
 static std::string seen_file(const std::string& file) { return file + ".seen"; }
-static void drop_file(const std::string& file) { std::error_code ec; fs::remove(fs_path(file), ec); fs::remove(fs_path(seen_file(file)), ec); }
+static void drop_file(const std::string& file) {
+    for (auto& f : {file, seen_file(file)}) {
+        std::error_code ec; for (int i = 0; fs::remove(fs_path(f), ec), ec && i < 20; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // on Windows a virus scanner may have it open
+        if (ec) std::fprintf(stderr, "%s: %s\n", f.c_str(), ec.message().c_str());
+    }
+}
 // It can be made again, so it need not be safe on the disk before anything goes on, nor is it a fault if it does not work.
 void ChatEngine::move_seen(const Room& a, const Room& b, const std::string& id) const { const std::string f = seen_file(file_path(a, id)); if (exists(f)) try { reseal(f, a.vault, seen_file(file_path(b, id)), b.vault, false); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
 void ChatEngine::move_file(const Room& a, const Room& b, const std::string& id) const { reseal(file_path(a, id), a.vault, file_path(b, id), b.vault); move_seen(a, b, id); drop_file(file_path(a, id)); }

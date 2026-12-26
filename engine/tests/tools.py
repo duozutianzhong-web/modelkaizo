@@ -25,7 +25,7 @@ def written(text): return next(([int(x) for x in l.split()[1:]] for l in text.sp
 
 class Checks:  # one line for each; the exit code tells whether all were right
     def __init__(s): s.bad = 0
-    def __call__(s, ok, what, detail=''): s.bad += not ok; print(f'{"ok    " if ok else "FAILED"} {what}' + ('\n' if ok else f': {detail}\n'), end='', flush=True); return ok  # in one piece, as several threads write
+    def __call__(s, ok, what, detail=''): s.bad += not ok; print(re.sub('[0-9a-f]{24,}', lambda m: m[0][:6] + '...', f'{"ok    " if ok else "FAILED"} {what}' + ('\n' if ok else f': {detail}\n')), end='', flush=True); return ok  # in one piece, as several threads write, and without whole secrets
     def attempt(s, what, f):
         try: f(); s(True, what)
         except Exception as e: s(False, what, f'{type(e).__name__} {e}')

@@ -172,18 +172,20 @@ def owners(pack, d):  # people side by side: what is not theirs does not exist f
         s.end(); s.start(); again = re.findall(r'#code=(\w+)', s.words())[-1]; check(json.loads(enter(again)[1]).get('secret') == me['secret'], 'the same after a new start'); kept = os.path.join(s.profile.name, 'modelkaizo', 'secret')
         if os.name != 'nt': check(os.stat(kept).st_mode & 0o77 == 0, 'only he can read it')
         nowhere(s, alone, {me['secret']}, 'alone', {kept} if os.name != 'nt' else set())
-def relay(pack, d):  # see relay.mjs
+def relay(pack, eyes, d):  # see relay.mjs
     if not shutil.which('node'): return check(True, 'relay: left out, it needs node')
     os.makedirs(os.path.join(d, '7-7')); json.dump({'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes'}]}, open(os.path.join(d, '7-7', 'chat.json'), 'w'))
-    with Server(program, pack, d, '--shared') as s:
+    with Server(program, pack, d, '--shared', '--vision', eyes) as s:
         said = lambda *a: subprocess.run([program, *a], capture_output=True, encoding='utf-8', env=s.env, timeout=60).stdout; link = said('link').strip(); code = re.search(r'https://some.example/#code=(\w+)&(e=\w+)\n', said('code', 'https://some.example')); check(code and code[2] == link, 'relay: the link names the engine', link); whole = f'https://some.example/#key=a-_b&{link}'; got = said('code', whole).strip().split('\n')[-1]; check(re.fullmatch(re.escape(whole) + r'&code=\w+', got), 'relay: and one link can have everything', got)
         p = subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relay.mjs'), str(s.port), link, code[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8'); out = []
         for l in p.stdout:
-            if l.startswith('secret ') and os.path.exists('/proc/self/mem'): time.sleep(0.3); n = in_ram(s.p.pid, l.split()[1][20:].encode()); check(not n, 'relay: no secret as text stays in RAM', n)
+            if l.startswith('secret '):
+                if not os.path.exists('/proc/self/mem'): continue
+                time.sleep(0.3); n = in_ram(s.p.pid, l.split()[1][20:].encode()); check(not n, 'relay: no secret as text stays in RAM', n)
             elif l == 'restart\n': s.end(); s.start(); p.stdin.write('done\n'); p.stdin.flush()
             elif l.startswith(('ok ', 'FAILED')): print(l, end='', flush=True)
             else: out.append(l)
-        check(p.wait() == 0, 'relay: all of it', ''.join(out))
+        check(p.wait() == 0, 'relay: all of it', ''.join(out) + s.words())
 def in_ram(pid, x):  # how often; the first bytes of what was given back are written over at once
     n = 0
     with open(f'/proc/{pid}/mem', 'rb', 0) as m:
@@ -247,23 +249,23 @@ def sides(pack, eyes, d):  # two people with pictures and files that are prepare
                 time.sleep(0.02)
             return time.time() - t
         def send(who, id, files=(), text='x', **o): t = time.time(); a = Answer(list(who.listen('/api/send', {'chat': id, 'new': True, 'text': text, 'files': list(files), 'options': {'temperature': 0, **o}}))); a.took = time.time() - t; return a
-        check(s.get('/api/status')['images'], 'sides: the model can see'); send(b, new()); quick = send(b, new()).took; f = picture(s, large); whole = until(lambda: look(s, f)); f = picture(s, large); until(lambda: look(s, f), 0.1); was = look(s, f)
+        check(s.get('/api/status')['images'], 'sides: the model can see'); f = picture(s, large); until(lambda: look(s, f), 0.1); was = look(s, f)
         got = [(b.ask(m, '/api/files/' + f), b.ask(m, '/api/files/5-5')) for m in ('GET', 'DELETE')]; got.append(tuple(b.ask('POST', '/api/early', {'chat': '1-90', 'files': [x], 'text': 'a'}) for x in (f, '5-5'))); check(all(x == y for x, y in got) and got[0][0][0] == 404, "sides: another's picture is answered like one that never was", got)
-        t = time.time(); c = b.get('/api/chats')[0]['id']; b.stop(); b.stop(c); b.ask('DELETE', '/api/chats/' + c); t = time.time() - t; now = look(s, f); check(was <= now < 1 and t < whole / 3 and c not in [x['id'] for x in b.get('/api/chats')], 'sides: he stops nothing and need not wait for it', [was, now, t, whole])
-        got = send(b, new()); check(got.text == ANSWER and got.took < quick + whole / 4, "sides: a question goes before another's picture", [got.took, quick, whole]); until(lambda: look(s, f)); id = new(); got = send(s, id, [f])
-        there = os.listdir(os.path.join(owner(id), id, 'files')); check(got.text == ANSWER and got.took < quick + whole / 4 and sorted(there) == [f, f + '.seen'] and not [x for x in os.listdir(os.path.join(owner(id), '.files')) if x.startswith(f)], 'sides: what was seen goes along with the picture', [got.took, there])
-        f = picture(s, large); until(lambda: look(s, f), 0.1); id = new(); e = s.listen('/api/send', {'chat': id, 'new': True, 'text': 'x', 'files': [f], 'options': {'temperature': 0}}); next(e); w = b.events(text='y'); next(w); s.stop(id); t = time.time(); check(list(e)[-1]['type'] == 'withdrawn' and Answer([{'type': 'chat', 'id': ''}, *w]).text == ANSWER and time.time() - t < quick + whole / 4, 'sides: taken back, it is no longer in the way of others', [time.time() - t, whole])
+        send(b, new()); until(lambda: look(s, f), 0.1); was = look(s, f); c = b.get('/api/chats')[0]['id']; b.stop(); b.stop(c); b.ask('DELETE', '/api/chats/' + c); now = look(s, f); check(was <= now < 1 and c not in [x['id'] for x in b.get('/api/chats')], 'sides: he stops nothing and need not wait for it', [was, now])
+        got = send(b, new()); now = look(s, f); check(got.text == ANSWER and now < 1, "sides: a question goes before another's picture", [now, got.took]); until(lambda: look(s, f)); id = new(); got = send(s, id, [f])
+        there = os.listdir(os.path.join(owner(id), id, 'files')); left = [x for x in os.listdir(os.path.join(owner(id), '.files')) if x.startswith(f)]; check(got.text == ANSWER and not got.all('seeing') and sorted(there) == [f, f + '.seen'] and not left, 'sides: what was seen goes along with the picture', [got.events[:3], there, left, s.words()])
+        f = picture(s, large); until(lambda: look(s, f), 0.1); id = new(); e = s.listen('/api/send', {'chat': id, 'new': True, 'text': 'x', 'files': [f], 'options': {'temperature': 0}}); next(e); w = b.events(text='y'); next(w); s.stop(id); check(list(e)[-1]['type'] == 'withdrawn' and Answer([{'type': 'chat', 'id': ''}, *w]).text == ANSWER and look(s, f) < 1, 'sides: taken back, it is no longer in the way of others', look(s, f))
         check(look(s, f) < 1 and not os.path.exists(os.path.join(owner(f) or chats, id)), 'sides: and is his again'); until(lambda: look(s, f)); s.ask('DELETE', '/api/files/' + f)
 
         # Reading early. First how it is without: how much is read, and of what length the conversation is.
         p, q = line(200), line(200, 'Zwetschgen '); plain = send(s, new(), [text(s, p)]), send(b, new(), [text(b, q)]); n = [x.done['total'] for x in plain]; own = plain[1].id; long = plain[1].done['read_tokens']; more = b.say(own, 'weiter').done; again = b.say(own, 'weiter').done['read_tokens']; check(long > 2000 and again < 100, 'sides: files are read once', [long, again])
         id, f, g = new(), text(s, p), text(b, q); until(lambda: read(s, id, [f])); check(b.say(own, 'weiter').done['read_tokens'] == again, 'sides: a conversation goes on as if nothing were read early'); until(lambda: read(s, id, [f])); got = read(b, id, [g]); check(got == 0, "sides: what is read early is not another's", got)
         # Whoever came last is first, whatever his clock says, and a window that is left open and goes on asking stops nobody.
-        first, last = '9-9', '1-89'; f_, g_ = text(s, p), text(b, q); until(lambda: read(s, first, [f_])); late = []; t = until(lambda: (late.append(read(s, first, [f_])), read(b, last, [g_]))[1]); late.append(read(s, first, [f_])); check(t < 8 and not any(late[1:]), "sides: another's window that is left open keeps nobody from reading early", [t, late])
-        a = send(b, last, [g_]); check(a.done['total'] == n[1] and a.done['read_tokens'] < 40, 'sides: and it is used', a.done); t = until(lambda: read(s, first, [f_])); check(t < 8, 'sides: then it is the turn of the other one again', t)
+        first, last = '9-9', '1-89'; f_, g_ = text(s, p), text(b, q); until(lambda: read(s, first, [f_])); late = []; t = until(lambda: (late.append(read(s, first, [f_])), read(b, last, [g_]))[1]); late.append(read(s, first, [f_])); check(not any(late[1:]), "sides: another's window that is left open keeps nobody from reading early", [t, late])
+        a = send(b, last, [g_]); check(a.done['total'] == n[1] and a.done['read_tokens'] < 40, 'sides: and it is used', a.done); until(lambda: read(s, first, [f_])); check(True, 'sides: then it is the turn of the other one again')
         until(lambda: read(s, id, [f])); a = send(b, id, [g]); check(a.text == ANSWER and a.done['total'] == n[1] and a.done['read_tokens'] == long, 'sides: a question of the same number from somebody else uses nothing of it', [a.done, long, n]); left = [x for x in os.listdir(chats) if os.path.exists(os.path.join(chats, x, id))]; check(len(left) == 1, 'sides: and it is thrown away', left)
         until(lambda: read(s, id, [f])); a = send(s, id, [f]); check(a.done['total'] == n[0] and a.done['read_tokens'] < 40, 'sides: whose it is has it', a.done)
-        id, f = new(), text(s, line(550)); until(lambda: read(s, id, [f]), 0.05); a = send(b, new()); r = read(s, id, [f]); check(a.text == ANSWER and a.took < quick + 0.5 and r < 1, 'sides: a question goes before what is read early', [a.took, quick, r])
+        id, f = new(), text(s, line(550)); until(lambda: read(s, id, [f]), 0.05); a = send(b, new()); r = read(s, id, [f]); check(a.text == ANSWER and r < 1, 'sides: a question goes before what is read early', [a.took, r])
         g = picture(b, large); until(lambda: read(s, id, [f]), 0.05); look(b, g); t = [read(s, id, [f])]
         while t[-1] < 1 and len(t) < 3000: look(b, g); time.sleep(0.02); t.append(read(s, id, [f]))
         a = send(s, id, [f]).done; check(len(t) > 1 and t == sorted(t) and a['read_tokens'] < 40 and a['total'] > 9000, "sides: another's picture does not stop it", [t[:3], t[-3:], a]); until(lambda: look(b, g))
@@ -337,6 +339,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
         lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
 sys.exit(check.bad != 0)

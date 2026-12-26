@@ -78,7 +78,7 @@ export function tunnel(engine, secret) {
     }), { status: h.status, headers: { "Content-Type": h.type } });
   };
   return async (path, o = {}) => {
-    const read = (o.method || "GET") == "GET", url = "/api/sealed" + (read || path == "/api/files" || path == "/api/early" ? "/lapse" : "");
+    const read = (o.method || "GET") == "GET", url = read || path == "/api/files" || path == "/api/early" ? "/api/sealed/lapse" : "/api/sealed";
     for (let i = 0, lost = !read; ; i++) {
       const r = await once(url, path, o).catch(e => { if (lost || o.signal?.aborted) throw e; return 0; });
       if (!lost && (r === 0 || r?.status == 503)) { lost = true; await new Promise(ok => setTimeout(ok, 500)); continue; }  // reading can be asked for again; the relay cannot do it for us, as nothing is accepted twice
