@@ -83,12 +83,12 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
         t.push_back(k); bins.push_back(bin(p)); sure *= c;
     }
     idle_++; const double t1 = now_s(); m_.time.draft += t1 - t0;
-    const int n = (int)t.size(), V = m_.vocab_out(); if (lg_.size() < size_t(n) * V) lg_.resize(size_t(n) * V);
-    m_.forward(s, t.data(), n, lg_.data(), n); const double pass = now_s() - t1; stats.steps++; stats.guessed += n - 1;
+    const int n = (int)t.size(), V = m_.vocab_out(); if (!lg_.p) lg_.reset(size_t(kUndo + 1) * V * 4);  // only what is written takes RAM
+    float* lg = lg_.as<float>(); m_.forward(s, t.data(), n, lg, n); const double pass = now_s() - t1; stats.steps++; stats.guessed += n - 1;
     const double f = 0.97; w_ = f * w_ + 1; wn_ = f * wn_ + n; wt_ = f * wt_ + pass; wnn_ = f * wnn_ + double(n) * n; wnt_ = f * wnt_ + n * pass;
     int keep = 0, k = token;
     while (keep < n) {
-        k = pick(&lg_[size_t(keep) * V]); keep++; stats.tokens++; ended = !take(k);
+        k = pick(lg + size_t(keep) * V); keep++; stats.tokens++; ended = !take(k);
         if (keep < n) { const int b = bins[keep - 1]; for (double* x : {&right_[b], &seen_[b]}) *x *= 0.98; seen_[b] += 1; right_[b] += t[keep] == k; stats.echo_right += b >= kBins && t[keep] == k; }
         if (ended || keep == n || t[keep] != k) break;
         stats.accepted++;

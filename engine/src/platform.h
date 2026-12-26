@@ -93,13 +93,13 @@ struct Buffer {
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
 // To be called first of all. Windows: text on the console is UTF-8, and the program keeps its full speed when its window is hidden.
+// Linux: large blocks that are freed go back to the system at once.
+void start_program();
 // While a Working exists, the PC does not go to sleep for lack of input. The priority stays normal: below it, Windows gives nothing to a
 // program as long as others want all processors, and an answer would stand still.
 #ifdef _WIN32
-void start_program();
 class Working { public: Working(); ~Working(); private: unsigned long before_; };
 #else
-inline void start_program() {}
 class Working { public: Working() {} };
 #endif
 
