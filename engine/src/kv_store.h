@@ -2,6 +2,7 @@
 // Next to it lives one small record per block (index key before rotation, plus the scales of the 8-bit values).
 #pragma once
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,11 @@ public:
     void put_records(int layer, int slot, const BlockRecord* r, int n);
     void get_records(int layer, int slot, BlockRecord* r, int n) const;
     void sync();
+    // `claim` will be called with the end of the RAM needed so far each time before more of it is used, and with the end of all when it goes.
+    void lend(std::function<void(const uint8_t*)> claim) { claim_ = std::move(claim); }
+    uint8_t* ram() const { return ram_.p; }
+    size_t ram_bytes() const { return ram_.n; }
+    ~KvStore() { if (claim_) claim_(ram_.p + ram_.n); }
     size_t ram_blocks() const { return entries_.size(); }
     bool on_disk() const { return file_.is_open(); }
     Stats stats;
@@ -55,7 +61,8 @@ private:
     Buffer ram_, rec_ram_;
     std::vector<Entry> entries_;
     std::vector<int32_t> where_;
-    size_t hand_ = 0;
+    size_t hand_ = 0, high_ = 0;  // high_: entries that have been in use
+    std::function<void(const uint8_t*)> claim_;
     File file_, read_, rec_;
     Buffer staging_;  // for runs of neighbouring blocks
     struct Run { int from, n; uint8_t* at; };
