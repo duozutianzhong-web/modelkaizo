@@ -144,8 +144,8 @@ static Json file_head(const std::string& path, std::string* content = nullptr) {
     if (content) { std::stringstream r; r << f.rdbuf(); *content = r.str(); }
     return Json::parse(s);
 }
-static std::string from_base64(const std::string& s) {
-    std::string r; r.reserve(s.size() / 4 * 3); uint32_t v = 0; int bits = 0;
+static std::string from_base64(const std::string& s, std::string r) {  // behind r
+    r.reserve(r.size() + s.size() / 4 * 3); uint32_t v = 0; int bits = 0;
     for (const char c : s) {
         const int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1; if (d < 0) break;
         v = v << 6 | (uint32_t)d; if ((bits += 6) >= 8) r += (char)(v >> (bits -= 8));
@@ -163,9 +163,9 @@ Json ChatEngine::add_file(const Json& q) {
     std::string content = q.str("text"); Json head = Json::object({{"id", id}, {"name", name}, {"kind", picture ? "image" : "text"}, {"size", q.num("size", (double)content.size())}});
     if (content.size() > 4000000) throw std::runtime_error("長すぎます");
     if (picture) {
-        const double w = q.num("width"), h = q.num("height"); const std::string rgb = from_base64(q.str("rgb")), view = q.str("view");
-        if (w < 1 || h < 1 || w != std::floor(w) || h != std::floor(h) || double(rgb.size()) != w * h * 3 || view.rfind("data:image/jpeg;base64,", 0) != 0 || view.find('\n') != std::string::npos) throw std::runtime_error("画像を読めません");
-        head.set("width", w); head.set("height", h); content = view + "\n" + rgb;
+        const double w = q.num("width"), h = q.num("height"); const std::string view = q.str("view"); content = from_base64(q.str("rgb"), view + "\n");
+        if (w < 1 || h < 1 || w != std::floor(w) || h != std::floor(h) || double(content.size() - view.size() - 1) != w * h * 3 || view.rfind("data:image/jpeg;base64,", 0) != 0 || view.find('\n') != std::string::npos) throw std::runtime_error("画像を読めません");
+        head.set("width", w); head.set("height", h);
     }
     head.set("tokens", picture ? int64_t(eyes_ ? eyes_->fit((int)q.num("width"), (int)q.num("height")).tokens : 0) : (int64_t)m_.tok.encode(content).size()); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
     write_file(dir + "/" + id, head.dump() + "\n" + content); return head;
@@ -419,7 +419,11 @@ bool ChatEngine::see(const std::vector<int>& t, int from, int n) {
         if (unseen_.empty()) throw std::runtime_error("a picture is missing");
         std::string s; const Json head = file_head(file_path(open_id_, unseen_.front().file), &s); const int w = (int)head.num("width"), h = (int)head.num("height"); const size_t at = s.find('\n') + 1;
         if (!at || s.size() - at != size_t(w) * h * 3) throw std::runtime_error("画像を読めません");
-        const double t0 = now_s(); try { sights_.push_back(eyes_->encode((const uint8_t*)s.data() + at, w, h, 0, [this] { return stop_.load(); })); } catch (const std::exception&) { if (stop_) return false; throw; }
+        const double t0 = now_s(); {
+            struct Loan { WeightStore& w; ~Loan() { w.give_back(); } } loan{*m_.ws};  // it works where otherwise experts lie, so that no RAM has to wait for it unused
+            size_t bytes = eyes_->needs(w, h); uint8_t* work = m_.ws->borrow(bytes); if (!work) throw std::runtime_error("画像を読むためのメモリが足りません。使うメモリを増やすか、小さい画像にしてください");
+            try { sights_.push_back(eyes_->encode((const uint8_t*)s.data() + at, w, h, work, [this] { return stop_.load(); })); } catch (const std::exception&) { if (stop_) return false; throw; }
+        }
         seeing_ += now_s() - t0; const Sight& v = sights_.back(); if (v.tokens() != unseen_.front().tokens) throw std::runtime_error("画像を読めません");
         st_->pictures.push_back({start + i, v.cols, v.rows, v.v.data()}); unseen_.pop_front(); i += v.tokens();
     }

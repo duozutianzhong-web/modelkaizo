@@ -24,6 +24,7 @@ struct Options {
     std::shared_ptr<const PackDir> hollow;  // instead of the path: see WeightStore
     bool draft = true;     // use the model's own look-ahead layer to guess tokens; never changes what is written
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
+    uint64_t besides = 0;  // so much of it stays free for what the program does besides the model
     int threads = 0;       // 0 = physical cores; see tune.h
     int io_threads = 8;    // reads at once where the system cannot do them without threads
     int max_batch = 2048;    // tokens whose experts are loaded together

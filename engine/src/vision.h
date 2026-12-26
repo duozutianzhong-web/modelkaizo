@@ -27,8 +27,10 @@ public:
     virtual Size fit(int width, int height) const = 0;
     virtual int dim() const = 0;  // length of its vectors
     // rgb: 3 bytes a pixel, rows from the top without gaps. A picture that does not have the size of fit() is scaled first.
-    // The encoder's weights are only in memory during the call, `ram` bytes at most with everything else it needs.
-    virtual Sight encode(const uint8_t* rgb, int width, int height, uint64_t ram, const Cancel& cancel = {}) = 0;
+    // The encoder's weights are only in memory during the call. They and all it computes with lie in `work`, of needs() bytes, in
+    // steps of 64; without one it takes that memory itself. Only the result and small things come on top.
+    virtual uint64_t needs(int width, int height) const = 0;
+    virtual Sight encode(const uint8_t* rgb, int width, int height, uint8_t* work = nullptr, const Cancel& cancel = {}) = 0;
 };
 std::unique_ptr<Vision> open_vision(const std::string& file, ThreadPool& pool);  // reads the description only; throws if the kind is unknown
 
