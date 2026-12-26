@@ -13,9 +13,11 @@
 #include <ws2tcpip.h>
 using Sock = SOCKET;
 static void close_sock(Sock s) { closesocket(s); }
+static Sock own(Sock s) { SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0); return s; }  // not for the programs started by a search
 #define MSG_NOSIGNAL 0
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -23,6 +25,7 @@ static void close_sock(Sock s) { closesocket(s); }
 #include <unistd.h>
 using Sock = int;
 static void close_sock(Sock s) { ::close(s); }
+static Sock own(Sock s) { ::fcntl(s, F_SETFD, FD_CLOEXEC); return s; }  // not for the programs started by a search
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -94,7 +97,7 @@ void serve(ChatEngine& chat, Monitor& monitor, int port) {
 #else
     const timeval patience{60, 0};  // with a browser that takes nothing
 #endif
-    Sock l = ::socket(AF_INET, SOCK_STREAM, 0); int on = 1;
+    Sock l = own(::socket(AF_INET, SOCK_STREAM, 0)); int on = 1;
 #ifndef _WIN32
     ::setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof on);
 #endif
@@ -103,7 +106,7 @@ void serve(ChatEngine& chat, Monitor& monitor, int port) {
     std::printf("ブラウザで開いてください: http://localhost:%d\n", port); std::fflush(stdout);
     std::thread([&chat] { chat.work(); }).detach();
     for (;;) {
-        Sock s = ::accept(l, nullptr, nullptr); if (s == (Sock)-1) continue;
+        Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) continue;
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
         ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&patience, sizeof patience);
         std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach();
