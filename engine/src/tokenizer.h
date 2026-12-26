@@ -18,10 +18,12 @@ public:
     std::vector<int> encode(std::string_view text) const;
     int special(std::string_view name) const;                     // a control or added token; -1 if absent
     int special_at(std::string_view text, size_t& length) const;  // the longest one `text` begins with
-    std::string name(int id) const { return std::string(id < size() && (role_[id] == CONTROL || role_[id] == ADDED) ? text(id) : ""); }  // of a control or added token
+    std::string name(int id) const { return std::string(id < size() && is_mark(id) ? text(id) : ""); }  // of a control or added token
     bool starts_with_bos() const { return bos_first_; }
     std::string_view bytes(int id) const { return role_[id] == PIECE || role_[id] == ADDED ? text(id) : std::string_view(); }  // empty for control tokens
     bool is_control(int id) const { return role_[id] == CONTROL || role_[id] == UNUSED; }
+    bool is_mark(int id) const { return role_[id] == CONTROL || role_[id] == ADDED; }    // of the layout; the latter can be seen, like <think>
+    bool space_first() const { return space_first_; }                                 // encode() puts a space before the text
     std::string decode(const std::vector<int>& ids) const;
     int size() const { return (int)role_.size(); }
 

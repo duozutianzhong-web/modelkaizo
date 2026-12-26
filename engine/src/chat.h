@@ -53,8 +53,8 @@ public:
     void work();                       // answers what is asked; never returns
     Json status() const;
     const Activity& activity() const { return doing_; }
-    struct Call { std::string name, goal, page; std::vector<std::string> queries; };
-    static std::vector<Call> calls(const std::string& said);  // what the model asks for
+    struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; };
+    static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
     static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun);
@@ -83,14 +83,16 @@ private:
     void open(const std::string& id, const Json& messages);
     void store();
     bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run
-    void render(ChatWriter& w, const std::string& id, const Json& messages, size_t from, bool think) const;
+    void render(ChatWriter& w, const std::string& id, const Json& messages, size_t from, bool think, const std::string& told = "", const std::vector<Function>& known = {}) const;  // told, known: what goes with the first question
     std::string recall(const std::string& text, Json& shown);
+    ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit);
     void learn_need();
     void run(const std::vector<int>& t, float* logits, const Emit& emit);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
     std::vector<int> beginning(int effort) const;
+    std::string opening(const std::tm& day) const;
     // Puts the empty conversation behind `known`, which must have been taken from beginning().
     void begin(const std::vector<int>& known);
     void write_file(const std::string& file, const std::string& data) const;
@@ -122,7 +124,6 @@ private:
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;
-    int think_, unthink_, head_end_;
 };
 
 }  // namespace mk
