@@ -191,6 +191,7 @@ engine/tests/all.sh build models sweep # buildに作り、この種類だけ
 - `start/run.py`: モデルのダウンロードからチャットが開くまで
 - `server.py`: 停止、やり直し、削除、再起動、壊れた要求、よそのサイトからの要求
 - `search.py`: 手元に置いた偽の検索サービスを使ったネット検索(Linuxだけ)
+- `page/check.js`: 台本どおりに答える偽のエンジンにつないだチャット画面(NodeとPlaywrightがあるときだけ)
 
 変更のたびに、GitHub ActionsがLinuxとWindowsで同じものを実行します。そのほかに、添付ファイルの読み取り(`node engine/tests/test_documents.mjs`)と、Cloudflareをまねた環境での中継(`node --test tools/share/test.mjs`)も試します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
 

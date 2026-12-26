@@ -65,13 +65,16 @@ jobs:
         with:
           name: modelkaizo-${{ runner.os }}
           path: out/
-  once:  # what does not depend on the system: reading files and the relay
+  once:  # what does not depend on the system: reading files, the relay, and the page in a browser against a scripted engine
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: node engine/tests/test_documents.mjs
       - run: node --test tools/share/test.mjs
+      - name: browser
+        run: npm install --global playwright@1.63 && playwright install --with-deps --only-shell chromium
+      - run: NODE_PATH=$(npm root -g) node engine/tests/page/check.js
   archives:  # what release.yml publishes: unpack, double-click start.bat or start.sh
     needs: build
     runs-on: ubuntu-24.04

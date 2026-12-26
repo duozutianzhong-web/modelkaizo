@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds everything and runs all tests, one line for each group: all.sh [BUILD_FOLDER [GROUP...]], such as all.sh build models sweep
 # Needs numpy and gguf for Python: PYTHON names one that has them, otherwise they are installed into the build folder. A group whose
-# tools are missing is left out, and its line says so, such as qemu-x86_64 for older processors.
+# tools are missing is left out, and its line says so: older processors need qemu-x86_64, the page needs node with playwright.
 # JOBS = how many cores to use. BUILD_FOLDER/tests has what the groups wrote; what went wrong is shown at the end.
 here=$(cd "$(dirname "$0")" && pwd); build=${1:-$here/../../build}; mkdir -p "$build/tests" && build=$(cd "$build" && pwd) || exit 1
 only=${*:2}; export NODE_PATH=${NODE_PATH:-$(npm root -g 2> /dev/null)} JOBS=${JOBS:-${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}} PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1; waiting=() failed=()
@@ -32,6 +32,7 @@ aside modules modules; alone build compile; finish || exit 1
 bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkaizo; [ -f "$program.exe" ] && program=$program.exe
 alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program"; alone server "$python" "$here/server.py" "$program"
 aside older older; aside start "$python" "$here/start/run.py" "$program"; aside search "$python" "$here/search.py" "$program"
+aside page node "$here/page/check.js"
 alone sweep "$python" "$here/tiny/sweep.py" "$program"; alone kill "$python" "$here/tiny/kill.py" "$program"
 for g in $only; do [[ $known = *" $g "* ]] || { echo "no group $g, there are$known"; exit 1; }; done
 finish; bad=$?; echo "$([ $bad = 0 ] && echo 'all passed' || echo 'NOT all passed') in $SECONDS s"; exit $bad
