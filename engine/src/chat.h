@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "activity.h"
 #include "chat_format.h"
 #include "decode.h"
 #include "json.h"
@@ -30,6 +31,7 @@ public:
     void stop() { stop_ = true; }
     void prepare();  // reads ahead of time what conversations with web search begin with
     Json status() const;
+    const Activity& activity() const { return doing_; }
 
 private:
     std::string path(const std::string& id) const;
@@ -49,6 +51,7 @@ private:
     void write_file(const std::string& file, const std::string& data) const;
 
     Model& m_;
+    Activity doing_;
     std::string dir_;
     mutable std::mutex busy_;
     std::atomic<bool> stop_{false}, preparing_{false};

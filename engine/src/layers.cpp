@@ -12,7 +12,8 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
-    const uint64_t ram = opt.ram ? opt.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30), other = work + state_bytes();
+    if (!opt.ram) opt.ram = std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);
+    const uint64_t ram = opt.ram, other = work + state_bytes();
     ws->load(ram > other ? ram - other : 0, layers, batch);
 }
 

@@ -47,7 +47,7 @@ export class Relay extends DurableObject {
   }
   async fetch(req) {
     const u = new URL(req.url); if (u.pathname.startsWith("/_agent/")) return this.agent(u.pathname, req);
-    const off = () => u.pathname == "/" ? page("いまは止まっています", "<p>開発用のサーバーが動いていません。しばらくしてから開き直してください。</p>", 503) : Response.json({ error: "開発用のサーバーが止まっています" }, { status: 503, headers: HEAD });
+    const off = () => u.pathname == "/" || u.pathname == "/monitor" ? page("いまは止まっています", "<p>開発用のサーバーが動いていません。しばらくしてから開き直してください。</p>", 503) : Response.json({ error: "開発用のサーバーが止まっています" }, { status: 503, headers: HEAD });
     if (Date.now() - this.seen > 60000) return off();
     const id = crypto.randomUUID(), { readable, writable } = new TransformStream(undefined, { highWaterMark: 1e6 }), w = writable.getWriter();
     const o = { closed: false, write: d => { w.write(enc.encode(d)).catch(() => { o.closed = true; }); }, end: () => { w.close().catch(() => {}); o.head({ status: 502, type: "text/plain" }); } };

@@ -56,7 +56,7 @@ bool receive(Sock s, Request& r) {
     r.body.resize(len); return true;
 }
 
-void handle(Sock s, ChatEngine& chat, int port) {
+void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
     Request r; if (!receive(s, r)) return;
     // Other web sites open in the same browser must not be able to talk to the engine.
     const std::string p = std::to_string(port), host = r.head["host"], origin = r.head["origin"];
@@ -65,7 +65,9 @@ void handle(Sock s, ChatEngine& chat, int port) {
     const bool post = r.method == "POST"; const std::string json = "application/json"; bool streaming = false;
     try {
         if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(s, 400, "text/plain", "JSON expected");
-        if (r.method == "GET" && (r.path == "/" || r.path == "/index.html")) return reply(s, 200, "text/html; charset=utf-8", std::string(kIndexHtml, kIndexHtmlSize));
+        if (r.method == "GET") if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : nullptr) return reply(s, 200, "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
+        if (r.method == "GET" && r.path == "/api/load") return reply(s, 200, "application/json", monitor.json().dump());
+        if (r.method == "GET" && r.path.rfind("/api/load/", 0) == 0) return reply(s, 200, "application/json", monitor.json(std::atoll(r.path.c_str() + 10)).dump());  // only what is newer
         if (r.method == "GET" && r.path == "/api/status") return reply(s, 200, "application/json", chat.status().dump());
         if (r.method == "GET" && r.path == "/api/chats") return reply(s, 200, "application/json", chat.list().dump());
         if (r.method == "GET" && r.path.rfind("/api/chats/", 0) == 0) return reply(s, 200, "application/json", chat.read(r.path.substr(11)).dump());
@@ -87,7 +89,7 @@ void handle(Sock s, ChatEngine& chat, int port) {
 }
 }  // namespace
 
-void serve(ChatEngine& chat, int port) {
+void serve(ChatEngine& chat, Monitor& monitor, int port) {
 #ifdef _WIN32
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
 #endif
@@ -102,7 +104,7 @@ void serve(ChatEngine& chat, int port) {
     for (;;) {
         Sock s = ::accept(l, nullptr, nullptr); if (s == (Sock)-1) continue;
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
-        std::thread([s, &chat, port] { try { handle(s, chat, port); } catch (...) {} close_sock(s); }).detach();
+        std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach();
     }
 }
 }  // namespace mk
