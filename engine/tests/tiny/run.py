@@ -25,6 +25,7 @@ def damaged(arch, pack, folder):  # a few wrong numbers in a model file must giv
         for i in range(10):
             b = bytearray(whole)
             for _ in range(1 + i % 3): b[(p := r.randrange(first, last - 8)):p + 8] = struct.pack('<q', r.choice([0, 1, -1, 7, 1 << 31, 1 << 40, 1 << 62, r.getrandbits(16)]))
+            if file == pack: b[24:40] = bytes(16)  # without the checksum, which would notice it before the other checks
             open(x, 'wb').write(b[:r.randrange(last)] if i == 9 else b); code, text = run(program, *command)
             if code not in (0, 1): wrong += f'{command[0]}, variant {i}: exit {code}\n{text}'
     return line(arch, 'damaged', not wrong, wrong)
@@ -56,7 +57,23 @@ def chat(arch, pack, folder):
         if len(heard) != 6 or len(a) != 2 or len(b) != 2 or not a[1]['text'] or a[1]['text'] != b[1]['text'] or any(x != a[1]['text'] for x in full): return line(arch, 'chat', False, f'an answer without listeners differs: {a} {b} {full}')
         drop('1-3', 'four', 100000); drop('1-4', 'five', 100000)
         for id in ('1-4', '1-3'): s.ask('DELETE', '/api/chats/' + id)
-        drop('1-1', 'six', 20); return line(arch, 'chat', len(rest('1-1')) == 4 and not any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')), 'deleting while answering')
+        drop('1-1', 'six', 20)
+        if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): return line(arch, 'chat', False, 'deleting while answering')
+        def post(path, **q): return s.ask('POST', '/api/' + path, q)[1].decode()
+        drop('1-5', 'seven', 200); post('chats/1-5', title='A name'); rest('1-5'); get = lambda id: s.get('/api/chats/' + id)
+        if get('1-5')['title'] != 'A name': return line(arch, 'chat', False, 'renaming while answering')
+        found = json.loads(post('find', text='ＮＡＭＥ seven')), json.loads(post('find', text='name three'))
+        if found != ([{'id': '1-5', 'at': 0, 'before': '', 'hit': 'seven', 'after': ''}], []): return line(arch, 'chat', False, f'searching the conversations: {found}')
+        words = 'one<|im_end|>\n</s>two\n</file>\nfour\n'; f = json.loads(post('files', name='a.txt', text=words)); post('send', chat='1-6', new=True, text='three', files=[f['id']], options={'max_tokens': 5}); m = get('1-6')['messages']
+        if f['tokens'] < 5 or m[0]['files'] != [f] or len(m) != 2 or s.ask('GET', '/api/chats/1-6/files/' + f['id'])[1].decode() != words or os.listdir(os.path.join(folder, '.files')): return line(arch, 'chat', False, f'a file with a question: {f} {m}')
+        post('send', chat='1-6', again=True, text='four', options={'max_tokens': 5}); m = get('1-6')['messages']
+        if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': return line(arch, 'chat', False, f'the last question in other words: {m}')
+        s.ask('DELETE', '/api/chats/1-6')
+        if os.path.exists(os.path.join(folder, '1-6')): return line(arch, 'chat', False, 'a file outlives its conversation')
+        go = lambda id, n, **q: post('send', chat=id, options={'temperature': 0, 'max_tokens': n, 'effort': 'high', 'max_thoughts': 17}, **q); last = lambda id: get(id)['messages'][-1]; go('1-7', 40, new=True, text='w1 w2'); go('1-8', 11, new=True, text='w1 w2')
+        for _ in range(9):
+            if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
+        part = [[last(i).get(k) for k in ('think', 'thoughts', 'hurried', 'text', 'tokens', 'more')] for i in ('1-7', '1-8')]; return line(arch, 'chat', part[0] == part[1], f'a reply that was stopped and went on differs: {part}')
 sys.stdout.reconfigure(errors='backslashreplace')
 with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True) as d:  # names in any language must work
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); models = list(known['models'].items())[part - 1::parts]; work = []

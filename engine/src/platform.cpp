@@ -117,7 +117,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
     for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
 }
-void File::sync() { FlushFileBuffers(h_); }
+bool File::sync() { return FlushFileBuffers(h_); }
 void* big_alloc(size_t n) {
     void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!p) throw std::bad_alloc();
@@ -186,7 +186,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
         s += got; off += got; n -= got;
     }
 }
-void File::sync() { fsync(fd_); }
+bool File::sync() { return !fsync(fd_); }
 void replace_file(const std::string& from, const std::string& to) { std::filesystem::rename(fs_path(from), fs_path(to)); }
 static constexpr size_t kHuge = size_t(2) << 20;
 // Large blocks come straight from the kernel: zeroed, and only counted as used once touched.

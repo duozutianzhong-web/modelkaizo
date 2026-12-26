@@ -50,7 +50,7 @@ void report(Model& m, State* st, const char* what, int n, double s) {
 int main(int argc, char** argv) try {
     const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
     if (cmd == "pack") {
-        if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN-1.gguf [IN-2.gguf ...]");
+        if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN.gguf\nOf a model split as NAME-00001-of-00003.gguf one file is enough: the others are found next to it.");
         double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
         std::printf("done in %.0f s\n", now_s() - t); return 0;
     }
@@ -98,6 +98,9 @@ int main(int argc, char** argv) try {
           for (int round = 0; (int)out.size() < 12; round++) { int t[9] = {next}; const int good = round % 4; for (int j = 1; j < 9; j++) t[j] = j <= good && out.size() + j < want.size() ? want[out.size() + j] : 100 + 7 * j + round;
             m.forward(*r, t, 9, lg.data(), 9); int k = 1; while (k < 9 && t[k] == argmax(&lg[size_t(k - 1) * V], m.vocab)) k++; m.accept(*r, k); out.insert(out.end(), t, t + k); next = argmax(&lg[size_t(k - 1) * V], m.vocab); }
           out.resize(12); check("rejected guesses leave no trace", out == want); }
+        { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
+          for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
+          check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
         { auto r = m.new_state(dir + "/b"); const int N = 5201; std::vector<int> big; while ((int)big.size() < N) big.insert(big.end(), ids.begin(), ids.end()); big.resize(N);
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;
@@ -105,10 +108,15 @@ int main(int argc, char** argv) try {
           m.save(*r, dir + "/b.state"); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); }
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }
+    if (cmd == "bench" && a.s("ids").empty()) { bench_memory(); auto mp = open_model(options(a)); bench_passes(*mp); return 0; }  // MODEL [--ram GB]: what limits the speed on this computer
     if (cmd == "bench") {  // MODEL --ids FILE --dir DIR [--sizes 8192,100000,...]: cost per token as the conversation grows
         Options o = options(a); if (a.s("ctx").empty()) o.context = 1048576;
         std::vector<int64_t> sizes; std::string z = a.s("sizes", "8192,100000,500000,1040000,1500000"); for (size_t p = 0; p < z.size();) { size_t e = z.find(',', p); if (e == std::string::npos) e = z.size(); sizes.push_back(std::atoll(z.substr(p, e - p).c_str())); p = e + 1; }
         auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
+    }
+    if (cmd == "verify") {  // MODEL: whether it is still as it was written, for example after copying it
+        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo verify MODEL.mkp");
+        std::printf(verify_pack(a.pos[0]) ? "%s is as it was written\n" : "%s is complete, but has no checksums: an earlier version wrote it\n", a.pos[0].c_str()); return 0;
     }
     if (cmd == "tokenize") {  // MODEL < text
         File f; f.open(a.pos.at(0)); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
@@ -116,7 +124,7 @@ int main(int argc, char** argv) try {
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: start, pack, serve, eval, bench, selftest, tokenize");
+    throw std::runtime_error("commands: start, pack, verify, serve, eval, bench, selftest, tokenize");
 } catch (const std::exception& e) {
     const bool guided = argc < 2 || std::string(argv[1]) == "start";
     if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());

@@ -2,6 +2,7 @@
 // SSD on every pass, a step ahead of the computation. Experts are cached.
 #pragma once
 #include <atomic>
+#include <deque>
 #include <memory>
 
 #include "async_read.h"
@@ -40,6 +41,11 @@ public:
     // Null if there are none to spare; `bytes` becomes what was given.
     uint8_t* borrow(size_t& bytes);
     void give_back();
+    // Memory that others will need only later holds experts until then: move_in() returns the slots put there, in the order of their
+    // addresses. move_out() empties one of them; an expert that is worth more than another one takes its place.
+    std::vector<int> move_in(uint8_t* p, uint64_t bytes);
+    void move_out(int slot);
+    const uint8_t* slot_memory(int slot) const { return slots_[slot].p; }
     void tick();  // once per token: ages the usage statistics
 
     // Fetches rows of the embedding / n-gram tables, dequantised.
@@ -60,7 +66,7 @@ public:
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Pool { uint64_t bytes; int first, count, least = 0, lent = 0; };  // experts of the same size share slots
+    struct Pool { uint64_t bytes; int first, count, least = 0, lent = 0; std::vector<int> guests = {}; };  // experts of the same size share slots; guests: more of them, from move_in()
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
@@ -92,7 +98,7 @@ private:
     std::vector<int> lent_;     // slots
     size_t nslots_ = 0;
     Buffer arena_;
-    std::unique_ptr<Slot[]> slots_;
+    std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()
     std::vector<int> where_;      // expert -> slot or -1
     struct Uses { double lately = 0, often = 0; };
     std::vector<Uses> uses_; Uses now_{1, 1};  // sums over the uses, fading with every token: instead of them the weight of a new use grows

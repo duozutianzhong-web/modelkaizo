@@ -1,6 +1,6 @@
 # The server from outside: conversations, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
 # server.py PROGRAM
-import http.client, os, socket, subprocess, sys, tempfile, threading, time
+import http.client, os, re, socket, subprocess, sys, tempfile, threading, time
 from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks()
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
@@ -56,7 +56,7 @@ def requests(pack, d):
 def control(pack, d):
     with Server(program, pack, d) as s:
         odd = '漢字 😀 "q" \\ \t<b>&amp;</b>\n<|im_end|>\x01 ' + 'あ' * 50; a = s.say(text=odd); c = s.get('/api/chats/' + a.id); m = c['messages']
-        check(a.text == ANSWER and not a.done['stopped'] and m[0]['text'] == odd and m[1]['text'] == ANSWER and 'stopped' not in m[1], 'question and answer are kept as they were', c); check('\n' not in c['title'] and odd.replace('\n', ' ').startswith(c['title']) and c['title'], 'the title', c['title'])
+        check(a.text == ANSWER and not a.done['stopped'] and m[0]['text'] == odd and m[1]['text'] == ANSWER and 'stopped' not in m[1], 'question and answer are kept as they were', c); check(c['title'] and re.sub(r'[\x00-\x1f]', ' ', odd).startswith(c['title']), 'the title', c['title'])
         t = s.say(text='x', effort='low', max_tokens=7); check(t.thought == 'tick ' * 7 and t.text == '' and t.done['stopped'] and t.done['tokens'] == 7, 'ends at the number of tokens allowed', t.events[-1])
         id, e = thinking(s); r = s.get('/api/status'); check(r['busy'] and r['answering'] == id and s.get('/api/chats/' + id)['live'], 'says that it is busy', r); check(s.ask('POST', '/api/send', {'chat': id, 'text': 'x'})[0] == 400, 'one answer at a time in a conversation')
         w = s.events(text='x'); other = next(w)['id']; got = next(w); check(got['type'] == 'waiting' and got['before'] == 1 and s.get('/api/status')['waiting'] == [other], 'another one waits', got)

@@ -147,11 +147,9 @@ std::vector<std::string> download(const Source& s, const std::string& folder, co
 }
 
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell) {
-    const std::string out = packed_name(files.at(0)), part = out + ".part"; double told = 0; uint64_t all = 0; for (auto& f : files) all += size_of(f);
-    try {
-        write_pack(files, part, (int)std::thread::hardware_concurrency(), [&](double x) { if (x < 1 && now_s() - told < 0.5) return; told = now_s(); tell({Progress::Converting, uint64_t(x * all), all, 0}); });
-    } catch (...) { std::error_code ec; fs::remove(fs_path(part), ec); throw; }
-    fs::rename(fs_path(part), fs_path(out)); if (!ours) return out;
+    const std::string out = packed_name(files.at(0)); double told = 0; uint64_t all = 0; for (auto& f : files) all += size_of(f);
+    write_pack(files, out, (int)std::thread::hardware_concurrency(), [&](double x) { if (x < 1 && now_s() - told < 0.5) return; told = now_s(); tell({Progress::Converting, uint64_t(x * all), all, 0}); });
+    if (!ours) return out;
     std::string needed; { File f; f.open(out); needed = read_pack_dir(f).ngram_file; }
     for (auto& f : files) if (utf8(fs_path(f).filename()) != needed) fs::remove(fs_path(f));
     return out;

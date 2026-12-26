@@ -40,7 +40,7 @@ public:
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
-    void sync();
+    bool sync();  // false if the system could not write everything
     const std::string& path() const { return path_; }
 #ifdef _WIN32
     // Begins a read, the end of which the completion port reports with the address `overlapped`. False if it did not begin.
