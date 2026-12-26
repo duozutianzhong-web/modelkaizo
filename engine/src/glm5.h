@@ -21,12 +21,12 @@ class Glm5 : public BlockModel {
 public:
     explicit Glm5(const Options& o);
     static void check(const PackDir& d);  // throws if the model is of a kind that would not be computed correctly
-    std::unique_ptr<State> new_state(const std::string& kv_path) override;
+    std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) override;
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
     void accept(State& s, int n) override;
-    void save(State& s, const std::string& file) override;
-    void load(State& s, const std::string& file) override;
+    void save(State& s, const std::string& file, const Vault& v) override;
+    void load(State& s, const std::string& file, const Vault& v) override;
     bool can_guess() const override { return ahead_; }
     bool guess(State& s, int i, int token, Guess& g) override;
 

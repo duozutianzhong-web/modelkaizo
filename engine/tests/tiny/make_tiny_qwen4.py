@@ -14,7 +14,7 @@ u=lambda k,v: w.add_uint32(f'{A}.{k}',v)
 bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
 for b in range(256):
     if b not in bs: bs.append(b); cs.append(256+k); k+=1
-letter=dict(zip(bs,map(chr,cs))); special=['<|endoftext|>','<|im_start|>','<|im_end|>','<think>','</think>','<tool_call>','</tool_call>']; special+=['<|s%d|>'%i for i in range(64-len(special))]
+letter=dict(zip(bs,map(chr,cs))); special=['<|endoftext|>','<|im_start|>','<|im_end|>','<think>','</think>','<tool_call>','</tool_call>']+['<|image_pad|>']*bool(script); special+=['<|s%d|>'%i for i in range(64-len(special))]
 texts=sorted(set(script.values())-set(special)); V=256+len(special)+len(texts)
 tok=[letter[b] for b in range(256)]+special+[''.join(letter[b] for b in t.encode()) for t in texts]
 def number(t): return special.index(t)+256 if t in special else texts.index(t)+256+len(special) if t in texts else t.encode()[-1]

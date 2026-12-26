@@ -1,0 +1,66 @@
+# The rehearsal of a release on Windows, with its virus scanner on. What a person does with the archive: download, unpack, open start.bat, chat,
+# close the window, open it again; then the update to the next version by the button on the page.
+name: windows-try
+on:
+  push:
+    branches: [claude/team-platform]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-try-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      PYTHON: python
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache/restore@v4  # what build.yml compiled; only read
+        with:
+          path: .ccache
+          key: ccache-windows-2025-${{ github.sha }}
+          restore-keys: ccache-windows-2025-
+      - name: tools  # as in build.yml
+        run: |
+          choco install ccache --no-progress --yes
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          'CXX=clang-cl' >> $env:GITHUB_ENV
+      - run: python -m pip install numpy gguf playwright==1.63
+      - name: the program and its archive  # as the job `archives` of build.yml packs it: the files as they are in the repository, whatever git makes of line ends here
+        shell: bash
+        run: |
+          git tag v0.0.1  # only here: as in a release, the program gets its version from the tag and looks for newer ones
+          engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial
+          mkdir -p out windows/modelkaizo; cp build/modelkaizo.exe windows/modelkaizo/
+          for file in THIRD_PARTY.md start.bat; do git cat-file blob "HEAD:$file" > "windows/modelkaizo/$file"; done
+          git cat-file blob HEAD:docs/はじめかた.md > windows/modelkaizo/はじめかた.txt
+          (cd windows && python -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo)
+          cd out && sha256sum * > SHA256SUMS.txt
+      - name: Defender as on a PC at home  # GitHub's machines have it off and all drives excluded
+        run: |
+          Get-MpPreference | Select-Object ExclusionPath, Disable* | Format-List
+          foreach ($path in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $path }
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false
+          for ($i = 0; $i -lt 30 -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep 1 }
+          Get-MpComputerStatus | Select-Object AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureLastUpdated | Format-List
+          "Defender's real-time protection is $(if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'ON' } else { 'OFF: this run says nothing about it' })"
+      - name: install
+        run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
+      - name: what Defender found
+        if: always()
+        run: |
+          "real-time protection at the end: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+          $found = @(Get-MpThreatDetection); $found | Format-List; if ($found) { exit 1 }

@@ -8,9 +8,11 @@
 #include <fstream>
 #include <vector>
 
+#include "door.h"
 #include "hub.h"
 #include "kernels.h"
 #include "platform.h"
+#include "update.h"
 
 namespace fs = std::filesystem;
 namespace mk {
@@ -53,11 +55,11 @@ void show(const Progress& p) {
         char speed[96] = "届きました"; if (p.done < p.all) std::snprintf(speed, sizeof speed, "毎秒%.1fMB  残り%s", p.rate / 1e6, p.rate > 1e4 ? ("約" + time_text((p.all - p.done) / p.rate)).c_str() : "不明");
         std::printf("\r  %5.1f%%  %s / %s  %s          ", part, size_text(p.done).c_str(), size_text(p.all).c_str(), speed);
     } else if (p.step == Progress::Waiting) std::printf("\r  接続が切れました。自動で続きから再開します…");
+    else if (p.step == Progress::Changed) std::printf("  配布元のファイルが新しくなったので、最初からダウンロードします。");
     else if (p.step == Progress::Broken) std::printf("  届いたファイルが壊れていたので消しました。もう一度ダウンロードします。");
     else std::printf("\r  %s %3.0f%%   ", p.step == Progress::Checking ? "届いたファイルが正しいか確かめています" : "使える形に変換しています", part);
     std::fflush(stdout);
 }
-std::string converted(const std::vector<std::string>& files, bool ours) { const std::string m = convert(files, ours, show); std::printf("\n"); return m; }
 
 std::string ask_folder(const Source& s) {
     std::string dir = default_folder();
@@ -66,22 +68,25 @@ std::string ask_folder(const Source& s) {
         std::error_code ec; fs::create_directories(fs_path(dir), ec); if (ec || !fs::is_directory(fs_path(dir))) { std::printf("  このフォルダは作れませんでした。\n"); dir = default_folder(); continue; }
         if (fs::exists(fs_path(dir) / fs_path(s.name() + ".mkp"))) return dir;
         const uint64_t need = space_needed(s, dir), room = fs::space(fs_path(dir), ec).available;
-        if (ec || room < need) { std::printf("  空きが足りません。作業中に%s必要ですが、いまの空きは%sです。\n  ファイルを整理するか、別のドライブのフォルダを入力してください。\n", size_text(need).c_str(), size_text(ec ? 0 : room).c_str()); continue; }
+        if (ec || room < need) { std::printf("  空きが足りません。あと%s必要ですが、いまの空きは%sです。\n  ファイルを整理するか、別のドライブのフォルダを入力してください。\n", size_text(need).c_str(), size_text(ec ? 0 : room).c_str()); continue; }
         if (need > uint64_t(5) << 30 && !takes_large_files(dir)) { std::printf("  ここには大きなファイルを置けません(書き込めないフォルダか、FAT32形式のドライブです)。\n"); continue; }
         std::printf("  空きは%sあります。\n", size_text(room).c_str()); return dir;
     }
 }
 
 std::string from_hub(const Source& s) {
-    const std::string dir = ask_folder(s), done = utf8(fs_path(dir) / fs_path(s.name() + ".mkp")); if (fs::exists(fs_path(done))) return done;
-    const uint64_t have = loaded_before(s, dir), rest = s.bytes() - have;
-    std::printf("\nこれからダウンロードするもの\n  モデル      %s\n  配布元      https://huggingface.co/%s\n  ライセンス  %s\n  大きさ      %s", s.name().c_str(), s.repo.c_str(), s.licence.empty() ? "記載なし(配布元のページを確かめてください)" : s.licence.c_str(), size_text(s.bytes()).c_str());
-    if (have) std::printf("(うち%sは届いています)", size_text(have).c_str());
-    std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    作業中に最大で約%s使います。終わると減ります\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(s.bytes() + s.packed).c_str());
-    if (s.repo == kQwen4.repo) std::printf("  注意        研究用に、質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。\n              配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。\n");
-    std::printf("  届いた後、使える形に変換します。変換前のファイルのうち、いらなくなるものは自動で消します。\n  途中で窓を閉じても、次は続きから始まります。\n");
-    if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
-    std::printf("\n"); return converted(download(s, dir, show), true);
+    for (;;) {
+        const std::string dir = ask_folder(s), done = utf8(fs_path(dir) / fs_path(s.name() + ".mkp")); if (fs::exists(fs_path(done))) return done;
+        const uint64_t have = loaded_before(s, dir), rest = s.bytes() - have;
+        std::printf("\nこれからダウンロードするもの\n  モデル      %s\n  配布元      https://huggingface.co/%s\n  ライセンス  %s\n  大きさ      %s", s.name().c_str(), s.repo.c_str(), s.licence.empty() ? "記載なし(配布元のページを確かめてください)" : s.licence.c_str(), size_text(s.bytes()).c_str());
+        if (have) std::printf("(うち%sは届いています)", size_text(have).c_str());
+        std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    約%s使います\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(s.bytes()).c_str());
+        if (s.repo == kQwen4.repo) std::printf("  注意        研究用に、質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。\n              配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。\n");
+        std::printf("  届いた分から順に、使える形に変換して置きます。変換前のファイルのうち、いらないものは残しません。\n  途中で窓を閉じても、次は続きから始まります。\n");
+        if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
+        std::printf("\n"); try { const std::string m = fetch(s, dir, show); std::printf("\n"); return m; }
+        catch (const NoSpace& e) { std::printf("\n\n%s\nファイルを整理するか、別のドライブのフォルダを選んでください。\n", e.what()); }  // nothing large has been loaded yet
+    }
 }
 std::string from_disk(const fs::path& path) {
     const std::string p = utf8(path); if (!fs::is_regular_file(path)) throw Stopped("ファイルが見つかりませんでした: " + p);
@@ -92,7 +97,7 @@ std::string from_disk(const fs::path& path) {
     uint64_t need = 0; for (auto& f : files) need += size_of(f) * 3 / 2;
     if (const uint64_t room = fs::space(path.parent_path()).available; room < need) throw Stopped("空きが足りません。変換に約" + size_text(need) + "必要ですが、いまの空きは" + size_text(room) + "です。");
     if (!yes("\n使える形に変換したものを、同じフォルダに作ります。元のファイルは消しません。始めますか?")) throw Stopped("やめました。");
-    return converted(files, false);
+    const std::string m = convert(files, false, show); std::printf("\n"); return m;
 }
 
 std::string choose() {
@@ -110,8 +115,9 @@ std::string choose() {
     return from_hub(found[ask_number("番号を入力してEnter: ", found.size()) - 1]);
 }
 
-bool chat_at(const std::string& url) { std::string s; if (run_program({"curl", "--disable", "-s", "--noproxy", "*", "--max-time", "2", url + "/api/status"}, "", s) == -1) run_program({"wget", "-q", "--no-proxy", "-T", "2", "-t", "1", "-O", "-", url + "/api/status"}, "", s); return s.find("\"kernels\"") != std::string::npos; }
 }  // namespace
+
+std::string chat_at(const std::string& url) { uint8_t r[32]; random_bytes(r, sizeof r); const std::string nobody = "X-Secret: " + hex(r, sizeof r); std::string s; if (run_program({"curl", "--disable", "-s", "--noproxy", "*", "--max-time", "2", "-H", nobody, url + "/api/status"}, "", s) == -1) run_program({"wget", "-q", "--no-proxy", "-T", "2", "-t", "1", "--header", nobody, "-O", "-", url + "/api/status"}, "", s); return s; }
 
 std::string model_to_start(std::map<std::string, std::string>& options) {
     std::map<std::string, std::string> o; std::string line;
@@ -122,7 +128,9 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
     }
     options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
     if (!claim_folder(".")) {
-        for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url)) { open_browser(url); std::printf("もう動いています。ブラウザで開いてください: %s\n", url.c_str()); return ""; }
+        for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url).find("\"kernels\"") != std::string::npos) {
+            const auto link = [&] { return url + "/#code=" + Door::leave(Door::profile(), Door::Own); }; open_browser(link()); std::printf("もう動いています。ブラウザで開いてください(1時間以内に1回だけ使えます)\n  %s\n", link().c_str()); return "";
+        }
         throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
     }
     const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : std::min(total * 0.6, 19.3), room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
@@ -131,7 +139,7 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
     if (room < ram) std::printf("     空きが少なめです。ほかのアプリを閉じると速くなります。\n");
     if (const std::string m = o["model"]; !m.empty()) { if (fs::exists(fs_path(m))) return m; std::printf("前に使ったモデルが見つかりません: %s\n", m.c_str()); }
 
-    const std::string m = choose(); const auto r = fs_path(m).lexically_relative(fs::current_path()); return r.empty() || *r.begin() == ".." ? m : utf8(r);  // inside this folder as seen from here, so that all of it can be moved
+    update::asking(); const std::string m = choose(); const auto r = fs_path(m).lexically_relative(fs::current_path()); return r.empty() || *r.begin() == ".." ? m : utf8(r);  // inside this folder as seen from here, so that all of it can be moved
 }
 
 void remember_model(const std::string& path) {

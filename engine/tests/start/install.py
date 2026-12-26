@@ -1,0 +1,99 @@
+# What a person does with the archive of a release: install.py FOLDER_OF_THE_ARCHIVES VERSION TRIAL. Needs numpy, gguf and playwright.
+# Unpacks it in the downloads, opens start.bat or start.sh, chats in a real browser, closes the window, and does it again: the conversation
+# is still there. Then the same with TRIAL, the program that `modelkaizo_trial` makes, in place of the one in the archive: a click on the page
+# changes it for the next version. Nothing may lie outside the program's folder but the two keys in the profile. VERSION: what the program in
+# the archive has to say it is. It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
+import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, zipfile
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import Checks, free_port, make
+from window import plain, window
+from playwright.sync_api import sync_playwright
+windows = os.name == 'nt'; check = Checks(); archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
+sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
+downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
+ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>'})
+
+# Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
+# Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat' if windows else '^$', re.I)
+temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
+def files():  # with their size and time of writing, and the empty folders
+    found = {}
+    for place in {os.path.realpath(p) for p in places}:
+        for folder, inside, names in os.walk(place):
+            if folder == downloads: inside.clear(); continue
+            if not inside and not names: found[folder] = None
+            for n in names:
+                try: s = os.lstat(p := os.path.join(folder, n)); found[p] = s.st_size, s.st_mtime_ns
+                except OSError: pass  # gone meanwhile
+    return found
+def about(file):  # how large it is and how it begins
+    try: b = open(file, 'rb').read(); return f'{file}  {len(b)} bytes: {b[:60]!r}'
+    except OSError as e: return f'{file}  {e}'
+
+def with_program(data):  # the archive with another program in it
+    b = io.BytesIO(); name = 'modelkaizo/' + NAME; whole = os.path.join(archives, archive)
+    if windows:
+        with zipfile.ZipFile(whole) as old, zipfile.ZipFile(b, 'w') as new:
+            for i in old.infolist(): new.writestr(i, data if i.filename == name else old.read(i))
+    else:
+        with tarfile.open(whole) as old, tarfile.open(fileobj=b, mode='w:gz', compresslevel=1) as new:
+            for i in old: d = data if i.name == name else old.extractfile(i).read() if i.isfile() else b''; i.size = len(d); new.addfile(i, io.BytesIO(d))
+    return b.getvalue()
+def marked(name): return os.path.exists(os.path.join(home, name) + ':Zone.Identifier')
+def unpack(data):
+    file = os.path.join(downloads, archive); open(file, 'wb').write(data)
+    if windows:
+        open(file + ':Zone.Identifier', 'w').write(MARK)  # as a browser leaves it
+        subprocess.run(['powershell', '-NoProfile', '-Command', '$s = New-Object -ComObject Shell.Application; $s.NameSpace($env:TO).CopyHere($s.NameSpace($env:ZIP).Items(), 0x614)'], env={**os.environ, 'TO': downloads, 'ZIP': file}, check=True, timeout=120)  # Explorer's own way, without its windows
+        check(marked(START) and marked(NAME), 'Explorer hands the mark of the internet on to the files')
+    else: tarfile.open(file).extractall(downloads, filter='tar')
+    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside)
+    models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
+    open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
+
+class Visit:  # of the page, from the opening of start.bat to the closing of its window
+    def __init__(s, browser, version):
+        file = os.path.join(home, START); s.end, text, ok = window(f'cmd /c ""{file}""' if windows else [file], ['終わるときは、この窓を閉じてください。']); s.c = None
+        link = re.search(rf'http://127\.0\.0\.1:{port}/#code=\w+', text); check(ok and link and '入力してEnter' not in plain(text).split('準備ができました')[0] and plain(f'modelkaizo {version}') in plain(text), f'{START} starts {version} without a question', text)
+        try:
+            s.c = browser.launch_persistent_context(os.path.join(downloads, 'browser'), channel='msedge' if windows else None, env=temporary); s.p = s.c.new_page(); s.wrong = []; s.p.on('pageerror', lambda e: s.wrong.append(e.message)); s.p.set_default_timeout(60000); s.p.goto(link[0])
+        except BaseException: s.__exit__(True); raise
+    def __enter__(s): return s
+    def ask(s, question):
+        n = s.p.locator('.bot').count(); s.p.select_option('#effort', 'off'); s.p.fill('#text', question); s.p.click('#go'); s.p.wait_for_function('n => document.querySelectorAll(".bot").length > n && !document.body.classList.contains("busy")', arg=n)
+        said = s.p.locator('.bot .body').last.inner_text(); check(said.strip() == ANSWER.strip() and not s.wrong, f'the page answers {question}', f'{said} {s.wrong}')
+    def there(s, *questions):  # the conversation that is open
+        s.p.wait_for_function('n => document.querySelectorAll(".bot .body").length == n', arg=len(questions)); seen = s.p.inner_text('#msgs'); check(all(q in seen for q in questions) and seen.count(ANSWER.strip()) == len(questions), 'the conversation is still there', seen)
+    def update(s, version):  # by the button of the page, which then comes back by itself
+        s.p.evaluate('window.before = true'); s.p.click('#update .yes >> text=更新する'); s.p.locator('#update h2', has_text=f'更新しました({version})').wait_for(); check(s.p.evaluate('!window.before'), f'a click changes it for {version}, and the page comes back', s.p.inner_text('body'))
+    def __exit__(s, kind, e=None, _=None):
+        if kind and s.c: check(False, 'the visit', f'{e}\n{s.p.inner_text("body")}')
+        if s.c: s.c.close()
+        if kind: s.end(); return
+        s.end(close=True); left = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {NAME}'] if windows else ['pgrep', '-af', home], capture_output=True, encoding='utf-8', errors='replace').stdout
+        with socket.socket() as x: check('modelkaizo.exe' not in left and (windows or not left) and x.connect_ex(('127.0.0.1', port)), 'closing the window ends the program', left)
+def nothing_outside(before):
+    new = sorted(f for f, s in files().items() if before.get(f, 0) != s); ours = [f for f in new if not theirs.search(f) or 'modelkaizo' in f.lower()]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
+    check([os.path.relpath(f, profile) for f in ours] == ['relay', 'secret'], 'nothing outside the folder but the two keys in the profile', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
+    print('inside the folder:', *sorted(os.path.relpath(os.path.join(d, f), home) for d, _, l in os.walk(home) for f in l), sep='\n  ')
+def updates(trial):  # what update.py has: programs of any version, and a place where releases lie. It is a program itself; what it does begins with the first `with`
+    m = types.ModuleType('update'); m.__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'update.py'); all = ast.parse(open(m.__file__, encoding='utf-8').read()); all.body = all.body[:next(i for i, x in enumerate(all.body) if isinstance(x, ast.With))]
+    given = sys.argv; sys.argv = ['update.py', trial]; exec(compile(all, m.__file__, 'exec'), m.__dict__); sys.argv = given; return m
+
+sums = dict(reversed(l.split(maxsplit=1)) for l in open(os.path.join(archives, 'SHA256SUMS.txt'), encoding='utf-8').read().splitlines()); whole = open(os.path.join(archives, archive), 'rb').read()
+check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(whole).hexdigest(), 'the checksum is right', sums); u = updates(sys.argv[3])
+if os.path.exists(downloads) or os.path.exists(profile): sys.exit(f'{downloads} or {profile} is there already')
+os.makedirs(temporary['TEMP'])
+if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
+with sync_playwright() as p:
+    before = files(); unpack(whole)
+    with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
+    with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問')
+    nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
+
+    r = u.Releases(); r.has['1.1.0'] = with_program(u.program('1.1.0', **{'from': r.at})); unpack(with_program(u.program('1.0.0', **{'from': r.at})))
+    with Visit(p.chromium, '1.0.0') as v: v.ask('最初の質問'); v.update('1.1.0'); v.there('最初の質問'); v.ask('次の質問')
+    with Visit(p.chromium, '1.1.0') as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
+    # `ready`, where the program says its port, stays when its window is closed; the next start takes it away
+    left = set(os.listdir(os.path.join(home, 'updates'))); check(left - {'ready'} == {'previous-' + NAME, 'settings'} and (not windows or marked(NAME)), 'only the version before is left, and the new one has the mark of the old one', left); nothing_outside(before)
+sys.exit(check.bad != 0)

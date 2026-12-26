@@ -25,7 +25,7 @@ struct Heard {
 };
 
 int main() {
-    Answer a("1-1", 4, true, Json::object()); std::string think, text; std::vector<Heard> all(24); std::vector<std::thread> threads; std::atomic<bool> written{false};
+    Answer a(Secret{}, "1-1", 4, true, Json::object()); std::string think, text; std::vector<Heard> all(24); std::vector<std::thread> threads; std::atomic<bool> written{false};
     a.tell(Json::object({{"type", "waiting"}, {"before", 1}}));
     for (size_t i = 0; i < all.size(); i++) threads.emplace_back([&, i] {
         if (i) wait(0.02 * i); a.follow([&, i](const std::string& s) { if (i % 6 == 1) wait(0.05); return all[i](s); });  // the last ones begin after the end

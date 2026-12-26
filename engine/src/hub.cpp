@@ -1,15 +1,20 @@
 #include "hub.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <sstream>
 #include <thread>
 
+#include "crypt.h"
 #include "json.h"
 #include "pack.h"
 #include "platform.h"
@@ -20,55 +25,32 @@ namespace mk {
 // The commit, the sizes and the checksums are fixed here, so that nobody can put another file in its place later.
 const Source kQwen4 = {"SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", "f0341d188c5a9b7b1189705216afc071a94646c7", "apache-2.0", {
     {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf", 16161538144, "d0ddbf1635bbb9fc23172aeb1d9782d3634bab620a6869268a13f3fe01218339"},
-    {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"}}, 16300000000};
+    {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"}}, 16296669795, 1};
 
 namespace {
-constexpr uint64_t kSpare = 1000000000;  // left for conversations and the system
 
 bool ends_with(const std::string& s, const std::string& e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
 std::string from_address(const std::string& s) { std::string r; for (size_t i = 0; i < s.size(); i++) if (s[i] == '%' && i + 2 < s.size()) { r += (char)std::strtol(s.substr(i + 1, 2).c_str(), nullptr, 16); i += 2; } else r += s[i]; return r; }
 std::string in_address(const std::string& s) { std::string r; for (unsigned char c : s) { char b[4]; std::snprintf(b, sizeof b, std::isalnum(c) || std::strchr("/-._~", c) ? "%c" : "%%%02X", c); r += b; } return r; }
 // The name a file of a repository gets here.
 std::string file_name(const std::string& path) { std::string r = path.substr(path.rfind('/') + 1); for (char& c : r) if (!c || (!std::isalnum((unsigned char)c) && !std::strchr("._-+() ", c))) c = '_'; return r; }
-std::string in_folder(const std::string& folder, const Remote& f) { return utf8(fs_path(folder) / fs_path(file_name(f.path))); }
-
-struct Sha256 {
-    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    static uint32_t turn(uint32_t x, int n) { return x >> n | x << (32 - n); }
-    void block(const uint8_t* p) {
-        static const uint32_t k[64] = {
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-        uint32_t w[64], s[8]; for (int i = 0; i < 16; i++) w[i] = uint32_t(p[4 * i]) << 24 | uint32_t(p[4 * i + 1]) << 16 | uint32_t(p[4 * i + 2]) << 8 | p[4 * i + 3];
-        for (int i = 16; i < 64; i++) w[i] = w[i - 16] + (turn(w[i - 15], 7) ^ turn(w[i - 15], 18) ^ w[i - 15] >> 3) + w[i - 7] + (turn(w[i - 2], 17) ^ turn(w[i - 2], 19) ^ w[i - 2] >> 10);
-        std::copy_n(h, 8, s);
-        for (int i = 0; i < 64; i++) {
-            const uint32_t a = s[7] + (turn(s[4], 6) ^ turn(s[4], 11) ^ turn(s[4], 25)) + ((s[4] & s[5]) ^ (~s[4] & s[6])) + k[i] + w[i], b = (turn(s[0], 2) ^ turn(s[0], 13) ^ turn(s[0], 22)) + ((s[0] & s[1]) ^ (s[0] & s[2]) ^ (s[1] & s[2]));
-            for (int j = 7; j > 0; j--) s[j] = s[j - 1];
-            s[4] += a; s[0] = a + b;
-        }
-        for (int i = 0; i < 8; i++) h[i] += s[i];
-    }
-};
-std::string sha256(const std::string& path, const std::function<void(uint64_t)>& tell) {
-    File f; f.open(path); const uint64_t n = f.size(); Sha256 s; std::vector<uint8_t> b((4 << 20) + 128);
-    for (uint64_t at = 0;;) {
-        size_t k = (size_t)std::min<uint64_t>(4 << 20, n - at); f.read_at(b.data(), k, at); at += k; const bool last = at == n;
-        if (last) { b[k++] = 0x80; while (k % 64 != 56) b[k++] = 0; for (int i = 56; i >= 0; i -= 8) b[k++] = uint8_t(n * 8 >> i); }
-        for (size_t i = 0; i < k; i += 64) s.block(&b[i]);
-        tell(at); if (last) break;
-    }
-    std::string r; for (uint32_t x : s.h) { char t[9]; std::snprintf(t, sizeof t, "%08x", x); r += t; }
-    return r;
-}
-
 // HF_ENDPOINT names a mirror, as in the hub's own programs.
 std::string hub() { const char* e = std::getenv("HF_ENDPOINT"); return e && *e ? e : "https://huggingface.co"; }
+}  // namespace
+std::string in_folder(const std::string& folder, const Remote& f) { return utf8(fs_path(folder) / fs_path(file_name(f.path))); }
+std::string url_of(const Source& s, const Remote& f) { return f.layer >= 0 ? s.base + in_address(f.path) : hub() + "/" + in_address(s.repo + "/resolve/" + s.commit + "/" + f.path); }
+namespace {
+
+std::string sha256(const std::string& path, const std::function<void(uint64_t)>& tell) {
+    File f; f.open(path); const uint64_t n = f.size(); Sha256 s; std::vector<uint8_t> b(4 << 20);
+    for (uint64_t at = 0; at < n; tell(at)) { const size_t k = (size_t)std::min<uint64_t>(b.size(), n - at); f.read_at(b.data(), k, at); s.add(b.data(), k); at += k; }
+    const Hash h = s.done(); return hex(h.data(), h.size());
+}
+
 std::string only_safe() { return hub().rfind("https://", 0) == 0 ? "=https" : "=http,https"; }  // no way from https to anything else
 bool has_curl() { static const bool is = [] { std::string o; return run_program({"curl", "--version"}, "", o) == 0; }(); return is; }
 
+[[noreturn]] void no_loader() { throw Stopped("ダウンロードには curl か wget が必要ですが、見つかりませんでした。\nUbuntuなどでは、端末で「sudo apt install curl」と入力すると入ります。"); }
 // Runs curl or wget until it ends or tell() throws. Exit codes are those of curl.
 int run_loader(const std::string& url, const std::string& part, std::string& said, const std::function<void()>& tell) {
     std::exception_ptr thrown; const auto stop = [&] { if (!thrown) try { tell(); } catch (...) { thrown = std::current_exception(); } return !!thrown; };
@@ -76,10 +58,18 @@ int run_loader(const std::string& url, const std::string& part, std::string& sai
                                                       : std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-A", "modelkaizo", "-C", "-", "-o", part, "-w", "%{http_code}", url}, "", said, stop)
                           : run_program(part.empty() ? std::vector<std::string>{"wget", "-q", "-O", "-", "--timeout=60", "--tries=2", "-U", "modelkaizo", url} : std::vector<std::string>{"wget", "-q", "-c", "-O", part, "--timeout=60", "--tries=1", "-U", "modelkaizo", url}, "", said, stop);
     if (thrown) std::rethrow_exception(thrown);
-    if (code == -1) throw Stopped("ダウンロードには curl か wget が必要ですが、見つかりませんでした。\nUbuntuなどでは、端末で「sudo apt install curl」と入力すると入ります。");
+    if (code == -1) no_loader();
     if (!has_curl()) code = code == 3 ? 23 : code == 5 ? 60 : code == 8 ? 22 : code;
     return code;
 }
+
+[[noreturn]] void refused(const std::string& status, const std::string& url) { throw Stopped("配布元に断られました(" + status + ")。公開が終わったか、配布元のページで手続きが必要です。\n  " + url); }
+void check_loader(int code) {
+    if (code == 23) throw Stopped("ディスクに書き込めませんでした。空きを増やしてからもう一度始めると、続きから進みます。");
+    if (code == 60) throw Stopped("配布元が本物かどうかを確かめられなかったので、やめました。PCの日付と時刻が正しいか見てください。");
+}
+[[noreturn]] void gave_up() { throw Stopped("ダウンロードを続けられませんでした。インターネットにつながるときにもう一度始めると、続きから進みます。"); }
+template <class F> void wait_after(int failed, F&& tell) { for (const double until = now_s() + std::min(30, 2 << failed); now_s() < until;) { tell(); std::this_thread::sleep_for(std::chrono::milliseconds(500)); } }
 
 // Downloads into f's place in the folder. A part that is there already is continued. tell: the step, the bytes of this file, the speed
 void download_file(const std::string& url, const Remote& f, const std::string& to, const std::function<void(Progress::Step, uint64_t, double)>& tell) {
@@ -90,12 +80,10 @@ void download_file(const std::string& url, const Remote& f, const std::string& t
         while (have < f.size) {
             std::string status; const int code = run_loader(url, part, status, watch); const uint64_t now = size_of(part); if (now > have) failed = 0;
             have = now; if (have >= f.size || !code) break;
-            if (code == 23) throw Stopped("ディスクに書き込めませんでした。空きを増やしてからもう一度始めると、続きから進みます。");
-            if (code == 60) throw Stopped("配布元が本物かどうかを確かめられなかったので、やめました。PCの日付と時刻が正しいか見てください。");
-            if (status == "401" || status == "403" || status == "404") throw Stopped("配布元に断られました(" + status + ")。公開が終わったか、配布元のページで手続きが必要です。\n  " + url);
+            check_loader(code); if (status == "401" || status == "403" || status == "404") refused(status, url);
             if (status == "416" || code == 33) { fs::remove(fs_path(part)); have = 0; }  // cannot be continued
-            if (++failed == 12) throw Stopped("ダウンロードを続けられませんでした。インターネットにつながるときにもう一度始めると、続きから進みます。");
-            for (const double until = now_s() + std::min(30, 2 << failed); now_s() < until;) { tell(Progress::Waiting, have, 0); std::this_thread::sleep_for(std::chrono::milliseconds(500)); }
+            if (++failed == 12) gave_up();
+            wait_after(failed, [&] { tell(Progress::Waiting, have, 0); });
         }
         tell(Progress::Loading, have, rate); double shown = 0;
         if (have == f.size && (f.sha256.empty() || sha256(part, [&](uint64_t at) { if (at < f.size && now_s() - shown < 0.5) return; shown = now_s(); tell(Progress::Checking, at, 0); }) == f.sha256)) { fs::rename(fs_path(part), fs_path(to)); return; }
@@ -103,7 +91,89 @@ void download_file(const std::string& url, const Remote& f, const std::string& t
         tell(Progress::Broken, 0, 0);
     }
 }
+// What a server said about a range: the headers of the last answer, but as mark the one that the hub gives the file itself before it sends us on to its stores.
+struct Answer {
+    std::string status, tag, mark, store; uint64_t from = 0, all = 0;
+    explicit Answer(const std::string& said, const std::string& url) {
+        std::istringstream in(said); for (std::string l; std::getline(in, l);) {
+            l.erase(0, l.find_first_not_of(' ')); while (!l.empty() && std::strchr("\r ", l.back())) l.pop_back();
+            if (l.rfind("HTTP/", 0) == 0) { const size_t at = l.find(' '); status = at == std::string::npos ? "" : l.substr(at + 1, 3); tag.clear(); from = all = 0; continue; }
+            const size_t at = l.find(':'); if (at == std::string::npos) continue;
+            std::string k = l.substr(0, at), v = l.substr(std::min(l.size(), l.find_first_not_of(' ', at + 1))); for (char& c : k) c = (char)std::tolower((unsigned char)c);
+            if (k == "content-range") { unsigned long long a = 0, n = 0; if (std::sscanf(v.c_str(), "bytes %llu-%*u/%llu", &a, &n) == 2) { from = a; all = n; } }
+            if (k == "etag" || k == "x-linked-etag") { if (v.rfind("W/", 0) == 0) v.erase(0, 2); std::erase(v, '"'); (k == "etag" ? tag : mark) = v; }
+            if (k == "location") store = v.rfind("/", 0) == 0 ? url.substr(0, url.find('/', url.find("://") + 3)) + v : v.rfind("http", 0) == 0 && v.find_first_of("\"\\ ") == std::string::npos ? v : "";
+        }
+        if (mark.empty()) mark = tag;
+    }
+};
+// Loads one range into the file `way`. Exit codes are those of curl.
+int run_range(const std::string& url, uint64_t from, uint64_t n, const std::string& way, std::string& said, const std::function<void()>& tell) {
+    std::exception_ptr thrown; const auto stop = [&] { if (!thrown) try { tell(); } catch (...) { thrown = std::current_exception(); } return !!thrown; };
+    const std::string a = std::to_string(from), many = std::to_string(n), most = std::to_string(std::max<uint64_t>(n, 1 << 16)); std::error_code no; fs::remove(fs_path(way), no);  // most: also for the page that sends us on
+    const int code = run_program(has_curl() ? std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-A", "modelkaizo", "-r", a + "-" + std::to_string(from + n - 1), "--max-filesize", most, "-D", "-", "-o", way, url}
+                                            : std::vector<std::string>{"sh", "-c", "exec 3>&1; wget -nv -S --timeout=60 --tries=1 -U modelkaizo \"$1\" -O - \"$0\" 2>&3 3>&- | head -c \"$2\" > \"$3\"", url, from ? "--start-pos=" + a : "--header=Range: bytes=0-" + std::to_string(n - 1), many, way}, "", said, stop);  // wget takes 0 for the whole file
+    if (thrown) std::rethrow_exception(thrown);
+    if (code == -1) no_loader();
+    return code;
+}
 }  // namespace
+
+WebChanged::WebChanged() : Stopped("ダウンロードしている間に、配布元のファイルが変わりました。もう一度始めると、新しいファイルを使います。") {}
+WebWhole::WebWhole() : Stopped("この配布元からは、ファイルの一部だけを読むことができません。") {}
+
+void WebFile::read(void* dst, uint64_t n, uint64_t off, const std::string& way, const std::function<void(uint64_t, bool)>& tell) {
+    if (!beside.empty() && size_of(beside) >= off + n) { File f; f.open(beside); f.read_at(dst, n, off); return; }
+    uint64_t got = 0; std::error_code no; struct Gone { const std::string& way; ~Gone() { std::error_code no; fs::remove(fs_path(way), no); } } gone{way};
+    static std::mutex m;  // for what the loaders of a file share
+    for (int failed = 0; got < n;) {
+        std::string at, tag; { std::lock_guard<std::mutex> l(m); at = store; tag = store_tag; }
+        std::string said; const int code = run_range(at.empty() ? url : at, off + got, n - got, way, said, [&] { const uint64_t k = size_of(way); if (k > n - got) throw WebWhole(); if (tell) tell(got + k, false); }); const Answer a(said, url); check_loader(code); std::unique_lock<std::mutex> l(m);
+        if (!at.empty() && (a.status == "206" ? a.tag != tag : a.status.rfind("4", 0) == 0)) { if (store == at) store.clear(); continue; }  // such an address is good for a while only
+        if (a.status == "401" || a.status == "403" || a.status == "404") refused(a.status, url);
+        if (a.status == "200" && (!code || code == 63)) throw WebWhole();  // 63: more than was asked for. Otherwise it may be the answer of a proxy
+        if (a.status == "416") throw WebChanged();
+        if (a.status == "206") {
+            if (a.from != off + got || (size && a.all && a.all != size) || (at.empty() && !mark.empty() && !a.mark.empty() && a.mark != mark)) throw WebChanged();
+            if (at.empty()) { size = a.all; if (!a.mark.empty()) mark = a.mark; store = a.store; store_tag = a.tag; }
+            l.unlock();
+            if (const uint64_t k = std::min(n - got, size_of(way))) { File f; f.open(way); f.read_at(static_cast<uint8_t*>(dst) + got, k, 0); got += k; failed = 0; if (got == n) break; }
+        }
+        if (l.owns_lock()) l.unlock();
+        if (++failed == 12) gave_up();
+        wait_after(failed - 1, [&] { if (tell) tell(got, true); });
+    }
+}
+
+void read_ranges(std::vector<WebFile>& files, const std::vector<WebRange>& ranges, const std::string& way, const std::function<void(const WebRange&, const std::vector<uint8_t>&)>& use, const std::function<void(Progress::Step, uint64_t, double)>& tell) {
+    constexpr size_t kAtOnce = 3, kAhead = 4; struct Place { std::vector<uint8_t> data; uint64_t got = 0; bool lost = false, there = false; };
+    std::vector<Place> place(kAhead); std::mutex m; std::condition_variable cv; size_t next = 0, used = 0; bool stop = false; std::exception_ptr bad; std::vector<std::thread> loaders;
+    const auto load = [&](size_t me) {
+        const std::string own = way + std::to_string(me);
+        for (std::unique_lock<std::mutex> l(m);;) {
+            cv.wait(l, [&] { return stop || next == ranges.size() || next < used + kAhead; }); if (stop || next == ranges.size()) return;
+            const WebRange& r = ranges[next]; Place& p = place[next++ % kAhead]; p.got = 0; p.lost = p.there = false; l.unlock();
+            try { p.data.resize(r.n); files[r.file].read(p.data.data(), r.n, r.from, own, [&](uint64_t got, bool lost) { std::lock_guard<std::mutex> k(m); if (stop) throw Stopped(""); p.got = got; p.lost = lost; }); l.lock(); p.got = r.n; p.lost = false; p.there = true; }
+            catch (...) { if (!l.owns_lock()) l.lock(); if (!stop) bad = std::current_exception(); stop = true; }
+            cv.notify_all();
+        }
+    };
+    struct End { std::function<void()> f; ~End() { f(); } } end{[&] { { std::lock_guard<std::mutex> l(m); stop = true; } cv.notify_all(); for (auto& t : loaders) t.join(); }};
+    for (size_t i = 0; i < std::min(kAtOnce, ranges.size()); i++) loaders.emplace_back(load, i);
+    uint64_t before = 0, last = 0; double told = now_s(), rate = 0;
+    const auto look = [&](std::unique_lock<std::mutex>& l) {  // about twice a second
+        const double t = now_s() - told; if (t < 0.5) return;
+        uint64_t n = before; bool lost = next > used; for (size_t k = used; k < next; k++) { const Place& p = place[k % kAhead]; n += p.got; lost &= p.lost; } l.unlock();
+        const double r = double(n - std::min(n, last)) / t; rate = rate ? rate + (r - rate) * std::min(1.0, t / 8) : r; last = n; told = now_s(); tell(lost ? Progress::Waiting : Progress::Loading, n, lost ? 0 : rate); l.lock();
+    };
+    for (const WebRange& r : ranges) {
+        Place& p = place[used % kAhead];
+        { std::unique_lock<std::mutex> l(m); do look(l); while (!cv.wait_for(l, std::chrono::milliseconds(100), [&] { return bad || (next > used && p.there); })); if (bad) std::rethrow_exception(bad); }
+        use(r, p.data);
+        { std::lock_guard<std::mutex> l(m); before += r.n; used++; } cv.notify_all();
+    }
+    if (!ranges.empty()) tell(Progress::Loading, before, rate);
+}
 
 uint64_t size_of(const std::string& path) { try { File f; f.open(path); return f.size(); } catch (const std::exception&) { return 0; } }  // of an open file, too, which a look into the folder would not give on Windows
 std::string packed_name(const std::string& path) { const std::string s = path.substr(0, path.size() - 5); return s.substr(0, s.rfind("-00001-of-")) + ".mkp"; }
@@ -112,9 +182,27 @@ std::vector<std::string> pieces(const std::string& path) {
     std::vector<std::string> r; for (int i = 1; i <= n; i++) { char b[16]; std::snprintf(b, sizeof b, "%05d", i); r.push_back(path.substr(0, p - 5) + b + path.substr(p)); }
     return r;
 }
-std::string Source::name() const { const std::string s = packed_name(file_name(files.at(0).path)); return s.substr(0, s.size() - 4); }
+std::string Source::name() const { if (!title.empty()) return title; const std::string s = packed_name(file_name(files.at(0).path)); return s.substr(0, s.size() - 4); }
+
+static Source look_up_list(const std::string& url) {
+    std::string got; if (run_loader(url, "", got, [] {})) throw Stopped("モデルの一覧を読めませんでした。アドレスと、インターネットのつながりを確かめてください。\n  " + url);
+    const auto wrong = [&]() { return Stopped("モデルの一覧の内容が正しくありません。\n  " + url); }; Json j; try { j = Json::parse(got); } catch (const std::exception&) { throw wrong(); }
+    const auto size = [&](const Json& x) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15)) throw wrong(); return (uint64_t)n; };
+    const auto sum = [&](const Json& x) { const std::string h = x.str("sha256"); if (h.size() != 64 || h.find_first_not_of("0123456789abcdef") != std::string::npos) throw wrong(); return h; };
+    const Json *o = j.find("original"), *files = o ? o->find("files") : nullptr, *layers = j.find("layers"); if (!files || files->a.empty() || !layers) throw wrong();
+    Source s; s.repo = o->str("repo"); s.commit = o->str("commit"); s.licence = o->str("licence"); s.base = url.substr(0, url.rfind('/') + 1); if (s.repo.empty() || s.commit.empty()) throw wrong();
+    for (const Json& x : files->a) { s.files.push_back({x.str("path"), size(x), sum(x)}); if (!ends_with(s.files.back().path, ".gguf")) throw wrong(); if (const Json* r = x.find("rest")) { s.files.back().loads = size(*r); s.files.back().rest = sum(*r); } }
+    s.title = j.str("name"); const std::string plain = packed_name(file_name(s.files[0].path)); if (s.title.empty() || s.title != file_name(s.title) || s.title[0] == '.' || s.title + ".mkp" == plain) throw wrong();  // the model without our experts keeps its name
+    for (const Json& x : layers->a) {
+        const double l = x.num("layer", -1); const std::string name = x.str("name"); if (!(l >= 0 && l < 4096) || name.empty() || name != file_name(name)) throw wrong();
+        for (auto& f : s.files) if (f.layer == (int)l) throw wrong();
+        s.files.push_back({name, size(x), sum(x), 0, "", (int)l});
+    }
+    s.packed = s.bytes() * 3 / 2; return s;
+}
 
 std::vector<Source> look_up(std::string url) {
+    if (const std::string u = url.substr(0, url.find_first_of("?#")); u.rfind("http", 0) == 0 && ends_with(u, ".json")) return {look_up_list(u)};
     for (const std::string& h : {hub(), std::string("https://huggingface.co"), std::string("huggingface.co")}) if (url.rfind(h + "/", 0) == 0) { url = url.substr(h.size() + 1); break; }
     url = from_address(url.substr(0, url.find_first_of("?#"))); std::vector<std::string> w; for (size_t a = 0; a < url.size();) { size_t e = std::min(url.find('/', a), url.size()); if (e > a) w.push_back(url.substr(a, e - a)); a = e + 1; }
     if (w.size() < 2 || url.find(':') != std::string::npos) throw Stopped("https://huggingface.co/ で始まる、モデルのページのアドレスを入力してください。");
@@ -134,14 +222,12 @@ std::vector<Source> look_up(std::string url) {
     std::sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.bytes() < b.bytes(); }); return found;
 }
 
-uint64_t loaded_before(const Source& s, const std::string& folder) { uint64_t n = 0; for (auto& f : s.files) { const std::string p = in_folder(folder, f); n += std::min(f.size, std::max(size_of(p), size_of(p + ".part"))); } return n; }
-uint64_t space_needed(const Source& s, const std::string& folder) { return s.bytes() + s.packed + kSpare - loaded_before(s, folder) - std::min(s.packed, size_of(utf8(fs_path(folder) / fs_path(s.name() + ".mkp.part")))); }
 std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell) {
     Working working;
     std::vector<std::string> r; uint64_t before = 0; const uint64_t all = s.bytes();
     for (auto& f : s.files) {
         r.push_back(in_folder(folder, f));
-        download_file(hub() + "/" + in_address(s.repo + "/resolve/" + s.commit + "/" + f.path), f, r.back(), [&](Progress::Step step, uint64_t n, double rate) { if (step == Progress::Checking) tell({step, n, f.size, 0}); else tell({step, before + n, all, rate}); });
+        download_file(url_of(s, f), f, r.back(), [&](Progress::Step step, uint64_t n, double rate) { if (step == Progress::Checking) tell({step, n, f.size, 0}); else tell({step, before + n, all, rate}); });
         before += f.size;
     }
     return r;

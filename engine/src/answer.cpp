@@ -6,7 +6,7 @@
 
 namespace mk {
 
-Answer::Answer(std::string i, int question, bool a, Json o) : id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
+Answer::Answer(const Owner& who, std::string i, int question, bool a, Json o) : owner(who), id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
 
 void Answer::begin() { { std::lock_guard<std::mutex> l(m_); since_ = now_s(); } tell(Json::object({{"type", "begins"}})); }
 void Answer::tell(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_) return; add(e); } changed_.notify_all(); }
@@ -14,8 +14,8 @@ void Answer::end(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_
 
 void Answer::add(const Json& e) {
     const std::string type = e.str("type");
-    if (type == "waiting" || type == "seeing" || type == "reading" || type == "speed") { now_ = line(e); passing_ = type != "speed"; count_++; return; }
-    if (passing_) now_.clear();  // waiting, seeing and reading are over once anything else happens
+    if (type == "waiting" || type == "search_waits" || type == "seeing" || type == "reading" || type == "speed") { now_ = line(e); passing_ = type != "speed"; count_++; return; }
+    if (passing_) now_.clear();  // waiting, searching later, seeing and reading are over once anything else happens
     if (type != "text" && type != "think") { pieces_.push_back({"", line(e)}); return; }
     if (pieces_.empty() || pieces_.back().type != type) pieces_.push_back({type, ""});
     pieces_.back().text += e.str("delta");

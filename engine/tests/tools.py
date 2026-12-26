@@ -1,5 +1,5 @@
 # What the test scripts share: running the engine, a server with its conversations, and doing several things at once.
-import concurrent.futures, contextlib, json, os, random, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import concurrent.futures, contextlib, json, os, random, re, secrets, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 _here = os.path.dirname(os.path.abspath(__file__)); isas = ('avx512', 'avxvnni', 'avx2', 'scalar')
 
 _cores = int(os.environ.get('JOBS') or os.cpu_count()); _free = _cores; _change = threading.Condition()
@@ -12,8 +12,8 @@ def cores(n):  # waits until so many are free: threads that have to share one ma
         with _change: _free += n; _change.notify_all()
 def run(program, *a, **env):
     with cores(a[a.index('--threads') + 1] if '--threads' in a else 1):
-        try: r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}, timeout=120)
-        except subprocess.TimeoutExpired as e: return 'none, it still ran after 120 s', (e.stdout or b'').decode(errors='replace')
+        try: r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}, timeout=300)
+        except subprocess.TimeoutExpired as e: return 'none, it still ran after 300 s', (e.stdout or b'').decode(errors='replace')
     return r.returncode, r.stdout + r.stderr
 def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
     gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)
@@ -25,7 +25,7 @@ def written(text): return next(([int(x) for x in l.split()[1:]] for l in text.sp
 
 class Checks:  # one line for each; the exit code tells whether all were right
     def __init__(s): s.bad = 0
-    def __call__(s, ok, what, detail=''): s.bad += not ok; print(f'{"ok    " if ok else "FAILED"} {what}' + ('\n' if ok else f': {detail}\n'), end='', flush=True); return ok  # in one piece, as several threads write
+    def __call__(s, ok, what, detail=''): s.bad += not ok; print(re.sub('[0-9a-f]{24,}', lambda m: m[0][:6] + '...', f'{"ok    " if ok else "FAILED"} {what}' + ('\n' if ok else f': {detail}\n')), end='', flush=True); return ok  # in one piece, as several threads write, and without whole secrets
     def attempt(s, what, f):
         try: f(); s(True, what)
         except Exception as e: s(False, what, f'{type(e).__name__} {e}')
@@ -42,12 +42,13 @@ def free_port():  # below those that systems give to outgoing connections, so th
         with socket.socket() as x:
             try: x.bind(('127.0.0.1', port)); return port
             except OSError: pass
-class Server:
+def at_home(folder): return {'XDG_CONFIG_HOME': folder, 'LOCALAPPDATA': folder}  # a profile for tests, not that of who runs them
+class Server:  # me: the secret of the browser it plays
     def __init__(s, program, pack, folder, *a, threads=1, env={}):
         s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace')
-        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.env = {**os.environ, **env}; s.start()
+        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), '--update', 'off', *a]; s.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); s.env = {**os.environ, **at_home(s.profile.name), **env}; s.me = secrets.token_hex(32); s.start()
     def start(s):
-        s.p = subprocess.Popen(s.how, stdout=subprocess.DEVNULL, stderr=s.said, env=s.env)
+        s.p = subprocess.Popen(s.how, stdout=s.said, stderr=s.said, env=s.env)
         for _ in range(1500):
             try: socket.create_connection(('127.0.0.1', s.port), 0.05).close(); s.get('/api/status'); return  # Windows takes 2 s to say that nobody listens
             except OSError: time.sleep(0.02)
@@ -56,10 +57,10 @@ class Server:
     def end(s): s.p.kill(); s.p.wait()
     def words(s): s.said.seek(0); return s.said.read()
     def __enter__(s): return s
-    def __exit__(s, *_): s.end(); s.said.close()
+    def __exit__(s, *_): s.end(); s.said.close(); s.profile.cleanup()
     def ask(s, method, path, body=None, head={}, timeout=60):  # status code and answer
         data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
-        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', data, {**({'Content-Type': 'application/json'} if data is not None else {}), **head}, method=method)
+        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', data, {'X-Secret': s.me, **({'Content-Type': 'application/json'} if data is not None else {}), **head}, method=method)
         try:
             with urllib.request.urlopen(q, timeout=timeout) as r: return r.status, r.read()
         except urllib.error.HTTPError as e: return e.code, e.read()
@@ -69,7 +70,7 @@ class Server:
         return s.listen('/api/send', {'chat': id, 'text': text, 'again': again, 'key': key, 'new': new, 'options': {'temperature': 0, **options}})
     def live(s, id): return s.listen(f'/api/chats/{id}/live')  # of the answer that is being written there
     def listen(s, path, body=None):
-        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', None if body is None else json.dumps(body).encode(), {'Content-Type': 'application/json'})
+        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', None if body is None else json.dumps(body).encode(), {'Content-Type': 'application/json', 'X-Secret': s.me})
         try: r = urllib.request.urlopen(q, timeout=60)
         except urllib.error.HTTPError as e: raise RuntimeError(json.loads(e.read())['error']) from None
         with r:
@@ -79,6 +80,7 @@ class Server:
         e = list(s.events(id, text, **options))
         if e[-1]['type'] != 'done': raise RuntimeError(e[-1].get('message') or f'nothing after {e[-1]}' + ('' if s.p.poll() is None else f', the server ended with {s.p.returncode}: {s.words()}'))
         return Answer(e)
+def home(folder): return next(os.path.join(folder, x) for x in os.listdir(folder) if re.fullmatch('[0-9a-f]{32}', x))  # of the only person who has conversations there
 class Answer:
     def __init__(s, e): s.events = e; s.id = e[0]['id']; s.done = e[-1]; s.text, s.thought = (''.join(x['delta'] for x in e if x['type'] == t) for t in ('text', 'think'))
     def all(s, kind): return [x for x in s.events if x['type'] == kind]

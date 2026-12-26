@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "groups.h"
 #include "original.h"
 #include "pack.h"
 #include "search.h"
@@ -16,11 +17,6 @@ struct Today { File f; PackDir dir; explicit Today(const std::string& path); std
 const RingTable& ring_table(Fmt f);  // one for each kind, for all matrices
 using Kinds = std::array<Fmt, 3>;  // of gate, up, down; the first two are searched together and have the same
 
-// A file with finished matrices: any number of records, one after the other, each this head and then the groups.
-struct GroupHead {
-    char magic[8]; uint32_t fmt, rows, nc, pad; int32_t expert; uint32_t zero; uint64_t bytes, sum; float table[48]; char name[80];  // expert: -1 for a fixed matrix; sum: digest() of the groups
-};
-static_assert(sizeof(GroupHead) == 320);
 GroupHead group_head(const std::string& name, int expert, Fmt f, int rows, int nc, const std::vector<uint8_t>& groups);
 // The groups of one part of an expert from a layer's file; empty if they are not there or not whole.
 std::vector<uint8_t> read_part(const File& f, const Kinds& kinds, int layer, int expert, int part);

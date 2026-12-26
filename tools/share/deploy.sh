@@ -5,8 +5,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); name=${SHARE_NAME:-modelkaizo}; keys=${SHARE_KEYS:-$HOME/.modelkaizo-share}; api=https://api.cloudflare.com/client/v4
 umask 077; mkdir -p "$keys"; make_key() { [ -s "$keys/$1" ] || head -c 24 /dev/urandom | base64 | tr '+/' '-_' > "$keys/$1"; }
-auth=(); [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
-cf() { curl -sS -m 60 "${auth[@]}" "$@"; }
+cf() { curl -sS -m 60 -K <([ -z "${CLOUDFLARE_API_TOKEN:-}" ] || printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN") "$@"; }  # not where other programs see it
 ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); d["success"] or sys.exit(str(d["errors"])); print(eval(sys.argv[1], {"r": d["result"]}))' "$1"; }
 account=${CLOUDFLARE_ACCOUNT_ID:-$(cf "$api/accounts" | ok 'r[0]["id"]')}
 known=$(cf "$api/accounts/$account/workers/scripts" | ok "'$name' in [x['id'] for x in r]")

@@ -1,0 +1,24 @@
+// What a question says outright about a search, read from its words without the model: that one is wanted, and for whom or what.
+#pragma once
+#include <string>
+#include <vector>
+
+namespace mk {
+
+// "調べて", "look it up": the user orders a search, also when a story or another text is to come of it. Not for his own files and programs.
+bool wants_search(const std::string& question);
+// The one page of the web whose address stands in a question. Empty if there are more, or if it is part of a program. Only to see that there
+// is one: it is the user's text and is not sent.
+std::string address(const std::string& question);
+
+// The persons, works or things a question lists: A、B、CとD, "A, B and C", or one in a line. None if there are not two of them, or if it is
+// not clear that each is meant for itself. These are the user's words: they must not leave this computer.
+struct Listed { std::vector<std::string> names, works; };  // works: titles in the question, which may hold a name themselves, as 葬送のフリーレン does
+Listed listed(const std::string& question);
+
+// The lines a model has written to search for them, given to the one each is about. Who has none gets the goal without the others. All of it
+// is made of what the model wrote: a name it did not write is not put in.
+struct Shares { std::vector<std::vector<std::string>> of; std::vector<bool> made; std::vector<std::string> rest; bool any = false; };  // of: for each name, maybe nothing; made: of the goal or a line about several; rest: lines about none of them
+Shares share_out(const Listed& who, const std::string& goal, const std::vector<std::string>& lines);
+
+}  // namespace mk

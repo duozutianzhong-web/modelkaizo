@@ -64,16 +64,16 @@ GTypeInfo gtype_info(uint32_t t) {
 
 namespace {
 constexpr uint64_t kMost = uint64_t(1) << 27;  // elements of a list, bytes of a text: more than any model has, so a damaged number does not take all memory
-// Sequential reader over a File, 1MB at a time.
+// Sequential reader over a file, 1MB at a time.
 struct Reader {
-    const File& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
-    explicit Reader(const File& file) : f(file), size(file.size()) {}
+    const GFile& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
+    explicit Reader(const GFile& file) : f(file), size(file.size) {}
     void bytes(void* dst, size_t n) {
-        if (n > size - pos) throw std::runtime_error(f.path() + " ends within its header: its download is not complete");
+        if (n > size - pos) throw std::runtime_error(f.path + " ends within its header: its download is not complete");
         auto* d = static_cast<char*>(dst);
         while (n) {
             if (pos < base || pos >= base + buf.size()) {
-                base = pos; buf.resize(std::min<uint64_t>(1 << 20, size - pos)); f.read_at(buf.data(), buf.size(), base);
+                base = pos; buf.resize(std::min<uint64_t>(1 << 20, size - pos)); f.read(buf.data(), buf.size(), base);
             }
             size_t k = std::min<size_t>(n, base + buf.size() - pos);
             std::memcpy(d, buf.data() + (pos - base), k); d += k; pos += k; n -= k;
@@ -82,7 +82,7 @@ struct Reader {
     template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
     std::string str() {
         auto n = get<uint64_t>();
-        if (n > std::min(kMost, size - pos)) throw std::runtime_error(f.path() + (n >> 24 ? " is damaged: impossible length of a text in its header" : " ends within its header: its download is not complete"));
+        if (n > std::min(kMost, size - pos)) throw std::runtime_error(f.path + (n >> 24 ? " is damaged: impossible length of a text in its header" : " ends within its header: its download is not complete"));
         std::string s(n, 0); bytes(s.data(), n); return s;
     }
 };
@@ -106,9 +106,9 @@ void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
     d = (double)i;
 }
 // What a file is that does not begin like a GGUF file.
-const char* other_kind(const File& f) {
-    char b[16] = {}; f.read_at(b, std::min<uint64_t>(sizeof b, f.size()), 0); const std::string s(b, sizeof b);
-    if (!f.size()) return " is empty: its download is not complete";
+const char* other_kind(const GFile& f) {
+    char b[16] = {}; f.read(b, std::min<uint64_t>(sizeof b, f.size), 0); const std::string s(b, sizeof b);
+    if (!f.size) return " is empty: its download is not complete";
     if (s.substr(0, 4) == std::string(4, '\0')) return " begins with zeros: its download is not complete";
     if (s.rfind("version https://", 0) == 0) return " is only a reference to the real file (Git LFS): download the file itself";
     if (s[0] == '<') return " is a web page, not a model: the address it was downloaded from was not that of the file";
@@ -136,14 +136,19 @@ std::vector<std::string> gguf_parts(const std::vector<std::string>& paths) {
 // A model may come as several files that follow each other, and with one more for its look-ahead layer alone. Which file is
 // which is seen from what is in it, so they can be given in any order.
 Gguf::Gguf(const std::vector<std::string>& paths) {
+    for (auto& p : paths) {
+        files.push_back(std::make_unique<File>()); File* f = files.back().get(); f->open(p);
+        from.push_back({p, f->size(), [f](void* dst, size_t n, uint64_t off) { f->read_at(dst, n, off); }});
+    }
+    read_headers();
+}
+Gguf::Gguf(std::vector<GFile> given) : from(std::move(given)) { read_headers(); }
+void Gguf::read_headers() {
     struct Part { std::map<std::string, GValue> kv; std::vector<GTensor> tensors; int rank; };
     std::vector<Part> all;
-    for (auto& p : paths) {
-        Part part;
-        files.push_back(std::make_unique<File>());
-        files.back()->open(p);
-        Reader r(*files.back());
-        if (r.size < 4 || r.get<uint32_t>() != 0x46554747) throw std::runtime_error(p + other_kind(*files.back()));
+    for (auto& file : from) {
+        Part part; const std::string& p = file.path; Reader r(file);
+        if (r.size < 4 || r.get<uint32_t>() != 0x46554747) throw std::runtime_error(p + other_kind(file));
         auto ver = r.get<uint32_t>();
         if (ver < 2 || ver > 3) throw std::runtime_error("unsupported GGUF version");
         auto nt = r.get<uint64_t>(), nk = r.get<uint64_t>();
@@ -163,7 +168,7 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
         }
         auto& ts = part.tensors;
         for (uint64_t k = 0; k < nt; k++) {
-            GTensor t; t.name = r.str(); t.file = (int)files.size() - 1;
+            GTensor t; t.name = r.str(); t.file = int(&file - from.data());
             auto nd = r.get<uint32_t>();
             if (nd == 0 || nd > 4) throw std::runtime_error("bad tensor rank in GGUF header");
             for (uint32_t d = 0; d < nd; d++) t.ne.push_back(r.get<uint64_t>());
@@ -206,7 +211,7 @@ const GValue& Gguf::meta(const std::string& k) const {
 }
 void Gguf::read_rows_f32(const GTensor& t, uint64_t r0, uint64_t n, float* out) const {
     uint64_t rb = t.row_bytes(); std::vector<uint8_t> raw(rb * n);
-    files[t.file]->read_at(raw.data(), raw.size(), t.offset + r0 * rb);
+    from[t.file].read(raw.data(), raw.size(), t.offset + r0 * rb);
     for (uint64_t r = 0; r < n; r++) dequant_row(t.type, raw.data() + r * rb, out + r * t.ne[0], (int64_t)t.ne[0]);
 }
 std::vector<float> Gguf::read_f32(const GTensor& t) const {

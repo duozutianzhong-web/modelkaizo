@@ -12,6 +12,7 @@ struct VisionMath {
     void (*softmax)(float* x, int n);                                                            // n: a multiple of 16
     void (*gelu)(float* x, int n);                                                               // the tanh form; a multiple of 16
     void (*norm)(const float* x, const float* w, const float* b, int n, float eps, float* out);  // mean 0, variance 1, then w and b; a multiple of 16
+    void (*widen)(const void* half, float* x, int n);                                            // 16-bit floats to 32; a multiple of 16
 };
 const VisionMath& vision_math();  // for the instruction set that kernels() chose
 

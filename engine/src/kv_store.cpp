@@ -8,9 +8,9 @@
 
 namespace mk {
 
-KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads)
+KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, const Vault& v, int io_threads)
     : layers_(layers), slots_(slots), ram_(std::min(ram_blocks, size_t(layers) * slots) * kBlock),
-      entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), io_(512, path.empty() ? 0 : io_threads) {
+      entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), kv_units_(v, ".kv"), rec_units_(v, ".rec"), io_(512, path.empty() ? 0 : io_threads) {
     if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv", kOneWay); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec");
         for (size_t i = 0; i < ram_.n; i += kPage) ((volatile uint8_t*)ram_.p)[i] = 0;  // take the memory now, not as the conversation grows
     }
@@ -51,7 +51,7 @@ void KvStore::finish(int layer, const int* slots, int n) {
         if (m == 1) write(layer, slots[i]);
         else {
             std::vector<uint8_t> v(size_t(m) * kBlock);
-            for (int j = 0; j < m; j++) std::memcpy(&v[size_t(j) * kBlock], ram_.p + size_t(where_[key(layer, slots[i + j])]) * kBlock, kBlock);
+            for (int j = 0; j < m; j++) kv_units_.seal(b + j, ram_.p + size_t(where_[key(layer, slots[i + j])]) * kBlock, &v[size_t(j) * kBlock], kBlock);
             file_.write_at(v.data(), v.size(), b * kBlock);
         }
         i += m;
@@ -59,22 +59,25 @@ void KvStore::finish(int layer, const int* slots, int n) {
     for (int i = 0; i < n; i++) entries_[where_[key(layer, slots[i])]].pins--;
 }
 void KvStore::write(int layer, int slot) {
-    if (file_.is_open()) file_.write_at(ram_.p + size_t(where_[key(layer, slot)]) * kBlock, kBlock, offset(key(layer, slot)));
+    if (!file_.is_open()) return;
+    alignas(kPage) uint8_t b[kBlock]; const uint64_t n = block(layer, slot); kv_units_.seal(n, ram_.p + size_t(where_[key(layer, slot)]) * kBlock, b, kBlock); file_.write_at(b, kBlock, n * kBlock);
 }
 void KvStore::put_records(int layer, int slot, const BlockRecord* r, int n) {
     for (int i = 0, m; i < n; i += m) {
         const uint64_t b = block(layer, slot + i); m = 1; while (i + m < n && block(layer, slot + i + m) == b + m) m++;
-        if (rec_.is_open()) rec_.write_at(r + i, size_t(m) * sizeof *r, b * sizeof *r); else std::memcpy(rec_ram_.p + b * sizeof *r, r + i, size_t(m) * sizeof *r);
+        if (rec_.is_open()) { std::vector<BlockRecord> v(m); for (int j = 0; j < m; j++) rec_units_.seal(b + j, r + i + j, &v[j], sizeof *r); rec_.write_at(v.data(), size_t(m) * sizeof *r, b * sizeof *r); }
+        else std::memcpy(rec_ram_.p + b * sizeof *r, r + i, size_t(m) * sizeof *r);
     }
 }
 void KvStore::get_record(int layer, int slot, BlockRecord& r) const {
-    const uint64_t o = block(layer, slot) * sizeof r; if (rec_.is_open()) rec_.read_at(&r, sizeof r, o); else std::memcpy(&r, rec_ram_.p + o, sizeof r);
+    const uint64_t b = block(layer, slot), o = b * sizeof r; if (rec_.is_open()) { rec_.read_at(&r, sizeof r, o); rec_units_.open(b, &r, sizeof r); } else std::memcpy(&r, rec_ram_.p + o, sizeof r);
 }
 void KvStore::get_extents(int from, int n, BlockRecord* r) const {
     const uint64_t o = uint64_t(from) * layers_ * extent_ * sizeof *r, bytes = uint64_t(n) * layers_ * extent_ * sizeof *r;
     if (!rec_.is_open()) { std::memcpy(r, rec_ram_.p + o, bytes); return; }
     const uint64_t have = std::min(bytes, std::max(rec_.size(), o) - o); if (have) rec_.read_at(r, have, o); std::memset((uint8_t*)r + have, 0, bytes - have);
 }
+void KvStore::open_extent(int from, int x, BlockRecord* r) const { if (rec_.is_open()) for (int i = 0; i < extent_; i++) rec_units_.open((uint64_t(from) * layers_ + x) * extent_ + i, r + i, sizeof *r); }
 void KvStore::sync() { if (file_.is_open()) { file_.sync(); rec_.sync(); } }
 void KvStore::discard(int layer, int slot) { auto& w = where_[key(layer, slot)]; if (w >= 0) { entries_[w] = {}; w = -1; } }
 
@@ -111,11 +114,13 @@ void KvStore::ask() {  // as many reads as there is room for
     }
     io_.flush();
 }
-// Waits for one read and puts its blocks in place. States: 0 under way, 1 read, 2 failed, 3 being copied, 4 in place.
+// Waits for one read, decrypts its blocks and puts them in place. States: 0 under way, 1 read, 2 failed, 3 being decrypted, 4 in place.
 bool KvStore::land(size_t i) {
     auto& d = done_[i]; Run& r = runs_[i]; io_.wait(d, 0); if (d.load(std::memory_order_acquire) == 2) return false;
-    if (r.n == 1) return true;
-    if (int is = 1; d.compare_exchange_strong(is, 3)) { for (int j = 0; j < r.n; j++) std::memcpy(ram_.p + size_t(miss_[r.from + j]) * kBlock, r.at + size_t(j) * kBlock, kBlock); d.store(4, std::memory_order_release); }
+    if (int is = 1; d.compare_exchange_strong(is, 3)) {
+        for (int j = 0; j < r.n; j++) { const int w = miss_[r.from + j]; uint8_t *at = r.at + size_t(j) * kBlock, *to = ram_.p + size_t(w) * kBlock; kv_units_.open(offset(entries_[w].key) / kBlock, at, kBlock); if (at != to) std::memcpy(to, at, kBlock); }
+        d.store(4, std::memory_order_release);
+    }
     else while (d.load(std::memory_order_acquire) == 3) std::this_thread::yield();
     return true;
 }
