@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 namespace mk {
 namespace {
 struct Tap { std::string name; int nc, per, at = 0; File f; };
-std::map<const uint8_t*, Tap> taps; int passage;
+std::map<const uint8_t*, Tap> taps; int passage; size_t full; Model* reading;  // full: matrices with all inputs of the passage
 const Kernels* real;
 // The thread that takes the first rows of a product keeps its inputs.
 void listen(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
@@ -20,7 +20,7 @@ void listen(const QMat& m, const QInput* in, int n, float* out, size_t stride, i
         Tap& t = it->second; const bool router = t.name.find("ffn_gate_inp") != std::string::npos;
         if (!router || n == kPassage) {  // fewer: the engine only looks ahead for experts to load
             std::vector<uint16_t> h(size_t(n) * t.nc); for (int i = 0; i < n; i++) real->to_half(in[i].x, &h[size_t(i) * t.nc], t.nc);
-            t.f.write_at(h.data(), h.size() * 2, (uint64_t(passage) * t.per + t.at) * t.nc * 2); t.at += n;
+            t.f.write_at(h.data(), h.size() * 2, (uint64_t(passage) * t.per + t.at) * t.nc * 2); t.at += n; if (t.at == t.per && ++full == taps.size()) reading->halt = true;
         }
     }
     real->matmul(m, in, n, out, stride, g0, g1);
@@ -49,9 +49,11 @@ void record(const std::string& model, const std::string& text, const std::string
         for (int t : tokens(m->tok, doc)) if ((int)ids.size() < kPassage) ids.push_back(t);
         if ((int)ids.size() < kPassage) { ids.push_back(end); if ((int)ids.size() < kPassage) continue; }
         if (at++ < passage) { ids.clear(); continue; }
-        auto s = m->new_state(); m->forward(*s, ids.data(), kPassage, lg.data(), kChunk); ids.clear();
+        auto s = m->new_state(); reading = m.get(); full = 0; m->halt = false;
+        try { m->forward(*s, ids.data(), kPassage, lg.data(), kChunk); } catch (const std::exception&) { if (full < taps.size()) throw; }
+        ids.clear();
         for (auto& [p, t] : taps) { if (t.at != t.per) throw std::runtime_error(t.name + ": " + std::to_string(t.at) + " inputs of a passage"); t.at = 0; }
-        std::ofstream(fs_path(state)) << ++passage;
+        { std::ofstream(fs_path(state + ".new")) << ++passage; } replace_file(state + ".new", state);
     }
     std::printf("%d passages of %d tokens, %.0f s, %.1f GB of RAM\n", passage, kPassage, now_s() - t0, double(peak_rss_bytes()) / 1e9); taps.clear();
 }

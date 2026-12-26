@@ -7,7 +7,7 @@ namespace mk {
 
 constexpr int kPassage = 1024;  // tokens read together, starting with a new conversation
 // Writes the inputs of each matrix to FOLDER/NAME.f16, tokens x inputs as half floats, for the passages [done before, until) of the text.
-// The head gets those of the last 256 tokens of a passage only. Stops after `seconds`; the next call goes on from there.
+// The head gets those of the last 256 tokens of a passage only. A passage is read no further than to the last of these layers. Stops after `seconds`; the next call goes on from there.
 void record(const std::string& model, const std::string& text, const std::string& folder, const std::vector<std::string>& mats, int until, double seconds, double ram_gb);
 std::vector<float> recorded(const std::string& folder, const std::string& mat, int nc, int passages, int from = 0);  // [token][input]
 

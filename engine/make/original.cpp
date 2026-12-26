@@ -30,7 +30,7 @@ Original::Original(const std::string& folder) : folder_(folder) {
     File f; f.open(index); std::string s(f.size(), 0); f.read_at(s.data(), s.size(), 0); const Json j = Json::parse(s); const Json* m = j.find("weight_map"); if (!m) throw std::runtime_error("the list of tensors is not what was expected");
     for (auto& [k, v] : m->o) where_[k] = v.s;
 }
-void Original::clear() { for (auto& e : fs::directory_iterator(fs_path(folder_))) if (e.path().extension() == ".bf16") fs::remove(e.path()); }
+void Original::clear() { for (auto& e : fs::directory_iterator(fs_path(folder_))) if (const auto x = e.path().extension(); x == ".bf16" || x == ".part") fs::remove(e.path()); }
 
 std::string Original::get(const std::string& url, uint64_t off, uint64_t n) {  // n = 0: all of it
     for (int i = 0; i < 5; i++) {
@@ -51,13 +51,21 @@ const Original::Tensor& Original::tensor(const std::string& name) {
     }
     return tensors_.at(name);
 }
-// Continued where an earlier attempt has stopped.
-std::vector<float> Original::read(const std::string& name, int64_t first, int64_t n) {
-    const std::string to = folder_ + "/" + name + "." + std::to_string(first) + "-" + std::to_string(n) + ".bf16"; std::error_code ec; uint64_t have = fs::file_size(fs_path(to), ec); if (ec) have = 0;
-    const Tensor& t = tensor(name); const int64_t nc = t.shape.back(); const uint64_t all = uint64_t(n * nc) * 2; File f; f.open_rw(to);
+void Original::fetch(const std::string& name, int64_t first, int64_t n, const std::string& to) {  // continued where an earlier attempt has stopped
+    std::error_code ec; uint64_t have = fs::file_size(fs_path(to), ec); if (ec) have = 0;
+    const Tensor& t = tensor(name); const int64_t nc = t.shape.back(); const uint64_t all = uint64_t(n * nc) * 2; if (have >= all) return;
     if (first < 0 || (first + n) * nc > std::accumulate(t.shape.begin(), t.shape.end(), int64_t(1), std::multiplies<>())) throw std::runtime_error("no such rows in " + name);
-    for (; have < all; have += std::min(kPiece, all - have)) { const std::string b = get(kOriginal + t.file, t.off + uint64_t(first * nc) * 2 + have, std::min(kPiece, all - have)); f.write_at(b.data(), b.size(), have); }
-    std::vector<uint16_t> h(size_t(n * nc)); f.read_at(h.data(), all, 0); std::vector<float> w(h.size());
+    File f; f.open_rw(to); for (uint64_t k; have < all; have += k) { k = std::min(kPiece, all - have); const std::string b = get(kOriginal + t.file, t.off + uint64_t(first * nc) * 2 + have, k); f.write_at(b.data(), k, have); }
+}
+void Original::whole(int layer) {
+    for (const char* k : {"gate_up_proj", "down_proj"}) {
+        const std::string n = (layer < kLayers ? "model.language_model.layers." + std::to_string(layer) : std::string("mtp.layers.0")) + ".mlp.experts." + k, to = file(n); const auto s = tensor(n).shape;
+        if (!fs::exists(fs_path(to))) { fetch(n, 0, s.at(0) * s.at(1), to + ".part"); replace_file(to + ".part", to); }
+    }
+}
+std::vector<float> Original::read(const std::string& name, int64_t first, int64_t n) {
+    const bool all = fs::exists(fs_path(file(name))); const std::string from = all ? file(name) : file(name + "." + std::to_string(first) + "-" + std::to_string(n)); if (!all) fetch(name, first, n, from);
+    const int64_t nc = tensor(name).shape.back(); File f; f.open(from); std::vector<uint16_t> h(size_t(n * nc)); f.read_at(h.data(), h.size() * 2, all ? uint64_t(first * nc) * 2 : 0); std::vector<float> w(h.size());
     for (size_t i = 0; i < h.size(); i++) { const uint32_t u = uint32_t(h[i]) << 16; std::memcpy(&w[i], &u, 4); }
     return w;
 }

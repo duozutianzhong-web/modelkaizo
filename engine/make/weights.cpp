@@ -7,15 +7,12 @@
 #include <numeric>
 #include <random>
 
-#include "original.h"
-#include "pack.h"
+#include "layer.h"
 #include "record.h"
-#include "search.h"
 
 using namespace mk;
 
 namespace {
-RingTable ring(std::initializer_list<int> v, float step) { RingTable t; std::copy(v.begin(), v.end(), t.value); for (int i = 0; i < 16; i++) t.step[i] = step * std::exp2(float(i - 8) / 8); return t; }
 struct Today { File f; PackDir dir; explicit Today(const std::string& path) { f.open(path); dir = read_pack_dir(f); }
     std::vector<float> rows(const std::string& name, int first, int n, int expert = 0) {  // as the engine reads them
         const PackMat* m = nullptr; uint64_t off = 0; for (int k = 0; k < 3; k++) if (name.find(kExpertParts[k]) != std::string::npos) { const auto& e = dir.experts.at(std::atoi(name.c_str() + 4)); m = &e.part[k]; off = e.off + dir.expert_size(std::atoi(name.c_str() + 4)) * expert + m->off; }
@@ -25,13 +22,6 @@ struct Today { File f; PackDir dir; explicit Today(const std::string& path) { f.
         return w;
     }
 };
-const RingTable& table(Fmt f) {  // from `weights table`; the steps are an eighth of an octave apart, the ninth is for the size of the row
-    static const RingTable t[3] = {
-        ring({97, -9, 25, -65, -5, -37, 21, 69, 127, -63, -15, 37, -41, 77, 31, -1, -55, 27, 71, -17, 25, 79, -7, -47, -3, 41, 105, -49, -11, 21, 67, -45}, 0.020199f),
-        ring({57, -67, -47, 41, 37, 69, -11, -31, -49, -3, -27, -69, -19, 9, -81, -3, -33, 51, 37, 99, 15, -55, -29, -11, 83, -15, 127, -99, -1, -17, 33, 15}, 0.022625f),
-        ring({-47, -17, 39, -31, -65, 19, 33, -41, 127, -49, 13, -5, -1, -23, 7, 79, 53, 9, -39, 103, -29, 57, -89, 13, 21, 7, 1, -73, 63, 23, -31, -15}, 0.023985f)};
-    return t[ring_planes(f)];
-}
 constexpr Fmt kFmts[3] = {Fmt::R2, Fmt::R3, Fmt::R4};
 
 // How far the outputs of matrices are from the original's, squared and relative, today's file against ours, on text that the search has not seen.
@@ -45,17 +35,15 @@ struct Measure {
         const int rows = int(w.size() / nc); std::array<std::array<Mat, 2>, 3> r; const double all = output_size(w.data(), rows, nc, Ht, pool); Mat d(w.size());
         auto error = [&](const Mat& y) { for (size_t i = 0; i < d.size(); i++) d[i] = w[i] - y[i]; return output_size(d.data(), rows, nc, Ht, pool) / all; };
         line(name, "today", error(t)); const double t0 = now_s();
-        for (int fb = 0; fb < 2; fb++) { const Moments m = factor(H, nc, damp, fb, pool); for (int k = 0; k < 3; k++) { r[k][fb] = decode(kFmts[k], table(kFmts[k]), search(kFmts[k], table(kFmts[k]), w.data(), rows, nc, m, pool), rows, nc); line(name, ("R" + std::to_string(k + 2) + (fb ? " feedback" : " plain")).c_str(), error(r[k][fb])); } }
+        for (int fb = 0; fb < 2; fb++) { const Moments m = factor(H, nc, damp, fb, pool); for (int k = 0; k < 3; k++) { r[k][fb] = decode(kFmts[k], ring_table(kFmts[k]), search(kFmts[k], ring_table(kFmts[k]), w.data(), rows, nc, m, pool), rows, nc); line(name, ("R" + std::to_string(k + 2) + (fb ? " feedback" : " plain")).c_str(), error(r[k][fb])); } }
         line(name, "seconds", now_s() - t0); return r;
     }
-    static void act(Mat& g, const Mat& u) { for (size_t i = 0; i < g.size(); i++) g[i] = g[i] / (1 + std::exp(-g[i])) * u[i]; }
     Mat times(const Mat& w, int nc, const Mat& x) { const int rows = int(w.size() / nc); Mat y(x.size() / nc * rows); products(w.data(), rows, nc, x.data(), x.size() / nc, y.data(), pool); return y; }
-    Mat middle(const Mat& g, const Mat& u, const Mat& x) { Mat a = times(g, 2048, x); act(a, times(u, 2048, x)); return a; }
+    Mat middle(const Mat& g, const Mat& u, const Mat& x) { return mk::middle(g, u, x, 2048, pool); }
 
     void experts(int layer) {
-        const std::string b = "blk." + std::to_string(layer) + "."; const int D = 2048, E = 256; const Mat x = recorded(cal, b + "ffn_gate_inp.weight", D, cals), z = recorded(test, b + "ffn_gate_inp.weight", D, tests, first), router = from.rows(b + "ffn_gate_inp.weight", 0, E);
-        auto chosen = [&](const Mat& in) { const Mat l = times(router, D, in); std::vector<std::vector<int>> by(E); std::vector<int> o(E); for (size_t t = 0; t < in.size() / D; t++) { std::iota(o.begin(), o.end(), 0); std::partial_sort(o.begin(), o.begin() + 8, o.end(), [&](int a, int c) { return l[t * E + a] > l[t * E + c]; }); for (int i = 0; i < 8; i++) by[o[i]].push_back((int)t); } return by; };
-        const auto by = chosen(x), bz = chosen(z); std::vector<int> order; for (int e = 0; e < E; e++) if (bz[e].size() >= 24) order.push_back(e);
+        const std::string b = "blk." + std::to_string(layer) + "."; const Routed rx = routed(from, cal, layer, 0, cals, pool), rz = routed(from, test, layer, first, tests, pool); const int D = rx.dim, E = 256; const Mat &x = rx.x, &z = rz.x;
+        const auto &by = rx.by, &bz = rz.by; std::vector<int> order; for (int e = 0; e < E; e++) if (bz[e].size() >= 24) order.push_back(e);
         std::stable_sort(order.begin(), order.end(), [&](int a, int c) { return by[a].size() > by[c].size(); });
         auto take = [&](const Mat& in, const std::vector<int>& at, size_t most) { Mat r; for (size_t i = 0; i < std::min(most, at.size()); i++) r.insert(r.end(), &in[size_t(at[i]) * D], &in[size_t(at[i]) * D] + D); return r; };
         Mat some; for (size_t t = 0; t < x.size() / D; t += 8) some.insert(some.end(), &x[t * D], &x[t * D] + D); const Mat Hx = moments(some, D);
@@ -69,6 +57,19 @@ struct Measure {
             const Mat y = times(w[2], 512, mo); auto whole = [&](const Mat& mid, const Mat& d) { const Mat v = times(d, 512, mid); double a = 0, s = 0; for (size_t i = 0; i < v.size(); i++) { a += (v[i] - y[i]) * (v[i] - y[i]); s += y[i] * y[i]; } return a / s; };
             line(b + "expert" + at, "today", whole(middle(t[0], t[1], out), t[2]));
             for (int fb = 0; fb < 2; fb++) for (int g = 0; g < 3; g++) for (int u = 0; u < 3; u++) { const Mat mid = middle(r[0][g][fb], r[1][u][fb], out); for (int d = 0; d < 3; d++) line(b + "expert" + at, ("R" + std::to_string(g + 2) + std::to_string(u + 2) + std::to_string(d + 2) + (fb ? " feedback" : " plain")).c_str(), whole(mid, r[2][d][fb])); }
+        }
+    }
+    // Every expert of a finished layer on the test: layer, expert, its words, those of the test, today's error and ours.
+    void judge(const std::string& folder, int layer) {
+        const Routed z = routed(from, test, layer, first, tests, pool), x = routed(from, cal, layer, 0, cals, pool); const int D = z.dim, F = 512; File f; f.open(layer_file(folder, layer)); from.whole(layer);
+        for (int e = 0; e < 256; e++) {
+            Mat in, y[3]; for (int t : z.by[e]) in.insert(in.end(), &z.x[size_t(t) * D], &z.x[size_t(t) * D] + D);
+            for (int s = 0; s < 3; s++) {
+                Mat w[3]; for (int k = 0; k < 3; k++) { const std::string n = "blk." + std::to_string(layer) + "." + kExpertParts[k] + ".weight"; const int rows = k < 2 ? F : D; w[k] = !s ? from.rows(n, 0, rows, e) : s < 2 ? today.rows(n, 0, rows, e) : decode(kExpertKinds[k], ring_table(kExpertKinds[k]), read_part(f, layer, e, k), rows, k < 2 ? D : F); }
+                y[s] = times(w[2], F, middle(w[0], w[1], in));
+            }
+            double all = 1e-30, d[2] = {}; for (size_t i = 0; i < y[0].size(); i++) { all += y[0][i] * y[0][i]; for (int s = 0; s < 2; s++) d[s] += (y[s + 1][i] - y[0][i]) * (y[s + 1][i] - y[0][i]); }
+            std::printf("%d %d %zu %zu %.6f %.6f\n", layer, e, x.by[e].size(), z.by[e].size(), d[0] / all, d[1] / all);
         }
     }
     void fixed() {
@@ -99,7 +100,17 @@ int main(int argc, char** argv) try {
         }
         return 0;
     }
-    if (cmd == "record" && a.size() > 7) { record(a[2], a[3], a[4], {a.begin() + 7, a.end()}, std::atoi(a[5].c_str()), std::atof(a[6].c_str()), 9.5); return 0; }  // MODEL TEXT FOLDER PASSAGES SECONDS NAME...
+    if (cmd == "record" && a.size() > 7) {  // MODEL TEXT FOLDER PASSAGES SECONDS NAME...: goes on where it was stopped
+        record(a[2], a[3], a[4], {a.begin() + 7, a.end()}, std::atoi(a[5].c_str()), std::atof(a[6].c_str()), 9.5); return 0;
+    }
+    if (cmd == "make" && a.size() > 6) {  // FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT LAYER...: goes on where it was stopped
+        ThreadPool pool(physical_cores()); Original o(a[2]); for (size_t i = 6; i < a.size(); i++) { make_layer(o, a[3], std::atoi(a[4].c_str()), a[5], std::atoi(a[i].c_str()), pool); o.clear(); }
+        return 0;
+    }
+    if (cmd == "judge" && a.size() > 9) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES INPUTS_FOR_THE_TEST PASSAGES OUT LAYER...
+        Measure m{Today(a[2]), Original(a[3]), ThreadPool(4), a[4], a[6], std::atoi(a[5].c_str()), std::atoi(a[7].c_str()), 0, 0, 0}; for (size_t i = 9; i < a.size(); i++) m.judge(a[8], std::atoi(a[i].c_str()));
+        return 0;
+    }
     if (cmd == "table") {  // trains the tables and says how good they are, rounding included
         ThreadPool pool(4); std::mt19937 r(5); std::normal_distribution<float> gauss; std::vector<float> w(size_t(256) * 2048); for (auto& x : w) x = gauss(r); std::vector<float> H(size_t(2048) * 2048); for (int i = 0; i < 2048; i++) H[size_t(i) * 2049] = 1; const Moments m = factor(H, 2048, 0, false, pool);
         for (Fmt f : {Fmt::R2, Fmt::R3, Fmt::R4}) {
@@ -113,5 +124,5 @@ int main(int argc, char** argv) try {
         for (size_t i = 11; i < a.size(); i++) if (a[i] == "fixed") m.fixed(); else m.experts(std::atoi(a[i].c_str()));
         return 0;
     }
-    std::fprintf(stderr, "commands: check, record, table, measure\n"); return 2;
+    std::fprintf(stderr, "commands: check, record, table, make, judge, measure\n"); return 2;
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }
