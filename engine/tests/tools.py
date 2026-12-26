@@ -48,9 +48,9 @@ class Server:
         s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.env = {**os.environ, **env}; s.start()
     def start(s):
         s.p = subprocess.Popen(s.how, stdout=subprocess.DEVNULL, stderr=s.said, env=s.env)
-        for _ in range(600):
-            try: s.get('/api/status'); return
-            except OSError: time.sleep(0.05)
+        for _ in range(1500):
+            try: socket.create_connection(('127.0.0.1', s.port), 0.05).close(); s.get('/api/status'); return  # Windows takes 2 s to say that nobody listens
+            except OSError: time.sleep(0.02)
             if s.p.poll() is not None: break
         s.end(); raise RuntimeError('the server does not answer: ' + s.words())
     def end(s): s.p.kill(); s.p.wait()
