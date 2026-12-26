@@ -20,7 +20,10 @@ finish() {
     local w; for w in "${waiting[@]}"; do wait "${w%%:*}" || failed+=("${w#*:}"); done; waiting=()
     for w in "${failed[@]}"; do printf '\n== %s\n' "$w"; grep -av '^ok\| ok$' "$build/tests/$w.txt" | tail -n 100; done; [ ${#failed[@]} = 0 ]
 }
-compile() { cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS"; }
+compile() {  # the unit tests only for the groups that run them
+    local what=--target\ modelkaizo; [[ " ${only:-parts} " = *" parts "* || " $only " = *" older "* ]] && what=
+    cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS" $what
+}
 modules() { "$python" -c 'import numpy, gguf' || { "$python" -m venv "$build/venv" && "$ours" -m pip install -q numpy gguf; }; }
 older() {
     command -v qemu-x86_64 || { echo 'needs qemu-x86_64'; return 77; }

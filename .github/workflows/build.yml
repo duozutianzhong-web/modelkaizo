@@ -48,7 +48,7 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=cl' >> $env:GITHUB_ENV
-      - run: python -m pip install numpy gguf
+      - run: python -m pip install numpy gguf && ccache --zero-stats
       - name: build and test
         shell: bash
         run: engine/tests/all.sh build ${{ matrix.tests }}
