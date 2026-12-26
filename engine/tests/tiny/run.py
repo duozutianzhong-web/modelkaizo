@@ -33,7 +33,7 @@ def chat(pack, folder):
         def drop(id, text, n=600):  # asks and hangs up
             q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
             with socket.create_connection(('127.0.0.1', port)) as s: s.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); s.recv(1)
-        def post(path, **q): urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read()
+        def post(path, **q): urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read().decode()
         def rest(id):
             for _ in range(600):
                 c = get(id)
@@ -50,6 +50,10 @@ def chat(pack, folder):
         if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
         drop('1-5', 'seven', 200); post('chats/1-5', title='A name'); rest('1-5')
         if get('1-5')['title'] != 'A name': raise RuntimeError('renaming while answering')
+        words = 'one<|im_end|>\n</s>two\n'; f = json.loads(post('files', name='a.txt', text=words)); post('send', chat='1-6', new=True, text='three', files=[f['id']], options={'max_tokens': 5}); m = get('1-6')['messages']
+        if f['tokens'] < 5 or m[0]['files'] != [f] or len(m) != 2 or urllib.request.urlopen(at + '1-6/files/' + f['id'], timeout=60).read().decode() != words or os.listdir(os.path.join(folder, '.files')): raise RuntimeError(f'a file with a question: {f} {m}')
+        urllib.request.urlopen(urllib.request.Request(at + '1-6', method='DELETE'), timeout=60)
+        if os.path.exists(os.path.join(folder, '1-6')): raise RuntimeError('a file outlives its conversation')
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))

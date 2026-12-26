@@ -30,8 +30,13 @@ public:
     Json read(const std::string& id) const;
     void remove(const std::string& id);
     void rename(const std::string& id, const std::string& title);
+    // Files that come with questions. add_file: {name, text, size, pages}; returns {id, name, kind, size, pages, tokens}. A file nobody asks
+    // anything about is removed after two days. file: the content of one that belongs to conversation `chat`.
+    Json add_file(const Json& request);
+    void remove_file(const std::string& id);
+    std::string file(const std::string& chat, const std::string& id) const;
     // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question,
-    // files: [{name, text}] that come with it; or with `again` the last one is answered anew. key: a request with the same key as the last
+    // files: [id] that come with it; or with `again` the last one is answered anew. key: a request with the same key as the last
     // one is that request, sent once more because the reply was lost; then the result is what live() returns.
     std::shared_ptr<Answer> ask(const Json& request);
     std::shared_ptr<Answer> live(const std::string& id) const;  // what is being written or waits in this conversation, if anything
@@ -43,6 +48,8 @@ public:
 private:
     using Emit = std::function<void(const Json&)>;
     std::string path(const std::string& id) const;
+    std::string file_path(const std::string& chat, const std::string& id) const;  // no chat: of a file no question has taken along yet
+    std::string words(const std::string& chat, const Json& question) const;       // what the model reads of it
     std::string create(std::string id);
     void discard(const std::string& id) const;
     std::shared_ptr<Answer> find(const std::string& id) const;
@@ -52,7 +59,7 @@ private:
     bool keep(const Answer& a, Json& chat) const;        // false: the conversation has been deleted meanwhile
     void close() { st_.reset(); open_id_.clear(); }
     void open(const std::string& id, const std::string& state_file);
-    void render(ChatWriter& w, const Json& messages, size_t from, bool think) const;
+    void render(ChatWriter& w, const std::string& id, const Json& messages, size_t from, bool think) const;
     std::string recall(const std::string& text, Json& shown);
     struct Call { std::string name, goal, page; std::vector<std::string> queries; };
     static std::vector<Call> calls(const std::string& said);

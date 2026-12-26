@@ -96,8 +96,8 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;position:relati
 .write{display:flex;align-items:flex-end;gap:4px 8px}
 #add{border:0;padding:0;width:44px;min-height:44px;color:var(--soft);flex:none}#add:hover{color:var(--ink)}#add~textarea{padding-left:0}
 #files{list-style:none;margin:0;padding:2px 4px 6px;display:flex;flex-wrap:wrap;gap:6px;max-height:30dvh;overflow:auto}#files li{display:flex;align-items:center;gap:8px;max-width:100%;border:1px solid var(--line);border-radius:7px;background:var(--bg);padding-left:11px;font-size:14px}
-#files span,.user summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#files small,.user summary small{color:var(--soft);font-size:12.5px;flex:none}#files button{border:0;padding:0;width:34px;min-height:34px;flex:none;font-size:18px;color:var(--soft)}#files button:hover{color:var(--bad)}
-#filesay{margin:0;padding:0 8px 6px;font-size:14px;line-height:1.6;color:var(--soft)}#filesay.err{color:var(--bad)}
+#files span,.user summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#files .gauge{width:60px;flex:none}#files small,.user summary small{color:var(--soft);font-size:12.5px;flex:none}#files button{border:0;padding:0;width:34px;min-height:34px;flex:none;font-size:18px;color:var(--soft)}#files button:hover{color:var(--bad)}
+#filesay{margin:0;padding:0 8px 6px;font-size:14px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#filesay.err{color:var(--bad)}
 .drop main::after{content:"ここに放すと添付します";position:absolute;inset:10px;z-index:2;display:grid;place-items:center;font-size:18px;font-weight:600;border:2px dashed var(--key);border-radius:12px;background:color-mix(in srgb,var(--bg) 88%,transparent);pointer-events:none}
 textarea{flex:1;min-width:0;border:0;background:none;resize:none;outline:0!important;max-height:38dvh;line-height:1.6;display:block;padding:8px}
 textarea::placeholder{color:var(--soft);opacity:1}
@@ -218,7 +218,7 @@ log.addEventListener("scroll",()=>{const t=log.scrollTop,d=below();if(t<was-1)fo
 $("down").onclick=toEnd;
 
 // --- Messages
-function question({text,files}){const e=el("article","msg user"),t=el("div","",text);e.setAttribute("aria-label","あなたの質問");for(const f of files||[]){const d=el("details"),s=el("summary");s.append(el("span","",f.name),el("small","",size(weight(f.text))));s.title=f.name;d.append(s);d.ontoggle=()=>{if(d.lastChild!=s)return;const p=el("pre","",f.text);p.tabIndex=0;d.append(p)};e.append(d)}if(text)e.append(t);if(text.length>900||text.split("\n").length>18){e.classList.add("long");const b=button("すべて表示",()=>{b.textContent=e.classList.toggle("long")?"すべて表示":"短くする"});e.append(b)}return e}
+function question({text,files}){const e=el("article","msg user"),t=el("div","",text);e.setAttribute("aria-label","あなたの質問");for(const f of files||[]){const d=el("details"),s=el("summary");s.append(el("span","",f.name),el("small","",about(f)));s.title=f.name;d.append(s);d.ontoggle=async()=>{if(d.lastChild!=s)return;const p=el("pre","","読み込んでいます");p.tabIndex=0;d.append(p);const r=await fetch(`/api/chats/${chat}/files/${f.id}`).catch(()=>null),t=r?.ok&&await r.text();if(t===false||t==null)return d.open=false,p.remove();p.textContent=t.length>2e5?t.slice(0,2e5)+"\n(続きは省略)":t};e.append(d)}if(text)e.append(t);if(text.length>900||text.split("\n").length>18){e.classList.add("long");const b=button("すべて表示",()=>{b.textContent=e.classList.toggle("long")?"すべて表示":"短くする"});e.append(b)}return e}
 // What was looked up on the web
 function looked(e,m){const n=m.sources?.length;e.hidden=!(n||m.searches?.length||m.trouble);if(e.hidden)return;const o=el("ol");e.replaceChildren(el("summary","",n?`ネットで調べたページ(${n}件)`:"ネット検索"));for(const s of m.searches||[])e.append(el("p","","調べたこと: "+s));
  for(const x of m.sources||[])if(http(x.url)){const l=el("li");l.append(link(x,"cite",x.n),link(x,"",x.title),el("small","",host(x.url)+(x.date?"・"+x.date:"")));o.append(l)}e.append(o);if(m.trouble)e.append(el("p","err",m.trouble))}
@@ -326,7 +326,7 @@ async function listen(ask){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortC
   else if(e.type=="speed"){info.pace=`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;detail(info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
   else if(/^(done|error|withdrawn|deleted|none)$/.test(e.type))fin=e};
  while(!fin){
-  try{const r=await fetch(ask?"/api/send":`/api/chats/${chat}/live`,{signal:stop.signal,...ask&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(ask)}});
+  try{const r=await fetch(ask?"/api/send":`/api/chats/${chat}/live`,{signal:stop.signal,...ask&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...ask,files:ask.files?.map(f=>f.id)})}});
    if(away(r))throw 0;if(!r.ok){fin={type:"error",message:await problem(r),refused:!!ask};break}
    const rd=r.body.getReader(),dec=new TextDecoder;let buf="",heard=Date.now();wake=()=>{if(Date.now()-heard>2e4)rd.cancel()};
    for(;;){clearTimeout(quiet);quiet=setTimeout(()=>rd.cancel(),45e3);const{done,value}=await rd.read();heard=Date.now();if(done)break;buf+=dec.decode(value,{stream:true});let k;while(!fin&&(k=buf.indexOf("\n\n"))>=0){hear(JSON.parse(buf.slice(6,k)));buf=buf.slice(k+2)}if(fin)break}}catch{}finally{clearTimeout(quiet)}
@@ -345,29 +345,31 @@ addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(id.startsW
 // --- Writing
 const grow=()=>{const t=$("text");t.style.height="auto";t.style.height=t.scrollHeight+"px";tab.set("draft",t.value)};
 $("text").oninput=grow;
-// Files are read here and go along with the question as text.
-const MOST=1e6,weight=t=>new TextEncoder().encode(t).length,size=b=>b<1000?b+"B":b<1e6?(b/1e3).toFixed(b<1e4?1:0)+"KB":(b/1e6).toFixed(1).replace(".0","")+"MB",reads=()=>+store.get("reads")||60,span=s=>s<60?`約${Math.max(5,Math.ceil(s/5)*5)}秒`:`約${Math.round(s/60)}分`,
- tokens=t=>{const wide=(weight(t)-t.length)/2;return wide*.75+(t.length-wide)*.3};  // about
-let attached=[];try{attached=JSON.parse(tab.get("files"))||[]}catch{}
-function chips(error=""){const u=$("files"),n=attached.reduce((n,f)=>n+tokens(f.text),0),s=$("filesay");u.replaceChildren(...attached.map((f,i)=>{const l=el("li"),b=button("×",()=>{attached.splice(i,1);chips();(u.querySelectorAll("button")[Math.min(i,attached.length-1)]||$("text")).focus()});b.setAttribute("aria-label",`${f.name}を外す`);l.title=f.name;l.append(el("span","",f.name),el("small","",size(weight(f.text))),b);return l}));u.hidden=!attached.length;
- s.className=error?"err":"";s.textContent=error||(n>2000?`約${man(Math.round(n/100)*100)}トークン。読むのに${span(n/reads())}かかります。`:"");s.hidden=!s.textContent;tab.set("files",attached.length?JSON.stringify(attached):"")}
-function decode(bytes){const b=new Uint8Array(bytes),wide=b[0]==0xff&&b[1]==0xfe?"utf-16le":b[0]==0xfe&&b[1]==0xff?"utf-16be":"";
- for(const c of wide?[wide]:["utf-8","euc-jp","shift_jis"])try{const t=new TextDecoder(c,{fatal:true}).decode(b);if(!/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(t))return t.replace(/\r\n?/g,"\n")}catch{}return null}
-async function attach(list){const bad=[];for(const f of list){const total=attached.reduce((n,f)=>n+weight(f.text),0);
-  if(f.size+total>MOST*1.5){bad.push(`「${f.name}」は大きすぎます(${size(f.size)})。添付は合わせて${size(MOST)}までです。`);continue}
-  const b=await f.arrayBuffer().catch(()=>null),t=b&&decode(b);
-  if(t==null)bad.push(`「${f.name}」は${b?"文字として読めません。文章・コード・CSVなど、文字だけのファイルを添付できます。PDFやWordは、中身をコピーして貼り付けてください。":"読めませんでした。フォルダは添付できません。"}`);
-  else if(!t.trim())bad.push(`「${f.name}」は空です。`);
-  else if(weight(t)+total>MOST)bad.push(`「${f.name}」は大きすぎます(${size(weight(t))})。添付は合わせて${size(MOST)}までです。`);
-  else if(capacity&&tokens(t)+attached.reduce((n,f)=>n+tokens(f.text),0)>capacity*.8)bad.push(`「${f.name}」は長すぎます(約${man(Math.round(tokens(t)))}トークン)。このモデルが覚えていられるのは${man(capacity)}トークンです。`);
-  else attached.push({name:f.name,text:t})}
- chips(bad.join(" "))}
-$("add").onclick=()=>$("pick").click();$("pick").onchange=async()=>{await attach([...$("pick").files]);$("pick").value="";if(!touch.matches)$("text").focus()};
+// Files become text here (documents.js) and are kept by the server until a question takes them along. An entry of `attached`: what the server
+// says of the file, or, as long as it is on its way, {name,size,at,stop}.
+const weight=t=>new TextEncoder().encode(t).length,size=b=>b<1000?b+"B":b<1e6?(b/1e3).toFixed(b<1e4?1:0)+"KB":(b/1e6).toFixed(1).replace(".0","")+"MB",about=f=>size(f.size)+(f.pages?`・${f.pages}ページ`:""),
+ reads=()=>+store.get("reads")||60,span=s=>s<60?`約${Math.max(5,Math.ceil(s/5)*5)}秒`:`約${Math.round(s/60)}分`,coming=()=>attached.some(f=>f.stop),total=()=>attached.reduce((n,f)=>n+(f.tokens||0),0);
+let attached=[],then=false,wrong=[];try{attached=JSON.parse(tab.get("files"))||[]}catch{}  // then: send as soon as all are there
+function chips(){const u=$("files"),n=total(),s=$("filesay"),had=[...u.children].indexOf(document.activeElement.closest("#files li"));u.replaceChildren(...attached.map((f,i)=>{const l=el("li",f.stop?"coming":""),b=button("×",()=>{attached.splice(i,1);f.stop?f.stop.abort():fetch("/api/files/"+f.id,{method:"DELETE"}).catch(()=>{});wrong=[];chips()});b.setAttribute("aria-label",`${f.name}を外す`);l.title=f.name;l.append(el("span","",f.name),f.stop?f.bar:el("small","",about(f)),b);return l}));u.hidden=!attached.length;
+ if(had>=0)(u.querySelectorAll("button")[Math.min(had,attached.length-1)]||$("text")).focus();
+ s.className=wrong.length?"err":"";s.textContent=wrong.length?wrong.join("\n"):then?"ファイルを読み終えたら送ります。":n>20*reads()?`約${man(Math.round(n/100)*100)}トークン。読むのに${span(n/reads())}かかります。`:"";s.hidden=!s.textContent;const kept=attached.filter(f=>!f.stop);tab.set("files",kept.length?JSON.stringify(kept):"")}
+let documents;const reader=()=>documents??=import("/documents.js?"+Date.now()).catch(()=>{documents=null;throw Error("つながりません。少し待ってからもう一度お試しください。")}),
+ upload=(q,at,stop)=>new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open("POST","/api/files");x.setRequestHeader("Content-Type","application/json");x.responseType="json";x.upload.onprogress=e=>at(e.loaded/e.total);x.onload=()=>x.status==200?ok(x.response):no(Error(x.response?.error||"送れませんでした。少し待ってからもう一度お試しください。"));x.onerror=()=>no(Error("つながりません。少し待ってからもう一度お試しください。"));stop.onabort=()=>{x.abort();no(Error())};x.send(q)});
+async function attach(list){wrong=[];const mine=[...list].map(file=>{const bar=el("span","gauge");bar.append(el("i"));bar.setAttribute("aria-label","読み込み中");return{name:file.name,size:file.size,stop:new AbortController,bar,file}});attached.push(...mine);chips();
+ for(const c of mine){const stop=c.stop.signal,at=p=>c.bar.firstChild.style.width=100*p+"%";if(!stop.aborted)try{
+   if(/^image\/(?!svg)/.test(c.file.type))throw Error("いま動いているモデルは画像を見られません。文字のファイルは読めます。");
+   const d=await(await reader()).read(c.file,p=>at(p/2)),long=(n="")=>{throw Error(`長すぎます${n}。このモデルが一度に覚えていられるのは${man(capacity)}トークンです。必要な部分だけを添付してください。`)};if(stop.aborted)continue;
+   if(!d.text.trim())throw Error(d.note||"中に文字がありません。");const q=JSON.stringify({name:d.name||c.name,text:d.text,size:c.size,pages:d.pages});if(weight(q)>3.9e6)long();
+   const f=await upload(q,p=>at(.5+p/2),stop);if(capacity&&total()+f.tokens>.8*capacity){fetch("/api/files/"+f.id,{method:"DELETE"}).catch(()=>{});long(`(${attached.length>1?"合わせて":""}約${man(Math.round((total()+f.tokens)/100)*100)}トークン)`)}
+   if(d.note)wrong.push(`「${c.name}」: ${d.note}`);attached.splice(attached.indexOf(c),1,f)
+  }catch(e){if(!stop.aborted){attached.splice(attached.indexOf(c),1);wrong.push(`「${c.name}」: ${e instanceof DOMException?"読めませんでした。フォルダは添付できません。":e.message}`)}}chips()}
+ if(then&&!coming()){then=false;if(!wrong.length&&!busy)return $("foot").requestSubmit();chips()}}
+$("add").onclick=()=>$("pick").click();$("pick").onchange=()=>{attach($("pick").files);$("pick").value="";if(!touch.matches)$("text").focus()};
 const carries=e=>e.dataTransfer?.types.includes("Files"),over=on=>document.body.classList.toggle("drop",on);
-addEventListener("dragover",e=>{if(carries(e)){e.preventDefault();e.dataTransfer.dropEffect="copy";over(true)}});addEventListener("dragleave",e=>{if(!e.relatedTarget)over(false)});addEventListener("drop",e=>{if(!carries(e))return;e.preventDefault();over(false);attach([...e.dataTransfer.files])});
+addEventListener("dragover",e=>{if(carries(e)){e.preventDefault();e.dataTransfer.dropEffect="copy";over(true)}});addEventListener("dragleave",e=>{if(!e.relatedTarget)over(false)});addEventListener("drop",e=>{if(!carries(e))return;e.preventDefault();over(false);attach(e.dataTransfer.files)});
 $("text").addEventListener("paste",e=>{const f=[...e.clipboardData.files];if(f.length&&!e.clipboardData.types.includes("text/plain")){e.preventDefault();attach(f)}});
 $("text").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!touch.matches&&!e.isComposing&&e.keyCode!=229){e.preventDefault();if(!busy)$("foot").requestSubmit()}};
-$("foot").onsubmit=e=>{e.preventDefault();panel(false);if(busy)return halt();const t=$("text").value.trim(),f=attached;if(!t&&!f.length)return $("text").focus();$("text").value="";grow();attached=[];chips();send(t,false,f)};
+$("foot").onsubmit=e=>{e.preventDefault();panel(false);if(busy)return halt();const t=$("text").value.trim(),f=attached;if(!t&&!f.length)return $("text").focus();if(coming()){then=true;return chips()}$("text").value="";grow();attached=[];wrong=[];chips();send(t,false,f)};
 document.addEventListener("keydown",e=>{if(e.key!="Escape"||e.isComposing)return;if(shut)shut(true);else if(!$("panel").hidden){panel(false);$("set").focus()}else if(document.body.classList.contains("nav"))nav(false);else if(e.target!=$("find"))halt()});
 
 hint();$("text").value=tab.get("draft")||"";grow();chips();watch();
