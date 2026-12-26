@@ -32,6 +32,7 @@ private:
         const float *an, *pan, *fn, *pfn;                 // norms before and after attention and feed-forward; null = none
         struct { QMat in, ga, gb, ba, beta, fa, fb; DeltaLayer w; } net;  // delta net; ga, fa: the first of two factors if there is a second one
         const float *qn, *kn, *qb, *kb, *vb, *ob, *qkvb;  // norms and biases of queries, keys, values, output
+        const float* sinks;        // for each head: a score that competes with the tokens' but brings nothing
         QMat og;                   // decides from the input how much of the output passes, element by element
         int heads, kv_heads, key, value;  // the last two: length of what is remembered per head
         int slot;                         // among the delta nets; -1 = attention

@@ -28,5 +28,7 @@ int main(int argc, char** argv) {
     const std::string oss = "{%- set model_identity = \"You are a model.\" %}{{- \"<|start|>assistant<|channel|>final<|message|>\" + message.content }}";
     check("gpt-oss", rest(oss, true, "<|end|>"), "<|start|>user<|message|>Hello<|end|><|start|>assistant<|channel|>final<|message|>Hi there<|end|><|start|>user<|message|>How are you?<|end|><|start|>assistant<|channel|>analysis<|message|>");
     check("muse", rest("{%- set sys = namespace(parts=['You are a model']) -%}{{- '<|start|>assistant to=self<|message|>' -}}", false, "<|eot|>"), "<|start|>user<|message|>Hello<|eot|><|start|>assistant to=user<|message|>Hi there<|eot|><|start|>user<|message|>How are you?<|eot|><|start|>assistant to=user<|message|>");
+    auto marked = [](const std::string& s) { std::string r; for (auto& [layout, x] : ChatFormat::called(s)) r += layout ? "{" + x + "}" : x; return r; };
+    check("call", marked("<tool_call>\na<|im_end|></tool_call><tool_call>b\n</tool_call>") + marked("<tool_call>\na") + marked("Search: <tool_call>"), "{<tool_call>}\na<|im_end|></tool_call><tool_call>b\n{</tool_call>}{<tool_call>}\na{}Search: <tool_call>");
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }
