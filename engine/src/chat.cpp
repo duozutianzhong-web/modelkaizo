@@ -208,6 +208,11 @@ std::vector<int> ChatEngine::beginning(int effort) const {
     ChatWriter w(m_.tok); w.add(fmt_.open(effort > 0)); w.add(fmt_.note((fmt_.thinking == ChatFormat::LEVELS ? fmt_.efforts[effort] + "\n\n" : "") + kTools + "\n\nToday")); w.flush();
     w.tokens.resize(w.tokens.size() > 40 ? w.tokens.size() - 32 : 0); return w.tokens;  // the end depends on what follows
 }
+// These files have gaps, as every layer has its own part of them. The gaps take no room, in the copy neither.
+static void copy_with_gaps(const std::string& from, const std::string& to) {
+    File a, b; a.open(from); b.create(to); const uint64_t n = a.size(); std::vector<char> v(1 << 16);
+    for (uint64_t at = 0; at < n; at += v.size()) { const size_t k = (size_t)std::min<uint64_t>(v.size(), n - at); a.read_at(v.data(), k, at); if (at + k == n || std::any_of(v.begin(), v.begin() + k, [](char c) { return c != 0; })) b.write_at(v.data(), k, at); }
+}
 void ChatEngine::begin(const std::vector<int>& known) {
     uint64_t h = 1469598103934665603ull; for (int x : known) h = (h ^ uint64_t(x)) * 1099511628211ull;
     // Other weights make something else of the same tokens, and their file can be of the same size. A look at 64 places tells them apart.
@@ -222,7 +227,7 @@ void ChatEngine::begin(const std::vector<int>& known) {
             m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/new"); s.reset(); fs::rename(fs_path(f + "/new"), fs_path(f + "/state"));
         }
         if (p.empty()) return;
-        for (auto& x : files) if (fs::exists(fs_path(f + x))) fs::copy_file(fs_path(f + x), fs_path(p + x), fs::copy_options::overwrite_existing);
+        for (auto& x : files) if (fs::exists(fs_path(f + x))) copy_with_gaps(f + x, p + x);
         st_ = m_.new_state(p + "/memory"); m_.load(*st_, f + "/state"); if (st_->tokens != known) throw std::runtime_error("holds something else"); 
         st_->before_eviction = hook; return;
     } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); }
