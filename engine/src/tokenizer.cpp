@@ -134,7 +134,7 @@ void Tokenizer::set_rule(const std::string& name) {
     else if (is({"llama3", "llama-v3", "llama-bpe", "smaug-bpe", "falcon-h1", "lfm2", "glm4", "glm5", "chatglm-bpe"})) { words.digits = 3; whole_ = true; }
     else if (is({"dbrx", "midm-2.0"})) words.digits = 3;
     else if (is({"tekken", "pixtral"})) { words.by_case = words.slash = whole_ = true; words.contractions = false; }
-    else if (is({"gpt-4o", "llama4", "kanana2", "gigachat"})) { words.digits = 3; words.by_case = words.slash = words.suffix = true; words.contractions = false; }
+    else if (is({"gpt-4o", "llama4", "kanana2", "gigachat", "inkling2"})) { words.digits = 3; words.by_case = words.slash = words.suffix = true; words.contractions = false; whole_ = name == "inkling2"; }
     else if (name == "minicpm5") { digits.digits = words.digits = 3; steps_ = {digits, words}; }
     else if (is({"deepseek-v3", "hunyuan-dense", "joyai-llm"})) { digits.digits = 3; runs({Step::NUMBERS, Step::KANA_KANJI, Step::DEEPSEEK}); }
     else if (name == "deepseek-llm") runs({Step::BREAK, Step::SPACED_CASED, Step::SPACED_SIGNS, Step::TRAILING_SPACE, Step::EAST, Step::NUMBERS});

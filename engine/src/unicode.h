@@ -33,6 +33,7 @@ class Utf8Stream {
 public:
     std::string push(std::string_view bytes);
     std::string flush();
+    bool whole() const { return pend_.empty(); }
 private:
     std::string pend_;
 };

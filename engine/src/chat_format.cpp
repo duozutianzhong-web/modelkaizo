@@ -26,8 +26,8 @@ bool literal(const std::string& s, size_t p, std::string& out) {
         else if (s[p] == '"' || s[p] == '\'') {
             const char q = s[p++]; for (; p < s.size() && s[p] != q; p++) { if (s[p] != '\\' || p + 1 >= s.size()) { out += s[p]; continue; } const char c = s[++p]; out += c == 'n' ? '\n' : c == 't' ? '\t' : c; }
             if (p++ >= s.size()) return false;
-        } else if (s.compare(p, 5, "today") == 0) { out += today("%Y-%m-%d"); p += 5; }
-        else if (s.compare(p, 9, "yesterday") == 0) { out += today("%Y-%m-%d", -86400); p += 9; }
+        } else if (s.compare(p, 5, "today") == 0) { out += today("%Y-%m-%d"); p += s.compare(p, 10, "today_date") ? 5 : 10; }
+        else if (s.compare(p, 9, "yesterday") == 0) { out += today("%Y-%m-%d", -86400); p += s.compare(p, 14, "yesterday_date") ? 9 : 14; }
         else return false;
         skip(); if (p < s.size() && s[p] == '+') p++; else return p < s.size() && (s[p] == '-' || s[p] == '%');
     }
@@ -51,10 +51,26 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
     };
     f.trim = has("content | trim") || has("content|trim") || has("['content']|trim") || has("['content'] | trim") || has("content.strip()") || has("content'].strip()");
 
+    // The text in quotes that follows `before` in the template.
+    auto quoted = [&](const char* before) -> std::string { size_t p = t.find(before); if (p == std::string::npos) return ""; p = t.find_first_of("'\"", p + std::string_view(before).size()); const size_t e = p == std::string::npos ? p : t.find(t[p], p + 1); return e == std::string::npos ? "" : t.substr(p + 1, e - p - 1); };
+
     if (arch == "qwen4exp") {
         around("<|im_start|>", "\n", "<|im_end|>\n"); f.thinking = LEVELS; f.think_on = "<think>"; f.think_off = "<think></think>"; f.trim = false;
         for (const char* e : {"off", "low", "high", "xhigh"}) f.efforts.push_back(std::string("Reasoning effort is set to ") + e + ".");
         f.tool_a = "<|im_start|>tool\n"; f.tool_b = "\n<|im_end|>\n";
+    } else if (has("<|start|>assistant<|channel|>final<|message|>")) {
+        auto first = [&](const char* effort) { return "<|start|>system<|message|>" + quoted("set model_identity =") + "\nKnowledge cutoff: 2024-06\nCurrent date: " + today("%Y-%m-%d") + "\n\nReasoning: " + effort + "\n\n# Valid channels: analysis, commentary, final. Channel must be included for every message.<|end|>"; };
+        f.begin = first("low"); f.begin_think = first("medium"); f.system_a = "<|start|>developer<|message|># Instructions\n\n"; f.system_b = "\n\n<|end|>"; f.user_a = "<|start|>user<|message|>"; f.user_b = f.reply_b = f.think_end = "<|end|>"; f.reply_a = "<|start|>assistant"; f.stops = {"<|return|>", "<|call|>"};
+        f.thinking = SWITCH; f.think_on = "<|channel|>analysis<|message|>"; f.think_off = "<|channel|>final<|message|>"; f.after_think = f.reply_a + f.think_off; f.head_end = "<|message|>"; f.thought_head = "analysis";
+    } else if (has("<|start|>assistant to=self<|message|>")) {
+        auto first = [&](const std::string& strength) { return bos + "<|start|>system<|message|>" + quoted("set sys = namespace(parts=[") + "\n\nKnowledge cutoff: " + quoted("cutoff_date | default(") + ".\n\nCurrent date: " + today("%Y-%m-%d") + ".\n\nReasoning strength: " + strength + ".\n\n"
+            "Use the appropriate recipient for each message:\n\n- \"self\": private reasoning and tool planning.\n- \"commentary\": user-visible intermediate updates while the assistant will continue working, including messages sent to the user before or between tool calls.\n"
+            "- \"user\": messages that end the assistant turn, such as a completed response or clarification question that waits for the user's reply; do not use for pre-tool updates or partial responses.\n\n# Valid recipients: \"self\", \"commentary\", \"user\".<|eot|>"; };
+        f.begin = first("8"); f.begin_think = first("512"); f.system_a = "<|start|>system<|message|>"; f.user_a = "<|start|>user<|message|>"; f.system_b = f.user_b = f.reply_b = "<|eot|>"; f.reply_a = "<|start|>assistant";
+        f.thinking = SWITCH; f.think_on = " to=self<|message|>"; f.think_off = " to=user<|message|>"; f.think_end = "<|eom|>"; f.after_think = f.reply_a + f.think_off; f.head_end = "<|message|>"; f.thought_head = "to=self";
+    } else if (has("<|turn>") && has("<|channel>thought")) {
+        around("<|turn>", "\n", "<turn|>\n", "user", "model"); f.trim = true; f.begin_think = f.begin + "<|turn>system\n<|think|>\n<turn|>\n";
+        f.thinking = SWITCH; f.think_on = "<|channel>thought\n"; f.think_end = "<channel|>"; f.after_think.clear(); if (ends("<|channel>thought\\n<channel|>")) f.think_off = f.think_on + f.think_end;
     } else if (has("<|im_start|>")) {
         if (has("<|im_sep|>")) around("<|im_start|>", "<|im_sep|>", "<|im_end|>"); else around("<|im_start|>", "\n", "<|im_end|>\n");
         if (const std::string a = "<|im_start|>system\\n"; size_t p = t.find("'" + a) != std::string::npos ? t.find("'" + a) : t.find("\"" + a)) if (p != std::string::npos)
@@ -101,6 +117,7 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
     else if (has("USER: ") && has("ASSISTANT:")) { f.user_a = "USER: "; f.user_b = " "; f.reply_a = "ASSISTANT:"; f.reply_b = eos; f.lead = " "; f.system_in_user = true; }
     else { f.user_a = "User: "; f.user_b = "\n\n"; f.reply_a = "Assistant:"; f.reply_b = eos; f.lead = " "; f.system_in_user = true; }
     if (f.system_a.empty()) f.system_in_user = true;
+    if (f.thinking == LEVELS) f.after_think.clear();
     return f;
 }
 std::string ChatFormat::system_text(bool think) const {
@@ -108,7 +125,7 @@ std::string ChatFormat::system_text(bool think) const {
 }
 static std::string trimmed(const std::string& s) { const char* w = " \t\r\n"; const size_t a = s.find_first_not_of(w); return a == std::string::npos ? "" : s.substr(a, s.find_last_not_of(w) + 1 - a); }
 ChatFormat::Pieces ChatFormat::open(bool think) const {
-    Pieces p{{true, begin}}; const std::string s = system_text(think);
+    Pieces p{{true, think && !begin_think.empty() ? begin_think : begin}}; const std::string s = system_text(think);
     if (!system_in_user && !s.empty()) p.insert(p.end(), {{true, system_a}, {false, s}, {true, system_b}});
     return p;
 }
@@ -121,7 +138,7 @@ ChatFormat::Pieces ChatFormat::question(const std::string& s, bool think, bool f
 ChatFormat::Pieces ChatFormat::answer(bool think) const { return {{true, reply_a}, {true, think ? think_on : think_off}}; }
 ChatFormat::Pieces ChatFormat::answered(const std::string& thought, const std::string& s) const {
     if (thought.empty()) return {{true, reply_a}, {true, think_off + lead}, {false, s}};
-    return {{true, reply_a}, {true, think_on.empty() ? "<think>\n" : think_on}, {false, thought}, {true, "</think>"}, {false, thinking == LEVELS ? s : "\n\n" + s}};
+    return {{true, reply_a}, {true, think_on.empty() ? "<think>\n" : think_on}, {false, thought}, {true, think_end + after_think}, {false, s}};
 }
 // Only the marks at both ends belong to the layout: what stands between them the model may have copied from anywhere.
 ChatFormat::Pieces ChatFormat::called(const std::string& s) {
@@ -132,7 +149,7 @@ ChatFormat::Pieces ChatFormat::called(const std::string& s) {
 ChatFormat ChatFormat::of(const PackDir& d, const Tokenizer& t) {
     const auto name = [&](const char* k) { const int64_t i = d.i(k, -1); return i < 0 ? std::string() : t.name((int)i); };
     ChatFormat f = detect(d.text("architecture"), d.text("chat_template"), name("bos_token_id"), name("eos_token_id"), t.starts_with_bos());
-    for (const std::string* s : {&f.begin, &f.user_a, &f.reply_b}) if (!s->empty()) { ChatWriter w(t); w.layout(*s); for (int id : w.tokens) if (t.is_control(id) && s != &f.begin) f.stops.push_back(t.name(id)); }
+    for (const std::string* s : {&f.begin, &f.user_a, &f.reply_b}) if (!s->empty() && (f.head_end.empty() || s == &f.reply_b)) { ChatWriter w(t); w.layout(*s); for (int id : w.tokens) if (t.is_control(id) && s != &f.begin) f.stops.push_back(t.name(id)); }
     return f;
 }
 
