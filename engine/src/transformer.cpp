@@ -1,8 +1,10 @@
 #include "transformer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "state_file.h"
 
@@ -168,7 +170,7 @@ void Transformer::check_shapes() const {
     d.check("", {{"output_norm.weight", D}, {"token_embd_norm.weight", D}, {"output.weight", d.rows("output.weight"), D}, {"per_layer_model_proj.weight", int64_t(layers_) * own_, D}}); if (rule_.top_k > E) throw std::runtime_error("unsupported model shape");
 }
 
-uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta || L_[l].sort == Layer::Mamba ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
+uint64_t Transformer::state_bytes() const { uint64_t n = uint64_t(slots()) * 4; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta || L_[l].sort == Layer::Mamba ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
 std::unique_ptr<State> Transformer::new_state(const std::string& kv_path, const Vault& v) {
     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
     for (int l = 0; l < layers_; l++) {
@@ -176,7 +178,7 @@ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path, const 
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
     for (auto [width, reach] : pasts_) s->conv.emplace_back(width, reach);
-    s->slots = slots(); if (!kv_path.empty()) { s->file.open_rw(kv_path + ".kv"); s->units = std::make_unique<Units>(v, ".kv"); }
+    s->slots = slots(); if (!kv_path.empty()) { s->file.open_rw(kv_path + ".kv"); s->units = std::make_unique<Units>(v, ".kv"); s->sums.assign(s->slots, 0); }
     return s;
 }
 
@@ -394,21 +396,22 @@ void Transformer::accept(State& base, int n) {
     s.tokens.insert(s.tokens.end(), s.fresh.begin(), s.fresh.begin() + n); s.fresh.clear(); s.mem_len = std::min(s.len(), capacity_);
 }
 
-// Copies tokens [a, b) between memory and the file. Sliding-window layers only hold the latest ones.
-void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write) {
-    const int64_t slots = s.slots, len = b; Buffer buf(record_ * 64);
+// Copies tokens [a, b) between memory and the file. Sliding-window layers only hold the latest ones. known: what is read has checksums already
+void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write, bool known) {
+    const int64_t slots = s.slots, len = b; Buffer buf(record_ * 64); std::atomic<bool> bad{false}; const auto sum = [&](uint64_t unit, const uint8_t* r) { const uint32_t is = short_sum(r, record_), was = std::exchange(s.sums[unit], is); if (known && is != was) bad = true; };
     while (a < b) {
         const int m = (int)std::min<int64_t>({b - a, 64, slots - a % slots}); if (!write) s.file.read_at(buf.p, record_ * m, uint64_t(a % slots) * record_);
         pool.split(m, [&](int t0, int t1) { for (int t = t0; t < t1; t++) {
-            uint8_t *const r0 = buf.p + record_ * t, *p = r0; const uint64_t unit = uint64_t(a % slots) + t; if (!write && record_) s.units->open(unit, r0, record_);
+            uint8_t *const r0 = buf.p + record_ * t, *p = r0; const uint64_t unit = uint64_t(a % slots) + t; if (!write && record_) { s.units->open(unit, r0, record_); sum(unit, r0); }
             for (int l = 0; l < layers_; l++) for (auto* x : {&s.k[l], &s.v[l]}) for (int g = 0; g < L_[l].kv_heads && x->n; g++) {
                 const int64_t r = s.ring[l], w = x == &s.k[l] ? L_[l].key : L_[l].value; uint16_t* at = x->as<uint16_t>() + (g * r + (a + t) % r) * w;
                 if (write) std::memcpy(p, at, w * 2); else if (a + t >= len - r) std::memcpy(at, p, w * 2);
                 p += w * 2;
             }
-            if (write && record_) s.units->seal(unit, r0, r0, record_);
+            if (write && record_) { sum(unit, r0); s.units->seal(unit, r0, r0, record_); }
         } });
         if (write) s.file.write_at(buf.p, record_ * m, uint64_t(a % slots) * record_);
+        if (bad) throw Spoiled("the attention memory on disk is damaged");
         a += m;
     }
 }
@@ -418,7 +421,8 @@ void Transformer::save(State& base, const std::string& path, const Vault& v) {
     const int64_t len = s.len(); if (s.before_eviction && len > s.slots) s.before_eviction(len - s.slots + capacity_);
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;
     StateOut o(path, v); o.one(kMagic); o.one(ws->mark()); o.one(s.slots); o.one(record_); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); } for (auto& c : s.conv) c.file(o);
-    o.done();
+    std::vector<uint32_t> sums; if (record_) for (int64_t t = std::max<int64_t>(0, len - capacity_); t < len; t++) sums.push_back(s.sums[t % s.slots]);
+    o.done(sums);
 }
 void Transformer::load(State& base, const std::string& path, const Vault& v) {
     auto& s = static_cast<TransformerState&>(base); StateIn i(path, v, kMagic, ws->mark(), kOlder, ws->file().size()); s.slots = i.one<int64_t>();
@@ -426,7 +430,9 @@ void Transformer::load(State& base, const std::string& path, const Vault& v) {
     if (i.older) { const uint64_t n = i.one<uint64_t>(), notes = i.one<uint64_t>(); i.vec(s.tokens, n); i.vec(s.older_notes, notes); } else i.vec(s.tokens);
     for (auto& l : s.lin) l.file(i, net_, s.len());
     for (auto& c : s.conv) c.file(i);
-    i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
+    i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); const int64_t from = s.len() - s.mem_len; s.sums.assign(s.slots, 0);
+    const auto sums = i.more(); if (!sums.empty() && (int64_t)sums.size() != s.mem_len) throw std::runtime_error("saved conversation is damaged"); for (size_t t = 0; t < sums.size(); t++) s.sums[(from + t) % s.slots] = sums[t];
+    records(s, from, s.len(), false, !sums.empty());
 }
 
 }  // namespace mk
