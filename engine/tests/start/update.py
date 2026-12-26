@@ -126,11 +126,11 @@ def found(d):
             for what, head in {'another site': {'Origin': 'http://evil.example'}, 'another port': {'Origin': 'http://127.0.0.1:1'}, 'a hidden site': {'Origin': 'null'}, 'another name of the PC': {'Host': f'evil.example:{p.port}'}, 'a relay': {'X-Relay': '1'}, 'some other relay': {**here, 'X-Forwarded-For': '1.2.3.4'}, 'no secret': {'X-Secret': ''}, 'a form': {'Content-Type': 'text/plain'}}.items():
                 code = p.ask('POST', '/api/update', {'install': True, 'check': False}, head)[0]; check(code == {'no secret': 401, 'a form': 400}.get(what, 403), f'a request from {what} is refused', code)
             check(p.ask('GET', '/api/update')[0] == 404, 'and there is nothing to read there'); time.sleep(0.3); u = p.status()['update']; check(u['step'] == 'offered' and u['check'] and len(r.asked) == 1, 'they have done nothing', u)
-            p.ask('POST', '/api/update', {'check': False}, here); u = p.status()['update']; check(u == {'step': 'none', 'check': False}, 'can be switched off', u); p.end(); n = len(r.asked); p.start(); time.sleep(1); check(len(r.asked) == n and not p.status()['update']['check'], 'and stays off')
+            p.ask('POST', '/api/update', {'check': False}, here); u = p.status()['update']; check(u == {'step': 'none', 'check': False, 'auto': False}, 'can be switched off', u); p.end(); n = len(r.asked); p.start(); time.sleep(1); check(len(r.asked) == n and not p.status()['update']['check'], 'and stays off')
             p.ask('POST', '/api/update', {'check': True}); p.offered(); check(True, 'and on again, which looks at once'); p.end()
             p.start('--update', 'off'); check('update' not in p.status(), 'off for good with --update off')
     with Place(os.path.join(d, 'none'), Releases()) as p:
-        p.releases.shutdown(); p.releases.server_close(); p.start(); time.sleep(1.5); u = p.status()['update']; check(u == {'step': 'none', 'check': True} and 'curl' not in p.said(), 'no network: nothing is said', [u, p.said()])
+        p.releases.shutdown(); p.releases.server_close(); p.start(); time.sleep(1.5); u = p.status()['update']; check(u == {'step': 'none', 'check': True, 'auto': False} and 'curl' not in p.said(), 'no network: nothing is said', [u, p.said()])
 
 def changed(d):
     r, p = new(d); r.has['1.0.5'] = archive(b'x'); r.slow = 0.05
@@ -143,6 +143,14 @@ def changed(d):
         p.settled(); check(p.clean(('previous', '1.0.0')) and p.is_(os.path.join('..', NAME)) == '1.1.0', 'nothing is left but the version before', p.files())
         r.has = {'1.2.0': archive(program('1.2.0', **{'from': r.at}))}; p.ask('POST', '/api/update', {'check': True}); p.install(); p.wait(lambda s: s['version'] == '1.2.0'); p.settled(); check({f'previous-{NAME}': '1.1.0'}.items() <= p.files()[1].items(), 'once more in the same window', p.files())
         p.end(); p.start(); check(p.status()['version'] == '1.2.0' and p.clean(('previous', '1.1.0')), 'and the next start is the new one', p.files())
+
+def automatic(d):
+    r, p = new(d)
+    with p.start():
+        p.offered(); time.sleep(0.5); u = p.status()['update']; check(u['step'] == 'offered' and not u['auto'], 'nothing changes by itself at first', u); p.ask('POST', '/api/update', {'auto': True}); s = p.wait(lambda s: s['version'] == '1.1.0'); check(s['update']['auto'], 'once it is wished it does', s['update'])
+        r.has = {'1.2.0': archive(program('1.2.0', **{'from': r.at, 'does': 'ends'}))}; p.end(); p.start(); s = p.wait(lambda s: 'why' in s['update'] and s['update']['step'] == 'offered'); check(s['version'] == '1.1.0' and '1.2.0' in s['update']['why'], 'also after a new start; one that fails is taken back', s['update'])
+        n = len(r.asked); time.sleep(1.5); p.end(); p.start(); p.offered(); time.sleep(1); check(p.status()['version'] == '1.1.0' and not any('download' in x[0] for x in r.asked[n:]), 'and not tried again by itself', r.asked[n:])
+        r.has['1.2.1'] = archive(program('1.2.1', **{'from': r.at})); p.end(); p.start(); p.wait(lambda s: s['version'] == '1.2.1'); check(True, 'but the next one is')
 
 def refused(d):  # what is not as it should be is thrown away, and the old one goes on
     for n, (what, wrong, cut, word) in enumerate([('a wrong checksum', {'digest': 'sha256:' + 'ab' * 32}, None, '壊れて'), ('a wrong size', {'size': 5}, None, '壊れて'), ('a download that breaks off', {}, 100000, 'ダウンロードできません'), ('no checksum', {'digest': None}, None, None), ('not all there yet', {'state': 'starter'}, None, None)]):
@@ -204,6 +212,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [listed, found, changed, refused, back, writing, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)
