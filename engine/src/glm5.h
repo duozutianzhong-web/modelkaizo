@@ -30,6 +30,7 @@ public:
     bool guess(State& s, int i, int token, Guess& g) override;
 
 private:
+    void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
     struct Streams { QMat fn; const float *base, *scale; };
     struct Layer {
         int slot;  // among the layers of its kind

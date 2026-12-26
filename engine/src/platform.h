@@ -46,6 +46,7 @@ private:
     bool direct_ = false;
     std::string path_;
 };
+void replace_file(const std::string& from, const std::string& to);  // renames; the old `to` stays until the new one is in its place
 
 constexpr size_t kPage = 4096;
 inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }

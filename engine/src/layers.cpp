@@ -216,6 +216,7 @@ void Model::best(const float* l, int n, int most, std::vector<std::pair<float, i
             top.push_back({l[id], id}); std::push_heap(top.begin(), top.end(), better); if ((int)top.size() > most) { std::pop_heap(top.begin(), top.end(), better); top.pop_back(); }
         }
     }
+    if ((int)top.size() < std::min(n, most)) throw std::runtime_error("the model computed something that is not a number; its file may be damaged");
     std::sort(top.begin(), top.end(), better);
 }
 

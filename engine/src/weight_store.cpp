@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <thread>
@@ -19,6 +18,7 @@ static constexpr double kNear = 1;
 WeightStore::WeightStore(const std::string& path, bool native_books, int io_threads) : native_books_(native_books), io_(256, io_threads) {
     buffered_.open(path); direct_.open(path, true); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
+    if (const auto& t = dir.ngram; !dir.ngram_file.empty() && (t.off > ngram_.size() || t.rows > (ngram_.size() - t.off) / t.row_bytes)) throw std::runtime_error("incomplete file: " + dir.ngram_file);
     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
 }
 WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }

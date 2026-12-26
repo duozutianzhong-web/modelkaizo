@@ -36,11 +36,11 @@ void Qwen4::load(State& base, const std::string& file) {
     for (auto& l : s.lin) {
         i.raw(l.S[0].p, size_t(c.lin_v_heads) * d * d * 4); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.raw(l.conv.p, 3 * conv);
         i.raw(l.k.p, size_t(c.lin_k_heads) * 2 * kGroup * d * 4); i.raw(l.delta.p, size_t(c.lin_v_heads) * 2 * kGroup * d * 4); i.vec(l.decay);
-        if ((int)l.decay.size() != c.lin_v_heads * 2 * kGroup) throw std::runtime_error("saved conversation is damaged");
+        if ((int)l.decay.size() != c.lin_v_heads * 2 * kGroup || l.base < 0 || l.base > s.len() / kGroup) throw std::runtime_error("saved conversation is damaged");
     }
     i.raw(s.ple.p, size_t(9) * c.dim * c.streams * 4); s.ple_held = 0;
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
-    if (i.one<uint8_t>()) { i.raw(s.ahead->h.p, size_t(c.dim) * c.streams * 4); s.ahead->ready = true; }
+    if (i.one<uint8_t>() && s.ahead) { i.raw(s.ahead->h.p, size_t(c.dim) * c.streams * 4); s.ahead->ready = true; }
     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
     rebuild_index(s);
 }

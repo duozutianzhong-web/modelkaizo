@@ -47,11 +47,43 @@ int64_t PackDir::i(const std::string& k) const {
     auto it = ints.find(k); if (it == ints.end() || it->second.empty()) throw std::runtime_error("model file lacks " + k); return it->second[0];
 }
 
+int PackDir::count(const std::string& k, int64_t otherwise) const {
+    const int64_t n = i(k, otherwise); if (n < 1 || n > 1 << 24) throw std::runtime_error("the model file has no usable value for " + k); return (int)n;
+}
+void PackDir::check(const std::string& prefix, std::initializer_list<Shape> shapes) const {
+    for (auto& s : shapes) {
+        const std::string n = prefix + s.name; const auto m = mats.find(n); const auto v = vecs.find(n);
+        if (s.inputs ? m != mats.end() && (m->second.rows != s.rows || m->second.nc - m->second.pad != s.inputs) : v != vecs.end() && v->second.n != (uint64_t)s.rows) throw std::runtime_error("unexpected shape of " + n);
+    }
+}
+void PackDir::check_experts(int l, int dim, int ff) const {
+    if ((size_t)l < experts.size()) for (int p = 0; p < 3; p++) if (const auto& m = experts[l].part[p]; m.nc && (m.rows != (p < 2 ? ff : dim) || m.nc - m.pad != (p < 2 ? dim : ff))) throw std::runtime_error("unexpected shape of the experts in layer " + std::to_string(l));
+}
+
+// Everything that is read later on must lie inside the file and have the size its shape says.
+static void check_places(const PackDir& d, uint64_t end) {
+    auto fits = [&](uint64_t off, uint64_t bytes) { return off <= end && bytes <= end - off; };
+    auto sound = [&](const PackMat& m) {
+        const bool floats = m.fmt == Fmt::BF || m.fmt == Fmt::FF; constexpr int kMost = 1 << 28;
+        return m.fmt <= Fmt::Y3 && m.fmt != Fmt::T6 && m.lut < 4 && m.nc > m.pad && m.nc <= kMost && (floats || m.nc % kSuper == 0) && m.rows > 0 && m.rows <= kMost && m.nr == (int)align_up(m.rows, kRows) && m.bytes == qmat_bytes(m.fmt, m.rows, m.nc);
+    };
+    auto table = [&](const PackRows& t) { const auto k = gtype_info(t.type); return t.dim > 0 && t.dim % k.block == 0 && t.row_bytes == uint64_t(t.dim / k.block) * k.bytes && t.rows > 0 && t.rows <= ~uint64_t(0) / t.row_bytes; };
+    bool ok = d.i("layers") > 0 && d.i("layers") <= 4096 && table(d.embed) && fits(d.embed.off, d.embed.rows * d.embed.row_bytes) && (d.ngram_file.empty() && !d.ngram.dim ? true : table(d.ngram) && (!d.ngram_file.empty() || fits(d.ngram.off, d.ngram.rows * d.ngram.row_bytes)));
+    for (auto& [n, m] : d.mats) ok = ok && sound(m) && fits(m.off, m.bytes);
+    for (auto& [n, v] : d.vecs) ok = ok && v.n <= end / 4 && fits(v.off, v.n * 4);
+    const int64_t each = d.experts.empty() ? 0 : d.i("expert_count"); ok = ok && each >= 0 && each <= 1 << 16;
+    for (size_t l = 0; l < d.experts.size() && ok; l++) if (const auto& E = d.experts[l]; E.part[0].nc) {
+        uint64_t at = 0; for (auto& m : E.part) { ok = ok && sound(m) && m.off == at; at += align_up(m.bytes, 64); }
+        ok = ok && at <= end && fits(E.off, d.expert_size((int)l) * each);
+    }
+    if (!ok) throw std::runtime_error("damaged model file");
+}
+
 PackDir read_pack_dir(const File& f) {
-    char h[24]; f.read_at(h, 24, 0);
+    char h[24] = {}; if (f.size() >= 24) f.read_at(h, 24, 0);
     if (std::memcmp(h, kMagic, 8)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
     uint64_t off, len; std::memcpy(&off, h + 8, 8); std::memcpy(&len, h + 16, 8);
-    if (off > f.size() || len > f.size() - off) throw std::runtime_error("incomplete model file (was packing interrupted?): " + f.path());
+    if (off > f.size() || len != f.size() - off) throw std::runtime_error("incomplete model file (was packing interrupted?): " + f.path());
     std::string b(len, 0); f.read_at(b.data(), len, off);
     In r{b}; PackDir d;
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); auto& v = d.ints[k]; for (auto m = r.pod<uint64_t>(); m--;) v.push_back(r.pod<int64_t>()); }
@@ -62,10 +94,10 @@ PackDir read_pack_dir(const File& f) {
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.vecs[k] = r.pod<PackVec>(); }
     for (auto n = r.pod<uint64_t>(); n--;) d.experts.push_back(r.pod<PackExperts>());
     d.expert_bytes = r.pod<uint64_t>(); d.embed = r.pod<PackRows>(); d.ngram = r.pod<PackRows>(); d.ngram_file = r.str();
-    if (r.p == b.size()) { d.texts["architecture"] = "qwen4exp"; return d; }  // the first version knew only one kind of model
+    if (r.p == b.size()) { d.texts["architecture"] = "qwen4exp"; check_places(d, off); return d; }  // the first version knew only one kind of model
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.texts[k] = r.str(); }
     for (auto n = r.pod<uint64_t>(); n--;) d.token_scores.push_back(r.pod<float>());
-    return d;
+    check_places(d, off); return d;
 }
 
 // Kinds of models the engine can run; the check comes first because packing takes a while.
@@ -99,7 +131,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     for (auto& [k, name] : std::map<std::string, std::string>{{"tokenizer.ggml.model", "tokenizer"}, {"tokenizer.ggml.pre", "splitting"}, {"tokenizer.chat_template", "chat_template"}, {"general.name", "name"}}) if (g.has(k)) d.texts[name] = g.meta(k).s;
     for (const char* k : {"eos_token_id", "eot_token_id", "bos_token_id", "add_bos_token", "add_space_prefix"}) if (g.has("tokenizer.ggml." + std::string(k))) d.ints[k] = {g.meta("tokenizer.ggml." + std::string(k)).i};
     d.ints["eos"] = {d.i("eos_token_id", -1)};
-    const int layers = int(d.i("block_count") - d.i("nextn_predict_layers", 0));
+    const int layers = int(d.count("block_count") - std::clamp<int64_t>(d.i("nextn_predict_layers", 0), 0, 1 << 24)); if (layers < 1 || layers > 4096) throw std::runtime_error("unsupported number of layers");
     d.ints["layers"] = {layers};
 
     File out; uint64_t pos = kPage; bool write = false;  // the first time everything only gets its place
@@ -120,6 +152,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw.data() + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st, is_expert(t));
     };
     auto desc = [&](const GTensor& t, int rows) {
+        if (std::max(t.ne[0], t.rows()) > 1 << 28) throw std::runtime_error("unexpected shape of " + t.name);
         auto c = format_of(t); PackMat m{}; m.fmt = c.fmt; m.lut = (uint16_t)c.lut; m.nc = inputs(t, c.fmt); m.pad = uint16_t(m.nc - (int)t.ne[0]); m.rows = rows; m.nr = (int)align_up(rows, kRows);
         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
     };
@@ -162,13 +195,14 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
         if (write && !progress) std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
 
         const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
-        const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
+        const int ne = d.i("expert_count", 0) ? d.count("expert_count") : 0, all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
         for (int l = 0; l < all; l++) {
             const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
             if (!both && !g.find(b + parts[0] + ".weight")) continue;  // a layer without experts
             const GTensor* t[3]; int rows[3]; uint64_t sz = 0; auto& E = d.experts[l];
             for (int p = 0; p < 3; p++) {
-                t[p] = both && p < 2 ? both : &g.get(b + parts[p] + ".weight"); rows[p] = (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
+                t[p] = both && p < 2 ? both : &g.get(b + parts[p] + ".weight"); if (t[p]->ne.size() != 3 || t[p]->ne[2] != (uint64_t)ne || (t[p] == both && t[p]->ne[1] % 2)) throw std::runtime_error("unexpected shape of " + t[p]->name);
+                rows[p] = (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
                 E.part[p] = desc(*t[p], rows[p]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
             }
             sz = align_up(sz, kPage);
