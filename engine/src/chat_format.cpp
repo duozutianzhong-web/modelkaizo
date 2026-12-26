@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <ctime>
+#include <random>
 #include <stdexcept>
 
 #include "json.h"
@@ -388,6 +389,15 @@ void ChatWriter::layout(std::string_view s) {
         if (id < 0) { plain_ += s[i++]; continue; }
         flush(); tokens.push_back(id); i += len;
     }
+}
+const std::string& ChatWriter::secret() { static const std::string s = [] { std::random_device d; std::string r; for (int i = 0; i < 4; i++) r += std::to_string(d()) + "-"; return r; }(); return s; }
+void ChatWriter::text(std::string_view s) {
+    for (size_t a; (a = s.find(kPlace + secret())) != std::string_view::npos;) {
+        const size_t begin = a + 1 + secret().size(), b = s.find(kPlace, begin), e = b == std::string_view::npos ? b : s.find(kPlace, b + 1); if (e == std::string_view::npos) break;
+        plain_ += s.substr(0, a); pictures.push_back({std::string(s.substr(begin, b - begin)), std::atoi(std::string(s.substr(b + 1, e - b - 1)).c_str())}); s.remove_prefix(e + 1);
+        layout("<|vision_start|>"); tokens.insert(tokens.end(), size_t(pictures.back().tokens), t_.special("<|image_pad|>")); layout("<|vision_end|>");
+    }
+    plain_ += s;
 }
 void ChatWriter::flush() {
     if (t_.space_first() && plain_.size() > 1 && plain_[0] == ' ') plain_.erase(0, 1);  // the tokenizer puts it there itself
