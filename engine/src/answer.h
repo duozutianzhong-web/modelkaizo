@@ -18,6 +18,7 @@ public:
     const std::string id; const int at; const bool added; const Json options;
     bool gone = false;  // the conversation has been deleted; this and the next one are guarded by the engine
     std::string title;  // the conversation was given this one meanwhile
+    bool more = false;  // the stopped reply goes on
     std::vector<Json> replaced;  // the question that this one replaces, and what followed it
 
     void begin();                       // waiting is over

@@ -237,7 +237,7 @@ function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("de
  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
   think(x){d.hidden=false;t.append(x)},anew(){t.textContent=""},body:b,foot:f,
   finish(last){if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>m.text,"コピー"));c.title="返事の全文をコピー";f.append(c)}
-   if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
+   if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
  d.append(ds,t);e.append(r,k,d,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
 const example=[["文章","納期が3日遅れることをお詫びする、取引先へのメールを書いて"],["コード","フォルダの写真を撮影日ごとに分けるPythonのプログラムを書いて"],["調べもの","日経平均の直近の終値と、動いた理由を調べて"],["説明","円安になると家計はどう変わる？ 中学生にもわかるように教えて"]];
 function hello(){const h=el("section");h.id="hello";const u=el("ul");for(const[k,q]of example){const l=el("li"),b=button("",()=>{$("text").value=q;grow();$("text").focus()});b.append(el("span","",k),q);l.append(b);u.append(l)}
@@ -325,18 +325,18 @@ function waits(on){document.body.classList.toggle("waits",on);$("go").textConten
 let line=null,halting=false,wake=()=>{};const pause=ms=>new Promise(ok=>{const t=setTimeout(ok,ms);wake=()=>{clearTimeout(t);ok()}}),leave=()=>{if(busy){awaited.add(chat);working(false)}line?.end();line=null};
 const quit=()=>post("/api/stop",{chat}).then(r=>!away(r),()=>false),
  halt=async()=>{if(!busy)return;const l=line;halting=true;doing("止めています");if(!await quit()&&l==line)l?.drop()};
-function send(text,again,files){if(busy)return;turn++;opening=false;
+function send(text,again,files,more){if(busy)return;turn++;opening=false;
  // The number of a new conversation and the key are made here, so that a question whose reply got lost can be sent once more and still counts once.
- const ask={chat:chat||Date.now()+"-"+Math.floor(Math.random()*1e4),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked}};tab.set("sending",JSON.stringify(ask));put(ask)}
+ const ask={chat:chat||Date.now()+"-"+Math.floor(Math.random()*1e4),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked}};tab.set("sending",JSON.stringify(ask));put(ask)}
 function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?.length);$("hello")?.remove();chat=ask.chat;
- if(ask.again){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop();if(asks){box.lastElementChild?.remove();msgs.pop()}}else for(const b of box.querySelectorAll(".again"))b.remove();
+ if(ask.again||ask.more){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop();if(asks){box.lastElementChild?.remove();msgs.pop()}}else for(const b of box.querySelectorAll(".again"))b.remove();
  if(asks){const q={role:"user",text:ask.text,files:ask.files};box.append(question(q));msgs.push(q)}listen(ask,ask.again&&asks,was)}
 // Shows the answer that is being written in this conversation, from its beginning, however late one comes. It belongs to the server: a lost
 // connection is taken up again, and going elsewhere ends only the listening. `ask`: the question, until the server is known to have it;
 // `edited`: it replaces the last one, was: the messages before that.
 async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortController,left=()=>line!=me,
   me=line={end(){if(!ask)stop.abort()},drop(){if(!ask)return;ask=null;leave();awaited.delete(chat);tab.set("sending","");v.e.remove();if(m.again){show(was);return edited&&rewrite(asked)}box.lastElementChild.remove();msgs.pop();giveBack(asked);if(!msgs.length)openChat("")}};  // drop: it never got there
- halting=false;working(true);const back=async()=>{await openChat(chat,true);edited?rewrite(asked):giveBack(asked)},m={again:ask?.again},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();
+ halting=false;working(true);const back=async()=>{await openChat(chat,true);edited?rewrite(asked):giveBack(asked)},m={again:ask?.again||ask?.more},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();
  let due=0,fin=null,thought="",waited=false,tries=0,quiet=0,mark=null;const paint=()=>{cancelAnimationFrame(due);due=0;if(thought){v.think(thought);thought=""}if(m.text){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}keep()};
  const hear=e=>{
   if(e.type=="chat"){tries=0;tab.set("sending","");if(ask){ask=null;list();watch()}if(left())return stop.abort();if(e.at!=msgs.length-1)return fin={type:"none"};history.replaceState(null,"","#"+chat);since=Date.now()-1000*e.seconds;secs();m.think=m.text=thought="";m.sources=m.searches=m.trouble=undefined;pages={};for(const x of msgs)know(x.sources);v.anew();if(halting)quit()}
@@ -358,7 +358,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   if(stop.signal.aborted||(left()&&!ask))return;if(fin)break;
   if(!left()&&tries)doing(halting?"止めています":"つなぎ直しています",tries>3?"つながりしだい、続きを表示します":"");await pause(Math.min(5000,300*2**tries++));if(stop.signal.aborted||(left()&&!ask))return}
  tab.set("sending","");if(left())return;ask=null;if(fin.type=="none")return opening||openChat(chat);paint();w.remove();const mine=turn;
- if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
+ if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
  else if(fin.type=="error"){if(!m.text&&!m.think)v.e.remove();else named(v.body,m.text);box.append(fin.refused?trouble("エラー: "+fin.message,"質問を入力欄に戻す",back):trouble("エラー: "+fin.message,"もう一度答えてもらう",()=>send("",true)));$("say").textContent="エラー: "+fin.message}
  line=null;info.pace="";working(false);keep();awaited.delete(chat);remember();
  if(fin.type=="deleted"){await openChat("");$("say").textContent="この会話は削除されました"}

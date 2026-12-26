@@ -43,8 +43,8 @@ public:
     std::string file(const std::string& chat, const std::string& id) const;
     // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question,
     // files: [id] that come with it; with `again` they replace the last question, or without both that
-    // one is answered anew. key: a request with the same key as the last one is that request, sent once more because the reply was lost; then
-    // the result is what live() returns.
+    // one is answered anew. more: the reply to it, which was stopped and says {more: true}, goes on. key: a request with the same key as the
+    // last one is that request, sent once more because the reply was lost; then the result is what live() returns.
     std::shared_ptr<Answer> ask(const Json& request);
     std::shared_ptr<Answer> live(const std::string& id) const;  // what is being written or waits in this conversation, if anything
     void stop(const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written.
@@ -67,6 +67,7 @@ private:
     bool keep(const Answer& a, Json& chat) const;        // false: the conversation has been deleted meanwhile
     void close() { st_.reset(); open_id_.clear(); }
     void open(const std::string& id, const std::string& state_file);
+    bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run
     void render(ChatWriter& w, const std::string& id, const Json& messages, size_t from, bool think) const;
     std::string recall(const std::string& text, Json& shown);
     struct Call { std::string name, goal, page; std::vector<std::string> queries; };

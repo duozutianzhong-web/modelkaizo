@@ -58,6 +58,10 @@ def chat(pack, folder):
         if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': raise RuntimeError(f'the last question in other words: {m}')
         urllib.request.urlopen(urllib.request.Request(at + '1-6', method='DELETE'), timeout=60)
         if os.path.exists(os.path.join(folder, '1-6')): raise RuntimeError('a file outlives its conversation')
+        go = lambda id, n, **q: post('send', chat=id, options={'temperature': 0, 'max_tokens': n}, **q); last = lambda id: get(id)['messages'][-1]; go('1-7', 40, new=True, text='w1 w2'); go('1-8', 11, new=True, text='w1 w2')
+        for _ in range(9):
+            if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
+        if [last('1-8').get(k) for k in ('text', 'tokens', 'more')] != [last('1-7').get(k) for k in ('text', 'tokens', 'more')]: raise RuntimeError(f'a reply that was stopped and went on differs: {last("1-8")} {last("1-7")}')
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
