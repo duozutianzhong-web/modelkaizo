@@ -222,7 +222,7 @@ void Tokenizer::split(std::string_view text, std::vector<int>& out) const {
         return nl ? nl : w == n || w - i == 1 ? w : w - 1;
     };
     auto cjk = [&](size_t i) { return i < n && ((cp[i] >= 0x4E00 && cp[i] <= 0x9FA5) || (cp[i] >= 0x3040 && cp[i] <= 0x309F) || (cp[i] >= 0x30A0 && cp[i] <= 0x30FF)); };
-    for (size_t i = 0; i < n;) {
+    for (size_t i = 0, stop = 0; i < n;) {
         size_t e = i;
         if (R.kind == Rule::GPT2) {
             e = i + contraction(i); const size_t j = cp[i] == ' ' ? i + 1 : i;
@@ -236,7 +236,7 @@ void Tokenizer::split(std::string_view text, std::vector<int>& out) const {
             auto punct = [&](size_t j) { return j < n && !cjk(j) && (cp[j] < 128 ? cp[j] > 32 && cp[j] < 127 && k[j] == OTHER : in_table(kPunct, cp[j])); };
             auto letter = [&](size_t j) { return word(j) && !cjk(j); };
             auto latin = [&](size_t j) { return j < n && (cp[j] | 32) >= 'a' && (cp[j] | 32) <= 'z'; };
-            size_t stop = i; while (stop < n && k[stop] != NUMBER && !cjk(stop)) stop++;  // the first two rules cut the text beforehand
+            stop = std::max(stop, i); while (stop < n && k[stop] != NUMBER && !cjk(stop)) stop++;  // the first two rules cut the text beforehand
             if (k[i] == NUMBER) { while (e < n && k[e] == NUMBER && e - i < 3) e++; }
             else if (cjk(i)) { while (cjk(e)) e++; }
             else if (cp[i] < 128 && punct(i) && latin(i + 1)) { e = i + 1; while (latin(e)) e++; }

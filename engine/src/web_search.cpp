@@ -101,20 +101,20 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
             const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false;
             auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8) all.push_back({s, order++, heading, in_table ? table : "", now, {}}); now.clear(); };
             for (size_t p = 0; p < x.size();) {
-                size_t e = x.find('\n', p); if (e == std::string::npos) e = x.size(); std::string l = x.substr(p, e - p); p = e + 1;
+                size_t e = x.find('\n', p); if (e == std::string::npos) e = x.size(); std::string_view l = std::string_view(x).substr(p, e - p); p = e + 1;
                 const size_t a = l.find_first_not_of(" \t"); if (a == std::string::npos || l == "...") { if (in_table || now.size() > kPiece / 2) done(); in_table = false; continue; }
                 l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); if (l.find_first_not_of("|-: ") == std::string::npos) continue;  // a rule
-                if (l[0] == '#') { done(); l.erase(0, l.find_first_not_of("# ")); heading = l.size() < 160 ? l : ""; in_table = false; if (heading.empty()) now = l + "\n"; continue; }
+                if (l[0] == '#') { done(); l.remove_prefix(std::min(l.find_first_not_of("# "), l.size())); heading = l.size() < 160 ? l : ""; in_table = false; if (heading.empty()) (now = l) += '\n'; continue; }
                 if (l[0] == '|' && !in_table) { done(); in_table = true; table = l.size() < 200 ? l : ""; if (!table.empty()) continue; }
                 else if (l[0] != '|' && in_table) { done(); in_table = false; }
                 // A long paragraph is cut after a sentence.
                 while (l.size() > kPiece) {
                     size_t cut = std::string::npos; for (const char* end : {"。", ". ", "! ", "? ", "！", "？", "、", ", ", " "}) { const size_t q = l.rfind(end, kPiece); if (q != std::string::npos && q > kPiece / 3) { cut = q + std::char_traits<char>::length(end); break; } }
                     if (cut == std::string::npos) { cut = kPiece; while (cut && (l[cut] & 0xC0) == 0x80) cut--; if (!cut) break; }
-                    now += l.substr(0, cut); l.erase(0, cut); done();
+                    now += l.substr(0, cut); l.remove_prefix(cut); done();
                 }
                 if (now.size() + l.size() > kPiece && now.size() > kPiece / 3) done();
-                now += l + "\n";
+                now += l; now += '\n';
             }
             done();
         }
