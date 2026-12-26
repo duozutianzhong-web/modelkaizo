@@ -7,8 +7,8 @@ here = os.path.dirname(os.path.abspath(__file__)); program = os.path.abspath(sys
 def run(*a, **env):
     r = subprocess.run([program, *a], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
 def chat(pack, folder, port=20000 + os.getpid() % 10000):  # several may run at the same time
-    def start():
-        p = subprocess.Popen([program, 'serve', pack, '--ram', '1', '--ctx', '1024', '--port', str(port), '--dir', folder], stdout=subprocess.DEVNULL)
+    def start(*ctx):
+        p = subprocess.Popen([program, 'serve', pack, '--ram', '1', *ctx, '--port', str(port), '--dir', folder], stdout=subprocess.DEVNULL)
         for _ in range(100):
             try: urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=5).read(); return p
             except OSError: time.sleep(0.1)
@@ -18,15 +18,16 @@ def chat(pack, folder, port=20000 + os.getpid() % 10000):  # several may run at 
         e = [json.loads(l[6:]) for l in urllib.request.urlopen(q, timeout=60) if l.startswith(b'data: ')]
         if e[-1]['type'] != 'done': raise RuntimeError(str(e[-1]))
         return e
-    p = start()
+    p = start('--ctx', '1024')
     try:
         id = ''
         for i in range(12):
             e = say(id, (f'The password of room {i} is heron{i * 37}. ' if i < 3 else '') + ' '.join(f'w{(i * 91 + k * k) % 997}' for k in range(60))); id = e[0]['id']
-            if i == 8: p.kill(); p.wait(); p = start()
+            if i == 8: p.kill(); p.wait(); p = start('--ctx', '1024')
         e = say(id, 'What is the password of room 1?'); texts = [t for x in e if x['type'] == 'recalled' for t in x['texts']]
         if e[-1]['total'] <= e[-1]['used']: raise RuntimeError(f'nothing was dropped: {e[-1]}')
         if not any('heron37' in t for t in texts): raise RuntimeError(f'the passage was not found: {texts}')
+        p.kill(); p.wait(); p = start(); say('', 'Without a given length there must be room as well.')
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
