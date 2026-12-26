@@ -625,7 +625,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
         for (int i = 0; i < n;) {
             const int k = std::min(n - i, 4); float* o[4];
             for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;
-            group_any<4>(k, m, L, g, in + i, tile[i / 4], o); i += k;
+            group_any<4>(k, m, L, g, in + i, tile[0], o); i += k;  // formats that use the tile come with four inputs at most
         }
     }
 }
