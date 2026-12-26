@@ -34,5 +34,5 @@ used for tests only and are not part of the program.
 
 ## Unicode
 
-`engine/src/unicode_tables.h` is derived from the Unicode Character Database 15.1.0, Copyright © 1991-2023 Unicode, Inc.,
+`engine/src/unicode_tables.h` is derived from the Unicode Character Database 16.0.0, Copyright © 1991-2024 Unicode, Inc.,
 distributed under the Unicode License (https://www.unicode.org/license.txt).

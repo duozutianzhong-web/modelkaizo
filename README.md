@@ -145,7 +145,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |
 | `qwen4*`、`glm5`、`transformer`、`layers`、`open_model` | モデルごとの計算と共通部分 |
 | `block_memory`、`kv_store`、`recall` | 長い会話の記憶、入れ替え、記録からの検索 |
-| `decode`、`tokenizer` | 文章の生成と、文字とトークンの変換 |
+| `decode`、`tokenizer`、`unicode` | 文章の生成と、文字とトークンの変換 |
 | `chat`、`answer`、`chat_format`、`web_search`、`server`、`json` | 会話と順番待ち、作成中の返事、ネット検索、画面とのやり取り |
 | `web/index.html` | チャット画面 |
 | `engine/tests` | テスト |
