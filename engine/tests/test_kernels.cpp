@@ -56,6 +56,7 @@ int main() {
         if (ch.fmt == Fmt::K6) { QMat x = m; x.fmt = Fmt::T6; mats.push_back(x); }
         if (ch.fmt == Fmt::BF) { QMat x = m; x.fmt = Fmt::FF; ex.reset(qmat_bytes(Fmt::FF, nr, nc)); x.data = ex.p; for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++) x.data ? void(std::memcpy(ex.p + (size_t(g) * nc * 16 + c * 16 + r) * 4, &dec[size_t(r) * nc + c], 4)) : void(); } mats.push_back(x); }
         std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm();
+        std::vector<float> compact;
         for (auto* K : supported_kernels()) for (auto& mm : mats) {
             std::vector<int8_t> q(x.size()), qp(x.size()); std::vector<float> sc(x.size() / 32); std::vector<int32_t> su(x.size() / 16);
             std::vector<QInput> in(n);
@@ -76,6 +77,8 @@ int main() {
             std::vector<float> some(out.size()); double off = 0;  // the same down to the last bit, however many inputs are worked on together
             for (int k = 1; k < n; k++) { K->matmul(mm, &in[n - k], k, some.data(), 48, 0, 3); for (int i = 0; i < k * 48; i++) off += std::memcmp(&some[i], &out[(n - k) * 48 + i], 4) != 0; }
             if (off) check(false, (w + ", other batches").c_str(), K->name, off);
+            if (&mm == &mats[0]) compact = out;
+            else if (mm.fmt == expanded(ch.fmt)) check(!std::memcmp(compact.data(), out.data(), out.size() * 4), (w + " = compact").c_str(), K->name, 0);  // which of the two is in RAM depends on the budget
         }
     }
 

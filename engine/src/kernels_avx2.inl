@@ -235,43 +235,57 @@ struct Magnitudes {
     Magnitudes() { for (int i = 0; i < 768; i++) { t[i] = 0; for (int k = 0; k < 4; k++) { const int c = 8 + ((i < 256 ? kGridIQ3XXS[i] : kGridIQ3S[i - 256]) >> (3 * k) & 7); t[i] |= uint32_t(i < 256 ? kLut[LUT_IQ3XXS][c] / 2 : kLut[LUT_IQ3S][c]) << (8 * k); } } }
 };
 static const Magnitudes kMagnitudes;
-// The codebook entries of eight rows, whose numbers stand four apart. Plain loads: gather instructions are slow on many CPUs.
+// The codebook entries of eight rows, whose numbers stand four apart; 16-bit ones with rows 2 and 3 after 4 and 5. Plain loads: gather
+// instructions are slow on many CPUs.
 template <class E> static inline I entries(const uint32_t* T, const E* e) {
-    auto at = [&](int r) { return _mm256_castps_si256(_mm256_broadcast_ss((const float*)(T + e[4 * r]))); };
+    auto at = [&](int r) { return _mm256_castps_si256(_mm256_broadcast_ss((const float*)(T + e[4 * (sizeof(E) == 2 && r >= 2 && r < 6 ? r ^ 6 : r)]))); };
     const I a = _mm256_blend_epi32(at(0), at(1), 0x22), b = _mm256_blend_epi32(at(2), at(3), 0x88), c = _mm256_blend_epi32(at(4), at(5), 0x22), d = _mm256_blend_epi32(at(6), at(7), 0x88);
     return _mm256_blend_epi32(_mm256_blend_epi32(a, b, 0xCC), _mm256_blend_epi32(c, d, 0xCC), 0xF0);
+}
+// signs3() without a detour through memory: loading four words that were just stored one by one as a whole would have to wait.
+template <Fmt F> static inline I signs_of(const uint8_t* g, const GroupLayout& L, size_t c) {
+    if (F != Fmt::D3) return ld(g + L.extra + (F == Fmt::X3 ? c * 32 : (c >> 1) * 80 + (c & 1) * 32));
+    const uint8_t *p = g + L.extra + (c >> 1) * 56, *n = p + (c & 1) * 24; auto word = [](const uint8_t* at) { uint64_t v; std::memcpy(&v, at, 8); return v; };
+    const uint64_t w = (word(p + 48) >> (c & 1)) & 0x5555555555555555u, x = word(n) ^ word(n + 8) ^ word(n + 16) ^ w;
+    return _mm256_blend_epi32(ld(n), _mm256_set1_epi64x(int64_t(w | ((x ^ (x << 1)) & 0xAAAAAAAAAAAAAAAAu))), 0xC0);
+}
+// Half o of the rows of these signs. Byte k of a row: those of the k-th weights of its four entries, in the upper half of the byte, which is never 0.
+static inline I row_signs(I s, int o) {
+    const I halves = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7), up = _mm256_setr_epi32(4, 0, 4, 0, 4, 0, 4, 0), plane = _mm256_setr_epi8(0, 4, 8, 12, 0, 4, 8, 12, 1, 5, 9, 13, 1, 5, 9, 13, 2, 6, 10, 14, 2, 6, 10, 14, 3, 7, 11, 15, 3, 7, 11, 15);
+    s = _mm256_permutevar8x32_epi32(s, halves); return _mm256_or_si256(_mm256_sllv_epi32(_mm256_shuffle_epi8(o ? _mm256_permute2x128_si256(s, s, 0x11) : _mm256_permute2x128_si256(s, s, 0x00), plane), up), _mm256_set1_epi8(1));
+}
+// The numbers of the entries of a superblock of Y3, in the order entries() wants. All before the first is used: reading single numbers
+// out of vectors just stored is slow.
+static inline void numbers(const uint8_t* g, const GroupLayout& L, size_t s, uint16_t* to) {
+    const I byte = _mm256_setr_epi8(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3), bits = _mm256_set1_epi64x(int64_t(0x8040201008040201u)), one = _mm256_set1_epi8(1);
+    for (size_t c = s * 16; c < s * 16 + 16; c++) {
+        const uint64_t nine = ninth3(g, L, c);
+        for (int o = 0; o < 2; o++, to += 32) {
+            const I v = ld(g + c * 64 + o * 32), h = _mm256_min_epu8(_mm256_and_si256(_mm256_shuffle_epi8(_mm256_set1_epi32(int32_t(nine >> (32 * o))), byte), bits), one);
+            _mm256_store_si256((I*)to, _mm256_unpacklo_epi8(v, h)); _mm256_store_si256((I*)(to + 16), _mm256_unpackhi_epi8(v, h));
+        }
+    }
 }
 // X3, D3 and Y3 for few inputs, all sixteen rows, without a detour through another layout. The integer sums are those of n4().
 // Inside its caller the compiler runs out of registers, which costs a sixth of the speed.
 template <int M, Fmt F> NOINLINE static void book3(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     constexpr bool large = F == Fmt::Y3; const uint32_t* T = kMagnitudes.t + (large ? 256 : 0);
-    const I byte = _mm256_setr_epi8(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3), bits = _mm256_set1_epi64x(int64_t(0x8040201008040201u)), one = _mm256_set1_epi8(1);
-    // Byte k of a row: the signs of the k-th weights of its four entries, in the low half of the byte for even rows.
-    const I halves = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7), plane = _mm256_setr_epi8(0, 4, 8, 12, 0, 4, 8, 12, 1, 5, 9, 13, 1, 5, 9, 13, 2, 6, 10, 14, 2, 6, 10, 14, 3, 7, 11, 15, 3, 7, 11, 15);
     __m256 acc[M][2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
     Fetch f(g, L, nc / 32);
     for (int s = 0; s < nc / kSuper; s++) {
         __m256 sa[M][2]; EACH sa[i][0] = sa[i][1] = _mm256_setzero_ps();
+        alignas(32) uint16_t wide[1024]; if (large) numbers(g, L, size_t(s), wide);
         for (int b = s * 8; b < s * 8 + 8; b++) {
             f.to(b); I ia[M][2]; EACH ia[i][0] = ia[i][1] = _mm256_setzero_si256();
             for (int c = 2 * b; c < 2 * b + 2; c++) {
-                alignas(32) uint64_t sign[4]; signs3(F, g, L, c, sign); const I sign8 = _mm256_permutevar8x32_epi32(_mm256_load_si256((const I*)sign), halves); const uint8_t* e = g + size_t(c) * 64; alignas(32) uint16_t wide[64];
-                if (large) {
-                    const uint64_t nine = ninth3(g, L, c);
-                    for (int o = 0; o < 2; o++) {
-                        const I v = ld(e + o * 32), h = _mm256_min_epu8(_mm256_and_si256(_mm256_shuffle_epi8(_mm256_set1_epi32(int32_t(nine >> (32 * o))), byte), bits), one);
-                        const I x = _mm256_unpacklo_epi8(v, h), y = _mm256_unpackhi_epi8(v, h);
-                        _mm256_store_si256((I*)(wide + o * 32), _mm256_permute2x128_si256(x, y, 0x20)); _mm256_store_si256((I*)(wide + o * 32 + 16), _mm256_permute2x128_si256(x, y, 0x31));
-                    }
-                }
+                const I sign = signs_of<F>(g, L, size_t(c)); const uint8_t* e = g + size_t(c) * 64; const uint16_t* n16 = wide + (c & 15) * 64;
                 for (int o = 0; o < 2; o++) {
-                    const I signs = _mm256_shuffle_epi8(o ? _mm256_permute2x128_si256(sign8, sign8, 0x11) : _mm256_permute2x128_si256(sign8, sign8, 0x00), plane);
+                    const I signs = row_signs(sign, o);
 #ifndef MK_VNNI
                     I sum[M]; EACH sum[i] = _mm256_setzero_si256();
 #endif
                     for (int p = 0; p < 4; p++) {
-                        const I w = large ? entries(T, wide + o * 32 + p) : entries(T, e + o * 32 + p);
-                        const I bit = _mm256_set1_epi64x(int64_t(0x1010101001010101u) << p), n = _mm256_or_si256(_mm256_cmpeq_epi8(_mm256_and_si256(signs, bit), bit), one);  // -1 or 1
+                        const I w = large ? entries(T, n16 + o * 32 + p) : entries(T, e + o * 32 + p), n = _mm256_slli_epi16(signs, 3 - p);  // the top bit of a byte is the sign
 #ifdef MK_VNNI
                         EACH ia[i][o] = dp(ia[i][o], w, _mm256_sign_epi8(four(in[i].q + c * 16 + p * 4), n));
 #else
@@ -312,6 +326,10 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::T6: t6<M>(g, L, m.nc, in, out); break;
         case Fmt::X3: case Fmt::D3: case Fmt::Y3: case Fmt::X2: break;  // handled by the caller
     }
+}
+template <int M> static void group_any(int k, const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
+    if constexpr (M > 1) if (k < M) return group_any<M - 1>(k, m, L, g, in, out);
+    group<M>(m, L, g, in, out);
 }
 // Several inputs at once: the weights of a superblock are unpacked once and then applied to every input.
 struct Panel {
@@ -489,40 +507,31 @@ static void several(const QMat& m, const GroupLayout& L, const Shape& S, const u
     for (int i = 0; i < k; i++) HALF _mm256_storeu_ps(out + i * stride + o * 8, acc[i][o]);
 }
 #undef HALF
-// X3, D3 and Y3 to N4, eight rows at a time. Plain loads fetch the codebook entries: gather instructions are slow on many CPUs.
-static void expand(Fmt f, const uint8_t* src, int nc, uint8_t* dst) {
-    if (f == Fmt::X2) return expand_group(f, src, nc, dst);
+// X3, D3 and Y3 to N4.
+template <Fmt F> static void expand3(const uint8_t* src, int nc, uint8_t* dst) {
     static const struct Book { uint32_t t[768]; Book() { for (int i = 0; i < 768; i++) { t[i] = 0; for (int k = 0; k < 4; k++) t[i] |= uint32_t(((i < 256 ? kGridIQ3XXS[i] : kGridIQ3S[i - 256]) >> (3 * k)) & 7) << (8 * k); } } } book;
-    const bool large = f == Fmt::Y3; const uint32_t* T = book.t + (large ? 256 : 0); const auto A = group_layout(f, nc), B = group_layout(Fmt::N4, nc);
-    const I at = _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28), nib = _mm256_set1_epi32(15), low = _mm256_set1_epi32(0x01010101);
-    for (int c = 0; c < nc / 16; c++) {
-        _mm_prefetch((const char*)src + size_t(c) * 64 + 1024, _MM_HINT_T0);
-        uint64_t sign[4]; signs3(f, src, A, c, sign); const uint64_t nine = large ? ninth3(src, A, c) : 0;
-        for (int o = 0; o < 2; o++) {
-            alignas(32) uint16_t e[32];  // the entries
-            for (int k = 0; k < 2; k++) {
-                __m256i v = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(src + size_t(c) * 64 + o * 32 + k * 16)));
-                if (large) { const __m256i bit = _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, -32768); v = _mm256_or_si256(v, _mm256_slli_epi16(_mm256_srli_epi16(_mm256_cmpeq_epi16(_mm256_and_si256(_mm256_set1_epi16(int16_t(nine >> (o * 32 + k * 16))), bit), bit), 15), 8)); }
-                _mm256_store_si256((__m256i*)(e + 16 * k), v);
+    constexpr bool large = F == Fmt::Y3; const uint32_t* T = book.t + (large ? 256 : 0); const auto A = group_layout(F, nc), B = group_layout(Fmt::N4, nc); const I eight = _mm256_set1_epi8(8);
+    for (int s = 0; s < nc / kSuper; s++) {
+        alignas(32) uint16_t wide[1024]; if (large) numbers(src, A, size_t(s), wide);
+        for (int k = 0; k < 16; k++) {
+            const size_t c = size_t(s) * 16 + k; const uint8_t* e = src + c * 64; const I sign = signs_of<F>(src, A, c); _mm_prefetch((const char*)e + 1024, _MM_HINT_T0);
+            for (int o = 0; o < 2; o++) {
+                const I signs = row_signs(sign, o);
+                auto code = [&](int p) { return _mm256_or_si256(large ? entries(T, wide + k * 64 + o * 32 + p) : entries(T, e + o * 32 + p), _mm256_andnot_si256(_mm256_srli_epi16(signs, p + 1), eight)); };  // bit 3: positive
+                _mm256_storeu_si256((I*)(dst + c * 128 + o * 32), _mm256_or_si256(code(0), _mm256_slli_epi16(code(1), 4)));
+                _mm256_storeu_si256((I*)(dst + c * 128 + 64 + o * 32), _mm256_or_si256(code(2), _mm256_slli_epi16(code(3), 4)));
             }
-            // Byte k of a row: which of its four codes have a negative k-th weight.
-            I neg = _mm256_setzero_si256();
-            for (int k = 0; k < 4; k++) { const int32_t bits = int32_t(sign[k] >> (32 * o)); neg = _mm256_or_si256(neg, _mm256_sll_epi32(_mm256_and_si256(_mm256_srlv_epi32(_mm256_set1_epi32(bits), at), nib), _mm_cvtsi32_si128(8 * k))); }
-            I w[4];
-            for (int g = 0; g < 4; g++) {
-                const I v = _mm256_setr_epi32(T[e[g]], T[e[4 + g]], T[e[8 + g]], T[e[12 + g]], T[e[16 + g]], T[e[20 + g]], T[e[24 + g]], T[e[28 + g]]);
-                w[g] = _mm256_or_si256(v, _mm256_slli_epi32(_mm256_andnot_si256(_mm256_srl_epi32(neg, _mm_cvtsi32_si128(g)), low), 3));  // bit 3: positive
-            }
-            _mm256_storeu_si256((I*)(dst + size_t(c) * 128 + o * 32), _mm256_or_si256(w[0], _mm256_slli_epi32(w[1], 4)));
-            _mm256_storeu_si256((I*)(dst + size_t(c) * 128 + 64 + o * 32), _mm256_or_si256(w[2], _mm256_slli_epi32(w[3], 4)));
         }
     }
-    if (f == Fmt::X3) std::memcpy(dst + B.scales, src + A.scales, size_t(nc / kSuper) * 128);
+    if (F == Fmt::X3) std::memcpy(dst + B.scales, src + A.scales, size_t(nc / kSuper) * 128);
     else for (int b = 0; b < nc / 32; b++) {
         const __m128i both = _mm_loadu_si128((const __m128i*)(src + A.scales + size_t(b >> 1) * kRows)), v = _mm_and_si128(b & 1 ? _mm_srli_epi16(both, 4) : both, _mm_set1_epi8(15));
         _mm_storeu_si128((__m128i*)(dst + B.scales + size_t(b) * kRows), _mm_or_si128(_mm_add_epi8(v, v), _mm_set1_epi8(1)));
     }
     std::memcpy(dst + B.d, src + A.d, size_t(nc / kSuper) * 32);
+}
+static void expand(Fmt f, const uint8_t* src, int nc, uint8_t* dst) {
+    f == Fmt::X3 ? expand3<Fmt::X3>(src, nc, dst) : f == Fmt::D3 ? expand3<Fmt::D3>(src, nc, dst) : f == Fmt::Y3 ? expand3<Fmt::Y3>(src, nc, dst) : expand_group(f, src, nc, dst);
 }
 static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     QMat m = m0; auto L = group_layout(m.fmt, m.nc); const size_t src = L.stride;
@@ -532,7 +541,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
     if (n >= 3 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
     if (n >= 3 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     // Fewer inputs do not make up for the unpacking.
-    if (n >= (book ? 4 : 3) && m.fmt != Fmt::T6) {
+    if (n >= 5 && m.fmt != Fmt::T6) {
         const Shape S = shape(m); lines.set(L, m.nc / kSuper);
         for (int from = 0; from < n; from += kMost) {
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k);
@@ -543,7 +552,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
         }
         return;
     }
-    if (book && m0.fmt != Fmt::X2) {
+    if (book && n < 4 && m0.fmt != Fmt::X2) {
         const auto A = group_layout(m0.fmt, m0.nc);
         for (int gi = g0; gi < g1; gi++) for (int i = 0; i < n;) {
             const int k = std::min(n - i, 3); float* o[3]; for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;
@@ -555,10 +564,9 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
         const uint8_t* g = m0.data + src * gi;
         if (book) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
         for (int i = 0; i < n;) {
-            const int k = n - i >= 2 ? 2 : 1; float* o[2];
+            const int k = std::min(n - i, 4); float* o[4];
             for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;
-            if (k == 2) group<2>(m, L, g, in + i, o); else group<1>(m, L, g, in + i, o);
-            i += k;
+            group_any<4>(k, m, L, g, in + i, o); i += k;
         }
     }
 }
