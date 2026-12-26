@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "platform.h"
+#include "update.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -112,7 +113,8 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) return say(monitor.json(from));
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
         // A code is worth a secret, or the conversations from before there were any.
         if (post && r.path == "/api/enter") {
             const auto e = door.enter(Json::parse(r.body).str("code"), outside);
@@ -144,7 +146,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(who, r.path.substr(11), Json::parse(r.body).str("title")); return say(Json::object()); }
         if (post && r.path == "/api/answer-now") { chat.hurry(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
         if (post && r.path == "/api/stop") { chat.stop(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
-        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(who, q); return follow(a ? a->id : q.str("chat"), a); }
+        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = [&] { const auto l = update::question(); return chat.ask(who, q); }(); return follow(a ? a->id : q.str("chat"), a); }
         reply(w, 404, "text/plain", "not found");
     } catch (const std::exception& e) { reply(w, code_of(e), "application/json", error(e)); }
 }
@@ -166,8 +168,9 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     if (!bound || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
     const std::string address = "http://127.0.0.1:" + std::to_string(port); const auto url = [&] { return address + (door.own() ? "/#code=" + door.code(Door::Own) : ""); };  // each is good for one browser
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
-    std::fflush(stdout); if (guided) open_browser(url());
+    std::fflush(stdout); if (guided && !update::page_is_open()) open_browser(url());
     std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
+    update::serving(port, [&chat] { return chat.idle(); });
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);

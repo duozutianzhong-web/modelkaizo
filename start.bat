@@ -8,6 +8,8 @@ title modelkaizo
 pushd "%~dp0"
 set "sys=%SystemRoot%\System32"
 set "exe=%~dp0modelkaizo.exe"
+rem An update that was cut off, for example by a power failure, can leave the program under this name only.
+if not exist "%exe%" if exist "%~dp0updates\old-modelkaizo.exe" move "%~dp0updates\old-modelkaizo.exe" "%exe%" > nul
 if not exist "%exe%" if exist "%~dp0build\Release\modelkaizo.exe" set "exe=%~dp0build\Release\modelkaizo.exe"
 if not exist "%exe%" echo "%~dp0" | "%sys%\findstr.exe" /i /l /c:"AppData\Local\Temp" > nul && echo ZIPファイルの中から開いています。ZIPファイルを右クリックして「すべて展開」を選び、できたフォルダの start.bat を開いてください。&& pause && exit /b 1
 if not exist "%exe%" echo 本体の modelkaizo.exe がこのフォルダにありません。
