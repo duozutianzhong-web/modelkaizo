@@ -128,6 +128,7 @@ std::optional<Door::Entry> Door::enter(const std::string& code, bool relayed, in
     for (const Open& o : all) if (same(o.hash.data(), h.data(), h.size()) && !(relayed && o.kind != Old && is_own(o.secret))) hit = &o;
     const auto drop = [&](const Open& o) { wrong_.erase(o.hash); if (!o.file.empty()) return fs::remove(fs_path(o.file), ec); return std::erase_if(open_, [&](auto& x) { return x.hash == o.hash; }) > 0; };
     if (hit) { if (!drop(*hit)) return {}; return Entry{hit->kind, hit->secret}; }  // {}: another program was faster
+    if (relayed) return {};  // 100 random bits are not guessed, and nobody outside may end the codes of others
     std::map<Hash, int> left; for (const Open& o : all) if (const int n = wrong_[o.hash] + 1; n < kTries) left[o.hash] = n; else drop(o);
     wrong_ = std::move(left); return {};
 }
