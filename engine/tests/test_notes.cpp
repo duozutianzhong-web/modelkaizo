@@ -115,7 +115,9 @@ void many(const fs::path& d) {
     t = now_s(); f = one.search("合鍵はどこの缶？", {}); const double found = now_s() - t; check(titles(f) == "探し物" && found < 1, "found", titles(f)); one.search("会議の予算と計画の報告", {"meeting budget project", "設計 試験 開発"}); most = std::max(most, (double)rss_bytes());
     put(vault / "5" / fs_path("探し物.md"), "合鍵は赤い箱の中にある。\n"); t = now_s(); one.refresh(); f = one.search("合鍵はどこの箱？", {}); const double changed = now_s() - t; check(f.notes.size() == 1 && f.notes[0].excerpts[0].find("赤い箱") != std::string::npos, "one of them changed");
     uint64_t disk = 0; for (auto& e : fs::directory_iterator(d / "home2" / ".notes-index")) disk += e.file_size(); std::printf("     %d notes: read in %.1f s, a search %.0f ms, after a change %.0f ms, %.0f MB of RAM more, %.0f MB on the disk\n", n + 1, built, found * 1e3, changed * 1e3, (most - before) / 1e6, double(disk) / 1e6);
+#ifndef __SANITIZE_ADDRESS__  // which keeps what was given back
     check(most - before < 50e6, "within 50 MB of RAM");
+#endif
 }
 
 int main() {
