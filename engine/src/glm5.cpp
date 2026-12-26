@@ -6,7 +6,6 @@
 #include "state_file.h"
 
 namespace mk {
-namespace { constexpr uint64_t kMagic = 0x32474b4dull, kOlder = 0x31474b4dull; }
 
 void Glm5::check(const PackDir& d) {
     const auto I = [&](const char* k) { return d.i(k); }; const int64_t lat = I("attention.kv_lora_rank"), lin = I("kda.head_dim");
@@ -16,6 +15,7 @@ void Glm5::check(const PackDir& d) {
     if (!d.i("attention.indexer.kpool_select_tail", 1)) throw std::runtime_error("models whose attention leaves out the latest tokens are not supported");
 }
 Glm5::Glm5(const Options& o) : BlockModel(o) {
+    form_ = {0x33474b4dull, 0x32474b4dull, 0x31474b4dull};  // "MKG3", "MKG2", "MKG1"
     const auto& d = ws->dir; auto I = [&](const std::string& k) { return d.count(k); }; name = d.text("name").empty() ? "GLM-5.3" : d.text("name");
     dim_ = I("embedding_length"); layers_ = I("layers"); heads_ = I("attention.head_count"); lin_dim_ = I("kda.head_dim"); lat_ = I("attention.kv_lora_rank"); qr_ = I("attention.q_lora_rank");
     key_ = I("attention.key_length_mla"); value_ = I("attention.value_length_mla"); eps_ = (float)d.r("attention.layer_norm_rms_epsilon", 1e-5); ln_eps_ = (float)d.r("attention.layer_norm_epsilon", 1e-6);
@@ -309,7 +309,7 @@ bool Glm5::guess(State& base, int i, int token, Guess& g) {
 
 void Glm5::save(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Glm5State&>(base); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const size_t W = size_t(heads_) * lin_dim_; StateOut o(file, v); o.one(kMagic); o.one<uint64_t>(ws->mark()); o.one<uint32_t>((uint32_t)s.attn.size()); save_slots(o, s);
+    const size_t W = size_t(heads_) * lin_dim_; StateOut o(file, v); save_head(o, s); save_slots(o, s);
     for (auto& l : s.lin) { settle(l, 0, s.len()); o.floats(l.S[l.cur].as<float>(), W * lin_dim_); o.one(l.base); o.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(o, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) save_tail(o, s, l);
     o.one<uint8_t>(s.ready); if (s.ready) o.floats(s.h.as<float>(), dim_);
@@ -317,7 +317,7 @@ void Glm5::save(State& base, const std::string& file, const Vault& v) {
 }
 void Glm5::load(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_;
-    StateIn i(file, v, kMagic, ws->mark(), kOlder, ws->file().size()); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
+    StateIn i(file, v, form_.now, ws->mark(), form_.older, ws->file().size(), form_.unchecked); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
     for (auto& l : s.lin) { i.floats(l.S[0].as<float>(), W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(i, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);

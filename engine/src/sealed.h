@@ -1,6 +1,6 @@
 // What a conversation leaves on disk. Nobody reads it without the secret of the one it belongs to, nor changes it unnoticed, with one
-// exception: attention memory (Units) has no seals. What was changed there, or put back from before, becomes noise or older memory in
-// its place and can spoil an answer without a word; it cannot be made to say something chosen.
+// exception: attention memory (Units) has no seals. Damage there becomes noise, which its checksums tell (short_sum), but not if all of
+// it is put back as it was before: then older memory can spoil an answer without a word. It cannot be made to say something chosen.
 #pragma once
 #include <memory>
 #include <stdexcept>

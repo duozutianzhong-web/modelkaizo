@@ -39,7 +39,7 @@ public:
     Json list(const Secret& who) const;
     Json read(const Secret& who, const std::string& id) const { return read(room(who, id)); }
     // The conversations that contain all of the words: [{id}], and if one is in a message {at: its number, before, hit, after}.
-    Json search(const Secret& who, const std::string& words) const;
+    Json search(const Secret& who, const std::string& words, bool outside = false) const;
     void remove(const Secret& who, const std::string& id);
     void rename(const Secret& who, const std::string& id, const std::string& title);
     // What he wants the model to keep to in every conversation.
@@ -84,9 +84,14 @@ public:
     Json taken(const Secret& who, bool all, bool here) const;
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     const Activity& activity() const { return doing_; }
-    double clean_every = 86400;  // seconds
-    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own); }
+    double clean_every = places::day();
+    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
+    // What the model has read of the notes must not get into the words that it searches the web for. So from then on a conversation has
+    // {notes: "read"} and the web is closed to it, until allow() makes that "allowed". And notes stay on this PC: private_to_pc() tells
+    // whether a conversation has them, or may get them from the answer that is being written.
+    void allow(const Secret& who, const std::string& id);
+    bool private_to_pc(const Secret& who, const std::string& id) const;
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; };  // of: the one of several persons or things that this search is for
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
@@ -123,6 +128,7 @@ private:
     std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's
     void clean(bool alone);                            // removes what nothing needs any more, see places.h
     void daily() { if (!*claim_) { claim_.reset(); claim_ = std::make_unique<Claim>(dir_); } if (*claim_) clean(false); else cleaned_ = now_s(); }
+    std::vector<int> kinds() const;  // of beginnings: what can be switched on together, of WEB and NOTES
     std::string start_name(const std::vector<int>& known, const Room& kept) const;
     Room his_starts(const Owner& who) const { return {home(who), Vault(who.secret, ".start")}; }
     void clear_starts(const Room& kept, const std::string& rules);  // whoever holds queue_, or the working thread
@@ -147,12 +153,22 @@ private:
     std::string recall(const std::string& text, Json& shown);
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Emit& emit);  // insists: it has been told that it searched for this before
-    void learn_need();
+    // web, own: whether it may search the web and read notes; with the former, `read` is what it has read of notes before. guard: as {notes} above.
+    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; int numbered = 0; };  // shut: why not the web. numbered: the highest number of a source that is not in msgs
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
+    std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
+    void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
+    void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
+    // What the model remembers can have been damaged on disk. Then it reads the whole conversation, t, once more: who waits for an answer only waits longer.
+    // To be called where e is caught; throws it again if that has been done already for this answer, or cannot help.
+    void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    std::vector<int> beginning(int effort, const std::string& rules) const;
-    std::string opening(const std::tm& day) const;
+    enum : int { WEB = 1, NOTES = 2 };  // which functions it may call
+    static const std::vector<Function>& functions(int which);
+    std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
+    std::string opening(const std::tm& day, int which = WEB) const;
+    int wishes(const Json& options, const Owner& who) const;  // what the user has switched on, and what there is
     // Puts the empty conversation behind `known`, which must have been taken from beginning(). kept: where it lies; without rules in it, it is nobody's.
     void begin(const std::vector<int>& known, const Room& kept);
     void begin_known(std::vector<int>& t, const Owner& who, const std::string& rules);  // does so if the tokens t of an empty conversation begin like that, and leaves the rest of them
@@ -183,12 +199,14 @@ private:
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     TurnLog log_;
     int64_t logged_ = 0, before_ = 0, kept_ = 0;  // in tokens: the length in log_, where its latest turn begins, and up to where nothing has to be read again
+    bool again_ = false; std::string begun_;     // whether read_again() has been needed; where the beginning of the conversation was taken from
     int64_t chosen_ = 0; int unread_ = 0;         // State::choices() of the latest saved state; the last tokens in log_, which are read together with the next question
     int effort_ = -1;
-    int told_ = 0;              // the day on which the model was told how to search the web; 0: not at all
+    int told_ = 0;              // the day on which the model was told how to look things up; 0: not at all
+    int able_ = 0;              // where: WEB, NOTES
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none
     WebSearch web_;
-    std::unique_ptr<SearchNeed> need_;
+    std::unique_ptr<SearchNeed> need_, own_;
     double reading_ = 60;       // tokens read per second
     double seeing_ = 0;         // seconds that the pictures took in the latest run()
     int64_t seen_ = 0;          // how many there were
@@ -197,6 +215,7 @@ private:
     std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
     uint64_t eyes_mark_ = 0;                        // which file it is
     std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
+    std::vector<ChatWriter::Picture> read_;         // those of the pictures in st_, in the same order
     std::deque<Sight> sights_;                      // what the model is about to read of them: of the pictures in st_ that still have a `v`, in this order
     bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_

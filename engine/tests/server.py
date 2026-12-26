@@ -123,6 +123,9 @@ def starts(pack, d):  # what is read ahead for one person: each has a key of its
         say = lambda effort: (idle(s, 60), s.say(text='hi', search=True, effort=effort, max_tokens=12), idle(s, 60))[1].events[-1]['read_tokens']
         idle(s, 60); s.ask('POST', '/api/rules', {'text': 'kurz'}); first = [say(e) for e in ('off', 'low')]; h = home(d); a, b = (os.path.join(h, x) for x in os.listdir(h) if x.startswith('.start-')); s.end(); c = os.path.join(h, 'c'); os.rename(a, c); os.rename(b, a); os.rename(c, b); s.start()
         again = [say(e) for e in ('off', 'low')]; said = s.words(); check(all(os.path.basename(x) + '/state: cannot be decrypted' in said for x in (a, b)) and again == first, 'no two beginnings share a key, and one that cannot be opened is read again', [first, again, said])
+        s.end()
+        for x in (a, b): kv = os.path.join(x, 'memory.kv'); c = bytearray(open(kv, 'rb').read()); c[100::4096] = bytes(y ^ 1 if y else 0 for y in c[100::4096]); open(kv, 'wb').write(c)
+        s.start(); n = lambda: s.words().count('The conversation is read again'); then = [say(e) for e in ('off', 'low')], n() - said.count('The conversation is read again'); more = [say(e) for e in ('off', 'low')], n() - said.count('The conversation is read again'); check(then == more == (first, 2), 'a beginning whose memory is damaged is noticed, once, and read again', [first, then, more, s.words()])
 
 def owners(pack, d):  # people side by side: what is not theirs does not exist for them
     old = {'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes Geheimnis'}, {'role': 'assistant', 'text': 'alte Antwort', 'tokens': 2, 'seconds': 1}]}

@@ -79,7 +79,7 @@ dialog{border:0;padding:0;width:100dvw;height:100dvh;max-width:none;max-height:n
 .body,.wait{margin-top:8px}.bot details{margin:0 0 2px;font-size:15px;color:var(--soft)}summary{cursor:pointer;width:fit-content;padding:3px 0}.bot details>div{white-space:pre-wrap;padding:10px 14px;margin-top:4px;background:var(--side);border-radius:8px;max-height:24em;overflow:auto;line-height:1.7}
 .look ol{margin:6px 0 0;padding:0;list-style:none}.look li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;line-height:1.5;margin:0 0 9px}.look li a:not(.cite){color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.look li small{grid-column:2;font-size:13px}.look li .cite{align-self:start;margin-top:2px}.look p{margin:4px 0 6px}
 .from{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;font-size:14px;margin-top:14px;color:var(--soft)}.from a{text-decoration:none}.from a:hover{text-decoration:underline}
-.now{margin:8px 0 2px;font-size:14px;min-height:36px}.meta{font-size:13px;color:var(--soft);display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap;margin-top:12px}.meta button{font-size:13px;padding:2px 12px;min-height:32px;color:var(--ink)}.meta span{padding:0 4px}
+.now{margin:8px 0 2px;font-size:14px;min-height:36px}.meta{font-size:13px;color:var(--soft);display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap;margin-top:12px}.meta button{font-size:13px;padding:2px 12px;min-height:32px;color:var(--ink)}.meta span{padding:0 4px}.meta p{flex-basis:100%;margin:2px 4px 0;line-height:1.5}
 .err{color:var(--bad)}
 .wait{color:var(--soft);display:flex;align-items:center;gap:12px;height:1.8em}
 #older{display:flex;margin:0 auto 26px;font-size:14px}
@@ -99,7 +99,7 @@ dialog{border:0;padding:0;width:100dvw;height:100dvh;max-width:none;max-height:n
 #add{border:0;padding:0;width:44px;min-height:44px;color:var(--soft);flex:none}#add:hover{color:var(--ink)}#add~textarea{padding-left:0}
 #files{list-style:none;margin:0;padding:2px 4px 6px;display:flex;flex-wrap:wrap;gap:6px;max-height:30dvh;overflow:auto}#files li{display:flex;align-items:center;gap:8px;max-width:100%;border:1px solid var(--line);border-radius:7px;background:var(--bg);padding-left:11px;font-size:14px}
 #files span,.user summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#files img{width:34px;height:34px;object-fit:cover;border-radius:4px;margin-left:-7px}#files .gauge{width:60px;flex:none}#files small,.user summary small{color:var(--soft);font-size:12.5px;flex:none}#files button{border:0;padding:0;width:34px;min-height:34px;flex:none;font-size:18px;color:var(--soft)}#files button:hover{color:var(--bad)}
-#redo{margin:0;padding:2px 8px 6px;display:flex;align-items:center;gap:10px;font-size:14px;color:var(--soft)}#redo[hidden]{display:none}#redo button{font-size:14px;min-height:32px;padding:3px 10px}
+#redo,#guard{margin:0;padding:2px 8px 6px;display:flex;align-items:center;gap:10px;font-size:14px;color:var(--soft)}#redo[hidden],#guard[hidden]{display:none}#guard{padding-top:4px;line-height:1.5}#guard button{flex:none;margin-left:auto}#redo button,#guard button{font-size:14px;min-height:32px;padding:3px 10px}
 #filesay,#looksay{margin:0;padding:0 8px 6px;font-size:14px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#filesay.err{color:var(--bad)}
 .drop main::after{content:"ここに放すと添付します";position:absolute;inset:10px;z-index:2;display:grid;place-items:center;font-size:18px;font-weight:600;border:2px dashed var(--key);border-radius:12px;background:color-mix(in srgb,var(--bg) 88%,transparent);pointer-events:none}
 textarea{flex:1;min-width:0;border:0;background:none;resize:none;outline:0!important;max-height:38dvh;line-height:1.6;display:block;padding:8px}
@@ -134,11 +134,11 @@ textarea::placeholder{color:var(--soft);opacity:1}
  #log{padding:20px 16px 14px}.user{max-width:94%}#foot{padding:0 10px calc(10px + env(safe-area-inset-bottom))}#panel{left:10px;right:10px}#hello{margin-top:3vh}#hello h2{font-size:22px}#hello li button{grid-template-columns:1fr;gap:0;padding:9px 4px}
  #update{padding:10px 16px 12px}#update .changes{max-height:19dvh}
  #menu{position:relative}.news #menu::after{content:"";position:absolute;top:-3px;right:-3px;width:11px;height:11px;border-radius:50%;background:var(--key);border:2px solid var(--side)}
- #now,#hint{height:36px;padding:0 4px}#hint{line-height:36px}#now .gauge,.wait .gauge{width:60px}#go{width:88px}.row{flex-wrap:nowrap;gap:8px;margin-left:0}.row select{flex:1;min-width:0;max-width:160px}.switch{white-space:nowrap}
+ #now,#hint{height:36px;padding:0 4px}#hint{line-height:36px}#now .gauge,.wait .gauge{width:60px}#go{width:88px}.row{flex-wrap:nowrap;gap:8px;margin-left:0}.row select{flex:1;min-width:0;max-width:160px}.switch{white-space:nowrap}.row:has(#noteson:not([hidden])){flex-wrap:wrap}#noteson{order:1;flex-basis:100%}
 }
 @media(min-width:761px){#shade,#menu{display:none}}
 /* Fingers need larger targets, and iPhones zoom into fields with smaller letters. */
-@media(pointer:coarse){button,.btn,.row select,.switch,.meta button,#note button,.block button,.user button,#files button,#redo button,.menu button,#machine .btn{min-height:42px}#list .more{width:44px}#list li input{font-size:16px;min-height:42px}#files button{width:42px}.row select,.fields select,.fields input,#find,textarea{font-size:16px}#find{min-height:42px}#list .open{padding:10px 8px;font-size:15px}summary{padding:8px 0}.cite{padding:.3em .6em}.slide input{height:42px}.from{gap:0 14px}.from a{padding:7px 0}}
+@media(pointer:coarse){button,.btn,.row select,.switch,.meta button,#note button,.block button,.user button,#files button,#redo button,#guard button,.menu button,#machine .btn{min-height:42px}#list .more{width:44px}#list li input{font-size:16px;min-height:42px}#files button{width:42px}.row select,.fields select,.fields input,#find,textarea{font-size:16px}#find{min-height:42px}#list .open{padding:10px 8px;font-size:15px}summary{padding:8px 0}.cite{padding:.3em .6em}.slide input{height:42px}.from{gap:0 14px}.from a{padding:7px 0}}
 @media(prefers-reduced-motion:reduce){.gauge.any i{transform:none!important;width:100%;opacity:.5}}
 </style>
 </head>
@@ -173,7 +173,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="effortwhy"><h3>考える深さ</h3><p>答える前に考える量です。深いほど難しい問題に強くなりますが、書き始めるまでの時間も長くなります。</p></div>
       <div id="webwhy"><h3>ネット検索</h3><p>新しい事実が必要な質問のときだけ検索します。外に送るのは、モデルが作った検索の言葉と、詳しく読むページのアドレスだけです。送り先は外部の検索サービス(標準はParallel)です。</p></div>
       <div id="obsidian"><h3>Obsidian</h3><p id="vaultwhy">返事の下の「Obsidianに保存」で、返事をノートとして残せます。会話全体は、一覧の「…」から保存できます。</p>
-        <div class="fields"><label for="vault" id="vaultis">保管庫</label><select id="vault"></select><label for="vaultat" hidden>場所</label><input id="vaultat" hidden spellcheck="false" autocomplete="off"><label for="vaultto">保存先のフォルダ</label><input id="vaultto" maxlength="120" spellcheck="false" autocomplete="off"></div><p id="vaultsay" role="status" hidden></p></div>
+        <div class="fields"><label for="vault" id="vaultis">保管庫</label><select id="vault"></select><label for="vaultat" hidden>場所</label><input id="vaultat" hidden spellcheck="false" autocomplete="off"><label for="vaultto">保存先のフォルダ</label><input id="vaultto" maxlength="120" spellcheck="false" autocomplete="off"></div><p id="vaultsay" role="status" hidden></p><p id="readwhy" hidden>入力欄の「Obsidianのノートを使う」を入れると、先にノートを探して答えます。ノートはこのPCの中だけで読みます。予定や知り合いなど、自分のことらしい質問は、ネットでは調べません。調べたいときは、返事の下の「ネットで調べる」を押します。ノートを読んだ会話では、許可するまでネット検索を止めます。</p></div>
       <div id="keys"><h3>会話の鍵</h3><p>会話を開けるのは、この鍵のあるブラウザだけです。なくすと、だれにも開けません。</p>
         <div class="row"><button type="button" id="keysave">鍵を保存</button><button type="button" id="keyload">保存した鍵を使う</button><button type="button" id="keygive">別の端末で開く</button><button type="button" id="keyback" hidden>前の鍵に戻す</button></div>
         <p id="keysay" role="status" hidden></p><p>PCを動かしている人は、返事を書いている間、中身を読もうと思えば読めます。会話の大きさと時刻はいつも見えます。</p><p id="relaywhy" hidden>会話、ファイル、鍵は、このブラウザとPCの間で暗号化しています。途中の中継(Cloudflare)に見えるのは、時刻、大きさ、接続元だけです。ただし、この画面を届けるのも中継なので、中継を操作できる人が偽の画面にすり替えることまでは防げません。</p></div>
@@ -190,10 +190,12 @@ textarea::placeholder{color:var(--soft);opacity:1}
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
     <div id="hint"></div>
     <div id="box">
+      <p id="guard" hidden><span>ノートの内容が検索の言葉に混ざらないように、この会話ではネット検索を止めています。</span><button type="button">この会話で許可</button></p>
       <p id="redo" hidden>最後の質問を書き直しています。<button type="button">やめる</button></p><ul id="files" aria-label="添付したファイル" hidden></ul><p id="filesay" role="status" hidden></p><p id="looksay" hidden></p>
       <div class="write"><button id="add" type="button" aria-label="ファイルを添付" title="ファイルを添付"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.500l-8.300 8.300a5.300 5.300 0 0 1-7.500-7.500l8.600-8.600a3.500 3.500 0 0 1 5 5l-8.500 8.500a1.800 1.800 0 0 1-2.500-2.500l7.700-7.700" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/></svg></button><input id="pick" type="file" multiple hidden><input id="keyfile" type="file" accept=".txt,text/plain" hidden><textarea id="text" rows="1" placeholder="質問や頼みごとを入力" aria-label="質問や頼みごと" enterkeyhint="enter"></textarea><button id="go">送信</button></div>
       <div class="row">
         <label id="webon" class="switch" hidden><input id="web" type="checkbox" role="switch" checked>ネット検索</label>
+        <label id="noteson" class="switch" hidden><input id="usenotes" type="checkbox" role="switch">Obsidianのノートを使う</label>
         <select id="effort" aria-label="考える深さ"><option value="off">考えない</option><option value="low">軽く考える</option><option value="high">ふつうに考える</option><option value="xhigh">深く考える</option></select>
         <button id="set" type="button" aria-expanded="false" aria-controls="panel">設定</button>
       </div>
@@ -236,7 +238,7 @@ async function enter(code){history.replaceState(null,"",location.pathname);const
 
 // --- Settings
 for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
-for(const k of["web","pure","cites"]){const v=store.get(k),b=$(k),set=()=>{if(k=="cites")document.documentElement.classList.toggle("nocite",!b.checked)};if(v)b.checked=v=="on";set();b.onchange=()=>{store.set(k,b.checked?"on":"off");set()}}
+for(const k of["web","usenotes","pure","cites"]){const v=store.get(k),b=$(k),set=()=>{if(k=="cites")document.documentElement.classList.toggle("nocite",!b.checked)};if(v)b.checked=v=="on";set();b.onchange=()=>{store.set(k,b.checked?"on":"off");set()}}
 const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
 function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
 // The rules belong to the server, so that they hold on every device. known: what it has.
@@ -261,8 +263,8 @@ $("keygive").onclick=async()=>{const r=await post("/api/code",{}).catch(()=>null
 $("keyback").hidden=!others().length;$("keyback").onclick=()=>change(others()[0],true,"前の鍵の会話を開きました。もう一度「前の鍵に戻す」を押すと、元に戻ります。");
 
 // --- Markdown to DOM nodes. Text only ever enters through textContent, so model output cannot inject markup.
-let pages={};const http=u=>/^https?:\/\//.test(u),host=u=>{try{return new URL(u).hostname.replace(/^www\./,"")}catch{return""}};  // the numbered sources of this conversation
-const know=s=>{for(const x of s||[])if(http(x.url))pages[x.n]=x},link=(x,c,t)=>{const a=el("a",c,t);a.href=x.url;a.title=x.title;a.target="_blank";a.rel="noreferrer noopener";return a};
+let pages={};const http=u=>/^https?:\/\//.test(u),noted=x=>!!x.note&&x.url.startsWith("obsidian://open?"),place=x=>noted(x)?x.note.replace(/[^/]*$/,"").slice(0,-1)||"Obsidian":host(x.url),host=u=>{try{return new URL(u).hostname.replace(/^www\./,"")}catch{return""}};  // the numbered sources of this conversation
+const know=s=>{for(const x of s||[])if(http(x.url)||noted(x))pages[x.n]=x},link=(x,c,t)=>{const a=el("a",c,t);a.href=x.url;a.title=noted(x)?"Obsidianで開く: "+x.note.replace(/\.md$/i,""):x.title;if(!noted(x)){a.target="_blank";a.rel="noreferrer noopener"}return a};
 function inline(p,s){const re=/(`+)([\s\S]+?)\1|\*\*([\s\S]+?)\*\*|(?<![\w*])\*([^*\n]+)\*(?![\w*])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\[(\d{1,3}(?:\s*[,、]\s*\d{1,3})*)\]|(<br\s*\/?>)/g;let i=0,m;while(m=re.exec(s)){p.append(m[7]?s.slice(i,m.index).replace(/ $/,""):s.slice(i,m.index));if(m[1])p.append(el("code","",m[2]));else if(m[3]){const b=el("strong");inline(b,m[3]);p.append(b)}else if(m[4])p.append(el("em","",m[4]));else if(m[7]){const known=m[7].split(/[^\d]+/).filter(n=>pages[n]);if(!known.length)p.append((s[m.index-1]==" "?" ":"")+m[0]);for(const n of known){const a=link(pages[n],"cite",n);a.setAttribute("aria-label",`出典${n}: ${pages[n].title}`);p.append(a)}}else if(m[8])p.append(el("br"));else{const a=el("a","",m[5]);a.href=m[6];a.target="_blank";a.rel="noreferrer noopener";p.append(a)}i=re.lastIndex}p.append(s.slice(i))}
 const copy=(b,text,was)=>{const back=t=>{b.textContent=t;$("say").textContent=t;setTimeout(()=>b.textContent=was,1600)};navigator.clipboard?navigator.clipboard.writeText(text()).then(()=>back("コピーしました"),()=>back("コピーできません")):back("コピーできません")};
 function blocks(box,src){const L=src.split("\n");let i=0;const cells=r=>r.trim().replace(/^\||\|$/g,"").split("|").map(x=>x.trim());
@@ -305,12 +307,13 @@ $("down").onclick=toEnd;
 const near=new IntersectionObserver(l=>{for(const{isIntersecting:on,target:p}of l)if(on){near.unobserve(p);p.load()}},{root:log,rootMargin:"900px"});
 function enlarge(p){const d=el("dialog"),i=el("img");const w=p.naturalWidth,h=p.naturalHeight;i.src=p.src;i.alt=p.alt;if(Math.max(w/h,h/w)>2.5)i.style=h>w?"max-height:none":"max-width:none";d.setAttribute("aria-label",p.alt);d.append(i,button("閉じる",()=>d.close()));d.onclick=()=>d.close();d.onclose=()=>d.remove();document.body.append(d);d.showModal()}
 function question({text,files}){const e=el("article","msg user"),t=el("div","",text);e.setAttribute("aria-label","あなたの質問");const tall=files?.filter(f=>f.kind=="image").length>1?120:220;for(const f of files||[]){if(f.kind=="image"){const p=el("img"),b=button("",()=>p.src&&enlarge(p),"picture");p.alt=f.name;const shape=Math.min(3,Math.max(.5,f.width/f.height));p.style=`width:${Math.min(f.width,tall*shape)}px;aspect-ratio:${shape}`;p.load=async()=>{const v=f.view||await content(f);if(v?.startsWith("data:image/jpeg;base64,"))p.src=v};near.observe(p);b.title=f.name;b.setAttribute("aria-haspopup","dialog");b.append(p);e.append(b);continue}const d=el("details"),s=el("summary");s.append(el("span","",f.name),el("small","",about(f)));s.title=f.name;d.append(s);d.ontoggle=async()=>{if(d.lastChild!=s)return;const p=el("pre","","読み込んでいます");p.tabIndex=0;d.append(p);const t=await content(f);if(t==null)return d.open=false,p.remove();p.textContent=t.length>2e5?t.slice(0,2e5)+"\n(続きは省略)":t};e.append(d)}if(text)e.append(t);if(text.length>900||text.split("\n").length>18){e.classList.add("long");const b=button("すべて表示",()=>{b.textContent=e.classList.toggle("long")?"すべて表示":"短くする"});e.append(b)}return e}
-// What was looked up on the web
-function looked(e,m){const n=m.sources?.length;e.hidden=!(n||m.searches?.length||m.trouble);if(e.hidden)return;const o=el("ol");e.replaceChildren(el("summary","",n?`ネットで調べたページ(${n}件)`:"ネット検索"));for(const s of m.searches||[])e.append(el("p","","調べたこと: "+s));
- for(const x of m.sources||[])if(http(x.url)){const l=el("li");l.append(link(x,"cite",x.n),link(x,"",x.title),el("small","",host(x.url)+(x.date?"・"+x.date:"")));o.append(l)}e.append(o);if(m.trouble){e.append(el("p","err",m.trouble));if(!n){e.open=true;e.firstChild.textContent="ネット検索ができませんでした"}}}
+// What was looked up on the web and in the notes
+function looked(e,m){const all=(m.sources||[]).filter(x=>http(x.url)||noted(x)),n=all.length,k=all.filter(noted).length;e.hidden=!(n||m.searches?.length||m.trouble);if(e.hidden)return;const o=el("ol");e.replaceChildren(el("summary","",k?k<n?`調べたノート(${k}件)とページ(${n-k}件)`:`調べたノート(${n}件)`:n?`ネットで調べたページ(${n}件)`:m.searches?.every(s=>s.startsWith("ノート: "))&&!m.trouble?"Obsidianのノート":"ネット検索"));for(const s of m.searches||[])e.append(el("p","","調べたこと: "+s));
+ for(const x of all){const l=el("li");l.append(link(x,"cite",x.n),link(x,"",x.title),el("small","",place(x)+(x.date?"・"+x.date:"")));o.append(l)}e.append(o);if(m.trouble){e.append(el("p","err",m.trouble));if(!n){e.open=true;e.firstChild.textContent="ネット検索ができませんでした"}}}
 const unnumbered=t=>t.replace(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)| ?\[(\d{1,3}(?:\s*[,、]\s*\d{1,3})*)\](?!\()/g,(a,code,n)=>code||(n.split(/[^\d]+/).some(n=>pages[n])?"":a));  // what is copied while the numbers are hidden
+const short=t=>[...t].length>24?[...t].slice(0,23).join("")+"…":t;
 // The pages an answer refers to, by name: numbers alone say little, above all on a phone
-function named(body,text){const u=[...new Set([...text.replace(/```[\s\S]*?(```|$)|`[^`\n]*`/g,"").matchAll(/\[(\d{1,3}(?:\s*[,、]\s*\d{1,3})*)\]/g)].flatMap(m=>m[1].split(/[^\d]+/)))].filter(n=>pages[n]);if(!u.length)return;const f=el("div","from");f.append(el("span","","出典"));for(const n of u){const a=link(pages[n],"","");a.append(el("span","nth",n+" "),host(pages[n].url));f.append(a)}body.after(f)}
+function named(body,text){const u=[...new Set([...text.replace(/```[\s\S]*?(```|$)|`[^`\n]*`/g,"").matchAll(/\[(\d{1,3}(?:\s*[,、]\s*\d{1,3})*)\]/g)].flatMap(m=>m[1].split(/[^\d]+/)))].filter(n=>pages[n]);if(!u.length)return;const f=el("div","from");f.append(el("span","","出典"));for(const n of u){const a=link(pages[n],"","");a.append(el("span","nth",n+" "),noted(pages[n])?short(pages[n].title):host(pages[n].url));f.append(a)}body.after(f)}
 const long=m=>`${count(m.thoughts)}トークン・${lasts(m.thought_seconds)}`;
 function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("details","look"),d=el("details","think"),ds=el("summary"),t=el("div"),b=el("div","body"),f=el("div","meta"),n=button("考えるのをやめて答える",()=>{const w=n.textContent,on=o=>{n.disabled=o;n.textContent=o?"考えをまとめています":w};on(true);post("/api/answer-now",{chat}).then(r=>r.ok||on(false),()=>on(false))},"now"),head=()=>ds.textContent="考えた内容"+(m.thoughts?`(${long(m)}${m.hurried?"・途中で切り上げて回答":""})`:"");e.setAttribute("aria-label","返事");n.hidden=true;head();
  // Thoughts come into the page when someone looks at them, line by line, so that only the last line is laid out again.
@@ -318,7 +321,8 @@ function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("de
  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
   think(x){const seen=d.open||d.hidden;thought+=x;d.hidden=false;if(d.open)pour();return seen},ponders(on,s="考えるのをやめて答える"){if(!n.disabled)n.textContent=s;if(n.hidden==on)n.hidden=!on},anew(){t.textContent=thought="";last=null},body:b,foot:f,
   finish(last){n.remove();pour();head();if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>$("cites").checked?m.text:unnumbered(m.text),"コピー"));c.title="返事の全文をコピー";const o=button("Obsidianに保存",()=>keepAnswer(o,m));f.append(c,o)}
-   if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
+   if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last&&m.closed&&info.search)f.append(button("ネットで調べる",()=>send("",true,undefined,false,true),"again net"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"));
+   const read=m.closed>1?"「ネットで調べる」は、この質問だけを調べます。ノートを読んでからのやり取りは、検索にも答えにも使いません。":m.closed&&m.sources?.some(noted)?"「ネットで調べる」は、ノートを使わずに調べ、この返事と入れ替えます。":"";if(last&&read&&info.search)f.append(el("p","again",read))}};
  d.append(ds,t);e.append(r,k,d,n,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
 const example=[["文章","納期が3日遅れることをお詫びする、取引先へのメールを書いて"],["コード","フォルダの写真を撮影日ごとに分けるPythonのプログラムを書いて"],["調べもの","日経平均の直近の終値と、動いた理由を調べて"],["説明","円安になると家計はどう変わる？ 中学生にもわかるように教えて"]];
 function hello(){const h=el("section");h.id="hello";const u=el("ul");for(const[k,q]of example){const l=el("li"),b=button("",()=>{$("text").value=q;grow();$("text").focus()});b.append(el("span","",k),q);l.append(b);u.append(l)}
@@ -363,16 +367,17 @@ function rename(c){const o=at(c.id,".open"),i=el("input"),old=c.title||"";i.valu
 document.addEventListener("pointerdown",e=>{if(shut&&!e.target.closest(".menu,.more,#list input"))shut()});$("list").addEventListener("scroll",()=>{if($("list").querySelector(".menu"))shut()},{passive:true});
 // The conversation as a text file for elsewhere, without thoughts and searches.
 const spoken=(m,sources=m.sources||[])=>{const r=[m.role=="user"?"## 質問":"## 返事"];for(const f of m.files||[])r.push(`添付: ${f.name} (${about(f)})`);if(m.text)r.push(m.text.trim());if(m.stopped)r.push("(途中で停止)");
-  const s=sources.filter(x=>http(x.url));if(s.length)r.push("出典:",s.map(x=>`- [${x.n}] [${x.title.replace(/[[\]\\]/g,"\\$&").replace(/\s+/g," ")}](${x.url.replace(/[() <>]/g,c=>"%"+c.charCodeAt(0).toString(16))})`).join("\n"));return r};
+  const s=sources.filter(x=>http(x.url)||noted(x));if(s.length)r.push("出典:",s.map(x=>noted(x)?`- [${x.n}] [[${x.note.replace(/\.md$/i,"")}]]`:`- [${x.n}] [${x.title.replace(/[[\]\\]/g,"\\$&").replace(/\s+/g," ")}](${x.url.replace(/[() <>]/g,c=>"%"+c.charCodeAt(0).toString(16))})`).join("\n"));return r};
 const markdown=c=>["# "+(c.title||"無題"),new Date(c.updated).toLocaleString("ja",{dateStyle:"long",timeStyle:"short"}),...c.messages.flatMap(m=>spoken(m))].join("\n\n")+"\n";
 async function whole(c){const d=await get("/api/chats/"+c.id).catch(()=>null);if(!d)alert("保存できませんでした。少し待ってからもう一度お試しください。");else if(d.live)while(d.messages.at(-1)?.role=="assistant")d.messages.pop();return d}
 async function save(c){const d=await whole(c);if(!d)return;const a=el("a"),u=a.href=URL.createObjectURL(new Blob([markdown(d)],{type:"text/markdown"}));a.download=(d.title||"").replace(/[\\/:*?"<>|\x00-\x1f]/g," ").trim().replace(/^\.+|\.+$/g,"").slice(0,60)+".md";a.click();setTimeout(()=>URL.revokeObjectURL(u),6e4)}
 async function drop(c){if(!confirm(`「${c.title||"無題"}」を削除しますか？${c.id==writes.answering?"作成中の返事も止まります。":""}元に戻せません。`))return;const r=await api("/api/chats/"+c.id,{method:"DELETE"}).catch(()=>null);if(!r?.ok)alert("削除できませんでした。少し待ってからもう一度お試しください。");else if(chat==c.id)openChat("");list()}
 // Another conversation can be opened at any time: the answer in this one goes on being written.
+let guard="";const guarded=g=>{guard=g||"";$("guard").hidden=guard!="read"||!info.search||!$("web").checked};
 let turn=0,opening=false;async function openChat(id,quiet){const mine=++turn;let c={messages:[]};opening=true;
- while(id)try{c=await get("/api/chats/"+id);break}catch(e){if(mine!=turn)return;if(e.status&&!away(e)){c=null;break}leave();$("msgs").replaceChildren(el("p","wait","モデルにつながるのを待っています"));await pause(2000);if(mine!=turn)return}
+ let why="この会話は見つかりませんでした。";while(id)try{c=await get("/api/chats/"+id);break}catch(e){if(mine!=turn)return;if(e.status&&!away(e)){if(e.status==403)why=e.message;c=null;break}leave();$("msgs").replaceChildren(el("p","wait","モデルにつながるのを待っています"));await pause(2000);if(mine!=turn)return}
  if(mine!=turn)return;opening=false;leave();const m=c?.messages||[];chat=c?id:"";if(kept&&kept.chat!=chat)unwrite();if(!c?.live)awaited.delete(chat);if(c?.live)while(m.length&&m.at(-1).role!="user")m.pop();  // that part comes with the answer itself
- show(m,c?.live);if(!c&&!quiet)$("msgs").prepend(trouble("この会話は見つかりませんでした。"));ready.delete(chat);remember();
+ show(m,c?.live);if(!c&&!quiet)$("msgs").prepend(trouble(why));guarded(c?.notes);ready.delete(chat);remember();
  history.replaceState(null,"",chat?"#"+chat:location.pathname);nav(false);draw();if(!touch.matches&&document.activeElement!=$("find"))$("text").focus();if(c?.live)listen()}
 $("find").oninput=search;$("new").onclick=$("new2").onclick=()=>openChat("");
 function nav(on){if(on==document.body.classList.contains("nav"))return;document.body.classList.toggle("nav",on);$("main").inert=on;$("menu").setAttribute("aria-expanded",on);on?$("new").focus():$("menu").focus()}
@@ -385,10 +390,13 @@ async function vaults(){vaultsay();$("vault").hidden=$("vaultis").hidden=!atHome
  if(!atHome()){typedVault(true);$("vaultat").previousSibling.textContent="保管庫の名前";$("vaultat").placeholder="空なら、最後に開いた保管庫";$("vaultat").value=store.get("vault")||"";$("vaultto").value=store.get("vaultto")??"modelkaizo";return}
  const n=await get("/api/notes").catch(()=>null);if(!n)return vaultsay("読み込めませんでした。");const l=n.vaults,twice=v=>l.filter(x=>x.name==v.name).length>1;if(n.path&&!l.some(v=>v.path==n.path))l.push({name:n.vault,path:n.path});
  $("vault").replaceChildren(new Option("使わない",""),...l.map(v=>new Option(v.name+(twice(v)?` (${v.path})`:""),v.path)),new Option("別のフォルダを入力",other));$("vault").value=n.path;$("vaultto").value=n.folder;$("vaultat").placeholder="例: C:\\Users\\名前\\Documents\\ノート";$("vaultat").value="";typedVault(false);if(!l.length)vaultsay("Obsidianの保管庫が見つかりません。「別のフォルダを入力」で場所を指定できます。")}
+// Whether the notes may be looked into: only here, and only with the switch
+const readsNotes=()=>!!info.vault&&$("usenotes").checked,canRead=()=>$("noteson").hidden=$("readwhy").hidden=!info.vault;
+$("web").addEventListener("change",()=>guarded(guard));$("guard").lastChild.onclick=async()=>{const r=await post("/api/notes/allow",{chat}).catch(()=>null);r?.ok?guarded("allowed"):note(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。");$("text").focus()};
 const typedVault=on=>$("vaultat").hidden=$("vaultat").previousSibling.hidden=!on;
 async function chooseVault(){if(!atHome()){store.set("vault",$("vaultat").value.trim());return store.set("vaultto",$("vaultto").value.trim())}
  const path=$("vault").value==other?$("vaultat").value.trim():$("vault").value;if(!path&&$("vault").value==other)return;const r=await post("/api/notes",{path,folder:$("vaultto").value.trim()}).catch(()=>null);if(!r?.ok)return vaultsay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。");
- const n=await r.json();info.vault=n.vault;await vaults();vaultsay(n.vault?`「${n.vault}」${n.folder?`の「${n.folder}」フォルダ`:""}に保存します。`:"Obsidianは使いません。")}
+ const n=await r.json();info.vault=n.vault;canRead();await vaults();vaultsay(n.vault?`「${n.vault}」${n.folder?`の「${n.folder}」フォルダ`:""}に保存します。`:"Obsidianは使いません。")}
 $("vault").onchange=()=>{const o=$("vault").value==other;typedVault(o);vaultsay();o?$("vaultat").focus():chooseVault()};$("vaultat").onchange=$("vaultto").onchange=chooseVault;
 for(const k of["vaultat","vaultto"])$(k).onkeydown=e=>{if(e.key=="Enter"&&!e.isComposing){e.preventDefault();$(k).blur()}};
 function asNote(title,time,parts){const d=new Date(time);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return["---","title: "+JSON.stringify(title),"date: "+d.toISOString().slice(0,19),"tags:","  - modelkaizo","---","",parts.join("\n\n"),""].join("\n")}
@@ -409,7 +417,7 @@ async function keepAll(c){const d=await whole(c),t=d?.title||"無題";if(d)await
 // Models differ in whether they can think first, and in how finely that can be set.
 function thinking(k){const e=$("effort"),v=e.value;e.hidden=$("effortwhy").hidden=k=="none";if(k=="switch"){e.replaceChildren(new Option("考えない","off"),new Option("考えてから答える","high"));e.value=v=="off"?"off":"high"}}
 const gb=b=>(b/1e9).toFixed(1)+"GB",man=n=>n>=1e4?(n/1e4).toFixed(n%1e4?1:0)+"万":count(n),info={};
-function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;
+function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;canRead();guarded(guard);
  const m=$("machine"),t=el("div","top"),a=el("a","btn","負荷"),d=el("dl"),row=(k,v)=>d.append(el("dt","",k),el("dd","num",v));a.href="/monitor";a.target="monitor";a.title="CPU・メモリ・SSDの使われ方を見る";t.append(el("b","",info.model||""),a);
  if(info.ram)row("メモリ",gb(info.ram));if(info.speed)row("速さ",`毎秒${info.speed.toFixed(1)}トークン`);
  if(info.used!=null){row("会話",`${man(info.used)} / ${man(capacity)}トークン`);const g=el("span","gauge"),i=el("i");g.setAttribute("aria-hidden","true");i.style.width=Math.min(100,100*info.used/capacity)+"%";g.append(i);d.append(g);if(info.total>info.used)row("これまでの合計",`${man(info.total)}トークン`)}
@@ -460,9 +468,9 @@ let line=null,halting=false,wake=()=>{};const pause=ms=>new Promise(ok=>{const t
 const quit=()=>post("/api/stop",{chat}).then(r=>!away(r),()=>false),
  halt=async()=>{if(!busy)return;const l=line;halting=true;doing("止めています");if(!await quit()&&l==line)l?.drop()};
 const number=()=>Date.now()+"-"+Math.floor(Math.random()*1e4);
-function send(text,again,files,more){if(busy)return;turn++;opening=false;
+function send(text,again,files,more,net){if(busy)return;turn++;opening=false;
  // The number of a new conversation and the key are made here, so that a question whose reply got lost can be sent once more and still counts once.
- const ask={chat:chat||early.id||number(),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked,one_script:$("pure").checked}};early={};tab.set("sending",JSON.stringify(ask));put(ask)}
+ const ask={chat:chat||early.id||number(),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked,notes:readsNotes(),one_script:$("pure").checked,...net&&{web_now:true}}};early={};tab.set("sending",JSON.stringify(ask));put(ask)}
 function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?.length);$("hello")?.remove();chat=ask.chat;
  if(ask.again||ask.more){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop();if(asks){box.lastElementChild?.remove();msgs.pop()}}else for(const b of box.querySelectorAll(".again"))b.remove();
  if(asks){const q={role:"user",text:ask.text,files:ask.files};box.append(question(q));msgs.push(q)}listen(ask,ask.again&&asks,was)}
@@ -478,10 +486,11 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="waiting"){waited=true;waits(true);doing(e.preparing?"モデルの準備が終わるのを待っています":e.before>1?`前の${e.before}件の返事が終わるのを待っています`:"前の返事が終わるのを待っています")}
   else if(e.type=="begins"){waits(false);if(waited)since=Date.now();waited=false;doing("質問を読んでいます")}
   else if(e.type=="recalled"){m.recalled=e.texts;v.recalled();keep()}
-  else if(e.type=="search"){v.ponders(false);(m.searches??=[]).push(e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.page?"ページを読んでいます":"検索しています",e.page&&http(e.page)?host(e.page):e.goal);v.look();keep()}
+  else if(e.type=="search"){v.ponders(false);(m.searches??=[]).push((e.notes?"ノート: ":"")+e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.notes?e.page?"ノートを読んでいます":"ノートを探しています":e.page?"ページを読んでいます":"検索しています",e.page&&(e.notes||http(e.page))?e.notes?e.page:host(e.page):e.goal);v.look();keep()}
   else if(e.type=="search_waits"){v.ponders(e.seconds>0,"今ある情報で答える");e.seconds?doing("検索サービスが混み合っています",`あと${e.seconds}秒待って、もう一度検索します`):doing("もう一度検索しています")}
   else if(e.type=="search_failed"){v.ponders(false);m.trouble="検索できませんでした: "+e.message;doing("検索できませんでした","わかる範囲で答えます");v.look();keep()}
-  else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);doing(`${m.sources.length}件のページを読んでいます`);v.look();keep()}
+  else if(e.type=="guard")guarded(e.open?"":"read");
+  else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);const k=m.sources.filter(noted).length;doing(k?m.sources.some(x=>http(x.url))?"ノートとページを読んでいます":`${k}件のノートを読んでいます`:`${m.sources.length}件のページを読んでいます`);v.look();keep()}
   else if(e.type=="seeing")doing("画像を見ています",e.total>1?`${Math.min(e.total,Math.floor(e.done)+1)} / ${e.total}枚`:"",e.done/e.total);
   else if(e.type=="reading"){const t=Date.now()/1e3,pace=mark&&e.done>mark.done?(e.done-mark.done)/Math.max(t-mark.t,.1):reads();mark??={done:e.done,t};doing("読んでいます",`${count(e.done)} / ${count(e.total)}トークン・あと${span((e.total-e.done)/pace)}`,e.done/e.total)}
   else if(e.type=="think"||e.type=="text"){v.ponders(e.type=="think"&&!halting);if(e.type!=kind){kind=e.type;info.pace=""}m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");fresh=true}
@@ -495,7 +504,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   if(stop.signal.aborted||(left()&&!ask))return;if(fin)break;
   if(!left()&&tries)doing(halting?"止めています":"つなぎ直しています",tries>3?"つながりしだい、続きを表示します":"");await pause(Math.min(5000,300*2**tries++));if(stop.signal.aborted||(left()&&!ask))return}
  tab.set("sending","");if(left())return;ask=null;if(fin.type=="none")return opening||openChat(chat);paint();g.end();w.remove();const mine=turn;
- if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more,hurried:fin.hurried,thoughts:fin.thoughts,thought_seconds:fin.thought_seconds});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
+ if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more,closed:fin.closed,hurried:fin.hurried,thoughts:fin.thoughts,thought_seconds:fin.thought_seconds});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
  else if(fin.type=="error"){if(!m.text&&!m.think)v.e.remove();else named(v.body,m.text);box.append(fin.refused?trouble("エラー: "+fin.message,"質問を入力欄に戻す",back):trouble("エラー: "+fin.message,"もう一度答えてもらう",()=>send("",true)));$("say").textContent="エラー: "+fin.message}
  line=null;info.pace="";working(false);keep();awaited.delete(chat);remember();
  if(fin.type=="deleted"){await openChat("");$("say").textContent="この会話は削除されました"}
@@ -522,7 +531,7 @@ let watching=false;async function prepare(){looksay();if(watching)return;watchin
 let early={},had="",came=0,power;navigator.getBattery?.().then(b=>power=b,()=>{});
 async function ahead(){const files=attached.map(f=>f.id),t=$("text").value;if(coming()||had!=files.join()){had=coming()?"":files.join();came=Date.now()}
  if(!had||chat||Date.now()-came<2e3||Date.now()-came>6e5||(early.done>=1&&Date.now()-early.at<5e3)||power?.charging===false)return;
- const e=early;e.id??=number();e.at=Date.now();e.done=await post("/api/early",{chat:e.id,files,text:/[\u3000-\u9fff]/.test(t)||t.trim().length<8?"あ":"a",options:{effort:$("effort").value,search:$("web").checked}}).then(async r=>r.ok?(await r.json()).done:1,()=>1)}
+ const e=early;e.id??=number();e.at=Date.now();e.done=await post("/api/early",{chat:e.id,files,text:/[\u3000-\u9fff]/.test(t)||t.trim().length<8?"あ":"a",options:{effort:$("effort").value,search:$("web").checked,notes:readsNotes()}}).then(async r=>r.ok?(await r.json()).done:1,()=>1)}
 function looksay(){const l=attached.filter(f=>f.kind=="image"&&!f.stop),n=l.reduce((n,f)=>n+(f.seen||0),0),s=$("looksay"),e=!chat&&attached.length&&early.done;s.textContent=n&&n<l.length?`画像を準備中 ${Math.floor(100*n/l.length)}%。待たずに送れます。`:e>0&&e<1?`ファイルを先に読んでいます ${Math.floor(100*e)}%`:"";s.hidden=!s.textContent;if(e>0&&$("filesay").textContent[0]=="約")$("filesay").hidden=true}
 // The last question in other words: it goes into the input field, and the draft that was there is kept until it is sent.
 let kept=null;const fill=q=>{$("text").value=q.text;attached=[...q.files||[]];wrong=[];grow();chips()},redo=()=>{$("redo").hidden=!kept;tab.set("kept",kept?JSON.stringify({...kept,files:kept.files.filter(f=>!f.stop)}):"")};
