@@ -55,7 +55,7 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
     }
     if (!people) return;
     // An engine answers on a thread that never ends, so these are never deleted.
-    auto open = [&](const std::string& d) { auto* e = new ChatEngine(m, d, WebSearch("")); std::thread([e] { e->work(); }).detach(); return e; };
+    struct Open { ChatEngine e; std::thread t; Open(Model& m, const std::string& d) : e(m, d, WebSearch("")), t([this] { e.work(); }) {} ~Open() { e.end(); t.join(); } };
     auto ask = [&](ChatEngine& e, const Secret& who, const char* id, const std::string& text, Json files = Json::array()) {
         const auto a = e.ask(who, Json::object({{"chat", id}, {"new", true}, {"text", text}, {"files", files}, {"options", Json::object({{"temperature", 0}, {"max_tokens", 24}})}}));
         std::string last; a->follow([&](const std::string& l) { last = l; return true; }); e.remove(who, "9-9");  // which waits until all is stored
@@ -63,7 +63,7 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
     };
     const std::string home = one + "/" + owner_id(anna), at = home + "/1-1", word = "Zebrafink", rule = "Immer mit Umlauten", name = "Steuerbescheid.txt", content = "Kontostand 471123 Euro"; std::string text = "Mein Kennwort ist " + word + ". "; for (int i = 0; i < 150; i++) text += "w" + std::to_string(i * 37 % 997) + " ";
     std::vector<std::string> secrets = {word, rule, name, content, "messages", "assistant"}; for (auto& w : windows(m.tok.encode(text))) secrets.push_back(w);
-    ChatEngine& e = *open(one); e.set_rules(anna, rule); const Json f = e.add_file(anna, Json::object({{"name", name}, {"text", content}})); Json with = Json::array(); with.a.push_back(Json(f.str("id"))); e.add_file(anna, Json::object({{"name", name}, {"text", content}}));
+    Open first(m, one); ChatEngine& e = first.e; e.set_rules(anna, rule); const Json f = e.add_file(anna, Json::object({{"name", name}, {"text", content}})); Json with = Json::array(); with.a.push_back(Json(f.str("id"))); e.add_file(anna, Json::object({{"name", name}, {"text", content}}));
     ask(e, anna, "1-1", text, with); for (int i = 0; i < 4; i++) ask(e, anna, "1-1", text + std::to_string(i)); const Json said = e.read(anna, "1-1");
     make_plain(m, at, v, two + "/1-1"); put_bytes(two + "/.rules", rule); const int plain = found(two, secrets);
     check("nothing of a conversation can be read on disk", said.find("messages")->a.size() == 10 && plain == (int)secrets.size() && !found(one, secrets));  // the plain form shows that what is looked for would be found
@@ -81,10 +81,10 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
     {   // The program is stopped at every place where names change while a conversation is taken over.
         bool ok = true; const std::string mine = two + "/" + owner_id(anna); put_bytes(two + "/1-1/notes.md", "not ours"); fs::create_directories(fs_path(two + "/1-3")); put_bytes(two + "/1-3/chat.json", "{\"messages\":[]}");
         fs::create_directories(fs_path(mine + "/.new-1-1")); put_bytes(mine + "/.new-1-1/chat.json", "half");
-        ChatEngine& x = *open(two); ok &= !fs::exists(fs_path(mine + "/.new-1-1")) && x.plain() == 2 && x.list(anna).a.empty() && x.adopt(anna) == 2 && !x.plain() && x.rules(anna) == rule && x.read(anna, "1-1").dump() == said.dump() && x.read(anna, "1-3").find("messages")->a.empty() && bytes_of(fs_path(two + "/1-1/notes.md")) == "not ours" && x.adopt(bert) == 0;
+        Open second(m, two); ChatEngine& x = second.e; ok &= !fs::exists(fs_path(mine + "/.new-1-1")) && x.plain() == 2 && x.list(anna).a.empty() && x.adopt(anna) == 2 && !x.plain() && x.rules(anna) == rule && x.read(anna, "1-1").dump() == said.dump() && x.read(anna, "1-3").find("messages")->a.empty() && bytes_of(fs_path(two + "/1-1/notes.md")) == "not ours" && x.adopt(bert) == 0;
         check("plain conversations are taken over", ok && !found(two, secrets));
-        fs::copy(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1"), fs::copy_options::recursive); make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::remove_all(fs_path(mine + "/1-1")); auto& y = *new ChatEngine(m, two, WebSearch("")); ok &= y.read(anna, "1-1").dump() == said.dump() && !found(two, secrets);
-        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); auto& z = *new ChatEngine(m, two, WebSearch("")); ok &= z.read(anna, "1-1").dump() == said.dump() && !found(two, secrets); check("whenever that is stopped", ok);
+        fs::copy(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1"), fs::copy_options::recursive); make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::remove_all(fs_path(mine + "/1-1")); const ChatEngine y(m, two, WebSearch("")); ok &= y.read(anna, "1-1").dump() == said.dump() && !found(two, secrets);
+        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); const ChatEngine z(m, two, WebSearch("")); ok &= z.read(anna, "1-1").dump() == said.dump() && !found(two, secrets); check("whenever that is stopped", ok);
         const std::string a = ask(e, anna, "1-1", "Und weiter?"), b = ask(x, anna, "1-1", "Und weiter?"); auto read = [](const std::string& l) { return Json::parse(l.substr(6)).num("read_tokens"); };
         check("and go on as they would have", read(a) > 0 && read(a) == read(b) && e.read(anna, "1-1").find("messages")->a.back().str("text") == x.read(anna, "1-1").find("messages")->a.back().str("text"));
     }
