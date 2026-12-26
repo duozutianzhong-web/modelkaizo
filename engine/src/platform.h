@@ -87,6 +87,17 @@ struct Buffer {
 // its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
+// To be called first of all. Windows: text on the console is UTF-8, and the program keeps its full speed when its window is hidden.
+// While a Working exists, the PC does not go to sleep for lack of input, and other programs that want the processors get them first, so
+// that the PC stays usable.
+#ifdef _WIN32
+void start_program();
+struct Working { Working(); ~Working(); };
+#else
+inline void start_program() {}
+struct Working { Working() {} };
+#endif
+
 double now_s();
 uint64_t rss_bytes();
 uint64_t peak_rss_bytes();
@@ -94,7 +105,7 @@ uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
 int physical_cores();
 
-std::vector<std::string> utf8_args(int argc, char** argv);  // also prepares the console for UTF-8
+std::vector<std::string> utf8_args(int argc, char** argv);
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
 bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
 void open_browser(const std::string& url);                  // does nothing where there is no desktop

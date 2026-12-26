@@ -48,10 +48,10 @@ void report(Model& m, State* st, const char* what, int n, double s) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
+    start_program(); const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
     if (cmd == "pack") {
         if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN.gguf\nOf a model split as NAME-00001-of-00003.gguf one file is enough: the others are found next to it.");
-        double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
+        Working working; double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
         std::printf("done in %.0f s\n", now_s() - t); return 0;
     }
     const bool guided = cmd == "start"; if (guided) {  // the options of `serve`; the model is asked for and remembered
