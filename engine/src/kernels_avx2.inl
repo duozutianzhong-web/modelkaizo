@@ -228,6 +228,7 @@ template <int M> static void t6(const uint8_t* g, const GroupLayout& L, int nc, 
     EACH { _mm256_storeu_ps(out[i], acc[i][0]); _mm256_storeu_ps(out[i] + 8, acc[i][1]); }
 }
 
+static inline bool book_layout(Fmt f) { return f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3; }
 // The magnitudes of the codebook entries, one byte per weight; the small codebook's are halved, so that four products with an input
 // fit into 16 bits.
 struct Magnitudes {
@@ -266,6 +267,11 @@ static inline void numbers(const uint8_t* g, const GroupLayout& L, size_t s, uin
         }
     }
 }
+template <Fmt F> static inline void scales3(const uint8_t* g, const GroupLayout& L, size_t b, __m256* sc) {  // of the inputs 32b..32b+31
+    if (F == Fmt::X3) { sc[0] = i8f(g + L.scales + b * kRows); sc[1] = i8f(g + L.scales + b * kRows + 8); return; }
+    const __m128i both = _mm_loadu_si128((const __m128i*)(g + L.scales + (b >> 1) * kRows)), v = _mm_and_si128(b & 1 ? _mm_srli_epi16(both, 4) : both, _mm_set1_epi8(15)), odd = _mm_or_si128(_mm_add_epi8(v, v), _mm_set1_epi8(1));
+    sc[0] = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(odd)); sc[1] = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(odd, 8)));
+}
 // X3, D3 and Y3 for few inputs, all sixteen rows, without a detour through another layout. The integer sums are those of n4().
 // Inside its caller the compiler runs out of registers, which costs a sixth of the speed.
 template <int M, Fmt F> NOINLINE static void book3(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
@@ -297,20 +303,12 @@ template <int M, Fmt F> NOINLINE static void book3(const uint8_t* g, const Group
 #endif
                 }
             }
-            __m256 sc[2];
-            if (F == Fmt::X3) { sc[0] = i8f(g + L.scales + size_t(b) * kRows); sc[1] = i8f(g + L.scales + size_t(b) * kRows + 8); }
-            else {
-                const __m128i both = _mm_loadu_si128((const __m128i*)(g + L.scales + size_t(b >> 1) * kRows)), v = _mm_and_si128(b & 1 ? _mm_srli_epi16(both, 4) : both, _mm_set1_epi8(15)), odd = _mm_or_si128(_mm_add_epi8(v, v), _mm_set1_epi8(1));
-                sc[0] = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(odd)); sc[1] = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(odd, 8)));
-            }
+            __m256 sc[2]; scales3<F>(g, L, size_t(b), sc);
             EACH for (int o = 0; o < 2; o++) sa[i][o] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(large ? ia[i][o] : _mm256_add_epi32(ia[i][o], ia[i][o])), _mm256_mul_ps(sc[o], _mm256_set1_ps(in[i].scale[b])), sa[i][o]);
         }
         for (int o = 0; o < 2; o++) { const __m256 d = _mm256_mul_ps(half8(g + L.d + size_t(s) * 32 + o * 16), _mm256_set1_ps(kLutUnit[large ? LUT_IQ3S : LUT_IQ3XXS])); EACH acc[i][o] = _mm256_fmadd_ps(sa[i][o], d, acc[i][o]); }
     }
     EACH { _mm256_storeu_ps(out[i], acc[i][0]); _mm256_storeu_ps(out[i] + 8, acc[i][1]); }
-}
-template <int M> static void book3_any(Fmt f, const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
-    f == Fmt::X3 ? book3<M, Fmt::X3>(g, L, nc, in, out) : f == Fmt::D3 ? book3<M, Fmt::D3>(g, L, nc, in, out) : book3<M, Fmt::Y3>(g, L, nc, in, out);
 }
 
 template <int M> static void group(const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
@@ -324,7 +322,10 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::BF: bf<M>(g, L, m.nc, in, out); break;
         case Fmt::FF: ff<M>(g, L, m.nc, in, out); break;
         case Fmt::T6: t6<M>(g, L, m.nc, in, out); break;
-        case Fmt::X3: case Fmt::D3: case Fmt::Y3: case Fmt::X2: break;  // handled by the caller
+        case Fmt::X3: book3<M, Fmt::X3>(g, L, m.nc, in, out); break;
+        case Fmt::D3: book3<M, Fmt::D3>(g, L, m.nc, in, out); break;
+        case Fmt::Y3: book3<M, Fmt::Y3>(g, L, m.nc, in, out); break;
+        case Fmt::X2: break;  // expanded by the caller
     }
 }
 template <int M> static void group_any(int k, const QMat& m, const GroupLayout& L, const uint8_t* g, const QInput* in, float* const* out) {
@@ -344,6 +345,8 @@ static Shape shape(const QMat& m) {
         case Fmt::K5: return {8, 0, 4, true};
         case Fmt::K6: return {4, 32, 2, false};
         case Fmt::K2: return {4, 0, 4, true};
+        case Fmt::X3: case Fmt::D3: return {8, 31, 2, false, 2};
+        case Fmt::Y3: return {8, 15, 4, false};
 #ifdef MK_VNNI
         case Fmt::N4: return {8, 128, 1, false};
         case Fmt::S4: return {4, 128, 1, false};
@@ -358,7 +361,23 @@ static Shape shape(const QMat& m) {
 #endif
     }
 }
+// Straight from the codebook: writing another layout first would cost more than the products of a few inputs.
+template <Fmt F> NOINLINE static void unpack3(const GroupLayout& L, const uint8_t* g, size_t s, int shift, Panel& P) {
+    constexpr bool large = F == Fmt::Y3; const uint32_t* T = kMagnitudes.t + (large ? 256 : 0); const I add = _mm256_set1_epi8(char(shift));
+    alignas(32) uint16_t wide[1024]; if (large) numbers(g, L, s, wide);
+    for (int c = 0; c < 16; c++) {
+        const I sign = signs_of<F>(g, L, s * 16 + c); const uint8_t* e = g + (s * 16 + c) * 64;
+        for (int o = 0; o < 2; o++) {
+            const I signs = row_signs(sign, o);
+            for (int p = 0; p < 4; p++) P.w[c * 4 + p][o] = _mm256_add_epi8(_mm256_sign_epi8(large ? entries(T, wide + c * 64 + o * 32 + p) : entries(T, e + o * 32 + p), _mm256_slli_epi16(signs, 3 - p)), add);
+        }
+    }
+    for (int b = 0; b < 8; b++) scales3<F>(g, L, s * 8 + b, P.scale[b]);
+}
 static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g, int s, const Shape& S, Panel& P) {
+    if (m.fmt == Fmt::X3) return unpack3<Fmt::X3>(L, g, size_t(s), S.shift, P);
+    if (m.fmt == Fmt::D3) return unpack3<Fmt::D3>(L, g, size_t(s), S.shift, P);
+    if (m.fmt == Fmt::Y3) return unpack3<Fmt::Y3>(L, g, size_t(s), S.shift, P);
     const int shift = std::max(S.shift, 0); const I nib = _mm256_set1_epi8(15); const int runs = m.fmt == Fmt::K5 || m.fmt == Fmt::N4 || m.fmt == Fmt::B8 ? 8 : 16; const size_t first = size_t(s) * runs;
     for (int o = 0; o < 2; o++) {
         switch (m.fmt) {
@@ -490,7 +509,7 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
 }
 static void several(const QMat& m, const GroupLayout& L, const Shape& S, const uint8_t* g, int k, float* out, size_t stride, bool fetch) {
     __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; const int steps = (k + kTile - 1) / kTile * (64 / S.share);
-    const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] * float(S.by) : 1.0f;
+    const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || book_layout(m.fmt) ? kLutUnit[m.lut] * float(S.by) : 1.0f;
     for (int i = 0; i < k; i++) HALF acc[i][o] = _mm256_setzero_ps();
     for (int s = 0; s < m.nc / kSuper; s++) {
         Ahead f(lines, g, s, steps); if (!fetch) f.end = f.next;
@@ -534,35 +553,26 @@ static void expand(Fmt f, const uint8_t* src, int nc, uint8_t* dst) {
     f == Fmt::X3 ? expand3<Fmt::X3>(src, nc, dst) : f == Fmt::D3 ? expand3<Fmt::D3>(src, nc, dst) : f == Fmt::Y3 ? expand3<Fmt::Y3>(src, nc, dst) : expand_group(f, src, nc, dst);
 }
 static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
-    QMat m = m0; auto L = group_layout(m.fmt, m.nc); const size_t src = L.stride;
+    QMat m = m0; auto L = group_layout(m.fmt, m.nc); const size_t src = L.stride; const bool book = book_layout(m.fmt), wide = m.fmt == Fmt::X2;
     static thread_local Buffer tmp;
-    m.fmt = expanded(m0.fmt); const bool book = m.fmt != m0.fmt;
-    if (book) { L = group_layout(m.fmt, m.nc); if (tmp.n < L.stride) tmp.reset(L.stride); }
+    if (wide) { m.fmt = expanded(m.fmt); L = group_layout(m.fmt, m.nc); if (tmp.n < L.stride) tmp.reset(L.stride); }
     if (n >= 3 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
     if (n >= 3 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     // Fewer inputs do not make up for the unpacking.
-    if (n >= 5 && m.fmt != Fmt::T6) {
+    if (n >= (book ? 4 : 5) && m.fmt != Fmt::T6) {
         const Shape S = shape(m); lines.set(L, m.nc / kSuper);
         for (int from = 0; from < n; from += kMost) {
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k);
             for (int gi = g0; gi < g1; gi++) {
-                const uint8_t* g = m0.data + src * gi; if (book) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
-                several(m, L, S, g, k, out + from * stride + size_t(gi - g0) * kRows, stride, !book);
+                const uint8_t* g = m0.data + src * gi; if (wide) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
+                several(m, L, S, g, k, out + from * stride + size_t(gi - g0) * kRows, stride, !wide);
             }
-        }
-        return;
-    }
-    if (book && n < 4 && m0.fmt != Fmt::X2) {
-        const auto A = group_layout(m0.fmt, m0.nc);
-        for (int gi = g0; gi < g1; gi++) for (int i = 0; i < n;) {
-            const int k = std::min(n - i, 3); float* o[3]; for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;
-            const uint8_t* g = m0.data + src * gi; k == 3 ? book3_any<3>(m0.fmt, g, A, m0.nc, in + i, o) : k == 2 ? book3_any<2>(m0.fmt, g, A, m0.nc, in + i, o) : book3_any<1>(m0.fmt, g, A, m0.nc, in + i, o); i += k;
         }
         return;
     }
     for (int gi = g0; gi < g1; gi++) {
         const uint8_t* g = m0.data + src * gi;
-        if (book) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
+        if (wide) { expand(m0.fmt, g, m.nc, tmp.p); g = tmp.p; }
         for (int i = 0; i < n;) {
             const int k = std::min(n - i, 4); float* o[4];
             for (int j = 0; j < k; j++) o[j] = out + (i + j) * stride + size_t(gi - g0) * kRows;

@@ -36,11 +36,6 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) 
     }
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) { kept += align_up(v.n * 4, kPage); all += align_up(v.n * 4, kPage); }
 
-    // Compact experts take longer to compute, expanded ones leave more to be read, which counts the more the smaller the cache is.
-    compact_ = compact_below_ >= 1; uint64_t experts = 0; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) experts += loaded_bytes(l) * per_layer_;
-    const uint64_t larger = least_cache(layers, lend); compact_ = compact_below_ > 0; const uint64_t smaller = least_cache(layers, lend);
-    compact_ = compact_below_ >= 1 || (compact_ && double(ram - std::min(ram, all)) < std::max(compact_below_ * double(experts), double(larger))); const uint64_t least = compact_ ? smaller : larger;
-
     // Matrices come before experts: each of their bytes is needed on every pass. The streamed layers are spread evenly over the model.
     uint64_t slot = 0; const auto stream = [&](int count) {  // returns the RAM it takes
         stream_.clear(); slot = 0; uint64_t need = kept;
@@ -50,7 +45,12 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) 
         }
         return need + slot * kPlaces;
     };
-    need_ = {std::min(stream(main), all) + (least ? smaller : lend), all + (least ? std::max(experts, larger) : lend)}; stream_.clear(); slot = 0; if (!least) ram -= std::min(ram, lend);
+    // Compact experts take longer to compute, expanded ones leave more to be read, which counts the more the smaller the cache is. In
+    // sizes that differ they can need more slots at least: then the smallest budgets take them expanded.
+    const uint64_t floor = std::min(stream(main), all), room = ram - std::min(ram, all); compact_ = compact_below_ > 0; const uint64_t compact = least_cache(layers, lend);
+    compact_ = compact_below_ >= 1; const uint64_t large = least_cache(layers, lend); uint64_t experts = 0; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) if (dir.experts[l].part[0].nc) experts += loaded_bytes(l) * per_layer_;
+    compact_ = compact_ || (compact_below_ > 0 && ram >= floor + compact && (double(room) < compact_below_ * double(experts) || ram < floor + large)); const uint64_t least = compact_ ? compact : large;
+    need_ = {floor + (least ? std::min(compact, large) : lend), all + (least ? std::max(experts, large) : lend)}; stream_.clear(); slot = 0; if (!least) ram -= std::min(ram, lend);
     const uint64_t most = ram > least ? ram - least : 0;
     for (int k = 0; all > most; k += kPlaces) {
         const int count = std::min(k + kPlaces, main); const uint64_t need = stream(count);  // as many for each buffer, so that reading ahead never waits at the turn
