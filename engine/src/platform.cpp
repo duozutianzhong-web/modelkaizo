@@ -61,50 +61,61 @@ static std::string narrow(const std::wstring& w) {
     WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), (int)s.size(), nullptr, nullptr);
     return s;
 }
-static void* open_win(const std::string& p, DWORD access, DWORD disp, DWORD flags) {
-    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, flags, nullptr);
+// Always overlapped: on any other handle, reads and writes wait for each other, whichever threads they come from.
+static void* open_win(const std::string& p, DWORD access, DWORD disp, bool direct) {
+    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
     return h == INVALID_HANDLE_VALUE ? nullptr : h;
 }
 void File::open(const std::string& path, bool direct) {
     close(); path_ = path; direct_ = direct;
-    if (direct) h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING);
-    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL); }
+    if (direct) h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, true);
+    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, false); }
     if (!h_) fail("cannot open", path);
 }
 void File::create(const std::string& path) {
     close(); path_ = path; direct_ = false;
-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, false);
     if (!h_) fail("cannot create", path);
 }
-void File::open_rw(const std::string& path) {
-    close(); path_ = path; direct_ = false;
-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+void File::open_rw(const std::string& path, bool direct) {
+    close(); path_ = path; direct_ = direct;
+    if (direct) h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, true);
+    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, false); }
     if (!h_) fail("cannot open", path);
 }
-void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; }
+void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; port_ = nullptr; }
 bool File::is_open() const { return h_ != nullptr; }
 uint64_t File::size() const { LARGE_INTEGER s; if (!GetFileSizeEx(h_, &s)) fail("size", path_); return s.QuadPart; }
-void File::read_at(void* dst, size_t n, uint64_t off) const {
-    auto* d = static_cast<char*>(dst);
-    while (n) {
-        OVERLAPPED o{}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32);
-        DWORD want = (DWORD)std::min<size_t>(n, 1u << 30), got = 0;
-        if (!ReadFile(h_, d, want, &got, &o) || !got) {
-            if (direct_ && GetLastError() == ERROR_HANDLE_EOF) return;
-            fail("read", path_);
-        }
-        if (direct_ && off + got >= size()) return;
-        d += got; off += got; n -= got;
+static void place(OVERLAPPED& o, uint64_t off) { o = {}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32); }
+// Reads or writes and waits for the end.
+static bool transfer(HANDLE f, bool write, void* p, size_t n, uint64_t off, DWORD& got) {
+    struct Event { HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~Event() { CloseHandle(h); } }; static thread_local Event e;
+    OVERLAPPED o; place(o, off); o.hEvent = reinterpret_cast<HANDLE>(reinterpret_cast<uintptr_t>(e.h) | 1);  // the lowest bit: a completion port is not told
+    const DWORD want = (DWORD)std::min<size_t>(n, 1u << 30); got = 0;
+    if (!(write ? WriteFile(f, p, want, nullptr, &o) : ReadFile(f, p, want, nullptr, &o)) && GetLastError() != ERROR_IO_PENDING) return false;
+    return GetOverlappedResult(f, &o, &got, TRUE);
+}
+size_t File::load(void* dst, size_t n, uint64_t off) const {
+    for (size_t done = 0;;) {
+        DWORD got; if (!transfer(h_, false, static_cast<char*>(dst) + done, n - done, off + done, got)) { if (GetLastError() == ERROR_HANDLE_EOF) return done; fail("read", path_); }
+        done += got; if (done == n || !got || (direct_ && got % kPage)) return done;
     }
 }
+void File::read_at(void* dst, size_t n, uint64_t off) const {
+    const auto end = [&] { throw std::runtime_error("unexpected end of file: " + path_); };
+    if (direct_ && (off | n | reinterpret_cast<uintptr_t>(dst)) % kPage) {  // by way of whole pages
+        const uint64_t a = off / kPage * kPage; const size_t want = size_t(off - a) + n; Buffer b(align_up(want, kPage));
+        if (load(b.p, b.n, a) < want) end();
+        std::memcpy(dst, b.p + (off - a), n);
+    } else if (load(dst, n, off) < n && !direct_) end();  // an aligned direct read may legitimately run past the last byte of the file
+}
+bool File::begin_read(void* dst, size_t n, uint64_t off, void* port, void* overlapped) const {
+    if (port_ != port) { if (!CreateIoCompletionPort(h_, port, 0, 0)) return false; port_ = port; }
+    auto* o = new (overlapped) OVERLAPPED; place(*o, off); return ReadFile(h_, dst, (DWORD)n, nullptr, o) || GetLastError() == ERROR_IO_PENDING;
+}
 void File::write_at(const void* src, size_t n, uint64_t off) {
-    auto* s = static_cast<const char*>(src);
-    while (n) {
-        OVERLAPPED o{}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32);
-        DWORD want = (DWORD)std::min<size_t>(n, 1u << 30), got = 0;
-        if (!WriteFile(h_, s, want, &got, &o)) fail("write", path_);
-        s += got; off += got; n -= got;
-    }
+    if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
+    for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
 }
 bool File::sync() { return FlushFileBuffers(h_); }
 void* big_alloc(size_t n) {
@@ -146,7 +157,7 @@ void File::create(const std::string& path) {
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd_ < 0) fail("cannot create", path);
 }
-void File::open_rw(const std::string& path) {
+void File::open_rw(const std::string& path, bool) {
     close(); path_ = path; direct_ = false;
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd_ < 0) fail("cannot open", path);
