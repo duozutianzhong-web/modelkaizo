@@ -1,7 +1,7 @@
 # Updates: update.py TRIAL [CASE...], with the program that `modelkaizo_trial` makes: it says it is whatever version stands in its file, and
 # takes others from the small server here, which plays the place where releases lie. The power fails after every single step once.
 import hashlib, http.client, http.server, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, zipfile
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import *
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import *; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 trial = open(os.path.abspath(sys.argv[1]), 'rb').read(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; ARCHIVE = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); START = 'start.bat' if windows else 'start.sh'; check = Checks(); sys.stdout.reconfigure(encoding='utf-8')
 
@@ -20,7 +20,7 @@ def archive(data):
 class Releases(http.server.ThreadingHTTPServer):  # has: version -> archive; wrong: what the list says of it; cut: how much of an archive arrives
     daemon_threads = True
     def __init__(s): super().__init__(('127.0.0.1', 0), Releases.Ask); s.has = {}; s.wrong = {}; s.cut = {}; s.slow = 0; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; threading.Thread(target=s.serve_forever, daemon=True).start()
-    def list(s): return [{'tag_name': 'v' + v, 'draft': False, 'prerelease': False, 'published_at': '2027-01-0%dT03:04:05Z' % (i + 1), 'body': f'何が変わったか\r\n\r\n- {v}で直したこと\r\n- もう1つ\r\n',
+    def list(s): return [{'tag_name': 'v' + v, 'draft': False, 'prerelease': False, 'published_at': '2027-01-0%dT03:04:05Z' % (i + 1), 'body': release_notes.notes('v' + v, [{'version': v, 'date': '2027-01-01', 'changes': [v + 'で直したこと', 'もう1つ']}]).replace('\n', '\r\n'),
         'assets': [{'name': 'SHA256SUMS.txt', 'size': 5, 'digest': 'sha256:' + '0' * 64, 'state': 'uploaded'}, {'name': ARCHIVE, 'size': len(b), 'state': 'uploaded', 'digest': 'sha256:' + hashlib.sha256(b).hexdigest(), **s.wrong.get(v, {})}]} for i, (v, b) in enumerate(s.has.items())]
     class Ask(http.server.BaseHTTPRequestHandler):
         def log_message(s, *a): pass
@@ -97,6 +97,13 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
 
 def new(d, version='1.1.0', mine='1.0.0', does='', cut='', pack='tiny'):  # releases with one version, and a place that has another one
     r = Releases(); r.has[version] = archive(program(version, **{'from': r.at}, **({'does': does} if does else {}))); return r, Place(d, r, mine, pack, **({'cut': cut} if cut else {}))
+
+def listed(d):
+    try: l = release_notes.read(); check(l[-1]['version'] == '1.0.0', 'web/changes.json is in order')
+    except ValueError as e: check(False, str(e))
+    for what, tag, l in (('another version', 'v1.0.1', [{'version': '1.0.0', 'date': '2027-01-01', 'changes': ['x']}]), ('no date', 'v1.0.0', [{'version': '1.0.0', 'date': '', 'changes': ['x']}])):
+        try: release_notes.notes(tag, l); check(False, f'no release with {what}')
+        except ValueError: check(True, f'no release with {what}')
 
 def found(d):
     for n, (theirs, mine, want) in enumerate([('1.1.0', '1.0.0', True), ('1.0.0', '1.0.0', False), ('1.9.0', '1.10.0', False), ('0.9.9', '1.0.0', False), ('1.10.0', '1.9.0', True)]):
@@ -190,6 +197,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [found, changed, refused, back, writing, power]
+    cases = [listed, found, changed, refused, back, writing, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)
