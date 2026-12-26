@@ -5,7 +5,7 @@ permissions: { contents: read }
 concurrency: { group: times-tmp, cancel-in-progress: true }
 jobs:
   update:
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { n: [1, 2] } }
     runs-on: windows-2025
     timeout-minutes: 30
     env: { CMAKE_GENERATOR: Ninja, CMAKE_CXX_COMPILER_LAUNCHER: ccache, CCACHE_DIR: '${{ github.workspace }}/.ccache', CCACHE_COMPILERCHECK: content, PYTHONUTF8: 1 }
@@ -26,13 +26,5 @@ jobs:
       - name: times
         shell: bash
         run: |
-          t() { python .github/tmp/times.py build/modelkaizo_trial.exe "$@" 2>&1 | cut -c1-900; }
-          t 'C alone' "$TEMP" 1; t 'D alone' build/t 1; t 'C four' "$TEMP" 4; t 'D four' build/t 4
-      - run: |
-          foreach ($path in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $path }
-          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false; Start-Sleep 10; (Get-MpComputerStatus).RealTimeProtectionEnabled
-      - name: times with Defender
-        shell: bash
-        run: |
-          t() { python .github/tmp/times.py build/modelkaizo_trial.exe "$@" 2>&1 | cut -c1-900; }
-          t 'C alone, Defender' "$TEMP" 1; t 'D alone, Defender' build/t 1; t 'C four, Defender' "$TEMP" 4
+          t() { python .github/tmp/times.py build/modelkaizo_trial.exe "$@" 2>&1 | cut -c1-600; }
+          for i in 1 2 3; do NO_EDGE=1 t "C no-edge one" "$TEMP" 1; t "C edge one" "$TEMP" 1; NO_EDGE=1 t "C no-edge four" "$TEMP" 4; t "C edge four" "$TEMP" 4; powershell -c "Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force" || true; sleep 5; done
