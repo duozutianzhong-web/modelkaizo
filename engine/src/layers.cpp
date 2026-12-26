@@ -9,7 +9,9 @@ namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o), crew_(pool.most()), fewer_(o.threads <= 0) {
     ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads);
-    vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
+    auto& d = ws->dir; vocab = (int)d.tokens.size(); tok.init(d); heat_.assign((vocab + kRows - 1) / kRows, 0);
+    PackDir none; none.tokens.swap(d.tokens); none.merges.swap(d.merges); none.token_types.swap(d.token_types); none.token_scores.swap(d.token_scores);  // the tokenizer has its own
+    none = {}; return_free_memory();
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     if (!opt.ram) opt.ram = std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);

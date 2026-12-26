@@ -6,7 +6,7 @@
 namespace mk {
 
 struct Config {
-    int vocab, dim, layers, streams, lowrank;
+    int dim, layers, streams, lowrank;
     int heads, kv_heads, head_dim, rot;          // attention; rot = rotated pairs
     int ix_heads, ix_dim, ix_budget, block;      // block index
     int lin_k_heads, lin_v_heads, lin_dim, lin_conv;

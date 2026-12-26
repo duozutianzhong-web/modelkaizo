@@ -106,6 +106,7 @@ class Working { public: Working() {} };
 double now_s();
 double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
+void return_free_memory();  // to the system, where the C library would keep it
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
