@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 
 #include "iq_tables.h"
@@ -50,7 +52,7 @@ struct Reader {
     const File& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
     explicit Reader(const File& file) : f(file), size(file.size()) {}
     void bytes(void* dst, size_t n) {
-        if (n > size - pos) throw std::runtime_error("truncated GGUF header: " + f.path());
+        if (n > size - pos) throw std::runtime_error(f.path() + " ends within its header: its download is not complete");
         auto* d = static_cast<char*>(dst);
         while (n) {
             if (pos < base || pos >= base + buf.size()) {
@@ -63,7 +65,7 @@ struct Reader {
     template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
     std::string str() {
         auto n = get<uint64_t>();
-        if (n > std::min(kMost, size - pos)) throw std::runtime_error("bad string length in GGUF header");
+        if (n > std::min(kMost, size - pos)) throw std::runtime_error(f.path() + (n > kMost || n >> 24 ? " is damaged: impossible length of a text in its header" : " ends within its header: its download is not complete"));
         std::string s(n, 0); bytes(s.data(), n); return s;
     }
 };
@@ -86,14 +88,39 @@ void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
     }
     d = (double)i;
 }
+// What a file is that does not begin like a GGUF file.
+const char* other_kind(const File& f) {
+    char b[16] = {}; f.read_at(b, std::min<uint64_t>(sizeof b, f.size()), 0); const std::string s(b, sizeof b);
+    if (!f.size()) return " is empty: its download is not complete";
+    if (s.substr(0, 4) == std::string(4, '\0')) return " begins with zeros: its download is not complete";
+    if (s.rfind("version https://", 0) == 0) return " is only a reference to the real file (Git LFS): download the file itself";
+    if (s[0] == '<') return " is a web page, not a model: the address it was downloaded from was not that of the file";
+    if (s.rfind("MKPACK", 0) == 0) return " is converted already: it can be started as it is";
+    if (s.substr(8, 2) == "{\"") return " is a safetensors file: only GGUF files can be converted";
+    return " is not a GGUF file";
+}
 }  // namespace
+
+std::vector<std::string> gguf_parts(const std::vector<std::string>& paths) {
+    std::vector<std::string> all; auto add = [&](const std::string& p) { if (std::find(all.begin(), all.end(), p) == all.end()) all.push_back(p); };
+    for (auto& p : paths) {
+        constexpr size_t kTail = 20; int no = 0, count = 0, end = 0; const std::string tail = p.size() > kTail ? p.substr(p.size() - kTail) : "";
+        if (std::sscanf(tail.c_str(), "-%5d-of-%5d.gguf%n", &no, &count, &end) != 2 || end != (int)kTail || no < 1 || no > count) { add(p); continue; }
+        for (int k = 1; k <= count; k++) {
+            char t[64]; std::snprintf(t, sizeof t, "-%05d-of-%05d.gguf", k, count); const std::string q = p.substr(0, p.size() - kTail) + t;
+            if (!std::filesystem::exists(fs_path(q))) throw std::runtime_error("the model consists of " + std::to_string(count) + " files, and " + q + " is not there");
+            add(q);
+        }
+    }
+    return all;
+}
 
 Gguf::Gguf(const std::vector<std::string>& paths) {
     for (auto& p : paths) {
         files.push_back(std::make_unique<File>());
         files.back()->open(p);
         Reader r(*files.back());
-        if (r.get<uint32_t>() != 0x46554747) throw std::runtime_error("not a GGUF file: " + p);
+        if (r.size < 4 || r.get<uint32_t>() != 0x46554747) throw std::runtime_error(p + other_kind(*files.back()));
         auto ver = r.get<uint32_t>();
         if (ver < 2 || ver > 3) throw std::runtime_error("unsupported GGUF version");
         auto nt = r.get<uint64_t>(), nk = r.get<uint64_t>();
@@ -126,7 +153,7 @@ Gguf::Gguf(const std::vector<std::string>& paths) {
         if (!al || al > (1 << 20)) throw std::runtime_error("bad alignment in GGUF header");
         const uint64_t base = align_up(r.pos, al), room = r.size - std::min(r.size, base);
         for (auto& t : ts) {
-            if (t.offset > room || t.bytes() > room - t.offset) throw std::runtime_error("tensor " + t.name + " runs past the end of " + p);
+            if (t.offset > room || t.bytes() > room - t.offset) throw std::runtime_error(p + " is not complete (" + t.name + " lies behind its end): continue its download, or download it again");
             t.offset += base; tensors[t.name] = t;
         }
     }

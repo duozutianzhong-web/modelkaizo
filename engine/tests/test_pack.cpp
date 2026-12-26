@@ -31,9 +31,11 @@ struct Writer {
     void number(const std::string& k, uint32_t v) { str(k); pod<uint32_t>(4); pod(v); }
     void text(const std::string& k, const std::string& v) { str(k); pod<uint32_t>(8); str(v); }
 };
-static std::string gguf(const std::vector<Tensor>& ts, bool one_place = false) {  // with random contents
-    Writer w; w.b = "GGUF"; w.pod<uint32_t>(3); w.pod<uint64_t>(ts.size()); w.pod<uint64_t>(5);
-    w.text("general.architecture", "qwen3"); w.number("qwen3.block_count", 1); w.number("qwen3.expert_count", 40); w.number("tokenizer.ggml.eos_token_id", 1); w.str("tokenizer.ggml.tokens"); w.pod<uint32_t>(9); w.pod<uint32_t>(8); w.pod<uint64_t>(2); w.str("a"); w.str("b");
+static std::string gguf(const std::vector<Tensor>& ts, bool one_place = false, uint32_t files = 0) {  // with random contents
+    Writer w; w.b = "GGUF"; w.pod<uint32_t>(3); w.pod<uint64_t>(ts.size()); w.pod<uint64_t>(files ? 7 : 5);
+    const std::string arch = files ? "qwen4exp" : "qwen3";  // the first reads a table from its GGUF file
+    w.text("general.architecture", arch); w.number(arch + ".block_count", 1); w.number(arch + ".expert_count", files ? 0 : 40); w.number("tokenizer.ggml.eos_token_id", 1); w.str("tokenizer.ggml.tokens"); w.pod<uint32_t>(9); w.pod<uint32_t>(8); w.pod<uint64_t>(2); w.str("a"); w.str("b");
+    if (files) { w.number("split.count", files); w.number("split.tensors.count", 2); }
     uint64_t off = 0; GTensor t;
     for (auto& x : ts) { w.str(x.name); w.pod<uint32_t>((uint32_t)x.ne.size()); for (auto n : x.ne) w.pod(n); w.pod(x.type); w.pod(one_place ? 0 : off); t.ne = x.ne; t.type = x.type; off = align_up((one_place ? 0 : off) + t.bytes(), 32); }
     w.b.resize(align_up(w.b.size(), 32)); static std::mt19937 r(3); const size_t at = w.b.size(); w.b.resize(at + off); for (size_t i = at; i < w.b.size(); i++) w.b[i] = char(r() & 0xBF);  // so that no half float is infinite
@@ -59,6 +61,17 @@ int main() {
     { rlimit was; getrlimit(RLIMIT_FSIZE, &was); rlimit l = was; l.rlim_cur = whole.size() / 2; std::signal(SIGXFSZ, SIG_IGN); setrlimit(RLIMIT_FSIZE, &l); refuses("a write that fails", "write", [&] { write_pack({a}, out, 2); }); setrlimit(RLIMIT_FSIZE, &was); kept("a write that fails"); }
     { File f; f.open(out); write_pack({a}, out, 2); check("a model in use is replaced", bytes_of(out) == whole); }
 #endif
+
+    {   // Split files, of which one is named, and files that cannot be read.
+        const std::string one = in("s-00001-of-00002.gguf"), other = in("s-00002-of-00002.gguf"), to = in("s.mkp"); const std::vector<Tensor> ts{{"token_embd.weight", {512, 100}, G_Q8_0}}, table{{"per_layer_token_embd.weight", {64, 50}, G_Q8_0}};
+        put(one, gguf(ts, false, 2)); refuses("a missing part", "s-00002-of-00002.gguf is not there", [&] { write_pack({one}, to, 2); });
+        put(other, gguf(table, false, 2)); refuses("a part as target", "one of the files to convert", [&] { write_pack({one}, other, 2); }); write_pack({one, other}, to, 2); const std::string both = bytes_of(to); File f; f.open(to); const PackDir d = read_pack_dir(f); check("both parts are read", d.ngram_file == "s-00002-of-00002.gguf" && d.ngram.rows == 50 && d.embed.rows == 100); f.close();
+        for (auto& p : {one, other}) { fs::remove(fs_path(to)); write_pack({p}, to, 2); check("one part is enough", bytes_of(to) == both); }
+        put(in("alone.gguf"), gguf(ts, false, 2)); refuses("a part alone", "name the others", [&] { write_pack({in("alone.gguf")}, to, 2); }); refuses("parts of two models", "do not belong together", [&] { write_pack({in("alone.gguf"), a}, to, 2); });
+        auto broken = [&](const std::string& what, const std::string& reason, const std::string& content) { put(in("x.gguf"), content); refuses(what, reason, [&] { write_pack({in("x.gguf")}, to, 2); }); };
+        broken("cut", "not complete", A.substr(0, A.size() - 99)); broken("cut header", "within its header", A.substr(0, 200)); broken("empty", "is empty", ""); broken("not started", "not complete", std::string(9999, '\0')); broken("something else", "not a GGUF", "Hello, world");
+        broken("reference", "Git LFS", "version https://git-lfs.github.com/spec/v1\noid sha256:0\n"); broken("web page", "web page", "<!DOCTYPE html>"); broken("model", "converted already", whole); check("the model stays", bytes_of(to) == both);
+    }
 
     refuses("wrong order", "not overwritten", [&] { write_pack({out}, a, 2); }); refuses("a missing file", "cannot open", [&] { write_pack({in("none")}, out, 2); });
     const std::string other[] = {"", "text", std::string(9999, '\0'), A, "MKPACK0"};

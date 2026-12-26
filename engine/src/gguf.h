@@ -37,6 +37,9 @@ struct GTensor {
     uint64_t bytes() const { return row_bytes() * rows(); }
 };
 
+// Adds the other files of a model split as NAME-00001-of-00003.gguf; throws if one is not there.
+std::vector<std::string> gguf_parts(const std::vector<std::string>& paths);
+
 class Gguf {
 public:
     explicit Gguf(const std::vector<std::string>& paths);

@@ -117,9 +117,12 @@ static void check_target(const std::vector<std::string>& paths, const std::strin
 
 static std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, "%.2f GB", n / 1e9); return s; }
 
-void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads, const std::function<void(double)>& progress) {
+void write_pack(const std::vector<std::string>& named, const std::string& out_path, int threads, const std::function<void(double)>& progress) {
     namespace fs = std::filesystem; auto to = fs_path(out_path); if (fs::is_symlink(to) && fs::exists(to)) to = fs::canonical(to);  // the file is replaced, not the link
-    const auto part = fs_path(utf8(to) + ".part"); check_target(paths, out_path); check_target(paths, utf8(part)); Gguf g(paths); PackDir d; ThreadPool pool(threads);
+    const auto part = fs_path(utf8(to) + ".part"); const auto paths = gguf_parts(named); check_target(paths, out_path); check_target(paths, utf8(part));
+    Gguf g(paths); if (g.has("split.count") && g.meta("split.count").i > (int64_t)paths.size()) throw std::runtime_error("the model consists of " + std::to_string(g.meta("split.count").i) + " files, but " + std::to_string(paths.size()) + " of them were named: name the others too");
+    if (g.has("split.tensors.count") && g.meta("split.tensors.count").i != (int64_t)g.tensors.size()) throw std::runtime_error("these files do not belong together: they hold " + std::to_string(g.tensors.size()) + " of the model's " + std::to_string(g.meta("split.tensors.count").i) + " tensors");
+    PackDir d; ThreadPool pool(threads);
     const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
         std::string s = k.substr(arch.size() + 1);
