@@ -6,7 +6,7 @@ ThreadPool::ThreadPool(int n, int spin) : spin_(spin) { start(n); }
 ThreadPool::~ThreadPool() { stop(); }
 void ThreadPool::resize(int n) { if (std::max(1, n) != n_) { stop(); start(n); } }
 void ThreadPool::start(int n) {
-    n_ = std::max(1, n); part_.reset(new Part[kSteps * (n_ + 1)]); gate_ = 0; stop_ = false;
+    n_ = std::max(1, n); part_.reset(new Part[kSteps * (n_ + 1)]); gate_ = kClosed; stop_ = false;
     for (int t = 1; t < n_; t++) th_.emplace_back([this, t] { worker(t); });
 }
 void ThreadPool::stop() {

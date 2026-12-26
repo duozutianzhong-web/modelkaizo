@@ -14,6 +14,7 @@ int main() {
     for (int k = 0; k < pools; k++, made++) {
         ThreadPool pool(2 + k % 11, k % 3 ? k % 3 * 200 : 0); std::vector<std::atomic<int>> did(97); auto mark = [&](int a, int e) { for (; a < e; a++) did[a]++; };
         for (int r = 0; r <= k % 4; r++) { for (auto& d : did) d = 0; if (r % 2) pool.dynamic(97, 3, mark); else pool.spread(97, 8, mark); for (auto& d : did) wrong += d != 1; }
+        if (k % 5 == 0) { pool.resize(1 + k % 7); for (auto& d : did) d = 0; if (k % 2) pool.dynamic(97, 3, mark); for (auto& d : did) wrong += d != k % 2; }  // also one that ends without having worked
     }
     through = true; watch.join(); std::printf(wrong ? "%d FAILED\n" : "all passed\n", wrong); return wrong != 0;
 }
