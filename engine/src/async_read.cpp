@@ -97,24 +97,27 @@ void AsyncReader::read(const File& f, void* dst, size_t n, uint64_t off, std::at
 void AsyncReader::flush() {
 #ifdef MK_URING
     if (ring_ >= 0) {
-        std::unique_lock<std::mutex> l(m_);
+        std::unique_lock<std::mutex> l(m_); if (!queued_) return;
         while (queued_) {
             const long k = syscall(__NR_io_uring_enter, ring_, queued_, 0, 0, nullptr, 0);
-            if (k > 0) queued_ -= (unsigned)k;
-            else if (k < 0 && errno != EINTR && errno != EAGAIN && errno != EBUSY) throw std::runtime_error("io_uring refused a read");
+            if (k > 0) { queued_ -= (unsigned)k; open_.fetch_add((int)k, std::memory_order_acq_rel); }
+            else if (k < 0 && errno != EINTR && errno != EAGAIN && errno != EBUSY) {  // refused: read them the plain way
+                unsigned tail = *sq_tail_; for (; queued_; queued_--) { const int id = (int)static_cast<io_uring_sqe*>(sqes_)[--tail & *sq_mask_].user_data; finish(req_[id], -1); free_.push_back(id); }
+                __atomic_store_n(sq_tail_, tail, __ATOMIC_RELEASE); break;
+            }
             else { l.unlock(); poll(); std::this_thread::yield(); l.lock(); }  // finished ones have to be collected first
         }
-        return;
+        l.unlock(); beat(); return;
     }
 #endif
-    cv_.notify_all();
+    cv_.notify_all(); beat();
 }
 void AsyncReader::harvest([[maybe_unused]] bool wait) {
 #ifdef MK_URING
     if (wait) syscall(__NR_io_uring_enter, ring_, 0, 1, IORING_ENTER_GETEVENTS, nullptr, 0);
     unsigned h = *cq_head_; const unsigned t = __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE); if (h == t) return;
     std::lock_guard<std::mutex> l(m_);
-    for (; h != t; h++) { const auto& c = static_cast<io_uring_cqe*>(cqes_)[h & *cq_mask_]; const int id = (int)c.user_data; finish(req_[id], c.res); free_.push_back(id); }
+    for (; h != t; h++) { const auto& c = static_cast<io_uring_cqe*>(cqes_)[h & *cq_mask_]; const int id = (int)c.user_data; finish(req_[id], c.res); free_.push_back(id); open_.fetch_sub(1, std::memory_order_acq_rel); }
     __atomic_store_n(cq_head_, h, __ATOMIC_RELEASE);
 #elif defined(_WIN32)
     OVERLAPPED_ENTRY e[64]; ULONG n = 0; if (!GetQueuedCompletionStatusEx(port_, e, 64, &n, wait ? INFINITE : 0, FALSE)) return;
@@ -137,9 +140,9 @@ void AsyncReader::wait(const std::atomic<int>& s, int while_) {
     for (;;) {
         const uint32_t b = beat_.load(std::memory_order_acquire); if (s.load(std::memory_order_acquire) != while_) return;
         if (threadless() && !reaping_.exchange(true, std::memory_order_acquire)) {
-            // Nobody else collects now, so if the read is still open here, its end is yet to be seen in the ring or port.
-            if (s.load(std::memory_order_acquire) == while_) harvest(true);
-            reaping_.store(false, std::memory_order_release); beat(); continue;
+            // Nobody else collects now, so if the read is still open here, its end is yet to be seen in the ring or port, or it has not been sent.
+            const bool sent = open_.load(std::memory_order_acquire) != 0; if (s.load(std::memory_order_acquire) == while_ && sent) harvest(true);
+            reaping_.store(false, std::memory_order_release); if (sent) { beat(); continue; }
         }
         beat_.wait(b, std::memory_order_acquire);
     }

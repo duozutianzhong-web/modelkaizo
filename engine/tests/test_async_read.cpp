@@ -1,5 +1,6 @@
 // Threads wait for reads while another one collects finished reads for a moment and then goes away. Every wait must end, also when
 // that collector was in the way just as a waiting thread wanted to collect, and then found nothing.
+// Reads that fail must end every wait too, and say so.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -22,6 +23,17 @@
 
 using namespace mk;
 using Clock = std::chrono::steady_clock;
+
+static bool tells_failure() {
+    File closed; AsyncReader io(16, 2); ThreadPool pool(4); std::vector<uint8_t> to(4096); bool told = true;
+    for (int round = 0; round < 20 && told; round++) {
+        std::vector<std::atomic<int>> state(8); std::atomic<bool> asked{false}; std::atomic<int> failed{0}; for (auto& s : state) s = 1;
+        pool.steps([&] { for (auto& s : state) io.read(closed, to.data(), to.size(), 0, &s, 2, 3); io.flush(); asked = true; },
+            pool.step(8, 1, [&](int a, int e) { if (round % 2) wait_until([&] { return asked.load(); }); for (; a < e; a++) { io.wait(state[a], 1); failed += state[a] == 3; } }));
+        told = failed == 8;
+    }
+    return told;
+}
 
 // More reads at once than there is room for, past the cache, the last of them longer than what is left; and one that cannot succeed.
 static bool many(const std::string& path) {
@@ -97,5 +109,5 @@ int main(int argc, char** argv) {
         }
         stop = true; for (auto& x : t) x.join();
     }
-    bad = bad || !many(path); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); compare(utf8(fs_path(path).filename())); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad;
+    bad = bad || !many(path) || !tells_failure(); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); compare(utf8(fs_path(path).filename())); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED" : "ok"); return bad;
 }

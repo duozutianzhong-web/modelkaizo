@@ -391,27 +391,27 @@ struct Run { int32_t start[kTile]; float scale[kTile], least[kTile]; };
 struct Tile { const int8_t* q[kTile]; std::vector<Run> run; };
 #define HALF for (int o = 0; o < 2; o++)
 // SUMS = 0: signed weights.
-template <int M, int R, bool LEAST, int SUMS> static void apply(const Panel& P, const Tile& t, int s, __m256 (*sa)[2], __m256 (*sm)[2]) {
+template <int M, int R, bool LEAST, int SUMS> static void apply(const Panel& P, const Tile& t, int s, Ahead& f, __m256 (*sa)[2], __m256 (*sm)[2]) {
     const int8_t* q[M]; EACH q[i] = t.q[i] + size_t(s) * kSuper;
     const Run* r = &t.run[size_t(s) * (64 / R)];
     for (int b = 0; b < 64 / R; b++, r++) {
-        I n[M][2]; EACH HALF n[i][o] = _mm256_set1_epi32(r->start[i]);
+        f.step(); I n[M][2]; EACH HALF n[i][o] = _mm256_set1_epi32(r->start[i]);
 #ifdef MK_VNNI
-        for (ptrdiff_t c = b * R; c < b * R + R; c++) { const I x = P.w[c][0], y = P.w[c][1]; EACH { const I f = four(q[i] + 4 * c); n[i][0] = _mm256_dpbusd_avx_epi32(n[i][0], x, f); n[i][1] = _mm256_dpbusd_avx_epi32(n[i][1], y, f); } }
+        for (ptrdiff_t c = b * R; c < b * R + R; c++) { const I x = P.w[c][0], y = P.w[c][1]; EACH { const I x4 = four(q[i] + 4 * c); n[i][0] = _mm256_dpbusd_avx_epi32(n[i][0], x, x4); n[i][1] = _mm256_dpbusd_avx_epi32(n[i][1], y, x4); } }
 #else
         const I one = _mm256_set1_epi16(1);
         if constexpr (SUMS == 0) {
             for (ptrdiff_t c = b * R; c < b * R + R; c++) {
                 const I x = _mm256_abs_epi8(P.w[c][0]), y = _mm256_abs_epi8(P.w[c][1]);
                 EACH {
-                    const I f = four(q[i] + 4 * c);
-                    n[i][0] = _mm256_add_epi32(n[i][0], _mm256_madd_epi16(_mm256_maddubs_epi16(x, _mm256_sign_epi8(f, P.w[c][0])), one));
-                    n[i][1] = _mm256_add_epi32(n[i][1], _mm256_madd_epi16(_mm256_maddubs_epi16(y, _mm256_sign_epi8(f, P.w[c][1])), one));
+                    const I x4 = four(q[i] + 4 * c);
+                    n[i][0] = _mm256_add_epi32(n[i][0], _mm256_madd_epi16(_mm256_maddubs_epi16(x, _mm256_sign_epi8(x4, P.w[c][0])), one));
+                    n[i][1] = _mm256_add_epi32(n[i][1], _mm256_madd_epi16(_mm256_maddubs_epi16(y, _mm256_sign_epi8(x4, P.w[c][1])), one));
                 }
             }
         } else for (ptrdiff_t c = b * R; c < b * R + R; c += SUMS) {
-            I k[M][2]; { const I x = P.w[c][0], y = P.w[c][1]; EACH { const I f = four(q[i] + 4 * c); k[i][0] = _mm256_maddubs_epi16(x, f); k[i][1] = _mm256_maddubs_epi16(y, f); } }
-            for (int j = 1; j < SUMS; j++) { const I x = P.w[c + j][0], y = P.w[c + j][1]; EACH { const I f = four(q[i] + 4 * (c + j)); k[i][0] = _mm256_add_epi16(k[i][0], _mm256_maddubs_epi16(x, f)); k[i][1] = _mm256_add_epi16(k[i][1], _mm256_maddubs_epi16(y, f)); } }
+            I k[M][2]; { const I x = P.w[c][0], y = P.w[c][1]; EACH { const I x4 = four(q[i] + 4 * c); k[i][0] = _mm256_maddubs_epi16(x, x4); k[i][1] = _mm256_maddubs_epi16(y, x4); } }
+            for (int j = 1; j < SUMS; j++) { const I x = P.w[c + j][0], y = P.w[c + j][1]; EACH { const I x4 = four(q[i] + 4 * (c + j)); k[i][0] = _mm256_add_epi16(k[i][0], _mm256_maddubs_epi16(x, x4)); k[i][1] = _mm256_add_epi16(k[i][1], _mm256_maddubs_epi16(y, x4)); } }
             EACH HALF n[i][o] = _mm256_add_epi32(n[i][o], _mm256_madd_epi16(k[i][o], one));
         }
 #endif
@@ -421,30 +421,31 @@ template <int M, int R, bool LEAST, int SUMS> static void apply(const Panel& P, 
         }
     }
 }
-template <int R, bool LEAST, int SUMS> static void apply_all(const Panel& P, const Tile* t, int n, int s, __m256 (*sa)[2], __m256 (*sm)[2]) {
-    for (; n >= kTile; n -= kTile, t++, sa += kTile, sm += kTile) apply<kTile, R, LEAST, SUMS>(P, *t, s, sa, sm);
+template <int R, bool LEAST, int SUMS> static void apply_all(const Panel& P, const Tile* t, int n, int s, Ahead f, __m256 (*sa)[2], __m256 (*sm)[2]) {
+    for (; n >= kTile; n -= kTile, t++, sa += kTile, sm += kTile) apply<kTile, R, LEAST, SUMS>(P, *t, s, f, sa, sm);
     switch (n) {
 #ifdef MK_VNNI
-        case 5: return apply<5, R, LEAST, SUMS>(P, *t, s, sa, sm);
-        case 4: return apply<4, R, LEAST, SUMS>(P, *t, s, sa, sm);
+        case 5: return apply<5, R, LEAST, SUMS>(P, *t, s, f, sa, sm);
+        case 4: return apply<4, R, LEAST, SUMS>(P, *t, s, f, sa, sm);
 #endif
-        case 3: return apply<3, R, LEAST, SUMS>(P, *t, s, sa, sm);
-        case 2: return apply<2, R, LEAST, SUMS>(P, *t, s, sa, sm);
-        case 1: return apply<1, R, LEAST, SUMS>(P, *t, s, sa, sm);
+        case 3: return apply<3, R, LEAST, SUMS>(P, *t, s, f, sa, sm);
+        case 2: return apply<2, R, LEAST, SUMS>(P, *t, s, f, sa, sm);
+        case 1: return apply<1, R, LEAST, SUMS>(P, *t, s, f, sa, sm);
     }
 }
-template <int R> static void apply_any(const Shape& S, const Panel& P, const Tile* t, int n, int s, __m256 (*sa)[2], __m256 (*sm)[2]) {
+template <int R> static void apply_any(const Shape& S, const Panel& P, const Tile* t, int n, int s, const Ahead& f, __m256 (*sa)[2], __m256 (*sm)[2]) {
 #ifdef MK_VNNI
-    S.least ? apply_all<R, true, 1>(P, t, n, s, sa, sm) : apply_all<R, false, 1>(P, t, n, s, sa, sm);
+    S.least ? apply_all<R, true, 1>(P, t, n, s, f, sa, sm) : apply_all<R, false, 1>(P, t, n, s, f, sa, sm);
 #else
-    if (S.least) apply_all<R, true, 4>(P, t, n, s, sa, sm);
-    else if (S.shift < 0) apply_all<R, false, 0>(P, t, n, s, sa, sm);
-    else if (S.sums == 4) apply_all<R, false, 4>(P, t, n, s, sa, sm);
-    else S.sums == 2 ? apply_all<R, false, 2>(P, t, n, s, sa, sm) : apply_all<R, false, 1>(P, t, n, s, sa, sm);
+    if (S.least) apply_all<R, true, 4>(P, t, n, s, f, sa, sm);
+    else if (S.shift < 0) apply_all<R, false, 0>(P, t, n, s, f, sa, sm);
+    else if (S.sums == 4) apply_all<R, false, 4>(P, t, n, s, f, sa, sm);
+    else S.sums == 2 ? apply_all<R, false, 2>(P, t, n, s, f, sa, sm) : apply_all<R, false, 1>(P, t, n, s, f, sa, sm);
 #endif
 }
 constexpr int kMost = 60;  // inputs at a time
 static thread_local Tile tile[kMost / kTile];
+static thread_local Lines lines;
 static void prepare(const Shape& S, int nc, const QInput* in, int k) {
     const int runs = nc / (4 * S.share); const bool wide = S.share == 8;
     for (int i = 0; i < k; i++) {
@@ -480,15 +481,15 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
     }
 }
 static void several(const QMat& m, const GroupLayout& L, const Shape& S, const uint8_t* g, int k, float* out, size_t stride, bool fetch) {
-    __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; Fetch f(g, L, m.nc / kSuper);
+    __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; const int steps = (k + kTile - 1) / kTile * (64 / S.share);
     const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
     for (int i = 0; i < k; i++) HALF acc[i][o] = _mm256_setzero_ps();
     for (int s = 0; s < m.nc / kSuper; s++) {
-        if (fetch) f.to(s);
+        Ahead f(lines, g, s, steps); if (!fetch) f.end = f.next;
         unpack(m, L, g, s, S.shift, P);
-        if (plain) { apply_any<8>(S, P, tile, k, s, acc, sm); continue; }
+        if (plain) { apply_any<8>(S, P, tile, k, s, f, acc, sm); continue; }
         for (int i = 0; i < k; i++) HALF sa[i][o] = sm[i][o] = _mm256_setzero_ps();
-        S.share == 8 ? apply_any<8>(S, P, tile, k, s, sa, sm) : apply_any<4>(S, P, tile, k, s, sa, sm);
+        S.share == 8 ? apply_any<8>(S, P, tile, k, s, f, sa, sm) : apply_any<4>(S, P, tile, k, s, f, sa, sm);
         HALF {
             const __m256 d = _mm256_mul_ps(half8(g + L.d + size_t(s) * 32 + o * 16), _mm256_set1_ps(unit));
             for (int i = 0; i < k; i++) acc[i][o] = _mm256_fmadd_ps(sa[i][o], d, acc[i][o]);
@@ -547,7 +548,7 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
     const int enough = m.fmt == Fmt::B8 ? 8 : 3;
 #endif
     if (n >= (book ? 4 : enough) && m.fmt != Fmt::T6) {
-        const Shape S = shape(m);
+        const Shape S = shape(m); lines.set(L, m.nc / kSuper);
         for (int from = 0; from < n; from += kMost) {
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k);
             for (int gi = g0; gi < g1; gi++) {
