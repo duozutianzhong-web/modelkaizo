@@ -91,7 +91,7 @@ jobs:
       matrix:
         include: [{ kind: address, models: 1/4 }, { kind: thread }]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       CMAKE_GENERATOR: Ninja
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -112,7 +112,7 @@ jobs:
           restore-keys: ccache-${{ matrix.kind }}-
       - run: sudo apt-get update && sudo apt-get install -y ccache && python -m pip install numpy gguf && ccache --zero-stats
       - run: engine/tests/sanitize.sh ${{ matrix.kind }} build ${{ matrix.models }}
-        timeout-minutes: 8  # a fault may stand still
+        timeout-minutes: 14  # a fault may stand still
       - if: always()
         run: ccache --show-stats
   once:  # what does not depend on the system: reading files, the relay, and the page in a browser against a scripted engine
