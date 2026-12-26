@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     env:
       CMAKE_GENERATOR: Ninja
       CMAKE_BUILD_TYPE: Release
@@ -44,14 +44,41 @@ jobs:
           one past; [ "$RUNNER_OS" = Windows ] || exit 0
           sed -i 's/".kv", kOneWay/".kv"/' engine/src/kv_store.cpp; one kv
           cp ../engine/src/kv_store.cpp engine/src/; git apply --directory=probe ../.github/measure/later.patch; one later
+          git apply --directory=probe ../.github/measure/rows.patch; one all
       - name: writes
         shell: bash
-        run: probe/b/writes
+        run: probe/b/writes "$TEMP" "$PWD"
       - name: reads
+        if: ${{ !cancelled() }}
         shell: bash
-        run: for i in 1 2 3; do for v in past kv later; do for n in 48 8; do ./kvread-$v $v $n; done; done; done
-      - name: 40 layers
+        run: |
+          here=$PWD; for f in "$TEMP" "$PWD"; do cd "$f"; echo "KVREAD in $f"; for i in 1 2 3; do for v in past kv later; do for n in 48 8; do $here/kvread-$v $v $n; done; done; done; done
+      - name: 10 and 40 layers
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           python -c "import random; random.seed(1); print(*[random.randrange(3, 250) for _ in range(300)])" > ids
-          for l in 10 40; do python .github/measure/deep.py deep.gguf $l; ./past pack deep$l.mkp deep.gguf | tail -1; for i in 1 2 3 4; do for v in past kv later; do rm -f dk*; ./$v eval deep$l.mkp --ids ids --gen 100 --ram 1 --ctx 4096 --threads 1 --kv dk | grep -aE "tok/s" | sed "s/^/DEEP $l $v: /"; done; done; done
+          for l in 10 40; do
+            python .github/measure/deep.py deep$l.gguf $l; ./past pack deep$l.mkp deep$l.gguf | tail -1
+            for f in "$TEMP" "$PWD"; do for i in 1 2 3 4; do for v in past kv later; do rm -f "$f"/dk*; ./$v eval deep$l.mkp --ids ids --gen 100 --ram 1 --ctx 4096 --threads 1 --kv "$f/dk" | grep -aE "tok/s" | sed "s|^|DEEP $l $v $f: |"; done; done; done
+          done
+      - name: tiny models
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python .github/measure/disk.py past=past.exe later=later.exe all=all.exe
+      - name: a full disk
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          "create vdisk file=$env:GITHUB_WORKSPACE\\small.vhd maximum=40 type=fixed`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick`nassign letter=X" | diskpart | Select-Object -Last 5
+          python .github/measure/full.py deep10.mkp X:\ now=past.exe later=later.exe
+      - name: a busy computer
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          (cd probe; cp ../engine/src/*.cpp ../engine/src/*.h engine/src/; python .github/measure/crew.py engine; cmake --build b --target modelkaizo | tail -1; cp b/modelkaizo.exe ../crew.exe)
+          python .github/speed/make.py m.gguf; ./crew pack m.mkp m.gguf | tail -1; python .github/measure/busy.py m.mkp 3 now=crew.exe
+      - name: kill
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: for v in past later later; do echo "KILL $v"; python engine/tests/tiny/kill.py $v.exe 30 $RANDOM | sed "s/^/KILL /"; done

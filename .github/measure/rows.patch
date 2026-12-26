@@ -1,0 +1,37 @@
+diff --git a/engine/src/weight_store.cpp b/engine/src/weight_store.cpp
+index 1361f49..98fa43e 100644
+--- a/engine/src/weight_store.cpp
++++ b/engine/src/weight_store.cpp
+@@ -290,7 +290,18 @@ void WeightStore::move_out(int s, bool over) {
+ }
+ void WeightStore::release(int layer, const int* ids, int n) { for (int i = 0; i < n; i++) slots_[where_[key(layer, ids[i])]].pins--; }
+ 
+-void WeightStore::read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const {
++void WeightStore::read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) {
++    if (f.is_direct() && n > 1) {  // past the cache each read waits for the SSD, so many go out together: every page once, up to 1 MB at a time
++        std::vector<uint64_t> pages; for (int i = 0; i < n; i++) for (uint64_t at = t.off + rows[i] * t.row_bytes, p = at / kPage; p * kPage < at + t.row_bytes; p++) pages.push_back(p);
++        std::sort(pages.begin(), pages.end()); pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
++        const size_t most = (size_t(1) << 20) / kPage; if (pages.size() > most) { const int half = n / 2; read_rows(t, f, rows, half, out, stride); read_rows(t, f, rows + half, n - half, out + size_t(half) * stride, stride); return; }
++        Buffer b(pages.size() * kPage); std::vector<std::atomic<int>> got(pages.size());
++        const auto place = [&](uint64_t p) { return size_t(std::lower_bound(pages.begin(), pages.end(), p) - pages.begin()); };
++        for (size_t i = 0, m; i < pages.size(); i += m) { m = 1; while (i + m < pages.size() && pages[i + m] == pages[i] + m) m++; io_.read(f, b.p + i * kPage, m * kPage, pages[i] * kPage, &got[i], 1, 2); for (size_t j = 1; j < m; j++) got[i + j] = 1; }
++        io_.flush(); bool ok = true; for (auto& g : got) { io_.wait(g, 0); ok = ok && g.load() == 1; } if (!ok) throw std::runtime_error("reading " + f.path() + " failed");
++        for (int i = 0; i < n; i++) { const uint64_t at = t.off + rows[i] * t.row_bytes; dequant_row(t.type, b.p + place(at / kPage) * kPage + at % kPage, out + i * stride, t.dim); }
++        return;
++    }
+     std::vector<uint8_t> b(t.row_bytes);
+     for (int i = 0; i < n; i++) { f.read_at(b.data(), b.size(), t.off + rows[i] * t.row_bytes); dequant_row(t.type, b.data(), out + i * stride, t.dim); }
+ }
+diff --git a/engine/src/weight_store.h b/engine/src/weight_store.h
+index 09598bb..ac0ba00 100644
+--- a/engine/src/weight_store.h
++++ b/engine/src/weight_store.h
+@@ -54,7 +54,7 @@ public:
+     void tick();  // once per token: ages the usage statistics
+ 
+     // Fetches rows of the embedding / n-gram tables, dequantised.
+-    void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
++    void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride);
+     AsyncReader& io() { return io_; }
+     const File& file() const { return buffered_; }
+     uint64_t mark() { return mark_ ? mark_ : mark_ = pack_mark(buffered_); }  // see there
