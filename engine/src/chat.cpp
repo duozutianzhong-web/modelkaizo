@@ -282,7 +282,7 @@ void ChatEngine::work() {
         more_.wait(l, [&] { return !waiting_.empty(); });
         now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = false; if (open_id_ != now_->id) close();
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
-        try { last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
+        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
         l.lock(); if (a.gone) { close(); try { discard(a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         const auto done = std::move(now_); now_ = nullptr; done->end(last);  // in this order: who hears of the end may ask the next question
         storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();

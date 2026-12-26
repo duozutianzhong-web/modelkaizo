@@ -49,10 +49,10 @@ void report(Model& m, State* st, const char* what, int n, double s) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
+    start_program(); const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
     if (cmd == "pack") {
         if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN.gguf\nOf a model split as NAME-00001-of-00003.gguf one file is enough: the others are found next to it.");
-        double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
+        Working working; double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
         std::printf("done in %.0f s\n", now_s() - t); return 0;
     }
     if (cmd == "check") {  // IN.gguf [...] [--ram GB] [--json 1]
@@ -135,7 +135,7 @@ int main(int argc, char** argv) try {
         std::printf(verify_pack(a.pos[0]) ? "%s is as it was written\n" : "%s is complete, but has no checksums: an earlier version wrote it\n", a.pos[0].c_str()); return 0;
     }
     if (cmd == "tokenize") {  // MODEL < text
-        File f; f.open(a.pos.at(0)); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
+        File f; f.open(a.pos.at(0), kOneWay); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
         std::string in; char b[65536]; for (size_t n; (n = std::fread(b, 1, sizeof b, stdin)) > 0;) in.append(b, n);
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
