@@ -24,7 +24,7 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
     auto& rec = d.list("attention.recurrent_layers"); auto& ratio = d.list("attention.compress_ratios");
     c.block = 0; if ((int)std::min(rec.size(), ratio.size()) < c.layers) throw std::runtime_error("unsupported model shape");
     for (int l = 0; l < c.layers; l++) { c.linear.push_back(rec[l] != 0); if (!rec[l]) c.block = (int)ratio[l]; }
-    if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32 || c.heads % 2 || c.heads > 32 || c.ix_dim != 128 || c.ix_budget < 4 || c.lin_dim % 16 || c.lin_dim > 128 || c.dim % 16 || c.top_k > c.experts
+    if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32 || c.heads % 2 || c.heads > 32 || c.ix_dim != 128 || c.ix_budget < 4 || c.lin_dim % 64 || c.lin_dim > 128 || c.dim % 16 || c.top_k > c.experts
         || c.ngram < 2 || c.ngram > 8 || c.ple_layer < 0 || c.ple_layer >= c.layers || (int)ple_mul_.size() < c.ngram || (int)std::min(ple_off_.size(), ple_size_.size()) < c.ngram_heads) throw std::runtime_error("unsupported model shape");
     if (!d.ngram.rows) throw std::runtime_error("the model lacks per_layer_token_embd.weight, which may be in a file of its own");
     for (int h = 0; h < c.ngram_heads; h++) if (ple_size_[h] < 1 || ple_off_[h] < 0 || uint64_t(ple_off_[h]) + uint64_t(ple_size_[h]) > d.ngram.rows) throw std::runtime_error("unsupported model shape");
