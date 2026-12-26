@@ -1,7 +1,7 @@
 # Random tiny models in the shape of real architectures: make_tiny.py ARCH OUT.gguf   (needs numpy and gguf)
 import sys, numpy as np
 import gguf
-arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7)
+arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(int(sys.argv[3]) if len(sys.argv)>3 else 7)
 if arch=='glm5-next':
     import runpy,os; sys.argv=['glm.py',out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
 ds=arch=='deepseek2'

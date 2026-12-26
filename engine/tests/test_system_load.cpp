@@ -27,7 +27,7 @@ int main() {
     check(l.own_ram > 2.9e8 && l.own_ram < m.ram, "own memory", l.own_ram / 1e9); check(l.ram_free > 0 && l.ram_free < m.ram, "free memory", l.ram_free / 1e9); check(l.disk_free > 0 && l.disk_free <= l.disk, "free space", l.disk_free / 1e9);
 
     {   // The monitor: history, rates, and an answer that only holds what is new.
-        Activity a; Monitor w(a, Json::object({{"name", "x"}}), 5e9, folder, 0.05); a.now(Activity::WRITING); for (int i = 0; i < 20; i++) { a.written += 10; nap(50); }
+        Activity a; Monitor w(a, [] { return Json::object({{"name", "x"}, {"budget", 5e9}}); }, folder, 0.05); a.now(Activity::WRITING); for (int i = 0; i < 20; i++) { a.written += 10; nap(50); }
         const Json j = w.json(); const Json &h = *j.find("history"), &c = *j.find("cpu"); const int64_t next = (int64_t)h.num("next"); double tokens = 0; for (const Json& x : h.find("speed")->a) tokens += x.n;
         check(next >= 5 && h.num("from") == 0 && h.find("cpu")->a.size() == size_t(next) && h.find("doing")->a.back().n == int(Activity::WRITING), "history", (double)next); check(tokens / double(next) > 60 && tokens / double(next) < 400, "tokens per second", tokens / double(next));
         check(j.find("model")->str("doing") == "writing" && j.find("ram")->num("budget") == 5e9 && c.find("each"), "what is going on", j.find("model")->num("seconds"));

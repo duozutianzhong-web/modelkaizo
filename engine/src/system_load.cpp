@@ -121,8 +121,8 @@ Load SystemLoad::measure() {
     return l;
 }
 
-Monitor::Monitor(const Activity& a, Json facts, double budget, const std::string& folder, double every)
-    : a_(a), facts_(std::move(facts)), budget_(budget), every_(every), run_(std::random_device{}() & 0x3fffffff), load_(folder), points_(kKeep), thread_([this] { watch(); }) {}
+Monitor::Monitor(const Activity& a, std::function<Json()> facts, const std::string& folder, double every)
+    : a_(a), facts_(std::move(facts)), every_(every), run_(std::random_device{}() & 0x3fffffff), load_(folder), points_(kKeep), thread_([this] { watch(); }) {}
 Monitor::~Monitor() { { std::lock_guard<std::mutex> l(m_); over_ = true; } wake_.notify_all(); thread_.join(); }
 
 void Monitor::watch() {
@@ -150,11 +150,11 @@ Json Monitor::json(int64_t from) const {
     if (n.waiting[0] >= 0) cpu.set("load", [&] { Json e = Json::array(); for (double x : n.waiting) e.a.push_back(to(x, 100)); return e; }());
 
     Json ram = Json::object(); put(ram, "total", m.ram, 1); put(ram, "free", n.ram_free, 1); if (m.ram > 0 && n.ram_free >= 0) put(ram, "used", m.ram - n.ram_free, 1);
-    put(ram, "own", n.own_ram, 1); if (budget_ > 0) put(ram, "budget", budget_, 1); put(ram, "limit", m.ram_limit, 1); put(ram, "limit_used", n.limit_used, 1);
+    put(ram, "own", n.own_ram, 1); Json x = facts_(); if (const double b = x.num("budget"); b > 0) put(ram, "budget", b, 1); put(ram, "limit", m.ram_limit, 1); put(ram, "limit_used", n.limit_used, 1);
     Json disk = Json::object(); put(disk, "own", n.own_read, 0.001); put(disk, "all", n.all_read, 0.001); put(disk, "free", n.disk_free, 1); put(disk, "total", n.disk, 1);
 
     static const char* const names[] = {"idle", "reading", "writing", "searching"}; const int what = a_.what;
-    Json x = facts_; x.set("doing", names[what]); x.set("seconds", to(std::max(0.0, t - a_.since), 10)); if (what == Activity::READING && a_.total > 0) { x.set("done", a_.done.load()); x.set("total", a_.total.load()); }
+    x.set("doing", names[what]); x.set("seconds", to(std::max(0.0, t - a_.since), 10)); if (what == Activity::READING && a_.total > 0) { x.set("done", a_.done.load()); x.set("total", a_.total.load()); }
     if (a_.reply > 0) x.set("reply", a_.reply.load());
     if (a_.speed > 0) { x.set("speed", to(a_.speed, 100)); x.set("read_bytes", to(a_.read_bytes, 0.001)); x.set("wait_ms", to(a_.wait_s * 1000, 10)); }
     if (a_.all > 0) { x.set("held", a_.held.load()); x.set("all", a_.all.load()); }

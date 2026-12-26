@@ -9,7 +9,7 @@ namespace mk {
 namespace { constexpr uint64_t kMagic = 0x31474b4dull; }
 
 Glm5::Glm5(const Options& o) : BlockModel(o) {
-    const auto& d = ws->dir; auto I = [&](const std::string& k) { return d.count(k); };
+    const auto& d = ws->dir; name = d.text("name").empty() ? "GLM-5" : d.text("name"); auto I = [&](const std::string& k) { return d.count(k); };
     dim_ = I("embedding_length"); layers_ = I("layers"); heads_ = I("attention.head_count"); lin_dim_ = I("kda.head_dim"); lat_ = I("attention.kv_lora_rank"); qr_ = I("attention.q_lora_rank");
     key_ = I("attention.key_length_mla"); value_ = I("attention.value_length_mla"); eps_ = (float)d.r("attention.layer_norm_rms_epsilon", 1e-5); ln_eps_ = (float)d.r("attention.layer_norm_epsilon", 1e-6);
     low_ = (float)d.r("kda.gate_lower_bound", 0); sinkhorn_ = I("hyper_connection.sinkhorn_iterations"); hc_eps_ = (float)d.r("hyper_connection.epsilon", 1e-6); attn_scale_ = 1 / std::sqrt((float)key_);

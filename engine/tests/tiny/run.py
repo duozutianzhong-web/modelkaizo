@@ -1,7 +1,8 @@
 # End-to-end check without a real model: run.py PROGRAM [PART/PARTS]
 # Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
 # instruction set this machine has, each with another number of threads, and runs the engine's self-test on each and damages its files. Then chats beyond the
-# memory's capacity, with a restart and a file that was cut off, and with listeners that come and go. PART/PARTS, like 2/3: only the second third of the models.
+# memory's capacity, with a restart and a file that was cut off, with listeners that come and go, and with
+# changes to another model. PART/PARTS, like 2/3: only the second third of the models.
 import json, os, random, socket, struct, sys, tempfile, threading, time
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
@@ -74,12 +75,20 @@ def chat(arch, pack, folder):
             if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
         part = [[last(i).get(k) for k in ('think', 'thoughts', 'hurried', 'text', 'tokens', 'more')] for i in ('1-7', '1-8')]; return line(arch, 'chat', part[0] == part[1], f'a reply that was stopped and went on differs: {part}')
 sys.stdout.reconfigure(errors='backslashreplace')
+def switch(arch, a, b, folder):  # changing the model must not show in any answer
+    test = os.path.join(os.path.dirname(program), 'test_switch' + os.path.splitext(program)[1]); want = {}
+    def answers(text): return [(tuple(l.split(' ', 3)[1:3]), l.split(' ', 3)[3]) for l in text.splitlines() if l.startswith('answer ')]
+    for pack in (a, b): code, text = run(test, folder + '-' + os.path.basename(pack), pack); want.update(answers(text))
+    code, text = run(test, folder, a, b); got = answers(text); wrong = [x for x in got if want.get(x[0]) != x[1]]; rest = '\n'.join(l for l in text.splitlines() if not l.startswith('answer '))
+    return line(arch, 'switch', code == 0 and len(want) == 8 and {x[0] for x in got} == set(want) and not wrong, f'exit {code}, {len(wrong)} of {len(got)} answers differ from those of a fresh start: {wrong[:2]} {want}\n{rest}')
 with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True) as d:  # names in any language must work
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); models = list(known['models'].items())[part - 1::parts]; work = []
     for (arch, want), pack in zip(models, at_once([lambda a=a: attempt(a, 'packing', lambda: make(program, d, a, a)) for a, _ in models])):
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
         work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
         if arch in ('glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
+    first, last = models[0][0], models[-1][0]  # another model, and one that differs in nothing but its weights
+    work += [(first, 'switch', lambda b=b, n=n: switch(first, os.path.join(d, first + '.mkp'), b(), os.path.join(d, 'switch' + n))) for n, b in (('1', lambda: os.path.join(d, last + '.mkp')), ('2', lambda: make(program, d, 'twin', first, '8')))]
     for r in at_once([lambda w=w: attempt(*w) for w in work]):
         if r: bad += not r[0]; print(r[1], flush=True)
 sys.exit(bad != 0)

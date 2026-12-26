@@ -21,7 +21,19 @@ WeightStore::WeightStore(const std::string& path, bool native_books, int io_thre
     if (const auto& t = dir.ngram; !dir.ngram_file.empty() && (t.off > ngram_.size() || t.rows > (ngram_.size() - t.off) / t.row_bytes)) throw std::runtime_error("incomplete file: " + dir.ngram_file);
     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
 }
-WeightStore::WeightStore(PackDir d, bool native_books) : dir(std::move(d)), native_books_(native_books), hollow_(true), io_(1, 0) { per_layer_ = (int)dir.i("expert_count", 0); }
+uint64_t WeightStore::mark() {
+    if (mark_) return mark_;
+    uint64_t h = 1469598103934665603ull; const auto mix = [&](uint64_t x) { h = (h ^ x) * 1099511628211ull; h ^= h >> 32; };
+    std::vector<uint64_t> page(kPage / 8); const auto look = [&](const File& f, uint64_t off) { const uint64_t n = f.size(); if (n < kPage) return; f.read_at(page.data(), kPage, std::min(off, n - kPage)); for (uint64_t x : page) mix(x); };
+    // The settings at the end as a whole, and a page from the middle of every matrix, vector and layer of experts.
+    uint64_t at[3]; const uint64_t size = buffered_.size(); buffered_.read_at(at, sizeof at, 0); mix(size); for (uint64_t o = at[1]; o < size; o += kPage) look(buffered_, o);
+    for (auto& [n, m] : dir.mats) look(buffered_, m.off + m.bytes / 2);
+    for (auto& [n, v] : dir.vecs) look(buffered_, v.off + v.n * 2);
+    look(buffered_, dir.embed.off + dir.embed.rows * dir.embed.row_bytes / 2);
+    for (size_t l = 0; l < dir.experts.size(); l++) if (dir.experts[l].part[0].nc) look(buffered_, dir.experts[l].off + per_layer_ * dir.expert_size((int)l) / 2);
+    if (const File& f = dir.ngram_file.empty() ? buffered_ : ngram_; dir.ngram.rows) { mix(f.size()); for (int i = 0; i < 16; i++) look(f, dir.ngram.off + dir.ngram.rows / 16 * i * dir.ngram.row_bytes); }
+    return mark_ = h;
+}
 WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
