@@ -21,6 +21,7 @@ jobs:
       - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
+      - run: node --test tools/share/test.mjs
       - name: older processors
         if: runner.os == 'Linux'
         run: |
