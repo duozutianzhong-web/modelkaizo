@@ -110,6 +110,16 @@ int main(int argc, char** argv) try {
         { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
           for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
           check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
+        {   // passes of every length that keep any number of their tokens, saved and loaded at times, against one token at a time
+            const int N = std::min(160, (int)ids.size()); auto one = m.new_state(dir + "/c"), r = m.new_state(dir + "/a"); std::vector<float> all(size_t(N) * V); for (int i = 0; i < N; i++) m.forward(*one, &ids[i], 1, &all[size_t(i) * V], 1);
+            bool same = true;
+            for (int round = 0, at = 0; at < N; round++) {
+                const int k = 1 + round * 7 % kUndo, keep = std::min(N - at, 1 + round * 5 % k); int t[kUndo]; for (int j = 0; j < k; j++) t[j] = j < keep ? ids[at + j] : 100 + 7 * j + round;
+                m.forward(*r, t, k, lg.data(), k); for (int j = 0; j < keep; j++) same = same && !std::memcmp(&lg[size_t(j) * V], &all[size_t(at + j) * V], size_t(m.vocab) * 4);
+                m.accept(*r, keep); at += keep; if (round % 5 == 4) { m.save(*r, dir + "/c.state"); r.reset(); r = m.new_state(dir + "/a"); m.load(*r, dir + "/c.state"); }
+            }
+            check("nor does the length of a pass, wherever it ends", same);
+        }
         { auto r = m.new_state(dir + "/b"); const int N = 5201; std::vector<int> big; while ((int)big.size() < N) big.insert(big.end(), ids.begin(), ids.end()); big.resize(N);
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;

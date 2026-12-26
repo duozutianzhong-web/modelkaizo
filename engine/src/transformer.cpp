@@ -63,7 +63,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
     auto by_layer = [&](const std::vector<int64_t>& v) { return v.size() == 1 || (int64_t)v.size() >= layers_; };
     if (!by_layer(qh) || !by_layer(kvh) || (pat != d.ints.end() && (!by_layer(pat->second) || (pat->second.size() == 1 && pat->second[0] < 1)))) throw std::runtime_error("unsupported model shape");
     const int remembering = layers_ - (int)std::clamp<int64_t>(d.i("attention.shared_kv_layers", 0), 0, layers_);
-    if (mamba) { net_ = {d.count("ssm.group_count"), d.count("ssm.time_step_rank"), d.count("ssm.inner_size") / d.count("ssm.time_step_rank"), (float)d.r("ssm.norm_epsilon", eps_)}; net_.keys = d.count("ssm.state_size"); if (net_.keys % 16 || net_.keys > 1024) throw std::runtime_error("unsupported model shape"); }
+    if (mamba) { net_ = {d.count("ssm.group_count"), d.count("ssm.time_step_rank"), d.count("ssm.inner_size") / d.count("ssm.time_step_rank"), (float)d.r("ssm.norm_epsilon", eps_)}; net_.keys = d.count("ssm.state_size"); net_.grouped = true; if (net_.keys % 16 || net_.keys > 1024) throw std::runtime_error("unsupported model shape"); }
     else if (d.i("ssm.group_count", 0)) net_ = {d.count("ssm.group_count"), d.count("ssm.time_step_rank"), d.count("ssm.state_size"), eps_}, net_.silu = true, net_.grouped = arch == "qwen3next", net_.key_eps = eps_;
     if ((net_.dim || mamba) && (own_ || d.i("ssm.conv_kernel") != 4 || net_.dim < 64 || net_.dim % 64 || net_.dim > 256 || net_.heads > 4096 || net_.heads % net_.key_heads)) throw std::runtime_error("unsupported model shape");
     const auto rec = d.ints.find("attention.recurrent_layers"); const int every = d.count("full_attention_interval", 4); int nets = 0;
@@ -389,7 +389,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
 void Transformer::accept(State& base, int n) {
     auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
     if (n < 0 || drop < 0 || (drop && !(s.lin.empty() && s.conv.empty()) && (m > kChunk || drop > kUndo))) throw std::runtime_error("cannot step back that far");
-    if (m) for (auto& l : s.lin) l.settle(drop, s.len() + n);
+    if (m) for (auto& l : s.lin) l.conv.settle(drop);
     for (auto& c : s.conv) c.settle(drop);
     s.tokens.insert(s.tokens.end(), s.fresh.begin(), s.fresh.begin() + n); s.fresh.clear(); s.mem_len = std::min(s.len(), capacity_);
 }
@@ -416,7 +416,7 @@ void Transformer::save(State& base, const std::string& path) {
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     const int64_t len = s.len(); if (s.before_eviction && len > s.slots) s.before_eviction(len - s.slots + capacity_);
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;
-    StateOut o(path); o.one(kMagic); o.one(ws->mark()); o.one(s.slots); o.one(record_); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); } for (auto& c : s.conv) c.file(o);
+    StateOut o(path); o.one(kMagic); o.one(ws->mark()); o.one(s.slots); o.one(record_); o.vec(s.tokens); for (auto& l : s.lin) { l.close(K, net_, len); l.file(o, net_, len); } for (auto& c : s.conv) c.file(o);
     o.done();
 }
 void Transformer::load(State& base, const std::string& path) {

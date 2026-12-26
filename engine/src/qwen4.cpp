@@ -36,7 +36,7 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
     };
     ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
     ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff};
-    check_shapes(); open_weights(uint64_t(128) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
+    check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
     int nl = 0, na = 0; gates_.resize(c.linear.size());
     for (int l = 0; l < (int)c.linear.size(); l++) {
         Layer y{}; const std::string b = "blk." + std::to_string(l) + ".";
@@ -88,13 +88,13 @@ void Qwen4::check_shapes() const {
 
 uint64_t Qwen4::state_bytes() const {
     const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0), nl = (int)c.linear.size() - na;
-    return block_bytes(na) + uint64_t(nl) * (uint64_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 8 + (uint64_t(3) << 19));
+    return block_bytes(na) + uint64_t(nl) * (uint64_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 4 + (uint64_t(3) << 19));
 }
 std::unique_ptr<State> Qwen4::new_state(const std::string& kv_path) {
     auto s = std::make_unique<Qwen4State>(); const size_t conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * c.lin_dim; const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0);
     init_blocks(*s, na, kv_path);
     for (size_t l = 0; l < c.linear.size() - na; l++) {
-        Qwen4State::Linear x; for (auto& S : x.S) { S.reset(size_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 4); touch(S); } x.conv.reset((3 + kUndo) * conv * 4);
+        Qwen4State::Linear x; x.S.reset(size_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 4); touch(x.S); x.conv.reset((3 + kUndo) * conv * 4);
         x.k.reset(size_t(c.lin_k_heads) * 2 * kGroup * c.lin_dim * 4); x.delta.reset(size_t(c.lin_v_heads) * 2 * kGroup * c.lin_dim * 4);
         x.decay.assign(size_t(c.lin_v_heads) * 2 * kGroup, 1); s->lin.push_back(std::move(x));
     }
@@ -177,7 +177,7 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
     // The rows of new tokens to keep, those of the last two groups: copy(kept row, row, how many).
     auto fresh = [&](auto&& copy) { for (int64_t g = std::max(g0, g1 - 1); g <= g1; g++) { const size_t r = g == g0 ? had : size_t(g - g0) * kGroup, e = std::min<size_t>(all, size_t(g - g0 + 1) * kGroup); copy(size_t(g & 1) * kGroup + r % kGroup, r, e - r); } };
     const Inputs in = places(x, c.dim, n, L.qkvz.nc, L.qkvz.pad, S_Q), last = places(L.out, lo, val, n, S_QLO); const int cuts = n * slices(in);
-    const auto settled = pool.step(cuts + 1, cuts + 1, [&](int a, int e) { if (e > cuts) { settle(s, 0, P); e--; } fill_slices(in, a, e); });
+    const auto settled = pool.step(cuts + 1, cuts + 1, [&](int a, int e) { if (e > cuts) { settle(s, 0); e--; } fill_slices(in, a, e); });
     const auto convolve = pool.step(n * parts, n * parts, [&](int a, int e) { for (; a < e; a++) {
         const int t = a / parts, o = (a % parts) * cw; const float *h[4], *ww[4];
         for (int k = 0; k < 4; k++) { h[k] = row(t - 3 + k) + o; ww[k] = w[k] + o; }
@@ -196,22 +196,20 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
         }
     } });
     const auto rule = pool.step(vh, 1, [&](int from, int to) { for (int h = from; h < to; h++) {
-        const int k = h % kh; alignas(64) float tmp[2 * kGroup * 128]; float dec[kChunk + kGroup], beta[kChunk];
-        float *kr = kb + size_t(k) * all * d, *dr = db + size_t(h) * all * d, *old_d = s.delta.as<float>() + h * two * d, *old_c = &s.decay[h * two];
+        const int k = h % kh; alignas(64) float tmp[2 * kGroup * 128], part[128 * 128]; float dec[kChunk + kGroup], beta[kChunk];
+        float *kr = kb + size_t(k) * all * d, *dr = db + size_t(h) * all * d, *old_d = s.delta.as<float>() + h * two * d, *old_c = &s.decay[h * two]; fold(s, h, P);
         std::memcpy(dr, old_d + (g0 & 1) * kGroup * d, size_t(had) * d * 4); std::memcpy(dec, old_c + (g0 & 1) * kGroup, had * 4);
         for (int t = 0; t < n; t++) {
             std::memcpy(vb + (size_t(h) * n + t) * d, mixd + size_t(t) * conv + (2 * kh + h) * d, d * 4);
             const float* p = ba + size_t(t) * B; beta[t] = sigmoid(p[h]); dec[had + t] = std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h])));
         }
-        int cur = s.cur; int64_t base = s.base; const size_t so = size_t(h) * d * d;
+        float* S = s.S.as<float>() + size_t(h) * d * d;
         for (int t = 0; t < n;) {
             const int64_t g = (P + t) / kGroup; const int done = int((P + t) % kGroup), m = std::min(kGroup - done, n - t), r0 = int(g - g0) * kGroup;
-            if (g != base) {
-                const bool kept = base < g0; const size_t o = size_t(base & 1) * kGroup, w = kept ? 0 : size_t(base - g0) * kGroup;
-                K.gdn_fold(s.S[cur].as<float>() + so, s.S[cur ^ 1].as<float>() + so, d, d, kept ? s.k.as<float>() + (k * two + o) * d : kr + w * d, kept ? old_d + o * d : dr + w * d, kept ? old_c + o : dec + w);
-                cur ^= 1; base = g;
+            if (g > g0) {  // the latest group may be undone: what comes before it is only for this pass
+                const size_t w = size_t(r0) - kGroup; float* to = g < g1 ? S : part; K.gdn_fold(S, to, d, d, kr + w * d, dr + w * d, dec + w); S = to;
             }
-            GdnHead a; a.S = s.S[cur].as<float>() + so; a.dk = a.dv = d; a.done = done; a.n = m; a.k = kr + size_t(r0) * d; a.decay = dec + r0; a.delta = dr + size_t(r0) * d;
+            GdnHead a; a.S = S; a.dk = a.dv = d; a.done = done; a.n = m; a.k = kr + size_t(r0) * d; a.decay = dec + r0; a.delta = dr + size_t(r0) * d;
             a.q = qb + (size_t(k) * n + t) * d; a.v = vb + (size_t(h) * n + t) * d; a.beta = beta + t; a.out = ob + (size_t(h) * n + t) * d; a.tmp = tmp; K.gdn(a); t += m;
         }
         fresh([&](size_t to, size_t from, size_t m) { std::memcpy(old_d + to * d, dr + from * d, m * d * 4); std::memcpy(old_c + to, dec + from, m * 4); });
@@ -221,7 +219,7 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
     } });
     pool.steps(nullptr, settled, products(in, Product{&L.qkvz, qz, size_t(wide)}, Product{&L.ba, ba, size_t(B)}), convolve, norms, rule, products(last, Product{&L.out, y, size_t(c.dim)}));
     fresh([&](size_t to, size_t from, size_t m) { for (int h = 0; h < kh; h++) std::memcpy(s.k.as<float>() + (h * two + to) * d, kb + (size_t(h) * all + from) * d, m * d * 4); });
-    s.cur ^= int((g1 - s.base) & 1); s.base = g1;
+    s.base = std::max(g0, g1 - 1);
 }
 
 static void rotate(float* f, const float* cs, const float* sn, int n) { for (int i = 0; i < n; i++) { float a = f[i], b = f[i + n]; f[i] = a * cs[i] - b * sn[i]; f[i + n] = b * cs[i] + a * sn[i]; } }
@@ -393,11 +391,15 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     for (int t = 0; t < n; t++) ws->tick();
 }
 
-// Drops the last `drop` tokens from the recent history, leaving `len` tokens processed.
-void Qwen4::settle(Qwen4State::Linear& l, int drop, int64_t len) const {
+// Drops the last `drop` tokens from the recent history.
+void Qwen4::settle(Qwen4State::Linear& l, int drop) const {
     const size_t conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * c.lin_dim * 4;
     if (l.held) std::memmove(l.conv.p, l.conv.p + size_t(l.held - drop) * conv, 3 * conv);
-    l.held = 0; if (len < l.base * kGroup) { l.base--; l.cur ^= 1; }
+    l.held = 0;
+}
+void Qwen4::fold(Qwen4State::Linear& l, int h, int64_t len) const {
+    const size_t d = c.lin_dim; float* S = l.S.as<float>() + h * d * d;
+    for (int64_t g = l.base; g < len / kGroup; g++) { const size_t o = size_t(g & 1) * kGroup, at = size_t(h) * 2 * kGroup + o; K.gdn_fold(S, S, (int)d, (int)d, l.k.as<float>() + (size_t(h % c.lin_k_heads) * 2 * kGroup + o) * d, l.delta.as<float>() + at * d, &l.decay[at]); }
 }
 void Qwen4::settle_ple(Qwen4State& s, int drop) const {
     const size_t W = size_t(c.dim) * c.streams * 4; if (s.ple_held) std::memmove(s.ple.p, s.ple.p + size_t(s.ple_held - drop) * W, 9 * W);
@@ -408,7 +410,7 @@ void Qwen4::accept(State& base, int n) {
     const int m = (int)s.fresh.size(), drop = m - n;
     if (n < 0 || drop < 0 || (drop && (m > kChunk || drop > std::min(m, kUndo)))) throw std::runtime_error("cannot step back that far");
     if (!m) return;
-    for (auto& l : s.lin) settle(l, drop, s.len() + n);
+    for (auto& l : s.lin) settle(l, drop);
     settle_ple(s, drop);
     if (s.ahead) { auto& a = *s.ahead; const size_t W = size_t(c.dim) * c.streams * 4; if (n && a.held) { std::memcpy(a.h.p, a.h.p + size_t(a.held - drop) * W, W); a.ready = true; } a.held = 0; }
     accept_blocks(s, n);

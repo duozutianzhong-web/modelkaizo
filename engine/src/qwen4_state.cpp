@@ -18,7 +18,8 @@ void Qwen4::save(State& base, const std::string& file) {
     StateOut o(file); o.one(kMagic); o.one<uint64_t>(ws->mark()); o.one<uint32_t>((uint32_t)s.attn.size());
     save_slots(o, s);
     for (auto& l : s.lin) {
-        settle(l, 0, s.len()); o.floats(l.S[l.cur].as<float>(), size_t(c.lin_v_heads) * d * d); o.one(l.base); o.floats(l.conv.as<float>(), 3 * conv);
+        settle(l, 0); for (int h = 0; h < c.lin_v_heads; h++) fold(l, h, s.len());
+        l.base = s.len() / kGroup; o.floats(l.S.as<float>(), size_t(c.lin_v_heads) * d * d); o.one(l.base); o.floats(l.conv.as<float>(), 3 * conv);
         open_group(o, l.k.as<float>(), c.lin_k_heads, d, l.base, s.len()); open_group(o, l.delta.as<float>(), c.lin_v_heads, d, l.base, s.len()); open_group(o, l.decay.data(), c.lin_v_heads, 1, l.base, s.len());
     }
     settle_ple(s, 0); o.floats(s.ple.as<float>(), size_t(9) * c.dim * c.streams);
@@ -34,7 +35,7 @@ void Qwen4::load(State& base, const std::string& file) {
     StateIn i(file, kMagic, ws->mark(), kOlder, ws->file().size()); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
     for (auto& l : s.lin) {
-        i.floats(l.S[0].as<float>(), size_t(c.lin_v_heads) * d * d); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 3 * conv);
+        i.floats(l.S.as<float>(), size_t(c.lin_v_heads) * d * d); l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 3 * conv);
         open_group(i, l.k.as<float>(), c.lin_k_heads, d, l.base, s.len()); open_group(i, l.delta.as<float>(), c.lin_v_heads, d, l.base, s.len()); open_group(i, l.decay.data(), c.lin_v_heads, 1, l.base, s.len(), true);
     }
     i.floats(s.ple.as<float>(), size_t(9) * c.dim * c.streams); s.ple_held = 0;
@@ -43,6 +44,6 @@ void Qwen4::load(State& base, const std::string& file) {
     i.done(); rebuild_index(s);
 }
 
-void Qwen4::settle_all(State& base) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { settle(l, 0, 0x7fffffffffff); l.base = s.len() / kGroup; } }
+void Qwen4::settle_all(State& base) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { settle(l, 0); l.base = s.len() / kGroup; } }
 
 }  // namespace mk
