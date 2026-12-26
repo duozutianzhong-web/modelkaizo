@@ -29,7 +29,7 @@ def chat(pack, folder, turns=14):
         return f'{conversations} conversations, {took * 1000:.0f} ms per turn, left behind: {seen}'
 print('seed', seed, flush=True); check = Checks()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    for arch in ('glm5-next', 'qwen35', 'llama'):  # block memory with delta nets, delta nets in the common transformer, and that alone
+    for arch in ('qwen4exp', 'glm5-next', 'qwen35', 'llama'):  # block memory with delta nets, delta nets in the common transformer, and that alone
         try: check(True, f'{arch:12} {chat(make(program, d, arch, arch), os.path.join(d, "chats-" + arch))}')
         except Exception as e: check(False, arch, repr(e))
 sys.exit(check.bad != 0)
