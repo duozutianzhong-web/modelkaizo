@@ -8,7 +8,7 @@
 namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o), crew_(pool.most()) {
-    ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.native_books) : std::make_unique<WeightStore>(o.path, K.native_books, o.io_threads);
+    ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads);
     vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {

@@ -17,9 +17,9 @@ class WeightStore {
 public:
     struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
-    // Only reads the directory. native_books: keep the compact codebook layouts in RAM.
-    WeightStore(const std::string& path, bool native_books, int io_threads);
-    WeightStore(PackDir d, bool native_books);  // without a file: every weight is zero. Shows whether a model with this directory could run
+    // Only reads the directory. compact_below: see Kernels.
+    WeightStore(const std::string& path, float compact_below, int io_threads);
+    WeightStore(PackDir d, float compact_below);  // without a file: every weight is zero. Shows whether a model with this directory could run
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
     // lend: how much borrow() must be able to give; without experts that much stays free.
@@ -90,11 +90,14 @@ private:
     void start_load(int k, int s, bool urgent);
     void bind(Slot& s, int layer, uint8_t* p) const;
     uint64_t loaded_bytes(int layer) const;
+    Fmt held(Fmt f) const { return compact_ && (f != Fmt::X2 || compact_below_ >= 1) ? f : expanded(f); }  // in RAM. X2 is slow without a fast lookup
+    bool as_stored(int layer) const { for (auto& p : dir.experts[layer].part) if (held(p.fmt) != p.fmt) return false; return true; }
     void expand(Slot& s);
     double worth(int key) const;
 
     File buffered_, direct_, ngram_;
-    bool native_books_, hollow_ = false; Need need_; mutable std::set<std::string> asked_;
+    float compact_below_; bool compact_ = false;  // experts keep their codebook layouts
+    bool hollow_ = false; Need need_; mutable std::set<std::string> asked_;
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
