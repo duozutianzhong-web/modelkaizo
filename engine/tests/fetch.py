@@ -116,6 +116,8 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
             with open(model + '.part', 'r+b') as x: b = x.read(4096); at = max((1024, 2048), key=lambda i: struct.unpack('<Q', b[i + 8:i + 16])[0]); x.seek(at + 100); x.write(b'\xff' * 60)
         if os.path.exists(model + '.part') and open(model + '.part', 'rb').read(8) != b'MKPART01': check(False, 'a part looks whole')
     r.slow = 0; right(f'{kills} kills', 'slow', f, want, 60000, also=lambda t: r.sent < size * 1.1 + kills * 6 * 60000 + (3 << 20))
+    g = os.path.join(d, 'qwen4exp.gguf'); tabled = dict(zip(made['llama'][0], split(g, [t.name for t in gguf.GGUFReader(g).tensors][3:]))); wants = truth(tabled); left = ['m-00002-of-00002.gguf']; r = repos['table'] = Repo(tabled, slow=4); f = folder(); until('table', f, 200000, 6 << 20); part = os.path.join(f, left[0] + '.part'); there = os.path.getsize(part) if os.path.exists(part) else 0
+    was = r.sent; r.slow = 0; right('a stop while the file with the table is loaded', 'table', f, wants, 200000, left, also=lambda t: there > 1 << 20 and r.sent - was < sum(map(len, tabled.values())) - there + (1 << 20))
     r = repos['other'] = Repo(files, slow=1); f = folder(); until('other', f, 60000, size // 2); half = r.sent; code, text = run(program, 'eval', os.path.join(f, 'm.mkp.part'), '--ids', __file__); check('not finished' in text and half < size, 'half a model is not opened', text)
     repos['other'] = Repo(later); right('new files after a stop', 'other', f, wanted, 60000)
     r = repos['last'] = Repo(files); f = folder(); until('last', f, 100000, 'checking'); r.asked.clear(); model = os.path.join(f, 'm.mkp')
