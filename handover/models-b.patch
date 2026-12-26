@@ -1,0 +1,893 @@
+diff --git a/engine/src/delta_net.cpp b/engine/src/delta_net.cpp
+new file mode 100644
+index 0000000..c82c43d
+--- /dev/null
++++ b/engine/src/delta_net.cpp
+@@ -0,0 +1,93 @@
++#include "delta_net.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstring>
++
++#include "model.h"
++
++namespace mk {
++
++uint64_t DeltaState::bytes(const DeltaRule& r) {
++    return uint64_t(r.dim) * 4 * (2 * r.heads * r.dim + 2 * kGroup * (r.key_heads + r.heads)) + uint64_t(8) * kGroup * r.heads * r.paces() + uint64_t(3 + kUndo) * r.width() * 4;
++}
++DeltaState::DeltaState(const DeltaRule& r) {
++    const size_t d = r.dim, two = size_t(2) * kGroup * 4;
++    for (auto& s : S) { s.reset(r.heads * d * d * 4); touch(s); }
++    k.reset(r.key_heads * two * d); delta.reset(r.heads * two * d); decay.reset(r.heads * two * r.paces()); conv.reset(size_t(3 + kUndo) * r.width() * 4);
++}
++size_t DeltaState::recent() const { return conv.n / (3 + kUndo) * 3; }
++void DeltaState::settle(int drop, int64_t len) {
++    if (held) std::memmove(conv.p, conv.p + size_t(held - drop) * (recent() / 3), recent());
++    held = 0; if (len < base * kGroup) { base--; cur ^= 1; }
++}
++
++std::vector<float> Model::planes(const std::vector<std::string>& names) const {
++    size_t all = 0, at = 0; for (auto& n : names) all += ws->vec_len(n) / 4;
++    std::vector<float> p(all * 4);
++    for (auto& n : names) { const float* w = ws->vec(n); const size_t m = ws->vec_len(n) / 4; for (size_t i = 0; i < m; i++) for (int k = 0; k < 4; k++) p[k * all + at + i] = w[i * 4 + k]; at += m; }
++    return p;
++}
++
++void Model::delta_net(const DeltaRule& r, const DeltaLayer& L, DeltaState& s, int64_t P, int n, const DeltaInput& in, float* out) {
++    const int d = r.dim, kh = r.key_heads, vh = r.heads, W = r.width(), D = r.paces(), had = int(P % kGroup), all = had + n;  // k, delta and decay rows start at the group's first token
++    float *mixd = scratch(S_CONV, size_t(n) * W), *kb = scratch(S_KEY, size_t(all) * kh * d), *qb = scratch(S_QUERY, size_t(n) * kh * d);
++    s.settle(0, P);
++    float* hist = s.conv.as<float>(); auto row = [&](int t) -> const float* { return t < 0 ? hist + size_t(3 + t) * W : in.qkv + size_t(t) * in.qkv_step; };
++    const int parts = n == 1 ? 8 : 1, cw = (int)align_up(W / parts, 16);  // a single token is split by channels
++    pool.split(n * parts, [&](int a, int e) { for (int i = a; i < e; i++) {
++        const int t = i / parts, o = (i % parts) * cw; const float *h[4], *w[4]; if (o >= W) continue;
++        for (int k = 0; k < 4; k++) { h[k] = row(t - 3 + k) + o; w[k] = L.conv.data() + size_t(k) * W + o; }
++        K.conv4_silu(h, w, std::min(cw, W - o), mixd + size_t(t) * W + o);
++    } });
++    { const int keep = std::min(n, kUndo);  // the last inputs, enough to step back by up to kUndo tokens
++      for (int i = 0; i < 3 + keep; i++) { const float* p = row(n - keep - 3 + i); if (p != hist + size_t(i) * W) std::memcpy(hist + size_t(i) * W, p, size_t(W) * 4); }
++      s.held = keep; }
++
++    const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup;
++    pool.split(kh, [&](int a, int e) { for (int h = a; h < e; h++) {
++        std::memcpy(kb + size_t(h) * all * d, s.k.as<float>() + (h * two + (g0 & 1) * kGroup) * d, size_t(had) * d * 4);
++        for (int t = 0; t < n; t++) {
++            const float* p = mixd + size_t(t) * W + h * d;
++            K.l2_norm(p, d, r.key_eps, qs, qb + (size_t(h) * n + t) * d); K.l2_norm(p + kh * d, d, r.key_eps, 1.0f, kb + (size_t(h) * all + had + t) * d);
++        }
++    } });
++    const size_t per = align_up((size_t(all) + 2 * n + 5 * kGroup) * d + align_up(size_t(all) * D, 16) + n, 16); float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
++    pool.run([&](int th) {
++        float *db = tb + per * th, *vb = db + size_t(all) * d, *ob = vb + size_t(n) * d, *tmp = ob + size_t(n) * d, *eb = tmp + size_t(5) * kGroup * d, *beta = eb + align_up(size_t(all) * D, 16);
++        for (int h; (h = next.fetch_add(1)) < vh;) {
++            const int k = r.grouped ? h / (vh / kh) : h % kh; const float *kr = kb + size_t(k) * all * d, *old_k = s.k.as<float>() + k * two * d; float *old_d = s.delta.as<float>() + h * two * d, *old_e = s.decay.as<float>() + h * two * D;
++            std::memcpy(db, old_d + (g0 & 1) * kGroup * d, size_t(had) * d * 4); std::memcpy(eb, old_e + (g0 & 1) * kGroup * D, size_t(had) * D * 4);
++            for (int t = 0; t < n; t++) {
++                std::memcpy(vb + size_t(t) * d, mixd + size_t(t) * W + (2 * kh + h) * d, d * 4); beta[t] = sigmoid(in.beta[t * in.beta_step + h]);
++                float* e = eb + size_t(had + t) * D; const float* p = in.pace + t * in.pace_step + h * D;
++                if (r.channels) { std::memcpy(e, p, d * 4); K.kda_decay(e, L.dt + h * d, L.a[h], r.low, d); } else *e = std::exp(L.a[h] * std::log1p(std::exp(*p + L.dt[h])));
++            }
++            int cur = s.cur; int64_t base = s.base; const size_t so = size_t(h) * d * d;
++            for (int t = 0; t < n;) {
++                const int64_t g = (P + t) / kGroup; const int done = int((P + t) % kGroup), m = std::min(kGroup - done, n - t); const size_t r0 = size_t(g - g0) * kGroup;
++                if (g != base) {
++                    const bool kept = base < g0; const size_t o = kept ? size_t(base & 1) * kGroup : size_t(base - g0) * kGroup; const float *S = s.S[cur].as<float>() + so, *fk = (kept ? old_k : kr) + o * d, *fd = (kept ? old_d : db) + o * d, *fe = (kept ? old_e : eb) + o * D; float* to = s.S[cur ^ 1].as<float>() + so;
++                    if (r.channels) K.kda_fold(S, to, d, fk, fd, fe); else K.gdn_fold(S, to, d, d, fk, fd, fe);
++                    cur ^= 1; base = g;
++                }
++                const float *S = s.S[cur].as<float>() + so, *q = qb + (size_t(k) * n + t) * d, *v = vb + size_t(t) * d; float *o = ob + size_t(t) * d, *up = db + r0 * d;
++                if (r.channels) K.kda({S, d, done, m, kr + r0 * d, eb + r0 * D, up, q, v, beta + t, o, tmp}); else K.gdn({S, d, d, done, m, kr + r0 * d, eb + r0, up, q, v, beta + t, o, tmp});
++                t += m;
++            }
++            for (int64_t g = std::max(g0, g1 - 1); g <= g1; g++) {
++                const size_t f = size_t(g - g0) * kGroup, m = std::min<size_t>(kGroup, all - f);
++                std::memcpy(old_d + (g & 1) * kGroup * d, db + f * d, m * d * 4); std::memcpy(old_e + (g & 1) * kGroup * D, eb + f * D, m * D * 4);
++            }
++            for (int t = 0; t < n; t++) {
++                float *o = out + (size_t(t) * vh + h) * d, *x = ob + size_t(t) * d; const float* z = in.gate + t * in.gate_step + h * d;
++                if (r.silu) { K.rms_norm(x, L.norm, d, r.eps, x); std::memcpy(o, z, d * 4); K.silu_mul(o, x, d); } else { K.rms_norm(x, L.norm, d, r.eps, o); K.sigmoid_mul(o, z, d); }
++            }
++        }
++    });
++    for (int h = 0; h < kh; h++) for (int64_t g = std::max(g0, g1 - 1); g <= g1; g++) { const size_t f = size_t(g - g0) * kGroup, m = std::min<size_t>(kGroup, all - f); std::memcpy(s.k.as<float>() + (h * two + (g & 1) * kGroup) * d, kb + (size_t(h) * all + f) * d, m * d * 4); }
++    s.cur ^= int((g1 - s.base) & 1); s.base = g1;
++}
++
++}  // namespace mk
+diff --git a/engine/src/delta_net.h b/engine/src/delta_net.h
+new file mode 100644
+index 0000000..c70250f
+--- /dev/null
++++ b/engine/src/delta_net.h
+@@ -0,0 +1,45 @@
++// Gated delta nets: attention of constant cost. What a layer remembers of a conversation is one square matrix per head;
++// every token first replaces what the matrix holds for its key, then reads what it holds for its query.
++#pragma once
++#include <stdexcept>
++#include <vector>
++
++#include "kernels.h"
++#include "platform.h"
++
++namespace mk {
++
++struct DeltaRule {
++    int key_heads, heads, dim;  // every query and key serves heads / key_heads value heads
++    float eps;                  // of the output's norm
++    bool channels = false;      // forgets at a pace of its own per key channel, not per head
++    float low = 0;              // bounds that pace, see kda_decay
++    bool silu = false;          // the output is multiplied by silu(gate), not sigmoid(gate)
++    bool grouped = false;       // the value heads of a key stand side by side
++    float key_eps = 1e-6f;      // of the norms of queries and keys
++    int width() const { return (2 * key_heads + heads) * dim; }  // queries, keys, values: what the short convolution reads
++    int paces() const { return channels ? dim : 1; }             // per head
++};
++struct DeltaLayer { std::vector<float> conv; const float *a, *dt, *norm; };  // conv: four planes of width()
++// What a layer makes of its n input tokens; each with the distance between tokens.
++struct DeltaInput { const float* qkv; size_t qkv_step; const float* beta; size_t beta_step; const float* pace; size_t pace_step; const float* gate; size_t gate_step; };
++
++// The matrices take in the updates of kGroup tokens at a time; until then these are kept as they are. So the results do not
++// depend on batching, and tokens can be taken back.
++struct DeltaState {
++    Buffer S[2]; int cur = 0; int64_t base = 0;  // S[cur]: before token group `base`; the other one: a group earlier
++    Buffer k, delta, decay;                      // the updates of the latest two groups: [head][group & 1][token][dim or 1]
++    Buffer conv; int held = 0;                   // recent inputs of the short convolution
++    explicit DeltaState(const DeltaRule& r);
++    static uint64_t bytes(const DeltaRule& r);
++    void settle(int drop, int64_t len);  // drops the last `drop` tokens from the recent history, leaving `len` tokens processed
++    size_t recent() const;               // bytes of conv to keep once settled
++    template <class Out> void save(Out& o, int64_t len) { settle(0, len); o.raw(S[cur].p, S[cur].n); o.one(base); o.raw(conv.p, recent()); o.raw(k.p, k.n); o.raw(delta.p, delta.n); o.template one<uint64_t>(decay.n / 4); o.raw(decay.p, decay.n); }
++    template <class In> void load(In& i) {
++        i.raw(S[0].p, S[0].n); cur = held = 0; base = i.template one<int64_t>(); i.raw(conv.p, recent()); i.raw(k.p, k.n); i.raw(delta.p, delta.n);
++        if (i.template one<uint64_t>() != decay.n / 4) throw std::runtime_error("saved conversation is damaged");
++        i.raw(decay.p, decay.n);
++    }
++};
++
++}  // namespace mk
+diff --git a/engine/src/glm5.cpp b/engine/src/glm5.cpp
+index 098ff9b..2de8633 100644
+--- a/engine/src/glm5.cpp
++++ b/engine/src/glm5.cpp
+@@ -6,15 +6,15 @@
+ #include "state_file.h"
+ 
+ namespace mk {
+-namespace { constexpr uint64_t kMagic = 0x31474b4dull; }
++namespace { constexpr uint64_t kMagic = 0x32474b4dull; }
+ 
+ Glm5::Glm5(const Options& o) : BlockModel(o) {
+     const auto& d = ws->dir; auto I = [&](const std::string& k) { return (int)d.i(k); };
+-    dim_ = I("embedding_length"); layers_ = I("layers"); heads_ = I("attention.head_count"); lin_dim_ = I("kda.head_dim"); lat_ = I("attention.kv_lora_rank"); qr_ = I("attention.q_lora_rank");
++    dim_ = I("embedding_length"); layers_ = I("layers"); heads_ = I("attention.head_count"); lat_ = I("attention.kv_lora_rank"); qr_ = I("attention.q_lora_rank");
+     key_ = I("attention.key_length_mla"); value_ = I("attention.value_length_mla"); eps_ = (float)d.r("attention.layer_norm_rms_epsilon", 1e-5); ln_eps_ = (float)d.r("attention.layer_norm_epsilon", 1e-6);
+-    low_ = (float)d.r("kda.gate_lower_bound", 0); sinkhorn_ = I("hyper_connection.sinkhorn_iterations"); hc_eps_ = (float)d.r("hyper_connection.epsilon", 1e-6); attn_scale_ = 1 / std::sqrt((float)key_);
++    net_ = {heads_, heads_, I("kda.head_dim"), eps_, true, (float)d.r("kda.gate_lower_bound", 0)}; sinkhorn_ = I("hyper_connection.sinkhorn_iterations"); hc_eps_ = (float)d.r("hyper_connection.epsilon", 1e-6); attn_scale_ = 1 / std::sqrt((float)key_);
+     ix_ = {I("attention.indexer.head_count"), I("attention.indexer.key_length"), I("attention.indexer.top_k") / 4, 2 * I("attention.indexer.key_length")};
+-    if (I("attention.indexer.kpool") != 4 || I("hyper_connection.count") != 4 || I("ssm.conv_kernel") != 4 || d.i("rope.dimension_count", 0) || lat_ % 16 || size_t(lat_) * 8 > KvStore::kBlock || lin_dim_ % 64 || lin_dim_ > 256 || ix_.dim != 128 || ix_.heads > kIndexHeads)
++    if (I("attention.indexer.kpool") != 4 || I("hyper_connection.count") != 4 || I("ssm.conv_kernel") != 4 || d.i("rope.dimension_count", 0) || lat_ % 16 || size_t(lat_) * 8 > KvStore::kBlock || net_.dim % 64 || net_.dim > 256 || ix_.dim != 128 || ix_.heads > kIndexHeads)
+         throw std::runtime_error("unsupported model dimensions");
+     if (auto it = d.ints.find("attention.indexer.types"); it != d.ints.end() && std::count(it->second.begin(), it->second.end(), 0)) throw std::runtime_error("layers that share a block index are not supported yet");
+     const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft; const auto& kinds = d.ints.at("attention.head_count_kv"); int slots[2] = {};
+@@ -26,9 +26,8 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
+         const bool lin = linear_[l]; L.slot = slots[lin]++; L.attn_norm = V("attn_norm.weight"); L.ffn_norm = V("ffn_norm.weight"); L.out = M("attn_output");
+         if (l < layers_) { L.attn_mix = {M("hc_attn_fn"), V("hc_attn_base.weight"), V("hc_attn_scale.weight")}; L.ffn_mix = {M("hc_ffn_fn"), V("hc_ffn_base.weight"), V("hc_ffn_scale.weight")}; }
+         if (lin) {
+-            L.q = M("attn_q"); L.k = M("attn_k"); L.v = M("attn_v"); L.beta = M("ssm_beta"); L.fa = M("ssm_f_a"); L.fb = M("ssm_f_b"); L.ga = M("ssm_g_a"); L.gb = M("ssm_g_b"); L.a = V("ssm_a"); L.dt = V("ssm_dt.bias"); L.norm = V("ssm_norm.weight");
+-            const int W = heads_ * lin_dim_; L.conv.resize(size_t(12) * W); const char* n[3] = {"ssm_conv1d_q.weight", "ssm_conv1d_k.weight", "ssm_conv1d_v.weight"};
+-            for (int p = 0; p < 3; p++) { const float* w = V(n[p]); for (int i = 0; i < W; i++) for (int j = 0; j < 4; j++) L.conv[size_t(j) * 3 * W + size_t(p) * W + i] = w[size_t(i) * 4 + j]; }
++            L.q = M("attn_q"); L.k = M("attn_k"); L.v = M("attn_v"); L.beta = M("ssm_beta"); L.fa = M("ssm_f_a"); L.fb = M("ssm_f_b"); L.ga = M("ssm_g_a"); L.gb = M("ssm_g_b");
++            L.net = {planes({b + "ssm_conv1d_q.weight", b + "ssm_conv1d_k.weight", b + "ssm_conv1d_v.weight"}), V("ssm_a"), V("ssm_dt.bias"), V("ssm_norm.weight")};
+         } else {
+             L.qa = M("attn_q_a"); L.qb = M("attn_q_b"); L.kb = M("attn_k_b"); L.vb = M("attn_v_b"); L.kva = M("attn_kv_a_mqa"); L.qn = V("attn_q_a_norm.weight"); L.kvn = V("attn_kv_a_norm.weight");
+             L.ixq = M("indexer.attn_q_b"); L.ixk = M("indexer.attn_k"); L.ixw = M("indexer.proj"); L.ixg = M("indexer_compressor_gate"); L.ixn = V("indexer.k_norm.weight"); L.ixnb = V("indexer.k_norm.bias"); L.ape = V("indexer_compressor_ape.weight");
+@@ -50,14 +49,10 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
+     }
+ }
+ 
+-uint64_t Glm5::state_bytes() const { return block_bytes(attn_layers_) + uint64_t(lin_layers_) * heads_ * lin_dim_ * 4 * (2 * lin_dim_ + 6 * kGroup + 3 * (3 + kUndo)); }
++uint64_t Glm5::state_bytes() const { return block_bytes(attn_layers_) + lin_layers_ * DeltaState::bytes(net_); }
+ std::unique_ptr<State> Glm5::new_state(const std::string& kv_path) {
+-    auto s = std::make_unique<Glm5State>(); init_blocks(*s, attn_layers_, kv_path); const size_t W = size_t(heads_) * lin_dim_ * 4;
+-    for (int l = 0; l < lin_layers_; l++) {
+-        Glm5State::Linear x; for (auto& S : x.S) { S.reset(W * lin_dim_); touch(S); } x.conv.reset(size_t(3 + kUndo) * 3 * W);
+-        for (Buffer* b : {&x.k, &x.decay, &x.delta}) b->reset(W * 2 * kGroup);
+-        s->lin.push_back(std::move(x));
+-    }
++    auto s = std::make_unique<Glm5State>(); init_blocks(*s, attn_layers_, kv_path);
++    for (int l = 0; l < lin_layers_; l++) s->lin.emplace_back(net_);
+     if (ahead_) { s->h.reset(size_t(kUndo + 2) * dim_ * 4); s->own.reset(size_t(kUndo / 4 + 1) * KvStore::kBlock); }
+     return s;
+ }
+@@ -88,47 +83,12 @@ void Glm5::join(float* res, const float* y, const float* join, int n) {
+ }
+ 
+ void Glm5::linear(Glm5State& st, const Layer& L, int64_t P, const float* x, int n, float* y) {
+-    auto& s = st.lin[L.slot]; const int d = lin_dim_, H = heads_, Q = d * H, W = 3 * Q, had = int(P % kGroup), all = had + n, B = L.beta.nr;  // rows of k, decay and delta start at the group's first token
+-    float *raw = scratch(S_RAW, size_t(n) * W), *mixd = scratch(S_CONV, size_t(n) * W), *beta = scratch(S_BETA, size_t(n) * B), *lo = scratch(S_LIN, size_t(n) * Q);
++    const int Q = net_.dim * heads_, W = 3 * Q, B = L.beta.nr;
++    float *raw = scratch(S_RAW, size_t(n) * W), *beta = scratch(S_BETA, size_t(n) * B), *lo = scratch(S_LIN, size_t(n) * Q);
+     float *fa = scratch(S_FA, size_t(n) * L.fa.nr), *fd = scratch(S_FD, size_t(n) * Q), *ga = scratch(S_GA, size_t(n) * L.ga.nr), *gd = scratch(S_GD, size_t(n) * Q);
+     share(x, n); const QInput* in = qin_.data(); mm_ready(L.q, in, n, raw, W); mm_ready(L.k, in, n, raw + Q, W); mm_ready(L.v, in, n, raw + 2 * Q, W); mm_ready(L.beta, in, n, beta, B); mm_ready(L.fa, in, n, fa, L.fa.nr); mm_ready(L.ga, in, n, ga, L.ga.nr);
+     mm(L.fb, fa, L.fa.nr, n, fd, Q); mm(L.gb, ga, L.ga.nr, n, gd, Q);
+-
+-    settle(s, 0, P);
+-    float* hist = s.conv.as<float>(); auto row = [&](int t) -> const float* { return t < 0 ? hist + size_t(3 + t) * W : raw + size_t(t) * W; };
+-    const int parts = n == 1 && W % 192 == 0 ? 12 : 1, cw = W / parts;  // a single token is split by channels
+-    pool.split(n * parts, [&](int a, int e) { for (int i = a; i < e; i++) {
+-        const int t = i / parts, o = (i % parts) * cw; const float *h[4], *w[4]; for (int k = 0; k < 4; k++) { h[k] = row(t - 3 + k) + o; w[k] = L.conv.data() + size_t(k) * W + o; }
+-        K.conv4_silu(h, w, cw, mixd + size_t(t) * W + o);
+-    } });
+-    { const int keep = std::min(n, kUndo);  // the last inputs, enough to step back by up to kUndo tokens
+-      for (int i = 0; i < 3 + keep; i++) { const float* r = row(n - keep - 3 + i); if (r != hist + size_t(i) * W) std::memcpy(hist + size_t(i) * W, r, size_t(W) * 4); }
+-      s.held = keep; }
+-
+-    const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup, per = size_t(3 * all + 3 * n + 5 * kGroup) * d + n; float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
+-    pool.run([&](int th) {
+-        float *kb = tb + per * th, *eb = kb + size_t(all) * d, *db = eb + size_t(all) * d, *qb = db + size_t(all) * d, *vb = qb + size_t(n) * d, *ob = vb + size_t(n) * d, *tmp = ob + size_t(n) * d, *be = tmp + size_t(5) * kGroup * d;
+-        for (int h; (h = next.fetch_add(1)) < H;) {
+-            float* old[3]; const size_t ho = h * two * d; old[0] = s.k.as<float>() + ho; old[1] = s.decay.as<float>() + ho; old[2] = s.delta.as<float>() + ho; float* rows[3] = {kb, eb, db};
+-            for (int i = 0; i < 3; i++) std::memcpy(rows[i], old[i] + (g0 & 1) * kGroup * d, size_t(had) * d * 4);
+-            for (int t = 0; t < n; t++) {
+-                const float* p = mixd + size_t(t) * W + h * d; K.l2_norm(p, d, 1e-6f, qs, qb + t * d); K.l2_norm(p + Q, d, 1e-6f, 1.0f, kb + (had + t) * d); std::memcpy(vb + t * d, p + 2 * Q, d * 4);
+-                float* f = eb + (had + t) * d; std::memcpy(f, fd + size_t(t) * Q + h * d, d * 4); K.kda_decay(f, L.dt + h * d, L.a[h], low_, d); be[t] = sigmoid(beta[size_t(t) * B + h]);
+-            }
+-            int cur = s.cur; int64_t base = s.base; const size_t so = size_t(h) * d * d;
+-            for (int t = 0; t < n;) {
+-                const int64_t g = (P + t) / kGroup; const int done = int((P + t) % kGroup), m = std::min(kGroup - done, n - t); const size_t r0 = size_t(g - g0) * kGroup * d;
+-                if (g != base) {
+-                    const bool kept = base < g0; const size_t o = size_t(base & 1) * kGroup * d, w = kept ? 0 : size_t(base - g0) * kGroup * d;
+-                    K.kda_fold(s.S[cur].as<float>() + so, s.S[cur ^ 1].as<float>() + so, d, kept ? old[0] + o : kb + w, kept ? old[2] + o : db + w, kept ? old[1] + o : eb + w); cur ^= 1; base = g;
+-                }
+-                KdaHead a; a.S = s.S[cur].as<float>() + so; a.d = d; a.done = done; a.n = m; a.k = kb + r0; a.decay = eb + r0; a.delta = db + r0; a.q = qb + t * d; a.v = vb + t * d; a.beta = be + t; a.out = ob + t * d; a.tmp = tmp; K.kda(a); t += m;
+-            }
+-            for (int64_t g = std::max(g0, g1 - 1); g <= g1; g++) { const size_t r = size_t(g - g0) * kGroup, m = std::min<size_t>(kGroup, all - r); for (int i = 0; i < 3; i++) std::memcpy(old[i] + (g & 1) * kGroup * d, rows[i] + r * d, m * d * 4); }
+-            for (int t = 0; t < n; t++) { float* o = lo + size_t(t) * Q + h * d; K.rms_norm(ob + t * d, L.norm, d, eps_, o); K.sigmoid_mul(o, gd + size_t(t) * Q + h * d, d); }
+-        }
+-    });
+-    s.cur ^= int((g1 - s.base) & 1); s.base = g1; mm(L.out, lo, Q, n, y, dim_);
++    delta_net(net_, L.net, st.lin[L.slot], P, n, {raw, size_t(W), beta, size_t(B), fd, size_t(Q), gd, size_t(Q)}, lo); mm(L.out, lo, Q, n, y, dim_);
+ }
+ 
+ // Of a token the attention remembers one short vector, from which every head makes its own key and value. The heads'
+@@ -234,17 +194,12 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
+     for (int t = 0; t < n; t++) ws->tick();
+ }
+ 
+-// Drops the last `drop` tokens from the recent history, leaving `len` tokens processed.
+-void Glm5::settle(Glm5State::Linear& l, int drop, int64_t len) const {
+-    const size_t W = size_t(3) * heads_ * lin_dim_ * 4; if (l.held) std::memmove(l.conv.p, l.conv.p + size_t(l.held - drop) * W, 3 * W);
+-    l.held = 0; if (len < l.base * kGroup) { l.base--; l.cur ^= 1; }
+-}
+-void Glm5::settle_all(State& base) { auto& s = static_cast<Glm5State&>(base); for (auto& l : s.lin) { settle(l, 0, 0x7fffffffffff); l.base = s.len() / kGroup; } }
++void Glm5::settle_all(State& base) { auto& s = static_cast<Glm5State&>(base); for (auto& l : s.lin) { l.settle(0, 0x7fffffffffff); l.base = s.len() / kGroup; } }
+ void Glm5::accept(State& base, int n) {
+     auto& s = static_cast<Glm5State&>(base); const int m = (int)s.fresh.size(), drop = m - n;
+     if (n < 0 || drop < 0 || (drop && (m > kChunk || drop > std::min(m, kUndo)))) throw std::runtime_error("cannot step back that far");
+     if (!m) return;
+-    for (auto& l : s.lin) settle(l, drop, s.len() + n);
++    for (auto& l : s.lin) l.settle(drop, s.len() + n);
+     if (ahead_) { const size_t W = size_t(dim_) * 4; if (n && s.held) { std::memcpy(s.h.p, s.h.p + size_t(s.held - drop) * W, W); s.ready = true; } s.held = 0; }
+     accept_blocks(s, n);
+ }
+@@ -279,17 +234,17 @@ bool Glm5::guess(State& base, int i, int token, Guess& g) {
+ 
+ void Glm5::save(State& base, const std::string& file) {
+     auto& s = static_cast<Glm5State&>(base); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+-    const size_t W = size_t(heads_) * lin_dim_ * 4; Out o(file); o.one(kMagic); o.one<uint64_t>(ws->file().size()); o.one<uint32_t>((uint32_t)s.attn.size()); save_slots(o, s);
+-    for (auto& l : s.lin) { settle(l, 0, s.len()); o.raw(l.S[l.cur].p, W * lin_dim_); o.one(l.base); o.raw(l.conv.p, 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) o.raw(b->p, W * 2 * kGroup); }
++    Out o(file); o.one(kMagic); o.one<uint64_t>(ws->file().size()); o.one<uint32_t>((uint32_t)s.attn.size()); save_slots(o, s);
++    for (auto& l : s.lin) l.save(o, s.len());
+     for (int l = 0; l < (int)s.attn.size(); l++) save_tail(o, s, l);
+     o.one<uint8_t>(s.ready); if (s.ready) o.raw(s.h.p, size_t(dim_) * 4);
+     o.one(kMagic); s.kv->sync(); o.done();
+ }
+ void Glm5::load(State& base, const std::string& file) {
+-    auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_ * 4;
++    auto& s = static_cast<Glm5State&>(base);
+     In i(file); if (i.one<uint64_t>() != kMagic || i.one<uint64_t>() != ws->file().size() || i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
+     load_slots(i, s);
+-    for (auto& l : s.lin) { i.raw(l.S[0].p, W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.raw(l.conv.p, 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) i.raw(b->p, W * 2 * kGroup); }
++    for (auto& l : s.lin) l.load(i);
+     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
+     if (i.one<uint8_t>()) { i.raw(s.h.p, size_t(dim_) * 4); s.ready = true; }
+     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
+diff --git a/engine/src/glm5.h b/engine/src/glm5.h
+index 6da24de..53cdc7c 100644
+--- a/engine/src/glm5.h
++++ b/engine/src/glm5.h
+@@ -6,12 +6,7 @@
+ namespace mk {
+ 
+ struct Glm5State : BlockState {
+-    struct Linear {
+-        Buffer S[2]; int cur = 0; int64_t base = 0;  // S[cur]: before token group `base`; the other one: a group earlier
+-        Buffer k, decay, delta;                      // the updates of the latest two groups: [head][group & 1][token][dim]
+-        Buffer conv; int held = 0;                   // recent inputs of the short convolution
+-    };
+-    std::vector<Linear> lin;
++    std::vector<DeltaState> lin;
+     // For the look-ahead layer. Row 0 of h: what the model made of the last accepted token; then the rows of the latest forward().
+     Buffer h, own; int held = 0; bool ready = false;  // own: compressed keys of the guesses being made
+     std::vector<float> guessed;                       // what the look-ahead layer made of its latest guess
+@@ -34,11 +29,11 @@ private:
+     struct Layer {
+         int slot;  // among the layers of its kind
+         Streams attn_mix, ffn_mix; const float *attn_norm, *ffn_norm;
+-        QMat q, k, v, out, beta, fa, fb, ga, gb; const float *a, *dt, *norm; std::vector<float> conv;              // linear
++        QMat q, k, v, out, beta, fa, fb, ga, gb; DeltaLayer net;                                                   // linear
+         QMat qa, qb, kb, vb, kva, ixq, ixk, ixw, ixg; const float *qn, *kvn, *ixn, *ixnb, *ape;                    // attention
+         QMat up, gate, down; MoeLayer moe; MoeRule rule; float clamp;
+     };
+-    enum { S_RES = S_BLOCK_FIRST, S_X, S_Y, S_CUR, S_JOIN, S_FLAT, S_MIXES, S_IN, S_QKV, S_RAW, S_CONV, S_BETA, S_FA, S_FD, S_GA, S_GD, S_LIN, S_HEAD, S_QA, S_QX, S_QZ, S_O, S_OV,
++    enum { S_RES = S_BLOCK_FIRST, S_X, S_Y, S_CUR, S_JOIN, S_FLAT, S_MIXES, S_IN, S_QKV, S_RAW, S_BETA, S_FA, S_FD, S_GA, S_GD, S_LIN, S_QA, S_QX, S_QZ, S_O, S_OV,
+            S_IXQ, S_IXW, S_LAT, S_IXK, S_IXG, S_UP, S_GATE, S_LAST, S_AH };
+     void share(const float* x, int n);  // quantises x once for the matrices that read it
+     void split(const Streams& m, const float* res, int n, float* cur, float* join);  // join: [n][4 + 16], see join_streams
+@@ -53,11 +48,10 @@ private:
+     void finish(const float* res, int n, float* h);  // residual streams to what the head reads
+     void ahead_input(const int* tokens, int n, const std::function<const float*(int)>& h, float* x);
+     void ahead_store(Glm5State& s, const int* tokens, int64_t P, const float* h, int n);
+-    void settle(Glm5State::Linear& l, int drop, int64_t len) const;
+     void settle_all(State& s) override;
+ 
+-    int dim_, layers_, heads_, lin_dim_, lat_, qr_, key_, value_, attn_layers_ = 0, lin_layers_ = 0, sinkhorn_;
+-    float eps_, ln_eps_, hc_eps_, low_, attn_scale_;
++    int dim_, layers_, heads_, lat_, qr_, key_, value_, attn_layers_ = 0, lin_layers_ = 0, sinkhorn_;
++    float eps_, ln_eps_, hc_eps_, attn_scale_; DeltaRule net_;
+     std::vector<Layer> L_;  // the look-ahead layer comes last, when there is one
+     std::vector<char> linear_;
+     const float *out_norm_, *ahead_en_ = nullptr, *ahead_hn_ = nullptr, *ahead_norm_ = nullptr;
+diff --git a/engine/src/model.h b/engine/src/model.h
+index d9f1b89..a597ff1 100644
+--- a/engine/src/model.h
++++ b/engine/src/model.h
+@@ -8,6 +8,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "delta_net.h"
+ #include "kernels.h"
+ #include "kv_store.h"
+ #include "threadpool.h"
+@@ -80,7 +81,7 @@ protected:
+     explicit Model(const Options& o);
+     struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; };  // clamp: limit of the expert activations, 0 = none
+     struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float* sgate = nullptr; };
+-    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
++    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_CONV, S_KEY, S_QUERY, S_HEAD, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
+     float* scratch(int id, size_t floats);
+     // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused.
+     struct Work { Model& m; Work(Model& model, int n) : m(model) { m.borrow_ = n > kFew; } ~Work(); };
+@@ -94,6 +95,9 @@ protected:
+     // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will get as x. Worth it if foresee(): layers that seldom miss one are faster without.
+     bool foresee(int il, int n) const { return n <= 16 && ws->missing(il) > 1; }
+     void expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
++    // One layer of a gated delta net: [n][heads * dim] to out, given the products of its input with the layer's matrices.
++    void delta_net(const DeltaRule& r, const DeltaLayer& L, DeltaState& s, int64_t P, int n, const DeltaInput& in, float* out);
++    std::vector<float> planes(const std::vector<std::string>& names) const;  // weights of short convolutions, [channel][4], as four planes
+     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
+     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
+     // pass takes on top of it.
+diff --git a/engine/src/qwen4.cpp b/engine/src/qwen4.cpp
+index 0107750..3f752e6 100644
+--- a/engine/src/qwen4.cpp
++++ b/engine/src/qwen4.cpp
+@@ -26,13 +26,8 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
+     for (int l = 0; l < c.layers; l++) { c.linear.push_back(rec[l] != 0); if (!rec[l]) c.block = (int)ratio[l]; }
+     if (c.block != 4 || c.streams != 4 || c.lin_conv != 4 || c.kv_heads != 2 || c.head_dim != 256 || c.rot != 32) throw std::runtime_error("unsupported model shape");
+ 
+-    auto planes = [&](const std::string& n) {  // [channel][4] -> four planes
+-        const float* w = ws->vec(n); int ch = int(ws->vec_len(n) / 4); std::vector<float> p(size_t(ch) * 4);
+-        for (int i = 0; i < ch; i++) for (int k = 0; k < 4; k++) p[size_t(k) * ch + i] = w[i * 4 + k];
+-        return p;
+-    };
+     ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
+-    ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff};
++    ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff}; net_ = {c.lin_k_heads, c.lin_v_heads, c.lin_dim, c.eps};
+     open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
+     int nl = 0, na = 0; gates_.resize(c.linear.size());
+     for (int l = 0; l < (int)c.linear.size(); l++) {
+@@ -44,7 +39,7 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
+         lin_index_.push_back(nl); attn_index_.push_back(na);
+         if (c.linear[l]) {
+             nl++; y.qkvz = M("attn_qkv_gate"); y.ba = M("ssm_beta_alpha"); y.out = M("ssm_out");
+-            y.a = V("ssm_a"); y.dt = V("ssm_dt.bias"); y.norm = V("ssm_norm.weight"); y.conv = planes(b + "ssm_conv1d.weight");
++            y.net = {planes({b + "ssm_conv1d.weight"}), V("ssm_a"), V("ssm_dt.bias"), V("ssm_norm.weight")};
+         } else {
+             na++; y.q = M("attn_q"); y.k = M("attn_k"); y.v = M("attn_v"); y.o = M("attn_output"); y.ixq = M("indexer.q_proj"); y.ixk = M("indexer.k_proj");
+             y.qn = V("attn_q_norm.weight"); y.kn = V("attn_k_norm.weight"); y.ixqn = V("indexer.q_norm.weight"); y.ixkn = V("indexer.k_norm.weight");
+@@ -56,7 +51,7 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
+     head_ = ws->mat("output.weight");
+     if (ahead_) { const std::string b = "blk." + std::to_string(c.layers) + ".nextn."; ahead_in_ = ws->mat(b + "eh_proj.weight"); ahead_en_ = ws->vec(b + "enorm.weight"); ahead_hn_ = ws->vec(b + "hnorm.weight"); ahead_mix_ = {ws->vec(b + "hc_head_norm.weight"), ws->mat(b + "hc_head_down.weight"), ws->mat(b + "hc_head_up.weight")}; }
+     const std::string pb = "blk." + std::to_string(c.ple_layer) + ".ple_";
+-    ple_key_ = ws->mat(pb + "key.weight"); ple_value_ = ws->mat(pb + "value.weight"); ple_conv_ = planes(pb + "conv1d.weight");
++    ple_key_ = ws->mat(pb + "key.weight"); ple_value_ = ws->mat(pb + "value.weight"); ple_conv_ = planes({pb + "conv1d.weight"});
+     ple_nk_ = ws->vec(pb + "norm_key.weight"); ple_nq_ = ws->vec(pb + "norm_query.weight"); ple_nc_ = ws->vec(pb + "norm_conv.weight");
+ 
+     rope_lo_.resize(1024 * 2 * c.rot); rope_hi_.resize(2048 * 2 * c.rot);
+@@ -69,16 +64,12 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
+ 
+ uint64_t Qwen4::state_bytes() const {
+     const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0), nl = (int)c.linear.size() - na;
+-    return block_bytes(na) + uint64_t(nl) * (uint64_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 8 + (uint64_t(3) << 19));
++    return block_bytes(na) + uint64_t(nl) * DeltaState::bytes(net_);
+ }
+ std::unique_ptr<State> Qwen4::new_state(const std::string& kv_path) {
+-    auto s = std::make_unique<Qwen4State>(); const size_t conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * c.lin_dim; const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0);
++    auto s = std::make_unique<Qwen4State>(); const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0);
+     init_blocks(*s, na, kv_path);
+-    for (size_t l = 0; l < c.linear.size() - na; l++) {
+-        Qwen4State::Linear x; for (auto& S : x.S) { S.reset(size_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 4); touch(S); } x.conv.reset((3 + kUndo) * conv * 4);
+-        x.k.reset(size_t(c.lin_k_heads) * 2 * kGroup * c.lin_dim * 4); x.delta.reset(size_t(c.lin_v_heads) * 2 * kGroup * c.lin_dim * 4);
+-        x.decay.assign(size_t(c.lin_v_heads) * 2 * kGroup, 1); s->lin.push_back(std::move(x));
+-    }
++    for (size_t l = 0; l < c.linear.size() - na; l++) s->lin.emplace_back(net_);
+     s->ple.reset((9 + kUndo) * size_t(c.dim) * c.streams * 4);
+     if (ahead_) { s->ahead = std::make_unique<Ahead>(); auto& a = *s->ahead; const size_t W = size_t(c.dim) * c.streams * 4; a.h.reset((kUndo + 2) * W); a.res.reset(W); a.kv.reset(size_t(kUndo / 4 + 1) * KvStore::kBlock); }
+     return s;
+@@ -117,67 +108,10 @@ void Qwen4::add_streams(float* res, const float* y, const float* inj, int n) {
+ }
+ 
+ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, float* y) {
+-    const Layer& L = L_[il]; auto& s = st.lin[lin_index_[il]];
+-    const int d = c.lin_dim, kh = c.lin_k_heads, vh = c.lin_v_heads, conv = (2 * kh + vh) * d, val = vh * d, wide = conv + val;
+-    float *qz = scratch(S_QKVZ, size_t(n) * wide), *ba = scratch(S_BA, size_t(n) * 2 * vh), *mixd = scratch(S_QKV, size_t(n) * conv);
+-    const int had = int(P % kGroup), all = had + n;  // k, delta and decay rows start at the group's first token
+-    float *kb = scratch(S_K, size_t(all) * kh * d), *qb = scratch(S_QH, size_t(n) * kh * d), *vb = scratch(S_V, size_t(n) * val);
+-    float *db = scratch(S_DELTA, size_t(all) * val), *ob = scratch(S_OUT, size_t(n) * val), *lo = scratch(S_LIN, size_t(n) * val);
+-    mm(L.qkvz, x, c.dim, n, qz, wide); mm(L.ba, x, c.dim, n, ba, 2 * vh);
+-
+-    settle(s, 0, P);
+-    float* hist = s.conv.as<float>(); const float* w[4]; for (int k = 0; k < 4; k++) w[k] = L.conv.data() + size_t(k) * conv;
+-    auto row = [&](int t) -> const float* { return t < 0 ? hist + size_t(3 + t) * conv : qz + size_t(t) * wide; };
+-    const int parts = n == 1 ? 8 : 1, cw = conv / parts;  // a single token is split by channels
+-    pool.split(n * parts, [&](int a, int e) {
+-        for (int i = a; i < e; i++) {
+-            int t = i / parts, o = (i % parts) * cw; const float *h[4], *ww[4];
+-            for (int k = 0; k < 4; k++) { h[k] = row(t - 3 + k) + o; ww[k] = w[k] + o; }
+-            K.conv4_silu(h, ww, cw, mixd + size_t(t) * conv + o);
+-        }
+-    });
+-    // Keep the last inputs, enough to step back by up to kUndo tokens.
+-    { const int keep = std::min(n, kUndo);
+-      for (int i = 0; i < 3 + keep; i++) { const float* r = row(n - keep - 3 + i); if (r != hist + size_t(i) * conv) std::memcpy(hist + size_t(i) * conv, r, conv * 4); }
+-      s.held = keep; }
+-
+-    const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup;
+-    pool.split(kh, [&](int a, int e) { for (int h = a; h < e; h++) {
+-        std::memcpy(kb + size_t(h) * all * d, s.k.as<float>() + (h * two + (g0 & 1) * kGroup) * d, size_t(had) * d * 4);
+-        for (int t = 0; t < n; t++) {
+-            const float* p = mixd + size_t(t) * conv + h * d;
+-            K.l2_norm(p, d, 1e-6f, qs, qb + (size_t(h) * n + t) * d); K.l2_norm(p + kh * d, d, 1e-6f, 1.0f, kb + (size_t(h) * all + had + t) * d);
+-        }
+-    } });
+-    pool.dynamic(vh, 1, [&](int from, int to) { for (int h = from; h < to; h++) {
+-        const int k = h % kh; alignas(64) float tmp[2 * kGroup * 128]; float dec[kChunk + kGroup], beta[kChunk];
+-        float *kr = kb + size_t(k) * all * d, *dr = db + size_t(h) * all * d, *old_d = s.delta.as<float>() + h * two * d, *old_c = &s.decay[h * two];
+-        std::memcpy(dr, old_d + (g0 & 1) * kGroup * d, size_t(had) * d * 4); std::memcpy(dec, old_c + (g0 & 1) * kGroup, had * 4);
+-        for (int t = 0; t < n; t++) {
+-            std::memcpy(vb + (size_t(h) * n + t) * d, mixd + size_t(t) * conv + (2 * kh + h) * d, d * 4);
+-            const float* p = ba + size_t(t) * 2 * vh; beta[t] = sigmoid(p[h]); dec[had + t] = std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h])));
+-        }
+-        int cur = s.cur; int64_t base = s.base; const size_t so = size_t(h) * d * d;
+-        for (int t = 0; t < n;) {
+-            const int64_t g = (P + t) / kGroup; const int done = int((P + t) % kGroup), m = std::min(kGroup - done, n - t), r0 = int(g - g0) * kGroup;
+-            if (g != base) {
+-                const bool kept = base < g0; const size_t o = size_t(base & 1) * kGroup, w = kept ? 0 : size_t(base - g0) * kGroup;
+-                K.gdn_fold(s.S[cur].as<float>() + so, s.S[cur ^ 1].as<float>() + so, d, d, kept ? s.k.as<float>() + (k * two + o) * d : kr + w * d, kept ? old_d + o * d : dr + w * d, kept ? old_c + o : dec + w);
+-                cur ^= 1; base = g;
+-            }
+-            GdnHead a; a.S = s.S[cur].as<float>() + so; a.dk = a.dv = d; a.done = done; a.n = m; a.k = kr + size_t(r0) * d; a.decay = dec + r0; a.delta = dr + size_t(r0) * d;
+-            a.q = qb + (size_t(k) * n + t) * d; a.v = vb + (size_t(h) * n + t) * d; a.beta = beta + t; a.out = ob + (size_t(h) * n + t) * d; a.tmp = tmp; K.gdn(a); t += m;
+-        }
+-        for (int64_t g = std::max(g0, g1 - 1); g <= g1; g++) {
+-            const size_t r = size_t(g - g0) * kGroup, m = std::min<size_t>(kGroup, all - r);
+-            std::memcpy(old_d + (g & 1) * kGroup * d, dr + r * d, m * d * 4); std::memcpy(old_c + (g & 1) * kGroup, dec + r, m * 4);
+-        }
+-        for (int t = 0; t < n; t++) {
+-            float* o = lo + size_t(t) * val + h * d; K.rms_norm(ob + (size_t(h) * n + t) * d, L.norm, d, c.eps, o); K.sigmoid_mul(o, qz + size_t(t) * wide + conv + h * d, d);
+-        }
+-    } });
+-    for (int h = 0; h < kh; h++) for (int64_t g = std::max(g0, g1 - 1); g <= g1; g++) { const size_t r = size_t(g - g0) * kGroup, m = std::min<size_t>(kGroup, all - r); std::memcpy(s.k.as<float>() + (h * two + (g & 1) * kGroup) * d, kb + (size_t(h) * all + r) * d, m * d * 4); }
+-    s.cur ^= int((g1 - s.base) & 1); s.base = g1;
++    const Layer& L = L_[il]; const int in = net_.width(), val = net_.heads * net_.dim, wide = in + val, H = net_.heads;
++    float *qz = scratch(S_QKVZ, size_t(n) * wide), *ba = scratch(S_BA, size_t(n) * 2 * H), *lo = scratch(S_LIN, size_t(n) * val);
++    mm(L.qkvz, x, c.dim, n, qz, wide); mm(L.ba, x, c.dim, n, ba, 2 * H);
++    delta_net(net_, L.net, st.lin[lin_index_[il]], P, n, {qz, size_t(wide), ba, size_t(2 * H), ba + H, size_t(2 * H), qz + in, size_t(wide)}, lo);
+     mm(L.out, lo, val, n, y, c.dim);
+ }
+ 
+@@ -338,12 +272,6 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
+     for (int t = 0; t < n; t++) ws->tick();
+ }
+ 
+-// Drops the last `drop` tokens from the recent history, leaving `len` tokens processed.
+-void Qwen4::settle(Qwen4State::Linear& l, int drop, int64_t len) const {
+-    const size_t conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * c.lin_dim * 4;
+-    if (l.held) std::memmove(l.conv.p, l.conv.p + size_t(l.held - drop) * conv, 3 * conv);
+-    l.held = 0; if (len < l.base * kGroup) { l.base--; l.cur ^= 1; }
+-}
+ void Qwen4::settle_ple(Qwen4State& s, int drop) const {
+     const size_t W = size_t(c.dim) * c.streams * 4; if (s.ple_held) std::memmove(s.ple.p, s.ple.p + size_t(s.ple_held - drop) * W, 9 * W);
+     s.ple_held = 0;
+@@ -353,7 +281,7 @@ void Qwen4::accept(State& base, int n) {
+     const int m = (int)s.fresh.size(), drop = m - n;
+     if (n < 0 || drop < 0 || (drop && (m > kChunk || drop > std::min(m, kUndo)))) throw std::runtime_error("cannot step back that far");
+     if (!m) return;
+-    for (auto& l : s.lin) settle(l, drop, s.len() + n);
++    for (auto& l : s.lin) l.settle(drop, s.len() + n);
+     settle_ple(s, drop);
+     if (s.ahead) { auto& a = *s.ahead; const size_t W = size_t(c.dim) * c.streams * 4; if (n && a.held) { std::memcpy(a.h.p, a.h.p + size_t(a.held - drop) * W, W); a.ready = true; } a.held = 0; }
+     accept_blocks(s, n);
+diff --git a/engine/src/qwen4.h b/engine/src/qwen4.h
+index d15a412..bb68669 100644
+--- a/engine/src/qwen4.h
++++ b/engine/src/qwen4.h
+@@ -28,12 +28,7 @@ struct Ahead {
+ 
+ // Everything the model remembers about one conversation.
+ struct Qwen4State : BlockState {
+-    struct Linear {
+-        Buffer S[2]; int cur = 0; int64_t base = 0;    // S[cur]: before token group `base`; the other one: a group earlier
+-        Buffer k, delta; std::vector<float> decay;     // the updates of the latest two groups: [head][group & 1][token]
+-        Buffer conv; int held = 0;                     // recent inputs of the short convolution
+-    };
+-    std::vector<Linear> lin;
++    std::vector<DeltaState> lin;
+     Buffer ple; int ple_held = 0;  // recent inputs of the n-gram convolution
+     std::unique_ptr<Ahead> ahead;
+ };
+@@ -55,11 +50,11 @@ private:
+     struct Mix { const float* norm; QMat down, up; };
+     struct Layer {
+         Mix attn_mix, ffn_mix;
+-        QMat qkvz, ba, out; const float *a, *dt, *norm; std::vector<float> conv;  // linear
++        QMat qkvz, ba, out; DeltaLayer net;                              // linear
+         QMat q, k, v, o, ixq, ixk; const float *qn, *kn, *ixqn, *ixkn;            // attention
+         MoeLayer moe;
+     };
+-    enum { S_RES = S_BLOCK_FIRST, S_XN, S_LO, S_GATE, S_CUR, S_INJ, S_Y, S_QKVZ, S_BA, S_QKV, S_K, S_QH, S_V, S_DELTA, S_OUT, S_LIN, S_ATTN_Q, S_ATTN_QH, S_ATTN_K, S_ATTN_V, S_IXQ, S_IXK,
++    enum { S_RES = S_BLOCK_FIRST, S_XN, S_LO, S_GATE, S_CUR, S_INJ, S_Y, S_QKVZ, S_BA, S_LIN, S_ATTN_Q, S_ATTN_QH, S_ATTN_K, S_ATTN_V, S_IXQ, S_IXK,
+            S_PLE, S_PK, S_PV, S_PQ, S_PG, S_PN, S_X, S_BINJ, S_AIN, S_ARES };
+     void mix(const Mix& m, const float* res, int n, float* cur, float* inject, std::vector<float>* usual = nullptr);
+     void mix_guess(int layer, const float* res, int n, float* cur);
+@@ -79,11 +74,10 @@ private:
+     void ngram_rows(const Qwen4State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;
+     void ngram_start(const Qwen4State& s, const int* tokens, int n);
+     void ple(Qwen4State& s, const int* tokens, int at, int n, float* res);
+-    void settle(Qwen4State::Linear& l, int drop, int64_t len) const;
+     void settle_ple(Qwen4State& s, int drop) const;
+     void rope(int64_t pos, float* cs, float* sn) const;
+ 
+-    MoeRule rule_;
++    MoeRule rule_; DeltaRule net_;
+     std::vector<Layer> L_; std::vector<std::vector<float>> gates_;  // gates_: by layer, those of the mix before the experts lately
+     Mix head_mix_, ahead_mix_;
+     bool ahead_ = false; QMat ahead_in_; const float *ahead_en_ = nullptr, *ahead_hn_ = nullptr;
+diff --git a/engine/src/qwen4_state.cpp b/engine/src/qwen4_state.cpp
+index 13c1093..9f7466c 100644
+--- a/engine/src/qwen4_state.cpp
++++ b/engine/src/qwen4_state.cpp
+@@ -14,13 +14,9 @@ constexpr uint64_t kMagic = 0x3353534b4dull;  // "MKSS3"
+ void Qwen4::save(State& base, const std::string& file) {
+     auto& s = static_cast<Qwen4State&>(base);
+     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+-    const size_t d = c.lin_dim, conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * d * 4;
+     Out o(file); o.one(kMagic); o.one<uint64_t>(ws->file().size()); o.one<uint32_t>((uint32_t)s.attn.size());
+     save_slots(o, s);
+-    for (auto& l : s.lin) {
+-        settle(l, 0, s.len()); o.raw(l.S[l.cur].p, size_t(c.lin_v_heads) * d * d * 4); o.one(l.base); o.raw(l.conv.p, 3 * conv);
+-        o.raw(l.k.p, size_t(c.lin_k_heads) * 2 * kGroup * d * 4); o.raw(l.delta.p, size_t(c.lin_v_heads) * 2 * kGroup * d * 4); o.vec(l.decay);
+-    }
++    for (auto& l : s.lin) l.save(o, s.len());
+     settle_ple(s, 0); o.raw(s.ple.p, size_t(9) * c.dim * c.streams * 4);
+     for (int l = 0; l < (int)s.attn.size(); l++) save_tail(o, s, l);
+     const bool ahead = s.ahead && s.ahead->ready; o.one<uint8_t>(ahead); if (ahead) o.raw(s.ahead->h.p, size_t(c.dim) * c.streams * 4);
+@@ -30,14 +26,9 @@ void Qwen4::save(State& base, const std::string& file) {
+ // `s` must come fresh from new_state() with the same attention file the conversation was saved with.
+ void Qwen4::load(State& base, const std::string& file) {
+     auto& s = static_cast<Qwen4State&>(base);
+-    const size_t d = c.lin_dim, conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * d * 4;
+     In i(file); if (i.one<uint64_t>() != kMagic || i.one<uint64_t>() != ws->file().size() || i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
+     load_slots(i, s);
+-    for (auto& l : s.lin) {
+-        i.raw(l.S[0].p, size_t(c.lin_v_heads) * d * d * 4); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.raw(l.conv.p, 3 * conv);
+-        i.raw(l.k.p, size_t(c.lin_k_heads) * 2 * kGroup * d * 4); i.raw(l.delta.p, size_t(c.lin_v_heads) * 2 * kGroup * d * 4); i.vec(l.decay);
+-        if ((int)l.decay.size() != c.lin_v_heads * 2 * kGroup) throw std::runtime_error("saved conversation is damaged");
+-    }
++    for (auto& l : s.lin) l.load(i);
+     i.raw(s.ple.p, size_t(9) * c.dim * c.streams * 4); s.ple_held = 0;
+     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
+     if (i.one<uint8_t>()) { i.raw(s.ahead->h.p, size_t(c.dim) * c.streams * 4); s.ahead->ready = true; }
+@@ -45,6 +36,6 @@ void Qwen4::load(State& base, const std::string& file) {
+     rebuild_index(s);
+ }
+ 
+-void Qwen4::settle_all(State& base) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { settle(l, 0, 0x7fffffffffff); l.base = s.len() / kGroup; } }
++void Qwen4::settle_all(State& base) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { l.settle(0, 0x7fffffffffff); l.base = s.len() / kGroup; } }
+ 
+ }  // namespace mk
+diff --git a/engine/src/transformer.cpp b/engine/src/transformer.cpp
+index 8ab10d2..ece9cc0 100644
+--- a/engine/src/transformer.cpp
++++ b/engine/src/transformer.cpp
+@@ -13,9 +13,12 @@ const Kind kKinds[] = {
+     {"llama", true}, {"mistral3", true}, {"qwen2", false}, {"qwen3", false}, {"qwen2moe", false, false, false, 0, false}, {"qwen3moe", false}, {"olmoe", false, false, false, 0, false}, {"olmo2", false, false, false, 4},
+     {"granite", true}, {"granitemoe", true}, {"gemma", false, true, true}, {"gemma2", false, true, true, 2}, {"gemma3", false, true, true, 6},
+     {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false},
++    {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false},
+ };
+ const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
+ constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
++struct Put { File& f; uint64_t at = 0; void raw(const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; } template <class T> void one(const T& v) { raw(&v, sizeof v); } };
++struct Get { File& f; uint64_t at = 0; void raw(void* p, size_t n) { if (at + n > f.size()) throw std::runtime_error("saved conversation is damaged"); if (n) f.read_at(p, n, at); at += n; } template <class T> T one() { T v; raw(&v, sizeof v); return v; } };
+ }  // namespace
+ 
+ const std::vector<std::string>& Transformer::architectures() { static const auto v = [] { std::vector<std::string> r; for (auto& k : kKinds) r.push_back(k.name); return r; }(); return v; }
+@@ -48,8 +51,12 @@ Transformer::Transformer(const Options& o) : Model(o) {
+         if (yarn) { const double keep = 1 - std::clamp((i - from) / std::max(0.001, to - from), 0.0, 1.0); freq_.back() *= keep + (1 - keep) / k_yarn; } }
+ 
+     const auto& kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : d.ints.at("attention.head_count"); const auto pat = d.ints.find("attention.sliding_window_pattern");
++    if (d.i("ssm.group_count", 0)) net_ = {(int)d.i("ssm.group_count"), (int)d.i("ssm.time_step_rank"), (int)d.i("ssm.state_size"), eps_}, net_.silu = true, net_.grouped = arch == "qwen3next", net_.key_eps = eps_;
++    if (net_.dim && (d.i("ssm.conv_kernel") != 4 || net_.dim % 16 || net_.dim > 256 || net_.heads % net_.key_heads)) throw std::runtime_error("unsupported model shape");
++    const auto rec = d.ints.find("attention.recurrent_layers"); const int every = (int)d.i("full_attention_interval", 4); int nets = 0;
+     for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
+-        Layer y{}; y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]); y.key = y.value = latent_ ? latent_ + rot_ : hd_;
++        Layer y{}; y.slot = net_.dim && (rec != d.ints.end() ? rec->second.at(l) != 0 : (l + 1) % every != 0) ? nets++ : -1; if (y.slot >= 0) { L_.push_back(y); continue; }
++        y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]); y.key = y.value = latent_ ? latent_ + rot_ : hd_;
+         if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
+         record_ += uint64_t(y.kv_heads) * (y.key + (latent_ ? 0 : y.value)) * 2; L_.push_back(y);
+     }
+@@ -59,7 +66,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
+         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
+         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };
+         auto V = [&](const std::string& n) { return d.vecs.count(b + n) ? ws->vec(b + n) : nullptr; };
+-        y.q = M("attn_q"); y.k = M("attn_k"); y.v = M("attn_v"); y.qkv = M("attn_qkv"); y.o = M("attn_output"); y.qa = M("attn_q_a"); y.qup = M("attn_q_b"); y.kva = M("attn_kv_a_mqa"); y.kup = M("attn_k_b"); y.vup = M("attn_v_b"); y.qan = V("attn_q_a_norm.weight"); y.kvan = V("attn_kv_a_norm.weight"); y.gate = M("ffn_gate"); y.up = M("ffn_up"); y.down = M("ffn_down");
++        y.q = M("attn_q"); y.k = M("attn_k"); y.v = M("attn_v"); y.qkv = M("attn_qkv"); y.o = M("attn_output"); y.qa = M("attn_q_a"); y.qup = M("attn_q_b"); y.kva = M("attn_kv_a_mqa"); y.kup = M("attn_k_b"); y.vup = M("attn_v_b"); y.qan = V("attn_q_a_norm.weight"); y.kvan = V("attn_kv_a_norm.weight"); y.og = M("attn_gate"); y.gate = M("ffn_gate"); y.up = M("ffn_up"); y.down = M("ffn_down");
+         y.an = V("attn_norm.weight"); y.pan = V("post_attention_norm.weight"); y.fn = V("ffn_norm.weight"); y.pfn = V("post_ffw_norm.weight"); y.qn = V("attn_q_norm.weight"); y.kn = V("attn_k_norm.weight");
+         y.qb = V("attn_q.bias"); y.kb = V("attn_k.bias"); y.vb = V("attn_v.bias"); y.ob = V("attn_output.bias"); y.qkvb = V("attn_qkv.bias");
+         if (!y.fn && y.pan && !y.pfn) std::swap(y.fn, y.pan);  // some files call the norm before the feed-forward part that
+@@ -71,6 +78,14 @@ Transformer::Transformer(const Options& o) : Model(o) {
+             y.moe.sg = M("ffn_gate_shexp"); y.moe.su = M("ffn_up_shexp"); y.moe.sd = M("ffn_down_shexp"); y.moe.shared = y.moe.sd.data; y.moe.sgate = V("ffn_gate_inp_shexp.weight"); const auto sg = d.mats.find(b + "ffn_gate_inp_shexp.weight");
+             if (sg != d.mats.end()) { gates_.push_back(std::make_unique<std::vector<float>>(size_t(dim_) * kRows)); auto& g = *gates_.back(); decode_group(ws->mat(sg->first), 0, g.data()); y.moe.sgate = g.data(); } 
+             if (!y.moe.router.data) throw std::runtime_error("the model lacks an expert router"); }
++        if (y.slot >= 0) {
++            auto either = [&](const char* a, const char* c) { QMat m = M(a); return m.data ? m : M(c); }; auto& N = y.net;
++            N.in = either("attn_qkv_gate", "ssm_in"); N.ga = either("ssm_g_a", "attn_gate"); N.gb = M("ssm_g_b"); N.ba = either("ssm_beta_alpha", "ssm_ba"); N.beta = M("ssm_beta"); N.fa = either("ssm_f_a", "ssm_alpha"); N.fb = M("ssm_f_b"); y.o = either("ssm_out", "attn_output");
++            N.w = {planes({b + "ssm_conv1d.weight"}), V("ssm_a"), V("ssm_dt.bias"), V("ssm_norm.weight")};
++            if (!y.o.data || !(N.in.data || ((y.qkv.data || (y.q.data && y.k.data && y.v.data)) && N.ga.data)) || !(N.ba.data || (N.beta.data && N.fa.data)) || !N.w.a || !N.w.dt || !N.w.norm || !(y.experts || (y.up.data && y.down.data))) throw std::runtime_error("unsupported layer structure");
++            continue;
++        }
++        y.paired = y.q.data && !latent_ && y.q.nr == 2 * heads_ * hd_;
+         if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && y.k.data && y.v.data)) || !(y.experts || (y.up.data && y.down.data)) || heads_ % y.kv_heads) throw std::runtime_error("unsupported layer structure");
+     }
+     out_norm_ = ws->vec("output_norm.weight"); head_ = ws->mat("output.weight");
+@@ -82,11 +97,11 @@ Transformer::Transformer(const Options& o) : Model(o) {
+     if (d.r("attention.temperature_scale", 0) != 0) throw std::runtime_error("this model's attention temperature is not supported yet");
+ }
+ 
+-uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto& L : L_) n += uint64_t(ring(L)) * L.kv_heads * (L.key + (latent_ ? 0 : L.value)) * 2; return n; }
++uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto& L : L_) if (L.slot >= 0) n += DeltaState::bytes(net_); else n += uint64_t(ring(L)) * L.kv_heads * (L.key + (latent_ ? 0 : L.value)) * 2; return n; }
+ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
+     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
+     for (auto& L : L_) {
+-        const int64_t r = ring(L); s->ring.push_back(r);
++        const int64_t r = ring(L); s->ring.push_back(r); if (L.slot >= 0) s->lin.emplace_back(net_);
+         for (auto* b : {&s->k, &s->v}) { b->emplace_back(b == &s->v && latent_ ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
+     }
+     if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
+@@ -100,13 +115,18 @@ void Transformer::rotate(float* x, const float* cs, const float* sn) const {
+ }
+ 
+ void Transformer::attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
++    if (L_[il].slot >= 0) { linear(s, il, P, x, n, y); return; }
+     if (latent_) { latent_attention(s, il, P, x, n, y); return; }
+     const Layer& L = L_[il]; const int H = heads_, G = L.kv_heads, hd = hd_, Q = H * hd, W = G * hd;
+-    float *q = scratch(S_QX, size_t(n) * Q), *k = scratch(S_KX, size_t(n) * W), *v = scratch(S_VX, size_t(n) * W), *o = scratch(S_O, size_t(n) * Q);
++    float *q = scratch(S_QX, size_t(n) * Q), *k = scratch(S_KX, size_t(n) * W), *v = scratch(S_VX, size_t(n) * W), *o = scratch(S_O, size_t(n) * Q), *gates = nullptr;
+     if (L.qkv.data) {
+         const size_t st = L.qkv.nr; float* f = scratch(S_QKV, n * st); mm(L.qkv, x, dim_, n, f, st);
+         for (int t = 0; t < n; t++) { float* a = f + t * st; if (L.qkvb) for (int i = 0; i < Q + 2 * W; i++) a[i] += L.qkvb[i]; std::memcpy(q + size_t(t) * Q, a, Q * 4); std::memcpy(k + size_t(t) * W, a + Q, W * 4); std::memcpy(v + size_t(t) * W, a + Q + W, W * 4); }
+-    } else { mm(L.q, x, dim_, n, q, Q); mm(L.k, x, dim_, n, k, W); mm(L.v, x, dim_, n, v, W); }
++    } else {
++        if (!L.paired) mm(L.q, x, dim_, n, q, Q);
++        else { gates = scratch(S_QKV, size_t(n) * 2 * Q); mm(L.q, x, dim_, n, gates, 2 * Q); for (int t = 0; t < n; t++) for (int h = 0; h < H; h++) std::memcpy(q + (size_t(t) * H + h) * hd, gates + (size_t(t) * H + h) * 2 * hd, hd * 4); }
++        mm(L.k, x, dim_, n, k, W); mm(L.v, x, dim_, n, v, W);
++    }
+     const int64_t ring = s.ring[il]; uint16_t *kr = s.k[il].as<uint16_t>(), *vr = s.v[il].as<uint16_t>(); const int half = rot_ / 2;
+     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
+         float *qt = q + size_t(t) * Q, *kt = k + size_t(t) * W, *vt = v + size_t(t) * W; const float* cs = &angles_[(size_t(L.local) * opt.max_batch + (P - s.len()) + t) * 2 * half], *sn = cs + half;
+@@ -128,9 +148,28 @@ void Transformer::attention(TransformerState& s, int il, int64_t P, const float*
+         }
+     } });
+     look(s, il, P, q, n, o);
++    if (gates) pool.split(n, [&](int a, int e) { for (int i = a * H; i < e * H; i++) K.sigmoid_mul(o + size_t(i) * hd, gates + size_t(i) * 2 * hd + hd, hd); });
+     mm(L.o, o, Q, n, y, dim_); if (L.ob) for (int t = 0; t < n; t++) for (int i = 0; i < dim_; i++) y[size_t(t) * dim_ + i] += L.ob[i];
+ }
+ 
++void Transformer::linear(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
++    const Layer& L = L_[il]; const auto& N = L.net; const int d = net_.dim, H = net_.heads, G = net_.key_heads, R = H / G, W = net_.width(), Q = H * d, all = W + Q, bs = N.ba.data ? N.ba.nr : (int)align_up(H, 16) + (int)align_up(H * net_.paces(), 16), bp = N.ba.data ? H : (int)align_up(H, 16);
++    float *f = scratch(S_QKV, size_t(n) * all), *b = scratch(S_BP, size_t(n) * bs), *o = scratch(S_O, size_t(n) * Q);
++    auto run = [&](const QMat& a, const QMat& c, float* out, int step) { if (!c.data) { mm(a, x, dim_, n, out, step); return; } float* low = scratch(S_LOW, size_t(n) * a.nr); mm(a, x, dim_, n, low, a.nr); mm(c, low, a.nr, n, out, step); };
++    if (N.in.data) mm(N.in, x, dim_, n, f, all);
++    else { if (L.qkv.data) mm(L.qkv, x, dim_, n, f, all); else { mm(L.q, x, dim_, n, f, all); mm(L.k, x, dim_, n, f + G * d, all); mm(L.v, x, dim_, n, f + 2 * G * d, all); } run(N.ga, N.gb, f + W, all); }
++    if (N.ba.data) mm(N.ba, x, dim_, n, b, bs); else { mm(N.beta, x, dim_, n, b, bs); run(N.fa, N.fb, b + bp, bs); }
++    if (net_.grouped) pool.split(n, [&](int a, int e) {  // everything of one key head stands together
++        std::vector<float> c(std::max(all, bs)); const int one = 2 * (1 + R) * d;
++        for (int t = a; t < e; t++) {
++            float *p = f + size_t(t) * all, *q = b + size_t(t) * bs;
++            if (N.in.data) { std::memcpy(c.data(), p, size_t(all) * 4); for (int g = 0; g < G; g++) { const float* i = &c[size_t(g) * one]; std::memcpy(p + g * d, i, d * 4); std::memcpy(p + (G + g) * d, i + d, d * 4); std::memcpy(p + (2 * G + g * R) * d, i + 2 * d, R * d * 4); std::memcpy(p + W + g * R * d, i + (2 + R) * d, R * d * 4); } }
++            if (N.ba.data) { std::memcpy(c.data(), q, size_t(2 * H) * 4); for (int h = 0; h < H; h++) { q[h] = c[h / R * 2 * R + h % R]; q[H + h] = c[h / R * 2 * R + R + h % R]; } }
++        }
++    });
++    delta_net(net_, N.w, s.lin[L.slot], P, n, {f, size_t(all), b, size_t(bs), b + bp, size_t(bs), f + W, size_t(all)}, o); mm(L.o, o, Q, n, y, dim_);
++}
++
+ // Keys and values share one short vector per token, which is all that is remembered. The queries are brought into its
+ // space instead, and what they gather there is expanded once per head.
+ void Transformer::latent_attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
+@@ -213,8 +252,10 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits,
+     }
+     s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
+ }
+-void Transformer::accept(State& s, int n) {
+-    if (n < 0 || n > (int)s.fresh.size()) throw std::runtime_error("bad accept count");
++void Transformer::accept(State& base, int n) {
++    auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
++    if (n < 0 || drop < 0 || (drop && net_.dim && (m > kChunk || drop > kUndo))) throw std::runtime_error("cannot step back that far");
++    if (m) for (auto& l : s.lin) l.settle(drop, s.len() + n);
+     s.tokens.insert(s.tokens.end(), s.fresh.begin(), s.fresh.begin() + n); s.fresh.clear(); s.mem_len = std::min(s.len(), capacity_);
+ }
+ 
+@@ -242,15 +283,17 @@ void Transformer::save(State& base, const std::string& path) {
+     if (s.before_eviction && len - slots > std::max<int64_t>(0, s.last_saves[0] - capacity_)) s.before_eviction();
+     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len; s.last_saves[0] = s.last_saves[1]; s.last_saves[1] = len;
+     std::vector<int64_t> h{(int64_t)kMagic, (int64_t)ws->file().size(), slots, (int64_t)record_, len, (int64_t)s.meta.size()};
+-    File f; f.create(path + ".tmp"); uint64_t at = 0; auto put = [&](const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; };
+-    put(h.data(), h.size() * 8); put(s.tokens.data(), s.tokens.size() * 4); put(s.meta.data(), s.meta.size() * 4); put(h.data(), 8); f.sync(); f.close(); std::filesystem::rename(fs_path(path + ".tmp"), fs_path(path));
++    File f; f.create(path + ".tmp"); Put o{f}; o.raw(h.data(), h.size() * 8); o.raw(s.tokens.data(), s.tokens.size() * 4); o.raw(s.meta.data(), s.meta.size() * 4);
++    for (auto& l : s.lin) l.save(o, len);
++    o.one(kMagic); f.sync(); f.close(); std::filesystem::rename(fs_path(path + ".tmp"), fs_path(path));
+ }
+ void Transformer::load(State& base, const std::string& path) {
+-    auto& s = static_cast<TransformerState&>(base); File f; f.open(path); int64_t h[6]; if (f.size() < sizeof h) throw std::runtime_error("saved conversation is damaged");
+-    f.read_at(h, sizeof h, 0); if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
+-    if (h[4] < 0 || h[5] < 0 || f.size() != sizeof h + uint64_t(h[4] + h[5]) * 4 + 8) throw std::runtime_error("saved conversation is damaged");
+-    s.tokens.resize(h[4]); s.meta.resize(h[5]); if (h[4]) f.read_at(s.tokens.data(), h[4] * 4, sizeof h);
+-    if (h[5]) f.read_at(s.meta.data(), h[5] * 4, sizeof h + h[4] * 4);
++    auto& s = static_cast<TransformerState&>(base); File f; f.open(path); Get i{f}; int64_t h[6]; i.raw(h, sizeof h);
++    if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
++    if (h[4] < 0 || h[5] < 0 || f.size() < sizeof h + uint64_t(h[4] + h[5]) * 4) throw std::runtime_error("saved conversation is damaged");
++    s.tokens.resize(h[4]); s.meta.resize(h[5]); i.raw(s.tokens.data(), h[4] * 4); i.raw(s.meta.data(), h[5] * 4);
++    for (auto& l : s.lin) l.load(i);
++    if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
+     s.mem_len = std::min(s.len(), capacity_); s.stored = s.last_saves[0] = s.last_saves[1] = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
+ }
+ 
+diff --git a/engine/src/transformer.h b/engine/src/transformer.h
+index 47fc0a8..a956747 100644
+--- a/engine/src/transformer.h
++++ b/engine/src/transformer.h
+@@ -1,5 +1,5 @@
+-// The common transformer: attention over all earlier tokens (or a sliding window) followed by a feed-forward part or a
+-// mixture of experts. Which of the variations a model uses is read from its file.
++// The common transformer: attention over all earlier tokens (or a sliding window), or a gated delta net, followed by a
++// feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
+ #pragma once
+ #include "model.h"
+ 
+@@ -8,6 +8,7 @@ namespace mk {
+ struct TransformerState : State {
+     std::vector<Buffer> k, v;      // by layer: [kv head][ring][length] half floats (compressed attention has no v); the slot of a token is its position modulo the ring
+     std::vector<int64_t> ring;
++    std::vector<DeltaState> lin;   // of the layers that are delta nets
+     File file; int64_t stored = 0;  // the same on disk, one record per token; tokens before `stored` are there
+     int64_t last_saves[2] = {0, 0};
+ };
+@@ -28,16 +29,20 @@ private:
+         QMat q, k, v, qkv, o, gate, up, down; MoeLayer moe;
+         QMat qa, qup, kva, kup, vup; const float *qan, *kvan;  // compressed attention: down and up projections
+         const float *an, *pan, *fn, *pfn;                 // norms before and after attention and feed-forward; null = none
++        QMat og;                                          // scales what each head, or each of its channels, has gathered
++        struct { QMat in, ga, gb, ba, beta, fa, fb; DeltaLayer w; } net;  // delta net; ga, fa: the first of two factors if there is a second one
+         const float *qn, *kn, *qb, *kb, *vb, *ob, *qkvb;  // norms and biases of queries, keys, values, output
+         int kv_heads, key, value;  // the last two: length of what is remembered per head
+-        bool full_norm, local, rotate, experts;
++        int slot;                  // among the delta nets; -1 = attention
++        bool full_norm, local, rotate, experts, paired;  // paired: every query comes with a gate for what it gathers
+     };
+-    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP };
++    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_BP, S_LOW };
+     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
+     int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }
+     void rotate(float* x, const float* cs, const float* sn) const;
+     void attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
+     void latent_attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
++    void linear(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
+     void look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o);
+     void feed_forward(const Layer& L, const float* x, int n, float* y);
+     void records(TransformerState& s, int64_t a, int64_t b, bool write);
+@@ -47,7 +52,7 @@ private:
+     int64_t window_ = 0, capacity_; uint64_t record_ = 0;
+     std::vector<double> freq_, freq_local_;
+     std::vector<float> angles_;  // of the tokens under way: [local][token][cos, sin]
+-    std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{};
++    std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{}; DeltaRule net_{};
+     std::vector<std::unique_ptr<std::vector<float>>> gates_;  // of shared experts
+ };
+ 
+diff --git a/engine/tests/tiny/make_tiny.py b/engine/tests/tiny/make_tiny.py
+index 5a9b2a3..57a91e3 100644
+--- a/engine/tests/tiny/make_tiny.py
++++ b/engine/tests/tiny/make_tiny.py
+@@ -20,7 +20,7 @@ for b,c in zip(bs,cs): tok[b]=chr(c)
+ tok+=['<|s%d|>'%i for i in range(V-256)]
+ u('context_length',4096); u('embedding_length',D); u('block_count',NL); u('attention.head_count',H); G=1 if ds else H if arch=='olmoe' else G
+ u('attention.head_count_kv',G); u('attention.key_length',32+16 if ds else HD); u('attention.value_length',32 if ds else HD); f('attention.layer_norm_rms_epsilon',1e-5)
+-moe=arch in('deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral'); ne,nu,fx=8,3,64; SH=96 if arch=='qwen2moe' else 64
++net=arch in('qwen3next','qwen35','qwen35moe'); moe=arch in('qwen3next','qwen35moe','deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral'); ne,nu,fx=8,3,64; SH=96 if arch in('qwen2moe','qwen3next','qwen35moe') else 64
+ u('feed_forward_length',FF if not moe or arch in('glm4moe','deepseek2') else fx)
+ HD0=HD
+ if ds:
+@@ -32,37 +32,49 @@ f('rope.freq_base',10000.0)
+ s=1/np.sqrt(D)
+ T('token_embd.weight',V,D,scale=1.0 if not arch.startswith('gemma') else s); norm('output_norm.weight',D)
+ if arch not in('gemma','gemma2','gemma3'): T('output.weight',V,D,scale=3*s)
+-qb=arch in('qwen2','qwen2moe','glm4','glm4moe','seed_oss'); qkn=arch in('qwen3','qwen3moe','gemma3','hunyuan-dense','glm4moe'); fulln=arch in('olmoe','olmo2')
++qb=arch in('qwen2','qwen2moe','glm4','glm4moe','seed_oss'); qkn=arch in('qwen3next','qwen35','qwen35moe','qwen3','qwen3moe','gemma3','hunyuan-dense','glm4moe'); fulln=arch in('olmoe','olmo2')
+ 
+ post=arch in('gemma2','gemma3','glm4','olmo2'); pre=arch!='olmo2'; fused=arch in('glm4','phi3'); lead=2 if arch in('glm4moe','deepseek2') else 0
+ for l in range(NL):
+     b=f'blk.{l}.'
+-    if pre: norm(b+'attn_norm.weight',D); norm(b+('post_attention_norm' if arch in('glm4moe','seed_oss') else 'ffn_norm')+'.weight',D)
++    if pre: norm(b+'attn_norm.weight',D); norm(b+('post_attention_norm' if arch in('glm4moe','seed_oss') or net else 'ffn_norm')+'.weight',D)
+     if ds:
+         T(b+'attn_q_a.weight',48,D,scale=s*2); norm(b+'attn_q_a_norm.weight',48); T(b+'attn_q_b.weight',H*HD,48,scale=s*2); T(b+'attn_kv_a_mqa.weight',32+16,D,scale=s*2); norm(b+'attn_kv_a_norm.weight',32)
+         T(b+'attn_k_b.weight',H,32,HD-16,scale=s*2); T(b+'attn_v_b.weight',H,32,32,scale=s*2); T(b+'attn_output.weight',D,H*32,scale=s)
++    elif net and l%4!=3:  # a gated delta net: two key heads, four value heads
++        W=(2*2+4)*16
++        if arch=='qwen35' and l==1: T(b+'attn_qkv_gate.weight',W+64,D,scale=s*2); T(b+'ssm_beta_alpha.weight',8,D,scale=s*2)
++        else:
++            if arch=='qwen3next' and l==1: T(b+'ssm_in.weight',W+64,D,scale=s*2)
++            else: T(b+'attn_qkv.weight',W,D,scale=s*2); T(b+'attn_gate.weight',64,D,scale=s*2)
++            if arch=='qwen3next': T(b+'ssm_ba.weight',8,D,scale=s*2)
++            else: T(b+'ssm_beta.weight',4,D,scale=s*2); T(b+'ssm_alpha.weight',4,D,scale=s*2)
++        T(b+'ssm_conv1d.weight',W,4,scale=0.5); w.add_tensor(b+'ssm_a',(-rng.uniform(0.02,1,4)).astype(np.float32)); bias(b+'ssm_dt.bias',4); norm(b+'ssm_norm.weight',16); T(b+'ssm_out.weight',D,64,scale=s*2)
+     elif arch=='phi3': T(b+'attn_qkv.weight',(H+2*G)*HD,D,scale=s)
+     else:
+-        for n,d in(('q',H*HD),('k',G*HD),('v',G*HD)):
++        for n,d in(('q',H*HD*(2 if net else 1)),('k',G*HD),('v',G*HD)):
+             T(b+f'attn_{n}.weight',d,D,scale=s*(2 if n!='v' else 1))
+             if qb: bias(b+f'attn_{n}.bias',d)
+-    if not ds: T(b+'attn_output.weight',D,H*HD,scale=s)
++    linear=net and l%4!=3
++    if not ds and not linear: T(b+'attn_output.weight',D,H*HD,scale=s)
+     if arch=='seed_oss': pass
+-    if qkn: norm(b+'attn_q_norm.weight',HD); norm(b+'attn_k_norm.weight',HD)
++    if qkn and not linear: norm(b+'attn_q_norm.weight',HD); norm(b+'attn_k_norm.weight',HD)
+     if fulln: norm(b+'attn_q_norm.weight',H*HD); norm(b+'attn_k_norm.weight',G*HD)
+     if post: norm(b+'post_attention_norm.weight',D); norm(b+'post_ffw_norm.weight',D)
+     if moe and l>=lead:
+         T(b+'ffn_gate_inp.weight',ne,D,scale=s*2); T(b+'ffn_gate_exps.weight',ne,fx,D,scale=s*2); T(b+'ffn_up_exps.weight',ne,fx,D,scale=s*2); T(b+'ffn_down_exps.weight',ne,D,fx,scale=s*2)
+-        if arch in('qwen2moe','glm4moe','deepseek2'):
++        if arch in('qwen2moe','glm4moe','deepseek2','qwen3next','qwen35moe'):
+             for n,o,i in(('gate',SH,D),('up',SH,D),('down',D,SH)): T(b+f'ffn_{n}_shexp.weight',o if n!='down' else D,i if n!='down' else SH,scale=s*2)
+-            if arch=='qwen2moe': T(b+'ffn_gate_inp_shexp.weight',1,D,scale=s)
++            if SH==96: T(b+'ffn_gate_inp_shexp.weight',1,D,scale=s)
+         if arch in('glm4moe','deepseek2'): bias(b+'exp_probs_b.bias',ne)
+     else:
+         if not fused: T(b+'ffn_gate.weight',FF,D,scale=s*2)
+         T(b+'ffn_up.weight',FF*(2 if fused else 1),D,scale=s*2); T(b+'ffn_down.weight',D,FF,scale=s*2)
+ if arch in('granite','granitemoe'): f('logit_scale',6.0); f('residual_scale',0.6); f('embedding_scale',3.0); f('attention.scale',0.1)
+ if moe: u('expert_count',ne); u('expert_used_count',nu); u('expert_feed_forward_length',fx)
+-if arch=='qwen2moe': u('expert_shared_feed_forward_length',96)
++if net: u('ssm.conv_kernel',4); u('ssm.inner_size',64); u('ssm.state_size',16); u('ssm.time_step_rank',4); u('ssm.group_count',2); u('full_attention_interval',4)
++if arch.startswith('qwen35'): w.add_array(f'{A}.rope.dimension_sections',[3,3,2,0])
++if SH==96 and arch not in('glm4moe','deepseek2'): u('expert_shared_feed_forward_length',96)
+ if arch in('glm4moe','deepseek2'): u('expert_shared_count',1); u('expert_shared_feed_forward_length',96); u('leading_dense_block_count',lead); f('expert_weights_scale',1.7); w.add_bool(f'{A}.expert_weights_norm',True); u('expert_gating_func',2)
+ if arch.startswith('gemma') and arch!='gemma': u('attention.sliding_window',32)
+ if arch=='gemma2': f('attn_logit_softcapping',50.0); f('final_logit_softcapping',30.0)

@@ -1,0 +1,194 @@
+diff -ruN -x build base/engine/src/chat.cpp prof/engine/src/chat.cpp
+--- base/engine/src/chat.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/chat.cpp	2026-12-26 07:51:12.485274510 +0000
+@@ -240,7 +240,8 @@
+ 
+ void ChatEngine::send(const std::string& id, std::string text, const Json& opt, bool again, const Emit& emit) {
+     std::unique_lock<std::mutex> l(busy_, std::defer_lock); if (preparing_) l.lock(); else if (!l.try_lock()) throw std::runtime_error("まだ前の返答を作成中です");
+-    stop_ = false; Json chat = read(id); Json& msgs = *const_cast<Json*>(chat.find("messages")); const std::string p = path(id);
++    auto M = [&](const char* w) { char b[200]; auto& s = m_.ws->stats; std::snprintf(b, sizeof b, "%s  hits %llu misses %llu MB %.0f io_wait %.2f", w, (unsigned long long)s.hits, (unsigned long long)s.misses, s.bytes_read / 1e6, m_.time.io_wait); mark(b); s = {}; m_.time.io_wait = 0; if (std::getenv("MK_TR")) { std::vector<int> none; int z = 0; m_.ws->acquire(0, &z, 0); } };
++    M("== send"); stop_ = false; Json chat = read(id); Json& msgs = *const_cast<Json*>(chat.find("messages")); const std::string p = path(id);
+     try {
+         if (again) {
+             if (msgs.a.size() < 2 || msgs.a[msgs.a.size() - 2].str("role") != "user") throw std::runtime_error("やり直せる発言がありません");
+@@ -249,7 +250,7 @@
+             if (covered_ > msgs.a.size()) open(id, "-");  // the older state is not older after all: start over from the text
+         } else open(id, "");
+         if (const Json* on = opt.find("search"); web_.on() && on && on->b && !need_->known() && !st_->len()) { st_.reset(); learn_need(); open_id_.clear(); open(id, again ? "-" : ""); }
+-        int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
++        M("open"); int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
+         if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
+         const bool think = effort > 0, fresh = pending_.empty() && !st_->len(); ChatWriter w(m_.tok); w.tokens = pending_;
+         if (fresh) w.add(fmt_.open(think)); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
+@@ -265,6 +266,7 @@
+         w.flush(); std::vector<int> t = std::move(w.tokens);
+         if (fresh && told_) if (const auto k = beginning(effort); !k.empty() && t.size() > k.size() && std::equal(k.begin(), k.end(), t.begin())) { begin(k); t.erase(t.begin(), t.begin() + st_->len()); }
+ 
++        M("begin"); std::fprintf(stderr, "%d tokens to read\n", (int)t.size());
+         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+         if (chat.str("title").empty()) { std::string s = text.substr(0, 90); while (!s.empty() && (s.back() & 0xC0) == 0x80) s.pop_back(); if (s.size() < text.size() && !s.empty() && (s.back() & 0x80)) s.pop_back(); std::replace(s.begin(), s.end(), '\n', ' '); chat.set("title", s); }
+         chat.set("updated", (double)ms); msgs.a.push_back(Json::object({{"role", "user"}, {"text", text}}));
+@@ -276,7 +278,7 @@
+         std::vector<float> lg(m_.vocab_out()); std::string said, thought; bool natural = false; int made = 0, read_n = 0; double read_s = 0, gen_s = 0;
+         const int call_token = search && tools ? m_.tok.special("<tool_call>") : -1; constexpr int kRounds = 5;
+         for (int round = 0;; round++) {  // the model may ask for searches before it answers
+-            const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked;
++            const double t0 = now_s(); run(t, lg.data(), emit); M("prompt"); const double took = now_s() - t0; bool asking = false; std::string asked;
+             if (!round && ask_first && pending_.empty() && !stop_) {
+                 // An address in the question may have to be opened instead: then the model chooses the function.
+                 std::vector<int> before; if (think) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }  // the reply has not been begun yet
+@@ -284,7 +286,7 @@
+                 if (need) { asking = true; asked = !tools ? kAsk[in_japanese(text)] : named ? "<tool_call>\n<function=" : "<tool_call>\n<function=web_search>\n<parameter=goal>\n" + as_of(date, text); if (think) x.add(fmt_.answer(false)); x.layout(asked); } else if (think) x.add(fmt_.answer(true));
+                 x.flush(); if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);
+             }
+-            read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / took - reading_);
++            M("need asked"); read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / took - reading_);
+             const size_t said_at = said.size(), thought_at = thought.size(); std::string batch, rest; bool thinking = think && !fmt_.think_on.empty() && !asking; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
+             auto flush = [&](bool all) {
+                 if (all) batch += u8.flush();
+@@ -312,7 +314,7 @@
+                 last = dec.step(*st_, last, take, ended);
+                 if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "speed"}, {"tokens", made}, {"seconds", gen_s + told - t1}, {"used", st_->mem_len}, {"total", st_->len()}})); }
+             }
+-            flush(true); gen_s += now_s() - t1;
++            flush(true); gen_s += now_s() - t1; M("generated");
+             if (thinking) pending_.push_back(unthink_);
+             ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
+             Json step = Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}, {"call", asked}});
+@@ -334,7 +336,7 @@
+         st_->meta.insert(st_->meta.end(), pending_.begin(), pending_.end());
+         if (!again) { std::error_code ec; fs::rename(fs_path(p + "/state"), fs_path(p + "/state.prev"), ec); }
+         m_.save(*st_, p + "/state");
+-        emit(Json::object({{"type", "done"}, {"stopped", !natural}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}));
++        M("saved"); emit(Json::object({{"type", "done"}, {"stopped", !natural}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}));
+     } catch (...) { st_.reset(); open_id_.clear(); throw; }
+ }
+ 
+diff -ruN -x build base/engine/src/layers.cpp prof/engine/src/layers.cpp
+--- base/engine/src/layers.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/layers.cpp	2026-12-26 07:51:12.484719208 +0000
+@@ -9,7 +9,7 @@
+ 
+ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o) {
+     ws = std::make_unique<WeightStore>(o.path, K.native_books, o.io_threads);
+-    vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
++    mark("directory"); vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0); mark("tokenizer");
+ }
+ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
+     const uint64_t ram = opt.ram ? opt.ram : std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30), other = work + state_bytes();
+diff -ruN -x build base/engine/src/main.cpp prof/engine/src/main.cpp
+--- base/engine/src/main.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/main.cpp	2026-12-26 07:51:12.484572861 +0000
+@@ -46,7 +46,7 @@
+ }  // namespace
+ 
+ int main(int argc, char** argv) try {
+-    std::string cmd = argc > 1 ? argv[1] : ""; Args a(argc, argv);
++    mark("main"); std::string cmd = argc > 1 ? argv[1] : ""; Args a(argc, argv);
+     if (cmd == "pack") {
+         if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN-1.gguf [IN-2.gguf ...]");
+         double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
+@@ -55,7 +55,7 @@
+     if (cmd == "serve") {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
+         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
+         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
+-        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key)); serve(chat, (int)a.f("port", 8080));
++        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key)); mark("chat engine"); serve(chat, (int)a.f("port", 8080));
+     }
+     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
+         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
+diff -ruN -x build base/engine/src/open_model.cpp prof/engine/src/open_model.cpp
+--- base/engine/src/open_model.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/open_model.cpp	2026-12-26 07:51:12.484638983 +0000
+@@ -10,7 +10,7 @@
+ }
+ std::unique_ptr<Model> open_model(const Options& o) {
+     std::string arch; { File f; f.open(o.path); arch = read_pack_dir(f).text("architecture"); }
+-    if (arch == "qwen4exp") return std::make_unique<Qwen4>(o);
++    mark("architecture"); if (arch == "qwen4exp") return std::make_unique<Qwen4>(o);
+     if (arch == "glm5-next") return std::make_unique<Glm5>(o);
+     return std::make_unique<Transformer>(o);
+ }
+diff -ruN -x build base/engine/src/platform.cpp prof/engine/src/platform.cpp
+--- base/engine/src/platform.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/platform.cpp	2026-12-26 07:51:12.484462036 +0000
+@@ -35,6 +35,7 @@
+ namespace mk {
+ 
+ Buffer::~Buffer() { reset(0); }
++void mark(const char* w) { static const double t0 = now_s(); static double last = t0; const double t = now_s(); std::fprintf(stderr, "@ %8.3f (+%7.3f) %s\n", t - t0, t - last, w); last = t; }
+ void Buffer::reset(size_t bytes) {
+     if (p) big_free(p, n);
+     p = nullptr; n = bytes;
+diff -ruN -x build base/engine/src/platform.h prof/engine/src/platform.h
+--- base/engine/src/platform.h	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/platform.h	2026-12-26 07:51:12.484281756 +0000
+@@ -72,6 +72,7 @@
+ int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
+ 
+ double now_s();
++void mark(const char* what);
+ uint64_t rss_bytes();
+ uint64_t peak_rss_bytes();
+ uint64_t total_ram_bytes();
+diff -ruN -x build base/engine/src/qwen4.cpp prof/engine/src/qwen4.cpp
+--- base/engine/src/qwen4.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/qwen4.cpp	2026-12-26 07:51:12.484821410 +0000
+@@ -34,7 +34,7 @@
+     ahead_ = o.draft && ws->dir.mats.count("blk." + std::to_string(c.layers) + ".nextn.eh_proj.weight"); if (ahead_) c.linear.push_back(0);
+     ix_ = {c.ix_heads, c.ix_dim, c.ix_budget / 4, c.ix_dim}; rule_ = {c.dim, c.experts, c.top_k, c.ff};
+     open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * 80000, c.layers + ahead_);
+-    int nl = 0, na = 0; gates_.resize(c.linear.size());
++    mark("weights"); int nl = 0, na = 0; gates_.resize(c.linear.size());
+     for (int l = 0; l < (int)c.linear.size(); l++) {
+         Layer y{}; const std::string b = "blk." + std::to_string(l) + ".";
+         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); };
+@@ -65,6 +65,7 @@
+         for (int p = 0; p < 1024; p++) { rope_lo_[(p * 2) * c.rot + i] = (float)std::cos(p * f); rope_lo_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * f); }
+         for (int p = 0; p < 2048; p++) { rope_hi_[(p * 2) * c.rot + i] = (float)std::cos(p * 1024.0 * f); rope_hi_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * 1024.0 * f); }
+     }
++    mark("tables");
+ }
+ 
+ uint64_t Qwen4::state_bytes() const {
+diff -ruN -x build base/engine/src/server.cpp prof/engine/src/server.cpp
+--- base/engine/src/server.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/server.cpp	2026-12-26 07:51:12.484978563 +0000
+@@ -98,7 +98,7 @@
+     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+     if (::bind(l, (sockaddr*)&a, sizeof a) || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
+     std::printf("ブラウザで開いてください: http://localhost:%d\n", port); std::fflush(stdout);
+-    std::thread([&chat] { chat.prepare(); }).detach();
++    mark("listening"); std::thread([&chat] { chat.prepare(); mark("prepared"); }).detach();
+     for (;;) {
+         Sock s = ::accept(l, nullptr, nullptr); if (s == (Sock)-1) continue;
+         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
+diff -ruN -x build base/engine/src/weight_store.cpp prof/engine/src/weight_store.cpp
+--- base/engine/src/weight_store.cpp	2026-12-26 07:40:11.000000000 +0000
++++ prof/engine/src/weight_store.cpp	2026-12-26 07:51:12.484915194 +0000
+@@ -59,7 +59,7 @@
+         for (auto& s : stream_) if (s.layer == l) mat_[n] = place_[s.place].p + (m.off - s.off);
+     }
+     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) vec_[n] = load(v.off, v.n * 4);
+-    init_cache(ram > all ? ram - all : 0, layers); read_ahead();
++    mark("resident read"); init_cache(ram > all ? ram - all : 0, layers); read_ahead();
+ }
+ 
+ void WeightStore::settle(Place& p) { for (auto& g : p.got) io_.wait(g, 0); }
+@@ -119,7 +119,7 @@
+         for (int k = 0; k < n; k++) t.emplace_back([&, k] { const size_t pages = total / kPage; for (size_t i = pages * k / n; i < pages * (k + 1) / n; i++) ((volatile uint8_t*)arena_.p)[i * kPage] = 0; });
+         for (auto& x : t) x.join();
+     }
+-    uint8_t* at = arena_.p;
++    mark("memory taken"); uint8_t* at = arena_.p;
+     for (auto& p : pools_) for (int i = 0; i < p.count; i++, at += p.bytes) slots_[p.first + i].p = at;
+     where_.assign(size_t(layers) * per_layer_, -1); uses_.assign(where_.size(), {}); missing_.assign(layers, 0);
+ }
+@@ -188,6 +188,7 @@
+ }
+ 
+ void WeightStore::acquire(int layer, int* ids, int n) {
++    static FILE* tr = std::getenv("MK_TR") ? std::fopen(std::getenv("MK_TR"), "ab") : nullptr; if (tr) { int16_t h[2] = {(int16_t)layer, (int16_t)n}; std::fwrite(h, 2, 2, tr); for (int i = 0; i < n; i++) { int16_t x = (int16_t)ids[i]; std::fwrite(&x, 2, 1, tr); } std::fflush(tr); }
+     int front = 0, early = 0;
+     for (int i = 0; i < n; i++) {  // pin what is here first, so loading the rest cannot evict it
+         int k = key(layer, ids[i]), s = where_[k]; uses_[k].lately += now_.lately; uses_[k].often += now_.often;

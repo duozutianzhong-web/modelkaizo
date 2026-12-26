@@ -1,0 +1,123 @@
+diff --git a/engine/src/threadpool.cpp b/engine/src/threadpool.cpp
+index 68df1b3..cccd9ef 100644
+--- a/engine/src/threadpool.cpp
++++ b/engine/src/threadpool.cpp
+@@ -1,38 +1,34 @@
+ #include "threadpool.h"
+ 
++#include <chrono>
++
+ namespace mk {
+ 
+-ThreadPool::ThreadPool(int n, int spin) : n_(n < 1 ? 1 : n), spin_(spin), part_(new Part[n < 1 ? 1 : n]) {
+-    for (int t = 1; t < n_; t++) th_.emplace_back([this, t] { worker(t); });
+-}
+-ThreadPool::~ThreadPool() {
+-    { std::lock_guard<std::mutex> l(m_); stop_ = true; epoch_.fetch_add(1); }
+-    cv_.notify_all();
+-    for (auto& t : th_) t.join();
++// Waking a sleeping thread takes tens of microseconds. Waiting much longer than that only costs power.
++static constexpr double kSpin = 100e-6;
++static int pauses(double seconds) {
++    using Clock = std::chrono::steady_clock; double each = 1;
++    for (int k = 0; k < 3; k++) { const auto t = Clock::now(); for (int i = 0; i < 200; i++) MK_PAUSE(); each = std::min(each, std::chrono::duration<double>(Clock::now() - t).count() / 200); }
++    return int(seconds / std::max(each, 1e-9));
+ }
++
++ThreadPool::ThreadPool(int n) : n_(std::max(n, 1)), spin_(pauses(kSpin)), part_(new Part[std::max(n, 1)]) { for (int t = 1; t < n_; t++) th_.emplace_back([this, t] { worker(t); }); }
++ThreadPool::~ThreadPool() { call_.fn = nullptr; call_.epoch.fetch_add(1); call_.epoch.notify_all(); for (auto& t : th_) t.join(); }
+ void ThreadPool::dispatch(Raw fn, void* arg) {
+     if (n_ == 1) { fn(arg, 0); return; }
+-    fn_ = fn; arg_ = arg;
+-    left_.store(n_ - 1, std::memory_order_relaxed);
+-    epoch_.fetch_add(1, std::memory_order_seq_cst);
+-    if (sleeping_.load(std::memory_order_seq_cst)) { std::lock_guard<std::mutex> l(m_); cv_.notify_all(); }
++    call_.fn = fn; call_.arg = arg; left_.store(n_ - 1, std::memory_order_relaxed);
++    call_.epoch.fetch_add(1, std::memory_order_seq_cst); if (sleeping_.load(std::memory_order_seq_cst)) call_.epoch.notify_all();
+     fn(arg, 0);
+     wait_until([&] { return !left_.load(std::memory_order_acquire); });
+ }
+ void ThreadPool::worker(int t) {
+-    uint32_t seen = 0;
+-    for (;;) {
+-        for (int i = 0; epoch_.load(std::memory_order_acquire) == seen; i++) {
++    for (uint32_t seen = 0;; seen++) {
++        for (int i = 0; call_.epoch.load(std::memory_order_acquire) == seen; i++) {
+             if (i < spin_) { MK_PAUSE(); continue; }
+-            std::unique_lock<std::mutex> l(m_);
+-            sleeping_.fetch_add(1, std::memory_order_seq_cst);
+-            cv_.wait(l, [&] { return epoch_.load(std::memory_order_seq_cst) != seen; });
+-            sleeping_.fetch_sub(1);
++            sleeping_.fetch_add(1, std::memory_order_seq_cst); call_.epoch.wait(seen, std::memory_order_seq_cst); sleeping_.fetch_sub(1, std::memory_order_relaxed);
+         }
+-        seen++;
+-        if (stop_) return;
+-        fn_(arg_, t);
+-        left_.fetch_sub(1, std::memory_order_acq_rel);
++        if (!call_.fn) return;
++        call_.fn(call_.arg, t); left_.fetch_sub(1, std::memory_order_acq_rel);
+     }
+ }
+ 
+diff --git a/engine/src/threadpool.h b/engine/src/threadpool.h
+index 13e4dbc..422c230 100644
+--- a/engine/src/threadpool.h
++++ b/engine/src/threadpool.h
+@@ -1,11 +1,9 @@
+-// Fork-join pool. Workers spin briefly between regions, then sleep.
++// Fork-join pool. Workers wait actively for the next region for a moment, then sleep.
+ #pragma once
+ #include <algorithm>
+ #include <atomic>
+-#include <condition_variable>
+ #include <cstdint>
+ #include <memory>
+-#include <mutex>
+ #include <thread>
+ #include <type_traits>
+ #include <vector>
+@@ -26,8 +24,7 @@ template <class F> void wait_until(F&& over) { for (int i = 0; !over(); i++) { i
+ 
+ class ThreadPool {
+ public:
+-    // spin: how long idle workers poll before sleeping; 0 for threads that mostly wait on the disk.
+-    explicit ThreadPool(int n, int spin = 30000);
++    explicit ThreadPool(int n);
+     ~ThreadPool();
+     int size() const { return n_; }
+     // Runs f(thread_index) on every thread, including the caller.
+@@ -35,11 +32,8 @@ public:
+         using Fn = std::remove_reference_t<F>;
+         dispatch([](void* p, int t) { (*static_cast<Fn*>(p))(t); }, const_cast<void*>(static_cast<const void*>(&f)));
+     }
+-    // Splits [0, n) into contiguous, near-equal ranges: f(begin, end).
+-    template <class F> void split(int n, F&& f) {
+-        if (n <= 1) { if (n) f(0, 1); return; }
+-        run([&](int t) { int a = int(int64_t(n) * t / n_), b = int(int64_t(n) * (t + 1) / n_); if (a < b) f(a, b); });
+-    }
++    // Splits [0, n) into contiguous ranges, a few for every thread: f(begin, end). Fast cores take over from slow ones.
++    template <class F> void split(int n, F&& f) { spread(n, 1 + n / (n_ * 4), [&](int a, int e, int) { f(a, e); }); }
+     // Every thread works through a range of its own, `grain` items at a time, and then helps the others from the ends of theirs:
+     // f(begin, end, next), where the thread will most likely go on up to `next`. Neighbours stay on one thread, so fetching ahead pays.
+     template <class F> void spread(int n, int grain, F&& f) {
+@@ -70,18 +64,13 @@ private:
+     using Raw = void (*)(void*, int);
+     void dispatch(Raw fn, void* arg);
+     void worker(int t);
+-    int n_, spin_;
++    int n_, spin_;  // spin_: looks for the next region before a worker sleeps
+     struct alignas(64) Part { std::atomic<uint64_t> at{0}; };
+     std::unique_ptr<Part[]> part_;
+     std::vector<std::thread> th_;
+-    Raw fn_ = nullptr;
+-    void* arg_ = nullptr;
+-    alignas(64) std::atomic<uint32_t> epoch_{0};
++    struct alignas(64) Call { std::atomic<uint32_t> epoch{0}; Raw fn = nullptr; void* arg = nullptr; } call_;  // all a worker needs to begin, on one cache line; no fn: the end
+     alignas(64) std::atomic<int> left_{0};
+     alignas(64) std::atomic<int> sleeping_{0};
+-    std::atomic<bool> stop_{false};
+-    std::mutex m_;
+-    std::condition_variable cv_;
+ };
+ 
+ }  // namespace mk

@@ -1,0 +1,131 @@
+24 tasks (generated from tasks.py in writing.patch). For all with kind ja: no Latin word of 2+ letters except units, no character outside cp932 or in old form, no opening like 'The user ...'; every answer must end by itself.
+
+== letter1 (ja)
+友人の結婚式に招かれましたが、仕事で出席できません。丁寧なお断りの手紙を日本語で書いてください。
+
+== letter2 (ja)
+お世話になった先生に、退職のお祝いを伝える手紙を書いてください。300字くらいで。
+-> length without blanks: (200, 420)
+
+== letter3 (ja)
+取引先に、納品が3日遅れることをお詫びするメールを書いてください。件名も付けてください。
+-> must contain: ['件名']
+
+== letter4 (ja)
+祖母に近況を知らせる、あたたかい短い手紙を書いてください。
+
+== letter5 (ja)
+マンションの住民に、来週の水道工事で断水することを知らせるお知らせ文を書いてください。
+
+== sum1 (ja)
+次の記事を100字以内で要約してください。要約だけを書いてください。
+
+市立図書館は来年4月から開館時間を変更する。平日はこれまで午前9時から午後7時までだったが、午後8時まで1時間延長する。一方、利用の少ない日曜日は閉館を午後5時から午後4時に早める。図書館によると、昨年度の来館者は約21万人で、このうち平日の夕方以降の利用が全体の34%を占めた。貸出冊数の上限は10冊のまま変わらない。予約した本を駅前の窓口で受け取れるサービスも6月に始める予定だ。
+-> length without blanks: (30, 100)
+-> no number that is not in the source text
+
+== sum2 (ja)
+次の説明から大事な点を3つ選び、「・」で始まる箇条書き3行だけで書いてください。
+
+当社の新しい加湿器は、水タンクの容量が4.5リットルで、最大12時間連続して運転できます。適用床面積は木造で8畳、プレハブ住宅で13畳です。フィルターは2年ごとの交換が目安です。運転音は静音モードで26デシベルです。本体の重さは3.8キログラム、消費電力は最大で180ワットです。タンクは毎日水を入れ替え、週に1回は底のトレーを洗ってください。
+-> lines, each beginning with ・: 3
+-> no number that is not in the source text
+
+== sum3 (ja)
+次の会議の記録から、決まったことと、誰がいつまでに何をするかを短くまとめてください。
+
+会議の記録: 佐藤さんが新商品の発売を9月から10月に遅らせる案を出した。理由は包装の印刷が2週間遅れているため。田中さんは、10月は競合他社の発売と重なるので広告費を200万円増やす必要があると述べた。鈴木さんは印刷会社を変えれば間に合う可能性があると言い、金曜日までに見積もりを取ることになった。発売日は来週火曜日の会議で決める。
+-> no number that is not in the source text
+
+== sum4 (ja)
+次の文章を一文で要約してください。
+
+市立図書館は来年4月から開館時間を変更する。平日はこれまで午前9時から午後7時までだったが、午後8時まで1時間延長する。一方、利用の少ない日曜日は閉館を午後5時から午後4時に早める。図書館によると、昨年度の来館者は約21万人で、このうち平日の夕方以降の利用が全体の34%を占めた。貸出冊数の上限は10冊のまま変わらない。予約した本を駅前の窓口で受け取れるサービスも6月に始める予定だ。
+-> at most this many sentences: 1
+-> no number that is not in the source text
+
+== exp1 (ja)
+なぜ空は青いのですか？中学生にも分かるように説明してください。
+
+== exp2 (ja)
+味噌と醤油の違いを説明してください。
+
+== exp3 (ja)
+雷が鳴ったとき、どこに避難すればよいですか？理由も教えてください。
+
+== exp4 (ja)
+俳句と川柳の違いを、例を挙げずに200字以内で説明してください。
+-> length without blanks: (60, 200)
+
+== exp5 (ja)
+初心者向けに、上手な睡眠のとり方を5つ、番号付きで教えてください。それぞれ一文でお願いします。
+-> numbered points: 5
+
+== exp6 (ja)
+桃太郎のあらすじを短く教えてください。
+-> must contain: ['桃', '鬼']
+
+== code1 (code)
+Pythonで、整数のリストを受け取り、重複を除いて元の順番のまま返す関数 unique(xs) を書いてください。コードだけを答えてください。
+-> program passes: 
+assert unique([3,1,3,2,1])==[3,1,2]
+assert unique([])==[]
+assert unique([5,5,5])==[5]
+
+== code2 (code)
+Pythonで、文字列の括弧 ()[]{} の対応が正しければ True、そうでなければ False を返す関数 balanced(s) を書いてください。括弧以外の文字は無視します。コードだけを答えてください。
+-> program passes: 
+assert balanced('a(b[c]{d})')
+assert not balanced('(]')
+assert not balanced('((')
+assert not balanced(')(')
+assert balanced('')
+
+== code3 (code)
+Write a Python function to_roman(n) that converts an integer from 1 to 3999 to a Roman numeral string. Answer with code only.
+-> program passes: 
+assert to_roman(1994)=='MCMXCIV'
+assert to_roman(4)=='IV'
+assert to_roman(3999)=='MMMCMXCIX'
+assert to_roman(40)=='XL'
+
+== code4 (code)
+Pythonで、西暦の年月日から曜日を「月」「火」「水」「木」「金」「土」「日」で返す関数 youbi(y, m, d) を、標準ライブラリを使わずに書いてください。コードだけを答えてください。
+-> program passes: 
+import datetime
+for a in [(2026,12,26),(2000,2,29),(1999,1,1),(2024,3,1),(1900,3,1),(2023,10,15)]:
+    assert youbi(*a)=='月火水木金土日'[datetime.date(*a).weekday()], a
+
+== code5 (code)
+Write a Python function merge(intervals) that merges overlapping or touching intervals given as a list of [start, end] lists and returns them sorted as a list of lists. Answer with code only.
+-> program passes: 
+assert [list(x) for x in merge([[5,7],[1,3],[2,4]])]==[[1,4],[5,7]]
+assert merge([])==[]
+assert [list(x) for x in merge([[1,2],[2,3]])]==[[1,3]]
+assert [list(x) for x in merge([[1,10],[2,3]])]==[[1,10]]
+
+== rew1 (ja)
+次のメッセージを、上司に送る丁寧な文章に書き直してください。書き直した文だけを答えてください。
+
+明日の会議なんだけど、ちょっと熱っぽいから休むね。資料はもう共有フォルダに入れてあるから、みんなで見といて。質問があったら電話してくれればいいよ。
+-> must contain: ['会議', '資料']
+-> length without blanks: (60, 260)
+
+== rew2 (ja)
+次の文を、意味を変えずに60字以内の分かりやすい文に書き直してください。書き直した文だけを答えてください。
+
+弊社といたしましては、お客様からお寄せいただきましたご意見を真摯に受け止めさせていただき、今後のサービスの改善に向けて鋭意努力してまいる所存でございますので、何卒ご理解とご協力を賜りますようお願い申し上げます。
+-> length without blanks: (15, 60)
+
+== rew3 (ja)
+次の英文を自然な日本語に訳してください。訳だけを答えてください。
+
+The old lighthouse had been closed for years, but every evening a small lamp still burned in its highest window. The fishermen said it was only the reflection of the sunset, though none of them ever sailed close enough to be sure.
+-> must contain: ['灯台']
+-> length without blanks: (60, 220)
+
+== rew4 (json)
+次の情報をJSONだけで答えてください。キーは name, age, city です。
+
+山田花子さんは34歳で、札幌に住んでいます。
+-> valid JSON with exactly: {'name': '山田花子', 'age': 34, 'city': '札幌'}
