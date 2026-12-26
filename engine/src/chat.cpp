@@ -151,8 +151,10 @@ void ChatEngine::clean(bool alone) {
 }
 void ChatEngine::set_rules(const Secret& who, const std::string& text) {
     if (text.size() > 20000) throw std::runtime_error("長すぎます");
-    const Room r = lobby(who); fs::create_directories(fs_path(r.dir)); write_file(r, ".rules", text.find_first_not_of(" \t\r\n") == std::string::npos ? "" : text);
-    std::lock_guard<std::mutex> l(queue_); clear_starts(his_starts(Owner(who)), text);
+    const Room r = lobby(who); const std::string rules = text.find_first_not_of(" \t\r\n") == std::string::npos ? "" : text, file = r.dir + "/.rules"; std::error_code ec;
+    if (rules.empty()) { std::lock_guard<std::mutex> l(files_); fs::remove(fs_path(file), ec); }
+    if (!rules.empty() || exists(file)) { fs::create_directories(fs_path(r.dir)); write_file(r, ".rules", rules); }
+    std::lock_guard<std::mutex> l(queue_); clear_starts(his_starts(Owner(who)), rules);
 }
 
 // --- Files that come with questions

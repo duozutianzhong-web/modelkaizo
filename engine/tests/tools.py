@@ -1,5 +1,5 @@
 # What the test scripts share: running the engine, a server with its conversations, and doing several things at once.
-import concurrent.futures, contextlib, json, os, random, re, secrets, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import base64, concurrent.futures, contextlib, json, os, random, re, secrets, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 _here = os.path.dirname(os.path.abspath(__file__)); isas = ('avx512', 'avxvnni', 'avx2', 'scalar')
 
 _cores = int(os.environ.get('JOBS') or os.cpu_count()); _free = _cores; _change = threading.Condition()
@@ -42,11 +42,11 @@ def free_port():  # below those that systems give to outgoing connections, so th
         with socket.socket() as x:
             try: x.bind(('127.0.0.1', port)); return port
             except OSError: pass
-def at_home(folder): return {'XDG_CONFIG_HOME': folder, 'LOCALAPPDATA': folder}  # a profile for tests, not that of who runs them
+def at_home(folder): return {'XDG_CONFIG_HOME': folder, 'XDG_DATA_HOME': folder, 'LOCALAPPDATA': folder}  # a profile for tests, not that of who runs them
 class Server:  # me: the secret of the browser it plays
     def __init__(s, program, pack, folder, *a, threads=1, env={}):
         s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace')
-        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); s.env = {**os.environ, **at_home(s.profile.name), **env}; s.me = secrets.token_hex(32); s.start()
+        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); s.env = {**os.environ, **at_home(s.profile.name), **env}; s.me = secrets.token_hex(32); s.chats = folder; s.start()
     def start(s):
         s.p = subprocess.Popen(s.how, stdout=s.said, stderr=s.said, env=s.env)
         for _ in range(1500):
@@ -84,3 +84,25 @@ def home(folder): return next(os.path.join(folder, x) for x in os.listdir(folder
 class Answer:
     def __init__(s, e): s.events = e; s.id = e[0]['id']; s.done = e[-1]; s.text, s.thought = (''.join(x['delta'] for x in e if x['type'] == t) for t in ('text', 'think'))
     def all(s, kind): return [x for x in s.events if x['type'] == kind]
+
+# Which files there may be with the conversations, of a program that is at rest.
+ID, OWNER, START = '[0-9a-z-]{1,40}', '[0-9a-f]{32}', r'\.start-[0-9a-f]{16}/(state|memory\.(kv|rec))'
+CHATS = [rf'{OWNER}/{ID}/(chat\.json|tokens|state-\d+|memory\.(kv|rec)|files/{ID}(\.seen)?)', rf'{OWNER}/(\.rules|\.files/{ID}(\.seen)?|{START})', START, r'\.need\.json']
+
+def tree(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, _, files in os.walk(d) for x in files)
+def folders(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, dirs, _ in os.walk(d) for x in dirs)
+def odd(names, allowed): return [x for x in names if not any(re.fullmatch(a, x) for a in allowed)]
+def quiet(s, within=60):  # until nothing is being read, written or deleted
+    t = time.time(); d = s.chats
+    while s.get('/api/status')['busy'] or os.path.exists(os.path.join(d, '.gone')):
+        if time.time() - t > within: raise RuntimeError('still busy')
+        time.sleep(0.02)
+    time.sleep(0.1)  # what an answer leaves is stored after it
+def put(path, data=b'x', hours=0):
+    os.makedirs(os.path.dirname(path), exist_ok=True); open(path, 'wb').write(data if isinstance(data, bytes) else data.encode())
+    if hours: os.utime(path, (time.time() - hours * 3600,) * 2)
+def age(folder, hours):
+    for a, dirs, files in os.walk(folder, topdown=False): [os.utime(os.path.join(a, x), (time.time() - hours * 3600,) * 2) for x in dirs + files]
+def picture(s, w=64): return json.loads(s.ask('POST', '/api/files', {'kind': 'image', 'name': 'p.png', 'size': 9, 'width': w, 'height': w, 'rgb': base64.b64encode(bytes(w * w * 3)).decode(), 'view': 'data:image/jpeg;base64,AAAA'})[1])['id']
+def text(s, x): return json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': x})[1])['id']
+def send(s, id='', text='', files=(), new=False, **options): return Answer(list(s.listen('/api/send', {'chat': id, 'text': text, 'files': list(files), 'new': new, 'options': {'temperature': 0, 'max_tokens': 24, **options}})))

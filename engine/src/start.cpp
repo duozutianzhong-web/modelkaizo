@@ -11,13 +11,12 @@
 #include "door.h"
 #include "hub.h"
 #include "kernels.h"
+#include "places.h"
 #include "platform.h"
 
 namespace fs = std::filesystem;
 namespace mk {
 namespace {
-const char* const kSettings = "settings.txt";
-
 std::string size_text(uint64_t n) { char b[32]; std::snprintf(b, sizeof b, n < 999500000 ? "%.0fMB" : "%.1fGB", n / (n < 999500000 ? 1e6 : 1e9)); return b; }
 std::string time_text(double s) { const int m = std::max(1, (int)(s / 60 + 0.99)); return m < 60 ? std::to_string(m) + "分" : std::to_string(m / 60) + "時間" + std::to_string(m % 60) + "分"; }
 bool ends_with(const std::string& s, const std::string& e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
@@ -61,14 +60,14 @@ void show(const Progress& p) {
 std::string converted(const std::vector<std::string>& files, bool ours) { const std::string m = convert(files, ours, show); std::printf("\n"); return m; }
 
 std::string ask_folder(const Source& s) {
-    std::string dir = default_folder();
-    for (;;) {
+    std::string dir = places::models();
+    for (;;) {  // nothing is created before he says that the download may begin
         const std::string other = ask("\nモデルを置く場所(SSDをおすすめします): " + dir + "\n  ここでよければ、そのままEnter。変えるときは、フォルダを入力してEnter: "); if (!other.empty()) dir = utf8(typed_path(other));
-        std::error_code ec; fs::create_directories(fs_path(dir), ec); if (ec || !fs::is_directory(fs_path(dir))) { std::printf("  このフォルダは作れませんでした。\n"); dir = default_folder(); continue; }
+        const std::string at = places::existing(dir); std::error_code ec; if (!fs::is_directory(fs_path(at), ec) || !places::writable(at)) { std::printf("  このフォルダには書き込めません。\n"); dir = places::models(); continue; }
         if (fs::exists(fs_path(dir) / fs_path(s.name() + ".mkp"))) return dir;
-        const uint64_t need = space_needed(s, dir), room = fs::space(fs_path(dir), ec).available;
+        const uint64_t need = space_needed(s, dir), room = fs::space(fs_path(at), ec).available;
         if (ec || room < need) { std::printf("  空きが足りません。作業中に%s必要ですが、いまの空きは%sです。\n  ファイルを整理するか、別のドライブのフォルダを入力してください。\n", size_text(need).c_str(), size_text(ec ? 0 : room).c_str()); continue; }
-        if (need > uint64_t(5) << 30 && !takes_large_files(dir)) { std::printf("  ここには大きなファイルを置けません(書き込めないフォルダか、FAT32形式のドライブです)。\n"); continue; }
+        if (need > uint64_t(5) << 30 && !takes_large_files(at)) { std::printf("  ここには大きなファイルを置けません(書き込めないフォルダか、FAT32形式のドライブです)。\n"); continue; }
         std::printf("  空きは%sあります。\n", size_text(room).c_str()); return dir;
     }
 }
@@ -82,7 +81,9 @@ std::string from_hub(const Source& s) {
     if (s.repo == kQwen4.repo) std::printf("  注意        研究用に、質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。\n              配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。\n");
     std::printf("  届いた後、使える形に変換します。変換前のファイルのうち、いらなくなるものは自動で消します。\n  途中で窓を閉じても、次は続きから始まります。\n");
     if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
-    std::printf("\n"); return converted(download(s, dir, show), true);
+    std::error_code ec; fs::create_directories(fs_path(dir), ec); if (ec) throw Stopped("このフォルダを作れませんでした: " + dir);
+    std::vector<std::string> fresh; for (auto& f : s.files) if (const fs::path p = fs_path(f.path).filename(); !fs::exists(fs_path(dir) / p)) fresh.push_back(utf8(p));
+    places::loading(dir, s.name() + ".mkp", fresh); std::printf("\n"); return converted(download(s, dir, show), true);
 }
 std::string from_disk(const fs::path& path) {
     const std::string p = utf8(path); if (!fs::is_regular_file(path)) throw Stopped("ファイルが見つかりませんでした: " + p);
@@ -97,7 +98,7 @@ std::string from_disk(const fs::path& path) {
 }
 
 std::string choose() {
-    std::vector<fs::path> ready; std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(default_folder()), ec)) if (e.path().extension() == ".mkp") ready.push_back(e.path());
+    std::vector<fs::path> ready; std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(places::models()), ec)) if (e.path().extension() == ".mkp") ready.push_back(e.path());
     std::printf("\nどのモデルを使いますか?\n"); size_t n = 0; for (auto& p : ready) std::printf("  %d  %s(すぐに使えます)\n", (int)++n, utf8(p.stem()).c_str());
     std::printf("  %d  Qwen4-35B-A3B 無検閲版(標準のモデル。ダウンロード%s)\n  %d  ほかのモデル(Hugging Faceのページのアドレスか、このPCにあるファイルを指定します)\n", (int)n + 1, size_text(kQwen4.bytes()).c_str(), (int)n + 2);
     const size_t k = ask_number("番号を入力してEnter(そのままEnterなら1): ", n + 2);
@@ -115,14 +116,12 @@ bool chat_at(const std::string& url) { uint8_t r[32]; random_bytes(r, sizeof r);
 }  // namespace
 
 std::string model_to_start(std::map<std::string, std::string>& options) {
-    std::map<std::string, std::string> o; std::string line;
-    for (std::ifstream f(kSettings); std::getline(f, line);) {
-        while (!line.empty() && std::strchr("\r ", line.back())) line.pop_back();
-        if (line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);
-        if (const size_t e = line.find('='); e != std::string::npos && line[0] != '#') o[line.substr(0, e)] = line.substr(e + 1);
-    }
-    options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
-    if (!claim_folder(".")) {
+    const places::Data at = places::data(); std::error_code ec; fs::create_directories(fs_path(at.folder), ec); if (ec) throw Stopped("データのフォルダを作れませんでした: " + at.folder);
+    std::printf("データの場所  %s%s\n", at.folder.c_str(), at.why.empty() ? "" : ("\n              (" + at.why + "、ここに置きます)").c_str());
+    static const Claim mine(at.folder); static const auto before = at.old.empty() ? nullptr : std::make_unique<Claim>(at.old); const bool alone = mine && (!before || *before);  // before: an earlier version may be running there
+    if (alone) places::take_over();
+    auto o = places::settings(); options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
+    if (!alone) {
         for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url)) {
             const auto link = [&] { return url + "/#code=" + Door::leave(Door::profile(), Door::Own); }; open_browser(link()); std::printf("もう動いています。ブラウザで開いてください(1時間以内に1回だけ使えます)\n  %s\n", link().c_str()); return "";
         }
@@ -134,13 +133,20 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
     if (room < ram) std::printf("     空きが少なめです。ほかのアプリを閉じると速くなります。\n");
     if (const std::string m = o["model"]; !m.empty()) { if (fs::exists(fs_path(m))) return m; std::printf("前に使ったモデルが見つかりません: %s\n", m.c_str()); }
 
-    const std::string m = choose(); const auto r = fs_path(m).lexically_relative(fs::current_path()); return r.empty() || *r.begin() == ".." ? m : utf8(r);  // inside this folder as seen from here, so that all of it can be moved
+    return choose();
+}
+std::string chats_to_open(const std::string& model, const std::map<std::string, std::string>& options) {
+    const auto i = options.find("dir"); if (i == options.end()) return places::chats(model, false);
+    const auto o = places::settings(); if (const auto k = o.find("dir"); k != o.end() && k->second == i->second && !fs::exists(fs_path(i->second))) throw Stopped("会話のフォルダが見つかりません: " + i->second + "\nドライブをつないでから、もう一度開いてください。新しい場所で始めるときは、" + places::settings_file() + " の dir= の行を消します。");
+    return i->second;
 }
 
-void remember_model(const std::string& path) {
-    std::string kept, line; const std::string mine = "model=" + path;
-    for (std::ifstream f(kSettings); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line == mine) return; if (line.rfind("model=", 0) != 0) kept += line + "\n"; }
+void remember(const std::string& model, const std::string& chats) {
+    const auto o = places::settings(); const auto k = o.find("model"); const bool add = !chats.empty() && !o.count("dir"); const std::string m = utf8(fs::absolute(fs_path(model)).lexically_normal()); if (k != o.end() && k->second == m && !add) return;
+    std::string kept, line; for (std::ifstream f(fs_path(places::settings_file())); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line.rfind("model=", 0) != 0) kept += line + "\n"; }
     if (kept.empty()) kept = "# modelkaizoの設定です。このファイルを消すと、次に開いたときにモデルを選び直せます。\n# 使うRAMの上限(GB)を決めるときは、次の行の先頭の # を消して、数字を書き換えてください。\n#ram=5\n";
-    std::ofstream f(kSettings); f << kept << mine << "\n"; f.flush(); if (!f) std::printf("設定を保存できませんでした。次に開いたときも、同じことを聞きます。\n");
+    if (add) kept += "dir=" + chats + "\n";
+    kept += "model=" + (places::inside(m) ? utf8(fs_path(m).lexically_relative(fs_path(places::data().folder))) : m) + "\n";  // so that the folder can be moved with all that is in it
+    try { places::keep_settings(kept); } catch (const std::exception&) { std::printf("設定を保存できませんでした。次に開いたときも、同じことを聞きます。\n"); }
 }
 }  // namespace mk

@@ -1,12 +1,20 @@
 #include "places.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
 #include <system_error>
-#include <vector>
 
 #include "crypt.h"
 #include "hub.h"
+#include "json.h"
+#include "pack.h"
 #include "platform.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace mk::places {
@@ -29,7 +37,118 @@ bool of_chat(std::string n) {
     for (const char* x : {"chat.json", "tokens", "state", "state.prev", "memory.kv", "memory.rec"}) if (n == x) return true;
     return false;
 }
+
+fs::path said(const char* name) {  // by the system, in a variable
+#ifdef _WIN32
+    const wchar_t* v = _wgetenv(fs::path(name).c_str()); return v ? fs::path(v) : fs::path();
+#else
+    const char* v = std::getenv(name); return v ? fs::path(v) : fs::path();
+#endif
+}
+bool within(const fs::path& p, const fs::path& in) { std::error_code a, b; const auto r = fs::weakly_canonical(p, a).lexically_relative(fs::weakly_canonical(in, b)); return !a && !b && !r.empty() && *r.begin() != ".."; }
+bool there(const fs::path& p) { std::error_code ec; return fs::exists(p, ec); }
+std::string text_of(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
+void write_whole(const std::string& path, const std::string& text) { { File f; f.create(path + ".tmp"); f.write_at(text.data(), text.size(), 0); f.sync(); } replace_file(path + ".tmp", path); }
+bool has_start(const fs::path& p) { return there(p / "start.sh") || there(p / "start.bat"); }
+fs::path program() {  // the folder it was unpacked into, or built in
+#ifdef _WIN32
+    std::wstring w(32768, 0); w.resize(GetModuleFileNameW(nullptr, w.data(), DWORD(w.size()))); const fs::path p = fs::path(w).parent_path();
+#else
+    std::error_code ec; const fs::path p = fs::read_symlink("/proc/self/exe", ec).parent_path();
+#endif
+    fs::path q = p; if (q.filename() == "Release") q = q.parent_path(); if (q.filename() == "build") q = q.parent_path(); return has_start(q) ? q : p;
+}
+fs::path of_user() {
+#ifdef _WIN32
+    const fs::path p = said("LOCALAPPDATA");
+#else
+    fs::path p = said("XDG_DATA_HOME"); if (!p.is_absolute()) if ((p = said("HOME")).is_absolute()) p = p / ".local" / "share";
+#endif
+    return p.is_absolute() ? p / "modelkaizo" : fs::path();
+}
+bool has_settings(const fs::path& d) { const std::string s = text_of(d / "settings.txt"); return s.starts_with("model=") || s.find("\nmodel=") != std::string::npos; }  // ours, and not those of something else
+std::string unfit(const fs::path& d) {
+    if (!writable(utf8(d))) return "プログラムのフォルダに書き込めないため";
+    for (const char* k : {"OneDrive", "OneDriveConsumer", "OneDriveCommercial"}) if (const auto o = said(k); !o.empty() && within(d, o)) return "プログラムのフォルダはOneDriveがコピーするため";
+    std::error_code ec; if (within(d, fs::temp_directory_path(ec))) for (auto& x : d) if (utf8(x).find(".zip") != std::string::npos) return "ZIPファイルの中から開いているため";  // Explorer unpacks it there, and Windows deletes it
+    return "";
+}
+bool has_chats(const fs::path& d) {
+    for (auto& e : list(d)) if (e.name == ".rules") return true; else if (e.folder && is_id(e.name)) {
+        if (there(e.path / "chat.json")) return true;
+        if (is_owner(e.name)) for (auto& x : list(e.path)) if (x.name == ".rules" || x.name == ".notes" || (x.folder && is_id(x.name) && there(x.path / "chat.json"))) return true;
+    }
+    return false;
+}
+const char* const kPaths[] = {"model", "dir", "vision", "search-key-file"};
+std::pair<std::string, std::string> setting(std::string line, const fs::path& at) {  // name and value; no name: something else
+    while (!line.empty() && std::strchr("\r ", line.back())) line.pop_back();
+    if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
+    const size_t e = line.find('='); if (e == std::string::npos || line[0] == '#') return {};
+    std::string k = line.substr(0, e), v = line.substr(e + 1); if (!v.empty() && std::count(std::begin(kPaths), std::end(kPaths), k)) v = utf8((at / fs_path(v)).lexically_normal()); return {k, v};
+}
+std::string downloads() { return data().folder + "/downloads.json"; }
+Json unfinished() { try { const Json j = Json::parse(text_of(fs_path(downloads()))); if (j.type == Json::Array) return j; } catch (const std::exception&) {} return Json::array(); }
 }  // namespace
+
+const Data& data(const std::string& asked) {
+    static const Data d = [&] {
+        if (!asked.empty()) return Data{utf8(fs::absolute(fs_path(asked)).lexically_normal()), "", ""};
+        std::error_code ec; const fs::path beside = program(), here = fs::current_path(ec), own = of_user(); std::string no = unfit(beside);
+        if (no.empty() && has_settings(beside)) return Data{utf8(beside), "", ""};
+        if (no.empty() && !has_start(beside)) no = "プログラムが専用のフォルダに入っていないため";
+        if (!own.empty() && has_settings(own)) return Data{utf8(own), no, ""};
+        if (has_settings(here) && unfit(here).empty()) return Data{utf8(here), "", ""};
+        const bool stay = no.empty() || own.empty(); Data r{utf8(stay ? beside : own), stay ? "" : no, ""}; for (auto& x : {beside, here}) if (r.old.empty() && has_settings(x)) r.old = utf8(x);
+        return r;
+    }();
+    return d;
+}
+std::string settings_file() { return data().folder + "/settings.txt"; }
+std::string models() { return utf8((fs_path(data().folder) / "models").make_preferred()); }
+std::string temp() { const std::string t = data().folder + "/temp"; fs::create_directories(fs_path(t)); return t; }
+bool inside(const std::string& p) { return within(fs_path(p), fs_path(data().folder)); }
+bool writable(const std::string& folder) { try { File f; f.create_temporary(folder); return true; } catch (const std::exception&) { return false; } }
+std::string existing(const std::string& folder) { fs::path p = fs::absolute(fs_path(folder)); while (!there(p) && p.has_relative_path()) p = p.parent_path(); return utf8(p); }
+std::map<std::string, std::string> settings() {
+    std::map<std::string, std::string> r; std::stringstream s(text_of(fs_path(settings_file()))); for (std::string l; std::getline(s, l);) if (const auto [k, v] = setting(l, fs_path(data().folder)); !k.empty()) r[k] = v;
+    return r;
+}
+void keep_settings(const std::string& text) { write_whole(settings_file(), text); }
+void take_over() {
+    const std::string& old = data().old; if (old.empty() || there(fs_path(settings_file()))) return;
+    const fs::path from = fs_path(old) / "settings.txt"; std::string text; std::stringstream s(text_of(from));
+    for (std::string l; std::getline(s, l);) { if (const auto [k, v] = setting(l, fs_path(old)); !k.empty()) l = k + "=" + v; text += l + "\n"; }
+    write_whole(settings_file(), text); if (text_of(fs_path(settings_file())) == text) drop(from);
+    if (std::error_code ec; !fs::equivalent(fs_path(old), fs_path(data().folder), ec)) drop(fs_path(old) / "models");  // made there for nothing: empty
+}
+std::string chats(const std::string& model, bool here) {
+    std::vector<fs::path> at; std::error_code ec; const fs::path mine = fs_path(data().folder), usual = mine / "chats"; if (here) at.push_back(fs::current_path(ec) / "chats");
+    if (!model.empty()) at.push_back(fs::absolute(fs_path(model)).parent_path() / "chats");
+    at.push_back(usual); at.push_back(mine / "models" / "chats"); std::string r;
+    for (auto& p : at) if (const std::string n = utf8(p.lexically_normal()); n != r && has_chats(p)) { if (r.empty()) r = n; else std::printf("ほかの場所にも会話があります: %s\n  開くには、modelkaizoを --dir その場所 を付けて起動します。\n", n.c_str()); }
+    return r.empty() ? utf8(usual) : r;
+}
+void loading(const std::string& folder, const std::string& model, const std::vector<std::string>& files) {
+    Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
+    Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
+}
+void clean_data() try {
+    const fs::path d = fs_path(data().folder); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n);
+    for (auto& e : list(d / "temp")) if (e.name.starts_with("bench.") && older(e.path, std::chrono::hours(24))) drop(e.path);
+    if (Json all = unfinished(), left = Json::array(); !all.a.empty()) {
+        for (auto& j : all.a) {
+            const fs::path at = fs_path(j.str("folder")), model = at / fs_path(j.str("model")); if (!there(at)) { left.a.push_back(j); continue; }  // a drive that is not connected now
+            const Json* f = j.find("files"); std::vector<std::string> names; if (f) for (auto& x : f->a) if (x.s.find_first_of("/\\") == std::string::npos && x.s.ends_with(".gguf")) names.push_back(x.s);
+            std::string needed; const bool made = there(model); if (made) try { File p; p.open(utf8(model)); needed = read_pack_dir(p).ngram_file; } catch (const std::exception&) { left.a.push_back(j); continue; }
+            bool some = false, late = false; std::vector<fs::path> files; for (auto& n : names) for (auto& p : {at / fs_path(n), at / fs_path(n + ".part")}) if (there(p) && n != needed) { files.push_back(p); some = true; late |= !older(p, kLoading); }
+            if (some && !made && late) { left.a.push_back(j); continue; }
+            for (auto& p : files) { drop(p); if (there(p)) { left.a.push_back(j); break; } }
+        }
+        if (left.a.empty()) drop(fs_path(downloads())); else if (left.a.size() != all.a.size()) write_whole(downloads(), left.dump());
+    }
+    for (const char* n : {"temp", "models"}) drop(d / n);  // if empty
+} catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 
 bool is_id(const std::string& s) { return !s.empty() && s.size() <= 40 && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; }); }
 bool is_owner(const std::string& s) { return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }

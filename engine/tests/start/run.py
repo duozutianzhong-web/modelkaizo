@@ -35,9 +35,9 @@ def api(path, secret='1' * 64, body=None):  # status and answer
     except urllib.error.HTTPError as e: return e.code, e.read().decode()
 def codes(text): return re.findall(rf'http://127\.0\.0\.1:{port}/#code=(\w+)', text)
 def run(folder, answers, *more):  # for starts that end by themselves
-    r = subprocess.run(command(*more), cwd=folder, input='\n'.join(answers) + '\n', capture_output=True, encoding='utf-8', timeout=120); return r.returncode, r.stdout + r.stderr
+    r = subprocess.run(command('--data', '.', *more), cwd=folder, input='\n'.join(answers) + '\n', capture_output=True, encoding='utf-8', timeout=120); return r.returncode, r.stdout + r.stderr
 def serve(folder, answers):  # returns the process once the chat answers, and what it has said
-    log = open(os.path.join(folder, 'log'), 'w+', encoding='utf-8'); p = subprocess.Popen(command(), cwd=folder, stdin=subprocess.PIPE, stdout=log, stderr=log); p.stdin.write(('\n'.join(answers) + '\n').encode()); p.stdin.close()
+    log = open(os.path.join(folder, 'log'), 'w+', encoding='utf-8'); p = subprocess.Popen(command('--data', '.'), cwd=folder, stdin=subprocess.PIPE, stdout=log, stderr=log); p.stdin.write(('\n'.join(answers) + '\n').encode()); p.stdin.close()
     for _ in range(600):
         try: api('status'); break
         except OSError: time.sleep(0.1)
@@ -63,13 +63,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         if 'RAM' in line and '測っています' in line: break  # the file is there now
     p.kill(); p.wait(); p.stdout.close(); check('leaves no file when it is stopped', not os.listdir(spot), str(os.listdir(spot)))
 
-    code, text = run(home, ['2', page, '', 'n']); check('asks before it downloads', code == 1 and 'ダウンロードを始めますか' in text and '大きさ' in text and not os.listdir(models) and not any('/store/' in a[0] for a in asked), text)
+    code, text = run(home, ['2', page, '', 'n']); check('asks before it downloads', code == 1 and 'ダウンロードを始めますか' in text and '大きさ' in text and not os.path.exists(models) and not any('/store/' in a[0] for a in asked), text)
     code, text = run(home, ['2', hub + '/some/unknown']); check('refuses a kind of model it does not know', code == 1 and 'gpt2' in text, text)
     code, text = run(home, ['2', hub + '/some/damaged', '2', '', 'y']); check('throws a damaged file away', code == 1 and '2回とも' in text and not os.listdir(models), text)
     p, text = serve(home, ['2', page, '', 'ｙ'])
     try:
         left = sorted(os.listdir(models)); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
-        check('downloads, converts and opens the chat', p.poll() is None and left == ['chats', 'tiny model.mkp'], f'{left}\n{text}')
+        check('downloads, converts and opens the chat', p.poll() is None and left == ['tiny model.mkp'] and sorted(os.listdir(home)) == ['chats', 'log', 'models', 'settings.txt'], f'{left} {os.listdir(home)}\n{text}')
         check('continues a download that broke off', len(parts) == 2 and parts[1] == f'bytes={len(files["Q8/tiny model-00001-of-00002.gguf"]) // 2}-', str(parts))
         code, again = run(home, []); check('a second window leads to the chat that is running', code == 0 and f'http://127.0.0.1:{port}' in again, again)
         mine = [api('enter', body={'code': c}) for c in codes(text) + codes(again)]; own = mine[0][1]['secret']; check('the links of both windows give the secret of this user', len(mine) == 2 and all(m == (200, {'secret': own, 'own': True}) for m in mine) and re.fullmatch('[0-9a-f]{64}', own), str(mine))

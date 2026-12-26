@@ -21,7 +21,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
-#include <spawn.h>
+#include <sys/prctl.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sched.h>
@@ -31,7 +31,6 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
-extern char** environ;
 #endif
 
 namespace mk {
@@ -352,9 +351,13 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     int in[2], out[2]; if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, in)) return -1;  // a socket: writing to it never raises a signal
     if (::pipe2(out, O_CLOEXEC)) { ::close(in[0]); ::close(in[1]); return -1; }
     std::vector<char*> v; for (auto& a : args) v.push_back(const_cast<char*>(a.c_str())); v.push_back(nullptr);
-    posix_spawn_file_actions_t f; posix_spawn_file_actions_init(&f); posix_spawn_file_actions_adddup2(&f, in[0], 0); posix_spawn_file_actions_adddup2(&f, out[1], 1); posix_spawn_file_actions_addopen(&f, 2, "/dev/null", O_WRONLY, 0);
-    pid_t pid = 0; const int bad = ::posix_spawnp(&pid, v[0], &f, nullptr, v.data(), environ); posix_spawn_file_actions_destroy(&f); ::close(in[0]); ::close(out[1]);
-    if (bad) { ::close(in[1]); ::close(out[0]); return -1; }
+    const pid_t me = ::getpid(), pid = ::vfork();  // which copies nothing of this program, however much memory it has
+    if (!pid) {  // It does not outlive this program: a download would go on, and the next start would write into the same file.
+        ::prctl(PR_SET_PDEATHSIG, SIGKILL); if (::getppid() != me) ::_exit(127);
+        ::dup2(in[0], 0); ::dup2(out[1], 1); ::dup2(::open("/dev/null", O_WRONLY | O_CLOEXEC), 2); ::execvp(v[0], v.data()); ::_exit(127);
+    }
+    ::close(in[0]); ::close(out[1]);
+    if (pid < 0) { ::close(in[1]); ::close(out[0]); return -1; }
     // Both directions at once: the program may write before it has read everything.
     size_t sent = 0; bool sending = true; auto end_input = [&] { ::close(in[1]); sending = false; }; if (input.empty()) end_input(); char b[16384];
     for (;;) {

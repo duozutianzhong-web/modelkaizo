@@ -1,28 +1,9 @@
 # That every file the program makes lies where it belongs, and goes when nothing needs it any more: files.py PROGRAM [KILLS] [SEED]
-# What is allowed in a folder is written down here once more, apart from places.h: whatever else turns up is a fault.
-import base64, os, random, re, shutil, sys, tempfile, threading, time
+# See also places.py. What is allowed in a folder is written down in tools.py, apart from places.h: whatever else turns up is a fault.
+import os, random, re, shutil, sys, tempfile, threading, time
 from tools import *
 program = os.path.abspath(sys.argv[1]); kills = int(sys.argv[2]) if len(sys.argv) > 2 else 12; seed = int(sys.argv[3]) if len(sys.argv) > 3 else time.time_ns() % 100000; check = Checks()
-ID, OWNER, START = '[0-9a-z-]{1,40}', '[0-9a-f]{32}', r'\.start-[0-9a-f]{16}/(state|memory\.(kv|rec))'
-CHATS = [rf'{OWNER}/{ID}/(chat\.json|tokens|state-\d+|memory\.(kv|rec)|files/{ID}(\.seen)?)', rf'{OWNER}/(\.rules|\.files/{ID}(\.seen)?|{START})', START, r'\.need\.json']
 
-def tree(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, _, files in os.walk(d) for x in files)
-def folders(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, dirs, _ in os.walk(d) for x in dirs)
-def odd(names, allowed): return [x for x in names if not any(re.fullmatch(a, x) for a in allowed)]
-def quiet(s, within=60):  # until nothing is being read, written or deleted
-    t = time.time(); d = s.how[s.how.index('--dir') + 1]
-    while s.get('/api/status')['busy'] or os.path.exists(os.path.join(d, '.gone')):
-        if time.time() - t > within: raise RuntimeError('still busy')
-        time.sleep(0.02)
-    time.sleep(0.1)  # what an answer leaves is stored after it
-def put(path, data=b'x', hours=0):
-    os.makedirs(os.path.dirname(path), exist_ok=True); open(path, 'wb').write(data if isinstance(data, bytes) else data.encode())
-    if hours: os.utime(path, (time.time() - hours * 3600,) * 2)
-def age(folder, hours):
-    for a, dirs, files in os.walk(folder, topdown=False): [os.utime(os.path.join(a, x), (time.time() - hours * 3600,) * 2) for x in dirs + files]
-def picture(s, w=64): return json.loads(s.ask('POST', '/api/files', {'kind': 'image', 'name': 'p.png', 'size': 9, 'width': w, 'height': w, 'rgb': base64.b64encode(bytes(w * w * 3)).decode(), 'view': 'data:image/jpeg;base64,AAAA'})[1])['id']
-def text(s, x): return json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': x})[1])['id']
-def send(s, id='', text='', files=(), new=False, **options): return Answer(list(s.listen('/api/send', {'chat': id, 'text': text, 'files': list(files), 'new': new, 'options': {'temperature': 0, 'max_tokens': 24, **options}})))
 def whole(s, d):  # every folder of a conversation is one, and every file in it belongs to a question
     h = [os.path.join(d, x) for x in os.listdir(d) if re.fullmatch(OWNER, x)]; there = {x for p in h for x in os.listdir(p) if re.fullmatch(ID, x)}; known = {c['id']: s.get('/api/chats/' + c['id']) for c in s.get('/api/chats')}
     files = {i: sorted(f['id'] for m in c['messages'] for f in m.get('files', [])) for i, c in known.items()}; lie = {i: sorted(x for x in os.listdir(os.path.join(p, i, 'files')) if '.' not in x) if os.path.exists(os.path.join(p, i, 'files')) else [] for p in h for i in there if os.path.exists(os.path.join(p, i))}

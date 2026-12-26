@@ -30,7 +30,6 @@ std::string convert(const std::vector<std::string>& files, bool ours, const Tell
 
 std::vector<std::string> pieces(const std::string& path);   // all files of the same model: x-00001-of-00003.gguf and so on
 std::string packed_name(const std::string& path);           // of the model made from it
-std::string default_folder();                               // for models: next to the program, or in the user's own folders where that does not do
 bool takes_large_files(const std::string& folder);          // more than 4GB, which FAT32 does not
 uint64_t size_of(const std::string& path);                  // 0 if there is no such file
 

@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             e = list(s.listen('/api/send', {'chat': id, 'new': True, 'text': '東京の人口は現在何人？', 'files': f, 'options': {'temperature': 0, 'search': now}})); return (Answer(e).text, e[-1]['total'], os.path.getsize(os.path.join(home(os.path.join(d, 'a')), id, 'tokens'))), len([x for x in e if x['type'] == 'sources']), e[-1]['read_tokens']  # which tokens these are, `selftest` compares
         mood = ''; one, two, three, four = asked_of('1-1'), asked_of('1-2', True), asked_of('1-3', now=False), asked_of('1-4', True, False); check(one[0] == two[0] and one[1] == two[1] == 1 and two[2] < one[2] - 100 and three[0] == four[0] and three[2] == four[2], 'a file that is read before the question changes nothing, nor does search switched off since', [one, two, three, four])
         s.end(); s.start(); check([x['n'] for x in ask(s, id=a.id, how='new again').all('sources')[0]['sources']] == [5, 6], 'counting goes on after starting again')
+        quiet(s); check(not odd(tree(s.chats), CHATS), 'no file is left by any of it', odd(tree(s.chats), CHATS))
     n = len(asked)
     with Server(program, pack, os.path.join(d, 'b'), '--search', at, env=direct) as s: failure('a certificate nobody vouches for is refused', ask(s), '60')
     with Server(program, pack, os.path.join(d, 'b'), '--search', at.replace('https', 'http'), env=direct) as s: failure('nothing goes out without encryption', ask(s), 'curl')
