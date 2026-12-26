@@ -39,6 +39,8 @@ const guest = person(), reached = async r => !(r.status == 404 && await r.text()
 }
 ok(["/monitor", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
 
+ok((await guest.go("/api/notes")).status == 403 && (await guest.post("/api/notes", { path: "/tmp" })).status == 403 && (await guest.post("/api/notes/save", { title: "x", text: "y" })).status == 403, "but nobody comes to the vault");
+
 // What a dishonest relay can do
 const [u, o] = last, again = await plain(c.site + u, { ...o, headers: { ...o.headers, cookie, origin: c.site } }); ok(again.status == 400, "what comes a second time is refused", again.status);
 for (const path of ["/api/status", "/api/chats", "/api/enter"]) if ((await plain(`http://127.0.0.1:${port}${path}`, { headers: { "x-secret": a.secret, "x-relay": "1" } })).status != 403) ok(false, "from outside only what is sealed", path);

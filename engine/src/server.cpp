@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <system_error>
@@ -85,6 +86,17 @@ std::string error(const std::exception& e) {
     const std::string s = for_guests(e); if (s != e.what()) std::fprintf(stderr, "%s\n", e.what()); return Json::object({{"error", s}}).dump();
 }
 
+// Obsidian (notes.h): for the page on this PC only, and only for the person whose PC it is. False: no such address.
+bool of_notes(ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
+    const bool post = r.method == "POST"; const Json q = post ? Json::parse(r.body) : Json(); Notes& n = *chat.notes;
+    if (r.path == "/api/notes" && r.method == "GET") {
+        Json j = n.settings(), l = Json::array(); for (auto& v : Notes::vaults()) l.a.push_back(Json::object({{"name", v.name}, {"path", v.path}})); j.set("vaults", l); say(j);
+    } else if (r.path == "/api/notes" && post) { n.choose(q.str("path"), q.str("folder")); say(n.settings()); }
+    else if (r.path == "/api/notes/save" && post) say(n.save(q.str("title"), q.str("text")));
+    else return false;
+    return true;
+}
+
 void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel& tunnel, int port) {
     Request r; if (!receive(s, r)) return;
     // Other web sites open in the same browser must not be able to talk to the engine.
@@ -107,12 +119,17 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         std::string& given = r.head["x-secret"]; const Secret none{}; const bool known = sealed ? !same(who.b, none.b, sizeof who.b) : read_secret(given, who); wipe(given.data(), given.size());
         if (!known) return reply(w, 401, "application/json", Json::object({{"error", "会話の鍵が届いていません。画面を読み込み直してください。"}}).dump());
         if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(w, 400, "text/plain", "JSON expected");
+        const std::string site = r.head["sec-fetch-site"]; const bool at_home = !outside && chat.notes && door.is_own(who) && (site.empty() || site == "same-origin");
         if (get && (r.path == "/api/load" || r.path.rfind("/api/load/", 0) == 0)) {  // with a number: only what is newer
             // What the model does is told to the person it does it for, and to the one whose PC it is.
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) return say(monitor.json(from));
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) j.set("vault", chat.notes->settings().str("vault")); return say(j); }
+        if (r.path.rfind("/api/notes", 0) == 0) {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            if (of_notes(chat, r, say)) return;
+        }
         // A code is worth a secret, or the conversations from before there were any.
         if (post && r.path == "/api/enter") {
             const auto e = door.enter(Json::parse(r.body).str("code"), outside);
