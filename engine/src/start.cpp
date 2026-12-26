@@ -8,9 +8,11 @@
 #include <fstream>
 #include <vector>
 
+#include "door.h"
 #include "hub.h"
 #include "kernels.h"
 #include "platform.h"
+#include "update.h"
 
 namespace fs = std::filesystem;
 namespace mk {
@@ -110,8 +112,9 @@ std::string choose() {
     return from_hub(found[ask_number("番号を入力してEnter: ", found.size()) - 1]);
 }
 
-bool chat_at(const std::string& url) { std::string s; if (run_program({"curl", "--disable", "-s", "--noproxy", "*", "--max-time", "2", url + "/api/status"}, "", s) == -1) run_program({"wget", "-q", "--no-proxy", "-T", "2", "-t", "1", "-O", "-", url + "/api/status"}, "", s); return s.find("\"kernels\"") != std::string::npos; }
 }  // namespace
+
+std::string chat_at(const std::string& url) { uint8_t r[32]; random_bytes(r, sizeof r); const std::string nobody = "X-Secret: " + hex(r, sizeof r); std::string s; if (run_program({"curl", "--disable", "-s", "--noproxy", "*", "--max-time", "2", "-H", nobody, url + "/api/status"}, "", s) == -1) run_program({"wget", "-q", "--no-proxy", "-T", "2", "-t", "1", "--header", nobody, "-O", "-", url + "/api/status"}, "", s); return s; }
 
 std::string model_to_start(std::map<std::string, std::string>& options) {
     std::map<std::string, std::string> o; std::string line;
@@ -122,7 +125,9 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
     }
     options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
     if (!claim_folder(".")) {
-        for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url)) { open_browser(url); std::printf("もう動いています。ブラウザで開いてください: %s\n", url.c_str()); return ""; }
+        for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url).find("\"kernels\"") != std::string::npos) {
+            const auto link = [&] { return url + "/#code=" + Door::leave(Door::profile(), Door::Own); }; open_browser(link()); std::printf("もう動いています。ブラウザで開いてください(1時間以内に1回だけ使えます)\n  %s\n", link().c_str()); return "";
+        }
         throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
     }
     const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : std::min(total * 0.6, 19.3), room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
@@ -131,7 +136,7 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
     if (room < ram) std::printf("     空きが少なめです。ほかのアプリを閉じると速くなります。\n");
     if (const std::string m = o["model"]; !m.empty()) { if (fs::exists(fs_path(m))) return m; std::printf("前に使ったモデルが見つかりません: %s\n", m.c_str()); }
 
-    const std::string m = choose(); const auto r = fs_path(m).lexically_relative(fs::current_path()); return r.empty() || *r.begin() == ".." ? m : utf8(r);  // inside this folder as seen from here, so that all of it can be moved
+    update::asking(); const std::string m = choose(); const auto r = fs_path(m).lexically_relative(fs::current_path()); return r.empty() || *r.begin() == ".." ? m : utf8(r);  // inside this folder as seen from here, so that all of it can be moved
 }
 
 void remember_model(const std::string& path) {

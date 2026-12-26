@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "bench_pc.h"
+#include "chat.h"
 #include "check.h"
 #include "decode.h"
 #include "hub.h"
@@ -20,6 +21,7 @@
 #include "platform.h"
 #include "server.h"
 #include "start.h"
+#include "update.h"
 #include "vision.h"
 
 using namespace mk;
@@ -40,6 +42,8 @@ std::vector<int> read_ids(const Args& a) {
     if (ids.empty()) throw std::runtime_error("--ids FILE is missing or empty");
     return ids;
 }
+Secret relay_key() { return Door::kept(Door::profile(), "relay", "中継のための鍵のファイルを読めません", "中継のリンクは作り直しになります。"); }  // of this PC, not of a person
+std::string relay_address() { return hex(public_key(relay_key()).data(), 32); }
 int argmax(const float* l, int n) { return int(std::max_element(l, l + n) - l); }
 void report(Model& m, State* st, const char* what, int n, double s, double cpu) {
     auto& t = m.time; auto& w = m.ws->stats; const double k = 1000.0 / n;
@@ -62,23 +66,46 @@ int main(int argc, char** argv) try {
         if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo check IN.gguf [--ram GB]");
         const Json r = check_model(a.pos, uint64_t(a.f("ram", 0) * 1e9)); std::printf("%s\n", a.f("json", 0) ? r.dump().c_str() : describe(r).c_str()); return r.find("problems")->a.empty() ? 0 : 1;
     }
-    const bool guided = cmd == "start"; if (guided) {  // the options of `serve`; the model is asked for and remembered
-        std::printf("modelkaizo %s\n\n", kVersion); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
+    if (cmd == "version") { std::printf("%s\n", update::version().c_str()); return 0; }
+    const bool guided = cmd == "start"; if (guided || cmd == "serve") {  // --update off: no look for new versions, no keeper
+        if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
+        update::begin(a.opt);
+    }
+    if (guided) {  // the options of `serve`; the model is asked for and remembered
+        std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
         a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
     }
-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE]
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--update off] [--shared]: for people who come through a relay, none of whom is at home here
+        Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel(relay_key(), Door::clock());
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::string sight = a.s("vision"); if (sight.empty()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
         if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
-        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats")); serve(chat, monitor, (int)a.f("port", 8080), guided);
+        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats"));
+        const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir", "chats")) / n); };
+        if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
+        serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
+    }
+    if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
+    if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets. ADDRESS: of a relay, or a whole link to it
+        std::string at = a.pos.empty() ? "http://127.0.0.1:" + std::to_string((int)a.f("port", 8080)) : a.pos[0]; const bool has = at.find('#') != std::string::npos; if (!has) at = at.substr(0, at.find_last_not_of('/') + 1) + "/#";
+        const std::string code = "code=" + Door::leave(Door::profile(), Door::Old), us = a.pos.empty() || at.find("e=" + relay_address()) != std::string::npos ? "" : "&e=" + relay_address();
+        std::printf("前からある会話を引き継ぐブラウザで、次のリンクを開いてください。1時間以内に1回だけ使えます。人に見せないでください。\n%s%s%s%s\n", at.c_str(), has ? "&" : "", code.c_str(), us.c_str()); return 0;
+    }
+    if (cmd == "plain") {  // OUT_FOLDER [KEY] [--dir FOLDER]: all conversations of one person as they were before they were encrypted. KEY: what the page saves, the file or its text; without it, who runs this
+        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo plain OUT_FOLDER [KEY_FILE] [--dir chats]");
+        Secret who; if (a.pos.size() > 1) { if (!saved_secret(a.pos[1], who)) throw std::runtime_error("指定されたファイルや文字に、会話の鍵がありません"); }
+        else if (!std::filesystem::exists(fs_path(Door::profile()) / "secret")) throw std::runtime_error("このPCに会話の鍵がありません。画面の「鍵を保存」でできたファイルを、フォルダの後ろに書いてください");
+        else who = *Door(Door::profile(), true).own();
+        const auto r = ChatEngine::copy_plain(a.s("dir", "chats"), who, a.pos[0]); std::string left; for (auto& x : r.unread) left += (left.empty() ? "" : "、") + x;
+        std::printf("会話%d件を暗号のない形で書き出しました: %s。%s%s\n", r.chats, a.pos[0].c_str(), left.empty() ? "読めなかったものはありません。" : "読めなかったもの: ", left.c_str()); return r.unread.empty() ? 0 : 1;
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
         const auto ids = read_ids(a);
-        auto s = m.new_state(a.s("kv")); if (!a.s("load").empty()) m.load(*s, a.s("load"));  // continue a saved conversation, with the same --kv files
+        auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
         std::vector<float> lg(size_t(out ? chunk : 1) * V); t = now_s(); double cpu = cpu_seconds(); int cur = 0;
         for (int i = 0; i < n; i += chunk) {
@@ -87,7 +114,7 @@ int main(int argc, char** argv) try {
             if (want) cur = argmax(&lg[size_t(want - 1) * V], m.vocab);
         }
         if (out) std::fclose(out);
-        report(m, s.get(), "prompt", n, now_s() - t, cpu_seconds() - cpu); if (!a.s("save").empty()) m.save(*s, a.s("save"));
+        report(m, s.get(), "prompt", n, now_s() - t, cpu_seconds() - cpu); if (!a.s("save").empty()) m.save(*s, a.s("save"), Vault());
         const int gen = (int)a.f("gen", 0); if (!gen) return 0;
         std::printf("gen:"); t = now_s(); cpu = cpu_seconds(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); dec.echo = a.f("echo", 1) != 0; bool ended = false; m.accept(*s, (int)s->fresh.size());
         while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
@@ -95,14 +122,14 @@ int main(int argc, char** argv) try {
         std::printf("\n"); if (dec.stats.echoed) std::printf("copied guesses: %lld, %lld right\n", (long long)dec.stats.echoed, (long long)dec.stats.echo_right);
         if (dec.stats.guessed) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs, cpu); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
-    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR: undoing, resuming and dropping old blocks must not change what comes next
+    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1]: undoing, resuming and dropping old blocks must not change what comes next
         Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
         auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
         auto check = [&](const char* what, bool ok) { std::printf("%-58s %s\n", what, ok ? "ok" : "FAILED"); std::fflush(stdout); fails += !ok; };
         auto diff = [&] { double e = 0; for (int i = 0; i < m.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
         const int n = std::min((int)ids.size(), (int)a.f("n", 301));
-        auto s = m.new_state(dir + "/a"); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state"); const auto want = greedy(*s, 12);
-        { auto r = m.new_state(dir + "/a"); m.load(*r, dir + "/a.state"); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }
+        auto s = m.new_state(dir + "/a", Vault()); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state", Vault()); const auto want = greedy(*s, 12);
+        { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }
         { auto r = m.new_state(); for (int i = 0; i < n; i += 37) m.forward(*r, &ids[i], std::min(37, n - i), lg.data(), 1); const double e = diff(); std::printf("  largest logit change with a different batch size: %.2g\n", e); check("batch size does not matter", e == 0 && greedy(*r, 12) == want); }
         { auto r = m.new_state(); m.forward(*r, ids.data(), n, lg.data(), 1); std::vector<int> out; int next = argmax(lg.data(), m.vocab);  // right and wrong guesses mixed, as a draft model would produce
           for (int round = 0; (int)out.size() < 12; round++) { int t[9] = {next}; const int good = round % 4; for (int j = 1; j < 9; j++) t[j] = j <= good && out.size() + j < want.size() ? want[out.size() + j] : 100 + 7 * j + round;
@@ -111,27 +138,28 @@ int main(int argc, char** argv) try {
         { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
           for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
           check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
-        { auto r = m.new_state(dir + "/b"); const int N = 5201; std::vector<int> big; while ((int)big.size() < N) big.insert(big.end(), ids.begin(), ids.end()); big.resize(N);
+        { auto r = m.new_state(dir + "/b", Vault()); const int N = 5201; std::vector<int> big; while ((int)big.size() < N) big.insert(big.end(), ids.begin(), ids.end()); big.resize(N);
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;
           const auto x = greedy(*r, 8); std::printf("  after %lld tokens with room for 4096: %s\n", (long long)r->len(), m.tok.decode(x).c_str()); check("keeps going past the context limit", ok);
-          m.save(*r, dir + "/b.state"); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); q.reset();
-          int64_t least = 0; r->before_eviction = [&](int64_t k) { least = std::max(least, k); }; m.forward(*r, big.data(), 300, lg.data(), 1); m.save(*r, dir + "/c.state"); r.reset();
-          q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume from before more blocks were dropped", least <= N && greedy(*q, 8) == y); }
+          m.save(*r, dir + "/b.state", Vault()); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b", Vault()); m.load(*q, dir + "/b.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); q.reset();
+          int64_t least = 0; r->before_eviction = [&](int64_t k) { least = std::max(least, k); }; m.forward(*r, big.data(), 300, lg.data(), 1); m.save(*r, dir + "/c.state", Vault()); r.reset();
+          q = m.new_state(dir + "/b", Vault()); m.load(*q, dir + "/b.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from before more blocks were dropped", least <= N && greedy(*q, 8) == y); }
         if (m.ws->slots() && m.ws->guests() == 0 && s->disk()) {  // a small model: with the smallest cache it opens with, experts live in the attention memory of conversations until these need it
             Options q = o; q.kv_ram = 1 << 20; q.context = 1024; std::unique_ptr<Model> small; uint64_t no = 0, yes = m.ws->cache_bytes();
             while (yes - no > 4096) { q.cache = (no + yes) / 2; try { open_model(q); yes = q.cache; } catch (const std::exception&) { no = q.cache; } }
             q.cache = yes; small = open_model(q); auto run = [&](State& r, int from, int to) { for (int i = from; i < to; i += 24) small->forward(r, &ids[i], std::min(24, to - i), lg.data(), 1); };
             auto go_on = [&](State& r) { std::vector<int> y; for (int i = 0; i < 12; i++) { y.push_back(argmax(lg.data(), m.vocab)); small->forward(r, &y.back(), 1, lg.data(), 1); } return y; };
-            auto x = small->new_state(dir + "/x"), y = small->new_state(dir + "/y"); const int most = small->ws->guests(), half = n / 2; run(*x, 0, half); run(*y, 0, n / 3); const int left = small->ws->guests(); y.reset(); run(*x, half, n);
+            auto x = small->new_state(dir + "/x", Vault()), y = small->new_state(dir + "/y", Vault()); const int most = small->ws->guests(), half = n / 2; run(*x, 0, half); run(*y, 0, n / 3); const int left = small->ws->guests(); y.reset(); run(*x, half, n);
             std::printf("  %d experts in the memory of two conversations, then %d\n", most, left); check("lending attention memory leaves no trace", most > left && go_on(*x) == want);
             // The same with a long conversation, which needs the memory of the index too. Here nothing is lent, as all experts fit into the cache.
-            q.context = 16384; q.kv_ram = o.kv_ram; small = open_model(q); q.cache = o.cache; auto large = open_model(q); auto z = large->new_state(dir + "/z"); const int part = n / 3 / 4 * 4; auto far = [&](Model& w, State& r) { w.stretch(r, 15000, 1); for (int i = part; i < n; i += 24) w.forward(r, &ids[i], std::min(24, n - i), lg.data(), 1); std::vector<int> y; for (int i = 0; i < 12; i++) { y.push_back(argmax(lg.data(), m.vocab)); w.forward(r, &y.back(), 1, lg.data(), 1); } return y; };
+            q.context = 16384; q.kv_ram = o.kv_ram; small = open_model(q); q.cache = o.cache; auto large = open_model(q); auto z = large->new_state(dir + "/z", Vault()); const int part = n / 3 / 4 * 4; auto far = [&](Model& w, State& r) { w.stretch(r, 15000, 1); for (int i = part; i < n; i += 24) w.forward(r, &ids[i], std::min(24, n - i), lg.data(), 1); std::vector<int> y; for (int i = 0; i < 12; i++) { y.push_back(argmax(lg.data(), m.vocab)); w.forward(r, &y.back(), 1, lg.data(), 1); } return y; };
             large->forward(*z, ids.data(), part, lg.data(), 1); const auto wanted = far(*large, *z);
-            x = small->new_state(dir + "/x"); const int before = small->ws->guests(); run(*x, 0, part); const int some = small->ws->guests(); const auto got = far(*small, *x); const int after = small->ws->guests();
+            x = small->new_state(dir + "/x", Vault()); const int before = small->ws->guests(); run(*x, 0, part); const int some = small->ws->guests(); const auto got = far(*small, *x); const int after = small->ws->guests();
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
         }
+        { Options q = o; q.context = 1024; q.max_batch = 256; check_privacy(*open_model(q).release(), dir, ids, a.f("people", 0) != 0, check); }  // its threads stay until the end
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }
     if (cmd == "bench" && a.pos.empty() && a.s("ids").empty()) { bench_pc(a.s("dir", "."), uint64_t(std::clamp(a.f("size", 4), 0.1, 4.0) * 1e9)); return 0; }  // [--dir FOLDER] [--size GB]: the same without a model, in about a minute
@@ -151,7 +179,7 @@ int main(int argc, char** argv) try {
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: start, check, pack, verify, serve, eval, bench, selftest, tokenize");
+    throw std::runtime_error("commands: start, check, pack, verify, serve, code, plain, version, eval, bench, selftest, tokenize");
 } catch (const std::exception& e) {
     const bool guided = argc < 2 || std::string(argv[1]) == "start";
     if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());

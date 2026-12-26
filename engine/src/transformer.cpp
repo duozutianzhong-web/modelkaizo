@@ -169,14 +169,14 @@ void Transformer::check_shapes() const {
 }
 
 uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta || L_[l].sort == Layer::Mamba ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
-std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
+std::unique_ptr<State> Transformer::new_state(const std::string& kv_path, const Vault& v) {
     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
     for (int l = 0; l < layers_; l++) {
         const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.sort == Layer::Delta || L.sort == Layer::Mamba) s->lin.emplace_back(net_);
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
     for (auto [width, reach] : pasts_) s->conv.emplace_back(width, reach);
-    s->slots = slots(); if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
+    s->slots = slots(); if (!kv_path.empty()) { s->file.open_rw(kv_path + ".kv"); s->units = std::make_unique<Units>(v, ".kv"); }
     return s;
 }
 
@@ -400,27 +400,28 @@ void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write)
     while (a < b) {
         const int m = (int)std::min<int64_t>({b - a, 64, slots - a % slots}); if (!write) s.file.read_at(buf.p, record_ * m, uint64_t(a % slots) * record_);
         pool.split(m, [&](int t0, int t1) { for (int t = t0; t < t1; t++) {
-            uint8_t* p = buf.p + record_ * t;
+            uint8_t *const r0 = buf.p + record_ * t, *p = r0; const uint64_t unit = uint64_t(a % slots) + t; if (!write && record_) s.units->open(unit, r0, record_);
             for (int l = 0; l < layers_; l++) for (auto* x : {&s.k[l], &s.v[l]}) for (int g = 0; g < L_[l].kv_heads && x->n; g++) {
                 const int64_t r = s.ring[l], w = x == &s.k[l] ? L_[l].key : L_[l].value; uint16_t* at = x->as<uint16_t>() + (g * r + (a + t) % r) * w;
                 if (write) std::memcpy(p, at, w * 2); else if (a + t >= len - r) std::memcpy(at, p, w * 2);
                 p += w * 2;
             }
+            if (write && record_) s.units->seal(unit, r0, r0, record_);
         } });
         if (write) s.file.write_at(buf.p, record_ * m, uint64_t(a % slots) * record_);
         a += m;
     }
 }
-void Transformer::save(State& base, const std::string& path) {
+void Transformer::save(State& base, const std::string& path, const Vault& v) {
     auto& s = static_cast<TransformerState&>(base); if (!s.file.is_open()) throw std::runtime_error("this conversation has no files to be saved in");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     const int64_t len = s.len(); if (s.before_eviction && len > s.slots) s.before_eviction(len - s.slots + capacity_);
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;
-    StateOut o(path); o.one(kMagic); o.one(ws->mark()); o.one(s.slots); o.one(record_); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); } for (auto& c : s.conv) c.file(o);
+    StateOut o(path, v); o.one(kMagic); o.one(ws->mark()); o.one(s.slots); o.one(record_); o.vec(s.tokens); for (auto& l : s.lin) { l.settle(0, len); l.file(o, net_, len); } for (auto& c : s.conv) c.file(o);
     o.done();
 }
-void Transformer::load(State& base, const std::string& path) {
-    auto& s = static_cast<TransformerState&>(base); StateIn i(path, kMagic, ws->mark(), kOlder, ws->file().size()); s.slots = i.one<int64_t>();
+void Transformer::load(State& base, const std::string& path, const Vault& v) {
+    auto& s = static_cast<TransformerState&>(base); StateIn i(path, v, kMagic, ws->mark(), kOlder, ws->file().size()); s.slots = i.one<int64_t>();
     if ((s.slots != slots() && s.slots != (int64_t)align_up(capacity_ + opt.max_batch, 64)) || i.one<uint64_t>() != record_) throw std::runtime_error("the conversation was saved with a different context size");
     if (i.older) { const uint64_t n = i.one<uint64_t>(), notes = i.one<uint64_t>(); i.vec(s.tokens, n); i.vec(s.older_notes, notes); } else i.vec(s.tokens);
     for (auto& l : s.lin) l.file(i, net_, s.len());

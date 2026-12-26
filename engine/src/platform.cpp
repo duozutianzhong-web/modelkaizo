@@ -24,6 +24,7 @@
 #include <spawn.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sched.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -43,11 +44,18 @@ void Buffer::reset(size_t bytes) {
     if (bytes) p = static_cast<uint8_t*>(big_alloc(bytes));
 }
 
+std::string for_guests(const std::exception& e) {
+    if (const auto* f = dynamic_cast<const FileError*>(&e)) return f->told;
+    if (const auto* f = dynamic_cast<const std::filesystem::filesystem_error*>(&e)) return f->code() == std::errc::no_space_on_device ? kDiskFull : FileError("").told;
+    return e.what();
+}
 [[noreturn]] static void fail(const char* what, const std::string& path) {
 #ifdef _WIN32
-    throw std::runtime_error(std::string(what) + ": " + path + " (error " + std::to_string(GetLastError()) + ")");
+    const DWORD e = GetLastError(); if (e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL || e == ERROR_DISK_QUOTA_EXCEEDED) throw std::runtime_error(kDiskFull);
+    throw FileError(std::string(what) + ": " + path + " (error " + std::to_string(e) + ")");
 #else
-    throw std::runtime_error(std::string(what) + ": " + path + ": " + std::strerror(errno));
+    const int e = errno; if (e == ENOSPC || e == EDQUOT) throw std::runtime_error(kDiskFull);
+    throw FileError(std::string(what) + ": " + path + ": " + std::strerror(e));
 #endif
 }
 
@@ -65,7 +73,8 @@ static std::string narrow(const std::wstring& w) {
 }
 // Always overlapped: on any other handle, reads and writes wait for each other, whichever threads they come from.
 static void* open_win(const std::string& p, DWORD access, DWORD disp, bool direct) {
-    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
+    // Another thread may remove a file while this one reads it, as elsewhere: what somebody has taken back must not stay for that.
+    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
     return h == INVALID_HANDLE_VALUE ? nullptr : h;
 }
 void File::open(const std::string& path, bool direct) {
@@ -112,7 +121,7 @@ size_t File::load(void* dst, size_t n, uint64_t off) const {
     }
 }
 void File::read_at(void* dst, size_t n, uint64_t off) const {
-    const auto end = [&] { throw std::runtime_error("unexpected end of file: " + path_); };
+    const auto end = [&] { throw FileError("unexpected end of file: " + path_); };
     if (direct_ && (off | n | reinterpret_cast<uintptr_t>(dst)) % kPage) {  // by way of whole pages
         const uint64_t a = off / kPage * kPage; const size_t want = size_t(off - a) + n; Buffer b(align_up(want, kPage));
         if (load(b.p, b.n, a) < want) end();
@@ -206,7 +215,7 @@ void File::read_at(void* dst, size_t n, uint64_t off) const {
         ssize_t got = ::pread(fd_, d, n, (off_t)off);
         if (got < 0 && errno == EINTR) continue;
         if (got < 0) fail("read", path_);
-        if (got == 0) { if (direct_) return; throw std::runtime_error("unexpected end of file: " + path_); }
+        if (got == 0) { if (direct_) return; throw FileError("unexpected end of file: " + path_); }
         // An aligned direct read may legitimately run past the last byte of the file.
         if (direct_ && got % (ssize_t)kPage) return;
         d += got; off += got; n -= got;
@@ -307,9 +316,14 @@ bool claim_folder(const std::string& path) { const int f = ::open(path.c_str(), 
 #endif
 
 #ifdef _WIN32
+// What is put in there does not outlive this program.
+static HANDLE until_the_end(DWORD more = 0) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | more;
+    const HANDLE j = CreateJobObjectW(nullptr, nullptr); SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); return j;
+}
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel) {
     wchar_t dir[MAX_PATH]; const UINT n = GetSystemDirectoryW(dir, MAX_PATH); if (!n || n >= MAX_PATH) return -1;
-    const std::wstring file = std::wstring(dir, n) + L"\\" + widen(args.at(0)).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
+    const std::wstring file = args.at(0).find_first_of("/\\") != std::string::npos ? std::wstring(widen(args[0]).c_str()) : std::wstring(dir, n) + L"\\" + widen(args[0]).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
     for (size_t i = 1; i < args.size(); i++) line += L" \"" + std::wstring(widen(args[i]).c_str()) + L"\"";  // only plain words are passed this way
     HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{}; SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
     if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
@@ -321,7 +335,7 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
     CloseHandle(in[0]); CloseHandle(out[1]); if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
     // The program must not outlive this one, whichever way that ends.
-    static const HANDLE job = [] { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; HANDLE j = CreateJobObjectW(nullptr, nullptr); SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); return j; }();
+    static const HANDLE job = until_the_end();
     AssignProcessToJobObject(job, p.hProcess);
     // Both directions at once: the program may write before it has read everything.
     std::thread sender([&] { for (size_t i = 0; i < input.size();) { DWORD w = 0; if (!WriteFile(in[1], input.data() + i, (DWORD)(input.size() - i), &w, nullptr) || !w) break; i += w; } CloseHandle(in[1]); }); char b[16384];
@@ -353,6 +367,48 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     ::close(out[0]); int st = 0; while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     return WIFEXITED(st) ? (WEXITSTATUS(st) == 127 ? -1 : WEXITSTATUS(st)) : 1;
 }
+#endif
+
+#ifdef _WIN32
+static std::wstring quoted(const std::string& s) {  // so that the program finds the same argument again
+    std::wstring r = L"\""; size_t back = 0;
+    for (const wchar_t c : std::wstring(widen(s).c_str())) { if (c == L'\\') { back++; continue; } r.append(c == L'"' ? 2 * back + 1 : back, L'\\'); r += c; back = 0; }
+    return r.append(2 * back, L'\\') + L"\"";
+}
+Child::Child(const std::string& file, const std::vector<std::string>& args) {
+    std::wstring line = quoted(file); for (auto& a : args) line += L" " + quoted(a);
+    STARTUPINFOW s{}; s.cb = sizeof s; PROCESS_INFORMATION p{};
+    if (!CreateProcessW(widen(file).c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &s, &p)) fail("cannot start", file);
+    static const HANDLE job = until_the_end(JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK);  // but not the browser, which it may start
+    AssignProcessToJobObject(job, p.hProcess); ResumeThread(p.hThread); CloseHandle(p.hThread); h_ = p.hProcess;
+}
+bool Child::ended(int& code, double seconds) {
+    if (WaitForSingleObject(h_, seconds > 1e6 ? INFINITE : (DWORD)(seconds * 1000)) != WAIT_OBJECT_0) return false;
+    DWORD c = 1; GetExitCodeProcess(h_, &c); code = (int)c; return true;
+}
+void Child::stop() { if (!h_) return; TerminateProcess(h_, 1); WaitForSingleObject(h_, INFINITE); CloseHandle(h_); h_ = nullptr; }
+std::string program_file() {
+    static const std::string is = [] { std::wstring w(32768, 0); w.resize(GetModuleFileNameW(nullptr, w.data(), (DWORD)w.size())); return narrow(w); }(); return is;
+}
+std::string this_process() { return std::to_string(GetCurrentProcessId()); }
+void end_with(const std::string&) {}  // the other one has seen to it
+#else
+Child::Child(const std::string& file, const std::vector<std::string>& args) {
+    std::vector<char*> v{const_cast<char*>(file.c_str())}; for (auto& a : args) v.push_back(const_cast<char*>(a.c_str())); v.push_back(nullptr);
+    if ((errno = ::posix_spawn(&pid_, file.c_str(), nullptr, nullptr, v.data(), environ))) { pid_ = -1; fail("cannot start", file); }
+}
+bool Child::ended(int& code, double seconds) {
+    for (const double until = now_s() + seconds;;) {
+        int st = 0; const pid_t p = ::waitpid(pid_, &st, seconds > 1e6 ? 0 : WNOHANG); if (p < 0 && errno == EINTR) continue;
+        if (p) { pid_ = -1; code = p < 0 ? 1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); return true; }
+        if (now_s() >= until) return false;
+        ::usleep(20000);
+    }
+}
+void Child::stop() { if (pid_ < 0) return; ::kill(pid_, SIGKILL); int code; ended(code); }
+std::string program_file() { static const std::string is = std::filesystem::read_symlink("/proc/self/exe").string(); return is; }
+std::string this_process() { return std::to_string(::getpid()); }
+void end_with(const std::string& process) { ::prctl(PR_SET_PDEATHSIG, SIGKILL); if (std::to_string(::getppid()) != process) std::_Exit(1); }  // it has ended before
 #endif
 
 double now_s() {

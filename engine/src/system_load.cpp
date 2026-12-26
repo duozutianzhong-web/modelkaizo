@@ -136,7 +136,7 @@ void Monitor::watch() {
     }
 }
 
-Json Monitor::json(int64_t from) const {
+Json Monitor::json(int64_t from, Who who) const {
     // Rounded, as the page fetches this every second. per: steps in one unit.
     auto to = [](double v, double per) { return Json(std::round(v * per) / per); };
     auto put = [&](Json& j, const char* k, double v, double per) { if (v >= 0 && std::isfinite(v)) j.set(k, to(v, per)); };
@@ -153,13 +153,15 @@ Json Monitor::json(int64_t from) const {
     put(ram, "own", n.own_ram, 1); if (budget_ > 0) put(ram, "budget", budget_, 1); put(ram, "limit", m.ram_limit, 1); put(ram, "limit_used", n.limit_used, 1);
     Json disk = Json::object(); put(disk, "own", n.own_read, 0.001); put(disk, "all", n.all_read, 0.001); put(disk, "free", n.disk_free, 1); put(disk, "total", n.disk, 1);
 
-    static const char* const names[] = {"idle", "reading", "writing", "searching"}; const int what = a_.what;
-    Json x = facts_; x.set("doing", names[what]); x.set("seconds", to(std::max(0.0, t - a_.since), 10)); if (what == Activity::READING && a_.total > 0) { x.set("done", a_.done.load()); x.set("total", a_.total.load()); }
+    static const char* const names[] = {"idle", "reading", "writing", "searching"}; const int what = a_.what; if (who == Asker && what == Activity::IDLE) who = Stranger;  // it has not begun
+    const double told = who == Owner ? INFINITY : who == Asker ? t - a_.begun : 0; const bool wrote = who == Owner || a_.reply > 1;  // else the numbers are from the answer before
+    Json x = facts_; if (who == Stranger) x.set("doing", what ? "busy" : "idle"); else { x.set("doing", names[what]); x.set("seconds", to(std::max(0.0, t - a_.since), 10)); if (what == Activity::READING && a_.total > 0) { x.set("done", a_.done.load()); x.set("total", a_.total.load()); }
     if (a_.reply > 0) x.set("reply", a_.reply.load());
-    if (a_.speed > 0) { x.set("speed", to(a_.speed, 100)); x.set("read_bytes", to(a_.read_bytes, 0.001)); x.set("wait_ms", to(a_.wait_s * 1000, 10)); }
-    if (a_.all > 0) { x.set("held", a_.held.load()); x.set("all", a_.all.load()); }
+    if (wrote && a_.speed > 0) { x.set("speed", to(a_.speed, 100)); x.set("read_bytes", to(a_.read_bytes, 0.001)); x.set("wait_ms", to(a_.wait_s * 1000, 10)); }
+    if (wrote && a_.all > 0) { x.set("held", a_.held.load()); x.set("all", a_.all.load()); } }
 
-    Json h = Json::object({{"from", first}, {"next", count}});
+    Json h = Json::object({{"from", first}, {"next", count}}); constexpr int kBusy = 4; int64_t i = first;
+    for (Point& p : points) if (double(count - i++) * every_ > told) { p.speed = -1; if (p.what) p.what = kBusy; }
     auto line = [&](const char* k, float Point::*f, double scale, double per) { Json l = Json::array(); bool any = false; for (const Point& p : points) { any = any || p.*f >= 0; l.a.push_back(p.*f >= 0 ? to(p.*f * scale, per) : Json()); } if (any) h.set(k, l); };
     line("cpu", &Point::cpu, 1, 1); line("own_cpu", &Point::own_cpu, 1, 1); line("ram", &Point::ram, 1e-6, 1); line("own_ram", &Point::own_ram, 1e-6, 1); line("read", &Point::read, 1e-6, 1); line("speed", &Point::speed, 1, 10);
     { Json l = Json::array(); for (const Point& p : points) l.a.push_back(p.what); h.set("doing", l); }

@@ -10,7 +10,7 @@ namespace mk {
 struct Activity {
     enum What : int { IDLE, READING, WRITING, SEARCHING };
     std::atomic<int> what{IDLE};
-    std::atomic<double> since{now_s()};                          // when that began
+    std::atomic<double> since{now_s()}, begun{0};                // when that began, and the answer it belongs to
     std::atomic<int64_t> done{0}, total{0};                      // tokens of what is being read
     std::atomic<int64_t> written{0};                             // tokens since the program started
     std::atomic<int64_t> reply{0};                               // tokens of the latest reply
@@ -34,7 +34,7 @@ private:
 // From a question to the end of its answer.
 struct AtWork {
     Activity& a;
-    explicit AtWork(Activity& x) : a(x) { a.reply = 0; a.bytes_ = 0; a.wait_ = 0; a.reading(0); }
+    explicit AtWork(Activity& x) : a(x) { a.begun = now_s(); a.reply = 0; a.bytes_ = 0; a.wait_ = 0; a.reading(0); }
     ~AtWork() { a.now(Activity::IDLE); }
     AtWork(const AtWork&) = delete;
 };

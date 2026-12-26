@@ -54,6 +54,15 @@ std::vector<const Kernels*> supported_kernels() {
     v.push_back(&kScalar);
     return v;
 }
+CpuCrypto cpu_crypto() {
+    CpuCrypto r;
+#ifdef MK_X86
+    unsigned a[4], b[4]; cpuid(1, 0, a); cpuid(7, 0, b); auto bit = [](unsigned r, int i) { return (r >> i) & 1; };
+    r.aes = bit(a[2], 25) && bit(a[2], 1) && bit(a[2], 9);  // AES, PCLMULQDQ, SSSE3
+    r.vaes = r.aes && bit(a[2], 27) && (xcr0() & 6) == 6 && bit(b[1], 5) && bit(b[2], 9);  // AVX2, VAES
+#endif
+    return r;
+}
 const Kernels* kernels_by_name(const char* n) {
     if (!std::strcmp(n, "exact")) return &kExact;
     for (auto* k : supported_kernels()) if (!std::strcmp(k->name, n)) return k;

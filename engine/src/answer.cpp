@@ -6,7 +6,7 @@
 
 namespace mk {
 
-Answer::Answer(std::string i, int question, bool a, Json o) : id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
+Answer::Answer(const Owner& who, std::string i, int question, bool a, Json o) : owner(who), id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
 
 void Answer::begin() { { std::lock_guard<std::mutex> l(m_); since_ = now_s(); } tell(Json::object({{"type", "begins"}})); }
 void Answer::tell(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_) return; add(e); } changed_.notify_all(); }

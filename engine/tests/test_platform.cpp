@@ -65,5 +65,13 @@ int main(int argc, char**) {
         auto reader = std::make_unique<File>(); reader->open(path); std::thread away([&] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); reader.reset(); });
         replace_file(next, path); away.join(); File f; f.open(path); char c[3]; f.read_at(c, 3, 0); check(f.size() == 3 && !std::memcmp(c, "new", 3) && !std::filesystem::exists(fs_path(next)), "a file is replaced while somebody reads it");
     }
+    {
+#ifdef _WIN32
+        File f; f.open_rw(path); const uint64_t at = uint64_t(8) << 40;  // so much is free nowhere
+#else
+        File f; f.open_rw("/dev/full"); const uint64_t at = 0;
+#endif
+        std::string said; try { f.write_at("x", 1, at); } catch (const std::runtime_error& x) { said = x.what(); } check(said == kDiskFull, "a full disk is said in plain words, without the path"); if (said != kDiskFull) std::printf("     %s\n", said.c_str());
+    }
     std::error_code e; std::filesystem::remove_all(dir, e); std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;
 }
