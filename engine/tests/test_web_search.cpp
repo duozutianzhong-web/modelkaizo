@@ -29,6 +29,8 @@ int main(int n, char** v) {
         const std::string pdf = keep({"### The bank met on Friday.\n### It raised the rate to 1.5 percent.\n### Two members voted against it.\n"}, "To how many percent was the rate raised?", 400); check(has(pdf, "1.5 percent") && has(pdf, "Two members"), "lines that are all marked as headings are text");
         check(has(keep({"The tower is 634 metres tall."}, "高さは？", 200), "634"), "a page in another language than the question is not thrown away");
         std::string all; for (int i = 0; i < 300; i++) all += "Sentence number " + std::to_string(i) + " about the tower and its height of " + std::to_string(i) + " metres.\n\n"; const size_t n1 = keep({all, all, talk}, "height of the tower", 700).size(); check(n1 > 400 && n1 < 800, "as much is kept as was allowed");
+        std::vector<WebSource> twice{{"https://a.example/", "A", "", {"The tower is 634 metres tall.\n\nIt was opened in 2012 after four years of work."}, 3}, {"https://b.example/", "B", "", {"The tower stands in Sumida."}}};
+        const std::string more = condense(tok, twice, "How tall is the tower?", 400, 7, "[3] A | a.example\nThe tower is 634 metres tall."); check(!has(more, "634") && has(more, "[3] A") && has(more, "2012") && has(more, "[7] B"), "what was shown before is left out, a page keeps its number");
         const double t0 = now_s(); keep({std::string(300000, '[') + std::string(300000, '('), std::string(300000, '#'), std::string(300000, '<')}, "x", 500); check(now_s() - t0 < 5, "a page made of brackets does no harm");
     }
     {   // Only what the model has written may be sent.

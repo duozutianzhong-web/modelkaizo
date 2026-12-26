@@ -399,7 +399,7 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s, const std:
     return r;
 }
 
-std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
+std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit) {
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, (int)x.num("n")); });
@@ -419,14 +419,16 @@ std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& q
     }
     doing_.now(Activity::SEARCHING); threads.clear();
     // As much as is read in about twelve seconds.
-    const int most = (int)std::clamp(reading_ * 12, 700.0, 1500.0) / std::max(1, (int)std::min<size_t>(c.size(), 3)); std::string r; Json fresh = Json::array();
+    const int most = (int)std::clamp(reading_ * 12, 700.0, 1500.0) / std::max(1, (int)std::min<size_t>(c.size(), 3)); std::string r; Json fresh = Json::array(); std::string shown; for (const Json& x : steps.a) shown += x.str("result") + "\n";
     for (size_t i = 0; i < c.size(); i++) {
         if (!r.empty()) r += "\n\n";
         if (c.size() > 1) r += "## " + (c[i].goal.empty() ? c[i].name : c[i].goal) + "\n";
         if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", c[i].name == "web_search" && c[i].goal.empty() ? "モデルが検索の言葉を書きませんでした" : got[i].error}})); continue; }
         std::string about = question.substr(0, 1500) + "\n" + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;
-        const std::string s = condense(m_.tok, got[i].found, about, most, number + 1); r += s.empty() ? "Nothing was found." : s;
-        for (auto& x : got[i].found) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = x.number; }
+        // A page that was found before keeps its number.
+        for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
+        const bool any = !got[i].found.empty(); const std::string s = condense(m_.tok, got[i].found, about, most, number + 1, shown + r); r += !s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.";
+        for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }
     }
     if (!fresh.a.empty()) emit(Json::object({{"type", "sources"}, {"sources", fresh}}));
     return r;
@@ -553,7 +555,7 @@ Json ChatEngine::answer(Answer& a) {
         ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
         steps.a.push_back(step(asked)); const auto c = calls(asked, as_of(date, text)); if (c.empty() || !natural || stop_ || round > kRounds) break;
-        std::string found = round < kRounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
+        std::string found = round < kRounds ? look_up(c, text, msgs, steps, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (found.find("[") != std::string::npos) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         steps.a.back().set("result", found);

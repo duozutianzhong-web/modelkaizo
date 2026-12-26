@@ -36,7 +36,7 @@ private:
 };
 
 // The passages that say most about `question`, at most about `most` tokens of them, under the number, title and date of their source.
-// Sources of which nothing is kept are removed; the others are numbered from `first` on.
-std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first);
+// Sources of which nothing is kept are removed; those without a number are numbered from `first` on. What `shown` says already is left out.
+std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown = "");
 
 }  // namespace mk
