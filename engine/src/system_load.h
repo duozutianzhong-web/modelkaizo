@@ -2,7 +2,6 @@
 // nothing here ever waits for the thread that answers, or makes it wait.
 #pragma once
 #include <condition_variable>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -50,8 +49,8 @@ private:
 class Monitor {
 public:
     static constexpr int kKeep = 600;  // measurements
-    // facts: asked for with every answer, which contains them as "model"; "budget" among them: bytes of RAM the program may use.
-    Monitor(const Activity& a, std::function<Json()> facts, const std::string& folder, double every = 1);
+    // facts: goes into every answer as "model". budget: bytes of RAM the program may use.
+    Monitor(const Activity& a, Json facts, double budget, const std::string& folder, double every = 1);
     ~Monitor();
     // The latest measurement and the history from the measurement `from` on.
     Json json(int64_t from = 0) const;
@@ -59,7 +58,7 @@ public:
 private:
     struct Point { float cpu, own_cpu, ram, own_ram, read, speed; int what; };
     void watch();
-    const Activity& a_; const std::function<Json()> facts_; const double every_, started_ = now_s(); const int64_t run_;
+    const Activity& a_; const Json facts_; const double budget_, every_, started_ = now_s(); const int64_t run_;
     SystemLoad load_;
     mutable std::mutex m_; std::condition_variable wake_; bool over_ = false;
     Load now_; std::vector<Point> points_; int64_t count_ = 0;  // point i is at i % kKeep

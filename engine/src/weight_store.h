@@ -54,7 +54,6 @@ public:
     void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
     AsyncReader& io() { return io_; }
     const File& file() const { return buffered_; }
-    uint64_t mark();  // tells this model from others, also from those of the same shape
     const File& ngram_file() const { return ngram_; }
 
     int slots() const { return (int)nslots_; }
@@ -94,7 +93,7 @@ private:
     bool native_books_, hollow_ = false; Need need_; mutable std::set<std::string> asked_;
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
-    uint64_t resident_bytes_ = 0, mark_ = 0;
+    uint64_t resident_bytes_ = 0;
     std::vector<Streamed> stream_; Place place_[kPlaces];
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed

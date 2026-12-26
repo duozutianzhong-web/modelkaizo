@@ -104,8 +104,6 @@ add_test(NAME tokenizer COMMAND test_tokenizer)
 add_executable(test_pack tests/test_pack.cpp)
 target_link_libraries(test_pack PRIVATE mk)
 add_test(NAME pack COMMAND test_pack)
-add_executable(test_switch tests/test_switch.cpp)  # run by tests/tiny/run.py, which makes the models
-target_link_libraries(test_switch PRIVATE mk)
 find_program(NODE node)
 if(NODE)
   add_test(NAME documents COMMAND ${NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_documents.mjs)

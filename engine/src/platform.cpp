@@ -20,9 +20,6 @@
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
-#ifdef __GLIBC__
-#include <malloc.h>
-#endif
 #include <poll.h>
 #include <spawn.h>
 #include <sys/file.h>
@@ -116,7 +113,6 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
-void trim_memory() { HeapCompact(GetProcessHeap(), 0); }
 void replace_file(const std::string& from, const std::string& to) {
     // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
     for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING); i++) {
@@ -202,11 +198,6 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t n) { if (n < kHuge) free(p); else munmap(p, align_up(n, kHuge)); }
-void trim_memory() {
-#ifdef __GLIBC__
-    malloc_trim(0);
-#endif
-}
 uint64_t peak_rss_bytes() {
     struct rusage u; getrusage(RUSAGE_SELF, &u);
     return uint64_t(u.ru_maxrss) * 1024;

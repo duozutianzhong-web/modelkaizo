@@ -73,7 +73,6 @@ struct Buffer {
 // its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
 
-void trim_memory();  // gives what has been freed back to the system
 double now_s();
 uint64_t rss_bytes();
 uint64_t peak_rss_bytes();

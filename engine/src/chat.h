@@ -7,7 +7,6 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -25,13 +24,7 @@ namespace mk {
 
 class ChatEngine {
 public:
-    // Begins without a model. Everything that only concerns the text of conversations works all the same.
-    explicit ChatEngine(const std::string& dir, WebSearch web = WebSearch());
-    void begin_with(const Options& o);  // opens the first model at once; only before work()
-    // Asks for another model. The present one finishes its answer, then it is given up with RAM, threads and files, and the other one is
-    // opened; if that fails, the present one again, and status() says why as "trouble". Questions wait meanwhile.
-    void use(const Options& o);
-    Json facts() const;                 // about the model, for the page /monitor
+    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch());
 
     Json list() const;
     Json read(const std::string& id) const;
@@ -68,8 +61,6 @@ private:
     std::string read_text(const std::string& id) const;  // chat.json as it is
     std::string create(std::string id);
     void discard(const std::string& id) const;
-    void take(std::shared_ptr<Model> m);                 // puts it to work, or none, in place of the one before
-    void change(std::unique_lock<std::mutex>& l);        // to the model that is wished for
     std::shared_ptr<Answer> find(const std::string& id) const;
     void line_up() const;                                // tells the questions that wait how many are before them
     void prepare();                                      // reads ahead of time what conversations with web search begin with
@@ -92,9 +83,7 @@ private:
     void begin(const std::vector<int>& known);
     void write_file(const std::string& file, const std::string& data) const;
 
-    // Replaced by the working thread only, which holds queue_ meanwhile. Other threads look at the model under queue_ or hold a share of it.
-    std::shared_ptr<Model> m_; Options used_; uint64_t mark_ = 0;  // used_: how it was opened; mark_: tells it from others
-    std::optional<Options> wish_; std::string loading_, trouble_;  // guarded by queue_. The file that is being opened; why the last one could not be
+    Model& m_;
     Activity doing_;
     std::string dir_;
     mutable std::mutex queue_, files_;  // files_: held for a moment while chat.json is read or replaced
@@ -118,7 +107,7 @@ private:
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;
-    int think_ = -1, unthink_ = -1, head_end_ = -1;
+    int think_, unthink_, head_end_;
 };
 
 }  // namespace mk
