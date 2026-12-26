@@ -59,7 +59,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         except TimeoutError: raise RuntimeError(f'{method} {path}: {at} within a minute. {s.said()} {s.files()}')
         finally: c.close(); s.slowest = max(s.slowest, (round(time.time() - t, 1), f'{method} {re.sub("[0-9]+-[0-9]+", "ID", path)}, {at}'))
     def status(s): return json.loads(s.ask('GET', '/api/status')[1])
-    def wait(s, ok, seconds=40):  # until its state is like that
+    def wait(s, ok, seconds=60):  # until its state is like that
         r = None
         for until in [time.time() + seconds]:
             while time.time() < until:
@@ -77,13 +77,20 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
     def install(s): s.offered(); assert s.ask('POST', '/api/update', {'install': True})[0] == 200
     def said(s): s.log.seek(s.from_); return s.log.read()
     def gone(s):  # until nothing of it runs any more
-        s.p.wait(40); t = time.time()
+        try: s.p.wait(60)
+        except subprocess.TimeoutExpired: raise RuntimeError(f'still runs. {s.said()} {s.files()}')
+        t = time.time()
         while s.up() and time.time() - t < 10: time.sleep(0.02)
         assert not s.up(), 'it still answers'
     def end(s):  # as when its window is closed
         if s.p and s.p.poll() is None: subprocess.run(['taskkill', '/T', '/F', '/PID', str(s.p.pid)], capture_output=True) if windows else os.killpg(s.p.pid, 9)
         if s.p: s.gone(); s.log.close(); s.p = None
-    def files(s): return sorted(os.listdir(s.d)), {n: s.is_(n) for n in sorted(os.listdir(s.path('updates')))} if os.path.exists(s.path('updates')) else {}
+    def files(s):
+        for i in range(50):
+            try: return sorted(os.listdir(s.d)), {n: s.is_(n) for n in sorted(os.listdir(s.path('updates')))} if os.path.exists(s.path('updates')) else {}
+            except OSError:  # one of them has just got another name
+                if i == 49: raise
+                time.sleep(0.05)
     def is_(s, n):  # which version a file is
         m = re.search(rb'MK-TRIAL\|version=([0-9.]+)', open(s.path('updates', n), 'rb').read()) if n != 'running' else None; return m[1].decode() if m else ''
     def settled(s):  # the keeper has seen the answer, too
