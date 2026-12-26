@@ -41,11 +41,12 @@ struct BlockState : State {
 class BlockModel : public Model {
 public:
     void stretch(State& s, int64_t len, uint64_t seed) override;
-    std::vector<Memory> memory_files() const override { return {{".kv", KvStore::kBlock}, {".rec", sizeof(BlockRecord)}}; }
+    std::vector<Memory> memory_files(uint64_t form) const override { return {{".kv", KvStore::kBlock}, {".rec", form && form != form_.now ? kOlderRecord : sizeof(BlockRecord)}}; }
 
 protected:
     explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
     enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
+    struct Forms { uint64_t now, unchecked, older; } form_{};  // what saved states begin with; unchecked: those that belong to records without checksums
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from
     // scores: attention scores of heads x tokens [a, e) into p[head * seen_max() + token]; mix: softmax and weighted sum for heads [h0, h0 + nh)
     // together: both for the tokens [t, t + n), at most kTogether, with a list and a p of its own for each; optional, for tokens that share blocks
@@ -67,6 +68,7 @@ protected:
     void look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al);
     void rebuild_index(BlockState& s);
     virtual void settle_all(State&) {}  // stretch(): the rest of the state just carries on
+    void save_head(StateOut& o, const BlockState& s) const;
     void save_slots(StateOut& o, const BlockState& s) const; void load_slots(StateIn& i, BlockState& s) const;
     void save_tail(StateOut& o, BlockState& s, int al) const; void load_tail(StateIn& i, BlockState& s, int al) const;
 
