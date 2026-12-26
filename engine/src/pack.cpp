@@ -15,6 +15,22 @@ namespace mk {
 namespace {
 constexpr char kMagic[] = "MKPACK01", kPart[] = "MKPART01";  // the second while it is being written
 
+// The first page of the file. Then come the checksums and the weights, and at the end the directory. Earlier versions had no checksums
+// and wrote only the first three fields.
+struct Head { char magic[8]; uint64_t dir, dir_bytes, dir_sum, pieces; };
+struct Sum { uint64_t off, bytes, sum; };  // of a piece
+
+uint64_t checksum(const void* data, uint64_t n) {  // XXH64, but the last 32 bytes are filled up with zeros
+    constexpr uint64_t a = 0x9E3779B185EBCA87u, b = 0xC2B2AE3D27D4EB4Fu, c = 0x165667B19E3779F9u, d = 0x85EBCA77C2B2AE63u;
+    auto turn = [](uint64_t x, int k) { return x << k | x >> (64 - k); }; auto mix = [&](uint64_t h, uint64_t x) { return turn(h + x * b, 31) * a; };
+    uint64_t v[4] = {a + b, b, 0, 0 - a}; const auto* p = static_cast<const uint8_t*>(data);
+    for (uint64_t i = 0; i < n; i += 32) { uint64_t x[4] = {}; if (n - i >= 32) std::memcpy(x, p + i, 32); else std::memcpy(x, p + i, n - i); for (int k = 0; k < 4; k++) v[k] = mix(v[k], x[k]); }
+    uint64_t h = turn(v[0], 1) + turn(v[1], 7) + turn(v[2], 12) + turn(v[3], 18); for (uint64_t x : v) h = (h ^ mix(0, x)) * a + d;
+    h += n; h = (h ^ h >> 33) * b; h = (h ^ h >> 29) * c; return h ^ h >> 32;
+}
+Head read_head(const File& f) { Head h{}; f.read_at(&h, std::min<uint64_t>(sizeof h, f.size()), 0); return h; }
+bool is(const Head& h, const char* magic) { return !std::memcmp(h.magic, magic, 8); }
+
 struct Out {
     std::string b;
     template <class T> void pod(const T& v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
@@ -48,11 +64,10 @@ int64_t PackDir::i(const std::string& k) const {
 }
 
 PackDir read_pack_dir(const File& f) {
-    char h[24]; f.read_at(h, 24, 0);
-    if (std::memcmp(h, kMagic, 8)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
-    uint64_t off, len; std::memcpy(&off, h + 8, 8); std::memcpy(&len, h + 16, 8);
-    if (off > f.size() || len > f.size() - off) throw std::runtime_error("incomplete model file (was packing interrupted?): " + f.path());
-    std::string b(len, 0); f.read_at(b.data(), len, off);
+    const Head h = read_head(f); if (is(h, kPart)) throw std::runtime_error("the conversion of this model was not finished: " + f.path());
+    if (!is(h, kMagic)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
+    if (h.dir > f.size() || h.dir_bytes > f.size() - h.dir) throw std::runtime_error("incomplete model file (was copying interrupted?): " + f.path());
+    std::string b(h.dir_bytes, 0); f.read_at(b.data(), b.size(), h.dir); if (h.pieces && checksum(b.data(), b.size()) != h.dir_sum) throw std::runtime_error("damaged model file: " + f.path());
     In r{b}; PackDir d;
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); auto& v = d.ints[k]; for (auto m = r.pod<uint64_t>(); m--;) v.push_back(r.pod<int64_t>()); }
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.reals[k] = r.pod<double>(); }
@@ -79,8 +94,8 @@ void check_supported(const std::string& arch) {
 static void check_target(const std::vector<std::string>& paths, const std::string& out_path) {
     namespace fs = std::filesystem; const auto to = fs_path(out_path); if (!fs::exists(to)) return;
     for (auto& p : paths) if (fs::exists(fs_path(p)) && fs::equivalent(to, fs_path(p))) throw std::runtime_error(out_path + " is one of the files to convert, so it is not overwritten: name the new file first");
-    char h[8] = {}; if (fs::is_regular_file(to)) { File f; f.open(out_path); f.read_at(h, std::min<uint64_t>(8, f.size()), 0); }
-    if (std::memcmp(h, kMagic, 8) && std::memcmp(h, kPart, 8)) throw std::runtime_error(out_path + " exists and is not a model file of modelkaizo, so it is not overwritten: choose another name or delete it");
+    Head h{}; if (fs::is_regular_file(to)) { File f; f.open(out_path); h = read_head(f); }
+    if (!is(h, kMagic) && !is(h, kPart)) throw std::runtime_error(out_path + " exists and is not a model file of modelkaizo, so it is not overwritten: choose another name or delete it");
 }
 
 static std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, "%.2f GB", n / 1e9); return s; }
@@ -135,12 +150,19 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
         pool.dynamic(n, grain, [&](int a, int e) { if (failed) return; try { f(a, e); } catch (...) { std::lock_guard<std::mutex> l(m); if (!failed) bad = std::current_exception(); failed = true; } });
         if (bad) std::rethrow_exception(bad);
     };
-    uint64_t size = 0; auto wrote = [&] { if (write && progress) progress(std::min(1.0, double(pos) / size)); };
+    uint64_t size = 0; size_t piece = 0; std::vector<Sum> sums;
+    auto put = [&](size_t i, const void* p, uint64_t n, uint64_t off) { out.write_at(p, n, off); sums[i] = {off, n, checksum(p, n)}; };
+    auto pieces = [&](size_t n, auto&& f) {  // the next n of them, which end at pos: f(number of the first)
+        const size_t i = piece; piece += n; if (!write) return;
+        f(i); if (progress) progress(std::min(1.0, double(pos) / size));
+    };
     auto add_mat = [&](const std::string& name, const GTensor& t) {
-        PackMat m = desc(t, (int)t.rows()); m.off = pos; d.mats[name] = m; pos += m.bytes; if (!write) return;
-        Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
-        each(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
-        out.write_at(b.p, m.bytes, m.off);
+        PackMat m = desc(t, (int)t.rows()); m.off = pos; d.mats[name] = m; pos += m.bytes;
+        pieces(1, [&](size_t i) {
+            Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
+            each(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
+            put(i, b.p, m.bytes, m.off);
+        });
     };
     auto place = [&] {
         for (auto& [name, t] : g.tensors) {
@@ -153,13 +175,13 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
             pos = align_up(pos, kPage);
             if (by_layer || name == "token_embd.weight") {
                 (by_layer ? d.ngram : d.embed) = PackRows{t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
-                std::vector<uint8_t> b(64 << 20);
-                for (uint64_t o = 0; write && o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
-                pos += t.bytes(); wrote(); continue;
+                const uint64_t from = pos; constexpr uint64_t kOne = 64 << 20; pos += t.bytes();
+                pieces((t.bytes() + kOne - 1) / kOne, [&](size_t i) { std::vector<uint8_t> b(kOne); for (uint64_t o = 0; o < t.bytes(); o += kOne) { const size_t n = std::min(kOne, t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); put(i++, b.data(), n, from + o); } });
+                continue;
             }
             const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
-            if (small) { const uint64_t n = t.ne[0] * t.rows(); d.vecs[name] = {pos, n}; if (write) out.write_at(g.read_f32(t).data(), n * 4, pos); pos += n * 4; wrote(); continue; }
-            add_mat(name, t); wrote();
+            if (small) { const uint64_t n = t.ne[0] * t.rows(), from = pos; d.vecs[name] = {from, n}; pos += n * 4; pieces(1, [&](size_t i) { put(i, g.read_f32(t).data(), n * 4, from); }); continue; }
+            add_mat(name, t);
         }
         if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
         if (write && !progress) std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
@@ -175,32 +197,47 @@ void write_pack(const std::vector<std::string>& named, const std::string& out_pa
                 E.part[p] = desc(*t[p], rows[p]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
             }
             sz = align_up(sz, kPage);
-            d.expert_bytes = std::max(d.expert_bytes, sz); pos = align_up(pos, kPage); E.off = pos; if (!write) { pos += sz * ne; continue; }
-            each(ne, 4, [&](int a, int e) {
-                Buffer b(sz);
-                for (int x = a; x < e; x++) {
-                    for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), rows[p], b.p + E.part[p].off);
-                    out.write_at(b.p, sz, E.off + uint64_t(x) * sz);
-                }
+            d.expert_bytes = std::max(d.expert_bytes, sz); pos = align_up(pos, kPage); E.off = pos; pos += sz * ne;
+            pieces(ne, [&](size_t i) {
+                each(ne, 4, [&](int a, int e) {
+                    Buffer b(sz);
+                    for (int x = a; x < e; x++) {
+                        for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), rows[p], b.p + E.part[p].off);
+                        put(i + x, b.p, sz, E.off + uint64_t(x) * sz);
+                    }
+                });
             });
-            pos += sz * ne;
-            wrote(); if (!progress) { std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout); }
+            if (write && !progress) { std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout); }
         }
     };
-    place(); size = align_up(pos, kPage) + save(d).size();
+    place(); sums.resize(piece); const uint64_t start = kPage + align_up(piece * sizeof(Sum), kPage); size = start - kPage + align_up(pos, kPage) + save(d).size();
     if (fs::exists(part)) fs::remove(part);  // from a run that was stopped
     std::error_code no; const uint64_t free = fs::space(to.has_parent_path() ? to.parent_path() : ".", no).available, need = size + size / 1000 + (1 << 20);  // a little for the drive's own books
     if (!no && free < need) throw std::runtime_error("not enough space for " + out_path + ": it needs " + gb(need) + " and " + gb(free) + " are free, so " + gb(need - free) + " are missing" + (fs::exists(to) ? " (the old one stays until the new one is complete)" : ""));
 
     try {
-        out.create(utf8(part)); out.write_at(kPart, 8, 0); pos = kPage; write = true; place();
-        std::string dir = save(d); pos = align_up(pos, kPage); out.write_at(dir.data(), dir.size(), pos); bool ok = out.sync();
-        uint64_t len = dir.size(); char h[24]; std::memcpy(h, kMagic, 8); std::memcpy(h + 8, &pos, 8); std::memcpy(h + 16, &len, 8);
-        out.write_at(h, 24, 0); ok = out.sync() && ok; out.close();  // the header goes last, so an interrupted run is never mistaken for a model
+        out.create(utf8(part)); out.write_at(kPart, 8, 0); pos = start; piece = 0; write = true; place();
+        const std::string dir = save(d); Head h{}; std::memcpy(h.magic, kMagic, 8); h.dir = align_up(pos, kPage); h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = piece;
+        out.write_at(dir.data(), dir.size(), h.dir); out.write_at(sums.data(), piece * sizeof(Sum), kPage); bool ok = out.sync();
+        out.write_at(&h, sizeof h, 0); ok = out.sync() && ok; out.close();  // the header goes last, so an interrupted run is never mistaken for a model
         if (!ok) throw std::runtime_error("the drive could not write all of " + utf8(part));
     } catch (...) { out.close(); fs::remove(part, no); throw; }
     fs::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + out_path + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
     if (progress) progress(1); else std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
+}
+
+bool verify_pack(const std::string& path) {
+    File f; f.open(path); const PackDir d = read_pack_dir(f); const Head h = read_head(f); uint64_t bad = 0;
+    if (!d.ngram_file.empty()) { File t; t.open(utf8(fs_path(path).parent_path() / fs_path(d.ngram_file))); if (t.size() < d.ngram.off + d.ngram.rows * d.ngram.row_bytes) throw std::runtime_error(t.path() + " is not complete"); }
+    if (!h.pieces) return false;
+    if (h.pieces > f.size() / sizeof(Sum)) throw std::runtime_error("damaged model file: " + path);
+    std::vector<Sum> sums(h.pieces); f.read_at(sums.data(), sums.size() * sizeof(Sum), kPage); std::vector<uint8_t> b(1);
+    for (auto& s : sums) {
+        if (s.off > f.size() || s.bytes > f.size() - s.off) throw std::runtime_error("damaged model file: " + path);
+        b.resize(s.bytes); f.read_at(b.data(), s.bytes, s.off); if (checksum(b.data(), s.bytes) != s.sum) bad += s.bytes;
+    }
+    if (bad) throw std::runtime_error("damaged model file: " + gb(bad) + " of " + path + " are not as they were written: copy it or convert it again");
+    return true;
 }
 
 }  // namespace mk

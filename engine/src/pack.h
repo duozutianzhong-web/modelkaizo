@@ -37,6 +37,8 @@ struct PackDir {
 const std::vector<std::string>& known_architectures();  // see open_model.cpp
 void check_supported(const std::string& arch);
 void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {});  // told the finished share instead of printing
+// Compares a model file with its checksums and throws if something has changed. False: it has none, being from an earlier version.
+bool verify_pack(const std::string& path);
 PackDir read_pack_dir(const File& f);
 
 }  // namespace mk
