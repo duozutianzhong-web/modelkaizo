@@ -29,8 +29,8 @@ void ThreadPool::worker(int t) {
             cv_.wait(l, [&] { return gate_.load(std::memory_order_seq_cst) / kRegion != seen; });
             sleeping_.fetch_sub(1);
         }
-        if (stop_) return;
         while (!(g & kClosed) && !gate_.compare_exchange_weak(g, g + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {}
+        if (stop_) return;  // only now: the gate may have been looked at again
         seen = g / kRegion; if (g & kClosed) continue;
         fn_(arg_, t);
         gate_.fetch_sub(1, std::memory_order_release);
