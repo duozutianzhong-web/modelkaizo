@@ -147,13 +147,19 @@ static std::string from_base64(const std::string& s) {
     }
     return r;
 }
+// On one line, in whole characters.
+static std::string beginning_of(std::string s, size_t most) {
+    size_t n = std::min(s.size(), most); while (n && n < s.size() && (s[n] & 0xC0) == 0x80) n--;
+    s.resize(n); for (char& c : s) if ((unsigned char)c < 32) c = ' '; return s;
+}
 Json ChatEngine::add_file(const Json& q) {
-    const bool picture = q.str("kind") == "image"; const std::string dir = dir_ + "/.files", id = new_id(); std::string name = q.str("name"); for (char& c : name) if ((unsigned char)c < 32 || c == '"') c = ' ';
+    const bool picture = q.str("kind") == "image"; const std::string dir = dir_ + "/.files", id = new_id(); std::string name = beginning_of(q.str("name"), 250); std::replace(name.begin(), name.end(), '"', ' ');
     fs::create_directories(fs_path(dir)); std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(dir), ec)) if (fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(48)) fs::remove(e.path(), ec);
     std::string content = q.str("text"); Json head = Json::object({{"id", id}, {"name", name}, {"kind", picture ? "image" : "text"}, {"size", q.num("size", (double)content.size())}});
+    if (content.size() > 4000000) throw std::runtime_error("長すぎます");
     if (picture) {
         const double w = q.num("width"), h = q.num("height"); const std::string rgb = from_base64(q.str("rgb")), view = q.str("view");
-        if (w < 1 || h < 1 || double(rgb.size()) != w * h * 3 || view.rfind("data:image/jpeg;base64,", 0) != 0 || view.find('\n') != std::string::npos) throw std::runtime_error("画像を読めません");
+        if (w < 1 || h < 1 || w != std::floor(w) || h != std::floor(h) || double(rgb.size()) != w * h * 3 || view.rfind("data:image/jpeg;base64,", 0) != 0 || view.find('\n') != std::string::npos) throw std::runtime_error("画像を読めません");
         head.set("width", w); head.set("height", h); content = view + "\n" + rgb;
     }
     head.set("tokens", picture ? 0 : (int64_t)m_.tok.encode(content).size()); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
@@ -171,15 +177,13 @@ std::string ChatEngine::words(const std::string& chat, const Json& q) const {
     return r + q.str("text");
 }
 
-// The beginning of a text on one line, in whole characters.
-static std::string title_of(std::string s) {
-    size_t n = std::min<size_t>(s.size(), 90); while (n && n < s.size() && (s[n] & 0xC0) == 0x80) n--;
-    s.resize(n); for (char& c : s) if ((unsigned char)c < 32) c = ' '; return s;
+static std::string title_of(const Json& question) {
+    const Json* f = question.find("files"); return beginning_of(question.str("text").empty() && f ? f->a[0].str("name") : question.str("text"), 90);
 }
 void ChatEngine::rename(const std::string& id, const std::string& title) {
     if (title.find_first_not_of(" \t\r\n") == std::string::npos) throw std::runtime_error("名前がありません");
-    std::lock_guard<std::mutex> l(queue_); if (now_ && now_->id == id) now_->title = title_of(title);  // or the answer would bring back the old one
-    Json chat = read(id); chat.set("title", title_of(title)); write_file(path(id) + "/chat.json", chat.dump());
+    std::lock_guard<std::mutex> l(queue_); const std::string name = beginning_of(title, 90); if (now_ && now_->id == id) now_->title = name;  // or the answer would bring back the old one
+    Json chat = read(id); chat.set("title", name); write_file(path(id) + "/chat.json", chat.dump());
 }
 
 // --- Questions and their turns
@@ -191,28 +195,36 @@ std::shared_ptr<Answer> ChatEngine::find(const std::string& id) const {
 std::shared_ptr<Answer> ChatEngine::live(const std::string& id) const { std::lock_guard<std::mutex> l(queue_); return find(id); }
 void ChatEngine::line_up() const { int before = now_ != nullptr; for (auto& a : waiting_) { if (before || preparing_) a->tell(Json::object({{"type", "waiting"}, {"before", before}, {"preparing", preparing_}})); before++; } }
 
+// The files of a question that are not in the first of `others`.
+static std::vector<std::string> files_without(const Json& q, const std::vector<Json>& others) {
+    std::vector<std::string> r; const Json *f = q.find("files"), *o = others.empty() ? nullptr : others[0].find("files");
+    if (f) for (const Json& x : f->a) if (const auto id = x.str("id"); !o || std::none_of(o->a.begin(), o->a.end(), [&](auto& y) { return y.str("id") == id; })) r.push_back(id);
+    return r;
+}
 std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
     const Json* with = q.find("files"); const bool more = flag("more"), again = flag("again") || more, asks = !more && (!text.empty() || (with && !with->a.empty())); if (!asks && !again) throw std::runtime_error("質問がありません");
     std::lock_guard<std::mutex> l(queue_);
-    Json files = Json::array(); std::vector<std::string> arrived;  // those that do not belong to the conversation yet
+    Json files = Json::array(); std::vector<std::string> arrived; double tokens = 0;  // arrived: those that do not belong to the conversation yet
     if (with) for (const Json& x : with->a) {
-        const std::string& f = x.s; const bool there = !id.empty() && fs::exists(fs_path(file_path(id, f)));
+        const std::string& f = x.s; if (std::any_of(files.a.begin(), files.a.end(), [&](auto& y) { return y.str("id") == f; })) continue;
+        const bool there = !id.empty() && fs::exists(fs_path(file_path(id, f)));
         if (!there && !fs::exists(fs_path(file_path("", f)))) throw std::runtime_error("添付したファイルがもうありません。もう一度添付してください");
         files.a.push_back(file_head(file_path(there ? id : "", f))); if (!there) arrived.push_back(f);
+        if ((tokens += files.a.back().num("tokens")) > m_.opt.context) throw std::runtime_error("添付したファイルは、モデルが一度に覚えていられる長さを超えています");
     }
     if (id.empty() || (flag("new") && !fs::exists(fs_path(path(id) + "/chat.json")))) id = create(id);
     Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a;
     size_t last = msgs.size(); while (last && msgs[last - 1].str("role") != "user") last--;  // the number behind it
     if (last && !key.empty() && msgs[last - 1].str("key") == key) return find(id);
     if (find(id)) throw std::runtime_error("この会話では、まだ返事を作成中です");
-    std::vector<Json> replaced; auto title = [&](const Json& m) { return title_of(m.str("text").empty() && m.find("files") ? m.find("files")->a[0].str("name") : m.str("text")); };
+    std::vector<Json> replaced;
     if (again) { if (!last) throw std::runtime_error("やり直せる発言がありません"); last--; } else last = msgs.size();
     if (more && (msgs.size() != last + 2 || !msgs.back().find("more"))) throw std::runtime_error("この返事の続きは書けません");
     if (asks) {
-        const bool named = last || (last < msgs.size() && chat.str("title") != title(msgs[last]));
+        const bool named = last || (last < msgs.size() && chat.str("title") != title_of(msgs[last]));
         replaced.assign(msgs.begin() + last, msgs.end()); msgs.resize(last); msgs.push_back(Json::object({{"role", "user"}, {"text", text}})); if (!files.a.empty()) msgs[last].set("files", files);
-        if (!named) chat.set("title", title(msgs[last]));
+        if (!named) chat.set("title", title_of(msgs[last]));
         if (!arrived.empty()) fs::create_directories(fs_path(path(id) + "/files"));
         for (auto& f : arrived) fs::rename(fs_path(file_path("", f)), fs_path(file_path(id, f)));
     }
@@ -235,8 +247,8 @@ void ChatEngine::stop(const std::string& id) {
     const auto a = *i; waiting_.erase(i); line_up();
     if (a->added) {
         Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
-        const Json* now = q.find("files"), *old = a->replaced.empty() ? nullptr : a->replaced[0].find("files");
-        if (now) for (const Json& x : now->a) if (const auto f = x.str("id"); !old || std::none_of(old->a.begin(), old->a.end(), [&](auto& y) { return y.str("id") == f; })) fs::rename(fs_path(file_path(id, f)), fs_path(file_path("", f)));
+        std::error_code ec; for (auto& f : files_without(q, a->replaced)) fs::rename(fs_path(file_path(id, f)), fs_path(file_path("", f)), ec);
+        if (!a->at && !msgs.empty() && chat.str("title") == title_of(q)) chat.set("title", title_of(msgs[0]));
         if (msgs.empty()) discard(id); else write_file(path(id) + "/chat.json", chat.dump());
     }
     a->end(Json::object({{"type", "withdrawn"}}));
@@ -419,7 +431,8 @@ std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& q
 Json ChatEngine::answer(Answer& a) {
     const AtWork at_work(doing_); const std::string &id = a.id, p = path(id); const Json& opt = a.options; const Emit emit = [&](const Json& j) { a.tell(j); };
     Json chat = read(id); Json& msgs = *const_cast<Json*>(chat.find("messages")); const size_t at = a.at; if (at >= msgs.a.size()) throw std::runtime_error("no such question");
-    const Json question = msgs.a[at], old = a.more ? msgs.a.back() : Json(); const std::string text = question.str("text"), whole = words(id, question); msgs.a.resize(at);
+    const Json question = msgs.a[at], old = a.more ? msgs.a.back() : Json(); const std::string text = question.str("text"), whole = words(id, question); msgs.a.resize(at); std::error_code ec;
+    if (!a.replaced.empty()) for (auto& f : files_without(a.replaced[0], {question})) fs::remove(fs_path(file_path(id, f)), ec);  // it cannot come back any more
     const auto list = [&](const char* k) { const Json* l = old.find(k); return l ? *l : Json::array(); }; Json steps = list("steps"), sources = list("sources"), searches = list("searches"), recalled = list("recalled");
     Json part = old; if (!steps.a.empty()) { part = steps.a.back(); steps.a.pop_back(); }  // what goes on
     const bool in_thought = a.more && part.str("text").empty();
@@ -428,7 +441,8 @@ Json ChatEngine::answer(Answer& a) {
     if (!goes_on) { if (covered_ > at) open(id, p + "/state.prev"); if (covered_ > at) open(id, "-"); }
     if (const Json* on = opt.find("search"); web_.on() && on && on->b && !need_->known() && !st_->len()) { close(); learn_need(); open(id, "-"); }
     // Whatever was saved later than this is about to be overwritten in the attention memory.
-    std::error_code ec; if (goes_on || from_ != p + "/state") fs::remove(fs_path(p + "/state"), ec); if (from_.empty()) fs::remove(fs_path(p + "/state.prev"), ec);
+    if (goes_on || from_ != p + "/state") fs::remove(fs_path(p + "/state"), ec);
+    if (from_.empty()) fs::remove(fs_path(p + "/state.prev"), ec);
     int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
     if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
