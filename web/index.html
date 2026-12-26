@@ -439,11 +439,11 @@ function chips(){const u=$("files"),n=total(),s=$("filesay"),had=[...u.children]
  s.className=wrong.length?"err":"";s.textContent=wrong.length?wrong.join("\n"):then?"ファイルを読み終えたら送ります。":n>20*reads()?`約${man(Math.round(n/100)*100)}トークン。読むのに${span(n/reads())}${attached.some(f=>f.kind=="image")?"と、画像を見る時間が":""}かかります。`:"";s.hidden=!s.textContent;const kept=attached.filter(f=>!f.stop);tab.set("files",kept.length?JSON.stringify(kept):"");prepare()}
 // The model looks at attached pictures while the question is still being written, as long as the page asks how far it is.
 let watching=false;async function prepare(){looksay();if(watching)return;watching=true;for(;attached.length;await new Promise(r=>setTimeout(r,700))){for(const f of attached.filter(f=>f.kind=="image"&&!f.stop))if(!(f.seen>=1))f.seen=await get("/api/files/"+f.id).then(r=>r.done,()=>1);await ahead();looksay()}watching=false;looksay()}
-// Then it reads all of them, in a new conversation, from two seconds after the last one has come and not on battery. early: the number the
+// Then it reads all of them, in a new conversation, from two seconds after the last one has come and not on battery nor in a forgotten window. early: the number the
 // conversation will have, how far that is, and when it was asked. What stands before the files depends on the language of the question.
 let early={},had="",came=0,power;navigator.getBattery?.().then(b=>power=b,()=>{});
 async function ahead(){const files=attached.map(f=>f.id),t=$("text").value;if(coming()||had!=files.join()){had=coming()?"":files.join();came=Date.now()}
- if(!had||chat||Date.now()-came<2e3||(early.done>=1&&Date.now()-early.at<5e3)||power?.charging===false)return;
+ if(!had||chat||Date.now()-came<2e3||Date.now()-came>6e5||(early.done>=1&&Date.now()-early.at<5e3)||power?.charging===false)return;
  const e=early;e.id??=number();e.at=Date.now();e.done=await post("/api/early",{chat:e.id,files,text:/[\u3000-\u9fff]/.test(t)||t.trim().length<8?"あ":"a",options:{effort:$("effort").value,search:$("web").checked}}).then(async r=>r.ok?(await r.json()).done:1,()=>1)}
 function looksay(){const l=attached.filter(f=>f.kind=="image"&&!f.stop),n=l.reduce((n,f)=>n+(f.seen||0),0),s=$("looksay"),e=!chat&&attached.length&&early.done;s.textContent=n&&n<l.length?`画像を準備中 ${Math.floor(100*n/l.length)}%。待たずに送れます。`:e>0&&e<1?`ファイルを先に読んでいます ${Math.floor(100*e)}%`:"";s.hidden=!s.textContent;if(e>0&&$("filesay").textContent[0]=="約")$("filesay").hidden=true}
 // The last question in other words: it goes into the input field, and the draft that was there is kept until it is sent.

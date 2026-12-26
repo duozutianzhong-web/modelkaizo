@@ -85,10 +85,11 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
         auto all = [&](const Secret& who, const char* id, const Json& files) { for (int i = 0; i < 6000; i++) { if (early(who, id, files) == 1) return true; std::this_thread::sleep_for(std::chrono::milliseconds(5)); } return false; };
         auto turns = [&](const Secret& who, const std::string& id) { return TurnLog(one + "/" + owner_id(who) + "/" + id + "/tokens", m.ws->mark(), Vault(who, id)).read(); }; auto read = [](const std::string& l) { return Json::parse(l.substr(6)).num("read_tokens"); };
         const char* const q = "What does it say?"; ask(e, anna, "4-1", q, add(anna, " anna ")); const std::string whole = ask(e, bert, "4-1", q, add(bert, " his own "));
-        const Json a = add(anna, " anna "), b = add(bert, " his own "); ok &= all(anna, "4-2", a) && !early(bert, "4-2", b) && fs::exists(fs_path(home + "/4-2/memory.kv")) == !m.memory_files().empty() && !found(one, secrets);
+        const Json a = add(anna, " anna "), b = add(bert, " his own "); ok &= all(anna, "4-2", a) && fs::exists(fs_path(home + "/4-2/memory.kv")) == !m.memory_files().empty() && !found(one, secrets);
         const std::string his = ask(e, bert, "4-2", q, b); ok &= read(his) == read(whole) && turns(bert, "4-2") == turns(bert, "4-1") && !fs::exists(fs_path(home + "/4-2"));
         ok &= all(anna, "4-2", a); const std::string mine = ask(e, anna, "4-2", q, a); ok &= read(mine) < 40 && !turns(anna, "4-1").empty() && turns(anna, "4-2") == turns(anna, "4-1") && turns(anna, "4-2") != turns(bert, "4-2") && !found(one, secrets);
-        for (const char* id : {"4-1", "4-2"}) { e.remove(anna, id); e.remove(bert, id); } check("what is read early changes nothing and stays with whose it is", ok);
+        const Json c = add(anna, " anna "), d = add(bert, " his own "); ok &= all(anna, "4-3", c) && !early(bert, "4-3", d) && all(bert, "4-3", d) && !fs::exists(fs_path(home + "/4-3")) && !found(one, secrets);  // who came last is first
+        for (const char* id : {"4-1", "4-2", "4-3"}) { e.remove(anna, id); e.remove(bert, id); } check("what is read early changes nothing and stays with whose it is", ok);
     }
     {   // The program is stopped at every place where names change while a conversation is taken over.
         bool ok = true; const std::string mine = two + "/" + owner_id(anna); put_bytes(two + "/1-1/notes.md", "not ours"); fs::create_directories(fs_path(two + "/1-3")); put_bytes(two + "/1-3/chat.json", "{\"messages\":[]}");

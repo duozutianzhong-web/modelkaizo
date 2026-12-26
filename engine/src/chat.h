@@ -158,8 +158,9 @@ private:
     std::vector<Wish> wishes_;          // attached pictures to look at, with the last time somebody asked; this and the next ones are guarded by queue_
     std::string looking_; Room looking_in_;  // the file it is looking at, and the conversation whose waiting question has it
     double looked_ = 0; bool look_stop_ = false, deleted_ = false;  // deleted_: the conversation in memory, while it was looking for another one
-    struct Early { std::optional<Owner> who; std::string dir, what; Json question, options; double at = 0, done = 0; bool failed = false; };
-    Early early_;                       // what to read before it is asked, if anything; who: only as long as he asks, dir: of the conversation, what: all of it as text, at: when he asked last
+    struct Early { std::optional<Owner> who; std::string dir, what; Json question, options; double came = 0, at = 0, done = 0; bool failed = false; };
+    Early early_;                       // what to read before it is asked, if anything; who: only as long as he asks, dir: of the conversation, what: all of it as text, came: when he asked first, at: last
+    struct Window { std::string key; double came, at; }; std::vector<Window> windows_;  // those that asked for it lately: conversation and files, when they came and when they asked last
     std::string reading_early_;         // the folder of the conversation this is being done for right now
     // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
     Room open_;

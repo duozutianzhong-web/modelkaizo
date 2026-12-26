@@ -235,7 +235,7 @@ void ChatEngine::remove_file(const Secret& secret, const std::string& id) {
     if (const Json* f = early_.question.find("files"); f && early_.dir.starts_with(front.dir + "/") && std::any_of(f->a.begin(), f->a.end(), [&](auto& x) { return x.str("id") == id; })) { if (reading_early_ == early_.dir) stop_ = m_.halt = true; early_ = {}; more_.notify_one(); }
     drop_file(file);
 }
-constexpr double kWish = 10;  // seconds
+constexpr double kWish = 10, kForgotten = 600;  // seconds: until it is given up when nobody asks, and although a window goes on asking
 constexpr int kEarly = 256;   // tokens read at once before the question is there: it waits for them
 bool ChatEngine::wished() const { return std::any_of(wishes_.begin(), wishes_.end(), [](auto& w) { return !w.failed; }); }
 void ChatEngine::lapse() {
@@ -272,8 +272,13 @@ Json ChatEngine::read_early(const Secret& secret, const Json& q) {
     std::lock_guard<std::mutex> l(queue_); const auto done = [](double x) { return Json::object({{"done", x}}); }; if (exists(dir + "/chat.json")) return done(1);
     Json files = Json::array(); if (const Json* f = q.find("files")) for (const Json& x : f->a) files.a.push_back(file_head(file_path(front, x.s), front.vault)); if (files.a.empty()) return done(1);
     const Json* o = q.find("options"); Early e{who, dir, "", Json::object({{"text", q.str("text")}, {"files", files}}), o && o->type == Json::Object ? *o : Json::object()}; const Json* on = e.options.find("search");
-    e.what = dir + (on && on->b ? "+" : "-") + e.options.str("effort") + e.question.dump(); if (dir != early_.dir && now_s() - early_.at < kWish) return done(0);  // another window, or somebody else, was first
-    if (e.what != early_.what) early_ = std::move(e); else early_.who = who;
+    e.what = dir + (on && on->b ? "+" : "-") + e.options.str("effort") + e.question.dump();
+    // The newest window counts, for everybody: one that is left open must not keep the others from it. The clocks of the browsers differ, so it goes by when each came here first with these files.
+    const double now = now_s(); std::string key = dir; for (auto& f : files.a) key += "/" + f.str("id"); std::erase_if(windows_, [&](auto& w) { return now - w.at > kForgotten; });
+    auto w = std::find_if(windows_.begin(), windows_.end(), [&](auto& x) { return x.key == key; });
+    if (w == windows_.end()) { if (windows_.size() >= 100) windows_.erase(std::min_element(windows_.begin(), windows_.end(), [](auto& a, auto& b) { return a.at < b.at; })); w = windows_.insert(windows_.end(), {key, now, now}); }
+    w->at = now; if (now - w->came > kForgotten) return done(1); if (dir != early_.dir && early_.who && w->came < early_.came && now - early_.at < kWish) return done(0);
+    e.came = early_.came = w->came; if (e.what != early_.what) early_ = std::move(e); else early_.who = who;
     early_.at = now_s(); more_.notify_one(); return done(early_.failed ? 1 : early_.done);
 }
 bool ChatEngine::wanted() const {
