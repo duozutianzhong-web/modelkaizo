@@ -72,6 +72,7 @@ GGUF形式のファイルを変換して使います。
 |---|---|
 | Qwen4(`qwen4exp`) | 実物の35B-A3Bで、llama.cppの結果と照合 |
 | GLM-5.3(`glm5-next`) | 同じ構造の小さな乱数モデルでllama.cppと照合しただけです。約109GBある実物のGLM-5.3-Flashは、まだ動かしていません |
+| Qwen3.5/3.6(`qwen35`、`qwen35moe`)、Qwen3-Next | 実物のQwen3.5-0.8Bと小さな乱数モデルで、llama.cppの結果と照合。大きいものは実物で動かしていません |
 | Llama、Mistral、Mixtral、Qwen2/3とそのMoE版、Gemma 1〜3、GLM-4、GLM-4 MoE、DeepSeek-V2/V3、Phi-3、OLMo 2、OLMoE、Granite、SmolLM3、InternLM2、Seed-OSS、Hunyuan、ERNIE 4.5 | 小さな乱数モデルでllama.cppと照合。一部は実物でも確認 |
 
 重みの形式は、IQ2_XXS、IQ2_XS、IQ2_S、IQ3_XXS、IQ3_S、IQ4_XS、IQ4_NL、Q2_K〜Q6_K、Q4_0、Q5_0、Q8_0、BF16、F16、F32を読めます。
@@ -142,7 +143,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | `gguf`、`pack` | GGUFの読み取りと変換 |
 | `weight_store`、`async_read`、`platform` | 重みの置き場所、SSDの読み込み、OSごとの処理 |
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |
-| `qwen4*`、`glm5`、`transformer`、`layers`、`open_model` | モデルごとの計算と共通部分 |
+| `qwen4*`、`glm5`、`transformer`、`delta_net`、`layers`、`open_model` | モデルごとの計算と共通部分 |
 | `block_memory`、`kv_store`、`recall` | 長い会話の記憶、入れ替え、記録からの検索 |
 | `decode`、`tokenizer` | 文章の生成と、文字とトークンの変換 |
 | `chat`、`chat_format`、`web_search`、`server`、`json` | 会話、ネット検索、画面とのやり取り |
@@ -157,7 +158,7 @@ ctest --test-dir build -C Release
 python engine/tests/tiny/run.py build/modelkaizo     # numpyとggufが必要
 ```
 
-1つ目は部品ごとのテストです。2つ目は、12種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。どちらも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
+1つ目は部品ごとのテストです。2つ目は、15種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。どちらも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
 
 ## ライセンス
 
