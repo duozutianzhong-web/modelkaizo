@@ -193,7 +193,7 @@ let chat="",busy=false,capacity=0,chats=[];
 const unkept="このブラウザは鍵を覚えておけない設定です。閉じる前に、「設定」で鍵を保存してください。",proper=s=>/^[0-9a-f]{64}$/.test(s||""),others=()=>(store.get("others")||"").split(" ").filter(proper);
 let secret=store.get("secret");if(!proper(secret)){secret=[...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,"0")).join("");store.set("secret",secret)}
 const api=(u,o={})=>fetch(u,{...o,headers:{...o.headers,"X-Secret":secret}});
-addEventListener("storage",e=>{if(e.key=="secret"&&proper(e.newValue)&&e.newValue!=secret)location.reload()});  // another window has taken another one
+addEventListener("storage",e=>{if(e.key=="secret"&&proper(e.newValue)&&e.newValue!=secret){for(const k of["sending","files","kept"])tab.set(k,"");location.reload()}});  // another window has taken another one
 function note(x,what,f){const n=$("note");n.hidden=!x;n.replaceChildren(el("span","",x),...(f?[button(what,f)]:[]),button("閉じる",()=>note("")))}
 // chosen: by hand, so the one of this PC does not take its place at the next start.
 async function change(to,chosen,say){if(to==secret)return note(say||"この鍵は、もう使っています。");const had=await api("/api/chats").then(r=>r.ok?r.json():[0],()=>[0]);store.set("others",[...others().filter(s=>s!=to&&s!=secret),...(had.length?[secret]:[])].join(" "));
