@@ -12,7 +12,7 @@ struct Stopped : std::runtime_error { using std::runtime_error::runtime_error; }
 
 struct Remote { std::string path; uint64_t size; std::string sha256; };  // sha256 empty: the hub does not say
 struct Source {
-    std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed;  // packed: size after conversion, estimated from above
+    std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed; int table = -1;  // packed: size of the model file, estimated from above; exact if the file is known here that is still needed next to it, the table
     uint64_t bytes() const { uint64_t n = 0; for (auto& f : files) n += f.size; return n; }
     std::string name() const;
 };
@@ -23,7 +23,8 @@ struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting, Ch
 using Tell = std::function<void(const Progress&)>;  // called about twice a second; may throw, which stops the work and leaves what can be continued
 
 uint64_t loaded_before(const Source& s, const std::string& folder);  // bytes an earlier attempt has left
-uint64_t space_needed(const Source& s, const std::string& folder);   // free space it takes from here to the converted model, about: fetch() knows it once it has seen the beginning of the files
+struct NoSpace : Stopped { using Stopped::Stopped; };
+uint64_t space_needed(const Source& s, const std::string& folder);   // free space it takes from here to the converted model. Where that is not known yet it is the least that it can be, and fetch() throws NoSpace once it has seen the beginning of the files, before it loads more
 // Returns the model. It is made while its files arrive, so there is never more on the disk than the model and a little of them. Goes on
 // with what an earlier attempt has left. If the server sends only whole files, they are loaded and then converted.
 std::string fetch(const Source& s, const std::string& folder, const Tell& tell, uint64_t piece = 32 << 20);  // piece: what is loaded at a time; up to five of them are in RAM

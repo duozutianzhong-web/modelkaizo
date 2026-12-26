@@ -68,22 +68,25 @@ std::string ask_folder(const Source& s) {
         std::error_code ec; fs::create_directories(fs_path(dir), ec); if (ec || !fs::is_directory(fs_path(dir))) { std::printf("  このフォルダは作れませんでした。\n"); dir = default_folder(); continue; }
         if (fs::exists(fs_path(dir) / fs_path(s.name() + ".mkp"))) return dir;
         const uint64_t need = space_needed(s, dir), room = fs::space(fs_path(dir), ec).available;
-        if (ec || room < need) { std::printf("  空きが足りません。作業中に%s必要ですが、いまの空きは%sです。\n  ファイルを整理するか、別のドライブのフォルダを入力してください。\n", size_text(need).c_str(), size_text(ec ? 0 : room).c_str()); continue; }
+        if (ec || room < need) { std::printf("  空きが足りません。あと%s必要ですが、いまの空きは%sです。\n  ファイルを整理するか、別のドライブのフォルダを入力してください。\n", size_text(need).c_str(), size_text(ec ? 0 : room).c_str()); continue; }
         if (need > uint64_t(5) << 30 && !takes_large_files(dir)) { std::printf("  ここには大きなファイルを置けません(書き込めないフォルダか、FAT32形式のドライブです)。\n"); continue; }
         std::printf("  空きは%sあります。\n", size_text(room).c_str()); return dir;
     }
 }
 
 std::string from_hub(const Source& s) {
-    const std::string dir = ask_folder(s), done = utf8(fs_path(dir) / fs_path(s.name() + ".mkp")); if (fs::exists(fs_path(done))) return done;
-    const uint64_t have = loaded_before(s, dir), rest = s.bytes() - have;
-    std::printf("\nこれからダウンロードするもの\n  モデル      %s\n  配布元      https://huggingface.co/%s\n  ライセンス  %s\n  大きさ      %s", s.name().c_str(), s.repo.c_str(), s.licence.empty() ? "記載なし(配布元のページを確かめてください)" : s.licence.c_str(), size_text(s.bytes()).c_str());
-    if (have) std::printf("(うち%sは届いています)", size_text(have).c_str());
-    std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    約%s使います\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(s.bytes()).c_str());
-    if (s.repo == kQwen4.repo) std::printf("  注意        研究用に、質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。\n              配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。\n");
-    std::printf("  届いた分から順に、使える形に変換して置きます。変換前のファイルのうち、いらないものは残しません。\n  途中で窓を閉じても、次は続きから始まります。\n");
-    if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
-    std::printf("\n"); const std::string m = fetch(s, dir, show); std::printf("\n"); return m;
+    for (;;) {
+        const std::string dir = ask_folder(s), done = utf8(fs_path(dir) / fs_path(s.name() + ".mkp")); if (fs::exists(fs_path(done))) return done;
+        const uint64_t have = loaded_before(s, dir), rest = s.bytes() - have;
+        std::printf("\nこれからダウンロードするもの\n  モデル      %s\n  配布元      https://huggingface.co/%s\n  ライセンス  %s\n  大きさ      %s", s.name().c_str(), s.repo.c_str(), s.licence.empty() ? "記載なし(配布元のページを確かめてください)" : s.licence.c_str(), size_text(s.bytes()).c_str());
+        if (have) std::printf("(うち%sは届いています)", size_text(have).c_str());
+        std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    約%s使います\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(s.bytes()).c_str());
+        if (s.repo == kQwen4.repo) std::printf("  注意        研究用に、質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。\n              配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。\n");
+        std::printf("  届いた分から順に、使える形に変換して置きます。変換前のファイルのうち、いらないものは残しません。\n  途中で窓を閉じても、次は続きから始まります。\n");
+        if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
+        std::printf("\n"); try { const std::string m = fetch(s, dir, show); std::printf("\n"); return m; }
+        catch (const NoSpace& e) { std::printf("\n\n%s\nファイルを整理するか、別のドライブのフォルダを選んでください。\n", e.what()); }  // nothing large has been loaded yet
+    }
 }
 std::string from_disk(const fs::path& path) {
     const std::string p = utf8(path); if (!fs::is_regular_file(path)) throw Stopped("ファイルが見つかりませんでした: " + p);
