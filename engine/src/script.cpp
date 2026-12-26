@@ -1,5 +1,6 @@
 #include "script.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -76,7 +77,7 @@ Script script_of_question(std::string_view s) {
     return latin && script_of(s) == Script::LATIN ? Script::LATIN : Script::NONE;
 }
 void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out) {
-    out.assign(k, 0); if (home == Script::NONE) return;
+    out.assign((size_t)std::max(k, 0), 0); if (home == Script::NONE) return;
     double sum[4] = {}; std::vector<Script> of(k);
     for (int i = 0; i < k; i++) { of[i] = script_of(tok.bytes(top[i].second)); sum[(int)of[i]] += std::exp(double(top[i].first) - top[0].first); }
     for (int i = 0; i < k; i++) out[i] = of[i] != home && of[i] != Script::NONE && sum[(int)of[i]] <= sum[(int)home];
