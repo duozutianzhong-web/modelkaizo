@@ -108,6 +108,7 @@ std::vector<std::string> gguf_parts(const std::vector<std::string>& paths) {
         if (std::sscanf(tail.c_str(), "-%5d-of-%5d.gguf%n", &no, &count, &end) != 2 || end != (int)kTail || no < 1 || no > count) { add(p); continue; }
         for (int k = 1; k <= count; k++) {
             char t[64]; std::snprintf(t, sizeof t, "-%05d-of-%05d.gguf", k, count); const std::string q = p.substr(0, p.size() - kTail) + t;
+            if (q != p && (int)paths.size() >= count && !std::filesystem::exists(fs_path(q))) continue;  // it was named itself, under another name
             if (!std::filesystem::exists(fs_path(q))) throw std::runtime_error("the model consists of " + std::to_string(count) + " files, and " + q + " is not there");
             add(q);
         }
