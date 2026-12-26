@@ -57,10 +57,13 @@ jobs:
           Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
           python engine/tests/notes.py build/modelkaizo.exe
       - name: install
+        if: ${{ !cancelled() }}
         run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
       - name: all in one folder
+        if: ${{ !cancelled() }}
         run: python engine/tests/places.py build/modelkaizo.exe
       - name: from 1.0.0 to this one
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern modelkaizo-windows.zip --dir old || gh run download 52007706199 --repo "$GITHUB_REPOSITORY" --name archives --dir old  # until it is published
