@@ -46,7 +46,7 @@ def at_home(folder): return {'XDG_CONFIG_HOME': folder, 'XDG_DATA_HOME': folder,
 class Server:  # me: the secret of the browser it plays
     def __init__(s, program, pack, folder, *a, threads=1, env={}):
         s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace')
-        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); s.env = {**os.environ, **at_home(s.profile.name), **env}; s.me = secrets.token_hex(32); s.chats = folder; s.start()
+        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), '--update', 'off', *a]; s.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); s.env = {**os.environ, **at_home(s.profile.name), **env}; s.me = secrets.token_hex(32); s.chats = folder; s.start()
     def start(s):
         s.p = subprocess.Popen(s.how, stdout=s.said, stderr=s.said, env=s.env)
         for _ in range(1500):
@@ -87,7 +87,7 @@ class Answer:
 
 # Which files there may be with the conversations, of a program that is at rest.
 ID, OWNER, START = '[0-9a-z-]{1,40}', '[0-9a-f]{32}', r'\.start-[0-9a-f]{16}/(state|memory\.(kv|rec))'
-CHATS = [rf'{OWNER}/{ID}/(chat\.json|tokens|state-\d+|memory\.(kv|rec)|files/{ID}(\.seen)?)', rf'{OWNER}/(\.rules|\.files/{ID}(\.seen)?|{START})', START, r'\.need\.json']
+CHATS = [rf'{OWNER}/{ID}/(chat\.json|tokens|state-\d+|memory\.(kv|rec)|files/{ID}(\.seen)?)', rf'{OWNER}/(\.rules|\.notes|\.notes-index/[^/]+|\.files/{ID}(\.seen)?|{START})', START, r'\.need\.json']
 
 def tree(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, _, files in os.walk(d) for x in files)
 def folders(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, dirs, _ in os.walk(d) for x in dirs)

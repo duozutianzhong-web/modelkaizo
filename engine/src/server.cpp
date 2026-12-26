@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <system_error>
@@ -12,6 +13,7 @@
 
 #include "places.h"
 #include "platform.h"
+#include "update.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -86,6 +88,17 @@ std::string error(const std::exception& e) {
     const std::string s = for_guests(e); if (s != e.what()) std::fprintf(stderr, "%s\n", e.what()); return Json::object({{"error", s}}).dump();
 }
 
+// Obsidian (notes.h): for the page on this PC only, and only for the person whose PC it is. False: no such address.
+bool of_notes(ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
+    const bool post = r.method == "POST"; const Json q = post ? Json::parse(r.body) : Json(); Notes& n = *chat.notes;
+    if (r.path == "/api/notes" && r.method == "GET") {
+        Json j = n.settings(), l = Json::array(); for (auto& v : Notes::vaults()) l.a.push_back(Json::object({{"name", v.name}, {"path", v.path}})); j.set("vaults", l); say(j);
+    } else if (r.path == "/api/notes" && post) { n.choose(q.str("path"), q.str("folder")); say(n.settings()); }
+    else if (r.path == "/api/notes/save" && post) say(n.save(q.str("title"), q.str("text")));
+    else return false;
+    return true;
+}
+
 void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel& tunnel, int port) {
     Request r; if (!receive(s, r)) return;
     // Other web sites open in the same browser must not be able to talk to the engine.
@@ -102,18 +115,24 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
     const bool post = r.method == "POST", get = r.method == "GET"; const std::string json = "application/json";
     const auto say = [&](const Json& j) { reply(w, 200, "application/json", j.dump()); };
     try {
-        if (get) if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : r.path == "/tunnel.js" ? &kTunnelJs : nullptr) return reply(w, 200, p == &kDocumentsJs || p == &kTunnelJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
+        if (get) if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : r.path == "/tunnel.js" ? &kTunnelJs : r.path == "/changes.json" ? &kChangesJson : nullptr) return reply(w, 200, p == &kDocumentsJs || p == &kTunnelJs ? "text/javascript; charset=utf-8" : p == &kChangesJson ? "application/json" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
         if (r.path.rfind("/api/", 0) != 0) return reply(w, 404, "text/plain", "not found");
         // Everything else belongs to somebody. The secret stays in memory, and only while it is needed.
         std::string& given = r.head["x-secret"]; const Secret none{}; const bool known = sealed ? !same(who.b, none.b, sizeof who.b) : read_secret(given, who); wipe(given.data(), given.size());
         if (!known) return reply(w, 401, "application/json", Json::object({{"error", "会話の鍵が届いていません。画面を読み込み直してください。"}}).dump());
         if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(w, 400, "text/plain", "JSON expected");
+        const std::string site = r.head["sec-fetch-site"]; const bool at_home = !outside && chat.notes && door.is_own(who) && (site.empty() || site == "same-origin");
         if (get && (r.path == "/api/load" || r.path.rfind("/api/load/", 0) == 0)) {  // with a number: only what is newer
             // What the model does is told to the person it does it for, and to the one whose PC it is.
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) return say(monitor.json(from));
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) j.set("vault", chat.notes->settings().str("vault")); if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
+        if (r.path.rfind("/api/notes", 0) == 0) {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            if (of_notes(chat, r, say)) return;
+        }
         // A code is worth a secret, or the conversations from before there were any.
         if (post && r.path == "/api/enter") {
             const auto e = door.enter(Json::parse(r.body).str("code"), outside);
@@ -149,7 +168,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(who, r.path.substr(11), Json::parse(r.body).str("title")); return say(Json::object()); }
         if (post && r.path == "/api/answer-now") { chat.hurry(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
         if (post && r.path == "/api/stop") { chat.stop(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
-        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(who, q); return follow(a ? a->id : q.str("chat"), a); }
+        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = [&] { const auto l = update::question(); return chat.ask(who, q); }(); return follow(a ? a->id : q.str("chat"), a); }
         reply(w, 404, "text/plain", "not found");
     } catch (const std::exception& e) { reply(w, code_of(e), "application/json", error(e)); }
 }
@@ -171,8 +190,9 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     if (!bound || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
     const std::string address = "http://127.0.0.1:" + std::to_string(port); const auto url = [&] { return address + (door.own() ? "/#code=" + door.code(Door::Own) : ""); };  // each is good for one browser
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
-    std::fflush(stdout); if (guided) open_browser(url());
+    std::fflush(stdout); if (guided && !update::page_is_open()) open_browser(url());
     std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
+    update::serving(port, [&chat] { return chat.idle(); });
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);

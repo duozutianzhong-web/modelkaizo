@@ -41,6 +41,30 @@ At equal error that is worth about .2 bit in gate and up; the rest must come fro
 
 Not compared side by side with today's kernels; by the numbers in RESEARCH.md it is not slower.
 
+**The layout** is written down in `engine/src/qmat.h` (R2, R3, R4) with the plain code that reads it in `qmat.cpp`; `put_ring()` writes it. Differences from the figures above, squared error [C, `ring.cpp`, trained tables, not yet rounded to 7 bits, exact scales; "tails": a mixture with kurtosis of about 4.8]:
+
+| | Gaussian, 2 / 3 / 4 bits | tails, 2 / 3 / 4 bits |
+|---|---|---|
+| 3 new bits + the 3 before, no ring (the plan) | - / .0233 / - | |
+| 2 bits from a word that is read on, the rest from planes, no ring | .0806 / .0229 / .0067 | .0852 / .0249 / .0082 |
+| the same in rings of 32 weights | .0821 / .0231 / .0068 | .0866 / .0251 / .0082 |
+| and window 63 - w = the opposite of window w (**taken**) | .0814 / .0225 / .0071 | .0857 / .0245 / .0086 |
+
+- A ring stands for itself: no state to carry, any block can be read or fed back alone. The mirrored table halves the lookups of AVX2.
+- Values are odd numbers from -127 to 127 (7 bits, so that AVX2 can add two products in 16 bits). Rounding a value by d adds about d^2 to the error.
+- Scales: 4 bits per 64 weights into 16 free sizes (a quarter octave apart reaches 13.5-fold), and a bfloat16 per row. With 2,048 inputs 2.08 / 3.08 / 4.08 bits per weight in all, with 512 inputs 2.13 / 3.13 / 4.13.
+- In a model file: vector `ring.tables` with 48 numbers per table (32 values, then 16 steps); `lut` of a matrix is the number of its table. Inputs are padded to 256 and rows to 16 as in the other kinds; padding has no weight in the search, padded rows have size 0.
+- The plane bits of the four inputs j share a byte. In a first version each j had bytes of its own: prototypes at 1 / 4 inputs, 2,048 wide, 4 threads, from L2, G products/s first -> now [M]: R3 AVX-512 211 -> 278 / 448 -> 470, AVX2 77 -> 90 / 158 -> 173; R4 177 -> 259 / 377 -> 458, 59 -> 90 / 135 -> 170. R2 has no planes: 319 / 525, 81 / 167.
+- The engine's kernels, 2,048 inputs wide, 4 threads of the cloud processor, out of RAM, G products/s at 1 / 4 / 60 inputs (GB/s of weights at 1) [M]:
+
+| | R2 | R3 | R4 | IQ3_XXS | Q4_K | Q6_K |
+|---|---|---|---|---|---|---|
+| AVX-512 | 242 / 515 / 704 (63) | 125 / 383 / 698 (48) | 105 / 330 / 700 (54) | 127 / 348 / 664 (49) | 103 / 324 / 666 (73) | 102 / 298 / 533 (84) |
+| AVX-VNNI | 84 / 182 / 387 (22) | 84 / 192 / 391 (32) | 76 / 189 / 390 (39) | 59 / 159 / 449 (23) | 86 / 261 / 425 (60) | 80 / 241 / 373 (65) |
+| AVX2 | 75 / 157 / 270 (19) | 77 / 169 / 273 (30) | 69 / 155 / 271 (35) | 53 / 142 / 322 (20) | 86 / 233 / 319 (60) | 79 / 201 / 286 (65) |
+
+With 256 bits the unpacking is the limit here, not the memory: a CPU with less memory per core gains more from the smaller weights than this one.
+
 **Candidates** [C, `cand.py`, `ssd.py`]. Own format with feedback .62, bits split for the fewest RAM bytes at EQUAL predicted distance:
 
 | | fixed / expert bits | fixed MB per pass | RAM MB per word | SSD MB per word | tok/s now | all pieces |
@@ -61,6 +85,18 @@ Not compared side by side with today's kernels; by the numbers in RESEARCH.md it
 ## Making it on the six machines [C]
 Download 70 GB in pieces (30 min at 40 MB/s, a sixth each: minutes, if the hub does not slow us down). Calibration: 512,000 words layer by layer, about 1 h on six. Search with 8-16 states and error feedback: well under 1 h. Disk: a layer (1.8 GB) at a time plus 9-12 GB of result. Together **an estimated 3-6 h of machine time**, after the encoder, two kernels per instruction set and the pack kind are written. Training or distillation on top: not without GPU.
 
+
+## Made from the original: first results
+`engine/make/run.sh FIRST LAST` makes all experts of these layers, gate and up in R3, down in R4. Output of whole experts against the original's, squared and relative, on 36,900 words of other documents than the 200,000 that the search has seen [M]:
+
+| layer | today | ours | mean / median of the ratios | experts farther than today's | MB of the layer, today / ours |
+|---|---|---|---|---|---|
+| 5 (first settings of the feedback) | .0423 | .0199 | .47 / .45 | 4 of 256 | 321 / 345 |
+| 20 | .0447 | .0280 | .63 / .63 | none | 350 / 345 |
+
+- So this mixture is nearer to the original, not smaller. With 3.1 bits (R3 in all parts) 24 experts of layers 5, 20 and 37 had .91 of today's error after 50,000 words, layer 20 alone 1.08.
+- Feedback must not trust the words seen too much: with a light hand on 14,000 words it made new text worse than no feedback. How much is now chosen for each expert on words held back.
+- Fixed matrices, R3 with feedback against without: .15 to .75, mostly about .5; all of them still far from today's 5.6 to 8.5 bits.
 
 ## Sources
 - Original: Qwen/Qwen4-35B-A3B on Hugging Face, 113.65 GB bf16, 41 GB of it the n-gram table; readable in ranges, about 40 MB/s, few connections.

@@ -1,6 +1,8 @@
 // Converts small random models. What must never happen: that a file is overwritten which is not a converted model, or that a good
 // model is lost because a new one fails.
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -11,7 +13,7 @@
 #include <sys/resource.h>
 #endif
 
-#include "pack.h"
+#include "weight_store.h"
 
 using namespace mk;
 namespace fs = std::filesystem;
@@ -55,6 +57,19 @@ int main() {
     put(in("changed.mkp"), whole.substr(0, whole.size() - 9)); refuses("a model cut off", "incomplete", [&] { verify_pack(in("changed.mkp")); });
     { std::string x = whole; std::fill(x.begin() + 24, x.begin() + 40, '\0'); put(in("changed.mkp"), x); check("a model without checksums", !verify_pack(in("changed.mkp"))); }
 
+    {   // The same model laid out by hand, as a maker of weights would, and written in another order by two writers
+        const Gguf g({a}); const PackPlan p = plan_model(g, [](const GTensor&) { return false; }); PackLayout l; l.dir = p.layout.dir; l.dir.mats.clear(); l.dir.vecs.clear(); l.dir.experts.clear(); l.dir.expert_bytes = 0; const PackDir& was = p.layout.dir;
+        std::map<uint64_t, std::string> order; for (auto& [n, m] : was.mats) order[m.off] = n;
+        for (auto& [n, v] : was.vecs) order[v.off] = n;
+        order[was.embed.off] = "";
+        for (auto& [off, n] : order) if (n.empty()) l.table(l.dir.embed, was.embed.type, was.embed.dim, was.embed.rows); else if (was.mats.count(n)) l.mat(n, was.mats.at(n)); else l.vec(n, was.vecs.at(n).n);
+        l.experts(0, 40, was.experts[0].part); l.settle(); check("the same places", l.size() == whole.size()); const std::string to = in("own.mkp"); const auto n = l.pieces.size();
+        auto some = [&](PackWriter& w, size_t from, size_t end) { for (size_t i = end; i-- > from;) w.write(&whole[l.pieces[i].off], l.pieces[i].bytes, l.pieces[i].off); };
+        { PackWriter w(to, l, 7); check("nothing yet", w.note().empty()); some(w, n / 2, n); w.keep("half"); } refuses("half a model", "not finished", [&] { File f; f.open(to + ".part"); read_pack_dir(f); }); check("the note", PackWriter::kept(to) == "half" && !fs::exists(fs_path(to)));
+        { PackWriter w(to, l, 7); check("goes on", w.note() == "half"); some(w, 0, n / 2); w.finish(); } check("the same model", bytes_of(to) == whole && !fs::exists(fs_path(to + ".part")));
+        { PackWriter w(to, l, 7); w.keep("half"); } { PackWriter w(to, l, 8); check("another source begins anew", w.note().empty()); } fs::remove(fs_path(to + ".part")); fs::remove(fs_path(to));
+    }
+
     // A run that fails: the old model stays and nothing else is left.
     auto kept = [&](const std::string& what) { check(what + ": the old model stays", bytes_of(out) == whole && !fs::exists(fs_path(part))); };
     {   // Many large matrices that all lie in the same place of the file. Sixteen rows are stored for the one that each has.
@@ -78,6 +93,26 @@ int main() {
         auto broken = [&](const std::string& what, const std::string& reason, const std::string& content) { put(in("x.gguf"), content); refuses(what, reason, [&] { write_pack({in("x.gguf")}, to, 2); }); };
         broken("cut", "not complete", A.substr(0, A.size() - 99)); broken("cut header", "within its header", A.substr(0, 200)); broken("empty", "is empty", ""); broken("not started", "not complete", std::string(9999, '\0')); broken("something else", "not a GGUF", "Hello, world");
         broken("reference", "Git LFS", "version https://git-lfs.github.com/spec/v1\noid sha256:0\n"); broken("web page", "web page", "<!DOCTYPE html>"); broken("model", "converted already", whole); check("the model stays", bytes_of(to) == last);
+    }
+
+    {   // A model in our own layouts, fixed matrices and experts, each with a table of its own.
+        std::mt19937 r(5); PackDir d; d.texts["architecture"] = "qwen3"; d.ints["layers"] = {1}; d.ints["expert_count"] = {4}; std::string file(4096, '\0');
+        auto put_in = [&](uint64_t n) { const uint64_t at = align_up(file.size(), kPage); file.resize(at + n); for (uint64_t i = at; i < file.size(); i++) file[i] = char(r()); return at; };
+        d.embed = {G_Q8_0, 256, 4, 0, 272}; d.embed.off = put_in(4 * 272);
+        std::vector<float> t(144); for (int i = 0; i < 144; i++) t[i] = i % 48 < 32 ? float(int(r() % 128) * 2 - 127) : 1 + i % 48 * .1f; const uint64_t tables = put_in(144 * 4); d.vecs["ring.tables"] = {tables, 144}; auto set = [&](std::string& f, int i, float v) { std::memcpy(&f[tables + i * 4], &v, 4); }; for (int i = 0; i < 144; i++) set(file, i, t[i]);
+        auto mat = [&](Fmt f, int lut, int rows, int nc, int pad) { PackMat m{}; m.fmt = f; m.lut = uint16_t(lut); m.pad = uint16_t(pad); m.rows = rows; m.nr = (int)align_up(rows, kRows); m.nc = nc; m.bytes = qmat_bytes(f, rows, nc); return m; };
+        for (int k = 0; k < 3; k++) { auto& m = d.mats["blk.0.m" + std::to_string(k)] = mat(Fmt(int(Fmt::R2) + k), 2 - k, 40, 512, 12); m.off = put_in(m.bytes); }
+        d.experts.resize(1); auto& E = d.experts[0]; uint64_t sz = 0; for (int p = 0; p < 3; p++) { E.part[p] = mat(Fmt(int(Fmt::R2) + p), p, p < 2 ? 64 : 256, p < 2 ? 256 : 512, 0); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64); } d.expert_bytes = d.expert_size(0); E.off = put_in(4 * d.expert_bytes);
+        file.resize(align_up(file.size(), kPage)); const std::string p = in("rings.mkp"); auto save = [&](std::string f, const PackDir& d) { const std::string b = pack_dir_bytes(d); const uint64_t h[4] = {f.size(), b.size(), 0, 0}; std::memcpy(&f[0], "MKPACK01", 8); std::memcpy(&f[8], h, sizeof h); put(p, f + b); }; save(file, d);
+        for (float compact : {0.f, .25f, 1.f}) {
+            WeightStore w(p, compact, 2); w.load(64 << 20, 1); auto same = [&](const QMat& m, const PackMat& f, uint64_t off) { return m.fmt == f.fmt && m.nr == f.nr && m.nc == f.nc && !std::memcmp(m.data, &file[off], f.bytes) && m.ring->value[3] == t[f.lut * 48 + 3] && m.ring->step[15] == t[f.lut * 48 + 47]; };
+            for (auto& [n, m] : d.mats) check("a fixed matrix in a ring layout", same(w.mat(n), m, m.off) && w.asked("ring.tables"));
+            int ids[4] = {0, 1, 2, 3}; w.acquire(0, ids, 4); w.send(); for (int x = 0; x < 4; x++) { const Expert& e = w.wait(0, x); const QMat* q[3] = {&e.gate, &e.up, &e.down}; for (int k = 0; k < 3; k++) check("an expert in a ring layout", same(*q[k], E.part[k], E.off + x * d.expert_size(0) + E.part[k].off)); } w.release(0, ids, 4);
+        }
+        auto wrong = [&](const std::string& what, const std::string& f, const PackDir& d) { save(f, d); refuses(what, "damaged model file", [&] { WeightStore w(p, 1, 1); }); };
+        for (float v : {2.f, 0.f, 1.5f, 129.f, -129.f, NAN}) { std::string f = file; set(f, 48 + 31, v); wrong("a table with the value " + std::to_string(v), f, d); }
+        for (float v : {-1.f, INFINITY, NAN}) { std::string f = file; set(f, 47, v); wrong("a table with the step " + std::to_string(v), f, d); }
+        PackDir x = d; x.mats["blk.0.m1"].lut = 3; wrong("a table that is not there", file, x); x = d; x.experts[0].part[2].lut = 3; wrong("a table of experts that is not there", file, x); x = d; x.vecs.erase("ring.tables"); wrong("no tables", file, x); x = d; x.vecs["ring.tables"].n = 143; wrong("part of a table", file, x);
     }
 
     refuses("wrong order", "not overwritten", [&] { write_pack({out}, a, 2); }); refuses("a missing file", "cannot open", [&] { write_pack({in("none")}, out, 2); });

@@ -12,23 +12,43 @@ struct Stopped : std::runtime_error { using std::runtime_error::runtime_error; }
 
 struct Remote { std::string path; uint64_t size; std::string sha256; };  // sha256 empty: the hub does not say
 struct Source {
-    std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed;  // packed: size after conversion, estimated from above
+    std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed; int table = -1;  // packed: size of the model file, estimated from above; exact if the file is known here that is still needed next to it, the table
     uint64_t bytes() const { uint64_t n = 0; for (auto& f : files) n += f.size; return n; }
     std::string name() const;
 };
 extern const Source kQwen4;
 std::vector<Source> look_up(std::string address);  // what a page or one file of it offers, smallest first; never empty
 
-struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting } step; uint64_t done, all; double rate; };  // Waiting: for the connection; Broken: a file was damaged and is loaded again
+struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting, Changed } step; uint64_t done, all; double rate; };  // Waiting: for the connection; Broken: a file was damaged and is loaded again; Changed: another one has taken its place, and all begins anew
 using Tell = std::function<void(const Progress&)>;  // called about twice a second; may throw, which stops the work and leaves what can be continued
 
 uint64_t loaded_before(const Source& s, const std::string& folder);  // bytes an earlier attempt has left
-uint64_t space_needed(const Source& s, const std::string& folder);   // free space it takes from here to the converted model
+struct NoSpace : Stopped { using Stopped::Stopped; };
+uint64_t space_needed(const Source& s, const std::string& folder);   // free space it takes from here to the converted model. Where that is not known yet it is the least that it can be, and fetch() throws NoSpace once it has seen the beginning of the files, before it loads more
+// Returns the model. It is made while its files arrive, so there is never more on the disk than the model and a little of them. Goes on
+// with what an earlier attempt has left. If the server sends only whole files, they are loaded and then converted.
+std::string fetch(const Source& s, const std::string& folder, const Tell& tell, uint64_t piece = 32 << 20);  // piece: what is loaded at a time; up to five of them are in RAM
 std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell);  // returns the files, all of them checked
 // Returns the model, which is written next to the files. ours: those that are not needed any more are removed.
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell);
 
+// A file on the web of which parts are read. What fails is tried again for some minutes.
+struct WebFile {
+    std::string url; uint64_t size = 0; std::string mark;  // size and mark (what the server calls this state of the file) are learnt from the first answer unless they are given
+    std::string beside = "";                                // a path: what is there already, from the beginning on, is not loaded
+    std::string store = "", store_tag = "";                // where the hub has sent us on to, so that it is not asked for every range
+    // way: a file for what arrives. tell: bytes so far, and whether the connection is lost at the moment; may throw
+    void read(void* dst, uint64_t n, uint64_t off, const std::string& way, const std::function<void(uint64_t, bool)>& tell = {});
+};
+struct WebChanged : Stopped { WebChanged(); };  // the file on the server is not the one that `mark` or `size` say
+struct WebWhole : Stopped { WebWhole(); };      // this server sends only whole files
+struct WebRange { size_t file; uint64_t from, n; };
+// Reads ranges over three connections and hands them over in their order; up to four are in RAM at once, and 32MB is a good size for one. tell as in fetch(), the bytes being those since the call
+void read_ranges(std::vector<WebFile>& files, const std::vector<WebRange>& ranges, const std::string& way, const std::function<void(const WebRange&, const std::vector<uint8_t>&)>& use, const std::function<void(Progress::Step, uint64_t, double)>& tell);
+
 std::vector<std::string> pieces(const std::string& path);   // all files of the same model: x-00001-of-00003.gguf and so on
+std::string in_folder(const std::string& folder, const Remote& f);  // where a file of the hub is put
+std::string url_of(const Source& s, const Remote& f);
 std::string packed_name(const std::string& path);           // of the model made from it
 bool takes_large_files(const std::string& folder);          // more than 4GB, which FAT32 does not
 uint64_t size_of(const std::string& path);                  // 0 if there is no such file

@@ -10,7 +10,7 @@ def whole(s, d):  # every folder of a conversation is one, and every file in it 
     return [there, set(known), files, lie] if there != set(known) or files != lie else []
 
 def remains(pack, d):  # what earlier versions, a stop, or a deleted conversation have left
-    with Server(program, pack, d, '--ctx', '4096', '--search', 'https://127.0.0.1:1/') as s:
+    with Server(program, pack, d, '--ctx', '8192', '--search', 'https://127.0.0.1:1/') as s:
         quiet(s); s.ask('POST', '/api/rules', {'text': 'kurz'}); f = text(s, 'eins zwei drei'); a = send(s, text='hallo', files=[f], search=True); b = send(s, text='noch eine', search=True); quiet(s); waits = text(s, 'wartet'); h = home(d)
         now = tree(d); check(not odd(now, CHATS) and not whole(s, d), 'a program that runs has only what belongs there', odd(now, CHATS) + whole(s, d)); starts = [x for x in now if x.endswith('/state')]; check(len(starts) == 2, 'one beginning for everybody and one with his rules', starts); s.end()
         mine = os.path.join(h, a.id); keep = {}
@@ -27,7 +27,7 @@ def remains(pack, d):  # what earlier versions, a stop, or a deleted conversatio
         r = send(s, b.id, 'weiter', search=True); check(r.done['read_tokens'] < r.done['total'] / 4 and [len(s.get('/api/chats/' + x)['messages']) for x in (a.id, b.id)] == [2, 4], 'the conversations go on', r.done); r = send(s, text='neu', files=[waits]); check(r.text, 'and a file that waited can still be sent')
         # Another program in the same folder removes nothing.
         put(os.path.join(h, '.rules.tmp')); put(os.path.join(h, '6-6', 'tokens'))
-        with Server(program, pack, d, '--ctx', '4096', '--search', 'off') as two: quiet(two); check(all(os.path.exists(os.path.join(h, x)) for x in ('.rules.tmp', '6-6/tokens')), 'a second program leaves the folder of the first one alone')
+        with Server(program, pack, d, '--ctx', '8192', '--search', 'off') as two: quiet(two); check(all(os.path.exists(os.path.join(h, x)) for x in ('.rules.tmp', '6-6/tokens')), 'a second program leaves the folder of the first one alone')
         s.end(); s.start(); quiet(s); check(not [x for x in ('.rules.tmp', '6-6') if os.path.exists(os.path.join(h, x))], 'a later start removes it')
         s.ask('POST', '/api/rules', {'text': ''}); quiet(s); check(not [x for x in os.listdir(h) if x.startswith('.start-')], 'without rules the beginning made for them goes', os.listdir(h))
         for c in s.get('/api/chats'): s.ask('DELETE', '/api/chats/' + c['id'])
@@ -35,7 +35,7 @@ def remains(pack, d):  # what earlier versions, a stop, or a deleted conversatio
 
 SEALED = 'import { tunnel } from %r; const [port, engine, secret] = process.argv.slice(1), plain = fetch; globalThis.fetch = (u, o) => plain(`http://127.0.0.1:${port}${u}`, o); console.log(await (await tunnel(engine, secret)("/api/place")).text())'
 def amounts(pack, d):  # what the page says of the disk, and its button
-    with Server(program, pack, d, '--ctx', '4096', '--search', 'https://127.0.0.1:1/') as s:
+    with Server(program, pack, d, '--ctx', '8192', '--search', 'https://127.0.0.1:1/') as s:
         quiet(s); guest = s.me; own = s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; size = lambda names: sum(os.stat(os.path.join(d, x)).st_blocks * 512 if hasattr(os, 'getuid') else os.path.getsize(os.path.join(d, x)) for x in names)
         long = send(s, text='lang ' * 5000); first = send(s, text='eins ' * 300, files=[text(s, 'x ' * 99)]); s.me = guest; other = send(s, text='zwei ' * 300); s.me = own; last = send(s, text='drei ' * 300); quiet(s); h = {x: next(os.path.join(d, a, x) for a in os.listdir(d) if os.path.exists(os.path.join(d, a, x))) for x in (long.id, first.id, other.id, last.id)}; [put(os.path.join(x, 'state-7'), os.urandom(40000)) for x in h.values()]  # so small a model reads so fast that it saves none by itself
         p = s.get('/api/place'); all = tree(d); again = [x for x in all if re.search(r'/(state-\d+|memory\.\w+|state)$|\.seen$', x)]
@@ -49,7 +49,7 @@ def amounts(pack, d):  # what the page says of the disk, and its button
 
 def beside(pack, d):  # the folder with the model, and the profile with the key
     os.makedirs(d); mine = os.path.join(d, 'model.mkp'); shutil.copyfile(pack, mine); part = 'Qwen4-35B-A3B-abliterated-UD-Q6_K.gguf'
-    go = {'old.mkp.part': 2}; stay = {'new.mkp.part': 0, 'film.mkv.part': 9999, 'size-test.txt': 9999, 'other.gguf.part': 9999, 'mine.gguf': 9999, 'size-test': 9999}
+    go = {'old.mkp.part': 2, 'lost.mkp.part': 400, 'lost.mkp.part.plan': 500, 'x.mkp.piece-5-0': 2, 'x.mkp.part.plan.new': 2}; stay = {'new.mkp.part': 0, 'on.mkp.part': 300, 'on.mkp.part.plan': 400, 'y.mkp.piece-5-0': 0, 'film.mkv.part': 9999, 'size-test.txt': 9999, 'other.gguf.part': 9999, 'mine.gguf': 9999, 'size-test': 9999}
     for n, h in {**go, **stay}.items(): put(os.path.join(d, n), hours=h)
     with Server(program, mine, os.path.join(d, 'chats')) as s:
         quiet(s); p = os.path.join(s.profile.name, 'modelkaizo'); check(set(os.listdir(d)) == {'model.mkp', 'chats', *stay}, 'of a folder with models only what is ours goes', os.listdir(d)); s.end()
@@ -59,7 +59,7 @@ def beside(pack, d):  # the folder with the model, and the profile with the key
 
 def killed(pack, d, eyes):  # stopped at any moment of anything; after the next start nothing half done is left, and whatever was answered is there
     rng = random.Random(seed)
-    with Server(program, pack, d, '--ctx', '4096', '--search', 'https://127.0.0.1:1/', '--vision', eyes) as s:
+    with Server(program, pack, d, '--ctx', '8192', '--search', 'https://127.0.0.1:1/', '--vision', eyes) as s:
         quiet(s); answered = {}; bad = []; done = [0]
         def work():
             try:

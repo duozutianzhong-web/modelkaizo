@@ -12,8 +12,11 @@ class Tokenizer;
 enum class Script { NONE, LATIN, JAPANESE, OTHER };  // NONE: digits, punctuation, spaces, parts of characters
 Script script_of(std::string_view token);
 Script script_of_question(std::string_view text);  // the one to stay in; NONE if that is not clear, or if another language or code is asked for
+// Whether a text is Japanese, if only by its Chinese characters, and asks for nothing in another language: then signs that Japanese
+// does not use are slips.
+bool only_japanese(std::string_view text);
 // Marks those of the k best candidates that leave the script `home` although going on in it is likelier, all such candidates taken
 // together. Names, code and translations are not affected: there the other script is what the model wants most.
-void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out);
+void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin = true);  // latin: letters are strange too
 
 }  // namespace mk

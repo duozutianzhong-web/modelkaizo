@@ -10,6 +10,6 @@
 namespace mk {
 void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int port, bool guided = false);  // returns only on error. guided: takes the next free port and opens the browser
 struct Page { const unsigned char* text; size_t size; };
-extern const Page kIndexHtml, kMonitorHtml, kDocumentsJs, kTunnelJs;  // web/*, embedded at build time
-extern const char* const kVersion;           // the commit it was built from, or empty
+extern const Page kIndexHtml, kMonitorHtml, kDocumentsJs, kTunnelJs, kChangesJson;  // web/*, embedded at build time
+extern const char* const kVersion;           // the release or the commit it was built from, or empty; see update::version()
 }  // namespace mk

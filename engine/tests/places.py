@@ -3,16 +3,16 @@
 import hashlib, http.server, random, shutil, sys, urllib.parse
 from tools import *
 program = os.path.abspath(sys.argv[1]); seed = int(sys.argv[2]) if len(sys.argv) > 2 else time.time_ns() % 100000; check = Checks(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; store = {}
-KEYS = r'(\.config/)?modelkaizo/(secret|part-[0-9a-f]{16})'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/tiny\.(gguf|gguf\.part|mkp\.part)', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
+KEYS = r'(\.config/)?modelkaizo/(secret|part-[0-9a-f]{16})'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/tiny\.(gguf|gguf\.part|mkp\.part|mkp\.part\.plan(\.new)?|mkp\.piece-\d+-\d*)', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
 
-class Hub(http.server.BaseHTTPRequestHandler):  # it has one model and takes its time
+class Hub(http.server.BaseHTTPRequestHandler):  # it has one model and takes its time. Files in /whole are only sent as a whole
     def log_message(s, *_): pass
     def do_GET(s):
-        path = urllib.parse.unquote(s.path.split('?')[0]); body = store['tiny.gguf']; first = int((s.headers.get('Range') or 'bytes=0-').split('=')[1].split('-')[0]) if 'resolve' in path else 0
+        path = urllib.parse.unquote(s.path.split('?')[0]); body = store['tiny.gguf']; r = re.fullmatch(r'bytes=(\d+)-(\d*)', s.headers.get('Range') or '') if 'resolve' in path else None; first = int(r[1]) if r else 0; r = r if first or '/whole/' not in path else None; end = min(len(body), int(r[2] or len(body)) + 1) if r else len(body)
         if 'resolve' not in path: body = json.dumps({'sha': 'c0ffee', 'gated': False, 'cardData': {'license': 'mit'}, 'gguf': {'architecture': 'llama'}, 'siblings': [{'rfilename': 'tiny.gguf', 'size': len(body), 'lfs': {'sha256': hashlib.sha256(body).hexdigest()}}]}).encode()
-        s.send_response(206 if first else 200); s.send_header('Content-Length', len(body) - first); first and s.send_header('Content-Range', f'bytes {first}-{len(body) - 1}/{len(body)}'); s.end_headers()
+        s.send_response(206 if r else 200); s.send_header('Content-Length', (end if 'resolve' in path else len(body)) - first); r and s.send_header('Content-Range', f'bytes {first}-{end - 1}/{len(body)}'); s.end_headers()
         try:
-            for i in range(first, len(body), len(body) // 20 + 1): s.wfile.write(body[i:min(len(body), i + len(body) // 20 + 1)]); time.sleep(0.08 * ('resolve' in path))
+            for i in range(first, end if 'resolve' in path else len(body), len(body) // 20 + 1): s.wfile.write(body[i:min(end, len(body), i + len(body) // 20 + 1) if 'resolve' in path else len(body)]); time.sleep(0.08 * ('resolve' in path))
         except OSError: pass
 
 class Outside:  # where a program could leave something: fresh folders for a home, for temporary files and to start in
@@ -23,7 +23,7 @@ class Outside:  # where a program could leave something: fresh folders for a hom
 
 class Started(Server):  # by a double click, by somebody who answers what he is asked
     def __init__(s, out, folder, answers, chats=None, me=None, how=('start',), env={}, wait=True):
-        s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace'); s.how = [os.path.join(folder, NAME), *how, '--port', str(s.port), '--ram', '1', '--ctx', '4096', '--threads', '1', '--search', 'https://127.0.0.1:1/']
+        s.port = free_port(); s.said = tempfile.TemporaryFile('w+', encoding='utf-8', errors='replace'); s.how = [os.path.join(folder, NAME), *how, '--port', str(s.port), '--ram', '1', '--ctx', '4096', '--threads', '1', '--search', 'https://127.0.0.1:1/', '--update', 'off']
         s.env = out.env(**env); s.cwd = out.here; s.answers = answers; s.me = me or secrets.token_hex(32); s.chats = chats or os.path.join(folder, 'chats'); s.start() if wait else s.launch()
     def launch(s):
         s.p = subprocess.Popen(s.how, stdin=subprocess.PIPE, stdout=s.said, stderr=s.said, env=s.env, cwd=s.cwd)
@@ -41,11 +41,22 @@ class Started(Server):  # by a double click, by somebody who answers what he is 
 def unpacked(at, start=True):  # the program, in a folder of its own
     os.makedirs(at); shutil.copy(program, os.path.join(at, NAME)); start and put(os.path.join(at, 'start.sh')); return at
 
-def one_folder(d):  # from nothing to a chat, stopped again and again on the way, and then everything one can do
-    rng = random.Random(seed); out = Outside(os.path.join(d, 'out')); at = unpacked(os.path.join(d, 'my 日本 folder')); wrong = []; n = 0
+def one_folder(d, repo='some'):  # from nothing to a chat, stopped again and again on the way, and then everything one can do
+    rng = random.Random(seed); out = Outside(os.path.join(d, 'out')); at = unpacked(os.path.join(d, 'my 日本 folder')); wrong = []; n = 0; models = os.path.join(at, 'models')
     while not os.path.exists(os.path.join(at, 'settings.txt')) and n < 60:  # which is written when the model has proved to work
-        n += 1; s = Started(out, at, ['2', hub + '/some/tiny', '', 'y'] if not os.path.exists(os.path.join(at, 'models', 'tiny.mkp')) else ['1'], wait=False); time.sleep(rng.uniform(0.05, 0.6 + n * 0.1)); s.end(); s.said.close(); part = os.path.join(at, 'models', 'tiny.gguf.part'); size = lambda: os.path.getsize(part) if os.path.exists(part) else 0; x = size(); time.sleep(0.2); wrong += odd(tree(at), OURS + LOADING) + out.left() + ['it goes on'] * (size() != x)
-    check(not wrong and n > 2, f'a first start that is stopped {n} times leaves only what the next one goes on with (seed {seed})', wrong)
+        n += 1; s = Started(out, at, ['2', f'{hub}/{repo}/tiny', '', 'y'] if not os.path.exists(os.path.join(at, 'models', 'tiny.mkp')) else ['1'], wait=False); time.sleep(rng.uniform(0.05, 0.6 + n * 0.1)); s.end(); s.said.close(); size = lambda: sum(os.path.getsize(os.path.join(models, x)) for x in os.listdir(models)) if os.path.exists(models) else 0; x = size(); time.sleep(0.2); wrong += odd(tree(at), OURS + LOADING) + out.left() + ['it goes on'] * (size() != x)
+    check(not wrong and n > 2, f'a first start that is stopped {n} times leaves only what the next one goes on with ({repo}, seed {seed})', wrong)
+    if repo == 'whole': return
+    old, late = ([f'{x}.{e}' for e in ('gguf', 'gguf.part', 'mkp.part', 'mkp.part.plan', 'mkp.piece-7-0')] for x in ('old', 'late')); [put(os.path.join(models, x), hours=400 * (x in old)) for x in old + late]  # downloads nobody went on with
+    lost = json.dumps([{'folder': models, 'model': x + '.mkp', 'files': [x + '.gguf', '../../letter.txt']} for x in ('old', 'late')]); put(os.path.join(at, 'downloads.json'), lost.encode()); put(os.path.join(models, 'mine.gguf.part'), hours=9999)
+    if not windows:
+        with Started(out, at, []) as s:
+            s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; quiet(s); now = lambda: {x for x in os.listdir(models) if x != 'tiny.mkp'}
+            for _ in range(200):
+                if not now() & set(old): break
+                time.sleep(0.05)
+            check(now() == {*late, 'mine.gguf.part'}, 'a download that was given up goes after two weeks', now()); p = s.get('/api/place'); s.ask('POST', '/api/place', {}); check(p['again'] > 0 and now() == {'mine.gguf.part'} and not os.path.exists(os.path.join(at, 'downloads.json')), 'with the button at once, but nothing that is not ours', [p, now()])
+    [os.remove(os.path.join(a, x)) for a in (models, at) for x in os.listdir(a) if re.match(r'(old|late|mine)\.|downloads', x)]
     if windows: out = Outside(os.path.join(d, 'out2'))  # from here on without the start that opens a browser: that one writes a lot into its home
     how = ('serve', os.path.join(at, 'models', 'tiny.mkp')) if windows else ('start',)
     with Started(out, at, [], how=how) as s:
@@ -85,5 +96,5 @@ def elsewhere(d):  # which folder it is
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     store['pack'] = make(program, d, 'tiny', 'llama'); store['tiny.gguf'] = open(os.path.join(d, 'tiny.gguf'), 'rb').read(); web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); threading.Thread(target=web.serve_forever, daemon=True).start(); hub = f'http://127.0.0.1:{web.server_port}'
-    check.attempt('one folder', lambda: one_folder(os.path.join(d, 'a'))); (windows or os.geteuid() == 0) or check.attempt('writable', lambda: writable(os.path.join(d, 'c'))); check.attempt('elsewhere', lambda: elsewhere(os.path.join(d, 'b')))
+    check.attempt('one folder', lambda: one_folder(os.path.join(d, 'a'))); check.attempt('whole files', lambda: one_folder(os.path.join(d, 'e'), 'whole')); (windows or os.geteuid() == 0) or check.attempt('writable', lambda: writable(os.path.join(d, 'c'))); check.attempt('elsewhere', lambda: elsewhere(os.path.join(d, 'b')))
 sys.exit(check.bad != 0)

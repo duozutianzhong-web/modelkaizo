@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <system_error>
 
@@ -50,13 +51,7 @@ bool there(const fs::path& p) { std::error_code ec; return fs::exists(p, ec); }
 std::string text_of(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
 void write_whole(const std::string& path, const std::string& text) { { File f; f.create(path + ".tmp"); f.write_at(text.data(), text.size(), 0); f.sync(); } replace_file(path + ".tmp", path); }
 bool has_start(const fs::path& p) { return there(p / "start.sh") || there(p / "start.bat"); }
-fs::path beside() {
-#ifdef _WIN32
-    std::wstring w(32768, 0); w.resize(GetModuleFileNameW(nullptr, w.data(), DWORD(w.size()))); return fs::path(w).parent_path();
-#else
-    std::error_code ec; return fs::read_symlink("/proc/self/exe", ec).parent_path();
-#endif
-}
+fs::path beside() { return fs_path(program_file()).parent_path(); }
 fs::path program() {  // the folder it was unpacked into, or built in
     const fs::path p = beside(); fs::path q = p; if (q.filename() == "Release") q = q.parent_path(); if (q.filename() == "build") q = q.parent_path(); return has_start(q) ? q : p;
 }
@@ -91,6 +86,17 @@ std::pair<std::string, std::string> setting(std::string line, const fs::path& at
 }
 bool held = false;
 std::string downloads() { return data().folder + "/downloads.json"; }
+bool of_making(const std::string& n, const std::string& model) {  // see fetch.cpp
+    if (!n.starts_with(model)) return false;
+    const std::string r = n.substr(model.size()); return r == ".part" || r == ".part.plan" || r == ".part.plan.new" || r.starts_with(".piece-");
+}
+bool of_making(const std::string& n) { const size_t e = n.rfind(".mkp."); return e != std::string::npos && of_making(n, n.substr(0, e + 4)); }
+std::vector<fs::path> loaded(const Json& j, const std::string& needed) {  // what there is of a download
+    std::vector<fs::path> r; const fs::path at = fs_path(j.str("folder"));
+    if (const Json* f = j.find("files")) for (auto& x : f->a) if (x.s != needed && x.s.find_first_of("/\\") == std::string::npos && x.s.ends_with(".gguf")) for (auto& p : {at / fs_path(x.s), at / fs_path(x.s + ".part")}) if (there(p)) r.push_back(p);
+    for (auto& e : list(at)) if (!e.folder && of_making(e.name, j.str("model"))) r.push_back(e.path);
+    return r;
+}
 Json unfinished() { try { const Json j = Json::parse(text_of(fs_path(downloads()))); if (j.type == Json::Array) return j; } catch (const std::exception&) {} return Json::array(); }
 }  // namespace
 
@@ -144,14 +150,13 @@ void clean_data(bool all_of_them) try {
     if (Json all = unfinished(), left = Json::array(); !all.a.empty()) {
         for (auto& j : all.a) {
             const fs::path at = fs_path(j.str("folder")), model = at / fs_path(j.str("model")); if (!there(at)) { left.a.push_back(j); continue; }  // a drive that is not connected now
-            const Json* f = j.find("files"); std::vector<std::string> names; if (f) for (auto& x : f->a) if (x.s.find_first_of("/\\") == std::string::npos && x.s.ends_with(".gguf")) names.push_back(x.s);
             std::string needed; const bool made = there(model); if (made) try { File p; p.open(utf8(model)); needed = read_pack_dir(p).ngram_file; } catch (const std::exception&) { left.a.push_back(j); continue; }
-            bool some = false, late = false; std::vector<fs::path> files; for (auto& n : names) for (auto& p : {at / fs_path(n), at / fs_path(n + ".part")}) if (there(p) && n != needed) { files.push_back(p); some = true; late |= !all_of_them && !older(p, kLoading); }
-            if (some && !made && late) { left.a.push_back(j); continue; }
+            const auto files = loaded(j, needed); if (!made && !all_of_them && std::any_of(files.begin(), files.end(), [](auto& p) { return !older(p, kLoading); })) { left.a.push_back(j); continue; }
             for (auto& p : files) { drop(p); if (there(p)) { left.a.push_back(j); break; } }
         }
         if (left.a.empty()) drop(fs_path(downloads())); else if (left.a.size() != all.a.size()) write_whole(downloads(), left.dump());
     }
+    if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && of_making(e.name)) drop(e.path);
     for (const char* n : {"temp", "models"}) drop(d / n);  // if empty
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 
@@ -160,13 +165,15 @@ Taken taken(const std::string& folder, const std::string& owner, const std::stri
     const auto files = [&](const fs::path& p) { for (auto& f : list(p)) (f.name.ends_with(".seen") ? t.again : t.chats) += size(f); };
     const auto person = [&](const fs::path& p) {
         for (auto& e : list(p)) {
-            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
+            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files" || e.name == ".notes-index") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
             else for (auto& x : list(e.path)) { if (x.folder) files(x.path); else (start || x.name.starts_with("state") || x.name.starts_with("memory.") ? t.again : t.chats) += size(x); }
         }
     };
     if (!owner.empty()) { person(fs_path(folder) / owner); return t; }
     person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path);
-    for (auto& e : list(fs_path(models()))) if (e.name.ends_with(".mkp") || e.name.ends_with(".gguf")) t.models += size(e); else if (e.name.ends_with(".part")) t.again += size(e);
+    std::set<fs::path> half; if (held) { const Json all = unfinished(); for (auto& j : all.a) for (auto& p : loaded(j, "")) half.insert(p); }
+    for (auto& e : list(fs_path(models()))) if (of_making(e.name)) half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".gguf"))) t.models += size(e);
+    for (auto& p : half) t.again += disk_bytes(utf8(p));
     if (const fs::path m = fs::absolute(fs_path(model)); !within(m, fs_path(models()))) { t.models += disk_bytes(utf8(m)); try { File f; f.open(utf8(m)); if (const std::string n = read_pack_dir(f).ngram_file; !n.empty()) t.models += disk_bytes(utf8(m.parent_path() / fs_path(n))); } catch (const std::exception&) {} }
     for (auto& e : list(beside() / "updates")) t.updates += size(e);
     return t;
@@ -236,7 +243,10 @@ void clean_chats(const std::string& folder, Bin& bin, bool alone, const std::str
 void clean_models(const std::string& folder) {
     for (auto& e : list(fs_path(folder))) if (!e.folder) {
         std::string n = e.name; std::error_code ec; const uint64_t size = fs::file_size(e.path, ec); if (ec) continue;
-        if (n.ends_with(".mkp.part") && older(e.path, kWriting)) drop(e.path);
+        if (of_making(n)) {  // with a plan it can go on
+            const std::string model = utf8(e.path.parent_path() / fs_path(n.substr(0, n.rfind(".mkp.") + 4))); const fs::path part = fs_path(model + ".part"), plan = fs_path(model + ".part.plan"); const auto old = [](const fs::path& p) { return !there(p) || older(p, kLoading); };
+            if ((e.path == part || e.path == plan) && there(plan) && !there(fs_path(model)) ? old(part) && old(plan) : older(e.path, kWriting)) drop(e.path);
+        }
         else if (n == "size-test" && (!size || size == uint64_t(5) << 30)) drop(e.path);  // versions before this one found out with it whether large files can lie here
         else if (cut(n, ".part") && older(e.path, kLoading) && std::any_of(kQwen4.files.begin(), kQwen4.files.end(), [&](auto& f) { return f.path.ends_with("/" + n); })) drop(e.path);
     }

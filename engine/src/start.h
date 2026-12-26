@@ -9,4 +9,5 @@ namespace mk {
 std::string model_to_start(std::map<std::string, std::string>& options);
 std::string chats_to_open(const std::string& model, const std::map<std::string, std::string>& options);  // the folder with the conversations
 void remember(const std::string& model, const std::string& chats);  // for the next start, once the model has proved to work. chats: empty if they lie where they are looked for anyway
+std::string chat_at(const std::string& url);   // what a chat that runs there on this PC says about itself, or nothing
 }  // namespace mk

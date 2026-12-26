@@ -6,12 +6,13 @@
 //   downloads.json                   which files belong to a download that is not finished, and where    until none is left
 //   temp/                            what `bench` measures with                     until it ends, or a day
 //   models/ X.mkp                    a model                                        stays
-//           X.mkp.part               its conversion                                 until it ends. One that was stopped cannot be continued
-//           X.gguf, X.gguf.part      what is downloaded for it                      until it is converted; two weeks after its last byte if nobody goes on
+//           X.mkp.part, X.mkp.part.plan   the same while its files arrive, see fetch.cpp    until it is complete; two weeks after its last byte if nobody goes on
+//           X.mkp.piece-N, X.gguf, X.gguf.part   what has arrived for it            until it is in the model; as above
+//           X.mkp.part without a plan     made from files of the user               until it is complete. One that was stopped cannot be continued
 //           vision.gguf              the encoder for pictures, if the user put it there    stays
 //   chats/  OWNER/ID/                a conversation: chat.json (its text), tokens, files/, and what only saves time: state-N, memory.*, files/N.seen
 //                                                                                   until it is deleted; without chat.json it is what a deletion has left
-//           OWNER/.rules, .notes     what he wants the model to keep to; his choice for Obsidian    stays
+//           OWNER/.rules, .notes, .notes-index/   what he wants the model to keep to; his choice for Obsidian, and what finds his notes    stays
 //           OWNER/.files/            files that no question has taken along yet     two days
 //           .start-N/, OWNER/.start-N/   what conversations begin with, read already    as long as this version uses it on this day
 //           .need.json               when this model is to search                   stays; another model writes its own
@@ -19,7 +20,7 @@
 //           .gone/                   what is being deleted                          at once
 //           OWNER/.new-ID, .old-ID   a conversation while it is encrypted           see ChatEngine::settle()
 //   NAME.tmp                         NAME while it is written                       until it is complete and takes the place of NAME
-// Elsewhere: updates (update.h), and the key and what belongs to it in the user's profile (door.h).
+// Elsewhere: updates/ next to the program (update.h), and the key and what belongs to it in the user's profile (door.h).
 #pragma once
 #include <chrono>
 #include <filesystem>

@@ -17,7 +17,7 @@ if [ ! -x $program ]; then
     from=https://github.com/duozutianzhong-web/modelkaizo/releases/latest/download/modelkaizo-linux.tar.gz
     printf '本体の modelkaizo がこのフォルダにありません。次の場所から数MBをダウンロードします。\n  %s\nよろしいですか? はい → y、いいえ → n を入力してEnter: ' "$from"
     read -r answer || answer=; case $answer in y|Y|ｙ|yes|はい) ;; *) finish 'やめました。' ;; esac
-    { if command -v curl > /dev/null; then curl --proto =https -fL -o $part "$from"; else wget -O $part "$from"; fi &&
+    { if command -v curl > /dev/null; then curl --proto =https -fL -o $part "$from"; else wget --no-hsts -O $part "$from"; fi &&
       tar -xzf $part --strip-components=1 modelkaizo/modelkaizo && rm $part; } || { rm -f $part; finish 'ダウンロードできませんでした。インターネットのつながりを確かめて、もう一度試してください。'; }
 fi
 rm -f $part; trap - HUP INT TERM

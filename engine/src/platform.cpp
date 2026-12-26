@@ -21,9 +21,10 @@
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
-#include <sys/prctl.h>
+#include <spawn.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sched.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -31,6 +32,7 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 namespace mk {
@@ -142,10 +144,10 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
-void replace_file(const std::string& from, const std::string& to) {
+void replace_file(const std::string& from, const std::string& to, int patience) {
     // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
     for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); i++) {
-        if (const DWORD e = GetLastError(); i == 100 || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
+        if (const DWORD e = GetLastError(); i >= patience || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
         Sleep(20);
     }
 }
@@ -231,7 +233,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
 }
 void File::resize(uint64_t n) { if (ftruncate(fd_, (off_t)n)) fail("write", path_); }
 void File::sync() { if (fsync(fd_)) fail("write", path_); }
-void replace_file(const std::string& from, const std::string& to) {
+void replace_file(const std::string& from, const std::string& to, int) {
     if (std::rename(from.c_str(), to.c_str())) fail("cannot replace", to);
     const std::string dir = fs_path(to).parent_path().string();
     if (const int fd = ::open(dir.empty() ? "." : dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); fd >= 0) { fsync(fd); ::close(fd); }  // the names are kept in the directory
@@ -307,6 +309,7 @@ Claim::Claim(const std::string& folder) {  // a name that the system keeps, and 
     std::error_code ec; auto p = std::filesystem::canonical(fs_path(folder), ec); if (ec) p = std::filesystem::absolute(fs_path(folder), ec);
     const std::wstring name = L"Global\\modelkaizo " + std::to_wstring(std::hash<std::wstring>()(p.wstring())); handle_ = CreateMutexW(nullptr, FALSE, name.c_str()); const DWORD e = GetLastError();
     mine_ = handle_ ? e != ERROR_ALREADY_EXISTS : e != ERROR_ACCESS_DENIED; if (handle_ && !mine_) { CloseHandle(handle_); handle_ = nullptr; }  // denied: somebody else's
+    if (mine_) if (const HANDLE h = CreateFileW((p / L"running").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); h != INVALID_HANDLE_VALUE) CloseHandle(h); else mine_ = GetLastError() != ERROR_SHARING_VIOLATION;  // versions before 1.1 held such a file open instead
 }
 Claim::~Claim() { if (handle_) CloseHandle(handle_); }
 #else
@@ -322,9 +325,14 @@ Claim::~Claim() { if (const int f = int(reinterpret_cast<intptr_t>(handle_)); f 
 #endif
 
 #ifdef _WIN32
+// What is put in there does not outlive this program.
+static HANDLE until_the_end(DWORD more = 0) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | more;
+    const HANDLE j = CreateJobObjectW(nullptr, nullptr); SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); return j;
+}
 int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel) {
     wchar_t dir[MAX_PATH]; const UINT n = GetSystemDirectoryW(dir, MAX_PATH); if (!n || n >= MAX_PATH) return -1;
-    const std::wstring file = std::wstring(dir, n) + L"\\" + widen(args.at(0)).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
+    const std::wstring file = args.at(0).find_first_of("/\\") != std::string::npos ? std::wstring(widen(args[0]).c_str()) : std::wstring(dir, n) + L"\\" + widen(args[0]).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
     for (size_t i = 1; i < args.size(); i++) line += L" \"" + std::wstring(widen(args[i]).c_str()) + L"\"";  // only plain words are passed this way
     HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{}; SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
     if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
@@ -336,7 +344,7 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
     CloseHandle(in[0]); CloseHandle(out[1]); if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
     // The program must not outlive this one, whichever way that ends.
-    static const HANDLE job = [] { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; HANDLE j = CreateJobObjectW(nullptr, nullptr); SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); return j; }();
+    static const HANDLE job = until_the_end();
     AssignProcessToJobObject(job, p.hProcess);
     // Both directions at once: the program may write before it has read everything.
     std::thread sender([&] { for (size_t i = 0; i < input.size();) { DWORD w = 0; if (!WriteFile(in[1], input.data() + i, (DWORD)(input.size() - i), &w, nullptr) || !w) break; i += w; } CloseHandle(in[1]); }); char b[16384];
@@ -372,6 +380,48 @@ int run_program(const std::vector<std::string>& args, const std::string& input, 
     ::close(out[0]); int st = 0; while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     return WIFEXITED(st) ? (WEXITSTATUS(st) == 127 ? -1 : WEXITSTATUS(st)) : 1;
 }
+#endif
+
+#ifdef _WIN32
+static std::wstring quoted(const std::string& s) {  // so that the program finds the same argument again
+    std::wstring r = L"\""; size_t back = 0;
+    for (const wchar_t c : std::wstring(widen(s).c_str())) { if (c == L'\\') { back++; continue; } r.append(c == L'"' ? 2 * back + 1 : back, L'\\'); r += c; back = 0; }
+    return r.append(2 * back, L'\\') + L"\"";
+}
+Child::Child(const std::string& file, const std::vector<std::string>& args) {
+    std::wstring line = quoted(file); for (auto& a : args) line += L" " + quoted(a);
+    STARTUPINFOW s{}; s.cb = sizeof s; PROCESS_INFORMATION p{};
+    if (!CreateProcessW(widen(file).c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &s, &p)) fail("cannot start", file);
+    static const HANDLE job = until_the_end(JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK);  // but not the browser, which it may start
+    AssignProcessToJobObject(job, p.hProcess); ResumeThread(p.hThread); CloseHandle(p.hThread); h_ = p.hProcess;
+}
+bool Child::ended(int& code, double seconds) {
+    if (WaitForSingleObject(h_, seconds > 1e6 ? INFINITE : (DWORD)(seconds * 1000)) != WAIT_OBJECT_0) return false;
+    DWORD c = 1; GetExitCodeProcess(h_, &c); code = (int)c; return true;
+}
+void Child::stop() { if (!h_) return; TerminateProcess(h_, 1); WaitForSingleObject(h_, INFINITE); CloseHandle(h_); h_ = nullptr; }
+std::string program_file() {
+    static const std::string is = [] { std::wstring w(32768, 0); w.resize(GetModuleFileNameW(nullptr, w.data(), (DWORD)w.size())); return narrow(w); }(); return is;
+}
+std::string this_process() { return std::to_string(GetCurrentProcessId()); }
+void end_with(const std::string&) {}  // the other one has seen to it
+#else
+Child::Child(const std::string& file, const std::vector<std::string>& args) {
+    std::vector<char*> v{const_cast<char*>(file.c_str())}; for (auto& a : args) v.push_back(const_cast<char*>(a.c_str())); v.push_back(nullptr);
+    if ((errno = ::posix_spawn(&pid_, file.c_str(), nullptr, nullptr, v.data(), environ))) { pid_ = -1; fail("cannot start", file); }
+}
+bool Child::ended(int& code, double seconds) {
+    for (const double until = now_s() + seconds;;) {
+        int st = 0; const pid_t p = ::waitpid(pid_, &st, seconds > 1e6 ? 0 : WNOHANG); if (p < 0 && errno == EINTR) continue;
+        if (p) { pid_ = -1; code = p < 0 ? 1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); return true; }
+        if (now_s() >= until) return false;
+        ::usleep(20000);
+    }
+}
+void Child::stop() { if (pid_ < 0) return; ::kill(pid_, SIGKILL); int code; ended(code); }
+std::string program_file() { static const std::string is = std::filesystem::read_symlink("/proc/self/exe").string(); return is; }
+std::string this_process() { return std::to_string(::getpid()); }
+void end_with(const std::string& process) { ::prctl(PR_SET_PDEATHSIG, SIGKILL); if (std::to_string(::getppid()) != process) std::_Exit(1); }  // it has ended before
 #endif
 
 double now_s() {
