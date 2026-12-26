@@ -28,6 +28,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -83,6 +84,14 @@ void File::open_rw(const std::string& path, bool direct) {
     if (direct) h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, true);
     if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, false); }
     if (!h_) fail("cannot open", path);
+}
+void File::create_temporary(const std::string& folder) {
+    close(); path_ = "temporary file"; const std::wstring name = widen(utf8(fs_path(folder) / fs_path("modelkaizo-" + std::to_string(GetCurrentProcessId()) + ".tmp")));
+    for (bool direct : {true, false}) {  // the system removes it together with the last handle
+        const HANDLE h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_FLAG_OVERLAPPED | FILE_FLAG_DELETE_ON_CLOSE | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
+        if (h != INVALID_HANDLE_VALUE) { h_ = h; direct_ = direct; return; }
+    }
+    fail("cannot create", path_);
 }
 void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; port_ = nullptr; }
 bool File::is_open() const { return h_ != nullptr; }
@@ -148,6 +157,11 @@ uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(Ge
 uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
 uint64_t available_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullAvailPhys; }
 int usable_processors() { return std::max(1, (int)std::thread::hardware_concurrency()); }
+std::string system_name() {
+    using Version = LONG(WINAPI*)(OSVERSIONINFOW*); OSVERSIONINFOW v{}; v.dwOSVersionInfoSize = sizeof v; const HMODULE h = GetModuleHandleW(L"ntdll.dll");
+    const auto get = h ? reinterpret_cast<Version>(reinterpret_cast<void*>(GetProcAddress(h, "RtlGetVersion"))) : nullptr; if (!get || get(&v)) return "Windows";
+    return "Windows " + std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + "." + std::to_string(v.dwBuildNumber);
+}
 int physical_cores() {
     DWORD len = 0; GetLogicalProcessorInformation(nullptr, &len);
     std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> v(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
@@ -174,6 +188,14 @@ void File::open_rw(const std::string& path, bool) {
     close(); path_ = path; direct_ = false;
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd_ < 0) fail("cannot open", path);
+}
+void File::create_temporary(const std::string& folder) {
+    close(); path_ = "temporary file"; direct_ = false; const std::string name = utf8(fs_path(folder) / fs_path("modelkaizo-" + std::to_string(getpid()) + ".tmp"));
+    fd_ = ::open(name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600); if (fd_ < 0) fail("cannot create", path_);
+#ifdef O_DIRECT
+    if (const int d = ::open(name.c_str(), O_RDWR | O_DIRECT | O_CLOEXEC); d >= 0) { ::close(fd_); fd_ = d; direct_ = true; }
+#endif
+    ::unlink(name.c_str());  // the system keeps it as long as it is open
 }
 void File::close() { if (fd_ >= 0) ::close(fd_); fd_ = -1; }
 bool File::is_open() const { return fd_ >= 0; }
@@ -244,6 +266,10 @@ int physical_cores() {
     return s.empty() ? usable_processors() : std::min((int)s.size(), usable_processors());
 }
 int usable_processors() { cpu_set_t c; const int n = sched_getaffinity(0, sizeof c, &c) ? 0 : CPU_COUNT(&c); return n ? n : std::max(1, (int)std::thread::hardware_concurrency()); }
+std::string system_name() {
+    struct utsname u; if (uname(&u)) return "Linux"; const std::string r = u.release;  // only its number: who builds a kernel can call it what he likes
+    return std::string(u.sysname) + " " + r.substr(0, r.find_first_not_of("0123456789.")) + (r.find("icrosoft") != std::string::npos ? " (WSL)" : "");
+}
 uint64_t total_ram_bytes() { return uint64_t(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE); }
 uint64_t available_ram_bytes() {
     std::ifstream f("/proc/meminfo"); std::string k; uint64_t v = 0;
