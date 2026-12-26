@@ -76,10 +76,8 @@ ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web) : m_(m),
     for (const char* k : {"eos_token_id", "eot_token_id"}) if (d.i(k, -1) >= 0) stops_.push_back((int)d.i(k));
     for (auto& n : fmt_.stops) if (const int i = t.special(n); i >= 0) stops_.push_back(i);
 }
-static const std::string& checked(const std::string& id) {
-    if (id.empty() || id.size() > 40 || !std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; })) throw std::runtime_error("no such conversation or file");
-    return id;
-}
+static bool valid(const std::string& id) { return !id.empty() && id.size() <= 40 && std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; }); }
+static const std::string& checked(const std::string& id) { if (!valid(id)) throw std::runtime_error("no such conversation or file"); return id; }
 std::string ChatEngine::path(const std::string& id) const { return dir_ + "/" + checked(id); }
 void ChatEngine::write_file(const std::string& file, const std::string& data) const {
     std::lock_guard<std::mutex> l(files_);
@@ -124,7 +122,8 @@ Json ChatEngine::search(const std::string& wanted) const {
     return r;
 }
 void ChatEngine::discard(const std::string& id) const {
-    std::lock_guard<std::mutex> l(files_); const std::string p = path(id); std::error_code ec; fs::remove(fs_path(p + "/chat.json"), ec); fs::remove_all(fs_path(p), ec);
+    std::lock_guard<std::mutex> l(files_); const std::string p = path(id); std::error_code ec; for (const char* f : {"/chat.json", "/chat.json.tmp", "/tokens"}) fs::remove(fs_path(p + f), ec);
+    forget(p); fs::remove_all(fs_path(p + "/files"), ec); fs::remove(fs_path(p), ec);
 }
 
 std::string ChatEngine::rules() const { std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(dir_ + "/.rules"), std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
@@ -266,7 +265,7 @@ void ChatEngine::remove(const std::string& id) {
     }
     std::erase_if(waiting_, [&](auto& a) { if (a->id != id) return false; a->end(last); return true; }); line_up();
     if (!now_ && !preparing_ && open_id_ == id) close();
-    discard(id);
+    if (fs::exists(fs_path(path(id) + "/chat.json"))) discard(id);  // else it is no conversation, and not ours
 }
 bool ChatEngine::keep(const Answer& a, Json& chat) const {
     std::lock_guard<std::mutex> l(queue_); if (a.gone) return false;
@@ -299,15 +298,18 @@ void ChatEngine::render(ChatWriter& w, const std::string& id, const Json& msgs, 
     }
 }
 
+// The folder can hold anything else too, so only files with exactly our names are touched.
+static int64_t length_of(const std::string& state) { return state.size() > 6 && state.size() < 20 && state.rfind("state-", 0) == 0 && state.find_first_not_of("0123456789", 6) == std::string::npos ? std::stoll(state.substr(6)) : -1; }
+static bool unfinished(std::string& name) { if (!name.ends_with(".tmp")) return false; name.resize(name.size() - 4); return true; }
 std::vector<int64_t> ChatEngine::saved(const std::string& p) {
     std::vector<int64_t> r; std::vector<fs::path> bad; std::error_code ec;
-    for (auto& e : fs::directory_iterator(fs_path(p), ec)) if (const std::string n = e.path().filename().string(); n.rfind("state-", 0) == 0) { if (n.size() > 6 && n.size() < 20 && n.find_first_not_of("0123456789", 6) == std::string::npos) r.push_back(std::stoll(n.substr(6))); else bad.push_back(e.path()); }
+    for (auto& e : fs::directory_iterator(fs_path(p), ec)) { std::string name = utf8(e.path().filename()); const bool part = unfinished(name); if (const int64_t n = length_of(name); n < 0) continue; else if (part) bad.push_back(e.path()); else r.push_back(n); }
     for (auto& f : bad) fs::remove(f, ec);
     std::sort(r.rbegin(), r.rend()); return r;
 }
 void ChatEngine::forget(const std::string& p) {
     std::vector<fs::path> v; std::error_code ec;
-    for (auto& e : fs::directory_iterator(fs_path(p), ec)) if (const std::string n = e.path().filename().string(); n.rfind("state", 0) == 0 || n.rfind("memory.", 0) == 0) v.push_back(e.path());
+    for (auto& e : fs::directory_iterator(fs_path(p), ec)) { std::string n = utf8(e.path().filename()); unfinished(n); if (n == "state" || n == "state.prev" || n == "memory.kv" || n == "memory.rec" || length_of(n) >= 0) v.push_back(e.path()); }
     for (auto& f : v) fs::remove(f, ec);
 }
 // For a state whose attention memory is about to be written over. A power cut can bring a deleted file back, so it is made unusable first.
@@ -355,7 +357,7 @@ void ChatEngine::store() {
     // States of conversations that are not open go where little is lost: if reading again is quick, or if they have not been used for long.
     struct Old { fs::file_time_type used; uint64_t bytes; std::string path; }; std::vector<Old> old; uint64_t sum = 0; std::error_code ec;
     for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) {
-        const std::string id = e.path().filename().string(), p = dir_ + "/" + id; if (id[0] == '.' || id == open_id_ || !e.is_directory(ec)) continue;
+        const std::string id = utf8(e.path().filename()), p = dir_ + "/" + id; if (!valid(id) || id == open_id_ || !fs::exists(fs_path(p + "/chat.json"), ec)) continue;
         const auto states = saved(p); const uint64_t log = fs::file_size(fs_path(p + "/tokens"), ec); const double again = ec ? 0 : double(log / 4) / reading_;
         if (ec || states.empty()) { forget(p); continue; }
         if (again < 20) for (size_t i = 1; i < states.size(); i++) fs::remove(fs_path(p + "/state-" + std::to_string(states[i])), ec);
