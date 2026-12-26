@@ -36,6 +36,9 @@ std::string ask_short(const std::string& question) {
     return r;
 }
 bool yes(const std::string& question) { const std::string s = ask_short(question + "\n  はい → y、いいえ → n を入力してEnter: "); return s == "y" || s == "Y" || s == "yes" || s == "はい"; }
+bool agreed(const std::string& question) {  // to what is nearly always right
+    for (;;) { const std::string s = ask_short(question + "\n  はい → そのままEnter、いいえ → n を入力してEnter: "); if (s.empty() || s == "y" || s == "Y" || s == "yes" || s == "はい") return true; if (s == "n" || s == "N" || s == "no" || s == "いいえ") return false; }
+}
 size_t ask_number(const std::string& question, size_t most) {
     for (;;) { const std::string s = ask_short(question); if (s.empty()) return 1; const int n = std::atoi(s.c_str()); if (n >= 1 && (size_t)n <= most) return (size_t)n; std::printf("  1から%dまでの数字を入力してください。\n", (int)most); }
 }
@@ -131,6 +134,12 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
             const auto link = [&] { return url + "/#code=" + Door::leave(Door::profile(), Door::Own); }; open_browser(link()); std::printf("もう動いています。ブラウザで開いてください(1時間以内に1回だけ使えます)\n  %s\n", link().c_str()); return "";
         }
         throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
+    }
+    if (places::fresh()) for (auto& e : places::earlier(Door::profile())) {
+        update::asking(); const std::string what = e.model.empty() ? "会話" : e.chats.empty() ? "モデル" : "モデルと会話"; if (!agreed("\n前に使っていた" + what + "が見つかりました: " + e.at + "。これを使いますか?")) continue;
+        while (!Claim(e.folder)) ask("  そのフォルダのmodelkaizoが動いています。その窓を閉じてからEnter: ");
+        places::use(e); o = places::settings(); options.insert(o.begin(), o.end());
+        std::printf("  元の場所に置いたまま使います。次のものは消さないでください。\n%s%s\n", e.model.empty() ? "" : ("    モデル  " + e.model + "\n").c_str(), e.chats.empty() ? "" : ("    会話    " + e.chats + "\n").c_str()); break;
     }
     const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : std::min(total * 0.6, 19.3), room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
     std::printf("CPU  %s(%s、%dコア)\nRAM  %.1fGB(空き%.1fGB)。最大で約%.1fGBを使います\n", cpu == "scalar" ? "動きますが、古い種類なのでとても遅くなります" : "問題ありません", cpu.c_str(), physical_cores(), total, room, ram);

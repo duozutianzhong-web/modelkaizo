@@ -20,7 +20,8 @@
 //           .gone/                   what is being deleted                          at once
 //           OWNER/.new-ID, .old-ID   a conversation while it is encrypted           see ChatEngine::settle()
 //   NAME.tmp                         NAME while it is written                       until it is complete and takes the place of NAME
-// Elsewhere: updates/ next to the program (update.h), and the key and what belongs to it in the user's profile (door.h).
+// Elsewhere: updates/ next to the program (update.h), and in the user's profile the key and what belongs to it (door.h), and folders.json: the
+// folders that `start` has used last, for one in a new folder, each until it is gone.
 #pragma once
 #include <chrono>
 #include <cstdlib>
@@ -55,6 +56,13 @@ std::map<std::string, std::string> settings();    // what the file says; paths i
 std::string settings_text();
 void keep_settings(const std::string& text);
 void take_over();                                 // the settings from data().old
+// What a start in a folder with nothing of ours in it can go on with, so that whoever unpacks a new version beside the old one neither downloads
+// the model again nor misses his conversations. All of it stays where it is, and the older version can go on with it, too.
+struct Earlier { std::string folder, at, model, chats; };  // at: for people. model, chats: empty if there is none
+bool fresh();
+std::vector<Earlier> earlier(const std::string& profile);  // the one used last first. What is gone or cannot be read is forgotten
+void use(const Earlier& e);                                // from now on the settings of this folder name them
+void used(const std::string& profile, const std::string& model);  // for the next new folder. Writes only when something is different
 // Where the conversations are: where some lie already, else in the one folder. They are never moved: an older version, too, must find them again.
 // model: they used to lie next to it. here: or in the current folder.
 std::string chats(const std::string& model, bool here);
