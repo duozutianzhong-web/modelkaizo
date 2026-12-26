@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,9 @@ constexpr bool kOneWay = false;
 
 // What people get to read when there is no room left to write.
 constexpr const char* kDiskFull = "ディスクの空きがなくなりました。いらないファイルを消してから、もう一度お試しください。";
+// Of a file. what() names it, which is only for whoever runs the program; `told` is for the others.
+struct FileError : std::runtime_error { const char* told; explicit FileError(const std::string& what, const char* t = "ファイルを読み書きできませんでした。くわしいことは、modelkaizoを動かしているPCの窓に出ています") : std::runtime_error(what), told(t) {} };
+std::string for_guests(const std::exception& e);  // what() without the names of files
 
 class File {
 public:

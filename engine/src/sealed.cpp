@@ -50,7 +50,7 @@ void seal_plain(const std::string& from, const std::string& to, const Vault& v) 
     { SealedOut o(to, v); for (uint64_t at = 0; at < n; at += a.size()) { const size_t k = (size_t)std::min<uint64_t>(a.size(), n - at); f.read_at(a.data(), k, at); o.put(a.data(), k); } o.done(); }
     SealedIn i(to, v); bool ok = i.left() == n;
     for (uint64_t at = 0; ok && at < n; at += a.size()) { const size_t k = (size_t)std::min<uint64_t>(a.size(), n - at); f.read_at(a.data(), k, at); i.get(b.data(), k); ok = !std::memcmp(a.data(), b.data(), k); }
-    if (!ok) throw std::runtime_error(to + ": is not what was written");
+    if (!ok) throw FileError(to + ": is not what was written");
 }
 void write_sealed(const std::string& path, const Vault& v, const std::string& data) { SealedOut o(path, v); o.put(data.data(), data.size()); o.done(); }
 std::string read_sealed(const std::string& path, const Vault& v) { SealedIn i(path, v); std::string s((size_t)i.left(), 0); i.get(s.data(), s.size()); return s; }

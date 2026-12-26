@@ -108,6 +108,16 @@ def clash(pack, d):  # a conversation from before and a new one have the same na
         check(s.get('/api/chats/7-7')['title'] == 'neu' and json.load(open(os.path.join(there, '7-7', 'chat.json')))['title'] == 'alt' and [x for x in os.listdir(h) if x[0] == '.'] == [], 'or stays plain if that happens meanwhile', os.listdir(h))
         code = re.search(r'#code=(\w+)', subprocess.run([program, 'code'], capture_output=True, encoding='utf-8', env=s.env, timeout=60).stdout)[1]; r = json.loads(s.ask('POST', '/api/enter', {'code': code})[1]); check((r['adopted'], r['left']) == (1, 0) and sorted(c['title'] for c in s.get('/api/chats')) == ['alt', 'neu'], 'and can still be taken over', r)
 
+def unreadable(pack, d):  # what goes wrong with a file is told without where it lies, which is only for whoever runs the program
+    with Server(program, pack, d, '--shared') as s:
+        put = lambda text: json.loads(s.ask('POST', '/api/files', {'name': 'a', 'text': text})[1])['id']; f, g = put('eins'), put('zwei'); id = Answer(list(s.listen('/api/send', {'text': 'x', 'files': [f], 'options': {'temperature': 0}}))).id; idle(s); s.ask('POST', '/api/rules', {'text': 'r'}); h = home(d)
+        def spoil(n): open(os.path.join(h, n), 'ab').write(b'x'); return n
+        told = lambda r: json.loads(r)['error']; lines = {}
+        n = spoil('.rules'); lines[n] = [told(s.ask('GET', '/api/rules')[1]), list(s.events(id, 'y'))[-1].get('message', '')]; n = spoil(f'{id}/files/{f}'); lines[n] = [told(s.ask('GET', f'/api/chats/{id}/files/{f}')[1])]
+        n = spoil(f'.files/{g}'); lines[n] = [told(s.ask('POST', '/api/send', {'text': 'x', 'files': [g]})[1])]; n = spoil(f'{id}/chat.json'); lines[n] = [told(s.ask('GET', '/api/chats/' + id)[1])]
+        b = copy.copy(s); b.me = secrets.token_hex(32); b.ask('POST', '/api/rules', {'text': 'r'}); his = next(x for x in os.listdir(d) if re.fullmatch('[0-9a-f]{32}', x) and x != os.path.basename(h)); open(os.path.join(d, his, '.files'), 'w').close(); lines[his] = [told(b.ask('POST', '/api/files', {'name': 'a', 'text': 'b'})[1])]
+        said = s.words().replace('\\', '/'); check(all(re.search('[ぁ-ん]', x) and not any(y in x for y in (d, h, n, '/', '\\')) for n, l in lines.items() for x in l), 'an error with a file names no path', lines); check(all(n in said for n in lines), 'but the program does, where it runs', [list(lines), said])
+
 def owners(pack, d):  # people side by side: what is not theirs does not exist for them
     old = {'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes Geheimnis'}, {'role': 'assistant', 'text': 'alte Antwort', 'tokens': 2, 'seconds': 1}]}
     os.makedirs(os.path.join(d, '7-7')); json.dump(old, open(os.path.join(d, '7-7', 'chat.json'), 'w')); open(os.path.join(d, '.rules'), 'w').write('alte Regel')
@@ -230,5 +240,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
 sys.exit(check.bad != 0)

@@ -284,7 +284,7 @@ void ChatEngine::work() {
         more_.wait(l, [&] { return end_ || !waiting_.empty(); }); if (waiting_.empty()) return;
         now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = false; if (open_.dir != home(now_->owner) + "/" + now_->id) close();
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
-        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
+        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
         storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
@@ -587,7 +587,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             if (pages[i].empty()) { got[i].error = "this page was neither found by a search nor named by the user"; continue; }
             emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"page", pages[i]}}));
         } else { got[i].error = "there is no function of this name"; continue; }
-        threads.emplace_back([&, i] { try { const auto gone = [this] { return stop_.load(); }; got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone) : web_.open(pages[i], c[i].goal, gone); } catch (const std::exception& e) { got[i].error = e.what(); } });
+        threads.emplace_back([&, i] { try { const auto gone = [this] { return stop_.load(); }; got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone) : web_.open(pages[i], c[i].goal, gone); } catch (const std::exception& e) { got[i].error = for_guests(e); } });
     }
     doing_.now(Activity::SEARCHING); threads.clear();
     // As much as is read in about twelve seconds.

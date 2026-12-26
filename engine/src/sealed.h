@@ -19,7 +19,7 @@ struct Vault {
     std::string label(const std::string& file) const;  // goes into every seal, so that no file can stand in for another one: the conversation and its name
 };
 struct Owner { Secret secret; std::string id; Owner(const Secret& s) : secret(s), id(owner_id(s)) {} };  // somebody, and the name of the folder with all that is his
-struct Locked : std::runtime_error { explicit Locked(const std::string& file) : std::runtime_error(file + ": cannot be decrypted. It is damaged, or its key is another one") {} };
+struct Locked : FileError { explicit Locked(const std::string& file) : FileError(file + ": cannot be decrypted. It is damaged, or its key is another one", "保存したファイルの暗号を解けません。ファイルが壊れているか、鍵が違います") {} };
 
 // A file that is written from its beginning to its end. A mark that tells the form, 32 random bytes, from which with the key of the
 // conversation comes one for this file as it was written this time, and pieces of 1 MB, each with its seal. Its number and whether it
