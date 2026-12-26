@@ -113,7 +113,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 .switch input:checked{background:var(--key);border-color:var(--key)}.switch input:checked::after{left:auto;right:3px;background:var(--key-ink)}
 #panel{position:absolute;bottom:calc(100% - 34px);left:24px;right:24px;z-index:1}
 #panel>div{max-width:736px;margin:0 auto;background:var(--field);border:1px solid var(--soft);border-radius:12px;padding:16px 20px 18px;box-shadow:0 8px 28px #0003;max-height:70dvh;overflow:auto}
-#panel h2{font-size:16px;margin:0}#panel h3{font-size:15px;margin:14px 0 0}#panel p{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}
+#panel h2{font-size:16px;margin:0}#panel h3{font-size:15px;margin:14px 0 0}#panel .switch{padding:0;white-space:normal}#panel p{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}
 #rules{width:100%;resize:vertical;min-height:84px;max-height:40dvh;margin-top:6px;padding:8px 10px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:8px}#rulesay{margin-left:10px;font-size:13px;font-weight:400;color:var(--soft)}
 #panel header{display:flex;justify-content:space-between;align-items:center}
 .slide{display:flex;align-items:center;gap:14px;margin-top:4px}.slide input{flex:1;max-width:320px;min-width:0;height:32px;accent-color:var(--key)}
@@ -153,6 +153,8 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <h3><label for="rules">いつも守ってほしいこと</label><span id="rulesay" role="status"></span></h3>
       <textarea id="rules" rows="3" maxlength="4000" placeholder="例: 結論から短く答える。専門用語には説明を付ける。" aria-describedby="ruleswhy"></textarea>
       <p id="ruleswhy">どの会話でも、次の質問から守ります。</p>
+      <h3><label class="switch"><input id="pure" type="checkbox" role="switch" aria-describedby="purewhy">日本語の答えに外国語を混ぜない</label></h3>
+      <p id="purewhy">中国語など、ほかの言語の言葉が答えに紛れ込むのを防ぎます。</p>
       <h3><label for="temp">ゆらぎ</label></h3>
       <div class="slide"><input id="temp" type="range" min="0" max="2" step="0.1" value="0.7" aria-describedby="tempwhy"><output id="tempis" class="num"></output></div>
       <p id="tempwhy">低いほど手堅く、毎回ほぼ同じ答えになります。高いほど意外な答えが出ます。コードや調べものは0〜0.3、物語やアイデア出しは1前後が向いています。</p>
@@ -182,7 +184,7 @@ let chat="",busy=false,capacity=0,chats=[];
 
 // --- Settings
 for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
-$("web").checked=store.get("web")!="off";$("web").onchange=()=>store.set("web",$("web").checked?"on":"off");
+for(const k of["web","pure"]){const v=store.get(k);if(v)$(k).checked=v=="on";$(k).onchange=()=>store.set(k,$(k).checked?"on":"off")}
 const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
 function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
 // The rules belong to the server, so that they hold on every device. known: what it has.
@@ -336,7 +338,7 @@ const quit=()=>post("/api/stop",{chat}).then(r=>!away(r),()=>false),
  halt=async()=>{if(!busy)return;const l=line;halting=true;doing("止めています");if(!await quit()&&l==line)l?.drop()};
 function send(text,again,files,more){if(busy)return;turn++;opening=false;
  // The number of a new conversation and the key are made here, so that a question whose reply got lost can be sent once more and still counts once.
- const ask={chat:chat||Date.now()+"-"+Math.floor(Math.random()*1e4),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked}};tab.set("sending",JSON.stringify(ask));put(ask)}
+ const ask={chat:chat||Date.now()+"-"+Math.floor(Math.random()*1e4),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked,one_script:$("pure").checked}};tab.set("sending",JSON.stringify(ask));put(ask)}
 function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?.length);$("hello")?.remove();chat=ask.chat;
  if(ask.again||ask.more){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop();if(asks){box.lastElementChild?.remove();msgs.pop()}}else for(const b of box.querySelectorAll(".again"))b.remove();
  if(asks){const q={role:"user",text:ask.text,files:ask.files};box.append(question(q));msgs.push(q)}listen(ask,ask.again&&asks,was)}
