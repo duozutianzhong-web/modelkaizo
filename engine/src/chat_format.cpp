@@ -160,6 +160,14 @@ void ChatWriter::layout(std::string_view s) {
         flush(); tokens.push_back(id); i += len;
     }
 }
+void ChatWriter::text(std::string_view s) {
+    for (size_t a; (a = s.find(kPlace)) != std::string_view::npos;) {
+        const size_t b = s.find(kPlace, a + 1), e = b == std::string_view::npos ? b : s.find(kPlace, b + 1); if (e == std::string_view::npos) break;
+        plain_ += s.substr(0, a); pictures.push_back({std::string(s.substr(a + 1, b - a - 1)), std::atoi(std::string(s.substr(b + 1, e - b - 1)).c_str())}); s.remove_prefix(e + 1);
+        layout("<|vision_start|>"); tokens.insert(tokens.end(), size_t(pictures.back().tokens), t_.special("<|image_pad|>")); layout("<|vision_end|>");
+    }
+    plain_ += s;
+}
 void ChatWriter::flush() { if (plain_.empty()) return; const auto v = t_.encode(plain_); tokens.insert(tokens.end(), v.begin(), v.end()); plain_.clear(); }
 
 }  // namespace mk

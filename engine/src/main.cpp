@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -18,6 +19,7 @@
 #include "platform.h"
 #include "server.h"
 #include "start.h"
+#include "vision.h"
 
 using namespace mk;
 
@@ -63,10 +65,11 @@ int main(int argc, char** argv) try {
         std::printf("modelkaizo %s\n\n", kVersion); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
         a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
     }
-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE]
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
-        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key));
+        std::string sight = a.s("vision"); if (sight.empty() && m.sees()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
+        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), sight.empty() ? nullptr : open_vision(sight, m.pool));
         Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats")); serve(chat, monitor, (int)a.f("port", 8080), guided);
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference

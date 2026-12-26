@@ -56,7 +56,12 @@ public:
     explicit ChatWriter(const Tokenizer& t) : t_(t) {}
     void layout(std::string_view s);
     void add(const ChatFormat::Pieces& p) { for (auto& [is_layout, s] : p) is_layout ? layout(s) : text(s); }
-    void text(std::string_view s) { plain_ += s; }
+    void text(std::string_view s);
+    // Text may hold places of pictures, which become as many tokens as the picture has vectors.
+    struct Picture { std::string file; int tokens = 0; };
+    static std::string place_of(const Picture& p) { return kPlace + p.file + kPlace + std::to_string(p.tokens) + kPlace; }
+    static constexpr char kPlace = 1;  // must not occur in text otherwise
+    std::vector<Picture> pictures;     // in the order of their tokens
     void flush();
     std::string take_tail() { return std::move(plain_); }  // plain text at the end that has not been encoded
     std::vector<int> tokens;
