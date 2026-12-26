@@ -405,24 +405,20 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
 }
 
 static int number_of(const Json& source) { return (int)std::clamp(source.num("n"), 0.0, 1e6); }
-// What of a text counts when two are compared: no spaces, no punctuation, no capitals.
-static std::string letters(const std::string& s) {
-    static constexpr std::string_view kMarks = "。、？！「」・　";  // three bytes each
-    std::string r; for (size_t i = 0; i < s.size(); i++) { const unsigned char c = s[i]; if (c >= 0xe0 && kMarks.find(std::string_view(s).substr(i, 3)) != kMarks.npos) i += 2; else if (c >= 0x80 || std::isalnum(c)) r += char(std::tolower(c)); }
-    return r;
-}
+static const char* const kOwnWords = "Nothing was searched for, because these are the user's words: choose shorter search words of your own.";
 std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
     if (c.empty()) { const char* const why = "the call was incomplete"; emit(Json::object({{"type", "search_failed"}, {"message", why}})); return std::string("Error: ") + why + ", nothing was looked up."; }
-    // Only words that the model has made are sent: not the question word for word, nor the date alone which a search is made to begin with.
-    int day = 0; const std::string date = letters(as_of(local_day(day), question)), whole = letters(question);
-    auto own = [&](const std::string& s) { std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && x != whole && (whole.size() < 24 || x.find(whole) == std::string::npos); };
+    // Only words that the model has made are sent: none of the user's questions word for word, no long piece of one, nor the date alone which a search is made to begin with.
+    int day = 0; const std::string date = letters(as_of(local_day(day), question)), whole = letters(question); std::vector<std::string> written; for (const Json& m : msgs.a) if (m.str("role") == "user") written.push_back(letters(m.str("text")));
+    auto own = [&](const std::string& s) { std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && (whole.size() < 24 || x.find(whole) == std::string::npos) && std::none_of(written.begin(), written.end(), [&](auto& w) { return copied(x, w); }); };
     for (Call& x : c) { std::erase_if(x.queries, [&](auto& q) { return !own(q); }); if (!own(x.goal)) { x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; } }
+    if (std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" && x.goal.empty(); })) return kOwnWords;
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, number_of(x)); });
     for (size_t i = 0; i < c.size(); i++) {
         if (c[i].name == "web_search") {
-            if (c[i].goal.empty()) { got[i].error = "search words are missing: they must be your own, as the question itself is not sent"; continue; }
+            if (c[i].goal.empty()) { got[i].error = kOwnWords; continue; }
             Json q = Json::array(); for (auto& x : c[i].queries) q.a.push_back(x); emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"queries", q}}));
         } else if (c[i].name == "open_page") {
             // Only what was found or what the user wrote: a page must not be able to make the model send something out in an address.
@@ -514,14 +510,15 @@ Json ChatEngine::answer(Answer& a) {
         if (!searches.a.empty()) r.set("searches", searches);
         return r;
     };
-    const int call_token = search && tools ? m_.tok.special("<tool_call>") : -1; constexpr int kRounds = 5;
+    const int call_token = search && tools ? m_.tok.special("<tool_call>") : -1; int rounds = 5; std::string begin;  // of a call that the model is made to write
+    auto first = [&] { return !tools ? kAsk[in_japanese(text)] : "<tool_call>\n<function=web_search>\n<parameter=goal>\n" + as_of(date, text); }; bool again = false;
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
-        const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked;
+        const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = !begin.empty(); std::string asked = begin;
         if (!round && ask_first) {
             // An address in the question may have to be opened instead: then the model chooses the function.
             std::vector<int> before; if (think) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }  // the reply has not been begun yet
             const bool need = pending_.empty() && !stop_ && (*need_)(*st_, before, text), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
-            if (need) { asking = true; asked = !tools ? kAsk[in_japanese(text)] : named ? "<tool_call>\n<function=" : "<tool_call>\n<function=web_search>\n<parameter=goal>\n" + as_of(date, text); if (think) x.add(fmt_.answer(false)); x.layout(asked); } else if (think) x.add(fmt_.answer(true));
+            if (need) { asking = true; asked = tools && named ? "<tool_call>\n<function=" : first(); if (think) x.add(fmt_.answer(false)); x.layout(asked); } else if (think) x.add(fmt_.answer(true));
             x.flush(); if (!pending_.empty()) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
         }
         read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / took - reading_);
@@ -573,12 +570,15 @@ Json ChatEngine::answer(Answer& a) {
         if (thinking && fmt_.think_end != fmt_.reply_b) pending_.push_back(unthink_);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
-        steps.a.push_back(step(asked)); const auto c = calls(asked); if (asked.empty() || !natural || stop_ || round > kRounds) break;
-        const size_t had = sources.a.size(); std::string found = round < kRounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
+        steps.a.push_back(step(asked)); const auto c = calls(asked); if (asked.empty() || !natural || stop_ || round > rounds) break;
+        const size_t had = sources.a.size(); std::string found = round < rounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now.";
+        // A search that was refused because the model has copied its words must not cost the user the search: it is made to try once more, and that does not count.
+        begin.clear(); if (found == kOwnWords && !again) { again = true; rounds++; begin = first(); } else if (found == kOwnWords) emit(Json::object({{"type", "search_failed"}, {"message", "モデルが自分の言葉で検索語を作れませんでした"}}));
+        if (round == rounds - 1) found += "\n\nThis was the last search. Answer now.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         steps.a.back().set("result", found);
-        ChatWriter x(m_.tok); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found)); ponder = think && !too_long(); x.add(fmt_.answer(ponder)); x.flush(); t = std::move(x.tokens);
+        ChatWriter x(m_.tok); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found)); ponder = begin.empty() && think && !too_long(); x.add(fmt_.answer(ponder)); x.layout(begin); x.flush(); t = std::move(x.tokens);
     }
 
     if (natural && steps.a.size() > 1 && steps.a.back().str("text").empty()) {  // it has only searched, or asked for one more search than there may be
