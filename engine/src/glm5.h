@@ -20,6 +20,7 @@ struct Glm5State : BlockState {
 class Glm5 : public BlockModel {
 public:
     explicit Glm5(const Options& o);
+    static void check(const PackDir& d);  // throws if the model is of a kind that would not be computed correctly
     std::unique_ptr<State> new_state(const std::string& kv_path) override;
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;

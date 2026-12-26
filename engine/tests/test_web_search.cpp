@@ -3,9 +3,11 @@
 #include <cstdlib>
 #include <stdexcept>
 
+#include "chat.h"
 #include "pack.h"
 #include "platform.h"
 #include "search_need.h"
+#include "source_numbers.h"
 #include "web_search.h"
 
 using namespace mk;
@@ -18,6 +20,37 @@ int main(int n, char** v) {
     for (const std::string& s : {answer, "event: message\ndata: " + answer + "\n\n"}) { const auto r = WebSearch::parse(s); check(r.size() == 1 && r[0].url == "https://a.example/x" && r[0].date == "2026-01-02" && r[0].excerpts.at(0) == "one\ntwo", "an answer is read, other addresses than web pages are left out"); }
     check(throws("<html>") && throws(R"({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"no"}})") && throws(R"({"result":{"isError":true,"content":[{"type":"text","text":"no"}]}})"), "errors are reported");
     { const auto r = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/)" + std::string(3000, 'x') + R"(","title":"A","excerpts":["one"]},{"url":"https://b.example/","title":")" + [] { std::string s; for (int i = 0; i < 100; i++) s += "東"; return s; }() + R"(","excerpts":["two"]}]}}})"); check(r.size() == 1 && r[0].url == "https://b.example/" && r[0].title.size() == 198, "endless addresses are left out, long titles cut between two characters"); }
+    {   // One token for each byte is enough here.
+        PackDir d; d.texts["tokenizer"] = "llama"; for (int i = 0; i < 256; i++) { char b[8]; std::snprintf(b, sizeof b, "<0x%02X>", i); d.tokens.push_back(b); d.token_types.push_back(6); d.token_scores.push_back(0); } Tokenizer tok; tok.init(d);
+        auto keep = [&](std::vector<std::string> pages, const std::string& q, int most) { std::vector<WebSource> s; for (auto& p : pages) s.push_back({"https://" + std::to_string(s.size()) + ".example/a", "Page", "", {p}}); return condense(tok, s, q, most, 1); };
+        auto has = [](const std::string& s, const char* w) { return s.find(w) != std::string::npos; }; std::string rows = "| 都道府県 | 最低賃金 |\n|---|---|\n", talk;
+        for (int i = 0; i < 40; i++) { rows += "| 県" + std::to_string(i) + " | " + std::to_string(900 + i) + "円 |\n"; talk += "この文は天気の話で、質問とは関係がありません。"; }
+        const std::string row = keep({talk + "\n\n" + rows + "| 東京 | 1，234円 |\n"}, "東京の最低賃金はいくら？", 300); check(has(row, "| 都道府県 | 最低賃金 |\n") && has(row, "| 東京 | 1，234円 |") && !has(row, "天気"), "a row of a table is kept with its header");
+        const std::string pdf = keep({"### The bank met on Friday.\n### It raised the rate to 1.5 percent.\n### Two members voted against it.\n"}, "To how many percent was the rate raised?", 400); check(has(pdf, "1.5 percent") && has(pdf, "Two members"), "lines that are all marked as headings are text");
+        check(has(keep({"The tower is 634 metres tall."}, "高さは？", 200), "634"), "a page in another language than the question is not thrown away");
+        std::string all; for (int i = 0; i < 300; i++) all += "Sentence number " + std::to_string(i) + " about the tower and its height of " + std::to_string(i) + " metres.\n\n"; const size_t n1 = keep({all, all, talk}, "height of the tower", 700).size(); check(n1 > 400 && n1 < 800, "as much is kept as was allowed");
+        const double t0 = now_s(); keep({std::string(300000, '[') + std::string(300000, '('), std::string(300000, '#'), std::string(300000, '<')}, "x", 500); check(now_s() - t0 < 5, "a page made of brackets does no harm");
+    }
+    {   // Only what the model has written may be sent.
+        const std::string date = "2026年12月26日現在の", a = "<tool_call>\n<function=web_search>\n<parameter=goal>\n", z = "\n</parameter>\n</function>\n</tool_call>"; auto c = ChatEngine::calls(a + date + z, date);
+        check(c.size() == 1 && c[0].goal.empty() && c[0].queries.empty(), "a call without words of the model asks for nothing");
+        c = ChatEngine::calls(a + date + "\n</parameter>\n<parameter=queries>\nfirst words\n- second words" + z, date); check(c.size() == 1 && c[0].goal == "first words" && c[0].queries == std::vector<std::string>{"first words", "second words"}, "queries can stand for a goal");
+        c = ChatEngine::calls(a + date + "天気" + z, date); check(c.size() == 1 && c[0].goal == date + "天気", "a goal keeps its date");
+        for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(ChatEngine::calls(s, date).empty(), "nor does an empty line of a model that knows no functions");
+    }
+    {
+        int off = 0; auto same = [&](const std::string& in, const std::string& out) {
+            for (int whole = 0; whole < 2; whole++) {
+                SourceNumbers f([](int k) { return k == 2 || k == 12; }); std::string r; if (whole) r = f.push(in); else for (size_t i = 0; i < in.size();) { const size_t k = (in[i] & 0x80) == 0 ? 1 : (in[i] & 0xE0) == 0xC0 ? 2 : (in[i] & 0xF0) == 0xE0 ? 3 : 4; r += f.push(in.substr(i, k)); i += k; }
+                r += f.flush(); if (r != out) { off++; std::printf("  %s\n  gave %s\n", in.c_str(), r.c_str()); }
+            }
+        };
+        same("on **2 August 2026** [1][3][4].", "on **2 August 2026**."); same("です[1]。次は[2]です [3]", "です。次は[2]です"); same("both [1, 2] and [2、12] and [2][7]", "both [2] and [2、12] and [2]"); same("one [1] two", "one two"); same("the Act[1] says", "the Act says");
+        same("see [1](https://a.example/x) and [2](https://b.example/)", "see and [2](https://b.example/)"); same("[1] first\n[3] third", "first\nthird");
+        for (const char* s : {"take `a[1]` and a[1], f(row[3]) or x = row[1][3]", "x = [1]", "```\nint b = a[1];\nprint [1]\n```\ndone", "[x] done, [ ] open, [2026], [a], [", "`a [1]`, ``b` [1]``", "a  b [", "end  "}) same(s, s);
+        check(!off, "numbers of sources that nobody gave are taken out, programs stay as they are");
+    }
+    check(WebSearch::retry_after("120", 0) == 120 && WebSearch::retry_after("", 0) == 60 && WebSearch::retry_after("%header{retry-after}", 0) == 60 && WebSearch::retry_after("Sat, 26 Dec 2026 10:00:30 GMT", 1798279200) == 30 && WebSearch::retry_after("9999999", 0) == 86400, "the service says how long to wait");
     int wrong = 0;
     for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);
     for (const char* q : {"おはよう", "12×34を計算して", "俳句を3つ作って", "JavaScriptで配列をシャッフルする関数を書いて", "友達の誕生日メッセージを考えて", "Translate \"good night\" into Japanese", "英語で自己紹介文を書いて", "関数と方程式の違いは？"}) wrong += SearchNeed::by_words(q);

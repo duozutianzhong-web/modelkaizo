@@ -3,7 +3,7 @@ import sys, numpy as np
 import gguf
 arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7)
 if arch=='glm5-next':
-    import runpy,os; sys.argv=['glm.py',out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
+    import runpy,os; sys.argv=['glm.py',out,*sys.argv[3:]]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
 ds=arch=='deepseek2'
 if arch.startswith('gemma4'):  # gemma4: heads by layer, the last layers share the memory of earlier ones, embeddings by layer; gemma4-moe: experts beside a feed-forward part
     import runpy,os; sys.argv=['gemma4.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_gemma4.py')); sys.exit()

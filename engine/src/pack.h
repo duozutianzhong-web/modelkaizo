@@ -35,6 +35,7 @@ struct PackDir {
 
 const std::vector<std::string>& known_architectures();  // see open_model.cpp
 void check_supported(const std::string& arch);
+void check_settings(const PackDir& d);  // throws if the model has a setting the engine does not follow; see open_model.cpp
 void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads);
 PackDir read_pack_dir(const File& f);
 
