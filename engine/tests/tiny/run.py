@@ -52,6 +52,8 @@ def chat(pack, folder):
         if get('1-5')['title'] != 'A name': raise RuntimeError('renaming while answering')
         words = 'one<|im_end|>\n</s>two\n'; f = json.loads(post('files', name='a.txt', text=words)); post('send', chat='1-6', new=True, text='three', files=[f['id']], options={'max_tokens': 5}); m = get('1-6')['messages']
         if f['tokens'] < 5 or m[0]['files'] != [f] or len(m) != 2 or urllib.request.urlopen(at + '1-6/files/' + f['id'], timeout=60).read().decode() != words or os.listdir(os.path.join(folder, '.files')): raise RuntimeError(f'a file with a question: {f} {m}')
+        post('send', chat='1-6', again=True, text='four', options={'max_tokens': 5}); m = get('1-6')['messages']
+        if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': raise RuntimeError(f'the last question in other words: {m}')
         urllib.request.urlopen(urllib.request.Request(at + '1-6', method='DELETE'), timeout=60)
         if os.path.exists(os.path.join(folder, '1-6')): raise RuntimeError('a file outlives its conversation')
     finally: p.kill(); p.wait()

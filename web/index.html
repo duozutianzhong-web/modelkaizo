@@ -98,6 +98,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;position:relati
 #add{border:0;padding:0;width:44px;min-height:44px;color:var(--soft);flex:none}#add:hover{color:var(--ink)}#add~textarea{padding-left:0}
 #files{list-style:none;margin:0;padding:2px 4px 6px;display:flex;flex-wrap:wrap;gap:6px;max-height:30dvh;overflow:auto}#files li{display:flex;align-items:center;gap:8px;max-width:100%;border:1px solid var(--line);border-radius:7px;background:var(--bg);padding-left:11px;font-size:14px}
 #files span,.user summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#files img{width:34px;height:34px;object-fit:cover;border-radius:4px;margin-left:-7px}#files .gauge{width:60px;flex:none}#files small,.user summary small{color:var(--soft);font-size:12.5px;flex:none}#files button{border:0;padding:0;width:34px;min-height:34px;flex:none;font-size:18px;color:var(--soft)}#files button:hover{color:var(--bad)}
+#redo{margin:0;padding:2px 8px 6px;display:flex;align-items:center;gap:10px;font-size:14px;color:var(--soft)}#redo[hidden]{display:none}#redo button{font-size:14px;min-height:32px;padding:3px 10px}
 #filesay{margin:0;padding:0 8px 6px;font-size:14px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#filesay.err{color:var(--bad)}
 .drop main::after{content:"ここに放すと添付します";position:absolute;inset:10px;z-index:2;display:grid;place-items:center;font-size:18px;font-weight:600;border:2px dashed var(--key);border-radius:12px;background:color-mix(in srgb,var(--bg) 88%,transparent);pointer-events:none}
 textarea{flex:1;min-width:0;border:0;background:none;resize:none;outline:0!important;max-height:38dvh;line-height:1.6;display:block;padding:8px}
@@ -128,7 +129,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 }
 @media(min-width:761px){#shade,#menu{display:none}}
 /* Fingers need larger targets, and iPhones zoom into fields with smaller letters. */
-@media(pointer:coarse){button,.btn,.row select,.switch,.meta button,.block button,.user button,#files button,.menu button,#machine .btn{min-height:42px}#list .more{width:44px}#list li input{font-size:16px;min-height:42px}#files button{width:42px}.row select,#find,textarea{font-size:16px}#find{min-height:42px}#list .open{padding:10px 8px;font-size:15px}summary{padding:8px 0}.cite{padding:.3em .6em}.slide input{height:42px}.from{gap:0 14px}.from a{padding:7px 0}}
+@media(pointer:coarse){button,.btn,.row select,.switch,.meta button,.block button,.user button,#files button,#redo button,.menu button,#machine .btn{min-height:42px}#list .more{width:44px}#list li input{font-size:16px;min-height:42px}#files button{width:42px}.row select,#find,textarea{font-size:16px}#find{min-height:42px}#list .open{padding:10px 8px;font-size:15px}summary{padding:8px 0}.cite{padding:.3em .6em}.slide input{height:42px}.from{gap:0 14px}.from a{padding:7px 0}}
 @media(prefers-reduced-motion:reduce){.gauge.any i{animation:none;width:100%;opacity:.5}}
 </style>
 </head>
@@ -157,7 +158,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
     <div id="hint"></div>
     <div id="box">
-      <ul id="files" aria-label="添付したファイル" hidden></ul><p id="filesay" role="status" hidden></p>
+      <p id="redo" hidden>最後の質問を書き直しています。<button type="button">やめる</button></p><ul id="files" aria-label="添付したファイル" hidden></ul><p id="filesay" role="status" hidden></p>
       <div class="write"><button id="add" type="button" aria-label="ファイルを添付" title="ファイルを添付"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.500l-8.300 8.300a5.300 5.300 0 0 1-7.500-7.500l8.600-8.600a3.500 3.500 0 0 1 5 5l-8.500 8.500a1.800 1.800 0 0 1-2.500-2.500l7.700-7.700" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/></svg></button><input id="pick" type="file" multiple hidden><textarea id="text" rows="1" placeholder="質問や頼みごとを入力" aria-label="質問や頼みごと" enterkeyhint="enter"></textarea><button id="go">送信</button></div>
       <div class="row">
         <label id="webon" class="switch" hidden><input id="web" type="checkbox" role="switch" checked>ネット検索</label>
@@ -229,7 +230,7 @@ function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("de
  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
   think(x){d.hidden=false;t.append(x)},anew(){t.textContent=""},body:b,foot:f,
   finish(last){if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>m.text,"コピー"));c.title="返事の全文をコピー";f.append(c)}
-   if(last)f.append(button("やり直す",()=>send("",true),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
+   if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
  d.append(ds,t);e.append(r,k,d,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
 const example=[["文章","納期が3日遅れることをお詫びする、取引先へのメールを書いて"],["コード","フォルダの写真を撮影日ごとに分けるPythonのプログラムを書いて"],["調べもの","日経平均の直近の終値と、動いた理由を調べて"],["説明","円安になると家計はどう変わる？ 中学生にもわかるように教えて"]];
 function hello(){const h=el("section");h.id="hello";const u=el("ul");for(const[k,q]of example){const l=el("li"),b=button("",()=>{$("text").value=q;grow();$("text").focus()});b.append(el("span","",k),q);l.append(b);u.append(l)}
@@ -268,7 +269,7 @@ async function drop(c){if(!confirm(`「${c.title||"無題"}」を削除します
 // Another conversation can be opened at any time: the answer in this one goes on being written.
 let turn=0,opening=false;async function openChat(id,quiet){const mine=++turn;let c={messages:[]};opening=true;
  while(id)try{c=await get("/api/chats/"+id);break}catch(e){if(mine!=turn)return;if(e.status&&!away(e)){c=null;break}leave();$("msgs").replaceChildren(el("p","wait","モデルにつながるのを待っています"));await pause(2000);if(mine!=turn)return}
- if(mine!=turn)return;opening=false;leave();const m=c?.messages||[];chat=c?id:"";if(!c?.live)awaited.delete(chat);if(c?.live)while(m.length&&m.at(-1).role!="user")m.pop();  // that part comes with the answer itself
+ if(mine!=turn)return;opening=false;leave();const m=c?.messages||[];chat=c?id:"";if(kept&&kept.chat!=chat)unwrite();if(!c?.live)awaited.delete(chat);if(c?.live)while(m.length&&m.at(-1).role!="user")m.pop();  // that part comes with the answer itself
  show(m,c?.live);if(!c&&!quiet)$("msgs").prepend(trouble("この会話は見つかりませんでした。"));ready.delete(chat);remember();
  history.replaceState(null,"",chat?"#"+chat:location.pathname);nav(false);draw();if(!touch.matches&&document.activeElement!=$("find"))$("text").focus();if(c?.live)listen()}
 $("find").oninput=draw;$("new").onclick=$("new2").onclick=()=>openChat("");
@@ -306,13 +307,15 @@ const quit=()=>fetch("/api/stop",{method:"POST",headers:{"Content-Type":"applica
 function send(text,again,files){if(busy)return;turn++;opening=false;
  // The number of a new conversation and the key are made here, so that a question whose reply got lost can be sent once more and still counts once.
  const ask={chat:chat||Date.now()+"-"+Math.floor(Math.random()*1e4),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked}};tab.set("sending",JSON.stringify(ask));put(ask)}
-function put(ask){const box=$("msgs");$("hello")?.remove();chat=ask.chat;
- if(ask.again){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop()}else{box.querySelector(".again")?.remove();const q={role:"user",text:ask.text,files:ask.files};box.append(question(q));msgs.push(q)}listen(ask)}
+function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?.length);$("hello")?.remove();chat=ask.chat;
+ if(ask.again){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop();if(asks){box.lastElementChild?.remove();msgs.pop()}}else for(const b of box.querySelectorAll(".again"))b.remove();
+ if(asks){const q={role:"user",text:ask.text,files:ask.files};box.append(question(q));msgs.push(q)}listen(ask,ask.again&&asks,was)}
 // Shows the answer that is being written in this conversation, from its beginning, however late one comes. It belongs to the server: a lost
-// connection is taken up again, and going elsewhere ends only the listening. `ask`: the question, until the server is known to have it.
-async function listen(ask){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortController,left=()=>line!=me,
-  me=line={end(){if(!ask)stop.abort()},drop(){if(!ask)return;ask=null;leave();awaited.delete(chat);tab.set("sending","");v.e.remove();if(m.again)return show(msgs);box.lastElementChild.remove();msgs.pop();giveBack(asked);if(!msgs.length)openChat("")}};  // drop: it never got there
- halting=false;working(true);const m={again:ask?.again},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();
+// connection is taken up again, and going elsewhere ends only the listening. `ask`: the question, until the server is known to have it;
+// `edited`: it replaces the last one, was: the messages before that.
+async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortController,left=()=>line!=me,
+  me=line={end(){if(!ask)stop.abort()},drop(){if(!ask)return;ask=null;leave();awaited.delete(chat);tab.set("sending","");v.e.remove();if(m.again){show(was);return edited&&rewrite(asked)}box.lastElementChild.remove();msgs.pop();giveBack(asked);if(!msgs.length)openChat("")}};  // drop: it never got there
+ halting=false;working(true);const back=async()=>{await openChat(chat,true);edited?rewrite(asked):giveBack(asked)},m={again:ask?.again},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();
  let due=0,fin=null,thought="",waited=false,tries=0,quiet=0,mark=null;const paint=()=>{cancelAnimationFrame(due);due=0;if(thought){v.think(thought);thought=""}if(m.text){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}keep()};
  const hear=e=>{
   if(e.type=="chat"){tries=0;tab.set("sending","");if(ask){ask=null;list();watch()}if(left())return stop.abort();if(e.at!=msgs.length-1)return fin={type:"none"};history.replaceState(null,"","#"+chat);since=Date.now()-1000*e.seconds;secs();m.think=m.text=thought="";m.sources=m.searches=m.trouble=undefined;pages={};for(const x of msgs)know(x.sources);v.anew();if(halting)quit()}
@@ -335,10 +338,10 @@ async function listen(ask){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortC
   if(!left()&&tries)doing(halting?"止めています":"つなぎ直しています",tries>3?"つながりしだい、続きを表示します":"");await pause(Math.min(5000,300*2**tries++));if(stop.signal.aborted||(left()&&!ask))return}
  tab.set("sending","");if(left())return;ask=null;if(fin.type=="none")return opening||openChat(chat);paint();w.remove();const mine=turn;
  if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
- else if(fin.type=="error"){if(!m.text&&!m.think)v.e.remove();else named(v.body,m.text);box.append(fin.refused?trouble("エラー: "+fin.message,"質問を入力欄に戻す",()=>{giveBack(asked);openChat(chat,true)}):trouble("エラー: "+fin.message,"もう一度答えてもらう",()=>send("",true)));$("say").textContent="エラー: "+fin.message}
+ else if(fin.type=="error"){if(!m.text&&!m.think)v.e.remove();else named(v.body,m.text);box.append(fin.refused?trouble("エラー: "+fin.message,"質問を入力欄に戻す",back):trouble("エラー: "+fin.message,"もう一度答えてもらう",()=>send("",true)));$("say").textContent="エラー: "+fin.message}
  line=null;info.pace="";working(false);keep();awaited.delete(chat);remember();
  if(fin.type=="deleted"){await openChat("");$("say").textContent="この会話は削除されました"}
- if(fin.type=="withdrawn"){const back=halting&&!m.again;await openChat(chat,true);if(back)giveBack(asked)}
+ if(fin.type=="withdrawn")await(halting&&(edited||!m.again)?back():openChat(chat,true))
  await list();watch();if(document.hidden&&fin.type=="done")document.title="返事ができました - modelkaizo";if(mine==turn&&!touch.matches&&!getSelection().toString()&&(document.activeElement==document.body||document.activeElement==$("go")))$("text").focus()}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){draw();wake();watch()}});addEventListener("online",()=>{wake();watch()});
 addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(id.startsWith("key="))location.reload();else if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
@@ -354,6 +357,11 @@ let attached=[],then=false,wrong=[];try{attached=JSON.parse(tab.get("files"))||[
 function chips(){const u=$("files"),n=total(),s=$("filesay"),had=[...u.children].indexOf(document.activeElement.closest("#files li"));u.replaceChildren(...attached.map((f,i)=>{const l=el("li",f.stop?"coming":""),b=button("×",()=>{attached.splice(i,1);f.stop?f.stop.abort():fetch("/api/files/"+f.id,{method:"DELETE"}).catch(()=>{});wrong=[];chips()});b.setAttribute("aria-label",`${f.name}を外す`);l.title=f.name;if(f.view){const p=el("img");p.src=f.view;p.alt="";l.append(p)}l.append(el("span","",f.name),f.stop?f.bar:el("small","",about(f)),b);return l}));u.hidden=!attached.length;
  if(had>=0)(u.querySelectorAll("button")[Math.min(had,attached.length-1)]||$("text")).focus();
  s.className=wrong.length?"err":"";s.textContent=wrong.length?wrong.join("\n"):then?"ファイルを読み終えたら送ります。":n>20*reads()?`約${man(Math.round(n/100)*100)}トークン。読むのに${span(n/reads())}かかります。`:"";s.hidden=!s.textContent;const kept=attached.filter(f=>!f.stop);tab.set("files",kept.length?JSON.stringify(kept):"")}
+// The last question in other words: it goes into the input field, and the draft that was there is kept until it is sent.
+let kept=null;const fill=q=>{$("text").value=q.text;attached=[...q.files||[]];wrong=[];grow();chips()},redo=()=>{$("redo").hidden=!kept;tab.set("kept",kept?JSON.stringify({...kept,files:kept.files.filter(f=>!f.stop)}):"")};
+function rewrite(q){kept??={chat,text:$("text").value,files:attached};fill(q);redo();$("text").focus()}
+function unwrite(){const k=kept;kept=null;redo();fill(k)}
+$("redo").lastChild.onclick=()=>{unwrite();$("text").focus()};
 // The server gets the pixels of a picture and a small JPEG to show it again.
 async function picture(file){const b=await createImageBitmap(file).catch(()=>{throw Error("この画像は開けません。JPEGかPNGの画像を添付してください。")}),draw=most=>{const z=Math.min(1,Math.sqrt(most/b.width/b.height)),c=el("canvas"),g=c.getContext("2d");c.width=Math.max(1,b.width*z);c.height=Math.max(1,b.height*z);g.imageSmoothingQuality="high";g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(b,0,0,c.width,c.height);return c},
   c=draw(9e5),{width,height}=c,p=c.getContext("2d").getImageData(0,0,width,height).data,rgb=new Uint8Array(3*width*height);for(let i=0,j=0;i<p.length;i++)if(i%4<3)rgb[j++]=p[i];const small=draw(3e5);let view;for(const q of[.8,.6,.3])if((view=small.toDataURL("image/jpeg",q)).length<2e5)break;b.close();
@@ -366,18 +374,18 @@ async function attach(list){wrong=[];const mine=[...list].map(file=>{const bar=e
    const d=pic?await picture(c.file):await(await reader()).read(c.file,p=>at(p/2)),long=(n="")=>{throw Error(`長すぎます${n}。このモデルが一度に覚えていられるのは${man(capacity)}トークンです。必要な部分だけを添付してください。`)};if(stop.aborted)continue;
    if(!pic&&!d.text.trim())throw Error(d.note||"中に文字がありません。");const q=JSON.stringify({name:c.name,size:c.size,...d});if(weight(q)>3.9e6)long();
    const f=await upload(q,p=>at(.5+p/2),stop);if(capacity&&total()+f.tokens>.8*capacity){fetch("/api/files/"+f.id,{method:"DELETE"}).catch(()=>{});long(`(${attached.length>1?"合わせて":""}約${man(Math.round((total()+f.tokens)/100)*100)}トークン)`)}
-   if(d.note)wrong.push(`「${c.name}」: ${d.note}`);if(pic)f.view=d.view;attached.splice(attached.indexOf(c),1,f)
-  }catch(e){if(!stop.aborted){attached.splice(attached.indexOf(c),1);wrong.push(`「${c.name}」: ${e instanceof DOMException?"読めませんでした。フォルダは添付できません。":e.message}`)}}chips()}
+   if(d.note)wrong.push(`「${c.name}」: ${d.note}`);if(pic)f.view=d.view;Object.assign(c,f);delete c.stop;delete c.bar;delete c.file
+  }catch(e){if(!stop.aborted){for(const l of[attached,kept?.files||[]])if(l.includes(c))l.splice(l.indexOf(c),1);wrong.push(`「${c.name}」: ${e instanceof DOMException?"読めませんでした。フォルダは添付できません。":e.message}`)}}chips()}
  if(then&&!coming()){then=false;if(!wrong.length&&!busy)return $("foot").requestSubmit();chips()}}
 $("add").onclick=()=>$("pick").click();$("pick").onchange=()=>{attach($("pick").files);$("pick").value="";if(!touch.matches)$("text").focus()};
 const carries=e=>e.dataTransfer?.types.includes("Files"),over=on=>document.body.classList.toggle("drop",on);
 addEventListener("dragover",e=>{if(carries(e)){e.preventDefault();e.dataTransfer.dropEffect="copy";over(true)}});addEventListener("dragleave",e=>{if(!e.relatedTarget)over(false)});addEventListener("drop",e=>{if(!carries(e))return;e.preventDefault();over(false);attach(e.dataTransfer.files)});
 $("text").addEventListener("paste",e=>{const f=[...e.clipboardData.files];if(f.length&&!e.clipboardData.types.includes("text/plain")){e.preventDefault();attach(f)}});
 $("text").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!touch.matches&&!e.isComposing&&e.keyCode!=229){e.preventDefault();if(!busy)$("foot").requestSubmit()}};
-$("foot").onsubmit=e=>{e.preventDefault();panel(false);if(busy)return halt();const t=$("text").value.trim(),f=attached;if(!t&&!f.length)return $("text").focus();if(coming()){then=true;return chips()}$("text").value="";grow();attached=[];wrong=[];chips();send(t,false,f)};
-document.addEventListener("keydown",e=>{if(e.key!="Escape"||e.isComposing)return;if(shut)shut(true);else if(!$("panel").hidden){panel(false);$("set").focus()}else if(document.body.classList.contains("nav"))nav(false);else if(e.target!=$("find"))halt()});
+$("foot").onsubmit=e=>{e.preventDefault();panel(false);if(busy)return halt();const t=$("text").value.trim(),f=attached;if(!t&&!f.length)return $("text").focus();if(coming()){then=true;return chips()}const again=!!kept;again?unwrite():fill({text:""});send(t,again,f)};
+document.addEventListener("keydown",e=>{if(e.key!="Escape"||e.isComposing)return;if(shut)shut(true);else if(!$("panel").hidden){panel(false);$("set").focus()}else if(document.body.classList.contains("nav"))nav(false);else if(kept&&!busy)unwrite();else if(e.target!=$("find"))halt()});
 
-hint();$("text").value=tab.get("draft")||"";grow();chips();watch();
+hint();$("text").value=tab.get("draft")||"";grow();chips();try{kept=JSON.parse(tab.get("kept"))}catch{}redo();watch();
 (async()=>{let o;try{o=JSON.parse(tab.get("sending"))}catch{}await list();await openChat(o?.chat||(/^#[0-9a-z-]{1,40}$/.test(location.hash)?location.hash.slice(1):""),!!o);
  // A question that was on its way when the page was left
  if(o&&!busy&&!msgs.some(m=>m.key==o.key))put(o);else tab.set("sending","")})();

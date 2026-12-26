@@ -166,7 +166,7 @@ void ChatEngine::line_up() const { int before = now_ != nullptr; for (auto& a : 
 
 std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
-    const Json* with = q.find("files"); const bool again = flag("again"); if (text.empty() && (!with || with->a.empty()) && !again) throw std::runtime_error("質問がありません");
+    const Json* with = q.find("files"); const bool again = flag("again"), asks = !text.empty() || (with && !with->a.empty()); if (!asks && !again) throw std::runtime_error("質問がありません");
     std::lock_guard<std::mutex> l(queue_);
     Json files = Json::array(); std::vector<std::string> arrived;  // those that do not belong to the conversation yet
     if (with) for (const Json& x : with->a) {
@@ -179,24 +179,31 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     size_t last = msgs.size(); while (last && msgs[last - 1].str("role") != "user") last--;  // the number behind it
     if (last && !key.empty() && msgs[last - 1].str("key") == key) return find(id);
     if (find(id)) throw std::runtime_error("この会話では、まだ返事を作成中です");
-    if (again) { if (!last) throw std::runtime_error("やり直せる発言がありません"); last--; }
-    else {
-        if (chat.str("title").empty()) chat.set("title", title_of(text.empty() ? files.a[0].str("name") : text));
-        last = msgs.size(); msgs.push_back(Json::object({{"role", "user"}, {"text", text}})); if (!files.a.empty()) msgs[last].set("files", files);
+    std::vector<Json> replaced; auto title = [&](const Json& m) { return title_of(m.str("text").empty() && m.find("files") ? m.find("files")->a[0].str("name") : m.str("text")); };
+    if (again) { if (!last) throw std::runtime_error("やり直せる発言がありません"); last--; } else last = msgs.size();
+    if (asks) {
+        const bool named = last || (last < msgs.size() && chat.str("title") != title(msgs[last]));
+        replaced.assign(msgs.begin() + last, msgs.end()); msgs.resize(last); msgs.push_back(Json::object({{"role", "user"}, {"text", text}})); if (!files.a.empty()) msgs[last].set("files", files);
+        if (!named) chat.set("title", title(msgs[last]));
         if (!arrived.empty()) fs::create_directories(fs_path(path(id) + "/files"));
         for (auto& f : arrived) fs::rename(fs_path(file_path("", f)), fs_path(file_path(id, f)));
     }
     if (!key.empty()) msgs[last].set("key", key);
     chat.set("updated", unix_ms()); write_file(path(id) + "/chat.json", chat.dump());
-    const Json* o = q.find("options"); waiting_.push_back(std::make_shared<Answer>(id, (int)last, !again, o && o->type == Json::Object ? *o : Json::object()));
-    const auto a = waiting_.back(); line_up(); more_.notify_one(); return a;
+    const Json* o = q.find("options"); waiting_.push_back(std::make_shared<Answer>(id, (int)last, asks, o && o->type == Json::Object ? *o : Json::object()));
+    const auto a = waiting_.back(); a->replaced = std::move(replaced); line_up(); more_.notify_one(); return a;
 }
 void ChatEngine::stop(const std::string& id) {
     std::lock_guard<std::mutex> l(queue_);
     if (now_ && (id.empty() || now_->id == id)) { stop_ = true; return; }
     const auto i = std::find_if(waiting_.begin(), waiting_.end(), [&](auto& a) { return a->id == id; }); if (i == waiting_.end()) return;
     const auto a = *i; waiting_.erase(i); line_up();
-    if (a->added) { Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; if (const Json* f = msgs.back().find("files")) for (const Json& x : f->a) fs::rename(fs_path(file_path(id, x.str("id"))), fs_path(file_path("", x.str("id")))); msgs.pop_back(); if (msgs.empty()) discard(id); else write_file(path(id) + "/chat.json", chat.dump()); }
+    if (a->added) {
+        Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
+        const Json* now = q.find("files"), *old = a->replaced.empty() ? nullptr : a->replaced[0].find("files");
+        if (now) for (const Json& x : now->a) if (const auto f = x.str("id"); !old || std::none_of(old->a.begin(), old->a.end(), [&](auto& y) { return y.str("id") == f; })) fs::rename(fs_path(file_path(id, f)), fs_path(file_path("", f)));
+        if (msgs.empty()) discard(id); else write_file(path(id) + "/chat.json", chat.dump());
+    }
     a->end(Json::object({{"type", "withdrawn"}}));
 }
 void ChatEngine::remove(const std::string& id) {
