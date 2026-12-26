@@ -32,6 +32,7 @@ public:
     explicit ThreadPool(int n, int spin = 30000);
     ~ThreadPool();
     int size() const { return n_; }
+    void resize(int n);  // while nothing runs
     // Runs f(thread_index) on the caller and on the threads that come before it is through, for work that anyone can take piece by
     // piece: a thread the system has put aside holds nobody up. f returns when no piece is left to take.
     template <class F> void share(F&& f) {
@@ -92,7 +93,9 @@ private:
     }
     void dispatch(Raw fn, void* arg);
     void worker(int t);
-    int n_, spin_;
+    void start(int n);
+    void stop();
+    int n_ = 0, spin_;
     std::unique_ptr<Part[]> part_;
     std::vector<std::thread> th_;
     Raw fn_ = nullptr;

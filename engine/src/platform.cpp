@@ -25,6 +25,7 @@
 #include <spawn.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sched.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -144,9 +145,11 @@ static std::mutex at_work; static int working = 0;
 Working::Working() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); std::lock_guard<std::mutex> l(at_work); if (!working++) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
 Working::~Working() { std::lock_guard<std::mutex> l(at_work); if (!--working) SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS); SetThreadExecutionState(ES_CONTINUOUS); }
 uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
+double cpu_seconds() { FILETIME a, b, k, u; auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; }; return GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u) ? s(k) + s(u) : 0; }
 uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
 uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
 uint64_t available_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullAvailPhys; }
+int usable_processors() { return std::max(1, (int)std::thread::hardware_concurrency()); }
 int physical_cores() {
     DWORD len = 0; GetLogicalProcessorInformation(nullptr, &len);
     std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> v(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
@@ -225,6 +228,7 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t n) { if (n < kHuge) free(p); else munmap(p, align_up(n, kHuge)); }
+double cpu_seconds() { struct rusage u; getrusage(RUSAGE_SELF, &u); return double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1e-6; }
 uint64_t peak_rss_bytes() {
     struct rusage u; getrusage(RUSAGE_SELF, &u);
     return uint64_t(u.ru_maxrss) * 1024;
@@ -239,9 +243,9 @@ int physical_cores() {
         if (l.rfind("physical id", 0) == 0) phys = atoi(l.c_str() + c + 1);
         if (l.rfind("core id", 0) == 0) s.insert({phys, atoi(l.c_str() + c + 1)});
     }
-    int hw = (int)std::thread::hardware_concurrency();
-    return s.empty() ? (hw ? hw : 1) : (int)s.size();
+    return s.empty() ? usable_processors() : std::min((int)s.size(), usable_processors());
 }
+int usable_processors() { cpu_set_t c; const int n = sched_getaffinity(0, sizeof c, &c) ? 0 : CPU_COUNT(&c); return n ? n : std::max(1, (int)std::thread::hardware_concurrency()); }
 uint64_t total_ram_bytes() { return uint64_t(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE); }
 uint64_t available_ram_bytes() {
     std::ifstream f("/proc/meminfo"); std::string k; uint64_t v = 0;
