@@ -32,7 +32,7 @@ constexpr double kWait = 3;              // seconds of reading again that are no
 constexpr uint64_t kRoom = 1000000000;   // bytes for the states of conversations that are not open; those that take over a minute to read again stay regardless
 
 const std::vector<Function> ChatEngine::kFunctions = {
-    {"web_search", "Search the web. Returns the most relevant passages of several pages, each with a number.", {{"goal", "One sentence: what exactly is to be found out"}, {"queries", "2 or 3 short keyword queries, one per line, in the languages in which good sources are written. The user's text is never sent as it was typed, however short it is: keep all its names, products, places and subjects, and put other or more precise words around them, like 京都 紅葉 -> 京都市 もみじ 見頃 2026 / Kyoto autumn leaves peak dates"}}},
+    {"web_search", "Search the web. Returns the most relevant passages of several pages, each with a number.", {{"goal", "One sentence in the language of the user: what exactly is to be found out"}, {"queries", "2 or 3 short keyword queries, one per line, in the languages in which good sources are written. The user's text is never sent as it was typed, however short it is: keep all its names, products, places and subjects, and put other or more precise words around them, like 京都 紅葉 -> 京都市 もみじ 見頃 2026 / Kyoto autumn leaves peak dates"}}},
     {"open_page", "Read more of a page that was found or that the user named.", {{"page", "The number of the source, or an address the user gave"}, {"goal", "What to look for on the page"}}}};
 const char* const ChatEngine::kUse = R"T(あなたの知識は古く、人名・数字・日付をよく間違える。だから、現実の世界についての質問には、覚えているつもりでも、まず何も書かずに web_search を呼び出す。対象: ニュース、人物、会社、価格、天気、製品の版、法律と制度、日付、統計、製品、場所、店、作品、スポーツ、おすすめ。
 単語だけの入力は、その言葉全部についての検索の依頼とみなす。
@@ -688,6 +688,18 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
 
 // The one a result belongs to, also if it was not complete.
 ChatFormat::Call ChatEngine::first_call(const std::string& s) const { auto c = fmt_.calls(s); return c.empty() ? ChatFormat::Call{kFunctions[0].name, "", {}, 0} : c[0]; }
+// A line of queries without the marks of a list around it: [a, "a", or {"queries": "a"}. Those inside belong to the query.
+static std::string bare_line(std::string l) {
+    auto cut = [&] { const size_t a = l.find_first_not_of(" \t\r"); l = a == l.npos ? "" : l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); }; auto many = [&](char c) { return std::count(l.begin(), l.end(), c); };
+    for (size_t n = l.size() + 1; l.size() < n;) {
+        n = l.size(); cut(); if (l.empty()) break;
+        if (l[0] == '[' || l[0] == '{' || l[0] == ',') { l.erase(0, 1); continue; }
+        if (l.starts_with("\"queries\":")) { l.erase(0, 10); continue; }
+        if (const char z = l.back(); z == ',' || (z == ']' && many(']') > many('[')) || (z == '}' && many('}') > many('{'))) { l.pop_back(); continue; }
+        const auto q = many('"'); if (q == 2 && l[0] == '"' && l.back() == '"') l = l.substr(1, l.size() - 2); else if (q % 2 && l[0] == '"') l.erase(0, 1); else if (q % 2 && l.back() == '"') l.pop_back();
+    }
+    return l;
+}
 std::vector<ChatEngine::Call> ChatEngine::calls(const ChatFormat& f, const std::string& s) {
     std::vector<Call> r; auto trim = [](std::string x) { const size_t a = x.find_first_not_of(" \t\r\n"); return a == std::string::npos ? "" : x.substr(a, x.find_last_not_of(" \t\r\n") + 1 - a); };
     for (const char* a : kAsk) if (s.rfind(a, 0) == 0) { Call c; c.name = "web_search"; c.goal = s.substr(std::strlen(a)); if (c.goal.size() > 250) { while (!c.goal.empty() && (c.goal.back() & 0xC0) == 0x80) c.goal.pop_back(); if (!c.goal.empty() && (c.goal.back() & 0x80)) c.goal.pop_back(); } c.goal = trim(c.goal); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
@@ -696,7 +708,8 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const ChatFormat& f, const std::
         Call c{x, trim(x.args["goal"]), trim(x.args["page"]), {}}; std::string q = trim(x.args["queries"]);
         if (!q.empty() && q[0] == '[') try { std::string l; for (const Json& x : Json::parse(q).a) l += x.s + "\n"; q = l; } catch (const std::exception&) {}
         for (size_t k = 0; (k = q.find("\\n", k)) != std::string::npos;) q.replace(k, 2, "\n");  // a line break written out
-        std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
+        for (const char* m : {"\", \"", "\",\""}) for (size_t k = 0; (k = q.find(m, k)) != std::string::npos;) q.replace(k, std::strlen(m), "\"\n\"");
+        std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); l = bare_line(l); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
         if (c.goal.empty() && !c.queries.empty()) c.goal = c.queries[0];
         r.push_back(std::move(c));
     }
@@ -838,6 +851,7 @@ Json ChatEngine::answer(Answer& a) {
 
     msgs.a.push_back(question);
     Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
+    if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = false;
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
     bool hurried = old.find("hurried"), ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
@@ -937,6 +951,7 @@ Json ChatEngine::answer(Answer& a) {
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         if (begin.empty() && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
+        if (begin.empty() && only_japanese(text)) found += "\n\n(答えは日本語で書く)";  // foreign pages and refusals in English pull it into another language
         steps.a.back().set("result", found);
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens);
     }
