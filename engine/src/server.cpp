@@ -1,11 +1,13 @@
 #include "server.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 
 #include "platform.h"
@@ -97,7 +99,7 @@ void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
     const DWORD patience = 60000;
 #else
-    const timeval patience{60, 0};  // with a browser that takes nothing
+    const timeval patience{60, 0};  // with a browser that says or takes nothing
 #endif
     Sock l = own(::socket(AF_INET, SOCK_STREAM, 0)); int on = 1;
 #ifndef _WIN32
@@ -111,10 +113,10 @@ void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
     std::fflush(stdout); if (guided) open_browser(url);
     std::thread([&chat] { chat.work(); }).detach();
     for (;;) {
-        Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) continue;
+        Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
-        ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&patience, sizeof patience);
-        std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach();
+        for (int way : {SO_RCVTIMEO, SO_SNDTIMEO}) ::setsockopt(s, SOL_SOCKET, way, (const char*)&patience, sizeof patience);
+        try { std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach(); } catch (const std::system_error&) { close_sock(s); }
     }
 }
 }  // namespace mk
