@@ -77,7 +77,7 @@ int main(int argc, char** argv) try {
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), sight.empty() ? nullptr : open_vision(sight, m.pool));
         Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats"));
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir", "chats")) / n); };
-        if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); chat.adopt(*door.own()); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
+        if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         serve(chat, monitor, door, tunnel, (int)a.f("port", 8080), guided);
     }
     if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
@@ -85,6 +85,14 @@ int main(int argc, char** argv) try {
         std::string at = a.pos.empty() ? "http://127.0.0.1:" + std::to_string((int)a.f("port", 8080)) : a.pos[0]; const bool has = at.find('#') != std::string::npos; if (!has) at = at.substr(0, at.find_last_not_of('/') + 1) + "/#";
         const std::string code = "code=" + Door::leave(Door::profile(), Door::Old), us = a.pos.empty() || at.find("e=" + relay_address()) != std::string::npos ? "" : "&e=" + relay_address();
         std::printf("前からある会話を引き継ぐブラウザで、次のリンクを開いてください。1時間以内に1回だけ使えます。人に見せないでください。\n%s%s%s%s\n", at.c_str(), has ? "&" : "", code.c_str(), us.c_str()); return 0;
+    }
+    if (cmd == "plain") {  // OUT_FOLDER [KEY] [--dir FOLDER]: all conversations of one person as they were before they were encrypted. KEY: what the page saves, the file or its text; without it, who runs this
+        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo plain OUT_FOLDER [KEY_FILE] [--dir chats]");
+        Secret who; if (a.pos.size() > 1) { if (!saved_secret(a.pos[1], who)) throw std::runtime_error("指定されたファイルや文字に、会話の鍵がありません"); }
+        else if (!std::filesystem::exists(fs_path(Door::profile()) / "secret")) throw std::runtime_error("このPCに会話の鍵がありません。画面の「鍵を保存」でできたファイルを、フォルダの後ろに書いてください");
+        else who = *Door(Door::profile(), true).own();
+        const auto r = ChatEngine::copy_plain(a.s("dir", "chats"), who, a.pos[0]); std::string left; for (auto& x : r.unread) left += (left.empty() ? "" : "、") + x;
+        std::printf("会話%d件を暗号のない形で書き出しました: %s。%s%s\n", r.chats, a.pos[0].c_str(), left.empty() ? "読めなかったものはありません。" : "読めなかったもの: ", left.c_str()); return r.unread.empty() ? 0 : 1;
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
@@ -164,7 +172,7 @@ int main(int argc, char** argv) try {
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: start, check, pack, verify, serve, code, eval, bench, selftest, tokenize");
+    throw std::runtime_error("commands: start, check, pack, verify, serve, code, plain, eval, bench, selftest, tokenize");
 } catch (const std::exception& e) {
     const bool guided = argc < 2 || std::string(argv[1]) == "start";
     if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());

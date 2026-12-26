@@ -818,4 +818,30 @@ int ChatEngine::adopt(const Secret& secret) {
     const std::string dir = dir_ + "/.files"; for (auto& n : names(dir)) if (valid(n)) attempt([&] { fs::create_directories(fs_path(front.dir + "/.files")); seal_plain(dir + "/" + n, file_path(front, n), front.vault); fs::remove(fs_path(dir + "/" + n)); });
     std::error_code ec; fs::remove(fs_path(dir), ec); return done;
 }
+ChatEngine::Copied ChatEngine::copy_plain(const std::string& dir, const Secret& secret, const std::string& to) {
+    const Owner who(secret); const std::string h = dir + "/" + who.id; std::error_code ec; if (!exists(h)) throw std::runtime_error("この鍵の会話はここにありません: " + dir);
+    if (exists(to) && !(fs::is_directory(fs_path(to)) && fs::is_empty(fs_path(to)))) throw std::runtime_error("空のフォルダか、まだない名前を指定してください: " + to);
+    const auto folder = [](const std::string& p) { fs::create_directories(fs_path(p)); fs::permissions(fs_path(p), fs::perms::owner_all); };
+    const auto put = [](const std::string& p, const std::string& s) { File f; f.create(p); fs::permissions(fs_path(p), fs::perms::owner_read | fs::perms::owner_write); f.write_at(s.data(), s.size(), 0); f.sync(); };
+    const auto read = [](const std::string& p, const Vault& v, std::string& s) { try { s = read_sealed(p, v); return true; } catch (const std::exception&) { return false; } };
+    Copied r; std::string s; folder(to); if (exists(h + "/.rules")) { if (read(h + "/.rules", Vault(secret, ""), s)) put(to + "/.rules", s); else r.unread.push_back("いつも守ってほしいこと"); }
+    std::map<std::string, std::string> lie; for (auto& n : names(h)) if (valid(n)) lie[n] = h + "/" + n; else if (n.rfind(".old-", 0) == 0 && exists(h + "/.new-" + n.substr(5))) lie.emplace(n.substr(5), h + "/.new-" + n.substr(5));  // see settle()
+    for (auto& [id, from] : lie) {
+        const Vault v(secret, id); const std::string out = to + "/" + id; std::vector<std::string> unread; bool any = false;
+        for (int i = 0; i < 5 && exists(from + "/chat.json"); i++) {  // more than once, as files come and go while a question is asked
+            if (i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            fs::remove_all(fs_path(out)); unread = {id}; any = false; Json c; std::string text; if (!read(from + "/chat.json", v, text)) continue;
+            try { c = Json::parse(text); } catch (const std::exception&) { continue; }
+            const Json* messages = c.find("messages"); if (!messages || messages->type != Json::Array) continue;
+            unread.clear(); if (messages->a.empty()) break;  // no list shows it
+            folder(out); for (const Json& m : messages->a) if (const Json* files = m.find("files")) for (const Json& f : files->a) {
+                const std::string n = f.str("id"); if (valid(n) && read(from + "/files/" + n, v, s)) { folder(out + "/files"); put(out + "/files/" + n, s); } else unread.push_back(id + "/files/" + n);
+            }
+            put(out + "/chat.json", text); any = true; if (unread.empty()) break;
+        }
+        if (!exists(from + "/chat.json")) { fs::remove_all(fs_path(out)); continue; }  // deleted meanwhile, or never one
+        r.chats += any; r.unread.insert(r.unread.end(), unread.begin(), unread.end());
+    }
+    return r;
+}
 }  // namespace mk
