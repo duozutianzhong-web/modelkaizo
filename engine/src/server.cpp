@@ -62,7 +62,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
     const std::string p = std::to_string(port), host = r.head["host"], origin = r.head["origin"];
     if (host != "localhost:" + p && host != "127.0.0.1:" + p) return reply(s, 403, "text/plain", "forbidden");
     if (!origin.empty() && origin != "http://" + host) return reply(s, 403, "text/plain", "forbidden");
-    const bool post = r.method == "POST"; const std::string json = "application/json"; bool streaming = false;
+    const bool post = r.method == "POST"; const std::string json = "application/json";
     try {
         if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(s, 400, "text/plain", "JSON expected");
         if (r.method == "GET") if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : nullptr) return reply(s, 200, "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
@@ -70,28 +70,29 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
         if (r.method == "GET" && r.path.rfind("/api/load/", 0) == 0) return reply(s, 200, "application/json", monitor.json(std::atoll(r.path.c_str() + 10)).dump());  // only what is newer
         if (r.method == "GET" && r.path == "/api/status") return reply(s, 200, "application/json", chat.status().dump());
         if (r.method == "GET" && r.path == "/api/chats") return reply(s, 200, "application/json", chat.list().dump());
-        if (r.method == "GET" && r.path.rfind("/api/chats/", 0) == 0) return reply(s, 200, "application/json", chat.read(r.path.substr(11)).dump());
-        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
-        if (post && r.path == "/api/stop") { chat.stop(); return reply(s, 200, "application/json", "{}"); }
-        if (post && r.path == "/api/send") {
-            const Json q = Json::parse(r.body); std::string id = q.str("chat"); const std::string text = q.str("text"); const bool again = q.find("again") && q.find("again")->b;
-            if (text.empty() && !again) return reply(s, 400, "application/json", "{\"error\":\"empty\"}");
-            if (id.empty()) id = chat.create();
-            const Json* o = q.find("options"); streaming = true;
-            if (!send_all(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")) return;
-            auto emit = [&](const Json& j) { return send_all(s, "data: " + j.dump() + "\n\n"); };
-            emit(Json::object({{"type", "chat"}, {"id", id}}));
-            try { chat.send(id, text, o && o->type == Json::Object ? *o : Json::object(), again, emit); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); emit(Json::object({{"type", "error"}, {"message", e.what()}})); }
-            return;
+        // Listens to the answer that is being written there. What the conversation says of it is not complete yet and is left out by the listener.
+        auto follow = [&](const std::string& id, const std::shared_ptr<Answer>& a) {
+            const auto send = [&](const std::string& d) { return send_all(s, d); };
+            if (send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")) a ? a->follow(send) : (void)send(Answer::line(Json::object({{"type", "none"}, {"id", id}})));
+        };
+        if (r.method == "GET" && r.path.rfind("/api/chats/", 0) == 0) {
+            std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(id)); }
+            const bool live = chat.live(id) != nullptr; Json c = chat.read(id); c.set("live", live); return reply(s, 200, "application/json", c.dump());  // in this order: what is not live any more is complete
         }
+        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path == "/api/stop") { chat.stop(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(q); return follow(a ? a->id : q.str("chat"), a); }
         reply(s, 404, "text/plain", "not found");
-    } catch (const std::exception& e) { if (!streaming) reply(s, 400, "application/json", Json::object({{"error", e.what()}}).dump()); }
+    } catch (const std::exception& e) { reply(s, 400, "application/json", Json::object({{"error", e.what()}}).dump()); }
 }
 }  // namespace
 
 void serve(ChatEngine& chat, Monitor& monitor, int port) {
 #ifdef _WIN32
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
+    const DWORD patience = 60000;
+#else
+    const timeval patience{60, 0};  // with a browser that takes nothing
 #endif
     Sock l = ::socket(AF_INET, SOCK_STREAM, 0); int on = 1;
 #ifndef _WIN32
@@ -100,10 +101,11 @@ void serve(ChatEngine& chat, Monitor& monitor, int port) {
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (::bind(l, (sockaddr*)&a, sizeof a) || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
     std::printf("ブラウザで開いてください: http://localhost:%d\n", port); std::fflush(stdout);
-    std::thread([&chat] { chat.prepare(); }).detach();
+    std::thread([&chat] { chat.work(); }).detach();
     for (;;) {
         Sock s = ::accept(l, nullptr, nullptr); if (s == (Sock)-1) continue;
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
+        ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&patience, sizeof patience);
         std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach();
     }
 }

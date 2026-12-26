@@ -6,6 +6,7 @@ GPUなし・少ないRAMのPC(LinuxとWindows、x86-64)で大型の言語モデ�
 - 重みがRAMに入りきらなくても動きます。足りない分はSSDから読みながら計算します。出力はRAMの量で変わりません。
 - 会話が長くなっても、1トークンの処理時間と使用RAMはほぼ一定です。Qwen4では、覚えておける約105万トークンを超えても続けられます。
 - 会話はSSDに保存され、次に開いたときに読み直しなしで続きから始められます。
+- 返事は、画面を閉じても、読み込み直しても、別の会話に移っても最後まで書かれます。戻ればそれまでの分が表示され、続きが流れます。
 - 必要なときはネットで調べ、出典の番号を付けて答えます。
 
 ## 使い方
@@ -145,7 +146,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | `qwen4*`、`glm5`、`transformer`、`layers`、`open_model` | モデルごとの計算と共通部分 |
 | `block_memory`、`kv_store`、`recall` | 長い会話の記憶、入れ替え、記録からの検索 |
 | `decode`、`tokenizer` | 文章の生成と、文字とトークンの変換 |
-| `chat`、`chat_format`、`web_search`、`server`、`json` | 会話、ネット検索、画面とのやり取り |
+| `chat`、`answer`、`chat_format`、`web_search`、`server`、`json` | 会話と順番待ち、作成中の返事、ネット検索、画面とのやり取り |
 | `web/index.html` | チャット画面 |
 | `engine/tests` | テスト |
 | `tools/share` | 画面を外から使うための道具 |
