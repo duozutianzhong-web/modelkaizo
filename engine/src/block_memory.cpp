@@ -30,6 +30,9 @@ void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_pa
     s.pos.assign(blocks, -1); s.origin.assign(blocks, 0); s.use.assign(blocks, 0); s.slots.reserve(blocks);
     for (int i = (int)blocks - 1; i >= 0; i--) s.free_slots.push_back(i);
     s.kv = std::make_unique<KvStore>(layers, (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, 32);
+    // Most conversations never fill it, so until then it holds experts.
+    auto in = ws->move_in(s.kv->ram(), std::min<uint64_t>(s.kv->ram_bytes(), opt.kv_ram)); if (in.empty()) return;
+    s.kv->lend([w = ws.get(), in, next = size_t(0)](const uint8_t* end) mutable { for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next]); });
 }
 // Gives n new tokens their slots. May drop old blocks, so mem_len can shrink.
 void BlockModel::add_blocks(BlockState& s, int n) {

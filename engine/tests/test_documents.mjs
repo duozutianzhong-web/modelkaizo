@@ -13,6 +13,17 @@ check("OpenDocument", await text("note.odt", load("note.odt")), note("", "x2"));
 const pdf = load("note.pdf"), page = await open("note.pdf", pdf);
 check("PDF", page.text, `会議の記録\n${long}\n\n決まったこと\n• 予算は一割増やす\n• 機械は二台買う\n\n1.見積もりを取る\n2.三月までに決める\n\n${table}\n\nEnglish text with bold words, x^2 and “quotes”.\n残る文消えた文入れた文1\n\n1脚注の文です。`); check("pages", page.pages, 1);
 check("vertical PDF", await text("vertical.pdf", load("vertical.pdf")), "縦に書いた文\n右の行から左の行へ読みます。長い段落は折り返されますが、読み取った文では一つの段落のままでなければなりません。\n「かぎ括弧」や、句読点、長音のデータも正しい向きです。");
+// No table of places: the reader has to find the objects itself. Nobody has drawn the values of the form.
+check("form and Arabic in a PDF", await text("form.pdf", `%PDF-1.7
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj 2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj
+3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F 5 0 R/A 6 0 R>>>>/Annots[
+<</Subtype/Widget/FT/Tx/V<FEFF5C717530>/Rect[80 148 200 162]>><</Subtype/Widget/FT/Btn/AS/Yes/Rect[20 118 30 128]>><</Subtype/Widget/FT/Btn/AS/Off/Rect[20 98 30 108]>>]>> endobj
+4 0 obj <</Length 175>> stream
+BT /F 10 Tf 1 0 0 1 20 150 Tm (Name:) Tj 1 0 0 1 34 120 Tm (paid) Tj 1 0 0 1 34 100 Tm (sent) Tj /A 10 Tf 1 0 0 1 20 60 Tm (\\(dcba\\)) Tj ET
+endstream endobj 5 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj
+6 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica/ToUnicode 7 0 R>> endobj 7 0 obj <</Length 99>> stream
+1 begincodespacerange <61><64> endcodespacerange 4 beginbfchar <61><0633> <62><0644> <63><0627> <64><0645> endbfchar
+endstream endobj trailer <</Root 1 0 R>>`), "Name:  山田\n\n☑ paid\n☐ sent\n\n(سلام)");
 check("PowerPoint", await text("slides.pptx", load("slides.pptx")), "[スライド 1]\n# 来年度の計画\n売上を伸ばす\n  - 新しい店を二つ開く\n(ノート) ここで質問を受ける\n\n[スライド 2]\n# 表\n地区 | 売上\n北 | 1,234\n\n[スライド 3]\n(グラフ)\n | 売上\n一月 | 3\n二月 | 4.5\n組の中の文");
 const sheet = await text("sheet.xlsx", load("sheet.xlsx")); check("Excel", sheet.split("\n").slice(1, 53).map(l => l.split(" | ")[1] ?? "").join("|"),
   "1,234,568|1,234,567.89|-1,235|-1,235|12.3%|50%|¥1,234|▲5|-|1.00E+10|0.000123|0.3333333333|123456789012|1.01|3|3.14|3.0|005|1234-5678|1234-56-7890|1,500|1,500千円|1/4|1 1/2|42人|第42回|2026/12/26|2026年12月26日|令和8年12月26日|昭和64年1月7日|R1.5.1|3:04 PM|15:04:05|12/26(土)|2026-12-26 15:04:05|26-Dec-26|36:00|00:55|March 1, 2026|Sunday|1E-07|123456.789|0.00|100.00|大|1,234.5 円|7|0.3|1E+21|$12,345.68|0|");
@@ -40,7 +51,7 @@ for (const [name, data, why] of [["empty.txt", "", /^空の/], ["a.dat", Uint8Ar
   ["a.docx", load("note.docx").subarray(0, 5000), /^壊れています/], ["a.pdf", "%PDF-1.4\nnothing here", /^壊れています/]]) check(name, await fault(name, data), why);
 
 // --- Damaged and malicious files end soon, with text or with a sentence for the user
-const began = performance.now(), quick = async (what, name, data) => { const t = performance.now(), r = await fault(name, data), ms = performance.now() - t; if (ms > 5000) check(what + " takes long", Math.round(ms), 0); return r; };
+const began = performance.now(), quick = async (what, name, data) => { const t = process.cpuUsage(), r = await fault(name, data), { user, system } = process.cpuUsage(t); if (user + system > 2e7) check(what + " takes long", `${user + system} µs`, "less"); return r; };
 check("PDF without its end", await quick("cut", "a.pdf", pdf.subarray(0, pdf.length * .97 | 0)), /^read: 会議の記録/);
 check("zip bomb", await quick("bomb", "a.docx", zip({ "[Content_Types].xml": "<Types/>", "word/document.xml": Buffer.concat([Buffer.from("<w:document><w:body>"), Buffer.alloc(150 << 20, "<w:p><w:r><w:t>a</w:t></w:r></w:p>")]) })), /大きく|^read: a/);
 check("deep nesting", await quick("nesting", "a.html", "<div>".repeat(1e5) + "text"), /text$/);

@@ -24,6 +24,7 @@ def damaged(arch, pack, folder):  # a few wrong numbers in a model file must giv
         for i in range(10):
             b = bytearray(whole)
             for _ in range(1 + i % 3): b[(p := r.randrange(first, last - 8)):p + 8] = struct.pack('<q', r.choice([0, 1, -1, 7, 1 << 31, 1 << 40, 1 << 62, r.getrandbits(16)]))
+            if file == pack: b[24:40] = bytes(16)  # without the checksum, which would notice it before the other checks
             open(x, 'wb').write(b[:r.randrange(last)] if i == 9 else b); code, text = run(program, *command)
             if code not in (0, 1): wrong += f'{command[0]}, variant {i}: exit {code}\n{text}'
     return line(arch, 'damaged', not wrong, wrong)

@@ -98,6 +98,9 @@ int main(int argc, char** argv) try {
           for (int round = 0; (int)out.size() < 12; round++) { int t[9] = {next}; const int good = round % 4; for (int j = 1; j < 9; j++) t[j] = j <= good && out.size() + j < want.size() ? want[out.size() + j] : 100 + 7 * j + round;
             m.forward(*r, t, 9, lg.data(), 9); int k = 1; while (k < 9 && t[k] == argmax(&lg[size_t(k - 1) * V], m.vocab)) k++; m.accept(*r, k); out.insert(out.end(), t, t + k); next = argmax(&lg[size_t(k - 1) * V], m.vocab); }
           out.resize(12); check("rejected guesses leave no trace", out == want); }
+        { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
+          for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
+          check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
         { auto r = m.new_state(dir + "/b"); const int N = 5201; std::vector<int> big; while ((int)big.size() < N) big.insert(big.end(), ids.begin(), ids.end()); big.resize(N);
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;

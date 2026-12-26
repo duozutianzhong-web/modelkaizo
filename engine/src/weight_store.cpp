@@ -113,7 +113,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
         auto& p = pools_[i]; p.count = (int)std::min<uint64_t>(p.count + uint64_t(left * (p.bytes * users[i] / weight)) / p.bytes, uint64_t(users[i]) * per_layer_);
         p.first = (int)nslots_; nslots_ += p.count; total += p.bytes * p.count;
     }
-    arena_.reset(total); slots_ = std::make_unique<Slot[]>(nslots_);
+    arena_.reset(total); slots_.resize(nslots_);
     {   // Take the memory now: getting it from the system page by page while generating would cost more than reading the experts.
         std::vector<std::thread> t; const int n = std::max(1u, std::thread::hardware_concurrency());
         for (int k = 0; k < n; k++) t.emplace_back([&, k] { const size_t pages = total / kPage; for (size_t i = pages * k / n; i < pages * (k + 1) / n; i++) ((volatile uint8_t*)arena_.p)[i * kPage] = 0; });
@@ -158,8 +158,8 @@ void WeightStore::find_victims(int layer, int n, double max_score, std::vector<i
     out.clear(); if (n <= 0) return;
     const Pool& pool = pools_[pool_of_[layer]]; const int layers = (int)pool_of_.size(); std::vector<std::pair<double, int>> best;  // a heap, the worst on top
     std::vector<double> near(layers); for (int l = 0; l < layers; l++) near[l] = 1 + kNear * (1 - double((l - layer + layers) % layers) / layers);
-    for (int s = pool.first; s < pool.first + pool.count; s++) {
-        auto& x = slots_[s]; if (x.pins) continue;
+    for (int i = 0; i < pool.count + (int)pool.guests.size(); i++) {
+        const int s = i < pool.count ? pool.first + i : pool.guests[i - pool.count]; auto& x = slots_[s]; if (x.pins) continue;
         const int st = x.state.load(std::memory_order_acquire); if (st == LOADING || st == EXPANDING) continue;
         const double v = st == FREE || st == FAILED ? -1 : worth(x.key) * near[x.key / per_layer_]; if (v > max_score || ((int)best.size() == n && v >= best[0].first)) continue;
         if ((int)best.size() == n) { std::pop_heap(best.begin(), best.end()); best.pop_back(); }
@@ -240,6 +240,29 @@ uint8_t* WeightStore::borrow(size_t& bytes) {
     p.lent += n; bytes = n * p.bytes; return slots_[p.first + from].p;
 }
 void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = 0; }
+std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
+    std::vector<int> in; std::vector<double> had(pools_.size());
+    for (;;) {  // in turn, so that every size gets its share
+        int best = -1; for (size_t i = 0; i < pools_.size(); i++) if (pools_[i].bytes <= bytes && pools_[i].count + (int)pools_[i].guests.size() < std::count(pool_of_.begin(), pool_of_.end(), (int)i) * per_layer_ && (best < 0 || had[i] / pools_[i].count < had[best] / pools_[best].count)) best = (int)i;
+        if (best < 0) return in;
+        if (unused_.empty()) { unused_.push_back((int)slots_.size()); slots_.emplace_back(); }
+        const int s = unused_.back(); unused_.pop_back(); slots_[s].p = p; pools_[best].guests.push_back(s); in.push_back(s);
+        had[best]++; p += pools_[best].bytes; bytes -= pools_[best].bytes;
+    }
+}
+void WeightStore::move_out(int s) {
+    auto& x = slots_[s]; io_.wait(x.state, LOADING); const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
+    for (auto& p : pools_) if (auto i = std::find(p.guests.begin(), p.guests.end(), s); i != p.guests.end()) { p.guests.erase(i); pool = &p; }
+    if (k >= 0) {
+        std::vector<int> to; if (st != FAILED) find_victims(k / per_layer_, 1, worth(k), to);
+        where_[k] = -1;
+        if (!to.empty()) {
+            auto& y = slots_[to[0]]; if (y.key >= 0) where_[y.key] = -1;
+            std::memcpy(y.p, x.p, pool->bytes); y.key = k; y.speculative = x.speculative; bind(y, k / per_layer_, y.p); y.state.store(st, std::memory_order_release); where_[k] = to[0];
+        }
+    }
+    x.key = -1; x.speculative = false; x.state.store(FREE, std::memory_order_release); unused_.push_back(s);
+}
 void WeightStore::release(int layer, const int* ids, int n) { for (int i = 0; i < n; i++) slots_[where_[key(layer, ids[i])]].pins--; }
 
 void WeightStore::read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const {
