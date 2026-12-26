@@ -1,5 +1,6 @@
 #include "door.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -111,7 +112,9 @@ Secret Door::kept(const std::string& folder, const char* name, const std::string
 std::string Door::code(Kind k, const Secret* passed, int64_t now) {
     std::lock_guard<std::mutex> l(m_); Open o{}; o.kind = k; o.until = now + kSeconds; if (passed) o.secret = *passed;
     std::erase_if(open_, [&](auto& x) { return x.until <= now || (passed && x.kind == k && same(x.secret.b, passed->b, sizeof passed->b)); });  // only the latest of each person
-    if (open_.size() >= 1000) throw std::runtime_error("いまは作れません。しばらくしてからもう一度お試しください");
+    if (open_.size() >= kCodes) {  // the oldest makes room, but none of the person whose PC this is: anybody can make up others
+        const auto i = std::find_if(open_.begin(), open_.end(), [&](auto& x) { return x.kind == Passed && !is_own(x.secret); }); open_.erase(i == open_.end() ? open_.begin() : i);
+    }
     const std::string c = new_code(o.hash); open_.push_back(o); return c;
 }
 std::string Door::leave(const std::string& folder, Kind k, int64_t now) {
