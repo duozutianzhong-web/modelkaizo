@@ -39,6 +39,7 @@ int main() {
     c = one.code(Door::Own, nullptr, t); std::string odd = c; for (char& x : odd) x = (char)std::toupper((unsigned char)x); check(enter(one, " " + odd + " ", t).has_value(), "large letters and spaces do no harm");
     c = one.code(Door::Own, nullptr, t); for (int i = 1; i < Door::kTries; i++) enter(one, "wrong" + std::to_string(i), t); check(enter(one, c, t).has_value(), "some wrong ones are forgiven");
     c = one.code(Door::Own, nullptr, t); for (int i = 0; i < Door::kTries; i++) enter(one, "", t); check(!enter(one, c, t), "more are not");
+    c = one.code(Door::Passed, &he, t); const std::string left = Door::leave(d, Door::Old, t); for (int i = 0; i < 3 * Door::kTries; i++) enter(one, "x", t, true); check(enter(one, c, t, true) && enter(one, left, t, true) && !files(), "wrong ones from outside do not spoil those of others");
 
     c = Door::leave(d, Door::Old, t); check(files() == 1, "a code left for a program that runs"); { std::string all; for (auto& f : fs::directory_iterator(fs_path(d))) { std::ifstream in(f.path()); std::stringstream b; b << in.rdbuf(); all += utf8(f.path().filename()) + b.str(); } check(all.find(c) == std::string::npos, "it is not to be read there"); }
     e = enter(shared, c, t + 9, true); check(e && e->kind == Door::Old && !files(), "a shared one takes it, from outside too"); check(!enter(shared, c, t + 9) && !enter(one, c, t + 9), "once");

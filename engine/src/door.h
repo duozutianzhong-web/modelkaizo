@@ -17,7 +17,7 @@ bool read_secret(const std::string& hex, Secret& out);  // 64 small hexadecimal 
 class Door {
 public:
     enum Kind { Own, Old, Passed };  // what a code gives: the secret in the profile, the old conversations, the secret of who had it made
-    static constexpr int kSeconds = 3600, kTries = 10;  // a code is over after an hour, and after so many wrong ones
+    static constexpr int kSeconds = 3600, kTries = 10;  // a code is over after an hour, and after so many wrong ones from this PC
     static std::string profile();    // the folder for what is only this user's business
     static int64_t clock();          // seconds since 1970
 
