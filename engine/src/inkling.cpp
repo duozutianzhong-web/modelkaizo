@@ -126,6 +126,7 @@ void Inkling::attend(TransformerState& s, int il, int64_t P, const float* const 
 void Inkling::forward(State& base, const int* tokens, int n, float* logits, int n_logits) {
     auto& s = static_cast<TransformerState&>(base); const int D = dim_;
     if (n < 1 || n > opt.max_batch) throw std::runtime_error("bad batch size");
+    meet(s);
     if (n_logits > std::min(n, kChunk)) throw std::runtime_error("too many logits requested at once");
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
