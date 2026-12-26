@@ -30,8 +30,9 @@ public:
     std::vector<float> read_vec(const std::string& name) const;  // needs no load()
     uint64_t vec_len(const std::string& name) const { return dir.vecs.at(name).n; }
 
-    // Pins the experts and starts loading the missing ones. Resident ones are moved to the front of ids.
+    // Pins the experts and asks for the missing ones, which send() lets go. Resident ones are moved to the front of ids.
     void acquire(int layer, int* ids, int n);
+    void send() { io_.flush(); }
     const Expert& wait(int layer, int id);  // blocks until loaded
     void release(int layer, const int* ids, int n);
     void prefetch(int layer, const int* ids, int n);  // best effort, never blocks; the most important first

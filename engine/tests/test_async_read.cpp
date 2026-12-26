@@ -19,7 +19,7 @@ static bool tells_failure() {
     for (int round = 0; round < 20 && told; round++) {
         std::vector<std::atomic<int>> state(8); std::atomic<bool> asked{false}; std::atomic<int> failed{0}; for (auto& s : state) s = 1;
         pool.steps([&] { for (auto& s : state) io.read(closed, to.data(), to.size(), 0, &s, 2, 3); io.flush(); asked = true; },
-            pool.step(8, 1, [&](int a, int e) { wait_until([&] { return asked.load(); }); for (; a < e; a++) { io.wait(state[a], 1); failed += state[a] == 3; } }));
+            pool.step(8, 1, [&](int a, int e) { if (round % 2) wait_until([&] { return asked.load(); }); for (; a < e; a++) { io.wait(state[a], 1); failed += state[a] == 3; } }));
         told = failed == 8;
     }
     return told;
