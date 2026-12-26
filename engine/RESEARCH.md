@@ -175,8 +175,7 @@ What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sig
 
 ## 4. What is open, and which number decides
 
-**Small matrix in front of the guess head.** 2 MB of RAM; it adds what the block does not see (middle layers, the n-gram rows) and learns while writing. Five points more right guesses are worth +2-4% (text) and +4-8% (code) [C].
-*Decides:* the recording in `.github/speed/early` (`go.sh`): at least +4 points on replies that were not used for training, and clearly more than with the block's own state alone.
+Nothing at 5 GB: every idea that was measured or calculated so far stands above. Two results closed the last open items on 26 December:
 
-**Weighing guesses by how often such guesses are right.** The look-ahead block is too sure of likely words and too doubtful of the others. A rule that corrects this, together with a new start for a reply, brought +8% for text, but -24% for code and -8% for copying in replies of 60 tokens at temperature 0 [M], and was taken back. It is not proven that the rule alone was the cause.
-*Decides:* correction and start measured apart, in short and long replies: no loss for code and copying.
+- **Small matrix in front of the guess head:** -0.1 (text) and -0.6 points (code) of right guesses on replies that were not used for training, at best +0.5 / +0.3 as rank 128 [M: 9,339 words, 4,000 per fit]. A matrix fitted to 30,128 words gained 1.5 points, which made the engine .3-.8% faster.
+- **Weighing guesses by how often such guesses are right** is in the engine since cd70706: text +7%, code and copying unchanged in replies of 60 tokens at temperature 0 [M]. Whether guessing pays is judged only after 16 guesses; judged after one, code lost 24%.
