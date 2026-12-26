@@ -350,6 +350,29 @@ static void prepare(const Shape& S, int nc, const QInput* in, int k) {
     }
 }
 // One group of rows; o[i] is where the result of input i goes. `on`: the next group follows.
+// Floating-point weights: turned into 32 bits once for all inputs, some columns of eight rows at a time. The sums are the same as
+// in bf() and ff().
+template <int M, bool BF16> static void apply_floats(const float* w, const QInput* in, int c0, int n, __m256 (*sum)[4]) {
+    constexpr int U = BF16 ? 4 : 1; __m256 acc[M][U]; const float* x[M]; EACH { x[i] = in[i].x + c0; for (int u = 0; u < U; u++) acc[i][u] = sum[i][u]; }
+    for (int c = 0; c < n; c += U) for (int u = 0; u < U; u++) { const __m256 v = _mm256_load_ps(w + size_t(c + u) * 8); EACH acc[i][u] = _mm256_fmadd_ps(v, _mm256_broadcast_ss(x[i] + c + u), acc[i][u]); }
+    EACH { for (int u = 0; u < U; u++) sum[i][u] = acc[i][u]; }
+}
+template <bool BF16> static void several_floats(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
+    constexpr int kMost = 60, kCols = 128, kStep = BF16 ? 3 : 6; alignas(64) float w[kCols * 8]; constexpr size_t per = BF16 ? 2 : 4;
+    for (int from = 0; from < n; from += kMost) for (int gi = g0; gi < g1; gi++) for (int o = 0; o < 16; o += 8) {
+        const int k = std::min(kMost, n - from); const uint8_t* g = m.data + L.stride * gi + o * per; __m256 sum[kMost][4]; for (int i = 0; i < k; i++) for (auto& a : sum[i]) a = _mm256_setzero_ps();
+        for (int c0 = 0; c0 < m.nc; c0 += kCols) {
+            const int cols = std::min(kCols, m.nc - c0);
+            for (int c = 0; c < cols; c++) {
+                const uint8_t* p = g + size_t(c0 + c) * 16 * per; if (!o) _mm_prefetch((const char*)p + 4096, _MM_HINT_T0);
+                _mm256_store_ps(w + c * 8, BF16 ? _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)p)), 16)) : _mm256_loadu_ps((const float*)p));
+            }
+            int i = 0; for (; i + kStep <= k; i += kStep) apply_floats<kStep, BF16>(w, in + from + i, c0, cols, sum + i);
+            for (; i < k; i++) apply_floats<1, BF16>(w, in + from + i, c0, cols, sum + i);
+        }
+        for (int i = 0; i < k; i++) _mm256_storeu_ps(out + (from + i) * stride + size_t(gi - g0) * kRows + o, BF16 ? _mm256_add_ps(_mm256_add_ps(sum[i][0], sum[i][1]), _mm256_add_ps(sum[i][2], sum[i][3])) : sum[i][0]);
+    }
+}
 static void several(const QMat& m, const GroupLayout& L, const Shape& S, const uint8_t* g, int k, float* out, size_t stride, bool on) {
     __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; Fetch f(g, L, m.nc / kSuper, on);
     const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
@@ -408,13 +431,15 @@ static void matmul(const QMat& m0, const QInput* in, int n, float* out, size_t s
     static thread_local Buffer tmp;
     m.fmt = expanded(m0.fmt); const bool book = m.fmt != m0.fmt;
     if (book) { L = group_layout(m.fmt, m.nc); if (tmp.n < L.stride) tmp.reset(L.stride); }
+    if (n >= 3 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
+    if (n >= 3 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     // Fewer inputs do not make up for the unpacking; signed bytes have little to unpack.
 #ifdef MK_VNNI
     const int enough = 3;
 #else
     const int enough = m.fmt == Fmt::B8 ? 8 : 3;
 #endif
-    if (n >= enough && m.fmt != Fmt::T6 && m.fmt != Fmt::BF && m.fmt != Fmt::FF) {
+    if (n >= enough && m.fmt != Fmt::T6) {
         const Shape S = shape(m);
         for (int from = 0; from < n; from += kMost) {
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k);

@@ -73,6 +73,9 @@ int main() {
             }
             std::string w = std::string("matmul ") + gtype_name(t) + (dense ? " dense" : "") + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
             check(err < 2e-6 * mag + 1e-6, w.c_str(), K->name, err / mag);
+            std::vector<float> one(48); double off = 0;  // the same down to the last bit, however many inputs are worked on together
+            for (int i = 0; i < n; i++) { K->matmul(mm, &in[i], 1, one.data(), 48, 0, 3); for (int r = 0; r < 48; r++) off += std::memcmp(&one[r], &out[i * 48 + r], 4) != 0; }
+            if (off) check(false, (w + ", one by one").c_str(), K->name, off);
         }
     }
 

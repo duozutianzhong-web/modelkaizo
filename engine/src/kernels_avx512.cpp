@@ -420,6 +420,32 @@ template <int R, bool LEAST> static void apply_all(const Panel& P, const Tile* t
         case 1: return apply<1, R, LEAST>(P, *t, s, sa, sm);
     }
 }
+// Floating-point weights: turned into 32 bits once for all inputs, some columns at a time. The sums are the same as in bf() and ff().
+template <int M, bool BF16> static void apply_floats(const float* w, const QInput* in, int c0, int n, __m512 (*sum)[4]) {
+    constexpr int U = BF16 ? 4 : 1; __m512 acc[M][U]; const float* x[M]; EACH { x[i] = in[i].x + c0; for (int u = 0; u < U; u++) acc[i][u] = sum[i][u]; }
+    for (int c = 0; c < n; c += U) for (int u = 0; u < U; u++) { const __m512 v = _mm512_load_ps(w + size_t(c + u) * 16); EACH acc[i][u] = _mm512_fmadd_ps(v, _mm512_set1_ps(x[i][c + u]), acc[i][u]); }
+    EACH for (int u = 0; u < U; u++) sum[i][u] = acc[i][u];
+}
+template <bool BF16> static void several_floats(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
+    constexpr int kMost = 60, kCols = 128; alignas(64) float w[kCols * 16]; constexpr size_t per = BF16 ? 32 : 64;
+    for (int from = 0; from < n; from += kMost) {
+        const int k = std::min(kMost, n - from);
+        for (int gi = g0; gi < g1; gi++) {
+            const uint8_t* g = m.data + L.stride * gi; __m512 sum[kMost][4]; for (int i = 0; i < k; i++) for (auto& a : sum[i]) a = _mm512_setzero_ps();
+            for (int c0 = 0; c0 < m.nc; c0 += kCols) {
+                const int cols = std::min(kCols, m.nc - c0);
+                for (int c = 0; c < cols; c++) {
+                    const uint8_t* p = g + size_t(c0 + c) * per; _mm_prefetch((const char*)p + 4096, _MM_HINT_T0);
+                    _mm512_store_ps(w + c * 16, BF16 ? _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)p)), 16)) : _mm512_loadu_ps((const float*)p));
+                }
+                int i = 0; for (; i + 6 <= k; i += 6) apply_floats<6, BF16>(w, in + from + i, c0, cols, sum + i);
+                for (; i + 2 <= k; i += 2) apply_floats<2, BF16>(w, in + from + i, c0, cols, sum + i);
+                if (i < k) apply_floats<1, BF16>(w, in + from + i, c0, cols, sum + i);
+            }
+            for (int i = 0; i < k; i++) _mm512_storeu_ps(out + (from + i) * stride + size_t(gi - g0) * kRows, BF16 ? _mm512_add_ps(_mm512_add_ps(sum[i][0], sum[i][1]), _mm512_add_ps(sum[i][2], sum[i][3])) : sum[i][0]);
+        }
+    }
+}
 static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     constexpr int kMost = 60; const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
     const bool plain = m.fmt == Fmt::B8; const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
@@ -450,6 +476,8 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
     const auto L = group_layout(m.fmt, m.nc);
     // Fewer inputs do not make up for the unpacking.
     if (n >= 5 && m.fmt != Fmt::X2 && m.fmt != Fmt::T6 && m.fmt != Fmt::BF && m.fmt != Fmt::FF) return several(m, L, in, n, out, stride, g0, g1);
+    if (n >= 5 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
+    if (n >= 5 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     for (int gi = g0; gi < g1; gi++) {
         const uint8_t* g = m.data + L.stride * gi;
         for (int i = 0; i < n;) {
