@@ -487,6 +487,14 @@ static std::unordered_map<std::string, std::string> cast_of(const std::vector<st
 // How much of a piece is a person's profile: birthday, height, character, way of speaking.
 static int profile(const std::string& s) { const std::string f = folded(s); int n = 0; for (const char* w : {"誕生日", "年齢", "身長", "体重", "性格", "一人称", "口調", "趣味", "好き", "好物", "cv", "声優", "職業", "出身", "能力", "age", "height", "birthday", "born", "personality", "species", "gender", "voiced", "occupation", "abilit"}) n += f.find(w) != std::string::npos; return n; }
 
+// All choices of a form instead of the one that holds: "あなた、君、お前、名字、様など".
+static bool all_choices(const std::string& l) {
+    if (l.size() > 240) return false;
+    int parts = 1, words = 0; for (const char* z : {"、", "/", "／", "|", ", "}) for (size_t p = 0; (p = l.find(z, p)) != std::string::npos; p += std::strlen(z)) parts++;
+    for (const char* w : {"あなた", "あんた", "君", "きみ", "お前", "貴様", "名前", "名字", "呼び捨て", "様", "さん", "ちゃん", "くん"}) words += l.find(w) != std::string::npos;
+    return parts > 4 && words > 3;
+}
+
 std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown) {
     constexpr size_t kPiece = 300, kTitle = 110;  // bytes
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
@@ -525,7 +533,8 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
                     done(); std::vector<std::string> lines{l}; while (p < x.size() && x[p] == '|') { const size_t z = std::min(x.find('\n', p), x.size()); std::string n = x.substr(p, z - p); std::erase_if(n, [](char c) { return c == kLink || c == kLinked || c == '\r'; }); lines.push_back(std::move(n)); p = z + 1; }
                     const std::string whose = who; for (Row& row : rows(lines, last_table)) {
                         const auto w = cast.find(same_name(row.who)); if (w != cast.end()) { if (w->second != who) done(), who = w->second; } else if (who != whose) done(), who = whose;
-                        now += row.text + "\n"; if (who.empty() || w != cast.end() || now.size() > 2 * kPiece) done();
+                        if (cast.empty() || !all_choices(row.text)) now += row.text + "\n";
+                        if (who.empty() || w != cast.end() || now.size() > 2 * kPiece) done();
                     }
                     done(); who = whose; if (lines.size() > 1 && table_rule(lines[1])) last_table = lines[0];
                     continue;
@@ -537,6 +546,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
                 if (l.size() < 120 && has_any(folded(l), {"cookie", "javascript", "copyright", "all rights reserved", "privacy policy", "sign in", "sign up", "log in", "subscribe", "newsletter", "advertisement", "ログイン", "シェア", "リンクをコピー", "ブックマーク", "会員登録", "無料登録", "スポンサーリンク", "出典：", "出典:", "引用元", "画像引用", "画像：", "【コミック】", "購入はこちら", "通販", "pic.twitter.com", "(@", "文字サイズ", "関連記事", "amazon", "楽天", "プライバシーポリシー", "目次", "広告"})) continue;
                 // Of a long address inside a line only the host: the rest costs more than all the figures beside it.
                 for (size_t u = 0; (u = l.find("https://", u)) != std::string::npos; u += 8) { const size_t z = std::min(l.find_first_of(" \"'<>)|,", u), l.size()), h = l.find('/', u + 8); if (z > u + 48 && h < z) l.replace(h, z - h, "/…"); }
+                if (!cast.empty() && all_choices(l)) continue;
                 // A long paragraph is cut after a sentence, and inside one only if it does not end for long.
                 std::string_view v = l; const std::string whole = heading, about = subject(l); bool parted = false;
                 while (v.size() > kPiece) {
@@ -568,6 +578,8 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     // On a page of several persons what is said of somebody unknown is marked: it would be taken for the one before.
     std::vector<std::unordered_set<std::string>> own(sources.size()); for (const Piece& p : all) if (!p.who.empty()) own[p.source].insert(p.who);
     std::vector<std::string> called; for (auto& [k, n] : cast) { called.push_back(k); for (const char* z : {" ", "・"}) for (size_t b = 0, e; b < n.size(); b = e + std::strlen(z)) { e = std::min(n.find(z, b), n.size()); if (e - b > 3) called.push_back(folded(n.substr(b, e - b))); } }
+    // A page about one person may name nobody inside: "Zuko | Avatar Wiki".
+    if (!cast.empty()) for (auto& x : sources) { std::string n = x.title; for (const char* z : {"|", " - ", " – ", "｜", "("}) n = n.substr(0, n.find(z)); n = name_like(n = without_reading(n)) ? same_name(n) : ""; if (n.size() > 3 && same_name(question).find(n) != std::string::npos && std::find(called.begin(), called.end(), n) == called.end()) called.push_back(n); }
     if (!cast.empty()) {
         auto names = [&](const std::string& t) { const std::string f = same_name(t); return std::any_of(called.begin(), called.end(), [&](const std::string& n) { return f.find(n) != std::string::npos; }); };
         std::vector<char> titled; for (auto& x : sources) titled.push_back(names(x.title));
