@@ -22,7 +22,7 @@ uint64_t BlockModel::block_bytes(int layers) const {
     const uint64_t blocks = align_up(opt.context, 64) / 4; return blocks * layers * (32 + ix_.dim + 4) + std::min<uint64_t>(opt.kv_ram, blocks * layers * KvStore::kBlock);
 }
 void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_path) const {
-    s.capacity = align_up(opt.context, 64); const size_t blocks = s.capacity / 4;
+    s.key = ix_.dim; s.capacity = align_up(opt.context, 64); const size_t blocks = s.capacity / 4;
     for (int l = 0; l < layers; l++) {
         BlockState::Attn a; a.scale.reset(blocks * 16 * 2); a.index.reset(blocks * ix_.dim); a.index_scale.reset(blocks * 4);
         a.raw.resize(size_t(2 * kChunk) * ix_.raw); touch(a.scale); touch(a.index); touch(a.index_scale); s.attn.push_back(std::move(a));
@@ -31,18 +31,22 @@ void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_pa
     for (int i = (int)blocks - 1; i >= 0; i--) s.free_slots.push_back(i);
     s.kv = std::make_unique<KvStore>(layers, (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, 32);
     // Most conversations never fill it, so until then it holds experts.
-    auto in = ws->move_in(s.kv->ram(), std::min<uint64_t>(s.kv->ram_bytes(), opt.kv_ram)); if (in.empty()) return;
-    s.kv->lend([store = std::weak_ptr<WeightStore>(ws), in, next = size_t(0)](const uint8_t* end, bool over) mutable {  // weak: the model may be gone before its last conversation
-        if (auto w = store.lock()) for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next], over);
-    });
+    for (auto& a : s.attn) { a.of_scale.lend(ws, a.scale.p, a.scale.n); a.of_index.lend(ws, a.index.p, a.index.n); }  // first: it stays unused the longest
+    BlockState::Lent kv; kv.lend(ws, s.kv->ram(), std::min<uint64_t>(s.kv->ram_bytes(), opt.kv_ram));
+    s.kv->lend([kv](const uint8_t* end, bool over) mutable { kv.claim(end, over); });
+}
+void BlockState::reach(int n, bool over) {
+    if (n <= high && !over) return;
+    high = std::max(high, n); const size_t last = align_up(high, 16);  // keys lie in groups of 16
+    for (auto& a : attn) { a.of_index.claim(a.index.p + last * key, over); a.of_scale.claim(a.scale.p + last * 32, over); }
 }
 // Gives n new tokens their slots. May drop old blocks, so mem_len can shrink.
 void BlockModel::add_blocks(BlockState& s, int n) {
     make_room(s, int((s.mem_len + n + 3) / 4 - (int64_t)s.slots.size()));
     const int64_t P = s.mem_len;
     for (int64_t b = (int64_t)s.slots.size(); b <= (P + n - 1) / 4; b++) {
-        const int v = s.free_slots.back(); s.free_slots.pop_back(); s.slots.push_back(v); s.pos[v] = (int)b; s.use[v] = 0; s.high = std::max(s.high, v + 1);
-        s.origin[v] = int32_t((s.len() + b * 4 - P) / 4); for (auto& a : s.attn) a.index_scale.as<float>()[v] = 0;
+        const int v = s.free_slots.back(); s.free_slots.pop_back(); s.slots.push_back(v); s.pos[v] = (int)b; s.use[v] = 0; s.reach(v + 1);
+        s.origin[v] = int32_t((s.len() + b * 4 - P) / 4); for (auto& a : s.attn) { a.index_scale.as<float>()[v] = 0; std::memset(a.scale.p + size_t(v) * 32, 0, 32); }
     }
     s.batch = n;
 }
@@ -222,8 +226,9 @@ void BlockModel::save_slots(Out& o, const BlockState& s) const {
     o.vec(org); o.vec(use);
 }
 void BlockModel::load_slots(In& i, BlockState& s) const {
-    i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>(); i.vec(s.meta);
-    if (s.high > (int)s.pos.size()) throw std::runtime_error("the conversation needs a larger context setting");
+    i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); const int high = i.one<int>(); i.vec(s.meta);
+    if (high > (int)s.pos.size()) throw std::runtime_error("the conversation needs a larger context setting");
+    s.reach(high);
     std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use); const size_t n = s.slots.size(); const int last = n ? *std::max_element(s.slots.begin(), s.slots.end()) : -1;
     bool ok = s.mem_len >= 0 && (int64_t)n == (s.mem_len + 3) / 4 && org.size() == n && use.size() == n && last < s.high && (!n || *std::min_element(s.slots.begin(), s.slots.end()) >= 0);
     for (size_t b = 0; ok && b < n; b++) { const int v = s.slots[b]; s.pos[v] = (int)b; s.origin[v] = org[b]; s.use[v] = use[b]; ok = use[b] >= 0; }
@@ -253,7 +258,7 @@ void BlockModel::stretch(State& base, int64_t len, uint64_t seed) {
         make_room(s, 1); const int m = (int)std::min<int64_t>({(len - s.len()) / 4, (int64_t)s.free_slots.size(), 1024}); std::vector<int> from(m), to(m), need;
         for (int i = 0; i < m; i++) {
             from[i] = s.slots[rng() % s.slots.size()]; const int v = to[i] = s.free_slots.back(); s.free_slots.pop_back();
-            s.origin[v] = int32_t(s.len() / 4 + i); s.use[v] = float(rng() % 8); s.high = std::max(s.high, v + 1);
+            s.origin[v] = int32_t(s.len() / 4 + i); s.use[v] = float(rng() % 8); s.reach(v + 1);
         }
         need = from; std::sort(need.begin(), need.end()); need.erase(std::unique(need.begin(), need.end()), need.end());
         for (int l = 0; l < (int)s.attn.size(); l++) {

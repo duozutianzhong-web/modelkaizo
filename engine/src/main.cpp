@@ -118,6 +118,11 @@ int main(int argc, char** argv) try {
             auto go_on = [&](State& r) { std::vector<int> y; for (int i = 0; i < 12; i++) { y.push_back(argmax(lg.data(), m.vocab)); small->forward(r, &y.back(), 1, lg.data(), 1); } return y; };
             auto x = small->new_state(dir + "/x"), y = small->new_state(dir + "/y"); const int most = small->ws->guests(), half = n / 2; run(*x, 0, half); run(*y, 0, n / 3); const int left = small->ws->guests(); y.reset(); run(*x, half, n);
             std::printf("  %d experts in the memory of two conversations, then %d\n", most, left); check("lending attention memory leaves no trace", most > left && go_on(*x) == want);
+            // The same with a long conversation, which needs the memory of the index too. Here nothing is lent, as all experts fit into the cache.
+            q.context = 16384; q.kv_ram = o.kv_ram; small = open_model(q); q.cache = o.cache; auto large = open_model(q); auto z = large->new_state(dir + "/z"); const int part = n / 3 / 4 * 4; auto far = [&](Model& w, State& r) { w.stretch(r, 15000, 1); for (int i = part; i < n; i += 24) w.forward(r, &ids[i], std::min(24, n - i), lg.data(), 1); std::vector<int> y; for (int i = 0; i < 12; i++) { y.push_back(argmax(lg.data(), m.vocab)); w.forward(r, &y.back(), 1, lg.data(), 1); } return y; };
+            large->forward(*z, ids.data(), part, lg.data(), 1); const auto wanted = far(*large, *z);
+            x = small->new_state(dir + "/x"); const int before = small->ws->guests(); run(*x, 0, part); const int some = small->ws->guests(); const auto got = far(*small, *x); const int after = small->ws->guests();
+            std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
         }
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;

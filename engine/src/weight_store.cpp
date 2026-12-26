@@ -263,17 +263,18 @@ uint8_t* WeightStore::borrow(size_t& bytes) {
 void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = 0; }
 std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
     std::vector<int> in; std::vector<double> had(pools_.size());
-    for (;;) {  // in turn, so that every size gets its share
+    for (bytes = bytes / kPage * kPage;;) {  // in turn, so that every size gets its share, and from the end, which is needed last
         int best = -1; for (size_t i = 0; i < pools_.size(); i++) if (pools_[i].bytes <= bytes && pools_[i].count + (int)pools_[i].guests.size() < std::count(pool_of_.begin(), pool_of_.end(), (int)i) * per_layer_ && (best < 0 || had[i] / pools_[i].count < had[best] / pools_[best].count)) best = (int)i;
-        if (best < 0) return in;
+        if (best < 0) { std::reverse(in.begin(), in.end()); return in; }
         if (unused_.empty()) { unused_.push_back((int)slots_.size()); slots_.emplace_back(); }
-        const int s = unused_.back(); unused_.pop_back(); slots_[s].p = p; pools_[best].guests.push_back(s); in.push_back(s);
-        had[best]++; p += pools_[best].bytes; bytes -= pools_[best].bytes;
+        const int s = unused_.back(); unused_.pop_back(); bytes -= pools_[best].bytes; had[best]++;
+        slots_[s].p = p + bytes; pools_[best].guests.push_back(s); in.push_back(s);
     }
 }
 void WeightStore::move_out(int s, bool over) {
     auto& x = slots_[s]; if (x.pins && !over) throw std::logic_error("an expert in use was to be moved");
-    io_.wait(x.state, LOADING); const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
+    io_.wait(x.state, LOADING); while (x.state.load(std::memory_order_acquire) == EXPANDING) std::this_thread::yield();
+    const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
     for (auto& p : pools_) if (auto i = std::find(p.guests.begin(), p.guests.end(), s); i != p.guests.end()) { p.guests.erase(i); pool = &p; }
     if (k >= 0) {
         std::vector<int> to; if (st != FAILED) find_victims(k / per_layer_, 1, worth(k), to);
