@@ -217,6 +217,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 |---|---|
 | `engine/src/main.cpp`、`bench.cpp`、`bench_pc.cpp` | コマンドと計測 |
 | `gguf`、`pack`、`check` | GGUFの読み取りと変換、変換前の確認 |
+| `hub`、`fetch`、`start` | Hugging Faceからのダウンロード、届いた分からの変換、最初の案内 |
 | `weight_store`、`async_read`、`platform` | 重みの置き場所、SSDの読み込み、OSごとの処理 |
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |
 | `qwen4*`、`glm5`、`transformer`、`delta_net`、`layers`、`open_model` | モデルごとの計算と共通部分 |
@@ -248,6 +249,7 @@ engine/tests/all.sh build models sweep # buildに作り、この種類だけ(swe
 - `tiny/sweep.py`: 実物と同じ重みの形式の小さなモデルで、命令セットごとに、スレッド数、まとめて読む量、メモリの上限、先読みのしかたを変えても、結果が最後の1ビットまで同じかを調べます。
 - `tiny/kill.py`: 会話の途中でプログラムを何度も強制終了し、返事が失われず、続きが一字一句同じになることを確かめます。
 - `start/run.py`: モデルのダウンロードからチャットが開くまで
+- `fetch.py`: ダウンロードしながらの変換。接続が切れる、強制終了、配布元のファイルが変わる、一部だけ読むことができない場合も、できたモデルが1バイトも違わないことを確かめます。
 - `start/update.py`: 手元に置いた偽の配布元からの更新。壊れたファイル、動かない新しい版、書き込めないフォルダ、すべての段階での停電を試し、残ったファイルも調べます。
 - `server.py`: 人ごとの会話の分け方、鍵と合言葉、前の版の会話の引き継ぎと書き戻し、停止、やり直し、削除、再起動、壊れた要求、よそのサイトからの要求
 - `search.py`: 手元に置いた偽の検索サービスを使ったネット検索(Linuxだけ)

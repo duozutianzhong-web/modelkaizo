@@ -98,6 +98,11 @@ def search(arch, pack, folder):  # what leaves the machine: a stand-in for curl,
             e, a = ask(); told = [x['message'] for x in e.all('search_failed')]
             if not told or '約2時間' not in told[-1] or a.get('trouble') != told[-1] or ('記憶だけ' in told[-1]) != bool(a['text'] and not a['text'].endswith('Please ask again in other words.')): return line(arch, 'search', False, f'a refusal is not told: {e.events} {a}')
         return line(arch, 'search', noted().count('\0') <= 3, 'a service that refuses is asked again')
+def little(arch, pack, want):  # the smallest budget that it opens with is too small for guesses, and it writes the same without them
+    def go(ram): return run(program, 'eval', pack, '--ids', ids, '--gen', len(want) + 1, '--ram', ram, '--ctx', 1024, '--always', 1, '--echo', 0)
+    no, yes = 0.01, 1.0
+    while yes - no > 1e-5: ram = (no + yes) / 2; no, yes = (no, ram) if go(ram)[0] == 0 else (ram, yes)
+    some, least, less = go(1), go(yes), go(no); return line(arch, 'little', 'guesses:' in some[1] and least[0] == 0 and 'guesses:' not in least[1] and written(least[1])[:len(want)] == want and less[0] == 1 and '--ram' in less[1], f'{yes} GB\n{some}\n{least}\n{less}')
 def in_parts(arch, pack, d):  # a model that comes in two files, in any order, is the same model; and one with a setting that is not followed is refused
     def made(x): f = os.path.join(d, f'part-{x}.gguf'); subprocess.run([sys.executable, os.path.join(here, 'make_tiny.py'), arch, f, x], check=True); return f
     main, ahead, odd = made('main'), made('ahead'), made('no-tail'); whole, two = open(pack, 'rb').read(), os.path.join(d, 'two.mkp')
@@ -112,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
         work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
         if arch in with_chats: work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
-        if arch == 'glm5-next': work.append((arch, 'parts', lambda a=arch, p=pack: in_parts(a, p, d)))
+        if arch == 'glm5-next': work += [(arch, 'parts', lambda a=arch, p=pack: in_parts(a, p, d)), (arch, 'little', lambda a=arch, p=pack, w=want: little(a, p, w))]
         if arch == 'llama' and os.name != 'nt': work.append((arch, 'search', lambda a=arch, p=pack: search(a, p, os.path.join(d, 'search'))))  # Windows takes curl from its own folder only
     for r in at_once([lambda w=w: attempt(*w) for w in work]):
         if r: bad += not r[0]; print(r[1], flush=True)
