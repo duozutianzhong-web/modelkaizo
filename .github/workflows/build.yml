@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:  # another commit than the newest, and the version that its program is to have
+      commit: { type: string, default: '' }
+      version: { type: string, default: '' }
 permissions:
   contents: read
 concurrency:  # a newer push makes the older run of its branch useless, except on the main branch
@@ -34,6 +37,11 @@ jobs:
       PYTHON: python
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
+      - if: inputs.version  # only on this machine: CMakeLists.txt reads the version from the tag
+        shell: bash
+        run: git tag "v$VERSION"
+        env: { VERSION: '${{ inputs.version }}' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -93,6 +101,7 @@ jobs:
       PYTHON: python
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -111,6 +120,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
       - run: node engine/tests/test_documents.mjs
       - run: node --test tools/share/test.mjs
       - name: browser
@@ -122,6 +132,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
       - uses: actions/download-artifact@v4
         with:
           path: built
