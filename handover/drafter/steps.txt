@@ -1,0 +1,8 @@
+first 90 first.py
+out 130 train.py out published out 99999 1e-3 45
+all 165 train.py all published all 99999 1e-4 95
+part 165 train.py part published all 12000 1e-4 95
+scratch 165 train.py scratch scratch all 99999 1e-3 95
+all2 165 train.py all2 all all 99999 7e-5 95
+scratch2 165 train.py scratch2 scratch all 99999 7e-4 95
+all3 165 train.py all3 all2 all 99999 5e-5 95

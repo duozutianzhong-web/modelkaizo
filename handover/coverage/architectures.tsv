@@ -1,0 +1,163 @@
+architecture	repositories	downloads	prediction	most downloaded
+qwen4exp	79	163805293	expected: yes, architecture known	unsloth/Qwen4-35B-A3B-GGUF AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF SC117/Qwen4-35B-A3B-abliterated-UD-GGUF
+qwen35	154	119289038	no: in work, agent-af5e205d	unsloth/Qwen3.8-27B-GGUF 0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF ornith-ai/Ornith-1.5-9B-GGUF
+gemma4	102	45145606	no: in work, claude/team-models	turintech/Nemotron-3.5-Bolt-E4B-Artemis-GGUF bartowski/TheDrummer_Artemis-31B-v1.2-GGUF unsloth/gemma-4-26B-A4B-it-GGUF
+qwen35moe	51	28445470	no: in work, agent-af5e205d	ornith-ai/Ornith-1.5-35B-A3B-GGUF unsloth/Qwen3.6-35B-A3B-MTP-GGUF unsloth/Qwen3.6-35B-A3B-GGUF
+?	29	27462868	no: architecture missing	ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF unsloth/MiniMax-H3-GGUF
+inkling2_loop	27	21434369	no: architecture missing	unsloth/Inkling-2-Mini-GGUF AtomicChat/Inkling-2-Mini-Uncensored-GGUF ggml-org/Inkling-2-Mini-GGUF
+audiocpp	4	16151822	no: architecture missing	audio-cpp/audio.cpp-gguf pnnbao-ump/VieNeu-TTS-v3-Turbo audio-cpp/MiniMax-Music3-GGUF
+muse-glimmer	27	13778969	no: in work, claude/team-models	AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF unsloth/Muse-Glimmer-1.5-30B-GGUF meta-models/Muse-Glimmer-1.5-30B-GGUF
+llama	728	12056575	expected: yes, architecture known	rippertnt/HyperCLOVAX-SEED-Text-Instruct-1.5B-Q4_K_M-GGUF openbmb/MiniCPM5-2B-GGUF Mungert/DeepSeek-R1-Distill-Llama-70B-GGUF
+qwen3	51	11228711	expected: yes, architecture known	unsloth/Qwen3-4B-Instruct-2507-GGUF Qwen/Qwen3-4B-GGUF Qwen/Qwen3-8B-GGUF
+qwen3vl	19	8171328	expected: yes after the new names in kKinds are verified	Qwen/Qwen3-VL-8B-Instruct-GGUF DeepBeepMeep/MiniMax-H3 Qwen/Qwen3-VL-4B-Instruct-GGUF
+qwen2	184	7998652	expected: yes, architecture known	Qwen/Qwen2.5-1.5B-Instruct-GGUF Qwen/Qwen2.5-0.5B-Instruct-GGUF Qwen/Qwen2.5-Coder-7B-Instruct-GGUF
+nemochonk	28	7721325	no: architecture missing	unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF
+dflash	19	7347958	no: architecture missing	prism-ml/Ternary-Bonsai-2-9B-gguf peasantsmith/GLM-5.3-Flash-Maya-GGUF prism-ml/Ternary-Bonsai-2-4B-gguf
+parakeet	4	6488989	no: architecture missing	handy-computer/parakeet-ultra-gguf handy-computer/parakeet-unified-en-0.6b-gguf handy-computer/parakeet-tdt-0.6b-v3-gguf
+clip	12	6171701	no: architecture missing	peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP cdiamond/Qwen3.8-27B-iMatrix-NVFP4-MTP-GGUF Jackrong/Qwopus3.8-27B-Flash-V2-GGUF
+strata-ple	5	6143228	no: architecture missing	strata-engine/Qwen4-35B-A3B-Strata SC117/Qwen4-35B-A3B-abliterated-Strata Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata
+deepseek41	13	5743887	no: architecture missing	unsloth/DeepSeek-V4.1-Flash-1214-GGUF AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF unsloth/DeepSeek-V4.1-Flash-1017-GGUF
+bert	4	5017667	no: architecture missing	mixedbread-ai/mxbai-embed-large-v1 CompendiumLabs/bge-large-en-v1.5-gguf CompendiumLabs/bge-small-en-v1.5-gguf
+wan	12	4779946	no: architecture missing	QuantStack/Wan2.2-I2V-A14B-GGUF QuantStack/Wan2.2-TI2V-5B-GGUF Abiray/MiniMax-H3-Pruned-GGUF
+lfm2moe	12	4718074	no: architecture missing	AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF DavidAU/LFM2.5-24B-A2B-Turbo-Brilliance-50X-NEO-MAX-Imatrix-GGUF unsloth/LFM2.5-24B-A2B-GGUF
+spark2_5	23	4487822	no: architecture missing	peculiar-ragdoll/Sharp-Spark-X2.5-4B-GGUF XHToken/Spark-X2.6-4B-GGUF soyaakinohara/Spark-X2.5-4B-Heretic-jp-gguf
+cohere_v2	2	4450476	no: architecture missing	handy-computer/cohere-transcribe-2.0-gguf handy-computer/cohere-transcribe-2.0-nano-gguf
+lfm2	15	4267488	no: architecture missing	bartowski/LiquidAI_LFM2.5-1.2B-Instruct-GGUF LiquidAI/LFM2.5-Audio-1.5B-JP-GGUF LiquidAI/LFM2.5-Audio-1.5B-GGUF
+gpt-oss	31	4013818	no: architecture missing	ggml-org/gpt-oss-120b-GGUF ggml-org/gpt-oss-20b-GGUF unsloth/gpt-oss-20b-GGUF
+lfm3	27	3958635	no: architecture missing	tracinginsights/tif1-lfm3-runs LiquidAI/LFM3-1.7B-GGUF AtomicChat/LFM3-1.7B-Uncensored-GGUF
+qwen_image	3	3933917	no: architecture missing	unsloth/Qwen-Image-2.1-Turbo-GGUF unsloth/Qwen-Image-Edit-2511-GGUF Abiray/Qwen-Image-2.1-viggle-4-steps-turbo-GGUF
+qwen2vl	29	3468745	expected: yes after the new names in kKinds are verified	mradermacher/AdaVaR-3B-GGUF ggml-org/Qwen2.5-VL-3B-Instruct-GGUF ggml-org/Qwen2.5-VL-7B-Instruct-GGUF
+qwen3_asr	1	3361202	no: architecture missing	handy-computer/Qwen3-ASR-1.7B-gguf
+qwen3moe	32	3307150	expected: yes, architecture known	unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF unsloth/Qwen3-30B-A3B-GGUF mradermacher/Qwen3-235B-A22B-abliterated-i1-GGUF
+hunyuan-dense	15	3276208	expected: yes, architecture known	tencent/Hy-MT2-7B-GGUF tencent/HY-MT1.5-1.8B-GGUF tencent/Hy-MT2-1.8B-GGUF
+t5encoder	1	2903322	no: architecture missing	city96/umt5-xxl-encoder-gguf
+glm5-next	16	2616563	expected: yes, architecture known	unsloth/GLM-5.3-Flash-GGUF huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF SyndicateLabs/GLM-5.3-Flash-CYBERSECURITY-GGUF
+deepseek4	6	2393247	no: architecture missing	huihui-ai/Huihui-DeepSeek-V4-Flash-abliterated-ds4-GGUF huihui-ai/Huihui-DeepSeek-V4-Flash-0731-abliterated-GGUF ljingjing/deepseek-v4-gguf
+deepseek2	61	2157394	expected: yes, architecture known	unsloth/GLM-4.7-Flash-GGUF ENOSYS/GigaChat3.1-10B-A1.8B-750-v1-GGUF unsloth/DeepSeek-R1-GGUF-UD
+gemma3	16	2083167	expected: yes, architecture known	ggml-org/gemma-3-1b-it-GGUF unsloth/gemma-3-4b-it-GGUF lmstudio-community/gemma-3-1b-it-GGUF
+k2-horizon	25	2082865	no: architecture missing	OsaurusAI/Diplodocus-preview-GGUF IFM/K2-Horizon-3.7B-GGUF IFM/K2-Horizon-7B-GGUF
+nemotron_h_moe	17	2050806	no: architecture missing	ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF
+whisper	2	2029690	no: architecture missing	handy-computer/whisper-large-v3-gguf handy-computer/whisper-large-v3-turbo-gguf
+qwen3-tts	1	1941484	no: architecture missing	Serveurperso/Qwen3-TTS-GGUF
+qwen_image21	1	1888310	no: architecture missing	chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized
+bailingmoe3	25	1795568	no: architecture missing	AtomicChat/Ling-3.0-flash-GGUF bloomer010/Ling-3.0-tiny-GGUF mradermacher/Ling-3.0-flash-VL-i1-GGUF
+ltxv	2	1776464	no: architecture missing	unsloth/LTX-2.5-GGUF DeepBeepMeep/LTX-2
+qwen3next	12	1702607	no: in work, agent-af5e205d	unsloth/Qwen3-Coder-Next-GGUF llmfan46/Qwen3-Coder-Next-Uncensored-Heretic-GGUF unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF
+glm4moe	19	1611496	expected: yes, architecture known	mradermacher/Tenet-106B-A12B-GLM4.5-Unslop-v3-GGUF unsloth/GLM-4.5-Air-GGUF mradermacher/GLM-4.6-REAP-268B-A32B-Derestricted-i1-GGUF
+granite	30	1545644	expected: yes, architecture known	ibm-granite/granite-4.2-8b-GGUF ibm-granite/granite-4.2-3b-GGUF ibm-granite/granite-4.2-30b-GGUF
+phi3	44	1413976	expected: yes, architecture known	unsloth/Phi-4-mini-instruct-GGUF bartowski/microsoft_Phi-4-mini-instruct-GGUF bartowski/Phi-3.5-mini-instruct-GGUF
+lumina2	1	1393471	no: architecture missing	unsloth/Z-Image-Turbo-GGUF
+mistral3	41	1392439	expected: yes, architecture known	unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF mistralai/Ministral-3-8B-Instruct-2512-GGUF mistralai/Ministral-3-3B-Instruct-2512-GGUF
+controlvector	5	1313312	no: architecture missing	alesha-pro/Qwen4-35B-A3B-GSQ-RCO-Uncensored-GGUF Cudecnik/Qwen4-35B-A3B-steering-matrix alesha-pro/Qwen3.8-Flash-Next-abliterated-GSQ-RCO-Strata-GGUF
+omnivoice-lm	1	1114230	no: architecture missing	Serveurperso/OmniVoice-GGUF
+hyvid	10	1053927	no: architecture missing	unsloth/MiniMax-H3-Image-GGUF jayn7/HunyuanVideo-1.5_I2V_720p-GGUF jayn7/HunyuanVideo-1.5_I2V_480p-GGUF
+acestep-lm	2	1039115	no: architecture missing	Serveurperso/ACE-Step-1.5-GGUF CC-TM/ACE-Step-1.5-GGUF
+flux	2	1021459	no: architecture missing	unsloth/flux-3-image-klein-GGUF wikeeyang/Ernie-Image-Flex-V1
+deepseek4-vision	1	915142	no: architecture missing	antirez/deepseek-v4.1-flash-gguf
+higgs_tts	1	879654	no: architecture missing	drbaph/Higgs-Audio-v3-Studio
+hy_v4_flash	9	862658	no: architecture missing	peasantsmith/Hy4-Flash-Maya-GGUF Xylolabs/Hy4-flash-GGUF mrfakename/Hy4-flash-abliterated-GGUF
+flint	21	705384	no: architecture missing	ggml-org/Flint-v1.1-GGUF unsloth/flint-v1.1-GGUF unsloth/flint-GGUF
+smollm3	7	695435	expected: yes, architecture known	webAI-Official/TwIL-LM3 ggml-org/SmolLM3-3B-GGUF bartowski/HuggingFaceTB_SmolLM3-3B-GGUF
+asr	1	634798	no: architecture missing	nvidia/nemotron-3.5-asr-streaming-0.6b
+ergo	1	550577	no: architecture missing	antirez/ergo-gguf
+glm-dsa	3	535104	no: architecture missing	unsloth/GLM-5.3-GGUF sokann/GLM-5.2-GGUF-2.244bpw vultr/GLM-5.1-GGUF
+nanbeige	15	470590	no: architecture missing	Nanbeige/Nanbeige4.3-3B-GGUF gkraker04/Nanbeige4.2-3B-GGUF barozp/Nanbeige4.3-3B-Uncensored-GGUF
+qwen3vlmoe	12	440836	expected: yes after the new names in kKinds are verified	unsloth/Qwen3-VL-235B-A22B-Instruct-1M-GGUF mradermacher/Heretic-Qwen3-VL-235B-A22B-Instruct-i1-GGUF unsloth/Qwen3-VL-235B-A22B-Thinking-1M-GGUF
+minicpm5_moe	1	435347	no: architecture missing	openbmb/MiniCPM5-15B-A2.5B-GGUF
+mistral4	5	408930	expected: yes after the new names in kKinds are verified	Rioky/Mistral-Small-4-119B-2603-heretic-gguf timteh673/Mistral-Small-4-119B-Uncensored-GGUF mradermacher/Mistral-Small-4-119B-2603-i1-GGUF
+step35	11	408925	no: architecture missing	mradermacher/Step-3.5-Flash-Ablitirated-i1-GGUF mradermacher/Step-3.5-Flash-GGUF bartowski/stepfun-ai_Step-3.5-Flash-GGUF
+hyv4	1	329642	no: architecture missing	AngelSlim/Hy4-preview-GGUF
+kimi-k3	2	302734	no: architecture missing	meshllm/Kimi-K3-UD-Q4_K_XL-layers unsloth/Kimi-K3-GGUF
+gigachat4	13	280168	no: architecture missing	ai-sage/GigaChat4-37B-A4B-GGUF ai-sage/GigaChat4-708B-A41B-GGUF Xylolabs/GigaChat4-37B-A4B-GGUF
+hy_v3	3	276575	expected: yes after the new names in kKinds are verified	tencent/Hy-MT3-30B-A3B-GGUF vultr/Hy3-GGUF mradermacher/Hy3-heretic-i1-GGUF
+mellum	24	227819	expected: yes after the new names in kKinds are verified	JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF JetBrains/Mellum2.1-12B-A2.5B-Instruct-GGUF bartowski/Mellum2.1-12B-A2.5B-Instruct-GGUF
+granitehybrid	9	226367	no: architecture missing	unsloth/granite-4.0-h-small-GGUF ibm-granite/granite-4.0-h-tiny-GGUF taronaeo/Granite-4.0-H-Small-BE-GGUF
+minimax-m2	1	213170	expected: yes after the new names in kKinds are verified	unsloth/MiniMax-M2-GGUF
+sortformer	1	205504	no: architecture missing	nvidia/Nemotron-3-Diarization
+mistral5	3	194863	no: architecture missing	antirez/mistral-5-flash-gguf antirez/mistral-5-nano-gguf mrfakename/NemoChonk-Nano-95B-A7B-Preview-GGUF
+olmo2	18	191679	expected: yes, architecture known	mradermacher/Olmo-3.1-32B-Instruct-i1-GGUF mradermacher/Olmo-3.1-32B-Instruct-DPO-i1-GGUF unsloth/Olmo-3-7B-Instruct-GGUF
+llama4	5	191561	no: architecture missing	unsloth/Llama-4-Maverick-17B-128E-Instruct-GGUF unsloth/Llama-4-Scout-17B-16E-Instruct-GGUF bartowski/meta-llama_Llama-4-Scout-17B-16E-Instruct-old-GGUF
+kimi-linear	4	188997	no: architecture missing	bartowski/moonshotai_Kimi-Linear-48B-A3B-Instruct-GGUF mradermacher/Kimi-Linear-48B-A3B-Think-GGUF mradermacher/Kimi-Linear-48B-A3B-Think-i1-GGUF
+gemma3n	24	187279	no: architecture missing	unsloth/gemma-3n-E2B-it-GGUF unsloth/gemma-3n-E4B-it-GGUF lmstudio-community/gemma-3n-E4B-it-text-GGUF
+hy_v4_next_dfly	1	180941	no: architecture missing	AngelSlim/Hy4-flash-GGUF
+seed_oss	26	176149	expected: yes, architecture known	NousResearch/Hermes-4.3-36B-GGUF unsloth/Seed-OSS-36B-Instruct-GGUF mradermacher/Hermes-4.3-36B-heretic-i1-GGUF
+kimi-k31	3	166228	no: architecture missing	KarLexAI/Kimi-K3.1-Pro-GGUF bboy3334/Kimi-K3.1-Pro-abliterated-IQ2_XXS-Q2_K-z820 tata5288/Kimi-K3.1-Pro-Abliterated-GGUF
+minimax_h3	2	165757	no: architecture missing	Derdisirtlan/MiniMax-H3-GGUF molbal/MiniMax-H3-GGUF
+apertus	25	155780	no: architecture missing	unsloth/Apertus-70B-Instruct-2509-GGUF unsloth/Apertus-8B-Instruct-2509-GGUF mradermacher/Apertus-70B-MeditronFO-i1-GGUF
+gemma2	37	153171	expected: yes, architecture known	bartowski/gemma-2-9b-it-GGUF mmnga/Gemma-2-Llama-Swallow-9b-it-v0.1-gguf mradermacher/gemma2-9b-cpt-sea-lionv3-base-i1-GGUF
+minimax-m3	3	149547	no: architecture missing	llmfan46/MiniMax-M3-uncensored-heretic-aggressive-compressed-quants-pack-GGUF unsloth/MiniMax-M3.1-Flash-GGUF choppedgarlic/MiniMax-M3.1-Flash-abliterated-Q3-4
+ernie4_5-moe	12	144763	expected: yes after the new names in kKinds are verified	gabriellarson/ERNIE-4.5-300B-A47B-PT-GGUF unsloth/ERNIE-4.5-21B-A3B-Thinking-GGUF unsloth/ERNIE-4.5-21B-A3B-PT-GGUF
+mm3-cond	2	141245	no: architecture missing	Serveurperso/MiniMax-Music3-GGUF scragnog/MiniMax-Music3-GGUF
+plamo3	17	135758	no: architecture missing	pfnet/plamo-3-translate-0.8b-GGUF pfnet/plamo-3-translate-2b-GGUF pfnet/plamo-3-translate-8b-GGUF
+command-r	38	131540	no: architecture missing	DavidAU/Command-R-01-Ultra-NEO-DARK-HORROR-V1-V2-35B-IMATRIX-GGUF bartowski/aya-expanse-8b-GGUF pmysl/c4ai-command-r-plus-GGUF
+glm4	2	109092	expected: yes, architecture known	unsloth/GLM-4.6V-Flash-GGUF unsloth/GLM-4-32B-0414-GGUF
+jamba	25	104160	no: architecture missing	bartowski/ai21labs_AI21-Jamba2-Mini-GGUF bartowski/ai21labs_AI21-Jamba-Reasoning-3B-GGUF DevQuasar/ai21labs.AI21-Jamba-Large-1.7-GGUF
+rwkv7	22	102059	no: architecture missing	mollysama/rwkv-mobile-models HaloWang/rwkv-weights shoumenchougou/RWKV7-G1n-7.2B-GGUF
+nemotron_h	1	88293	no: architecture missing	unsloth/NVIDIA-Nemotron-3-Nano-4B-GGUF
+glm5next	3	78271	no: architecture missing	orcarouter/GLM-5.3-Flash-Uncensored-GGUF axi0mX/GLM-5.3-Flash-Uncensored-GGUF vcruz305/GLM-5.3-Flash-GGUF
+mimo2	7	74971	no: architecture missing	unsloth/MiMo-V2.5-Pro-GGUF unsloth/MiMo-V2-Flash-GGUF kernelpool/MiMo-V2.6-Flash-MOPD-MXFP4-GGUF
+falcon-h1	13	73220	no: architecture missing	tiiuae/Falcon-H1-Tiny-90M-Instruct-GGUF unsloth/Falcon-H1-34B-Instruct-GGUF tiiuae/Falcon-H1-0.5B-Instruct-GGUF
+afmoe	18	70208	no: architecture missing	MaziyarPanahi/Trinity-Mini-GGUF arcee-ai/Trinity-Mini-GGUF dphn/Dolphin-X1-Trinity-Nano-GGUF
+dots1	4	68717	expected: yes after the new names in kKinds are verified	bartowski/rednote-hilab_dots.llm1.inst-GGUF unsloth/dots.llm1.inst-GGUF mradermacher/dots.llm1.inst-i1-GGUF
+ernie5_5	3	67134	no: architecture missing	Xylolabs/ERNIE-5.5-Flash-Preview-GGUF orcarouter/ERNIE-5.5-Flash-Base-abliterated-GGUF agentionai/ERNIE-5.5-Flash-Preview-Gyro-GGUF
+cohere2	14	65108	no: architecture missing	CohereLabs/tiny-aya-global-GGUF bartowski/CohereForAI_c4ai-command-a-03-2025-GGUF bartowski/c4ai-command-r7b-12-2024-GGUF
+exaone	17	62480	expected: yes after the new names in kKinds are verified	lmstudio-community/EXAONE-3.5-7.8B-Instruct-GGUF lmstudio-community/EXAONE-3.5-2.4B-Instruct-GGUF bartowski/EXAONE-3.5-7.8B-Instruct-GGUF
+internlm2	12	53128	expected: yes, architecture known	mradermacher/MD-Judge-v0_2-internlm2_7b-i1-GGUF RichardErkhov/OpenSafetyLab_-_MD-Judge-v0_2-internlm2_7b-gguf legraphista/internlm2-math-plus-7b-IMat-GGUF
+zonos3_small	1	50293	no: architecture missing	Zyphra/ZONOS3-Small
+grok	3	49074	no: architecture missing	Arki05/Grok-1-GGUF unsloth/grok-2-GGUF bartowski/xai-org_grok-2-GGUF
+starcoder2	22	48380	no: architecture missing	second-state/StarCoder2-3B-GGUF mradermacher/dolphincoder-starcoder2-15b-i1-GGUF second-state/StarCoder2-7B-GGUF
+granite_speech5_ctc	1	48354	no: architecture missing	handy-computer/granite-speech-5.0-470m-turboctc-gguf
+gigachat35	3	46761	no: architecture missing	BahamutRU/GigaChat3.5-432B-A28B-GGUF ai-sage/GigaChat3.5-432B-A28B-Reasoning-GGUF BahamutRU/GigaChat3.5-432B-A28B-Reasoning-GGUF
+olmoe	3	45693	expected: yes, architecture known	allenai/OLMoE-1B-7B-0924-Instruct-GGUF allenai/OLMoE-1B-7B-0125-Instruct-GGUF bartowski/OLMoE-1B-7B-0924-Instruct-GGUF
+exaone4	6	43486	expected: yes after the new names in kKinds are verified	LGAI-EXAONE/EXAONE-4.5-33B-GGUF LGAI-EXAONE/EXAONE-4.0-1.2B-GGUF LGAI-EXAONE/EXAONE-4.0-32B-GGUF
+graniteswitch	2	41456	no: architecture missing	ggml-org-dev/tiny-granite-switch-4.1-8b-for-testing-GGUF ibm-granite/granite-switch-4.1-30b-GGUF
+dots3note	2	40738	no: architecture missing	bartowski/dots-studio_dots3-note-prev-GGUF ggml-org/dots3-note-prev-GGUF
+mamba	15	32318	no: architecture missing	QuantFactory/mamba-130m-hf-GGUF tiiuae/falcon-mamba-7b-instruct-Q4_K_M-GGUF devingulliver/mamba-gguf
+hunyuan_vl	2	30858	no: architecture missing	prithivMLmods/HunyuanOCR-1.5-GGUF-Updated ggml-org/HunyuanOCR-GGUF
+granite_speech	1	30218	no: architecture missing	handy-computer/granite-speech-4.1-2b-gguf
+ernie55_vq	1	29389	no: architecture missing	Baekpica/ERNIE-5.5-Flash-Preview-VQ-GGUF
+stablelm	14	27391	no: architecture missing	stabilityai/stablelm-2-zephyr-1_6b TheBloke/stablelm-zephyr-3b-GGUF second-state/stablelm-2-zephyr-1.6b-GGUF
+phi2	9	25106	no: architecture missing	TheBloke/dolphin-2_6-phi-2-GGUF mradermacher/phi-2-pruned50-GGUF mradermacher/phi-1_5-arxiv-physics-GGUF
+acestep-dit	3	22989	no: architecture missing	scragnog/ace-step-1.5-gguf-merge-models scragnog/Ace-Step-1.5-MXFP4-Quants empyrealworks/ACE-Step-1.5-XL-GGUF
+pig	1	22754	no: architecture missing	calcuis/hunyuanimage-gguf
+falcon	3	22113	no: architecture missing	mradermacher/h2ogpt-gm-oasst1-en-2048-falcon-7b-v3-GGUF mradermacher/h2ogpt-gm-oasst1-en-2048-falcon-7b-v3-i1-GGUF mradermacher/gpt4all-falcon-i1-GGUF
+granitemoe	2	22071	expected: yes, architecture known	bartowski/granite-3.1-1b-a400m-instruct-GGUF bartowski/granite-3.1-3b-a800m-instruct-GGUF
+bailingmoe2	13	20553	expected: yes after the new names in kKinds are verified	bartowski/inclusionAI_Ring-mini-2.0-GGUF DevQuasar-3/inclusionAI.Ring-1T-GGUF redponike/Ring-flash-2.0-GGUF
+hunyuan-moe	4	19840	expected: yes after the new names in kKinds are verified	unsloth/Hunyuan-A13B-Instruct-GGUF tencent/Hunyuan-A13B-Instruct-GGUF bartowski/tencent_Hunyuan-A13B-Instruct-GGUF
+deci	2	19803	no: architecture missing	unsloth/Llama-3_3-Nemotron-Super-49B-v1_5-GGUF bartowski/nvidia_Llama-3_3-Nemotron-Super-49B-v1_5-GGUF
+arcee	15	19616	no: architecture missing	bartowski/arcee-ai_AFM-4.5B-GGUF mradermacher/AFM-4.5B-i1-GGUF arcee-ai/AFM-4.5B-GGUF
+bitnet-b1.58	1	18831	no: architecture missing	microsoft/bitnet-b1.58-2B-4T-gguf
+baichuan	11	17449	no: architecture missing	mradermacher/blossom-v4-baichuan2-7b-GGUF mradermacher/blossom-v3-baichuan2-7b-i1-GGUF mradermacher/Baichuan2-7B-Chat-i1-GGUF
+granite_speech_nar	1	15635	no: architecture missing	handy-computer/granite-speech-4.1-2b-nar-gguf
+phimoe	1	14065	no: architecture missing	bartowski/Phi-3.5-MoE-instruct-GGUF
+cohere_asr_v2	1	12927	no: architecture missing	strangelab/Cohere-Transcribe-2.0-llama.cpp-GGUF-Q4
+olmo	2	12368	no: architecture missing	ijohn07/OLMo-7B-0724-Instruct-hf-Q8_0-GGUF mradermacher/OLMo-7B-SFT-hf-i1-GGUF
+rwkv6	3	9436	no: architecture missing	bartowski/rwkv-6-world-7b-GGUF mzwing/RWKV6-3B-Chn-UnlimitedRP-mini-chat-GGUF mzwing/RWKV6-7B-v3-porn-chat-pro-GGUF
+bitnet	8	9037	no: architecture missing	mradermacher/bitnet_b1_58-large-GGUF Synapticode/bitnet-b1.58-2B-4T-tq2_0-gguf RichardErkhov/1bitLLM_-_bitnet_b1_58-large-gguf
+sa3-dit	1	8797	no: architecture missing	scragnog/HOT-Step-CPP-StableStep
+exaone-moe	2	8785	no: architecture missing	LGAI-EXAONE/K-EXAONE-236B-A23B-GGUF mradermacher/K-EXAONE-236B-A23B-i1-GGUF
+ernie4_5	2	8391	expected: yes, architecture known	unsloth/ERNIE-4.5-0.3B-PT-GGUF bartowski/baidu_ERNIE-4.5-0.3B-PT-GGUF
+mimo_asr	1	8153	no: architecture missing	cstr/mimo-asr-GGUF
+gemma	5	6904	expected: yes, architecture known	bartowski/DiscoPOP-zephyr-7b-gemma-GGUF QuantFactory/DiscoPOP-zephyr-7b-gemma-GGUF mradermacher/karakuri-lm-7b-apm-v0.1-GGUF
+plamo2	6	6487	no: architecture missing	mmnga/plamo-2-translate-gguf mitmul/plamo-2-translate-GGUF mmnga/plamo-2-1b-gguf
+k2_horizon_vq	1	6406	no: architecture missing	Baekpica/K2-Horizon-375B-A23B-hVQ-GGUF
+acestep-vae	1	6184	no: architecture missing	scragnog/Ace-Step-1.5-ScragVAE
+gptneox	4	6154	no: architecture missing	mradermacher/stablelm-tuned-alpha-7b-sharded-i1-GGUF mradermacher/stablelm-tuned-alpha-7b-i1-GGUF mradermacher/stablelm-tuned-alpha-3b-16bit-i1-GGUF
+deepseek	1	5865	no: architecture missing	ai-sage/GigaChat-20B-A3B-instruct-v1.5-GGUF
+mamba2	2	5576	no: architecture missing	rpatel622/mamba2-130m-hf-Q8_0-GGUF gabriellarson/Mamba-Codestral-7B-v0.1-GGUF
+starcoder	3	5380	no: architecture missing	mradermacher/starcoder-i1-GGUF mradermacher/starcoder-GGUF DevQuasar-9/bigcode.starcoderbase-7b-GGUF
+bamba	1	5166	no: architecture missing	ibm-ai-platform/Bamba-9B-v1
+bailingmoe2_loop	1	5146	no: architecture missing	webbrain-one/WebBrain-RingLoop-16B-A1.4B-GGUF
+bailingmoe	4	4051	no: architecture missing	mradermacher/Ring-lite-2507-i1-GGUF mradermacher/Ring-lite-i1-GGUF mradermacher/Ring-lite-distill-preview-i1-GGUF
+mpt	2	3951	no: architecture missing	mradermacher/sea-lion-7b-i1-GGUF mradermacher/sea-lion-7b-instruct-research-i1-GGUF
+ernie4_5-vl-moe	1	3582	no: architecture missing	ERNIE-Community/ERNIE-4.5-VL-28B-A3B-Thinking-F16-gguf
+dots-tts	1	2646	no: architecture missing	cstr/dots-tts-soar-GGUF
+greenland	1	2080	no: architecture missing	naver-ellm/HyperCLOVAX-SEED-Think-32B-GGUF
+qwen	2	1927	no: architecture missing	RichardErkhov/rinna_-_nekomata-14b-gguf RichardErkhov/rinna_-_nekomata-14b-instruction-gguf
+vibevoice-asr	1	1926	no: architecture missing	cstr/vibevoice-asr-bitnet-GGUF
+plamo	2	1696	no: architecture missing	mradermacher/plamo-13b-instruct-i1-GGUF mradermacher/plamo-13b-i1-GGUF
+hcx-seed-think	1	1486	no: architecture missing	naver-ellm/HyperCLOVAX-SEED-Think-14B-GGUF
+kanana2tiny	1	1331	no: architecture missing	winwinplatform/Kanana-2-1.3b-instruct-GGUF
+dream	1	1240	no: architecture missing	mmnga-o/ELYZA-Diffusion-Instruct-1.0-Dream-7B-gguf
+rwkv079qwen3	1	999	no: architecture missing	OpenMOSE/RWKV-Seed-OSS-36B-Hybrid-GGUF
+bitnet-25	1	983	no: architecture missing	tdh111/bitnet-b1.58-2B-4T-GGUF

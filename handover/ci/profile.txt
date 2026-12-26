@@ -1,0 +1,44 @@
+llama make                     0.36s cpu   0.27+ 0.01 exit 0
+llama pack                     0.08s cpu   0.01+ 0.02 exit 0
+llama eval avx512 []           1.99s cpu   1.05+ 0.47 exit 0
+llama eval scalar []           2.70s cpu   1.41+ 0.40 exit 0
+llama selftest []             17.33s cpu   7.81+ 2.34 exit 0
+llama eval avx512 ['--threads', '2']   0.86s cpu   0.54+ 0.01 exit 0
+llama eval scalar ['--threads', '2']   0.89s cpu   0.56+ 0.01 exit 0
+llama selftest ['--threads', '2']   2.56s cpu   1.68+ 0.11 exit 0
+llama eval avx512 ['--threads', '1']   0.02s cpu   0.00+ 0.01 exit 0
+llama eval scalar ['--threads', '1']   0.06s cpu   0.03+ 0.00 exit 0
+llama selftest ['--threads', '1']   1.97s cpu   1.30+ 0.02 exit 0
+resume from disk                                           ok
+  largest logit change with a different batch size: 0
+batch size does not matter                                 ok
+rejected guesses leave no trace                            ok
+  after 5208 tokens with room for 4096: �=z����
+keeps going past the context limit                         ok
+resume after dropping blocks                               ok
+peak RSS 0.02 GB
+
+glm5-next make                 0.38s cpu   0.31+ 0.01 exit 0
+glm5-next pack                 0.05s cpu   0.01+ 0.03 exit 0
+glm5-next eval avx512 []       7.72s cpu   4.63+ 1.93 exit 0
+glm5-next eval scalar []       2.75s cpu   2.16+ 0.39 exit 0
+glm5-next selftest []         16.98s cpu  10.97+ 4.44 exit 0
+glm5-next eval avx512 ['--threads', '2']   0.92s cpu   0.58+ 0.00 exit 0
+glm5-next eval scalar ['--threads', '2']   0.36s cpu   0.29+ 0.06 exit 0
+glm5-next selftest ['--threads', '2']   2.24s cpu   1.91+ 0.23 exit 0
+glm5-next eval avx512 ['--threads', '1']   0.06s cpu   0.02+ 0.02 exit 0
+glm5-next eval scalar ['--threads', '1']   0.33s cpu   0.16+ 0.01 exit 0
+glm5-next selftest ['--threads', '1']   1.11s cpu   0.87+ 0.05 exit 0
+resume from disk                                           ok
+  largest logit change with a different batch size: 0
+batch size does not matter                                 ok
+rejected guesses leave no trace                            ok
+  after 5208 tokens with room for 4096: :���G>
+keeps going past the context limit                         ok
+resume after dropping blocks                               ok
+peak RSS 0.07 GB
+
+
+real	23m15.927s
+user	0m47.907s
+sys	0m12.653s

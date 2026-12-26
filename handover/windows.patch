@@ -1,0 +1,791 @@
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index 0f8802f..2c06a8d 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -6,6 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
+ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+   set(CMAKE_BUILD_TYPE Release)
+ endif()
++set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)  # nothing has to be installed first
+ find_package(Threads REQUIRED)
+ 
+ file(GLOB SRC CONFIGURE_DEPENDS src/*.cpp)
+@@ -31,10 +32,15 @@ configure_file(${CMAKE_CURRENT_BINARY_DIR}/page.cpp.new ${CMAKE_CURRENT_BINARY_D
+ add_library(mk STATIC ${SRC} ${CMAKE_CURRENT_BINARY_DIR}/page.cpp)
+ target_include_directories(mk PUBLIC src)
+ target_link_libraries(mk PUBLIC Threads::Threads)
++if(WIN32)
++  target_compile_definitions(mk PUBLIC _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
++  target_link_libraries(mk PUBLIC ws2_32 psapi)
++endif()
++if(MINGW)
++  target_link_options(mk PUBLIC -static)
++endif()
+ if(MSVC)
+   target_compile_options(mk PUBLIC /utf-8 /O2 /fp:contract)
+-  target_compile_definitions(mk PUBLIC _CRT_SECURE_NO_WARNINGS NOMINMAX)
+-  target_link_libraries(mk PUBLIC ws2_32 psapi)
+   set(F_AVX2 /arch:AVX2)
+   set(F_VNNI /arch:AVX2)
+   set(F_512 /arch:AVX512)
+@@ -53,6 +59,14 @@ endif()
+ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
+   add_executable(modelkaizo src/main.cpp)
+   target_link_libraries(modelkaizo PRIVATE mk)
++  # Makes the text of arguments, file names and system messages UTF-8 on Windows.
++  if(MSVC)
++    target_sources(modelkaizo PRIVATE windows.manifest)
++  elseif(MINGW)
++    enable_language(RC)
++    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/manifest.rc "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/windows.manifest\"\n")
++    target_sources(modelkaizo PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/manifest.rc)
++  endif()
+ endif()
+ 
+ enable_testing()
+@@ -65,6 +79,9 @@ add_test(NAME kernels COMMAND test_kernels)
+ add_executable(test_async_read tests/test_async_read.cpp)
+ target_link_libraries(test_async_read PRIVATE mk)
+ add_test(NAME async_read COMMAND test_async_read)
++add_executable(test_platform tests/test_platform.cpp)
++target_link_libraries(test_platform PRIVATE mk)
++add_test(NAME platform COMMAND test_platform)
+ add_executable(test_web_search tests/test_web_search.cpp)
+ target_link_libraries(test_web_search PRIVATE mk)
+ add_test(NAME web_search COMMAND test_web_search)
+diff --git a/engine/src/async_read.cpp b/engine/src/async_read.cpp
+index 2c247a9..4fb99be 100644
+--- a/engine/src/async_read.cpp
++++ b/engine/src/async_read.cpp
+@@ -14,6 +14,8 @@
+ #include <sys/mman.h>
+ #include <sys/syscall.h>
+ #include <unistd.h>
++#elif defined(_WIN32)
++#include <windows.h>
+ #endif
+ 
+ namespace mk {
+@@ -33,15 +35,18 @@ AsyncReader::AsyncReader(int depth, int threads) {
+             req_.resize(q.sq_entries); for (int i = (int)q.sq_entries; i--;) free_.push_back(i);
+         }
+     }
++#elif defined(_WIN32)
++    static_assert(sizeof(OVERLAPPED) == sizeof overlapped_[0] && alignof(OVERLAPPED) == alignof(uint64_t));
++    if ((port_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0))) { req_.resize(depth); overlapped_.resize(depth); for (int i = depth; i--;) free_.push_back(i); }
+ #endif
+-    if (ring_ < 0) for (int t = 0; t < threads; t++) th_.emplace_back([this] { loop(); });
++    if (!threadless()) for (int t = 0; t < threads; t++) th_.emplace_back([this] { loop(); });
+ }
+ AsyncReader::~AsyncReader() {
++    if (threadless()) { flush(); while (free_.size() < req_.size()) { poll(); std::this_thread::yield(); } }  // the kernel may still be writing into our memory
+ #ifdef MK_URING
+-    if (ring_ >= 0) {
+-        flush(); while (free_.size() < req_.size()) { poll(); std::this_thread::yield(); }  // the kernel may still be writing into our memory
+-        munmap(rings_, rings_n_); munmap(sqes_, sqes_n_); ::close(ring_);
+-    }
++    if (ring_ >= 0) { munmap(rings_, rings_n_); munmap(sqes_, sqes_n_); ::close(ring_); }
++#elif defined(_WIN32)
++    if (port_) CloseHandle(port_);
+ #endif
+     { std::lock_guard<std::mutex> l(m_); stop_ = true; }
+     cv_.notify_all(); for (auto& t : th_) t.join();
+@@ -77,6 +82,15 @@ void AsyncReader::read(const File& f, void* dst, size_t n, uint64_t off, std::at
+             flush(); poll(); std::this_thread::yield();
+         }
+     }
++#elif defined(_WIN32)
++    if (port_) {
++        int id = -1;
++        while (id < 0) { { std::lock_guard<std::mutex> l(m_); if (!free_.empty()) { id = free_.back(); free_.pop_back(); req_[id] = r; } } if (id < 0) { poll(); std::this_thread::yield(); } }
++        open_.fetch_add(1, std::memory_order_relaxed); auto* o = reinterpret_cast<OVERLAPPED*>(&overlapped_[id]);
++        // One that cannot begin is reported as empty, so that whoever collects it tries again and a thread that waits for it wakes up.
++        if (!f.begin_read(dst, n, off, port_, o)) while (!PostQueuedCompletionStatus(port_, 0, 0, o)) std::this_thread::yield();
++        return;
++    }
+ #endif
+     std::lock_guard<std::mutex> l(m_); queue_.push_back(r);
+ }
+@@ -95,32 +109,38 @@ void AsyncReader::flush() {
+ #endif
+     cv_.notify_all();
+ }
+-void AsyncReader::harvest() {
++void AsyncReader::harvest([[maybe_unused]] bool wait) {
+ #ifdef MK_URING
++    if (wait) syscall(__NR_io_uring_enter, ring_, 0, 1, IORING_ENTER_GETEVENTS, nullptr, 0);
+     unsigned h = *cq_head_; const unsigned t = __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE); if (h == t) return;
+     std::lock_guard<std::mutex> l(m_);
+     for (; h != t; h++) { const auto& c = static_cast<io_uring_cqe*>(cqes_)[h & *cq_mask_]; const int id = (int)c.user_data; finish(req_[id], c.res); free_.push_back(id); }
+     __atomic_store_n(cq_head_, h, __ATOMIC_RELEASE);
++#elif defined(_WIN32)
++    OVERLAPPED_ENTRY e[64]; ULONG n = 0; if (!GetQueuedCompletionStatusEx(port_, e, 64, &n, wait ? INFINITE : 0, FALSE)) return;
++    for (ULONG i = 0; i < n; i++) {
++        const int id = int(reinterpret_cast<std::array<uint64_t, 4>*>(e[i].lpOverlapped) - overlapped_.data()); finish(req_[id], e[i].dwNumberOfBytesTransferred);
++        open_.fetch_sub(1, std::memory_order_relaxed); std::lock_guard<std::mutex> l(m_); free_.push_back(id);
++    }
+ #endif
+ }
+ void AsyncReader::poll() {
+ #ifdef MK_URING
+     if (ring_ < 0 || __atomic_load_n(cq_head_, __ATOMIC_RELAXED) == __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE)) return;
+-    if (reaping_.exchange(true, std::memory_order_acquire)) return;
+-    harvest(); reaping_.store(false, std::memory_order_release); beat();  // even if there was nothing: a thread in wait() may have found the place taken meanwhile and gone to sleep
+ #endif
++    if (!threadless() || (port_ && !open_.load(std::memory_order_relaxed)) || reaping_.exchange(true, std::memory_order_acquire)) return;
++    harvest(false); reaping_.store(false, std::memory_order_release); beat();  // even if there was nothing: a thread in wait() may have found the place taken meanwhile and gone to sleep
+ }
+ void AsyncReader::wait(const std::atomic<int>& s, int while_) {
+-    for (int i = 0; i < 300; i++) { if (s.load(std::memory_order_acquire) != while_) return; poll(); MK_PAUSE(); }
++    // Looking into the ring costs nothing; looking into the port is a system call, so there the thread soon goes to sleep.
++    for (int i = port_ ? 299 : 0; i < 300; i++) { if (s.load(std::memory_order_acquire) != while_) return; poll(); MK_PAUSE(); }
+     for (;;) {
+         const uint32_t b = beat_.load(std::memory_order_acquire); if (s.load(std::memory_order_acquire) != while_) return;
+-#ifdef MK_URING
+-        if (ring_ >= 0 && !reaping_.exchange(true, std::memory_order_acquire)) {
+-            // Nobody else collects now, so if the read is still open here, its end is yet to be seen in the ring.
+-            if (s.load(std::memory_order_acquire) == while_) { syscall(__NR_io_uring_enter, ring_, 0, 1, IORING_ENTER_GETEVENTS, nullptr, 0); harvest(); }
++        if (threadless() && !reaping_.exchange(true, std::memory_order_acquire)) {
++            // Nobody else collects now, so if the read is still open here, its end is yet to be seen in the ring or port.
++            if (s.load(std::memory_order_acquire) == while_) harvest(true);
+             reaping_.store(false, std::memory_order_release); beat(); continue;
+         }
+-#endif
+         beat_.wait(b, std::memory_order_acquire);
+     }
+ }
+diff --git a/engine/src/async_read.h b/engine/src/async_read.h
+index 8f39c84..5eac3af 100644
+--- a/engine/src/async_read.h
++++ b/engine/src/async_read.h
+@@ -1,6 +1,7 @@
+-// Reads that run while the CPU keeps computing. Linux: io_uring, so no extra thread ever interrupts the compute threads.
+-// Elsewhere, or where io_uring is not allowed: a few helper threads.
++// Reads that run while the CPU keeps computing. Linux: io_uring, Windows: a completion port, so no extra thread ever interrupts the
++// compute threads. Where io_uring is not allowed: a few helper threads.
+ #pragma once
++#include <array>
+ #include <atomic>
+ #include <condition_variable>
+ #include <deque>
+@@ -22,19 +23,20 @@ public:
+     void poll();  // collects finished reads; any thread, never blocks
+     // Waits until the state is something else than `while_`; the thread sleeps unless it is over at once.
+     void wait(const std::atomic<int>& state, int while_);
+-    bool threadless() const { return ring_ >= 0; }
+ 
+ private:
++    bool threadless() const { return ring_ >= 0 || port_; }
+     struct Req { const File* f = nullptr; void* dst = nullptr; size_t n = 0; uint64_t off = 0; std::atomic<int>* state = nullptr; int ok = 0, failed = 0; };
+     void finish(const Req& r, int64_t got);
+     void loop();
+-    void harvest();
++    void harvest(bool wait);  // only for the one that is reaping
+     void beat() { beat_.fetch_add(1, std::memory_order_acq_rel); beat_.notify_all(); }
+     std::atomic<bool> reaping_{false};  // one thread at a time collects; whoever sleeps in the kernel for a read must be the one that gets it
+     std::atomic<uint32_t> beat_{0};     // goes up whenever reads have finished or nobody collects any more; the others sleep on it
+     std::mutex m_;
+     std::vector<Req> req_; std::vector<int> free_;
+     int ring_ = -1; unsigned queued_ = 0;
++    void* port_ = nullptr; std::vector<std::array<uint64_t, 4>> overlapped_; std::atomic<int> open_{0};  // Windows: the OVERLAPPED of each request; reads not collected yet
+     void *rings_ = nullptr, *sqes_ = nullptr; size_t rings_n_ = 0, sqes_n_ = 0;
+     unsigned *sq_tail_ = nullptr, *sq_mask_ = nullptr, *sq_array_ = nullptr, *cq_head_ = nullptr, *cq_tail_ = nullptr, *cq_mask_ = nullptr; void* cqes_ = nullptr;
+     std::condition_variable cv_; std::deque<Req> queue_; bool stop_ = false; std::vector<std::thread> th_;
+diff --git a/engine/src/chat.cpp b/engine/src/chat.cpp
+index 59671e0..36c8602 100644
+--- a/engine/src/chat.cpp
++++ b/engine/src/chat.cpp
+@@ -80,7 +80,7 @@ std::string ChatEngine::path(const std::string& id) const {
+ void ChatEngine::write_file(const std::string& file, const std::string& data) const {
+     std::lock_guard<std::mutex> l(files_);
+     { std::ofstream f(fs_path(file + ".tmp"), std::ios::binary); f << data; f.flush(); if (!f) throw std::runtime_error("cannot write " + file); }
+-    fs::rename(fs_path(file + ".tmp"), fs_path(file));
++    replace_file(file + ".tmp", file);
+ }
+ Json ChatEngine::read(const std::string& id) const {
+     std::stringstream s; { std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(path(id) + "/chat.json"), std::ios::binary); if (!f) throw std::runtime_error("no such conversation"); s << f.rdbuf(); }
+@@ -93,7 +93,7 @@ std::string ChatEngine::create(std::string id) {
+ }
+ Json ChatEngine::list() const {
+     Json r = Json::array(); std::error_code ec;
+-    for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) try { Json c = read(e.path().filename().string()); if (c.find("messages")->a.empty()) continue; r.a.push_back(Json::object({{"id", c.str("id")}, {"title", c.str("title")}, {"updated", c.num("updated")}})); } catch (const std::exception&) {}
++    for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) try { Json c = read(utf8(e.path().filename())); if (c.find("messages")->a.empty()) continue; r.a.push_back(Json::object({{"id", c.str("id")}, {"title", c.str("title")}, {"updated", c.num("updated")}})); } catch (const std::exception&) {}
+     std::sort(r.a.begin(), r.a.end(), [](auto& a, auto& b) { return a.num("updated") > b.num("updated"); }); return r;
+ }
+ void ChatEngine::discard(const std::string& id) const {
+@@ -157,7 +157,7 @@ void ChatEngine::work() {
+         more_.wait(l, [&] { return !waiting_.empty(); });
+         now_ = waiting_.front(); waiting_.pop_front(); stop_ = false; if (open_id_ != now_->id) close();
+         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
+-        try { last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
++        try { Awake awake; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
+         l.lock(); if (a.gone) { close(); try { discard(a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
+         const auto done = std::move(now_); now_ = nullptr; done->end(last);  // in this order: who hears of the end may ask the next question
+     }
+@@ -221,10 +221,10 @@ void ChatEngine::begin(const std::vector<int>& known) {
+     const auto hook = st_ ? st_->before_eviction : nullptr; const std::string p = open_id_.empty() ? "" : path(open_id_); std::error_code ec; st_.reset();
+     for (int attempt = 0; attempt < 2; attempt++) try {
+         if (attempt || !fs::exists(fs_path(f + "/state"))) {
+-            for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (e.path().filename().string().rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * 30)) fs::remove_all(e.path(), ec);  // of older versions
++            for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (utf8(e.path().filename()).rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * 30)) fs::remove_all(e.path(), ec);  // of older versions
+             fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory"); doing_.reading((int64_t)known.size());
+             for (size_t i = 0; i < known.size();) { const int k = (int)std::min(known.size() - i, (size_t)m_.opt.max_batch); m_.forward(*s, &known[i], k, lg.data(), 0); i += k; }
+-            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/new"); s.reset(); fs::rename(fs_path(f + "/new"), fs_path(f + "/state"));
++            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/new"); s.reset(); replace_file(f + "/new", f + "/state");
+         }
+         if (p.empty()) return;
+         for (auto& x : files) if (fs::exists(fs_path(f + x))) copy_with_gaps(f + x, p + x);
+diff --git a/engine/src/kv_store.cpp b/engine/src/kv_store.cpp
+index afd76ae..f244802 100644
+--- a/engine/src/kv_store.cpp
++++ b/engine/src/kv_store.cpp
+@@ -10,7 +10,7 @@ namespace mk {
+ KvStore::KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads)
+     : layers_(layers), slots_(slots), ram_(std::min(ram_blocks, size_t(layers) * slots) * kBlock),
+       entries_(std::min(ram_blocks, size_t(layers) * slots)), where_(size_t(layers) * slots, -1), io_(512, path.empty() ? 0 : io_threads) {
+-    if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv"); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec");
++    if (!path.empty()) { staging_.reset(size_t(4) << 20); file_.open_rw(path + ".kv", kOneWay); read_.open(path + ".kv", true); rec_.open_rw(path + ".rec");
+         for (size_t i = 0; i < ram_.n; i += kPage) ((volatile uint8_t*)ram_.p)[i] = 0;  // take the memory now, not as the conversation grows
+     }
+     else if (entries_.size() < size_t(layers) * slots) throw std::runtime_error("attention memory needs a file when it does not fit in RAM");
+diff --git a/engine/src/main.cpp b/engine/src/main.cpp
+index 23ab61f..a5e6424 100644
+--- a/engine/src/main.cpp
++++ b/engine/src/main.cpp
+@@ -46,10 +46,11 @@ void report(Model& m, State* st, const char* what, int n, double s) {
+ }  // namespace
+ 
+ int main(int argc, char** argv) try {
++    start_program();
+     std::string cmd = argc > 1 ? argv[1] : ""; Args a(argc, argv);
+     if (cmd == "pack") {
+         if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN-1.gguf [IN-2.gguf ...]");
+-        double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
++        Awake awake; double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
+         std::printf("done in %.0f s\n", now_s() - t); return 0;
+     }
+     if (cmd == "serve") {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
+@@ -105,7 +106,7 @@ int main(int argc, char** argv) try {
+         auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
+     }
+     if (cmd == "tokenize") {  // MODEL < text
+-        File f; f.open(a.pos.at(0)); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
++        File f; f.open(a.pos.at(0), kOneWay); auto d = read_pack_dir(f); Tokenizer t; t.init(d);
+         std::string in; char b[65536]; for (size_t n; (n = std::fread(b, 1, sizeof b, stdin)) > 0;) in.append(b, n);
+         for (int i : t.encode(in)) std::printf("%d ", i);
+         std::printf("\n"); return 0;
+diff --git a/engine/src/open_model.cpp b/engine/src/open_model.cpp
+index d04be30..25181ad 100644
+--- a/engine/src/open_model.cpp
++++ b/engine/src/open_model.cpp
+@@ -9,7 +9,7 @@ const std::vector<std::string>& known_architectures() {
+     static const auto v = [] { auto r = Transformer::architectures(); r.insert(r.begin(), {"qwen4exp", "glm5-next"}); return r; }(); return v;
+ }
+ std::unique_ptr<Model> open_model(const Options& o) {
+-    std::string arch; { File f; f.open(o.path); arch = read_pack_dir(f).text("architecture"); }
++    std::string arch; { File f; f.open(o.path, kOneWay); arch = read_pack_dir(f).text("architecture"); }
+     if (arch == "qwen4exp") return std::make_unique<Qwen4>(o);
+     if (arch == "glm5-next") return std::make_unique<Glm5>(o);
+     return std::make_unique<Transformer>(o);
+diff --git a/engine/src/pack.cpp b/engine/src/pack.cpp
+index f21b043..a5568a4 100644
+--- a/engine/src/pack.cpp
++++ b/engine/src/pack.cpp
+@@ -3,7 +3,6 @@
+ #include <algorithm>
+ #include <cstdio>
+ #include <cstring>
+-#include <filesystem>
+ #include <stdexcept>
+ 
+ #include "threadpool.h"
+@@ -121,7 +120,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
+         if (name.find("_exps.") != std::string::npos || extra(name)) continue;
+         if (name == "per_layer_token_embd.weight") {
+             d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
+-            d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
++            d.ngram_file = utf8(fs_path(paths[t.file]).filename()); continue;
+         }
+         pos = align_up(pos, kPage);
+         if (name == "token_embd.weight") {
+diff --git a/engine/src/platform.cpp b/engine/src/platform.cpp
+index f9855e9..3833326 100644
+--- a/engine/src/platform.cpp
++++ b/engine/src/platform.cpp
+@@ -12,11 +12,8 @@
+ #include <utility>
+ 
+ #ifdef _WIN32
+-#define WIN32_LEAN_AND_MEAN
+-#define NOMINMAX
+ #include <windows.h>
+ #include <psapi.h>
+-#include <mutex>
+ #else
+ #include <cerrno>
+ #include <csignal>
+@@ -56,50 +53,61 @@ static std::wstring widen(const std::string& s) {
+     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+     return w;
+ }
+-static void* open_win(const std::string& p, DWORD access, DWORD disp, DWORD flags) {
+-    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, flags, nullptr);
++// Always overlapped: on any other handle, reads and writes wait for each other, whichever threads they come from.
++static void* open_win(const std::string& p, DWORD access, DWORD disp, bool direct) {
++    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
+     return h == INVALID_HANDLE_VALUE ? nullptr : h;
+ }
+ void File::open(const std::string& path, bool direct) {
+     close(); path_ = path; direct_ = direct;
+-    if (direct) h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING);
+-    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL); }
++    if (direct) h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, true);
++    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ, OPEN_EXISTING, false); }
+     if (!h_) fail("cannot open", path);
+ }
+ void File::create(const std::string& path) {
+     close(); path_ = path; direct_ = false;
+-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
++    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, false);
+     if (!h_) fail("cannot create", path);
+ }
+-void File::open_rw(const std::string& path) {
+-    close(); path_ = path; direct_ = false;
+-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL);
++void File::open_rw(const std::string& path, bool direct) {
++    close(); path_ = path; direct_ = direct;
++    if (direct) h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, true);
++    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, false); }
+     if (!h_) fail("cannot open", path);
+ }
+-void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; }
++void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; port_ = nullptr; }
+ bool File::is_open() const { return h_ != nullptr; }
+ uint64_t File::size() const { LARGE_INTEGER s; if (!GetFileSizeEx(h_, &s)) fail("size", path_); return s.QuadPart; }
+-void File::read_at(void* dst, size_t n, uint64_t off) const {
+-    auto* d = static_cast<char*>(dst);
+-    while (n) {
+-        OVERLAPPED o{}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32);
+-        DWORD want = (DWORD)std::min<size_t>(n, 1u << 30), got = 0;
+-        if (!ReadFile(h_, d, want, &got, &o) || !got) {
+-            if (direct_ && GetLastError() == ERROR_HANDLE_EOF) return;
+-            fail("read", path_);
+-        }
+-        if (direct_ && off + got >= size()) return;
+-        d += got; off += got; n -= got;
++static void place(OVERLAPPED& o, uint64_t off) { o = {}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32); }
++// Reads or writes and waits for the end.
++static bool transfer(HANDLE f, bool write, void* p, size_t n, uint64_t off, DWORD& got) {
++    struct Event { HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~Event() { CloseHandle(h); } }; static thread_local Event e;
++    OVERLAPPED o; place(o, off); o.hEvent = reinterpret_cast<HANDLE>(reinterpret_cast<uintptr_t>(e.h) | 1);  // the lowest bit: a completion port is not told
++    const DWORD want = (DWORD)std::min<size_t>(n, 1u << 30); got = 0;
++    if (!(write ? WriteFile(f, p, want, nullptr, &o) : ReadFile(f, p, want, nullptr, &o)) && GetLastError() != ERROR_IO_PENDING) return false;
++    return GetOverlappedResult(f, &o, &got, TRUE);
++}
++size_t File::load(void* dst, size_t n, uint64_t off) const {
++    for (size_t done = 0;;) {
++        DWORD got; if (!transfer(h_, false, static_cast<char*>(dst) + done, n - done, off + done, got)) { if (GetLastError() == ERROR_HANDLE_EOF) return done; fail("read", path_); }
++        done += got; if (done == n || !got || (direct_ && got % kPage)) return done;
+     }
+ }
++void File::read_at(void* dst, size_t n, uint64_t off) const {
++    const auto end = [&] { throw std::runtime_error("unexpected end of file: " + path_); };
++    if (direct_ && (off | n | reinterpret_cast<uintptr_t>(dst)) % kPage) {  // by way of whole pages
++        const uint64_t a = off / kPage * kPage; const size_t want = size_t(off - a) + n; Buffer b(align_up(want, kPage));
++        if (load(b.p, b.n, a) < want) end();
++        std::memcpy(dst, b.p + (off - a), n);
++    } else if (load(dst, n, off) < n && !direct_) end();  // an aligned direct read may legitimately run past the last byte of the file
++}
++bool File::begin_read(void* dst, size_t n, uint64_t off, void* port, void* overlapped) const {
++    if (port_ != port) { if (!CreateIoCompletionPort(h_, port, 0, 0)) return false; port_ = port; }
++    auto* o = new (overlapped) OVERLAPPED; place(*o, off); return ReadFile(h_, dst, (DWORD)n, nullptr, o) || GetLastError() == ERROR_IO_PENDING;
++}
+ void File::write_at(const void* src, size_t n, uint64_t off) {
+-    auto* s = static_cast<const char*>(src);
+-    while (n) {
+-        OVERLAPPED o{}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32);
+-        DWORD want = (DWORD)std::min<size_t>(n, 1u << 30), got = 0;
+-        if (!WriteFile(h_, s, want, &got, &o)) fail("write", path_);
+-        s += got; off += got; n -= got;
+-    }
++    if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
++    for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
+ }
+ void File::sync() { FlushFileBuffers(h_); }
+ void* big_alloc(size_t n) {
+@@ -108,6 +116,23 @@ void* big_alloc(size_t n) {
+     return p;
+ }
+ void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
++void replace_file(const std::string& from, const std::string& to) {
++    // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
++    for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING); i++) {
++        if (const DWORD e = GetLastError(); i == 100 || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
++        Sleep(20);
++    }
++}
++static UINT old_page = 0;
++static void restore_page() { if (old_page) SetConsoleOutputCP(old_page); }  // the console outlives the program
++void start_program() {
++    old_page = GetConsoleOutputCP(); SetConsoleOutputCP(CP_UTF8); std::atexit(restore_page); SetConsoleCtrlHandler([](DWORD) -> BOOL { restore_page(); return FALSE; }, TRUE);
++    // Without this, a program behind other windows counts as unimportant: low clock rate and, where there are any, efficiency cores.
++    PROCESS_POWER_THROTTLING_STATE p{}; p.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION; p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
++    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p);
++}
++Awake::Awake() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }
++Awake::~Awake() { SetThreadExecutionState(ES_CONTINUOUS); }
+ uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
+ uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
+ uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
+@@ -133,7 +158,7 @@ void File::create(const std::string& path) {
+     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+     if (fd_ < 0) fail("cannot create", path);
+ }
+-void File::open_rw(const std::string& path) {
++void File::open_rw(const std::string& path, bool) {
+     close(); path_ = path; direct_ = false;
+     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+     if (fd_ < 0) fail("cannot open", path);
+@@ -163,6 +188,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
+     }
+ }
+ void File::sync() { fsync(fd_); }
++void replace_file(const std::string& from, const std::string& to) { std::filesystem::rename(fs_path(from), fs_path(to)); }
+ static constexpr size_t kHuge = size_t(2) << 20;
+ // Large blocks come straight from the kernel: zeroed, and only counted as used once touched.
+ void* big_alloc(size_t n) {
+@@ -209,16 +235,18 @@ int run_program(const std::vector<std::string>& args, const std::string& input,
+     wchar_t dir[MAX_PATH]; const UINT n = GetSystemDirectoryW(dir, MAX_PATH); if (!n || n >= MAX_PATH) return -1;
+     const std::wstring file = std::wstring(dir, n) + L"\\" + widen(args.at(0)).c_str() + L".exe"; std::wstring line = L"\"" + file + L"\"";
+     for (size_t i = 1; i < args.size(); i++) line += L" \"" + std::wstring(widen(args[i]).c_str()) + L"\"";  // only plain words are passed this way
+-    static std::mutex one; HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{};
+-    {   // One at a time, so that no other program inherits these ends.
+-        std::lock_guard<std::mutex> l(one); SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
+-        if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
+-        if (!CreatePipe(&out[0], &out[1], &a, 1 << 20)) { CloseHandle(in[0]); CloseHandle(in[1]); return -1; }
+-        SetHandleInformation(in[1], HANDLE_FLAG_INHERIT, 0); SetHandleInformation(out[0], HANDLE_FLAG_INHERIT, 0);
+-        STARTUPINFOW s{}; s.cb = sizeof s; s.dwFlags = STARTF_USESTDHANDLES; s.hStdInput = in[0]; s.hStdOutput = out[1]; s.hStdError = nullptr;
+-        const BOOL ok = CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &s, &p); CloseHandle(in[0]); CloseHandle(out[1]);
+-        if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
+-    }
++    HANDLE in[2] = {}, out[2] = {}; PROCESS_INFORMATION p{}; SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
++    if (!CreatePipe(&in[0], &in[1], &a, 0)) return -1;
++    if (!CreatePipe(&out[0], &out[1], &a, 1 << 20)) { CloseHandle(in[0]); CloseHandle(in[1]); return -1; }
++    // The program gets its two ends and nothing else: sockets are inherited unless told otherwise, and would stay open as long as it runs.
++    HANDLE ends[2] = {in[0], out[1]}; SIZE_T size = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &size); std::vector<char> room(size); const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
++    STARTUPINFOEXW s{}; s.StartupInfo.cb = sizeof s; s.StartupInfo.dwFlags = STARTF_USESTDHANDLES; s.StartupInfo.hStdInput = in[0]; s.StartupInfo.hStdOutput = out[1]; s.lpAttributeList = list;
++    BOOL ok = InitializeProcThreadAttributeList(list, 1, 0, &size);
++    if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(file.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
++    CloseHandle(in[0]); CloseHandle(out[1]); if (!ok) { CloseHandle(in[1]); CloseHandle(out[0]); return -1; }
++    // The program must not outlive this one, whichever way that ends.
++    static const HANDLE job = [] { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; HANDLE j = CreateJobObjectW(nullptr, nullptr); SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); return j; }();
++    AssignProcessToJobObject(job, p.hProcess);
+     // Both directions at once: the program may write before it has read everything.
+     std::thread sender([&] { for (size_t i = 0; i < input.size();) { DWORD w = 0; if (!WriteFile(in[1], input.data() + i, (DWORD)(input.size() - i), &w, nullptr) || !w) break; i += w; } CloseHandle(in[1]); }); char b[16384];
+     for (;;) {
+diff --git a/engine/src/platform.h b/engine/src/platform.h
+index 88a43ab..d15a9d0 100644
+--- a/engine/src/platform.h
++++ b/engine/src/platform.h
+@@ -1,5 +1,6 @@
+ // OS layer: positioned file reads (optionally bypassing the page cache), aligned memory, timing, RSS.
+ #pragma once
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <filesystem>
+@@ -11,6 +12,15 @@ namespace mk {
+ 
+ // Paths are UTF-8 everywhere in the engine.
+ inline std::filesystem::path fs_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
++inline std::string utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
++
++// Windows makes an uncached read wait for the ones before it if the file is open through the cache as well. There such a file is opened
++// uncached only: open(path, kOneWay).
++#ifdef _WIN32
++constexpr bool kOneWay = true;
++#else
++constexpr bool kOneWay = false;
++#endif
+ 
+ class File {
+ public:
+@@ -19,11 +29,11 @@ public:
+     File(const File&) = delete;
+     File& operator=(const File&) = delete;
+ 
+-    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned.
++    // direct=true asks the OS to bypass its cache; offset, size and buffer must then be 4096-aligned (not on Windows, but it is faster).
+     // Falls back to buffered reads where the filesystem refuses direct access.
+     void open(const std::string& path, bool direct = false);
+     void create(const std::string& path);   // truncates, read-write
+-    void open_rw(const std::string& path);  // creates if missing, keeps contents
++    void open_rw(const std::string& path, bool direct = false);  // creates if missing, keeps contents; direct: Windows only
+     void close();
+     bool is_open() const;
+     bool is_direct() const { return direct_; }
+@@ -32,19 +42,25 @@ public:
+     void write_at(const void* src, size_t n, uint64_t off);
+     void sync();
+     const std::string& path() const { return path_; }
+-#ifndef _WIN32
++#ifdef _WIN32
++    // Begins a read, the end of which the completion port reports with the address `overlapped`. False if it did not begin.
++    bool begin_read(void* dst, size_t n, uint64_t off, void* port, void* overlapped) const;
++#else
+     int fd() const { return fd_; }
+ #endif
+ 
+ private:
+ #ifdef _WIN32
++    size_t load(void* dst, size_t n, uint64_t off) const;  // less than n only at the end of the file
+     void* h_ = nullptr;
++    mutable std::atomic<void*> port_{nullptr};  // where the ends of its reads are reported
+ #else
+     int fd_ = -1;
+ #endif
+     bool direct_ = false;
+     std::string path_;
+ };
++void replace_file(const std::string& from, const std::string& to);  // renames; the old `to` stays until the new one is in its place
+ 
+ constexpr size_t kPage = 4096;
+ inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
+@@ -71,6 +87,16 @@ struct Buffer {
+ // its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds.
+ int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
+ 
++// To be called first of all. Windows: text on the console is UTF-8, and the program keeps its full speed when its window is hidden.
++// While an Awake exists, the PC does not go to sleep for lack of input.
++#ifdef _WIN32
++void start_program();
++struct Awake { Awake(); ~Awake(); };
++#else
++inline void start_program() {}
++struct Awake { Awake() {} };
++#endif
++
+ double now_s();
+ uint64_t rss_bytes();
+ uint64_t peak_rss_bytes();
+diff --git a/engine/src/state_file.h b/engine/src/state_file.h
+index d28092f..a17fcbb 100644
+--- a/engine/src/state_file.h
++++ b/engine/src/state_file.h
+@@ -1,6 +1,5 @@
+ // Reading and writing the file that holds a saved conversation.
+ #pragma once
+-#include <filesystem>
+ #include <stdexcept>
+ #include <vector>
+ 
+@@ -15,7 +14,7 @@ struct BlockModel::Out {
+     void flush() { if (!buf.empty()) f.write_at(buf.data(), buf.size(), at); at += buf.size(); buf.clear(); }
+     template <class T> void one(const T& v) { raw(&v, sizeof v); }
+     template <class T> void vec(const std::vector<T>& v) { one<uint64_t>(v.size()); raw(v.data(), v.size() * sizeof(T)); }
+-    void done() { flush(); f.sync(); f.close(); std::filesystem::rename(fs_path(path + ".tmp"), fs_path(path)); }  // the old file stays until the new one is complete
++    void done() { flush(); f.sync(); f.close(); replace_file(path + ".tmp", path); }  // the old file stays until the new one is complete
+ };
+ struct BlockModel::In {
+     File f; uint64_t at = 0;
+diff --git a/engine/src/system_load.cpp b/engine/src/system_load.cpp
+index 2c0c11a..c5e8fb5 100644
+--- a/engine/src/system_load.cpp
++++ b/engine/src/system_load.cpp
+@@ -14,10 +14,6 @@
+ #include "platform.h"
+ 
+ #ifdef _WIN32
+-#define WIN32_LEAN_AND_MEAN
+-#ifndef NOMINMAX
+-#define NOMINMAX
+-#endif
+ #include <windows.h>
+ #include <intrin.h>
+ #else
+diff --git a/engine/src/transformer.cpp b/engine/src/transformer.cpp
+index 8ab10d2..ec122f0 100644
+--- a/engine/src/transformer.cpp
++++ b/engine/src/transformer.cpp
+@@ -3,7 +3,6 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstring>
+-#include <filesystem>
+ 
+ namespace mk {
+ namespace {
+@@ -243,7 +242,7 @@ void Transformer::save(State& base, const std::string& path) {
+     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len; s.last_saves[0] = s.last_saves[1]; s.last_saves[1] = len;
+     std::vector<int64_t> h{(int64_t)kMagic, (int64_t)ws->file().size(), slots, (int64_t)record_, len, (int64_t)s.meta.size()};
+     File f; f.create(path + ".tmp"); uint64_t at = 0; auto put = [&](const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; };
+-    put(h.data(), h.size() * 8); put(s.tokens.data(), s.tokens.size() * 4); put(s.meta.data(), s.meta.size() * 4); put(h.data(), 8); f.sync(); f.close(); std::filesystem::rename(fs_path(path + ".tmp"), fs_path(path));
++    put(h.data(), h.size() * 8); put(s.tokens.data(), s.tokens.size() * 4); put(s.meta.data(), s.meta.size() * 4); put(h.data(), 8); f.sync(); f.close(); replace_file(path + ".tmp", path);
+ }
+ void Transformer::load(State& base, const std::string& path) {
+     auto& s = static_cast<TransformerState&>(base); File f; f.open(path); int64_t h[6]; if (f.size() < sizeof h) throw std::runtime_error("saved conversation is damaged");
+diff --git a/engine/src/weight_store.cpp b/engine/src/weight_store.cpp
+index 265bf12..e1b14ec 100644
+--- a/engine/src/weight_store.cpp
++++ b/engine/src/weight_store.cpp
+@@ -5,7 +5,6 @@
+ #include <cmath>
+ #include <cstdio>
+ #include <cstring>
+-#include <filesystem>
+ #include <limits>
+ #include <stdexcept>
+ #include <thread>
+@@ -17,8 +16,8 @@ namespace mk {
+ static constexpr double kNear = 1;
+ 
+ WeightStore::WeightStore(const std::string& path, bool native_books, int io_threads) : native_books_(native_books), io_(256, io_threads) {
+-    buffered_.open(path); direct_.open(path, true); dir = read_pack_dir(buffered_);
+-    if (!dir.ngram_file.empty()) ngram_.open((std::filesystem::path(path).parent_path() / dir.ngram_file).string());
++    buffered_.open(path, kOneWay); direct_.open(path, true); dir = read_pack_dir(buffered_);
++    if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
+     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
+ }
+ WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
+diff --git a/engine/tests/test_async_read.cpp b/engine/tests/test_async_read.cpp
+index 75cef22..56390ea 100644
+--- a/engine/tests/test_async_read.cpp
++++ b/engine/tests/test_async_read.cpp
+@@ -13,10 +13,25 @@
+ using namespace mk;
+ using Clock = std::chrono::steady_clock;
+ 
++// More reads at once than there is room for, past the cache, the last of them longer than what is left; and one that cannot succeed.
++static bool many(const std::string& path) {
++    constexpr size_t kReads = 300; std::vector<uint8_t> want(kReads * kPage - 3000); std::mt19937 rng(2); for (auto& x : want) x = uint8_t(rng());
++    { File f; f.create(path); f.write_at(want.data(), want.size(), 0); }
++    File direct, plain; direct.open(path, true); plain.open(path, kOneWay); AsyncReader io(64, 2); Buffer got(kReads * kPage); bool ok = true;
++    for (int round = 0; round < 20; round++) {
++        std::memset(got.p, 0, got.n); std::vector<std::atomic<int>> state(kReads + 1); for (auto& s : state) s = 1; char c[16];
++        for (size_t i = 0; i < kReads; i++) io.read(direct, got.p + i * kPage, kPage, i * kPage, &state[i], 2, 3);
++        if (!round) io.read(plain, c, sizeof c, want.size() - 5, &state[kReads], 2, 3); else state[kReads] = 3;
++        io.flush(); for (size_t i = 0; i <= kReads; i++) { io.wait(state[i], 1); ok = ok && state[i] == (i < kReads ? 2 : 3); }
++        ok = ok && !std::memcmp(got.p, want.data(), want.size());
++    }
++    return ok;
++}
++
+ int main(int argc, char** argv) {
+-    const double seconds = argc > 1 ? std::atof(argv[1]) : 3; const std::string path = (std::filesystem::temp_directory_path() / ("mk_async_" + std::to_string((unsigned long long)Clock::now().time_since_epoch().count()))).string();
++    const double seconds = argc > 1 ? std::atof(argv[1]) : 3; const std::string path = utf8(std::filesystem::temp_directory_path() / ("mk_async_" + std::to_string((unsigned long long)Clock::now().time_since_epoch().count())));
+     constexpr size_t kPiece = 4096; std::vector<uint8_t> want(kPiece * 2); for (size_t i = 0; i < want.size(); i++) want[i] = uint8_t(i * 7 + i / 251);
+-    { std::FILE* f = std::fopen(path.c_str(), "wb"); if (!f || std::fwrite(want.data(), 1, want.size(), f) != want.size()) { std::puts("cannot write the test file"); return 1; } std::fclose(f); }
++    { File f; f.create(path); f.write_at(want.data(), want.size(), 0); }
+     std::atomic<int64_t> rounds{0}; std::atomic<bool> bad{false}, over{false};
+     std::thread guard([&] { int64_t last = -1; for (int still = 0; !over;) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); const int64_t r = rounds; still = r == last ? still + 1 : 0; last = r; if (still >= 200 && !over) { std::printf("FAILED: a wait never ended, after %lld rounds\n", (long long)r); std::fflush(stdout); std::_Exit(1); } } });
+     {
+@@ -32,5 +47,5 @@ int main(int argc, char** argv) {
+         }
+         stop = true; for (auto& x : t) x.join();
+     }
+-    over = true; guard.join(); std::error_code e; std::filesystem::remove(path, e); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad;
++    bad = bad || !many(path); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED: wrong data" : "ok"); return bad;
+ }
+diff --git a/engine/tests/test_platform.cpp b/engine/tests/test_platform.cpp
+new file mode 100644
+index 0000000..9812f55
+--- /dev/null
++++ b/engine/tests/test_platform.cpp
+@@ -0,0 +1,40 @@
++// Files under names in any language, reads that do not begin or end with a page, and replacing a file that somebody is reading.
++#include <chrono>
++#include <cstdio>
++#include <cstring>
++#include <stdexcept>
++#include <thread>
++
++#include "platform.h"
++
++using namespace mk;
++static int bad = 0;
++static void check(bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); bad += !ok; }
++
++int main() {
++    start_program(); { Awake awake; }
++    const auto dir = std::filesystem::temp_directory_path() / fs_path("mk 会話 " + std::to_string((unsigned long long)std::chrono::steady_clock::now().time_since_epoch().count()));
++    std::filesystem::create_directories(dir); const std::string path = utf8(dir / fs_path("模型①.bin"));
++    std::vector<uint8_t> want(5 * kPage + 1000); for (size_t i = 0; i < want.size(); i++) want[i] = uint8_t(i * 7 + i / 251);
++    {
++        File f; f.create(path); f.write_at(want.data(), want.size(), 0); f.sync(); check(f.size() == want.size() && std::filesystem::exists(fs_path(path)), "a file with a Japanese name is written");
++    }
++    {
++        File one, direct; one.open(path, kOneWay); direct.open(path, true); std::vector<uint8_t> got(want.size()); bool ok = true;
++        for (auto [from, n] : {std::pair<size_t, size_t>{0, want.size()}, {1, 10}, {kPage - 3, 6}, {kPage + 5, 2 * kPage}, {want.size() - 7, 7}}) { one.read_at(got.data(), n, from); ok = ok && !std::memcmp(got.data(), &want[from], n); }
++        check(ok, "any part of it can be read");
++        Buffer b(6 * kPage); direct.read_at(b.p, b.n, 0); check(!std::memcmp(b.p, want.data(), want.size()), "whole pages can be read past its end");
++        ok = false; try { one.read_at(got.data(), 10, want.size() - 5); } catch (const std::runtime_error&) { ok = true; } check(ok, "a read that needs more than there is fails");
++    }
++    {
++        File w, r; w.open_rw(path, kOneWay); r.open(path, true); std::vector<uint8_t> b(2 * kPage + 1, 9); w.write_at(&b[1], 2 * kPage, 8 * kPage); w.write_at(&b[1], kPage, kPage);
++        Buffer got(kPage); r.read_at(got.p, kPage, kPage); bool ok = !std::memcmp(got.p, &b[1], kPage); r.read_at(got.p, kPage, 9 * kPage); ok = ok && !std::memcmp(got.p, &b[1], kPage);
++        r.read_at(got.p, kPage, 7 * kPage); for (size_t i = 0; i < kPage; i++) ok = ok && !got.p[i]; check(ok, "what has been written is read back, gaps as zeros");
++    }
++    {
++        const std::string next = utf8(dir / fs_path("次.tmp")); { File f; f.create(next); f.write_at("new", 3, 0); }
++        auto reader = std::make_unique<File>(); reader->open(path); std::thread away([&] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); reader.reset(); });
++        replace_file(next, path); away.join(); File f; f.open(path); char c[3]; f.read_at(c, 3, 0); check(f.size() == 3 && !std::memcmp(c, "new", 3) && !std::filesystem::exists(fs_path(next)), "a file is replaced while somebody reads it");
++    }
++    std::error_code e; std::filesystem::remove_all(dir, e); std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;
++}
+diff --git a/engine/tests/test_web_search.cpp b/engine/tests/test_web_search.cpp
+index 6a2a23a..cceb628 100644
+--- a/engine/tests/test_web_search.cpp
++++ b/engine/tests/test_web_search.cpp
+@@ -28,11 +28,14 @@ int main(int n, char** v) {
+     check(kept(many("[", 200000) + "Tokyo weather" + many("](u)", 200000)) == "Tokyo weather" && kept("Tokyo weather\n\n" + many("[", 200000)).rfind("Tokyo weather", 0) == 0 && kept("Tokyo weather\n\n" + many("[a](", 200000)).rfind("Tokyo weather", 0) == 0 && now_s() - begun < 10, "no page takes forever or exhausts the memory");
+     { std::vector<WebSource> s = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/x","title":")" + many("天気", 9999) + R"(","publish_date":")" + many("1", 9999) + R"(","excerpts":["Tokyo weather"]},{"url":"https://)" + many("a", 9999) + R"(","excerpts":["Tokyo weather"]}]}}})"); check(s.size() == 1 && condense(tok, s, "Tokyo", 1200, 1).size() < 400 && s[0].title == many("天気", 33), "titles, dates and addresses cannot fill the memory of the model"); }
+     std::string said; try { WebSearch::parse(R"({"result":{"isError":true,"content":[{"type":"text","text":"a)" + many("天", 200) + "\"}]}}"); } catch (const std::exception& e) { said = e.what(); } Utf8Stream whole; check(whole.push(said) + whole.flush() == said, "messages are cut between characters");
+-#ifndef _WIN32
+-    std::string out; check(run_program({"cat"}, std::string(300000, 'x') , out) == 0 && out.size() == 300000, "a program gets its input and its output comes back");
+-    out.clear(); check(run_program({"no-such-program-here"}, "", out) == -1, "a missing program is noticed");
+-    out.clear(); const double t = now_s(); check(run_program({"sleep", "20"}, "", out, [] { return true; }) != 0 && now_s() - t < 5, "a program can be stopped");
++#ifdef _WIN32
++    const std::vector<std::string> repeat{"findstr", "x"}, slow{"ping", "-n", "20", "127.0.0.1"};
++#else
++    const std::vector<std::string> repeat{"cat"}, slow{"sleep", "20"};
+ #endif
++    std::string in, out; for (int i = 0; i < 10000; i++) in += "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n"; check(run_program(repeat, in, out) == 0 && out == in, "a program gets its input and its output comes back");
++    out.clear(); check(run_program({"no-such-program-here"}, "", out) == -1, "a missing program is noticed");
++    out.clear(); const double t = now_s(); check(run_program(slow, "", out, [] { return true; }) != 0 && now_s() - t < 5, "a program can be stopped");
+     if (n > 2) {  // MODEL.mkp QUESTION
+         File f; f.open(v[1]); tok = Tokenizer(); tok.init(read_pack_dir(f)); double t0 = now_s(); auto r = WebSearch().search(v[2], {v[2]}, {}); const double a = now_s() - t0; size_t all = 0; for (auto& s : r) for (auto& e : s.excerpts) all += tok.encode(e).size();
+         t0 = now_s(); const int most = n > 3 ? std::atoi(v[3]) : 1200; const std::string s = condense(tok, r, v[2], most, 1); std::printf("%s\n--- search %.2f s, choosing %.4f s, %zu tokens found, %zu kept\n", s.c_str(), a, now_s() - t0, all, tok.encode(s).size());
+diff --git a/engine/tests/tiny/run.py b/engine/tests/tiny/run.py
+index edae291..5104134 100644
+--- a/engine/tests/tiny/run.py
++++ b/engine/tests/tiny/run.py
+@@ -48,7 +48,8 @@ def chat(pack, folder):
+         drop('1-1', 'six', 20)
+         if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
+     finally: p.kill(); p.wait()
+-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
++sys.stdout.reconfigure(errors='backslashreplace')
++with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True) as d:  # names in any language must work
+     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
+     part, parts = (int(x) for x in (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/'))  # 2/3: the second third of the models
+     for arch, want in list(known['models'].items())[part - 1::parts]:
+diff --git a/engine/windows.manifest b/engine/windows.manifest
+new file mode 100644
+index 0000000..621e895
+--- /dev/null
++++ b/engine/windows.manifest
+@@ -0,0 +1,14 @@
++<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
++<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
++  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
++    <application>
++      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
++    </application>
++  </compatibility>
++  <application xmlns="urn:schemas-microsoft-com:asm.v3">
++    <windowsSettings>
++      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
++      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
++    </windowsSettings>
++  </application>
++</assembly>

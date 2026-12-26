@@ -1,0 +1,8 @@
+start 129 ms
+english                              9.88 MB   2361804 tokens     252.1 ms =   39.2 MB/s   decode  26.7 ms  87ed0148fbbddcc0
+japanese                            10.00 MB   2211865 tokens    1107.3 ms =    9.0 MB/s   decode  25.5 ms  94370e2e082b0a1e
+code                                10.00 MB   2410824 tokens     163.6 ms =   61.1 MB/s   decode  45.0 ms  5b20b3b750b06172
+mixed                               10.00 MB   2281640 tokens     721.2 ms =   13.9 MB/s   decode  39.6 ms  cdc8ac986ea0375f
+one-line                             9.88 MB   2216421 tokens     151.7 ms =   65.1 MB/s   decode  26.8 ms  707eb589c4043018
+random-unicode                      10.00 MB   8175445 tokens     783.0 ms =   12.8 MB/s   decode  44.4 ms  1cf949ed076b9df8
+letters                             10.00 MB   5277601 tokens    4852.5 ms =    2.1 MB/s   decode  48.8 ms  f30776cebcdcc221

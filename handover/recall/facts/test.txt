@@ -1,0 +1,50 @@
+会社の金庫は右に4回、左に2回まわすと開きます。|右に4回|s:会社の金庫はどうやって開けますか？|w:オフィスのセーフティボックスの解錠の手順は？|k:会社のきんこの開け方は？
+妹が飼っているインコの名前はポン酢です。|ポン酢|s:妹のインコの名前は何ですか？|w:家族が世話している鳥は何て呼ばれてる？|k:いもうとのいんこの名前は？
+同窓会は8月16日の夕方5時から、駅裏の居酒屋「鳥まさ」でやります。|鳥まさ|s:同窓会はどこでやりますか？|w:昔のクラスメートと集まる店は？|k:どうそう会の場所ってどこでしたっけ
+父の命日は11月9日なので、その週は休みを取ります。|11月9日|s:父の命日はいつですか？|w:親父が亡くなった日は何日だった？|k:父のめいにちはいつ
+山小屋の食料は、二段目の床下収納に入れておきました。|床下収納|s:山小屋の食料はどこに入れましたか？|w:ロッジの食べ物のしまい場所は？|k:山ごやのしょくりょうはどこ？
+物語の舞台は、雪に閉ざされた港町ノルデンハルに決めました。|ノルデンハル|s:物語の舞台はどこに決めましたか？|w:小説の世界の場所はどこという設定？|k:ものがたりの舞台ってどこにしたっけ
+管理画面の初期パスワードはkomorebi-2291です。|komorebi-2291|s:管理画面の初期パスワードは何ですか？|w:アドミンページに最初にログインするときの合言葉は？|k:管理がめんの初期ぱすわーどを教えて|x:What is the initial password of the admin screen?
+庭の梅の木は、祖父が昭和34年に植えたものです。|昭和34年|s:庭の梅の木はいつ植えられましたか？|w:うちのウメの樹齢を知りたい。おじいちゃんが植樹したのはいつ？|k:庭のうめの木は何年に植えた？
+コーヒーは浅煎りのエチオピアしか飲みません。|エチオピア|s:私はどんなコーヒーを飲みますか？|w:私の好きな豆の産地は？|k:珈琲は何しか飲まないって言ったっけ
+発表のスライドは18枚以内、持ち時間は12分です。|12分|s:発表の持ち時間は何分ですか？|w:プレゼンは何分間話せる？|k:発表のもち時間って何ふん？
+隣の部屋の人は夜勤なので、昼間に掃除機をかけないでください。|人は夜勤|s:昼間に掃除機をかけてはいけないのはなぜですか？|w:隣人はどんな働き方をしている人だった？|k:昼にそうじ機をかけちゃだめな理由は？
+研究で使う試薬は、4度の冷暗所で保管しています。|4度の冷暗所|s:研究で使う試薬はどこで保管していますか？|w:実験の薬品を置いておく温度は？|k:研究でつかうしやくの保管場所は？
+夕食の当番は、奇数日が私、偶数日が兄です。|奇数日|s:夕食の当番はどうなっていますか？|w:晩ごはんを作る担当はどう分けた？|k:夕しょくの当ばんはどう決めた？
+新商品の名前は「月のしずく」で、発売は4月1日です。|月のしずく|s:新商品の名前は何ですか？|w:今度売り出す製品は何と名付けた？|k:しん商品のなまえなんだっけ
+台風で壊れた雨どいの修理代は3万8千円でした。|3万8千円|s:雨どいの修理代はいくらでしたか？|w:屋根の水を流す管を直した費用は？|k:雨樋の修理だいはいくら？
+息子の背番号は27番で、守備はレフトです。|27番|s:息子の背番号は何番ですか？|w:うちの子のユニフォームの数字は？|k:むすこのせばんごうは何番だった？
+地下室のブレーカーは、赤い札が付いているものが冷凍庫用です。|赤い札|s:冷凍庫用のブレーカーはどれですか？|w:フリーザーの電源スイッチの見分け方は？|k:冷とう庫のブレーカってどれ？
+祖父の形見の腕時計は、銀座の松濤堂に修理に出しています。|松濤堂|s:腕時計はどこに修理に出していますか？|w:おじいさんの時計を直してもらっている店は？|k:うで時計の修りはどこに出した？
+バッチ処理rebuild_indexは、メモリを6GB以上使うので夜だけ動かします。|6GB以上|s:rebuild_indexはなぜ夜だけ動かすのですか？|w:索引を作り直すジョブの負荷はどのくらい？|k:RebuildIndexはどれくらいメモリー使う？
+文化祭の出し物は、三年二組が影絵芝居をやります。|影絵芝居|s:文化祭の出し物は何ですか？|w:学園祭でクラスは何をする？|k:ぶんか祭のだしものは何？
+胃カメラの検査は来月の20日に中央病院で受けます。|中央病院|s:胃カメラの検査はどこで受けますか？|w:内視鏡を受ける医療機関は？|k:いカメラの検査ってどこの病院？
+竜の谷へ行くには、満月の夜に石門をくぐらなければなりません。|石門|s:竜の谷へ行くにはどうすればいいですか？|w:ドラゴンの住む場所に入る条件は？|k:りゅうの谷へ行く方法は？
+隠し味に、カレーへ味噌を小さじ1杯入れています。|小さじ1杯|s:カレーの隠し味は何ですか？|w:私のカレーをおいしくする秘密は？|k:かれーのかくし味に何を入れてる？
+契約書の控えは、書斎の黒いファイルの3番目に綴じてあります。|黒いファイル|s:契約書の控えはどこにありますか？|w:取り決めの書類のコピーはどこにしまった？|k:けいやく書のひかえはどこ？
+旅行の同行者は、森下さんと有馬さんの二人です。|有馬さん|s:旅行の同行者は誰ですか？|w:一緒に旅をするメンバーは？|k:りょこうの同行しゃは誰と誰？
+決済のタイムアウトは30秒から8秒に短くしました。|8秒に短く|s:決済のタイムアウトは何秒にしましたか？|w:支払い処理の待ち時間の上限は？|k:けっさいのタイムアウトを何秒に短縮した？
+犬の散歩は、朝が川沿い、夜が神社の周りです。|朝が川沿い|s:犬の散歩は朝どこに行きますか？|w:ペットと歩くコースはどこ？|k:いぬのさんぽコースは？
+高校のときは吹奏楽部でユーフォニアムを吹いていました。|ユーフォニアム|s:高校の吹奏楽部で何を吹いていましたか？|w:私が昔演奏していた楽器は？|k:高校のすいそうがく部で何を吹いてた？
+英語の先生のあだ名は、いつも眠そうなのでコアラです。|コアラ|s:英語の先生のあだ名は何ですか？|w:外国語の教師は何というニックネーム？|k:えいごの先生のアダ名は？
+納品の締め切りは9月25日に延びました。|9月25日|s:納品の締め切りはいつに延びましたか？|w:納期の最終日はいつになった？|k:のうひんの締切りはいつ？
+The code to the garage door is 4829, followed by the star key.|4829|s:What is the code to the garage door?|w:How do I open the place where the car is parked?|k:garage doors code?|x:ガレージの扉の番号は何番ですか？
+My sister is getting married in Valparaiso on the 8th of March.|Valparaiso|s:Where is my sister getting married?|w:In which city will my sibling's wedding take place?|k:Where does my sister marry?
+The dragon in our campaign only fears the sound of silver bells.|silver bells|s:What does the dragon in our campaign fear?|w:What is the monster's weakness in our role-playing game?|k:What were dragons fearing in the campaign?
+I moved from Winnipeg to Halifax when I was nine years old.|Winnipeg|s:Where did I move from when I was nine?|w:In which city did I live as a child?|k:Where was I moving from at 9 years?
+The invoice number for the roof repair is RX-20417.|RX-20417|s:What is the invoice number for the roof repair?|w:What's the bill reference for fixing the top of the house?|k:invoices number for repairing the roof
+The cache is invalidated whenever the config file changes its timestamp.|its timestamp|s:When is the cache invalidated?|w:What makes the stored results expire?|k:When does caching get invalidate for configs?
+My old maths teacher, Mr. Abernathy, now runs a cheese shop.|cheese shop|s:What does my old maths teacher do now?|w:What became of the man who taught me algebra?|k:what's my old math teacher doing nowadays
+The picnic was moved to Sunday because of the thunderstorm.|moved to Sunday|s:Why was the picnic moved?|w:On what day is the outdoor lunch now, and for what reason?|k:When are we picnicking?
+The function load_tiles returns None if the zoom level is above 19.|above 19|s:When does load_tiles return None?|w:Under which condition does the map loading routine give back nothing?|k:when's loadTiles returning none?
+My dentist is called Dr. Villanueva and her office is on Mercer Street.|Mercer Street|s:Where is my dentist's office?|w:What's the address of the person who looks after my teeth?|k:where do my dentists have their offices
+The password hint for the old laptop is the name of my first goldfish.|first goldfish|s:What is the password hint for the old laptop?|w:How can I remember the login of my previous notebook computer?|k:old lap-top passwords hint?
+We keep the passports in the blue biscuit tin on top of the wardrobe.|blue biscuit tin|s:Where do we keep the passports?|w:Where are our travel documents stored?|k:Where's my passport kept?
+The choir rehearses every Tuesday at eight in the old fire station.|old fire station|s:Where does the choir rehearse?|w:Where does the singing group practise?|k:Where are choir rehearsals?
+Sales in the northern region fell by 12 percent in the second quarter.|12 percent|s:How much did sales in the northern region fall?|w:How big was the drop in revenue up north?|k:How much were northern sales falling in Q2?
+The detective in my novel is a retired ferry captain named Isolde Marr.|Isolde Marr|s:What is the name of the detective in my novel?|w:Who investigates the crime in my book?|k:Whats the detectives name in my novels?
+The recipe needs 350 grams of rye flour and a spoon of molasses.|350 grams|s:How much rye flour does the recipe need?|w:What quantity of grain powder goes into the bread?|k:how many gram of rye flour do recipes need
+The API key is rotated every 45 days by a cron job on atlas-2.|every 45 days|s:How often is the API key rotated?|w:How frequently are the credentials renewed automatically?|k:when do api keys get rotating?
+I broke my left wrist while ice skating in Quebec.|my left wrist|s:What did I break while ice skating?|w:What injury did I have on the rink?|k:Which bone was broken when I ice-skated?
+The museum tour starts at the fountain at a quarter past ten.|at the fountain at|s:Where does the museum tour start?|w:What is the meeting point for the guided visit of the exhibition?|k:Where are the museums tours starting?
+Our neighbour Kowalczyk lends us his ladder whenever we need it.|Kowalczyk|s:Which neighbour lends us his ladder?|w:Who can I borrow something from to reach the gutter?|k:Which neighbor is lending the ladders to us?

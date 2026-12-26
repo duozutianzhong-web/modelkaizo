@@ -1,0 +1,1285 @@
+From 57454ec869c84c26780db84ca87cc17984d3969d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 09:08:03 +0000
+Subject: [PATCH 2/5] TEMP from convert (uncommitted state of 09:06)
+
+---
+ README.md                  |  14 +-
+ engine/CMakeLists.txt      |   3 +
+ engine/src/gguf.cpp        |  91 ++++++++--
+ engine/src/gguf.h          |  15 ++
+ engine/src/main.cpp        |  39 +++-
+ engine/src/pack.cpp        | 363 ++++++++++++++++++++++++++++++-------
+ engine/src/pack.h          |  23 ++-
+ engine/src/platform.cpp    |  66 ++++++-
+ engine/src/platform.h      |   9 +-
+ engine/src/qmat.cpp        |  82 +++++----
+ engine/tests/test_pack.cpp | 112 ++++++++++++
+ 11 files changed, 674 insertions(+), 143 deletions(-)
+ create mode 100644 engine/tests/test_pack.cpp
+
+diff --git a/README.md b/README.md
+index 4c8835e..aa3abcf 100644
+--- a/README.md
++++ b/README.md
+@@ -27,10 +27,20 @@ cmake --build build --config Release
+ Qwen4-35B-A3Bの無検閲版を使う場合は、[SC117/Qwen4-35B-A3B-abliterated-UD-GGUF](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF)の`UD-Q2_K_XL`フォルダにある2つのファイル(16.2GBと11.5GB)を同じフォルダに置き、次を実行します。
+ 
+ ```
+-modelkaizo pack model.mkp Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf
++modelkaizo pack model.mkp Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf
+ ```
+ 
+-変換は並べ替えだけで、値は変わりません。終わったら`00001`のファイルは消せます。`00002`は実行中も使うので、`model.mkp`と同じフォルダに残してください。必要な空き容量は、変換中が約44GB、変換後が約28GBです。会話を1つ保存するごとに、さらに130〜200MBほど使います。長い会話ではもっと増えます。
++- 分割されたファイルは、1つだけ書けば残りを同じフォルダから見つけます。`model.mkp`を省略すると、GGUFと同じフォルダに同じ名前で作ります。
++- 変換は並べ替えだけで、値は変わりません。書いた内容は読み直し、チェックサムで確かめます。
++- 最初に空き容量を調べ、足りなければ必要な量を表示して、何もせずに終わります。
++- 途中で止めても、同じコマンドで続きから始められます。やめる場合は`model.mkp.part`を消してください。
++- 終わったら`00001`のファイルは消せます。`00002`は実行中も使うので、`model.mkp`と同じフォルダに残してください。
++
++必要な空き容量は、GGUFの分も含めて変換中が約44GB、変換後が約28GBです。会話を1つ保存するごとに、さらに130〜200MBほど使います。長い会話ではもっと増えます。
++
++空きが足りないときは、最後に`--delete-source-while-converting`を付けると、変換が済んだ部分からGGUFの場所を空けていくので、全部で約@LEAN@GBで済みます。**`00001`のファイルは変換しながら壊され、最後に消えます。** もう一度使うにはダウンロードし直すしかありません。途中で止まっても、同じコマンドで続けられます。
++
++`modelkaizo check model.mkp`で、変換したファイルが後から壊れていないかを調べられます。別のPCへコピーした後にも使えます。
+ 
+ ### 3. 起動する
+ 
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index 0439538..f74f1bf 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -78,3 +78,6 @@ add_test(NAME text_find COMMAND test_text_find)
+ add_executable(test_system_load tests/test_system_load.cpp)
+ target_link_libraries(test_system_load PRIVATE mk)
+ add_test(NAME system_load COMMAND test_system_load)
++add_executable(test_pack tests/test_pack.cpp)
++target_link_libraries(test_pack PRIVATE mk)
++add_test(NAME pack COMMAND test_pack)
+diff --git a/engine/src/gguf.cpp b/engine/src/gguf.cpp
+index a930f3c..ee9927a 100644
+--- a/engine/src/gguf.cpp
++++ b/engine/src/gguf.cpp
+@@ -2,7 +2,9 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdio>
+ #include <cstring>
++#include <filesystem>
+ #include <stdexcept>
+ 
+ #include "iq_tables.h"
+@@ -16,6 +18,7 @@ const char* gtype_name(uint32_t t) {
+         case G_Q4_K: return "Q4_K"; case G_Q5_K: return "Q5_K"; case G_Q6_K: return "Q6_K"; case G_IQ3_XXS: return "IQ3_XXS";
+         case G_Q2_K: return "Q2_K"; case G_IQ2_XXS: return "IQ2_XXS"; case G_IQ2_XS: return "IQ2_XS"; case G_IQ2_S: return "IQ2_S";
+         case G_IQ3_S: return "IQ3_S"; case G_IQ4_NL: return "IQ4_NL"; case G_IQ4_XS: return "IQ4_XS";
++        case 3: return "Q4_1"; case 7: return "Q5_1"; case 19: return "IQ1_S"; case 29: return "IQ1_M"; case 34: return "TQ1_0"; case 35: return "TQ2_0"; case 39: return "MXFP4";  // only named
+     }
+     return "?";
+ }
+@@ -40,7 +43,7 @@ GTypeInfo gtype_info(uint32_t t) {
+         case G_IQ4_NL: return {32, 18};
+         case G_IQ4_XS: return {256, 136};
+     }
+-    throw std::runtime_error("unsupported tensor type " + std::to_string(t));
++    throw ModelError(ModelError::UnknownFormat, std::string("weights in the format ") + gtype_name(t) + " (number " + std::to_string(t) + ") are not supported");
+ }
+ 
+ namespace {
+@@ -49,7 +52,7 @@ struct Reader {
+     const File& f; uint64_t size, pos = 0, base = 0; std::vector<char> buf;
+     explicit Reader(const File& file) : f(file), size(file.size()) {}
+     void bytes(void* dst, size_t n) {
+-        if (pos + n > size) throw std::runtime_error("truncated GGUF header: " + f.path());
++        if (n > size - pos) throw cut();
+         auto* d = static_cast<char*>(dst);
+         while (n) {
+             if (pos < base || pos >= base + buf.size()) {
+@@ -59,10 +62,12 @@ struct Reader {
+             std::memcpy(d, buf.data() + (pos - base), k); d += k; pos += k; n -= k;
+         }
+     }
++    ModelError damaged(const std::string& what) const { return ModelError(ModelError::Damaged, f.path() + " is damaged (" + what + "): download it again"); }
++    ModelError cut() const { return ModelError(ModelError::Incomplete, f.path() + " ends within its header: its download is not complete", 0, size); }
+     template <class T> T get() { T v; bytes(&v, sizeof v); return v; }
+     std::string str() {
+         auto n = get<uint64_t>();
+-        if (n > size - pos) throw std::runtime_error("bad string length in GGUF header");
++        if (n > size - pos) throw n < 1 << 24 ? cut() : damaged("length of a text");
+         std::string s(n, 0); bytes(s.data(), n); return s;
+     }
+ };
+@@ -80,52 +85,91 @@ void read_scalar(Reader& r, uint32_t t, int64_t& i, double& d) {
+         case 10: i = (int64_t)r.get<uint64_t>(); break;
+         case 11: i = r.get<int64_t>(); break;
+         case 12: d = r.get<double>(); i = (int64_t)d; return;
+-        default: throw std::runtime_error("bad GGUF value type");
++        default: throw r.damaged("unknown kind of value in the header");
+     }
+     d = (double)i;
+ }
+ }  // namespace
+ 
++std::vector<std::string> gguf_parts(const std::vector<std::string>& paths) {
++    std::vector<std::string> all; auto add = [&](const std::string& p) { if (std::find(all.begin(), all.end(), p) == all.end()) all.push_back(p); };
++    for (auto& p : paths) {
++        int no = 0, count = 0, end = 0; constexpr size_t kTail = 20; const std::string tail = p.size() > kTail ? p.substr(p.size() - kTail) : "";
++        if (std::sscanf(tail.c_str(), "-%5d-of-%5d.gguf%n", &no, &count, &end) != 2 || end != (int)kTail) { add(p); continue; }
++        for (int k = 1; k <= count; k++) {
++            char t[64]; std::snprintf(t, sizeof t, "-%05d-of-%05d.gguf", k, count); const std::string q = p.substr(0, p.size() - kTail) + t;
++            if (!std::filesystem::exists(fs_path(q))) throw ModelError(ModelError::PartMissing, "the model consists of " + std::to_string(count) + " files, and part " + std::to_string(k) + " is not there: " + q);
++            add(q);
++        }
++    }
++    return all;
++}
++
++// What a file is that does not begin like a GGUF file.
++static ModelError other_kind(const File& f) {
++    char b[16] = {}; f.read_at(b, std::min<uint64_t>(sizeof b, f.size()), 0); const std::string s(b, sizeof b); auto no = [&](ModelError::Kind k, const char* what) { return ModelError(k, f.path() + what, 0, f.size()); };
++    if (!f.size()) return no(ModelError::Incomplete, " is empty: its download is not complete");
++    if (s.substr(0, 4) == std::string(4, '\0')) return no(ModelError::Incomplete, " begins with zeros: its download is not complete");
++    if (s.rfind("version https://", 0) == 0) return no(ModelError::NotGguf, " is only a reference to the real file (Git LFS): download the file itself");
++    if (s[0] == '<') return no(ModelError::NotGguf, " is a web page, not a model: the address it was downloaded from was not that of the file");
++    if (s.rfind("MKPACK", 0) == 0) return no(ModelError::NotGguf, " is converted already: it can be started as it is");
++    if (s.substr(8, 2) == "{\"") return no(ModelError::NotGguf, " is a safetensors file: only GGUF files can be converted");
++    return no(ModelError::NotGguf, " is not a GGUF file");
++}
++
+ Gguf::Gguf(const std::vector<std::string>& paths) {
++    size_t parts = 0, count = 0; std::vector<int64_t> which;
+     for (auto& p : paths) {
+         files.push_back(std::make_unique<File>());
+         files.back()->open(p);
+-        Reader r(*files.back());
+-        if (r.get<uint32_t>() != 0x46554747) throw std::runtime_error("not a GGUF file: " + p);
++        if (std::filesystem::exists(fs_path(p + ".aria2"))) throw ModelError(ModelError::Incomplete, p + " is still being downloaded, or its download was stopped (" + p + ".aria2 is there)");
++        Reader r(*files.back()); char m[4] = {}; if (r.size >= 4) r.bytes(m, 4);
++        if (!std::memcmp(m, kEmptied, 4)) emptied = true;
++        else if (std::memcmp(m, kMagic, 4)) throw other_kind(*files.back());
+         auto ver = r.get<uint32_t>();
+-        if (ver < 2 || ver > 3) throw std::runtime_error("unsupported GGUF version");
+-        auto nt = r.get<uint64_t>(), nk = r.get<uint64_t>();
++        if (ver < 2 || ver > 3) throw ModelError(ModelError::NotGguf, p + " has version " + std::to_string(ver) + " of the GGUF format; versions 2 and 3 can be read");
++        auto nt = r.get<uint64_t>(), nk = r.get<uint64_t>(); uint64_t al = 32; int64_t part = 0;
+         for (uint64_t k = 0; k < nk; k++) {
+             std::string key = r.str(); auto t = r.get<uint32_t>(); GValue v;
+             if (t == 8) v.s = r.str();
+             else if (t == 9) {
+                 auto et = r.get<uint32_t>(); auto n = r.get<uint64_t>();
+-                if (n > r.size) throw std::runtime_error("bad array length in GGUF header");
++                if (n > r.size) throw r.damaged("length of a list");
+                 for (uint64_t e = 0; e < n; e++) {
+                     if (et == 8) { v.as.push_back(r.str()); continue; }
+                     int64_t i; double d; read_scalar(r, et, i, d);
+                     if (is_float_type(et)) v.af.push_back(d); else v.ai.push_back(i);
+                 }
+             } else read_scalar(r, t, v.i, v.f);
++            if (key == "general.alignment") al = (uint64_t)v.i;
++            if (key == "split.no") part = v.i;
++            if (key == "split.count") parts = std::max(parts, (size_t)v.i);
++            if (key == "split.tensors.count") count = (size_t)v.i;
+             kv.emplace(key, std::move(v));
+         }
++        if (!al || al & (al - 1)) throw r.damaged("alignment " + std::to_string(al));
++        if (std::find(which.begin(), which.end(), part) != which.end()) throw ModelError(ModelError::Other, p + " does not belong to the other files, or was named twice");
++        which.push_back(part);
+         std::vector<GTensor> ts;
+         for (uint64_t k = 0; k < nt; k++) {
+-            GTensor t; t.name = r.str(); t.file = (int)files.size() - 1;
++            GTensor t; t.name = r.str(); t.file = (int)files.size() - 1; uint64_t all = 1;
+             auto nd = r.get<uint32_t>();
+-            if (nd == 0 || nd > 4) throw std::runtime_error("bad tensor rank in GGUF header");
+-            for (uint32_t d = 0; d < nd; d++) t.ne.push_back(r.get<uint64_t>());
++            if (nd == 0 || nd > 4) throw r.damaged("shape of " + t.name);
++            for (uint32_t d = 0; d < nd; d++) { t.ne.push_back(r.get<uint64_t>()); if (!t.ne[d] || t.ne[d] > (uint64_t(1) << 40) / all) throw r.damaged("shape of " + t.name); all *= t.ne[d]; }
+             t.type = r.get<uint32_t>(); t.offset = r.get<uint64_t>();
++            int block; try { block = gtype_info(t.type).block; } catch (const ModelError& e) { throw ModelError(e.kind, p + ", " + t.name + ": " + e.what()); }
++            if (t.ne[0] % block) throw r.damaged("shape of " + t.name);
+             ts.push_back(std::move(t));
+         }
+-        uint64_t al = kv.count("general.alignment") ? (uint64_t)kv["general.alignment"].i : 32;
+-        uint64_t base = align_up(r.pos, al);
++        const uint64_t base = align_up(r.pos, al); uint64_t end = base;
+         for (auto& t : ts) {
+-            t.offset += base;
+-            if (t.offset + t.bytes() > r.size) throw std::runtime_error("tensor " + t.name + " runs past the end of " + p);
+-            tensors[t.name] = t;
++            if (t.offset > uint64_t(1) << 48) throw r.damaged("position of " + t.name);
++            t.offset += base; end = std::max(end, t.offset + t.bytes()); tensors[t.name] = t;
+         }
++        if (end > r.size) { char s[160]; std::snprintf(s, sizeof s, " is not complete: %.2f of %.2f GB are there. Continue its download, or download it again", r.size / 1e9, end / 1e9); throw ModelError(ModelError::Incomplete, p + s, end, r.size); }
+     }
++    if (parts > files.size()) throw ModelError(ModelError::PartMissing, "the model consists of " + std::to_string(parts) + " files, but only " + std::to_string(files.size()) + " of them were named: name the others too");
++    if (count && count != tensors.size()) throw ModelError(ModelError::Other, "the files hold " + std::to_string(tensors.size()) + " of the model's " + std::to_string(count) + " tensors: they do not belong together");
+ }
+ 
+ const GTensor* Gguf::find(const std::string& n) const { auto i = tensors.find(n); return i == tensors.end() ? nullptr : &i->second; }
+@@ -177,6 +221,19 @@ void iq2_codes(uint32_t type, const uint8_t* b, int* code, int* scale) {
+     }
+ }
+ 
++bool sound_blocks(uint32_t type, const uint8_t* b, uint64_t bytes) {
++    int at = 0, scales = 1;  // half floats in a block
++    switch (type) {
++        case G_F32: case G_F16: case G_BF16: return true;
++        case G_Q2_K: at = 80; scales = 2; break;
++        case G_Q3_K: at = 108; break;
++        case G_Q4_K: case G_Q5_K: scales = 2; break;
++        case G_Q6_K: at = 208; break;
++    }
++    for (const uint8_t *end = b + bytes, *p = b + at; p < end; p += gtype_info(type).bytes) for (int k = 0; k < scales; k++) if ((~rd16(p + 2 * k) & 0x7c00) == 0) return false;
++    return true;
++}
++
+ void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
+     switch (type) {
+     case G_F32: std::memcpy(y, b, n * 4); return;
+diff --git a/engine/src/gguf.h b/engine/src/gguf.h
+index ba6be8a..6d492e4 100644
+--- a/engine/src/gguf.h
++++ b/engine/src/gguf.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ #include <map>
+ #include <memory>
++#include <stdexcept>
+ #include <string>
+ #include <vector>
+ 
+@@ -9,6 +10,13 @@
+ 
+ namespace mk {
+ 
++// What is wrong with a model file, or with the place it should go.
++struct ModelError : std::runtime_error {
++    enum Kind { Incomplete, PartMissing, Damaged, NotGguf, UnknownModel, UnknownFormat, NoSpace, BadDrive, InUse, Other } kind;
++    uint64_t need, free;  // NoSpace: bytes needed and free. Incomplete: bytes that should be there and that are
++    ModelError(Kind k, const std::string& what, uint64_t n = 0, uint64_t f = 0) : std::runtime_error(what), kind(k), need(n), free(f) {}
++};
++
+ enum GType : uint32_t {
+     G_F32 = 0, G_F16 = 1, G_Q4_0 = 2, G_Q5_0 = 6, G_Q8_0 = 8, G_Q3_K = 11, G_Q4_K = 12, G_Q5_K = 13, G_Q6_K = 14,
+     G_Q2_K = 10, G_IQ2_XXS = 16, G_IQ2_XS = 17, G_IQ2_S = 22, G_IQ3_XXS = 18, G_IQ4_NL = 20, G_IQ3_S = 21, G_IQ4_XS = 23, G_BF16 = 30,
+@@ -37,8 +45,12 @@ struct GTensor {
+     uint64_t bytes() const { return row_bytes() * rows(); }
+ };
+ 
++// Adds the parts that are not named of files split as NAME-00001-of-00003.gguf; throws if one is not there.
++std::vector<std::string> gguf_parts(const std::vector<std::string>& paths);
++
+ class Gguf {
+ public:
++    static constexpr char kMagic[5] = "GGUF", kEmptied[5] = "GG--";  // the second begins a file whose tensors were given back while it was converted
+     explicit Gguf(const std::vector<std::string>& paths);
+     const GTensor* find(const std::string& name) const;
+     const GTensor& get(const std::string& name) const;
+@@ -49,6 +61,7 @@ public:
+     std::vector<float> read_f32(const GTensor& t) const;
+ 
+     std::vector<std::unique_ptr<File>> files;
++    bool emptied = false;  // whether one of them is such a file
+     std::map<std::string, GValue> kv;
+     std::map<std::string, GTensor> tensors;
+ };
+@@ -58,6 +71,8 @@ uint16_t float_to_half(float f);
+ int q3k_scale(const uint8_t* block, int sixteen);  // the pieces of a Q3_K block of 256 weights
+ int q3k_code(const uint8_t* block, int i);
+ void iq2_codes(uint32_t type, const uint8_t* block, int* code, int* scale);  // any 2-bit codebook kind; 256 codes, 16 scales
++// Whether every scale in these whole blocks is a number. In a damaged file they soon are not.
++bool sound_blocks(uint32_t type, const uint8_t* src, uint64_t bytes);
+ // Scalar decoding that defines the correct value of every supported format.
+ void dequant_row(uint32_t type, const uint8_t* src, float* dst, int64_t n);
+ 
+diff --git a/engine/src/main.cpp b/engine/src/main.cpp
+index 23ab61f..4f5ecf3 100644
+--- a/engine/src/main.cpp
++++ b/engine/src/main.cpp
+@@ -3,6 +3,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <filesystem>
+ #include <fstream>
+ #include <map>
+ #include <stdexcept>
+@@ -21,7 +22,7 @@ using namespace mk;
+ namespace {
+ struct Args {
+     std::vector<std::string> pos; std::map<std::string, std::string> opt;
+-    Args(int n, char** v) { for (int i = 2; i < n; i++) { std::string a = v[i]; if (a.rfind("--", 0) == 0) { auto e = a.find('='); if (e == std::string::npos) opt[a.substr(2)] = i + 1 < n && std::strncmp(v[i + 1], "--", 2) ? v[++i] : "1"; else opt[a.substr(2, e - 2)] = a.substr(e + 1); } else pos.push_back(a); } }
++    Args(int n, char** v) { for (int i = 2; i < n; i++) { std::string a = v[i]; if (a == "--delete-source-while-converting") opt[a.substr(2)] = "1"; else if (a.rfind("--", 0) == 0) { auto e = a.find('='); if (e == std::string::npos) opt[a.substr(2)] = i + 1 < n && std::strncmp(v[i + 1], "--", 2) ? v[++i] : "1"; else opt[a.substr(2, e - 2)] = a.substr(e + 1); } else pos.push_back(a); } }
+     std::string s(const char* k, const char* d = "") const { auto i = opt.find(k); return i == opt.end() ? d : i->second; }
+     double f(const char* k, double d) const { auto i = opt.find(k); return i == opt.end() ? d : std::atof(i->second.c_str()); }
+ };
+@@ -43,14 +44,40 @@ void report(Model& m, State* st, const char* what, int n, double s) {
+     if (st && st->disk()) { auto& v = *st->disk(); std::printf("  attention memory: %lld tokens held, %.1f blocks and %.1f reads from SSD per token, waiting %.1f ms\n", (long long)st->mem_len, double(v.misses) / n, double(v.reads) / n, v.wait_s * k); v = {}; }
+     t = {}; w = {};
+ }
++std::string duration(double s) {
++    char t[32]; const int m = int(s / 60 + 0.5); if (s < 90) std::snprintf(t, sizeof t, "%.0f s", s); else if (m < 90) std::snprintf(t, sizeof t, "%d min", m); else std::snprintf(t, sizeof t, "%d h %d min", m / 60, m % 60);
++    return t;
++}
++bool line_open = false;  // whether the line on the terminal is to be written over
++// Shows how much is done, how fast it goes and how long it will take: on one line that changes, or on ten lines of a file.
++struct Progress {
++    double first = 0, last = 0, speed = 0; uint64_t before = 0; int shown = 0; bool live = on_terminal();
++    void operator()(uint64_t done, uint64_t total) {
++        const double t = now_s(), dt = t - last; const int percent = int(done * 100 / total); if (!last) { first = last = t; before = done; shown = percent; return; }
++        if (done < total && (live ? dt < 0.5 : percent / 10 == shown / 10)) return;
++        speed += (double(done - before) / dt - speed) * std::min(1.0, std::max(dt / (t - first), dt / 20)); last = t; before = done; shown = percent;  // the average of about 20 seconds
++        std::printf("%s%3d%%  %.2f of %.2f GB, %.0f MB/s, about %s left%s", live ? "\r" : "", percent, done / 1e9, total / 1e9, speed / 1e6, duration(double(total - done) / speed).c_str(), (line_open = live && done < total) ? "    " : "    \n"); std::fflush(stdout);
++    }
++};
+ }  // namespace
+ 
+ int main(int argc, char** argv) try {
+     std::string cmd = argc > 1 ? argv[1] : ""; Args a(argc, argv);
+     if (cmd == "pack") {
+-        if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN-1.gguf [IN-2.gguf ...]");
+-        double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
+-        std::printf("done in %.0f s\n", now_s() - t); return 0;
++        namespace fs = std::filesystem; auto gguf = [](const std::string& s) { return s.size() > 5 && s.substr(s.size() - 5) == ".gguf"; };
++        auto in = a.pos; std::string out; if (!in.empty() && !gguf(in[0])) { out = in[0]; in.erase(in.begin()); }
++        if (in.empty()) throw std::runtime_error("usage: modelkaizo pack [OUT.mkp] IN.gguf [IN-2.gguf ...] [--threads N] [--delete-source-while-converting]\nOf a file split as NAME-00001-of-00003.gguf one part is enough: the others are found next to it.");
++        if (out.empty() || fs::is_directory(fs_path(out))) {
++            std::string name = utf8(fs_path(in[0]).stem()); int no, count; if (name.size() > 15 && std::sscanf(name.c_str() + name.size() - 15, "-%5d-of-%5d", &no, &count) == 2) name.resize(name.size() - 15);
++            out = utf8((out.empty() ? fs_path(in[0]).parent_path() : fs_path(out)) / fs_path(name + ".mkp"));
++        }
++        const double t = now_s(); PackOptions o; o.threads = (int)a.f("threads", 0); o.delete_source = a.f("delete-source-while-converting", 0) != 0; o.progress = Progress(); o.say = [](const std::string& s) { std::puts(s.c_str()); std::fflush(stdout); }; write_pack(in, out, o);
++        std::printf("done in %s\n", duration(now_s() - t).c_str()); return 0;
++    }
++    if (cmd == "check") {  // MODEL
++        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo check MODEL.mkp");
++        PackOptions o; o.threads = (int)a.f("threads", 0); o.progress = Progress(); const bool sums = check_pack(a.pos[0], o);
++        std::printf(sums ? "%s is as it was when it was converted\n" : "%s has no checksums, because an earlier version converted it. Its directory is complete\n", a.pos[0].c_str()); return 0;
+     }
+     if (cmd == "serve") {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
+         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
+@@ -110,5 +137,5 @@ int main(int argc, char** argv) try {
+         for (int i : t.encode(in)) std::printf("%d ", i);
+         std::printf("\n"); return 0;
+     }
+-    throw std::runtime_error("commands: pack, serve, eval, bench, selftest, tokenize");
+-} catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); return 1; }
++    throw std::runtime_error("commands: pack, check, serve, eval, bench, selftest, tokenize");
++} catch (const std::exception& e) { if (line_open) std::puts(""); std::fflush(stdout); std::fprintf(stderr, "error: %s\n", e.what()); return 1; }
+diff --git a/engine/src/pack.cpp b/engine/src/pack.cpp
+index f21b043..5751267 100644
+--- a/engine/src/pack.cpp
++++ b/engine/src/pack.cpp
+@@ -1,16 +1,42 @@
+ #include "pack.h"
+ 
+ #include <algorithm>
++#include <array>
++#include <atomic>
+ #include <cstdio>
+ #include <cstring>
++#include <exception>
+ #include <filesystem>
++#include <mutex>
++#include <numeric>
++#include <set>
+ #include <stdexcept>
++#include <thread>
+ 
+ #include "threadpool.h"
+ 
+ namespace mk {
+ namespace {
+-constexpr char kMagic[8] = {'M', 'K', 'P', 'A', 'C', 'K', '0', '1'};
++constexpr char kMagic[] = "MKPACK01", kPart[] = "MKPART01";  // the second while it is being written
++
++// The first page of the file. Then come the checksums, the directory and the weights. Files of earlier versions have only the first
++// three fields and the directory at the end.
++struct Head {
++    char magic[8]; uint64_t dir, dir_bytes, dir_sum, size;  // size = of the whole file
++    uint64_t sums, count;                                   // where the checksums are, and how many
++    uint64_t source, stamp, done, emptied;                  // which GGUF files, their times, how many pieces are safe, whether files lost tensors
++};
++struct Sum { uint64_t off, bytes, sum; };
++
++// XXH64 of a multiple of 32 bytes.
++uint64_t checksum(const void* data, size_t n) {
++    constexpr uint64_t a = 0x9E3779B185EBCA87u, b = 0xC2B2AE3D27D4EB4Fu, c = 0x165667B19E3779F9u, d = 0x85EBCA77C2B2AE63u;
++    auto turn = [](uint64_t x, int k) { return x << k | x >> (64 - k); }; auto mix = [&](uint64_t h, uint64_t x) { return turn(h + x * b, 31) * a; };
++    uint64_t v[4] = {a + b, b, 0, 0 - a}; const auto* p = static_cast<const uint8_t*>(data);
++    for (const uint8_t* end = p + n; p < end; p += 32) { uint64_t x[4]; std::memcpy(x, p, 32); for (int i = 0; i < 4; i++) v[i] = mix(v[i], x[i]); }
++    uint64_t h = turn(v[0], 1) + turn(v[1], 7) + turn(v[2], 12) + turn(v[3], 18); for (uint64_t x : v) h = (h ^ mix(0, x)) * a + d;
++    h += n; h = (h ^ h >> 33) * b; h = (h ^ h >> 29) * c; return h ^ h >> 32;
++}
+ 
+ struct Out {
+     std::string b;
+@@ -38,18 +64,7 @@ std::string save(const PackDir& d) {
+     o.pod<uint64_t>(d.token_scores.size()); for (float x : d.token_scores) o.pod(x);
+     return o.b;
+ }
+-}  // namespace
+-
+-int64_t PackDir::i(const std::string& k) const {
+-    auto it = ints.find(k); if (it == ints.end() || it->second.empty()) throw std::runtime_error("model file lacks " + k); return it->second[0];
+-}
+-
+-PackDir read_pack_dir(const File& f) {
+-    char h[24]; f.read_at(h, 24, 0);
+-    if (std::memcmp(h, kMagic, 8)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
+-    uint64_t off, len; std::memcpy(&off, h + 8, 8); std::memcpy(&len, h + 16, 8);
+-    if (off > f.size() || len > f.size() - off) throw std::runtime_error("incomplete model file (was packing interrupted?): " + f.path());
+-    std::string b(len, 0); f.read_at(b.data(), len, off);
++PackDir load(const std::string& b) {
+     In r{b}; PackDir d;
+     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); auto& v = d.ints[k]; for (auto m = r.pod<uint64_t>(); m--;) v.push_back(r.pod<int64_t>()); }
+     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.reals[k] = r.pod<double>(); }
+@@ -65,20 +80,62 @@ PackDir read_pack_dir(const File& f) {
+     return d;
+ }
+ 
+-// Kinds of models the engine can run; the check comes first because packing takes a while.
+-void check_supported(const std::string& arch) {
+-    const auto& k = known_architectures(); if (std::find(k.begin(), k.end(), arch) != k.end()) return;
+-    std::string all; for (auto& x : k) all += (all.empty() ? "" : ", ") + x;
+-    throw std::runtime_error("unsupported architecture: " + arch + " (supported: " + all + ")");
++Head read_head(const File& f) { Head h{}; f.read_at(&h, std::min<uint64_t>(sizeof h, f.size()), 0); return h; }
++bool is(const Head& h, const char* magic) { return !std::memcmp(h.magic, magic, 8); }
++
++// Memory of one thread.
++struct Work {
++    Buffer out, in; std::vector<uint8_t> wide; std::vector<float> row;
++    static uint8_t* room(Buffer& b, uint64_t n) { if (b.n < n) b.reset(n); return b.p; }
++};
++// f(index, work) for all of [from, to) on every thread. The first exception stops them and comes out here.
++template <class F> void each(ThreadPool& pool, std::vector<Work>& work, size_t from, size_t to, F&& f) {
++    std::atomic<size_t> next{from}; std::exception_ptr bad; std::mutex m;
++    pool.run([&](int t) { try { for (size_t i; (i = next++) < to;) f(i, work[t]); } catch (...) { std::lock_guard<std::mutex> l(m); if (!bad) bad = std::current_exception(); next = to; } });
++    if (bad) std::rethrow_exception(bad);
++}
++
++// The GGUF files, read past the cache of the system, and what is noticed on the way.
++struct Source {
++    const Gguf& g; std::vector<std::unique_ptr<File>> direct; std::atomic<uint64_t> zeros{0};
++    explicit Source(const Gguf& gguf) : g(gguf) { for (auto& f : g.files) { direct.push_back(std::make_unique<File>()); direct.back()->open(f->path(), true); } }
++    const uint8_t* read(const GTensor& t, uint64_t off, uint64_t n, Work& w) {
++        off += t.offset; const uint64_t from = off / kPage * kPage, all = align_up(off + n - from, kPage); auto* p = Work::room(w.in, all);
++        direct[t.file]->read_at(p, all, from); const uint8_t* q = p + (off - from);
++        if (!sound_blocks(t.type, q, n)) throw ModelError(ModelError::Damaged, g.files[t.file]->path() + " is damaged (" + t.name + " holds scales that are no numbers): download it again");
++        static const char none[kPage] = {}; for (uint64_t i = 0; i + kPage <= n; i += kPage) if (!q[i] && !std::memcmp(q + i, none, kPage)) zeros += kPage;
++        return q;
++    }
++};
++
++struct Use { int file; uint64_t off, bytes; };  // a part of a GGUF file that is not needed any more after a step
++struct Step { uint64_t off, bytes; std::vector<Use> uses; std::function<void(uint8_t* dst, Work& w)> make; };  // whole pages of the new file; dst is zeroed
++struct Piece { uint64_t off, bytes; size_t first, last; };  // consecutive steps, done by one thread and written at once
++
++bool is_expert(const GTensor& t) { return t.name.find("_exps.") != std::string::npos; }  // stored as densely as they come
++
++// Rows of a tensor in the engine's layout.
++void lay_rows(const GTensor& t, const PackMat& m, const uint8_t* raw, int rows, uint8_t* dst, Work& w) {
++    const size_t stride = group_layout(m.fmt, m.nc).stride, have = t.row_bytes(), rb = std::max<size_t>(have, have * m.nc / t.ne[0]);
++    if (rb != have) { w.wide.assign(rb * rows, 0); for (int r = 0; r < rows; r++) std::memcpy(&w.wide[r * rb], raw + r * have, have); raw = w.wide.data(); }
++    if (m.fmt == Fmt::FF) { w.row.resize(m.nc); for (int r = 0; r < rows; r++) { dequant_row(t.type, raw + r * rb, w.row.data(), m.nc); for (int i = 0; i < m.nc; i++) std::memcpy(dst + r / kRows * stride + (size_t(i) * kRows + r % kRows) * 4, &w.row[i], 4); } return; }
++    for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw + r * rb, rb, std::min(kRows, rows - r), m.nc, dst + r / kRows * stride, is_expert(t));
+ }
+ 
+-void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads) {
+-    Gguf g(paths); PackDir d; ThreadPool pool(threads);
+-    const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
++const char* const kParts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
++std::string part_name(int layer, int p) { return "blk." + std::to_string(layer) + "." + kParts[p] + ".weight"; }
++
++// Decides where everything goes. `chosen` has the formats of float matrices that are known already; without `look` the others are taken
++// for the larger one.
++struct Plan { PackDir d; std::vector<Step> steps; std::vector<Piece> pieces; std::string dir; uint64_t size = 0; };
++Plan make_plan(Source& src, std::map<std::string, FmtChoice> chosen, uint64_t piece, bool look, ThreadPool& pool, std::vector<Work>& work) {
++    const Gguf& g = src.g; Plan P; PackDir& d = P.d; piece = align_up(piece, kPage);
++    const std::string arch = g.meta("general.architecture").s; d.texts["architecture"] = arch;
+     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
+         std::string s = k.substr(arch.size() + 1);
+         if (!v.ai.empty()) d.ints[s] = v.ai; else if (!v.s.empty()) d.texts[s] = v.s; else if (!v.af.empty()) for (size_t i = 0; i < v.af.size(); i++) d.reals[s + "." + std::to_string(i)] = v.af[i]; else if (v.af.empty() && v.as.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
+     }
++    for (auto& [k, v] : g.kv) if (k.rfind("general.sampling.", 0) == 0 && v.s.empty() && v.as.empty()) d.reals[k.substr(8)] = v.f;  // what its makers recommend
+     d.tokens = g.meta("tokenizer.ggml.tokens").as; if (g.has("tokenizer.ggml.token_type")) d.token_types = g.meta("tokenizer.ggml.token_type").ai;
+     if (g.has("tokenizer.ggml.merges")) d.merges = g.meta("tokenizer.ggml.merges").as;
+     if (g.has("tokenizer.ggml.scores")) for (double x : g.meta("tokenizer.ggml.scores").af) d.token_scores.push_back((float)x);
+@@ -87,81 +144,253 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
+     d.ints["eos"] = {d.i("eos_token_id", -1)};
+     const int layers = int(d.i("block_count") - d.i("nextn_predict_layers", 0));
+     d.ints["layers"] = {layers};
+-
+-    File out; out.create(out_path); uint64_t pos = kPage;
+-    std::map<std::string, FmtChoice> chosen;
+-    auto is_expert = [](const GTensor& t) { return t.name.find("_exps.") != std::string::npos; };  // stored as densely as they come
++    uint64_t pos = 0;  // counted from the end of the directory until its size is known
+     auto format_of = [&](const GTensor& t) {  // float matrices become bfloat16 only where that loses nothing
+         auto it = chosen.find(t.name); if (it != chosen.end()) return it->second;
+         auto c = choose_format(t.type, is_expert(t));
+-        if (c.fmt == Fmt::BF && t.type != G_BF16) { auto v = g.read_f32(t); for (float x : v) { uint32_t u; std::memcpy(&u, &x, 4); if (u & 0xFFFF) { c.fmt = Fmt::FF; break; } } }
++        if (c.fmt == Fmt::BF && t.type != G_BF16) {
++            const uint64_t per = std::max<uint64_t>(1, piece / t.row_bytes()); std::atomic<bool> loses{!look};
++            if (look) each(pool, work, 0, (t.rows() + per - 1) / per, [&](size_t k, Work& w) {
++                if (loses) return;
++                const uint64_t n = std::min(per, t.rows() - k * per); const uint8_t* raw = src.read(t, k * per * t.row_bytes(), n * t.row_bytes(), w);
++                uint32_t low = 0; w.row.resize(t.ne[0]);
++                for (uint64_t r = 0; r < n && !(low & 0xFFFF); r++) { dequant_row(t.type, raw + r * t.row_bytes(), w.row.data(), (int64_t)t.ne[0]); for (float x : w.row) { uint32_t u; std::memcpy(&u, &x, 4); low |= u; } }
++                if (low & 0xFFFF) loses = true;
++            });
++            if (loses) c.fmt = Fmt::FF;
++        }
+         return chosen[t.name] = c;
+     };
+     auto inputs = [](const GTensor& t, Fmt f) { return f == Fmt::BF || f == Fmt::FF ? (int)t.ne[0] : (int)align_up(t.ne[0], kSuper); };
+-    auto pack_mat = [&](const GTensor& t, uint64_t first_row, int rows, uint8_t* dst) {
+-        auto c = format_of(t); const int nc = inputs(t, c.fmt); const size_t st = group_layout(c.fmt, nc).stride, have = t.row_bytes(), rb = std::max<size_t>(have, have * nc / t.ne[0]);
+-        std::vector<uint8_t> raw(rb * rows); g.files[t.file]->read_at(raw.data(), have * rows, t.offset + first_row * have);
+-        if (rb != have) for (int r = rows - 1; r >= 0; r--) { std::memmove(&raw[r * rb], &raw[r * have], have); std::memset(&raw[r * rb + have], 0, rb - have); }
+-        if (c.fmt == Fmt::FF) { std::vector<float> f(nc); for (int r = 0; r < rows; r++) { dequant_row(t.type, &raw[r * rb], f.data(), nc); for (int i = 0; i < nc; i++) std::memcpy(dst + r / kRows * st + (size_t(i) * kRows + r % kRows) * 4, &f[i], 4); } return; }
+-        for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw.data() + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st, is_expert(t));
+-    };
+     auto desc = [&](const GTensor& t, int rows) {
+         auto c = format_of(t); PackMat m{}; m.fmt = c.fmt; m.lut = (uint16_t)c.lut; m.nc = inputs(t, c.fmt); m.pad = uint16_t(m.nc - (int)t.ne[0]); m.rows = rows; m.nr = (int)align_up(rows, kRows);
+         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
+     };
++    auto step = [&](uint64_t bytes, std::vector<Use> uses, std::function<void(uint8_t*, Work&)> make) { P.steps.push_back({pos, align_up(bytes, kPage), std::move(uses), std::move(make)}); pos += P.steps.back().bytes; };
+ 
+     const bool ahead = arch == "qwen4exp" || arch == "glm5-next";  // these make use of the extra look-ahead layers at the end
+     auto extra = [&](const std::string& n) { return !ahead && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
+     auto add_mat = [&](const std::string& name, const GTensor& t) {
+-        PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
+-        pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
+-        out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
++        PackMat m = desc(t, (int)t.rows()); m.off = pos; d.mats[name] = m; const uint64_t stride = group_layout(m.fmt, m.nc).stride, whole = kPage / std::gcd<uint64_t>(stride, kPage);  // groups that fill whole pages
++        const int per = int(whole * std::max<uint64_t>(1, piece / (whole * stride))) * kRows; const uint64_t rb = t.row_bytes();
++        for (int r = 0; r < m.rows; r += per) {
++            const int n = std::min(per, m.rows - r); const uint64_t from = r * rb, bytes = n * rb;
++            step((n + kRows - 1) / kRows * stride, {{t.file, t.offset + from, bytes}}, [&src, &t, m, n, from, bytes](uint8_t* dst, Work& w) { lay_rows(t, m, src.read(t, from, bytes, w), n, dst, w); });
++        }
+     };
+-    for (auto& [name, t] : g.tensors) {
+-        if (name.find("_exps.") != std::string::npos || extra(name)) continue;
++    const bool tied = !g.find("output.weight");  // one table for both ends
++    for (auto& item : g.tensors) {
++        const std::string& name = item.first; const GTensor& t = item.second; if (is_expert(t) || extra(name)) continue;
+         if (name == "per_layer_token_embd.weight") {
+             d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
+-            d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
++            d.ngram_file = utf8(fs_path(g.files[t.file]->path()).filename()); continue;
+         }
+-        pos = align_up(pos, kPage);
+         if (name == "token_embd.weight") {
+             d.embed = {t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
+-            std::vector<uint8_t> b(64 << 20);
+-            for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
+-            pos += t.bytes(); continue;
++            for (uint64_t o = 0; o < t.bytes(); o += piece) {
++                const uint64_t n = std::min(piece, t.bytes() - o); std::vector<Use> uses; if (!tied) uses = {{t.file, t.offset + o, n}};
++                step(n, uses, [&src, &t, o, n](uint8_t* dst, Work& w) { std::memcpy(dst, src.read(t, o, n, w), n); });
++            }
++            continue;
+         }
+         const bool small = t.ne.size() == 1 || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
+-        if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
+-        add_mat(name, t);
++        if (!small) { add_mat(name, t); continue; }
++        const uint64_t n = t.ne[0] * t.rows(); d.vecs[name] = {pos, n};
++        step(n * 4, {{t.file, t.offset, t.bytes()}}, [&src, &t, n](uint8_t* dst, Work& w) { dequant_row(t.type, src.read(t, 0, t.bytes(), w), reinterpret_cast<float*>(dst), (int64_t)n); });
+     }
+-    if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
+-    std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
++    if (tied) add_mat("output.weight", g.get("token_embd.weight"));
+ 
+-    const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
+     const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
+     for (int l = 0; l < all; l++) {
+-        if (!g.find("blk." + std::to_string(l) + "." + parts[0] + ".weight")) continue;  // a layer without experts
+-        const GTensor* t[3]; uint64_t sz = 0; auto& E = d.experts[l];
+-        for (int p = 0; p < 3; p++) {
+-            t[p] = &g.get("blk." + std::to_string(l) + "." + parts[p] + ".weight");
+-            E.part[p] = desc(*t[p], (int)t[p]->ne[1]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
++        if (!g.find(part_name(l, 0))) continue;  // a layer without experts
++        std::array<const GTensor*, 3> t; uint64_t sz = 0; auto& E = d.experts[l];
++        for (int p = 0; p < 3; p++) { t[p] = &g.get(part_name(l, p)); E.part[p] = desc(*t[p], (int)t[p]->ne[1]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64); }
++        sz = align_up(sz, kPage); d.expert_bytes = std::max(d.expert_bytes, sz); E.off = pos; const int per = (int)std::max<uint64_t>(1, piece / sz);
++        for (int x = 0; x < ne; x += per) {
++            const int n = std::min(per, ne - x); std::vector<Use> uses; for (auto* s : t) { const uint64_t one = s->ne[1] * s->row_bytes(); uses.push_back({s->file, s->offset + x * one, n * one}); }
++            step(n * sz, uses, [&src, t, E, x, n, sz](uint8_t* dst, Work& w) {
++                for (int p = 0; p < 3; p++) {
++                    const uint64_t one = t[p]->ne[1] * t[p]->row_bytes(); const uint8_t* raw = src.read(*t[p], x * one, n * one, w);
++                    for (int k = 0; k < n; k++) lay_rows(*t[p], E.part[p], raw + k * one, (int)t[p]->ne[1], dst + k * sz + E.part[p].off, w);
++                }
++            });
+         }
+-        sz = align_up(sz, kPage);
+-        d.expert_bytes = std::max(d.expert_bytes, sz); pos = align_up(pos, kPage); E.off = pos;
+-        pool.dynamic(ne, 4, [&](int a, int e) {
+-            Buffer b(sz);
+-            for (int x = a; x < e; x++) {
+-                for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1], (int)t[p]->ne[1], b.p + E.part[p].off);
+-                out.write_at(b.p, sz, E.off + uint64_t(x) * sz);
++    }
++
++    for (size_t i = 0; i < P.steps.size(); i++) {
++        if (P.pieces.empty() || P.pieces.back().bytes + P.steps[i].bytes > piece) P.pieces.push_back({P.steps[i].off, 0, i, i});
++        P.pieces.back().bytes += P.steps[i].bytes; P.pieces.back().last = i + 1;
++    }
++    const uint64_t first = kPage + align_up(P.pieces.size() * sizeof(Sum), kPage) + align_up(save(d).size(), kPage); P.size = first + pos;
++    for (auto& s : P.steps) s.off += first;
++    for (auto& p : P.pieces) p.off += first;
++    for (auto& m : d.mats) m.second.off += first;
++    for (auto& v : d.vecs) v.second.off += first;
++    for (auto& e : d.experts) if (e.part[0].bytes) e.off += first;
++    d.embed.off += first;
++    P.dir = save(d); return P;
++}
++}  // namespace
++
++int64_t PackDir::i(const std::string& k) const {
++    auto it = ints.find(k); if (it == ints.end() || it->second.empty()) throw std::runtime_error("model file lacks " + k); return it->second[0];
++}
++
++PackDir read_pack_dir(const File& f) {
++    const Head h = read_head(f);
++    if (is(h, kPart)) throw ModelError(ModelError::Incomplete, "the conversion of this model is not finished; the same command as before continues it: " + f.path());
++    if (!is(h, kMagic)) throw ModelError(ModelError::Other, "not a modelkaizo model file: " + f.path());
++    if (h.size > f.size() || h.dir > f.size() || h.dir_bytes > f.size() - h.dir) throw ModelError(ModelError::Incomplete, "incomplete model file (was packing or copying interrupted?): " + f.path());
++    std::string b(h.size ? align_up(h.dir_bytes, kPage) : h.dir_bytes, 0); f.read_at(b.data(), b.size(), h.dir);
++    if (h.size && checksum(b.data(), b.size()) != h.dir_sum) throw ModelError(ModelError::Damaged, "damaged model file: " + f.path());
++    b.resize(h.dir_bytes); return load(b);
++}
++
++// Kinds of models the engine can run; the check comes first because packing takes a while.
++void check_supported(const std::string& arch) {
++    const auto& k = known_architectures(); if (std::find(k.begin(), k.end(), arch) != k.end()) return;
++    std::string all; for (auto& x : k) all += (all.empty() ? "" : ", ") + x;
++    throw ModelError(ModelError::UnknownModel, "unsupported architecture: " + arch + (arch == "clip" ? ", the image part of a model (mmproj): convert the model itself" : " (supported: " + all + ")"));
++}
++
++namespace {
++namespace fs = std::filesystem;
++
++std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, n < 995000000 ? "%.0f MB" : "%.2f GB", n < 995000000 ? n / 1e6 : n / 1e9); return s; }
++fs::path folder(const std::string& file) { auto p = fs_path(file).parent_path(); return p.empty() ? "." : p; }
++int threads(const PackOptions& o) { return o.threads > 0 ? o.threads : (int)std::thread::hardware_concurrency(); }
++
++// A conversion: everything is decided before anything is written.
++struct Packing {
++    const PackOptions& o; const std::string out_path, part; const Gguf g; ThreadPool pool; std::vector<Work> work; Source src; Plan P; Buffer sums; Head h{};
++    bool goes_on = false; PackNeed need{}; std::set<int> used; std::set<std::pair<int, uint64_t>> starts;  // files that will not be needed any more, and where tensors begin
++
++    Packing(const std::vector<std::string>& named, const std::string& to, const PackOptions& options, bool look)
++        : o(options), out_path(to), part(to + ".part"), g(gguf_parts(named)), pool(threads(o), 0), work(pool.size()), src(g) {
++        check_supported(g.meta("general.architecture").s);
++        if (fs::exists(fs_path(out_path))) { File f; f.open(out_path); const Head was = read_head(f); if (was.magic[0] && !is(was, kMagic)) throw ModelError(ModelError::Other, out_path + " exists and is not a converted model, so it is not overwritten"); }
++
++        // What an earlier call left. If it emptied the GGUF files, their float matrices cannot be looked at any more: the formats are known.
++        Head old{}; uint64_t held = 0; std::map<std::string, FmtChoice> chosen;
++        if (fs::exists(fs_path(part))) {
++            File f; f.open(part); held = f.allocated(); old = read_head(f); if (!is(old, kPart) && !is(old, kMagic)) old = {};
++            if (old.emptied) {
++                std::string b(old.dir_bytes, 0); f.read_at(b.data(), b.size(), old.dir); const PackDir d = load(b); auto known = [&](const std::string& n, const PackMat& m) { if (m.bytes && (m.fmt == Fmt::BF || m.fmt == Fmt::FF)) chosen[n] = {m.fmt, m.lut}; };
++                for (auto& [n, m] : d.mats) known(g.find(n) ? n : "token_embd.weight", m);
++                for (size_t l = 0; l < d.experts.size(); l++) for (int p = 0; p < 3; p++) known(part_name((int)l, p), d.experts[l].part[p]);
+             }
+-        });
+-        pos += sz * ne;
+-        std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout);
++        }
++        if (g.emptied && !old.emptied) throw ModelError(ModelError::Damaged, "these GGUF files are used up: an earlier conversion gave their space back while it made a model of them");
++        P = make_plan(src, chosen, o.piece, look, pool, work); sums.reset(align_up(P.pieces.size() * sizeof(Sum), kPage));
++
++        // The same source has the same names, places and sizes, and the same times unless it was emptied.
++        auto number = [](std::string s) { s.resize(align_up(s.size(), 32)); return checksum(s.data(), s.size()); };
++        std::string what = P.dir + std::to_string(o.piece), times; std::set<std::string> when;
++        for (auto& [name, t] : g.tensors) { what += name + ' ' + std::to_string(t.type) + ' ' + std::to_string(t.offset) + '\n'; starts.insert({t.file, t.offset}); }
++        for (auto& f : g.files) when.insert(std::to_string(f->size()) + ' ' + std::to_string(fs::last_write_time(fs_path(f->path())).time_since_epoch().count()) + '\n');
++        for (auto& s : when) times += s;
++        std::memcpy(h.magic, kPart, 8); h.sums = kPage; h.count = P.pieces.size(); h.dir = kPage + sums.n; h.dir_bytes = P.dir.size(); h.size = P.size; h.source = number(what); h.stamp = number(times);
++        goes_on = old.size == h.size && old.count == h.count && old.source == h.source && (old.stamp == h.stamp || old.emptied);
++        if (old.emptied && !goes_on) throw ModelError(ModelError::Other, part + " is the only copy of a model whose GGUF files were given up. Finish it with the command and the version of this program that began it, or delete it");
++        if (goes_on) { h.stamp = old.stamp; h.done = old.done; h.emptied = old.emptied; }
++        starts.insert({(int)g.files.size(), 0}); for (auto& u : uses(0, h.count)) used.insert(u.file);
++
++        // How much space it takes, with all of the source kept and with the source shrinking.
++        constexpr uint64_t kSpare = 32 << 20; const uint64_t safe = begun(), drive = drive_of(utf8(folder(out_path))); need.goes_on = goes_on; need.only_copy = h.emptied; need.size = P.size; need.free = fs::space(folder(out_path)).available; if (!goes_on) { need.free += held; held = 0; }
++        need.room = P.size > held ? P.size - held + kSpare : 0;
++        int64_t now = safe ? 0 : (int64_t)P.pieces[0].off, most = 0; now -= int64_t(held > safe ? held - safe : 0);
++        for (size_t a = h.done; a < h.count;) {
++            const size_t b = until(a); now += int64_t(P.pieces[b - 1].off + P.pieces[b - 1].bytes - P.pieces[a].off); most = std::max(most, now);
++            for (auto& u : uses(a, b)) if (drive_of(g.files[u.file]->path()) == drive) now -= (int64_t)u.bytes;
++            a = b;
++        }
++        need.lean = most ? (uint64_t)most + kSpare : 0;
+     }
+-    std::string dir = save(d); pos = align_up(pos, kPage); out.write_at(dir.data(), dir.size(), pos); out.sync();
+-    uint64_t len = dir.size(); char h[24]; std::memcpy(h, kMagic, 8); std::memcpy(h + 8, &pos, 8); std::memcpy(h + 16, &len, 8);
+-    out.write_at(h, 24, 0); out.sync();  // the header goes last, so an interrupted run is never mistaken for a model
+-    std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), (pos + len) / 1e9, d.expert_bytes / 1e6);
++    uint64_t begun() const { return h.done ? P.pieces[h.done - 1].off + P.pieces[h.done - 1].bytes : 0; }
++    size_t until(size_t a) const { for (uint64_t b = 0; a < h.count && b < o.save; a++) b += P.pieces[a].bytes; return a; }  // where progress is saved next
++    // Parts of the GGUF files that pieces [a, b) are the last to need: joined where no other tensor lies between them, and cut to whole pages.
++    std::vector<Use> uses(size_t a, size_t b) const {
++        std::vector<Use> all, r; for (size_t i = a; i < b; i++) for (size_t s = P.pieces[i].first; s < P.pieces[i].last; s++) for (auto& u : P.steps[s].uses) all.push_back(u);
++        std::sort(all.begin(), all.end(), [](const Use& x, const Use& y) { return x.file != y.file ? x.file < y.file : x.off < y.off; });
++        for (auto& u : all) {
++            const uint64_t end = r.empty() ? 0 : r.back().off + r.back().bytes;
++            if (!r.empty() && r.back().file == u.file && (u.off == end || *starts.lower_bound({u.file, end}) == std::pair(u.file, u.off))) r.back().bytes = u.off + u.bytes - r.back().off; else r.push_back(u);
++        }
++        for (auto& u : r) { const uint64_t from = align_up(u.off, kPage), to = (u.off + u.bytes) / kPage * kPage; u.off = from; u.bytes = to > from ? to - from : 0; }
++        return r;
++    }
++
++    void say(const std::string& s) const { if (o.say) o.say(s); }
++    void check_space() const {
++        const uint64_t n = o.delete_source ? need.lean : need.room; if (need.free >= n) return;
++        std::string s = "not enough space: " + gb(n) + (h.done ? " more are" : " are") + " needed in " + utf8(fs::absolute(folder(out_path))) + ", " + gb(need.free) + " are free.";
++        if (fs::exists(fs_path(out_path))) s += " Deleting the old " + out_path + " would free " + gb(fs::file_size(fs_path(out_path))) + ".";
++        if (!o.delete_source && need.free >= need.lean) s += " If you do not need the GGUF files any more, --delete-source-while-converting manages with " + gb(need.lean) + ": it gives their space back step by step and deletes them at the end.";
++        throw ModelError(ModelError::NoSpace, s, n, need.free);
++    }
++    void run() {
++        check_space(); const GTensor* table = P.d.ngram_file.empty() ? nullptr : &g.get("per_layer_token_embd.weight"); std::vector<std::unique_ptr<File>> emptied(g.files.size());
++        if (o.delete_source) for (int i : used) { emptied[i] = std::make_unique<File>(); emptied[i]->open_rw(g.files[i]->path()); if (!emptied[i]->give_back(0, 0)) throw ModelError(ModelError::Other, "the drive with " + g.files[i]->path() + " cannot give back parts of a file: convert without --delete-source-while-converting"); }
++        for (int i = 0; i < (int)g.files.size(); i++) say("reading  " + g.files[i]->path() + ", " + gb(g.files[i]->size()) + (!used.count(i) ? " (stays in use as it is)" : !o.delete_source ? "" : table && table->file == i ? " (LOSES everything but the table that the model reads)" : " (is DELETED while it is converted)"));
++        say("writing  " + out_path + ", " + gb(P.size) + " (" + gb(need.free) + " are free)"); say(h.done ? "An earlier run was stopped: this one continues it." : "You can stop this at any time: the same command continues where it was.");
++        const std::string kept = "\nWhat is done so far is kept in " + part + ": the same command continues there.";
++        try { write(emptied); } catch (const ModelError& e) { throw ModelError(e.kind, e.what() + kept, e.need, e.free); } catch (const std::exception& e) { throw std::runtime_error(e.what() + kept); }
++
++        say(out_path + " is complete and was read back without a difference.");
++        if (src.zeros > 1 << 20) say("WARNING: " + gb(src.zeros) + " of the GGUF files are nothing but zeros. If the model writes nonsense, their download was not complete.");
++        for (int i = 0; i < (int)g.files.size(); i++) {
++            const std::string p = g.files[i]->path(); std::error_code e;
++            if (table && table->file == i) say("Keep " + p + ": " + utf8(fs_path(out_path).filename()) + " reads it while it runs and looks for it in its own folder" + (fs::equivalent(folder(p), folder(out_path), e) ? "." : ", so MOVE IT to " + utf8(fs::absolute(folder(out_path))) + "."));
++            else if (!o.delete_source) say(p + " is not needed any more.");
++            else { const auto real = fs::canonical(fs_path(p), e); src.direct[i].reset(); emptied[i].reset(); g.files[i]->close(); fs::remove(real, e); fs::remove(fs_path(p), e); say(p + " is deleted."); }
++        }
++    }
++    void write(const std::vector<std::unique_ptr<File>>& emptied) {
++        if (!goes_on) fs::remove(fs_path(part));
++        File out; out.open_rw(part, true); out.resize(P.size, !o.delete_source); if (goes_on) out.read_at(sums.p, sums.n, h.sums);
++        Buffer page(kPage), dir(align_up(P.dir.size(), kPage)); std::memcpy(dir.p, P.dir.data(), P.dir.size()); h.dir_sum = checksum(dir.p, dir.n);
++        auto save_head = [&] { std::memcpy(page.p, &h, sizeof h); out.write_at(page.p, kPage, 0); out.sync(); };
++        if (!goes_on) { out.write_at(dir.p, dir.n, h.dir); out.write_at(sums.p, sums.n, h.sums); out.sync(); save_head(); }
++        auto give_up = [&](size_t a, size_t b) {  // first says so in both files, so that an emptied one is never taken for a model
++            if (!o.delete_source || a == b) return;
++            if (!h.emptied) { h.emptied = 1; save_head(); for (int i : used) { emptied[i]->write_at(Gguf::kEmptied, 4, 0); emptied[i]->sync(); } }
++            for (auto& u : uses(a, b)) if (u.bytes && !emptied[u.file]->give_back(u.off, u.bytes)) throw std::runtime_error("cannot give back the space of " + g.files[u.file]->path());
++        };
++        std::mutex m; uint64_t at = begun(); auto tick = [&](uint64_t bytes) { std::lock_guard<std::mutex> l(m); at += bytes; if (o.progress) o.progress(std::min(at, P.size), P.size); };
++        tick(0); give_up(0, h.done);
++        for (size_t a = h.done; a < h.count;) {
++            const size_t b = until(a);
++            each(pool, work, a, b, [&](size_t i, Work& w) {
++                auto& p = P.pieces[i]; auto* d = Work::room(w.out, p.bytes); std::memset(d, 0, p.bytes);
++                for (size_t s = p.first; s < p.last; s++) P.steps[s].make(d + (P.steps[s].off - p.off), w);
++                const Sum c{p.off, p.bytes, checksum(d, p.bytes)}; sums.as<Sum>()[i] = c; out.write_at(d, p.bytes, p.off);
++                out.read_at(Work::room(w.in, p.bytes), p.bytes, p.off); if (checksum(w.in.p, p.bytes) != c.sum) throw ModelError(ModelError::BadDrive, part + " does not read back as it was written: the drive or the memory of this PC is faulty");
++                tick(p.bytes);
++            });
++            out.write_at(sums.p, sums.n, h.sums); out.sync(); h.done = b; save_head(); give_up(a, b); a = b;
++        }
++        std::memcpy(h.magic, kMagic, 8); save_head(); out.close();
++        std::error_code e; fs::rename(fs_path(part), fs_path(out_path), e); if (e) throw ModelError(ModelError::InUse, "the model is complete, but cannot get its name " + out_path + " (is an older one in use?): " + e.message());
++    }
++};
++}  // namespace
++
++void write_pack(const std::vector<std::string>& named, const std::string& out_path, const PackOptions& o) { Packing(named, out_path, o, true).run(); }
++PackNeed pack_need(const std::vector<std::string>& named, const std::string& out_path) { PackOptions o; o.threads = 1; return Packing(named, out_path, o, false).need; }
++
++bool check_pack(const std::string& path, const PackOptions& o) {
++    File f, direct; f.open(path); direct.open(path, true); const PackDir d = read_pack_dir(f); const Head h = read_head(f);
++    if (!d.ngram_file.empty()) { File t; t.open(utf8(folder(path) / fs_path(d.ngram_file))); const uint64_t n = d.ngram.off + d.ngram.rows * d.ngram.row_bytes; if (t.size() < n) throw ModelError(ModelError::Incomplete, t.path() + " is not complete", n, t.size()); }
++    if (!h.count) return false;
++    std::vector<Sum> sums(h.count); f.read_at(sums.data(), sums.size() * sizeof(Sum), h.sums); ThreadPool pool(threads(o), 0); std::vector<Work> work(pool.size());
++    std::mutex m; uint64_t at = sums[0].off, bad = 0;
++    each(pool, work, 0, sums.size(), [&](size_t i, Work& w) {
++        auto& s = sums[i]; if (s.off > f.size() || s.bytes > f.size() - s.off) throw ModelError(ModelError::Damaged, "damaged model file: " + path);
++        direct.read_at(Work::room(w.in, s.bytes), s.bytes, s.off); const bool same = checksum(w.in.p, s.bytes) == s.sum;
++        std::lock_guard<std::mutex> l(m); at += s.bytes; bad += same ? 0 : s.bytes; if (o.progress) o.progress(std::min(at, h.size), h.size);
++    });
++    if (bad) throw ModelError(ModelError::Damaged, "damaged model file: " + gb(bad) + " of " + path + " differ from what was written when it was converted. Convert it again, or copy it again");
++    return true;
+ }
+ 
+ }  // namespace mk
+diff --git a/engine/src/pack.h b/engine/src/pack.h
+index 7b2d95f..3629a3e 100644
+--- a/engine/src/pack.h
++++ b/engine/src/pack.h
+@@ -1,5 +1,6 @@
+ // The engine's model file: matrices already interleaved, and every expert stored as one contiguous page-aligned read.
+ #pragma once
++#include <functional>
+ #include <map>
+ #include <string>
+ #include <vector>
+@@ -8,7 +9,7 @@
+ 
+ namespace mk {
+ 
+-struct PackMat { Fmt fmt; uint16_t lut, pad; int nr, nc, rows; uint64_t off, bytes; };  // rows = before padding; pad = added inputs
++struct PackMat { Fmt fmt; uint16_t lut, pad; int nr, nc, rows, unused; uint64_t off, bytes; };  // rows = before padding; pad = added inputs
+ struct PackVec { uint64_t off, n; };                                                  // float32
+ struct PackRows { uint32_t type = 0; int dim = 0; uint64_t rows = 0, off = 0, row_bytes = 0; };
+ struct PackExperts { uint64_t off = 0; PackMat part[3]; };  // gate, up, down; part[i].off is relative to the expert
+@@ -33,9 +34,27 @@ struct PackDir {
+     std::string text(const std::string& k) const { auto it = texts.find(k); return it == texts.end() ? "" : it->second; }
+ };
+ 
++struct PackOptions {
++    int threads = 0;  // 0: all
++    // Gives the space of the GGUF files back while converting, and deletes them at the end. Then the new file is the only copy.
++    bool delete_source = false;
++    std::function<void(uint64_t done, uint64_t total)> progress;  // in bytes; what it throws ends the conversion
++    std::function<void(const std::string&)> say;                   // lines about what it does, for people
++    uint64_t piece = 8 << 20, save = 512 << 20;  // bytes a thread works on at once, and after which progress is saved
++};
++
+ const std::vector<std::string>& known_architectures();  // see open_model.cpp
+ void check_supported(const std::string& arch);
+-void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads);
++struct PackNeed {
++    uint64_t size, room, lean, free;  // bytes: of the new file, still needed for it, needed with delete_source, there
++    bool goes_on, only_copy;          // whether it continues an earlier call, and whether that call has emptied the GGUF files
++};
++// Reads only the headers and writes nothing. Files that cannot be converted are refused like by write_pack. Float matrices may need less.
++PackNeed pack_need(const std::vector<std::string>& gguf_paths, const std::string& out_path);
++// Writes OUT.part and gives it its name at the end. If it is stopped, the next call with the same files continues.
++void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, const PackOptions& o);
++// Compares a model file with its checksums; throws if something has changed. False: it has none, being from an earlier version.
++bool check_pack(const std::string& path, const PackOptions& o);
+ PackDir read_pack_dir(const File& f);
+ 
+ }  // namespace mk
+diff --git a/engine/src/platform.cpp b/engine/src/platform.cpp
+index d60b878..d28e716 100644
+--- a/engine/src/platform.cpp
++++ b/engine/src/platform.cpp
+@@ -15,7 +15,9 @@
+ #define WIN32_LEAN_AND_MEAN
+ #define NOMINMAX
+ #include <windows.h>
++#include <io.h>
+ #include <psapi.h>
++#include <winioctl.h>
+ #include <mutex>
+ #else
+ #include <cerrno>
+@@ -74,9 +76,10 @@ void File::create(const std::string& path) {
+     h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+     if (!h_) fail("cannot create", path);
+ }
+-void File::open_rw(const std::string& path) {
+-    close(); path_ = path; direct_ = false;
+-    h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL);
++void File::open_rw(const std::string& path, bool direct) {
++    close(); path_ = path; direct_ = direct;
++    if (direct) h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, FILE_FLAG_NO_BUFFERING);
++    if (!h_) { direct_ = false; h_ = open_win(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL); }
+     if (!h_) fail("cannot open", path);
+ }
+ void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; }
+@@ -105,6 +108,23 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
+     }
+ }
+ void File::sync() { FlushFileBuffers(h_); }
++void File::resize(uint64_t n, bool take) {
++    if (!take) give_back(0, 0);
++    LARGE_INTEGER z; z.QuadPart = (LONGLONG)n; if (!SetFilePointerEx(h_, z, nullptr, FILE_BEGIN) || !SetEndOfFile(h_)) fail("cannot make room for", path_);
++}
++uint64_t File::allocated() const { FILE_STANDARD_INFO i{}; if (!GetFileInformationByHandleEx(h_, FileStandardInfo, &i, sizeof i)) fail("size", path_); return i.AllocationSize.QuadPart; }
++bool File::give_back(uint64_t off, uint64_t n) {
++    DWORD got = 0; if (!DeviceIoControl(h_, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got, nullptr)) return false;
++    FILE_ZERO_DATA_INFORMATION z{}; z.FileOffset.QuadPart = (LONGLONG)off; z.BeyondFinalZero.QuadPart = (LONGLONG)(off + n);
++    return !n || DeviceIoControl(h_, FSCTL_SET_ZERO_DATA, &z, sizeof z, nullptr, 0, &got, nullptr);
++}
++uint64_t drive_of(const std::string& path) {
++    HANDLE h = CreateFileW(widen(path).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
++    BY_HANDLE_FILE_INFORMATION i{}; const bool ok = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &i); if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
++    if (!ok) fail("cannot open", path);
++    return i.dwVolumeSerialNumber;
++}
++bool on_terminal() { return _isatty(_fileno(stdout)); }
+ void* big_alloc(size_t n) {
+     void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+     if (!p) throw std::bad_alloc();
+@@ -137,19 +157,30 @@ void File::create(const std::string& path) {
+     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+     if (fd_ < 0) fail("cannot create", path);
+ }
+-void File::open_rw(const std::string& path) {
++void File::open_rw(const std::string& path, bool direct) {
+     close(); path_ = path; direct_ = false;
+-    fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
++#ifdef O_DIRECT
++    if (direct) { fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_DIRECT | O_CLOEXEC, 0644); direct_ = fd_ >= 0; }
++#endif
++    if (fd_ < 0) fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+     if (fd_ < 0) fail("cannot open", path);
+ }
+ void File::close() { if (fd_ >= 0) ::close(fd_); fd_ = -1; }
+ bool File::is_open() const { return fd_ >= 0; }
+ uint64_t File::size() const { struct stat s; if (fstat(fd_, &s)) fail("size", path_); return s.st_size; }
++// Some filesystems accept direct access when a file is opened and refuse it later: then it goes on through the cache.
++static bool try_again(int fd, bool& direct) {
++    if (errno == EINTR) return true;
++#ifdef O_DIRECT
++    if (errno == EINVAL && direct) { direct = false; return !::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_DIRECT); }
++#endif
++    return false;
++}
+ void File::read_at(void* dst, size_t n, uint64_t off) const {
+-    auto* d = static_cast<char*>(dst);
++    auto* d = static_cast<char*>(dst); bool direct = direct_;
+     while (n) {
+         ssize_t got = ::pread(fd_, d, n, (off_t)off);
+-        if (got < 0 && errno == EINTR) continue;
++        if (got < 0 && try_again(fd_, direct)) continue;
+         if (got < 0) fail("read", path_);
+         if (got == 0) { if (direct_) return; throw std::runtime_error("unexpected end of file: " + path_); }
+         // An aligned direct read may legitimately run past the last byte of the file.
+@@ -158,15 +189,32 @@ void File::read_at(void* dst, size_t n, uint64_t off) const {
+     }
+ }
+ void File::write_at(const void* src, size_t n, uint64_t off) {
+-    auto* s = static_cast<const char*>(src);
++    auto* s = static_cast<const char*>(src); bool direct = direct_;
+     while (n) {
+         ssize_t got = ::pwrite(fd_, s, n, (off_t)off);
+-        if (got < 0 && errno == EINTR) continue;
++        if (got < 0 && try_again(fd_, direct)) continue;
+         if (got <= 0) fail("write", path_);
+         s += got; off += got; n -= got;
+     }
+ }
+ void File::sync() { fsync(fd_); }
++void File::resize(uint64_t n, bool take) {
++#ifdef FALLOC_FL_KEEP_SIZE
++    if (take && ::fallocate(fd_, 0, 0, (off_t)n) && errno != EOPNOTSUPP && errno != ENOSYS) fail("cannot make room for", path_);
++#endif
++    if (::ftruncate(fd_, (off_t)n)) fail("cannot make room for", path_);
++}
++uint64_t File::allocated() const { struct stat s; if (fstat(fd_, &s)) fail("size", path_); return uint64_t(s.st_blocks) * 512; }
++bool File::give_back(uint64_t off, uint64_t n) {
++#ifdef FALLOC_FL_PUNCH_HOLE
++    if (!n) { off = align_up(size(), kPage); n = kPage; }  // nothing is there
++    return !::fallocate(fd_, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)off, (off_t)n);
++#else
++    return false;
++#endif
++}
++uint64_t drive_of(const std::string& path) { struct stat s; if (::stat(path.c_str(), &s)) fail("cannot open", path); return s.st_dev; }
++bool on_terminal() { return isatty(1); }
+ static constexpr size_t kHuge = size_t(2) << 20;
+ // Large blocks come straight from the kernel: zeroed, and only counted as used once touched.
+ void* big_alloc(size_t n) {
+diff --git a/engine/src/platform.h b/engine/src/platform.h
+index 1c383d4..0ff532c 100644
+--- a/engine/src/platform.h
++++ b/engine/src/platform.h
+@@ -24,7 +24,7 @@ public:
+     // Falls back to buffered reads where the filesystem refuses direct access.
+     void open(const std::string& path, bool direct = false);
+     void create(const std::string& path);   // truncates, read-write
+-    void open_rw(const std::string& path);  // creates if missing, keeps contents
++    void open_rw(const std::string& path, bool direct = false);  // creates if missing, keeps contents
+     void close();
+     bool is_open() const;
+     bool is_direct() const { return direct_; }
+@@ -32,6 +32,11 @@ public:
+     void read_at(void* dst, size_t n, uint64_t off) const;
+     void write_at(const void* src, size_t n, uint64_t off);
+     void sync();
++    // Makes the file n bytes long. take: claims the space at once where the filesystem can, and throws if there is not enough.
++    void resize(uint64_t n, bool take);
++    uint64_t allocated() const;  // bytes it takes on the drive: less than size() if parts of it were never written or given back
++    // Gives the space of whole pages back; they read as zeros from then on. False where the filesystem cannot do that. n = 0 only asks.
++    bool give_back(uint64_t off, uint64_t n);
+     const std::string& path() const { return path_; }
+ #ifndef _WIN32
+     int fd() const { return fd_; }
+@@ -78,5 +83,7 @@ uint64_t rss_bytes();
+ uint64_t peak_rss_bytes();
+ uint64_t total_ram_bytes();
+ int physical_cores();
++uint64_t drive_of(const std::string& path);  // the same number for files and folders on the same drive
++bool on_terminal();  // whether somebody watches the standard output
+ 
+ }  // namespace mk
+diff --git a/engine/src/qmat.cpp b/engine/src/qmat.cpp
+index 1e6e086..83f4dee 100644
+--- a/engine/src/qmat.cpp
++++ b/engine/src/qmat.cpp
+@@ -56,7 +56,9 @@ FmtChoice choose_format(uint32_t t, bool dense) {
+ }
+ 
+ static uint16_t rd16(const uint8_t* p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
+-static void or64(uint8_t* p, int bit) { p[bit >> 3] |= uint8_t(1u << (bit & 7)); }
++static uint32_t rd32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
++static uint64_t rd64(const uint8_t* p) { uint64_t v; std::memcpy(&v, p, 8); return v; }
++static void or32(uint8_t* p, uint32_t v) { v |= rd32(p); std::memcpy(p, &v, 4); }
+ 
+ // X2: 32 inputs x 16 rows take 128 bytes, arranged for the AVX-512 kernel. Eight inputs of a row are a codebook entry and the signs
+ // s0..s7, whose number is even. The first 64 bytes hold the low 8 bits of the entries. In the others each byte (row*4 + k) has two
+@@ -91,21 +93,28 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
+         }
+         return;
+     }
+-    // Low nibble store: chunk = 8 inputs x 16 rows; byte (row*4 + k) holds inputs k (low half) and k+4 (high half).
+-    auto nib = [&](int r, int c, int v) { dst[L.codes + size_t(c / 8) * 64 + r * 4 + (c & 3)] |= uint8_t(v << ((c & 4) ? 4 : 0)); };
++    // Four or eight neighbouring inputs of a row are laid at once, one to a byte of a word.
++    // Low nibbles: chunk = 8 inputs x 16 rows; byte (row*4 + k) holds inputs k (low half) and k+4 (high half).
++    auto nibs = [&](int r, int c, uint64_t v) { const uint32_t w = uint32_t(v) | uint32_t(v >> 32) << 4; std::memcpy(dst + L.codes + size_t(c / 8) * 64 + r * 4, &w, 4); };
++    // Fields of 2 bits: chunk = 16 inputs x 16 rows; byte (row*4 + k) holds inputs k, k+4, k+8 and k+12.
++    auto pairs = [&](size_t base, int r, int c, uint32_t v) { or32(dst + base + size_t(c / 16) * 64 + r * 4, v << (2 * ((c >> 2) & 3))); };
++    // Signs of 8 inputs. Planes of 64 bits: per 16 inputs, plane k = input index mod 4, bit = row*4 + input/4.
++    auto signs = [&](uint8_t* planes, int n, int r, int c, uint32_t s) { for (int k = 0; k < n; k++) planes[k * 8 + r / 2] |= uint8_t(((s >> k & 1) | (s >> (k + 4) & 1) << 1) << ((r & 1) * 4 + (c >> 2 & 2))); };
++    constexpr uint64_t kNib = 0x0F0F0F0F0F0F0F0Fu; constexpr uint32_t kPair = 0x03030303u;
+     for (int r = 0; r < have; r++) {
+         for (int s = 0; s < nc / kSuper; s++) {
+             const int c0 = s * kSuper;
+             auto put_d = [&](size_t base, uint16_t h) { std::memcpy(dst + base + (s * kRows + r) * 2, &h, 2); };
+             if (ch.fmt == Fmt::B8) {
+                 for (int b = 0; b < 8; b++) {
+-                    const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; uint32_t hi; std::memcpy(&hi, q + 2, 4);
++                    const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; const uint32_t hi = rd32(q + 2); int8_t v[32];
+                     std::memcpy(dst + L.scales + ((s * 8 + b) * kRows + r) * 2, q, 2);
+-                    for (int i = 0; i < 32; i++) {
+-                        const int c = c0 + b * 32 + i, sh = i / 16 * 4, four = (q[2 + (i & 15)] >> sh) & 15;
+-                        const int v = gt == G_Q8_0 ? (int8_t)q[2 + i] : gt == G_Q4_0 ? four - 8 : gt == G_IQ4_NL ? kLut[LUT_IQ4][four] : int(((q[6 + (i & 15)] >> sh) & 15) | ((hi >> i) & 1) << 4) - 16;
+-                        dst[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)] = uint8_t(int8_t(v));
++                    if (gt == G_Q8_0) std::memcpy(v, q + 2, 32);
++                    else for (int i = 0; i < 32; i++) {
++                        const int sh = i / 16 * 4, four = (q[2 + (i & 15)] >> sh) & 15;
++                        v[i] = int8_t(gt == G_Q4_0 ? four - 8 : gt == G_IQ4_NL ? kLut[LUT_IQ4][four] : int(((q[6 + (i & 15)] >> sh) & 15) | ((hi >> i) & 1) << 4) - 16);
+                     }
++                    for (int k = 0; k < 8; k++) std::memcpy(dst + L.codes + size_t((c0 + b * 32) / 4 + k) * 64 + r * 4, v + k * 4, 4);
+                 }
+                 continue;
+             }
+@@ -120,26 +129,25 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
+                 break;
+             case G_IQ2_XXS: case G_IQ2_S: {
+                 int code[256], sc[16]; iq2_codes(gt, q, code, sc); put_d(L.d, rd16(q));
+-                for (int i = 0; i < 256; i++) nib(r, c0 + i, code[i] ^ (code[i] & 4 ? 4 : 8));
++                for (int i = 0; i < 256; i += 8) { uint64_t v = 0; for (int k = 0; k < 8; k++) v |= uint64_t(code[i + k] ^ (code[i + k] & 4 ? 4 : 8)) << (8 * k); nibs(r, c0 + i, v); }
+                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = uint8_t(sc[b]);
+                 break; }
+             case G_Q2_K:
+                 put_d(L.d, rd16(q + 80)); put_d(L.dmin, rd16(q + 82));
+-                for (int i = 0; i < 256; i++) dst[L.codes + size_t((c0 + i) / 16) * 64 + r * 4 + (i & 3)] |= uint8_t(((q[16 + i / 128 * 32 + i % 32] >> (i % 128 / 32 * 2)) & 3) << (2 * ((i >> 2) & 3)));
++                for (int i = 0; i < 256; i += 4) pairs(L.codes, r, c0 + i, (rd32(q + 16 + i / 128 * 32 + i % 32) >> (i % 128 / 32 * 2)) & kPair);
+                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = q[b];
+                 break;
+             case G_IQ3_XXS:
+                 put_d(L.d, rd16(q));
+                 for (int b = 0; b < 8; b++) {
+-                    uint32_t u; std::memcpy(&u, q + 66 + 4 * b, 4);
++                    const uint32_t u = rd32(q + 66 + 4 * b);
+                     if (dense) small_scale(b, u >> 28); else scale(b) = uint8_t(2 * (u >> 28) + 1);  // value = d * 0.25 * scale
+-                    for (int g = 0; g < 8; g++) dst[L.codes + size_t((c0 + b * 32 + g * 4) / 16) * 64 + r * 4 + (g & 3)] = q[2 + b * 8 + g];
+-                    for (int i = 0; i < 32; i++) {
+-                        uint32_t sg = (u >> (7 * (i / 8))) & 127, par = sg; par ^= par >> 4; par ^= par >> 2; par ^= par >> 1; sg |= (par & 1) << 7;
+-                        // Sign planes: per 16 inputs, plane p = input index mod 4, bit = row*4 + input/4.
+-                        int c = c0 + b * 32 + i; if (!((sg >> (i & 7)) & 1)) continue;
+-                        if (dense) { const int half = (c >> 4) & 1, bit = r * 4 + ((c >> 2) & 3); uint8_t* p = dst + L.extra + size_t(c / 32) * 56; if ((c & 3) < 3) or64(p + (half * 3 + (c & 3)) * 8, bit); else if (!(bit & 1)) or64(p + 48, bit + half); }
+-                        else or64(dst + L.extra + size_t(c / 16) * 32 + (c & 3) * 8, r * 4 + ((c >> 2) & 3));
++                    for (int g = 0; g < 8; g += 4) std::memcpy(dst + L.codes + size_t((c0 + b * 32) / 16 + g / 4) * 64 + r * 4, q + 2 + b * 8 + g, 4);
++                    for (int g = 0; g < 4; g++) {
++                        uint32_t sg = (u >> (7 * g)) & 127, par = sg; par ^= par >> 4; par ^= par >> 2; par ^= par >> 1; sg |= (par & 1) << 7;
++                        const int c = c0 + b * 32 + g * 8, half = g >> 1; uint8_t* p = dst + L.extra + size_t(c / 32) * (dense ? 56 : 64);
++                        if (!dense) { signs(p + half * 32, 4, r, c, sg); continue; }
++                        signs(p + half * 24, 3, r, c, sg); p[48 + r / 2] |= uint8_t((sg >> 3 & 1) << ((r & 1) * 4 + (c >> 2 & 2) + half));
+                     }
+                 }
+                 break;
+@@ -148,13 +156,11 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
+                 put_d(L.d, rd16(q));
+                 for (int b = 0; b < 8; b++) {
+                     const int v = (sc[b / 2] >> (4 * (b & 1))) & 15; if (dense) small_scale(b, v); else scale(b) = uint8_t(1 + 2 * v);
+-                    for (int i = 0; i < 32; i++) {
+-                        int gi = b * 8 + i / 4, idx = ql[gi] | (((qh[gi / 8] >> (gi & 7)) & 1) << 8);
+-                        int mag = (kGridIQ3S[idx] >> (3 * (i & 3))) & 7, neg = (sg[b * 4 + i / 8] >> (i & 7)) & 1;
+-                        const int c = c0 + b * 32 + i, half = i >> 4, bit = r * 4 + ((c >> 2) & 3); uint8_t* p = dst + L.extra + size_t(c / 32) * 80;
+-                        if (!dense) { nib(r, c, mag | (neg ? 0 : 8)); continue; }
+-                        if (neg) or64(p + (half * 4 + (c & 3)) * 8, bit);
+-                        if (!(c & 3)) { dst[L.codes + size_t(c / 16) * 64 + bit] = uint8_t(idx); if (idx >> 8) or64(p + 64 + half * 8, bit); }
++                    for (int g = 0; g < 4; g++) {  // eight inputs: two entries
++                        const int c = c0 + b * 32 + g * 8, half = g >> 1, at = b * 8 + g * 2, nine = (qh[b] >> (2 * g)) & 3; const uint32_t neg = sg[b * 4 + g];
++                        if (!dense) { uint64_t m = 0; for (int k = 0; k < 8; k++) m |= uint64_t(((kGridIQ3S[ql[at + k / 4] | ((nine >> (k / 4)) & 1) << 8] >> (3 * (k & 3))) & 7) | (neg >> k & 1 ? 0 : 8)) << (8 * k); nibs(r, c, m); continue; }
++                        uint8_t* p = dst + L.extra + size_t(c / 32) * 80; signs(p + half * 32, 4, r, c, neg);
++                        std::memcpy(dst + L.codes + size_t(c / 16) * 64 + r * 4 + (g & 1) * 2, ql + at, 2); p[64 + half * 8 + r / 2] |= uint8_t(nine << ((r & 1) * 4 + (g & 1) * 2));
+                     }
+                 }
+                 break; }
+@@ -162,35 +168,33 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
+                 int sh = rd16(q + 2); put_d(L.d, rd16(q));
+                 for (int b = 0; b < 8; b++) {
+                     scale(b) = uint8_t(int8_t((((q[4 + b / 2] >> (4 * (b & 1))) & 15) | (((sh >> (2 * b)) & 3) << 4)) - 32));
+-                    for (int i = 0; i < 32; i++) nib(r, c0 + b * 32 + i, (q[8 + b * 16 + (i & 15)] >> (i / 16 * 4)) & 15);
++                    for (int i = 0; i < 32; i += 8) nibs(r, c0 + b * 32 + i, (rd64(q + 8 + b * 16 + (i & 15)) >> (i / 16 * 4)) & kNib);
+                 }
+                 break; }
+             case G_Q4_K: case G_Q5_K: {  // same structure; the 4-bit kind has no high bits
+-                static const uint8_t none[32] = {}; const bool five = gt == G_Q5_K; const uint8_t *k = q + 4, *qh = five ? q + 16 : none, *ql = q + (five ? 48 : 16);
++                const bool five = gt == G_Q5_K; const uint8_t *k = q + 4, *ql = q + (five ? 48 : 16);
+                 put_d(L.d, rd16(q)); put_d(L.dmin, rd16(q + 2));
+                 for (int b = 0; b < 8; b++) {
+                     scale(b) = uint8_t(b < 4 ? k[b] & 63 : (k[b + 4] & 15) | ((k[b - 4] >> 6) << 4));
+                     dst[L.mins + (s * 8 + b) * kRows + r] = uint8_t(b < 4 ? k[b + 4] & 63 : (k[b + 4] >> 4) | ((k[b] >> 6) << 4));
+-                    for (int i = 0; i < 32; i++) {
+-                        int c = c0 + b * 32 + i; nib(r, c, (ql[(b / 2) * 32 + i] >> (4 * (b & 1))) & 15);
+-                        // High bits: one 64-byte vector per 32 inputs; bit (input/4) of byte (row*4 + input mod 4).
+-                        if ((qh[i] >> b) & 1) dst[L.extra + size_t(c / 32) * 64 + r * 4 + (i & 3)] |= uint8_t(1u << (i >> 2));
+-                    }
++                    for (int i = 0; i < 32; i += 8) nibs(r, c0 + b * 32 + i, (rd64(ql + (b / 2) * 32 + i) >> (4 * (b & 1))) & kNib);
++                    // High bits: one 64-byte vector per 32 inputs; bit (input/4) of byte (row*4 + input mod 4).
++                    if (five) { uint32_t v = 0; for (int i = 0; i < 8; i++) v |= ((rd32(q + 16 + i * 4) >> b) & 0x01010101u) << i; std::memcpy(dst + L.extra + size_t((c0 + b * 32) / 32) * 64 + r * 4, &v, 4); }
+                 }
+                 break; }
+             case G_Q3_K:
+                 put_d(L.d, rd16(q + 108));
+-                for (int i = 0; i < 256; i++) { const int c = c0 + i, v = q3k_code(q, i) + 32; nib(r, c, v & 15); dst[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] |= uint8_t((v >> 4) << (2 * ((c >> 2) & 3))); }
++                for (int i = 0; i < 256; i += 8) {  // code + 32 = 28 + three bits, the third of which says that the code is not negative
++                    const int h = i / 128, k = i % 128 / 32, l = i & 31; const uint64_t v = 0x1C1C1C1C1C1C1C1Cu + (((rd64(q + 32 + h * 32 + l) >> (2 * k)) & 0x0303030303030303u) | ((rd64(q + l) >> (4 * h + k)) & 0x0101010101010101u) << 2);
++                    nibs(r, c0 + i, v & kNib); pairs(L.extra, r, c0 + i, uint32_t(v >> 4) & kPair); pairs(L.extra, r, c0 + i + 4, uint32_t(v >> 36) & kPair);
++                }
+                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = uint8_t(int8_t(q3k_scale(q, b)));
+                 break;
+             case G_Q6_K: {
+                 put_d(L.d, rd16(q + 208));
+-                for (int i = 0; i < 256; i++) {
+-                    int blk = i / 128, j = i % 128, c = c0 + i;
+-                    nib(r, c, (q[blk * 64 + j % 64] >> (j / 64 * 4)) & 15);
+-                    int hi = (q[128 + blk * 32 + j % 32] >> (j / 32 * 2)) & 3;
+-                    // Two high bits: one 64-byte vector per 16 inputs, field (input/4).
+-                    dst[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] |= uint8_t(hi << (2 * ((c >> 2) & 3)));
++                for (int i = 0; i < 256; i += 8) {
++                    const int h = i / 128, j = i % 128; const uint64_t hi = (rd64(q + 128 + h * 32 + j % 32) >> (j / 32 * 2)) & 0x0303030303030303u;
++                    nibs(r, c0 + i, (rd64(q + h * 64 + j % 64) >> (j / 64 * 4)) & kNib); pairs(L.extra, r, c0 + i, uint32_t(hi)); pairs(L.extra, r, c0 + i + 4, uint32_t(hi >> 32));
+                 }
+                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = q[192 + b];
+                 break; }
+diff --git a/engine/tests/test_pack.cpp b/engine/tests/test_pack.cpp
+new file mode 100644
+index 0000000..c705d80
+--- /dev/null
++++ b/engine/tests/test_pack.cpp
+@@ -0,0 +1,112 @@
++// Converts small random models: every weight stays the same, stopping and continuing changes nothing, and files that cannot be
++// converted are refused with a clear message.
++#include <cstdio>
++#include <filesystem>
++#include <fstream>
++#include <random>
++#include <sstream>
++
++#include "pack.h"
++
++using namespace mk;
++namespace fs = std::filesystem;
++
++static int bad = 0;
++static void check(const std::string& what, bool ok) { if (!ok) { std::printf("%s FAILED\n", what.c_str()); bad++; } }
++template <class F> static void refuses(const std::string& what, const std::string& reason, F&& f) {
++    try { f(); check(what + ": not refused", false); } catch (const std::exception& e) { check(what + ": " + e.what(), std::string(e.what()).find(reason) != std::string::npos); }
++}
++template <class F> static void refuses(const std::string& what, ModelError::Kind kind, const std::string& reason, F&& f) {
++    refuses(what, reason, [&] { try { f(); } catch (const ModelError& e) { check(what + " has kind " + std::to_string(e.kind), e.kind == kind); throw; } });
++}
++static std::string bytes_of(const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
++static std::string body(const std::string& p) { return bytes_of(p).substr(4096); }  // the first page knows the times of the source
++static void put(const std::string& p, const std::string& b) { std::ofstream(p, std::ios::binary) << b; }
++
++struct Tensor { std::string name; std::vector<uint64_t> ne; uint32_t type; };
++struct Writer {
++    std::string b; template <class T> void pod(T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
++    void str(const std::string& s) { pod<uint64_t>(s.size()); b += s; }
++    void number(const std::string& k, uint32_t v) { str(k); pod<uint32_t>(4); pod(v); }
++    void text(const std::string& k, const std::string& v) { str(k); pod<uint32_t>(8); str(v); }
++};
++// Part `no` of `count`; its tensors have random contents.
++static std::string gguf(const std::vector<Tensor>& ts, int no, int count, int all) {
++    Writer w; w.b = "GGUF"; w.pod<uint32_t>(3); w.pod<uint64_t>(ts.size()); w.pod<uint64_t>(no ? 3 : 9);
++    w.number("split.no", no); w.number("split.count", count); w.number("split.tensors.count", all);
++    if (!no) { w.text("general.architecture", "qwen4exp"); w.number("qwen4exp.block_count", 2); w.number("qwen4exp.expert_count", 6); w.number("tokenizer.ggml.eos_token_id", 1); w.number("general.sampling.top_k", 20); w.str("tokenizer.ggml.tokens"); w.pod<uint32_t>(9); w.pod<uint32_t>(8); w.pod<uint64_t>(2); w.str("a"); w.str("b"); }
++    uint64_t off = 0; GTensor t;
++    for (auto& x : ts) { w.str(x.name); w.pod<uint32_t>((uint32_t)x.ne.size()); for (auto n : x.ne) w.pod(n); w.pod(x.type); w.pod(off); t.ne = x.ne; t.type = x.type; off = align_up(off + t.bytes(), 32); }
++    w.b.resize(align_up(w.b.size(), 32)); static std::mt19937 r(3); const size_t at = w.b.size(); w.b.resize(at + off); for (size_t i = at; i < w.b.size(); i++) w.b[i] = char(r() & 0xBF);  // so that no half float is infinite
++    off = 0; for (auto& x : ts) { t.ne = x.ne; t.type = x.type; if (x.name.find("short") != std::string::npos) for (uint64_t i = 0; i < t.bytes(); i++) if (i % 4 < 2) w.b[at + off + i] = 0; off = align_up(off + t.bytes(), 32); }  // fits into bfloat16
++    return w.b;
++}
++
++int main() {
++    const auto dir = fs::temp_directory_path() / ("mk-pack-" + std::to_string(std::random_device()())); fs::create_directory(dir); auto in = [&](const char* n) { return utf8(dir / n); };
++    const std::string a = in("m-00001-of-00002.gguf"), b = in("m-00002-of-00002.gguf"), out = in("m.mkp"), part = out + ".part";
++    std::vector<Tensor> ts{{"token_embd.weight", {512, 1000}, G_Q8_0}, {"output_norm.weight", {512}, G_F32}, {"blk.0.attn_q.weight", {512, 300}, G_F32}, {"blk.1.attn_q.weight", {512, 300}, G_BF16}, {"blk.0.narrow.weight", {64, 48}, G_Q8_0}, {"blk.1.short.weight", {512, 40}, G_F32}};
++    const uint32_t kinds[2][3] = {{G_IQ3_XXS, G_IQ3_S, G_Q4_K}, {G_Q6_K, G_IQ4_XS, G_Q2_K}}; const char* names[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
++    for (int l = 0; l < 2; l++) for (int p = 0; p < 3; p++) ts.push_back({"blk." + std::to_string(l) + "." + names[p] + ".weight", {512, 128, 6}, kinds[l][p]});
++    const std::vector<Tensor> table{{"per_layer_token_embd.weight", {64, 500}, G_IQ4_NL}}; const int all = int(ts.size() + 1);
++    const std::string A = gguf(ts, 0, 2, all), B = gguf(table, 1, 2, all); put(a, A); put(b, B);
++
++    PackOptions o; o.threads = 3; o.piece = 60000; o.save = 200000; const PackNeed need = pack_need({b}, out); check("nothing is written to find out what is needed", !fs::exists(part)); write_pack({b}, out, o); const std::string whole = bytes_of(out), rest = body(out);  // one part is enough
++    check("the size was known", need.size >= whole.size() && need.size < whole.size() * 3 / 2 && need.room > need.size && need.lean <= need.room && !need.goes_on && !need.only_copy);
++    {
++        const Gguf g({a, b}); File f; f.open(out); const PackDir d = read_pack_dir(f); check("every matrix is there", d.mats.size() == 5 && d.mats.at("blk.1.short.weight").fmt == Fmt::BF && d.mats.at("blk.0.attn_q.weight").fmt == Fmt::FF && d.vecs.size() == 1 && d.experts.size() == 2 && d.ngram_file == "m-00002-of-00002.gguf" && d.r("sampling.top_k", 0) == 20 && check_pack(out, o));
++        auto same = [&](const GTensor& t, const PackMat& m, uint64_t off, uint64_t row) {
++            std::vector<uint8_t> raw(m.bytes); f.read_at(raw.data(), raw.size(), off); QMat q; q.fmt = m.fmt; q.lut = m.lut; q.nr = m.nr; q.nc = m.nc; q.data = raw.data();
++            std::vector<float> x(size_t(kRows) * m.nc), y(t.ne[0]);
++            for (int r = 0; r < m.rows; r++) {
++                if (r % kRows == 0) decode_group(q, r / kRows, x.data());
++                g.read_rows_f32(t, row + r, 1, y.data()); for (size_t c = 0; c < y.size(); c++) { const float u = x[size_t(r % kRows) * m.nc + c]; if (u != y[c] && !(std::abs(u - y[c]) <= 1e-6f * std::abs(y[c]))) return false; }
++            }
++            return true;
++        };
++        for (auto& [n, m] : d.mats) check(n, same(g.get(g.find(n) ? n : "token_embd.weight"), m, m.off, 0));
++        for (int l = 0; l < 2; l++) for (int p = 0; p < 3; p++) for (int x = 0; x < 6; x++) { auto& e = d.experts[l]; check(ts[6 + l * 3 + p].name, same(g.get(ts[6 + l * 3 + p].name), e.part[p], e.off + x * d.expert_size(l) + e.part[p].off, x * 128)); }
++        const auto v = g.read_f32(g.get("output_norm.weight")); std::vector<float> w(512); f.read_at(w.data(), 2048, d.vecs.at("output_norm.weight").off); check("vectors", v == w && d.vecs.at("output_norm.weight").n == 512);
++        const auto& t = g.get("token_embd.weight"); std::string x(t.bytes(), 0); f.read_at(x.data(), x.size(), d.embed.off); check("embedding", x == A.substr(t.offset, t.bytes()));
++    }
++
++    // Stopped after every so many pieces, until it is done.
++    auto stopped = [&](const PackOptions& p, int after) {
++        int calls = 0, runs = 0; uint64_t from = 0; PackOptions q = p; q.progress = [&](uint64_t done, uint64_t) { if (!calls++) { check("goes on where it was", done >= from); from = done; } else if (calls > after) throw std::runtime_error("stopped"); };
++        for (bool done = false; !done && runs < 100; runs++) { calls = 0; try { write_pack({a}, out, q); done = true; } catch (const std::exception& e) { check(std::string("stopping: ") + e.what(), !std::string(e.what()).rfind("stopped", 0)); check("nothing unfinished has the name of a model", !fs::exists(out) && fs::exists(part)); } }
++        check("continued " + std::to_string(runs) + " times", runs > 1 && runs < 100 && !fs::exists(part)); check("continuing changes nothing", body(out) == rest);
++    };
++    fs::remove(out); stopped(o, 9); fs::remove(out);
++    { PackOptions q = o; q.progress = [](uint64_t done, uint64_t total) { if (done > total / 2) throw std::runtime_error("stopped"); }; try { write_pack({a}, out, q); } catch (const std::exception&) {} refuses("unfinished", "not finished", [&] { check_pack(part, o); }); }
++    { std::string other = A; other.back() ^= 1; put(a, other); fs::last_write_time(fs_path(a), fs::last_write_time(fs_path(a)) + std::chrono::seconds(9)); write_pack({a}, out, o); check("another source starts anew", body(out) != rest && check_pack(out, o)); }
++    put(a, A); write_pack({a}, out, o); check("an older model is replaced", body(out) == rest);
++
++    std::string x = whole; x[x.size() / 2] ^= 4; put(out, x); refuses("changed model", "damaged", [&] { check_pack(out, o); });
++    x = whole; x[8192] ^= 4; put(out, x); refuses("changed start", "damaged", [&] { check_pack(out, o); });
++    put(out, whole.substr(0, whole.size() - 5000)); refuses("cut model", "incomplete", [&] { check_pack(out, o); }); fs::remove(out);
++
++    refuses("wrong order", "not overwritten", [&] { write_pack({b}, a, o); }); check("sources are left alone", bytes_of(a) == A && bytes_of(b) == B);
++    const std::string one = in("one.gguf"); using E = ModelError; auto broken = [&](const std::string& what, E::Kind kind, const std::string& reason, const std::string& content) { put(one, content); refuses(what, kind, reason, [&] { write_pack({one}, out, o); }); check(what + ": nothing is left", !fs::exists(out) && !fs::exists(part)); };
++    broken("a part alone", E::PartMissing, "name the others", A); broken("cut", E::Incomplete, "not complete", A.substr(0, A.size() - 99)); broken("cut header", E::Incomplete, "within its header", A.substr(0, 300)); broken("empty", E::Incomplete, "is empty", "");
++    broken("reference", E::NotGguf, "Git LFS", "version https://git-lfs.github.com/spec/v1\noid sha256:0\n"); broken("web page", E::NotGguf, "web page", "<!DOCTYPE html>"); broken("model", E::NotGguf, "converted already", whole); broken("not started", E::Incomplete, "not complete", std::string(9999, '\0')); broken("something else", E::NotGguf, "not a GGUF", "Hello, world");
++    x = gguf({{"token_embd.weight", {512, 9}, G_F32}}, 0, 1, 1); auto change = [&](size_t at, char c) { std::string y = x; y.at(at) = c; return y; }; const size_t name = x.find("token_embd.weight");
++    broken("unknown format", E::UnknownFormat, "Q4_1", change(name + 17 + 4 + 16, 3)); broken("bad shape", E::Damaged, "damaged", change(name + 17, 9)); broken("version", E::NotGguf, "version 9", change(4, 9)); broken("architecture", E::UnknownModel, "unsupported architecture: qwen5exp", change(x.find("qwen4exp") + 4, '5'));
++    x = A; x[Gguf({a, b}).get("blk.1.ffn_gate_exps.weight").offset + 210 * 7 + 209] = 0x7c; put(a, x); refuses("damaged weights", "no numbers", [&] { write_pack({a}, out, o); }); fs::remove(part); put(a, A);
++    fs::rename(fs_path(b), fs_path(one)); refuses("missing part", "part 2 is not there", [&] { write_pack({a}, out, o); }); fs::rename(fs_path(one), fs_path(b));
++
++    // The space of the source is given back on the way.
++    PackOptions d = o; d.delete_source = true; bool can; { File f; f.open_rw(a); can = f.give_back(0, 0); }
++    if (!can) refuses("a drive that cannot give back", "without --delete", [&] { write_pack({a}, out, d); });
++    else {
++        uint64_t before; { File f; f.open(a); before = f.allocated(); }
++        d.save = 600000; PackOptions q = d; q.progress = [](uint64_t done, uint64_t total) { if (done > total * 3 / 4) throw std::runtime_error("stopped"); }; try { write_pack({a}, out, q); } catch (const std::exception&) {}
++        { File f; f.open(a); check("the source shrinks", f.allocated() < before * 2 / 3 && f.size() == A.size()); }
++        const PackNeed rest_of = pack_need({a}, out); check("it is known that this is the only copy", rest_of.goes_on && rest_of.only_copy && rest_of.room < need.room);
++        fs::rename(fs_path(part), fs_path(one)); refuses("a source that is used up", "used up", [&] { write_pack({a}, out, o); }); fs::rename(fs_path(one), fs_path(part));
++        put(one, gguf({{"token_embd.weight", {512, 9}, G_F32}}, 0, 1, 1)); refuses("the only copy", "only copy", [&] { write_pack({one}, out, o); });
++        stopped(d, 11); check("the source is deleted, except what the model reads", !fs::exists(a) && bytes_of(b) == B); fs::remove(out);
++        std::vector<Tensor> both = ts; both.push_back(table[0]); const std::string all_in_one = gguf(both, 0, 1, all); put(one, all_in_one); write_pack({one}, out, o); const std::string from_one = body(out); fs::remove(out); write_pack({one}, out, d);
++        const std::string left = bytes_of(one); const size_t n = 500 * 36; check("the same model while its source is emptied", body(out) == from_one); check("a file with everything in it keeps its table", left.size() == all_in_one.size() && left.substr(left.size() - align_up(n, 32)) == all_in_one.substr(left.size() - align_up(n, 32)) && left.substr(0, 4) == "GG--");
++    }
++    fs::remove_all(dir); std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
++}
+-- 
+2.43.0
+

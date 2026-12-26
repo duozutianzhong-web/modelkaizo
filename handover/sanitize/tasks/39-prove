@@ -1,0 +1,1 @@
+ulimit -v 6000000; python3 -I prove.py ../bins/w4 60

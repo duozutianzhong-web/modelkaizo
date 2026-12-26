@@ -1,0 +1,1 @@
+{"id":"a1","title":"t","updated":12,"messages":[{"role":"user","text":"hello"},{"role":"assistant","text":"b","think":"c","sources":[{"n":1,"title":"x","url":"https://a.b/"}],"steps":[{"think":"q","text":"r","call":"<tool_call>{}</tool_call>","result":"z"},{"text":"end"}]}]}

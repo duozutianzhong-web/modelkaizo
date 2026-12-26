@@ -1,0 +1,1 @@
+bash fz2.sh 60 1 gguf,llama,seeds/g-llama,0-8352 pack,llama,tiny/llama.mkp,0-24:950272-951772:957290-960450

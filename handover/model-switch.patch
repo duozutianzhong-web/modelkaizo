@@ -1,0 +1,1557 @@
+diff --git a/README.md b/README.md
+index aa3abcf..8a2e9a3 100644
+--- a/README.md
++++ b/README.md
+@@ -55,6 +55,7 @@ modelkaizo serve model.mkp --ram 5
+ | `--ram 5` | 使うRAMの上限(GB)。省略すると搭載量の6割(最大約19GB) |
+ | `--ctx 1000000` | 覚えておく長さ(トークン)。省略すると、Qwen4では約105万、LlamaやQwen3などではRAMに合わせて決めます |
+ | `--dir chats` | 会話の保存先 |
++| `--models models` | モデルを置くフォルダ。画面で切り替えられます |
+ | `--port 8080` | ポート番号 |
+ | `--threads 4` | 計算に使うスレッド数。省略すると物理コア数 |
+ | `--search off` | ネット検索を使えなくします。`off`の代わりに`https://`で始まるアドレスを書くと、別の検索サービスを使います |
+@@ -62,6 +63,19 @@ modelkaizo serve model.mkp --ram 5
+ 
+ RAMの上限は、大きいほどSSDの読み込みが減って速くなります。
+ 
++## モデルを入れる・切り替える
++
++モデルは1つのフォルダに置いておき、チャット画面の左下(スマートフォンの幅では「一覧」の中)にある「モデル」から選びます。フォルダは`--models`で指定します。省略すると、`serve`に書いたモデルと同じフォルダ、モデルを書かなければプログラムを動かした場所の`models`です。モデルが1つもなくても、`modelkaizo serve`だけで画面が開き、このPCに合うモデルをそこからダウンロードできます。
++
++- **入れる**: GGUFファイル(分割されていれば全部)か、変換済みの`.mkp`をフォルダに入れると、数秒で一覧に出ます。再起動は要りません。使うRAM、必要な空き容量、速さの見込みを表示し、壊れている、途中までしかない、対応していない種類である、といった理由も示します。
++- **変換**: GGUFのままでは使えないので、初めて使うときに一度だけ変換します。画面を閉じても進み、返事を書いているあいだは休みます。中断すると、次は続きから始まります。元のGGUFは、画面で消すことを選ばない限り残します。
++- **切り替え**: いまの返事を書き終えてから(すぐ止めることもできます)、前のモデルのRAMを空けて次を読み込みます。読み込めなければ前のモデルに戻ります。
++- **会話**: どのモデルで作ったかを会話ごとに覚えています。別のモデルで続けると、そのモデルが会話の文章を最初から読み直します。
++- **ダウンロード**: 画面でボタンを押したときだけ、`huggingface.co`から取ります。途中で切れても続きから取り、大きさとチェックサムを確かめてから使います。
++- **速さの見込み**: 1トークンごとに読む量から計算した目安です。一度使ったモデルでは、このPCで測った速さに置き換わります。
++
++チャットの書式、思考の有無、覚えておける長さ、作者が勧める温度などは、ファイルから自動で読み取ります。
++
+ ## ネット検索
+ 
+ 画面の「ネット検索」が入っているとき(最初は入っています)、調べる必要がある質問だけを検索します。
+@@ -144,6 +158,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
+ - `deploy.sh`は中継を置き、アドレスを表示します。開くための鍵を作り、`~/.modelkaizo-share/access`に保存します。
+ - `live.sh`は手元のソースをビルドし、返答中なら終わるのを待って、動いている版と入れ替えます。
+ - 画面は`アドレス/?key=鍵`で開きます。
++- 外からは、モデルの切り替え、ダウンロード、変換、削除はできません。許可するときは、`SHARE_MODELS=1 tools/share/live.sh …`のように起動します。
+ 
+ **このリンクを知っている人は誰でも使えます。** 会話は全員に共通で、読むことも消すこともできます。リンクは人に見せないでください。会話の内容はCloudflareを通ります(中継は保存しません)。
+ 
+@@ -158,6 +173,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
+ | `qwen4*`、`glm5`、`transformer`、`layers`、`open_model` | モデルごとの計算と共通部分 |
+ | `block_memory`、`kv_store`、`recall` | 長い会話の記憶、入れ替え、記録からの検索 |
+ | `decode`、`tokenizer` | 文章の生成と、文字とトークンの変換 |
++| `models` | モデルのフォルダ、切り替え、必要な量の見積もり |
+ | `chat`、`answer`、`chat_format`、`web_search`、`server`、`json` | 会話と順番待ち、作成中の返事、ネット検索、画面とのやり取り |
+ | `web/index.html` | チャット画面 |
+ | `engine/tests` | テスト |
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index f945da3..935ccfc 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -16,7 +16,7 @@ if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+ endif()
+ # The web pages are compiled into the program, so there is only one file to run.
+ set(PAGES "")
+-foreach(FILE index.html monitor.html documents.js)
++foreach(FILE index.html monitor.html documents.js models.js)
+   string(REPLACE . _ NAME ${FILE})
+   set(PAGE ${CMAKE_CURRENT_SOURCE_DIR}/../web/${FILE})
+   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PAGE})
+@@ -28,7 +28,7 @@ execute_process(COMMAND git log -1 "--format=%h (%cs)" WORKING_DIRECTORY ${CMAKE
+ if(NOT VERSION MATCHES "^[0-9a-f]+ \\([0-9-]+\\)$")
+   set(VERSION "")
+ endif()
+-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/page.cpp.new "#include \"server.h\"\n${PAGES}namespace mk { const Page kIndexHtml{index_html, sizeof index_html - 1}, kMonitorHtml{monitor_html, sizeof monitor_html - 1}, kDocumentsJs{documents_js, sizeof documents_js - 1}; const char* const kVersion = \"${VERSION}\"; }\n")
++file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/page.cpp.new "#include \"server.h\"\n${PAGES}namespace mk { const Page kIndexHtml{index_html, sizeof index_html - 1}, kMonitorHtml{monitor_html, sizeof monitor_html - 1}, kDocumentsJs{documents_js, sizeof documents_js - 1}, kModelsJs{models_js, sizeof models_js - 1}; const char* const kVersion = \"${VERSION}\"; }\n")
+ configure_file(${CMAKE_CURRENT_BINARY_DIR}/page.cpp.new ${CMAKE_CURRENT_BINARY_DIR}/page.cpp COPYONLY)
+ add_library(mk STATIC ${SRC} ${CMAKE_CURRENT_BINARY_DIR}/page.cpp)
+ target_include_directories(mk PUBLIC src)
+diff --git a/engine/src/chat.cpp b/engine/src/chat.cpp
+index ef72a71..f7e3ae5 100644
+--- a/engine/src/chat.cpp
++++ b/engine/src/chat.cpp
+@@ -67,13 +67,37 @@ static std::string as_of(const std::tm& l, const std::string& question) {
+     char b[64]; std::snprintf(b, sizeof b, japanese ? "%d年%d月%d日現在の" : "As of %d-%02d-%02d, ", l.tm_year + 1900, l.tm_mon + 1, l.tm_mday); return b;
+ }
+ 
+-ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web) : m_(m), dir_(dir), web_(std::move(web)) {
+-    fs::create_directories(fs_path(dir_)); auto& t = m.tok; const auto& d = m.ws->dir;
++ChatEngine::ChatEngine(const std::string& dir, WebSearch web) : dir_(dir), web_(std::move(web)) { fs::create_directories(fs_path(dir_)); }
++
++// --- The model
++void ChatEngine::take(std::shared_ptr<Model> m) {
++    need_.reset(); stops_.clear(); fmt_ = {}; m_ = std::move(m); reading_ = 60; doing_.speed = 0; doing_.held = doing_.all = 0; if (!m_) return;
++    auto& t = m_->tok; const auto& d = m_->ws->dir; char b[20]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)m_->ws->mark()); mark_ = b;
+     fmt_ = ChatFormat::of(d, t); think_ = t.special("<think>"); unthink_ = t.special("</think>"); if (unthink_ < 0) fmt_.thinking = ChatFormat::NEVER;
+-    need_ = std::make_unique<SearchNeed>(m_, fmt_);
++    need_ = std::make_unique<SearchNeed>(*m_, fmt_);
+     for (const char* k : {"eos_token_id", "eot_token_id"}) if (d.i(k, -1) >= 0) stops_.push_back((int)d.i(k));
+     for (auto& n : fmt_.stops) if (const int i = t.special(n); i >= 0) stops_.push_back(i);
+ }
++void ChatEngine::begin_with(const Options& o) { auto m = open_model(o); std::lock_guard<std::mutex> l(queue_); used_ = o; take(std::move(m)); }
++void ChatEngine::use(const Options& o) { std::lock_guard<std::mutex> l(queue_); wish_ = o; more_.notify_one(); }
++bool ChatEngine::stay() { std::lock_guard<std::mutex> l(queue_); const bool in_time = wish_.has_value(); wish_.reset(); return in_time; }
++// Two models at once would need the RAM of both, so the present one goes first, with everything that belongs to it.
++void ChatEngine::change(std::unique_lock<std::mutex>& l) {
++    const Options o = *wish_; wish_.reset(); loading_ = o.path; preparing_ = true; line_up(); close(); auto old = m_; take(nullptr); std::shared_ptr<Model> m; std::exception_ptr trouble; l.unlock();
++    const bool had = old != nullptr; while (old.use_count() > 1) std::this_thread::sleep_for(std::chrono::milliseconds(1));  // somebody still counts tokens with it
++    old.reset(); trim_memory();
++    try { m = open_model(o); } catch (...) { trouble = std::current_exception(); }
++    if (trouble && had) { trim_memory(); try { m = open_model(used_); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); } }
++    l.lock(); if (!trouble) used_ = o;
++    take(std::move(m)); l.unlock(); if (told) told(o.path, trouble); if (m_) prepare();
++    l.lock(); preparing_ = false; loading_.clear();
++}
++std::string ChatEngine::model_path() const { std::lock_guard<std::mutex> l(queue_); return m_ ? used_.path : ""; }
++Json ChatEngine::facts() const {
++    std::lock_guard<std::mutex> l(queue_); if (!m_) return Json::object();
++    return Json::object({{"name", m_->name}, {"capacity", m_->opt.context}, {"kernels", m_->K.name}, {"threads", m_->pool.size()}, {"budget", (double)m_->opt.ram}});
++}
++
+ static const std::string& checked(const std::string& id) {
+     if (id.empty() || id.size() > 40 || !std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; })) throw std::runtime_error("no such conversation or file");
+     return id;
+@@ -156,7 +180,8 @@ Json ChatEngine::add_file(const Json& q) {
+         if (w < 1 || h < 1 || double(rgb.size()) != w * h * 3 || view.rfind("data:image/jpeg;base64,", 0) != 0 || view.find('\n') != std::string::npos) throw std::runtime_error("画像を読めません");
+         head.set("width", w); head.set("height", h); content = view + "\n" + rgb;
+     }
+-    head.set("tokens", picture ? 0 : (int64_t)m_.tok.encode(content).size()); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
++    std::shared_ptr<Model> m; { std::lock_guard<std::mutex> l(queue_); m = m_; } if (!m) throw std::runtime_error("モデルの準備ができてから添付してください");
++    head.set("tokens", picture ? 0 : (int64_t)m->tok.encode(content).size()); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
+     write_file(dir + "/" + id, head.dump() + "\n" + content); return head;
+ }
+ void ChatEngine::remove_file(const std::string& id) { fs::remove(fs_path(file_path("", id))); }
+@@ -194,7 +219,7 @@ void ChatEngine::line_up() const { int before = now_ != nullptr; for (auto& a :
+ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
+     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
+     const Json* with = q.find("files"); const bool again = flag("again"), asks = !text.empty() || (with && !with->a.empty()); if (!asks && !again) throw std::runtime_error("質問がありません");
+-    std::lock_guard<std::mutex> l(queue_);
++    std::lock_guard<std::mutex> l(queue_); if (!m_ && !wish_ && !preparing_) throw std::runtime_error("先にモデルを選んでください");
+     Json files = Json::array(); std::vector<std::string> arrived;  // those that do not belong to the conversation yet
+     if (with) for (const Json& x : with->a) {
+         const std::string& f = x.s; const bool there = !id.empty() && fs::exists(fs_path(file_path(id, f)));
+@@ -248,9 +273,10 @@ bool ChatEngine::keep(const Answer& a, Json& chat) const {
+     write_file(path(a.id) + "/chat.json", chat.dump()); return true;
+ }
+ void ChatEngine::work() {
+-    prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
++    if (m_) prepare();
++    std::unique_lock<std::mutex> l(queue_); preparing_ = false;
+     for (;;) {
+-        more_.wait(l, [&] { return !waiting_.empty(); });
++        more_.wait(l, [&] { return wish_ || (m_ && !waiting_.empty()); }); if (wish_) { change(l); continue; }
+         now_ = waiting_.front(); waiting_.pop_front(); stop_ = false; if (open_id_ != now_->id) close();
+         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
+         try { last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
+@@ -279,13 +305,13 @@ void ChatEngine::open(const std::string& id, const std::string& state_file) {
+     close(); from_.clear(); pending_.clear(); reminders_.clear(); effort_ = -1; told_ = rules_ = 0; covered_ = 0;
+     std::vector<std::string> tries; if (state_file.empty()) tries = {p + "/state", p + "/state.prev"}; else if (state_file != "-") tries = {state_file};
+     for (auto& f : tries) if (fs::exists(fs_path(f))) try {
+-        st_ = m_.new_state(p + "/memory"); m_.load(*st_, f); if (st_->meta.size() < 2) throw std::runtime_error("incomplete");
++        st_ = m_->new_state(p + "/memory"); m_->load(*st_, f); if (st_->meta.size() < 2) throw std::runtime_error("incomplete");
+         auto& t = st_->meta; covered_ = t[0]; effort_ = t[1] & 15; told_ = t[1] >> 4; size_t i = 2;
+         if (i < t.size() && t[i] <= -kRules) { rules_ = -t[i]; rules_at_ = t.at(i + 1); i += 2; }
+         if (i < t.size() && t[i] < 0) for (int k = -t[i++]; k > 0; k--, i += 3) reminders_.push_back({t.at(i), t.at(i + 1), t.at(i + 2)});  // tokens are never negative
+         pending_.assign(t.begin() + i, t.end()); from_ = f; break;
+     } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); covered_ = 0; effort_ = -1; told_ = rules_ = 0; }
+-    if (!st_) st_ = m_.new_state(p + "/memory");
++    if (!st_) st_ = m_->new_state(p + "/memory");
+     // Blocks that saved states refer to are about to be reused: those states must not be loaded any more.
+     st_->before_eviction = [p] { std::error_code ec; fs::remove(fs_path(p + "/state"), ec); fs::remove(fs_path(p + "/state.prev"), ec); };
+     open_id_ = id;
+@@ -294,16 +320,16 @@ void ChatEngine::open(const std::string& id, const std::string& state_file) {
+ void ChatEngine::run(const std::vector<int>& t, float* logits, const Emit& emit) {
+     const int n = (int)t.size(); double told = 0; doing_.reading(n); if (n > 1000) emit(Json::object({{"type", "reading"}, {"done", 0}, {"total", n}}));
+     for (int i = 0; i < n;) {
+-        const int k = std::min(n - i, m_.opt.max_batch); m_.forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
++        const int k = std::min(n - i, m_->opt.max_batch); m_->forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
+         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
+-        if (i < n && stop_) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
++        if (i < n && stop_) { m_->accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
+     }
+-    m_.accept(*st_, (int)st_->fresh.size()); pending_.clear();
++    m_->accept(*st_, (int)st_->fresh.size()); pending_.clear();
+ }
+ 
+ std::vector<int> ChatEngine::beginning(int effort) const {
+     if (fmt_.tool_a.empty() || (fmt_.thinking == ChatFormat::LEVELS && fmt_.effort_alone)) return {};
+-    ChatWriter w(m_.tok); w.add(fmt_.open(effort > 0)); w.add(fmt_.note((fmt_.thinking == ChatFormat::LEVELS ? fmt_.efforts[effort] + "\n\n" : "") + kTools + "\n\nToday")); w.flush();
++    ChatWriter w(m_->tok); w.add(fmt_.open(effort > 0)); w.add(fmt_.note((fmt_.thinking == ChatFormat::LEVELS ? fmt_.efforts[effort] + "\n\n" : "") + kTools + "\n\nToday")); w.flush();
+     w.tokens.resize(w.tokens.size() > 40 ? w.tokens.size() - 32 : 0); return w.tokens;  // the end depends on what follows
+ }
+ // These files have gaps, as every layer has its own part of them. The gaps take no room, in the copy neither.
+@@ -313,27 +339,25 @@ static void copy_with_gaps(const std::string& from, const std::string& to) {
+ }
+ void ChatEngine::begin(const std::vector<int>& known) {
+     uint64_t h = 1469598103934665603ull; for (int x : known) h = (h ^ uint64_t(x)) * 1099511628211ull;
+-    // Other weights make something else of the same tokens, and their file can be of the same size. A look at 64 places tells them apart.
+-    const File& weights = m_.ws->file(); uint64_t page[kPage / 8]; for (uint64_t i = 0; i < 64; i++) { weights.read_at(page, kPage, weights.size() / kPage * i / 64 * kPage); for (uint64_t x : page) h = (h ^ x) * 1099511628211ull; }
+-    char name[32]; std::snprintf(name, sizeof name, "/.start-%016llx", (unsigned long long)h); const std::string f = dir_ + name, files[] = {"/memory.kv", "/memory.rec"};
++    char name[48]; std::snprintf(name, sizeof name, "/.start-%s-%016llx", mark_.c_str(), (unsigned long long)h); const std::string f = dir_ + name, files[] = {"/memory.kv", "/memory.rec"};
+     const auto hook = st_ ? st_->before_eviction : nullptr; const std::string p = open_id_.empty() ? "" : path(open_id_); std::error_code ec; st_.reset();
+     for (int attempt = 0; attempt < 2; attempt++) try {
+         if (attempt || !fs::exists(fs_path(f + "/state"))) {
+             for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (e.path().filename().string().rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * 30)) fs::remove_all(e.path(), ec);  // of older versions
+-            fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory"); doing_.reading((int64_t)known.size());
+-            for (size_t i = 0; i < known.size();) { const int k = (int)std::min(known.size() - i, (size_t)m_.opt.max_batch); m_.forward(*s, &known[i], k, lg.data(), 0); i += k; }
+-            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/new"); s.reset(); fs::rename(fs_path(f + "/new"), fs_path(f + "/state"));
++            fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_->vocab_out()); auto s = m_->new_state(f + "/memory"); doing_.reading((int64_t)known.size());
++            for (size_t i = 0; i < known.size();) { const int k = (int)std::min(known.size() - i, (size_t)m_->opt.max_batch); m_->forward(*s, &known[i], k, lg.data(), 0); i += k; }
++            m_->accept(*s, (int)s->fresh.size()); m_->save(*s, f + "/new"); s.reset(); fs::rename(fs_path(f + "/new"), fs_path(f + "/state"));
+         }
+         if (p.empty()) return;
+         for (auto& x : files) if (fs::exists(fs_path(f + x))) copy_with_gaps(f + x, p + x);
+-        st_ = m_.new_state(p + "/memory"); m_.load(*st_, f + "/state"); if (st_->tokens != known) throw std::runtime_error("holds something else"); 
++        st_ = m_->new_state(p + "/memory"); m_->load(*st_, f + "/state"); if (st_->tokens != known) throw std::runtime_error("holds something else"); 
+         st_->before_eviction = hook; return;
+     } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); }
+-    if (!p.empty()) { for (auto& x : files) fs::remove(fs_path(p + x), ec); st_ = m_.new_state(p + "/memory"); st_->before_eviction = hook; }
++    if (!p.empty()) { for (auto& x : files) fs::remove(fs_path(p + x), ec); st_ = m_->new_state(p + "/memory"); st_->before_eviction = hook; }
+ }
+ void ChatEngine::learn_need() {
+     if (need_->known()) return;
+-    const std::string f = dir_ + "/.need"; std::error_code ec; fs::create_directories(fs_path(dir_)); need_->learn(f + ".json", f); for (const char* x : {".kv", ".rec"}) fs::remove(fs_path(f + x), ec);
++    const std::string f = dir_ + "/.need-" + mark_; std::error_code ec; fs::create_directories(fs_path(dir_)); need_->learn(f + ".json", f); for (const char* x : {".kv", ".rec"}) fs::remove(fs_path(f + x), ec);
+ }
+ void ChatEngine::prepare() {
+     doing_.reading(0); if (web_.on()) try { learn_need(); if (const auto k = beginning(0); !k.empty()) begin(k); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+@@ -346,7 +370,7 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
+     std::erase_if(reminders_, [&](auto& r) { return n - r.at > st_->capacity / 2; });  // may be forgotten again by now
+     auto known = [&](int64_t a, int64_t e) { for (auto& r : reminders_) if ((a < r.to && r.from < e) || (a < r.at + most * 2 && r.at < e)) return true; return false; };
+     std::string s; int i = 0;
+-    for (auto& p : find_passages(m_.tok, m_.pool, st_->tokens, st_->forgotten(), known, text, (int)most)) {
++    for (auto& p : find_passages(m_->tok, m_->pool, st_->tokens, st_->forgotten(), known, text, (int)most)) {
+         if (p.text.empty()) continue;
+         s += (s.empty() ? "" : "\n\n") + ("[" + std::to_string(++i) + "]\n") + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
+     }
+@@ -396,7 +420,7 @@ std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& q
+         if (c.size() > 1) r += "## " + (c[i].goal.empty() ? c[i].name : c[i].goal) + "\n";
+         if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", got[i].error}})); continue; }
+         std::string about = question.substr(0, 1500) + "\n" + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;
+-        const std::string s = condense(m_.tok, got[i].found, about, most, number + 1); r += s.empty() ? "Nothing was found." : s;
++        const std::string s = condense(m_->tok, got[i].found, about, most, number + 1); r += s.empty() ? "Nothing was found." : s;
+         for (auto& x : got[i].found) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = x.number; }
+     }
+     if (!fresh.a.empty()) emit(Json::object({{"type", "sources"}, {"sources", fresh}}));
+@@ -407,6 +431,9 @@ Json ChatEngine::answer(Answer& a) {
+     const AtWork at_work(doing_); const std::string &id = a.id, p = path(id); const Json& opt = a.options; const Emit emit = [&](const Json& j) { a.tell(j); };
+     Json chat = read(id); Json& msgs = *const_cast<Json*>(chat.find("messages")); const size_t at = a.at; if (at >= msgs.a.size()) throw std::runtime_error("no such question");
+     const Json question = msgs.a[at]; const std::string text = question.str("text"), whole = words(id, question); msgs.a.resize(at);
++    // What another model remembers of the conversation means nothing to this one, which reads the text instead.
++    if (const Json* by = chat.find("model"); by && by->str("mark") != mark_) { close(); std::error_code e; for (const char* f : {"/state", "/state.prev", "/memory.kv", "/memory.rec"}) fs::remove(fs_path(p + f), e); }
++    chat.set("model", Json::object({{"name", m_->name}, {"mark", mark_}}));
+     // A saved state may already contain the answer that this one replaces.
+     open(id, ""); if (covered_ > at) open(id, p + "/state.prev"); if (covered_ > at) open(id, "-");
+     if (const Json* on = opt.find("search"); web_.on() && on && on->b && !need_->known() && !st_->len()) { close(); learn_need(); open(id, "-"); }
+@@ -414,8 +441,8 @@ Json ChatEngine::answer(Answer& a) {
+     std::error_code ec; if (from_ != p + "/state") fs::remove(fs_path(p + "/state"), ec); if (from_.empty()) fs::remove(fs_path(p + "/state.prev"), ec);
+     int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
+     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
+-    const bool think = effort > 0, fresh = pending_.empty() && !st_->len(); ChatWriter w(m_.tok); w.tokens = pending_;
+-    if (fresh) w.add(fmt_.open(think)); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
++    const bool think = effort > 0, fresh = pending_.empty() && !st_->len(); ChatWriter w(m_->tok); w.tokens = pending_;
++    if (fresh) w.add(fmt_.open(think)); else { ChatWriter e(m_->tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
+     render(w, id, msgs, covered_, think); covered_ = msgs.a.size();
+     Json recalled = Json::array(); std::string note = recall(text, recalled); if (!recalled.a.empty()) emit(Json::object({{"type", "recalled"}, {"texts", recalled}}));
+     const Json* on = opt.find("search"); const bool search = web_.on() && on && on->b; Json sources = Json::array(), searches = Json::array(), steps = Json::array(); const Emit tell = [&](const Json& j) { if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; searches.a.push_back(q.empty() ? s : s + " (" + q + ")"); } emit(j); }; int day = 0; const std::tm date = local_day(day); auto put_first = [&](const std::string& s) { note = s + (note.empty() ? "" : "\n\n") + note; };
+@@ -434,26 +461,27 @@ Json ChatEngine::answer(Answer& a) {
+     if (fresh && told_) if (const auto k = beginning(effort); !k.empty() && t.size() > k.size() && std::equal(k.begin(), k.end(), t.begin())) { begin(k); t.erase(t.begin(), t.begin() + st_->len()); }
+ 
+     msgs.a.push_back(question);
+-    Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0);
++    const auto& file = m_->ws->dir; Sampling sp;  // what the page does not choose is as the makers of the model recommend
++    sp.temperature = std::clamp(opt.num("temperature", file.r("sampling.temp", 1.0)), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", file.r("sampling.top_p", 0.95)), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", file.r("sampling.top_k", 20)), 0.0, 1000.0);
+     const int limit = (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6);
+ 
+-    std::vector<float> lg(m_.vocab_out()); std::string said, thought; bool natural = false; int made = 0, read_n = 0; double read_s = 0, gen_s = 0, saved = now_s(); size_t said_at = 0, thought_at = 0;
++    std::vector<float> lg(m_->vocab_out()); std::string said, thought; bool natural = false; int made = 0, read_n = 0; double read_s = 0, gen_s = 0, saved = now_s(); size_t said_at = 0, thought_at = 0;
+     auto step = [&](const std::string& call) { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}, {"call", call}}); };
+     auto reply = [&](bool broken) {  // broken: what there is of it; this is what remains if the program is ended
+-        Json r = Json::object({{"role", "assistant"}, {"think", thought}, {"text", said}, {"tokens", made}, {"seconds", gen_s}}); if (!natural) r.set("stopped", true);
++        Json r = Json::object({{"role", "assistant"}, {"think", thought}, {"text", said}, {"tokens", made}, {"seconds", gen_s}, {"model", m_->name}}); if (!natural) r.set("stopped", true);
+         if (broken) { r.set("broken", true); if (!steps.a.empty()) { steps.a.push_back(step("")); r.set("steps", steps); steps.a.pop_back(); } } else if (steps.a.size() > 1 || !steps.a[0].str("call").empty()) r.set("steps", steps);
+         if (!recalled.a.empty()) r.set("recalled", recalled);
+         if (!sources.a.empty()) r.set("sources", sources);
+         if (!searches.a.empty()) r.set("searches", searches);
+         return r;
+     };
+-    const int call_token = search && tools ? m_.tok.special("<tool_call>") : -1; constexpr int kRounds = 5;
++    const int call_token = search && tools ? m_->tok.special("<tool_call>") : -1; constexpr int kRounds = 5;
+     for (int round = 0;; round++) {  // the model may ask for searches before it answers
+         const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked;
+         if (!round && ask_first) {
+             // An address in the question may have to be opened instead: then the model chooses the function.
+-            std::vector<int> before; if (think) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }  // the reply has not been begun yet
+-            const bool need = pending_.empty() && !stop_ && (*need_)(*st_, before, text), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
++            std::vector<int> before; if (think) { ChatWriter b(m_->tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }  // the reply has not been begun yet
++            const bool need = pending_.empty() && !stop_ && (*need_)(*st_, before, text), named = text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_->tok);
+             if (need) { asking = true; asked = !tools ? kAsk[in_japanese(text)] : named ? "<tool_call>\n<function=" : "<tool_call>\n<function=web_search>\n<parameter=goal>\n" + as_of(date, text); if (think) x.add(fmt_.answer(false)); x.layout(asked); } else if (think) x.add(fmt_.answer(true));
+             x.flush(); if (!pending_.empty()) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
+         }
+@@ -473,30 +501,30 @@ Json ChatEngine::answer(Answer& a) {
+             made++;
+             // Once the last argument is complete the rest of a call is always the same: it is read together with the result instead of being written.
+             if (asking && asked.size() > (tools ? 3000 : 300)) { natural = true; return false; }  // it does not find an end
+-            if (asking && !tools && m_.tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
++            if (asking && !tools && m_->tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
+             if (asking && asked.size() > 12 && asked.compare(asked.size() - 12, 12, "</parameter>") == 0 && ((asked.find("<function=web_search>") != std::string::npos && asked.find("<parameter=goal>") != std::string::npos && asked.find("<parameter=queries>") != std::string::npos) || (asked.find("<function=open_page>") != std::string::npos && asked.find("<parameter=page>") != std::string::npos && asked.find("<parameter=goal>") != std::string::npos))) { rest = "\n</function>\n</tool_call>"; natural = true; return false; }
+-            if (asking || (k == call_token && !thinking && k >= 0)) { if (!asking) flush(true); asking = true; asked += m_.tok.is_control(k) ? m_.tok.name(k) : m_.tok.bytes(k); return true; }
+-            if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (k == think_ && said.size() == said_at) thinking = true; else if (!m_.tok.is_control(k)) { batch += u8.push(m_.tok.bytes(k)); flush(false); }
++            if (asking || (k == call_token && !thinking && k >= 0)) { if (!asking) flush(true); asking = true; asked += m_->tok.is_control(k) ? m_->tok.name(k) : m_->tok.bytes(k); return true; }
++            if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (k == think_ && said.size() == said_at) thinking = true; else if (!m_->tok.is_control(k)) { batch += u8.push(m_->tok.bytes(k)); flush(false); }
+             return true;
+         };
+-        Decoder dec(m_, sp, opt.find("seed") ? (uint64_t)opt.num("seed") : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
+-        doing_.writing(m_);
++        Decoder dec(*m_, sp, opt.find("seed") ? (uint64_t)opt.num("seed") : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
++        doing_.writing(*m_);
+         bool ended = !pending_.empty(); int last = 0; if (!ended) { last = dec.pick(lg.data()); ended = !take(last); }
+         while (!ended) {
+-            last = dec.step(*st_, last, take, ended); doing_.wrote(m_, *st_, made, gen_s + now_s() - t1);
++            last = dec.step(*st_, last, take, ended); doing_.wrote(*m_, *st_, made, gen_s + now_s() - t1);
+             if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "speed"}, {"tokens", made}, {"seconds", gen_s + told - t1}, {"used", st_->mem_len}, {"total", st_->len()}})); }
+             if (now_s() - saved > 10) { msgs.a.push_back(reply(true)); keep(a, chat); msgs.a.pop_back(); saved = now_s(); }
+         }
+         flush(true); gen_s += now_s() - t1;
+         if (thinking) pending_.push_back(unthink_);
+-        ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
++        ChatWriter e(m_->tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
+         { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
+         steps.a.push_back(step(asked)); const auto c = calls(asked); if (c.empty() || !natural || stop_ || round > kRounds) break;
+         std::string found = round < kRounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
+         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
+         if (found.find("[") != std::string::npos) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
+         steps.a.back().set("result", found);
+-        ChatWriter x(m_.tok); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found)); x.add(fmt_.answer(think)); x.flush(); t = std::move(x.tokens);
++        ChatWriter x(m_->tok); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found)); x.add(fmt_.answer(think)); x.flush(); t = std::move(x.tokens);
+     }
+ 
+     msgs.a.push_back(reply(false)); covered_ = msgs.a.size(); if (!keep(a, chat)) return {};
+@@ -504,12 +532,12 @@ Json ChatEngine::answer(Answer& a) {
+     if (!reminders_.empty()) { st_->meta.push_back(-(int)reminders_.size()); for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) st_->meta.push_back(x); }
+     st_->meta.insert(st_->meta.end(), pending_.begin(), pending_.end());
+     fs::rename(fs_path(p + "/state"), fs_path(p + "/state.prev"), ec);  // if it is there, it is from before this question
+-    m_.save(*st_, p + "/state"); from_ = p + "/state";
++    m_->save(*st_, p + "/state"); from_ = p + "/state";
+     return Json::object({{"type", "done"}, {"stopped", !natural}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}});
+ }
+ 
+ Json ChatEngine::status() const {
+     std::lock_guard<std::mutex> l(queue_); Json waiting = Json::array(); for (auto& a : waiting_) waiting.a.push_back(a->id);
+-    return Json::object({{"version", kVersion}, {"busy", preparing_ || now_ || !waiting_.empty()}, {"preparing", preparing_}, {"answering", now_ && !now_->gone ? now_->id : ""}, {"waiting", waiting}, {"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"search", web_.on()}, {"images", false}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
++    return Json::object({{"version", kVersion}, {"busy", preparing_ || now_ || !waiting_.empty()}, {"preparing", preparing_}, {"answering", now_ && !now_->gone ? now_->id : ""}, {"waiting", waiting}, {"model", m_ ? m_->name : ""}, {"mark", mark_}, {"temperature", m_ ? m_->ws->dir.r("sampling.temp", 0.7) : 0.7}, {"loading", !loading_.empty()}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"search", web_.on()}, {"images", false}, {"capacity", m_ ? m_->opt.context : 0}, {"ram", (double)rss_bytes()}, {"kernels", kernels().name}, {"threads", m_ ? m_->pool.size() : 0}});
+ }
+ }  // namespace mk
+diff --git a/engine/src/chat.h b/engine/src/chat.h
+index 8c65c37..450b6fe 100644
+--- a/engine/src/chat.h
++++ b/engine/src/chat.h
+@@ -4,9 +4,11 @@
+ #include <atomic>
+ #include <condition_variable>
+ #include <deque>
++#include <exception>
+ #include <functional>
+ #include <memory>
+ #include <mutex>
++#include <optional>
+ #include <random>
+ #include <string>
+ #include <vector>
+@@ -24,7 +26,16 @@ namespace mk {
+ 
+ class ChatEngine {
+ public:
+-    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch());
++    // Begins without a model. Everything that only concerns the text of conversations works all the same.
++    explicit ChatEngine(const std::string& dir, WebSearch web = WebSearch());
++    void begin_with(const Options& o);  // opens the first model at once; only before work()
++    // Asks for another model. The present one finishes its answer first. Then it is given up, RAM, threads and files, and the other one
++    // opened; if that fails, the present one is opened again. Questions wait meanwhile.
++    void use(const Options& o);
++    bool stay();  // takes that back; false: too late
++    std::function<void(const std::string& path, std::exception_ptr trouble)> told;  // hears what became of use(); set before work()
++    std::string model_path() const;                       // of the model that is there; empty: none
++    Json facts() const;                                   // about it, for the page /monitor
+ 
+     Json list() const;
+     Json read(const std::string& id) const;
+@@ -60,6 +71,8 @@ private:
+     std::string read_text(const std::string& id) const;  // chat.json as it is
+     std::string create(std::string id);
+     void discard(const std::string& id) const;
++    void take(std::shared_ptr<Model> m);           // puts it to work, or none, in place of the one before
++    void change(std::unique_lock<std::mutex>& l);  // to the model that is wished for
+     std::shared_ptr<Answer> find(const std::string& id) const;
+     void line_up() const;                                // tells the questions that wait how many are before them
+     void prepare();                                      // reads ahead of time what conversations with web search begin with
+@@ -81,7 +94,9 @@ private:
+     void begin(const std::vector<int>& known);
+     void write_file(const std::string& file, const std::string& data) const;
+ 
+-    Model& m_;
++    std::shared_ptr<Model> m_;  // replaced by the working thread only, which holds queue_ meanwhile; so are the next ones
++    Options used_; std::string mark_, loading_;  // how m_ was opened, what tells it from others; the path of the one being opened
++    std::optional<Options> wish_;  // guarded by queue_
+     Activity doing_;
+     std::string dir_;
+     mutable std::mutex queue_, files_;  // files_: held for a moment while chat.json is read or replaced
+diff --git a/engine/src/gguf.h b/engine/src/gguf.h
+index 6d492e4..5e72894 100644
+--- a/engine/src/gguf.h
++++ b/engine/src/gguf.h
+@@ -12,8 +12,8 @@ namespace mk {
+ 
+ // What is wrong with a model file, or with the place it should go.
+ struct ModelError : std::runtime_error {
+-    enum Kind { Incomplete, PartMissing, Damaged, NotGguf, UnknownModel, UnknownFormat, NoSpace, BadDrive, InUse, Other } kind;
+-    uint64_t need, free;  // NoSpace: bytes needed and free. Incomplete: bytes that should be there and that are
++    enum Kind { Incomplete, PartMissing, Damaged, NotGguf, UnknownModel, UnknownFormat, NoSpace, NoRam, BadDrive, InUse, Other } kind;
++    uint64_t need, free;  // NoSpace, NoRam: bytes needed and free. Incomplete: bytes that should be there and that are
+     ModelError(Kind k, const std::string& what, uint64_t n = 0, uint64_t f = 0) : std::runtime_error(what), kind(k), need(n), free(f) {}
+ };
+ 
+diff --git a/engine/src/hub.cpp b/engine/src/hub.cpp
+index e4d1954..99a45b8 100644
+--- a/engine/src/hub.cpp
++++ b/engine/src/hub.cpp
+@@ -30,7 +30,6 @@ std::string from_address(const std::string& s) { std::string r; for (size_t i =
+ std::string in_address(const std::string& s) { std::string r; for (unsigned char c : s) { char b[4]; std::snprintf(b, sizeof b, std::isalnum(c) || std::strchr("/-._~", c) ? "%c" : "%%%02X", c); r += b; } return r; }
+ // The name a file of a repository gets here.
+ std::string file_name(const std::string& path) { std::string r = path.substr(path.rfind('/') + 1); for (char& c : r) if (!c || (!std::isalnum((unsigned char)c) && !std::strchr("._-+() ", c))) c = '_'; return r; }
+-std::string in_folder(const std::string& folder, const Remote& f) { return utf8(fs_path(folder) / fs_path(file_name(f.path))); }
+ 
+ struct Sha256 {
+     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+@@ -105,6 +104,7 @@ void download_file(const std::string& url, const Remote& f, const std::string& t
+ }
+ }  // namespace
+ 
++std::string place_of(const std::string& folder, const Remote& f) { return utf8(fs_path(folder) / fs_path(file_name(f.path))); }
+ uint64_t size_of(const std::string& path) { try { File f; f.open(path); return f.size(); } catch (const std::exception&) { return 0; } }  // of an open file, too, which a look into the folder would not give on Windows
+ std::string packed_name(const std::string& path) { const std::string s = path.substr(0, path.size() - 5); return s.substr(0, s.rfind("-00001-of-")) + ".mkp"; }
+ std::vector<std::string> pieces(const std::string& path) {
+@@ -134,12 +134,12 @@ std::vector<Source> look_up(std::string url) {
+     std::sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.bytes() < b.bytes(); }); return found;
+ }
+ 
+-uint64_t loaded_before(const Source& s, const std::string& folder) { uint64_t n = 0; for (auto& f : s.files) { const std::string p = in_folder(folder, f); n += std::min(f.size, std::max(size_of(p), size_of(p + ".part"))); } return n; }
++uint64_t loaded_before(const Source& s, const std::string& folder) { uint64_t n = 0; for (auto& f : s.files) { const std::string p = place_of(folder, f); n += std::min(f.size, std::max(size_of(p), size_of(p + ".part"))); } return n; }
+ uint64_t space_needed(const Source& s, const std::string& folder) { return s.bytes() + s.packed + kSpare - loaded_before(s, folder) - std::min(s.packed, size_of(utf8(fs_path(folder) / fs_path(s.name() + ".mkp.part")))); }
+ std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell) {
+     std::vector<std::string> r; uint64_t before = 0; const uint64_t all = s.bytes();
+     for (auto& f : s.files) {
+-        r.push_back(in_folder(folder, f));
++        r.push_back(place_of(folder, f));
+         download_file(hub() + "/" + in_address(s.repo + "/resolve/" + s.commit + "/" + f.path), f, r.back(), [&](Progress::Step step, uint64_t n, double rate) { if (step == Progress::Checking) tell({step, n, f.size, 0}); else tell({step, before + n, all, rate}); });
+         before += f.size;
+     }
+diff --git a/engine/src/hub.h b/engine/src/hub.h
+index 55cfa64..fa675ab 100644
+--- a/engine/src/hub.h
++++ b/engine/src/hub.h
+@@ -22,6 +22,7 @@ std::vector<Source> look_up(std::string address);  // what a page or one file of
+ struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting } step; uint64_t done, all; double rate; };  // Waiting: for the connection; Broken: a file was damaged and is loaded again
+ using Tell = std::function<void(const Progress&)>;  // called about twice a second; may throw, which stops the work and leaves what can be continued
+ 
++std::string place_of(const std::string& folder, const Remote& f);     // where download() puts it; while it is incomplete, with .part added
+ uint64_t loaded_before(const Source& s, const std::string& folder);  // bytes an earlier attempt has left
+ uint64_t space_needed(const Source& s, const std::string& folder);   // free space it takes from here to the converted model
+ std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell);  // returns the files, all of them checked
+diff --git a/engine/src/main.cpp b/engine/src/main.cpp
+index aea9b82..8d756fa 100644
+--- a/engine/src/main.cpp
++++ b/engine/src/main.cpp
+@@ -81,15 +81,19 @@ int main(int argc, char** argv) try {
+         PackOptions o; o.threads = (int)a.f("threads", 0); o.progress = Meter(); const bool sums = check_pack(a.pos[0], o);
+         std::printf(sums ? "%s is as it was when it was converted\n" : "%s has no checksums, because an earlier version converted it. Its directory is complete\n", a.pos[0].c_str()); return 0;
+     }
+-    const bool guided = cmd == "start"; if (guided) {  // the options of `serve`; the model is asked for and remembered
+-        std::printf("modelkaizo %s\n\n", kVersion); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) return 0;
+-        a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
++    const bool guided = cmd == "start"; if (guided) {  // the options of `serve`, and those in settings.txt
++        std::printf("modelkaizo %s\n\n", kVersion); const auto m = model_to_start(a.opt); if (!m) return 0;
++        if (!m->empty()) a.pos = {*m};
+     }
+-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
++    if (cmd == "serve" || guided) {  // [MODEL] [--models FOLDER] [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
+         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
+-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
+-        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key));
+-        Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats")); serve(chat, monitor, (int)a.f("port", 8080), guided);
++        std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
++        const auto beside = fs_path(o.path).parent_path(); const std::string folder = !a.s("models").empty() ? a.s("models") : o.path.empty() ? default_folder() : beside.empty() ? "." : utf8(beside), dir = a.s("dir", guided ? utf8(fs_path(folder) / "chats").c_str() : "chats");
++        const std::string at = a.s("search", "on"); ChatEngine chat(dir, at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key)); Models models(chat, folder, o);
++        const bool wait = !o.path.empty() && !guided; if (wait) { std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); chat.begin_with(o); }
++        chat.told = [&](const std::string& path, std::exception_ptr trouble) { models.told(path, trouble); if (!trouble && guided) remember_model(path, folder); };
++        if (guided && !o.path.empty()) models.open(o.path);
++        Monitor monitor(chat.activity(), [&] { return chat.facts(); }, dir); serve(chat, models, monitor, (int)a.f("port", 8080), guided);
+     }
+     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
+         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
+diff --git a/engine/src/models.cpp b/engine/src/models.cpp
+new file mode 100644
+index 0000000..4105f01
+--- /dev/null
++++ b/engine/src/models.cpp
+@@ -0,0 +1,298 @@
++#include "models.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <filesystem>
++#include <fstream>
++#include <set>
++
++#include "gguf.h"
++#include "kernels.h"
++
++namespace fs = std::filesystem;
++namespace mk {
++namespace {
++
++// Good beginnings, each with the RAM of a PC that it suits.
++struct Hint { Source s; int ram; const char* note; Models::Need need; };
++const std::vector<Hint>& hints() {
++    static const std::vector<Hint> v = {
++        {{"Qwen/Qwen3-1.7B-GGUF", "90862c4b9d2787eaed51d12237eafdfe7c5f6077", "apache-2.0", {{"Qwen3-1.7B-Q8_0.gguf", 1834426016, "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a"}}, 1900000000}, 4, "小さくて軽いモデル。短い質問や言い換えに", {600000000, 1800000000, 0, 0, 400000000}},
++        {{"Qwen/Qwen3-4B-GGUF", "bc640142c66e1fdd12af0bd68f40445458f3869b", "apache-2.0", {{"Qwen3-4B-Q4_K_M.gguf", 2497280256, "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"}}, 2700000000}, 8, "ふだんの質問や文章づくりに", {900000000, 2500000000, 0, 0, 500000000}},
++        {{"Qwen/Qwen3-8B-GGUF", "7c41481f57cb95916b40956ab2f0b139b296d974", "apache-2.0", {{"Qwen3-8B-Q4_K_M.gguf", 5027783488, "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"}}, 5400000000}, 12, "Qwen3-4Bより正確で、そのぶん遅いモデル", {1300000000, 4700000000, 0, 0, 600000000}},
++        {{"unsloth/Qwen3-30B-A3B-GGUF", "d5b1d57bd0b504ac62ae6c725904e96ef228dc74", "apache-2.0", {{"Qwen3-30B-A3B-Q4_K_M.gguf", 18556686912, "9f1a24700a339b09c06009b729b5c809e0b64c213b8af5b711b3dbdfd0c5ba48"}}, 19500000000}, 16, "大きいのに速いモデル。足りないぶんはSSDから読みます", {1700000000, 700000000, 17700000000, 1106000000, 600000000}},
++        {kQwen4, 8, "このソフトに合わせて調整してあるモデル。少ないRAMでも速く、長い会話もできます。研究用に、質問を断りにくくしてあるので、危険な内容や誤った内容でも答えることがあります", {3300000000, 1300000000, 14300000000, 450000000, 600000000}},
++    };
++    return v;
++}
++
++bool ends_with(const std::string& s, const std::string& e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
++std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
++bool is_pack(const std::string& path) { return ends_with(lower(path), ".mkp"); }
++std::string size_text(uint64_t n) { char b[32]; std::snprintf(b, sizeof b, n < 100000000 ? "%.0fMB" : "%.1fGB", n < 100000000 ? n / 1e6 : n / 1e9); return b; }
++std::string file_name(const std::string& path) { return utf8(fs_path(path).filename()); }
++std::string key_of(const Source& s) { return s.repo + "/" + s.files.at(0).path; }
++bool made_from(const std::string& gguf, const std::string& mkp) { return packed_name(pieces(gguf)[0]) == mkp; }
++void erase(const std::string& path) { std::error_code e; fs::remove(fs_path(path), e); if (e) throw std::runtime_error("消せませんでした。ほかのソフトが使っていないか確かめてください: " + file_name(path)); }
++
++// Layers that attend to blocks of the conversation keep an index of all of it in RAM; how much that is hardly depends on the model.
++uint64_t besides(int block_layers) { return (uint64_t(400) << 20) + uint64_t(block_layers) * 262144 * (32 + 128 + 4); }
++int layer_of(const std::string& n) { return n.rfind("blk.", 0) == 0 ? std::atoi(n.c_str() + 4) : -1; }
++struct Adder {
++    std::map<int, uint64_t> layers; std::map<uint64_t, int> sizes; uint64_t outside = 0; int blocks = 0; Models::Need n;
++    void add(const std::string& name, uint64_t bytes) { const int l = layer_of(name); (l < 0 ? outside : layers[l]) += bytes; n.always += bytes; blocks += name.find(".indexer.q_proj.weight") != std::string::npos || name.find(".indexer.attn_q_b.weight") != std::string::npos; }
++    void add_experts(uint64_t each, int count, int used) { n.experts += each * count; n.used += each * used; int& c = sizes[each]; c = std::max(c, std::min(count, 96)); }
++    Models::Need sum() {  // two layers at a time and a small cache of experts are the least, see WeightStore
++        uint64_t most = 0; for (auto& [l, b] : layers) most = std::max(most, b);
++        n.besides = besides(blocks); n.least = n.besides + outside + std::min(n.always - outside, 2 * most); for (auto& [b, c] : sizes) n.least += b * c;
++        return n;
++    }
++};
++Models::Need need_of(const PackDir& d) {
++    Adder a; for (auto& [n, m] : d.mats) a.add(n, m.bytes);
++    for (auto& [n, v] : d.vecs) a.add(n, v.n * 4);
++    for (size_t l = 0; l < d.experts.size(); l++) if (d.experts[l].part[0].nc) {
++        uint64_t b = d.expert_size((int)l); if (!kernels().native_books) { uint64_t x = 0; for (auto& p : d.experts[l].part) x += qmat_bytes(expanded(p.fmt), p.rows, p.nc); b = std::max(b, x); }
++        a.add_experts(b, (int)d.i("expert_count"), (int)d.i("expert_used_count"));
++    }
++    return a.sum();
++}
++Models::Need need_of(const Gguf& g) {
++    const std::string arch = g.meta("general.architecture").s; auto I = [&](const char* k) { return g.has(arch + "." + k) ? (int)g.meta(arch + "." + k).i : 0; }; const int count = I("expert_count"), used = I("expert_used_count");
++    Adder a; std::map<int, uint64_t> experts; for (auto& [n, t] : g.tensors) {
++        if (n.rfind("per_layer_token_embd", 0) == 0 || (n == "token_embd.weight" && g.find("output.weight"))) continue;  // looked up, a row for a token
++        if (count && n.find("_exps") != std::string::npos) experts[layer_of(n)] += t.bytes(); else a.add(n, t.bytes());
++    }
++    for (auto& [l, b] : experts) a.add_experts(b / count, count, used);
++    return a.sum();
++}
++Json json_of(const Source& s) {
++    Json f = Json::array(); for (auto& x : s.files) f.a.push_back(Json::object({{"path", x.path}, {"size", (double)x.size}, {"sha256", x.sha256}}));
++    return Json::object({{"repo", s.repo}, {"commit", s.commit}, {"licence", s.licence}, {"packed", (double)s.packed}, {"files", f}});
++}
++Source source_of(const Json& j) {
++    Source s{j.str("repo"), j.str("commit"), j.str("licence"), {}, (uint64_t)j.num("packed")}; if (const Json* f = j.find("files")) for (const Json& x : f->a) s.files.push_back({x.str("path"), (uint64_t)x.num("size"), x.str("sha256")});
++    if (s.files.empty()) throw std::runtime_error("no files"); return s;
++}
++}  // namespace
++
++std::string Models::explain(const std::exception& e, const std::string& file) {
++    const std::string f = file.empty() ? "" : file_name(file) + ": ", what = e.what();
++    if (dynamic_cast<const std::bad_alloc*>(&e)) return f + "RAMが足りません。ほかのアプリを閉じて、もう一度試してください。";
++    const auto* m = dynamic_cast<const ModelError*>(&e); if (!m) return dynamic_cast<const Stopped*>(&e) ? what : f + what;
++    switch (m->kind) {
++        case ModelError::Incomplete: return f + "ファイルが途中までしかありません" + (m->need ? "(" + size_text(m->need) + "のうち" + size_text(m->free) + ")" : "") + "。もう一度ダウンロードするか、コピーし直してください。";
++        case ModelError::PartMissing: return f + "分割されたファイルの一部が足りません。すべて同じフォルダに入れてください。";
++        case ModelError::Damaged: return f + "ファイルが壊れています。もう一度ダウンロードするか、コピーし直してください。";
++        case ModelError::NotGguf: return f + "GGUF形式のファイルではないか、とても古い版です。別のファイルを選んでください。";
++        case ModelError::UnknownModel: { const size_t a = what.find(": "); std::string arch = a == std::string::npos ? "" : what.substr(a + 2, what.find_first_of(" ,", a + 2) - a - 2); return f + (arch == "clip" ? "画像を読むための部品で、これだけでは使えません。" : "この種類のモデル(" + arch + ")には、まだ対応していません。"); }
++        case ModelError::UnknownFormat: return f + "この圧縮形式には、まだ対応していません。同じモデルの Q4_K_M や Q8_0 などを選んでください。";
++        case ModelError::NoSpace: return f + "ディスクの空きが足りません。" + size_text(m->need) + "必要ですが、いまの空きは" + size_text(m->free) + "です。";
++        case ModelError::NoRam: return f + "RAMが足りません。会話のぶんのほかに" + size_text(m->need) + "必要ですが、使えるのは" + size_text(m->free) + "です。";
++        case ModelError::BadDrive: return f + "書いたとおりに読み出せませんでした。ドライブかRAMが故障しているかもしれません。";
++        case ModelError::InUse: return f + "ほかのソフトがファイルを使っています。閉じてから、もう一度試してください。";
++        case ModelError::Other: break;
++    }
++    return f + "使えませんでした(" + what + ")。";
++}
++
++Models::Models(ChatEngine& chat, const std::string& folder, const Options& given) : chat_(chat), folder_(folder), given_(given) { std::error_code e; fs::create_directories(fs_path(folder_), e); read_notes(); }
++Models::~Models() { stop_ = true; if (worker_.joinable()) worker_.join(); }
++
++// --- What is there
++void Models::inspect(Found& f) const {
++    std::error_code ec; bool recent = false, written = false;
++    for (auto& p : f.files) {
++        if (!fs::exists(fs_path(p), ec)) { f.problem = std::to_string(f.files.size()) + "個に分かれたモデルです。次のファイルも同じフォルダに入れてください: " + file_name(p); continue; }
++        f.size += fs::file_size(fs_path(p), ec); written |= being_written(p); recent |= fs::file_time_type::clock::now() - fs::last_write_time(fs_path(p), ec) < std::chrono::seconds(5);
++    }
++    if (written || (recent && !f.problem.empty())) { f.state = ARRIVING; f.problem.clear(); return; }
++    if (!f.problem.empty()) return;
++    try {
++        if (is_pack(f.path)) {
++            File file; file.open(f.path); const PackDir d = read_pack_dir(file); check_supported(d.text("architecture")); f.title = d.text("name"); f.need = need_of(d); char b[20]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)mark_of(file)); f.mark = b;
++            if (!d.ngram_file.empty()) { const fs::path t = fs_path(f.path).parent_path() / fs_path(d.ngram_file); if (!fs::exists(t)) { f.problem = "次のファイルも同じフォルダに入れてください: " + d.ngram_file; return; } f.files.push_back(utf8(t)); f.size += fs::file_size(t); }
++            f.state = READY;
++        } else {
++            const Gguf g(f.files); check_supported(g.meta("general.architecture").s); if (g.has("general.name")) f.title = g.meta("general.name").s;
++            f.need = need_of(g); f.pack = pack_need(f.files, packed_name(f.files[0])); f.state = CONVERT;
++        }
++    } catch (const std::exception& e) { if (recent) f.state = ARRIVING; else f.problem = explain(e); }
++}
++
++std::vector<Models::Found> Models::look() {
++    std::vector<std::string> gguf, packs, odd; std::error_code ec; auto end = fs::recursive_directory_iterator();
++    for (auto it = fs::recursive_directory_iterator(fs_path(folder_), fs::directory_options::skip_permission_denied, ec); !ec && it != end; it.increment(ec)) {
++        const std::string name = utf8(it->path().filename()), low = lower(name), p = utf8(it->path()); std::error_code e;
++        if (it->is_directory(e)) { if (name[0] == '.' || name == "chats" || it.depth() >= 3) it.disable_recursion_pending(); continue; }
++        if (name[0] == '.') continue;
++        if (ends_with(low, ".gguf")) gguf.push_back(p); else if (is_pack(low)) packs.push_back(p); else if (ends_with(low, ".safetensors") || ends_with(low, ".pth") || ends_with(low, ".ggml")) odd.push_back(p);
++    }
++    for (const std::string& p : {given_.path, chat_.model_path()}) if (!p.empty() && fs::exists(fs_path(p), ec) && std::none_of(packs.begin(), packs.end(), [&](auto& x) { std::error_code e; return fs::equivalent(fs_path(x), fs_path(p), e); })) packs.push_back(p);
++    std::string busy; { std::lock_guard<std::mutex> l(job_guard_); if (job_.on) busy = job_.id; }
++    std::vector<Found> r; std::set<std::string> kept;
++    auto add = [&](const std::string& path, std::vector<std::string> files) {
++        const auto rel = fs_path(path).lexically_relative(fs_path(folder_)); Found f; const bool inside = !rel.empty() && *rel.begin() != ".."; { const auto s = inside ? rel.generic_u8string() : fs_path(path).u8string(); f.id = std::string(s.begin(), s.end()); }
++        f.path = path; f.files = std::move(files); f.name = utf8(fs_path(is_pack(path) ? path : packed_name(path)).stem()); if (lower(f.name) == "model") f.name = utf8(fs::absolute(fs_path(path)).parent_path().filename());
++        std::string stamp; for (auto& p : f.files) { std::error_code e; stamp += p + '|' + std::to_string(fs::file_size(fs_path(p), e)) + '|' + std::to_string(fs::last_write_time(fs_path(p), e).time_since_epoch().count()) + '\n'; }
++        if (!is_pack(path)) { std::error_code e; const auto part = fs_path(packed_name(path) + ".part"); if (fs::exists(part, e)) stamp += std::to_string(fs::last_write_time(part, e).time_since_epoch().count()); }
++        kept.insert(path); auto& [was, known] = seen_[path]; if ((was != stamp && !(known.id == busy && !busy.empty())) || known.state == ARRIVING || known.id.empty()) { inspect(f); was = stamp; known = f; }
++        r.push_back(known);
++    };
++    for (auto& p : packs) add(p, {p});
++    const size_t ready = r.size();
++    std::set<std::string> done; for (auto& p : gguf) {
++        const auto all = pieces(p); if (!done.insert(all[0]).second) continue;
++        if (std::any_of(begun_.begin(), begun_.end(), [&](const Source& s) { return packed_name(all[0]) == utf8(fs_path(folder_) / fs_path(s.name() + ".mkp")); })) continue;  // shown as a download
++        size_t i = 0; while (i < ready && !(r[i].state == READY && (made_from(p, r[i].path) || std::find(all.begin(), all.end(), r[i].files.back()) != all.end()))) i++;
++        if (i == ready) { add(all[0], all); continue; }
++        for (auto& x : all) if (fs::exists(fs_path(x), ec) && std::find(r[i].files.begin(), r[i].files.end(), x) == r[i].files.end()) r[i].sources.push_back(x);
++    }
++    for (auto& p : odd) { Found f; f.id = f.path = p; f.name = file_name(p); f.files = {p}; f.size = fs::file_size(fs_path(p), ec); f.problem = "この形式のファイルは使えません。同じモデルのGGUF形式のものを入れてください。"; r.push_back(f); }
++    for (auto i = seen_.begin(); i != seen_.end();) i = kept.count(i->first) ? std::next(i) : seen_.erase(i);
++    std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.state != b.state ? a.state < b.state : lower(a.name) < lower(b.name); }); return r;
++}
++Models::Found& Models::find(std::vector<Found>& all, const std::string& id) const { for (auto& f : all) if (f.id == id) return f; throw std::runtime_error("このモデルは、もうフォルダにありません。"); }
++
++// --- What it takes
++uint64_t Models::budget(const Need& n) const {
++    const uint64_t total = total_ram_bytes(), usual = given_.ram ? given_.ram : std::min<uint64_t>(total * 6 / 10, uint64_t(18) << 30);
++    return n.least <= usual ? usual : !given_.ram && n.least + n.least / 50 <= total * 8 / 10 ? n.least + n.least / 50 : 0;
++}
++// What is read from RAM and what from the SSD, each at its speed. The experts in RAM are the popular ones: seldom is as much missing as is not there.
++double Models::seconds(const Need& n, uint64_t ram) const {
++    const double room = double(ram - std::min(ram, n.besides)), few = n.experts ? std::max(0.0, double(n.least) - n.besides) : 0, streamed = std::max(0.0, n.always + (n.experts ? std::min(few, room) : 0) - room);
++    const double held = n.experts ? std::min(1.0, std::max(0.0, room - n.always + streamed) / n.experts) : 1;
++    return (n.always + n.used) / pass_ + (streamed + 0.35 * (1 - held) * (1 - held) * n.used) / 2e9;
++}
++Json Models::facts(const Need& n, const std::string& key) const {
++    Json r = Json::object({{"least", (double)n.least}}); const uint64_t b = budget(n); if (!b) return r;
++    const auto s = speeds_.find(key); r.set("ram", double(std::min(b, n.besides + n.always + n.experts))); r.set("ssd", b < n.besides + n.always + n.experts); r.set("speed", s != speeds_.end() ? s->second : 1 / seconds(n, b)); r.set("measured", s != speeds_.end()); return r;
++}
++Json Models::offer(const Source& s) const {
++    Json r = Json::object({{"id", key_of(s)}, {"name", s.name()}, {"repo", s.repo}, {"licence", s.licence}, {"size", (double)s.bytes()}, {"have", (double)loaded_before(s, folder_)}, {"disk", (double)space_needed(s, folder_)}});
++    for (auto& h : hints()) if (key_of(h.s) == key_of(s)) { r.set("note", h.note); r.set("pc", h.ram); r.set("needs", facts(h.need, "")); }
++    return r;
++}
++
++Json Models::list() {
++    std::lock_guard<std::mutex> l(look_); auto all = look(); Json models = Json::array(), offers = Json::array(), begun = Json::array(), found = Json::array(); const std::string now = chat_.model_path(); std::error_code ec;
++    std::set<std::string> here; const auto& doing = chat_.activity();
++    for (auto& f : all) {
++        here.insert(f.name); const std::string key = f.id + "|" + std::to_string(f.size); const bool current = f.state == READY && !now.empty() && fs::equivalent(fs_path(f.path), fs_path(now), ec);
++        if (const double v = doing.speed; current && doing.reply >= 32 && v > 0 && std::abs(v - speeds_[key]) > v / 20) {
++            speeds_[key] = v; const Need& n = f.need; if (budget(n) >= n.besides + n.always + n.experts) pass_ = v * (n.always + n.used);
++            write_notes();
++        }
++        Json j = Json::object({{"id", f.id}, {"name", f.name}, {"title", f.title}, {"state", f.state == READY ? "ready" : f.state == CONVERT ? "convert" : f.state == ARRIVING ? "arriving" : "bad"}, {"size", (double)f.size}, {"mark", f.mark}, {"current", current}});
++        if (!f.problem.empty()) j.set("problem", f.problem);
++        if (f.state <= CONVERT) j.set("needs", facts(f.need, key));
++        if (f.state == CONVERT) for (auto& [k, v] : std::vector<std::pair<const char*, Json>>{{"packed", (double)f.pack.size}, {"disk", (double)f.pack.room}, {"lean", (double)f.pack.lean}, {"half", f.pack.goes_on}, {"only_copy", f.pack.only_copy}}) j.set(k, v);
++        if (uint64_t n = 0; !f.sources.empty()) { for (auto& p : f.sources) n += fs::file_size(fs_path(p), ec); j.set("sources", (double)n); }
++        models.a.push_back(j);
++    }
++    for (auto& h : hints()) if (!here.count(h.s.name()) && std::none_of(begun_.begin(), begun_.end(), [&](auto& s) { return key_of(s) == key_of(h.s); })) offers.a.push_back(offer(h.s));
++    for (auto& s : begun_) begun.a.push_back(offer(s));
++    for (auto& s : found_) if (!here.count(s.name())) found.a.push_back(offer(s));
++    const auto space = fs::space(fs_path(folder_), ec); Json r = Json::object({{"answering", chat_.status().str("answering")}, {"desktop", has_desktop()}, {"folder", utf8(fs::absolute(fs_path(folder_)))}, {"free", ec ? 0.0 : (double)space.available}, {"total", (double)total_ram_bytes()}, {"limit", (double)given_.ram}, {"models", models}, {"begun", begun}, {"found", found}, {"offers", offers}});
++    std::lock_guard<std::mutex> g(job_guard_); if (job_.on || !job_.trouble.empty()) r.set("job", Json::object({{"on", job_.on}, {"id", job_.id}, {"name", job_.name}, {"step", job_.step}, {"done", (double)job_.done}, {"all", (double)job_.all}, {"rate", job_.rate}, {"resting", job_.resting}, {"trouble", job_.trouble}}));
++    return r;
++}
++
++// --- What is done
++void Models::act(const Json& w) {
++    const std::string what = w.str("do"), id = w.str("id"); auto yes = [&](const char* k) { const Json* j = w.find(k); return j && j->b; };
++    if (what == "cancel") { stop_ = true; if (chat_.stay()) { std::lock_guard<std::mutex> g(job_guard_); job_.on = false; } return; }
++    if (what == "seen") { std::lock_guard<std::mutex> g(job_guard_); if (!job_.on) job_ = {}; return; }
++    if (what == "show") { open_browser(utf8(fs::absolute(fs_path(folder_)))); return; }
++    if (what == "find") { auto s = look_up(w.str("url")); std::lock_guard<std::mutex> l(look_); found_ = std::move(s); return; }
++    { std::lock_guard<std::mutex> g(job_guard_); if (job_.on) throw std::runtime_error("いまの作業が終わってから選んでください。"); }
++    std::lock_guard<std::mutex> l(look_);
++    if (what == "download" || what == "forget") {
++        std::vector<Source> known = begun_; known.insert(known.end(), found_.begin(), found_.end()); for (auto& h : hints()) known.push_back(h.s);
++        const auto s = std::find_if(known.begin(), known.end(), [&](auto& x) { return key_of(x) == id; }); if (s == known.end()) throw std::runtime_error("このモデルは一覧にありません。");
++        const Source chosen = *s; auto same = [&](const Source& x) { return key_of(x) == id; };
++        if (what == "forget") {
++            for (auto& f : chosen.files) for (const char* e : {"", ".part"}) if (const std::string p = place_of(folder_, f) + e; fs::exists(fs_path(p))) erase(p);
++            begun_.erase(std::remove_if(begun_.begin(), begun_.end(), same), begun_.end()); write_notes(); return;
++        }
++        const uint64_t need = space_needed(chosen, folder_), free = fs::space(fs_path(folder_)).available; if (free < need) throw ModelError(ModelError::NoSpace, "", need, free);
++        if (std::max(chosen.bytes(), chosen.packed) > uint64_t(4) << 30 && !takes_large_files(folder_)) throw std::runtime_error("このフォルダには、4GBより大きなファイルを置けません。NTFSなど別の形式のドライブを使ってください。");
++        if (std::none_of(begun_.begin(), begun_.end(), same)) { begun_.push_back(chosen); write_notes(); }
++        begin(id, chosen.name(), [this, chosen] { fetch(chosen); }); return;
++    }
++    auto all = look(); Found& f = find(all, id);
++    if (what == "delete") {
++        const std::string which = w.str("which"); std::error_code ec; if (which != "sources" && fs::equivalent(fs_path(f.path), fs_path(chat_.model_path()), ec)) throw std::runtime_error("いま使っているモデルは消せません。先に別のモデルに切り替えてください。");
++        if (which == "sources") for (auto& p : f.sources) erase(p);
++        else if (which == "part" && !f.pack.only_copy) erase(packed_name(f.files[0]) + ".part");
++        else if (which == "model" && !f.pack.only_copy) { for (auto& p : f.files) if (fs::exists(fs_path(p))) erase(p); if (const std::string part = packed_name(f.files[0]) + ".part"; f.state != READY && fs::exists(fs_path(part))) erase(part); }
++        else throw std::runtime_error("これは消せません。");
++        return;
++    }
++    if (what != "use") throw std::runtime_error("unknown wish");
++    if (f.state > CONVERT) throw std::runtime_error(f.problem.empty() ? "まだコピーの途中のようです。終わるまでお待ちください。" : f.problem);
++    if (!budget(f.need)) throw std::runtime_error("RAMが足りません。このモデルには少なくとも" + size_text(f.need.least) + "必要です" + (given_.ram ? "が、上限は" + size_text(given_.ram) + "に設定されています。" : "。"));
++    if (std::error_code ec; f.state == READY && fs::equivalent(fs_path(f.path), fs_path(chat_.model_path()), ec)) return;
++    if (f.state == READY) { { std::lock_guard<std::mutex> g(job_guard_); job_ = {}; job_.on = true; job_.id = f.id; job_.name = f.name; job_.step = "load"; } use(f); return; }
++    const bool lean = yes("lean") || f.pack.only_copy; const std::string out = packed_name(f.files[0]); const fs::path place = fs_path(out).parent_path(); const uint64_t free = fs::space(place.empty() ? "." : place).available, need = lean ? f.pack.lean : f.pack.room;
++    if (free < need) throw ModelError(ModelError::NoSpace, "", need, free);
++    if (f.pack.size > uint64_t(4) << 30 && !takes_large_files(utf8(place))) throw std::runtime_error("このフォルダには、4GBより大きなファイルを置けません。NTFSなど別の形式のドライブを使ってください。");
++    begin(f.id, f.name, [this, f, out, lean] { convert(f.files, out, lean); Found m = f; m.path = out; use(m); }); return;
++}
++void Models::open(const std::string& path) {
++    Found f; f.path = path; f.files = {path}; f.id = path; f.name = utf8(fs_path(path).stem()); { std::lock_guard<std::mutex> l(look_); inspect(f); }
++    { std::lock_guard<std::mutex> g(job_guard_); job_ = {}; job_.id = f.id; job_.name = f.name; if (f.state != READY && f.state != ARRIVING) { job_.trouble = f.problem; return; } job_.on = true; job_.step = "load"; }
++    use(f);
++}
++void Models::use(const Found& f) { Options o = given_; o.path = f.path; if (const uint64_t b = budget(f.need); !given_.ram && b > total_ram_bytes() * 6 / 10) o.ram = b; chat_.use(o); }
++
++void Models::begin(const std::string& id, const std::string& name, const std::function<void()>& work) {
++    if (worker_.joinable()) worker_.join();
++    stop_ = false; { std::lock_guard<std::mutex> g(job_guard_); job_ = {}; job_.on = true; job_.id = id; job_.name = name; }
++    worker_ = std::thread([this, work] {
++        std::string trouble; low_priority();
++        try { work(); return; } catch (const Cancelled&) {} catch (const std::exception& e) { trouble = explain(e); }  // done: told() ends it, once the model is loaded
++        std::lock_guard<std::mutex> g(job_guard_); job_.on = false; job_.trouble = trouble;
++    });
++}
++void Models::tell(const char* step, uint64_t done, uint64_t all, double rate) {
++    if (stop_) throw Cancelled();
++    std::lock_guard<std::mutex> g(job_guard_); job_.step = step; job_.done = done; job_.all = all; if (rate) job_.rate = rate;
++}
++// Whoever waits for an answer comes first: meanwhile the conversion rests.
++void Models::convert(const std::vector<std::string>& files, const std::string& out, bool lean) {
++    PackOptions o; o.delete_source = lean; double at = 0, rate = 0; uint64_t last = 0; tell("convert", 0, 0, 0);
++    auto rest = [&] { const bool is = chat_.activity().what != Activity::IDLE; std::lock_guard<std::mutex> g(job_guard_); return job_.resting = is; };
++    o.progress = [&](uint64_t done, uint64_t all) {
++        while (!stop_ && rest()) { std::this_thread::sleep_for(std::chrono::milliseconds(200)); at = 0; }
++        const double t = now_s(); if (!at) { at = t; last = done; } else if (t - at > 0.5) { const double r = double(done - last) / (t - at); rate = rate ? rate + (r - rate) * std::min(1.0, (t - at) / 8) : r; at = t; last = done; }
++        tell("convert", done, all, rate);
++    };
++    write_pack(files, out, o); tell("load", 0, 0, 0);
++}
++void Models::fetch(const Source& s) {
++    const char* names[] = {"load", "wait", "check", "again", "convert"}; names[Progress::Loading] = "download";
++    auto files = download(s, folder_, [&](const Progress& p) { tell(names[p.step], p.done, p.all, p.rate); });
++    { std::lock_guard<std::mutex> l(look_); begun_.erase(std::remove_if(begun_.begin(), begun_.end(), [&](auto& x) { return key_of(x) == key_of(s); }), begun_.end()); write_notes(); }
++    Found f; f.path = packed_name(files[0]); convert(files, f.path, false); { File m; m.open(f.path); const PackDir d = read_pack_dir(m); f.need = need_of(d); for (auto& p : files) if (file_name(p) != d.ngram_file) erase(p); }  // the user has only asked for the model
++    { std::lock_guard<std::mutex> g(job_guard_); job_.id = file_name(f.path); } use(f);
++}
++void Models::told(const std::string& path, std::exception_ptr trouble) {
++    std::string t; if (trouble) try { std::rethrow_exception(trouble); } catch (const std::exception& e) { t = explain(e, path); }
++    std::lock_guard<std::mutex> g(job_guard_); job_.on = false; job_.trouble = t;
++}
++
++// --- What it remembers in the folder: speeds, and downloads that are not finished
++void Models::read_notes() try {
++    std::ifstream f(fs_path(folder_) / ".modelkaizo.json", std::ios::binary); if (!f) return;
++    const Json j = Json::parse(std::string(std::istreambuf_iterator<char>(f), {})); pass_ = std::clamp(j.num("pass", pass_), 1e9, 1e12); if (const Json* s = j.find("speeds")) for (auto& [k, v] : s->o) speeds_[k] = v.n;
++    if (const Json* d = j.find("downloads")) for (const Json& x : d->a) begun_.push_back(source_of(x));
++} catch (const std::exception&) {}  // damaged: they are found out again
++void Models::write_notes() const {
++    Json s = Json::object(), d = Json::array(); for (auto& [k, v] : speeds_) s.set(k, v);
++    for (auto& x : begun_) d.a.push_back(json_of(x));
++    std::ofstream f(fs_path(folder_) / ".modelkaizo.json", std::ios::binary); f << Json::object({{"pass", pass_}, {"speeds", s}, {"downloads", d}}).dump();
++}
++}  // namespace mk
+diff --git a/engine/src/models.h b/engine/src/models.h
+new file mode 100644
+index 0000000..04aed51
+--- /dev/null
++++ b/engine/src/models.h
+@@ -0,0 +1,63 @@
++// The folder people put models into: what is in it, what each of them needs, and the work it takes until one can be used.
++#pragma once
++#include <atomic>
++#include <exception>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "chat.h"
++#include "hub.h"
++
++namespace mk {
++
++class Models {
++public:
++    // given: the options of the command line, which hold for every model that is opened from here.
++    Models(ChatEngine& chat, const std::string& folder, const Options& given);
++    ~Models();
++    Json list();                 // all there is to know, for the page
++    void act(const Json& wish);  // {"do": "use" | "cancel" | "delete" | "find" | "download" | "show" | "seen", ...}
++    void open(const std::string& path);  // like "use", for a model that need not be in the folder
++    void told(const std::string& path, std::exception_ptr trouble);  // what became of the model the chat was to open
++    static std::string explain(const std::exception& e, const std::string& file = "");  // for people who only see the page
++
++    // What a model takes, in bytes. always: read for every token. Of the experts of a mixture a token uses `used`; they stay on disk as far as RAM is short.
++    struct Need { uint64_t least = 0, always = 0, experts = 0, used = 0, besides = 0; };  // besides: for the conversation and the program itself
++
++private:
++    enum State { READY, CONVERT, ARRIVING, BAD };
++    struct Found {
++        std::string id, path, name, title, problem, mark; State state = BAD; std::vector<std::string> files, sources;  // sources: GGUF files that a ready model does not need any more
++        uint64_t size = 0; Need need; PackNeed pack{};
++    };
++    struct Job { std::string id, name, step, trouble; uint64_t done = 0, all = 0; double rate = 0; bool on = false, resting = false; };
++    struct Cancelled {};
++
++    std::vector<Found> look();
++    void inspect(Found& f) const;
++    Found& find(std::vector<Found>& all, const std::string& id) const;
++    uint64_t budget(const Need& n) const;               // RAM it would be given; 0: there is not enough
++    double seconds(const Need& n, uint64_t ram) const;  // a token takes about this long
++    Json facts(const Need& n, const std::string& key) const;
++    Json offer(const Source& s) const;
++    void use(const Found& f);
++    void begin(const std::string& id, const std::string& name, const std::function<void()>& work);
++    void convert(const std::vector<std::string>& files, const std::string& out, bool lean);
++    void fetch(const Source& s);
++    void tell(const char* step, uint64_t done, uint64_t all, double rate);  // throws once the job is to end
++    void read_notes();
++    void write_notes() const;
++
++    ChatEngine& chat_; const std::string folder_; const Options given_;
++    std::mutex look_;  // guards the next ones
++    std::map<std::string, std::pair<std::string, Found>> seen_;  // by path: how the files were, and what was found in them
++    std::map<std::string, double> speeds_; double pass_ = 25e9;  // measured: tokens per second, and with how many bytes per second a model in RAM is read
++    std::vector<Source> begun_, found_;                          // downloads that are not finished, and what the user has looked up
++    std::mutex job_guard_; Job job_; std::atomic<bool> stop_{false}; std::thread worker_;
++};
++
++}  // namespace mk
+diff --git a/engine/src/platform.cpp b/engine/src/platform.cpp
+index d4644d4..36aaab1 100644
+--- a/engine/src/platform.cpp
++++ b/engine/src/platform.cpp
+@@ -25,6 +25,9 @@
+ #include <cerrno>
+ #include <csignal>
+ #include <fcntl.h>
++#ifdef __GLIBC__
++#include <malloc.h>
++#endif
+ #include <poll.h>
+ #include <spawn.h>
+ #include <sys/file.h>
+@@ -32,6 +35,7 @@
+ #include <sys/resource.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
++#include <sys/syscall.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
+ extern char** environ;
+@@ -136,6 +140,7 @@ void* big_alloc(size_t n) {
+     return p;
+ }
+ void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
++void trim_memory() { HeapCompact(GetProcessHeap(), 0); }
+ uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
+ uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
+ uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
+@@ -241,6 +246,11 @@ void* big_alloc(size_t n) {
+     return p;
+ }
+ void big_free(void* p, size_t n) { if (n < kHuge) free(p); else munmap(p, align_up(n, kHuge)); }
++void trim_memory() {
++#ifdef __GLIBC__
++    malloc_trim(0);
++#endif
++}
+ uint64_t peak_rss_bytes() {
+     struct rusage u; getrusage(RUSAGE_SELF, &u);
+     return uint64_t(u.ru_maxrss) * 1024;
+@@ -279,16 +289,28 @@ bool read_line(std::string& line) {
+     while (!w.empty() && (w.back() == L'\n' || w.back() == L'\r')) w.pop_back();
+     line = narrow(w); return true;
+ }
++bool has_desktop() { return true; }
+ void open_browser(const std::string& url) { ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
++bool being_written(const std::string& path) {
++    const HANDLE h = CreateFileW(widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
++    CloseHandle(h); return false;
++}
++void low_priority() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST); }
+ bool claim_folder(const std::string& path) {  // held until the program ends
+     return CreateFileW(widen(path + "\\running").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr) != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION;
+ }
+ #else
+ std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv + argc}; }
+ bool read_line(std::string& line) { return next_line(line); }
++bool has_desktop() { return std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY"); }
+ void open_browser(const std::string& url) {
+-    std::string none; if (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it
++    std::string none; if (has_desktop()) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it
++}
++bool being_written(const std::string& path) {
++    const int f = ::open(path.c_str(), O_RDONLY | O_CLOEXEC); if (f < 0) return false;
++    const bool is = ::fcntl(f, F_SETLEASE, F_RDLCK) && errno == EAGAIN; ::close(f); return is;  // that lock is refused while somebody writes
+ }
++void low_priority() { ::setpriority(PRIO_PROCESS, (id_t)::syscall(SYS_gettid), 10); }
+ bool claim_folder(const std::string& path) { const int f = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); return f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; }  // held until the program ends
+ #endif
+ 
+diff --git a/engine/src/platform.h b/engine/src/platform.h
+index a4b0065..49b8238 100644
+--- a/engine/src/platform.h
++++ b/engine/src/platform.h
+@@ -11,6 +11,7 @@ namespace mk {
+ 
+ // Paths are UTF-8 everywhere in the engine.
+ inline std::filesystem::path fs_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
++inline std::string utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
+ 
+ class File {
+ public:
+@@ -76,6 +77,7 @@ struct Buffer {
+ // its programs. Returns its exit code, or -1 if it cannot be started; stops it when cancel() holds, which is asked many times a second.
+ int run_program(const std::vector<std::string>& args, const std::string& input, std::string& output, const std::function<bool()>& cancel = {});
+ 
++void trim_memory();  // gives what has been freed back to the system
+ double now_s();
+ uint64_t rss_bytes();
+ uint64_t peak_rss_bytes();
+@@ -87,6 +89,9 @@ bool on_terminal();  // whether somebody watches the standard output
+ 
+ std::vector<std::string> utf8_args(int argc, char** argv);  // also prepares the console for UTF-8
+ bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
++bool being_written(const std::string& path);  // whether a program holds this file open to write to it, as far as the system tells
++void low_priority();                          // for this thread and those it starts
++bool has_desktop();                                        // where a browser can open
+ void open_browser(const std::string& url);                  // does nothing where there is no desktop
+ bool claim_folder(const std::string& path);                 // false if another running program has claimed it
+ 
+diff --git a/engine/src/server.cpp b/engine/src/server.cpp
+index c9222bd..432d83b 100644
+--- a/engine/src/server.cpp
++++ b/engine/src/server.cpp
+@@ -61,7 +61,7 @@ bool receive(Sock s, Request& r) {
+     r.body.resize(len); return true;
+ }
+ 
+-void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
++void handle(Sock s, ChatEngine& chat, Models& models, const Monitor& monitor, int port) {
+     Request r; if (!receive(s, r)) return;
+     // Other web sites open in the same browser must not be able to talk to the engine.
+     const std::string p = std::to_string(port), host = r.head["host"], origin = r.head["origin"];
+@@ -70,10 +70,12 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
+     const bool post = r.method == "POST"; const std::string json = "application/json";
+     try {
+         if (post && r.head["content-type"].rfind(json, 0) != 0) return reply(s, 400, "text/plain", "JSON expected");
+-        if (r.method == "GET") if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : nullptr) return reply(s, 200, p == &kDocumentsJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
++        if (r.method == "GET") if (const Page* p = r.path == "/" || r.path == "/index.html" ? &kIndexHtml : r.path == "/monitor" ? &kMonitorHtml : r.path == "/documents.js" ? &kDocumentsJs : r.path == "/models.js" ? &kModelsJs : nullptr) return reply(s, 200, p == &kDocumentsJs || p == &kModelsJs ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8", std::string(reinterpret_cast<const char*>(p->text), p->size));
+         if (r.method == "GET" && r.path == "/api/load") return reply(s, 200, "application/json", monitor.json().dump());
+         if (r.method == "GET" && r.path.rfind("/api/load/", 0) == 0) return reply(s, 200, "application/json", monitor.json(std::atoll(r.path.c_str() + 10)).dump());  // only what is newer
+         if (r.method == "GET" && r.path == "/api/status") return reply(s, 200, "application/json", chat.status().dump());
++        if (r.method == "GET" && r.path == "/api/models") return reply(s, 200, "application/json", models.list().dump());
++        if (post && r.path == "/api/models") { models.act(Json::parse(r.body)); return reply(s, 200, "application/json", "{}"); }
+         if (r.method == "GET" && r.path == "/api/chats") return reply(s, 200, "application/json", chat.list().dump());
+         // Listens to the answer that is being written there. What the conversation says of it is not complete yet and is left out by the listener.
+         auto follow = [&](const std::string& id, const std::shared_ptr<Answer>& a) {
+@@ -95,11 +97,11 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
+         if (post && r.path == "/api/stop") { chat.stop(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
+         if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(q); return follow(a ? a->id : q.str("chat"), a); }
+         reply(s, 404, "text/plain", "not found");
+-    } catch (const std::exception& e) { reply(s, 400, "application/json", Json::object({{"error", e.what()}}).dump()); }
++    } catch (const std::exception& e) { reply(s, 400, "application/json", Json::object({{"error", dynamic_cast<const ModelError*>(&e) ? Models::explain(e) : e.what()}}).dump()); }
+ }
+ }  // namespace
+ 
+-void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
++void serve(ChatEngine& chat, Models& models, Monitor& monitor, int port, bool guided) {
+ #ifdef _WIN32
+     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
+     const DWORD patience = 60000;
+@@ -121,7 +123,7 @@ void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
+         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) continue;
+         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
+         ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&patience, sizeof patience);
+-        std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach();
++        std::thread([s, &chat, &models, &monitor, port] { try { handle(s, chat, models, monitor, port); } catch (...) {} close_sock(s); }).detach();
+     }
+ }
+ }  // namespace mk
+diff --git a/engine/src/server.h b/engine/src/server.h
+index 69aaee9..c588199 100644
+--- a/engine/src/server.h
++++ b/engine/src/server.h
+@@ -3,11 +3,12 @@
+ #include <string>
+ 
+ #include "chat.h"
++#include "models.h"
+ #include "system_load.h"
+ 
+ namespace mk {
+-void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided = false);  // returns only on error. guided: takes the next free port and opens the browser
++void serve(ChatEngine& chat, Models& models, Monitor& monitor, int port, bool guided = false);  // returns only on error. guided: takes the next free port and opens the browser
+ struct Page { const unsigned char* text; size_t size; };
+-extern const Page kIndexHtml, kMonitorHtml, kDocumentsJs;  // web/*, embedded at build time
++extern const Page kIndexHtml, kMonitorHtml, kDocumentsJs, kModelsJs;  // web/*, embedded at build time
+ extern const char* const kVersion;           // the commit it was built from, or empty
+ }  // namespace mk
+diff --git a/engine/src/start.cpp b/engine/src/start.cpp
+index 2929597..b95a3af 100644
+--- a/engine/src/start.cpp
++++ b/engine/src/start.cpp
+@@ -113,7 +113,7 @@ std::string choose() {
+ bool chat_at(const std::string& url) { std::string s; if (run_program({"curl", "--disable", "-s", "--noproxy", "*", "--max-time", "2", url + "/api/status"}, "", s) == -1) run_program({"wget", "-q", "--no-proxy", "-T", "2", "-t", "1", "-O", "-", url + "/api/status"}, "", s); return s.find("\"kernels\"") != std::string::npos; }
+ }  // namespace
+ 
+-std::string model_to_start(std::map<std::string, std::string>& options) {
++std::optional<std::string> model_to_start(std::map<std::string, std::string>& options) {
+     std::map<std::string, std::string> o; std::string line;
+     for (std::ifstream f(kSettings); std::getline(f, line);) {
+         while (!line.empty() && std::strchr("\r ", line.back())) line.pop_back();
+@@ -122,7 +122,7 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
+     }
+     options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
+     if (!claim_folder(".")) {
+-        for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url)) { open_browser(url); std::printf("もう動いています。ブラウザで開いてください: %s\n", url.c_str()); return ""; }
++        for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url)) { open_browser(url); std::printf("もう動いています。ブラウザで開いてください: %s\n", url.c_str()); return std::nullopt; }
+         throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
+     }
+     const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : std::min(total * 0.6, 19.3), room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
+@@ -131,12 +131,15 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
+     if (room < ram) std::printf("     空きが少なめです。ほかのアプリを閉じると速くなります。\n");
+     if (const std::string m = o["model"]; !m.empty()) { if (fs::exists(fs_path(m))) return m; std::printf("前に使ったモデルが見つかりません: %s\n", m.c_str()); }
+ 
+-    const std::string m = choose(); const auto r = fs_path(m).lexically_relative(fs::current_path()); return r.empty() || *r.begin() == ".." ? m : utf8(r);  // inside this folder as seen from here, so that all of it can be moved
++    if (has_desktop()) return "";
++    return choose();
+ }
+ 
+-void remember_model(const std::string& path) {
+-    std::string kept, line; const std::string mine = "model=" + path;
+-    for (std::ifstream f(kSettings); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line == mine) return; if (line.rfind("model=", 0) != 0) kept += line + "\n"; }
++void remember_model(const std::string& path, const std::string& folder) {
++    auto from_here = [](const std::string& p) { const auto r = fs_path(p).lexically_relative(fs::current_path()); return r.empty() || *r.begin() == ".." ? p : utf8(r); };  // what is inside this folder, so that all of it can be moved
++    std::string kept, line, was; const std::string mine = "models=" + from_here(folder) + "\nmodel=" + from_here(path);
++    for (std::ifstream f(kSettings); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line.rfind("model=", 0) && line.rfind("models=", 0)) kept += line + "\n"; else was += (was.empty() ? "" : "\n") + line; }
++    if (was == mine) return;
+     if (kept.empty()) kept = "# modelkaizoの設定です。このファイルを消すと、次に開いたときにモデルを選び直せます。\n# 使うRAMの上限(GB)を決めるときは、次の行の先頭の # を消して、数字を書き換えてください。\n#ram=5\n";
+     std::ofstream f(kSettings); f << kept << mine << "\n"; f.flush(); if (!f) std::printf("設定を保存できませんでした。次に開いたときも、同じことを聞きます。\n");
+ }
+diff --git a/engine/src/start.h b/engine/src/start.h
+index ff35a0f..e8ce39d 100644
+--- a/engine/src/start.h
++++ b/engine/src/start.h
+@@ -1,11 +1,13 @@
+ // `modelkaizo start`: everything between a double click and the open chat page, for people who do not use a command line.
+ #pragma once
+ #include <map>
++#include <optional>
+ #include <string>
+ 
+ namespace mk {
+-// Returns the model to open: the one in settings.txt in the current folder, or else it asks which one, and downloads, checks and converts
+-// it. What else that file says is added to `options`. Empty: the chat is running already and its page has been opened.
+-std::string model_to_start(std::map<std::string, std::string>& options);
+-void remember_model(const std::string& path);  // for the next start, once it has proved to work
++// Returns the model to open: the one in settings.txt in the current folder. What else that file says is added to `options`. If there is none
++// yet, the page lets the user choose, and the result is empty; without a desktop it is asked for here, downloaded, checked and converted.
++// Nothing: the chat is running already and its page has been opened.
++std::optional<std::string> model_to_start(std::map<std::string, std::string>& options);
++void remember_model(const std::string& path, const std::string& folder);  // for the next start, once it has proved to work
+ }  // namespace mk
+diff --git a/engine/src/system_load.cpp b/engine/src/system_load.cpp
+index 2c0c11a..3746bda 100644
+--- a/engine/src/system_load.cpp
++++ b/engine/src/system_load.cpp
+@@ -125,8 +125,8 @@ Load SystemLoad::measure() {
+     return l;
+ }
+ 
+-Monitor::Monitor(const Activity& a, Json facts, double budget, const std::string& folder, double every)
+-    : a_(a), facts_(std::move(facts)), budget_(budget), every_(every), run_(std::random_device{}() & 0x3fffffff), load_(folder), points_(kKeep), thread_([this] { watch(); }) {}
++Monitor::Monitor(const Activity& a, std::function<Json()> facts, const std::string& folder, double every)
++    : a_(a), facts_(std::move(facts)), every_(every), run_(std::random_device{}() & 0x3fffffff), load_(folder), points_(kKeep), thread_([this] { watch(); }) {}
+ Monitor::~Monitor() { { std::lock_guard<std::mutex> l(m_); over_ = true; } wake_.notify_all(); thread_.join(); }
+ 
+ void Monitor::watch() {
+@@ -154,11 +154,11 @@ Json Monitor::json(int64_t from) const {
+     if (n.waiting[0] >= 0) cpu.set("load", [&] { Json e = Json::array(); for (double x : n.waiting) e.a.push_back(to(x, 100)); return e; }());
+ 
+     Json ram = Json::object(); put(ram, "total", m.ram, 1); put(ram, "free", n.ram_free, 1); if (m.ram > 0 && n.ram_free >= 0) put(ram, "used", m.ram - n.ram_free, 1);
+-    put(ram, "own", n.own_ram, 1); if (budget_ > 0) put(ram, "budget", budget_, 1); put(ram, "limit", m.ram_limit, 1); put(ram, "limit_used", n.limit_used, 1);
++    put(ram, "own", n.own_ram, 1); Json x = facts_(); if (const double b = x.num("budget"); b > 0) put(ram, "budget", b, 1); put(ram, "limit", m.ram_limit, 1); put(ram, "limit_used", n.limit_used, 1);
+     Json disk = Json::object(); put(disk, "own", n.own_read, 0.001); put(disk, "all", n.all_read, 0.001); put(disk, "free", n.disk_free, 1); put(disk, "total", n.disk, 1);
+ 
+     static const char* const names[] = {"idle", "reading", "writing", "searching"}; const int what = a_.what;
+-    Json x = facts_; x.set("doing", names[what]); x.set("seconds", to(std::max(0.0, t - a_.since), 10)); if (what == Activity::READING && a_.total > 0) { x.set("done", a_.done.load()); x.set("total", a_.total.load()); }
++    x.set("doing", names[what]); x.set("seconds", to(std::max(0.0, t - a_.since), 10)); if (what == Activity::READING && a_.total > 0) { x.set("done", a_.done.load()); x.set("total", a_.total.load()); }
+     if (a_.reply > 0) x.set("reply", a_.reply.load());
+     if (a_.speed > 0) { x.set("speed", to(a_.speed, 100)); x.set("read_bytes", to(a_.read_bytes, 0.001)); x.set("wait_ms", to(a_.wait_s * 1000, 10)); }
+     if (a_.all > 0) { x.set("held", a_.held.load()); x.set("all", a_.all.load()); }
+diff --git a/engine/src/system_load.h b/engine/src/system_load.h
+index 3bbb1a4..cbe8114 100644
+--- a/engine/src/system_load.h
++++ b/engine/src/system_load.h
+@@ -2,6 +2,7 @@
+ // nothing here ever waits for the thread that answers, or makes it wait.
+ #pragma once
+ #include <condition_variable>
++#include <functional>
+ #include <memory>
+ #include <mutex>
+ #include <string>
+@@ -49,8 +50,8 @@ private:
+ class Monitor {
+ public:
+     static constexpr int kKeep = 600;  // measurements
+-    // facts: goes into every answer as "model". budget: bytes of RAM the program may use.
+-    Monitor(const Activity& a, Json facts, double budget, const std::string& folder, double every = 1);
++    // facts: asked for with every answer, which contains them as "model"; "budget" among them: bytes of RAM the program may use.
++    Monitor(const Activity& a, std::function<Json()> facts, const std::string& folder, double every = 1);
+     ~Monitor();
+     // The latest measurement and the history from the measurement `from` on.
+     Json json(int64_t from = 0) const;
+@@ -58,7 +59,7 @@ public:
+ private:
+     struct Point { float cpu, own_cpu, ram, own_ram, read, speed; int what; };
+     void watch();
+-    const Activity& a_; const Json facts_; const double budget_, every_, started_ = now_s(); const int64_t run_;
++    const Activity& a_; const std::function<Json()> facts_; const double every_, started_ = now_s(); const int64_t run_;
+     SystemLoad load_;
+     mutable std::mutex m_; std::condition_variable wake_; bool over_ = false;
+     Load now_; std::vector<Point> points_; int64_t count_ = 0;  // point i is at i % kKeep
+diff --git a/engine/src/weight_store.cpp b/engine/src/weight_store.cpp
+index 9cd093c..19740c7 100644
+--- a/engine/src/weight_store.cpp
++++ b/engine/src/weight_store.cpp
+@@ -1,4 +1,5 @@
+ #include "weight_store.h"
++#include "gguf.h"
+ #include "kernels.h"
+ 
+ #include <algorithm>
+@@ -21,6 +22,11 @@ WeightStore::WeightStore(const std::string& path, bool native_books, int io_thre
+     if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
+     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
+ }
++uint64_t mark_of(const File& f) {
++    uint64_t h = 1469598103934665603ull ^ f.size(), page[kPage / 8];  // a look at 64 places will do
++    for (uint64_t i = 0; i < 64; i++) { f.read_at(page, kPage, f.size() / kPage * i / 64 * kPage); for (uint64_t x : page) h = (h ^ x) * 1099511628211ull; }
++    return h;
++}
+ WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
+ 
+ static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
+@@ -45,7 +51,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend) {
+             if (range[l].large) { stream_.push_back({l, range[l].from, range[l].to - range[l].from, (int)stream_.size() % kPlaces}); slot = std::max(slot, stream_.back().bytes); }
+         }
+         need += slot * kPlaces; if (need <= most) { all = need; break; }
+-        if (count == main) throw std::runtime_error("the RAM budget is too small: this model needs at least " + std::to_string((ram + need - most) / 1000000) + " MB for its weights besides the conversation");
++        if (count == main) throw ModelError(ModelError::NoRam, "the RAM budget is too small: this model needs at least " + std::to_string((ram + need - most) / 1000000) + " MB for its weights besides the conversation", ram + need - most, ram);
+     }
+     std::vector<char> streamed(main); for (auto& s : stream_) streamed[s.layer] = 1;
+     hold_.reset(all + kPage); resident_bytes_ = all; uint8_t* p = hold_.p; for (auto& x : place_) if (slot) { x.p = p; p += slot; }
+@@ -107,7 +113,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
+     }
+     // What is left after the least is shared in proportion to the bytes each size stands for.
+     uint64_t least = 0; double weight = 0; for (size_t i = 0; i < pools_.size(); i++) { pools_[i].count = pools_[i].least = need[i]; least += pools_[i].bytes * pools_[i].count; weight += double(pools_[i].bytes) * users[i]; }
+-    if (ram < least) throw std::runtime_error("the RAM budget is too small: it must leave at least " + std::to_string(least / 1000000) + " MB for experts");
++    if (ram < least) throw ModelError(ModelError::NoRam, "the RAM budget is too small: it must leave at least " + std::to_string(least / 1000000) + " MB for experts", least, ram);
+     uint64_t left = ram - least, total = 0; nslots_ = 0;
+     for (size_t i = 0; i < pools_.size(); i++) {
+         auto& p = pools_[i]; p.count = (int)std::min<uint64_t>(p.count + uint64_t(left * (p.bytes * users[i] / weight)) / p.bytes, uint64_t(users[i]) * per_layer_);
+diff --git a/engine/src/weight_store.h b/engine/src/weight_store.h
+index e6bd904..66ee82f 100644
+--- a/engine/src/weight_store.h
++++ b/engine/src/weight_store.h
+@@ -10,6 +10,7 @@
+ namespace mk {
+ 
+ struct Expert { QMat gate, up, down; };
++uint64_t mark_of(const File& weights);  // tells a model from others, even if their files are of the same size
+ 
+ class WeightStore {
+ public:
+@@ -46,6 +47,7 @@ public:
+     void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
+     AsyncReader& io() { return io_; }
+     const File& file() const { return buffered_; }
++    uint64_t mark() const { return mark_of(buffered_); }
+     const File& ngram_file() const { return ngram_; }
+ 
+     int slots() const { return (int)nslots_; }
+diff --git a/engine/tests/models/run.py b/engine/tests/models/run.py
+new file mode 100644
+index 0000000..923c2c4
+--- /dev/null
++++ b/engine/tests/models/run.py
+@@ -0,0 +1,100 @@
++# Models that come and go while the program runs: run.py PROGRAM
++# Puts tiny models and broken files into the folder, converts, switches to and fro, downloads from a small web server that plays the
++# model hub, and looks at what the page is told and at what a switch leaves behind.
++import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
++import numpy as np, gguf
++program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); bad = 0; files = {}
++with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]  # a free one
++
++class Hub(http.server.BaseHTTPRequestHandler):
++    def log_message(self, *a): pass
++    def do_GET(self):
++        path = urllib.parse.unquote(self.path.split('?')[0]); start = int((self.headers.get('Range') or 'bytes=0-').split('=')[1].split('-')[0])
++        if path == '/api/models/some/tiny/revision/main': body = json.dumps({'sha': 'c0ffee', 'gated': False, 'cardData': {'license': 'mit'}, 'gguf': {'architecture': 'llama'}, 'siblings': [{'rfilename': n, 'size': len(b), 'lfs': {'sha256': hashlib.sha256(b).hexdigest()}} for n, b in files.items()]}).encode()
++        else: body = files.get(path[len('/some/tiny/resolve/c0ffee/'):])
++        self.send_response(404 if body is None else 206 if start else 200); body = (body or b'')[start:]
++        if start: self.send_header('Content-Range', f'bytes {start}-{start + len(body) - 1}/{start + len(body)}')
++        self.send_header('Content-Length', len(body)); self.end_headers(); self.wfile.write(body)
++
++def check(what, ok, text=''):
++    global bad; bad += not ok; print(f'{what:78} {"ok" if ok else "FAILED"}' + ('' if ok else f'\n{text}'), flush=True)
++def call(path, q=None):
++    try: return json.loads(urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', None if q is None else json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read())
++    except urllib.error.HTTPError as e: return json.loads(e.read())
++def do(what, **q): return call('models', {'do': what, **q}).get('error', '')
++def found(name): return next((m for m in call('models')['models'] if m['name'] == name), {})
++def ask(chat, text, n=20, **q):
++    r = urllib.request.Request(f'http://127.0.0.1:{port}/api/send', json.dumps({'chat': chat, 'new': True, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}, **q}).encode(), {'Content-Type': 'application/json'})
++    try: return [json.loads(l[6:]) for l in urllib.request.urlopen(r, timeout=120) if l.startswith(b'data: ')]
++    except urllib.error.HTTPError as e: return [json.loads(e.read())]
++def settled():  # until nothing is being done any more
++    for _ in range(1200):
++        m = call('models')
++        if not m.get('job', {}).get('on') and not call('status')['preparing']: return m
++        time.sleep(0.05)
++    raise RuntimeError(f'it never ends: {m.get("job")}')
++def use(name, **q): return do('use', id=found(name).get('id', '?'), **q) or settled().get('job', {}).get('trouble', '')
++def start(*a, folder='.', **env):
++    log = open(os.path.join(d, 'log'), 'a'); p = subprocess.Popen([program, *a, '--port', str(port), '--ram', '1', '--ctx', '1024', '--search', 'off'], cwd=folder, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env={**os.environ, **env})
++    for _ in range(200):
++        try: call('status'); return p
++        except OSError: time.sleep(0.05)
++        if p.poll() is not None: break
++    raise RuntimeError(open(log.name).read())
++def held(p):  # threads, open files, MB
++    if not os.path.isdir('/proc'): return 0, 0, 0
++    s = open(f'/proc/{p.pid}/status').read(); return int(s.split('Threads:')[1].split()[0]), len(os.listdir(f'/proc/{p.pid}/fd')), int(s.split('VmRSS:')[1].split()[0]) // 1024
++def old(path): os.utime(path, (time.time() - 60,) * 2); return path  # not in the middle of being copied
++
++web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); threading.Thread(target=web.serve_forever, daemon=True).start()
++os.environ.update(HF_ENDPOINT=f'http://127.0.0.1:{web.server_port}', NO_PROXY='127.0.0.1', no_proxy='127.0.0.1'); os.environ.pop('DISPLAY', None); os.environ.pop('WAYLAND_DISPLAY', None)
++with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
++    made = {a: os.path.join(d, a + '.gguf') for a in ('llama', 'qwen3', 'glm5-next')}; [subprocess.run([sys.executable, tiny, a, f], check=True) for a, f in made.items()]
++    whole = open(made['llama'], 'rb').read(); folder = os.path.join(d, 'モデル'); at = lambda *n: os.path.join(folder, *n)
++    p = start('serve', '--models', folder, '--dir', os.path.join(d, 'chats'))
++    try:
++        m = call('models'); check('begins without a model and suggests some', call('status')['model'] == '' and not m['models'] and len(m['offers']) > 3 and all(o['size'] > 1e9 and o['disk'] > o['size'] for o in m['offers']), m)
++        e = ask('1-1', 'hello')[-1]; check('a question has to wait for the choice of a model', 'モデルを選んで' in e.get('error', ''), e)
++
++        open(at('a.gguf'), 'wb').write(whole[:len(whole) // 2]); check('notices a file while it is being copied', found('a').get('state') == 'arriving', found('a')); shutil.copy(made['llama'], at('a.gguf'))
++        os.mkdir(at('下')); shutil.copy(made['qwen3'], at('下', 'b.gguf')); a, b = found('a'), found('b'); check('and offers it afterwards, in subfolders too', a['state'] == b['state'] == 'convert' and b['id'] == '下/b.gguf' and a['needs']['ram'] > 0 and a['disk'] > 0, (a, b))
++        w = gguf.GGUFWriter(at('other.gguf'), 'gpt2'); w.add_tensor('x.weight', np.ones((16, 64), np.float32)); w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
++        broken = {'cut.gguf': whole[:len(whole) * 2 // 3], 'headless.gguf': whole[:3000], 'noise.gguf': b'<html>' * 999, 'two-00001-of-00002.gguf': whole, 'x.safetensors': b'x', 'cut.mkp': b'x' * 9999}
++        for n, b in broken.items(): open(at(n), 'wb').write(b)
++        for n in [*broken, 'other.gguf']: old(at(n))
++        said = {m['name']: m['problem'] for m in call('models')['models'] if m['state'] == 'bad'}; want = {'other': 'gpt2', 'headless': '途中まで', 'noise': 'GGUF形式', 'two': 'two-00002-of-00002.gguf', 'x.safetensors': 'この形式'}
++        check('says what is wrong with others', all(v in said.get(k, '') for k, v in want.items()) and 'cut' in said, said)
++        check('and refuses them, and paths that lead elsewhere', all([use('other'), use('noise'), do('use', id='../llama.gguf'), do('delete', id='../llama.gguf', which='model'), do('delete', id=made['llama'], which='model')]) and os.path.exists(made['llama']), '')
++        for n in [*broken, 'other.gguf']: os.remove(at(n))
++
++        t = use('a'); s = call('status'); check('converts and opens one', not t and s['model'] and found('a')['current'] and os.path.exists(at('a.mkp')) and not os.path.exists(at('a.mkp.part')), (t, s))
++        one = ask('1-1', 'one two three'); m1 = call('chats/1-1'); check('answers, and keeps by which model', one[-1]['type'] == 'done' and m1['messages'][1]['model'] == s['model'] and m1['model']['mark'] == s['mark'] == found('a')['mark'], m1)
++        t = use('b'); s2 = call('status'); two = ask('1-1', 'four'); check('another one goes on with a conversation from its text', not t and s2['mark'] != s['mark'] and two[-1]['type'] == 'done' and two[-1]['read_tokens'] > one[-1]['read_tokens'] + 10 and call('chats/1-1')['model']['mark'] == s2['mark'], (t, two[-1]))
++        three = ask('1-1', 'five'); check('and then keeps it in mind', three[-1]['read_tokens'] < two[-1]['read_tokens'], (two[-1], three[-1]))
++        use('a'); again = ask('1-2', 'one two three'); check('the first one answers as before', ''.join(x.get('delta', '') for x in again) == ''.join(x.get('delta', '') for x in one), again[-1])
++
++        heard = []; t = threading.Thread(target=lambda: heard.append(ask('1-3', 'six', 3000))); t.start(); time.sleep(0.3); do('use', id=found('b')['id']); j = call('models')['job']; u = threading.Thread(target=lambda: heard.append(ask('1-4', 'seven'))); u.start(); t.join(); u.join(); settled()
++        check('finishes an answer before it switches; the next question waits', j['on'] and heard[0][-1]['type'] == 'done' and not heard[0][-1].get('stopped') and heard[1][-1]['type'] == 'done' and call('chats/1-4')['model']['mark'] == s2['mark'] and call('chats/1-3')['model']['mark'] == s['mark'], (j, heard[0][-1], heard[1][-1]))
++        t = threading.Thread(target=lambda: ask('1-3', 'eight', 3000)); t.start(); time.sleep(0.3); do('use', id=found('a')['id']); do('cancel'); check('or stays, if the user changes their mind in time', not call('models').get('job') and found('b')['current'], call('models').get('job')); t.join()
++
++        seen = []
++        for i in range(20): t = use('ab'[i % 2]); e = ask('1-5', f'w{i}', 5); seen.append(held(p)); bad += bool(t) or e[-1]['type'] != 'done'
++        check(f'20 switches leave nothing behind {seen[1]} {seen[-1]}', seen[-1][0] == seen[1][0] and seen[-1][1] == seen[1][1] and seen[-1][2] < seen[1][2] * 1.1 + 5, seen)
++
++        b = found('b'); check('the model in use cannot be deleted', b['current'] and do('delete', id=b['id'], which='model') and os.path.exists(at('下', 'b.mkp')), b)
++        check('its GGUF can, and another model', b['sources'] == os.path.getsize(made['qwen3']) and not do('delete', id=b['id'], which='sources') and not os.path.exists(at('下', 'b.gguf')) and not do('delete', id='a.gguf' if found('a')['state'] == 'convert' else 'a.mkp', which='model') and not os.path.exists(at('a.mkp')) and found('b')['current'], found('b'))
++
++        files['Q8/tiny model.gguf'] = open(made['glm5-next'], 'rb').read(); t = do('find', url=os.environ['HF_ENDPOINT'] + '/some/tiny'); o = call('models')['found']; check('looks up a page of the hub', not t and len(o) == 1 and o[0]['licence'] == 'mit' and o[0]['size'] == len(files['Q8/tiny model.gguf']), (t, o))
++        t = do('download', id=o[0]['id']); m = settled(); check('downloads, converts and opens what it offers', not t and not m.get('job') and found('tiny model').get('current') and not os.path.exists(at('tiny model.gguf')) and not m['begun'], (t, m.get('job'), sorted(os.listdir(folder))))
++        check('nothing that is not on the list can be downloaded', do('download', id='some/other/x.gguf') and do('find', url='https://example.com/a/b'), '')
++        mark = call('status')['mark']; shutil.copy(at('tiny model.mkp'), at('c.mkp')); f = open(at('c.mkp'), 'r+b'); f.truncate(os.path.getsize(at('c.mkp')) - 5000); f.close(); old(at('c.mkp')); c = found('c'); check('a model file that is cut off is found out', c['state'] == 'bad' and c['problem'] and use('c') and call('status')['mark'] == mark, c)
++    finally: p.kill(); p.wait()
++
++    home = os.path.join(d, 'home'); os.mkdir(home); p = start('start', folder=home, DISPLAY=':none')
++    try: shutil.copy(made['llama'], os.path.join(home, 'models', 'a.gguf')); old(os.path.join(home, 'models', 'a.gguf')); first = call('status')['model']; t = use('a'); check('`start` opens the page before there is a model', first == '' and not t and call('status')['model'], t)
++    finally: p.kill(); p.wait()
++    p = start('start', folder=home, DISPLAY=':none')
++    try: settled(); text = open(os.path.join(home, 'settings.txt'), encoding='utf-8').read(); check('and takes the same one the next time', call('status')['model'] and 'models=models\n' in text and 'model=models' in text.replace('models=models', ''), text)
++    finally: p.kill(); p.wait()
++    if bad: print(open(os.path.join(d, 'log')).read()[-3000:])
++sys.exit(bad != 0)
+diff --git a/engine/tests/test_system_load.cpp b/engine/tests/test_system_load.cpp
+index 5af8b19..3e396ab 100644
+--- a/engine/tests/test_system_load.cpp
++++ b/engine/tests/test_system_load.cpp
+@@ -27,7 +27,7 @@ int main() {
+     check(l.own_ram > 2.9e8 && l.own_ram < m.ram, "own memory", l.own_ram / 1e9); check(l.ram_free > 0 && l.ram_free < m.ram, "free memory", l.ram_free / 1e9); check(l.disk_free > 0 && l.disk_free <= l.disk, "free space", l.disk_free / 1e9);
+ 
+     {   // The monitor: history, rates, and an answer that only holds what is new.
+-        Activity a; Monitor w(a, Json::object({{"name", "x"}}), 5e9, folder, 0.05); a.now(Activity::WRITING); for (int i = 0; i < 20; i++) { a.written += 10; nap(50); }
++        Activity a; Monitor w(a, [] { return Json::object({{"name", "x"}, {"budget", 5e9}}); }, folder, 0.05); a.now(Activity::WRITING); for (int i = 0; i < 20; i++) { a.written += 10; nap(50); }
+         const Json j = w.json(); const Json &h = *j.find("history"), &c = *j.find("cpu"); const int64_t next = (int64_t)h.num("next"); double tokens = 0; for (const Json& x : h.find("speed")->a) tokens += x.n;
+         check(next >= 5 && h.num("from") == 0 && h.find("cpu")->a.size() == size_t(next) && h.find("doing")->a.back().n == int(Activity::WRITING), "history", (double)next); check(tokens / double(next) > 60 && tokens / double(next) < 400, "tokens per second", tokens / double(next));
+         check(j.find("model")->str("doing") == "writing" && j.find("ram")->num("budget") == 5e9 && c.find("each"), "what is going on", j.find("model")->num("seconds"));
+diff --git a/tools/share/agent.mjs b/tools/share/agent.mjs
+index b282044..1e3479b 100644
+--- a/tools/share/agent.mjs
++++ b/tools/share/agent.mjs
+@@ -1,8 +1,10 @@
+ // Runs next to `modelkaizo serve` and connects it with worker.js. Only what the chat page needs is passed on.
+ // SHARE_URL: the worker's address. SHARE_AGENT_KEY: its AGENT_KEY. PORT: where the chat server listens (8080).
++// SHARE_MODELS=1: whoever has the key may also choose, download, convert and delete models. Otherwise that takes this computer.
+ const url = process.env.SHARE_URL, key = process.env.SHARE_AGENT_KEY, local = `http://127.0.0.1:${process.env.PORT || 8080}`;
+ if (!url || !key) throw Error("SHARE_URL and SHARE_AGENT_KEY are needed");
+-const allowed = r => r.method == "GET" ? /^\/(index\.html|monitor|documents\.js|api\/(status|rules)|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live|\/files\/[0-9-]{1,40})?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/(chats|files)\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop|files|rules|find|chats\/[0-9a-z-]{1,40})$/.test(r.path);
++const models = r => process.env.SHARE_MODELS == "1" && (r.path == "/api/models" || r.method == "GET" && r.path == "/models.js");
++const allowed = r => models(r) || (r.method == "GET" ? /^\/(index\.html|monitor|documents\.js|api\/(status|rules)|api\/load(\/\d{1,12})?|api\/chats(\/[0-9a-z-]{1,40}(\/live|\/files\/[0-9-]{1,40})?)?)?$/.test(r.path) : r.method == "DELETE" ? /^\/api\/(chats|files)\/[0-9a-z-]{1,40}$/.test(r.path) : r.method == "POST" && /^\/api\/(send|stop|files|rules|find|chats\/[0-9a-z-]{1,40})$/.test(r.path));
+ const pause = ms => new Promise(ok => setTimeout(ok, ms)), running = new Map();
+ let out = [], sending = false;
+ 
+diff --git a/web/index.html b/web/index.html
+index 1f5f7ac..0660d4d 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -166,7 +166,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
+       <div class="write"><button id="add" type="button" aria-label="ファイルを添付" title="ファイルを添付"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.500l-8.300 8.300a5.300 5.300 0 0 1-7.500-7.500l8.600-8.600a3.500 3.500 0 0 1 5 5l-8.500 8.500a1.800 1.800 0 0 1-2.500-2.500l7.700-7.700" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/></svg></button><input id="pick" type="file" multiple hidden><textarea id="text" rows="1" placeholder="質問や頼みごとを入力" aria-label="質問や頼みごと" enterkeyhint="enter"></textarea><button id="go">送信</button></div>
+       <div class="row">
+         <label id="webon" class="switch" hidden><input id="web" type="checkbox" role="switch" checked>ネット検索</label>
+-        <select id="effort" aria-label="考える深さ"><option value="off">考えない</option><option value="low">軽く考える</option><option value="high">ふつうに考える</option><option value="xhigh">深く考える</option></select>
++        <select id="effort" aria-label="考える深さ"></select>
+         <button id="set" type="button" aria-expanded="false" aria-controls="panel">設定</button>
+       </div>
+     </div>
+@@ -181,7 +181,7 @@ const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElemen
+ let chat="",busy=false,capacity=0,chats=[];
+ 
+ // --- Settings
+-for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
++for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}thinking("levels");
+ $("web").checked=store.get("web")!="off";$("web").onchange=()=>store.set("web",$("web").checked?"on":"off");
+ const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
+ function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
+@@ -237,7 +237,7 @@ function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("de
+  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
+   think(x){d.hidden=false;t.append(x)},anew(){t.textContent=""},body:b,foot:f,
+   finish(last){if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>m.text,"コピー"));c.title="返事の全文をコピー";f.append(c)}
+-   if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
++   if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.model&&info.model&&m.model!=info.model)f.append(el("span","",m.model));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"))}};
+  d.append(ds,t);e.append(r,k,d,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
+ const example=[["文章","納期が3日遅れることをお詫びする、取引先へのメールを書いて"],["コード","フォルダの写真を撮影日ごとに分けるPythonのプログラムを書いて"],["調べもの","日経平均の直近の終値と、動いた理由を調べて"],["説明","円安になると家計はどう変わる？ 中学生にもわかるように教えて"]];
+ function hello(){const h=el("section");h.id="hello";const u=el("ul");for(const[k,q]of example){const l=el("li"),b=button("",()=>{$("text").value=q;grow();$("text").focus()});b.append(el("span","",k),q);l.append(b);u.append(l)}
+@@ -245,7 +245,7 @@ function hello(){const h=el("section");h.id="hello";const u=el("ul");for(const[k
+ // Long conversations: only the newest messages are put into the page at first, older ones when the reader gets there.
+ const STEP=30;let msgs=[],first=0;
+ const view=i=>{const m=msgs[i];if(m.role=="user")return question(m);const v=answer(m);v.finish(i==msgs.length-1);return v.e};
+-function show(all,live){const box=$("msgs");msgs=all;pages={};for(const m of msgs)know(m.sources);first=Math.max(0,msgs.length-STEP);if(!msgs.length)return box.replaceChildren(hello()),log.scrollTop=0;
++function show(all,live){const box=$("msgs");msgs=all;pages={};for(const m of msgs)know(m.sources);first=Math.max(0,msgs.length-STEP);if(!msgs.length)return box.replaceChildren(shelf?.hello()||hello()),log.scrollTop=0;
+  const f=document.createDocumentFragment();for(let i=first;i<msgs.length;i++)f.append(view(i));box.replaceChildren(f);more();if(msgs.at(-1).role=="user"&&!live)box.append(trouble("この質問には、まだ返事がありません。","返事を書いてもらう",()=>send("",true)));toEnd()}
+ function more(){$("older")?.remove();if(first>0){const b=button(`前の発言を表示(あと${count(first)}件)`,older);b.id="older";$("msgs").prepend(b)}}
+ function older(){if(first<=0)return;const h=log.scrollHeight,t=log.scrollTop,from=Math.max(0,first-STEP),f=document.createDocumentFragment();$("older")?.remove();for(let i=from;i<first;i++)f.append(view(i));first=from;$("msgs").prepend(f);more();log.scrollTop=was=t+log.scrollHeight-h}
+@@ -291,7 +291,7 @@ async function drop(c){if(!confirm(`「${c.title||"無題"}」を削除します
+ let turn=0,opening=false;async function openChat(id,quiet){const mine=++turn;let c={messages:[]};opening=true;
+  while(id)try{c=await get("/api/chats/"+id);break}catch(e){if(mine!=turn)return;if(e.status&&!away(e)){c=null;break}leave();$("msgs").replaceChildren(el("p","wait","モデルにつながるのを待っています"));await pause(2000);if(mine!=turn)return}
+  if(mine!=turn)return;opening=false;leave();const m=c?.messages||[];chat=c?id:"";if(kept&&kept.chat!=chat)unwrite();if(!c?.live)awaited.delete(chat);if(c?.live)while(m.length&&m.at(-1).role!="user")m.pop();  // that part comes with the answer itself
+- show(m,c?.live);if(!c&&!quiet)$("msgs").prepend(trouble("この会話は見つかりませんでした。"));ready.delete(chat);remember();
++ show(m,c?.live);shelf?.opened(c);if(!c&&!quiet)$("msgs").prepend(trouble("この会話は見つかりませんでした。"));ready.delete(chat);remember();
+  history.replaceState(null,"",chat?"#"+chat:location.pathname);nav(false);draw();if(!touch.matches&&document.activeElement!=$("find"))$("text").focus();if(c?.live)listen()}
+ $("find").oninput=search;$("new").onclick=$("new2").onclick=()=>openChat("");
+ function nav(on){if(on==document.body.classList.contains("nav"))return;document.body.classList.toggle("nav",on);$("main").inert=on;$("menu").setAttribute("aria-expanded",on);on?$("new").focus():$("menu").focus()}
+@@ -299,18 +299,21 @@ $("menu").onclick=()=>nav(true);$("shade").onclick=()=>nav(false);matchMedia("(m
+ 
+ // --- The machine
+ // Models differ in whether they can think first, and in how finely that can be set.
+-function thinking(k){const e=$("effort"),v=e.value;e.hidden=$("effortwhy").hidden=k=="none";if(k=="switch"){e.replaceChildren(new Option("考えない","off"),new Option("考えてから答える","high"));e.value=v=="off"?"off":"high"}}
++const depths={levels:[["考えない","off"],["軽く考える","low"],["ふつうに考える","high"],["深く考える","xhigh"]],switch:[["考えない","off"],["考えてから答える","high"]]};
++function thinking(k){const e=$("effort"),v=store.get("effort")||"off",d=depths[k];e.hidden=$("effortwhy").hidden=!d;if(!d||e.name==k)return;e.name=k;e.replaceChildren(...d.map(x=>new Option(...x)));e.value=d.some(x=>x[1]==v)?v:"high"}
+ const gb=b=>(b/1e9).toFixed(1)+"GB",man=n=>n>=1e4?(n/1e4).toFixed(n%1e4?1:0)+"万":count(n),info={};
+-function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;
++function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.temperature!=null&&!store.get("temp")){$("temp").value=s.temperature;temper()}if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;
+  const m=$("machine"),t=el("div","top"),a=el("a","btn","負荷"),d=el("dl"),row=(k,v)=>d.append(el("dt","",k),el("dd","num",v));a.href="/monitor";a.target="monitor";a.title="CPU・メモリ・SSDの使われ方を見る";t.append(el("b","",info.model||""),a);
+  if(info.ram)row("メモリ",gb(info.ram));if(info.speed)row("速さ",`毎秒${info.speed.toFixed(1)}トークン`);
+  if(info.used!=null){row("会話",`${man(info.used)} / ${man(capacity)}トークン`);const g=el("span","gauge"),i=el("i");g.setAttribute("aria-hidden","true");i.style.width=Math.min(100,100*info.used/capacity)+"%";g.append(i);d.append(g);if(info.total>info.used)row("これまでの合計",`${man(info.total)}トークン`)}
+- m.replaceChildren(t,d);if(info.version)m.append(el("small","","版 "+info.version));if(info.lost)m.append(el("p","","モデルにつながりません。つなぎ直しています。"))}
++ m.replaceChildren(t,d);if(info.version)m.append(el("small","","版 "+info.version));if(info.lost)m.append(el("p","","モデルにつながりません。つなぎ直しています。"));shelf?.machine(m)}
++// Choosing and adding models, where the server lets the page do that.
++let shelf=null;import("/models.js").then(m=>shelf=m.start({$,el,button,post,get,problem,info,watch,fresh:()=>{if(!msgs.length)show([])}}),()=>{});
+ const hint=x=>$("hint").textContent=x||(touch.matches?"":"Enterで送信、Shift+Enterで改行。")+"答えには間違いもあります。";
+ // Which conversations are being answered. Those that were and are not any more have an answer that waits to be read.
+ let writes={answering:"",waiting:[]},timer=0;const ids=k=>new Set((store.get(k)||"").split(" ").filter(Boolean)),awaited=ids("awaited"),ready=ids("ready"),remember=()=>{store.set("awaited",[...awaited].join(" "));store.set("ready",[...ready].join(" "))};
+ async function watch(){clearTimeout(timer);const mine=turn,was=busy;let next=4000;
+- try{const s=await get("/api/status"),on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(!busy||info.lost)machine(s);writes={answering:s.answering,waiting:s.waiting};next=on.size||s.preparing?3000:20000;
++ try{const s=await get("/api/status"),on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(!busy||info.lost||s.mark!=info.mark)machine(s);writes={answering:s.answering,waiting:s.waiting};next=on.size||s.preparing?3000:20000;
+   for(const id of awaited)if(!on.has(id)){awaited.delete(id);if(id!=chat){ready.add(id);const c=chats.find(c=>c.id==id);if(c)$("say").textContent=`「${c.title}」の返事ができました`}}for(const id of on){awaited.add(id);ready.delete(id)}remember();
+   hint(s.preparing?"モデルの準備中です。送ると、そのあとに答えます。":on.size&&!on.has(chat)?"別の会話の返事を作成中です。送ると、そのあとに答えます。":"");if(before!=JSON.stringify(writes))list();
+   if(on.has(chat)&&!busy&&!was&&!opening&&mine==turn)openChat(chat)  // asked in another window
+diff --git a/web/models.js b/web/models.js
+new file mode 100644
+index 0000000..26c5d9a
+--- /dev/null
++++ b/web/models.js
+@@ -0,0 +1,119 @@
++// The models in the folder: choosing one, making it usable, and getting others. Loaded by index.html, but only where the server lets the page do that.
++// start({$, el, button, post, get, problem, info, watch, fresh}) takes helpers and state of the page. The page calls what it returns:
++// machine(section) after drawing the state of the model, hello() for an empty conversation (null: a model is there), opened(conversation).
++const style = `
++#models{width:min(760px,calc(100vw - 24px));max-height:min(860px,calc(100dvh - 24px));padding:0;border:1px solid var(--soft);border-radius:12px;background:var(--bg);color:var(--ink);box-shadow:0 8px 28px #0003;overscroll-behavior:contain}
++#models::backdrop{background:#0007}#models>div{padding:16px 20px 22px}
++.shelf header{display:flex;justify-content:space-between;align-items:center;gap:10px}.shelf h2{font-size:18px;margin:0}.shelf h3{font-size:14px;margin:24px 0 4px;color:var(--soft);font-weight:600}.shelf p{margin:4px 0;font-size:14px;line-height:1.7}.shelf .soft{color:var(--soft)}
++.shelf ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.shelf li{border-bottom:1px solid var(--line);padding:11px 2px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:start}
++.shelf li>div{min-width:0;overflow-wrap:anywhere}.shelf li b{font-size:15px;line-height:1.5;display:block}.shelf li p{font-size:13.5px;margin:1px 0 0}.shelf li .tag{color:var(--key);font-weight:600;font-size:13px;white-space:nowrap;margin-left:10px}
++.shelf .do{display:flex;flex-direction:column;gap:6px;align-items:stretch}.shelf .do button{font-size:14px}.shelf .main{background:var(--key);color:var(--key-ink);border-color:var(--key);font-weight:600}.shelf .main:hover{filter:brightness(1.12);background:var(--key)}.shelf button:disabled{opacity:.5;cursor:default}
++.shelf .job{border:1px solid var(--key);border-radius:10px;background:var(--field);padding:11px 14px;margin:14px 0 0}.shelf .job>div{display:flex;justify-content:space-between;align-items:center;gap:10px}.shelf .job .gauge{width:100%;margin:8px 0 6px}.shelf .job.bad{border-color:var(--bad)}
++.shelf form{display:flex;gap:8px;margin-top:6px}.shelf input{flex:1;min-width:0;background:var(--field);border:1px solid var(--line);border-radius:7px;padding:5px 10px;font-size:14px}.shelf code{font:13px/1.6 ui-monospace,"Cascadia Code",Menlo,Consolas,"Noto Sans Mono CJK JP",monospace;overflow-wrap:anywhere}.shelf a{color:var(--key)}
++#msgs .shelf{margin-top:3vh}#msgs .shelf h2{font-size:23px;line-height:1.4}#msgs .shelf .shut{display:none}
++#machine .job{margin:6px 0 2px;color:var(--ink)}#other{font-size:14px;line-height:1.6;color:var(--soft);padding:9px 2px 0;display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}#other span{flex:1 1 300px}
++@media(max-width:560px){#models>div{padding:14px 14px 20px}.shelf li{grid-template-columns:minmax(0,1fr)}.shelf .do{flex-direction:row;flex-wrap:wrap;margin-top:6px}}
++@media(pointer:coarse){.shelf input{font-size:16px;min-height:42px}}`;
++const size = n => n < 1e8 ? Math.max(1, Math.round(n / 1e6)) + "MB" : (n / 1e9).toFixed(n < 1e11 ? 1 : 0) + "GB";
++const time = s => s < 90 ? `約${Math.max(5, Math.ceil(s / 5) * 5)}秒` : s < 5400 ? `約${Math.round(s / 60)}分` : `約${(s / 3600).toFixed(1)}時間`;
++const steps = { download: "ダウンロードしています", wait: "接続を待っています", check: "届いたファイルを確かめています", again: "壊れて届いたので、ダウンロードし直しています", convert: "使える形に変換しています", load: "読み込んでいます" };
++
++export function start({ $, el, button, post, get, problem, info, watch, fresh }) {
++  document.head.append(el("style", "", style));
++  let data = null, timer = 0, said = "", asking = false, open = null, drawn = "";  // open: the conversation on the page
++  const box = document.body.appendChild(el("dialog")), sheet = el("div", "shelf"), other = el("div"); box.id = "models"; box.setAttribute("aria-label", "モデル"); other.id = "other"; other.hidden = true; $("box").before(other);
++  box.onclick = e => { if (e.target == box) box.close(); }; box.onclose = () => look();
++  let none = null; const shown = () => sheet.isConnected && (box.open || !box.contains(sheet));
++
++  async function look() {
++    clearTimeout(timer); const was = data?.job;
++    try { data = await get("/api/models"); } catch { data = null; }
++    if (was?.on && !data?.job?.on) await watch();
++    if (none && data && !sheet.isConnected) fresh();
++    draw(); clearTimeout(timer); if (!document.hidden && (shown() || data?.job?.on)) timer = setTimeout(look, data?.job?.on ? 1000 : 3000);
++  }
++  document.addEventListener("visibilitychange", () => { if (!document.hidden) look(); });
++  async function wish(q) {
++    said = ""; const r = await post("/api/models", q).catch(() => null); if (!r?.ok) said = r ? await problem(r) : "モデルにつながりません。もう一度お試しください。";
++    await look();
++  }
++  const speed = n => n.measured ? `毎秒${n.speed.toFixed(1)}トークン(このPCで測った速さ)` : n.speed < 1 ? "とても遅い(毎秒1トークン未満の見込み)" : `毎秒${n.speed < 10 ? Math.round(n.speed) : Math.round(n.speed / 5) * 5}トークンくらいの見込み`;
++  const red = x => el("p", "err", x), needs = n => !n ? "" : !n.ram ? red(`RAMが足りません(少なくとも${size(n.least)}必要です)`) : `RAM ${size(n.ram)}・${speed(n)}${n.ssd ? "・足りないぶんはSSDから読みます" : ""}`;
++
++  function job(j) {
++    const e = el("div", "job" + (j.on ? "" : " bad")), top = el("div"); e.setAttribute("role", "status");
++    if (!j.on) { top.append(el("b", "", j.name), button("閉じる", () => wish({ do: "seen" }))); e.append(top, red(j.trouble)); return e; }
++    const waits = j.step == "load" && data.answering, part = Math.floor(100 * j.done / (j.all || 1)), g = el("span", "gauge" + (j.all ? "" : " any")), i = g.appendChild(el("i")); if (j.all) i.style.width = part + "%";
++    top.append(el("b", "", j.name)); if (j.step != "load" || waits) top.append(button(j.step == "load" ? "やめる" : "中断", () => wish({ do: "cancel" })));
++    const left = j.rate > 0 && j.step != "check" ? "・あと" + time((j.all - j.done) / j.rate) : "";
++    e.append(top, g, el("p", "num", waits ? "いまの返事が終わったら切り替えます。" : j.resting ? `返事を書いているあいだ、変換は休みます(${part}%)` : (steps[j.step] || "") + (j.all ? ` ${part}%(${size(j.done)} / ${size(j.all)})${left}` : "")));
++    if (waits) e.append(button("いまの返事を止めて切り替える", () => post("/api/stop", { chat: data.answering }).then(look, look)));
++    return e;
++  }
++  function row(name, tag, lines, buttons) {
++    const e = el("li"), d = el("div"), b = d.appendChild(el("b", "", name)), a = el("div", "do"); if (tag) b.append(el("span", "tag", tag));
++    for (const x of lines) if (x) d.append(x instanceof Node ? x : el("p", "soft", x));
++    a.append(...buttons.filter(Boolean)); e.append(d, a); return e;
++  }
++  const act = (text, f, off, look = "") => { const b = button(text, f, look); b.disabled = !!off || !!data.job?.on; return b; }, main = (text, f, off) => act(text, f, off, "main");
++  function model(m) {
++    const fits = !!m.needs?.ram, plain = x => x.toLowerCase().replace(/[\W_]+/g, ""), about = (m.title && plain(m.title) != plain(m.name) ? m.title + "・" : "") + size(m.size);
++    const sure = (which, text, ask) => act(text, () => confirm(ask) && wish({ do: "delete", id: m.id, which })), drop = sure("model", "消す", `「${m.name}」のファイル(${size(m.size)})を、このPCから消しますか？ 元に戻せません。`);
++    if (m.state == "ready") return row(m.name, m.current ? "使用中" : "", [about, needs(m.needs), m.sources && `変換に使ったGGUF(${size(m.sources)})は、もういりません。`],
++      [!m.current && main("使う", () => wish({ do: "use", id: m.id }), !fits), !m.current && drop, m.sources && sure("sources", "GGUFを消す", `「${m.name}」の変換に使ったGGUF(${size(m.sources)})を消しますか？ このモデルはこのまま使えます。`)]);
++    if (m.state != "convert") return row(m.name, "", [size(m.size), m.state == "arriving" ? "コピーの途中です。終わると使えるようになります。" : red(m.problem)], [m.state == "bad" && drop]);
++    // lean: the GGUF gives way to the new file bit by bit, for want of space.
++    const tight = m.disk > data.free, lean = m.only_copy || tight && m.lean <= data.free, short = lean ? m.lean > data.free : tight, disk = size(lean ? m.lean : m.disk);
++    const go = () => (!lean || m.only_copy || confirm("空きが足りないので、元のGGUFを少しずつ消しながら変換します。\n\n始めると、元のGGUFは使えなくなります。途中で止まっても、続きから変換できます。始めますか？")) && wish({ do: "use", id: m.id, lean });
++    return row(m.name, "", [about, needs(m.needs), short ? red(`ディスクの空きが足りません。${disk}必要ですが、いまの空きは${size(data.free)}です。`) : m.half ? `途中まで変換してあります。残りに${disk}の空きを使います。` : `最初に一度だけ変換します。${disk}の空きを使います。`],
++      [main(m.half ? "続きから変換" : "変換して使う", go, !fits || short), m.half && !m.only_copy && sure("part", "途中までを消す", `「${m.name}」の変換の途中までを消しますか？ 元のGGUFは残ります。`), !m.only_copy && drop]);
++  }
++  function offer(o, best) {
++    const a = el("a", "", "配布元のページ"), p = el("p", "soft", `ライセンス ${o.licence || "記載なし"}・`), tight = o.disk > data.free; a.href = "https://huggingface.co/" + o.repo; a.target = "_blank"; a.rel = "noopener"; p.append(a);
++    return row(o.name, best ? "このPCにおすすめ" : "", [o.note && o.note + "。", needs(o.needs), tight ? red(`ディスクの空きが足りません。作業中に${size(o.disk)}使います。`) : `ダウンロード ${size(o.size)}${o.have ? `(うち${size(o.have)}は届いています)` : ""}・作業中に${size(o.disk)}の空きを使います`, p],
++      [main(o.have ? "続きから" : "ダウンロード", () => wish({ do: "download", id: o.id }), tight || o.needs && !o.needs.ram), data.begun.includes(o) && act("届いたぶんを消す", () => confirm(`「${o.name}」の届いたぶん(${size(o.have)})を消しますか？`) && wish({ do: "forget", id: o.id }))]);
++  }
++  function fill() {
++    const put = (title, rows) => { if (rows.length) { const u = el("ul"); u.append(...rows); if (title) sheet.append(el("h3", "", title)); sheet.append(u); } }, head = el("header");
++    head.append(el("h2", "", none ? "はじめに、モデルを用意します" : "モデル"), button("閉じる", () => box.close(), "shut")); sheet.replaceChildren(head);
++    if (!data) return sheet.append(red("モデルの一覧を読めませんでした。"));
++    if (none && !data.job?.on) sheet.append(el("p", "", "モデルは、質問に答える頭脳にあたるファイルです。" + (data.models.length ? "下の一覧から選んでください。" : "下からダウンロードするか、持っているGGUFファイルを次のフォルダに入れてください。")));
++    if (data.job) sheet.append(job(data.job));
++    if (said) sheet.append(red(said));
++    put("このPCにあるモデル", data.models.map(model)); put("ダウンロードの途中", data.begun.filter(o => !(data.job?.on && o.id == data.job.id)).map(o => offer(o)));
++    const place = el("p", "soft", data.models.length ? "GGUFファイルを次のフォルダに入れると、ここに出ます。" : ""); place.append(el("code", "", data.folder), `(空き${size(data.free)}) `); if (data.desktop) place.append(button("フォルダを開く", () => wish({ do: "show" }))); sheet.append(place);
++    const best = data.offers.findLast(o => o.needs?.ram && o.pc * .93e9 <= data.total && o.disk <= data.free); put("ダウンロードできるモデル", data.offers.map(o => offer(o, o == best)));
++    const f = el("form"), i = el("input"), b = main(asking ? "調べています" : "調べる", null, asking); b.type = "submit"; i.placeholder = "https://huggingface.co/…"; i.setAttribute("aria-label", "モデルのページのアドレス"); i.autocomplete = "off";
++    f.onsubmit = async e => { e.preventDefault(); const url = i.value.trim(); if (!url || asking) return; asking = true; draw(); await wish({ do: "find", url }); asking = false; draw(); }; f.append(i, b);
++    sheet.append(el("h3", "", "ほかのモデル"), el("p", "soft", "Hugging FaceにあるGGUF形式のモデルのページのアドレスを入れてください。"), f); put("", data.found.map(o => offer(o)));
++  }
++  // Drawn anew only when something has changed, so that nothing loses the focus while somebody reads or writes.
++  function draw() {
++    const now = JSON.stringify([data, said, none, asking]);
++    if (now != drawn && shown()) {
++      drawn = now; const parts = () => [...sheet.querySelectorAll("button,input")], had = parts().indexOf(document.activeElement), text = sheet.querySelector("input")?.value, top = box.scrollTop; fill();
++      if (text) sheet.querySelector("input").value = text;
++      box.scrollTop = top; parts()[had]?.focus({ preventScroll: true });
++    }
++    machine($("machine")); note();
++  }
++  function machine(m) {
++    if (info.model != null && none != !info.model) { none = !info.model; if (data) fresh(); }
++    m.querySelector(".pick")?.remove(); m.querySelector(".job")?.remove(); const top = m.querySelector(".top"), j = data?.job; if (!top) return;
++    const b = button("モデル", show, "btn pick"); b.title = "モデルを切り替える・追加する"; top.lastElementChild.before(b); if (none) top.firstElementChild.textContent = j?.on ? "" : "モデルなし";
++    if (j) top.after(el("div", "job num", j.on ? `${j.name}: ${steps[j.step] || ""}${j.all ? ` ${Math.floor(100 * j.done / j.all)}%` : ""}` : "モデルを用意できませんでした。「モデル」を押すと理由が分かります。"));
++  }
++  function show() { box.append(sheet); if (!box.open) box.showModal(); drawn = ""; draw(); look(); }
++  // A conversation goes on with whichever model is there; the one it was made with is offered.
++  function note() {
++    const was = open?.model; other.hidden = !was || !info.model || was.mark == info.mark || !!data?.job?.on; if (other.hidden) return;
++    const there = data?.models.find(m => m.mark == was.mark && m.needs?.ram);
++    other.replaceChildren(el("span", "", `この会話は「${was.name}」で作りました。続けると、いまのモデルが会話を読み直して答えます。`)); if (there) other.append(button("元のモデルに切り替える", () => wish({ do: "use", id: there.id })));
++  }
++  look();
++  return {
++    machine,
++    hello() { if (!none || !data || box.open) return null; drawn = ""; setTimeout(look); return sheet; },
++    opened(c) { open = c; if (c?.model && c.model.mark != info.mark) look(); else note(); },
++  };
++}

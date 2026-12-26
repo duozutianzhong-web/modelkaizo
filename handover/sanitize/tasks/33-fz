@@ -1,0 +1,1 @@
+bash fz2.sh 75 1 gguf,granitemoe,tiny/granitemoe.gguf,0-9248 pack,deepseek2,tiny/deepseek2.mkp,0-24:2437120-2438620:2445222-2450687

@@ -1,0 +1,24 @@
+ja|カンダタが助けた生き物は何でしたか？|路ばたを這って行く
+ja|お釈迦様が蜘蛛の糸を垂らしたのは一日のうちいつごろでしたか？|極楽は丁度朝
+ja|ジョバンニの切符はどんなものでしたか？|四つに折ったはがきぐらい
+ja|ジョバンニが活版所でもらったお金で買ったものは？|角砂糖を一袋
+ja|河童のお産のとき、父親はお腹の子に何を聞きますか？|この世界へ生まれてくるかどうか
+ja|椿屋でのお店の名前は何と呼ばれていましたか？|さっちゃん、というのがお店での
+ja|オツベルは白象をどうするつもりだと語り手は言っていますか？|サーカス団に売りとばすか
+ja|いちょうの実に別れを告げた北風は何をひらめかせていましたか？|ガラスのマントをひらめかして
+en|What was written on the label of the bottle that Alice found?|DRINK ME
+en|What did the Cheshire Cat leave behind when it vanished?|ending with the grin
+en|What did the caterpillar say one side of the mushroom would do?|One side will make you grow taller
+en|What was the income of Mr. Bingley when he came to Netherfield?|four or five thousand a year
+en|What reason did Mr. Collins give for marrying?|right thing for every clergyman
+en|What did the Count call the wolves when he heard them howl?|the children of the night
+en|What did Dr. Roylott bend in front of Holmes?|seized the poker
+en|What did the red-headed man have to copy at the League?|copy out the _Encyclop
+en|How much did Thoreau's house cost in all?|28.12
+en|Where was the handbag in which Jack was found?|Victoria Station
+en|Which books did the creature find and read?|Sorrows of Werter
+en|What did Franklin get for three pence when he arrived in Philadelphia?|three great puffy rolls
+en|In shutil.copytree, what does dirs_exist_ok do?|If dirs_exist_ok is false (the default)
+en|What does the cutoff argument of get_close_matches mean?|Optional arg cutoff
+ja|heapqの不変条件は何と説明されていましたか？|a[k] <= a[2*k+1]
+ja|cached_propertyを同じクラスで二つの名前に割り当てるとどうなりますか？|Cannot assign the same cached_property

@@ -1,0 +1,59 @@
+--- /home/user/modelkaizo/engine/src/transformer.cpp	2026-12-26 04:29:30.943126822 +0000
++++ transformer_rec.cpp	2026-12-26 08:51:31.626780159 +0000
+@@ -1,4 +1,4 @@
+-#include "transformer.h"
++#include "/home/user/modelkaizo/engine/src/transformer.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -6,6 +6,7 @@
+ #include <filesystem>
+ 
+ namespace mk {
++int g_ways = 1; void (*g_seen)(int layer, const float* x, int n) = nullptr;
+ namespace {
+ // What the metadata does not say.
+ struct Kind { const char* name; bool pairs; bool gelu = false; bool scale_embedding = false; int pattern = 0; bool experts_normalised = true, norm_last = false; };
+@@ -121,7 +122,7 @@
+             if (w && norm_last_) K.rms_norm(p, w, hd, eps_, p);
+         };
+         for (int h = 0; h < H; h++) { float* p = qt + h * hd; turn(p, L.qn); for (int i = 0; i < hd; i++) p[i] *= attn_scale_; }
+-        const int64_t slot = (P + t) % ring;
++        const int64_t slot = g_ways > 1 ? (P + t) % g_ways * (ring / g_ways & ~int64_t(7)) + (P + t) / g_ways : (P + t) % ring;
+         for (int g = 0; g < G; g++) {
+             float* p = kt + g * hd; turn(p, L.kn);
+             K.to_half(p, kr + (g * ring + slot) * hd, hd); K.to_half(vt + g * hd, vr + (g * ring + slot) * hd, hd);
+@@ -152,6 +153,16 @@
+ // Softmax attention of n tokens' queries (one per head, already scaled) over everything each of them may see.
+ void Transformer::look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o) {
+     const Layer& L = L_[il]; const int H = heads_, G = L.kv_heads, R = H / G, kd = L.key, vd = L.value; const int64_t ring = s.ring[il], win = window(L); const uint16_t *kr = s.k[il].as<uint16_t>(), *vr = latent_ ? kr : s.v[il].as<uint16_t>();
++    if (g_ways > 1) {  // every conversation has a stretch of the memory for itself
++        const int64_t own = ring / g_ways & ~int64_t(7); std::atomic<int> next{0}; if ((P + n - 1) / g_ways >= own) throw std::runtime_error("a conversation is too long");
++        pool.run([&](int) { std::vector<float> p(size_t(R) * (own + 8)); for (int j; (j = next.fetch_add(1)) < n * G;) {
++            const int g = j % G, t = j / G; const int64_t from = g * ring + (P + t) % g_ways * own, c = (P + t) / g_ways + 1, w = (c + 7) & ~int64_t(7); float* out = o + (size_t(t) * H + size_t(g) * R) * vd;
++            K.half_scores(q + (size_t(t) * H + size_t(g) * R) * kd, kd, R, kd, kr + from * kd, (int)c, p.data(), w);
++            for (int i = 0; i < R; i++) { float* a = &p[i * w]; std::fill(a + c, a + w, 0.0f); K.softmax(a, (int)c); }
++            std::memset(out, 0, size_t(R) * vd * 4);
++            for (int64_t a = 0; a < w; a += 8) { const uint16_t* row[8]; for (int l = 0; l < 8; l++) row[l] = vr + (from + a + l) * vd; K.half_mix(p.data() + a, w, R, row, 8, vd, out, vd); }
++        } }); return;
++    }
+     // Tiles of one kv head and a few tokens. Everything is aligned to positions, so a token's result does not depend on the tile it is in.
+     const int64_t most = std::min<int64_t>(P + n, win) + 32; const int tt = (int)std::clamp<int64_t>((int64_t(1) << 19) / (R * most), 1, 16), tiles = (n + tt - 1) / tt;
+     const size_t per = size_t(tt) * R * (most + tt + kd + vd); float* tb = scratch(S_THREAD, per * pool.size()); std::atomic<int> next{0};
+@@ -189,7 +200,7 @@
+     const int64_t P = s.len(); const int D = dim_, half = rot_ / 2;
+     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
+     angles_.resize(size_t(window_ > 0 ? 2 : 1) * opt.max_batch * 2 * half);
+-    for (int v = 0; v < (window_ > 0 ? 2 : 1); v++) pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) { float* c = &angles_[(size_t(v) * opt.max_batch + t) * 2 * half]; for (int i = 0; i < half; i++) { const double w = double(P + t) * (v ? freq_local_ : freq_)[i]; c[i] = rope_mag_ * (float)std::cos(w); c[half + i] = rope_mag_ * (float)std::sin(w); } } });
++    for (int v = 0; v < (window_ > 0 ? 2 : 1); v++) pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) { float* c = &angles_[(size_t(v) * opt.max_batch + t) * 2 * half]; for (int i = 0; i < half; i++) { const double w = double((P + t) / g_ways) * (v ? freq_local_ : freq_)[i]; c[i] = rope_mag_ * (float)std::cos(w); c[half + i] = rope_mag_ * (float)std::sin(w); } } });
+     float *all = scratch(S_X, size_t(n) * D), *mid = scratch(S_MID, size_t(n) * D), *y = scratch(S_Y, size_t(n) * D), *xn = scratch(S_N, size_t(kChunk) * D);
+     { std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, D); if (embed_scale_ != 1) for (size_t i = 0; i < size_t(n) * D; i++) all[i] *= embed_scale_; }
+     lap(time.embed);
+@@ -205,6 +216,7 @@
+             norm(L.fn, res, m, xn); feed_forward(L, xn, m, z); add(res, z, L.pfn, m); lap(time.moe);
+         }
+         if (L.experts) { moe(rule_, L.moe, l, mid, n, y); add(all, y, L.pfn, n); lap(time.moe); }
++        if (g_seen) g_seen(l, all, n);
+     }
+     if (n_logits > 0) {
+         norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn); mm(head_, xn, D, n_logits, logits, head_.nr);

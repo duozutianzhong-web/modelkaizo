@@ -1,0 +1,964 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index de8415e..cdfca59 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -13,30 +13,49 @@ jobs:
+         os: [ubuntu-24.04, windows-2025]
+     runs-on: ${{ matrix.os }}
+     timeout-minutes: 30
++    env:
++      CMAKE_GENERATOR: Ninja
++      CMAKE_CXX_COMPILER_LAUNCHER: ccache
++      CCACHE_DIR: ${{ github.workspace }}/.ccache
++      CCACHE_COMPILERCHECK: content
++      CCACHE_MAXSIZE: 100M
++      PYTHON: python
+     steps:
+       - uses: actions/checkout@v4
+       - uses: actions/setup-python@v5
+         with:
+           python-version: '3.12'
+-      - run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release
+-      - run: cmake --build build --config Release --parallel 4
+-      - run: ctest --test-dir build -C Release --output-on-failure
+-      - name: older processors
++      - uses: actions/cache@v4
++        with:
++          path: .ccache
++          key: ccache-${{ matrix.os }}-${{ github.sha }}
++          restore-keys: ccache-${{ matrix.os }}-
++      - name: tools (Linux)  # qemu: the tests on older processors
+         if: runner.os == 'Linux'
++        run: sudo apt-get update && sudo apt-get install -y ccache qemu-user
++      - name: tools (Windows)  # Ninja needs the environment of the compiler
++        if: runner.os == 'Windows'
+         run: |
+-          sudo apt-get update && sudo apt-get install -y qemu-user
+-          for cpu in Nehalem Haswell; do
+-            echo "$cpu"; qemu-x86_64 -cpu $cpu build/test_kernels > kernels.txt || { cat kernels.txt; exit 1; }
+-            qemu-x86_64 -cpu $cpu build/modelkaizo > usage.txt || [ $? = 1 ]  # 1: no command given
+-          done
++          choco install ccache --no-progress --yes
++          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
++          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
++          'CXX=cl' >> $env:GITHUB_ENV
+       - run: python -m pip install numpy gguf
+-      - name: tiny models
++      - name: build and test
+         shell: bash
+-        run: |
+-          program=build/modelkaizo; [ -f build/Release/modelkaizo.exe ] && program=build/Release/modelkaizo.exe
+-          python engine/tests/tiny/run.py "$program"
+-          mkdir out && cp "$program" out/
++        run: engine/tests/all.sh build
++      - name: program
++        shell: bash
++        run: mkdir out && cp build/modelkaizo$([ "$RUNNER_OS" = Windows ] && echo .exe) out/
+       - uses: actions/upload-artifact@v4
+         with:
+           name: modelkaizo-${{ runner.os }}
+           path: out/
++  page:  # the page in a browser against a scripted server; a job of its own, so that the programs do not wait for it
++    runs-on: ubuntu-24.04
++    timeout-minutes: 15
++    steps:
++      - uses: actions/checkout@v4
++      - name: browser
++        run: npm install --global playwright@1.63 && playwright install --with-deps --only-shell chromium
++      - run: NODE_PATH=$(npm root -g) node engine/tests/page/check.js
+diff --git a/README.md b/README.md
+index 7af4f55..bf9bfd5 100644
+--- a/README.md
++++ b/README.md
+@@ -154,11 +154,18 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
+ ## 確認のしかた
+ 
+ ```
+-ctest --test-dir build -C Release
+-python engine/tests/tiny/run.py build/modelkaizo     # numpyとggufが必要
++engine/tests/all.sh
+ ```
+ 
+-1つ目は部品ごとのテストです。2つ目は、12種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。どちらも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
++ビルドして、すべてのテストを同時に動かし、種類ごとに結果を1行で出します。4コアで1分ほどです。WindowsではGit Bashで実行します。Pythonが必要で、numpyとggufがなければビルド用のフォルダーに入れます。
++
++- 部品ごと: 行列計算(qemu-userがあれば、古いCPUをまねた環境でも)、SSDの読み込み、会話の形式、ネット検索の部品
++- `tiny/run.py`: 13種類の小さな乱数モデルを変換して動かし、llama.cpp(Qwen4はtransformers)が出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。
++- `tiny/sweep.py`: 実物と同じ重みの形式の小さなモデルで、命令セット、スレッド数、まとめて読む量、メモリの上限、先読みのしかたを変えても、結果が最後の1ビットまで同じかを調べます。
++- `server.py`、`search.py`: 停止、やり直し、削除、壊れた要求、よそのサイトからの要求と、手元に置いた偽の検索サービスを使ったネット検索
++- `page/check.js`: 台本どおりに答える偽のエンジンにつないだチャット画面(Playwrightがあるときだけ)
++
++変更のたびに、GitHub ActionsがLinuxとWindowsで同じものを実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
+ 
+ ## ライセンス
+ 
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index 0f8802f..d2659b2 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -33,6 +33,9 @@ target_include_directories(mk PUBLIC src)
+ target_link_libraries(mk PUBLIC Threads::Threads)
+ if(MSVC)
+   target_compile_options(mk PUBLIC /utf-8 /O2 /fp:contract)
++  if(CMAKE_GENERATOR MATCHES "Visual Studio")
++    target_compile_options(mk PUBLIC /MP)  # several files at once; others do that by themselves
++  endif()
+   target_compile_definitions(mk PUBLIC _CRT_SECURE_NO_WARNINGS NOMINMAX)
+   target_link_libraries(mk PUBLIC ws2_32 psapi)
+   set(F_AVX2 /arch:AVX2)
+diff --git a/engine/tests/all.sh b/engine/tests/all.sh
+new file mode 100755
+index 0000000..258763a
+--- /dev/null
++++ b/engine/tests/all.sh
+@@ -0,0 +1,36 @@
++#!/usr/bin/env bash
++# Builds everything and runs all tests side by side, one line for each group: all.sh [BUILD_FOLDER]
++# Needs numpy and gguf for Python: PYTHON names one that has them, otherwise they are installed into the build folder. A group whose
++# tools are missing is left out, and its line says so: older processors need qemu-x86_64, the page needs node with playwright.
++# JOBS = how many things each group does at once. BUILD_FOLDER/tests has what the groups wrote; what went wrong is shown at the end.
++here=$(cd "$(dirname "$0")" && pwd); build=${1:-$here/../../build}; mkdir -p "$build/tests" && build=$(cd "$build" && pwd) || exit 1
++export JOBS=${JOBS:-${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}} PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1; waiting=()
++ours=$build/venv/bin/python; [ "$OS" = Windows_NT ] && ours=$build/venv/Scripts/python.exe
++python=${PYTHON:-python3}; [ -z "$PYTHON" ] && [ -f "$ours" ] && python=$ours
++
++group() {  # NAME COMMAND...; exit code 77 = cannot run here, for the reason in the last line
++    local name=$1 from=$SECONDS code out; out=$build/tests/$1.txt; shift; "$@" > "$out" 2>&1; code=$?
++    case $code in 0) printf '%-12s ok     %3d s\n' "$name" $((SECONDS - from));; 77) printf '%-12s left out: %s\n' "$name" "$(tail -n 1 "$out")"; code=0;;
++    *) printf '%-12s FAILED %3d s\n' "$name" $((SECONDS - from));; esac; return $code
++}
++start() { group "$@" & waiting+=("$!:$1"); }
++finish() {
++    local w failed=(); for w in "${waiting[@]}"; do wait "${w%%:*}" || failed+=("${w#*:}"); done; waiting=()
++    for w in "${failed[@]}"; do printf '\n== %s\n' "$w"; grep -av '^ok\| ok$' "$build/tests/$w.txt" | tail -n 100; done; [ ${#failed[@]} = 0 ]
++}
++compile() { cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS"; }
++modules() { "$python" -c 'import numpy, gguf' || { "$python" -m venv "$build/venv" && "$ours" -m pip install -q numpy gguf; }; }
++older() {  # the last one exits with 1: no command given
++    command -v qemu-x86_64 || { echo 'needs qemu-x86_64'; return 77; }
++    qemu-x86_64 -cpu "$1" "$bin/test_kernels" && { qemu-x86_64 -cpu "$1" "$bin/modelkaizo"; [ $? = 1 ]; }
++}
++
++start build compile; start python modules; finish || exit 1
++"$python" -c 'import numpy, gguf' 2> /dev/null || python=$ours
++bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkaizo; [ -f "$program.exe" ] && program=$program.exe
++export NODE_PATH=${NODE_PATH:-$(npm root -g 2> /dev/null)}
++for t in $(ctest --test-dir "$build" -C Release -N | sed -n 's/.*Test *#[0-9]*: //p' | tr -d '\r'); do start "$t" "$bin/test_$t"; done
++start nehalem older Nehalem; start haswell older Haswell
++start models "$python" "$here/tiny/run.py" "$program"; start sweep "$python" "$here/tiny/sweep.py" "$program"
++start server "$python" "$here/server.py" "$program"; start search "$python" "$here/search.py" "$program"; start page node "$here/page/check.js"
++finish; bad=$?; echo "$([ $bad = 0 ] && echo 'all passed' || echo 'NOT all passed') in $SECONDS s"; exit $bad
+diff --git a/engine/tests/page/check.js b/engine/tests/page/check.js
+new file mode 100644
+index 0000000..79fe30e
+--- /dev/null
++++ b/engine/tests/page/check.js
+@@ -0,0 +1,120 @@
++// The page in a real browser against a scripted engine: node check.js [PAGE], needs playwright with its Chromium
++// Behaviour on three sizes of screen; answers that outlive the page and its connections; text that grows is rendered like finished text;
++// other kinds of models
++let chromium; try { ({ chromium } = require('playwright')); } catch { console.log('needs node with playwright'); process.exit(77); }
++const { spawn } = require('child_process'), path = require('path'); const PAGE = process.argv[2] || path.join(__dirname, '../../../web/index.html');
++let bad = 0; const ok = (c, w, x = '') => { if (!c) bad++; console.log(c ? 'ok    ' : 'FAILED', w, x); }, sleep = t => new Promise(r => setTimeout(r, t)), servers = [];
++const serve = (env, port = 0) => new Promise(done => { const p = spawn(process.execPath, [path.join(__dirname, 'mock.js'), PAGE, port], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] }); servers.push(p); p.stdout.once('data', d => done({ port: +d, at: 'http://127.0.0.1:' + +d, end: () => p.kill() })); });
++
++const behaviour = async (b, U, k, o) => {
++  const c = await b.newContext(o), p = await c.newPage(); const say = (q, w, x) => ok(q, k + ': ' + w, x); if (!o.isMobile) await c.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: U });
++  p.on('pageerror', e => say(false, 'page error', e.message)); p.on('dialog', d => { p.lastDialog = d.message(); d.accept(); });
++  const idle = () => p.waitForFunction(() => !document.body.classList.contains('busy'), null, { timeout: 40000 }), ev = (f, a) => p.evaluate(f, a), ask = async q => { await p.fill('#text', q); await p.click('#go'); await p.waitForFunction(() => document.body.classList.contains('busy')); }, live = () => ev(() => document.querySelector('#live').textContent);
++  await p.goto(U); await p.waitForSelector('#webon:not([hidden])'); const touch = !!o.isMobile;
++  say(await ev(t => (document.activeElement.id == 'text') != t, touch), touch ? 'no keyboard pops up' : 'can write at once');
++  await p.click('#hello li button'); say((await p.inputValue('#text')).includes('納期'), 'an example is put into the field');
++  await p.fill('#text', ''); await p.click('#go'); say(await ev(() => !document.body.classList.contains('busy')), 'an empty question is not sent');
++  // Enter
++  await p.fill('#text', '短く'); await p.focus('#text'); await p.keyboard.press('Shift+Enter'); say((await p.inputValue('#text')) == '短く\n', 'Shift+Enter begins a line'); await p.keyboard.press('Enter');
++  if (touch) { say((await p.inputValue('#text')) == '短く\n\n', 'Enter begins a line on a phone'); await p.click('#go'); } await idle(); say((await p.textContent('.bot .body')) == 'はい、どうぞ。', 'answered');
++  // stop
++  await ask('長いのを書いて'); await p.waitForFunction(() => (document.querySelectorAll('.bot')[1]?.innerText.length || 0) > 200); const colour = await ev(() => getComputedStyle(document.querySelector('#go')).backgroundColor); say(await p.textContent('#go') == '停止', 'the button says stop', colour);
++  // scrolled away while it writes
++  await p.waitForTimeout(900); const t0 = await ev(() => { const l = document.querySelector('#log'); l.scrollTop -= 150; return l.scrollTop; }); await p.waitForTimeout(600); const t1 = await ev(() => document.querySelector('#log').scrollTop); say(Math.abs(t1 - t0) < 2, 'the reader is left where they are', [t0, t1].join());
++  await p.waitForFunction(() => !document.querySelector('#down').hidden, null, { timeout: 5000 }); await p.click('#down'); await p.waitForTimeout(400); say(await ev(() => { const l = document.querySelector('#log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 30 && document.querySelector('#down').hidden; }), 'back to the newest text, and it follows again');
++  await p.keyboard.press('Escape'); await idle(); say((await p.textContent('.msg:last-child .meta')).includes('途中で停止'), 'stopped with Escape');
++  // retry
++  const n = await ev(() => document.querySelectorAll('.msg').length); await ev(() => { document.querySelector('.again').click(); }); await p.waitForTimeout(700); await p.click('#go'); await idle(); say(await ev(() => document.querySelectorAll('.msg').length) == n, 'retry replaces the answer'); say(await ev(() => document.querySelectorAll('.again').length) == 1, 'only the last answer can be retried');
++  await ask('失敗する検索'); await idle(); say((await ev(() => [...document.querySelectorAll('.look')].at(-1).textContent)).includes('検索できませんでした'), 'a failed search is explained');
++  // reload keeps the conversation
++  const id = await ev(() => location.hash); await p.reload(); await p.waitForSelector('.bot .body'); say(await ev(() => location.hash) == id && (await p.textContent('#msgs')).includes('短く'), 'still there after reloading', id);
++  // sizes
++  const small = await ev(t => [...document.querySelectorAll('button,a,select,summary,label')].filter(e => !e.closest('.body') && e.checkVisibility?.() && e.getClientRects().length).map(e => [e.textContent.slice(0, 12), Math.round(e.getBoundingClientRect().height), e.className]).filter(x => x[1] < (t ? 40 : 24) && !/cite/.test(x[2])), touch); say(!small.length, 'targets are large enough', JSON.stringify(small.slice(0, 6)));
++  if (touch) say(await ev(() => [...document.querySelectorAll('input:not([type=checkbox]):not([type=range]),textarea,select')].every(e => parseFloat(getComputedStyle(e).fontSize) >= 16)), 'no zoom into fields');
++  say(await ev(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight), 'nothing sticks out');
++  // list
++  if (o.viewport.width < 761) { await p.click('#menu'); say(await ev(() => document.querySelector('main').inert && document.activeElement.id == 'new'), 'the list holds the focus'); await p.keyboard.press('Escape'); say(await ev(() => !document.querySelector('main').inert && document.activeElement.id == 'menu'), 'Escape closes it'); await p.click('#menu'); }
++  await p.fill('#find', 'sql'); say(await ev(() => document.querySelectorAll('#list li').length) == 1, 'found by title'); await p.fill('#find', 'ない題名'); say((await p.textContent('#list')).includes('見つかりません'), 'nothing found'); await p.fill('#find', '猫の名前');
++  await p.hover('#list li'); await p.click('#list .del'); await p.waitForTimeout(150); say(p.lastDialog?.includes('猫の名前') && (await p.textContent('#list')).includes('見つかりません'), 'deleted after asking'); await p.fill('#find', '');
++  say(await ev(() => [...document.querySelectorAll('#list h2')].map(x => x.textContent).join()) == '今日,昨日,この1週間,この1か月,それより前', 'grouped by day');
++  if (!touch) { await p.click('#new'); await ask('短く'); await idle(); await p.click('.bot .meta button'); say(await ev(() => navigator.clipboard.readText()) == 'はい、どうぞ。', 'the whole answer is copied'); }
++  await c.close();
++};
++
++// An answer goes on whatever happens to the page, the connection or the window; questions that wait; two windows
++const listening = async (b, U, k, o) => {
++  const test = o => fetch(U + '/test', { method: 'POST', body: JSON.stringify(o) }).then(r => r.json());
++  const c = await b.newContext(o), phone = !!o.isMobile, say = (q, w, x) => ok(q, k + ': ' + w, x); let p = await c.newPage(); const watchErrors = p => { p.on('pageerror', e => say(false, 'page error', e.stack)); p.on('dialog', d => d.accept()); }; watchErrors(p);
++  const busy = (p, on = true) => p.waitForFunction(on => document.body.classList.contains('busy') == on, on, { timeout: 60000 }), ask = async q => { await p.fill('#text', q); await p.click('#go'); await busy(p); }, text = p => p.evaluate(() => [...document.querySelectorAll('.bot .body')].at(-1)?.innerText || ''), writing = (n = 20) => p.waitForFunction(n => ([...document.querySelectorAll('.bot .body')].at(-1)?.innerText.length || 0) > n, n, { timeout: 20000 });
++  const nav = async f => { if (phone) await p.click('#menu'); await f(); }, blank = () => phone ? p.click('#new2') : p.click('#new'), item = t => p.locator('#list li', { hasText: t }).first(), mark = t => item(t).locator('small').textContent({ timeout: 300 }).catch(() => ''), secs = () => p.evaluate(() => parseInt(document.querySelector('#secs').textContent));
++  await p.goto(U); await p.waitForSelector('#webon:not([hidden])'); const full = async q => { await blank(); await ask(q + ' 手本' + k); await busy(p, false); return text(p); }, whole = await full('並べ替え');
++  // reload in the middle
++  await blank(); await ask('並べ替えを教えて' + k); await writing(100); await sleep(1200); const n0 = (await test({})).posts, s0 = await secs(), t0 = await text(p); await p.fill('#text', 'まだ送っていない文'); await p.reload(); await busy(p); await writing(100); say((await text(p)).startsWith(t0.slice(0, 80)) && (await text(p)).length >= t0.length - 5, 'after reloading everything so far is there'); say(await secs() >= s0, 'the time goes on', [s0, await secs()]); say(await p.inputValue('#text') == 'まだ送っていない文', 'the unsent text is there'); say(await p.textContent('#go') == '停止' && (await p.evaluate(() => document.querySelectorAll('.user').length)) == 1, 'can be stopped');
++  await busy(p, false); say(await text(p) == whole, 'the answer is whole', (await text(p)).length + ' ' + whole.length); say((await test({})).posts == n0, 'asked once'); say(await p.isVisible('.again'), 'can be done again');
++  // thinking and searching
++  await p.fill('#text', ''); await blank(); await p.selectOption('#effort', 'high'); await ask('首相は？' + k); await p.waitForFunction(() => document.querySelectorAll('.look li').length > 1); await p.reload(); await p.waitForFunction(() => document.querySelectorAll('.look li').length > 1); await p.waitForFunction(() => document.querySelector('.think') && !document.querySelector('.think').hidden, null, { timeout: 20000 }); await sleep(300); const th = await p.evaluate(() => document.querySelector('.think div').textContent); await p.reload(); await p.waitForFunction(n => (document.querySelector('.think div')?.textContent.length || 0) >= n, th.length); say((await p.evaluate(() => document.querySelector('.think div').textContent)).startsWith(th), 'thoughts are there after reloading'); await busy(p, false); say(await p.evaluate(() => document.querySelectorAll('.look li').length == 4 && document.querySelectorAll('.cite').length > 4 && document.querySelector('.look').textContent.match(/調べたこと/g).length == 2), 'sources and searches are there once'); await p.selectOption('#effort', 'off');
++  // lost connections
++  await blank(); const n1 = (await test({})).posts; await ask('切れても続く' + k); await writing(30); for (let i = 0; i < 3; i++) { await test({ cut: true }); await sleep(500); } say(!(await p.$('.err')), 'a lost connection is no error'); await test({ cut: true, down: 2500 }); await sleep(1800); say((await p.textContent('#live')).includes('つなぎ直して'), 'says that it reconnects', await p.textContent('#live')); await busy(p, false); say(await text(p) == whole && !(await p.$('.err')), 'whole after all that', (await text(p)).length); say((await test({})).posts == n1 + 1, 'asked once');
++  await blank(); await test({ cutPosts: 2 }); await ask('返事が届かない' + k); await writing(); say(await p.evaluate(() => document.querySelectorAll('.user').length) == 1, 'a question whose reply is lost is there once'); await busy(p, false); say(await text(p) == whole, 'and is answered'); await p.reload(); await p.waitForSelector('.again'); say(await p.evaluate(() => document.querySelectorAll('.msg').length) == 2, 'once on the server too');
++  await test({ down: 2500 }); await ask('短く' + k); await busy(p, false); say(await p.evaluate(() => document.querySelectorAll('.msg').length) == 4 && (await text(p)) == 'はい、どうぞ。', 'asked while the server was away'); await test({ slow: 400 }); await p.fill('#text', '短く、出してすぐ' + k); await p.click('#go'); await sleep(50); await p.reload(); await p.waitForFunction(() => document.querySelectorAll('.msg').length == 6 && document.querySelectorAll('.again').length == 1, null, { timeout: 15000 }); await test({}); say((await p.evaluate(() => [...document.querySelectorAll('.user')].at(-1).innerText)).includes('出してすぐ'), 'reloaded right after sending: not lost');
++  await test({ down: 3500 }); await ask('届かない質問' + k); await sleep(300); await p.click('#go'); await busy(p, false); say((await p.inputValue('#text')).startsWith('届かない質問') && await p.evaluate(() => document.querySelectorAll('.msg').length) == 4 + 2, 'taken back before it got there'); await sleep(3500); await p.fill('#text', '');
++  // elsewhere meanwhile
++  await blank(); await ask('長い話A' + k); await writing(); await p.fill('#text', '書きかけ'); await blank(); say(await p.isVisible('#hello') && await p.textContent('#go') == '送信' && await p.inputValue('#text') == '書きかけ', 'a new conversation meanwhile'); await sleep(200); if (phone) await p.click('#menu'); await p.waitForFunction(k => [...document.querySelectorAll('#list li')].find(l => l.textContent.includes('長い話A' + k))?.textContent.includes('作成中'), k, { timeout: 5000 }); say(true, 'marked as being written');
++  await item('長い話A' + k).locator('.open').click(); await busy(p); await writing(200); say(await p.inputValue('#text') == '書きかけ', 'back again, text still there'); const l0 = (await text(p)).length; await sleep(300); say((await text(p)).length > l0, 'it goes on');
++  // a second window
++  const q = await c.newPage(); watchErrors(q); await q.goto(p.url()); await busy(q); await q.waitForFunction(() => document.querySelector('.bot .body')?.innerText.length > 200); say(true, 'a second window shows it');
++  // the queue
++  await blank(); await ask('短く、待つ質問' + k); await p.waitForFunction(() => document.querySelector('#live').textContent.includes('待っています')); say(await p.textContent('#go') == '取り消す', 'waits its turn'); await p.reload(); await busy(p); await p.waitForFunction(() => document.body.classList.contains('waits')); say(await p.evaluate(() => document.querySelectorAll('.user').length) == 1, 'still waits after reloading'); await p.click('#go'); await busy(p, false); await p.waitForSelector('#hello'); say((await p.inputValue('#text')).startsWith('短く、待つ質問'), 'withdrawn, the question comes back', await p.inputValue('#text')); say(await p.evaluate(() => location.hash) == '', 'and its conversation is gone');
++  await p.click('#go'); await busy(p); await p.waitForFunction(() => document.body.classList.contains('waits')); await q.click('#go'); await busy(q, false); say((await q.textContent('.meta')).includes('途中で停止'), 'stopped from the second window'); await busy(p, false); say(await text(p) == 'はい、どうぞ。', 'then the one that waited is answered');
++  // finished elsewhere
++  await blank(); await ask('並べ替えを別の所で' + k); await writing(); await blank(); await p.waitForFunction(k => [...document.querySelectorAll('#list li')].find(l => l.textContent.includes('並べ替えを別の所で' + k))?.textContent.includes('返事あり'), k, { timeout: 40000 }); say(await p.evaluate(() => document.body.classList.contains('news')), 'marked as finished'); await p.reload(); await p.waitForSelector('#list .ready', { state: 'attached' }); if (phone) await p.click('#menu'); await item('並べ替えを別の所で' + k).locator('.open').click(); await p.waitForSelector('.again'); say(await text(p) == whole && await mark('並べ替えを別の所で' + k) == '', 'opened: the mark is gone');
++  // asked in one window, seen in the other
++  await q.goto(p.url()); await q.waitForSelector('.again'); await ask('長い続き' + k); await q.evaluate(() => watch()); await busy(q); say(await q.evaluate(() => document.querySelectorAll('.user').length) == 2, 'the other window takes part'); await q.click('#go'); await busy(p, false); await busy(q, false);
++  // a conversation that changed elsewhere
++  await ask('短く' + k); await busy(p, false); await q.fill('#text', '短く、遅れて' + k); await q.click('#go'); await q.waitForFunction(() => document.querySelectorAll('.user').length == 4 && !document.body.classList.contains('busy'), null, { timeout: 10000 }); say(true, 'a window that missed something catches up');
++  // delete, error, again
++  await blank(); await ask('長い、消す' + k); await writing(); if (phone) await p.click('#menu'); await item('長い、消す' + k).hover(); await item('長い、消す' + k).locator('.del').click(); await p.waitForSelector('#hello'); await busy(p, false); say(!(await p.$('.err')), 'deleted while it is written'); if (phone && await p.evaluate(() => document.body.classList.contains('nav'))) await p.keyboard.press('Escape');
++  await ask('エラー' + k); await busy(p, false); say((await p.textContent('.trouble')).includes('空きがありません'), 'an error is shown'); await p.click('.trouble button'); await busy(p); await busy(p, false); say(await p.evaluate(() => document.querySelectorAll('.user').length == 1 && document.querySelectorAll('.trouble').length == 1), 'asked again after an error'); await p.reload(); await p.waitForSelector('.trouble'); say((await p.textContent('.trouble')).includes('まだ返事がありません'), 'a question without an answer');
++  await blank(); await ask('短く' + k); await busy(p, false); await p.click('.again'); await busy(p); await busy(p, false); say(await p.evaluate(() => document.querySelectorAll('.msg').length) == 2, 'again'); await p.goto(U + '/#999-1'); await p.reload(); await p.waitForSelector('.trouble'); say((await p.textContent('.trouble')).includes('見つかりません'), 'an unknown conversation');
++  await p.reload(); await p.waitForTimeout(500); say(await p.evaluate(() => sessionStorage.getItem('sending')) == null, 'nothing is left to send'); await c.close();
++};
++
++const rendering = async (b, U) => {
++  const p = await (await b.newContext({ viewport: { width: 1280, height: 860 } })).newPage(); p.on('pageerror', e => ok(false, 'page error', e.message)); p.on('dialog', d => { ok(false, 'a dialog', d.message()); d.dismiss(); });
++  await p.goto(U); await p.waitForSelector('#webon:not([hidden])');
++  const r = await p.evaluate(async () => {
++    const long = (await (await fetch('/api/chats/200-1')).json()).messages[1].text; const parts = [long, '```js\nlet a=1;\n\nlet b=2;\n```\n後', '~~~\nx\n```\n~~~\n\n- a\n  続き\n- b\n\n  c\n\n1. x\n2. y', '> 引用\n> ```\n> code\n> ```\n\n終わり', '```\n', '```cpp', '| a | b |\n|---|---|\n| 1 | <br> x<br>y |\n\n***\n\n###### 小 ##\n**太`字`**と*斜*', '<img src=x onerror=alert(1)><script>alert(2)<\/script> [x](javascript:alert(3)) [y](https://a.example/"onmouseover=alert(4))', '1. a\n   - b\n     - c\n2. d\n```\n中\n```\nつづき\n\n\n\n最後', '````md\n```js\nx\n```\n````\n\n後'];
++    let wrong = 0, tried = 0, rnd = 7; const R = n => (rnd = rnd * 1103515245 + 12345 & 0x7fffffff) % n;
++    for (let k = 0; k < 160; k++) { let src = ''; for (let i = 1 + R(4); i--;) src += parts[R(parts.length)] + ['\n', '\n\n', ''][R(3)]; const a = document.createElement('div'), g = new Growing(a); for (let i = 0; i < src.length;) { i = Math.min(src.length, i + 1 + R(k % 3 ? 9 : 200)); g.set(src.slice(0, i)); tried++; if (R(7) == 0 || i == src.length) { const c = document.createElement('div'); blocks(c, src.slice(0, i)); if (c.innerHTML != a.innerHTML) { if (!wrong++) window.first = [src.slice(Math.max(0, i - 80), i), a.innerHTML.slice(-300), c.innerHTML.slice(-300)]; } } } }
++    const x = document.createElement('div'); document.body.append(x); blocks(x, parts[7]); const inj = x.querySelectorAll('img,script,[onmouseover]').length, links = [...x.querySelectorAll('a')].map(a => a.protocol); x.remove();
++    // speed: a long answer written in small steps
++    const src = long.repeat(20), big = document.createElement('div'); $('msgs').append(big); const time = f => { const t = performance.now(); f(); return performance.now() - t; }; const g = new Growing(big); const steps = 600; const grow = time(() => { for (let i = 1; i <= steps; i++) g.set(src.slice(0, src.length * i / steps | 0)); }); const all = time(() => { for (let i = 1; i <= 60; i++) { big.replaceChildren(); blocks(big, src.slice(0, src.length * i / 60 | 0)); } }); big.remove();
++    const code = '```\n' + 'int x = 1; // line\n'.repeat(4000), c = document.createElement('div'), h = new Growing(c); const codeT = time(() => { for (let i = 1; i <= 600; i++) h.set(code.slice(0, code.length * i / 600 | 0)); });
++    return { wrong, tried, first: window.first, inj, links, size: src.length, grow: grow / steps, all: all / 60, codeT: codeT / 600 };
++  });
++  ok(!r.wrong, 'growing text is rendered like finished text', r.tried + ' steps ' + (r.first ? JSON.stringify(r.first) : '')); ok(!r.inj && r.links.every(x => x == 'https:'), 'nothing can be injected', r.links.join()); console.log(`     ${r.size} letters: ${r.grow.toFixed(2)} ms a step, everything anew ${r.all.toFixed(1)} ms; open code block of 76000 letters ${r.codeT.toFixed(2)} ms`);
++  // 200 messages
++  await p.evaluate(() => { window.t0 = performance.now(); }); await p.click('#list .open >> text=とても長い会話'); await p.waitForSelector('#older'); const open = await p.evaluate(() => new Promise(r => requestAnimationFrame(() => r(performance.now() - t0)))); ok(open < 1500, '200 long messages open', Math.round(open) + ' ms');
++  ok(await p.evaluate(() => { const l = $('log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2; }), 'at the newest one'); const n0 = await p.evaluate(() => document.querySelectorAll('.msg').length);
++  const j = await p.evaluate(async () => { const l = $('log'), m = document.querySelector('.msg'); l.scrollTop = 250; const y = m.getBoundingClientRect().top; await new Promise(r => setTimeout(r, 300)); return [y, m.getBoundingClientRect().top, document.querySelectorAll('.msg').length]; }); ok(Math.abs(j[0] - j[1]) < 2 && j[2] == n0 + 30, 'older ones appear without a jump', JSON.stringify(j));
++  // layout shifts while an answer is written, incl. search and thinking
++  await p.click('#new'); await p.selectOption('#effort', 'low'); await p.evaluate(() => { window.shifts = []; new PerformanceObserver(l => { for (const e of l.getEntries()) shifts.push([e.value.toFixed(3), ...e.sources.map(s => (s.node?.className || s.node?.nodeName) + ':' + Math.round(s.previousRect.y) + '>' + Math.round(s.currentRect.y))].join(' ')); }).observe({ type: 'layout-shift', buffered: false }); });
++  await p.fill('#text', '今の首相を短く検索して'); await p.click('#go'); await p.waitForFunction(() => !document.body.classList.contains('busy') && document.querySelector('.meta .again'), null, { timeout: 30000 }); await p.waitForTimeout(200); const s = await p.evaluate(() => shifts); const sum = s.reduce((a, x) => a + parseFloat(x), 0); ok(sum < 0.05, 'little moves while an answer is written', sum.toFixed(3) + ' ' + s.slice(0, 5).join(' | '));
++  ok(await p.evaluate(() => { const d = document.querySelector('.think'); return !d.hidden && !d.open && d.textContent.includes('仕組みを説明'); }), 'the thoughts are there to open');
++};
++
++const others = async b => {
++  const page = async (U, o = {}) => { const p = await (await b.newContext({ viewport: { width: 1000, height: 700 }, ...o })).newPage(); p.on('pageerror', e => ok(false, 'page error', e.message)); await p.goto(U); await p.waitForFunction(() => document.querySelector('#machine b')?.textContent); return p; };
++  let p = await page((await serve({ THINKING: 'none', NOSEARCH: '1', EMPTY: '1' })).at); ok(await p.evaluate(() => $('effort').hidden && $('webon').hidden && $('webwhy').hidden && $('effortwhy').hidden && $('find').hidden), 'settings a model lacks are not shown'); ok((await p.textContent('#list')).includes('まだ会話はありません'), 'no conversations yet');
++  const q = await page((await serve({ THINKING: 'switch' })).at); ok((await q.$$eval('#effort option', o => o.map(x => x.textContent + '=' + x.value).join())) == '考えない=off,考えてから答える=high', 'thinking on or off'); 
++  await q.click('#set'); await q.fill('#temp', '0.2'); await q.keyboard.press('Escape'); ok(await q.evaluate(() => $('panel').hidden && localStorage.getItem('temp') == '0.2' && $('tempis').textContent == '0.2 手堅い'), 'the setting is remembered'); await q.click('#set'); await q.click('#hello h2'); ok(await q.evaluate(() => $('panel').hidden), 'a click elsewhere closes the settings');
++  const d = await serve(); p = await page(d.at); d.end(); await sleep(100); await p.evaluate(() => watch()); await sleep(200); ok((await p.textContent('#machine')).includes('つながりません'), 'says that the model cannot be reached'); await serve({}, d.port); await p.waitForFunction(() => !document.querySelector('#machine').textContent.includes('つながりません'), null, { timeout: 9000 }); ok(true, 'and finds it again by itself');
++  // contrast
++  for (const scheme of ['light', 'dark']) { const x = await page(d.at, { colorScheme: scheme }); const r = await x.evaluate(() => { const s = getComputedStyle(document.documentElement), v = n => s.getPropertyValue('--' + n).trim(), L = h => { h = h.slice(1); if (h.length == 3) h = [...h].map(c => c + c).join(''); const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(c => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; }, C = (a, b) => { const x = L(v(a)), y = L(v(b)); return ((Math.max(x, y) + .05) / (Math.min(x, y) + .05)); }; return [['ink', 'bg'], ['ink', 'mine'], ['soft', 'bg'], ['soft', 'side'], ['soft', 'field'], ['key', 'bg'], ['key', 'side'], ['key-ink', 'key'], ['bad', 'bg'], ['bad', 'side'], ['bad-ink', 'bad']].map(([a, b]) => [a + '/' + b, +C(a, b).toFixed(1)]); }); ok(r.every(x => x[1] >= 4.5), 'contrast ' + scheme, r.map(x => x.join(' ')).join(', ')); }
++};
++
++(async () => {
++  const b = await chromium.launch(), at = async () => (await serve()).at, sizes = { wide: { viewport: { width: 1280, height: 860 } }, tablet: { viewport: { width: 768, height: 1000 }, colorScheme: 'dark' }, phone: { viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true } };
++  await Promise.all([...Object.keys(sizes).map(k => at().then(U => behaviour(b, U, k, sizes[k]))), ...['wide', 'phone'].map(k => at().then(U => listening(b, U, k + ' again', sizes[k]))), at().then(U => rendering(b, U)), others(b)].map(x => x.catch(e => ok(false, 'broke off', String(e.stack).slice(0, 600)))));
++  await b.close(); servers.forEach(p => p.kill()); console.log(bad ? bad + ' failed' : 'all passed'); process.exit(bad ? 1 : 0);
++})().catch(e => { console.log('FAILED', String(e).slice(0, 600)); servers.forEach(p => p.kill()); process.exit(1); });
+diff --git a/engine/tests/page/mock.js b/engine/tests/page/mock.js
+new file mode 100644
+index 0000000..5bab036
+--- /dev/null
++++ b/engine/tests/page/mock.js
+@@ -0,0 +1,116 @@
++// A scripted engine for the page: node mock.js PAGE [PORT] prints the port it listens on. Words in the question choose what happens
++// (検索 or 首相, 失敗, エラー, 長文 = a long question, 長い = a long answer, 短く, 忘れ, 思い出); POST /test makes the network worse.
++// Environment: PACE = how many times faster, EMPTY = no conversations yet, NOSEARCH, THINKING = none|switch|levels.
++const http = require('http'), fs = require('fs'); let stop = false, n = 0; const [, , page, port] = process.argv; const FAST = +process.env.PACE || 1;
++const sleep = t => new Promise(r => setTimeout(r, t / FAST));
++const src = [{ n: 1, title: '内閣総理大臣 高市 早苗 | 首相官邸', url: 'https://www.kantei.go.jp/jp/105/meibo/daijin/takaichi_sanae.html' }, { n: 2, title: '<img src=x onerror=alert(1)> 歴代内閣総理大臣の一覧とその在任期間、内閣の構成についての詳しい解説', url: 'https://ja.wikipedia.org/wiki/x', date: '2026-02-18' }, { n: 3, title: 'BoJ raises its policy rate to around 1.5% by 7-2 vote', url: 'https://www.tokyobrief.com/a', date: '2026-12-20' }, { n: 4, title: 'https://daily-drops.com/articles/mt-fuji-climbing-fee-very-long-address', url: 'https://daily-drops.com/articles/x' }];
++const cited = '現在の首相は **高市早苗** さんです [1][2]。\n\n- 就任日: 2026年2月18日 [1, 2]\n- 第105代 [1]\n- 不明な番号 [9]、配列 `a[1]`、[リンク](https://example.com/)\n\n日本銀行は12月18日に政策金利を1.5%へ引き上げました [3]。\n';
++const longText = `# クイックソートの仕組みと実装
++
++クイックソートは、**基準の値(ピボット)**を1つ選び、それより小さい組と大きい組に分けることを繰り返して並べ替える方法です。平均の計算量は \`O(n log n)\` で、追加の記憶領域がほとんど要りません。
++
++## 手順
++
++1. 配列から基準の値を1つ選ぶ
++2. 基準より小さい値を左、大きい値を右に集める
++   - 等しい値はどちらに入れてもよい
++   - 真ん中に集めると、同じ値が多いときに速い
++3. 左右それぞれに同じことを繰り返す
++
++## C++での実装
++
++\`\`\`cpp
++#include <algorithm>
++#include <iostream>
++#include <vector>
++
++// 範囲 [first, last) を並べ替える。長い行がどう表示されるかを確かめるために、このコメントはわざと横に長く書いてあります。0123456789 0123456789
++template <class T> void quick_sort(std::vector<T>& v, int first, int last) {
++    if (last - first < 2) return;
++    const T pivot = v[first + (last - first) / 2];
++    int i = first, j = last - 1;
++    while (i <= j) {
++        while (v[i] < pivot) i++;
++        while (pivot < v[j]) j--;
++        if (i <= j) std::swap(v[i++], v[j--]);
++    }
++    quick_sort(v, first, j + 1);
++    quick_sort(v, i, last);
++}
++
++int main() {
++    std::vector<int> v{5, 3, 9, 1, 7};
++    quick_sort(v, 0, (int)v.size());
++    for (int x : v) std::cout << x << ' ';
++}
++\`\`\`
++
++## ほかの方法との比較
++
++| 方法 | 平均 | 最悪 | 追加の記憶 | 安定 | 向いている場面 |
++|---|---|---|---|---|---|
++| クイックソート | O(n log n) | O(n²) | O(log n) | いいえ | ふつうの配列 |
++| マージソート | O(n log n) | O(n log n) | O(n) | はい | 順序を保ちたいとき |
++| ヒープソート | O(n log n) | O(n log n) | O(1) | いいえ | 記憶が限られるとき |
++
++> 実際の開発では、まず標準ライブラリの \`std::sort\` を使ってください。自分で書くより速く、間違いもありません。
++
++---
++
++### まとめ
++
++- 平均では速いが、**選び方が悪いと遅くなる**ことがある
++- *安定ではない*ので、同じ値の順序は保たれない
++`;
++const now = Date.now(), day = 864e5, chats = {}; const titles = ['クイックソートをC++で書いて', '取引先へのお礼メール', '東京の消費税率は今何パーセント？ 国会で減税の議論はどうなっている？', '夏の思い出をテーマに詩を書いて', 'Pythonで家計簿', '光合成の仕組みを小学生に説明して', '退職の挨拶メールの例文', 'What is the current policy interest rate of the Bank of Japan?', '桃太郎のあらすじ', 'SQLで重複行を消す方法', '札幌市の人口', '猫の名前を10個考えて', '来月の旅行の計画', '読書感想文の書き方'];
++const msgs = q => [{ role: 'user', text: q }, { role: 'assistant', think: '', text: cited, sources: src, searches: ['現在の首相 (首相 2026 / 内閣)'], tokens: 160, seconds: 12 }];
++if (!process.env.EMPTY) titles.forEach((t, i) => { const id = '100-' + i; chats[id] = { id, title: t, updated: now - [0.01, 0.02, 0.1, 1, 1.2, 3, 4, 5, 12, 20, 31, 45, 80, 300][i] * day, messages: msgs(t) }; });
++const many = []; for (let i = 0; i < 100; i++) many.push({ role: 'user', text: `質問${i + 1}: 並べ替えについて教えて` }, { role: 'assistant', think: i % 5 ? '' : '少し考える。', text: longText, tokens: 700, seconds: 50 }); if (!process.env.EMPTY) chats['200-1'] = { id: '200-1', title: 'とても長い会話', updated: now - 2 * day, messages: many };
++
++// The same rules as the engine's: one answer after the other, on their own; anyone can listen from the beginning.
++let current = null; const waiting = [];
++class Job {
++  constructor(id, at, added, m) { Object.assign(this, { id, at, added, m, t: Date.now(), pieces: [], now: null, over: false, ears: new Set() }); }
++  tell(e, last) { if (this.over) return; if (/^(waiting|reading|speed)$/.test(e.type)) this.now = e; else { if (this.now && this.now.type != 'speed') this.now = null; const p = this.pieces.at(-1); if (/^(text|think)$/.test(e.type) && p?.type == e.type) this.pieces[this.pieces.length - 1] = { type: e.type, delta: p.delta + e.delta }; else this.pieces.push(e); } for (const r of this.ears) put(r, e); if (last) { this.over = true; for (const r of this.ears) r.end(); } }
++  follow(r) { r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'chat', id: this.id, at: this.at, seconds: (Date.now() - this.t) / 1000 }); for (const e of [...this.pieces, ...this.now ? [this.now] : []]) put(r, e); if (this.over) return r.end(); this.ears.add(r); r.on('close', () => this.ears.delete(r)); }
++}
++const put = (r, e) => r.write('data: ' + JSON.stringify(e) + '\n\n'), find = id => current?.id == id && !current.over ? current : waiting.find(j => j.id == id), lineUp = () => waiting.forEach((j, i) => { if (i || current) j.tell({ type: 'waiting', before: i + (current ? 1 : 0), preparing: false }); });
++async function next() { if (current || !waiting.length) return; current = waiting.shift(); stop = false; lineUp(); const j = current; j.t = Date.now(); j.tell({ type: 'begins' }); const last = await write(j); current = null; j.tell(last, true); next(); }
++async function write(j) {
++  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text; c.messages.length = j.at + 1; const a = { role: 'assistant', think: '', text: '', tokens: 0, seconds: 0 }; let used = 900;
++  const say = async (k, s, pace) => { for (const w of s.match(/[\s\S]{1,3}/g)) { if (stop) { a.stopped = true; return; } a[k] += w; a.tokens++; e({ type: k == 'think' ? 'think' : 'text', delta: w }); if (a.tokens % 8 == 0) e({ type: 'speed', tokens: a.tokens, seconds: a.tokens / 13.4, used, total: used + (text.includes('忘れ') ? 250000 : 0) }); await sleep(pace); } };
++  if (text.includes('思い出')) { a.recalled = ['(前の会話) 旅行は京都に行きたいと話した。', '(前の会話) 予算は5万円。']; e({ type: 'recalled', texts: a.recalled }); }
++  if (text.includes('長文')) for (let i = 1; i < 10 && !stop; i++) { e({ type: 'reading', done: i * 2048, total: 20480 }); await sleep(350); }
++  if (text.includes('エラー')) { await sleep(400); return { type: 'error', message: 'SSDに空きがありません' }; }
++  if (!m.options.search || !/首相|検索|失敗/.test(text)) await sleep(500);
++  if (m.options.search && /首相|検索|失敗/.test(text)) {
++    e({ type: 'search', goal: '2026年12月26日現在の日本の首相', queries: ['首相 2026', '内閣'] }); await sleep(900); a.searches = ['2026年12月26日現在の日本の首相 (首相 2026 / 内閣)'];
++    if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
++  }
++  if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
++  if (!stop) await say('text', text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
++  a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
++}
++let down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0;
++http.createServer(async (q, r) => {
++  const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
++  if (u == '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return r.end(fs.readFileSync(page)); }
++  let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
++  // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
++  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts }); }
++  if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
++  if (u == '/api/status') return j({ version: 'd2e9db3 (2026-12-26)', busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4 });
++  if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
++  const l = u.match(/^\/api\/chats\/([^/]*)\/live$/); if (l) { const x = find(l[1]); if (x) return x.follow(r); r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id: l[1] }); return r.end(); }
++  if (q.method == 'GET') { const c = chats[u.slice(11)]; return c ? j({ ...c, live: !!find(c.id) }) : no(400, 'no such conversation'); }
++  if (q.method == 'DELETE') { const id = u.slice(11), x = find(id); if (x) { x.tell({ type: 'deleted' }, true); if (x == current) stop = true; else waiting.splice(waiting.indexOf(x), 1); } delete chats[id]; return j({}); }
++  if (u == '/api/stop') { const x = find(m.chat); if (x && x == current) stop = true; else if (x) { waiting.splice(waiting.indexOf(x), 1); if (x.added) { chats[x.id].messages.pop(); if (!chats[x.id].messages.length) delete chats[x.id]; } x.tell({ type: 'withdrawn' }, true); } return j({}); }
++  posts++; const id = m.chat || Date.now() + '-' + ++n; if (!chats[id]) { if (m.chat && !m.new) return no(400, 'no such conversation'); chats[id] = { id, title: m.text, updated: Date.now(), messages: [] }; }
++  const c = chats[id]; let at = c.messages.findLastIndex(x => x.role == 'user'), x;
++  if (at >= 0 && m.key && c.messages[at].key == m.key) x = find(id); else {
++    if (find(id)) return no(400, 'この会話では、まだ返事を作成中です'); if (!m.again) at = c.messages.push({ role: 'user', text: m.text }) - 1; c.messages[at].key = m.key; c.updated = Date.now();
++    x = new Job(id, at, !m.again, m); waiting.push(x); if (current) lineUp(); else next();
++  }
++  if (cutPosts > 0) { cutPosts--; return q.socket.destroy(); }
++  if (x) x.follow(r); else { r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id }); r.end(); }
++}).on('connection', s => { socks.add(s); s.on('close', () => socks.delete(s)); }).listen(+port || 0, '127.0.0.1', function () { console.log(this.address().port); });
+diff --git a/engine/tests/search.py b/engine/tests/search.py
+new file mode 100644
+index 0000000..194ebaa
+--- /dev/null
++++ b/engine/tests/search.py
+@@ -0,0 +1,55 @@
++# Searching the web, from the question in the chat to the service and back, against a small service on this computer: search.py PROGRAM
++# The engine speaks only https to real certificates. Here curl is told by its environment to trust one made for this run (needs openssl);
++# a server started without that must refuse the service.
++import http.server, os, shutil, ssl, subprocess, sys, tempfile, threading, time
++from tools import *
++program = os.path.abspath(sys.argv[1]); check = Checks(); asked = []
++if sys.platform == 'win32': print('curl on Windows trusts only the certificates of the system'); sys.exit(77)
++if not shutil.which('openssl'): print('needs openssl'); sys.exit(77)
++PAGE = 'https://example.com/page'; QUERIES = '</parameter>\n<parameter=queries>\n東京 人口\n- Tokyo population\n</parameter>'; OPEN = f'open_page>\n<parameter=page>\n{PAGE}\n</parameter>\n<parameter=goal>\nthe price\n</parameter>'; ANSWER = '1400万人です [1]。'
++SCRIPT = json.dumps({'？': QUERIES, '=': OPEN, '<think>': '</think>', '</think>': ANSWER, ANSWER: '<|im_end|>'})
++found = [{'url': 'https://tokyo.example/population', 'title': '東京都の\n人口', 'publish_date': '2026-12-01', 'excerpts': ['# 人口\n東京都の総人口は約**1400万人**です。[詳しく](https://tokyo.example/x)\n\n関係のない段落。']}, {'url': 'javascript:alert(1)', 'title': 'bad', 'excerpts': ['東京の人口 bad']}, {'url': 'https://second.example/', 'title': 'Second', 'excerpts': ['Tokyo population: 14 million people live in Tokyo.']}]
++
++class Service(http.server.BaseHTTPRequestHandler):
++    protocol_version = 'HTTP/1.1'
++    def log_message(s, *_): pass
++    def do_POST(s):
++        q = json.loads(s.rfile.read(int(s.headers['Content-Length']))); a = q['params']['arguments']; goal = a.get('objective', ''); asked.append((q, dict(s.headers))); code = 200; first = sum(goal == x[0]['params']['arguments'].get('objective') for x in asked) == 1; result = {'structuredContent': {'results': found}}
++        if '遅' in goal: time.sleep(30)
++        if '空' in goal: result = {'structuredContent': {'results': []}}
++        if '文字' in goal: result = {'content': [{'type': 'text', 'text': json.dumps({'results': found})}]}
++        if '拒否' in goal: result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
++        if 'urls' in a: result = {'structuredContent': {'results': [{'url': a['urls'][0], 'title': 'Shop', 'excerpts': ['The price is 500 yen.']}]}}
++        body = json.dumps({'jsonrpc': '2.0', 'id': q['id'], 'result': result})
++        if '限度' in goal: code = 429
++        if '故障' in goal or '一度' in goal and first: code = 503
++        if '雑音' in goal: body = '<html>busy</html>'
++        if '流' in goal: body = 'event: message\ndata: {"jsonrpc":"2.0","method":"progress"}\n\nevent: message\ndata: ' + body + '\n\n'
++        body = body.encode(); s.send_response(code); s.send_header('Content-Type', 'application/json'); s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
++
++with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
++    key, cert, secret = (os.path.join(d, x) for x in ('key', 'cert', 'secret')); subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', cert, '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True); open(secret, 'w').write('s3cret "key\\ \n')
++    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Service); web.daemon_threads = True; tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(cert, key); web.socket = tls.wrap_socket(web.socket, server_side=True); web.handle_error = lambda *_: None; threading.Thread(target=web.serve_forever, daemon=True).start()
++    at = f'https://localhost:{web.server_port}/mcp'; pack = make(program, d, 'm', 'qwen4exp', SCRIPT); direct = {'NO_PROXY': 'localhost', 'no_proxy': 'localhost'}; ask = lambda s, text, id='', **o: s.say(id, text, search=True, **o)
++    def failure(what, a, *words): f = a.all('search_failed'); check(len(f) == 1 and all(w in f[0]['message'] for w in words) and a.text == ANSWER and not a.all('sources'), what, a.events[:4])
++    with Server(program, pack, os.path.join(d, 'a'), '--search', at, '--search-key-file', secret, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
++        a = ask(s, '東京の人口は現在何人？'); q, head = asked[0]; e = a.all('search'); r = a.all('sources'); check(s.get('/api/status')['search'] is True and len(e) == 1 and e[0]['goal'].endswith('東京の人口は現在何人？') and e[0]['queries'] == ['東京 人口', 'Tokyo population'], 'the model asks, and the page is told', a.events[:3])
++        check(q['method'] == 'tools/call' and q['params'] == {'name': 'web_search', 'arguments': {'objective': e[0]['goal'], 'search_queries': e[0]['queries']}}, 'the service gets the question', q)
++        check(head['Authorization'] == 'Bearer s3cret "key\\' and head['User-Agent'] == 'modelkaizo' and head['Content-Type'] == 'application/json' and 'text/event-stream' in head['Accept'], 'and the key', head)
++        check([x['sources'] for x in r] == [[{'n': 1, 'title': '東京都の 人口', 'url': found[0]['url'], 'date': '2026-12-01'}, {'n': 2, 'title': 'Second', 'url': found[2]['url']}]], 'sources are numbered, others than web pages are left out', r); check(a.text == ANSWER and not a.done['stopped'], 'then the model answers', a.text)
++        m = s.get('/api/chats/' + a.id)['messages'][-1]; step = m['steps'][0]; check(m['sources'] == r[0]['sources'] and len(m['searches']) == 1 and '東京都の総人口は約1400万人です。詳しく' in step['result'] and 'bad' not in step['result'] and step['call'].endswith('</function>\n</tool_call>'), 'all of it is kept with the conversation', m)
++        b = ask(s, '大阪の人口は現在何人？', a.id); check([x['n'] for x in b.all('sources')[0]['sources']] == [3, 4], 'a second search goes on counting', b.all('sources')); check(not s.say(a.id, '名古屋の人口は現在何人？', search=False).all('search') and not ask(s, 'ありがとう', a.id).all('search'), 'no search if it is switched off or nothing is asked')
++        c = ask(s, '京都の人口は現在何人？', effort='high'); check(len(c.all('sources')) == 1 and c.text == ANSWER, 'the same when it may think', c.events[:3])
++        b = ask(s, '人口の文字は現在いくつ？'); check(len(b.all('sources')) == 1, 'an answer in the other form', b.events[:4]); b = ask(s, '流れる人口は現在いくつ？'); check(len(b.all('sources')) == 1, 'an answer as a stream', b.events[:4])
++        b = ask(s, '空の人口は現在何人？'); check(not b.all('sources') and not b.all('search_failed') and 'Nothing was found.' in s.get('/api/chats/' + b.id)['messages'][-1]['steps'][0]['result'] and b.text == ANSWER, 'nothing found', b.events[:4])
++        failure('too many requests', ask(s, '限度の人口は現在何人？'), '無料枠'); n = len(asked); failure('a service that is out of order, asked twice', ask(s, '故障の人口は現在何人？'), '503'); check(len(asked) == n + 2, 'not more often'); b = ask(s, '一度だけの人口は現在何人？'); check(len(b.all('sources')) == 1 and not b.all('search_failed'), 'a service that is out of order for a moment', b.events[:5]); failure('an answer that is no answer', ask(s, '雑音の人口は現在何人？'), '読めません'); failure('a refusal', ask(s, '拒否の人口は現在何人？'), 'not today')
++        n = len(asked); b = ask(s, PAGE + ' の価格は現在いくら？'); check(len(asked) == n + 1 and asked[-1][0]['params'] == {'name': 'web_fetch', 'arguments': {'urls': [PAGE], 'objective': 'the price'}} and b.all('sources')[0]['sources'][0]['url'] == PAGE, 'a page the user named is opened', b.events[:4])
++        n = len(asked); failure('a page nobody named is not', ask(s, 'https://other.example/ の価格は現在いくら？'), 'neither found'); check(len(asked) == n, 'and nothing is sent')
++        e = s.events(text='遅い人口は現在何人？', search=True); next(x for x in e if x['type'] == 'search'); time.sleep(0.3); t = time.time(); s.stop(); last = list(e)[-1]; check(last['type'] == 'done' and last['stopped'] and time.time() - t < 5, 'a search can be stopped', last); check(ask(s, '東京の人口は現在何人？').text == ANSWER, 'and the next one works')
++        s.end(); s.start(); check([x['n'] for x in ask(s, '札幌の人口は現在何人？', a.id).all('sources')[0]['sources']] == [5, 6], 'counting goes on after starting again')
++    n = len(asked)
++    with Server(program, pack, os.path.join(d, 'b'), '--search', at, env=direct) as s: failure('a certificate nobody vouches for is refused', ask(s, '東京の人口は現在何人？'), '60')
++    with Server(program, pack, os.path.join(d, 'b'), '--search', at.replace('https', 'http'), env=direct) as s: failure('nothing goes out without encryption', ask(s, '東京の人口は現在何人？'), 'curl')
++    with Server(program, pack, os.path.join(d, 'b'), '--search', 'off') as s: check(s.get('/api/status')['search'] is False and ask(s, '東京の人口は現在何人？').text == ANSWER, 'switched off')
++    check(len(asked) == n, 'the service heard nothing of these')
++sys.exit(check.bad != 0)
+diff --git a/engine/tests/server.py b/engine/tests/server.py
+new file mode 100644
+index 0000000..e96f562
+--- /dev/null
++++ b/engine/tests/server.py
+@@ -0,0 +1,96 @@
++# The server from outside: conversations, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
++# server.py PROGRAM
++import http.client, os, socket, subprocess, sys, tempfile, threading, time
++from tools import *
++program = os.path.abspath(sys.argv[1]); check = Checks()
++ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
++
++def idle(s, within=10):  # how long until nothing is being written any more
++    t = time.time()
++    while s.get('/api/status')['busy']:
++        if time.time() - t > within: raise RuntimeError('still busy')
++        time.sleep(0.02)
++    return time.time() - t
++def thinking(s, id=''):  # begins an answer that does not end; returns once it is under way
++    e = s.events(id, 'x', effort='high', max_tokens=1e6); head = next(e); assert head['type'] == 'chat', head
++    while next(e)['type'] != 'think': pass
++    return head['id'], e
++
++def requests(pack, d):
++    with Server(program, pack, d) as s:
++        here_, there = f'127.0.0.1:{s.port}', 'http://evil.example'; id = s.say(text='短く').id; path = '/api/chats/' + id
++        page = lambda name: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', name), 'rb').read(); check(s.ask('GET', '/') == (200, page('index.html')) and s.ask('GET', '/index.html?x')[1] == page('index.html') and s.ask('GET', '/monitor')[1] == page('monitor.html'), 'the pages are delivered as they are')
++        r = s.get('/api/status'); check({'version', 'busy', 'preparing', 'answering', 'waiting', 'model', 'thinking', 'search', 'capacity', 'ram', 'kernels', 'threads'} <= set(r) and not r['busy'], 'status', r)
++        r = [s.get(p) for p in ('/api/load', '/api/load/5', '/api/load/-5', '/api/load/x')]; check(all({'run', 'every', 'cpu', 'ram'} <= set(x) for x in r), 'load', r[0])
++        check(s.ask('GET', '/api/nothing')[0] == s.ask('PUT', path, {})[0] == s.ask('POST', '/api/chats', {})[0] == 404, 'unknown addresses')
++        # Pages of other sites that are open in the same browser.
++        for what, head in {'a foreign origin': {'Origin': there}, 'an origin on another port': {'Origin': 'http://127.0.0.1:1'}, 'a hidden origin': {'Origin': 'null'}, 'https': {'Origin': 'https://' + here_}, 'a foreign host name': {'Host': f'evil.example:{s.port}'}, 'no port in the host name': {'Host': '127.0.0.1'}}.items():
++            got = [s.ask(m, p, b, head)[0] for m, p, b in (('GET', '/', None), ('GET', '/api/status', None), ('GET', '/api/load', None), ('GET', '/api/chats', None), ('GET', path, None), ('GET', path + '/live', None), ('POST', '/api/send', {'text': 'x'}), ('POST', '/api/stop', {}), ('DELETE', path, None), ('OPTIONS', '/api/send', None))]; check(set(got) == {403}, what + ' is refused', got)
++        check(s.ask('GET', path, None, {'Origin': 'http://' + here_})[0] == s.ask('GET', path, None, {'Host': f'localhost:{s.port}', 'Origin': f'http://localhost:{s.port}'})[0] == 200, 'the own page is not')
++        check(s.ask('POST', '/api/send', {'text': 'x'}, {'Content-Type': 'text/plain'})[0] == 400, 'a form of another site cannot send')
++        check([x['id'] for x in s.get('/api/chats')] == [id], 'none of them has left anything')
++        # Names of conversations are not paths.
++        open(os.path.join(d, 'keep'), 'w').close(); got = [s.ask(m, '/api/chats/' + x)[0] for x in ('', '..', '../keep', '../keep/live', '..%2Fkeep', '/etc/passwd', 'KEEP', 'a' * 41, '.need.json', '1-1') for m in ('GET',)] + [s.ask('DELETE', '/api/chats/' + x)[0] for x in ('', '..', '../keep', '.need.json')]
++        check(set(got) == {400} and os.path.exists(os.path.join(d, 'keep')), 'odd names of conversations', got)
++        for what, body in {'nothing': b'', 'half an object': b'{"text": "a', 'text behind it': b'{"text": "a"} x', 'a list': b'[1]', 'no text': b'{}', 'a number as text': b'{"text": 5}', 'a thousand lists': b'[' * 1000, 'wrong escape': b'{"text": "\\u12"}'}.items(): check(s.ask('POST', '/api/send', body)[0] == 400, 'broken: ' + what)
++        check(s.ask('POST', '/api/send', {'chat': '1-1', 'text': 'x'})[0] == s.ask('POST', '/api/send', {'chat': '../x', 'new': True, 'text': 'x'})[0] == s.ask('POST', '/api/send', {'again': True})[0] == 400 and len(s.get('/api/chats')) == 1, 'an unknown conversation cannot be continued, an empty one not be retried'); check([x['type'] for x in s.live(id)] == ['none'], 'nothing to listen to')
++        def raw(data, close=True):  # what comes back until the server hangs up
++            with socket.create_connection(('127.0.0.1', s.port), 10) as c:
++                try:
++                    c.sendall(data); close and c.shutdown(socket.SHUT_WR); r = b''
++                    while b := c.recv(65536): r += b
++                    return r
++                except ConnectionError: return b''
++        host = f'Host: {here_}\r\n'.encode()
++        for what, data in {'nothing': b'', 'an empty line': b'\r\n\r\n', 'noise': bytes(range(256)) * 9 + b'\r\n\r\n', 'one word': b'GET\r\n' + host + b'\r\n', 'half a request': b'GET / HTTP/1.1\r\nHo', 'a body that is cut off': b'POST /api/send HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: 99\r\n\r\n{"text"',
++            'a huge body': b'POST /api/send HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: 99999999999999\r\n\r\n{}', 'a negative length': b'POST /api/stop HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: -5\r\n\r\n{}', 'an endless head': b'GET / HTTP/1.1\r\n' + b'X: ' + b'x' * 300000}.items():
++            r = raw(data, close=what != 'an endless head'); check(not r, 'broken: ' + what, r[:200])
++        check(raw(b'GET / HTTP/1.1\r\n\r\n').startswith(b'HTTP/1.1 403 '), 'a request without a host name')
++        with socket.create_connection(('127.0.0.1', s.port)) as silent, socket.create_connection(('127.0.0.1', s.port)) as slow:
++            for b in b'GET /api/status HTTP/1.1\r\n' + host + b'\r\n': slow.sendall(bytes([b]))
++            check(slow.recv(100).startswith(b'HTTP/1.1 200 '), 'a request that comes letter by letter, while another client says nothing')
++        r = subprocess.run(s.how, capture_output=True, timeout=60); check(r.returncode == 1 and str(s.port).encode() in r.stderr, 'a second one on the same port says why it cannot start', r)
++        check(s.p.poll() is None and s.say(id, 'noch einmal').text == ANSWER, 'and it still answers')
++
++def control(pack, d):
++    with Server(program, pack, d) as s:
++        odd = '漢字 😀 "q" \\ \t<b>&amp;</b>\n<|im_end|>\x01 ' + 'あ' * 50; a = s.say(text=odd); c = s.get('/api/chats/' + a.id); m = c['messages']
++        check(a.text == ANSWER and not a.done['stopped'] and m[0]['text'] == odd and m[1]['text'] == ANSWER and 'stopped' not in m[1], 'question and answer are kept as they were', c); check('\n' not in c['title'] and odd.replace('\n', ' ').startswith(c['title']) and c['title'], 'the title', c['title'])
++        t = s.say(text='x', effort='low', max_tokens=7); check(t.thought == 'tick ' * 7 and t.text == '' and t.done['stopped'] and t.done['tokens'] == 7, 'ends at the number of tokens allowed', t.events[-1])
++        id, e = thinking(s); r = s.get('/api/status'); check(r['busy'] and r['answering'] == id and s.get('/api/chats/' + id)['live'], 'says that it is busy', r); check(s.ask('POST', '/api/send', {'chat': id, 'text': 'x'})[0] == 400, 'one answer at a time in a conversation')
++        w = s.events(text='x'); other = next(w)['id']; got = next(w); check(got['type'] == 'waiting' and got['before'] == 1 and s.get('/api/status')['waiting'] == [other], 'another one waits', got)
++        u = s.events(text='y'); third = next(u)['id']; s.stop(third); check(list(u)[-1]['type'] == 'withdrawn' and s.ask('GET', '/api/chats/' + third)[0] == 400, 'a question that waits can be withdrawn')
++        t = time.time(); s.stop(id); last = list(e)[-1]; check(last['type'] == 'done' and last['stopped'] and time.time() - t < 5, 'stops at once', last); got = Answer([{'type': 'chat', 'id': other}, *w]); check(got.text == ANSWER and not got.done['stopped'], 'then it is the turn of the other one', got.events[-1])
++        m = s.get('/api/chats/' + id)['messages']; check(m[-1]['stopped'] and m[-1]['think'].startswith('tick tick') and m[-1]['tokens'] == last['tokens'], 'what was written before stopping is kept'); check(s.say(id, 'weiter').text == ANSWER, 'goes on after stopping')
++        s.stop(); s.stop(id); check(s.say(id, 'noch einmal').text == ANSWER, 'stopping while nothing is written does no harm')
++        id, e = thinking(s); e.close(); time.sleep(0.3); one, two = s.live(id), s.live(id); got = [next(x for x in l if x['type'] == 'think')['delta'] for l in (one, two)]; check(s.get('/api/status')['answering'] == id and all(x.startswith('tick tick') for x in got), 'goes on when nobody listens, and anyone can listen again from the beginning', got)
++        s.stop(id); got = [''.join(x.get('delta', '') for x in l) for l in (one, two)]; idle(s); check(s.get('/api/chats/' + id)['messages'][-1]['stopped'], 'and it can still be stopped')
++        id, e = thinking(s); check(s.ask('DELETE', '/api/chats/' + id)[0] == 200 and list(e)[-1]['type'] == 'deleted', 'a conversation can be deleted while an answer is written'); idle(s); check(not os.path.exists(os.path.join(d, id)), 'and its files are gone')
++        a = s.say(text='x', key='k1'); n = len(s.get('/api/chats/' + a.id)['messages']); e = list(s.events(a.id, 'x', key='k1')); check([x['type'] for x in e] == ['none'] and len(s.get('/api/chats/' + a.id)['messages']) == n == 2, 'a question that arrives twice is asked once', e)
++        id, e = thinking(s); s.end(); s.start(); m = s.get('/api/chats/' + id)['messages']; check([x['role'] for x in m] == ['user'] and s.say(id, 'noch da?').text == ANSWER, 'goes on after a crash in the middle of an answer', m)
++        n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 400 and not os.path.exists(os.path.join(d, id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
++
++def memory(name, pack, d):  # what is written must not depend on what happened in between
++    n = {'max_tokens': 24}; q = ['Erzähl etwas.', 'Und dann?', '続きをお願いします。', 'Why?']
++    with Server(program, pack, d, '--ctx', '4096') as s:
++        a = s.say(text=q[0], **n); id = a.id; plain = [a.text] + [s.say(id, x, **n).text for x in q[1:]]; check(all(plain) and len(set(plain)) > 1, name + ': answers', plain)
++        a = s.say(text=q[0], **n); b = s.say(text='Etwas anderes.', **n); check([a.text] + [s.say(a.id, x, **n).text for x in q[1:]] == plain, name + ': a conversation in between changes nothing')
++        ids = [a.id, b.id]; got = []; a = s.say(text=q[0], **n); got.append(a.text)
++        for x in q[1:]: s.end(); s.start(); got.append(s.say(a.id, x, **n).text)
++        check(got == plain, name + ': starting again changes nothing', [got, plain])
++        a = s.say(text=q[0], **n); got = [s.say(a.id, again=True, **n).text]
++        for x in q[1:]: one = s.say(a.id, x, **n).text; two = s.say(a.id, again=True, **n).text; three = s.say(a.id, again=True, **n).text; got.append(one if one == two == three else [one, two, three])
++        check(got == plain and len(s.get('/api/chats/' + a.id)['messages']) == 8, name + ': retrying gives the same and replaces the answer', [got, plain])
++        e = list(s.events(s.say(text='x', max_tokens=3).id, again=True, temperature=1, seed=5, **n)); f = [s.say(text=q[0], temperature=1, seed=x, **n).text for x in (5, 5, 6)]; check(e[-1]['type'] == 'done' and f[0] == f[1] != f[2], name + ': the same random numbers give the same answer', f)
++        for x in ('state', 'state.prev'): os.path.exists(p := os.path.join(d, id, x)) and os.remove(p)
++        s.end(); s.start(); check(s.say(id, q[0], **n).text != '', name + ': goes on from the text alone')
++        for x in ('state', 'state.prev'): open(os.path.join(d, id, x), 'wb').write(b'\0' * 5000)
++        s.end(); s.start(); check(s.say(id, q[1], **n).text != '', name + ': goes on when the saved state is damaged')
++
++with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
++    sub = lambda x: os.path.join(d, x); talks, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')])
++    def part(what, f, *a):
++        try: f(*a)
++        except Exception as e: check(False, what, repr(e))
++    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
++sys.exit(check.bad != 0)
+diff --git a/engine/tests/test_web_search.cpp b/engine/tests/test_web_search.cpp
+index 6a2a23a..4751b6c 100644
+--- a/engine/tests/test_web_search.cpp
++++ b/engine/tests/test_web_search.cpp
+@@ -28,11 +28,15 @@ int main(int n, char** v) {
+     check(kept(many("[", 200000) + "Tokyo weather" + many("](u)", 200000)) == "Tokyo weather" && kept("Tokyo weather\n\n" + many("[", 200000)).rfind("Tokyo weather", 0) == 0 && kept("Tokyo weather\n\n" + many("[a](", 200000)).rfind("Tokyo weather", 0) == 0 && now_s() - begun < 10, "no page takes forever or exhausts the memory");
+     { std::vector<WebSource> s = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/x","title":")" + many("天気", 9999) + R"(","publish_date":")" + many("1", 9999) + R"(","excerpts":["Tokyo weather"]},{"url":"https://)" + many("a", 9999) + R"(","excerpts":["Tokyo weather"]}]}}})"); check(s.size() == 1 && condense(tok, s, "Tokyo", 1200, 1).size() < 400 && s[0].title == many("天気", 33), "titles, dates and addresses cannot fill the memory of the model"); }
+     std::string said; try { WebSearch::parse(R"({"result":{"isError":true,"content":[{"type":"text","text":"a)" + many("天", 200) + "\"}]}}"); } catch (const std::exception& e) { said = e.what(); } Utf8Stream whole; check(whole.push(said) + whole.flush() == said, "messages are cut between characters");
+-#ifndef _WIN32
+-    std::string out; check(run_program({"cat"}, std::string(300000, 'x') , out) == 0 && out.size() == 300000, "a program gets its input and its output comes back");
+-    out.clear(); check(run_program({"no-such-program-here"}, "", out) == -1, "a missing program is noticed");
+-    out.clear(); const double t = now_s(); check(run_program({"sleep", "20"}, "", out, [] { return true; }) != 0 && now_s() - t < 5, "a program can be stopped");
++#ifdef _WIN32
++    const std::vector<std::string> copy = {"sort"}, wait = {"ping", "-n", "20", "127.0.0.1"};
++#else
++    const std::vector<std::string> copy = {"cat"}, wait = {"sleep", "20"};
+ #endif
++    std::string lines, out; for (int i = 0; i < 30000; i++) lines += "the same\r\n";
++    check(run_program(copy, lines, out) == 0 && out == lines, "a program gets its input and its output comes back");
++    out.clear(); check(run_program({"no-such-program-here"}, "", out) == -1, "a missing program is noticed");
++    out.clear(); const double t = now_s(); check(run_program(wait, "", out, [] { return true; }) != 0 && now_s() - t < 5, "a program can be stopped");
+     if (n > 2) {  // MODEL.mkp QUESTION
+         File f; f.open(v[1]); tok = Tokenizer(); tok.init(read_pack_dir(f)); double t0 = now_s(); auto r = WebSearch().search(v[2], {v[2]}, {}); const double a = now_s() - t0; size_t all = 0; for (auto& s : r) for (auto& e : s.excerpts) all += tok.encode(e).size();
+         t0 = now_s(); const int most = n > 3 ? std::atoi(v[3]) : 1200; const std::string s = condense(tok, r, v[2], most, 1); std::printf("%s\n--- search %.2f s, choosing %.4f s, %zu tokens found, %zu kept\n", s.c_str(), a, now_s() - t0, all, tok.encode(s).size());
+diff --git a/engine/tests/tiny/blocks.py b/engine/tests/tiny/blocks.py
+new file mode 100644
+index 0000000..0275c22
+--- /dev/null
++++ b/engine/tests/tiny/blocks.py
+@@ -0,0 +1,16 @@
++# Random matrices in the weight formats of GGUF files; gguf itself can only write the simplest of them.
++import numpy as np, gguf
++from gguf import GGMLQuantizationType as Q
++def blocks(rng,t,shape,scale):  # t: a member of Q. The scales in the blocks are chosen so that the numbers spread by `scale`.
++    n,size=gguf.GGML_QUANT_SIZES[t]; rows=int(np.prod(shape[:-1])); b=rng.integers(0,256,(rows,shape[-1]//n,size),dtype=np.uint8)
++    d=1e-3*(1+rng.random(b.shape[:2])); low={Q.Q4_K:7.5,Q.Q5_K:15.5,Q.Q2_K:1.5}.get(t); at={Q.Q6_K:208,Q.Q3_K:108,Q.Q2_K:80}.get(t,0)
++    def give(at,d): b[:,:,at:at+2]=d.astype('<f2').view(np.uint8).reshape(*d.shape,2)
++    def give_all(): give(at,d); low and give(at+2,low*d)  # the lowest value, so that they lie around 0
++    if t==Q.Q8_0: b[:,:,2:][b[:,:,2:]==128]=0
++    give_all(); d*=scale/gguf.quants.dequantize(b.reshape(rows,-1),t).std(); give_all(); return b.reshape(*shape[:-1],-1)
++class Formats:  # "Q4_K,IQ3_S": the matrices get these in turn, those that do not fit into their blocks stay float32
++    def __init__(s,names): s.all=[Q[n] for n in names.split(',') if n]; s.at=0
++    def next(s,shape):
++        for i in range(len(s.all)):
++            t=s.all[(s.at+i)%len(s.all)]
++            if len(shape)>1 and shape[-1]%gguf.GGML_QUANT_SIZES[t][0]==0: s.at+=i+1; return t
+diff --git a/engine/tests/tiny/make_tiny.py b/engine/tests/tiny/make_tiny.py
+index 5a9b2a3..a7512e3 100644
+--- a/engine/tests/tiny/make_tiny.py
++++ b/engine/tests/tiny/make_tiny.py
+@@ -1,15 +1,19 @@
+-# Random tiny models in the shape of real architectures: make_tiny.py ARCH OUT.gguf   (needs numpy and gguf)
++# Random tiny models in the shape of real architectures: make_tiny.py ARCH OUT.gguf [FORMATS] [WIDTH]   (needs numpy and gguf)
++# FORMATS: which the matrices get in turn, like Q4_K,IQ3_S; without them all are float32. They make the model four times as wide. WIDTH: of the layers without experts.
+ import sys, numpy as np
+ import gguf
+-arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7)
+-if arch=='glm5-next':
+-    import runpy,os; sys.argv=['glm.py',out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_glm5.py')); sys.exit()
++from blocks import blocks, Formats
++arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7); formats=Formats(sys.argv[3] if len(sys.argv)>3 and arch!='qwen4exp' else '')
++if arch in('glm5-next','qwen4exp'):
++    import runpy,os; f='make_tiny_glm5.py' if arch=='glm5-next' else 'make_tiny_qwen4.py'; sys.argv=[f]+sys.argv[2:]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),f)); sys.exit()
+ ds=arch=='deepseek2'
+-D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320
++D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320; wide=4 if formats.all and not ds else 1; D*=wide; HD*=wide; FF=int(sys.argv[4]) if len(sys.argv)>4 else FF*wide
+ w=gguf.GGUFWriter(out,arch); A=arch
+ def u(k,v): w.add_uint32(f'{A}.{k}',v)
+ def f(k,v): w.add_float32(f'{A}.{k}',v)
+-def T(n,*shape,scale=1.0): w.add_tensor(n,(rng.standard_normal(shape)*scale).astype(np.float32))   # numpy order: (out, in)
++def T(n,*shape,scale=1.0):  # numpy order: (out, in)
++    if t:=formats.next(shape): w.add_tensor(n,blocks(rng,t,shape,scale),raw_dtype=t)
++    else: w.add_tensor(n,(rng.standard_normal(shape)*scale).astype(np.float32))
+ def norm(n,d): w.add_tensor(n,(1+0.3*rng.standard_normal(d)).astype(np.float32))
+ def bias(n,d): w.add_tensor(n,(0.2*rng.standard_normal(d)).astype(np.float32))
+ bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
+@@ -20,7 +24,7 @@ for b,c in zip(bs,cs): tok[b]=chr(c)
+ tok+=['<|s%d|>'%i for i in range(V-256)]
+ u('context_length',4096); u('embedding_length',D); u('block_count',NL); u('attention.head_count',H); G=1 if ds else H if arch=='olmoe' else G
+ u('attention.head_count_kv',G); u('attention.key_length',32+16 if ds else HD); u('attention.value_length',32 if ds else HD); f('attention.layer_norm_rms_epsilon',1e-5)
+-moe=arch in('deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral'); ne,nu,fx=8,3,64; SH=96 if arch=='qwen2moe' else 64
++moe=arch in('deepseek2','qwen2moe','qwen3moe','olmoe','granitemoe','glm4moe','mixtral'); ne,nu,fx=8,3,64*wide; SH=96 if arch=='qwen2moe' else 64
+ u('feed_forward_length',FF if not moe or arch in('glm4moe','deepseek2') else fx)
+ HD0=HD
+ if ds:
+diff --git a/engine/tests/tiny/make_tiny_glm5.py b/engine/tests/tiny/make_tiny_glm5.py
+index a0c0761..315e248 100644
+--- a/engine/tests/tiny/make_tiny_glm5.py
++++ b/engine/tests/tiny/make_tiny_glm5.py
+@@ -1,12 +1,15 @@
+ # Random tiny GLM-5.3; called by make_tiny.py
+ import sys, numpy as np
+ import gguf
+-out=sys.argv[1]; A='glm5-next'; rng=np.random.default_rng(5)
++from blocks import blocks, Formats
++out=sys.argv[1]; A='glm5-next'; rng=np.random.default_rng(5); formats=Formats(sys.argv[2] if len(sys.argv)>2 else '')
+ D,H,NL,V,LD,C,R,KM,VM,XH,XD,TOP=64,4,5,320,64,64,48,32,32,8,128,256
+ W=H*LD; FF,FX,NE,NU,LEAD=128,64,8,3,1; kinds=[0,0,1,0,1,1]
+ w=gguf.GGUFWriter(out,A)
+ u=lambda k,v: w.add_uint32(f'{A}.{k}',v); f=lambda k,v: w.add_float32(f'{A}.{k}',v)
+-def T(n,*sh,scale=1.0): w.add_tensor(n,(rng.standard_normal(sh)*scale).astype(np.float32))
++def T(n,*sh,scale=1.0):
++    if t:=None if 'conv1d' in n or 'ape' in n else formats.next(sh): w.add_tensor(n,blocks(rng,t,sh,scale),raw_dtype=t)
++    else: w.add_tensor(n,(rng.standard_normal(sh)*scale).astype(np.float32))
+ def norm(n,d): w.add_tensor(n,(1+0.3*rng.standard_normal(d)).astype(np.float32))
+ def bias(n,d,s=0.2): w.add_tensor(n,(s*rng.standard_normal(d)).astype(np.float32))
+ bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
+diff --git a/engine/tests/tiny/make_tiny_qwen4.py b/engine/tests/tiny/make_tiny_qwen4.py
+new file mode 100644
+index 0000000..59a37c7
+--- /dev/null
++++ b/engine/tests/tiny/make_tiny_qwen4.py
+@@ -0,0 +1,57 @@
++# Random tiny Qwen4; called by make_tiny.py: make_tiny_qwen4.py OUT.gguf [KIND]
++# KIND: float = all weights as float32; mixed = in the formats of the real model; {...} = a model that writes what it is told: JSON that
++# maps what the text ends with, the last thing written, a control token or a letter, to what is written next. Everything between
++# embedding and output is then without effect, but is computed all the same.
++import json, os, sys, numpy as np
++import gguf
++from gguf import GGMLQuantizationType as Q
++from blocks import blocks
++out=sys.argv[1]; kind=sys.argv[2] if len(sys.argv)>2 else 'float'; mixed=kind=='mixed'; script=json.loads(kind) if kind[0]=='{' else {}; A='qwen4exp'; rng=np.random.default_rng(11)
++D=FF=256 if mixed else 64
++S,LOW,H,G,HD,KH,VH,LD,XH,NE,NU=4,32,4,2,256,2,8,128,4,12,3; W=S*D; layers=[1,1,0,1,0]; NL=len(layers); primes=[211,223,227,229]; NG=32
++w=gguf.GGUFWriter(out,A)
++u=lambda k,v: w.add_uint32(f'{A}.{k}',v)
++bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
++for b in range(256):
++    if b not in bs: bs.append(b); cs.append(256+k); k+=1
++letter=dict(zip(bs,map(chr,cs))); special=['<|endoftext|>','<|im_start|>','<|im_end|>','<think>','</think>','<tool_call>','</tool_call>']; special+=['<|s%d|>'%i for i in range(64-len(special))]
++texts=sorted(set(script.values())-set(special)); V=256+len(special)+len(texts)
++tok=[letter[b] for b in range(256)]+special+[''.join(letter[b] for b in t.encode()) for t in texts]
++def number(t): return special.index(t)+256 if t in special else texts.index(t)+256+len(special) if t in texts else t.encode()[-1]
++def T(n,*shape,scale=1.0,t=None):
++    if mixed and t not in(None,Q.BF16): w.add_tensor(n+'.weight',blocks(rng,t,shape,scale),raw_dtype=t); return
++    x=(rng.standard_normal(shape)*scale).astype(np.float32)
++    if mixed and t: w.add_tensor(n+'.weight',gguf.quants.quantize(x,t),raw_dtype=t)
++    else: w.add_tensor(n+'.weight',x)
++def norm(n,d): w.add_tensor(n,(1+0.3*rng.standard_normal(d)).astype(np.float32))
++for k_,v in {'context_length':65536,'embedding_length':D,'embedding_length_per_layer_input':NG,'block_count':NL+1,'nextn_predict_layers':1,'attention.head_count':H,'attention.head_count_kv':G,'attention.key_length':HD,'attention.value_length':HD,'rope.dimension_count':64,
++  'attention.indexer.head_count':XH,'attention.indexer.key_length':LD,'attention.indexer.top_k':32,'hyper_connection.count':S,'hyper_connection.low_rank':LOW,'ssm.conv_kernel':4,'ssm.group_count':KH,'ssm.time_step_rank':VH,'ssm.state_size':LD,'ssm.inner_size':VH*LD,
++  'expert_count':NE,'expert_used_count':NU,'expert_feed_forward_length':FF,'expert_shared_feed_forward_length':FF,'ple.ngram_size':3,'ple.heads_per_ngram':2,'ple.conv_kernel':4,'ple.eos_token_id':256}.items(): u(k_,v)
++w.add_float32(A+'.attention.layer_norm_rms_epsilon',1e-6); w.add_float32(A+'.rope.freq_base',1e7)
++for k_,v in {'attention.recurrent_layers':layers+[0],'attention.compress_ratios':[0 if x else 4 for x in layers]+[4],'ple.layers':[1],'ple.layer_multipliers':[23703573157769,20109073645365,8052911324071],'ple.head_vocab_sizes':primes,'ple.head_offsets':[sum(primes[:i]) for i in range(4)]}.items(): w.add_key_value(f'{A}.{k_}',v,gguf.GGUFValueType.ARRAY,gguf.GGUFValueType.INT64)
++s=1/np.sqrt(D); end=0.0 if script else 1.0; x=rng.standard_normal((V,D)).astype(np.float32)
++if script:
++    x/=np.sqrt((x*x).mean(1,keepdims=True)); y=np.zeros((V,D),np.float32)
++    for a,b in script.items(): y[number(b)]+=x[number(a)]*(80/D)
++    w.add_tensor('token_embd.weight',x); w.add_tensor('output.weight',y); w.add_tensor('output_hc_norm.weight',np.ones(W,np.float32))
++else: T('token_embd',V,D,t=Q.IQ4_NL); T('output',V,D,scale=3*s,t=Q.Q6_K); norm('output_hc_norm.weight',W)
++T('output_hc_down',LOW,W,scale=end/np.sqrt(W),t=Q.Q8_0); T('output_hc_up',W,LOW,scale=end/np.sqrt(LOW),t=Q.Q8_0); T('per_layer_token_embd',sum(primes),NG,t=Q.IQ4_NL)
++for l in range(NL+1):
++    b=f'blk.{l}.'; ahead=l==NL; main=Q.Q4_K if ahead else Q.Q8_0
++    for p in('attn','ffn'): norm(b+f'hc_{p}_norm.weight',W); T(b+f'hc_{p}_down_inject',LOW+S,W,scale=2/np.sqrt(W),t=main); T(b+f'hc_{p}_up',W,LOW,scale=2/np.sqrt(LOW),t=Q.Q8_0)
++    if l<NL and layers[l]:
++        c=(2*KH+VH)*LD; T(b+'attn_qkv_gate',c+VH*LD,D,scale=2*s,t=Q.Q4_K); T(b+'ssm_beta_alpha',2*VH,D,scale=2*s,t=Q.Q8_0); T(b+'ssm_out',D,VH*LD,scale=end*2/np.sqrt(VH*LD),t=Q.Q8_0)
++        w.add_tensor(b+'ssm_a',-np.exp(0.5*rng.standard_normal(VH)).astype(np.float32)); w.add_tensor(b+'ssm_dt.bias',(-3+rng.standard_normal(VH)).astype(np.float32)); norm(b+'ssm_norm.weight',LD); T(b+'ssm_conv1d',c,1,4,scale=0.6)
++    else:
++        T(b+'attn_q',2*H*HD,D,scale=2*s,t=main); T(b+'attn_k',G*HD,D,scale=2*s,t=main); T(b+'attn_v',G*HD,D,scale=s,t=main); T(b+'attn_output',D,H*HD,scale=end*2/np.sqrt(H*HD),t=main)
++        T(b+'indexer.q_proj',XH*LD,D,scale=2*s,t=Q.BF16); T(b+'indexer.k_proj',LD,D,scale=2*s,t=Q.BF16)
++        for n,d in(('attn_q',HD),('attn_k',HD),('indexer.q',LD),('indexer.k',LD)): norm(b+n+'_norm.weight',d)
++    T(b+'ffn_gate_inp',NE,D,scale=2*s,t=Q.BF16); T(b+'ffn_gate_inp_shexp',D,scale=s)
++    for n,o,i in(('gate',FF,D),('up',FF,D),('down',D,FF)):
++        e=end if n=='down' else 1; T(b+f'ffn_{n}_shexp',o,i,scale=e*2*s,t=Q.Q4_K); T(b+f'ffn_{n}_exps',NE,o,i,scale=e*2*s,t=Q.Q4_K if ahead else Q.IQ3_S if n=='down' else Q.IQ3_XXS)
++    if l==1:
++        T(b+'ple_key',W,4*NG,scale=2/np.sqrt(4*NG),t=Q.BF16); T(b+'ple_value',D,4*NG,scale=end*2/np.sqrt(4*NG),t=Q.BF16); T(b+'ple_conv1d',W,1,4,scale=0.3)
++        for n in('key','query','conv'): norm(b+f'ple_norm_{n}.weight',W)
++    if ahead: T(b+'nextn.eh_proj',D,2*D,scale=s,t=Q.Q4_K); norm(b+'nextn.enorm.weight',D); norm(b+'nextn.hnorm.weight',W); norm(b+'nextn.hc_head_norm.weight',W); T(b+'nextn.hc_head_down',LOW,W,scale=1/np.sqrt(W),t=Q.Q4_K); T(b+'nextn.hc_head_up',W,LOW,scale=1/np.sqrt(LOW),t=Q.Q8_0)
++w.add_tokenizer_model('gpt2'); w.add_tokenizer_pre('gpt-2'); w.add_token_list(tok); w.add_token_types([1]*256+[3]*len(special)+[1]*len(texts)); w.add_token_merges(['a b']); w.add_eos_token_id(258); w.add_bos_token_id(256)
++w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
+diff --git a/engine/tests/tiny/run.py b/engine/tests/tiny/run.py
+index edae291..9e1e696 100644
+--- a/engine/tests/tiny/run.py
++++ b/engine/tests/tiny/run.py
+@@ -1,68 +1,54 @@
+-# End-to-end check without a real model: run.py PROGRAM
+-# Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
+-# instruction set this machine has, and runs the engine's self-test on each. Then chats beyond the memory's capacity, with a restart, and with
+-# listeners that come and go.
+-import json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
+-here = os.path.dirname(os.path.abspath(__file__)); program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); bad = 0
+-def run(*a, **env):
+-    r = subprocess.run([program, *a], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
+-def chat(pack, folder):
+-    with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]  # a free one
+-    def start():
+-        p = subprocess.Popen([program, 'serve', pack, '--ram', '1', '--ctx', '1024', '--port', str(port), '--dir', folder], stdout=subprocess.DEVNULL)
+-        for _ in range(100):
+-            try: urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=5).read(); return p
+-            except OSError: time.sleep(0.1)
+-        p.kill(); raise RuntimeError('the server does not answer')
+-    def say(id, text):
+-        q = urllib.request.Request(f'http://127.0.0.1:{port}/api/send', json.dumps({'chat': id, 'text': text, 'options': {'temperature': 0, 'max_tokens': 20}}).encode(), {'Content-Type': 'application/json'})
+-        e = [json.loads(l[6:]) for l in urllib.request.urlopen(q, timeout=60) if l.startswith(b'data: ')]
+-        if e[-1]['type'] != 'done': raise RuntimeError(str(e[-1]))
+-        return e
+-    p = start()
+-    try:
++# End-to-end check without a real model: run.py PROGRAM [PART/PARTS]
++# Packs random tiny models, compares what they write with the tokens the reference gave for the same files (expected.json: llama.cpp, for
++# qwen4exp transformers), on every instruction set this machine has and with changing numbers of threads, and runs the engine's self-test
++# on each. Then chats beyond the memory's capacity, with a restart, and with listeners that come and go. PART/PARTS, like 2/3: only the
++# second third of the models.
++import json, os, socket, sys, tempfile, threading, time
++here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
++from tools import *
++program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); part, parts = map(int, (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/')); bad = 0
++
++def line(arch, what, ok, text=''): return ok, f'{arch:12} {what:8} {"ok" if ok else "FAILED"}' + ('' if ok else f'\n{text}')
++def attempt(arch, what, f):
++    try: return f()
++    except Exception as e: return line(arch, what, False, repr(e))
++def tokens(arch, pack, want, isa, threads):
++    code, text = run(program, 'eval', pack, '--ids', ids, '--gen', len(want) + 1, '--ram', 1, '--ctx', 1024, '--threads', threads, MK_ISA=isa)
++    if kernels(text) in isas and kernels(text) != isa: return  # this machine does not have it
++    return line(arch, isa, code == 0 and (written(text) or [])[:len(want)] == want, f'exit {code}, {want} expected\n{text}')
++def selftest(arch, pack, folder):
++    os.mkdir(folder); code, text = run(program, 'selftest', pack, '--ids', ids, '--dir', folder, '--ram', 1, '--threads', 2); return line(arch, 'selftest', code == 0, f'exit {code}\n{text}')
++def chat(arch, pack, folder):
++    with Server(program, pack, folder, '--ctx', '1024', threads=2) as s:
+         id = ''
+         for i in range(12):
+-            e = say(id, (f'The password of room {i} is heron{i * 37}. ' if i < 3 else '') + ' '.join(f'w{(i * 91 + k * k) % 997}' for k in range(60))); id = e[0]['id']
+-            if i == 8: p.kill(); p.wait(); p = start()
+-        e = say(id, 'What is the password of room 1?'); texts = [t for x in e if x['type'] == 'recalled' for t in x['texts']]
+-        if e[-1]['total'] <= e[-1]['used']: raise RuntimeError(f'nothing was dropped: {e[-1]}')
+-        if not any('heron37' in t for t in texts): raise RuntimeError(f'the passage was not found: {texts}')
+-        at = f'http://127.0.0.1:{port}/api/chats/'; get = lambda id: json.loads(urllib.request.urlopen(at + id, timeout=60).read())
+-        def hear(id, out): out.append([json.loads(l[6:]) for l in urllib.request.urlopen(at + id + '/live', timeout=60) if l.startswith(b'data: ')])
++            e = s.say(id, (f'The password of room {i} is heron{i * 37}. ' if i < 3 else '') + ' '.join(f'w{(i * 91 + k * k) % 997}' for k in range(60)), max_tokens=20); id = e.id
++            if i == 8: s.end(); s.start()
++        e = s.say(id, 'What is the password of room 1?', max_tokens=20); texts = [t for x in e.all('recalled') for t in x['texts']]
++        if e.done['total'] <= e.done['used']: return line(arch, 'chat', False, f'nothing was dropped: {e.done}')
++        if not any('heron37' in t for t in texts): return line(arch, 'chat', False, f'the passage was not found: {texts}')
+         def drop(id, text, n=600):  # asks and hangs up
+             q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
+-            with socket.create_connection(('127.0.0.1', port)) as s: s.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); s.recv(1)
++            with socket.create_connection(('127.0.0.1', s.port)) as c: c.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); c.recv(1)
+         def rest(id):
+-            for _ in range(600):
+-                c = get(id)
++            for _ in range(1200):
++                c = s.get('/api/chats/' + id)
+                 if not c['live']: return c['messages']
+                 time.sleep(0.05)
+             raise RuntimeError('it never ends')
+-        drop('1-1', 'one two three'); drop('1-1', 'one two three'); drop('1-2', 'one two three'); heard = []
+-        for k in range(6): t = threading.Thread(target=hear, args=(f'1-{k % 2 + 1}', heard)); t.start(); time.sleep(0.05)
+-        a, b = rest('1-1'), rest('1-2'); t.join(); full = [''.join(x.get('delta', '') for x in e) for e in heard if e[-1]['type'] == 'done']
+-        if len(a) != 2 or len(b) != 2 or not a[1]['text'] or a[1]['text'] != b[1]['text'] or any(x != a[1]['text'] for x in full): raise RuntimeError(f'an answer without listeners differs: {a} {b} {full}')
++        drop('1-1', 'one two three'); drop('1-1', 'one two three'); drop('1-2', 'one two three'); heard = []; listeners = []
++        for k in range(6): listeners.append(threading.Thread(target=lambda id: heard.append(list(s.live(id))), args=(f'1-{k % 2 + 1}',))); listeners[-1].start(); time.sleep(0.05)
++        a, b = rest('1-1'), rest('1-2'); [t.join() for t in listeners]; full = [''.join(x.get('delta', '') for x in e) for e in heard if e[-1]['type'] == 'done']
++        if len(a) != 2 or len(b) != 2 or not a[1]['text'] or a[1]['text'] != b[1]['text'] or any(x != a[1]['text'] for x in full): return line(arch, 'chat', False, f'an answer without listeners differs: {a} {b} {full}')
+         drop('1-3', 'four', 100000); drop('1-4', 'five', 100000)
+-        for id in ('1-4', '1-3'): urllib.request.urlopen(urllib.request.Request(at + id, method='DELETE'), timeout=60)
+-        drop('1-1', 'six', 20)
+-        if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
+-    finally: p.kill(); p.wait()
++        for id in ('1-4', '1-3'): s.ask('DELETE', '/api/chats/' + id)
++        drop('1-1', 'six', 20); return line(arch, 'chat', len(rest('1-1')) == 4 and not any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')), 'deleting while answering')
+ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+-    ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
+-    part, parts = (int(x) for x in (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/'))  # 2/3: the second third of the models
+-    for arch, want in list(known['models'].items())[part - 1::parts]:
+-        gguf, pack = (os.path.join(d, arch + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(here, 'make_tiny.py'), arch, gguf], check=True)
+-        code, text = run('pack', pack, gguf)
+-        if code: print(f'{arch}: packing failed\n{text}'); bad += 1; continue
+-        seen = set()
+-        for isa in ('avx512', 'avxvnni', 'avx2', 'scalar'):
+-            code, text = run('eval', pack, '--ids', ids, '--gen', str(len(want) + 1), '--ram', '1', '--ctx', '1024', MK_ISA=isa)
+-            got = [l.split()[1:len(want) + 1] for l in text.splitlines() if l.startswith('gen:')]; used = text.split('kernels ')[-1].split(',')[0]
+-            if used in seen: continue
+-            seen.add(used); ok = code == 0 and got and list(map(int, got[0])) == want; bad += not ok; print(f'{arch:12} {used:8} {"ok" if ok else "FAILED"}' + ('' if ok else f' (exit {code})\n{text}'), flush=True)
+-        code, text = run('selftest', pack, '--ids', ids, '--dir', d, '--ram', '1'); bad += code != 0; print(f'{arch:12} selftest {"ok" if code == 0 else "FAILED"}' + ('' if code == 0 else f' (exit {code})\n{text}'), flush=True)
+-        if arch in ('glm5-next', 'llama'):
+-            try: chat(pack, os.path.join(d, 'chats-' + arch)); print(f'{arch:12} chat     ok', flush=True)
+-            except Exception as e: bad += 1; print(f'{arch:12} chat     FAILED: {e!r}', flush=True)
++    ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); models = list(known['models'].items())[part - 1::parts]; work = []
++    for (arch, want), pack in zip(models, at_once([lambda a=a: attempt(a, 'packing', lambda: make(program, d, a, a)) for a, _ in models])):
++        if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
++        work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a)))]
++        if arch in ('qwen4exp', 'glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
++    for r in at_once([lambda w=w: attempt(*w) for w in work]):
++        if r: bad += not r[0]; print(r[1], flush=True)
+ sys.exit(bad != 0)
+diff --git a/engine/tests/tiny/sweep.py b/engine/tests/tiny/sweep.py
+new file mode 100644
+index 0000000..e6db169
+--- /dev/null
++++ b/engine/tests/tiny/sweep.py
+@@ -0,0 +1,42 @@
++# The same model must write the same tokens however it is computed: sweep.py PROGRAM [--keep]
++# Tiny models in the weight formats of real ones run with every instruction set of this machine and changing numbers of threads, batch
++# sizes, RAM budgets and ways of guessing. Every two settings occur together at least once. With one instruction set the logits must be
++# the same to the last bit, between two of them only nearly, as they add in another order. expected.json has the tokens these models have
++# written so far; --keep puts the present ones there, after a change that is meant to change them.
++import itertools, json, os, sys, tempfile, numpy as np
++here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
++from tools import *
++program = os.path.abspath(sys.argv[1]); expected = os.path.join(here, 'expected.json'); known = {'sweep': {}, **json.load(open(expected))}; GEN = 32
++models = {'qwen4exp': ('qwen4exp', 'mixed'), 'glm5-next': ('glm5-next', 'Q8_0,Q4_0,IQ4_NL'), 'qwen3moe': ('qwen3moe', 'Q4_K,Q5_K,Q6_K,Q3_K,Q2_K,IQ4_XS,IQ3_S,IQ3_XXS,IQ2_S,IQ2_XS,IQ2_XXS'), 'llama, streamed': ('llama', 'Q8_0,Q6_K', '4096')}
++guessing = {'as usual': [], 'always': ['--always', 1], 'never': ['--draft', 0, '--echo', 0]}
++
++def pairs(options):  # rows with one of each option, few of them, but such that every two values meet
++    left = {((i, a), (j, b)) for (i, x), (j, y) in itertools.combinations(enumerate(options), 2) for a in x for b in y}; every = list(itertools.product(*options))
++    while left: row = max(every, key=lambda r: sum(p in left for p in itertools.combinations(enumerate(r), 2))); left -= set(itertools.combinations(enumerate(row), 2)); yield row
++with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
++    ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); word = os.path.join(d, 'word.txt'); open(word, 'w').write('1'); count = itertools.count()
++    def go(pack, isa, threads, batch, mb, guess, *a):
++        out = os.path.join(d, f'logits{next(count)}'); code, text = run(program, 'eval', pack, '--ids', ids, '--gen', GEN, '--ctx', 1024, '--threads', threads, '--batch', 256, '--chunk', batch, '--ram', mb / 1000, '--logits', out, *guessing[guess], *a, MK_ISA=isa); logits = b''
++        if os.path.exists(out): logits = open(out, 'rb').read(); os.remove(out)
++        return code, text, written(text), logits
++    def least(pack, isa):  # the smallest budget it accepts
++        low, high = 0, 1000
++        while high - low > 0.25: mid = (low + high) / 2; ok = run(program, 'eval', pack, '--ids', word, '--ctx', 1024, '--threads', 1, '--batch', 256, '--ram', mid / 1000, MK_ISA=isa)[0] == 0; low, high = (low, mid) if ok else (mid, high)
++        return high
++    def prepare(name):
++        pack = make(program, d, name, *models[name]); return pack, {isa: least(pack, isa) for isa in here_isas}, {isa: go(pack, isa, 1, 256, 1000, 'as usual') for isa in here_isas}
++    check = Checks(); work = []; plain = make(program, d, 'x', 'llama'); here_isas = [isa for isa in isas if kernels(run(program, 'eval', plain, '--ids', ids, '--ctx', 1024, MK_ISA=isa)[1]) == isa]
++    for name, (pack, budget, firsts) in zip(models, at_once([lambda n=n: prepare(n) for n in models])):
++        if '--keep' in sys.argv: known['sweep'][name] = firsts[here_isas[0]][2]
++        for isa, one in firsts.items(): check(one[0] == 0 and one[2] == known['sweep'].get(name), f'{name}: the same tokens as ever with {isa}', one[1])
++        if any(one[0] for one in firsts.values()): continue
++        logits = [np.frombuffer(one[3], np.float32) for one in firsts.values()]; far = max(np.abs(x - logits[0]).max() for x in logits) / np.abs(logits[0]).max(); check(far < 1e-3, f'{name}: nearly the same logits', far)
++        for row in pairs([here_isas, (1, 2, 3, 4, 7), (256, 1, 3, 16, 100), ('least', 'little', 'enough'), list(guessing)]): work.append((name, pack, firsts[row[0]], (*row[:3], {'least': budget[row[0]], 'little': budget[row[0]] + 0.3 * os.path.getsize(pack) / 1e6, 'enough': 1000}[row[3]], row[4])))
++    for (name, pack, first, row), r in zip(work, at_once([lambda w=w: go(w[1], *w[3]) for w in work])):
++        ok = r[0] == 0 and r[2:] == first[2:]; what = '{}: {}, {} threads, batches of {}, {:.1f} MB, guessing {}'.format(name, *row)
++        if not ok: check(False, what, r[1] if r[0] or r[2] != first[2] else 'the logits differ')
++    check(work and not check.bad, f'{len(work)} ways to compute them on {", ".join(here_isas)}')
++    if '--keep' in sys.argv:  # one line for each model
++        lines = lambda v: json.dumps(v) if type(v) is list else '{\n' + ',\n'.join(f'  {json.dumps(a)}: {json.dumps(b)}' for a, b in v.items()) + '\n }'
++        open(expected, 'w').write('{\n' + ',\n'.join(f' {json.dumps(k)}: {lines(v)}' for k, v in known.items()) + '\n}\n')
++sys.exit(check.bad != 0)
+diff --git a/engine/tests/tools.py b/engine/tests/tools.py
+new file mode 100644
+index 0000000..833dfd0
+--- /dev/null
++++ b/engine/tests/tools.py
+@@ -0,0 +1,63 @@
++# What the test scripts share: running the engine, a server with its conversations, and doing several things at once.
++import concurrent.futures, json, os, socket, subprocess, sys, time, urllib.error, urllib.request
++_here = os.path.dirname(os.path.abspath(__file__)); isas = ('avx512', 'avxvnni', 'avx2', 'scalar')
++
++def run(program, *a, **env):
++    r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
++def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
++    gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)
++    code, text = run(program, 'pack', pack, gguf)
++    if code: raise RuntimeError(f'packing {name} failed\n{text}')
++    return pack
++def kernels(text): return text.split('kernels ')[-1].split(',')[0]
++def written(text): return next(([int(x) for x in l.split()[1:]] for l in text.splitlines() if l.startswith('gen:')), None)
++
++class Checks:  # one line for each; the exit code tells whether all were right
++    def __init__(s): s.bad = 0
++    def __call__(s, ok, what, detail=''): s.bad += not ok; print(f'{"ok    " if ok else "FAILED"} {what}' + ('' if ok else f': {detail}'), flush=True); return ok
++    def attempt(s, what, f):
++        try: f(); s(True, what)
++        except Exception as e: s(False, what, f'{type(e).__name__} {e}')
++def at_once(work, jobs=0):  # runs functions side by side and yields their results in order
++    with concurrent.futures.ThreadPoolExecutor(jobs or int(os.environ.get('JOBS') or os.cpu_count())) as p:
++        for f in [p.submit(w) for w in work]: yield f.result()
++
++class Server:
++    def __init__(s, program, pack, folder, *a, threads=1, env={}):
++        with socket.socket() as x: x.bind(('127.0.0.1', 0)); s.port = x.getsockname()[1]
++        s.how = [program, 'serve', pack, '--ram', '1', '--port', str(s.port), '--dir', folder, '--threads', str(threads), *a]; s.env = {**os.environ, **env}; s.start()
++    def start(s):
++        s.p = subprocess.Popen(s.how, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding='utf-8', errors='replace', env=s.env)
++        for _ in range(600):
++            try: s.get('/api/status'); return
++            except OSError: time.sleep(0.05)
++            if s.p.poll() is not None: break
++        s.p.kill(); raise RuntimeError('the server does not answer: ' + s.p.stderr.read())
++    def end(s): s.p.kill(); s.p.wait()
++    def __enter__(s): return s
++    def __exit__(s, *_): s.end()
++    def ask(s, method, path, body=None, head={}, timeout=60):  # status code and answer
++        data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
++        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', data, {**({'Content-Type': 'application/json'} if data is not None else {}), **head}, method=method)
++        try:
++            with urllib.request.urlopen(q, timeout=timeout) as r: return r.status, r.read()
++        except urllib.error.HTTPError as e: return e.code, e.read()
++    def get(s, path): return json.loads(s.ask('GET', path)[1])
++    def stop(s, id=''): return s.ask('POST', '/api/stop', {'chat': id})
++    def events(s, id='', text='', again=False, key='', new=False, **options):  # as they come
++        return s.listen('/api/send', {'chat': id, 'text': text, 'again': again, 'key': key, 'new': new, 'options': {'temperature': 0, **options}})
++    def live(s, id): return s.listen(f'/api/chats/{id}/live')  # of the answer that is being written there
++    def listen(s, path, body=None):
++        q = urllib.request.Request(f'http://127.0.0.1:{s.port}{path}', None if body is None else json.dumps(body).encode(), {'Content-Type': 'application/json'})
++        try: r = urllib.request.urlopen(q, timeout=60)
++        except urllib.error.HTTPError as e: raise RuntimeError(json.loads(e.read())['error']) from None
++        with r:
++            for l in r:
++                if l.startswith(b'data: '): yield json.loads(l[6:])
++    def say(s, id='', text='', **options):  # the whole answer
++        e = list(s.events(id, text, **options))
++        if e[-1]['type'] != 'done': raise RuntimeError(e[-1].get('message') or f'nothing after {e[-1]}' + ('' if s.p.poll() is None else f', the server ended with {s.p.returncode}: {s.p.stderr.read()}'))
++        return Answer(e)
++class Answer:
++    def __init__(s, e): s.events = e; s.id = e[0]['id']; s.done = e[-1]; s.text, s.thought = (''.join(x['delta'] for x in e if x['type'] == t) for t in ('text', 'think'))
++    def all(s, kind): return [x for x in s.events if x['type'] == kind]

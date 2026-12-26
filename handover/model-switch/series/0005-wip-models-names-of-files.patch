@@ -1,0 +1,30 @@
+From 9d80c73c23c8d9874f20cb6daf65d8dd618a6181 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 09:23:15 +0000
+Subject: [PATCH 5/5] wip models: names of files
+
+---
+ engine/src/models.cpp | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/engine/src/models.cpp b/engine/src/models.cpp
+index c5bf92a..4105f01 100644
+--- a/engine/src/models.cpp
++++ b/engine/src/models.cpp
+@@ -124,10 +124,10 @@ void Models::inspect(Found& f) const {
+ std::vector<Models::Found> Models::look() {
+     std::vector<std::string> gguf, packs, odd; std::error_code ec; auto end = fs::recursive_directory_iterator();
+     for (auto it = fs::recursive_directory_iterator(fs_path(folder_), fs::directory_options::skip_permission_denied, ec); !ec && it != end; it.increment(ec)) {
+-        const std::string name = utf8(it->path().filename()), end4 = lower(name.size() > 5 ? name.substr(name.size() - 5) : name), p = utf8(it->path()); std::error_code e;
++        const std::string name = utf8(it->path().filename()), low = lower(name), p = utf8(it->path()); std::error_code e;
+         if (it->is_directory(e)) { if (name[0] == '.' || name == "chats" || it.depth() >= 3) it.disable_recursion_pending(); continue; }
+-        if (name[0] == '.' || name.size() < 6) continue;
+-        if (end4 == ".gguf") gguf.push_back(p); else if (is_pack(name)) packs.push_back(p); else if (ends_with(lower(name), ".safetensors") || ends_with(lower(name), ".pth") || ends_with(lower(name), ".ggml")) odd.push_back(p);
++        if (name[0] == '.') continue;
++        if (ends_with(low, ".gguf")) gguf.push_back(p); else if (is_pack(low)) packs.push_back(p); else if (ends_with(low, ".safetensors") || ends_with(low, ".pth") || ends_with(low, ".ggml")) odd.push_back(p);
+     }
+     for (const std::string& p : {given_.path, chat_.model_path()}) if (!p.empty() && fs::exists(fs_path(p), ec) && std::none_of(packs.begin(), packs.end(), [&](auto& x) { std::error_code e; return fs::equivalent(fs_path(x), fs_path(p), e); })) packs.push_back(p);
+     std::string busy; { std::lock_guard<std::mutex> l(job_guard_); if (job_.on) busy = job_.id; }
+-- 
+2.43.0
+

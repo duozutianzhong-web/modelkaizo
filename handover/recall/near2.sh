@@ -1,0 +1,2 @@
+cd /tmp/claude-0/s/353313142956/scratchpad/recall; export OMP_NUM_THREADS=2; rm -f out/near2.log
+for m in "q3 /home/user/models/small/Qwen3-0.6B-Q8_0.gguf" "q4s /home/user/models/qwen4/moe.gguf" "q25 /home/user/models/small/qwen2.5-0.5b-instruct-q4_k_m.gguf" "gr /home/user/models/small/granite-3.1-1b-a400m-instruct-Q4_K_M.gguf"; do set -- $m; echo $1 >> out/near2.log; /tmp/claude-0/s/353313142956/scratchpad/ref/venv/bin/python tools/near_some.py /tmp/claude-0/s/353313142956/scratchpad $2 token_embd.weight out/near_$1.json facts/some_q.txt >> out/near2.log 2>&1; done
