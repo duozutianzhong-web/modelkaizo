@@ -73,7 +73,7 @@ GGUF形式のファイルを変換して使います。
 | Qwen4(`qwen4exp`) | 実物の35B-A3Bで、llama.cppの結果と照合 |
 | GLM-5.3(`glm5-next`) | 同じ構造の小さな乱数モデルでllama.cppと照合しただけです。約109GBある実物のGLM-5.3-Flashは、まだ動かしていません |
 | Llama、Mistral、Mixtral、Qwen2/3とそのMoE版、Gemma 1〜3、GLM-4、GLM-4 MoE、DeepSeek-V2/V3、Phi-3、OLMo 2、OLMoE、Granite、SmolLM3、InternLM2、Seed-OSS、Hunyuan、ERNIE 4.5 | 小さな乱数モデルでllama.cppと照合。一部は実物でも確認 |
-| Mistral 3(`mistral3`。Devstral Small 2、Ministral 3) | 小さな乱数モデルでllama.cppと照合。文字の分け方と会話の書式は、公開されている実物のファイルの先頭部分で照合。実物の重みではまだ動かしていません |
+| Mistral 3(`mistral3`。Devstral Small 2、Ministral 3)、Muse Glimmer(`muse-glimmer`)、Gemma 4(`gemma4`。31B、E2B/E4B、26B-A4B) | 小さな乱数モデルでllama.cppと照合。文字の分け方は、公開されている実物のファイルの語彙で照合。実物の重みではまだ動かしていません |
 
 重みの形式は、IQ2_XXS、IQ2_XS、IQ2_S、IQ3_XXS、IQ3_S、IQ4_XS、IQ4_NL、Q2_K〜Q6_K、Q4_0、Q5_0、Q8_0、BF16、F16、F32を読めます。
 
@@ -158,7 +158,7 @@ ctest --test-dir build -C Release
 python engine/tests/tiny/run.py build/modelkaizo     # numpyとggufが必要
 ```
 
-1つ目は部品ごとのテストです。2つ目は、14種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。どちらも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
+1つ目は部品ごとのテストです。2つ目は、16種類の小さな乱数モデルを変換して動かし、llama.cppが出したトークンと比べます。会話が記憶の上限を超えた場合と、途中で再起動した場合も試します。どちらも、変更のたびにGitHub ActionsがLinuxとWindowsで実行します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。
 
 ## ライセンス
 

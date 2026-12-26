@@ -90,7 +90,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
 
     File out; out.create(out_path); uint64_t pos = kPage;
     std::map<std::string, FmtChoice> chosen;
-    auto is_expert = [](const GTensor& t) { return t.name.find("_exps.") != std::string::npos; };  // stored as densely as they come
+    auto is_expert = [](const GTensor& t) { const size_t p = t.name.find("_exps."); return p != std::string::npos && t.name.compare(p + 6, std::string::npos, "weight") == 0; };  // stored as densely as they come
     auto format_of = [&](const GTensor& t) {  // float matrices become bfloat16 only where that loses nothing
         auto it = chosen.find(t.name); if (it != chosen.end()) return it->second;
         auto c = choose_format(t.type, is_expert(t));
@@ -112,25 +112,27 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
 
     const bool ahead = arch == "qwen4exp" || arch == "glm5-next";  // these make use of the extra look-ahead layers at the end
     auto extra = [&](const std::string& n) { return !ahead && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
+    auto is_bias = [](const std::string& n) { return n.find("_exps.") != std::string::npos; };  // of experts: one row for each
     auto add_mat = [&](const std::string& name, const GTensor& t) {
         PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
         pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
         out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
     };
     for (auto& [name, t] : g.tensors) {
-        if (name.find("_exps.") != std::string::npos || extra(name)) continue;
-        if (name == "per_layer_token_embd.weight") {
+        if (is_expert(t) || extra(name)) continue;
+        const bool by_layer = name == "per_layer_token_embd.weight";
+        if (by_layer && ahead) {  // too large to be copied
             d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
             d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
         }
         pos = align_up(pos, kPage);
-        if (name == "token_embd.weight") {
-            d.embed = {t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
+        if (by_layer || name == "token_embd.weight") {
+            (by_layer ? d.ngram : d.embed) = PackRows{t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
             std::vector<uint8_t> b(64 << 20);
             for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
             pos += t.bytes(); continue;
         }
-        const bool small = t.ne.size() == 1 || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
+        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
         if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
         add_mat(name, t);
     }
@@ -140,18 +142,19 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
     const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
     for (int l = 0; l < all; l++) {
-        if (!g.find("blk." + std::to_string(l) + "." + parts[0] + ".weight")) continue;  // a layer without experts
-        const GTensor* t[3]; uint64_t sz = 0; auto& E = d.experts[l];
+        const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
+        if (!both && !g.find(b + parts[0] + ".weight")) continue;  // a layer without experts
+        const GTensor* t[3]; int rows[3]; uint64_t sz = 0; auto& E = d.experts[l];
         for (int p = 0; p < 3; p++) {
-            t[p] = &g.get("blk." + std::to_string(l) + "." + parts[p] + ".weight");
-            E.part[p] = desc(*t[p], (int)t[p]->ne[1]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
+            t[p] = both && p < 2 ? both : &g.get(b + parts[p] + ".weight"); rows[p] = (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
+            E.part[p] = desc(*t[p], rows[p]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
         }
         sz = align_up(sz, kPage);
         d.expert_bytes = std::max(d.expert_bytes, sz); pos = align_up(pos, kPage); E.off = pos;
         pool.dynamic(ne, 4, [&](int a, int e) {
             Buffer b(sz);
             for (int x = a; x < e; x++) {
-                for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1], (int)t[p]->ne[1], b.p + E.part[p].off);
+                for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), rows[p], b.p + E.part[p].off);
                 out.write_at(b.p, sz, E.off + uint64_t(x) * sz);
             }
         });
