@@ -1,1 +1,0 @@
-bash serve.sh asan glm5-next 50 6

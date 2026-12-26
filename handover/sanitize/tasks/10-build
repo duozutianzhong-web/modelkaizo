@@ -1,2 +1,0 @@
-# again
-bash step-asan.sh 2>&1 | grep -v "^\[" | tail -30; bash step-fuzz.sh; r=$?; rm -f fz/*.o; exit $r

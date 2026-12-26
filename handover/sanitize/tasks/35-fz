@@ -1,1 +1,0 @@
-bash fz2.sh 75 1 state,qwen4,seeds/state-qwen4-mixed gguf,qwen4,tiny/qwen4-float.gguf,0-16704

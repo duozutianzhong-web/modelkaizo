@@ -1,7 +1,0 @@
-set(CMAKE_SYSTEM_NAME Windows)
-set(CMAKE_SYSTEM_PROCESSOR AMD64)
-set(T /usr/bin/x86_64-w64-mingw32-)
-set(CMAKE_CXX_COMPILER ${T}g++-posix)
-set(CMAKE_RC_COMPILER ${T}windres)
-set(CMAKE_AR ${T}ar)
-set(CMAKE_RANLIB ${T}ranlib)

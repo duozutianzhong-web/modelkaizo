@@ -1,4 +1,0 @@
-#!/bin/bash
-# The Windows program under wine, as PROGRAM for engine/tests/start/run.py: EXE=/path/modelkaizo.exe WINEPREFIX=/path/prefix run.py ./mkwin
-# The prefix needs a Windows curl.exe (from curl.se) in drive_c/windows/system32; wine has none. LC_ALL: else Japanese paths fail.
-exec env -i HOME="$HOME" PATH=/usr/bin:/bin WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all HF_ENDPOINT="$HF_ENDPOINT" LC_ALL=C.UTF-8 MK_ISA="${MK_ISA-scalar}" wine "$EXE" "$@"

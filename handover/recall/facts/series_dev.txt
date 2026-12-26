@@ -1,8 +1,0 @@
-企画の名前は「青い傘」にしようと思います。|企画の名前を「夜の傘」に変えます。|企画の名前はやっぱり「傘と猫」にします。#青い傘#傘と猫#企画の名前は、最初は何と言っていましたか？#企画の名前は結局どうなりましたか？#企画の名前
-レポートの提出日は5月10日です。|レポートの提出日が5月17日に延びました。|レポートの提出日はさらに延びて5月24日になりました。#5月10日#5月24日#レポートの提出日は、最初はいつでしたか？#レポートの提出日は今いつになっていますか？#レポートの提出日
-今の体重は78.4キロです。|体重が76.1キロに減りました。|今朝の体重は73.9キロでした。|体重は72.5キロまで落ちました。#78.4#72.5#一番最初に言った体重は何キロですか？#最後に言った体重は何キロですか？#体重
-新しいカフェの候補地は目黒です。|カフェの候補地に中野も加えました。|カフェの候補地は最終的に千駄木にしました。#目黒です#千駄木#カフェの候補地として最初に挙げたのはどこですか？#カフェの候補地は最終的にどこですか？#カフェの候補地
-I plan to spend 900 dollars on the new desk.|I changed my mind, I will spend 650 dollars on the new desk.|For the new desk I can only spend 480 dollars now.#900 dollars#480 dollars#How much did I first want to spend on the new desk?#How much can I spend on the new desk now?#the new desk
-The hero's weapon is a rusty harpoon.|Let's make the hero's weapon a glass sword.|The hero's weapon should be a singing bow after all.#rusty harpoon#singing bow#What was the first weapon I gave the hero?#What is the hero's weapon in the end?#the hero's weapon
-The server region is eu-west-3.|We moved the server region to us-east-2.|The server region is now ap-south-1.#eu-west-3#ap-south-1#Which server region did we use originally?#Which server region are we using now?#the server region
-The band's name is Velvet Turnip.|The band's name is Moonlit Gravel from now on.|We renamed the band to Seven Kettles.#Velvet Turnip#Seven Kettles#What did I say the band's name was at first?#What is the latest name of the band?#the band's name
