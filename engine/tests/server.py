@@ -66,10 +66,10 @@ def control(pack, d):
         s.stop(); s.stop(id); check(s.say(id, 'noch einmal').text == ANSWER, 'stopping while nothing is written does no harm')
         id, e = thinking(s); e.close(); time.sleep(0.3); one, two = s.live(id), s.live(id); got = [next(x for x in l if x['type'] == 'think')['delta'] for l in (one, two)]; check(s.get('/api/status')['answering'] == id and all(x.startswith('tick tick') for x in got), 'goes on when nobody listens, and anyone can listen again from the beginning', got)
         s.stop(id); got = [''.join(x.get('delta', '') for x in l) for l in (one, two)]; idle(s); check(s.get('/api/chats/' + id)['messages'][-1]['stopped'], 'and it can still be stopped')
-        id, e = thinking(s); check(s.ask('DELETE', '/api/chats/' + id)[0] == 200 and list(e)[-1]['type'] == 'deleted', 'a conversation can be deleted while an answer is written'); idle(s); check(not os.path.exists(os.path.join(d, id)), 'and its files are gone')
+        id, e = thinking(s); check(s.ask('DELETE', '/api/chats/' + id)[0] == 200 and list(e)[-1]['type'] == 'deleted', 'a conversation can be deleted while an answer is written'); idle(s); check(not os.path.exists(os.path.join(home(d), id)), 'and its files are gone')
         a = s.say(text='x', key='k1'); n = len(s.get('/api/chats/' + a.id)['messages']); e = list(s.events(a.id, 'x', key='k1')); check([x['type'] for x in e] == ['none'] and len(s.get('/api/chats/' + a.id)['messages']) == n == 2, 'a question that arrives twice is asked once', e)
         id, e = thinking(s); s.end(); s.start(); m = s.get('/api/chats/' + id)['messages']; check([x['role'] for x in m] == ['user'] and s.say(id, 'noch da?').text == ANSWER, 'goes on after a crash in the middle of an answer', m)
-        n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 400 and not os.path.exists(os.path.join(d, id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
+        n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 400 and not os.path.exists(os.path.join(home(d), id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
 
 def memory(name, pack, d):  # what is written must not depend on what happened in between
     n = {'max_tokens': 24}; q = ['Erzähl etwas.', 'Und dann?', '続きをお願いします。', 'Why?']
@@ -83,9 +83,9 @@ def memory(name, pack, d):  # what is written must not depend on what happened i
         for x in q[1:]: one = s.say(a.id, x, **n).text; two = s.say(a.id, again=True, **n).text; three = s.say(a.id, again=True, **n).text; got.append(one if one == two == three else [one, two, three])
         check(got == plain and len(s.get('/api/chats/' + a.id)['messages']) == 8, name + ': retrying gives the same and replaces the answer', [got, plain])
         e = list(s.events(s.say(text='x', max_tokens=3).id, again=True, temperature=1, seed=5, **n)); f = [s.say(text=q[0], temperature=1, seed=x, **n).text for x in (5, 5, 6)]; check(e[-1]['type'] == 'done' and f[0] == f[1] != f[2], name + ': the same random numbers give the same answer', f)
-        for x in ('state', 'state.prev'): os.path.exists(p := os.path.join(d, id, x)) and os.remove(p)
+        for x in ('state', 'state.prev'): os.path.exists(p := os.path.join(home(d), id, x)) and os.remove(p)
         s.end(); s.start(); check(s.say(id, q[0], **n).text != '', name + ': goes on from the text alone')
-        for x in ('state', 'state.prev'): open(os.path.join(d, id, x), 'wb').write(b'\0' * 5000)
+        for x in ('state', 'state.prev'): open(os.path.join(home(d), id, x), 'wb').write(b'\0' * 5000)
         s.end(); s.start(); check(s.say(id, q[1], **n).text != '', name + ': goes on when the saved state is damaged')
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

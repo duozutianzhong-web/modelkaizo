@@ -41,6 +41,7 @@ struct BlockState : State {
 class BlockModel : public Model {
 public:
     void stretch(State& s, int64_t len, uint64_t seed) override;
+    std::vector<Memory> memory_files() const override { return {{".kv", KvStore::kBlock}, {".rec", sizeof(BlockRecord)}}; }
 
 protected:
     explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
@@ -51,7 +52,7 @@ protected:
     int seen_max() const { return (int)align_up(ix_.top * 4 + 3 + kUndo, 16); }
     virtual void place(float* /*key*/, int64_t /*block*/) const {}  // adapts an index key to the block's position
     uint64_t block_bytes(int layers) const;
-    void init_blocks(BlockState& s, int layers, const std::string& kv_path) const;
+    void init_blocks(BlockState& s, int layers, const std::string& kv_path, const Vault& v) const;
     void add_blocks(BlockState& s, int n);
     void accept_blocks(BlockState& s, int n);
     void open_blocks(BlockState& s, int al, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh);

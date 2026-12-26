@@ -1,5 +1,5 @@
 # What the test scripts share: running the engine, a server with its conversations, and doing several things at once.
-import concurrent.futures, contextlib, json, os, random, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import concurrent.futures, contextlib, json, os, random, re, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 _here = os.path.dirname(os.path.abspath(__file__)); isas = ('avx512', 'avxvnni', 'avx2', 'scalar')
 
 _cores = int(os.environ.get('JOBS') or os.cpu_count()); _free = _cores; _change = threading.Condition()
@@ -79,6 +79,7 @@ class Server:
         e = list(s.events(id, text, **options))
         if e[-1]['type'] != 'done': raise RuntimeError(e[-1].get('message') or f'nothing after {e[-1]}' + ('' if s.p.poll() is None else f', the server ended with {s.p.returncode}: {s.words()}'))
         return Answer(e)
+def home(folder): return next(os.path.join(folder, x) for x in os.listdir(folder) if re.fullmatch('[0-9a-f]{32}', x))  # of the only person who has conversations there
 class Answer:
     def __init__(s, e): s.events = e; s.id = e[0]['id']; s.done = e[-1]; s.text, s.thought = (''.join(x['delta'] for x in e if x['type'] == t) for t in ('text', 'think'))
     def all(s, kind): return [x for x in s.events if x['type'] == kind]
