@@ -38,7 +38,7 @@ std::string file_name(const std::string& path) { std::string r = path.substr(pat
 std::string hub() { const char* e = std::getenv("HF_ENDPOINT"); return e && *e ? e : "https://huggingface.co"; }
 }  // namespace
 std::string in_folder(const std::string& folder, const Remote& f) { return utf8(fs_path(folder) / fs_path(file_name(f.path))); }
-std::string url_of(const Source& s, const Remote& f) { return hub() + "/" + in_address(s.repo + "/resolve/" + s.commit + "/" + f.path); }
+std::string url_of(const Source& s, const Remote& f) { return f.layer >= 0 ? s.base + in_address(f.path) : hub() + "/" + in_address(s.repo + "/resolve/" + s.commit + "/" + f.path); }
 namespace {
 
 std::string sha256(const std::string& path, const std::function<void(uint64_t)>& tell) {
@@ -56,7 +56,7 @@ int run_loader(const std::string& url, const std::string& part, std::string& sai
     std::exception_ptr thrown; const auto stop = [&] { if (!thrown) try { tell(); } catch (...) { thrown = std::current_exception(); } return !!thrown; };
     int code = has_curl() ? run_program(part.empty() ? std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "10", "--max-time", "60", "-A", "modelkaizo", url}
                                                       : std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-A", "modelkaizo", "-C", "-", "-o", part, "-w", "%{http_code}", url}, "", said, stop)
-                          : run_program(part.empty() ? std::vector<std::string>{"wget", "-q", "-O", "-", "--timeout=60", "--tries=2", "-U", "modelkaizo", url} : std::vector<std::string>{"wget", "-q", "-c", "-O", part, "--timeout=60", "--tries=1", "-U", "modelkaizo", url}, "", said, stop);
+                          : run_program(part.empty() ? std::vector<std::string>{"wget", "--no-hsts", "-q", "-O", "-", "--timeout=60", "--tries=2", "-U", "modelkaizo", url} : std::vector<std::string>{"wget", "--no-hsts", "-q", "-c", "-O", part, "--timeout=60", "--tries=1", "-U", "modelkaizo", url}, "", said, stop);
     if (thrown) std::rethrow_exception(thrown);
     if (code == -1) no_loader();
     if (!has_curl()) code = code == 3 ? 23 : code == 5 ? 60 : code == 8 ? 22 : code;
@@ -112,7 +112,7 @@ int run_range(const std::string& url, uint64_t from, uint64_t n, const std::stri
     std::exception_ptr thrown; const auto stop = [&] { if (!thrown) try { tell(); } catch (...) { thrown = std::current_exception(); } return !!thrown; };
     const std::string a = std::to_string(from), many = std::to_string(n), most = std::to_string(std::max<uint64_t>(n, 1 << 16)); std::error_code no; fs::remove(fs_path(way), no);  // most: also for the page that sends us on
     const int code = run_program(has_curl() ? std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-A", "modelkaizo", "-r", a + "-" + std::to_string(from + n - 1), "--max-filesize", most, "-D", "-", "-o", way, url}
-                                            : std::vector<std::string>{"sh", "-c", "exec 3>&1; wget -nv -S --timeout=60 --tries=1 -U modelkaizo \"$1\" -O - \"$0\" 2>&3 3>&- | head -c \"$2\" > \"$3\"", url, from ? "--start-pos=" + a : "--header=Range: bytes=0-" + std::to_string(n - 1), many, way}, "", said, stop);  // wget takes 0 for the whole file
+                                            : std::vector<std::string>{"sh", "-c", "exec 3>&1; wget --no-hsts -nv -S --timeout=60 --tries=1 -U modelkaizo \"$1\" -O - \"$0\" 2>&3 3>&- | head -c \"$2\" > \"$3\"", url, from ? "--start-pos=" + a : "--header=Range: bytes=0-" + std::to_string(n - 1), many, way}, "", said, stop);  // wget takes 0 for the whole file
     if (thrown) std::rethrow_exception(thrown);
     if (code == -1) no_loader();
     return code;
@@ -182,9 +182,27 @@ std::vector<std::string> pieces(const std::string& path) {
     std::vector<std::string> r; for (int i = 1; i <= n; i++) { char b[16]; std::snprintf(b, sizeof b, "%05d", i); r.push_back(path.substr(0, p - 5) + b + path.substr(p)); }
     return r;
 }
-std::string Source::name() const { const std::string s = packed_name(file_name(files.at(0).path)); return s.substr(0, s.size() - 4); }
+std::string Source::name() const { if (!title.empty()) return title; const std::string s = packed_name(file_name(files.at(0).path)); return s.substr(0, s.size() - 4); }
+
+static Source look_up_list(const std::string& url) {
+    std::string got; if (run_loader(url, "", got, [] {})) throw Stopped("モデルの一覧を読めませんでした。アドレスと、インターネットのつながりを確かめてください。\n  " + url);
+    const auto wrong = [&]() { return Stopped("モデルの一覧の内容が正しくありません。\n  " + url); }; Json j; try { j = Json::parse(got); } catch (const std::exception&) { throw wrong(); }
+    const auto size = [&](const Json& x) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15)) throw wrong(); return (uint64_t)n; };
+    const auto sum = [&](const Json& x) { const std::string h = x.str("sha256"); if (h.size() != 64 || h.find_first_not_of("0123456789abcdef") != std::string::npos) throw wrong(); return h; };
+    const Json *o = j.find("original"), *files = o ? o->find("files") : nullptr, *layers = j.find("layers"); if (!files || files->a.empty() || !layers) throw wrong();
+    Source s; s.repo = o->str("repo"); s.commit = o->str("commit"); s.licence = o->str("licence"); s.base = url.substr(0, url.rfind('/') + 1); if (s.repo.empty() || s.commit.empty()) throw wrong();
+    for (const Json& x : files->a) { s.files.push_back({x.str("path"), size(x), sum(x)}); if (!ends_with(s.files.back().path, ".gguf")) throw wrong(); if (const Json* r = x.find("rest")) { s.files.back().loads = size(*r); s.files.back().rest = sum(*r); } }
+    s.title = j.str("name"); const std::string plain = packed_name(file_name(s.files[0].path)); if (s.title.empty() || s.title != file_name(s.title) || s.title[0] == '.' || s.title + ".mkp" == plain) throw wrong();  // the model without our experts keeps its name
+    for (const Json& x : layers->a) {
+        const double l = x.num("layer", -1); const std::string name = x.str("name"); if (!(l >= 0 && l < 4096) || name.empty() || name != file_name(name)) throw wrong();
+        for (auto& f : s.files) if (f.layer == (int)l) throw wrong();
+        s.files.push_back({name, size(x), sum(x), 0, "", (int)l});
+    }
+    s.packed = s.bytes() * 3 / 2; return s;
+}
 
 std::vector<Source> look_up(std::string url) {
+    if (const std::string u = url.substr(0, url.find_first_of("?#")); u.rfind("http", 0) == 0 && ends_with(u, ".json")) return {look_up_list(u)};
     for (const std::string& h : {hub(), std::string("https://huggingface.co"), std::string("huggingface.co")}) if (url.rfind(h + "/", 0) == 0) { url = url.substr(h.size() + 1); break; }
     url = from_address(url.substr(0, url.find_first_of("?#"))); std::vector<std::string> w; for (size_t a = 0; a < url.size();) { size_t e = std::min(url.find('/', a), url.size()); if (e > a) w.push_back(url.substr(a, e - a)); a = e + 1; }
     if (w.size() < 2 || url.find(':') != std::string::npos) throw Stopped("https://huggingface.co/ で始まる、モデルのページのアドレスを入力してください。");
@@ -225,14 +243,6 @@ std::string convert(const std::vector<std::string>& files, bool ours, const Tell
     return out;
 }
 
-bool takes_large_files(const std::string& folder) {
-    const fs::path t = fs_path(folder) / "size-test"; std::error_code ec, gone; std::ofstream(t).close(); fs::resize_file(t, uint64_t(5) << 30, ec); fs::remove(t, gone); return !ec;
-}
-std::string default_folder() {
-    const fs::path here = fs::current_path(); std::error_code ec; fs::create_directories(here / "models", ec); bool elsewhere = !!ec;  // folders that OneDrive copies are no place for models: it would send them to its servers
-    for (const char* k : {"OneDrive", "OneDriveConsumer", "OneDriveCommercial"}) if (const char* v = std::getenv(k)) { const auto r = here.lexically_relative(v); elsewhere |= !r.empty() && *r.begin() != ".."; }
-    const char *local = std::getenv("LOCALAPPDATA"), *home = std::getenv("HOME"); if (!elsewhere || (!local && !home)) return utf8(here / "models");
-    return utf8((local ? fs::path(local) : fs::path(home) / ".local" / "share") / "modelkaizo" / "models");
-}
+bool takes_large_files(const std::string& folder) { try { File f; f.create_temporary(folder); f.resize(uint64_t(5) << 30); return true; } catch (const std::exception&) { return false; } }
 
 }  // namespace mk

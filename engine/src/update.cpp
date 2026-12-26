@@ -214,6 +214,7 @@ std::optional<int> keep(const std::vector<std::string>& args) {
     if (!numbers(version())) return {};
     const std::string me = program_file(), ready = utf8(folder() / "ready"); std::error_code ec; fs::create_directories(folder(), ec); if (!ec && !claim_folder(utf8(folder()))) return {};  // where nothing can be written it is still told that there is a new version
     for (const char* x : {"part-", "new-", "gone-"}) drop(named(x));
+    drop(utf8(folder() / "settings.new"));
     std::vector<std::string> given(args.begin() + 1, args.end()), more; if (given.empty()) given = {"start"};
     given.push_back("--kept=" + this_process());
     for (bool fresh = fs::exists(fs_path(named("old-")), ec);;) {  // fresh: the one before is still there, as nobody has seen yet whether this one answers

@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "places.h"
 #include "platform.h"
 
 #ifdef _WIN32
@@ -97,6 +98,7 @@ std::string Door::profile() {
 }
 
 Door::Door(const std::string& folder, bool alone) : folder_(folder) {
+    places::clean_profile(folder);
     if (alone) own_ = kept(folder, "secret", "会話の鍵のファイルを読めません", "前の会話を開くには、前の鍵が要ります。");
 }
 Secret Door::kept(const std::string& folder, const char* name, const std::string& trouble, const std::string& loss) {

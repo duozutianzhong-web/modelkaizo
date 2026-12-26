@@ -20,9 +20,9 @@ jobs:
       matrix:
         include:  # tests: groups of all.sh, so many jobs that none takes much over two minutes; what they need is compiled once and then cached
           - { os: ubuntu-24.04, tests: parts models server notes start update fetch search older }
-          - { os: ubuntu-24.04, tests: 'kill sweep' }
+          - { os: ubuntu-24.04, tests: 'kill files places sweep' }
           - { os: windows-2025, tests: parts server notes start update }
-          - { os: windows-2025, tests: models fetch }
+          - { os: windows-2025, tests: 'files places models fetch' }
           - { os: windows-2025, tests: 'sweep:1/2' }
           - { os: windows-2025, tests: 'kill sweep:2/2' }
           - { os: windows-2025, tests: 'models parts', cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
@@ -139,8 +139,9 @@ jobs:
       - run: |
           chmod +x built/modelkaizo-Linux/modelkaizo; mkdir out
           for system in linux windows; do
-            mkdir -p $system/modelkaizo; cp THIRD_PARTY.md $system/modelkaizo/; cp docs/はじめかた.md $system/modelkaizo/はじめかた.txt
+            mkdir -p $system/modelkaizo; cp THIRD_PARTY.md $system/modelkaizo/
           done
+          cp docs/はじめかた.md linux/modelkaizo/はじめかた.txt; sed 's/$/\r/' docs/はじめかた.md > windows/modelkaizo/はじめかた.txt  # older editors of Windows need its line ends
           cp built/modelkaizo-Linux/modelkaizo start.sh linux/modelkaizo/
           cp /usr/share/common-licenses/LGPL-2.1 linux/modelkaizo/LGPL-2.1.txt
           cp built/modelkaizo-Windows/modelkaizo.exe start.bat windows/modelkaizo/

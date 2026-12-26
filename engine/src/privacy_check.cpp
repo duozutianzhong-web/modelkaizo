@@ -55,8 +55,7 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
         check("a damaged, longer, shorter or renamed one is refused", ok); fs::remove_all(fs_path(one));
     }
     if (!people) return;
-    // An engine answers on a thread that never ends, so these are never deleted.
-    struct Open { ChatEngine e; std::thread t; Open(Model& m, const std::string& d) : e(m, d, WebSearch("")), t([this] { e.work(); }) {} ~Open() { e.end(); t.join(); } };
+    struct Open { ChatEngine e; std::thread t; Open(Model& m, const std::string& d, double every = 86400) : e(m, d, WebSearch("")), t([this, every] { e.clean_every = every; e.work(); }) {} ~Open() { e.end(); t.join(); } };
     auto ask = [&](ChatEngine& e, const Secret& who, const char* id, const std::string& text, Json files = Json::array()) {
         const auto a = e.ask(who, Json::object({{"chat", id}, {"new", true}, {"text", text}, {"files", files}, {"options", Json::object({{"temperature", 0}, {"max_tokens", 24}})}}));
         std::string last; a->follow([&](const std::string& l) { const size_t p = l.size() < 3 ? l.npos : l.rfind("\n\n", l.size() - 3); last = p == l.npos ? l : l.substr(p + 2); return true; }); e.remove(who, "9-9");  // which waits until all is stored
@@ -94,11 +93,11 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
     {   // The program is stopped at every place where names change while a conversation is taken over.
         bool ok = true; const std::string mine = two + "/" + owner_id(anna); put_bytes(two + "/1-1/notes.md", "not ours"); fs::create_directories(fs_path(two + "/1-3")); put_bytes(two + "/1-3/chat.json", "{\"messages\":[]}");
         fs::create_directories(fs_path(mine + "/.new-1-1")); put_bytes(mine + "/.new-1-1/chat.json", "half");
-        Open second(m, two); ChatEngine& x = second.e; ok &= !fs::exists(fs_path(mine + "/.new-1-1")) && x.plain() == 2 && x.list(anna).a.empty() && x.adopt(anna) == 2 && !x.plain() && x.rules(anna) == rule && x.read(anna, "1-1").dump() == said.dump() && x.read(anna, "1-3").find("messages")->a.empty() && bytes_of(fs_path(two + "/1-1/notes.md")) == "not ours" && x.adopt(bert) == 0;
+        { Open second(m, two); ChatEngine& x = second.e; ok &= !fs::exists(fs_path(mine + "/.new-1-1")) && x.plain() == 2 && x.list(anna).a.empty() && x.adopt(anna) == 2 && !x.plain() && x.rules(anna) == rule && x.read(anna, "1-1").dump() == said.dump() && x.read(anna, "1-3").find("messages")->a.empty() && bytes_of(fs_path(two + "/1-1/notes.md")) == "not ours" && x.adopt(bert) == 0; }
         check("plain conversations are taken over", ok && !found(two, secrets));
-        fs::copy(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1"), fs::copy_options::recursive); make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::remove_all(fs_path(mine + "/1-1")); const ChatEngine y(m, two, WebSearch("")); ok &= y.read(anna, "1-1").dump() == said.dump() && !found(two, secrets);
-        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); const ChatEngine z(m, two, WebSearch("")); ok &= z.read(anna, "1-1").dump() == said.dump() && !found(two, secrets);
-        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::rename(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1")); fs::create_directories(fs_path(mine + "/1-1")); put_bytes(mine + "/1-1/memory.kv", "read early"); const ChatEngine u(m, two, WebSearch("")); ok &= u.read(anna, "1-1").dump() == said.dump() && !found(two, secrets); check("whenever that is stopped", ok);
+        fs::copy(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1"), fs::copy_options::recursive); make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::remove_all(fs_path(mine + "/1-1"));
+        const auto settled = [&] { const ChatEngine y(m, two, WebSearch("")); return y.read(anna, "1-1").dump() == said.dump() && !found(two, secrets); }; ok &= settled(); make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); ok &= settled();
+        make_plain(m, mine + "/1-1", v, mine + "/.old-1-1"); fs::rename(fs_path(mine + "/1-1"), fs_path(mine + "/.new-1-1")); fs::create_directories(fs_path(mine + "/1-1")); put_bytes(mine + "/1-1/memory.kv", "read early"); ok &= settled(); check("whenever that is stopped", ok); Open third(m, two); ChatEngine& x = third.e;
         const std::string a = ask(e, anna, "1-1", "Und weiter?"), b = ask(x, anna, "1-1", "Und weiter?"); auto read = [](const std::string& l) { return Json::parse(l.substr(6)).num("read_tokens"); };
         check("and go on as they would have", read(a) > 0 && read(a) == read(b) && e.read(anna, "1-1").find("messages")->a.back().str("text") == x.read(anna, "1-1").find("messages")->a.back().str("text"));
     }
@@ -112,6 +111,13 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
             put_bytes(utf8(file), b); const std::string t = trouble([&] { ok &= ask(e, anna, "1-1", "Noch da?").find("\"done\"") != std::string::npos; }); ok &= t.empty() != (p == "chat.json");
         }
         check("damaged files cost time, or are told", ok); fs::remove_all(fs_path(keep), ec);
+    }
+    {   // What becomes useless while the program runs goes too, but nothing it is working on.
+        const std::string three = dir + "/daily", mine = three + "/" + owner_id(anna); fs::remove_all(fs_path(three), ec); Open one_day(m, three, 0.2); ChatEngine& x = one_day.e; ask(x, anna, "1-1", "Hallo"); ask(x, anna, "1-2", "Hallo");
+        const auto put = [&](const std::string& p, int hours) { const fs::path f = fs_path(three + "/" + p); fs::create_directories(f.parent_path()); put_bytes(utf8(f), "x"); fs::last_write_time(f, fs::file_time_type::clock::now() - std::chrono::hours(hours)); return f; };
+        const std::vector<fs::path> gone = {put(".start-1/state", 24 * 40), put(owner_id(anna) + "/2-2/memory.kv", 9), put(owner_id(anna) + "/.files/3-3", 49), put(owner_id(anna) + "/1-1/state-7.tmp", 2)}, stay = {put(owner_id(anna) + "/.rules.tmp", 0), put(owner_id(anna) + "/.files/4-4", 1), put("letter.tmp", 999), fs_path(mine + "/1-1/chat.json")};
+        bool all = false; for (int i = 0; i < 200 && !all; i++) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); all = std::none_of(gone.begin(), gone.end(), [](auto& p) { return fs::exists(p); }); }
+        ask(x, anna, "1-1", "Und weiter?"); check("a program that runs on cleans up every day", all && std::all_of(stay.begin(), stay.end(), [](auto& p) { return fs::exists(p); }) && x.read(anna, "1-1").find("messages")->a.size() == 4);
     }
 }
 

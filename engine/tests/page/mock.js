@@ -97,7 +97,7 @@ async function write(j) {
 }
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
-let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
+let rules = '', freed = false, down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
 let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
 async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(2); if (process.env.UPDATE == 'fails') update = { ...update, step: 'offered', why: '新しい版(1.2.0)が動かなかったので、前の版に戻しました。会話と設定はそのままです。' }; else { version = '1.2.0'; update = { step: 'none', check: true, auto: update.auto }; } down = false; }
@@ -117,6 +117,7 @@ http.createServer(async (q, r) => {
   if (u == '/api/enter') { if (!codes.delete(m.code)) return no(403, 'このリンクはもう使えません。'); if (m.code == 'old') { owner = who; return j({ adopted: Object.keys(chats).length, left: 0 }); } const secret = m.code == 'own' ? OWN : PASSED; return j({ secret, own: secret == OWN }); }
   if (u == '/api/code') return j({ code: 'passed' });
   if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault() } : {}) };
+  if (u == '/api/place') { if (m) freed = true; return j({ models: 28.1e9, chats: 12.3e6, again: freed ? 0 : 1.31e9, updates: 4.2e6, ...!q.headers['x-relay'] && at_.own && { places: ['/home/me/modelkaizo'] } }); }
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
   if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ });
   // attachments; a picture is looked at as long as somebody asks how far that is: ten questions and it is done

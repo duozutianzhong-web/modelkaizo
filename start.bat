@@ -16,8 +16,9 @@ if not exist "%exe%" echo 本体の modelkaizo.exe がこのフォルダにあ�
 if not exist "%exe%" echo 配布元の https://github.com/duozutianzhong-web/modelkaizo から数MBをダウンロードします。よろしいですか? はい=Y いいえ=N
 if not exist "%exe%" "%sys%\choice.exe" /c yn /n
 if errorlevel 2 exit /b 1
-if not exist "%exe%" "%sys%\curl.exe" --proto "=https" -fL -o modelkaizo-windows.zip https://github.com/duozutianzhong-web/modelkaizo/releases/latest/download/modelkaizo-windows.zip
-if not exist "%exe%" "%sys%\tar.exe" -xf modelkaizo-windows.zip --strip-components=1 modelkaizo/modelkaizo.exe && del modelkaizo-windows.zip && > "%exe%:Zone.Identifier" echo [ZoneTransfer]&& >> "%exe%:Zone.Identifier" echo ZoneId=3
+if not exist "%exe%" "%sys%\curl.exe" --proto "=https" -fL -o modelkaizo-windows.part https://github.com/duozutianzhong-web/modelkaizo/releases/latest/download/modelkaizo-windows.zip
+if not exist "%exe%" "%sys%\tar.exe" -xf modelkaizo-windows.part --strip-components=1 modelkaizo/modelkaizo.exe && > "%exe%:Zone.Identifier" echo [ZoneTransfer]&& >> "%exe%:Zone.Identifier" echo ZoneId=3
+if exist modelkaizo-windows.part del modelkaizo-windows.part
 if not exist "%exe%" echo ダウンロードできませんでした。インターネットのつながりを確かめて、もう一度開いてください。
 if exist "%exe%" "%exe%" start %*
 pause

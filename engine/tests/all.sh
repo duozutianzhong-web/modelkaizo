@@ -38,6 +38,6 @@ alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$pytho
 aside older older; aside start "$python" "$here/start/run.py" "$program"; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program"
 aside fetch "$python" "$here/fetch.py" "$program"
 aside page node "$here/page/check.js"
-alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"
+alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"; alone files "$python" "$here/files.py" "$program"; alone places "$python" "$here/places.py" "$program"
 for g in $only; do [[ $known = *" ${g%:*} "* ]] || { echo "no group $g, there are$known"; exit 1; }; done
 finish; bad=$?; echo "$([ $bad = 0 ] && echo 'all passed' || echo 'NOT all passed') in $SECONDS s"; exit $bad

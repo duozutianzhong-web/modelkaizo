@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes the experts of layers FIRST to LAST in our own format: MODEL=today.mkp engine/make/run.sh FIRST LAST
 # Needs AVX-512, 4 cores, 15 GB of RAM, today's model with its n-gram file beside it and, in WORK (build-make here if not given), 0.9 GB of disk for each layer and 2.5 GB more.
-# Leaves WORK/out/layer-N.groups and its sha256 for each layer; a file with this name is whole. LOCK: a file to hold while the engine runs, where others use it too. Goes on where it was stopped.
+# KINDS: bits of gate, up and down, 334 if not given; one WORK for each. Leaves WORK/out/layer-N.groups and its sha256 for each layer; a file with this name is whole. LOCK: a file to hold while the engine runs, where others use it too. Goes on where it was stopped.
 set -eu -o pipefail
 first=$1 last=$2 here=$(cd "$(dirname "$0")" && pwd) passages=200
 WORK=${WORK:-$here/../../build-make}
@@ -14,6 +14,6 @@ left=() names=(); for ((l = first; l <= last; l++)); do names+=("blk.$l.ffn_gate
 if [ ${#left[@]} -gt 0 ]; then
   while [ "$(cat "$inputs/done" 2>/dev/null || echo 0)" -lt $passages ]; do flock "$LOCK" "$WORK/bin/weights" record "$MODEL" "$WORK/text/calibration.txt" "$inputs" $passages 240 "${names[@]}"; done
 fi
-for l in ${left[@]+"${left[@]}"}; do "$WORK/bin/weights" make "$MODEL" "$WORK/original" "$inputs" $passages "$WORK/out" "$l"; rm "$inputs/blk.$l.ffn_gate_inp.weight.f16"; done
+for l in ${left[@]+"${left[@]}"}; do "$WORK/bin/weights" make "$MODEL" "$WORK/original" "$inputs" $passages "$WORK/out" "${KINDS:-334}" "$l"; rm "$inputs/blk.$l.ffn_gate_inp.weight.f16"; done
 cd "$WORK/out"; for ((l = first; l <= last; l++)); do [ -f "layer-$l.sha256" ] || { sha256sum "layer-$l.groups" > "layer-$l.new" && mv "layer-$l.new" "layer-$l.sha256"; }; done
 cat $(seq -f 'layer-%g.sha256' "$first" "$last")
