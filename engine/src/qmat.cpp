@@ -33,7 +33,7 @@ GroupLayout group_layout(Fmt f, int nc) {
         case Fmt::K5: lay(2048, 512, 128, 128, 32, 32); break;
         case Fmt::K6: case Fmt::T6: lay(2048, 1024, 256, 0, 32, 0); break;
         case Fmt::B8: lay(4096, 0, 256, 0, 0, 0); break;
-        case Fmt::R2: case Fmt::R3: case Fmt::R4: lay(1024 + 512 * ring_planes(f), 0, 32, 0, 0, 0); l.stride = align_up(l.d + 2 * kRows, 64); break;
+        case Fmt::R2: case Fmt::R3: case Fmt::R4: lay(1024 + 512 * ring_planes(f), 0, 32, 0, 0, 0); l.dmin = l.d + 2 * kRows; l.stride = align_up(l.dmin, 64); break;
         case Fmt::BF: l.stride = align_up((size_t)nc * kRows * 2, 64); break;
         case Fmt::FF: l.stride = (size_t)nc * kRows * 4; break;
     }

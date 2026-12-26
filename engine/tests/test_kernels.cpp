@@ -206,6 +206,24 @@ int main() {
         check(e < 1e-6, "ring layout, products", p == 0 ? "R2" : p == 1 ? "R3" : "R4", e);
     }
 
+    // The ring layouts everywhere the same down to the last bit, with whatever tables, however many inputs and groups are worked on together.
+    for (Fmt f : {Fmt::R2, Fmt::R3, Fmt::R4}) for (int nc : {256, 512, 2048}) for (int kind = 0; kind < 4; kind++) {
+        const int groups = 3, nr = groups * 16; const auto L = group_layout(f, nc); Buffer d(L.stride * groups); for (size_t i = 0; i < d.n; i++) d.p[i] = uint8_t(rng());
+        RingTable t; for (int i = 0; i < 32; i++) t.value[i] = int8_t(kind == 0 ? 127 : kind == 1 ? (i & 1 ? 127 : -127) : int(rng() % 128) * 2 - 127); for (auto& v : t.step) v = std::exp2(nrm());
+        for (int g = 0; g < groups; g++) for (int r = 0; r < 16; r++) { const float s = nrm() * .01f; std::memcpy(d.p + g * L.stride + L.d + r * 2, (const char*)&s + 2, 2); }
+        std::vector<float> x(size_t(n) * nc), sc(x.size() / 32); std::vector<int8_t> q(x.size()), qp(q); std::vector<int32_t> su(x.size() / 16); std::vector<QInput> in(n); const Kernels& S = *kernels_by_name("scalar");
+        for (int i = 0; i < n; i++) { for (int c = 0; c < nc; c++) x[i * nc + c] = i % 8 == 1 ? 1.f : i % 8 == 2 ? -1.f : i % 8 == 3 ? (rng() & 1 ? 1.f : -1.f) : nrm(); S.quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]); in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &sc[i * nc / 32], &su[i * nc / 16]}; }
+        QMat m; m.fmt = f; m.nr = nr; m.nc = nc; m.data = d.p; m.ring = &t; std::vector<float> want(size_t(n) * nr), got(want.size()); S.matmul(m, in.data(), n, want.data(), nr, 0, groups);
+        for (auto* K : supported_kernels()) {
+            size_t off = 0;
+            for (int k = 1; k <= n; k += k < 17 ? 1 : k < 25 ? 8 : k < 60 ? 35 : 1) for (int from = 0; from < 2; from++) {  // all groups at once, then without the first
+                std::fill(got.begin(), got.end(), 0.f); K->matmul(m, &in[n - k], k, got.data(), nr, from, groups);
+                for (int i = 0; i < k; i++) off += std::memcmp(&got[size_t(i) * nr], &want[size_t(n - k + i) * nr + from * 16], (groups - from) * 16 * sizeof(float)) != 0;
+            }
+            check(!off, ("ring layout R" + std::to_string(ring_planes(f) + 2) + ", " + std::to_string(nc) + " inputs = plain code").c_str(), K->name, double(off));
+        }
+    }
+
     // Attention over stored int8 keys/values, and the block index.
     for (auto* K : supported_kernels()) {
         const int dim = 256, nq = 9, rot = 32, nt = 17; std::vector<float> Q(nq * dim), cs(rot), sn(rot), p(nq * nt), vs(nt), o(nq * dim), got(nq); std::vector<int8_t> kv(nt * dim);
