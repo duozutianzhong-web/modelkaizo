@@ -107,6 +107,7 @@ private:
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     TurnLog log_;
     int64_t logged_ = 0, before_ = 0, kept_ = 0;  // in tokens: the length in log_, where its latest turn begins, and up to where nothing has to be read again
+    int64_t chosen_ = 0; int unread_ = 0;         // State::choices() of the latest saved state; the last tokens in log_, which are read together with the next question
     int effort_ = -1;
     int told_ = 0;              // the day on which the model was told how to search the web; 0: not at all
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none

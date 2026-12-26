@@ -45,6 +45,7 @@ struct State {
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
     virtual std::vector<char> forgotten() const { return std::vector<char>(size_t(len() - mem_len) / 4, 1); }  // by 4 tokens of the conversation: no longer in the attention memory
+    virtual int64_t choices() const { return 0; }  // blocks dropped by use, not by age: which ones depends on the passes, so reading again may drop others
     virtual KvStore::Stats* disk() { return nullptr; }
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };

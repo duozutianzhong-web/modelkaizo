@@ -1,5 +1,6 @@
 // The exact tokens of a conversation, added to one file turn by turn. A saved state may be older than the conversation: what it
-// lacks is read again from here, which gives the same memory down to the last bit.
+// lacks is read again from here, which gives the same memory down to the last bit as long as the model has not chosen what to
+// forget meanwhile (State::choices()).
 #pragma once
 #include <cstdint>
 #include <string>
