@@ -51,6 +51,9 @@ public:
     void work();                       // answers what is asked; never returns
     Json status() const;
     const Activity& activity() const { return doing_; }
+    struct Call { std::string name, goal, page; std::vector<std::string> queries; };
+    // What the model asks for. Only its own words count: a goal that is no more than `begun`, which was written for it, is empty.
+    static std::vector<Call> calls(const std::string& said, const std::string& begun);
 
 private:
     using Emit = std::function<void(const Json&)>;
@@ -70,8 +73,6 @@ private:
     bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run
     void render(ChatWriter& w, const std::string& id, const Json& messages, size_t from, bool think) const;
     std::string recall(const std::string& text, Json& shown);
-    struct Call { std::string name, goal, page; std::vector<std::string> queries; };
-    static std::vector<Call> calls(const std::string& said);
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
     std::string look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, Json& sources, const Emit& emit);
     void learn_need();

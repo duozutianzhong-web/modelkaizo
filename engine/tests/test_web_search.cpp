@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <stdexcept>
 
+#include "chat.h"
 #include "pack.h"
 #include "platform.h"
 #include "search_need.h"
@@ -28,6 +29,13 @@ int main(int n, char** v) {
         check(has(keep({"The tower is 634 metres tall."}, "高さは？", 200), "634"), "a page in another language than the question is not thrown away");
         std::string all; for (int i = 0; i < 300; i++) all += "Sentence number " + std::to_string(i) + " about the tower and its height of " + std::to_string(i) + " metres.\n\n"; const size_t n1 = keep({all, all, talk}, "height of the tower", 700).size(); check(n1 > 400 && n1 < 800, "as much is kept as was allowed");
         const double t0 = now_s(); keep({std::string(300000, '[') + std::string(300000, '('), std::string(300000, '#'), std::string(300000, '<')}, "x", 500); check(now_s() - t0 < 5, "a page made of brackets does no harm");
+    }
+    {   // Only what the model has written may be sent.
+        const std::string date = "2026年12月26日現在の", a = "<tool_call>\n<function=web_search>\n<parameter=goal>\n", z = "\n</parameter>\n</function>\n</tool_call>"; auto c = ChatEngine::calls(a + date + z, date);
+        check(c.size() == 1 && c[0].goal.empty() && c[0].queries.empty(), "a call without words of the model asks for nothing");
+        c = ChatEngine::calls(a + date + "\n</parameter>\n<parameter=queries>\nfirst words\n- second words" + z, date); check(c.size() == 1 && c[0].goal == "first words" && c[0].queries == std::vector<std::string>{"first words", "second words"}, "queries can stand for a goal");
+        c = ChatEngine::calls(a + date + "天気" + z, date); check(c.size() == 1 && c[0].goal == date + "天気", "a goal keeps its date");
+        for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(ChatEngine::calls(s, date).empty(), "nor does an empty line of a model that knows no functions");
     }
     int wrong = 0;
     for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);

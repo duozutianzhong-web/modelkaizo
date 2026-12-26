@@ -378,7 +378,7 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
     return s.empty() ? s : "この会話のずっと前の部分からの抜粋(古い順)。次の発言に関係があれば使ってください。\n\n" + s;
 }
 
-std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
+std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s, const std::string& begun) {
     std::vector<Call> r; auto trim = [](std::string x) { const size_t a = x.find_first_not_of(" \t\r\n"); return a == std::string::npos ? "" : x.substr(a, x.find_last_not_of(" \t\r\n") + 1 - a); };
     for (const char* a : kAsk) if (s.rfind(a, 0) == 0) { Call c; c.name = "web_search"; c.goal = s.substr(std::strlen(a)); if (c.goal.size() > 250) { while (!c.goal.empty() && (c.goal.back() & 0xC0) == 0x80) c.goal.pop_back(); if (!c.goal.empty() && (c.goal.back() & 0x80)) c.goal.pop_back(); } c.goal = trim(c.goal); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
     for (size_t p = 0; r.size() < 4 && (p = s.find("<function=", p)) != std::string::npos;) {  // each starts a program and brings something to read
@@ -389,6 +389,7 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
         if (!q.empty() && q[0] == '[') try { std::string l; for (const Json& x : Json::parse(q).a) l += x.s + "\n"; q = l; } catch (const std::exception&) {}
         for (size_t k = 0; (k = q.find("\\n", k)) != std::string::npos;) q.replace(k, 2, "\n");  // a line break written out
         std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
+        if (c.goal == trim(begun)) c.goal.clear();
         if (c.goal.empty() && !c.queries.empty()) c.goal = c.queries[0];
         r.push_back(std::move(c)); p = e;
     }
@@ -540,7 +541,7 @@ Json ChatEngine::answer(Answer& a) {
         if (thinking && fmt_.think_end != fmt_.reply_b) pending_.push_back(unthink_);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
-        steps.a.push_back(step(asked)); const auto c = calls(asked); if (c.empty() || !natural || stop_ || round > kRounds) break;
+        steps.a.push_back(step(asked)); const auto c = calls(asked, as_of(date, text)); if (c.empty() || !natural || stop_ || round > kRounds) break;
         std::string found = round < kRounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (found.find("[") != std::string::npos) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";

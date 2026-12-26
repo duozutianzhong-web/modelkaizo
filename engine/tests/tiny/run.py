@@ -63,6 +63,25 @@ def chat(pack, folder):
             if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
         if [last('1-8').get(k) for k in ('text', 'tokens', 'more')] != [last('1-7').get(k) for k in ('text', 'tokens', 'more')]: raise RuntimeError(f'a reply that was stopped and went on differs: {last("1-8")} {last("1-7")}')
     finally: p.kill(); p.wait()
+def search(pack, folder):  # what leaves the machine: a stand-in for curl, the only program that can be found, notes it
+    os.makedirs(folder); curl, sent = os.path.join(folder, 'curl'), os.path.join(folder, 'sent')
+    good = json.dumps({'result': {'structuredContent': {'results': [{'url': 'https://a.example/', 'title': 'A', 'excerpts': ['The price is 12 dollars.']}]}}}) + '\n200'
+    open(curl, 'w').write(f'#!{sys.executable}\nimport sys\nopen({sent!r}, "a").write(sys.stdin.read() + "\\0"); sys.stdout.write({good!r})\n'); os.chmod(curl, 0o755)
+    with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
+    p = subprocess.Popen([program, 'serve', pack, '--ram', '1', '--ctx', '1024', '--port', str(port), '--dir', os.path.join(folder, 'chats'), '--search', 'https://127.0.0.1:9/'], stdout=subprocess.DEVNULL, env={**os.environ, 'PATH': folder})
+    try:
+        for _ in range(100):
+            try: urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=5).read(); break
+            except OSError: time.sleep(0.1)
+        def say(text):
+            q = urllib.request.Request(f'http://127.0.0.1:{port}/api/send', json.dumps({'chat': '', 'text': text, 'options': {'temperature': 0, 'max_tokens': 400, 'search': True}}).encode(), {'Content-Type': 'application/json'})
+            e = [json.loads(l[6:]) for l in urllib.request.urlopen(q, timeout=60) if l.startswith(b'data: ')]
+            if e[-1]['type'] != 'done': raise RuntimeError(str(e[-1]))
+            return e, json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/api/chats/' + e[0]['id'], timeout=60).read())['messages'][-1]
+        e, a = say('What is the latest price of zebra4711 today?'); asked = open(sent, encoding='utf-8', errors='replace').read() if os.path.exists(sent) else ''
+        if 'web_search' not in asked or not a.get('sources'): raise RuntimeError(f'nothing was searched for: {e} {a}')
+        if 'zebra4711' in asked: raise RuntimeError(f'the question itself was sent: {asked}')
+    finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
     part, parts = (int(x) for x in (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/'))  # 2/3: the second third of the models
@@ -80,4 +99,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         if arch in ('glm5-next', 'llama'):
             try: chat(pack, os.path.join(d, 'chats-' + arch)); print(f'{arch:12} chat     ok', flush=True)
             except Exception as e: bad += 1; print(f'{arch:12} chat     FAILED: {e!r}', flush=True)
+        if arch == 'llama' and os.name != 'nt':  # Windows takes curl from its own folder only
+            try: search(pack, os.path.join(d, 'search')); print(f'{arch:12} search   ok', flush=True)
+            except Exception as e: bad += 1; print(f'{arch:12} search   FAILED: {e!r}', flush=True)
 sys.exit(bad != 0)
