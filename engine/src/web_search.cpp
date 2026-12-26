@@ -172,15 +172,15 @@ static int kinds_asked(const std::string& q) {
 }
 // Whether one of them says all that the other says.
 static bool alike(const std::string& a, const std::string& b) { auto bare = [](std::string s) { s = folded(s); std::erase_if(s, [](char c) { return c == ' ' || c == '\n' || c == '\t'; }); return s; }; const std::string x = bare(a), y = bare(b); return x.find(y) != std::string::npos || y.find(x) != std::string::npos; }
-std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first) {
+std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown) {
     constexpr size_t kPiece = 300, kTitle = 110;  // bytes
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
     // Pieces of a few lines, and every row of a table by itself. The heading they stand under and the first row of the table go with each.
     for (int s = 0; s < (int)sources.size(); s++) {
-        int order = 0; std::unordered_set<std::string> before; std::string links;  // lines that are only links: menus, unless the page has nothing else
+        int order = 0; std::unordered_set<std::string> before; bool text = false; std::string links;  // lines that are only links: menus, unless the page has nothing else
         for (const std::string& excerpt : sources[s].excerpts) {
             const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false, bare = false;  // bare: nothing has followed the heading yet
-            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8 && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now}); now.clear(); };
+            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8) text = true; if (now.size() > 8 && shown.find(now) == std::string::npos && before.insert(now).second) all.push_back({s, order++, heading, in_table ? table : "", now}); now.clear(); };
             for (size_t p = 0; p < x.size();) {
                 const size_t e = std::min(x.find('\n', p), x.size()); std::string l; size_t linked = 0; int depth = 0;
                 for (; p < e; p++) if (x[p] == kLink) depth++; else if (x[p] == kLinked) depth -= depth > 0; else { l += x[p]; linked += depth > 0; }
@@ -207,12 +207,13 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
                     now += l.substr(0, end); l.erase(0, end); done();
                 }
                 if (now.size() + l.size() > kPiece && now.size() > kPiece / 3) done();
-                now += l + "\n"; if (in_table) done();
+                if (l.size() < 20 || shown.find(l) == std::string::npos) now += l + "\n"; else text = true;
+                if (in_table) done();
             }
             if (bare) { now += heading + "\n"; heading.clear(); }
             done();
         }
-        if (!order && !links.empty()) { links.pop_back(); all.push_back({s, order++, "", "", links}); }
+        if (!text && !links.empty() && shown.find(links) == std::string::npos) { links.pop_back(); all.push_back({s, order++, "", "", links}); }
     }
     // How well a piece fits the question: by the terms they share, rare ones counting more. What the title says holds a little for every piece of its page.
     auto terms = [](std::unordered_map<uint64_t, float>& to, const std::string& s, float weight) { for_terms(folded(s), [&](uint64_t h, float) { to[h] += weight; }); };
@@ -266,7 +267,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     std::vector<WebSource> left; std::string r;
     for (size_t s = 0; s < sources.size(); s++) {
         if (!taken[s]) continue;
-        WebSource& x = sources[s]; x.number = first + (int)left.size(); std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
+        WebSource& x = sources[s]; if (!x.number) x.number = first++; std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
         std::string t; for (char c : x.title) { if (c == '\n' || c == '\t' || c == '\r') c = ' '; if (c != ' ' || (!t.empty() && t.back() != ' ')) t += c; } x.title = t.empty() ? host : t;
         t = x.title; if (t.size() > kTitle) t = cut(t, kTitle) + "…";
         r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + t + " | " + host + (x.date.empty() ? "" : ", published " + x.date);

@@ -64,18 +64,18 @@ def chat(pack, folder):
         if [last('1-8').get(k) for k in ('text', 'tokens', 'more')] != [last('1-7').get(k) for k in ('text', 'tokens', 'more')]: raise RuntimeError(f'a reply that was stopped and went on differs: {last("1-8")} {last("1-7")}')
         p.kill(); p.wait(); p = start(); say('', 'Without a given length there must be room as well.')
     finally: p.kill(); p.wait()
-def search(pack, folder):  # what leaves the machine: a stand-in for curl, the only program that can be found, notes it, answers once and then refuses
+def search(pack, folder):  # what leaves the machine: a stand-in for curl, the only program that can be found, notes it, answers twice and then refuses
     os.makedirs(folder); curl, sent = os.path.join(folder, 'curl'), os.path.join(folder, 'sent')
     good = json.dumps({'result': {'structuredContent': {'results': [{'url': 'https://a.example/', 'title': 'A', 'excerpts': ['The price is 12 dollars.']}]}}}) + '\n200 '
-    open(curl, 'w').write(f'#!{sys.executable}\nimport os, sys\nfirst = not os.path.exists({sent!r}); open({sent!r}, "a").write(sys.stdin.read() + "\\0"); sys.stdout.write({good!r} if first else "{{}}\\n429 7200")\n'); os.chmod(curl, 0o755)
+    open(curl, 'w').write(f'#!{sys.executable}\nimport os, sys\ngood = not os.path.exists({sent!r}) or open({sent!r}).read().count("\\0") < 2; open({sent!r}, "a").write(sys.stdin.read() + "\\0"); sys.stdout.write({good!r} if good else "{{}}\\n429 7200")\n'); os.chmod(curl, 0o755)
     with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
     p = subprocess.Popen([program, 'serve', pack, '--ram', '1', '--ctx', '1024', '--port', str(port), '--dir', os.path.join(folder, 'chats'), '--search', 'https://127.0.0.1:9/'], stdout=subprocess.DEVNULL, env={**os.environ, 'PATH': folder})
     try:
         for _ in range(100):
             try: urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=5).read(); break
             except OSError: time.sleep(0.1)
-        def say(text):
-            q = urllib.request.Request(f'http://127.0.0.1:{port}/api/send', json.dumps({'chat': '', 'text': text, 'options': {'temperature': 0, 'max_tokens': 400, 'search': True}}).encode(), {'Content-Type': 'application/json'})
+        def say(text, id=''):
+            q = urllib.request.Request(f'http://127.0.0.1:{port}/api/send', json.dumps({'chat': id, 'text': text, 'options': {'temperature': 0, 'max_tokens': 400, 'search': True}}).encode(), {'Content-Type': 'application/json'})
             e = [json.loads(l[6:]) for l in urllib.request.urlopen(q, timeout=60) if l.startswith(b'data: ')]
             if e[-1]['type'] != 'done': raise RuntimeError(str(e[-1]))
             return e, json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/api/chats/' + e[0]['id'], timeout=60).read())['messages'][-1]
@@ -83,10 +83,12 @@ def search(pack, folder):  # what leaves the machine: a stand-in for curl, the o
         e, a = say('What is the latest price of zebra4711 today?'); asked = noted()
         if 'web_search' not in asked or not a.get('sources'): raise RuntimeError(f'nothing was searched for: {e} {a}')
         if 'zebra4711' in asked: raise RuntimeError(f'the question itself was sent: {asked}')
+        _, b = say('What is the latest price of zebra4711 today?', e[0]['id'])
+        if noted().count('\0') != 2 or b.get('sources') != a['sources']: raise RuntimeError(f'a page that is found again gets another number: {a} {b}')
         for _ in range(2):
             e, a = say('What is the latest price of zebra4711 today?'); told = [x['message'] for x in e if x['type'] == 'search_failed']
             if not told or '約2時間' not in told[-1] or a.get('trouble') != told[-1] or bool(a['text']) != ('記憶だけ' in told[-1]): raise RuntimeError(f'a refusal is not told: {e} {a}')
-        if noted().count('\0') > 2: raise RuntimeError('a service that refuses is asked again')
+        if noted().count('\0') > 3: raise RuntimeError('a service that refuses is asked again')
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
