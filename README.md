@@ -165,7 +165,8 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 ## 確認のしかた
 
 ```
-engine/tests/all.sh
+engine/tests/all.sh                    # すべて
+engine/tests/all.sh build models sweep # buildに作り、この種類だけ
 ```
 
 ビルドしてからすべてのテストを行い、種類ごとに結果を1行で出します。テストは4コアで1分半ほどです。WindowsではGit Bashで実行します。Pythonが必要で、numpyとggufがなければビルド用のフォルダーに入れます。

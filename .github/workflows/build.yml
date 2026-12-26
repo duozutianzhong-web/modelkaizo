@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
+        tests: [parts server start search older, models, sweep]  # groups of all.sh; what they need is compiled once and then cached
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -50,15 +51,17 @@ jobs:
       - run: python -m pip install numpy gguf
       - name: build and test
         shell: bash
-        run: engine/tests/all.sh build
+        run: engine/tests/all.sh build ${{ matrix.tests }}
       - name: what the parts wrote
         if: always()
         shell: bash
-        run: cat build/tests/parts.txt; ccache --show-stats
+        run: cat build/tests/parts.txt || true; ccache --show-stats
       - name: program
+        if: startsWith(matrix.tests, 'parts')
         shell: bash
         run: mkdir out && cp build/modelkaizo$([ "$RUNNER_OS" = Windows ] && echo .exe) out/
       - uses: actions/upload-artifact@v4
+        if: startsWith(matrix.tests, 'parts')
         with:
           name: modelkaizo-${{ runner.os }}
           path: out/
