@@ -105,26 +105,40 @@ void ChatEngine::discard(const std::string& id) const {
 }
 
 // --- Files that come with questions
-// One is a line of JSON that says what it is, then its content. It waits in .files until a question takes it into its conversation.
+// One is a line of JSON that says what it is, then its text, or its view on a line and then its pixels. It waits in .files until a question takes it into its conversation.
 std::string ChatEngine::file_path(const std::string& chat, const std::string& id) const { return (chat.empty() ? dir_ + "/.files/" : path(chat) + "/files/") + checked(id); }
 static Json file_head(const std::string& path, std::string* content = nullptr) {
     std::ifstream f(fs_path(path), std::ios::binary); std::string s; if (!std::getline(f, s)) throw std::runtime_error("no such file");
     if (content) { std::stringstream r; r << f.rdbuf(); *content = r.str(); }
     return Json::parse(s);
 }
+static std::string from_base64(const std::string& s) {
+    std::string r; r.reserve(s.size() / 4 * 3); uint32_t v = 0; int bits = 0;
+    for (const char c : s) {
+        const int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1; if (d < 0) break;
+        v = v << 6 | (uint32_t)d; if ((bits += 6) >= 8) r += (char)(v >> (bits -= 8));
+    }
+    return r;
+}
 Json ChatEngine::add_file(const Json& q) {
-    const std::string dir = dir_ + "/.files", id = new_id(), text = q.str("text"); std::string name = q.str("name"); for (char& c : name) if ((unsigned char)c < 32 || c == '"') c = ' ';
+    const bool picture = q.str("kind") == "image"; const std::string dir = dir_ + "/.files", id = new_id(); std::string name = q.str("name"); for (char& c : name) if ((unsigned char)c < 32 || c == '"') c = ' ';
     fs::create_directories(fs_path(dir)); std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(dir), ec)) if (fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(48)) fs::remove(e.path(), ec);
-    Json head = Json::object({{"id", id}, {"name", name}, {"kind", "text"}, {"size", q.num("size", (double)text.size())}, {"tokens", (int64_t)m_.tok.encode(text).size()}}); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
-    write_file(dir + "/" + id, head.dump() + "\n" + text); return head;
+    Json head = Json::object({{"id", id}, {"name", name}, {"kind", picture ? "image" : "text"}, {"size", q.num("size")}}); std::string content = q.str("text");
+    if (picture) {
+        const double w = q.num("width"), h = q.num("height"); const std::string rgb = from_base64(q.str("rgb")), view = q.str("view");
+        if (w < 1 || h < 1 || double(rgb.size()) != w * h * 3 || view.rfind("data:image/jpeg;base64,", 0) != 0 || view.find('\n') != std::string::npos) throw std::runtime_error("画像を読めません");
+        head.set("width", w); head.set("height", h); content = view + "\n" + rgb;
+    }
+    head.set("tokens", picture ? 0 : (int64_t)m_.tok.encode(content).size()); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
+    write_file(dir + "/" + id, head.dump() + "\n" + content); return head;
 }
 void ChatEngine::remove_file(const std::string& id) { fs::remove(fs_path(file_path("", id))); }
-std::string ChatEngine::file(const std::string& chat, const std::string& id) const { std::string s; file_head(file_path(chat, id), &s); return s; }
+std::string ChatEngine::file(const std::string& chat, const std::string& id) const { std::string s; if (file_head(file_path(chat, id), &s).str("kind") == "image") s.resize(s.find('\n')); return s; }
 // The files first, then what was typed.
 std::string ChatEngine::words(const std::string& chat, const Json& q) const {
     std::string r;
     if (const Json* files = q.find("files")) for (const Json& f : files->a) {
-        std::string s; try { s = file(chat, f.str("id")); } catch (const std::exception&) { s = "(This file is missing.)"; }
+        std::string s; if (f.str("kind") == "image") s = "(A picture. You cannot see it.)"; else try { s = file(chat, f.str("id")); } catch (const std::exception&) { s = "(This file is missing.)"; }
         r += "<file name=\"" + f.str("name") + "\">\n" + s + (s.ends_with('\n') ? "" : "\n") + "</file>\n\n";
     }
     return r + q.str("text");

@@ -30,8 +30,9 @@ public:
     Json read(const std::string& id) const;
     void remove(const std::string& id);
     void rename(const std::string& id, const std::string& title);
-    // Files that come with questions. add_file: {name, text, size, pages}; returns {id, name, kind, size, pages, tokens}. A file nobody asks
-    // anything about is removed after two days. file: the content of one that belongs to conversation `chat`.
+    // Files that come with questions. add_file: {name, size, text, pages}, or for a picture {name, size, kind: "image", width, height, rgb, view},
+    // rgb: its pixels in base64, view: a small JPEG as data URL; returns {id, name, kind, size, tokens} and pages or width and height. A file
+    // nobody asks anything about is removed after two days. file: the text, or the view, of one that belongs to conversation `chat`.
     Json add_file(const Json& request);
     void remove_file(const std::string& id);
     std::string file(const std::string& chat, const std::string& id) const;
