@@ -116,14 +116,13 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     std::vector<int> pick(size_t(n) * T); std::vector<float> wt(size_t(n) * T);
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
         float* p = rl + size_t(t) * RS; if (R.sigmoid) for (int i = 0; i < E; i++) p[i] = sigmoid(p[i]); else K.softmax(p, E);
-        if (L.bias) for (int i = 0; i < E; i++) p[i] += L.bias[i];  // the bias only affects the choice
         int* id = &pick[size_t(t) * T]; float* w = &wt[size_t(t) * T]; int m = 0;
         for (int i = 0; i < E; i++) {
-            if (m == T && p[i] <= w[T - 1]) continue;
-            int j = m < T ? m++ : T - 1; for (; j > 0 && w[j - 1] < p[i]; j--) { w[j] = w[j - 1]; id[j] = id[j - 1]; }
-            w[j] = p[i]; id[j] = i;
+            const float v = L.bias ? p[i] + L.bias[i] : p[i]; if (m == T && v <= w[T - 1]) continue;
+            int j = m < T ? m++ : T - 1; for (; j > 0 && w[j - 1] < v; j--) { w[j] = w[j - 1]; id[j] = id[j - 1]; }
+            w[j] = v; id[j] = i;
         }
-        if (L.bias) for (int j = 0; j < T; j++) w[j] -= L.bias[id[j]];
+        if (L.bias) for (int j = 0; j < T; j++) w[j] = p[id[j]];  // the bias only affects the choice, and may be so large that p cannot be had back from the sum
         float s = 0; for (int j = 0; j < T; j++) s += w[j];
         for (int j = 0; j < T; j++) w[j] = (R.normalize ? w[j] / s : w[j]) * R.scale;
     } });
