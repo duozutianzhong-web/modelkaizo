@@ -52,6 +52,7 @@ public:
     int guests() const { int n = 0; for (auto& p : pools_) n += (int)p.guests.size(); return n; }
     const uint8_t* slot_memory(int slot) const { return slots_[slot].p; }
     void tick();  // once per token: ages the usage statistics
+    void new_subject();  // what was used so far says little about what comes now
 
     // Fetches rows of the embedding / n-gram tables, dequantised.
     void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
@@ -116,6 +117,7 @@ private:
     struct Uses { double lately = 0, often = 0; };
     std::vector<Uses> uses_; Uses now_{1, 1};  // sums over the uses, fading with every token: instead of them the weight of a new use grows
     std::vector<double> missing_;  // by layer
+    std::vector<char> old_;        // by layer: its uses are still those of another subject
     AsyncReader io_;
 };
 

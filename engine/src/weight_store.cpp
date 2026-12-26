@@ -14,6 +14,7 @@ namespace mk {
 // Both chosen from recorded runs: how many tokens it takes for a use to count 1/e as much, and how much more an expert is worth if its
 // layer comes next.
 static constexpr double kNear = 1;
+static constexpr double kOld = 0.1;  // what a use is still worth when the subject changes
 
 WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads) : compact_below_(compact_below), io_(256, io_threads) {
     buffered_.open(path, kOneWay); direct_.open(path, true); dir = read_pack_dir(buffered_);
@@ -142,7 +143,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
     }
     uint8_t* at = arena_.p;
     for (auto& p : pools_) for (int i = 0; i < p.count; i++, at += p.bytes) slots_[p.first + i].p = at;
-    where_.assign(size_t(layers) * per_layer_, -1); uses_.assign(where_.size(), {}); missing_.assign(layers, 0);
+    where_.assign(size_t(layers) * per_layer_, -1); uses_.assign(where_.size(), {}); missing_.assign(layers, 0); old_.assign(layers, 0);
 }
 
 QMat WeightStore::mat(const std::string& n) const {
@@ -168,6 +169,7 @@ void WeightStore::bind(Slot& s, int layer, uint8_t* p) const {
 // How much an expert deserves its place: what it was used for lately counts most, but one that is needed again and again stays
 // through a pause. Measured on recorded passes, this reads 4-6% less than a single memory of 32 tokens.
 double WeightStore::worth(int k) const { return uses_[k].lately / now_.lately + 0.3 * uses_[k].often / now_.often; }
+void WeightStore::new_subject() { std::fill(old_.begin(), old_.end(), 1); }
 void WeightStore::tick() {
     static const double a = std::exp(1 / 8.0), b = std::exp(1 / 128.0); now_.lately *= a; now_.often *= b;
     if (now_.lately > 1e200) { for (auto& u : uses_) { u.lately /= now_.lately; u.often /= now_.often; } now_ = {1, 1}; }
@@ -209,6 +211,8 @@ void WeightStore::expand(Slot& s) {
 }
 
 void WeightStore::acquire(int layer, int* ids, int n) {
+    // Layer by layer, because until a layer is reached the best guess for it is what the conversation before used.
+    if (old_[layer]) { for (int i = 0; i < per_layer_; i++) { auto& u = uses_[key(layer, i)]; u.lately *= kOld; u.often *= kOld; } old_[layer] = 0; }
     int front = 0, early = 0;
     for (int i = 0; i < n; i++) {  // pin what is here first, so loading the rest cannot evict it
         int k = key(layer, ids[i]), s = where_[k]; uses_[k].lately += now_.lately; uses_[k].often += now_.often;

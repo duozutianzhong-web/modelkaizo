@@ -362,7 +362,7 @@ void ChatEngine::open(const std::string& id, const Json& msgs) {
     logged_ = (int64_t)all.size();
     for (int64_t n : saved(p)) {
         const std::string f = p + "/state-" + std::to_string(n); if (st_) break;
-        if (n <= logged_) { st_ = m_.new_state(p + "/memory"); try { m_.load(*st_, f); if (st_->len() != n || !std::equal(st_->tokens.begin(), st_->tokens.end(), all.begin())) throw std::runtime_error("holds something else"); kept_ = n; chosen_ = st_->choices(); continue; }
+        if (n <= logged_) { st_ = m_.new_state(p + "/memory"); try { m_.load(*st_, f); st_->met = true; if (st_->len() != n || !std::equal(st_->tokens.begin(), st_->tokens.end(), all.begin())) throw std::runtime_error("holds something else"); kept_ = n; chosen_ = st_->choices(); continue; }
             catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); } }
         spoil(f);
     }
