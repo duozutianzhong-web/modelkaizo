@@ -329,7 +329,7 @@ void ChatEngine::run(const std::vector<int>& t, float* logits, const Emit& emit)
 std::vector<int> ChatEngine::beginning(int effort) const {
     if (fmt_.tool_a.empty() || (fmt_.thinking == ChatFormat::LEVELS && fmt_.effort_alone)) return {};
     ChatWriter w(m_.tok); w.add(fmt_.open(effort > 0)); w.add(fmt_.note((fmt_.thinking == ChatFormat::LEVELS ? fmt_.efforts[effort] + "\n\n" : "") + kTools + "\n\nToday")); w.flush();
-    w.tokens.resize(w.tokens.size() > 40 ? w.tokens.size() - 32 : 0); return w.tokens;  // the end depends on what follows
+    w.tokens.erase(w.tokens.size() > 40 ? w.tokens.end() - 32 : w.tokens.begin(), w.tokens.end()); return w.tokens;  // the end depends on what follows
 }
 // These files have gaps, as every layer has its own part of them. The gaps take no room, in the copy neither.
 static void copy_with_gaps(const std::string& from, const std::string& to) {
