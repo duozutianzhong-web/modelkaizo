@@ -79,7 +79,7 @@ struct Pack {
     File f; PackDir d; explicit Pack(const std::string& p) { f.open(p); d = read_pack_dir(f); }
     Made get(const std::string& name, int expert = -1) const {
         const PackMat* m = nullptr; uint64_t off = 0; if (expert < 0) { m = &d.mats.at(name); off = m->off; }
-        else for (int l = std::atoi(name.c_str() + 4), p = 0; p < 3; p++) if (name.find(kExpertParts[p]) != std::string::npos) { m = &d.experts.at(l).part[p]; off = d.experts[l].off + d.expert_size(l) * expert + m->off; }
+        else for (int l = std::atoi(name.c_str() + 4), p = 0; p < 3; p++) if (name.find(kExpertParts[p]) != std::string::npos) { m = &d.expert(l, expert).part[p]; off = d.expert_off(l, expert) + m->off; }
         Made a; a.rows = m->rows; a.m.fmt = m->fmt; a.m.lut = m->lut; a.m.nc = m->nc; a.m.pad = m->pad; a.m.nr = m->nr; if (ring_layout(m->fmt)) a.t = d.rings.at(m->lut); a.g.resize(m->bytes); f.read_at(a.g.data(), a.g.size(), off); return a;
     }
 };
@@ -97,15 +97,16 @@ static int from_model(const std::string& model, const std::string& to, int layer
     std::printf("%s: error %.4f of today's\n%.0f s\n", name.c_str(), error(w, decoded(is)), now_s() - t); return 0;
 }
 
-struct Gguf1 {  // a model with two layers of eight experts, contents random
+struct Gguf1 {  // a model with two layers of experts, contents random
+    uint64_t F = 96, E = 8, used = 3;
     std::string b; std::mt19937 r{3}; uint64_t n = 0; template <class T> void pod(T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
     void str(const std::string& s) { pod<uint64_t>(s.size()); b += s; }
     void number(const std::string& k, uint32_t v) { str(k); pod<uint32_t>(4); pod(v); n++; }
     void real(const std::string& k, float v) { str(k); pod<uint32_t>(6); pod(v); n++; }
     std::string make() {
-        const std::string A = "qwen3moe."; const uint64_t D = 64, V = 64, F = 96, E = 8;
+        const std::string A = "qwen3moe."; const uint64_t D = 64, V = 64;
         str("general.architecture"); pod<uint32_t>(8); str("qwen3moe"); n++; str("tokenizer.ggml.tokens"); pod<uint32_t>(9); pod<uint32_t>(8); pod<uint64_t>(V); for (uint64_t i = 0; i < V; i++) str("t" + std::to_string(i)); n++;
-        for (auto& [k, v] : std::map<std::string, uint32_t>{{"block_count", 2}, {"embedding_length", D}, {"context_length", 512}, {"attention.head_count", 4}, {"attention.head_count_kv", 2}, {"attention.key_length", 16}, {"attention.value_length", 16}, {"rope.dimension_count", 16}, {"feed_forward_length", F}, {"expert_feed_forward_length", F}, {"expert_count", E}, {"expert_used_count", 3}}) number(A + k, v);
+        for (auto& [k, v] : std::map<std::string, uint32_t>{{"block_count", 2}, {"embedding_length", D}, {"context_length", 512}, {"attention.head_count", 4}, {"attention.head_count_kv", 2}, {"attention.key_length", 16}, {"attention.value_length", 16}, {"rope.dimension_count", 16}, {"feed_forward_length", F}, {"expert_feed_forward_length", F}, {"expert_count", E}, {"expert_used_count", used}}) number(A + k, v);
         number("tokenizer.ggml.eos_token_id", 1); real(A + "attention.layer_norm_rms_epsilon", 1e-5f); real(A + "rope.freq_base", 10000);
         struct T { std::string name; std::vector<uint64_t> ne; }; std::vector<T> ts{{"token_embd.weight", {D, V}}, {"output_norm.weight", {D}}, {"output.weight", {D, V}}};
         for (std::string l : {"blk.0.", "blk.1."}) for (auto& t : std::vector<T>{{"attn_norm", {D}}, {"ffn_norm", {D}}, {"attn_q", {D, 64}}, {"attn_k", {D, 32}}, {"attn_v", {D, 32}}, {"attn_output", {64, D}}, {"attn_q_norm", {16}}, {"attn_k_norm", {16}}, {"ffn_gate_inp", {D, E}}, {"ffn_gate_exps", {D, F, E}}, {"ffn_up_exps", {D, F, E}}, {"ffn_down_exps", {F, D, E}}}) ts.push_back({l + t.name + ".weight", t.ne});
@@ -122,6 +123,91 @@ struct Gguf1 {  // a model with two layers of eight experts, contents random
 static Mat logits(const std::string& p) {
     Options o; o.path = p; o.ram = uint64_t(1) << 30; o.threads = 2; o.context = 256; const auto m = open_model(o); auto s = m->new_state("", {}); int ids[40]; for (int i = 0; i < 40; i++) ids[i] = 2 + i * 7 % 60;
     Mat x(size_t(40) * m->vocab_out()); m->forward(*s, ids, 40, x.data(), 40); return x;
+}
+
+
+// A layer whose experts differ in kind. More of them than the smallest cache holds, so that they take turns.
+constexpr int kMany = 200;
+struct Way { int batch, threads; bool least; };
+static Mat logits(const std::string& p, Way w, int n) {
+    Options o; o.path = p; o.ram = uint64_t(1) << 30; o.threads = w.threads; o.context = 512; auto m = open_model(o); if (w.least) { o.ram = m->need().least; m.reset(); m = open_model(o); }
+    auto s = m->new_state("", {}); Mat x(size_t(n) * m->vocab_out()); std::vector<int> ids; for (int i = 0; i < n; i++) ids.push_back(2 + (i * 7 + i / 60) % 60);
+    for (int i = 0; i < n; i += w.batch) { const int k = std::min(w.batch, n - i), last = std::min(k, 40); m->forward(*s, &ids[i], k, &x[size_t(i + k - last) * m->vocab_out()], last); m->accept(*s, k); }
+    x.erase(x.begin(), x.end() - ptrdiff_t(20) * m->vocab_out()); return x;  // of the last 20
+}
+// Everything the engine does with the cache, in any order: whatever is acquired must be the expert's own weights.
+static void use_cache(const std::string& p, float compact, bool least, const std::vector<std::array<Mat, 3>>& want) {
+    const uint64_t lend = 8 << 20; uint64_t ram = uint64_t(1) << 30; if (least) { WeightStore w(p, compact, 2); w.load(ram, 2, lend); ram = w.need().least; }
+    WeightStore w(p, compact, 2); w.load(ram, 2, lend); std::mt19937 r(7); const std::string how = "cache " + std::to_string(compact) + (least ? ", least: " : ", large: "); Buffer guests(40 * 30000); std::vector<int> in; size_t taken = 0, turned = 0;
+    if (least) refuses(how + "with less", "too small", [&] { WeightStore x(p, compact, 2); x.load(ram - kPage, 2, lend); });
+    auto right = [&](int l, int x) { const Expert& e = w.wait(l, x); const QMat* q[3] = {&e.gate, &e.up, &e.down}; for (int k = 0; k < 3; k++) { const QMat& m = *q[k]; const Mat& a = want[size_t(l) * kMany + x][k]; const int inputs = m.nc - m.pad; Mat g(size_t(kRows) * m.nc); bool same = m.nr >= int(a.size()) / inputs; for (int i = 0; same && i < int(a.size()) / inputs; i++) { if (i % kRows == 0) decode_group(m, i / kRows, g.data()); same = !std::memcmp(&g[size_t(i % kRows) * m.nc], &a[size_t(i) * inputs], size_t(inputs) * 4); } if (!same) return false; } return true; };
+    bool good = true, lent = true;
+    for (int round = 0; round < 60; round++) for (int l = 0; l < 2; l++) {
+        const bool lending = round % 3 == 1; if (lending) for (size_t some : {size_t(3) << 20, size_t(round % 2 ? 2500 : 200) << 10}) { const size_t asked = some; uint8_t* m = w.borrow(some); lent = lent && m && some >= asked; if (m) std::memset(m, 0xEE, some); }
+        if (round % 10 == 2 && in.empty()) { in = w.move_in(guests.p, guests.n); taken = 0; }
+        std::vector<int> ids(kMany); for (int i = 0; i < kMany; i++) ids[i] = i; std::shuffle(ids.begin(), ids.end(), r);
+        if (round % 5 == 3) { const auto& of = w.dir.mixed.at(l).of; std::stable_partition(ids.begin(), ids.end(), [&](int x) { return of[x] == round % 2; }); }  // all of one size
+        ids.resize(round % 4 ? 1 + r() % kMany : kMany); const auto order = ids; const auto cut = w.turns(l, order); const size_t n = cut.size() - 1; turned += n > 1; good = good && cut[0] == 0 && cut[n] == order.size();
+        if (round % 2 && !lending) w.prefetch(1 - l, order.data(), int(order.size()));
+        for (size_t t = 0; t < n; t++) {  // as moe() does it: a turn and the one after it at the same time
+            if (t > 1) w.release(l, order.data() + cut[t - 2], int(cut[t - 1] - cut[t - 2]));
+            good = good && cut[t] < cut[t + 1]; w.acquire(l, ids.data() + cut[t], int(cut[t + 1] - cut[t])); w.send(); for (size_t i = cut[t]; i < cut[t + 1]; i += 1 + r() % 9) good = good && right(l, ids[i]);
+        }
+        const size_t from = cut[n > 1 ? n - 2 : 0]; for (size_t i = from; i < order.size(); i += 1 + r() % 9) good = good && right(l, order[i]); w.release(l, order.data() + from, int(order.size() - from));
+        if (lending) w.give_back();
+        for (int k = 0; k < 4 && taken < in.size(); k++) w.move_out(in[taken++], false);
+        if (taken == in.size()) in.clear();
+        w.tick(); if (round == 30) w.new_subject();
+    }
+    check(how + "the experts are their own", good); check(how + "work space", lent); check(how + "turns", !least || turned > 5); for (; taken < in.size(); taken++) w.move_out(in[taken], true); check(how + "no guests are left", w.guests() == 0);
+}
+static void mixed(const std::function<std::string(const char*)>& in) {
+    const std::string old = in("many.mkp"), to = in("mixed.mkp"); { Gguf1 g; g.F = 64; g.E = kMany; g.used = 5; put(in("many.gguf"), g.make()); } write_pack({in("many.gguf")}, old, 2, [](double) {}); const Pack p(old); check("a model without mixed layers is as before", bytes_of(old).substr(0, 8) == "MKPACK01" && p.d.mixed.empty());
+    // As the makers leave it: layer 0 whole and the small ones apart, of layer 1 only `down`.
+    std::vector<Named> large[2], small[2]; for (int l = 0; l < 2; l++) for (int k = l ? 2 : 0; k < 3; k++) for (int x = 0; x < kMany; x++) {
+        const std::string n = "blk." + std::to_string(l) + "." + kExpertParts[k]; const Made was = p.get(n, x); const Mat w = decoded(was); large[l].push_back({n, x, make(k < 2 ? Fmt::R3 : Fmt::R4, w, was.rows, k < 2 ? kR3 : kR4)}); if (k == 2) small[l].push_back({n, x, make(Fmt::R3, w, was.rows, kR3)});
+    }
+    auto all = [](const std::vector<Named>& v) { std::vector<const Named*> o; for (auto& x : v) o.push_back(&x); return o; }; auto is_small = [](int l, int x) { return l ? x % 10 == 9 : (x * 7) % 10 < 6; };
+    std::vector<std::string> files; std::string notes[2]; for (int l = 0; l < 2; l++) {
+        const std::string base = in(l ? "layer-1" : "layer-0"); save(base + ".groups", all(large[l])); save(base + ".down3.groups", all(small[l])); files.push_back(base + ".down3.groups"); files.push_back(base + ".groups");
+        for (int x = kMany - 1; x >= 0; x--) { char s[99]; std::snprintf(s, sizeof s, "%d 0.02 %g %g 0.05\n", x, x % 50 ? .01 : .04, is_small(l, x) ? .03 : .031); notes[l] += s; if (x == 5) notes[l] = "5 9 9 9 1\n" + notes[l]; } put(base + ".down3.notes", notes[l]);
+    }
+    const auto done = repack(old, files, to); const std::string whole = bytes_of(to); const Pack q(to); check("a mixed model", whole.substr(0, 8) == "MKPACK02" && verify_pack(to) && q.d.mixed.size() == 2 && done.tables == 2);
+    check("what was chosen", done.chosen.size() == 3 && done.chosen[0].find("layer 0: 120 experts with down in R3, 80 in R4;") == 0 && done.chosen[1].find("layer 1: 20 experts with down in R3, 180 in R4;") == 0 && done.chosen[2].find("these 2 layers: 140 experts") == 0 && done.chosen[0].find("4 worse than today") == std::string::npos); for (auto& x : done.chosen) std::printf("%s\n", x.c_str());
+    bool right = true; uint64_t at = q.d.experts[0].off; std::vector<std::array<Mat, 3>> want(2 * kMany); std::vector<Named> floats; for (int l = 0; l < 2; l++, at = l < 2 ? q.d.experts[l].off : at) for (int x = 0; x < kMany; x++) {
+        const bool s = is_small(l, x); right = right && q.d.expert_off(l, x) == at && at % kPage == 0 && q.d.expert(l, x).part[2].fmt == (s ? Fmt::R3 : Fmt::R4); at += q.d.expert_size(l, x);
+        for (int k = 0; k < 3; k++) { const std::string n = "blk." + std::to_string(l) + "." + kExpertParts[k]; const Made is = q.get(n, x), &own = k == 2 && s ? small[l][x].a : l ? large[l][x].a : large[l][k * kMany + x].a; const Made kept = l && k < 2 ? p.get(n, x) : own; right = right && is.g == kept.g && is.m.fmt == kept.m.fmt; want[size_t(l) * kMany + x][k] = decoded(is); right = right && want[size_t(l) * kMany + x][k] == decoded(kept); floats.push_back({n, x, make(Fmt::FF, decoded(is), is.rows)}); }
+    }
+    check("every expert as it was handed over, one after the other", right); check("two sizes", q.d.expert_size(0, 0) != q.d.expert_size(0, 1) && q.d.layer_bytes(0) == 120 * q.d.expert_size(0, 0) + 80 * q.d.expert_size(0, 1) && q.d.expert_bytes == std::max(q.d.expert_size(0, 1), q.d.expert_size(1, 0)));
+    std::reverse(files.begin(), files.end()); repack(old, files, to); check("mixed, in another order: the same file", bytes_of(to) == whole);
+
+    const std::string plain = in("floats.mkp"); save(in("a"), all(floats)); repack(to, {in("a")}, plain); check("no longer mixed", Pack(plain).d.mixed.empty() && bytes_of(plain).substr(0, 8) == "MKPACK01"); for (const auto& path : {to, old}) for (int n : {40, 300}) {  // 300 by 40 ends with 20
+        const Mat first = logits(path, {n, 2, false}, n); if (path == to) { const double e = error(logits(plain, {n, 2, false}, n), first); check("the engine computes with a mixed layer as with floats: " + std::to_string(e), e < 1e-3 && e >= 0 && rms(first.data(), int(first.size())) > 0); }
+        for (int batch : {1, 7, 40, 300}) for (int threads : {1, 2, 3}) for (bool least : {true, false}) if (batch <= n && (n == 40 || batch > 7)) check(std::string(path == to ? "mixed" : "not mixed") + ", logits of " + std::to_string(n) + " tokens by " + std::to_string(batch) + ", " + std::to_string(threads) + " threads" + (least ? ", least RAM" : ""), logits(path, {batch, threads, least}, n) == first);
+    }
+    for (float compact : {0.f, .25f, 1.f}) for (bool least : {true, false}) use_cache(to, compact, least, want);
+
+    // On top of a mixed file: its other parts stay, and once all are of a kind again it is as if it had never been mixed.
+    { std::vector<Named> v; for (int x = 0; x < kMany; x++) v.push_back({"blk.0.ffn_up_exps", x, make(Fmt::N4, want[x][1], 64)}); save(in("a"), all(v)); repack(to, {in("a")}, plain); const Pack x(plain); bool same = x.d.mixed.size() == 2; for (int i = 0; i < kMany; i++) same = same && x.get("blk.0.ffn_up_exps", i).g == v[i].a.g && x.get("blk.0.ffn_down_exps", i).g == q.get("blk.0.ffn_down_exps", i).g && x.get("blk.0.ffn_gate_exps", i).g == q.get("blk.0.ffn_gate_exps", i).g && x.get("blk.1.ffn_down_exps", i).g == q.get("blk.1.ffn_down_exps", i).g; check("another part of a mixed layer", same && logits(plain) != logits(to)); }
+    { repack(old, files, plain, {}, 0); check("a limit that none keeps", Pack(plain).d.mixed.empty()); const std::string none = bytes_of(plain); repack(old, {in("layer-0.groups"), in("layer-1.groups")}, plain); check("is the model without a choice", bytes_of(plain) == none); repack(to, {in("layer-0.groups"), in("layer-1.groups")}, plain); check("also on top of the mixed one", bytes_of(plain) == none);
+      const auto x = repack(old, files, plain, {}, 100); check("a limit that all keep", Pack(plain).d.mixed.empty() && x.chosen[0].find("200 experts with down in R3, 0 in R4;") != std::string::npos && x.chosen[0].find("80 worse than today") != std::string::npos); }
+
+    // Files that do not go together.
+    const std::string some = in("layer-0.down3.groups"), base = in("layer-0.groups"), said = in("layer-0.down3.notes"); auto no = [&](const std::string& what, const std::string& reason, const std::vector<std::string>& f) { refuses(what, reason, [&] { repack(old, f, to); }); check(what + ": nothing has changed", bytes_of(to) == whole); };
+    no("only the small ones", "no file has the large ones of the experts 0-199", {some}); auto say = [&](const std::string& s) { put(said, s); return std::vector<std::string>{base, some}; };
+    no("an expert without errors", "experts are missing: 199", say(notes[0].substr(notes[0].find('\n', notes[0].find("199 ")) + 1))); no("half a line", "four errors: 7 0.1 0.1", say(notes[0] + "7 0.1 0.1")); no("too long a line", "four errors", say(notes[0] + "7 1 1 1 1 1\n")); no("not a number", "four errors", say(notes[0] + "7 1 nan 1 1\n")); no("an expert too many", "four errors", say(notes[0] + "200 1 1 1 1\n")); no("the notes as target", "", say(notes[0] + "x"));
+    fs::remove(fs_path(said)); no("no notes", "cannot open", {base, some}); refuses("the notes as target", "is one of the files", [&] { repack(old, say(notes[0]), said); }); check("the notes stay", bytes_of(said) == notes[0]);
+    { auto v = all(small[0]); v.pop_back(); save(some, v); no("a small one is missing", "experts are missing: 199", {base, some}); v = all(small[0]); v.push_back(&large[0][0]); save(some, v); no("more than `down`", "only the `down`", {base, some}); }
+
+    // Damaged tables of the kinds, with checksums that are right.
+    const std::string bad_one = in("bad.mkp"); PackHead h; std::memcpy(&h, whole.data(), sizeof h); auto damaged = [&](const std::string& what, const std::string& reason, const std::string& dir, const char* magic = kMixedMagic, bool sums = true) {
+        std::string x = whole.substr(0, h.dir) + dir; PackHead g = h; std::memcpy(g.magic, magic, 8); g.dir_bytes = dir.size(); g.dir_sum = digest(dir.data(), dir.size()); if (!sums) g.pieces = 0; std::memcpy(&x[0], &g, sizeof g); put(bad_one, x); refuses(what, reason, [&] { Pack y(bad_one); }); };
+    const std::string dir = pack_dir_bytes(q.d); check("the directory", whole.substr(h.dir) == dir); { std::string x = whole; std::memcpy(&x[0], &h, sizeof h); put(bad_one, x); Pack y(bad_one); }
+    auto wrong = [&](const std::string& what, const std::function<void(PackDir&, PackMixed&)>& f) { PackDir d = q.d; f(d, d.mixed.at(0)); damaged(what, "damaged model file", pack_dir_bytes(d)); };
+    wrong("a kind that is not there", [](auto&, auto& m) { m.of[9] = 2; }); wrong("kinds in another order", [](auto&, auto& m) { for (auto& x : m.of) x = !x; }); wrong("a kind that nobody has", [](auto&, auto& m) { std::fill(m.of.begin(), m.of.end(), uint8_t(0)); }); wrong("an expert too few", [](auto&, auto& m) { m.of.pop_back(); }); wrong("an expert too many", [](auto&, auto& m) { m.of.push_back(1); }); wrong("two kinds alike", [](auto&, auto& m) { m.ways[1] = m.ways[0]; }); wrong("a single kind", [](auto&, auto& m) { m.ways.pop_back(); });
+    wrong("a kind with a place", [](auto&, auto& m) { m.ways[1].off = 4096; }); wrong("other rows", [](auto&, auto& m) { auto& x = m.ways[1].part[2]; x.rows -= 16; x.nr -= 16; x.bytes = qmat_bytes(x.fmt, x.rows, x.nc); }); wrong("other inputs", [](auto&, auto& m) { m.ways[1].part[2].pad++; }); wrong("another size", [](auto&, auto& m) { m.ways[1].part[2].bytes += 64; }); wrong("another place of a part", [](auto&, auto& m) { m.ways[1].part[2].off += 64; }); wrong("a table that is not there", [](auto&, auto& m) { m.ways[1].part[2].lut = 2; });
+    wrong("a layer that is not there", [](auto& d, auto& m) { d.mixed[7] = m; }); wrong("larger than the file", [](auto& d, auto&) { d.experts[1].off = d.experts[0].off + d.layer_bytes(0); d.experts[1].off += d.layer_bytes(1); d.ints["layers"] = {2}; }); wrong("without experts", [](auto& d, auto&) { d.experts[0].part[0].nc = 0; });
+    damaged("something behind", "damaged model file", dir + std::string(8, '\0')); damaged("cut off", "damaged model file", dir.substr(0, dir.size() - 1)); damaged("no checksums", "damaged model file", dir, kMixedMagic, false); damaged("called an older one", "damaged model file", dir, kPackMagic); damaged("one that is not mixed", "damaged model file", [&] { PackDir d = q.d; d.mixed.clear(); return pack_dir_bytes(d); }()); damaged("a later one", "needs a newer version", dir, "MKPACK03");
 }
 
 int main(int argc, char** argv) try {
@@ -166,8 +252,8 @@ int main(int argc, char** argv) try {
     no("a name", "no such matrix", with(240, 'x')); no("after the name", "followed by zeros", with(319, 'x')); no("an expert of a fixed matrix", "not a matrix of experts", with(24, 0));
     { Named x = one; x.a.g[0] ^= 1; save(b, {&x}); no("two contents", "another one is in", {a, b}); } { Named x{"output.weight", -1, make(Fmt::R3, decoded(one.a), one.a.rows, kR3)}; for (float s : {-1.f, NAN, INFINITY}) { x.a.t.step[3] = s; save(b, {&x}); no("a step", "its table has the step", {b}); } x.a.t = kR3; x.a.t.value[3] = 2; save(b, {&x}); no("a value", "its table has the value", {b}); }
     std::vector<Named> g; for (int x = 0; x < 8; x++) { const Mat w = decoded(p.get("blk.0.ffn_up_exps", x)); g.push_back({"blk.0.ffn_up_exps", x, make(Fmt::R3, w, 96, kR3)}); }
-    { auto x = g; x.erase(x.begin() + 5); x.erase(x.begin(), x.begin() + 3); no("missing experts", "4 of 8 experts are missing: 0-2, 5", files(x)); } { auto x = g; x[2].a.t = kR4; no("two tables", "not all of one kind", files(x)); } { auto x = g; x[2].a = make(Fmt::N4, decoded(g[2].a), 96); no("two kinds", "N4 with lut 2: 2; R3 with table 0: 0-1, 3-7", files(x)); } { auto x = g; x[2].expert = 8; no("an expert too many", "0 to 7", files(x)); x[2].expert = -1; no("without a number", "0 to 7", files(x)); }
+    { auto x = g; x.erase(x.begin() + 5); x.erase(x.begin(), x.begin() + 3); no("missing experts", "4 of 8 experts are missing: 0-2, 5", files(x)); } { auto x = g; x[2].a.t = kR4; no("two tables", "not all of one kind", files(x)); } { auto x = g; x[2].a = make(Fmt::N4, decoded(g[2].a), 96); const auto f = files(x); repack(old, f, in("kinds.mkp")); const Pack k(in("kinds.mkp")); check("two kinds", k.d.mixed.at(0).of == std::vector<uint8_t>{0, 0, 1, 0, 0, 0, 0, 0} && k.get("blk.0.ffn_up_exps", 2).g == x[2].a.g && k.get("blk.0.ffn_up_exps", 3).g == x[3].a.g); x[4].a = x[2].a; x[4].a.m.lut = 1; no("two kinds, one of them with two tables", "N4 with lut 1: 4; N4 with lut 2: 2; R3 with table 0: 0-1, 3, 5-7", files(x)); } { auto x = g; x[2].expert = 8; no("an expert too many", "0 to 7", files(x)); x[2].expert = -1; no("without a number", "0 to 7", files(x)); }
     put(a, good); { std::string x = whole; x[p.d.mats.at("blk.0.attn_k.weight").off + 5] ^= 1; put(in("early.mkp"), x); refuses("a damaged model", "damaged model file", [&] { repack(in("early.mkp"), {a}, to); }); check("nothing is left", bytes_of(to) == last && !fs::exists(fs_path(to + ".part"))); }
     refuses("the model itself", "is one of the files", [&] { repack(old, {a}, old); }); refuses("a file of matrices as target", "is one of the files", [&] { repack(old, {a}, a); }); put(b, "text"); refuses("another file", "is not a model file", [&] { repack(old, {a}, b); }); check("all are as they were", bytes_of(old) == whole && bytes_of(a) == good && bytes_of(b) == "text");
-    std::error_code ec; fs::remove_all(dir, ec); std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
+    mixed(in); std::error_code ec; fs::remove_all(dir, ec); std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 } catch (const std::exception& e) { std::printf("%s\nFAILED\n", e.what()); return 1; }

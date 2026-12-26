@@ -59,7 +59,7 @@ void put(File& out, uint64_t at, const GroupHead& h, const std::vector<uint8_t>&
 
 Today::Today(const std::string& path) { f.open(path); dir = read_pack_dir(f); }
 std::vector<float> Today::rows(const std::string& name, int first, int n, int expert) const {  // as the engine reads them
-    const PackMat* m = nullptr; uint64_t off = 0; for (int k = 0; k < 3; k++) if (name.find(kExpertParts[k]) != std::string::npos) { const auto& e = dir.experts.at(std::atoi(name.c_str() + 4)); m = &e.part[k]; off = e.off + dir.expert_size(std::atoi(name.c_str() + 4)) * expert + m->off; }
+    const PackMat* m = nullptr; uint64_t off = 0; for (int k = 0; k < 3; k++) if (name.find(kExpertParts[k]) != std::string::npos) { const int l = std::atoi(name.c_str() + 4); m = &dir.expert(l, std::max(0, expert)).part[k]; off = dir.expert_off(l, std::max(0, expert)) + m->off; }
     if (!m) { m = &dir.mats.at(name); off = m->off; }
     const size_t st = group_layout(m->fmt, m->nc).stride; std::vector<uint8_t> b(st); QMat q; q.fmt = m->fmt; q.lut = m->lut; q.nr = kRows; q.nc = m->nc; q.data = b.data(); std::vector<float> g(size_t(kRows) * m->nc), w;
     for (int r = first / kRows * kRows; r < first + n; r += kRows) { f.read_at(b.data(), st, off + uint64_t(r / kRows) * st); decode_group(q, 0, g.data()); for (int i = 0; i < kRows; i++) if (r + i >= first && r + i < first + n) w.insert(w.end(), &g[size_t(i) * m->nc], &g[size_t(i) * m->nc] + m->nc); }
