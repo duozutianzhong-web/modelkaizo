@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -10,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "bench_pc.h"
 #include "check.h"
 #include "decode.h"
 #include "hub.h"
@@ -18,7 +20,7 @@
 #include "platform.h"
 #include "server.h"
 #include "start.h"
-#include "tune.h"
+#include "vision.h"
 
 using namespace mk;
 
@@ -30,7 +32,7 @@ struct Args {
     double f(const char* k, double d) const { auto i = opt.find(k); return i == opt.end() ? d : std::atof(i->second.c_str()); }
 };
 Options options(const Args& a) {
-    Options o; o.path = a.pos.at(0); o.draft = a.f("draft", 1) != 0; o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 0);
+    Options o; o.path = a.pos.at(0); o.draft = a.f("draft", 1) != 0; o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8);
     o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 100) * 1048576); return o;
 }
 std::vector<int> read_ids(const Args& a) {
@@ -64,14 +66,15 @@ int main(int argc, char** argv) try {
         std::printf("modelkaizo %s\n\n", kVersion); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
         a.opt.emplace("dir", utf8(fs_path(a.pos[0]).parent_path() / "chats"));
     }
-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE]
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE]
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_tuned(o, Tune::ONCE); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
-        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key));
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember_model(o.path); std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
+        std::string sight = a.s("vision"); if (sight.empty() && m.sees()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
+        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir", "chats"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), sight.empty() ? nullptr : open_vision(sight, m.pool));
         Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir", "chats")); serve(chat, monitor, (int)a.f("port", 8080), guided);
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
-        double t = now_s(); auto mp = open_tuned(options(a), Tune::NEVER); Model& m = *mp;
+        double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv")); if (!a.s("load").empty()) m.load(*s, a.s("load"));  // continue a saved conversation, with the same --kv files
@@ -92,7 +95,7 @@ int main(int argc, char** argv) try {
         if (dec.stats.guessed) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs, cpu); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
     if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR: undoing, resuming and dropping old blocks must not change what comes next
-        Options o = options(a); o.context = 4096; auto mp = open_tuned(o, Tune::NEVER); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
+        Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir", "."); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
         auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
         auto check = [&](const char* what, bool ok) { std::printf("%-58s %s\n", what, ok ? "ok" : "FAILED"); std::fflush(stdout); fails += !ok; };
         auto diff = [&] { double e = 0; for (int i = 0; i < m.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
@@ -130,11 +133,12 @@ int main(int argc, char** argv) try {
         }
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }
-    if (cmd == "bench" && a.s("ids").empty()) { bench_computer(options(a)); return 0; }  // MODEL [--ram GB]: what limits the speed on this computer; also chooses the settings anew
+    if (cmd == "bench" && a.pos.empty() && a.s("ids").empty()) { bench_pc(a.s("dir", "."), uint64_t(std::clamp(a.f("size", 4), 0.1, 4.0) * 1e9)); return 0; }  // [--dir FOLDER] [--size GB]: the same without a model, in about a minute
+    if (cmd == "bench" && a.s("ids").empty()) { bench_computer(options(a)); return 0; }  // MODEL [--ram GB]: what limits the speed on this computer
     if (cmd == "bench") {  // MODEL --ids FILE --dir DIR [--sizes 8192,100000,...]: cost per token as the conversation grows
         Options o = options(a); if (a.s("ctx").empty()) o.context = 1048576;
         std::vector<int64_t> sizes; std::string z = a.s("sizes", "8192,100000,500000,1040000,1500000"); for (size_t p = 0; p < z.size();) { size_t e = z.find(',', p); if (e == std::string::npos) e = z.size(); sizes.push_back(std::atoll(z.substr(p, e - p).c_str())); p = e + 1; }
-        auto mp = open_tuned(o, Tune::NEVER); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
+        auto mp = open_model(o); Model& m = *mp; bench_context(m, read_ids(a), a.s("dir", "."), sizes, (int)a.f("gen", 48), a.f("keep", 0) != 0); return 0;
     }
     if (cmd == "verify") {  // MODEL: whether it is still as it was written, for example after copying it
         if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo verify MODEL.mkp");

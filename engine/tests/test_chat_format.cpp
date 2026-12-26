@@ -279,5 +279,6 @@ int main(int argc, char** argv) {
     // A question that begins with a line break, made into tokens together with the layout before it or by itself.
     PackDir d; d.texts = {{"tokenizer", "gpt2"}, {"splitting", "qwen2"}}; d.tokens = {"Ċ", "ĊĊ", "a", "<|x|>"}; d.token_types = {1, 1, 1, 3}; d.merges = {"Ċ Ċ"}; Tokenizer t; t.init(d);
     for (const bool cut : {false, true}) { ChatWriter w(t, cut); w.add({{true, "<|x|>\n"}, {false, "\na"}}); w.flush(); std::string ids; for (int x : w.tokens) ids += std::to_string(x); check("line breaks", ids, cut ? "3002" : "312"); }
+    { ChatWriter w(t); w.text("a\1x\1" "9\1a" + ChatWriter::place_of({"y", 2})); check("only a real picture is one", std::to_string(w.pictures.size()) + w.pictures.at(0).file + std::to_string(w.pictures[0].tokens), "1y2"); }
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }

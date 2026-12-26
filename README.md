@@ -46,7 +46,7 @@ modelkaizo serve model.mkp --ram 5
 | `--ctx 1000000` | 覚えておく長さ(トークン)。省略すると、Qwen4では約105万、LlamaやQwen3などではRAMに合わせて決めます |
 | `--dir chats` | 会話の保存先 |
 | `--port 8080` | ポート番号 |
-| `--threads 4` | 計算に使うスレッド数。省略すると、最初の起動で測って決めます |
+| `--threads 4` | 計算に使うスレッド数。省略すると最大で物理コア数。ほかのプログラムが使っているときは、書きながら自動で減らします |
 | `--search off` | ネット検索を使えなくします。`off`の代わりに`https://`で始まるアドレスを書くと、別の検索サービスを使います |
 | `--search-key-file key.txt` | 検索サービスの鍵を1行目に書いたファイル。省略すると鍵なしで使います |
 
@@ -134,9 +134,9 @@ python tools/check_models.py --engine build/modelkaizo Qwen/Qwen3-8B-GGUF
 
 自分のPCでは`modelkaizo bench model.mkp --ids トークン番号のファイル --dir 作業フォルダ`で測れます。
 
-モデルを初めて起動するときは、そのPCに合う設定を最長30秒で測り、モデルの隣の`model.mkp.tune`に残します。決めるのは、計算に使うスレッド数と、Windowsなどで同時に出すSSDの読み取りの数です。速さがほとんど同じなら、スレッドを1つ減らしてCPUの負荷を下げます。設定で文章が変わることはありません。CPUかRAMの上限が変わったとき、またはこのファイルを消したときは、次の起動で測り直します。
+`modelkaizo bench model.mkp --ram 5`は、RAMとSSDの速さ、まとめて計算するときの時間、文章とコードを書く速さを2〜3分で調べます。最後に、そのままコピーして送れる形でまとめを表示します。
 
-`modelkaizo bench model.mkp --ram 5`は、この設定を測り直し、RAMとSSDの速さ、まとめて計算するときの時間、文章とコードを書く速さを2〜3分で調べます。最後に、そのままコピーして送れる形でまとめを表示します。
+モデルがまだなくても、`modelkaizo bench`だけで、そのPCのCPU、RAM、SSDの速さを約1分で測れます。最後に、RAM 5GBでQwen4-35B-A3Bを動かしたときの速さの見込み(計算値)も出ます。SSDは一時ファイル(最大4GB)で測り、終わると消します。途中で止めても残りません。別のディスクを測るときは`--dir フォルダ`を付けます。結果には名前やファイルの場所は入らず、どこにも送りません。
 
 ## しくみ
 
@@ -169,7 +169,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 
 | 場所 | 内容 |
 |---|---|
-| `engine/src/main.cpp`、`bench.cpp` | コマンドと計測 |
+| `engine/src/main.cpp`、`bench.cpp`、`bench_pc.cpp` | コマンドと計測 |
 | `gguf`、`pack`、`check` | GGUFの読み取りと変換、変換前の確認 |
 | `weight_store`、`async_read`、`platform` | 重みの置き場所、SSDの読み込み、OSごとの処理 |
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |

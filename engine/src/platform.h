@@ -34,6 +34,9 @@ public:
     void open(const std::string& path, bool direct = false);
     void create(const std::string& path);   // truncates, read-write
     void open_rw(const std::string& path, bool direct = false);  // creates if missing, keeps contents; direct: Windows only
+    // A new file that is gone once it is closed or the program ends, in whatever way. Past the cache of the OS if the filesystem allows
+    // it (is_direct): then offsets, sizes and buffers are 4096-aligned for writing too.
+    void create_temporary(const std::string& folder);
     void close();
     bool is_open() const;
     bool is_direct() const { return direct_; }
@@ -108,6 +111,7 @@ uint64_t total_ram_bytes();
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
 int physical_cores();
 int usable_processors();  // logical ones, as far as this program is allowed on them
+std::string system_name();  // such as "Windows 10.0.26100" or "Linux 6.8"; nothing about this computer in particular
 
 std::vector<std::string> utf8_args(int argc, char** argv);
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
