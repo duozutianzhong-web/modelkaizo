@@ -1,16 +1,19 @@
 #include "pack.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
+#include <mutex>
 #include <stdexcept>
 
 #include "threadpool.h"
 
 namespace mk {
 namespace {
-constexpr char kMagic[8] = {'M', 'K', 'P', 'A', 'C', 'K', '0', '1'};
+constexpr char kMagic[] = "MKPACK01", kPart[] = "MKPART01";  // the second while it is being written
 
 struct Out {
     std::string b;
@@ -72,8 +75,19 @@ void check_supported(const std::string& arch) {
     throw std::runtime_error("unsupported architecture: " + arch + " (supported: " + all + ")");
 }
 
+// Writing must not cost anybody a file: only a model file, finished or not, is replaced, and never one that is read.
+static void check_target(const std::vector<std::string>& paths, const std::string& out_path) {
+    namespace fs = std::filesystem; const auto to = fs_path(out_path); if (!fs::exists(to)) return;
+    for (auto& p : paths) if (fs::exists(fs_path(p)) && fs::equivalent(to, fs_path(p))) throw std::runtime_error(out_path + " is one of the files to convert, so it is not overwritten: name the new file first");
+    char h[8] = {}; if (fs::is_regular_file(to)) { File f; f.open(out_path); f.read_at(h, std::min<uint64_t>(8, f.size()), 0); }
+    if (std::memcmp(h, kMagic, 8) && std::memcmp(h, kPart, 8)) throw std::runtime_error(out_path + " exists and is not a model file of modelkaizo, so it is not overwritten: choose another name or delete it");
+}
+
+static std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, "%.2f GB", n / 1e9); return s; }
+
 void write_pack(const std::vector<std::string>& paths, const std::string& out_path, int threads) {
-    Gguf g(paths); PackDir d; ThreadPool pool(threads);
+    namespace fs = std::filesystem; auto to = fs_path(out_path); if (fs::is_symlink(to) && fs::exists(to)) to = fs::canonical(to);  // the file is replaced, not the link
+    const auto part = fs_path(utf8(to) + ".part"); check_target(paths, out_path); check_target(paths, utf8(part)); Gguf g(paths); PackDir d; ThreadPool pool(threads);
     const std::string arch = g.meta("general.architecture").s; check_supported(arch); d.texts["architecture"] = arch;
     for (auto& [k, v] : g.kv) if (k.rfind(arch + ".", 0) == 0) {
         std::string s = k.substr(arch.size() + 1);
@@ -88,7 +102,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     const int layers = int(d.i("block_count") - d.i("nextn_predict_layers", 0));
     d.ints["layers"] = {layers}; check_settings(d);
 
-    File out; out.create(out_path); uint64_t pos = kPage;
+    File out; uint64_t pos = kPage; bool write = false;  // the first time everything only gets its place
     std::map<std::string, FmtChoice> chosen;
     auto is_expert = [](const GTensor& t) { const size_t p = t.name.find("_exps."); return p != std::string::npos && t.name.compare(p + 6, std::string::npos, "weight") == 0; };  // stored as densely as they come
     auto format_of = [&](const GTensor& t) {  // float matrices become bfloat16 only where that loses nothing
@@ -114,59 +128,77 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     auto extra = [&](const std::string& n) { return !ahead && n.rfind("blk.", 0) == 0 && std::atoi(n.c_str() + 4) >= layers; };
     auto ends = [](const std::string& n, const std::string& with) { return n.size() >= with.size() && n.compare(n.size() - with.size(), std::string::npos, with) == 0; };
     auto is_bias = [](const std::string& n) { return n.find("_exps.") != std::string::npos; };  // of experts: one row for each
-    auto add_mat = [&](const std::string& name, const GTensor& t) {
-        PackMat m = desc(t, (int)t.rows()); m.off = pos; Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
-        pool.dynamic(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
-        out.write_at(b.p, m.bytes, pos); d.mats[name] = m; pos += m.bytes;
+    auto each = [&](int n, int grain, auto&& f) {  // on all threads; what one of them throws comes out here
+        std::exception_ptr bad; std::atomic<bool> failed{false}; std::mutex m;
+        pool.dynamic(n, grain, [&](int a, int e) { if (failed) return; try { f(a, e); } catch (...) { std::lock_guard<std::mutex> l(m); if (!failed) bad = std::current_exception(); failed = true; } });
+        if (bad) std::rethrow_exception(bad);
     };
-    for (auto& [name, t] : g.tensors) {
-        if (is_expert(t) || extra(name)) continue;
-        const bool by_layer = name == "per_layer_token_embd.weight";
-        if (by_layer && ahead) {  // too large to be copied
-            d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
-            d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
-        }
-        pos = align_up(pos, kPage);
-        if (by_layer || name == "token_embd.weight") {
-            (by_layer ? d.ngram : d.embed) = PackRows{t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
-            std::vector<uint8_t> b(64 << 20);
-            for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
-            pos += t.bytes(); continue;
-        }
-        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos;
-        if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
-        add_mat(name, t);
-    }
-    if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
-    std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
-
-    const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
-    const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
-    for (int l = 0; l < all; l++) {
-        const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
-        if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
-        const GTensor* t[3]; int rows[3]; uint64_t sz = 0; auto& E = d.experts[l];
-        for (int p = 0; p < 3; p++) {
-            const bool none = !p && !both && !g.find(b + parts[0] + ".weight");  // experts without a gate: a table without rows
-            t[p] = both && p < 2 ? both : &g.get(b + parts[none ? 1 : p] + ".weight"); rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
-            E.part[p] = desc(*t[p], rows[p]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
-        }
-        sz = align_up(sz, kPage);
-        d.expert_bytes = std::max(d.expert_bytes, sz); pos = align_up(pos, kPage); E.off = pos;
-        pool.dynamic(ne, 4, [&](int a, int e) {
-            Buffer b(sz);
-            for (int x = a; x < e; x++) {
-                for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), rows[p], b.p + E.part[p].off);
-                out.write_at(b.p, sz, E.off + uint64_t(x) * sz);
+    auto add_mat = [&](const std::string& name, const GTensor& t) {
+        PackMat m = desc(t, (int)t.rows()); m.off = pos; d.mats[name] = m; pos += m.bytes; if (!write) return;
+        Buffer b(m.bytes); const size_t st = group_layout(m.fmt, m.nc).stride;
+        each(m.nr / kRows, 64, [&](int a, int e) { pack_mat(t, uint64_t(a) * kRows, std::min(e * kRows, m.rows) - a * kRows, b.p + st * a); });
+        out.write_at(b.p, m.bytes, m.off);
+    };
+    auto place = [&] {
+        for (auto& [name, t] : g.tensors) {
+            if (is_expert(t) || extra(name)) continue;
+            const bool by_layer = name == "per_layer_token_embd.weight";
+            if (by_layer && ahead) {  // too large to be copied
+                d.ngram = {t.type, (int)t.ne[0], t.rows(), t.offset, t.row_bytes()};
+                d.ngram_file = std::filesystem::path(paths[t.file]).filename().string(); continue;
             }
-        });
-        pos += sz * ne;
-        std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout);
-    }
-    std::string dir = save(d); pos = align_up(pos, kPage); out.write_at(dir.data(), dir.size(), pos); out.sync();
-    uint64_t len = dir.size(); char h[24]; std::memcpy(h, kMagic, 8); std::memcpy(h + 8, &pos, 8); std::memcpy(h + 16, &len, 8);
-    out.write_at(h, 24, 0); out.sync();  // the header goes last, so an interrupted run is never mistaken for a model
-    std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), (pos + len) / 1e9, d.expert_bytes / 1e6);
+            pos = align_up(pos, kPage);
+            if (by_layer || name == "token_embd.weight") {
+                (by_layer ? d.ngram : d.embed) = PackRows{t.type, (int)t.ne[0], t.rows(), pos, t.row_bytes()};
+                std::vector<uint8_t> b(64 << 20);
+                for (uint64_t o = 0; write && o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
+                pos += t.bytes(); continue;
+            }
+            const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos;
+            if (small) { const uint64_t n = t.ne[0] * t.rows(); d.vecs[name] = {pos, n}; if (write) out.write_at(g.read_f32(t).data(), n * 4, pos); pos += n * 4; continue; }
+            add_mat(name, t);
+        }
+        if (!g.find("output.weight")) { pos = align_up(pos, kPage); add_mat("output.weight", g.get("token_embd.weight")); }  // one table for both ends
+        if (write) std::printf("resident matrices written: %.2f GB\n", pos / 1e9);
+
+        const char* parts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
+        const int ne = (int)d.i("expert_count", 0), all = !ne ? 0 : ahead ? (int)d.i("block_count") : layers; d.experts.resize(all);  // the look-ahead layer comes last
+        for (int l = 0; l < all; l++) {
+            const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
+            if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
+            const GTensor* t[3]; int rows[3]; uint64_t sz = 0; auto& E = d.experts[l];
+            for (int p = 0; p < 3; p++) {
+                const bool none = !p && !both && !g.find(b + parts[0] + ".weight");  // experts without a gate: a table without rows
+                t[p] = both && p < 2 ? both : &g.get(b + parts[none ? 1 : p] + ".weight"); rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1);
+                E.part[p] = desc(*t[p], rows[p]); E.part[p].off = sz; sz += align_up(E.part[p].bytes, 64);
+            }
+            sz = align_up(sz, kPage);
+            d.expert_bytes = std::max(d.expert_bytes, sz); pos = align_up(pos, kPage); E.off = pos; if (!write) { pos += sz * ne; continue; }
+            each(ne, 4, [&](int a, int e) {
+                Buffer b(sz);
+                for (int x = a; x < e; x++) {
+                    for (int p = 0; p < 3; p++) pack_mat(*t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), rows[p], b.p + E.part[p].off);
+                    out.write_at(b.p, sz, E.off + uint64_t(x) * sz);
+                }
+            });
+            pos += sz * ne;
+            std::printf("\rexperts: layer %d/%d  %.2f GB", l + 1, all, pos / 1e9); std::fflush(stdout);
+        }
+    };
+    place(); const uint64_t size = align_up(pos, kPage) + save(d).size();
+    if (fs::exists(part)) fs::remove(part);  // from a run that was stopped
+    std::error_code no; const uint64_t free = fs::space(to.has_parent_path() ? to.parent_path() : ".", no).available, need = size + size / 1000 + (1 << 20);  // a little for the drive's own books
+    if (!no && free < need) throw std::runtime_error("not enough space for " + out_path + ": it needs " + gb(need) + " and " + gb(free) + " are free, so " + gb(need - free) + " are missing" + (fs::exists(to) ? " (the old one stays until the new one is complete)" : ""));
+
+    try {
+        out.create(utf8(part)); out.write_at(kPart, 8, 0); pos = kPage; write = true; place();
+        std::string dir = save(d); pos = align_up(pos, kPage); out.write_at(dir.data(), dir.size(), pos); bool ok = out.sync();
+        uint64_t len = dir.size(); char h[24]; std::memcpy(h, kMagic, 8); std::memcpy(h + 8, &pos, 8); std::memcpy(h + 16, &len, 8);
+        out.write_at(h, 24, 0); ok = out.sync() && ok; out.close();  // the header goes last, so an interrupted run is never mistaken for a model
+        if (!ok) throw std::runtime_error("the drive could not write all of " + utf8(part));
+    } catch (...) { out.close(); fs::remove(part, no); throw; }
+    fs::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + out_path + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
+    std::printf("\n%s: %.2f GB, one expert = %.2f MB\n", out_path.c_str(), size / 1e9, d.expert_bytes / 1e6);
 }
 
 }  // namespace mk

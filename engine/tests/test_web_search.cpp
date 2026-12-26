@@ -34,11 +34,14 @@ int main(int n, char** v) {
         const double t0 = now_s(); keep({std::string(300000, '[') + std::string(300000, '('), std::string(300000, '#'), std::string(300000, '<')}, "x", 500); check(now_s() - t0 < 5, "a page made of brackets does no harm");
     }
     {   // Only what the model has written may be sent.
-        const std::string date = "2026年12月26日現在の", a = "<tool_call>\n<function=web_search>\n<parameter=goal>\n", z = "\n</parameter>\n</function>\n</tool_call>"; auto c = ChatEngine::calls(a + date + z, date);
-        check(c.size() == 1 && c[0].goal.empty() && c[0].queries.empty(), "a call without words of the model asks for nothing");
-        c = ChatEngine::calls(a + date + "\n</parameter>\n<parameter=queries>\nfirst words\n- second words" + z, date); check(c.size() == 1 && c[0].goal == "first words" && c[0].queries == std::vector<std::string>{"first words", "second words"}, "queries can stand for a goal");
-        c = ChatEngine::calls(a + date + "天気" + z, date); check(c.size() == 1 && c[0].goal == date + "天気", "a goal keeps its date");
-        for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(ChatEngine::calls(s, date).empty(), "nor does an empty line of a model that knows no functions");
+        const std::string date = "2026年12月26日現在の", q = "EUのAI法で、禁止事項はいつから適用された？", a = "<tool_call>\n<function=web_search>\n<parameter=goal>\n", z = "\n</parameter>\n</function>\n</tool_call>", m = "\n</parameter>\n<parameter=queries>\n";
+        auto sent = [&](const std::string& call) { auto c = ChatEngine::calls(call); ChatEngine::own_words(c, q, date); std::string r; for (auto& x : c) { r += x.goal; for (auto& y : x.queries) r += "|" + y; } return r; };
+        check(sent(a + date + z).empty() && sent(a + z).empty() && sent(a + date + m + z).empty(), "a call without words of the model asks for nothing");
+        check(sent(a + date + m + "first words\n- second words" + z) == "first words, second words|first words|second words", "queries can stand for a goal");
+        check(sent(a + date + "天気" + z) == date + "天気", "a goal keeps its date");
+        check(sent(a + date + q + z).empty() && sent(a + "EUのAI法で 禁止事項は、いつから適用された" + m + q + z).empty() && sent(a + "調べて: " + q + z).empty(), "the question is not sent as it was typed");
+        check(sent(a + date + q + m + q + "\nEU AI法 禁止 適用開始日" + z) == "EU AI法 禁止 適用開始日|EU AI法 禁止 適用開始日", "words of the model take the place of the question");
+        for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {
         int off = 0; auto same = [&](const std::string& in, const std::string& out) {
@@ -59,7 +62,8 @@ int main(int n, char** v) {
     check(!wrong, "the words of a question tell whether to search");
     PackDir bytes; bytes.texts["tokenizer"] = "llama"; for (int i = 0; i < 256; i++) { char h[8]; std::snprintf(h, sizeof h, "<0x%02X>", i); bytes.tokens.push_back(h); bytes.token_types.push_back(6); bytes.token_scores.push_back(0); }
     Tokenizer tok; tok.init(bytes); auto kept = [&](const std::string& page) { std::vector<WebSource> s{{"https://www.a.example/x", "Title", "", {page}}}; const std::string r = condense(tok, s, "weather in Tokyo", 1200, 3), head = "[3] Title | a.example"; return r.rfind(head + "\n", 0) == 0 ? r.substr(head.size() + 1) : "wrong head: " + r; };
-    check(kept("The **weather** in [Tokyo [city]](https://a.example/a_(b)) is <b>fine</b>, ![sun](s.png)[[1]](#n) [sic] (so [it](x\n) seems, a<b") == "The weather in Tokyo [city] is fine, sun[1] [sic] (so [it](x\n) seems, a<b", "links and emphasis are taken out of a page, the rest stays");
+    check(kept("The **weather** in [Tokyo [city]](https://a.example/a_(b)) is <b>fine</b>, ![sun](s.png)[[1]](#n) [sic] (so [it](x\n) seems, a<b") == "The weather in Tokyo [city] is fine, sun(1) [sic] (so [it](x\n) seems, a<b", "links and emphasis are taken out of a page, the rest stays");
+    check(kept("The weather in Tokyo[12] is known [3, 5], see `a[7]` and [2024 report]") == "The weather in Tokyo(12) is known (3, 5), see `a[7]` and [2024 report]", "notes of a page are not taken for sources");
     auto many = [](const char* s, int n) { std::string r; while (n--) r += s; return r; }; const double begun = now_s();
     check(kept(many("[", 200000) + "Tokyo weather" + many("](u)", 200000)) == "Tokyo weather" && kept("Tokyo weather\n\n" + many("[", 200000)).rfind("Tokyo weather", 0) == 0 && kept("Tokyo weather\n\n" + many("[a](", 200000)).rfind("Tokyo weather", 0) == 0 && now_s() - begun < 10, "no page takes forever or exhausts the memory");
     { std::vector<WebSource> s = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/x","title":")" + many("天気", 9999) + R"(","publish_date":")" + many("1", 9999) + R"(","excerpts":["Tokyo weather"]},{"url":"https://)" + many("a", 9999) + R"(","excerpts":["Tokyo weather"]}]}}})"); check(s.size() == 1 && condense(tok, s, "Tokyo", 1200, 1).size() < 400 && s[0].title == many("天気", 33), "titles, dates and addresses cannot fill the memory of the model"); }
