@@ -59,6 +59,7 @@ class Utf8Stream {
 public:
     std::string push(const std::string& bytes);
     std::string flush();
+    bool whole() const { return pend_.empty(); }
 private:
     std::string pend_;
 };
