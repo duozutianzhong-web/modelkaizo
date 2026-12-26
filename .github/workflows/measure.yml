@@ -34,7 +34,7 @@ jobs:
       - name: speed test with the kernels as they were  # has to fail with cl on Windows
         shell: bash
         run: |
-          mkdir old; cp -r engine web .github old/; cd old; [ "$RUNNER_OS" = Windows ] && git show 6dfae16 -- engine | git apply -R --directory=old
+          mkdir old; cp -r engine web .github old/; cd old; [ "$RUNNER_OS" = Windows ] && git show 6dfae16 -- :/engine | git apply -R --directory=old
           cmake -S engine -B b > /dev/null; cmake --build b --target test_speed | tail -1; for i in 1 2 3; do b/test_speed | sed "s/^/SPEED before $i: /"; done
           cd ..; cmake -S engine -B now > /dev/null; cmake --build now --target test_speed | tail -1; for i in 1 2 3; do now/test_speed | sed "s/^/SPEED now $i: /"; done
       - name: build
