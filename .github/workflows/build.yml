@@ -39,6 +39,8 @@ jobs:
           program=build/modelkaizo; [ -f build/Release/modelkaizo.exe ] && program=build/Release/modelkaizo.exe
           python engine/tests/tiny/run.py "$program"
           python engine/tests/start/run.py "$program"
+          python engine/tests/server.py "$program"
+          [ "$RUNNER_OS" = Windows ] || python engine/tests/search.py "$program"  # curl on Windows trusts only the certificates of the system
           mkdir out && cp "$program" out/
       - uses: actions/upload-artifact@v4
         with:
