@@ -292,23 +292,22 @@ template <int M, Fmt F> FLATTEN NOINLINE static void book3(const uint8_t* g, con
             f.to(b); I ia[M][2]; EACH ia[i][0] = ia[i][1] = _mm256_setzero_si256();
             for (int c = 2 * b; c < 2 * b + 2; c++) {
                 const I sign = signs_of<F>(g, L, size_t(c)); const uint8_t* e = g + size_t(c) * 64; const uint16_t* n16 = wide + (c & 15) * 64;
+#ifdef MK_VNNI
+                // Both halves in one go over the inputs, written out: compilers keep the loops, which loses more than this gains.
+                const I signs[2] = {row_signs(sign, 0), row_signs(sign, 1)};
+#define STEP(p, o) { const I w = large ? entries(T, n16 + o * 32 + p) : entries(T, e + o * 32 + p), n = _mm256_slli_epi16(signs[o], 3 - p); EACH ia[i][o] = dp(ia[i][o], w, _mm256_sign_epi8(four(in[i].q + c * 16 + p * 4), n)); }
+                STEP(0, 0) STEP(0, 1) STEP(1, 0) STEP(1, 1) STEP(2, 0) STEP(2, 1) STEP(3, 0) STEP(3, 1)
+#undef STEP
+#else
                 for (int o = 0; o < 2; o++) {
-                    const I signs = row_signs(sign, o);
-#ifndef MK_VNNI
-                    I sum[M]; EACH sum[i] = _mm256_setzero_si256();
-#endif
+                    const I signs = row_signs(sign, o); I sum[M]; EACH sum[i] = _mm256_setzero_si256();
                     for (int p = 0; p < 4; p++) {
                         const I w = large ? entries(T, n16 + o * 32 + p) : entries(T, e + o * 32 + p), n = _mm256_slli_epi16(signs, 3 - p);  // the top bit of a byte is the sign
-#ifdef MK_VNNI
-                        EACH ia[i][o] = dp(ia[i][o], w, _mm256_sign_epi8(four(in[i].q + c * 16 + p * 4), n));
-#else
                         EACH sum[i] = _mm256_add_epi16(sum[i], _mm256_maddubs_epi16(w, _mm256_sign_epi8(four(in[i].q + c * 16 + p * 4), n)));
-#endif
                     }
-#ifndef MK_VNNI
                     EACH ia[i][o] = _mm256_add_epi32(ia[i][o], _mm256_madd_epi16(sum[i], _mm256_set1_epi16(1)));
-#endif
                 }
+#endif
             }
             __m256 sc[2]; scales3<F>(g, L, size_t(b), sc);
             EACH for (int o = 0; o < 2; o++) sa[i][o] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(large ? ia[i][o] : _mm256_add_epi32(ia[i][o], ia[i][o])), _mm256_mul_ps(sc[o], _mm256_set1_ps(in[i].scale[b])), sa[i][o]);

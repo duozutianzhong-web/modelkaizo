@@ -25,7 +25,7 @@ struct Options {
     std::shared_ptr<const PackDir> hollow;  // instead of the path: see WeightStore
     bool draft = true;     // use the model's own look-ahead layer to guess tokens; never changes what is written
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
-    int threads = 0;       // 0 = physical cores, or fewer while they are not worth it; see tune.h
+    int threads = 0;       // 0 = physical cores, or fewer while they are not worth it; see crew.h
     int io_threads = 8;    // reads at once where the system cannot do them without threads
     int max_batch = 2048;    // tokens whose experts are loaded together
     uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
@@ -46,6 +46,7 @@ struct State {
     std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
     struct Picture { int64_t first; int cols, rows; const float* v; };  // stands for cols * rows tokens of the conversation, from `first` on, which are read as these vectors instead; v: only needed until they have been
     std::vector<Picture> pictures;          // in order; the owner adds one before its first token is read
+    bool met = false;                       // its subject is no news to the expert cache
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
@@ -128,13 +129,14 @@ protected:
     // router_x: what the choice is made from, if not from x.
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr);
     // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will choose from. Worth it if foresee(): layers that seldom miss one are faster without.
-    bool foresee(int il, int n) const { return n <= 16 && ws->missing(il) > 1; }
+    bool foresee(int il, int n) const;
     // What it returns asks for them; other threads can go on meanwhile.
     std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);
+    void meet(State& s) { if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
     void enter(int layer) { const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
     QMat head_;

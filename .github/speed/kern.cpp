@@ -46,6 +46,14 @@ int main() {
         fl("gelu_mul", [&] { std::memcpy(o.data(), a.data(), n * 4); K->gelu_mul(o.data(), c.data(), n); });
         fl("sigmoid_mul", [&] { std::memcpy(o.data(), a.data(), n * 4); K->sigmoid_mul(o.data(), c.data(), n); });
         fl("softmax", [&] { std::memcpy(o.data(), a.data(), n * 4); K->softmax(o.data(), n); });
+        fl("silu_mul_clamped", [&] { std::memcpy(o.data(), a.data(), n * 4); K->silu_mul_clamped(o.data(), c.data(), 1.5f, n); });
+        fl("kda_decay", [&] { std::memcpy(o.data(), a.data(), n * 4); K->kda_decay(o.data(), c.data(), -1.5f, -5.f, n); });
+        fl("l2_norm", [&] { K->l2_norm(a.data(), n, 1e-5f, 0.7f, o.data()); });
+        fl("gate_mean", [&] { K->gate_mean(a.data(), c.data(), 4, n / 4, o.data()); });
+        fl("rope_angles", [&] { K->rope_angles(a.data(), a.data() + 256, c.data(), c.data() + 256, 256, o.data(), o.data() + 256); });
+        fl("weighted_sum", [&] { K->weighted_sum(a.data(), c.data(), 4, n / 4, o.data()); });
+        fl("conv4_silu", [&] { const float *h[4] = {&a[0], &a[256], &a[512], &a[768]}, *w[4] = {&c[0], &c[256], &c[512], &c[768]}; K->conv4_silu(h, w, 256, o.data()); });
+        fl("join_streams", [&] { std::memcpy(o.data(), a.data(), n * 4); K->join_streams(o.data(), c.data(), c.data(), c.data() + 4, n / 4); });
         fl("add_scaled", [&] { std::memcpy(o.data(), a.data(), n * 4); K->add_scaled(o.data(), c.data(), 0.5f, n); });
         {
             const int dk = 128, dv = 128; std::vector<float> S(dk * dv), to(dk * dv), k(kGroup * dk), q(kGroup * dk), v(kGroup * dv), be(kGroup, .2f), de(kGroup, .99f), dc(kGroup * dk, .98f), del(kGroup * dv), out(kGroup * dv), tmp((5 * kGroup) * dk);

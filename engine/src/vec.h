@@ -29,6 +29,7 @@ inline V operator-(V a, V b) { return {_mm512_sub_ps(a.v, b.v)}; }
 inline V operator*(V a, V b) { return {_mm512_mul_ps(a.v, b.v)}; }
 inline V operator/(V a, V b) { return {_mm512_div_ps(a.v, b.v)}; }
 inline V fma(V a, V b, V c) { return {_mm512_fmadd_ps(a.v, b.v, c.v)}; }
+inline V fnma(V a, V b, V c) { return {_mm512_fnmadd_ps(a.v, b.v, c.v)}; }
 inline V vmin(V a, V b) { return {_mm512_min_ps(a.v, b.v)}; }
 inline V vmax(V a, V b) { return {_mm512_max_ps(a.v, b.v)}; }
 inline V rnd(V a) { return {_mm512_roundscale_ps(a.v, 8)}; }
@@ -57,6 +58,7 @@ inline V operator-(V a, V b) { return {_mm256_sub_ps(a.v, b.v)}; }
 inline V operator*(V a, V b) { return {_mm256_mul_ps(a.v, b.v)}; }
 inline V operator/(V a, V b) { return {_mm256_div_ps(a.v, b.v)}; }
 inline V fma(V a, V b, V c) { return {_mm256_fmadd_ps(a.v, b.v, c.v)}; }
+inline V fnma(V a, V b, V c) { return {_mm256_fnmadd_ps(a.v, b.v, c.v)}; }
 inline V vmin(V a, V b) { return {_mm256_min_ps(a.v, b.v)}; }
 inline V vmax(V a, V b) { return {_mm256_max_ps(a.v, b.v)}; }
 inline V rnd(V a) { return {_mm256_round_ps(a.v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC)}; }
@@ -83,6 +85,7 @@ MK_OP(vmin, a.v[i] < b.v[i] ? a.v[i] : b.v[i]) MK_OP(vmax, a.v[i] > b.v[i] ? a.v
 MK_OP(pow2, std::ldexp(a.v[i], (int)b.v[i]))
 #undef MK_OP
 inline V fma(V a, V b, V c) { V r; for (int i = 0; i < V::W; i++) r.v[i] = a.v[i] * b.v[i] + c.v[i]; return r; }
+inline V fnma(V a, V b, V c) { V r; for (int i = 0; i < V::W; i++) r.v[i] = c.v[i] - a.v[i] * b.v[i]; return r; }
 inline V rnd(V a) { V r; for (int i = 0; i < V::W; i++) r.v[i] = std::nearbyint(a.v[i]); return r; }
 #endif
 

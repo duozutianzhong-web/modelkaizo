@@ -20,13 +20,14 @@
 #include "search_need.h"
 #include "turn_log.h"
 #include "web_search.h"
+#include "vision.h"
 
 namespace mk {
 
 class ChatEngine {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // what the model can do to search the web, and when it is to
-    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch());
+    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch(), std::unique_ptr<Vision> eyes = nullptr);
 
     Json list() const;
     Json read(const std::string& id) const;
@@ -65,6 +66,8 @@ private:
     std::string path(const std::string& id) const;
     std::string file_path(const std::string& chat, const std::string& id) const;  // no chat: of a file no question has taken along yet
     std::string words(const std::string& chat, const Json& question) const;       // what the model reads of it
+    bool can_see(const std::string& chat, const Json& file) const;
+    ChatWriter::Picture place(const Json& file) const;  // of a picture that can be seen
     std::string read_text(const std::string& id) const;  // chat.json as it is
     std::string create(std::string id);
     void discard(const std::string& id) const;
@@ -73,7 +76,7 @@ private:
     void prepare();                                      // reads ahead of time what conversations with web search begin with
     Json answer(Answer& a);                              // returns the last event
     bool keep(const Answer& a, Json& chat) const;        // false: the conversation has been deleted meanwhile
-    void close() { st_.reset(); open_id_.clear(); }
+    void close() { st_.reset(); open_id_.clear(); unseen_.clear(); sights_.clear(); }
     // What lies on disk of a conversation, in its own folder: chat.json (the text), tokens (exactly what the model has read and
     // written), and state-N with the memory files: what the model remembered after N tokens. The states only save time: the rest
     // of the tokens, or all of them, can be read again. The first two are always complete, whenever the program is stopped.
@@ -120,8 +123,13 @@ private:
     WebSearch web_;
     std::unique_ptr<SearchNeed> need_;
     double reading_ = 60;       // tokens read per second
+    double seeing_ = 0;         // seconds that the pictures took in the latest run()
     struct Reminder { int from, to, at; };  // tokens [from, to) were repeated at `at`
     std::vector<Reminder> reminders_;
+    std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
+    std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
+    std::vector<Sight> sights_;                     // what the model is about to read of them
+    bool see(const std::vector<int>& t, int from, int n);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
     std::vector<int> stops_;
