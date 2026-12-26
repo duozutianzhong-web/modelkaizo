@@ -380,6 +380,7 @@ Json ChatEngine::answer(Answer& a) {
         flush(true); gen_s += now_s() - t1;
         if (thinking) pending_.push_back(unthink_);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
+        { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
         steps.a.push_back(step(asked)); const auto c = calls(asked); if (c.empty() || !natural || stop_ || round > kRounds) break;
         std::string found = round < kRounds ? look_up(c, text, msgs, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
