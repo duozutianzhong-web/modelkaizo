@@ -120,7 +120,7 @@ struct Gguf1 {  // a model with two layers of eight experts, contents random
     }
 };
 static Mat logits(const std::string& p) {
-    Options o; o.path = p; o.ram = uint64_t(1) << 30; o.threads = 2; o.context = 256; const auto m = open_model(o); auto s = m->new_state(""); int ids[40]; for (int i = 0; i < 40; i++) ids[i] = 2 + i * 7 % 60;
+    Options o; o.path = p; o.ram = uint64_t(1) << 30; o.threads = 2; o.context = 256; const auto m = open_model(o); auto s = m->new_state("", {}); int ids[40]; for (int i = 0; i < 40; i++) ids[i] = 2 + i * 7 % 60;
     Mat x(size_t(40) * m->vocab_out()); m->forward(*s, ids, 40, x.data(), 40); return x;
 }
 
@@ -143,7 +143,7 @@ int main(int argc, char** argv) try {
     check("the sizes of experts", q.d.expert_size(0) != p.d.expert_size(0) && q.d.expert_bytes == std::max(q.d.expert_size(0), q.d.expert_size(1)) && q.d.experts[0].part[1].off == align_up(q.d.experts[0].part[0].bytes, 64)); check("what was not named stays", q.get("blk.1.ffn_up_exps", 5).g == p.get("blk.1.ffn_up_exps", 5).g && q.get("blk.0.attn_k.weight").g == p.get("blk.0.attn_k.weight").g);
     v.push_back(v[3]); repack(old, files(v), to); check("another order, one of them twice: the same file", bytes_of(to) == first); v.pop_back();
     repack(old, files(plain), to); const double e = error(logits(to), ours), far = error(before, ours); check("the engine computes with them as with floats: " + std::to_string(e), e < 1e-3); std::printf("logits: %.2g from the same weights as floats, %.2g from before\n", e, far); 
-    { Options o; o.path = old; o.ram = uint64_t(1) << 30; o.threads = 1; o.context = 256; const auto m = open_model(o); auto s = m->new_state(in("kv")); int id = 5; Mat x(m->vocab_out()); m->forward(*s, &id, 1, x.data(), 1); m->accept(*s, 1); m->save(*s, in("state")); s.reset(); o.path = in("two.mkp"); const auto n = open_model(o); auto t = n->new_state(in("kv")); refuses("a conversation of the old model", "different model", [&] { n->load(*t, in("state")); }); }
+    { Options o; o.path = old; o.ram = uint64_t(1) << 30; o.threads = 1; o.context = 256; const auto m = open_model(o); auto s = m->new_state(in("kv"), {}); int id = 5; Mat x(m->vocab_out()); m->forward(*s, &id, 1, x.data(), 1); m->accept(*s, 1); m->save(*s, in("state"), {}); s.reset(); o.path = in("two.mkp"); const auto n = open_model(o); auto t = n->new_state(in("kv"), {}); refuses("a conversation of the old model", "different model", [&] { n->load(*t, in("state"), {}); }); }
     check("and not as before: " + std::to_string(far), far > e && far < 1);
 
     // A file grows layer by layer: the same as all at once, except for the numbers of the tables.
