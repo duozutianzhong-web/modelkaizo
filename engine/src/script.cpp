@@ -68,6 +68,10 @@ Script script_of(std::string_view s) {
     return r;
 }
 Script script_of_question(std::string_view s) {
+    // Another language or code is asked for: then every script is welcome.
+    for (const char* w : {"英語", "英文", "英単語", "中国語", "韓国語", "フランス語", "ドイツ語", "スペイン語", "イタリア語", "ポルトガル語", "ロシア語", "ギリシャ語", "ラテン語", "アラビア語", "タイ語", "ベトナム語", "外国語",
+                          "翻訳", "英訳", "和訳", "訳して", "簡体字", "繁体字", "ローマ字", "コード", "プログラ", "関数", "スクリプト", "正規表現", "SQL", "HTML", "Python", "Java", "C++", "```",
+                          "ranslat", "Japanese", "Chinese", "Korean", "Russian", "Greek", "Arabic", "Kanji", "kanji", "iragana", "atakana"}) if (s.find(w) != s.npos) return Script::NONE;
     bool latin = false;
     for (size_t i = 0; i < s.size(); i++) {
         const unsigned char a = (unsigned char)s[i], b = i + 1 < s.size() ? (unsigned char)s[i + 1] : 0;

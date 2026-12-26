@@ -335,7 +335,7 @@ void Transformer::save(State& base, const std::string& path) {
 void Transformer::load(State& base, const std::string& path) {
     auto& s = static_cast<TransformerState&>(base); File f; f.open(path); Get i{f}; int64_t h[6]; i.raw(h, sizeof h);
     if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
-    if (h[4] < 0 || h[5] < 0 || f.size() < sizeof h + uint64_t(h[4] + h[5]) * 4) throw std::runtime_error("saved conversation is damaged");
+    if (const uint64_t most = f.size() / 4; h[4] < 0 || h[5] < 0 || uint64_t(h[4]) > most || uint64_t(h[5]) > most || f.size() < sizeof h + (uint64_t(h[4]) + uint64_t(h[5])) * 4) throw std::runtime_error("saved conversation is damaged");
     s.tokens.resize(h[4]); s.meta.resize(h[5]); i.raw(s.tokens.data(), h[4] * 4); i.raw(s.meta.data(), h[5] * 4);
     for (auto& l : s.lin) l.load(i);
     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
