@@ -1,8 +1,10 @@
 #include "web_search.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -36,15 +38,21 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
 
 std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel) const {
     // Everything goes through standard input, where other programs cannot see it.
-    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nretry = 1\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code}\"\n"
+    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
     if (!key_.empty()) c += "header = " + quoted("Authorization: Bearer " + key_) + "\n";
     c += "data-raw = " + quoted(body) + "\n";
-    std::string out; const int code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel);
-    if (cancel && cancel()) return {};
-    if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
+    // Tried again here if need be: curl would wait for as long as the service says, up to hours, and put the answers of both attempts one after the other.
+    std::string out; int code = 0, status = 0; const double start = now_s();
+    for (bool again = false;; again = true) {
+        out.clear(); code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel);
+        if (cancel && cancel()) return {};
+        if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
+        const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); if (p != std::string::npos) out.resize(p);
+        if (again || (!code && status < 500) || now_s() - start > 10) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
-    const size_t p = out.rfind('\n'); const int status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); if (p != std::string::npos) out.resize(p);
     if (status == 429) throw std::runtime_error("検索サービスの無料枠を使い切りました。しばらく待つか、--search-key-file で鍵を指定してください");
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
