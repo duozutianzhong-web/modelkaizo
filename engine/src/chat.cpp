@@ -288,6 +288,8 @@ void ChatEngine::work() {
     }
 }
 
+// Of a saved state that cannot be used; most messages begin with the name of the file.
+static void tell(const std::string& file, const std::exception& e) { const std::string s = e.what(); std::fprintf(stderr, "%s\n", s.find(file) == std::string::npos ? (file + ": " + s).c_str() : s.c_str()); }
 // Only needed when the saved state is missing: rebuilds the conversation's tokens from its text.
 // How many calls had a result before message `to`.
 static int results(const Json& msgs, size_t to) { int n = 0; for (size_t i = 0; i < to; i++) if (const Json* l = msgs.a[i].find("steps")) for (const Json& x : l->a) n += x.find("result") != nullptr; return n; }
@@ -385,7 +387,7 @@ void ChatEngine::open(const Room& r, const Json& msgs) {
     for (int64_t n : saved(p)) {
         const std::string f = p + "/state-" + std::to_string(n); if (st_) break;
         if (n <= logged_) { st_ = m_.new_state(p + "/memory", r.vault); try { m_.load(*st_, f, r.vault); st_->met = true; if (st_->len() != n || !std::equal(st_->tokens.begin(), st_->tokens.end(), all.begin()) || std::find(st_->tokens.begin(), st_->tokens.end(), token) != st_->tokens.end()) throw std::runtime_error("holds something else"); kept_ = n; chosen_ = st_->choices(); continue; }
-            catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); } }
+            catch (const std::exception& e) { tell(f, e); st_.reset(); } }
         spoil(f);
     }
     if (!st_) { forget(p); st_ = m_.new_state(p + "/memory", r.vault); }
@@ -477,7 +479,7 @@ void ChatEngine::begin(const std::vector<int>& known, const Room& kept) {
         for (auto& x : files) if (const std::string n = "/memory" + x.end; exists(f + n)) { const Units u(kept.vault, x.end); copy_units(f + n, &u, p + n, Units(at.vault, x.end), x.unit); }
         st_ = m_.new_state(p + "/memory", at.vault); m_.load(*st_, f + "/state", kept.vault); if (st_->tokens != known) throw std::runtime_error("holds something else");
         st_->before_eviction = hook; return;
-    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); }
+    } catch (const std::exception& e) { tell(f, e); st_.reset(); }
     if (!p.empty()) { for (auto& x : files) fs::remove(fs_path(p + "/memory" + x.end), ec); st_ = m_.new_state(p + "/memory", at.vault); st_->before_eviction = hook; }
 }
 void ChatEngine::learn_need() {
