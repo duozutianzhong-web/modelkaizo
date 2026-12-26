@@ -59,6 +59,7 @@ static std::tm local_day(int& number) {
 }
 // What a model that knows no functions is made to begin its reply with; the line it completes is what is searched for.
 static const char* const kUnread = "。この返事は何も調べずに、モデルの記憶だけで書いたものです";
+static const char* const kNoWords = "検索に使う言葉をモデルが自分で書かなかったので、何も送っていません";
 static const char* const kAsk[] = {"Search the web for: ", "ネットで調べる言葉: "};
 static std::string today(const std::tm& l) { char b[64]; static const char* const day[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}; std::snprintf(b, sizeof b, "Today is %s, %04d-%02d-%02d.", day[l.tm_wday], l.tm_year + 1900, l.tm_mon + 1, l.tm_mday); return b; }
 
@@ -332,7 +333,7 @@ void ChatEngine::run(const std::vector<int>& t, float* logits, const Emit& emit)
 std::vector<int> ChatEngine::beginning(int effort) const {
     if (fmt_.tool_a.empty() || (fmt_.thinking == ChatFormat::LEVELS && fmt_.effort_alone)) return {};
     ChatWriter w(m_.tok); w.add(fmt_.open(effort > 0)); w.add(fmt_.note((fmt_.thinking == ChatFormat::LEVELS ? fmt_.efforts[effort] + "\n\n" : "") + kTools + "\n\nToday")); w.flush();
-    w.tokens.resize(w.tokens.size() > 40 ? w.tokens.size() - 32 : 0); return w.tokens;  // the end depends on what follows
+    w.tokens.erase(w.tokens.size() > 40 ? w.tokens.end() - 32 : w.tokens.begin(), w.tokens.end()); return w.tokens;  // the end depends on what follows
 }
 // These files have gaps, as every layer has its own part of them. The gaps take no room, in the copy neither.
 static void copy_with_gaps(const std::string& from, const std::string& to) {
@@ -376,12 +377,12 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
     std::string s; int i = 0;
     for (auto& p : find_passages(m_.tok, m_.pool, st_->tokens, st_->forgotten(), known, text, (int)most)) {
         if (p.text.empty()) continue;
-        s += (s.empty() ? "" : "\n\n") + ("[" + std::to_string(++i) + "]\n") + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
+        s += (s.empty() ? "" : "\n\n") + ("(" + std::to_string(++i) + ")\n") + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
     }
     return s.empty() ? s : "この会話のずっと前の部分からの抜粋(古い順)。次の発言に関係があれば使ってください。\n\n" + s;
 }
 
-std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s, const std::string& begun) {
+std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s) {
     std::vector<Call> r; auto trim = [](std::string x) { const size_t a = x.find_first_not_of(" \t\r\n"); return a == std::string::npos ? "" : x.substr(a, x.find_last_not_of(" \t\r\n") + 1 - a); };
     for (const char* a : kAsk) if (s.rfind(a, 0) == 0) { Call c; c.name = "web_search"; c.goal = s.substr(std::strlen(a)); if (c.goal.size() > 250) { while (!c.goal.empty() && (c.goal.back() & 0xC0) == 0x80) c.goal.pop_back(); if (!c.goal.empty() && (c.goal.back() & 0x80)) c.goal.pop_back(); } c.goal = trim(c.goal); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
     for (size_t p = 0; r.size() < 4 && (p = s.find("<function=", p)) != std::string::npos;) {  // each starts a program and brings something to read
@@ -392,20 +393,32 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const std::string& s, const std:
         if (!q.empty() && q[0] == '[') try { std::string l; for (const Json& x : Json::parse(q).a) l += x.s + "\n"; q = l; } catch (const std::exception&) {}
         for (size_t k = 0; (k = q.find("\\n", k)) != std::string::npos;) q.replace(k, 2, "\n");  // a line break written out
         std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
-        if (c.goal == trim(begun)) c.goal.clear();
         if (c.goal.empty() && !c.queries.empty()) c.goal = c.queries[0];
         r.push_back(std::move(c)); p = e;
     }
     return r;
 }
 
-std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit) {
+// What of a text counts when two are compared: no spaces, no punctuation, no capitals.
+static std::string letters(const std::string& s) {
+    std::string r; for (unsigned char c : s) if (c >= 0x80 || std::isalnum(c)) r += char(std::tolower(c));
+    for (const char* p : {"。", "、", "？", "！", "「", "」", "・", "　"}) for (size_t i; (i = r.find(p)) != std::string::npos;) r.erase(i, 3);
+    return r;
+}
+void ChatEngine::own_words(std::vector<Call>& c, const std::string& question, const std::string& begun) {
+    const std::string date = letters(begun), whole = letters(question);
+    auto own = [&](const std::string& s) { std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && x != whole && (whole.size() < 24 || x.find(whole) == std::string::npos); };
+    for (Call& x : c) { std::erase_if(x.queries, [&](auto& q) { return !own(q); }); if (!own(x.goal)) { x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; } }
+}
+std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, const Emit& emit) {
+    if (c.empty()) { emit(Json::object({{"type", "search_failed"}, {"message", kNoWords}})); return "Error: the call was incomplete, nothing was looked up."; }
+    int day = 0; own_words(c, question, as_of(local_day(day), question));
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, (int)x.num("n")); });
     for (size_t i = 0; i < c.size(); i++) {
         if (c[i].name == "web_search") {
-            if (c[i].goal.empty()) { got[i].error = "goal and queries are needed"; continue; }
+            if (c[i].goal.empty()) { got[i].error = "search words are missing: they must be your own, as the question itself is not sent"; continue; }
             Json q = Json::array(); for (auto& x : c[i].queries) q.a.push_back(x); emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"queries", q}}));
         } else if (c[i].name == "open_page") {
             // Only what was found or what the user wrote: a page must not be able to make the model send something out in an address.
@@ -423,7 +436,7 @@ std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& q
     for (size_t i = 0; i < c.size(); i++) {
         if (!r.empty()) r += "\n\n";
         if (c.size() > 1) r += "## " + (c[i].goal.empty() ? c[i].name : c[i].goal) + "\n";
-        if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", c[i].name == "web_search" && c[i].goal.empty() ? "モデルが検索の言葉を書きませんでした" : got[i].error}})); continue; }
+        if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", c[i].name == "web_search" && c[i].goal.empty() ? kNoWords : got[i].error}})); continue; }
         std::string about = question.substr(0, 1500) + "\n" + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;
         // A page that was found before keeps its number.
         for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
@@ -554,10 +567,10 @@ Json ChatEngine::answer(Answer& a) {
         if (thinking && fmt_.think_end != fmt_.reply_b) pending_.push_back(unthink_);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.reply_b); asked += rest; pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         { Utf8Stream u; asked = u.push(asked); asked += u.flush(); }  // the service refuses half a character
-        steps.a.push_back(step(asked)); const auto c = calls(asked, as_of(date, text)); if (c.empty() || !natural || stop_ || round > kRounds) break;
-        std::string found = round < kRounds ? look_up(c, text, msgs, steps, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
+        steps.a.push_back(step(asked)); const auto c = calls(asked); if (asked.empty() || !natural || stop_ || round > kRounds) break;
+        const size_t had = sources.a.size(); std::string found = round < kRounds ? look_up(c, text, msgs, steps, sources, tell) : "No more searches are possible. Answer with what is known by now."; if (round == kRounds - 1) found += "\n\nThis was the last search. Answer now.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
-        if (found.find("[") != std::string::npos) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
+        if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         steps.a.back().set("result", found);
         ChatWriter x(m_.tok); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found)); x.add(fmt_.answer(think)); x.flush(); t = std::move(x.tokens);
     }

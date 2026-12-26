@@ -107,6 +107,12 @@ static std::string plain(const std::string& s) {
         }
         if (s[i] != kLink && s[i] != kLinked) r += s[i];
     }
+    bool code = false;
+    for (size_t i = 0; i < r.size(); i++) {  // [12] and [3, 5] are notes and literature there, but would be sources here: they become (12) and (3, 5)
+        if (r[i] == '`') code = !code;
+        if (r[i] != '[' || code || i + 1 == r.size() || !std::isdigit((unsigned char)r[i + 1])) continue;
+        if (const size_t e = r.find_first_not_of("0123456789,;- ", i + 1); e != std::string::npos && r[e] == ']') { r[i] = '('; r[e] = ')'; }
+    }
     return r;
 }
 
