@@ -54,9 +54,9 @@ int main() {
     try {
         const File_ whole; const Json r = look(whole.bytes());
         expect("a sound model can be used", kinds(r).empty(), r.dump()); describe(r);
-        write_pack({gguf}, pack, 1); Options o; o.path = pack; o.ram = uint64_t(1) << 30; o.threads = 1; o.context = 4096; const auto m = open_model(o);
+        write_pack({gguf}, pack, 1); Options o; o.path = pack; o.ram = uint64_t(1) << 30; o.threads = 1; o.context = 4096; auto m = open_model(o);
         expect("  the RAM it needs is what the real one needs", r.num("ram_least") == double(m->need().least) && r.num("ram_whole") == double(m->need().whole), r.dump());
-        const double file = double(fs::file_size(pack)); expect("  the disk it needs is what the real one takes", r.num("disk") <= file && file < r.num("disk") + 100000, r.dump() + std::to_string(file));
+        const double file = double(fs::file_size(pack)); expect("  the disk it needs is what the real one takes", r.num("disk") <= file && file < r.num("disk") + 100000, r.dump() + std::to_string(file)); m.reset();  // Windows does not replace a file that is open
 
         const auto content = [&] { File f; f.open(pack); std::string s(f.size(), 0); f.read_at(s.data(), s.size(), 0); return s; }; const std::string plain = content();
         File_ four; for (auto& [k, t] : four.tensors) t.ne.resize(4, 1);
