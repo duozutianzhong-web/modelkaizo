@@ -3,7 +3,7 @@
 # is still there. Then the same with TRIAL, the program that `modelkaizo_trial` makes, in place of the one in the archive: a click on the page
 # changes it for the next version. Nothing may lie outside the program's folder but the two keys in the profile. VERSION: what the program in
 # the archive has to say it is. It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, zipfile
+import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, types, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import Checks, free_port, make
 from window import plain, window
 from playwright.sync_api import sync_playwright
@@ -65,7 +65,7 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
     def there(s, *questions):  # the conversation that is open
         s.p.wait_for_function('n => document.querySelectorAll(".bot .body").length == n', arg=len(questions)); seen = s.p.inner_text('#msgs'); check(all(q in seen for q in questions) and seen.count(ANSWER.strip()) == len(questions), 'the conversation is still there', seen)
     def update(s, version):  # by the button of the page, which then comes back by itself
-        s.p.evaluate('window.before = true'); s.p.click('#update .yes >> text=更新する'); s.p.locator('#updatesay', has_text=f'いまの版は{version}です').wait_for(state='attached'); check(s.p.evaluate('!window.before') and s.p.is_hidden('#update'), f'a click changes it for {version}, and the page comes back', s.p.inner_text('body'))
+        s.p.evaluate('window.before = true'); s.p.click('#update .yes >> text=更新する'); s.p.locator('#update h2', has_text=f'更新しました({version})').wait_for(); check(s.p.evaluate('!window.before'), f'a click changes it for {version}, and the page comes back', s.p.inner_text('body'))
     def __exit__(s, kind, e=None, _=None):
         if kind and s.c: check(False, 'the visit', f'{e}\n{s.p.inner_text("body")}')
         if s.c: s.c.close()
@@ -76,11 +76,9 @@ def nothing_outside(before):
     new = sorted(f for f, s in files().items() if before.get(f, 0) != s); ours = [f for f in new if not theirs.search(f) or 'modelkaizo' in f.lower()]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
     check([os.path.relpath(f, profile) for f in ours] == ['relay', 'secret'], 'nothing outside the folder but the two keys in the profile', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
     print('inside the folder:', *sorted(os.path.relpath(os.path.join(d, f), home) for d, _, l in os.walk(home) for f in l), sep='\n  ')
-def updates(trial):  # what update.py has: programs of any version, and a place where releases lie. It is a program itself: here it runs none of its cases
-    m = types.ModuleType('update'); m.__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'update.py'); given = sys.argv; sys.argv = ['update.py', trial, 'none']
-    try: exec(compile(open(m.__file__, encoding='utf-8').read(), m.__file__, 'exec'), m.__dict__)
-    except SystemExit: pass
-    sys.argv = given; return m
+def updates(trial):  # what update.py has: programs of any version, and a place where releases lie. It is a program itself; what it does begins with the first `with`
+    m = types.ModuleType('update'); m.__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'update.py'); all = ast.parse(open(m.__file__, encoding='utf-8').read()); all.body = all.body[:next(i for i, x in enumerate(all.body) if isinstance(x, ast.With))]
+    given = sys.argv; sys.argv = ['update.py', trial]; exec(compile(all, m.__file__, 'exec'), m.__dict__); sys.argv = given; return m
 
 sums = dict(reversed(l.split(maxsplit=1)) for l in open(os.path.join(archives, 'SHA256SUMS.txt'), encoding='utf-8').read().splitlines()); whole = open(os.path.join(archives, archive), 'rb').read()
 check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(whole).hexdigest(), 'the checksum is right', sums); u = updates(sys.argv[3])
@@ -91,7 +89,7 @@ with sync_playwright() as p:
     before = files(); unpack(whole)
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問')
-    nothing_outside(before); shutil.rmtree(home); shutil.rmtree(profile)  # as the guide says to who wants to be rid of it
+    nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 
     r = u.Releases(); r.has['1.1.0'] = with_program(u.program('1.1.0', **{'from': r.at})); unpack(with_program(u.program('1.0.0', **{'from': r.at})))
     with Visit(p.chromium, '1.0.0') as v: v.ask('最初の質問'); v.update('1.1.0'); v.there('最初の質問'); v.ask('次の質問')
