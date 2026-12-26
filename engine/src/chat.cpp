@@ -551,7 +551,7 @@ Json ChatEngine::answer(Answer& a) {
                 return true;
             }
             if (k == unthink_ && thinking) { flush(true); thinking = false; } else if (k == think_ && said.size() == said_at) thinking = true; else if (!m_.tok.is_control(k)) { batch += u8.push(m_.tok.bytes(k)); flush(false); }
-            thoughts += thinking; if (!u8.whole()) return true;
+            thoughts += thinking; if (!u8.whole() || in_head) return true;
             if (enough() && some(thinking)) { cut = k; return false; }  // this token has not been run: from here the reply can go on
             return !(thinking && too_long());
         };
