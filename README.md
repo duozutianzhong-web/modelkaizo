@@ -82,6 +82,18 @@ GGUF形式のファイルを変換して使います。
 
 重みの形式は、IQ2_XXS、IQ2_XS、IQ2_S、IQ3_XXS、IQ3_S、IQ4_XS、IQ4_NL、Q2_K〜Q6_K、Q4_0、Q5_0、Q8_0、BF16、F16、F32を読めます。
 
+変換の前に、そのファイルが使えるかと、必要なRAMとディスクを確かめられます。読むのは先頭の説明の部分だけなので、数秒で終わります。
+
+```
+modelkaizo check model-00001-of-00002.gguf --ram 5
+```
+
+「使えます」は、種類、重みの形式と行列、トークンの分け方、会話の書式がそろっているという意味で、答えの正しさを確かめたものではありません。ダウンロードする前に確かめるには`tools/check_models.py`を使います。Hugging Faceのファイルの先頭だけを取り寄せて、同じことを調べます。
+
+```
+python tools/check_models.py --engine build/modelkaizo Qwen/Qwen3-8B-GGUF
+```
+
 ## 実測
 
 クラウドの仮想マシン(Xeon Sapphire Rapids、4 vCPU、RAM 16GB、SSD 約2.1GB/秒、メモリ帯域 約47GB/秒)で、Qwen4-35B-A3B UD-Q2_K_XLを動かした値です。手元のPCではまだ測っていません。ほかの利用者と共有する機械なので、測る時によって大きく変わり、計算の速さが2倍違うこともありました。
@@ -150,7 +162,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | 場所 | 内容 |
 |---|---|
 | `engine/src/main.cpp`、`bench.cpp` | コマンドと計測 |
-| `gguf`、`pack` | GGUFの読み取りと変換 |
+| `gguf`、`pack`、`check` | GGUFの読み取りと変換、変換前の確認 |
 | `weight_store`、`async_read`、`platform` | 重みの置き場所、SSDの読み込み、OSごとの処理 |
 | `kernels*`、`qmat`、`threadpool` | 行列計算と並列処理 |
 | `qwen4*`、`glm5`、`transformer`、`delta_net`、`layers`、`open_model` | モデルごとの計算と共通部分 |
@@ -161,6 +173,7 @@ tools/share/live.sh model.mkp --ram 5           # 更新のたびに
 | `web/documents.js` | 添付ファイルから文字を読み取る部品（PDF、Word、Excelなど） |
 | `engine/tests` | テスト |
 | `tools/share` | 画面を外から使うための道具 |
+| `tools/check_models.py` | Hugging Faceのモデルが使えるかを、ダウンロードせずに調べる道具 |
 
 ## 確認のしかた
 

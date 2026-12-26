@@ -15,6 +15,8 @@ struct PackVec { uint64_t off, n; };                                            
 struct PackRows { uint32_t type = 0; int dim = 0; uint64_t rows = 0, off = 0, row_bytes = 0; };
 struct PackExperts { uint64_t off = 0; PackMat part[3]; };  // gate, up, down; part[i].off is relative to the expert
 
+inline constexpr const char* kExpertParts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
+
 struct PackDir {
     std::map<std::string, std::vector<int64_t>> ints;
     std::map<std::string, double> reals;
@@ -32,6 +34,8 @@ struct PackDir {
     int64_t i(const std::string& k) const;
     int64_t i(const std::string& k, int64_t otherwise) const { auto it = ints.find(k); return it == ints.end() || it->second.empty() ? otherwise : it->second[0]; }
     double r(const std::string& k, double otherwise) const { auto it = reals.find(k); return it == reals.end() ? otherwise : it->second; }
+    const std::vector<int64_t>& list(const std::string& k) const;
+    double real(const std::string& k) const;
     int count(const std::string& k, int64_t otherwise = 0) const;  // a number of things; throws if it cannot be one
     struct Shape { const char* name; int64_t rows, inputs = 0; };  // without inputs: a vector
     void check(const std::string& prefix, std::initializer_list<Shape> shapes) const;  // throws if one of them is there in another shape
@@ -45,6 +49,7 @@ void check_supported(const std::string& arch);
 void write_pack(const std::vector<std::string>& gguf_paths, const std::string& out_path, int threads, const std::function<void(double)>& progress = {});  // told the finished share instead of printing
 // Compares a model file with its checksums and throws if something has changed. False: it has none, being from an earlier version.
 bool verify_pack(const std::string& path);
+PackDir plan_pack(const Gguf& g);  // the directory that the model file would get; float32 matrices may turn out smaller
 PackDir read_pack_dir(const File& f);
 
 }  // namespace mk
