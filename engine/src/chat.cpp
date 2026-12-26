@@ -55,6 +55,13 @@ static const char* const kNoWords = "検索に使う言葉をモデルが自分�
 static const char* const kAsk[] = {"Search the web for:", "ネットで調べる言葉:"};
 static std::string today(const std::tm& l) { char b[64]; static const char* const day[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}; std::snprintf(b, sizeof b, "Today is %s, %04d-%02d-%02d.", day[l.tm_wday], l.tm_year + 1900, l.tm_mon + 1, l.tm_mday); return b; }
 
+// How freely words are chosen at most in an answer out of pages from the web: names, dates and numbers are to be copied, not varied. Not where something is to be made up.
+static constexpr double kFromPages = 0.2;
+static bool makes_up(std::string s) {
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    for (const char* w : {"物語", "小説", "ストーリー", "創作", "脚本", "台本", "シナリオ", "セリフ", "台詞", "歌詞", "短歌", "俳句", "詩を", "お話を", "なりきって", "二次創作", "story", "novel", "poem", "lyrics", "fiction", "screenplay", "role-play", "roleplay"}) if (s.find(w) != std::string::npos) return true;
+    return false;
+}
 static bool in_japanese(const std::string& s) { for (unsigned char c : s) if (c >= 0xE3 && c <= 0xE9) return true; return false; }
 // A search begins with the date, or "this year" becomes the year the model remembers best.
 // Follows what else is told.
@@ -852,6 +859,7 @@ Json ChatEngine::answer(Answer& a) {
 
     msgs.a.push_back(question);
     Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
+    bool invents = false; int asked_before = 0; for (size_t i = msgs.a.size(); i-- > 0 && asked_before < 3;) if (msgs.a[i].str("role") == "user") { asked_before++; invents = invents || makes_up(msgs.a[i].str("text")); }  // also in "go on" after a story
     if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = false;
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
@@ -925,7 +933,8 @@ Json ChatEngine::answer(Answer& a) {
             if (enough() && some(thinking)) { cut = k; return false; }  // this token has not been run: from here the reply can go on
             return !(thinking && too_long());
         };
-        Decoder dec(m_, sp, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
+        Sampling now = sp; if (!sources.a.empty() && !invents) now.temperature = std::min(sp.temperature, kFromPages);
+        Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()));
         doing_.writing(m_);
         bool ended = !pending_.empty(); more = ended && goes; int last = -1; if (!ended && !(goes && thinking && too_long())) { last = dec.pick(lg.data()); ended = !take(last); }
         for (;;) {
