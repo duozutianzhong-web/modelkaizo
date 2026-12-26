@@ -88,12 +88,13 @@ std::string error(const std::exception& e) {
 }
 
 // Obsidian (notes.h): for the page on this PC only, and only for the person whose PC it is. False: no such address.
-bool of_notes(ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
+bool of_notes(ChatEngine& chat, const Secret& who, const Request& r, const std::function<void(const Json&)>& say) {
     const bool post = r.method == "POST"; const Json q = post ? Json::parse(r.body) : Json(); Notes& n = *chat.notes;
     if (r.path == "/api/notes" && r.method == "GET") {
         Json j = n.settings(), l = Json::array(); for (auto& v : Notes::vaults()) l.a.push_back(Json::object({{"name", v.name}, {"path", v.path}})); j.set("vaults", l); say(j);
     } else if (r.path == "/api/notes" && post) { n.choose(q.str("path"), q.str("folder")); say(n.settings()); }
     else if (r.path == "/api/notes/save" && post) say(n.save(q.str("title"), q.str("text")));
+    else if (r.path == "/api/notes/allow" && post) { chat.allow(who, q.str("chat")); say(Json::object()); }
     else return false;
     return true;
 }
@@ -130,8 +131,14 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
         if (r.path.rfind("/api/notes", 0) == 0) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
-            if (of_notes(chat, r, say)) return;
+            if (of_notes(chat, who, r, say)) return;
         }
+        // What was read in notes does not leave the PC with the conversation, not even for the same person.
+        if (outside && chat.notes) {
+            const std::string id = r.path.rfind("/api/chats/", 0) == 0 && !post && r.method != "DELETE" ? r.path.substr(11, r.path.find('/', 11) - 11) : post && r.path == "/api/send" ? Json::parse(r.body).str("chat") : "";
+            if (!id.empty() && chat.private_to_pc(who, id)) return reply(w, 403, "application/json", Json::object({{"error", "Obsidianのノートを読んだ会話は、modelkaizoを動かしているPCの画面でだけ開けます。"}}).dump());
+        }
+        const auto question = [&] { Json q = Json::parse(r.body); if (!at_home) if (Json* o = const_cast<Json*>(q.find("options")); o && o->type == Json::Object) o->set("notes", false); return q; };  // only the page on this PC may have notes read
         // A code is worth a secret, or the conversations from before there were any.
         if (post && r.path == "/api/enter") {
             const auto e = door.enter(Json::parse(r.body).str("code"), outside);
@@ -155,15 +162,15 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
         if (get && r.path == "/api/rules") return say(Json::object({{"text", chat.rules(who)}}));
         if (post && r.path == "/api/rules") { chat.set_rules(who, Json::parse(r.body).str("text")); return say(Json::object()); }
-        if (post && r.path == "/api/find") return say(chat.search(who, Json::parse(r.body).str("text")));
+        if (post && r.path == "/api/find") return say(chat.search(who, Json::parse(r.body).str("text"), outside));
         if (post && r.path == "/api/files") return say(chat.add_file(who, Json::parse(r.body)));
-        if (post && r.path == "/api/early") return say(chat.read_early(who, Json::parse(r.body)));
+        if (post && r.path == "/api/early") return say(chat.read_early(who, question()));
         if (get && r.path.rfind("/api/files/", 0) == 0) return say(chat.prepare_file(who, r.path.substr(11)));
         if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(who, r.path.substr(11)); return say(Json::object()); }
         if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(who, r.path.substr(11), Json::parse(r.body).str("title")); return say(Json::object()); }
         if (post && r.path == "/api/answer-now") { chat.hurry(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
         if (post && r.path == "/api/stop") { chat.stop(who, Json::parse(r.body).str("chat")); return say(Json::object()); }
-        if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = [&] { const auto l = update::question(); return chat.ask(who, q); }(); return follow(a ? a->id : q.str("chat"), a); }
+        if (post && r.path == "/api/send") { const Json q = question(); const auto a = [&] { const auto l = update::question(); return chat.ask(who, q); }(); return follow(a ? a->id : q.str("chat"), a); }
         reply(w, 404, "text/plain", "not found");
     } catch (const std::exception& e) { reply(w, code_of(e), "application/json", error(e)); }
 }

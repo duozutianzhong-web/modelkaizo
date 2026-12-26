@@ -38,7 +38,7 @@ public:
     Json list(const Secret& who) const;
     Json read(const Secret& who, const std::string& id) const { return read(room(who, id)); }
     // The conversations that contain all of the words: [{id}], and if one is in a message {at: its number, before, hit, after}.
-    Json search(const Secret& who, const std::string& words) const;
+    Json search(const Secret& who, const std::string& words, bool outside = false) const;
     void remove(const Secret& who, const std::string& id);
     void rename(const Secret& who, const std::string& id, const std::string& title);
     // What he wants the model to keep to in every conversation.
@@ -80,8 +80,13 @@ public:
     struct Copied { int chats = 0; std::vector<std::string> unread; };
     static Copied copy_plain(const std::string& dir, const Secret& who, const std::string& to);
     const Activity& activity() const { return doing_; }
-    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own); }
+    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
+    // What the model has read of the notes must not get into the words that it searches the web for. So from then on a conversation has
+    // {notes: "read"} and the web is closed to it, until allow() makes that "allowed". And notes stay on this PC: private_to_pc() tells
+    // whether a conversation has them, or may get them from the answer that is being written.
+    void allow(const Secret& who, const std::string& id);
+    bool private_to_pc(const Secret& who, const std::string& id) const;
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; };
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
@@ -137,12 +142,18 @@ private:
     std::string recall(const std::string& text, Json& shown);
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Emit& emit);  // insists: it has been told that it searched for this before
+    // web, own: whether it may search the web and read notes; with the former, `read` is what it has read of notes before. guard: as {notes} above.
+    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; };  // shut: why not the web
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
+    std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
     void learn_need();
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    std::vector<int> beginning(int effort, const std::string& rules) const;
-    std::string opening(const std::tm& day) const;
+    enum : int { WEB = 1, NOTES = 2 };  // which functions it may call
+    static const std::vector<Function>& functions(int which);
+    std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
+    std::string opening(const std::tm& day, int which = WEB) const;
+    int wishes(const Json& options, const Owner& who) const;  // what the user has switched on, and what there is
     // Puts the empty conversation behind `known`, which must have been taken from beginning(). kept: where it lies; without rules in it, it is nobody's.
     void begin(const std::vector<int>& known, const Room& kept);
     void begin_known(std::vector<int>& t, const Owner& who, const std::string& rules);  // does so if the tokens t of an empty conversation begin like that, and leaves the rest of them
@@ -175,7 +186,8 @@ private:
     int64_t logged_ = 0, before_ = 0, kept_ = 0;  // in tokens: the length in log_, where its latest turn begins, and up to where nothing has to be read again
     int64_t chosen_ = 0; int unread_ = 0;         // State::choices() of the latest saved state; the last tokens in log_, which are read together with the next question
     int effort_ = -1;
-    int told_ = 0;              // the day on which the model was told how to search the web; 0: not at all
+    int told_ = 0;              // the day on which the model was told how to look things up; 0: not at all
+    int able_ = 0;              // where: WEB, NOTES
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none
     WebSearch web_;
     std::unique_ptr<SearchNeed> need_;

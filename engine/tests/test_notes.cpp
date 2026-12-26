@@ -1,7 +1,10 @@
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
+#include <memory>
 #include <sstream>
+#include <thread>
 
 #include "notes.h"
 #include "platform.h"
@@ -53,8 +56,60 @@ void list(const fs::path& d) {
     put(d / "obsidian" / "obsidian.json", "{broken"); check(Notes::vaults().empty(), "a broken list is none");
 }
 
+std::string titles(const Notes::Found& f) { std::string r; for (auto& x : f.notes) r += (r.empty() ? "" : ",") + x.title; return r; }
+bool eventually(const std::function<bool()>& f, double most = 20) { for (const double t = now_s(); now_s() - t < most;) { if (f()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(20)); } return false; }
+std::string day(int from_now) { const std::time_t t = std::time(nullptr) + from_now * 86400; char b[20]; std::strftime(b, sizeof b, "%Y-%m-%d", std::localtime(&t)); return b; }
+
+void words() {
+    const int t = Notes::day_of("2026-12-26"); using Days = std::vector<std::pair<int, int>>; auto on = [&](const char* q, int a, int e) { const Days d = Notes::days(q, t); std::string s; for (auto& x : d) s += std::to_string(x.first - t) + ".." + std::to_string(x.second - t) + " "; check(std::find(d.begin(), d.end(), std::pair{t + a, t + e}) != d.end(), std::string("the days of ") + q, s); };
+    on("今日のノートを要約して", 0, 0); on("昨日の日記", -1, -1); on("一昨日は何をした", -2, -2); on("今週の予定", -5, 1); on("先週の会議", -12, -6); on("2026年12月24日のメモ", -2, -2); on("12月24日のメモ", -2, -2); on("12/24のメモ", -2, -2); on("20261224", -2, -2); on("2026-11", -55, -26); on("11月の売上", -55, -26); on("today's note", 0, 0); on("先月の家計", -55, -26);
+    check(Notes::days("東京の人口は3万人", t).empty() && Notes::days("2回の間に5/", t).empty(), "no days"); check(Notes::day_of("x 2026-02-30") == 0 && Notes::day_of("20261226_会議") == t && Notes::day_of("120261226") == 0, "what is a date");
+    check(Notes::subjects("私の歯医者の予約はいつ？ 今日のノートから教えて") == std::vector<std::string>{"歯医者", "予約"}, "what a question is about"); check(Notes::subjects("母の好きな花は何？ 買うのは今？") == std::vector<std::string>{"母", "花"}, "words of one sign"); check(Notes::subjects("What did I write about the Berlin trip in my notes?") == std::vector<std::string>{"Berlin", "trip"}, "in English");
+    for (const char* q : {"今日のノートを要約して", "議事録にある決定は", "メモを探して", "what is in my notes about Berlin", "[[計画]]の中身"}) check(Notes::about_notes(q), std::string("speaks of notes: ") + q);
+    for (const char* q : {"東京の人口は現在何人？", "明日の大阪の天気は？", "いまの首相は誰？", "皆さんが見ているニュースは？", "What is the population of Japan?", "次の会議で使う資料の作り方をネットで調べて", "https://example.com/ を要約して"}) check(Notes::is_public(q), std::string("may be asked on the web: ") + q);
+    for (const char* q : {"受付システムの切り替えはいつになった？", "ひまわり計画の締め切りは？", "佐藤さんの誕生日は？", "先月ネットで買った物は？", "会社のニュースレターの担当は？", "母の家の近くの天気は？", "When is my appointment?", "Who won the project?", "iPhoneの最新モデルは？", "もっと詳しく", "ノートの人口の話は？"}) check(!Notes::is_public(q), std::string("may not: ") + q);
+    for (const char* q : {"ノートPCのおすすめ", "メモリを増やすには", "what does this footnote mean", "東京の天気"}) check(!Notes::about_notes(q), std::string("does not: ") + q);
+}
+
+void reading(const fs::path& d) {
+    const fs::path vault = d / fs_path("保管庫"), home = d / "home"; Secret me; random_bytes(me.b, 32); auto one = std::make_unique<Notes>(utf8(home), me);
+    put(vault / fs_path("健康/歯医者.md"), "# 歯医者\n次の予約は1月15日の午後3時。担当は [[佐藤先生]]。\n"); put(vault / fs_path("人/佐藤先生.md"), "電話は内線の42番。緑の扉の部屋。\n"); put(vault / fs_path("日記") / fs_path(day(0) + ".md"), "朝は雨。鯖の味噌煮を作った。\n"); put(vault / fs_path("日記") / fs_path(day(-1) + ".md"), "図書館で本を三冊借りた。\n");
+    put(vault / "Projects" / "Berlin trip.md", "---\naliases: [Germany]\ntags: [travel]\n---\nThe hotel is near Alexanderplatz. Budget 900 euros.\n"); put(vault / fs_path("家計.md"), "電気代は8200円。\n#節約 したい\n"); put(vault / fs_path("レシピ.md"), "鶏肉と大根の煮物。醤油は大さじ二杯。\n");
+    put(vault / ".obsidian" / "x.md", "秘密の設定ヒマラヤ"); put(vault / ".trash" / "y.md", "捨てたヒマラヤ"); put(vault / "z.txt", "ヒマラヤ"); put(vault / fs_path("大きい.md"), "ヒマラヤ" + std::string(2000001, 'x')); put(d / "outside" / "o.md", "外のヒマラヤ");
+    std::error_code ec; fs::create_directory_symlink(d / "outside", vault / "out", ec); fs::create_symlink(d / "outside" / "o.md", vault / "o.md", ec);
+    one->choose(utf8(vault), ""); auto ask = [&](const std::string& q, std::vector<std::string> l = {}) { return one->search(q, l); }; auto first = [&](const std::string& q, const std::string& title, std::vector<std::string> l = {}) { const std::string s = titles(ask(q, l)); check(s == title || s.starts_with(title + ","), "found for " + q, s); };
+    first("歯医者の予約はいつ？", "歯医者"); first("レシピのノート", "レシピ"); first("ノート「家計」の中身は？", "家計"); first("今日のノートを要約して", day(0)); first("昨日の日記には何を書いた？", day(-1)); check(titles(ask("昨日の日記を要約して")) == day(-1), "only those of that day", titles(ask("昨日の日記を要約して"))); first("Where is my hotel in Germany?", "Berlin trip"); first("travelのタグ", "Berlin trip"); first("節約", "家計"); first("煮物の作り方", "レシピ", {"大根 煮物"}); first("鯖はいつ食べた？", day(0));
+    const auto f = ask("歯医者の担当の電話"); check(titles(f).find("佐藤先生") != std::string::npos, "a note that the best one points to", titles(f)); check(f.all == 7 && f.read == 7, "how many there are", std::to_string(f.read) + "/" + std::to_string(f.all));
+    check(ask("ヒマラヤ").notes.empty() && ask("量子力学の歴史").notes.empty(), "hidden, thrown away, too large, others and outside: none of them", titles(ask("ヒマラヤ"))); check(f.notes[0].url == Notes::link("保管庫", "健康/歯医者.md") && f.notes[0].place == "健康/歯医者.md", "with its address");
+    check(one->fit("歯医者の予約はいつ？").sure > 0.9 && one->fit("ブラジルの首都").any == 0 && one->fit("電気自動車の値段").any < 0.3 && one->fit("佐藤さんの誕生日").any >= 0.25, "how much a question is about the notes", std::to_string(one->fit("佐藤さんの誕生日").any));
+    check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
+    check(titles(one->open("家計", "x")) == "家計" && titles(one->open("[[berlin trip]]", "x")) == "Berlin trip" && titles(one->open("健康/歯医者.md", "x")) == "歯医者", "opened by name");
+    for (const char* p : {"../outside/o", "../outside/o.md", "/etc/passwd", "C:\\Windows", ".obsidian/x", "out/o", "z.txt"}) check(one->open(p, "x").notes.empty(), std::string("not opened: ") + p);
+    // changed, new, renamed and deleted
+    put(vault / fs_path("家計.md"), "ガス代は3100円になった。\n"); fs::remove(vault / fs_path("レシピ.md")); fs::rename(vault / fs_path("健康/歯医者.md"), vault / fs_path("健康/通院.md")); put(vault / fs_path("新しい.md"), "ペンギンを見た。\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20)); one->refresh(); first("ガス代", "家計"); check(ask("電気代の8200円").notes.empty(), "what was changed is forgotten", titles(ask("電気代の8200円"))); check(titles(ask("大根の煮物")).empty(), "what was deleted, too"); first("予約の午後", "通院"); first("ペンギン", "新しい");
+    // on the disk
+    std::string all; int files = 0; for (auto& e : fs::recursive_directory_iterator(home)) if (e.is_regular_file()) { all += all_of(e.path()); files++; } check(files >= 3 && all.find("歯") == std::string::npos && all.find("Berlin") == std::string::npos && all.find("ガス") == std::string::npos, "nothing of it as text on the disk", std::to_string(files));
+    one = std::make_unique<Notes>(utf8(home), me); check(titles(one->search("ペンギン", {})) == "新しい", "after a new start");
+    one.reset(); for (auto& e : fs::directory_iterator(home / ".notes-index")) { std::string s = all_of(e.path()); s[s.size() / 2] ^= 1; std::ofstream(e.path(), std::ios::binary) << s; }
+    one = std::make_unique<Notes>(utf8(home), me); check(eventually([&] { return titles(one->search("ペンギン", {})) == "新しい"; }), "damaged, it is made anew");
+    one->choose("", ""); check(!fs::exists(home / ".notes-index") && !fs::exists(home), "nothing stays when no vault is wanted"); check(!fails([&] { one->search("ペンギン", {}); }).empty(), "and nothing is read");
+}
+
+// Notes of about 3 KB. MANY: how many
+void many(const fs::path& d) {
+    const int n = std::getenv("MANY") ? std::atoi(std::getenv("MANY")) : 5000; const char* const parts[] = {"会議", "予算", "計画", "旅行", "写真", "料理", "家族", "開発", "設計", "試験", "報告", "天気", "散歩", "音楽", "映画", "読書", "健康", "運動", "掃除", "買物", "server", "project", "meeting", "budget", "design"}; uint32_t x = 1; auto next = [&] { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; };
+    const fs::path vault = d / "many"; for (int i = 0; i < n; i++) { std::string s = "# 記録" + std::to_string(i) + "\n"; for (int k = 0; k < 40; k++) { for (int j = 0; j < 6; j++) s += std::string(parts[next() % 25]) + (j % 2 ? "の" : "は"); s += "番号" + std::to_string(next() % 100000) + "。\n"; } put(vault / std::to_string(i % 97) / fs_path("記録" + std::to_string(i) + ".md"), s); }
+    put(vault / "5" / fs_path("探し物.md"), "合鍵は青い缶の中にある。\n"); Secret me; random_bytes(me.b, 32); const double before = (double)rss_bytes(); double most = before, t = now_s(); Notes one(utf8(d / "home2"), me); one.choose(utf8(vault), "");
+    check(eventually([&] { most = std::max(most, (double)rss_bytes()); return one.fit("合鍵の缶").any > 0.9; }, 300), "a note among many"); Notes::Found f; eventually([&] { most = std::max(most, (double)rss_bytes()); f = one.search("合鍵はどこの缶？", {}); return f.read == n + 1; }, 300); const double built = now_s() - t;
+    t = now_s(); f = one.search("合鍵はどこの缶？", {}); const double found = now_s() - t; check(titles(f) == "探し物" && found < 1, "found", titles(f)); one.search("会議の予算と計画の報告", {"meeting budget project", "設計 試験 開発"}); most = std::max(most, (double)rss_bytes());
+    put(vault / "5" / fs_path("探し物.md"), "合鍵は赤い箱の中にある。\n"); t = now_s(); one.refresh(); f = one.search("合鍵はどこの箱？", {}); const double changed = now_s() - t; check(f.notes.size() == 1 && f.notes[0].excerpts[0].find("赤い箱") != std::string::npos, "one of them changed");
+    uint64_t disk = 0; for (auto& e : fs::directory_iterator(d / "home2" / ".notes-index")) disk += e.file_size(); std::printf("     %d notes: read in %.1f s, a search %.0f ms, after a change %.0f ms, %.0f MB of RAM more, %.0f MB on the disk\n", n + 1, built, found * 1e3, changed * 1e3, (most - before) / 1e6, double(disk) / 1e6);
+    check(most - before < 50e6, "within 50 MB of RAM");
+}
+
 int main() {
     const fs::path d = fs::temp_directory_path() / ("mk_notes_" + std::to_string((long long)(now_s() * 1e6))); fs::create_directories(d);
-    names(); saving(d / "saving"); list(d / "list");
+    names(); words(); saving(d / "saving"); list(d / "list"); reading(d / "reading"); many(d);
     std::error_code ec; fs::remove_all(d, ec); std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;
 }

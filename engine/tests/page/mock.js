@@ -1,11 +1,12 @@
 // A scripted engine for the page: node mock.js PAGE [PORT] prints the port it listens on. Words in the question choose what happens
-// (検索 or 首相, 失敗, エラー, 長文 = a long question, 長い = a long answer, 短く, 忘れ, 思い出); POST /test makes the network worse.
+// (検索 or 首相, 失敗, ノート = looks into the notes, エラー, 長文 = a long question, 長い = a long answer, 短く, 忘れ, 思い出); POST /test makes the network worse.
 // The conversations belong to who comes first with a secret; others have none. Codes: own, old, passed (each once).
 // Environment: SHARED = no secret of its own, UPDATE = a release with a newer one ("fails": which does not run), PACE = how many times faster, EMPTY = no conversations yet, NOSEARCH, THINKING = none|switch|levels.
 const http = require('http'), fs = require('fs'); let stop = false, n = 0; const [, , page, port] = process.argv; const FAST = +process.env.PACE || 1;
 const sleep = t => new Promise(r => setTimeout(r, t / FAST));
 const src = [{ n: 1, title: '内閣総理大臣 高市 早苗 | 首相官邸', url: 'https://www.kantei.go.jp/jp/105/meibo/daijin/takaichi_sanae.html' }, { n: 2, title: '<img src=x onerror=alert(1)> 歴代内閣総理大臣の一覧とその在任期間、内閣の構成についての詳しい解説', url: 'https://ja.wikipedia.org/wiki/x', date: '2026-02-18' }, { n: 3, title: 'BoJ raises its policy rate to around 1.5% by 7-2 vote', url: 'https://www.tokyobrief.com/a', date: '2026-12-20' }, { n: 4, title: 'https://daily-drops.com/articles/mt-fuji-climbing-fee-very-long-address', url: 'https://daily-drops.com/articles/x' }];
 const cited = '現在の首相は **高市早苗** さんです [1][2]。\n\n- 就任日: 2026年2月18日 [1, 2]\n- 第105代 [1]\n- 不明な番号 [9]、配列 `a[1]`、[リンク](https://example.com/)\n\n日本銀行は12月18日に政策金利を1.5%へ引き上げました [3]。\n';
+const noted = [{ n: 1, title: '歯医者の予約と、次に行くときに先生に聞いておきたいこと', url: 'obsidian://open?vault=%E7%A7%81%E3%81%AE%E3%83%8E%E3%83%BC%E3%83%88&file=%E5%81%A5%E5%BA%B7%2F%E6%AD%AF%E5%8C%BB%E8%80%85', date: '2026-12-20', note: '健康/歯医者.md' }, { n: 2, title: '2026-12-26', url: 'obsidian://open?vault=%E7%A7%81%E3%81%AE%E3%83%8E%E3%83%BC%E3%83%88&file=2026-12-26', date: '2026-12-26', note: '2026-12-26.md' }, { n: 5, title: 'bad', url: 'obsidian://advanced-uri?x', note: 'x.md' }];
 const longText = `# クイックソートの仕組みと実装
 
 クイックソートは、**基準の値(ピボット)**を1つ選び、それより小さい組と大きい組に分けることを繰り返して並べ替える方法です。平均の計算量は \`O(n log n)\` で、追加の記憶領域がほとんど要りません。
@@ -89,13 +90,14 @@ async function write(j) {
     if (/混雑/.test(text)) for (let i = 2; i >= 0; i--) { e({ type: 'search_waits', seconds: i }); await sleep(i ? 1000 : 400); }
     if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); a.searches.push(`政策金利 (${src[2].url})`); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
   }
+  if (m.options.notes && /ノート/.test(text)) { e({ type: 'search', notes: true, goal: '歯医者の予約の日', queries: ['歯医者 予約'] }); await sleep(900); a.searches = ['ノート: 歯医者の予約の日 (歯医者 予約)']; a.sources = noted; e({ type: 'sources', sources: noted }); if (!c.notes) { c.notes = 'read'; e({ type: 'guard' }); } await sleep(500); }
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
-  if (!stop) await say('text', text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
+  if (!stop) await say('text', text.includes('ノート') ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5]' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
-let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0;
+let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
 let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
 async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(2); if (process.env.UPDATE == 'fails') update = { ...update, step: 'offered', why: '新しい版(1.2.0)が動かなかったので、前の版に戻しました。会話と設定はそのままです。' }; else { version = '1.2.0'; update = { step: 'none', check: true, auto: update.auto }; } down = false; }
@@ -107,7 +109,7 @@ http.createServer(async (q, r) => {
   if (u == '/changes.json') return j([{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }, { version: '1.0.0', date: '2026-12-27', changes: ['最初の版です。<i>'] }]);
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
-  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats) }); }
+  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats), sent }); }
   if (u == '/api/status') looks++;
   if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
   const who = q.headers['x-secret'] || ''; if (!/^[0-9a-f]{64}$/.test(who)) return no(401, 'no secret with ' + u); if (!came.includes(who)) came.push(who);
@@ -125,18 +127,18 @@ http.createServer(async (q, r) => {
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
   if (u == '/api/update') { if (m.install) install(); if (m.check === false) update = { step: 'none', check: false }; if ('auto' in m) { update.auto = m.auto; if (m.auto) install(); } if (m.check) update = { step: 'none', check: true }; return j({}); }
   if (u.startsWith('/api/notes')) {  // of this PC only: Obsidian
-    if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/save') { if (m.title.includes('満杯')) return no(400, 'SSDに空きがありません'); const file = `${notes.folder}/${m.title}${notes.saved.length ? ' ' + (notes.saved.length + 1) : ''}`; notes.saved.push(m); return j({ file: file + '.md', url: `obsidian://open?vault=${encodeURIComponent(vault())}&file=${encodeURIComponent(file)}` }); }
+    if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/allow') { chats[m.chat].notes = 'allowed'; return j({}); } if (u == '/api/notes/save') { if (m.title.includes('満杯')) return no(400, 'SSDに空きがありません'); const file = `${notes.folder}/${m.title}${notes.saved.length ? ' ' + (notes.saved.length + 1) : ''}`; notes.saved.push(m); return j({ file: file + '.md', url: `obsidian://open?vault=${encodeURIComponent(vault())}&file=${encodeURIComponent(file)}` }); }
     if (m) { if (m.path.includes('ない')) return no(400, 'このフォルダが見つかりません: ' + m.path); Object.assign(notes, { path: m.path, folder: m.folder }); } return j({ vault: vault(), path: notes.path, folder: notes.folder, ...(m ? {} : { vaults, saved: notes.saved }) });
   }
   if (u == '/api/answer-now') return j({});
   if (u == '/api/find') return j(Object.values(chats).flatMap(c => { const at = c.messages.findIndex(x => x.text.includes(m.text)); if (at < 0) return []; const t = c.messages[at].text, i = t.indexOf(m.text), e = i + m.text.length; return [{ id: c.id, at, before: t.slice(Math.max(0, i - 10), i), hit: m.text, after: t.slice(e, e + 30) }]; }));
   const l = u.match(/^\/api\/chats\/([^/]*)\/live$/); if (l) { const x = find(l[1]); if (x) return x.follow(r); r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id: l[1] }); return r.end(); }
-  if (q.method == 'GET') { const c = chats[u.slice(11)]; return c ? j({ ...c, live: !!find(c.id) }) : no(404, 'no such conversation'); }
+  if (q.method == 'GET') { const c = chats[u.slice(11)]; if (c?.notes && at_.vault == null) return no(403, 'Obsidianのノートを読んだ会話は、modelkaizoを動かしているPCの画面でだけ開けます。'); return c ? j({ ...c, live: !!find(c.id) }) : no(404, 'no such conversation'); }
   if (q.method == 'DELETE') { const id = u.slice(11), x = find(id); if (x) { x.tell({ type: 'deleted' }, true); if (x == current) stop = true; else waiting.splice(waiting.indexOf(x), 1); } delete chats[id]; return j({}); }
   if (u == '/api/stop') { const x = find(m.chat); if (x && x == current) stop = true; else if (x) { waiting.splice(waiting.indexOf(x), 1); if (x.added) { chats[x.id].messages.pop(); if (!chats[x.id].messages.length) delete chats[x.id]; } x.tell({ type: 'withdrawn' }, true); } return j({}); }
   if (u.startsWith('/api/chats/')) { chats[u.slice(11)].title = m.title; return j({}); }
   if (u != '/api/send') return no(404, 'not scripted: ' + u);
-  posts++; for (const f of m.files || []) { delete files[f]; taken.push(f); } const id = m.chat || Date.now() + '-' + ++n; if (!chats[id]) { if (m.chat && !m.new) return no(400, 'no such conversation'); chats[id] = { id, title: m.text, updated: Date.now(), messages: [] }; }
+  posts++; sent.push(m.options); for (const f of m.files || []) { delete files[f]; taken.push(f); } const id = m.chat || Date.now() + '-' + ++n; if (!chats[id]) { if (m.chat && !m.new) return no(400, 'no such conversation'); chats[id] = { id, title: m.text, updated: Date.now(), messages: [] }; }
   const c = chats[id]; let at = c.messages.findLastIndex(x => x.role == 'user'), x;
   if (at >= 0 && m.key && c.messages[at].key == m.key) x = find(id); else {
     if (find(id)) return no(400, 'この会話では、まだ返事を作成中です'); if (m.again && m.text) c.messages.length = at; if (m.text) at = c.messages.push({ role: 'user', text: m.text }) - 1; c.messages[at].key = m.key; c.updated = Date.now();
