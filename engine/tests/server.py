@@ -217,7 +217,7 @@ def sides(pack, eyes, d):  # two people with pictures and files that are prepare
         def send(who, id, files=(), text='x', **o): t = time.time(); a = Answer(list(who.listen('/api/send', {'chat': id, 'new': True, 'text': text, 'files': list(files), 'options': {'temperature': 0, **o}}))); a.took = time.time() - t; return a
         check(s.get('/api/status')['images'], 'sides: the model can see'); send(b, new()); quick = send(b, new()).took; f = picture(s, large); whole = until(lambda: look(s, f)); f = picture(s, large); until(lambda: look(s, f), 0.1); was = look(s, f)
         got = [(b.ask(m, '/api/files/' + f), b.ask(m, '/api/files/5-5')) for m in ('GET', 'DELETE')]; got.append(tuple(b.ask('POST', '/api/early', {'chat': '1-90', 'files': [x], 'text': 'a'}) for x in (f, '5-5'))); check(all(x == y for x, y in got) and got[0][0][0] == 404, "sides: another's picture is answered like one that never was", got)
-        t = time.time(); c = b.get('/api/chats')[0]['id']; b.stop(); b.stop(c); b.ask('DELETE', '/api/chats/' + c); t = time.time() - t; now = look(s, f); check(was <= now < 1 and t < whole / 3 and not b.get('/api/chats'), 'sides: he stops nothing and need not wait for it', [was, now, t, whole])
+        t = time.time(); c = b.get('/api/chats')[0]['id']; b.stop(); b.stop(c); b.ask('DELETE', '/api/chats/' + c); t = time.time() - t; now = look(s, f); check(was <= now < 1 and t < whole / 3 and c not in [x['id'] for x in b.get('/api/chats')], 'sides: he stops nothing and need not wait for it', [was, now, t, whole])
         got = send(b, new()); check(got.text == ANSWER and got.took < quick + whole / 4, "sides: a question goes before another's picture", [got.took, quick, whole]); until(lambda: look(s, f)); id = new(); got = send(s, id, [f])
         there = os.listdir(os.path.join(owner(id), id, 'files')); check(got.text == ANSWER and got.took < quick + whole / 4 and sorted(there) == [f, f + '.seen'] and not [x for x in os.listdir(os.path.join(owner(id), '.files')) if x.startswith(f)], 'sides: what was seen goes along with the picture', [got.took, there])
         f = picture(s, large); until(lambda: look(s, f), 0.1); id = new(); e = s.listen('/api/send', {'chat': id, 'new': True, 'text': 'x', 'files': [f], 'options': {'temperature': 0}}); next(e); w = b.events(text='y'); next(w); s.stop(id); t = time.time(); check(list(e)[-1]['type'] == 'withdrawn' and Answer([{'type': 'chat', 'id': ''}, *w]).text == ANSWER and time.time() - t < quick + whole / 4, 'sides: taken back, it is no longer in the way of others', [time.time() - t, whole])
@@ -271,7 +271,10 @@ def memory(name, pack, d):  # what is written must not depend on what happened i
 def early(name, pack, d):  # files that are read before the question is there: nothing the model reads may change
     n = dict(temperature=0, max_tokens=24); text = ' '.join(f'{x}. Zeile {x * 7919 % 1000}' for x in range(70)); ids = iter(range(1, 99))
     with Server(program, pack, d, '--ctx', '8192') as s:
-        add = lambda t=text: json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': t})[1])['id']; inside = lambda id: sorted(os.listdir(os.path.join(home(d), id))) if os.path.exists(os.path.join(home(d), id)) else []
+        add = lambda t=text: json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': t})[1])['id']
+        def inside(id):  # it may be removed at any moment
+            try: return sorted(os.listdir(os.path.join(home(d), id)))
+            except FileNotFoundError: return []
         def read(id, files, typed='a', until=1, **o):
             t = time.time()
             while (r := json.loads(s.ask('POST', '/api/early', {'chat': id, 'files': files, 'text': typed, 'options': o})[1])['done']) < until:
