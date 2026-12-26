@@ -479,14 +479,15 @@ const carries=e=>e.dataTransfer?.types.includes("Files"),over=on=>document.body.
 addEventListener("dragover",e=>{if(carries(e)){e.preventDefault();e.dataTransfer.dropEffect="copy";over(true)}});addEventListener("dragleave",e=>{if(!e.relatedTarget)over(false)});addEventListener("drop",e=>{if(!carries(e))return;e.preventDefault();over(false);attach(e.dataTransfer.files)});
 $("text").addEventListener("paste",e=>{const f=[...e.clipboardData.files];if(f.length&&!e.clipboardData.types.includes("text/plain")){e.preventDefault();attach(f)}});
 $("text").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!touch.matches&&!e.isComposing&&e.keyCode!=229){e.preventDefault();if(!busy)$("foot").requestSubmit()}};
-$("foot").onsubmit=e=>{e.preventDefault();panel(false);if(busy)return halt();const t=$("text").value.trim(),f=attached;if(!t&&!f.length)return $("text").focus();if(coming()){then=true;return chips()}const again=!!kept;again?unwrite():fill({text:""});send(t,again,f)};
+let begun=false,soon=false;  // what is sent while the page still finds its conversation waits for that
+$("foot").onsubmit=e=>{e.preventDefault();panel(false);if(busy)return halt();const t=$("text").value.trim(),f=attached;if(!t&&!f.length)return $("text").focus();if(!begun){soon=true;return}if(coming()){then=true;return chips()}const again=!!kept;again?unwrite():fill({text:""});send(t,again,f)};
 document.addEventListener("keydown",e=>{if(e.key!="Escape"||e.isComposing||document.querySelector("dialog"))return;if(shut)shut(true);else if(!$("panel").hidden){panel(false);$("set").focus()}else if(document.body.classList.contains("nav"))nav(false);else if(kept&&!busy)unwrite();else if(e.target!=$("find"))halt()});
 
 hint();$("text").value=tab.get("draft")||"";grow();chips();try{kept=JSON.parse(tab.get("kept"))}catch{}redo();
 (async()=>{if(tab.get("note")){note(tab.get("note"));tab.set("note","")}if(store.get("secret")!=secret)note(unkept);
  const code=/^#code=(\w+)$/.exec(location.hash);if(code)await enter(code[1]);watch();let o;try{o=JSON.parse(tab.get("sending"))}catch{}await list();await openChat(o?.chat||(/^#[0-9a-z-]{1,40}$/.test(location.hash)?location.hash.slice(1):""),!!o);
  // A question that was on its way when the page was left
- if(o&&!busy&&!msgs.some(m=>m.key==o.key))put(o);else tab.set("sending","")})();
+ if(o&&!busy&&!msgs.some(m=>m.key==o.key))put(o);else tab.set("sending","");begun=true;if(soon&&!busy)$("foot").requestSubmit()})();
 </script>
 </body>
 </html>
