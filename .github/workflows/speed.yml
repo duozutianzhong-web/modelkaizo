@@ -39,6 +39,7 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          "VSINSTALLDIR=$vs" >> $env:GITHUB_ENV
       - uses: actions/download-artifact@v4
         with:
           name: linux
