@@ -221,7 +221,7 @@ void ChatEngine::begin(const std::vector<int>& known) {
     const auto hook = st_ ? st_->before_eviction : nullptr; const std::string p = open_id_.empty() ? "" : path(open_id_); std::error_code ec; st_.reset();
     for (int attempt = 0; attempt < 2; attempt++) try {
         if (attempt || !fs::exists(fs_path(f + "/state"))) {
-            for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (e.path().filename().string().rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * 30)) fs::remove_all(e.path(), ec);  // of older versions
+            for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (utf8(e.path().filename()).rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * 30)) fs::remove_all(e.path(), ec);  // of older versions
             fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory"); doing_.reading((int64_t)known.size());
             for (size_t i = 0; i < known.size();) { const int k = (int)std::min(known.size() - i, (size_t)m_.opt.max_batch); m_.forward(*s, &known[i], k, lg.data(), 0); i += k; }
             m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/new"); s.reset(); fs::rename(fs_path(f + "/new"), fs_path(f + "/state"));

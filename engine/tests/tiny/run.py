@@ -42,7 +42,8 @@ def chat(arch, pack, folder):
         drop('1-3', 'four', 100000); drop('1-4', 'five', 100000)
         for id in ('1-4', '1-3'): s.ask('DELETE', '/api/chats/' + id)
         drop('1-1', 'six', 20); return line(arch, 'chat', len(rest('1-1')) == 4 and not any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')), 'deleting while answering')
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+sys.stdout.reconfigure(errors='backslashreplace')
+with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True) as d:  # names in any language must work
     ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); models = list(known['models'].items())[part - 1::parts]; work = []
     for (arch, want), pack in zip(models, at_once([lambda a=a: attempt(a, 'packing', lambda: make(program, d, a, a)) for a, _ in models])):
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
