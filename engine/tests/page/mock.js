@@ -83,9 +83,10 @@ async function write(j) {
   if (text.includes('思い出')) { a.recalled = ['(前の会話) 旅行は京都に行きたいと話した。', '(前の会話) 予算は5万円。']; e({ type: 'recalled', texts: a.recalled }); }
   if (text.includes('長文')) for (let i = 1; i < 10 && !stop; i++) { e({ type: 'reading', done: i * 2048, total: 20480 }); await sleep(350); }
   if (text.includes('エラー')) { await sleep(400); return { type: 'error', message: 'SSDに空きがありません' }; }
-  if (!m.options.search || !/首相|検索|失敗/.test(text)) await sleep(500);
-  if (m.options.search && /首相|検索|失敗/.test(text)) {
+  if (!m.options.search || !/首相|検索|失敗|混雑/.test(text)) await sleep(500);
+  if (m.options.search && /首相|検索|失敗|混雑/.test(text)) {
     e({ type: 'search', goal: '2026年12月26日現在の日本の首相', queries: ['首相 2026', '内閣'] }); await sleep(900); a.searches = ['2026年12月26日現在の日本の首相 (首相 2026 / 内閣)'];
+    if (/混雑/.test(text)) for (let i = 2; i >= 0; i--) { e({ type: 'search_waits', seconds: i }); await sleep(i ? 1000 : 400); }
     if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
   }
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
