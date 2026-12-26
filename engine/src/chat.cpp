@@ -915,7 +915,9 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         if (const auto out = left_out(question, l); !out.empty()) { std::string s; for (auto& x : out) s += (s.empty() ? "" : ", ") + x; return once_more(kLeftOut + s + ". ", question); }
     const bool japanese = in_japanese(question), several = c.size() > 1 || named_here; const auto name = [&](const Call& x) { return !x.of.empty() ? x.of : !x.goal.empty() ? x.goal : x.name; }; const auto join = [&](std::string& to, const std::string& s) { to += (to.empty() ? "" : japanese ? "、" : ", ") + s; };
     std::string names, later, nothing; for (size_t i = 0; i < c.size(); i++) join(i < kAtOnce ? names : later, name(c[i])); if (c.size() > kAtOnce) c.resize(kAtOnce);
-    for (auto& x : missing) join(later, x);
+    // Once told, the model may know better: not all that a question lists is somebody to look up.
+    const auto told_of = [&](const std::string& x) { for (const Json& l : steps.a) { std::stringstream in(l.str("result")); for (std::string t; std::getline(in, t);) if ((t.find("まだ検索していない") != t.npos || t.find("have not been searched for yet") != t.npos) && t.find(x) != t.npos) return true; } return false; };
+    for (auto& x : missing) if (!told_of(x)) join(later, x);
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); std::vector<size_t> todo; const bool web = may.web; int number = may.numbered;
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, number_of(x)); });
@@ -963,7 +965,9 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         std::string about = (several ? "" : question.substr(0, 1500) + "\n") + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;  // the question names the others too
         // A page that was found before keeps its number.
         for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
-        const bool any = !got[i].found.empty(); std::string s = condense(m_.tok, got[i].found, about, most, number + 1, shown); if (s.empty() && !any) join(nothing, of);
+        const bool any = !got[i].found.empty(); // A page that was asked for by itself is read further, most of all if everything on it is wanted: up to half a minute.
+        const int room = pages[i].empty() ? most : std::max(most, std::min(share, (int)std::clamp(reading_ * (wants_all(question + "\n" + c[i].goal) ? 30 : 18), 1000.0, 3000.0)));
+        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, shown); if (s.empty() && !any) join(nothing, of);
         if (several) s = under_one(std::move(s), of);
         r += (!s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.") + end;
         for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }
@@ -1063,7 +1067,9 @@ Json ChatEngine::answer(Answer& a) {
     msgs.a.push_back(question);
     Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
     bool invents = false; int asked_before = 0; for (size_t i = msgs.a.size(); i-- > 0 && asked_before < 3;) if (msgs.a[i].str("role") == "user") { asked_before++; invents = invents || makes_up(msgs.a[i].str("text")); }  // also in "go on" after a story
-    if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = false;
+    if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = script_of_question(text) == Script::JAPANESE;
+    for (size_t i = msgs.a.size(); sp.home != Script::NONE && i-- > 0 && i + 12 > msgs.a.size();) if (msgs.a[i].str("role") == "user") for (const char* before : {"", " "})  // words that the user writes
+        for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
     bool hurried = old.find("hurried"), ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
@@ -1100,7 +1106,7 @@ Json ChatEngine::answer(Answer& a) {
     });
     cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
     int numbered = 0; if (&msgs != &all) for (const Json& m : all.a) if (const Json* l = m.find("sources")) for (const Json& x : l->a) numbered = std::max(numbered, number_of(x));
-    int rounds = 5, number = results(msgs, at) + begun; bool again = false; ChatFormat::Pieces begin;  // of a call that the model is made to write
+    int rounds = 5, number = results(msgs, at) + begun; bool again = false, listed_there = false; const std::vector<std::string> names = listed(text).names; ChatFormat::Pieces begin;  // of a call that the model is made to write
     // The model writes all of the goal: begun for it with the date, it often went on with what many people ask on a day, not with the question.
     auto first = [&](int n) { return tools ? fmt_.call("web_search", n, "goal", "") : ChatFormat::Pieces{{false, kAsk[in_japanese(text)]}}; };
     // What the notes are searched for is written by the model only if the question itself has no good words for it.
@@ -1235,7 +1241,12 @@ Json ChatEngine::answer(Answer& a) {
         if (begin.empty() && search && ((!round && asked_notes && needs_web) || turned) && sources.a.size() == had && guard != "read" && out) { begin = first(number + 1); rounds++; }  // now as if there were no notes
         if (!out && search && (needs_web || turned) && sources.a.size() == had && guard != "read") found += in_japanese(text) ? "\n\n(ユーザー自身のことの質問かもしれないので、ネットには何も送っていない。ノートに見つからなかったことを答えに書き、ネットで調べるにはこの返事の下の「ネットで調べる」を押すよう伝える)" : "\n\n(Nothing was sent to the web, because the question may be about the user's own things. Say that the notes hold nothing about it, and that the web is searched if the button \"ネットで調べる\" below this answer is pressed.)";
         if (guard == "read" && !before) { chat.set("notes", guard); emit(Json::object({{"type", "guard"}})); if (search) found += "\n\n(From now on the web cannot be searched in this conversation.)"; }
-        if (round == rounds - 1) found += "\n\nThis was the last search. Answer now.";
+        // Once all that the question lists were looked up, one more round for what was not found: every round has to be read.
+        if (names.size() > 1 && !listed_there) {
+            const std::string all = results_of(msgs, steps) + found; listed_there = std::all_of(names.begin(), names.end(), [&](const std::string& x) { return all.find("===== " + x + " =====") != all.npos; });
+            if (listed_there) rounds = std::min(rounds, round + 2);
+        }
+        if (round == rounds - 1) found += "\n\nThis was the last search. Answer now, and say what was not found.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         if (begin.empty() && web_too && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
