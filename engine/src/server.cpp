@@ -92,6 +92,8 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
         if (post && r.path == "/api/rules") { chat.set_rules(Json::parse(r.body).str("text")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/find") return reply(s, 200, "application/json", chat.search(Json::parse(r.body).str("text")).dump());
         if (post && r.path == "/api/files") return reply(s, 200, "application/json", chat.add_file(Json::parse(r.body)).dump());
+        if (post && r.path == "/api/early") return reply(s, 200, "application/json", chat.read_early(Json::parse(r.body)).dump());
+        if (r.method == "GET" && r.path.rfind("/api/files/", 0) == 0) return reply(s, 200, "application/json", chat.prepare_file(r.path.substr(11)).dump());
         if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(r.path.substr(11), Json::parse(r.body).str("title")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/answer-now") { chat.hurry(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }

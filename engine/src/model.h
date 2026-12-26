@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <functional>
@@ -25,6 +26,7 @@ struct Options {
     std::shared_ptr<const PackDir> hollow;  // instead of the path: see WeightStore
     bool draft = true;     // use the model's own look-ahead layer to guess tokens; never changes what is written
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
+    uint64_t besides = 0;  // so much of it stays free for what the program does besides the model
     int threads = 0;       // 0 = physical cores, or fewer while they are not worth it; see crew.h
     int io_threads = 8;    // reads at once where the system cannot do them without threads
     int max_batch = 2048;    // tokens whose experts are loaded together
@@ -89,6 +91,7 @@ public:
     Timing time;
     const Kernels& K;
     Options opt;
+    std::atomic<bool> halt{false};  // another thread needs the model: the pass under way ends before its next layer by throwing, and its state is of no use any more
 
 protected:
     explicit Model(const Options& o);
@@ -137,7 +140,7 @@ protected:
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);
     void meet(State& s) { if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
-    void enter(int layer) { const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
+    void enter(int layer) { if (halt) throw std::runtime_error("halted"); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
     QMat head_;
     std::vector<QInput> qin_;
