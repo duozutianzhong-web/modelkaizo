@@ -22,6 +22,9 @@ constexpr bool kOneWay = true;
 constexpr bool kOneWay = false;
 #endif
 
+// What people get to read when there is no room left to write.
+constexpr const char* kDiskFull = "ディスクの空きがなくなりました。いらないファイルを消してから、もう一度お試しください。";
+
 class File {
 public:
     File() = default;

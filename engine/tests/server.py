@@ -1,6 +1,6 @@
-# The server from outside: conversations, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
+# The server from outside: conversations, whose they are, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
 # server.py PROGRAM
-import http.client, os, re, socket, subprocess, sys, tempfile, threading, time
+import copy, http.client, os, re, socket, subprocess, sys, tempfile, threading, time
 from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks()
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
@@ -32,9 +32,9 @@ def requests(pack, d):
         check([x['id'] for x in s.get('/api/chats')] == [id], 'none of them has left anything')
         # Names of conversations are not paths.
         open(os.path.join(d, 'keep'), 'w').close(); got = [s.ask(m, '/api/chats/' + x)[0] for x in ('', '..', '../keep', '..%2Fkeep', '/etc/passwd', 'KEEP', 'a' * 41, '.need.json', '1-1') for m in ('GET',)] + [s.ask('DELETE', '/api/chats/' + x)[0] for x in ('', '..', '../keep', '.need.json')]
-        check(set(got) == {400} and os.path.exists(os.path.join(d, 'keep')), 'odd names of conversations', got); check([x['type'] for x in s.live('../keep')] == ['none'], 'nor is anything to be heard of them')
+        check(set(got) == {404} and os.path.exists(os.path.join(d, 'keep')), 'odd names of conversations', got); check([x['type'] for x in s.live('../keep')] == ['none'], 'nor is anything to be heard of them')
         for what, body in {'nothing': b'', 'half an object': b'{"text": "a', 'text behind it': b'{"text": "a"} x', 'a list': b'[1]', 'no text': b'{}', 'a number as text': b'{"text": 5}', 'a thousand lists': b'[' * 1000, 'wrong escape': b'{"text": "\\u12"}'}.items(): check(s.ask('POST', '/api/send', body)[0] == 400, 'broken: ' + what)
-        check(s.ask('POST', '/api/send', {'chat': '1-1', 'text': 'x'})[0] == s.ask('POST', '/api/send', {'chat': '../x', 'new': True, 'text': 'x'})[0] == s.ask('POST', '/api/send', {'again': True})[0] == 400 and len(s.get('/api/chats')) == 1, 'an unknown conversation cannot be continued, an empty one not be retried'); check([x['type'] for x in s.live(id)] == ['none'], 'nothing to listen to')
+        check(s.ask('POST', '/api/send', {'chat': '1-1', 'text': 'x'})[0] == s.ask('POST', '/api/send', {'chat': '../x', 'new': True, 'text': 'x'})[0] == 404 and s.ask('POST', '/api/send', {'again': True})[0] == 400 and len(s.get('/api/chats')) == 1, 'an unknown conversation cannot be continued, an empty one not be retried'); check([x['type'] for x in s.live(id)] == ['none'], 'nothing to listen to')
         def raw(data, close=True):  # what comes back until the server hangs up
             with socket.create_connection(('127.0.0.1', s.port), 10) as c:
                 try:
@@ -42,7 +42,7 @@ def requests(pack, d):
                     while b := c.recv(65536): r += b
                     return r
                 except ConnectionError: return b''
-        host = f'Host: {here_}\r\n'.encode()
+        host = f'Host: {here_}\r\nX-Secret: {s.me}\r\n'.encode()
         for what, data in {'nothing': b'', 'an empty line': b'\r\n\r\n', 'one word': b'GET\r\n' + host + b'\r\n', 'half a request': b'GET / HTTP/1.1\r\nHo', 'a body that is cut off': b'POST /api/send HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: 99\r\n\r\n{"text"',
             'a huge body': b'POST /api/send HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: 99999999999999\r\n\r\n{}', 'a negative length': b'POST /api/stop HTTP/1.1\r\n' + host + b'Content-Type: application/json\r\nContent-Length: -5\r\n\r\n{}', 'an endless head': b'GET / HTTP/1.1\r\n' + b'X: ' + b'x' * 300000}.items():
             r = raw(data, close=what != 'an endless head'); check(not r, 'broken: ' + what, r[:200])
@@ -60,7 +60,7 @@ def control(pack, d):
         t = s.say(text='x', effort='low', max_tokens=7); check(t.thought == 'tick ' * 7 and t.text == '' and t.done['stopped'] and t.done['tokens'] == 7, 'ends at the number of tokens allowed', t.events[-1])
         id, e = thinking(s); r = s.get('/api/status'); check(r['busy'] and r['answering'] == id and s.get('/api/chats/' + id)['live'], 'says that it is busy', r); check(s.ask('POST', '/api/send', {'chat': id, 'text': 'x'})[0] == 400, 'one answer at a time in a conversation')
         w = s.events(text='x'); other = next(w)['id']; got = next(w); check(got['type'] == 'waiting' and got['before'] == 1 and s.get('/api/status')['waiting'] == [other], 'another one waits', got)
-        u = s.events(text='y'); third = next(u)['id']; s.stop(third); check(list(u)[-1]['type'] == 'withdrawn' and s.ask('GET', '/api/chats/' + third)[0] == 400, 'a question that waits can be withdrawn')
+        u = s.events(text='y'); third = next(u)['id']; s.stop(third); check(list(u)[-1]['type'] == 'withdrawn' and s.ask('GET', '/api/chats/' + third)[0] == 404, 'a question that waits can be withdrawn')
         t = time.time(); s.stop(id); last = list(e)[-1]; check(last['type'] == 'done' and last['stopped'] and time.time() - t < 5, 'stops at once', last); got = Answer([{'type': 'chat', 'id': other}, *w]); check(got.text == ANSWER and not got.done['stopped'], 'then it is the turn of the other one', got.events[-1])
         m = s.get('/api/chats/' + id)['messages']; check(m[-1]['stopped'] and m[-1]['think'].startswith('tick tick') and m[-1]['tokens'] == last['tokens'], 'what was written before stopping is kept', [m, last]); check(s.say(id, 'weiter').text == ANSWER, 'goes on after stopping')
         s.stop(); s.stop(id); check(s.say(id, 'noch einmal').text == ANSWER, 'stopping while nothing is written does no harm')
@@ -69,7 +69,53 @@ def control(pack, d):
         id, e = thinking(s); check(s.ask('DELETE', '/api/chats/' + id)[0] == 200 and list(e)[-1]['type'] == 'deleted', 'a conversation can be deleted while an answer is written'); idle(s); check(not os.path.exists(os.path.join(home(d), id)), 'and its files are gone')
         a = s.say(text='x', key='k1'); n = len(s.get('/api/chats/' + a.id)['messages']); e = list(s.events(a.id, 'x', key='k1')); check([x['type'] for x in e] == ['none'] and len(s.get('/api/chats/' + a.id)['messages']) == n == 2, 'a question that arrives twice is asked once', e)
         id, e = thinking(s); s.end(); s.start(); m = s.get('/api/chats/' + id)['messages']; check([x['role'] for x in m] == ['user'] and s.say(id, 'noch da?').text == ANSWER, 'goes on after a crash in the middle of an answer', m)
-        n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 400 and not os.path.exists(os.path.join(home(d), id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
+        n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 404 and not os.path.exists(os.path.join(home(d), id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
+
+def owners(pack, d):  # people side by side: what is not theirs does not exist for them
+    old = {'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes Geheimnis'}, {'role': 'assistant', 'text': 'alte Antwort', 'tokens': 2, 'seconds': 1}]}
+    os.makedirs(os.path.join(d, '7-7')); json.dump(old, open(os.path.join(d, '7-7', 'chat.json'), 'w')); open(os.path.join(d, '.rules'), 'w').write('alte Regel')
+    with Server(program, pack, d, '--shared') as s:
+        b = copy.copy(s); b.me = secrets.token_hex(32); word = 'Quittenkompott'; used = {s.me, b.me}; folder = os.path.join(s.profile.name, 'modelkaizo')
+        calls = lambda id: [('GET', '/api/chats/' + id, None), ('GET', f'/api/chats/{id}/live', None), ('GET', f'/api/chats/{id}/files/1-1', None), ('POST', '/api/chats/' + id, {'title': 'x'}), ('POST', '/api/send', {'chat': id, 'text': 'x'}), ('POST', '/api/send', {'chat': id, 'again': True}),
+            ('POST', '/api/send', {'chat': id, 'more': True}), ('POST', '/api/stop', {'chat': id}), ('POST', '/api/answer-now', {'chat': id}), ('DELETE', '/api/chats/' + id, None)]
+        every = calls('1-1') + [(m, '/api/' + p, x) for m, p, x in (('GET', 'status', None), ('GET', 'load', None), ('GET', 'load/3', None), ('GET', 'chats', None), ('GET', 'rules', None), ('POST', 'rules', {'text': 'x'}), ('POST', 'find', {'text': 'a'}), ('POST', 'files', {'name': 'a', 'text': 'b'}), ('DELETE', 'files/1-1', None), ('POST', 'send', {'text': 'x'}), ('POST', 'code', {}), ('POST', 'enter', {'code': 'x'}), ('GET', 'nothing', None))]
+        for what, x in {'none': '', 'half of one': s.me[1:], 'one and a half': s.me + 'a', 'large letters': 'A' * 64, 'other letters': 'g' * 64, 'only zeros': '0' * 64}.items():
+            got = [s.ask(m, p, q, {'X-Secret': x}) for m, p, q in every]; check(all(c == 401 and json.loads(t).keys() == {'error'} and (not x or x.encode() not in t) for c, t in got), 'a secret that is none: ' + what, got)
+        c = http.client.HTTPConnection('127.0.0.1', s.port); c.request('GET', '/api/chats'); check(c.getresponse().status == 401, 'and none at all'); c.close(); check(not s.get('/api/chats'), 'nothing has come of it')
+
+        f = json.loads(s.ask('POST', '/api/files', {'name': word + '.txt', 'text': word})[1])['id']; send = lambda who, text, f: Answer(list(who.listen('/api/send', {'text': text, 'files': [f], 'options': {'temperature': 0}}))); own = send(s, word, f).id; s.ask('POST', '/api/rules', {'text': word}); waits = json.loads(s.ask('POST', '/api/files', {'name': 'b', 'text': word})[1])['id']
+        id, e = thinking(s); time.sleep(1.2); mine, his = s.get('/api/load')['model'], b.get('/api/load'); r = b.get('/api/status')
+        check(mine['doing'] == 'writing' and mine['reply'] > 1 and s.get('/api/status')['answering'] == id, 'who asked sees how it goes', mine); check(r['busy'] and not r['answering'] and not r['waiting'] and r['shared'] and not r['own'], 'others see that it is busy', r)
+        check(his['model']['doing'] == 'busy' and not {'seconds', 'done', 'total', 'reply', 'speed', 'read_bytes', 'wait_ms', 'held', 'all'} & set(his['model']) and set(his['history']['doing']) <= {0, 4} and 'speed' not in his['history'], 'and no more on the page about the load', his)
+        for x in (own, id): got = [(b.ask(*q), b.ask(*r)) for q, r in zip(calls(x), calls('5-5'))]; check(all(p == q or (p[0] == q[0] == 200 and p[1].replace(x.encode(), b'5-5') == q[1]) for p, q in got), "another's conversation is answered like one that never was", got)
+        check([b.ask(*q)[0] for q in calls(own)][0] == 404, 'which is not found'); b.stop(); got = b.ask('POST', '/api/send', {'text': 'x', 'files': [waits]}); check(got == b.ask('POST', '/api/send', {'text': 'x', 'files': ['5-5']}) and got[0] == 400, "nor can another's file be sent", got); b.ask('DELETE', '/api/files/' + waits)
+        check(not b.get('/api/chats') and not json.loads(b.ask('POST', '/api/find', {'text': word})[1]) and b.get('/api/rules')['text'] == '', 'he has nothing and finds nothing'); check(s.get('/api/status')['answering'] == id, 'and has stopped nothing')
+        w = b.events(own, 'mein eigenes', new=True); check(next(w)['id'] == own and s.get('/api/status')['waiting'] == [] and b.get('/api/status')['waiting'] == [own], 'the same name twice, and who waits is not told'); s.stop(id); list(e); list(w)
+        got = [[m['text'] for m in b.get('/api/chats/' + own)['messages']], s.get('/api/chats/' + own)['messages'][0]['text'], len(s.get('/api/chats')), s.ask('GET', f'/api/chats/{own}/files/{f}')[1].decode()]; check(got == [['mein eigenes', ANSWER], word, 2, word], 'everybody has his own', got); check(send(s, 'x', waits).text == ANSWER, 'his file is still there')
+        b.ask('DELETE', '/api/chats/' + own); check(s.ask('GET', '/api/chats/' + own)[0] == 200, 'deleting takes away only what is his')
+
+        enter = lambda who, code, **head: (lambda r: (r[0], json.loads(r[1])))(who.ask('POST', '/api/enter', {'code': code}, head)); made = lambda: json.loads(s.ask('POST', '/api/code', {})[1])['code']; passed = made(); got = [enter(b, passed + 'x'), enter(b, ''), enter(b, passed, **{'X-Relay': '1'}), enter(b, passed)]
+        check([x[0] for x in got] == [403, 403, 200, 403] and got[2][1] == {'secret': s.me, 'own': False}, 'a code for another device, once', got); check(all(word not in str(x) and s.me not in str(x) for x in got if x[0] != 200), 'a wrong one tells nothing')
+        def command(*a): r = subprocess.run([program, 'code', *a], capture_output=True, encoding='utf-8', env=s.env, timeout=60); return re.search(r'(\S+)/#code=(\w+)', r.stdout)
+        check('altes' not in str([s.get('/api/chats'), b.get('/api/chats')]) and s.ask('GET', '/api/chats/7-7')[0] == 404 and os.path.exists(os.path.join(d, '7-7')), 'conversations from before belong to nobody')
+        late = command(); name = os.path.join(folder, next(x for x in os.listdir(folder) if x.startswith('code-'))); kind, until = open(name).read().split(); check(3500 < int(until) - time.time() <= 3600, 'a code of the owner lasts an hour'); open(name, 'w').write(f'{kind} {int(time.time()) - 1}\n'); check(enter(b, late[2])[0] == 403 and not os.path.exists(name), 'and then no longer')
+        spoilt = command(); check([enter(b, 'x')[0] for _ in range(10)] == [403] * 10 and enter(b, spoilt[2])[0] == 403, 'nor after many wrong ones'); link = command('https://some.example/'); check(link[1] == 'https://some.example', 'the link is for the address it is asked for', link)
+        got = [enter(b, link[2], **{'X-Relay': '1'}), enter(s, link[2])]; check(got[0] == (200, {'adopted': 1, 'left': 0}) and got[1][0] == 403, 'the conversations from before go to who has the code, once', got)
+        check(b.get('/api/chats/7-7')['messages'][0]['text'] == 'altes Geheimnis' and b.get('/api/rules')['text'] == 'alte Regel' and s.ask('GET', '/api/chats/7-7')[0] == 404 and b.say('7-7', 'weiter').text == ANSWER, 'they are his, and go on')
+        home_code = subprocess.run([program, 'code'], capture_output=True, encoding='utf-8', env={**s.env, **at_home(os.path.join(d, 'elsewhere'))}, timeout=60).stdout.split('=')[-1].strip(); check(enter(b, home_code)[0] == 403, 'who has another profile cannot make one'); nowhere(s, d, used, 'shared'); check(not os.path.exists(os.path.join(folder, 'secret')) and '#code=' not in s.words(), 'a shared one has no secret of its own')
+
+    alone = os.path.join(d, 'alone'); os.makedirs(os.path.join(alone, '7-7')); json.dump(old, open(os.path.join(alone, '7-7', 'chat.json'), 'w'))
+    with Server(program, pack, alone) as s:
+        found = re.findall(r'#code=(\w+)', s.words()); enter = lambda code, **head: s.ask('POST', '/api/enter', {'code': code}, head); check(len(found) == 1, 'alone, it prints a link', s.words())
+        got = [enter(found[0], **{h: '1'})[0] for h in ('X-Relay', 'X-Forwarded-For', 'Forwarded', 'Via', 'CF-Connecting-IP')]; check(got == [403] * 5, 'the secret of this PC never goes outside', got)
+        code, text = enter(found[0]); me = json.loads(text); check(code == 200 and me['own'] and enter(found[0])[0] == 403, 'here it is given once', text); stranger = s.get('/api/status'); check(not stranger['own'] and not stranger['shared'] and s.ask('GET', '/api/chats/7-7')[0] == 404, 'who opens the page by hand is somebody else')
+        s.me = me['secret']; check(s.get('/api/status')['own'] and s.get('/api/chats/7-7')['title'] == 'von frueher', 'and the conversations from before are his whose PC it is'); s.say(text='x'); check(s.get('/api/load')['model']['reply'] > 0, 'he sees all of the load')
+        s.end(); s.start(); again = re.findall(r'#code=(\w+)', s.words())[-1]; check(json.loads(enter(again)[1]).get('secret') == me['secret'], 'the same after a new start'); kept = os.path.join(s.profile.name, 'modelkaizo', 'secret')
+        if os.name != 'nt': check(os.stat(kept).st_mode & 0o77 == 0, 'only he can read it')
+        nowhere(s, alone, {me['secret']}, 'alone', {kept} if os.name != 'nt' else set())
+def nowhere(s, d, used, what, but=()):  # in no file and nothing that was said
+    s.end(); looks = [x for u in used for x in (u.encode(), u.upper().encode(), bytes.fromhex(u))]; files = [os.path.join(r, f) for top in (d, s.profile.name) for r, _, l in os.walk(top) for f in l]; got = [f for f in files if f not in but and any(x in open(f, 'rb').read() for x in looks)]
+    check(len(files) > 3 and not got and not any(u in s.words().lower() for u in used), what + ': no secret is written anywhere', got)
 
 def memory(name, pack, d):  # what is written must not depend on what happened in between
     n = {'max_tokens': 24}; q = ['Erzähl etwas.', 'Und dann?', '続きをお願いします。', 'Why?']
@@ -93,5 +139,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('owners', owners, talks, sub('d')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
 sys.exit(check.bad != 0)

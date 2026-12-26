@@ -40,7 +40,6 @@ a.back{color:var(--ink);text-decoration:none;border:1px solid var(--line);border
 svg text{fill:var(--soft);font-size:12px;font-variant-numeric:tabular-nums}.grid{stroke:var(--line);stroke-width:1}.ref{stroke:var(--soft);stroke-width:1.5;stroke-dasharray:6 4}
 .wash{fill:var(--own);opacity:.1}.l1{stroke:var(--own)}.l2{stroke:var(--other)}.l1,.l2{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.end{fill:var(--own);stroke:var(--field);stroke-width:2}.end.o{fill:var(--other)}.cross{stroke:var(--soft);stroke-width:1}.bar{fill:var(--own)}
 .tip{position:absolute;top:0;pointer-events:none;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:13px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px #0002;z-index:1}.tip b{margin-right:6px}.tip .keys{font-size:13px;display:block}.tip .keys span{display:flex}
-#strip svg{height:78px}
 #cores{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
 #cores.many{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}
 .core{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}.core div:first-child{display:flex;justify-content:space-between;align-items:baseline}.core b{font-weight:600;font-size:15px;font-variant-numeric:tabular-nums}.core .meter{height:8px;margin:4px 0 3px}.core .meter i{background:var(--other)}
@@ -84,7 +83,7 @@ function card(id,label){const c=$(id);if(c.v)return c;const top=el("div","top"),
 function keys(box,list){while(box.children.length>list.length)box.lastChild.remove();list.forEach(([cls,text],i)=>{let s=box.children[i];if(!s){s=el("span");s.append(el("i"),el("span"));box.append(s)}s.firstChild.className=cls;put(s.lastChild,text)})}
 function say(p,level,text){p.className="say "+level;const tag=level=="crit"?"警告":level=="warn"?"注意":"";p.replaceChildren(...(tag?[el("b","",tag)]:[]),text)}
 function meter(m,parts,name){parts.forEach((p,i)=>{m.children[i].style.width=Math.max(0,Math.min(100,p))+"%";m.children[i].hidden=!(p>.4)});m.setAttribute("role","img");m.setAttribute("aria-label",name)}
-function cards(){const{cpu,ram,disk,model}=D,work=model.doing=="reading"||model.doing=="writing";
+function cards(){const{cpu,ram,disk,model}=D,work=/^(reading|writing|busy)$/.test(model.doing);
  {const c=card("cpu","CPU"),used=cpu.used,own=Math.min(cpu.own??0,used??100);c.hidden=!has(used);if(has(used)){const other=Math.max(0,Math.round(used)-Math.round(own));put(c.b,String(Math.round(used)));put(c.u,"%");meter(c.m,[own,other],`CPU ${pc(used)}`);keys(c.k,[["",`このプログラム ${pc(own)}`],["o",`ほか ${pc(other)}`]]);
   const o=Math.max(0,(lately("cpu")??used)-(lately("own_cpu")??own));o>25?say(c.s,"warn",work?"ほかのプログラムもCPUを使っています。返答が遅くなります。":"ほかのプログラムがCPUを使っています。いま質問すると遅くなります。"):say(c.s,"",work?"正常です。返答の間は100%近くまで使います。":used<30?"余裕があります。":"待機中です。")}}
  {const c=card("ram","メモリ"),total=ram.limit??ram.total,used=has(ram.limit)?ram.limit_used:ram.used;c.hidden=!has(total)||!has(used);if(!c.hidden){const own=Math.min(ram.own??0,used),free=Math.min(total-used,ram.free??1/0);put(c.b,(used/1e9).toFixed(1));put(c.u,` / ${gb(total)}`);meter(c.m,[own/total*100,(used-own)/total*100],`メモリ ${gb(used)} / ${gb(total)}`);
@@ -92,8 +91,8 @@ function cards(){const{cpu,ram,disk,model}=D,work=model.doing=="reading"||model.
   r<.04||free<4e8?say(c.s,"crit","残りがわずかです。ほかのプログラムを閉じてください。"):r<.1?say(c.s,"warn","残りが少なめです。"):say(c.s,"",(has(ram.budget)?`正常です。このプログラムの上限は約${gb(ram.budget)}で、`:"正常です。")+"会話が長くなっても増えません。")}}
  {const c=card("disk","SSD");c.hidden=!has(disk.own)&&!has(disk.free);if(!c.hidden){const full=has(disk.total)&&has(disk.free);c.v.hidden=c.m.hidden=!full;if(full){const u=(1-disk.free/disk.total)*100;put(c.b,String(Math.round(u)));put(c.u,"%使用");meter(c.m,[0,u],`SSDの容量 ${pc(u)}を使用`)}keys(c.k,[...(full?[["n",`空き ${gb(disk.free)}`]]:[]),...(has(disk.own)?[["n",`読み込み ${num(disk.own/1e6)}MB/秒`]]:[])]);
   disk.free<2e9?say(c.s,"crit","空き容量がほとんどありません。会話を保存できなくなります。"):disk.free<1e10?say(c.s,"warn","空き容量が少なめです。会話の保存にも使います。"):say(c.s,"",(disk.own??0)>5e6?"正常です。メモリに入らない部分を読みながら動きます。":"正常です。いまはほとんど読んでいません。")}}}
-function state(){const m=D.model,k=m.doing,w=$("what");w.className=k=="idle"?"":"on";put(w.lastChild,{idle:"待機中",reading:"読んでいます",writing:"書いています",searching:"ネットで調べています"}[k]||"");
- const t=m.seconds>=2?`(${long(m.seconds)})`:"";put($("why"),k=="idle"?"質問を待っています。":k=="reading"?(m.total>1?`質問や資料 ${num(m.total)}トークンを読んでいます${t}。`:"準備しています。"):k=="writing"?`返答の${num(m.reply||1)}トークン目です${t}。`:`検索サービスの返事を待っています${t}。`);
+function state(){const m=D.model,k=m.doing,w=$("what");w.className=k=="idle"?"":"on";put(w.lastChild,{idle:"待機中",reading:"読んでいます",writing:"書いています",searching:"ネットで調べています",busy:"使用中"}[k]||"");
+ const t=m.seconds>=2?`(${long(m.seconds)})`:"";put($("why"),k=="idle"?"質問を待っています。":k=="busy"?"順番が来たら答えます。":k=="reading"?(m.total>1?`質問や資料 ${num(m.total)}トークンを読んでいます${t}。`:"準備しています。"):k=="writing"?`返答の${num(m.reply||1)}トークン目です${t}。`:`検索サービスの返事を待っています${t}。`);
  const s=$("speed");s.hidden=!has(m.speed);if(has(m.speed)){put(s.children[0],k=="writing"?"いまの返答の速さ":"前回の返答の速さ");put(s.children[1],m.speed.toFixed(1))}}
 
 // ---- Curves. All share the time axis and the line under the pointer.
@@ -111,12 +110,12 @@ plot({title:"CPUの使用率",show:pc,axis:v=>v+"%",max:()=>100,a:{name:"この�
 plot({title:"メモリの使用量",show:v=>v.toFixed(1)+"GB",axis:v=>+v.toFixed(1)+"GB",max:()=>(D.ram.limit||D.ram.total||8e9)/1e9,a:{name:"このプログラム",get:line("own_ram",v=>v/1e3)},b:{name:"全体",get:line("ram",v=>v/1e3)},ref:()=>has(D.ram.budget)?[D.ram.budget/1e9,"上限"]:null});
 plot({title:"SSDから読んだ量",show:v=>num(v)+"MB/秒",axis:v=>num(v),a:{name:"このプログラム",get:line("read")},least:100});
 plot({title:"返答を書く速さ(トークン/秒、3秒平均)",show:v=>v.toFixed(1),axis:v=>+v.toFixed(1)+"",a:{name:"書く速さ",get:i=>smooth("speed",i)},least:10});
-const strip={title:"していたこと",strip:[["読む",1],["書く",2],["調べる",3]]};plot(strip);strip.f.id="strip";strip.f.style.gridColumn="1/-1";
-function draw(){const n=rows.length,Z=span();if(!n)return;for(const o of plots){const W=o.box.clientWidth,H=o.strip?78:150;if(!W)continue;const g=[],x=i=>L+(W-L-R)*(1-(n-1-i)*(D.every||1)/Z),far=i=>(n-1-i)*(D.every||1);
+const strip={title:"していたこと",strip:[["読む",1],["書く",2],["調べる",3]],more:["使用中",4]};plot(strip);strip.f.id="strip";strip.f.style.gridColumn="1/-1";
+function draw(){const n=rows.length,Z=span();if(!n)return;for(const o of plots){const strips=o.strip&&[...o.strip,...(rows.some(r=>r.doing==4)?[o.more]:[])],W=o.box.clientWidth,H=o.strip?24+18*strips.length:150;if(!W)continue;if(strips)o.svg.style.height=H+"px";const g=[],x=i=>L+(W-L-R)*(1-(n-1-i)*(D.every||1)/Z),far=i=>(n-1-i)*(D.every||1);
  for(const m of[Z,Z/2,0])g.push(sv("text",{x:L+(W-L-R)*(1-m/Z),y:H-4,"text-anchor":m==Z?"start":m?"middle":"end"},m?(m%60?`${Math.floor(m/60)}分半`:`${m/60}分`)+"前":"いま"));
  let tips=[];
- if(o.strip){const h=14;o.strip.forEach(([name,k],r)=>{const y=2+r*18;g.push(sv("text",{x:0,y:y+11},name),sv("line",{x1:L,x2:W-R,y1:y+h,y2:y+h,class:"grid"}));for(let i=0;i<n;i++)if(rows[i].doing==k){const a=i;while(i+1<n&&rows[i+1].doing==k)i++;const x0=x(a-1),x1=x(i);g.push(sv("rect",{x:Math.max(L,x0),y:y+1,width:Math.max(1.5,x1-Math.max(L,x0)),height:h-2,class:"bar",rx:2}))}});
-  if(over)tips=[["",{0:"待機",1:"読む",2:"書く",3:"調べる"}[rows[over.i].doing],""]]}
+ if(o.strip){const h=14;strips.forEach(([name,k],r)=>{const y=2+r*18;g.push(sv("text",{x:0,y:y+11},name),sv("line",{x1:L,x2:W-R,y1:y+h,y2:y+h,class:"grid"}));for(let i=0;i<n;i++)if(rows[i].doing==k){const a=i;while(i+1<n&&rows[i+1].doing==k)i++;const x0=x(a-1),x1=x(i);g.push(sv("rect",{x:Math.max(L,x0),y:y+1,width:Math.max(1.5,x1-Math.max(L,x0)),height:h-2,class:"bar",rx:2}))}});
+  if(over)tips=[["",{0:"待機",1:"読む",2:"書く",3:"調べる",4:"使用中"}[rows[over.i].doing],""]]}
  else{const P=[o.b&&{...o.b,c:"l2",e:"end o"},{...o.a,c:"l1",e:"end"}].filter(Boolean);let top=o.least||0;if(o.max)top=o.max();else{for(let i=0;i<n;i++)top=Math.max(top,o.a.get(i)??0);top=nice(top)}
   const y=v=>T+(H-T-B)*(1-Math.min(v,top)/top);for(const v of[0,top/2,top]){g.push(sv("line",{x1:L,x2:W-R,y1:y(v),y2:y(v),class:"grid"}),sv("text",{x:L-6,y:y(v)+4,"text-anchor":"end"},o.axis(v)))}
   const ref=o.ref?.();if(ref)g.push(sv("line",{x1:L,x2:W-R,y1:y(ref[0]),y2:y(ref[0]),class:"ref"}));
@@ -141,11 +140,13 @@ function table(){const t=$("table");if(!t.closest("details").open)return;const p
 function show(){$("first").hidden=true;$("all").hidden=false;$("all").className="";state();cards();draw();cores();details();table()}
 
 // ---- Fetching: one request at a time, only what is new, nothing while the page is hidden. Through the relay every request costs, so less often.
+// Of what the model does, people see only what concerns their own answers.
+const secret=()=>{let s;try{s=localStorage.getItem("secret")}catch{}return/^[0-9a-f]{64}$/.test(s||"")?s:[...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,"0")).join("")};
 const near=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);let timer=0,asking=false,fails=0,last=null,touched=Date.now();
 for(const e of["pointermove","keydown","scroll","touchstart"])addEventListener(e,()=>{touched=Date.now()},{passive:true});
 const wait=()=>fails?Math.min(15000,1500*2**(fails-1)):near?1000:Date.now()-touched>300000?10000:3000;
 async function ask(){clearTimeout(timer);if(asking||document.hidden)return;asking=true;try{
-  const r=await fetch("/api/load"+(next?"/"+next:""),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw 0;const d=await r.json();if(!take(d)){next=0;asking=false;return ask()}
+  const r=await fetch("/api/load"+(next?"/"+next:""),{headers:{"X-Secret":secret()},signal:AbortSignal.timeout(15000)});if(!r.ok)throw 0;const d=await r.json();if(!take(d)){next=0;asking=false;return ask()}
   fails=0;last=new Date;$("lost").hidden=true;show()
  }catch(e){if(++fails>1||!last){$("lost").textContent=`つながりません。${last?`下の表示は${last.toLocaleTimeString("ja-JP")}のものです。`:""}自動でつなぎ直します。`;$("lost").hidden=false;$("first").hidden=true;$("all").className="old"}}
  asking=false;if(!document.hidden)timer=setTimeout(ask,wait())}

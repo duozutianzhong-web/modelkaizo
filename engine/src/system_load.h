@@ -52,8 +52,10 @@ public:
     // facts: goes into every answer as "model". budget: bytes of RAM the program may use.
     Monitor(const Activity& a, Json facts, double budget, const std::string& folder, double every = 1);
     ~Monitor();
-    // The latest measurement and the history from the measurement `from` on.
-    Json json(int64_t from = 0) const;
+    // The latest measurement and the history from the measurement `from` on. What the model does is told in full to the owner of the PC, about
+    // his own answer to the person it is written for, and to others only as "busy".
+    enum Who { Owner, Asker, Stranger };
+    Json json(int64_t from = 0, Who who = Owner) const;
 
 private:
     struct Point { float cpu, own_cpu, ram, own_ram, read, speed; int what; };

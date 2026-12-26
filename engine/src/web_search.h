@@ -46,5 +46,11 @@ bool one_word(const std::string& s);
 // Whether search words repeat what the user wrote, both as letters() gives them: all of it, or a piece as long as a sentence.
 // Shorter pieces may be in both: they are what is searched for.
 bool copied(const std::string& words, const std::string& written);
+// Whether a text holds what must not leave this computer, whoever wrote it: an e-mail address, a house number with its street or
+// place, or seven digits and more in a row as in a telephone number. Dates and years are none of these.
+bool personal(const std::string& words);
+// Search words made of what the model wrote as its goal: the words that only `goal` has, then the names and nouns of the question.
+// Empty if the goal has none of its own: the user's words alone are never sent, in no order.
+std::string reworded(const std::string& question, const std::string& goal);
 
 }  // namespace mk
