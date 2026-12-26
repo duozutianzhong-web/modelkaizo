@@ -102,6 +102,7 @@ http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
   if (u == '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return r.end(fs.readFileSync(page)); }
   if (/^\/(monitor|documents\.js|tunnel\.js)$/.test(u)) { r.writeHead(200, { 'content-type': u == '/monitor' ? 'text/html; charset=utf-8' : 'text/javascript' }); return r.end(fs.readFileSync(require('path').join(page, '..', u == '/monitor' ? 'monitor.html' : u))); }
+  if (u == '/changes.json') return j([{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }, { version: '1.0.0', date: '2026-12-27', changes: ['最初の版です。<i>'] }]);
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
   if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats) }); }

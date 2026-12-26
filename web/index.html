@@ -121,8 +121,8 @@ textarea::placeholder{color:var(--soft);opacity:1}
 .slide{display:flex;align-items:center;gap:14px;margin-top:4px}.slide input{flex:1;max-width:320px;min-width:0;height:32px;accent-color:var(--key)}
 /* New versions of the program */
 #update{padding:12px 24px 14px;border-bottom:1px solid var(--line);background:var(--mine);font-size:14px;line-height:1.7}#update>div{max-width:736px;margin:0 auto}#update h2{font-size:15px;margin:0}#update p{margin:0}
-#update .row{margin:8px 0 0}#update .row button,#updating .row button{font-size:14px}#update .yes{background:var(--key);color:var(--key-ink);border-color:var(--key);font-weight:700}#update .gauge{width:min(100%,320px);margin:8px 0 4px}#updating .row{margin:8px 0 0}
-.changes{max-height:26dvh;overflow:auto;margin:4px 0 0}.changes h3,#panel .changes h3{font-size:14px;margin:8px 0 0}.changes ul{margin:0;padding-left:1.4em}.changes li{margin:2px 0}
+#update .row{margin:8px 0 0}#update .row button,#updating .row button{font-size:14px}#update .yes{background:var(--key);color:var(--key-ink);border-color:var(--key);font-weight:700}#update .gauge{width:min(100%,320px);margin:8px 0 4px}#updating .row{margin:8px 0 0}#news{margin:14px 0 0}#news summary{font-size:15px;font-weight:700}#news p{margin:4px 0 0}
+.changes{max-height:26dvh;overflow:auto;font-size:14px;line-height:1.7;margin:4px 0 0}.changes h3,#panel .changes h3{font-size:14px;margin:8px 0 0}.changes ul{margin:0;padding-left:1.4em}.changes li{margin:2px 0}
 
 @media(max-width:760px){
  body{grid-template-columns:minmax(0,1fr)}
@@ -177,6 +177,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="updating" hidden><h3>更新</h3><p id="updatesay"></p><div class="row" hidden><button type="button" id="updateshow">内容を見て更新する</button></div>
         <h3><label class="switch"><input id="updatecheck" type="checkbox" role="switch" aria-describedby="updatewhy">新しい版を確かめる</label></h3>
         <p id="updatewhy">起動したときと1日に1回、配布元(GitHub)に新しい版があるかを聞きます。会話やこのPCのことは送りません。</p></div>
+      <details id="news"><summary>更新内容</summary></details>
     </div></div>
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
     <div id="hint"></div>
@@ -384,22 +385,28 @@ async function watch(){clearTimeout(timer);const mine=turn,was=busy;let next=400
  }catch{machine({lost:true});if(updates())next=1000}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
 
 // --- New versions of the program: the server finds and installs them and says with its state how far it is. The page is loaded again when a new
-// one answers. mine: the version this page came from; changing: until then.
-let mine="",changing=false,drawn="",offer={};const update=q=>post("/api/update",q).then(async r=>{if(!r.ok)note(await problem(r));watch()},()=>note("つながりません。少し待ってからもう一度お試しください。")),
- versions=l=>{const d=el("div","changes");d.tabIndex=0;d.setAttribute("role","group");d.setAttribute("aria-label","変わったこと");for(const v of l){const u=el("ul");for(const c of v.changes||[])u.append(el("li","",c));if(l.length>1||v.head)d.append(el("h3","",v.version+(v.date?`(${v.date.replace(/^(\d+)-0?(\d+)-0?(\d+)$/,"$1年$2月$3日")})`:"")));if(u.firstChild)d.append(u)}return d};
+// one answers. mine: the version this page came from; changing: until then; wished: here;
+// fresh: what has changed since this browser was last here, to be shown once. All of it, from web/changes.json, is in the settings.
+let mine="",changing=false,wished=false,drawn="",offer={},fresh=null;const update=q=>post("/api/update",q).then(async r=>{if(!r.ok)note(await problem(r));watch()},()=>note("つながりません。少し待ってからもう一度お試しください。")),
+ newer=(a,b)=>a.localeCompare(b,"en",{numeric:true})>0,allchanges=()=>fetch("/changes.json").then(r=>{if(!r.ok)throw 0;return r.json()}),
+ versions=l=>{const d=el("div","changes");d.tabIndex=0;d.setAttribute("role","group");d.setAttribute("aria-label","変わったこと");for(const v of l){const u=el("ul");for(const c of v.changes||[])u.append(el("li","",c));if(l.length>1||v.head)d.append(el("h3","",v.version+`(${v.date?.replace(/^(\d+)-0?(\d+)-0?(\d+)$/,"$1年$2月$3日")||"準備中"})`));if(u.firstChild)d.append(u)}return d};
 function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&changing;if(!u)return false;if(s){mine||=s.version;offer=u;
-  if(s.version!=mine&&!busy&&!opening&&(changing||document.hidden||document.activeElement!=$("text")||!$("text").value)){location.reload();return true}
-  changing=/^(loading|waiting)$/.test(u.step);$("updating").hidden=false;$("updatecheck").checked=u.check;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
- const now=JSON.stringify([u.step,u.version,u.done,u.why,lost]);if(now==drawn)return changing;drawn=now;
- const put=(...x)=>{const d=el("div");d.append(...x);b.replaceChildren(d);b.hidden=false},row=(...x)=>{const r=el("div","row");r.append(...x);return r},aside=(x,v)=>button(x,()=>{store.set("aside",v);b.hidden=true;$("text").focus()}),go=x=>button(x,()=>{changing=true;update({install:true})},"yes"),seen=store.get("aside"),p=x=>el("p","",x);
+  if(s.version!=mine&&!busy&&!opening&&(wished||document.hidden||!$("text").value&&!attached.length)){location.reload();return true}
+  changing=/^(loading|waiting)$/.test(u.step);if(!changing)wished=false;
+  const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
+  $("updating").hidden=false;$("updatecheck").checked=u.check;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
+ const now=JSON.stringify([u.step,u.version,u.done,u.why,lost,!!fresh]);if(now==drawn)return changing;drawn=now;
+ const put=(...x)=>{const d=el("div");d.append(...x);b.replaceChildren(d);b.hidden=false},row=(...x)=>{const r=el("div","row");r.append(...x);return r},aside=(x,v)=>button(x,()=>{store.set("aside",v);b.hidden=true;$("text").focus()}),go=x=>button(x,()=>{wished=changing=true;update({install:true})},"yes"),seen=store.get("aside"),p=x=>el("p","",x);
  if(lost)put(el("h2","","新しい版に入れ替えています"),p("モデルを読み直すので、少し時間がかかります。画面は自動で開き直します。このままお待ちください。"));
  else if(u.step=="loading"){const g=el("span","gauge"),i=el("i");i.style.width=100*(u.done||0)+"%";g.append(i);put(el("h2","","新しい版をダウンロードしています"),g)}
  else if(u.step=="waiting")put(el("h2","","新しい版の準備ができました"),p("返事を書き終えたら入れ替えます。"));
  else if(u.why&&seen!=u.why)put(el("h2","","更新できませんでした"),p(u.why),row(...(u.step=="offered"?[go("もう一度試す")]:[]),aside("閉じる",u.why)));
+ else if(fresh)put(el("h2","",`更新しました(${mine})`),versions(fresh),row(button("閉じる",()=>{fresh=null;updates();$("text").focus()})));
  else if(u.step=="offered"&&!u.why&&seen!=u.version)put(el("h2","",`新しい版(${u.version})があります`),versions(u.changes),row(go("更新する"),aside("あとで",u.version)),p("会話、設定、モデルはそのままです。終わるまで1分ほどかかります。"));
  else b.hidden=true;
  return changing}
-$("updateshow").onclick=()=>{store.set("aside","");drawn="";offer.why="";updates();panel(false);$("update").querySelector("button")?.focus()};$("updatecheck").onchange=()=>update({check:$("updatecheck").checked});
+$("news").ontoggle=async()=>{const d=$("news");if(!d.open||d.children[1])return;let x;try{x=versions(await allchanges())}catch{x=el("p","","つながりません。少し待ってから、もう一度開いてください。")}if(d.children[1])return;d.append(x);if(x.matches("p"))d.addEventListener("toggle",()=>x.remove(),{once:true});x.scrollIntoView({block:"nearest"})};
+$("updateshow").onclick=()=>{store.set("aside","");drawn="";fresh=null;offer.why="";updates();panel(false);$("update").querySelector("button")?.focus()};$("updatecheck").onchange=()=>update({check:$("updatecheck").checked});
 
 // --- What the model is doing
 let since=0,clock=0;const lasts=t=>{const s=Math.floor(t);return s<60?s+"秒":`${Math.floor(s/60)}分${String(s%60).padStart(2,"0")}秒`},say=(id,x)=>{if($(id).textContent!=x)$(id).textContent=x},secs=()=>say("secs",lasts((Date.now()-since)/1000));

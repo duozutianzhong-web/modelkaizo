@@ -37,7 +37,7 @@ const guest = person(), reached = async r => !(r.status == 404 && await r.text()
   const ways = path.startsWith("/api/sealed") ? [() => plain(c.site + path, { method: "POST", headers: { cookie, origin: c.site }, body: "x" })] : path.startsWith("/api/") ? ["GET", "POST", "DELETE"].map(method => () => guest.go(path, { method, body: method == "POST" ? "{}" : undefined })) : [() => plain(c.site + path, { headers: { cookie } })];
   let there = false; for (const w of ways) there ||= await reached(await w()); if (!there) lost.push(path);
 }
-ok(["/monitor", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
+ok(["/monitor", "/changes.json", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
 
 // What a dishonest relay can do
 const [u, o] = last, again = await plain(c.site + u, { ...o, headers: { ...o.headers, cookie, origin: c.site } }); ok(again.status == 400, "what comes a second time is refused", again.status);
