@@ -38,7 +38,7 @@ let seen = [], living = 0; const hall = http.createServer(async (q, a) => {
   if (q.url == "/api/status") return say("application/json", '{"busy":false}');
   if (q.url == "/api/chats/slow") { await wait(1500); return say("application/json", '"slow"'); }
   if (q.url == "/api/chats/large") return say("text/plain", "漢字😀".repeat(1e6));
-  if (q.url == "/api/chats/live") { living++; a.on("close", () => living--); a.writeHead(200, { "content-type": "text/event-stream" }); for (let i = 0; !a.destroyed; i++) { a.write(`data: ${i}\n\n`); await wait(20); } return; }
+  if (q.url == "/api/chats/a/live") { living++; a.on("close", () => living--); a.writeHead(200, { "content-type": "text/event-stream" }); for (let i = 0; !a.destroyed; i++) { a.write(`data: ${i}\n\n`); await wait(20); } return; }
   if (q.url == "/api/send") { const { n, cut } = JSON.parse(body); a.writeHead(200, { "content-type": "text/event-stream" }); for (let i = 0; i < n && !a.destroyed; i++) { a.write(`data: 返事${i}\n\n`); await wait(5); } return cut ? a.destroy() : a.end(); }
   say("application/json", "{}");
 });
@@ -93,15 +93,15 @@ test("and only once when replies to the agent get lost", async () => {
   assert.deepEqual(all, [100, 200, 300].map(answer)); assert.equal(seen.filter(x => x == "POST /api/send").length, 3);
 });
 test("several pages follow one stream, and leaving stops nothing else", async () => {
-  const pages = await Promise.all([1, 2, 3].map(async () => { const stop = new AbortController(), r = await ask("/api/chats/live", { signal: stop.signal }); return { stop, from: r.body.getReader(), text: "" }; }));
+  const pages = await Promise.all([1, 2, 3].map(async () => { const stop = new AbortController(), r = await ask("/api/chats/a/live", { signal: stop.signal }); return { stop, from: r.body.getReader(), text: "" }; }));
   const read = async p => { p.text += new TextDecoder().decode((await p.from.read()).value); }; for (const p of pages) for (let i = 0; i < 3; i++) await read(p);
   assert.equal(living, 3); pages[0].stop.abort(); await until(() => living == 2, "the PC goes on for a page that has left");
   for (const p of pages.slice(1)) { for (let i = 0; i < 3; i++) await read(p); assert.ok(p.text.startsWith("data: 0\n\ndata: 1\n\ndata: 2\n\n")); p.stop.abort(); }
-  await until(() => living == 0, "the PC goes on for pages that have left"); assert.deepEqual([...new Set(seen)], ["GET /api/chats/live"]);
-  const again = new AbortController(); assert.equal((await ask("/api/chats/live", { signal: again.signal })).status, 200); again.abort();
+  await until(() => living == 0, "the PC goes on for pages that have left"); assert.deepEqual([...new Set(seen)], ["GET /api/chats/a/live"]);
+  const again = new AbortController(); assert.equal((await ask("/api/chats/a/live", { signal: again.signal })).status, 200); again.abort();
 });
 test("very many pages", async () => {
-  const stop = new AbortController(), all = []; for (let i = 0; i < 70; i++) all.push(ask("/api/chats/live", { signal: stop.signal })); await Promise.all(all);
+  const stop = new AbortController(), all = []; for (let i = 0; i < 70; i++) all.push(ask("/api/chats/a/live", { signal: stop.signal })); await Promise.all(all);
   assert.ok(object.open.size <= 64); assert.equal((await ask("/api/status")).status, 200); stop.abort(); await until(() => living == 0, "streams stay open");
 });
 test("a page that does not read is given up", async () => {
@@ -109,7 +109,7 @@ test("a page that does not read is given up", async () => {
   let gone = [], at = 0; const data = "x".repeat(1e6); for (; !gone.length && at < 40e6; at += 1e6) gone = o.take([{ id: n, at, data, ...(at ? {} : { status: 200, type: "text/plain" }) }]); assert.deepEqual(gone, [n]); assert.ok(at < 20e6); await assert.rejects((await r).text());
 });
 test("when the PC is off the page says so, and comes back by itself", async () => {
-  const cut = (await ask("/api/chats/live")).text().then(() => "whole", () => "cut"); agent.kill(); await wait(1200);
+  const cut = (await ask("/api/chats/a/live")).text().then(() => "whole", () => "cut"); agent.kill(); await wait(1200);
   const page = await ask("/", { headers: { accept: "text/html,*/*" } }), html = await page.text(); assert.equal(page.status, 503); assert.match(html, /いまは止まっています/); assert.match(html, /http-equiv="refresh"/);
   const api = await ask("/api/status"); assert.equal(api.status, 503); assert.ok((await api.json()).error); assert.equal(await cut, "cut");
   start(); await until(async () => (await ask("/")).ok, "it does not come back");

@@ -320,7 +320,7 @@ async function listen(ask){const box=$("msgs"),asked=msgs.at(-1)?.text||"",stop=
  if(fin.type=="withdrawn"){const back=halting&&!m.again;await openChat(chat,true);if(back)giveBack(asked)}
  await list();watch();if(document.hidden&&fin.type=="done")document.title="返事ができました - modelkaizo";if(mine==turn&&!touch.matches&&!getSelection().toString()&&(document.activeElement==document.body||document.activeElement==$("go")))$("text").focus()}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){draw();wake();watch()}});addEventListener("online",()=>{wake();watch()});
-addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
+addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(id.startsWith("key="))location.reload();else if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
 
 // --- Writing
 const grow=()=>{const t=$("text");t.style.height="auto";t.style.height=t.scrollHeight+"px";tab.set("draft",t.value)};
