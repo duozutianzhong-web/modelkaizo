@@ -305,9 +305,9 @@ bool Notes::is_own(const std::string& question) {
     return std::regex_search(s, soon) || has(s, {"今日", "昨日", "明日", "一昨日", "おととい", "明後日", "あさって", "先週", "今週", "来週", "先月", "来月", "今度の", "この前", "この間", "さっき", "年末", "正月", "っけ", "予定", "打ち合わせ", "締め切り", "締切", "〆切", "案件", "進捗", "いくらだった", "どうなった", "どうなって", "会社の", "会社で", "会社に", "前回の", "次回の", "たはず"}) || std::regex_search(s, wish)
         || stands(s, {"計画", "プロジェクト"}, plan) || (!has(s, {"国際会議", "首脳会議", "閣僚会議", "平和会議", "軍縮会議"}) && stands(s, {"会議"}, plan));
 }
-Notes::Where Notes::where(const std::string& question, const std::string& words) {
+Notes::Where Notes::where(const std::string& question, const std::string& words, bool general) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
-    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, true} : fit(words); if (!q.whole || is_own(question) || q.named || w.named) return ONLY;
+    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (!q.whole || is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return ONLY;
     return !of_now(question) && std::max(q.any, w.any) >= 0.6 ? FIRST : ANYWHERE;  // no note tells today's news, whatever words stand in it
 }
 bool Notes::about_notes(const std::string& question) {
@@ -412,7 +412,7 @@ void Notes::update() {
     notes_.shrink_to_fit(); flush(); tidy();
 }
 
-std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries, bool* named) {
+std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries, Fit* names) {
     const size_t N = notes_.size(); if (!N) return {};
     struct Want { uint32_t word; float weight; int noun; double part; int in = 0; double rare = 0; }; std::vector<Want> want;
     auto add = [&](const std::string& s, float weight, int noun) {
@@ -420,7 +420,7 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
         for_words(s, [&](uint64_t h, float k) { const uint32_t x = uint32_t(h >> 38); auto i = std::find_if(want.begin(), want.end(), [&](auto& y) { return y.word == x; }); if (i != want.end()) i->weight = std::max(i->weight, weight * k); else if (want.size() < 60) want.push_back({x, weight * k, noun, 1.0 / n}); });
     };
     std::string all = question; for (auto& q : queries) all += "\n" + q;
-    const auto things = subjects(all); if (named) for (size_t i = 0; i < std::min<size_t>(things.size(), 20); i++) want.push_back({mark_of(folded(things[i])), 0, -2, 0});
+    const auto things = subjects(all); if (names) for (size_t i = 0; i < std::min<size_t>(things.size(), 20); i++) want.push_back({mark_of(folded(things[i])), 0, -2, 0});
     for (size_t i = 0; i < things.size(); i++) add(things[i], 1, (int)i);
     add(all.substr(0, 2000), 0.2f, -1);
     // One pass over all notes. A hit: which note (20 bits), which word (6) and its weight there (6).
@@ -434,14 +434,14 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
         std::vector<uint32_t> w; for (size_t i = 0; i < parts_.size(); i += 2) { SealedIn f(part_file(parts_[i]), key_); while (f.left()) { uint32_t h[2]; f.get(h, sizeof h); if (uint64_t(h[1]) * 4 > f.left()) throw Locked(part_file(parts_[i])); w.resize(h[1]); f.get(w.data(), w.size() * 4); look(h[0], w.data(), w.size()); } }
     }
     double length = 0, total = 0, about = 0; for (auto& n : notes_) length += double(n.terms) / double(N); for (auto& w : want) { w.rare = w.weight * std::log(1 + (double(N) - w.in + 0.5) / (w.in + 0.5)); total += w.rare; if (w.noun >= 0) about += w.rare * w.part; }
-    if (named) *named = std::any_of(want.begin(), want.end(), [](auto& w) { return w.noun == -2 && w.in; });
+    if (names) names->called = std::any_of(want.begin(), want.end(), [](auto& w) { return w.noun == -2 && w.in; });
     std::vector<float> score(N), held(N); for (uint32_t h : hits) { const uint32_t i = h >> 12; const Want& w = want[h >> 6 & 63]; const double t = (h & 63) / 2.0; score[i] += float(w.rare * t * 2.2 / (t + 1.2 * (0.4 + 0.6 * notes_[i].terms / length))); if (w.noun >= 0) held[i] += float(w.rare * w.part); }
     // A note whose name stands in the question, or whose day is meant, comes first whatever it says.
     const std::string asked = folded(all.substr(0, 2000)); const auto meant = days(question, today()); const double base = std::max(total, 2.0); std::vector<Scored> r; static const std::set<std::string> kinds{"のーと", "めも", "日記", "todo", "無題", "note", "notes", "memo", "untitled", "readme", "index"};
     for (size_t i = 0; i < N; i++) {
         const Note& n = notes_[i]; double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= 0.2; const std::string whole = folded(stem(n.path));
-        for (const std::string& name : {whole, without_date(whole)}) if (const size_t k = signs(name); k > 1 && (k > 2 || (unsigned char)name[0] > 127) && name.find_first_not_of("0123456789-_/. ") != name.npos && !kinds.count(name) && stands_in(asked, name)) { s += base * std::min(1.5, 0.3 + 0.2 * double(k)); sure = true; if (named) *named = true; break; }
-        if (named && !*named && signs(whole) < 9) *named = std::any_of(things.begin(), things.end(), [&](auto& t) { const size_t k = signs(t); return k > 1 && 2 * k >= signs(whole) && whole.starts_with(folded(t)); });  // 佐藤 of 佐藤美咲
+        for (const std::string& name : {whole, without_date(whole)}) if (const size_t k = signs(name); k > 1 && (k > 2 || (unsigned char)name[0] > 127) && name.find_first_not_of("0123456789-_/. ") != name.npos && !kinds.count(name) && stands_in(asked, name)) { s += base * std::min(1.5, 0.3 + 0.2 * double(k)); sure = true; if (names) names->named = true; break; }
+        if (names && !names->named && signs(whole) < 9) names->named = std::any_of(things.begin(), things.end(), [&](auto& t) { const size_t k = signs(t); return k > 1 && 2 * k >= signs(whole) && whole.starts_with(folded(t)); });  // 佐藤 of 佐藤美咲
         if (!meant.empty()) { const int day = n.day ? n.day : day_changed(n.changed); if (std::any_of(meant.begin(), meant.end(), [&](auto& d) { return day >= d.first && day <= d.second; })) { s += base * (n.day ? 1 : 0.3); sure = true; } }
         if (sure) r.push_back({(int)i, s, fit});
     }
@@ -460,7 +460,7 @@ Notes::Fit Notes::fit(const std::string& question) {
     if (!whole_) { hurry_ = now_s() + 3; for (int i = 0; i < 25 && !whole_ && !end_; i++) turn_.wait_for(l, std::chrono::milliseconds(100)); }
     best.whole = whole_; if (!loaded_) return best; const int now = today();
     if (subjects(question).empty()) { for (auto& d : days(question, now)) for (auto& n : notes_) best.past = best.past || (d.second < now && n.day >= d.first && n.day <= d.second); return best; }
-    try { for (auto& s : rank(question, {}, &best.named)) { best.any = std::max(best.any, s.fit); best.sure = std::max(best.sure, s.sure); } } catch (const std::exception&) { drop(); start(); }
+    try { for (auto& s : rank(question, {}, &best)) { best.any = std::max(best.any, s.fit); best.sure = std::max(best.sure, s.sure); } } catch (const std::exception&) { drop(); start(); }
     return best;
 }
 

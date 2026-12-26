@@ -79,7 +79,7 @@ class Job {
 const put = (r, e) => r.write('data: ' + JSON.stringify(e) + '\n\n'), find = id => current?.id == id && !current.over ? current : waiting.find(j => j.id == id), lineUp = () => waiting.forEach((j, i) => { if (i || current) j.tell({ type: 'waiting', before: i + (current ? 1 : 0), preparing: false }); });
 async function next() { if (current || !waiting.length) return; current = waiting.shift(); stop = false; lineUp(); const j = current; j.t = Date.now(); j.tell({ type: 'begins' }); const last = await write(j); current = null; j.tell(last, true); next(); }
 async function write(j) {
-  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text; c.messages.length = j.at + 1; const a = { role: 'assistant', think: '', text: '', tokens: 0, seconds: 0 }; let used = 900;
+  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text; c.messages.length = j.at + 1; const a = { role: 'assistant', think: '', text: '', tokens: 0, seconds: 0 }, read = c.messages.some(x => x.sources == noted); if (m.options.web_now) m.options.notes = false, m.options.search = true; let used = 900;
   const say = async (k, s, pace) => { for (const w of s.match(/[\s\S]{1,3}/g)) { if (stop) { a.stopped = true; return; } a[k] += w; a.tokens++; e({ type: k == 'think' ? 'think' : 'text', delta: w }); if (a.tokens % 8 == 0) e({ type: 'speed', tokens: a.tokens, seconds: a.tokens / 13.4, used, total: used + (text.includes('忘れ') ? 250000 : 0) }); await sleep(pace); } };
   if (text.includes('思い出')) { a.recalled = ['(前の会話) 旅行は京都に行きたいと話した。', '(前の会話) 予算は5万円。']; e({ type: 'recalled', texts: a.recalled }); }
   if (text.includes('長文')) for (let i = 1; i < 10 && !stop; i++) { e({ type: 'reading', done: i * 2048, total: 20480 }); await sleep(350); }
@@ -90,10 +90,11 @@ async function write(j) {
     if (/混雑/.test(text)) for (let i = 2; i >= 0; i--) { e({ type: 'search_waits', seconds: i }); await sleep(i ? 1000 : 400); }
     if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); a.searches.push(`政策金利 (${src[2].url})`); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
   }
-  if (m.options.notes && /ノート/.test(text)) { e({ type: 'search', notes: true, goal: '歯医者の予約の日', queries: ['歯医者 予約'] }); await sleep(900); a.searches = ['ノート: 歯医者の予約の日 (歯医者 予約)']; a.sources = noted; e({ type: 'sources', sources: noted }); if (!c.notes) { c.notes = 'read'; e({ type: 'guard' }); } await sleep(500); }
+  if (m.options.notes && /ノート/.test(text)) { e({ type: 'search', notes: true, goal: '歯医者の予約の日', queries: ['歯医者 予約'] }); await sleep(900); a.searches = ['ノート: 歯医者の予約の日 (歯医者 予約)']; a.sources = noted; e({ type: 'sources', sources: noted }); if (m.options.search) a.closed = 1; if (!c.notes) { c.notes = 'read'; e({ type: 'guard' }); } await sleep(500); }
+  if (c.notes == 'read' && m.options.search && !m.options.web_now) a.closed = read ? 2 : 1; if (m.options.web_now && c.notes && !read) { delete c.notes; e({ type: 'guard', open: true }); }
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
-  if (!stop) await say('text', text.includes('ノート') ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5]' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
-  a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
+  if (!stop) await say('text', text.includes('ノート') && !m.options.web_now ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5]' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
+  a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, closed: a.closed || 0, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
