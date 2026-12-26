@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <string>
 
 #include "tokenizer.h"
 
@@ -80,17 +82,18 @@ Script script_of_question(std::string_view s) {
     }
     return latin && script_of(s) == Script::LATIN ? Script::LATIN : Script::NONE;
 }
-bool only_japanese(std::string_view s) {
+bool only_japanese(std::string_view text) {
+    std::string s(text); for (const char* w : {"物語", "語り", "語る", "語っ", "敬語", "用語", "主語", "文字", "数字", "赤字", "黒字", "名字", "言い訳", "申し訳"}) for (size_t i; (i = s.find(w)) != s.npos;) s.replace(i, std::strlen(w), " ");  // no other language is meant
     for (const char* w : {"語", "訳", "字", "中国", "台湾", "ranslat"}) if (s.find(w) != s.npos) return false;
     if (script_of(s) == Script::OTHER) return false;
-    for (size_t i = 0; i < s.size(); i++) if ((unsigned char)s[i] >= 0xE0 && script_of(s.substr(i, 3)) == Script::JAPANESE) return true;
+    for (size_t i = 0; i < s.size(); i++) if ((unsigned char)s[i] >= 0xE0 && script_of(std::string_view(s).substr(i, 3)) == Script::JAPANESE) return true;
     return false;
 }
-void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin) {
+void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin, const std::unordered_set<int>& own) {
     out.assign((size_t)std::max(k, 0), 0); if (home == Script::NONE) return;
     double sum[4] = {}; std::vector<Script> of(k);
     for (int i = 0; i < k; i++) { of[i] = script_of(tok.bytes(top[i].second)); sum[(int)of[i]] += std::exp(double(top[i].first) - top[0].first); }
-    for (int i = 0; i < k; i++) out[i] = of[i] != home && of[i] != Script::NONE && (latin || of[i] != Script::LATIN) && sum[(int)of[i]] <= sum[(int)home];
+    for (int i = 0; i < k; i++) out[i] = of[i] != home && of[i] != Script::NONE && (latin || of[i] != Script::LATIN) && sum[(int)of[i]] < kSure * sum[(int)home] && !own.count(top[i].second);
 }
 
 }  // namespace mk

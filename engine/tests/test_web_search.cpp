@@ -90,7 +90,7 @@ int main(int n, char** v) {
         { std::string l; for (int i = 0; i < 20; i++) l += "人物" + std::to_string(i) + ": 性格\n"; check(ChatEngine::calls(qwen, a + "x" + m + l + z).size() == 20, "nor the twentieth"); }
         for (const char* s : {"Re:ゼロ レム\nRe:ゼロ エミリア", "NieR:Automata 2B\nsite:example.org 9S", "10:30 ニュース\n11:45 ニュース", "https://a.example/ x\nhttp://b.example/ y", "大谷翔平: 成績\n大谷翔平 本塁打", ": a\nb:"}) check(ChatEngine::calls(qwen, a + "x" + m + s + z).size() == 1 && each(s).starts_with("=x+"), s);
         check(sent(a + "x" + m + "Rust: " + written[0] + "\nEU: " + q + "\ngout: foods to avoid" + z) == "gout foods to avoid|gout foods to avoid", "what is the user's own stays here with several, too");
-        for (const char* s : {"東京 天気 明日", "RTX 5090 価格", "今日の円ドルは？", "日本の首相は誰"}) check(only_japanese(s), s);
+        for (const char* s : {"東京 天気 明日", "RTX 5090 価格", "今日の円ドルは？", "日本の首相は誰", "4人の短い物語を書いて", "申し訳ないと伝える手紙", "文字数の多い都道府県名"}) check(only_japanese(s), s);
         for (const char* s : {"北京天气怎么样", "What is Rust?", "RTX 5090 price", "中国語で挨拶", "次の文を英訳して", "GTA6", "서울 날씨"}) check(!only_japanese(s), s);
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
