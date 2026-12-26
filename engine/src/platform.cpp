@@ -45,9 +45,11 @@ void Buffer::reset(size_t bytes) {
 
 [[noreturn]] static void fail(const char* what, const std::string& path) {
 #ifdef _WIN32
-    throw std::runtime_error(std::string(what) + ": " + path + " (error " + std::to_string(GetLastError()) + ")");
+    const DWORD e = GetLastError(); if (e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL || e == ERROR_DISK_QUOTA_EXCEEDED) throw std::runtime_error(kDiskFull);
+    throw std::runtime_error(std::string(what) + ": " + path + " (error " + std::to_string(e) + ")");
 #else
-    throw std::runtime_error(std::string(what) + ": " + path + ": " + std::strerror(errno));
+    const int e = errno; if (e == ENOSPC || e == EDQUOT) throw std::runtime_error(kDiskFull);
+    throw std::runtime_error(std::string(what) + ": " + path + ": " + std::strerror(e));
 #endif
 }
 
