@@ -33,7 +33,7 @@ constexpr double kWait = 3;              // seconds of reading again that are no
 constexpr uint64_t kRoom = 1000000000;   // bytes for the states of conversations that are not open; those that take over a minute to read again stay regardless
 
 const std::vector<Function> ChatEngine::kFunctions = {
-    {"web_search", "Search the web. Returns the most relevant passages of several pages, each with a number.", {{"goal", "One sentence in the language of the user: what exactly is to be found out"}, {"queries", "2 or 3 short keyword queries, one per line, in the languages in which good sources are written. The user's text is never sent as it was typed, however short it is: keep all its names, products, places and subjects, and put other or more precise words around them, like 京都 紅葉 -> 京都市 もみじ 見頃 2026 / Kyoto autumn leaves peak dates"}}},
+    {"web_search", "Search the web. Returns the most relevant passages of several pages, each with a number.", {{"goal", "One sentence in the language of the user: what exactly is to be found out"}, {"queries", "2 or 3 short keyword queries, one per line, in the languages in which good sources are written. The user's text is never sent as it was typed, however short it is: keep all its names, products, places and subjects, and put other or more precise words around them, like 京都 紅葉 -> 京都市 もみじ 見頃 2026 / Kyoto autumn leaves peak dates. When several persons, characters, works, products or places are asked about, write instead one line for EACH of them, all of them, as name: words, with the work, series or maker in every line, like 孫悟空: ドラゴンボール 性格 口調 設定"}}},
     {"open_page", "Read more of a page that was found or that the user named.", {{"page", "The number of the source, or an address the user gave"}, {"goal", "What to look for on the page"}}}};
 const char* const ChatEngine::kUse = R"T(あなたの知識は古く、人名・数字・日付をよく間違える。だから、現実の世界についての質問には、覚えているつもりでも、まず何も書かずに web_search を呼び出す。対象: ニュース、人物、会社、価格、天気、製品の版、法律と制度、日付、統計、製品、場所、店、作品、スポーツ、おすすめ。
 単語だけの入力は、プログラミングの言葉でも、その言葉全部についての検索の依頼とみなす。
@@ -713,12 +713,20 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const ChatFormat& f, const std::
     for (const char* a : kAsk) if (s.rfind(a, 0) == 0) { Call c; c.name = "web_search"; c.goal = s.substr(std::strlen(a)); if (c.goal.size() > 250) { while (!c.goal.empty() && (c.goal.back() & 0xC0) == 0x80) c.goal.pop_back(); if (!c.goal.empty() && (c.goal.back() & 0x80)) c.goal.pop_back(); } c.goal = trim(c.goal); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
     for (auto& x : f.calls(s)) {
         if (r.size() == 4) break;  // each starts a program and brings something to read
-        Call c{x, trim(x.args["goal"]), trim(x.args["page"]), {}}; std::string q = trim(x.args["queries"]);
+        Call c{x, trim(x.args["goal"]), trim(x.args["page"]), {}, ""}; std::string q = trim(x.args["queries"]);
         if (!q.empty() && q[0] == '[') try { std::string l; for (const Json& x : Json::parse(q).a) l += x.s + "\n"; q = l; } catch (const std::exception&) {}
         for (size_t k = 0; (k = q.find("\\n", k)) != std::string::npos;) q.replace(k, 2, "\n");  // a line break written out
         for (const char* m : {"\", \"", "\",\""}) for (size_t k = 0; (k = q.find(m, k)) != std::string::npos;) q.replace(k, std::strlen(m), "\"\n\"");
         std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); l = bare_line(l); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
         if (c.goal.empty() && !c.queries.empty()) c.goal = c.queries[0];
+        // One line for each of several: a search for each, so that what is found about one never stands among what belongs to another.
+        std::vector<Call> each; for (const std::string& l : c.queries) {
+            const size_t a = l.find(':'), b = l.find("："), e = std::min(a, b), n = e == b ? 3 : 1; if (!e || e == l.npos || e > 90 || l.compare(e, 3, "://") == 0) break;
+            Call one{x, "", "", {}, trim(l.substr(0, e))}; const std::string more = trim(l.substr(e + n)); if (one.of.empty() || more.empty()) break;
+            one.goal = more.find(one.of) == more.npos ? one.of + " " + more : more; one.queries = {one.goal};
+            if (std::none_of(each.begin(), each.end(), [&](const Call& y) { return y.of == one.of; })) each.push_back(std::move(one));
+        }
+        if (c.name == "web_search" && each.size() > 1 && each.size() == c.queries.size()) { if (each.size() > 12) each.resize(12); return each; }
         r.push_back(std::move(c));
     }
     return r;
@@ -798,19 +806,24 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         } catch (const std::exception& e) { if (!stop_) got[i].error = for_guests(e); } });
     }
     doing_.now(Activity::SEARCHING); threads.clear();
-    // As much as is read in about twelve seconds.
-    const int most = (int)std::clamp(reading_ * 12, 700.0, 1500.0) / std::max(1, (int)std::min<size_t>(c.size(), 3)); std::string r; Json fresh = Json::array(); std::string shown; for (const Json& x : steps.a) shown += x.str("result") + "\n";
+    // As much as is read in about twelve seconds, and in about six for each of several persons or things.
+    const bool several = !c[0].of.empty(); const int most = several ? (int)std::clamp(reading_ * 6, 400.0, 700.0) : (int)std::clamp(reading_ * 12, 700.0, 1500.0) / std::max(1, (int)std::min<size_t>(c.size(), 3)); std::string r; Json fresh = Json::array(); std::string shown; for (const Json& x : steps.a) shown += x.str("result") + "\n";
     for (size_t i = 0; i < c.size(); i++) {
         if (!r.empty()) r += "\n\n";
-        if (c.size() > 1) r += "## " + (c[i].goal.empty() ? c[i].name : c[i].goal) + "\n";
+        if (c.size() > 1) r += (several ? "===== " + c[i].of + " =====" : "## " + (c[i].goal.empty() ? c[i].name : c[i].goal)) + "\n";
         if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", c[i].name == "web_search" && c[i].goal.empty() ? kNoWords : got[i].error}})); continue; }
-        std::string about = question.substr(0, 1500) + "\n" + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;
+        std::string about = (several ? "" : question.substr(0, 1500) + "\n") + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;
         // A page that was found before keeps its number.
         for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
-        const bool any = !got[i].found.empty(); const std::string s = condense(m_.tok, got[i].found, about, most, number + 1, shown + r); r += !s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.";
+        const bool any = !got[i].found.empty(); const std::string s = condense(m_.tok, got[i].found, about, most, number + 1, several ? shown : shown + r); r += !s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.";
         for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }
     }
     if (!fresh.a.empty()) emit(Json::object({{"type", "sources"}, {"sources", fresh}}));
+    if (several) {
+        std::string names; for (const Call& x : c) names += (names.empty() ? "" : in_japanese(question) ? "、" : ", ") + x.of;
+        r += in_japanese(question) ? "\n\n=====\n(" + names + " は別々のもの。それぞれの「=====」の見出しの下にあることは、そのものだけに当てはまる。ほかのものの設定や数字を混ぜない。見つからなかったことは、ほかのものから取らずに「不明」とする)"
+            : "\n\n=====\n(" + names + " are different. What stands under the heading of one holds for that one only. Never mix them. What was not found for one is unknown: do not take it from another.)";
+    }
     return r;
 }
 
