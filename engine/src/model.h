@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "crew.h"
 #include "kernels.h"
 #include "kv_store.h"
 #include "threadpool.h"
@@ -24,7 +25,7 @@ struct Options {
     std::shared_ptr<const PackDir> hollow;  // instead of the path: see WeightStore
     bool draft = true;     // use the model's own look-ahead layer to guess tokens; never changes what is written
     uint64_t ram = 0;      // total budget in bytes; 0 = decide from the machine
-    int threads = 0;       // 0 = physical cores
+    int threads = 0;       // 0 = physical cores, or fewer while they are not worth it
     int io_threads = 8;
     int max_batch = 2048;    // tokens whose experts are loaded together
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
@@ -87,8 +88,9 @@ protected:
     struct MoeLayer { QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
     enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
-    // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused.
-    struct Work { Model& m; Work(Model& model, int n) : m(model) { m.borrow_ = n > kFew; } ~Work(); };
+    // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused,
+    // and a short one as many threads as are worth it.
+    struct Work { Model& m; Work(Model& model, int n); ~Work(); int n_; double t0_, wait_; };
     void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0, bool here = false);  // to qin_; the last `pad` inputs are zeros that x does not have; here: on this thread alone
     // Quantised inputs as steps of a region: places() says where they will be, fill() computes [from, end) of one, a multiple of 32 apart.
     struct Inputs { const float* x; size_t stride; int nc, pad; std::vector<QInput> at; };
@@ -135,7 +137,7 @@ private:
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
     static constexpr int kFew = 64;
     struct Scratch { Buffer own; uint8_t* p = nullptr; size_t n = 0; };  // p, n: the memory in use, own or borrowed
-    std::vector<Scratch> scr_; bool borrow_ = false;
+    std::vector<Scratch> scr_; bool borrow_ = false; Crew crew_;
     std::vector<int64_t> heat_; int64_t heat_clock_ = 0;  // when each group was last noticed
     std::vector<std::pair<int, int>> hot_; int hot_age_ = 0;  // ranges of groups
 };

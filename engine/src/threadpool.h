@@ -32,6 +32,9 @@ public:
     explicit ThreadPool(int n, int spin = 30000);
     ~ThreadPool();
     int size() const { return n_; }
+    int most() const { return (int)th_.size() + 1; }
+    // So many threads work from now on, the others sleep. Not while a region runs.
+    void use(int n);
     // Runs f(thread_index) on the caller and on the threads that come before it is through, for work that anyone can take piece by
     // piece: a thread the system has put aside holds nobody up. f returns when no piece is left to take.
     template <class F> void share(F&& f) {
@@ -92,7 +95,7 @@ private:
     }
     void dispatch(Raw fn, void* arg);
     void worker(int t);
-    int n_, spin_;
+    std::atomic<int> n_; int spin_;  // n_: threads at work
     std::unique_ptr<Part[]> part_;
     std::vector<std::thread> th_;
     Raw fn_ = nullptr;
@@ -103,7 +106,7 @@ private:
     alignas(64) std::atomic<int> sleeping_{0};
     std::atomic<bool> stop_{false};
     std::mutex m_;
-    std::condition_variable cv_;
+    std::condition_variable cv_, rest_;
 };
 
 }  // namespace mk
