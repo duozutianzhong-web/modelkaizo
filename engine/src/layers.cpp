@@ -157,7 +157,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     auto ask = [&](size_t to) { for (to = std::min(to, all); asked < to;) { const size_t m = std::min(turn, all - asked); int* p = ids.data() + asked; ws->acquire(il, p, (int)m); for (size_t i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); asked += m; } };
     auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + freed, int(to - freed)); freed = std::max(freed, to); };
     // With few tokens one parallel region does everything: the first thread asks for the experts while the others start with the shared one.
-    const bool together = n <= 16 && all <= room; if (!together) ask(1);
+    const bool together = n <= 16 && all <= room; if (!together) { ask(1); ws->send(); }
     auto add_shared = [&](int a, int b, int e) { for (int t = b; t < e; t++) {
         const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
         std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? sigmoid(g) : 1.0f, D);
@@ -178,10 +178,10 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
             const int cnt = (int)by[order[e1]].size(); for (int i = 0; i < cnt; i++) row[by[order[e1]][i]] = outs + i; for (int i = 0; i < cnt; i += 16) jobs.push_back({order[e1], i, std::min(16, cnt - i), outs + i}); outs += cnt;
         }
         float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && L.shared)}, asleep{0}, added{0}; std::atomic<bool> open{false}, taken{!together || !L.shared};  // asleep: threads waiting for the SSD
-        auto start = [&] {
+        auto start = [&] {  // the others begin before the reads are sent, which takes a while
             try { give(e0 / turn * turn); ask(e0 + turn + 1); std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; }); }  // compute while the rest loads
             catch (...) { error = std::current_exception(); bad = true; }
-            open.store(true, std::memory_order_release);
+            open.store(true, std::memory_order_release); ws->send();
         };
         if (!together) start();
         pool.share([&](int th) {

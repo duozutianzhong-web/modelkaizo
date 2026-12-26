@@ -220,7 +220,6 @@ void WeightStore::acquire(int layer, int* ids, int n) {
         if (to.empty()) { if (++tries > 1000000) throw std::runtime_error("expert cache exhausted"); io_.flush(); io_.poll(); std::this_thread::yield(); }  // everything is being read
         for (int s : to) { start_load(key(layer, ids[i++]), s, true); slots_[s].pins++; stats.misses++; }
     }
-    if (front < n) io_.flush();
     std::stable_partition(ids, ids + front, [&](int id) { return resident(layer, id); });
 }
 void WeightStore::prefetch(int layer, const int* ids, int n) {
