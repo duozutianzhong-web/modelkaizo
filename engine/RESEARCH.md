@@ -179,3 +179,29 @@ Nothing at 5 GB: every idea that was measured or calculated so far stands above.
 
 - **Small matrix in front of the guess head:** -0.1 (text) and -0.6 points (code) of right guesses on replies that were not used for training, at best +0.5 / +0.3 as rank 128 [M: 9,339 words, 4,000 per fit]. A matrix fitted to 30,128 words gained 1.5 points, which made the engine .3-.8% faster.
 - **Weighing guesses by how often such guesses are right** is in the engine since cd70706: text +7%, code and copying unchanged in replies of 60 tokens at temperature 0 [M]. Whether guessing pays is judged only after 16 guesses; judged after one, code lost 24%.
+
+## 6. Two rounds on the foundations (26 December, evening)
+
+A group of nine asked again whether 100 tok/s can be had for new text, for Qwen4 and for GLM-5.3-Flash, at 5 GB on an ordinary PC (DDR5-5600, 8 cores, SSD of 7 GB/s). Everything here is [C] or [R] unless marked. Uncertainty -30 / +15% for Qwen4, +-50% for GLM.
+
+**Result.** With every weight unchanged new text and code end at about 40 to 50. No exact way to 100 was found. GLM ends at 2 to 3 for new text: 16.75 G weights per word and about 5.5 GB from the SSD for a word by itself. Its arithmetic is not the lock (its 2-bit kind had been left out of the kernels that unpack once); the bytes are.
+
+| Idea | Outcome | What would open it again |
+|---|---|---|
+| Rewriting in passes of 256 rows with an exact way back | 48 -> 73 -> 89 tok/s on 102 real edits; being built, see plans/long-copying.md | - |
+| Drafter learned during the answer (arXiv 2612.35758) | [M] behind the look-ahead block +2.6 (text) / +0.8 points (code) on 15,898 places, +4 needed; alone .22 / .36 | a model without a look-ahead block, right in .45 alone |
+| Draw first, repair a long draft until nothing changes | one wrong word changes 1.7 to 2.3 later ones | below 1 |
+| Several drafting levels, showing a draft before it is proven | 39 / 51 at best; bearable only from .986 right | - |
+| Parts of the answer written side by side by the exact model | the SSD alone forbids it at 7 GB/s | a dependence below .007 nats per word and two SSDs of 14 GB/s |
+| A cheap law with a guarantee instead of the exact one | [P] 99.96% of the words change some choice of experts | - |
+| Judging a stretch as a whole | +1 to +14% on copies only, nothing at temperature 0 | - |
+| Scouts: a quarter of a 256-row pass one layer ahead | [M] SSD idle 28 / 48%, threads wait 37 / 20% (AVX-512 / AVX2); only for passes of 256 | after step 2 of the plan |
+| Common part of experts, sharing neurons, tables, Strassen | .005 of 3.06 bits; no gain | - |
+| Letting the model write only the changes of a file | [P] 2 to 11 points fewer solved tasks in all seven comparisons found: lowers quality | a model trained for it |
+| Accepting wrong guesses within a budget | gains at most the distance spent; [P] longer answers, worse scores | - |
+
+**A new yardstick (research only).** "Exact" has meant equal to our 2-bit file. That file is itself a copy at a published KL of about .093 per word from the original (the removal of refusals adds .036). A format made from the original could be nearer to it and smaller: at equal predicted distance the fixed weights take 3.4 to 5.5 bits (now 7.2) and the experts 2.8 to 3.1 (now 3.3), which gives 49-57 (text) / 56-63 (code) with all planned pieces against 38 / 42. 100 would need about 1.6 bits everywhere, at a KL of .5 to 1.7. Nothing of this is measured yet; the first number is the distance of today's file for each kind of text.
+
+**What reaches 100 without a GPU [P]:** only models with about 0.6 to 1.9 G active weights, such as Maple-Preview (20 G weights, 1.18 G active, ternary; 64 tok/s on an Intel N100). None equals Qwen4-35B-A3B, and none has a published measurement in Japanese.
+
+**Correction:** the fixed weights are 2,080 MB, but only about 110 MB of them are bf16.
