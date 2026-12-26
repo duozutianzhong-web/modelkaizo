@@ -223,6 +223,19 @@ bool wants_search(const std::string& question) {
     return false;
 }
 
+bool asks_anew(const std::string& question, const std::string& words) {
+    if (!valid_utf8(question) || !valid_utf8(words)) return false;
+    U q = wide(question); const U l = small(wide(words)), padded = U" " + small(q) + U" "; if (has(q, {U"この", U"その", U"それ", U"あの", U"彼", U"同じ", U"さっき", U"先ほど", U"上の", U"続き", U"みんな", U"全員"}) || has(padded, {U" they ", U" them ", U" their ", U" he ", U" him ", U" his ", U" she ", U" her ", U" it ", U" its ", U" this ", U" these ", U" that ", U" those "})) return false;
+    for (const U x : {U"一度", U"再度", U"今度", U"調べ", U"検索", U"詳し", U"詳細"}) for (size_t i; (i = q.find(x)) != q.npos;) q.replace(i, x.size(), U" ");
+    std::vector<bool> held; U w; for (char32_t c : q + U"\n") {
+        if (const Kind k = kind(c); k == KANJI || k == KATA || k == LATIN) { w += c; continue; }
+        const bool latin = std::all_of(w.begin(), w.end(), [](char32_t c) { return kind(c) == LATIN; }), count = !w.empty() && w[0] >= '0' && w[0] <= '9' && !latin;
+        if (w.size() > 1 && !count && !filler(w) && (!latin || (capital(w) && !is(w, {U"More", U"Again", U"Now", U"Give", U"Can", U"Could", U"Is", U"Are", U"Do", U"Does", U"The", U"Explain", U"Describe"}))) && !is(w, {U"調査", U"情報", U"説明", U"結果", U"出典", U"確認", U"追加", U"質問", U"回答", U"返事", U"内容", U"部分", U"具体的", U"二人", U"三人", U"四人", U"ネット", U"ウェブ", U"ページ", U"サイト", U"ソース", U"物語", U"小説", U"会話", U"文章", U"紹介文", U"要約", U"比較", U"一覧", U"キャラ", U"人物", U"登場人物"})) held.push_back(l.find(small(w)) != l.npos);
+        w.clear();
+    }
+    return !held.empty() && !held[0] && std::count(held.begin(), held.end(), true) < 2;
+}
+
 std::string address(const std::string& question) {
     if (question.find("```") != question.npos) return "";
     std::string r; for (size_t i = 0; (i = question.find("http", i)) != question.npos;) {
