@@ -12,14 +12,22 @@ struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r, slo
 // Blocks lie in fixed slots. A block's position is its rank by age, so the positions the model sees stay within the
 // capacity however long the conversation gets.
 struct BlockState : State {
-    struct Attn { Buffer scale, index, index_scale; std::vector<float> raw; int64_t open_from = 0; };  // raw: what the index keys of recent tokens are made from
+    // Memory that is filled from its beginning, and holds experts where it is not needed yet.
+    struct Lent {
+        std::weak_ptr<WeightStore> store; std::vector<int> in; size_t next = 0;  // weak: the model may be gone before its last conversation
+        void lend(const std::shared_ptr<WeightStore>& ws, uint8_t* p, uint64_t bytes) { store = ws; in = ws->move_in(p, bytes); }
+        void claim(const uint8_t* end, bool over) { if (next < in.size()) if (auto w = store.lock()) for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next], over); }
+    };
+    struct Attn { Buffer scale, index, index_scale; Lent of_scale, of_index; std::vector<float> raw; int64_t open_from = 0; };  // raw: what the index keys of recent tokens are made from
     std::vector<Attn> attn;             // by attention layer
     std::vector<int32_t> slots;         // by age
     std::vector<int32_t> pos, origin;   // by slot: rank (-1 = free), and which 4 tokens of the conversation it holds
     std::vector<float> use;             // by slot: how often recent tokens looked at it
     std::vector<int32_t> free_slots;    // smallest last
     std::vector<int32_t> evicted;       // origins of the blocks that were dropped
-    int high = 0;                       // slots ever used
+    int high = 0, key = 0;              // slots ever used; bytes of an index key
+    void reach(int slots, bool over = false);  // these many will be in use: takes back the memory of their scales and index keys
+    ~BlockState() override { reach((int)pos.size(), true); }
     std::unique_ptr<KvStore> kv;
     int batch = 0;                                     // size of the latest forward()
     std::vector<std::pair<int64_t, int32_t>> looked;   // which slots its last tokens looked at: counted once they are accepted

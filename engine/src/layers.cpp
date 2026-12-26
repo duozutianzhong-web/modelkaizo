@@ -85,6 +85,13 @@ void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t
     } });
 }
 
+bool Model::foresee(int il, int n) const {
+    if (n <= 16) return ws->missing(il) > 1;
+    // The first layer gives the buffers their size, so it goes without. If the experts have to take turns, those read early would be gone again.
+    const int E = ws->experts(); if (n > kChunk || !il || ws->slots_for(il) < E) return false;
+    int gone = 0; for (int i = 0; i < E; i++) gone += !ws->resident(il, i);
+    return gone > E / 16;
+}
 std::function<void()> Model::expect(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n) {
     // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed.
     constexpr float kClear = 1.3f;
@@ -221,7 +228,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
                 products.run(th, &e->down, nullptr, b, m, r, nullptr, D, busy); if (L.db) for (int i = 0; i < m; i++) K.add_scaled(r + size_t(i) * D, L.db + size_t(J.expert) * D, 1, D); std::memcpy(out + size_t(J.out) * D, r, size_t(m) * D * 4); left.fetch_sub(1, std::memory_order_release);
             }
             for (int i = 0; products.help(th) || (left.load(std::memory_order_acquire) && !bad.load(std::memory_order_relaxed)); i++) {
-                if (const int s = asleep.load(); s && i > 300) { asleep.wait(s); i = 0; } else if (i < 20000) MK_PAUSE(); else std::this_thread::yield();
+                if (const int s = asleep.load(); s && i > 300) { const double t0 = now_s(); asleep.wait(s); waited[th * 8] += now_s() - t0; i = 0; } else if (i < 20000) MK_PAUSE(); else std::this_thread::yield();
             }
             // All results are there: every token adds up its own, in the order of the experts.
             for (int t; !bad && (t = added.fetch_add(1)) < n;) {

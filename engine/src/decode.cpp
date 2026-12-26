@@ -31,7 +31,7 @@ int Decoder::pick(const float* logits) {
 Decoder::Decoder(Model& m, const Sampling& s, uint64_t seed) : m_(m), sp_(s), seed_(seed) {}
 
 double Decoder::per_guess() const {
-    if (w_ <= 0) return 0;
+    if (w_ <= 0) return per_token() / 2;  // nothing is measured yet
     // Least squares, leaning towards 30% of a single-token pass while there is little to go by.
     const double n = wn_ / w_, t = wt_ / w_, prior = 0.3 * t / (1 + 0.3 * (n - 1)), vn = wnn_ - w_ * n * n, vt = wnt_ - w_ * n * t;
     return std::max(0.0, (vt + 2 * prior) / (vn + 2));
@@ -66,20 +66,20 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
         int len = 0; const int64_t from = echo && !always && (int)t.size() <= std::min(room, kMostEcho) ? echo_.find(s.tokens, t, len) : -1;
         if (from >= 0) {
             const int b = echo_bin(len); const double c = chance(b, kPrior[b - kBins]); const int64_t n = (int64_t)s.tokens.size();
-            if ((looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead) && (lambda <= 0 || sure * c * lambda > extra)) { t.push_back(from < n ? s.tokens[from] : t[from - n]); bins.push_back(b); sure *= c; looking_back = true; stats.echoed++; continue; }
+            if ((looking_back || ahead == 0 || c >= usual || (int)t.size() > ahead) && sure * c * lambda > extra) { t.push_back(from < n ? s.tokens[from] : t[from - n]); bins.push_back(b); sure *= c; looking_back = true; stats.echoed++; continue; }
         }
         if (looking_back || (int)t.size() > ahead) break;
         const double before = now_s();
-        if (!always && !recent_.empty() && lambda > 0 && idle_ < 24) {  // is a guess worth making? judged by the latest ones
+        if (!always && !recent_.empty() && idle_ < 24) {  // is a guess worth making? judged by the latest ones
             double gain = 0; for (double p : recent_) gain += std::max(0.0, sure * p * lambda - extra);
             if (gain / recent_.size() <= guess_cost_) break;
         }
         if (!m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
         idle_ = 0; stats.tried++; const int k = greedy(sp_) ? g_.top[0].second : draw(m_.tok, g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get
         double p = g_.p; if (!greedy(sp_)) for (auto& c : g_.top) if (c.second == k) p = g_.p * std::exp(double(c.first) - g_.top[0].first);
-        const double c = chance(bin(p), p), cost = now_s() - before; guess_cost_ = guess_cost_ > 0 ? 0.9 * guess_cost_ + 0.1 * cost : cost;
+        const double c = chance(bin(p), expected(p)), cost = now_s() - before; guess_cost_ = guess_cost_ > 0 ? 0.9 * guess_cost_ + 0.1 * cost : cost;
         if (recent_.size() < 64) recent_.push_back(c); else recent_[at_++ % 64] = c;
-        if (!always && lambda > 0 && sure * c * lambda <= extra) break;
+        if (!always && sure * c * lambda <= extra) break;
         t.push_back(k); bins.push_back(bin(p)); sure *= c;
     }
     idle_++; const double t1 = now_s(); m_.time.draft += t1 - t0;
