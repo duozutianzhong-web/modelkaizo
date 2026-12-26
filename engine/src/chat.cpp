@@ -57,7 +57,14 @@ static std::string as_of(const std::tm& l, const std::string& question) {
     char b[64]; std::snprintf(b, sizeof b, japanese ? "%d年%d月%d日現在の" : "As of %d-%02d-%02d, ", l.tm_year + 1900, l.tm_mon + 1, l.tm_mday); return b;
 }
 
-ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, std::unique_ptr<Vision> eyes) : m_(m), dir_(dir), web_(std::move(web)), eyes_(std::move(eyes)) {
+// Which file this is: its size, its beginning, where the shapes are, and a look at 256 places.
+static uint64_t mark_of(const std::string& path) {
+    File f; f.open(path); const uint64_t n = f.size(), first = std::min<uint64_t>(n, 1 << 20); constexpr uint64_t kPiece = 4096; std::vector<uint8_t> b(first + 256 * kPiece + 8); f.read_at(b.data(), first, 0);
+    if (n > kPiece) for (uint64_t i = 0; i < 256; i++) f.read_at(&b[first + i * kPiece], kPiece, (n - kPiece) / 256 * i);
+    std::memcpy(&b[b.size() - 8], &n, 8); return digest(b.data(), b.size());
+}
+ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const std::string& sight) : m_(m), dir_(dir), web_(std::move(web)) {
+    if (!sight.empty()) { eyes_ = open_vision(sight, m.pool); eyes_mark_ = mark_of(sight); }
     if (eyes_ && (eyes_->dim() != m.sees() || m.tok.special("<|image_pad|>") < 0)) throw std::runtime_error("画像を読むファイルがこのモデルに合いません");
     fs::create_directories(fs_path(dir_)); auto& t = m.tok; const auto& d = m.ws->dir;
     fmt_ = ChatFormat::of(d, t);
@@ -69,9 +76,9 @@ ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, std::uni
 static bool valid(const std::string& id) { return !id.empty() && id.size() <= 40 && std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '-'; }); }
 static const std::string& checked(const std::string& id) { if (!valid(id)) throw std::runtime_error("no such conversation or file"); return id; }
 std::string ChatEngine::path(const std::string& id) const { return dir_ + "/" + checked(id); }
-void ChatEngine::write_file(const std::string& file, const std::string& data) const {
+void ChatEngine::write_file(const std::string& file, std::string_view data, std::string_view more) const {
     std::lock_guard<std::mutex> l(files_);
-    File f; f.create(file + ".tmp"); f.write_at(data.data(), data.size(), 0); f.sync(); f.close(); replace_file(file + ".tmp", file);
+    File f; f.create(file + ".tmp"); f.write_at(data.data(), data.size(), 0); if (!more.empty()) f.write_at(more.data(), more.size(), data.size()); f.sync(); f.close(); replace_file(file + ".tmp", file);
 }
 std::string ChatEngine::read_text(const std::string& id) const {
     std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(path(id) + "/chat.json"), std::ios::binary); if (!f) throw std::runtime_error("no such conversation");
@@ -130,6 +137,40 @@ static Json file_head(const std::string& path, std::string* content = nullptr) {
     if (content) { std::stringstream r; r << f.rdbuf(); *content = r.str(); }
     return Json::parse(s);
 }
+// What the model gets to see of a picture is kept beside it, so that it looks only once: 15 MB for the largest from the page.
+static std::string seen_file(const std::string& file) { return file + ".seen"; }
+static void move_file(const std::string& from, const std::string& to) { fs::rename(fs_path(from), fs_path(to)); std::error_code ec; fs::rename(fs_path(seen_file(from)), fs_path(seen_file(to)), ec); }
+static void drop_file(const std::string& file) { std::error_code ec; fs::remove(fs_path(file), ec); fs::remove(fs_path(seen_file(file)), ec); }
+struct SeenHead { char kind[8]; uint64_t key, sum; int32_t cols, rows, dim, none; };
+constexpr char kSeen[8] = {'M', 'K', 'S', 'E', 'E', 'N', '1', 0};  // another number once an encoder makes other vectors of the same file
+constexpr uint64_t kSeenRoom = 1000000000; constexpr int kSeenDays = 90;  // for all of them; those not used for longest go first
+// key: of the picture and the encoder. False: there is none, or it is damaged or of something else.
+bool ChatEngine::load_seen(const std::string& file, uint64_t key, Sight& v) const {
+    const auto path = fs_path(seen_file(file)); std::error_code ec; const uint64_t size = fs::file_size(path, ec); SeenHead h; if (ec || size < sizeof h) return false;
+    std::ifstream f(path, std::ios::binary); if (!f.read((char*)&h, sizeof h) || std::memcmp(h.kind, kSeen, sizeof h.kind) || h.key != key || h.cols < 1 || h.rows < 1 || h.cols > 65536 || h.rows > 65536 || h.dim != eyes_->dim()) return false;
+    const uint64_t n = uint64_t(h.cols) * h.rows * h.dim; if (size != sizeof h + n * 4) return false;
+    v = {h.cols, h.rows, h.dim, std::vector<float>(n)}; if (!f.read((char*)v.v.data(), std::streamsize(n * 4)) || digest(v.v.data(), n * 4) != h.sum) return false;
+    fs::last_write_time(path, fs::file_time_type::clock::now(), ec); return true;
+}
+void ChatEngine::save_seen(const std::string& file, uint64_t key, const Sight& v) const {
+    SeenHead h{{}, key, digest(v.v.data(), v.v.size() * 4), v.cols, v.rows, v.dim, 0}; std::memcpy(h.kind, kSeen, sizeof h.kind); write_file(seen_file(file), {(const char*)&h, sizeof h}, {(const char*)v.v.data(), v.v.size() * 4});
+    struct Old { fs::file_time_type used; uint64_t bytes; fs::path path; }; std::vector<Old> old; std::error_code ec; uint64_t sum = 0; const auto now = fs::file_time_type::clock::now();
+    auto look = [&](const fs::path& dir) { std::error_code e; for (auto& x : fs::directory_iterator(dir, e)) if (utf8(x.path().filename()).ends_with(".seen")) { const uint64_t n = x.file_size(e); if (e) continue; sum += n; old.push_back({x.last_write_time(e), n, x.path()}); } };
+    look(fs_path(dir_ + "/.files")); for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (valid(utf8(e.path().filename()))) look(e.path() / "files");
+    std::sort(old.begin(), old.end(), [](auto& a, auto& b) { return a.used < b.used; });
+    for (auto& o : old) { if (sum <= kSeenRoom && now - o.used < std::chrono::hours(24 * kSeenDays)) break; fs::remove(o.path, ec); sum -= o.bytes; }
+}
+// The picture in `file` as the model sees it, from what is kept or by looking at it now. Empty: stopped by `watch`.
+Sight ChatEngine::look(const std::string& file, const Vision::Watch& watch) const {
+    std::string s; const Json head = file_head(file, &s); const int w = (int)head.num("width"), h = (int)head.num("height"); const size_t at = s.find('\n') + 1;
+    if (!at || w < 1 || h < 1 || s.size() - at != size_t(w) * h * 3) throw std::runtime_error("画像を読めません");
+    const uint64_t parts[] = {digest(s.data() + at, s.size() - at), uint64_t(w), uint64_t(h), eyes_mark_}, key = digest(parts, sizeof parts); Sight v; if (load_seen(file, key, v)) return v;
+    struct Loan { WeightStore& w; ~Loan() { w.give_back(); } } loan{*m_.ws};  // it works where otherwise experts lie, so that no RAM has to wait for it unused
+    size_t bytes = eyes_->needs(w, h); uint8_t* work = m_.ws->borrow(bytes); if (!work) throw std::runtime_error("画像を読むためのメモリが足りません。使うメモリを増やすか、小さい画像にしてください");
+    bool stopped = false; try { v = eyes_->encode((const uint8_t*)s.data() + at, w, h, work, [&](double part) { return stopped = watch(part); }); } catch (const std::exception&) { if (stopped) return {}; throw; }
+    try { save_seen(file, key, v); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // a full disk is no reason not to answer
+    return v;
+}
 static std::string from_base64(const std::string& s, std::string r) {  // behind r
     r.reserve(r.size() + s.size() / 4 * 3); uint32_t v = 0; int bits = 0;
     for (const char c : s) {
@@ -154,9 +195,9 @@ Json ChatEngine::add_file(const Json& q) {
         head.set("width", w); head.set("height", h);
     }
     head.set("tokens", picture ? int64_t(eyes_ ? eyes_->fit((int)q.num("width"), (int)q.num("height")).tokens : 0) : (int64_t)m_.tok.encode(content).size()); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
-    write_file(dir + "/" + id, head.dump() + "\n" + content); return head;
+    write_file(dir + "/" + id, head.dump() + "\n", content); return head;
 }
-void ChatEngine::remove_file(const std::string& id) { fs::remove(fs_path(file_path("", id))); }
+void ChatEngine::remove_file(const std::string& id) { drop_file(file_path("", id)); }
 std::string ChatEngine::file(const std::string& chat, const std::string& id) const { std::string s; if (file_head(file_path(chat, id), &s).str("kind") == "image") s.resize(s.find('\n')); return s; }
 bool ChatEngine::can_see(const std::string& chat, const Json& file) const { return eyes_ && file.str("kind") == "image" && fs::exists(fs_path(file_path(chat, file.str("id")))); }
 ChatWriter::Picture ChatEngine::place(const Json& file) const { return {file.str("id"), eyes_->fit((int)file.num("width"), (int)file.num("height")).tokens}; }
@@ -224,7 +265,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
         replaced.assign(msgs.begin() + last, msgs.end()); msgs.resize(last); msgs.push_back(Json::object({{"role", "user"}, {"text", text}})); if (!files.a.empty()) msgs[last].set("files", files);
         if (!named) chat.set("title", title_of(msgs[last]));
         if (!arrived.empty()) fs::create_directories(fs_path(path(id) + "/files"));
-        for (auto& f : arrived) fs::rename(fs_path(file_path("", f)), fs_path(file_path(id, f)));
+        for (auto& f : arrived) move_file(file_path("", f), file_path(id, f));
     }
     if (!key.empty()) msgs[last].set("key", key);
     chat.set("updated", unix_ms()); write_file(path(id) + "/chat.json", chat.dump());
@@ -246,7 +287,7 @@ void ChatEngine::stop(const std::string& id) {
     const auto a = *i; waiting_.erase(i); line_up();
     if (a->added) {
         Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
-        std::error_code ec; for (auto& f : files_without(q, a->replaced)) fs::rename(fs_path(file_path(id, f)), fs_path(file_path("", f)), ec);
+        for (auto& f : files_without(q, a->replaced)) try { move_file(file_path(id, f), file_path("", f)); } catch (const std::exception&) {}  // it is gone
         if (!a->at && !msgs.empty() && chat.str("title") == title_of(q)) chat.set("title", title_of(msgs[0]));
         if (msgs.empty()) discard(id); else write_file(path(id) + "/chat.json", chat.dump());
     }
@@ -417,16 +458,11 @@ bool ChatEngine::see(const std::vector<int>& t, int from, int n, const Emit& emi
         if (t[i] != token) { i++; continue; }
         if (!st_->pictures.empty()) if (auto& p = st_->pictures.back(); start + i < p.first + int64_t(p.cols) * p.rows) { i = int(p.first + int64_t(p.cols) * p.rows - start); continue; }  // begun earlier
         if (unseen_.empty()) throw std::runtime_error("a picture is missing");
-        std::string s; const Json head = file_head(file_path(open_id_, unseen_.front().file), &s); const int w = (int)head.num("width"), h = (int)head.num("height"); const size_t at = s.find('\n') + 1;
-        if (!at || s.size() - at != size_t(w) * h * 3) throw std::runtime_error("画像を読めません");
-        const double t0 = now_s(); double told = 0; {
-            struct Loan { WeightStore& w; ~Loan() { w.give_back(); } } loan{*m_.ws};  // it works where otherwise experts lie, so that no RAM has to wait for it unused
-            size_t bytes = eyes_->needs(w, h); uint8_t* work = m_.ws->borrow(bytes); if (!work) throw std::runtime_error("画像を読むためのメモリが足りません。使うメモリを増やすか、小さい画像にしてください");
-            try { sights_.push_back(eyes_->encode((const uint8_t*)s.data() + at, w, h, work, [&](double part) {
-                if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "seeing"}, {"done", double(seen_) + part}, {"total", seen_ + int64_t(unseen_.size())}})); }
-                return stop_.load();
-            })); } catch (const std::exception&) { if (stop_) return false; throw; }
-        }
+        const double t0 = now_s(); double told = 0; sights_.push_back(look(file_path(open_id_, unseen_.front().file), [&](double part) {
+            if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "seeing"}, {"done", double(seen_) + part}, {"total", seen_ + int64_t(unseen_.size())}})); }
+            return stop_.load();
+        }));
+        if (sights_.back().v.empty()) { sights_.pop_back(); return false; }
         seeing_ += now_s() - t0; const Sight& v = sights_.back(); if (v.tokens() != unseen_.front().tokens) throw std::runtime_error("画像を読めません");
         st_->pictures.push_back({start + i, v.cols, v.rows, v.v.data()}); unseen_.pop_front(); seen_++; i += v.tokens();
     }
@@ -569,7 +605,7 @@ Json ChatEngine::answer(Answer& a) {
     const AtWork at_work(doing_); const std::string& id = a.id; const Json& opt = a.options; const Emit emit = [&](const Json& j) { a.tell(j); };
     Json chat = read(id); Json& msgs = *const_cast<Json*>(chat.find("messages")); const size_t at = a.at; if (at >= msgs.a.size()) throw std::runtime_error("no such question");
     const Json question = msgs.a[at], old = a.more ? msgs.a.back() : Json(); const std::string text = question.str("text"), whole = words(id, question); std::error_code ec;
-    if (!a.replaced.empty()) for (auto& f : files_without(a.replaced[0], {question})) fs::remove(fs_path(file_path(id, f)), ec);  // it cannot come back any more
+    if (!a.replaced.empty()) for (auto& f : files_without(a.replaced[0], {question})) drop_file(file_path(id, f));  // it cannot come back any more
     const auto list = [&](const char* k) { const Json* l = old.find(k); return l ? *l : Json::array(); }; Json steps = list("steps"), sources = list("sources"), searches = list("searches"), recalled = list("recalled");
     Json part = old; if (!steps.a.empty()) { part = steps.a.back(); steps.a.pop_back(); }  // what goes on
     bool in_thought = a.more && old.find("in_thought");

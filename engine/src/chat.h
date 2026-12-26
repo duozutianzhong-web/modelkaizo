@@ -27,7 +27,7 @@ namespace mk {
 class ChatEngine {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // what the model can do to search the web, and when it is to
-    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch(), std::unique_ptr<Vision> eyes = nullptr);
+    ChatEngine(Model& m, const std::string& dir, WebSearch web = WebSearch(), const std::string& sight = "");  // sight: the file of the encoder for pictures
 
     Json list() const;
     Json read(const std::string& id) const;
@@ -68,6 +68,9 @@ private:
     std::string words(const std::string& chat, const Json& question) const;       // what the model reads of it
     bool can_see(const std::string& chat, const Json& file) const;
     ChatWriter::Picture place(const Json& file) const;  // of a picture that can be seen
+    bool load_seen(const std::string& file, uint64_t key, Sight& v) const;
+    void save_seen(const std::string& file, uint64_t key, const Sight& v) const;
+    Sight look(const std::string& file, const Vision::Watch& watch) const;  // only on the working thread
     std::string read_text(const std::string& id) const;  // chat.json as it is
     std::string create(std::string id);
     void discard(const std::string& id) const;
@@ -99,7 +102,7 @@ private:
     std::string opening(const std::tm& day) const;
     // Puts the empty conversation behind `known`, which must have been taken from beginning().
     void begin(const std::vector<int>& known);
-    void write_file(const std::string& file, const std::string& data) const;
+    void write_file(const std::string& file, std::string_view data, std::string_view more = {}) const;  // complete or not at all; more: what follows data
 
     Model& m_;
     Activity doing_;
@@ -128,6 +131,7 @@ private:
     struct Reminder { int from, to, at; };  // tokens [from, to) were repeated at `at`
     std::vector<Reminder> reminders_;
     std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
+    uint64_t eyes_mark_ = 0;                        // which file it is
     std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
     std::deque<Sight> sights_;                      // what the model is about to read of them: of the pictures in st_ that still have a `v`, in this order
     bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
