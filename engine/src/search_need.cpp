@@ -54,7 +54,7 @@ void SearchNeed::learn(const std::string& file, const std::string& work) {
     const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 1";
     try {
         std::ifstream f(fs_path(file)); std::stringstream s; s << f.rdbuf(); const Json j = Json::parse(s.str());
-        if (j.str("model") == id) { weight_.clear(); for (const Json& x : j.find("weights")->a) weight_.push_back(x.n); limit_ = j.num("limit"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
+        if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
     } catch (const std::exception&) {}
     // The examples stand in one conversation; each gets a word for an answer.
     auto st = m_.new_state(work); ChatWriter w(m_.tok); w.add(f_.open(false)); std::vector<std::vector<float>> a; std::vector<float> lg(m_.vocab_out());

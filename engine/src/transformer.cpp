@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
 
 namespace mk {
 namespace {
@@ -13,16 +12,19 @@ const Kind kKinds[] = {
     {"llama", true}, {"mistral3", true}, {"qwen2", false}, {"qwen3", false}, {"qwen2moe", false, false, false, 0, false}, {"qwen3moe", false}, {"olmoe", false, false, false, 0, false}, {"olmo2", false, false, false, 4},
     {"granite", true}, {"granitemoe", true}, {"gemma", false, true, true}, {"gemma2", false, true, true, 2}, {"gemma3", false, true, true, 6},
     {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false}, {"muse-glimmer", true, false, false, 4}, {"gemma4", false, true, true, 6}, {"gpt-oss", false, false, false, 2}, {"flint", false, false, false, 2},
+    {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
 constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
+struct Put { File& f; uint64_t at = 0; void raw(const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; } template <class T> void one(const T& v) { raw(&v, sizeof v); } };
+struct Get { File& f; uint64_t at = 0; void raw(void* p, size_t n) { if (n > f.size() - at) throw std::runtime_error("saved conversation is damaged"); if (n) f.read_at(p, n, at); at += n; } template <class T> T one() { T v; raw(&v, sizeof v); return v; } };
 }  // namespace
 
 const std::vector<std::string>& Transformer::architectures() { static const auto v = [] { std::vector<std::string> r; for (auto& k : kKinds) r.push_back(k.name); return r; }(); return v; }
 
 Transformer::Transformer(const Options& o) : Model(o) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); const Kind& kind = kind_of(arch); name = d.text("name").empty() ? arch : d.text("name");
-    dim_ = (int)d.i("embedding_length"); layers_ = (int)d.i("layers"); heads_ = (int)d.i("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
+    dim_ = d.count("embedding_length"); layers_ = d.count("layers"); heads_ = d.count("attention.head_count"); latent_ = (int)d.i("attention.kv_lora_rank", 0); hd_ = (int)(latent_ ? d.i("attention.key_length_mla") : d.i("attention.key_length", dim_ / heads_)); vd_ = (int)d.i("attention.value_length_mla", hd_); ff_ = (int)d.i("feed_forward_length", 0);
     const int hd_local = (int)d.i("attention.key_length_swa", hd_), rot = rope_[0].dims = (int)d.i("rope.dimension_count", hd_); rope_[1].dims = (int)d.i("rope.dimension_count_swa", std::min(rot, hd_local));
     const bool muse = arch == "muse-glimmer", gemma4 = arch == "gemma4"; eps_ = (float)d.reals.at("attention.layer_norm_rms_epsilon"); post_eps_ = muse ? 1e-8f : eps_; embed_norm_ = muse; norm_values_ = gemma4; ones_.assign(std::max({dim_, hd_, hd_local}), 1.0f); pairs_ = kind.pairs; norm_last_ = kind.norm_last; gelu_ = kind.gelu;
     const int64_t trained = d.i("context_length", 32768); capacity_ = align_up(opt.context > 0 ? std::min(opt.context, trained) : trained, 64);
@@ -31,7 +33,8 @@ Transformer::Transformer(const Options& o) : Model(o) {
     attn_scale_ = (float)d.r("attention.scale", 0); if (attn_scale_ == 0) attn_scale_ = gemma4 ? 1 : 1 / std::sqrt((float)hd_);
     own_ = (int)d.i("embedding_length_per_layer_input", 0);
     if ((arch == "gemma2" && layers_ == 46) || (arch == "gemma3" && layers_ == 62)) attn_scale_ = 1 / std::sqrt(float(dim_ / heads_));  // the 27B sizes
-    if (dim_ % 16 || hd_ % 16 || hd_ > 1024 || hd_local % 16 || hd_local > 1024 || own_ % 16 || latent_ % 16 || latent_ + rot > 1024 || (latent_ && rot % 16) || rot % 2 || rot > hd_ || rope_[1].dims % 2 || rope_[1].dims > hd_local) throw std::runtime_error("unsupported model shape");
+    if (dim_ % 16 || hd_ < 16 || hd_ % 16 || hd_ > 1024 || hd_local < 16 || hd_local % 16 || hd_local > 1024 || vd_ < 16 || vd_ % 16 || vd_ > 1024 || own_ < 0 || own_ % 16 || own_ > 4096 || rot < 0 || rot % 2 || rot > hd_ || rope_[1].dims < 0 || rope_[1].dims % 2 || rope_[1].dims > hd_local ||
+        latent_ < 0 || latent_ % 16 || latent_ > 1024 - rot || (latent_ && rot % 16)) throw std::runtime_error("unsupported model shape");
     if (temper_ = (float)d.r("attention.temperature_scale", 0); temper_ != 0) temper_len_ = d.i("rope.scaling.original_context_length", trained);
     if (kind.pattern) window_ = d.i("attention.sliding_window", arch == "gemma2" ? 4096 : 0);
 
@@ -47,17 +50,25 @@ Transformer::Transformer(const Options& o) : Model(o) {
         const double grow = 1 + 0.1 * std::log(k_yarn), all = 1 + lm * std::log(k_yarn); if (!lm) rope_mag_ = (float)grow; else if (arch != "deepseek2") rope_mag_ = float(grow / all);
         if (arch == "deepseek2") attn_scale_ *= float(lm ? all * all : grow * grow);
     }
+    if (!factor.empty() && (int)factor.size() < rot / 2) throw std::runtime_error("the model lacks some of its rotation factors");
     for (int i = 0; i < rot / 2; i++) { double w = std::pow(base, -2.0 * i / rot) / stretch / (factor.empty() ? 1 : factor[i]); if (yarn) { const double keep = 1 - std::clamp((i - from) / std::max(0.001, to - from), 0.0, 1.0); w *= keep + (1 - keep) / k_yarn; } rope_[0].freq.push_back(w); }
     for (int i = 0; i < rope_[1].dims / 2; i++) rope_[1].freq.push_back(std::pow(base_local, -2.0 * i / rope_[1].dims) / (arch == "gemma2" ? stretch : 1));
     const bool oss = arch == "gpt-oss", flint = arch == "flint"; if (oss || flint) rope_[1] = rope_[0];
 
     const auto &qh = d.ints.at("attention.head_count"), &kvh = d.ints.count("attention.head_count_kv") ? d.ints.at("attention.head_count_kv") : qh; const auto pat = d.ints.find("attention.sliding_window_pattern");
-    const int remembering = layers_ - (int)d.i("attention.shared_kv_layers", 0);
+    auto by_layer = [&](const std::vector<int64_t>& v) { return v.size() == 1 || (int64_t)v.size() >= layers_; };
+    if (!by_layer(qh) || !by_layer(kvh) || (pat != d.ints.end() && (!by_layer(pat->second) || (pat->second.size() == 1 && pat->second[0] < 1)))) throw std::runtime_error("unsupported model shape");
+    const int remembering = layers_ - (int)std::clamp<int64_t>(d.i("attention.shared_kv_layers", 0), 0, layers_);
+    if (d.i("ssm.group_count", 0)) net_ = {d.count("ssm.group_count"), d.count("ssm.time_step_rank"), d.count("ssm.state_size"), eps_}, net_.silu = true, net_.grouped = arch == "qwen3next", net_.key_eps = eps_;
+    if (net_.dim && (own_ || d.i("ssm.conv_kernel") != 4 || net_.dim % 64 || net_.dim > 256 || net_.heads > 4096 || net_.heads % net_.key_heads)) throw std::runtime_error("unsupported model shape");
+    const auto rec = d.ints.find("attention.recurrent_layers"); const int every = d.count("full_attention_interval", 4); int nets = 0;
     for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
-        Layer y{}; y.heads = (int)(qh.size() > 1 ? qh.at(l) : qh[0]); y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]);
-        if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
+        Layer y{}; y.from = l; y.slot = net_.dim && (rec != d.ints.end() ? rec->second.at(l) != 0 : (l + 1) % every != 0) ? nets++ : -1; if (y.slot >= 0) { L_.push_back(y); continue; }
+        y.heads = (int)std::clamp<int64_t>(qh[qh.size() > 1 ? l : 0], 0, 1 << 16); y.kv_heads = latent_ ? 1 : (int)std::clamp<int64_t>(kvh[kvh.size() > 1 ? l : 0], 0, y.heads + 1);
+        if (!y.heads || !y.kv_heads || y.heads % y.kv_heads) throw std::runtime_error("unsupported model shape");
+        if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second[l] != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
         y.key = y.value = latent_ ? latent_ + rot : y.local ? hd_local : hd_;
-        y.from = l < remembering ? l : remembering - (y.local ? 2 : 1); if (y.from < 0 || (y.from != l && L_[y.from].local != y.local)) throw std::runtime_error("unsupported sharing of the attention memory");
+        y.from = l < remembering ? l : remembering - (y.local ? 2 : 1); if (y.from < 0 || (y.from != l && (L_[y.from].local != y.local || L_[y.from].kv_heads != y.kv_heads))) throw std::runtime_error("unsupported sharing of the attention memory");
         L_.push_back(y); record_ += remembered(l);
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : total_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
@@ -74,33 +85,64 @@ Transformer::Transformer(const Options& o) : Model(o) {
         const bool compressed = y.kva.data && y.kup.data && y.vup.data && y.kvan && (y.q.data || (y.qa.data && y.qup.data && y.qan));
         y.rotate = !(arch == "smollm3" && l % 4 == 3) && (y.local || !muse); if (flint) y.rotate = d.ints.at("attention.rope_pattern").at(l) != 0; y.sinks = V("attn_sinks.weight");
         y.experts = d.experts.size() > (size_t)l && d.experts[l].part[0].nc > 0;
-        y.lgate = M("inp_gate"); y.lproj = M("proj"); y.lpn = V("post_norm.weight"); const float* scale = V("layer_output_scale.weight"); y.scale = scale ? *scale : 1;
+        y.lgate = M("inp_gate"); y.lproj = M("proj"); y.lpn = V("post_norm.weight"); d.check(b, {{"layer_output_scale.weight", 1}}); const float* scale = V("layer_output_scale.weight"); y.scale = scale ? *scale : 1;
         if (y.experts) { y.moe.router = M("ffn_gate_inp"); y.moe.bias = V("exp_probs_b.bias"); y.moe.tilt = V("ffn_gate_inp.bias"); y.moe.gb = V("ffn_gate_exps.bias"); y.moe.ub = V("ffn_up_exps.bias"); y.moe.db = V("ffn_down_exps.bias");
             y.moe.sg = M("ffn_gate_shexp"); y.moe.su = M("ffn_up_shexp"); y.moe.sd = M("ffn_down_shexp"); y.moe.shared = y.moe.sd.data; y.moe.sgate = V("ffn_gate_inp_shexp.weight"); const auto sg = d.mats.find(b + "ffn_gate_inp_shexp.weight");
-            if (sg != d.mats.end()) { made_.push_back(std::make_unique<std::vector<float>>(size_t(dim_) * kRows)); auto& g = *made_.back(); decode_group(ws->mat(sg->first), 0, g.data()); y.moe.sgate = g.data(); } 
+            if (sg != d.mats.end()) { const QMat m = ws->mat(sg->first); made_.push_back(std::make_unique<std::vector<float>>(size_t(m.nc) * kRows)); auto& g = *made_.back(); decode_group(m, 0, g.data()); y.moe.sgate = g.data(); }
             if (const float* r = V("ffn_gate_inp.scale")) {
+                d.check(b, {{"ffn_gate_inp.scale", dim_}});
                 made_.push_back(std::make_unique<std::vector<float>>(r, r + dim_)); for (float& x : *made_.back()) x /= std::sqrt((float)dim_);
                 y.router = made_.back()->data(); y.en = V("pre_ffw_norm_2.weight"); y.pen = V("post_ffw_norm_2.weight"); y.pdn = V("post_ffw_norm_1.weight"); y.moe.factor = V("ffn_down_exps.scale");
             }
             if (!y.moe.router.data || (y.router && !(y.en && y.pen && y.pdn && y.down.data))) throw std::runtime_error("the model lacks an expert router");
             if (!y.moe.gb != !y.moe.ub) throw std::runtime_error("unsupported layer structure"); }
-        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && (y.from != l || (y.k.data && (y.v.data || gemma4))))) || !(y.experts || (y.up.data && y.down.data)) || y.heads % y.kv_heads || (y.og.data && y.og.nr != y.heads * y.key) || (own_ && !(y.lgate.data && y.lproj.data && y.lpn))) throw std::runtime_error("unsupported layer structure");
+        if (y.slot >= 0) {
+            auto either = [&](const char* a, const char* c) { QMat m = M(a); return m.data ? m : M(c); }; auto& N = y.net;
+            N.in = either("attn_qkv_gate", "ssm_in"); N.ga = either("ssm_g_a", "attn_gate"); N.gb = M("ssm_g_b"); N.ba = either("ssm_beta_alpha", "ssm_ba"); N.beta = M("ssm_beta"); N.fa = either("ssm_f_a", "ssm_alpha"); N.fb = M("ssm_f_b"); y.o = either("ssm_out", "attn_output");
+            N.w = {planes({b + "ssm_conv1d.weight"}), V("ssm_a"), V("ssm_dt.bias"), V("ssm_norm.weight")};
+            if (!y.o.data || !(N.in.data || ((y.qkv.data || (y.q.data && y.k.data && y.v.data)) && N.ga.data)) || !(N.ba.data || (N.beta.data && N.fa.data)) || !N.w.a || !N.w.dt || !N.w.norm || !(y.experts || (y.up.data && y.down.data))) throw std::runtime_error("unsupported layer structure");
+            continue;
+        }
+        y.paired = y.q.data && !latent_ && y.q.nr == 2 * y.heads * y.key;
+        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && (y.from != l || (y.k.data && (y.v.data || gemma4))))) || !(y.experts || (y.up.data && y.down.data)) || (own_ && !(y.lgate.data && y.lproj.data && y.lpn))) throw std::runtime_error("unsupported layer structure");
     }
-    if (own_) { own_proj_ = ws->mat("per_layer_model_proj.weight"); const float* w = ws->vec("per_layer_proj_norm.weight"); for (int i = 0; i < own_; i++) own_norm_.push_back(w[i] / std::sqrt(2.0f)); if (d.ngram.dim != layers_ * own_ || own_proj_.nr != layers_ * own_) throw std::runtime_error("unsupported embeddings of the layers"); }
+    if (own_) { d.check("", {{"per_layer_proj_norm.weight", own_}}); own_proj_ = ws->mat("per_layer_model_proj.weight"); const float* w = ws->vec("per_layer_proj_norm.weight"); for (int i = 0; i < own_; i++) own_norm_.push_back(w[i] / std::sqrt(2.0f)); if (d.ngram.dim != layers_ * own_ || d.ngram.rows < d.embed.rows || own_proj_.nr != layers_ * own_) throw std::runtime_error("unsupported embeddings of the layers"); }
     out_norm_ = ws->vec("output_norm.weight"); head_ = ws->mat("output.weight");
-    if (const int ne = (int)d.i("expert_count", 0)) {
-        rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
+    if (std::any_of(L_.begin(), L_.end(), [](const Layer& y) { return y.experts; })) {
+        rule_ = {dim_, d.count("expert_count"), d.count("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
         if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
+    check_shapes();
 }
 
-uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (int l = 0; l < layers_; l++) n += uint64_t(ring(L_[l])) * remembered(l); return n; }
+void Transformer::check_shapes() const {
+    const auto& d = ws->dir; const int D = dim_, E = rule_.experts, F = rule_.ff;
+    for (int l = 0; l < layers_; l++) {
+        const Layer& y = L_[l]; const std::string b = "blk." + std::to_string(l) + "."; const bool net = y.slot >= 0; const int H = net ? net_.heads : y.heads, hd = net ? net_.dim : latent_ ? hd_ : y.key, Q = H * hd, W = (net ? net_.key_heads : y.kv_heads) * hd, R = d.rows(b + "attn_q_a.weight"), U = d.rows(b + "ffn_up.weight"), S = d.rows(b + "ffn_up_shexp.weight");
+        if (net) {
+            const int A = d.rows(b + "ssm_g_a.weight"), F1 = d.rows(b + "ssm_f_a.weight"), all = 2 * W + Q;
+            d.check(b, {{"attn_q.weight", W, D}, {"attn_v.weight", Q, D}, {"attn_qkv.weight", all, D}, {"attn_qkv_gate.weight", all + Q, D}, {"ssm_in.weight", all + Q, D}, {"ssm_g_a.weight", y.net.gb.data ? A : Q, D}, {"ssm_g_b.weight", Q, A},
+                {"ssm_beta_alpha.weight", 2 * H, D}, {"ssm_ba.weight", 2 * H, D}, {"ssm_beta.weight", H, D}, {"ssm_alpha.weight", H, D}, {"ssm_f_a.weight", y.net.fb.data ? F1 : H, D}, {"ssm_f_b.weight", H, F1}, {"ssm_out.weight", D, Q},
+                {"ssm_conv1d.weight", int64_t(all) * 4}, {"ssm_a", H}, {"ssm_dt.bias", H}, {"ssm_norm.weight", hd}});
+        } else d.check(b, {{"attn_q.weight", y.paired ? 2 * Q : Q, D}, {"attn_v.weight", W, D}, {"attn_qkv.weight", Q + 2 * W, D}});
+        d.check(b, {{"attn_k.weight", W, D}, {"attn_output.weight", D, latent_ && !net ? H * vd_ : Q}, {"attn_gate.weight", Q, D}, {"attn_q_a.weight", R, D}, {"attn_q_b.weight", Q, R}, {"attn_kv_a_mqa.weight", y.key, D},
+            {"attn_k_b.weight", H * latent_, hd_ - rope_[0].dims}, {"attn_v_b.weight", H * vd_, latent_}, {"attn_q_a_norm.weight", R}, {"attn_kv_a_norm.weight", latent_}, {"attn_q_norm.weight", y.full_norm ? Q : hd}, {"attn_k_norm.weight", y.full_norm ? W : hd}, {"attn_sinks.weight", H},
+            {"attn_q.bias", Q}, {"attn_k.bias", W}, {"attn_v.bias", W}, {"attn_output.bias", D}, {"attn_qkv.bias", Q + 2 * W}, {"attn_norm.weight", D}, {"post_attention_norm.weight", D}, {"ffn_norm.weight", D}, {"post_ffw_norm.weight", D},
+            {"ffn_gate.weight", U, D}, {"ffn_up.weight", U, D}, {"ffn_down.weight", D, y.gate.data ? U : U / 2}, {"inp_gate.weight", own_, D}, {"proj.weight", D, own_}, {"post_norm.weight", D}});
+        if (!y.experts) continue;
+        d.check(b, {{"ffn_gate_inp.weight", E, D}, {"exp_probs_b.bias", E}, {"ffn_gate_shexp.weight", S, D}, {"ffn_up_shexp.weight", S, D}, {"ffn_down_shexp.weight", D, S}, {"ffn_gate_inp_shexp.weight", 1, D}, {"ffn_gate_inp.bias", E}, {"ffn_down_exps.scale", E},
+            {"ffn_gate_exps.bias", int64_t(E) * F}, {"ffn_up_exps.bias", int64_t(E) * F}, {"ffn_down_exps.bias", int64_t(E) * D}, {"pre_ffw_norm_2.weight", D}, {"post_ffw_norm_1.weight", D}, {"post_ffw_norm_2.weight", D}}); d.check_experts(l, D, F);
+    }
+    d.check("", {{"output_norm.weight", D}, {"output.weight", d.rows("output.weight"), D}, {"per_layer_model_proj.weight", int64_t(layers_) * own_, D}}); if (rule_.top_k > E) throw std::runtime_error("unsupported model shape");
+}
+
+uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (int l = 0; l < layers_; l++) n += L_[l].slot >= 0 ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
 std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
     for (int l = 0; l < layers_; l++) {
-        const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r);
+        const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.slot >= 0) s->lin.emplace_back(net_);
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
     if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
@@ -115,13 +157,19 @@ void Transformer::rotate(float* x, int h, const float* cs) const {
 }
 
 void Transformer::attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
+    if (L_[il].slot >= 0) { linear(s, il, P, x, n, y); return; }
     if (latent_) { latent_attention(s, il, P, x, n, y); return; }
     const Layer& L = L_[il]; const bool own = L.from == il; const int H = L.heads, G = own ? L.kv_heads : 0, hd = L.key, Q = H * hd, W = G * hd;
-    float *q = scratch(S_QX, size_t(n) * Q), *k = scratch(S_KX, size_t(n) * W), *v = scratch(S_VX, size_t(n) * W), *o = scratch(S_O, size_t(n) * Q);
+    float *q = scratch(S_QX, size_t(n) * Q), *k = scratch(S_KX, size_t(n) * W), *v = scratch(S_VX, size_t(n) * W), *o = scratch(S_O, size_t(n) * Q), *gates = nullptr;
     if (L.qkv.data) {
         const size_t st = L.qkv.nr; float* f = scratch(S_QKV, n * st); mm(L.qkv, x, dim_, n, f, st);
         for (int t = 0; t < n; t++) { float* a = f + t * st; if (L.qkvb) for (int i = 0; i < Q + 2 * W; i++) a[i] += L.qkvb[i]; std::memcpy(q + size_t(t) * Q, a, Q * 4); std::memcpy(k + size_t(t) * W, a + Q, W * 4); std::memcpy(v + size_t(t) * W, a + Q + W, W * 4); }
-    } else { mm(L.q, x, dim_, n, q, Q); if (own) mm(L.k, x, dim_, n, k, W); if (own && L.v.data) mm(L.v, x, dim_, n, v, W); else if (own) std::memcpy(v, k, size_t(n) * W * 4); }
+    } else {
+        if (!L.paired) mm(L.q, x, dim_, n, q, Q);
+        else { gates = scratch(S_QKV, size_t(n) * 2 * Q); mm(L.q, x, dim_, n, gates, 2 * Q); for (int t = 0; t < n; t++) for (int h = 0; h < H; h++) std::memcpy(q + (size_t(t) * H + h) * hd, gates + (size_t(t) * H + h) * 2 * hd, hd * 4); }
+        if (own) mm(L.k, x, dim_, n, k, W);
+        if (own && L.v.data) mm(L.v, x, dim_, n, v, W); else if (own) std::memcpy(v, k, size_t(n) * W * 4);
+    }
     const int64_t ring = s.ring[il]; uint16_t *kr = s.k[il].as<uint16_t>(), *vr = s.v[il].as<uint16_t>(); const int half = rope_[L.local].dims / 2;
     pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
         float *qt = q + size_t(t) * Q, *kt = k + size_t(t) * W, *vt = v + size_t(t) * W; const float* turned = angles(L, P - s.len() + t);
@@ -143,8 +191,27 @@ void Transformer::attention(TransformerState& s, int il, int64_t P, const float*
         }
     } });
     look(s, il, P, q, n, o);
+    if (gates) pool.split(n, [&](int a, int e) { for (int i = a * H; i < e * H; i++) K.sigmoid_mul(o + size_t(i) * hd, gates + size_t(i) * 2 * hd + hd, hd); });
     if (L.og.data) { mm(L.og, x, dim_, n, q, Q); pool.split(n, [&](int a, int e) { K.sigmoid_mul(o + size_t(a) * Q, q + size_t(a) * Q, (e - a) * Q); }); }
     mm(L.o, o, Q, n, y, dim_); if (L.ob) for (int t = 0; t < n; t++) for (int i = 0; i < dim_; i++) y[size_t(t) * dim_ + i] += L.ob[i];
+}
+
+void Transformer::linear(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
+    const Layer& L = L_[il]; const auto& N = L.net; const int d = net_.dim, H = net_.heads, G = net_.key_heads, R = H / G, W = net_.width(), Q = H * d, all = W + Q, bs = N.ba.data ? N.ba.nr : (int)align_up(H, 16) + (int)align_up(H * net_.paces(), 16), bp = N.ba.data ? H : (int)align_up(H, 16);
+    float *f = scratch(S_QKV, size_t(n) * all), *b = scratch(S_BP, size_t(n) * bs), *o = scratch(S_O, size_t(n) * Q);
+    auto run = [&](const QMat& a, const QMat& c, float* out, int step) { if (!c.data) { mm(a, x, dim_, n, out, step); return; } float* low = scratch(S_LOW, size_t(n) * a.nr); mm(a, x, dim_, n, low, a.nr); mm(c, low, a.nr, n, out, step); };
+    if (N.in.data) mm(N.in, x, dim_, n, f, all);
+    else { if (L.qkv.data) mm(L.qkv, x, dim_, n, f, all); else { mm(L.q, x, dim_, n, f, all); mm(L.k, x, dim_, n, f + G * d, all); mm(L.v, x, dim_, n, f + 2 * G * d, all); } run(N.ga, N.gb, f + W, all); }
+    if (N.ba.data) mm(N.ba, x, dim_, n, b, bs); else { mm(N.beta, x, dim_, n, b, bs); run(N.fa, N.fb, b + bp, bs); }
+    if (net_.grouped) pool.split(n, [&](int a, int e) {  // everything of one key head stands together
+        std::vector<float> c(std::max(all, bs)); const int one = 2 * (1 + R) * d;
+        for (int t = a; t < e; t++) {
+            float *p = f + size_t(t) * all, *q = b + size_t(t) * bs;
+            if (N.in.data) { std::memcpy(c.data(), p, size_t(all) * 4); for (int g = 0; g < G; g++) { const float* i = &c[size_t(g) * one]; std::memcpy(p + g * d, i, d * 4); std::memcpy(p + (G + g) * d, i + d, d * 4); std::memcpy(p + (2 * G + g * R) * d, i + 2 * d, R * d * 4); std::memcpy(p + W + g * R * d, i + (2 + R) * d, R * d * 4); } }
+            if (N.ba.data) { std::memcpy(c.data(), q, size_t(2 * H) * 4); for (int h = 0; h < H; h++) { q[h] = c[h / R * 2 * R + h % R]; q[H + h] = c[h / R * 2 * R + R + h % R]; } }
+        }
+    });
+    delta_net(net_, N.w, s.lin[L.slot], P, n, {f, size_t(all), b, size_t(bs), b + bp, size_t(bs), f + W, size_t(all)}, o); mm(L.o, o, Q, n, y, dim_);
 }
 
 // Keys and values share one short vector per token, which is all that is remembered. The queries are brought into its
@@ -171,7 +238,7 @@ void Transformer::look(const TransformerState& s, int il, int64_t P, const float
     // Tiles of one kv head and a few tokens. Everything is aligned to positions, so a token's result does not depend on the tile it is in.
     const int64_t most = std::min<int64_t>(P + n, win) + 32; const int tt = (int)std::clamp<int64_t>((int64_t(1) << 19) / (R * most), 1, 16), tiles = (n + tt - 1) / tt;
     const size_t per = size_t(tt) * R * (most + tt + kd + vd); float* tb = scratch(S_THREAD, per * pool.size()); std::atomic<int> next{0};
-    pool.run([&](int th) {
+    pool.share([&](int th) {
         for (int j; (j = next.fetch_add(1)) < tiles * G;) {
             const int g = j % G, t0 = j / G * tt, t1 = std::min(n, t0 + tt), m = (t1 - t0) * R; float *qb = tb + per * th, *out = qb + size_t(m) * kd, *p = out + size_t(m) * vd;
             const int64_t A = std::max<int64_t>(0, P + t0 - win + 1) & ~int64_t(7), E = P + t1, E8 = (E + 7) & ~int64_t(7), w = E8 - A + (L.sinks ? 8 : 0);
@@ -238,7 +305,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
-            if (L.experts && foresee(l, n)) { norm(L.router ? L.router : L.fn, res, m, mid, eps_); expect(rule_, L.moe, l, mid, m); }
+            if (L.experts && foresee(l, n)) { norm(L.router ? L.router : L.fn, res, m, mid, eps_); expect(rule_, L.moe, l, mid, m)(); }
             norm(L.an, res, m, xn, eps_); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn);
             if (L.router) { float* d = scratch(S_SIDE, size_t(n) * D) + size_t(a) * D; norm(L.fn, res, m, xn, eps_); feed_forward(L, xn, m, d); norm(L.pdn, d, m, d, post_eps_); norm(L.router, res, m, scratch(S_ROUTE, size_t(n) * D) + size_t(a) * D, eps_); }
             if (L.experts) { norm(L.router ? L.en : L.fn, res, m, mid + size_t(a) * D, eps_); continue; }
@@ -257,8 +324,10 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     }
     s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
 }
-void Transformer::accept(State& s, int n) {
-    if (n < 0 || n > (int)s.fresh.size()) throw std::runtime_error("bad accept count");
+void Transformer::accept(State& base, int n) {
+    auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
+    if (n < 0 || drop < 0 || (drop && net_.dim && (m > kChunk || drop > kUndo))) throw std::runtime_error("cannot step back that far");
+    if (m) for (auto& l : s.lin) l.settle(drop, s.len() + n);
     s.tokens.insert(s.tokens.end(), s.fresh.begin(), s.fresh.begin() + n); s.fresh.clear(); s.mem_len = std::min(s.len(), capacity_);
 }
 
@@ -286,15 +355,17 @@ void Transformer::save(State& base, const std::string& path) {
     if (s.before_eviction && len - slots > std::max<int64_t>(0, s.last_saves[0] - capacity_)) s.before_eviction();
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len; s.last_saves[0] = s.last_saves[1]; s.last_saves[1] = len;
     std::vector<int64_t> h{(int64_t)kMagic, (int64_t)ws->file().size(), slots, (int64_t)record_, len, (int64_t)s.meta.size()};
-    File f; f.create(path + ".tmp"); uint64_t at = 0; auto put = [&](const void* p, size_t n) { if (n) f.write_at(p, n, at); at += n; };
-    put(h.data(), h.size() * 8); put(s.tokens.data(), s.tokens.size() * 4); put(s.meta.data(), s.meta.size() * 4); put(h.data(), 8); f.sync(); f.close(); std::filesystem::rename(fs_path(path + ".tmp"), fs_path(path));
+    File f; f.create(path + ".tmp"); Put o{f}; o.raw(h.data(), h.size() * 8); o.raw(s.tokens.data(), s.tokens.size() * 4); o.raw(s.meta.data(), s.meta.size() * 4);
+    for (auto& l : s.lin) l.save(o, len);
+    o.one(kMagic); f.sync(); f.close(); replace_file(path + ".tmp", path);
 }
 void Transformer::load(State& base, const std::string& path) {
-    auto& s = static_cast<TransformerState&>(base); File f; f.open(path); int64_t h[6]; if (f.size() < sizeof h) throw std::runtime_error("saved conversation is damaged");
-    f.read_at(h, sizeof h, 0); if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
-    if (h[4] < 0 || h[5] < 0 || f.size() != sizeof h + uint64_t(h[4] + h[5]) * 4 + 8) throw std::runtime_error("saved conversation is damaged");
-    s.tokens.resize(h[4]); s.meta.resize(h[5]); if (h[4]) f.read_at(s.tokens.data(), h[4] * 4, sizeof h);
-    if (h[5]) f.read_at(s.meta.data(), h[5] * 4, sizeof h + h[4] * 4);
+    auto& s = static_cast<TransformerState&>(base); File f; f.open(path); Get i{f}; int64_t h[6]; i.raw(h, sizeof h);
+    if (h[0] != (int64_t)kMagic || h[1] != (int64_t)ws->file().size() || h[2] != (int64_t)align_up(capacity_ + opt.max_batch, 64) || h[3] != (int64_t)record_) throw std::runtime_error("the conversation was saved with a different model or context size");
+    const int64_t most = int64_t(f.size() / 4); if (h[4] < 0 || h[5] < 0 || h[4] > most || h[5] > most) throw std::runtime_error("saved conversation is damaged");
+    s.tokens.resize(h[4]); s.meta.resize(h[5]); i.raw(s.tokens.data(), h[4] * 4); i.raw(s.meta.data(), h[5] * 4);
+    for (auto& l : s.lin) { l.load(i); if (l.base < 0 || l.base > h[4] / kGroup) throw std::runtime_error("saved conversation is damaged"); }
+    if (i.one<uint64_t>() != kMagic || i.at != f.size()) throw std::runtime_error("saved conversation is damaged");
     s.mem_len = std::min(s.len(), capacity_); s.stored = s.last_saves[0] = s.last_saves[1] = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
 }
 

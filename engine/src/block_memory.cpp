@@ -116,7 +116,7 @@ void BlockModel::select(BlockState& s, int al, int64_t P, const int8_t* qi, cons
     const int tiles = (groups + tile - 1) / tile; const bool early = store.on_disk() && n < 2 * threads && tiles > 2 * threads;
     int stride = early ? int(tiles * 0.618) | 1 : 1; while (std::gcd(stride, tiles) > 1) stride += 2;
     std::vector<std::vector<Hit>> hits(size_t(threads) * n); std::atomic<int> next{0}; std::vector<int> found; std::mutex m;
-    pool.run([&](int th) {
+    pool.share([&](int th) {
         alignas(64) float sc[tile * 16]; int idx[tile * 16 + 16], seen = 0; std::vector<int> want; std::vector<float> f; std::vector<float> asked(n, INFINITY);
         for (int i; (i = next.fetch_add(1)) < tiles;) {
             const int g = int(int64_t(i) * stride % tiles) * tile, m1 = std::min(tile, groups - g); seen += m1;
@@ -189,7 +189,7 @@ void BlockModel::gather(BlockState& s, int al, int64_t P, int n, const std::vect
         if (few) for (int t = t0; t < t1; t++) { view(t, one); look(t, one, f, p, waiting ? &store : nullptr, al); waiting = false; }
         else {
             std::atomic<int> next{t0};
-            pool.run([&](int th) { std::vector<Seen> z; float* q = p + each * th; for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); f.scores(t, z.data(), 0, (int)z.size(), q, false); for (int h = 0; h < f.heads; h += 8) f.mix(t, z.data(), (int)z.size(), q, h, std::min(8, f.heads - h)); } });
+            pool.share([&](int th) { std::vector<Seen> z; float* q = p + each * th; for (int t; (t = next.fetch_add(1)) < t1;) { view(t, z); f.scores(t, z.data(), 0, (int)z.size(), q, false); for (int h = 0; h < f.heads; h += 8) f.mix(t, z.data(), (int)z.size(), q, h, std::min(8, f.heads - h)); } });
         }
         store.unpin(al, need.data(), (int)need.size()); t0 = t1;
     }
@@ -206,14 +206,12 @@ void BlockModel::gather_guess(BlockState& s, int al, int i, const int8_t* qi, co
 // One token on all threads. Blocks still to be read from disk (late) come last, each as soon as it is there.
 void BlockModel::look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al) {
     const int m = (int)z.size(); std::vector<int> late; if (reading) for (int i = 0; i < m; i++) if (z[i].late) late.push_back(i);
-    const int nl = (int)late.size(); std::atomic<int> next{0}, next_late{0};
-    pool.run([&](int th) {
-        if (reading && th == 0) reading->submit();
-        for (int a; (a = next.fetch_add(64, std::memory_order_relaxed)) < m;) f.scores(t, z.data(), a, std::min(a + 64, m), p, reading != nullptr);
-    });
-    if (nl) pool.run([&](int) { for (int a; (a = next_late.fetch_add(4, std::memory_order_relaxed)) < nl;) for (int j = a; j < std::min(a + 4, nl); j++) { reading->await(al, z[late[j]].slot); f.scores(t, z.data(), late[j], late[j] + 1, p, false); } });
+    const int nl = (int)late.size(), by = f.heads <= 16 ? 4 : 8; std::atomic<int> asked{0};  // 1: the reads are under way, 2: that failed, so there is nothing to wait for
+    pool.steps([&] { try { if (reading) reading->submit(); asked = 1; } catch (...) { asked = 2; throw; } },
+        pool.step(m, 64, [&](int a, int e) { f.scores(t, z.data(), a, e, p, reading != nullptr); }),
+        pool.step(nl, 4, [&](int a, int e) { wait_until([&] { return asked.load(); }); for (; a < e && asked == 1; a++) { reading->await(al, z[late[a]].slot); f.scores(t, z.data(), late[a], late[a] + 1, p, false); } }),
+        pool.step((f.heads + by - 1) / by, 1, [&](int a, int e) { for (; a < e; a++) f.mix(t, z.data(), m, p, a * by, std::min(by, f.heads - a * by)); }));
     if (reading) reading->finish_reads();
-    const int by = f.heads <= 16 ? 4 : 8; pool.dynamic((f.heads + by - 1) / by, 1, [&](int a, int e) { for (; a < e; a++) f.mix(t, z.data(), m, p, a * by, std::min(by, f.heads - a * by)); });
 }
 
 void BlockModel::save_slots(Out& o, const BlockState& s) const {
@@ -223,9 +221,11 @@ void BlockModel::save_slots(Out& o, const BlockState& s) const {
 }
 void BlockModel::load_slots(In& i, BlockState& s) const {
     i.vec(s.tokens); s.mem_len = i.one<int64_t>(); i.vec(s.slots); i.vec(s.evicted); s.high = i.one<int>(); i.vec(s.meta);
-    if (s.high > (int)s.pos.size() || (int64_t)s.slots.size() != (s.mem_len + 3) / 4) throw std::runtime_error("the conversation needs a larger context setting");
-    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use);
-    for (size_t b = 0; b < s.slots.size(); b++) { const int v = s.slots[b]; s.pos.at(v) = (int)b; s.origin[v] = org.at(b); s.use[v] = use.at(b); }
+    if (s.high > (int)s.pos.size()) throw std::runtime_error("the conversation needs a larger context setting");
+    std::vector<int32_t> org; std::vector<float> use; i.vec(org); i.vec(use); const size_t n = s.slots.size(); const int last = n ? *std::max_element(s.slots.begin(), s.slots.end()) : -1;
+    bool ok = s.mem_len >= 0 && (int64_t)n == (s.mem_len + 3) / 4 && org.size() == n && use.size() == n && last < s.high && (!n || *std::min_element(s.slots.begin(), s.slots.end()) >= 0);
+    for (size_t b = 0; ok && b < n; b++) { const int v = s.slots[b]; s.pos[v] = (int)b; s.origin[v] = org[b]; s.use[v] = use[b]; ok = use[b] >= 0; }
+    if (!ok || !s.sound() || (n && !s.kv->holds((int)s.attn.size() - 1, last))) throw std::runtime_error("saved conversation is damaged");
     s.free_slots.clear(); for (int v = (int)s.pos.size() - 1; v >= 0; v--) if (s.pos[v] < 0) s.free_slots.push_back(v);
 }
 // The unfinished block of a layer, if there is one. Finished ones are on disk already.

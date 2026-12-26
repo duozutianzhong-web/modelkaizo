@@ -9,17 +9,17 @@ namespace mk {
 namespace { constexpr uint64_t kMagic = 0x31474b4dull; }
 
 Glm5::Glm5(const Options& o) : BlockModel(o) {
-    const auto& d = ws->dir; auto I = [&](const std::string& k) { return (int)d.i(k); };
+    const auto& d = ws->dir; auto I = [&](const std::string& k) { return d.count(k); };
     dim_ = I("embedding_length"); layers_ = I("layers"); heads_ = I("attention.head_count"); lin_dim_ = I("kda.head_dim"); lat_ = I("attention.kv_lora_rank"); qr_ = I("attention.q_lora_rank");
     key_ = I("attention.key_length_mla"); value_ = I("attention.value_length_mla"); eps_ = (float)d.r("attention.layer_norm_rms_epsilon", 1e-5); ln_eps_ = (float)d.r("attention.layer_norm_epsilon", 1e-6);
     low_ = (float)d.r("kda.gate_lower_bound", 0); sinkhorn_ = I("hyper_connection.sinkhorn_iterations"); hc_eps_ = (float)d.r("hyper_connection.epsilon", 1e-6); attn_scale_ = 1 / std::sqrt((float)key_);
     ix_ = {I("attention.indexer.head_count"), I("attention.indexer.key_length"), I("attention.indexer.top_k") / 4, 2 * I("attention.indexer.key_length")};
-    if (I("attention.indexer.kpool") != 4 || I("hyper_connection.count") != 4 || I("ssm.conv_kernel") != 4 || d.i("rope.dimension_count", 0) || lat_ % 16 || size_t(lat_) * 8 > KvStore::kBlock || lin_dim_ % 64 || lin_dim_ > 256 || ix_.dim != 128 || ix_.heads > kIndexHeads)
+    if (I("attention.indexer.kpool") != 4 || I("hyper_connection.count") != 4 || I("ssm.conv_kernel") != 4 || d.i("rope.dimension_count", 0) || dim_ % 16 || key_ % 16 || value_ % 16 || lat_ % 16 || size_t(lat_) * 8 > KvStore::kBlock || lin_dim_ % 64 || lin_dim_ > 256 || ix_.dim != 128 || ix_.heads > kIndexHeads || ix_.top < 1 || I("expert_used_count") > I("expert_count") || (int)d.ints.at("attention.head_count_kv").size() < layers_)
         throw std::runtime_error("unsupported model dimensions");
     if (auto it = d.ints.find("attention.indexer.types"); it != d.ints.end() && std::count(it->second.begin(), it->second.end(), 0)) throw std::runtime_error("layers that share a block index are not supported yet");
     const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft; const auto& kinds = d.ints.at("attention.head_count_kv"); int slots[2] = {};
-    for (int l = 0; l < layers_ + ahead_; l++) { linear_.push_back(l < layers_ && kinds.at(l) == 0); (linear_[l] ? lin_layers_ : attn_layers_)++; }
-    open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
+    for (int l = 0; l < layers_ + ahead_; l++) { linear_.push_back(l < layers_ && kinds[l] == 0); (linear_[l] ? lin_layers_ : attn_layers_)++; }
+    check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_);
     for (int l = 0; l < layers_ + ahead_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer L{};
         auto M = [&](const char* n) { return ws->mat(b + n + ".weight"); }; auto V = [&](const std::string& n) { return ws->vec(b + n); };
@@ -48,6 +48,22 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
         const std::string b = "blk." + std::to_string(layers_) + ".nextn."; ahead_in_ = ws->mat(b + "eh_proj.weight"); ahead_en_ = ws->vec(b + "enorm.weight"); ahead_hn_ = ws->vec(b + "hnorm.weight");
         ahead_norm_ = d.vecs.count(b + "shared_head_norm.weight") ? ws->vec(b + "shared_head_norm.weight") : out_norm_;
     }
+}
+
+void Glm5::check_shapes() const {
+    const auto& d = ws->dir; const int D = dim_, H = heads_, Q = H * lin_dim_, X = ix_.dim, R = qr_, C = lat_;
+    for (int l = 0; l < (int)linear_.size(); l++) {
+        const std::string b = "blk." + std::to_string(l) + "."; const int U = d.rows(b + "ffn_up.weight"), S = d.rows(b + "ffn_up_shexp.weight"), E = (int)d.i("expert_count"), fa = d.rows(b + "ssm_f_a.weight"), ga = d.rows(b + "ssm_g_a.weight");
+        d.check(b, {{"attn_norm.weight", D}, {"ffn_norm.weight", D}, {"hc_attn_fn.weight", 24, 4 * D}, {"hc_attn_base.weight", 24}, {"hc_attn_scale.weight", 3}, {"hc_ffn_fn.weight", 24, 4 * D}, {"hc_ffn_base.weight", 24}, {"hc_ffn_scale.weight", 3},
+            {"ffn_up.weight", U, D}, {"ffn_gate.weight", U, D}, {"ffn_down.weight", D, U}, {"ffn_gate_inp.weight", E, D}, {"exp_probs_b.bias", E}, {"ffn_gate_shexp.weight", S, D}, {"ffn_up_shexp.weight", S, D}, {"ffn_down_shexp.weight", D, S}});
+        if (linear_[l]) d.check(b, {{"attn_q.weight", Q, D}, {"attn_k.weight", Q, D}, {"attn_v.weight", Q, D}, {"attn_output.weight", D, Q}, {"ssm_beta.weight", H, D}, {"ssm_f_a.weight", fa, D}, {"ssm_f_b.weight", Q, fa}, {"ssm_g_a.weight", ga, D}, {"ssm_g_b.weight", Q, ga},
+            {"ssm_a", H}, {"ssm_dt.bias", Q}, {"ssm_norm.weight", lin_dim_}, {"ssm_conv1d_q.weight", 4 * Q}, {"ssm_conv1d_k.weight", 4 * Q}, {"ssm_conv1d_v.weight", 4 * Q}});
+        else d.check(b, {{"attn_q_a.weight", R, D}, {"attn_q_b.weight", H * key_, R}, {"attn_k_b.weight", H * C, key_}, {"attn_v_b.weight", H * value_, C}, {"attn_kv_a_mqa.weight", C, D}, {"attn_output.weight", D, H * value_}, {"attn_q_a_norm.weight", R}, {"attn_kv_a_norm.weight", C},
+            {"indexer.attn_q_b.weight", ix_.heads * X, R}, {"indexer.attn_k.weight", X, D}, {"indexer.proj.weight", ix_.heads, D}, {"indexer_compressor_gate.weight", X, D}, {"indexer.k_norm.weight", X}, {"indexer.k_norm.bias", X}, {"indexer_compressor_ape.weight", 4 * X}});
+        d.check_experts(l, D, (int)d.i("expert_feed_forward_length"));
+    }
+    d.check("", {{"output_norm.weight", D}, {"output.weight", d.rows("output.weight"), D}});
+    d.check("blk." + std::to_string(layers_) + ".nextn.", {{"eh_proj.weight", D, 2 * D}, {"enorm.weight", D}, {"hnorm.weight", D}, {"shared_head_norm.weight", D}});
 }
 
 uint64_t Glm5::state_bytes() const { return block_bytes(attn_layers_) + uint64_t(lin_layers_) * heads_ * lin_dim_ * 4 * (2 * lin_dim_ + 6 * kGroup + 3 * (3 + kUndo)); }
@@ -106,7 +122,7 @@ void Glm5::linear(Glm5State& st, const Layer& L, int64_t P, const float* x, int 
       s.held = keep; }
 
     const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup, per = size_t(3 * all + 3 * n + 5 * kGroup) * d + n; float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
-    pool.run([&](int th) {
+    pool.share([&](int th) {
         float *kb = tb + per * th, *eb = kb + size_t(all) * d, *db = eb + size_t(all) * d, *qb = db + size_t(all) * d, *vb = qb + size_t(n) * d, *ob = vb + size_t(n) * d, *tmp = ob + size_t(n) * d, *be = tmp + size_t(5) * kGroup * d;
         for (int h; (h = next.fetch_add(1)) < H;) {
             float* old[3]; const size_t ho = h * two * d; old[0] = s.k.as<float>() + ho; old[1] = s.decay.as<float>() + ho; old[2] = s.delta.as<float>() + ho; float* rows[3] = {kb, eb, db};
@@ -220,7 +236,7 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + a * W, *z = y + size_t(a) * D, *f = x + size_t(a) * D;
-            if (!L.up.data && foresee(l, n)) { split(L.ffn_mix, res, m, f, jo); norm(f, L.ffn_norm, m); expect(L.rule, L.moe, l, f, m); lap(time.moe); }
+            if (!L.up.data && foresee(l, n)) { split(L.ffn_mix, res, m, f, jo); norm(f, L.ffn_norm, m); expect(L.rule, L.moe, l, f, m)(); lap(time.moe); }
             split(L.attn_mix, res, m, cur, jc); norm(cur, L.attn_norm, m); lap(time.mix);
             if (linear_[l]) { linear(s, L, s.len() + a, cur, m, z); lap(time.linear); } else { attention(s, L, P + a, cur, m, z); lap(time.attn); }
             join(res, z, jc, m); split(L.ffn_mix, res, m, f, jo + size_t(a) * 20); norm(f, L.ffn_norm, m); lap(time.mix);
@@ -289,9 +305,9 @@ void Glm5::load(State& base, const std::string& file) {
     auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_ * 4;
     In i(file); if (i.one<uint64_t>() != kMagic || i.one<uint64_t>() != ws->file().size() || i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
-    for (auto& l : s.lin) { i.raw(l.S[0].p, W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.raw(l.conv.p, 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) i.raw(b->p, W * 2 * kGroup); }
+    for (auto& l : s.lin) { i.raw(l.S[0].p, W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); if (l.base < 0 || l.base > s.len() / kGroup) throw std::runtime_error("saved conversation is damaged"); i.raw(l.conv.p, 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) i.raw(b->p, W * 2 * kGroup); }
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
-    if (i.one<uint8_t>()) { i.raw(s.h.p, size_t(dim_) * 4); s.ready = true; }
+    if (i.one<uint8_t>() && ahead_) { i.raw(s.h.p, size_t(dim_) * 4); s.ready = true; }
     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
     rebuild_index(s);
 }

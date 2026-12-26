@@ -1,6 +1,9 @@
 // What every model has in common: weights under a RAM budget, matrix products on all threads, mixtures of experts, and
 // the interface that chat, decoding and tests use.
 #pragma once
+#include <algorithm>
+#include <array>
+#include <climits>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -85,6 +88,26 @@ protected:
     // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused.
     struct Work { Model& m; Work(Model& model, int n) : m(model) { m.borrow_ = n > kFew; } ~Work(); };
     void quantize_all(const float* x, size_t xs, int n, int nc, int id, int pad = 0, bool here = false);  // to qin_; the last `pad` inputs are zeros that x does not have; here: on this thread alone
+    // Quantised inputs as steps of a region: places() says where they will be, fill() computes [from, end) of one, a multiple of 32 apart.
+    struct Inputs { const float* x; size_t stride; int nc, pad; std::vector<QInput> at; };
+    Inputs places(const float* x, size_t xs, int n, int nc, int pad, int id);
+    Inputs places(const QMat& m, const float* x, size_t xs, int n, int id);  // only x where m takes floats
+    void fill(const Inputs& in, int t, int from, int end) const;
+    static int slices(const Inputs& in) { return in.at.empty() || !in.at[0].q ? 0 : (in.nc - in.pad + 511) / 512; }  // per input, for fill_slices()
+    void fill_slices(const Inputs& in, int a, int e) const { for (const int p = slices(in), all = in.nc - in.pad; a < e; a++) fill(in, a / p, a % p * 512, std::min(all, (a % p + 1) * 512)); }
+    auto filling(const Inputs& in) const { const int n = slices(in) * (int)in.at.size(); return pool.step(n, n, [this, &in](int a, int e) { fill_slices(in, a, e); }); }
+    // Products of the same inputs with several matrices, as one step.
+    struct Product { const QMat* m; float* out; size_t stride; int first = 0, end = INT_MAX; const Inputs* in = nullptr; int last() const { return std::min(end, m->groups()); } };  // of the groups [first, end); in: other inputs
+    template <class... P> auto products(const Inputs& in, const P&... p) const {
+        const std::array<Product, sizeof...(P)> all{p...}; int g = 0; for (auto& o : all) g += o.last() - o.first;
+        return pool.step(g, std::max(1, g / (pool.size() * 4)), [this, &in, all](int a, int e) {
+            for (auto& o : all) {
+                const int G = o.last() - o.first, from = o.first + std::max(a, 0), to = o.first + std::min(e, G); const auto& i = o.in ? *o.in : in;
+                if (from < to) K.matmul(*o.m, i.at.data(), (int)i.at.size(), o.out + size_t(from) * kRows, o.stride, from, to);
+                a -= G; e -= G;
+            }
+        });
+    }
     void inputs(const QMat& m, const float* x, size_t xs, int n, bool here = false);  // to qin_, as m needs them
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
@@ -94,7 +117,8 @@ protected:
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr);
     // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will choose from. Worth it if foresee(): layers that seldom miss one are faster without.
     bool foresee(int il, int n) const { return n <= 16 && ws->missing(il) > 1; }
-    void expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
+    // What it returns asks for them; other threads can go on meanwhile.
+    std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.

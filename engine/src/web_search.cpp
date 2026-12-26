@@ -69,6 +69,16 @@ std::vector<WebSource> WebSearch::open(const std::string& url, const std::string
     return call(request("web_fetch", std::move(a)), cancel);
 }
 
+// [12] and [3, 5] are notes and literature in a page, but would be sources here: they become (12) and (3, 5), except in code.
+static std::string unnumbered(std::string r) {
+    bool code = false;
+    for (size_t i = 0; i < r.size(); i++) {
+        if (r[i] == '`') code = !code;
+        if (r[i] != '[' || code || i + 1 == r.size() || !std::isdigit((unsigned char)r[i + 1])) continue;
+        if (const size_t e = r.find_first_not_of("0123456789,;- ", i + 1); e != std::string::npos && r[e] == ']') { r[i] = '('; r[e] = ')'; }
+    }
+    return r;
+}
 // Links and emphasis cost tokens and say nothing: [text](address) becomes text. Pages can hold anything, however deep and unfinished,
 // so this takes one pass.
 static std::string plain(const std::string& s) {
@@ -86,8 +96,13 @@ static std::string plain(const std::string& s) {
         }
         r += s[i];
     }
-    std::erase(r, '\0'); return r;
+    std::erase(r, '\0'); return unnumbered(std::move(r));
 }
+// A line of a page that begins like the head of a source, "[3] Title | host", would be taken for one, also in code.
+static void no_heads(std::string& s) {
+    for (size_t i = 0, e; i < s.size(); i++) if (s[i] == '[' && (!i || s[i - 1] == '\n') && (e = s.find_first_not_of("0123456789", i + 1)) != std::string::npos && e > i + 1 && s[e] == ']') { s[i] = '('; s[e] = ')'; }
+}
+static std::string one_line(const std::string& s) { std::string r; for (char c : s) { if ((unsigned char)c < ' ') c = ' '; if (c != ' ' || (!r.empty() && r.back() != ' ')) r += c; } return r; }
 
 namespace { struct Piece { int source, order; std::string heading, table, text; std::unordered_map<uint64_t, int> has; double score = 0; int tokens = 0; }; }
 
@@ -99,22 +114,22 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
         int order = 0;
         for (const std::string& excerpt : sources[s].excerpts) {
             const std::string x = plain(excerpt); std::string heading, table, now; bool in_table = false;
-            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); if (now.size() > 8) all.push_back({s, order++, heading, in_table ? table : "", now, {}}); now.clear(); };
+            auto done = [&] { while (!now.empty() && (now.back() == '\n' || now.back() == ' ')) now.pop_back(); no_heads(now); if (now.size() > 8) all.push_back({s, order++, heading, in_table ? table : "", now, {}}); now.clear(); };
             for (size_t p = 0; p < x.size();) {
-                size_t e = x.find('\n', p); if (e == std::string::npos) e = x.size(); std::string l = x.substr(p, e - p); p = e + 1;
+                size_t e = x.find('\n', p); if (e == std::string::npos) e = x.size(); std::string_view l = std::string_view(x).substr(p, e - p); p = e + 1;
                 const size_t a = l.find_first_not_of(" \t"); if (a == std::string::npos || l == "...") { if (in_table || now.size() > kPiece / 2) done(); in_table = false; continue; }
                 l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); if (l.find_first_not_of("|-: ") == std::string::npos) continue;  // a rule
-                if (l[0] == '#') { done(); l.erase(0, l.find_first_not_of("# ")); heading = l.size() < 160 ? l : ""; in_table = false; if (heading.empty()) now = l + "\n"; continue; }
+                if (l[0] == '#') { done(); l.remove_prefix(std::min(l.find_first_not_of("# "), l.size())); heading = l.size() < 160 ? l : ""; in_table = false; if (heading.empty()) (now = l) += '\n'; continue; }
                 if (l[0] == '|' && !in_table) { done(); in_table = true; table = l.size() < 200 ? l : ""; if (!table.empty()) continue; }
                 else if (l[0] != '|' && in_table) { done(); in_table = false; }
                 // A long paragraph is cut after a sentence.
                 while (l.size() > kPiece) {
                     size_t cut = std::string::npos; for (const char* end : {"。", ". ", "! ", "? ", "！", "？", "、", ", ", " "}) { const size_t q = l.rfind(end, kPiece); if (q != std::string::npos && q > kPiece / 3) { cut = q + std::char_traits<char>::length(end); break; } }
                     if (cut == std::string::npos) { cut = kPiece; while (cut && (l[cut] & 0xC0) == 0x80) cut--; if (!cut) break; }
-                    now += l.substr(0, cut); l.erase(0, cut); done();
+                    now += l.substr(0, cut); l.remove_prefix(cut); done();
                 }
                 if (now.size() + l.size() > kPiece && now.size() > kPiece / 3) done();
-                now += l + "\n";
+                now += l; now += '\n';
             }
             done();
         }
@@ -141,10 +156,10 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     for (size_t s = 0; s < sources.size(); s++) {
         if (!taken[s]) continue;
         WebSource& x = sources[s]; x.number = first + (int)left.size(); std::string host = x.url.substr(x.url.find("//") + 2); host = cut(host.substr(0, host.find_first_of("/?#")), 100); if (host.rfind("www.", 0) == 0) host.erase(0, 4);
-        std::string t; for (char c : x.title) { if (c == '\n' || c == '\t' || c == '\r') c = ' '; if (c != ' ' || (!t.empty() && t.back() != ' ')) t += c; } x.title = t.empty() ? host : t;
-        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + x.title + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
+        host = one_line(host); x.date = one_line(x.date); x.title = one_line(x.title); if (x.title.empty()) x.title = host; const std::string title = unnumbered(x.title);
+        r += (r.empty() ? "[" : "\n\n[") + std::to_string(x.number) + "] " + title + " | " + host + (x.date.empty() ? "" : ", published " + x.date);
         std::vector<const Piece*> mine; for (const Piece* k : keep) if (k->source == (int)s) mine.push_back(k); std::sort(mine.begin(), mine.end(), [](auto* a, auto* b) { return a->order < b->order; });
-        std::string heading = x.title, table;  // each is written once
+        std::string heading = title, table;  // each is written once
         for (const Piece* k : mine) {
             if (k->heading != heading && !k->heading.empty()) r += "\n# " + k->heading;
             if (k->table != table && !k->table.empty()) r += "\n" + k->table;

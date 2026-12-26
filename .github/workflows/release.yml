@@ -1,0 +1,25 @@
+# Runs only when a tag such as v1.0 is pushed: builds and tests the program and puts the archives into a draft release. Publishing the
+# draft, by hand, makes them the ones that start.bat and start.sh download.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives
+          path: out
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes out/*
+        env:
+          GH_TOKEN: ${{ github.token }}

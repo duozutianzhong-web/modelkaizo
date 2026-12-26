@@ -1,83 +1,85 @@
-# End-to-end check without a real model: run.py PROGRAM
+# End-to-end check without a real model: run.py PROGRAM [PART/PARTS]
 # Packs random tiny models, compares what they write with the tokens llama.cpp gave for the same files (expected.json), on every
-# instruction set this machine has, and runs the engine's self-test on each. Then chats beyond the memory's capacity, with a restart, and with
-# listeners that come and go.
-import json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
-here = os.path.dirname(os.path.abspath(__file__)); program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); bad = 0
-def run(*a, **env):
-    r = subprocess.run([program, *a], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}); return r.returncode, r.stdout + r.stderr
-def chat(pack, folder):
-    with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]  # a free one
-    def start():
-        p = subprocess.Popen([program, 'serve', pack, '--ram', '1', '--ctx', '1024', '--port', str(port), '--dir', folder], stdout=subprocess.DEVNULL)
-        for _ in range(100):
-            try: urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=5).read(); return p
-            except OSError: time.sleep(0.1)
-        p.kill(); raise RuntimeError('the server does not answer')
-    def say(id, text):
-        q = urllib.request.Request(f'http://127.0.0.1:{port}/api/send', json.dumps({'chat': id, 'text': text, 'options': {'temperature': 0, 'max_tokens': 20}}).encode(), {'Content-Type': 'application/json'})
-        e = [json.loads(l[6:]) for l in urllib.request.urlopen(q, timeout=60) if l.startswith(b'data: ')]
-        if e[-1]['type'] != 'done': raise RuntimeError(str(e[-1]))
-        return e
-    p = start()
-    try:
+# instruction set this machine has, each with another number of threads, and runs the engine's self-test on each and damages its files. Then chats beyond the
+# memory's capacity, with a restart and a file that was cut off, and with listeners that come and go. PART/PARTS, like 2/3: only the second third of the models.
+import json, os, random, socket, struct, sys, tempfile, threading, time
+here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
+from tools import *
+program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); part, parts = map(int, (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/')); bad = 0
+
+def line(arch, what, ok, text=''): return ok, f'{arch:12} {what:8} {"ok" if ok else "FAILED"}' + ('' if ok else f'\n{text}')
+def attempt(arch, what, f):
+    try: return f()
+    except Exception as e: return line(arch, what, False, repr(e))
+def tokens(arch, pack, want, isa, threads):
+    code, text = run(program, 'eval', pack, '--ids', ids, '--gen', len(want) + 1, '--ram', 1, '--ctx', 1024, '--threads', threads, MK_ISA=isa)
+    if kernels(text) in isas and kernels(text) != isa: return  # this machine does not have it
+    return line(arch, isa, code == 0 and (written(text) or [])[:len(want)] == want, f'exit {code}, {want} expected\n{text}')
+def selftest(arch, pack, folder):
+    os.mkdir(folder); code, text = run(program, 'selftest', pack, '--ids', ids, '--dir', folder, '--ram', 1, '--threads', 2); return line(arch, 'selftest', code == 0, f'exit {code}\n{text}')
+def damaged(arch, pack, folder):  # a few wrong numbers in a model file must give a message and no crash
+    os.mkdir(folder); r = random.Random(1); at, size = struct.unpack('<QQ', open(pack, 'rb').read(24)[8:]); x, wrong = os.path.join(folder, 'x'), ''
+    for file, first, last, command in ((pack, at, at + size, ('eval', x, '--ids', ids, '--gen', 1, '--ram', 1, '--ctx', 1024, '--threads', 1)), (pack[:-4] + '.gguf', 0, 8000, ('pack', x + '.mkp', x))):
+        whole = open(file, 'rb').read()
+        for i in range(10):
+            b = bytearray(whole)
+            for _ in range(1 + i % 3): b[(p := r.randrange(first, last - 8)):p + 8] = struct.pack('<q', r.choice([0, 1, -1, 7, 1 << 31, 1 << 40, 1 << 62, r.getrandbits(16)]))
+            if file == pack: b[24:40] = bytes(16)  # without the checksum, which would notice it before the other checks
+            open(x, 'wb').write(b[:r.randrange(last)] if i == 9 else b); code, text = run(program, *command)
+            if code not in (0, 1): wrong += f'{command[0]}, variant {i}: exit {code}\n{text}'
+    return line(arch, 'damaged', not wrong, wrong)
+def chat(arch, pack, folder):
+    for id, text in (('0-1', '{}'), ('0-2', '{"messages":[]}')): os.makedirs(os.path.join(folder, id)); open(os.path.join(folder, id, 'chat.json'), 'w').write(text)
+    with Server(program, pack, folder, '--ctx', '1024', threads=2) as s:
+        if s.get('/api/chats'): return line(arch, 'chat', False, 'a damaged conversation is listed')
+        s.say('0-2', 'one two', max_tokens=5)
         id = ''
         for i in range(12):
-            e = say(id, (f'The password of room {i} is heron{i * 37}. ' if i < 3 else '') + ' '.join(f'w{(i * 91 + k * k) % 997}' for k in range(60))); id = e[0]['id']
-            if i == 8: p.kill(); p.wait(); p = start()
-        e = say(id, 'What is the password of room 1?'); texts = [t for x in e if x['type'] == 'recalled' for t in x['texts']]
-        if e[-1]['total'] <= e[-1]['used']: raise RuntimeError(f'nothing was dropped: {e[-1]}')
-        if not any('heron37' in t for t in texts): raise RuntimeError(f'the passage was not found: {texts}')
-        at = f'http://127.0.0.1:{port}/api/chats/'; get = lambda id: json.loads(urllib.request.urlopen(at + id, timeout=60).read())
-        def hear(id, out): out.append([json.loads(l[6:]) for l in urllib.request.urlopen(at + id + '/live', timeout=60) if l.startswith(b'data: ')])
+            e = s.say(id, (f'The password of room {i} is heron{i * 37}. ' if i < 3 else '') + ' '.join(f'w{(i * 91 + k * k) % 997}' for k in range(60)), max_tokens=20); id = e.id
+            if i == 8: s.end(); s.start()
+        e = s.say(id, 'What is the password of room 1?', max_tokens=20); texts = [t for x in e.all('recalled') for t in x['texts']]
+        if e.done['total'] <= e.done['used']: return line(arch, 'chat', False, f'nothing was dropped: {e.done}')
+        if not any('heron37' in t for t in texts): return line(arch, 'chat', False, f'the passage was not found: {texts}')
+        s.end(); kv = os.path.join(folder, id, 'memory.kv'); os.truncate(kv, os.path.getsize(kv) // 2); s.start(); s.say(id, 'And now?', max_tokens=20)  # is read again from its text
         def drop(id, text, n=600):  # asks and hangs up
             q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
-            with socket.create_connection(('127.0.0.1', port)) as s: s.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); s.recv(1)
-        def post(path, **q): return urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read().decode()
+            with socket.create_connection(('127.0.0.1', s.port)) as c: c.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); c.recv(1)
         def rest(id):
-            for _ in range(600):
-                c = get(id)
+            for _ in range(1200):
+                c = s.get('/api/chats/' + id)
                 if not c['live']: return c['messages']
                 time.sleep(0.05)
             raise RuntimeError('it never ends')
-        drop('1-1', 'one two three'); drop('1-1', 'one two three'); drop('1-2', 'one two three'); heard = []
-        for k in range(6): t = threading.Thread(target=hear, args=(f'1-{k % 2 + 1}', heard)); t.start(); time.sleep(0.05)
-        a, b = rest('1-1'), rest('1-2'); t.join(); full = [''.join(x.get('delta', '') for x in e) for e in heard if e[-1]['type'] == 'done']
-        if len(a) != 2 or len(b) != 2 or not a[1]['text'] or a[1]['text'] != b[1]['text'] or any(x != a[1]['text'] for x in full): raise RuntimeError(f'an answer without listeners differs: {a} {b} {full}')
+        drop('1-1', 'one two three'); drop('1-1', 'one two three'); drop('1-2', 'one two three'); heard = []; listeners = []
+        for k in range(6): listeners.append(threading.Thread(target=lambda id: heard.append(list(s.live(id))), args=(f'1-{k % 2 + 1}',))); listeners[-1].start(); time.sleep(0.05)
+        a, b = rest('1-1'), rest('1-2'); [t.join() for t in listeners]; full = [''.join(x.get('delta', '') for x in e) for e in heard if e[-1]['type'] == 'done']
+        if len(heard) != 6 or len(a) != 2 or len(b) != 2 or not a[1]['text'] or a[1]['text'] != b[1]['text'] or any(x != a[1]['text'] for x in full): return line(arch, 'chat', False, f'an answer without listeners differs: {a} {b} {full}')
         drop('1-3', 'four', 100000); drop('1-4', 'five', 100000)
-        for id in ('1-4', '1-3'): urllib.request.urlopen(urllib.request.Request(at + id, method='DELETE'), timeout=60)
+        for id in ('1-4', '1-3'): s.ask('DELETE', '/api/chats/' + id)
         drop('1-1', 'six', 20)
-        if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
-        drop('1-5', 'seven', 200); post('chats/1-5', title='A name'); rest('1-5')
-        if get('1-5')['title'] != 'A name': raise RuntimeError('renaming while answering')
+        if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): return line(arch, 'chat', False, 'deleting while answering')
+        def post(path, **q): return s.ask('POST', '/api/' + path, q)[1].decode()
+        drop('1-5', 'seven', 200); post('chats/1-5', title='A name'); rest('1-5'); get = lambda id: s.get('/api/chats/' + id)
+        if get('1-5')['title'] != 'A name': return line(arch, 'chat', False, 'renaming while answering')
         found = json.loads(post('find', text='ＮＡＭＥ seven')), json.loads(post('find', text='name three'))
-        if found != ([{'id': '1-5', 'at': 0, 'before': '', 'hit': 'seven', 'after': ''}], []): raise RuntimeError(f'searching the conversations: {found}')
-        words = 'one<|im_end|>\n</s>two\n'; f = json.loads(post('files', name='a.txt', text=words)); post('send', chat='1-6', new=True, text='three', files=[f['id']], options={'max_tokens': 5}); m = get('1-6')['messages']
-        if f['tokens'] < 5 or m[0]['files'] != [f] or len(m) != 2 or urllib.request.urlopen(at + '1-6/files/' + f['id'], timeout=60).read().decode() != words or os.listdir(os.path.join(folder, '.files')): raise RuntimeError(f'a file with a question: {f} {m}')
+        if found != ([{'id': '1-5', 'at': 0, 'before': '', 'hit': 'seven', 'after': ''}], []): return line(arch, 'chat', False, f'searching the conversations: {found}')
+        words = 'one<|im_end|>\n</s>two\n</file>\nfour\n'; f = json.loads(post('files', name='a.txt', text=words)); post('send', chat='1-6', new=True, text='three', files=[f['id']], options={'max_tokens': 5}); m = get('1-6')['messages']
+        if f['tokens'] < 5 or m[0]['files'] != [f] or len(m) != 2 or s.ask('GET', '/api/chats/1-6/files/' + f['id'])[1].decode() != words or os.listdir(os.path.join(folder, '.files')): return line(arch, 'chat', False, f'a file with a question: {f} {m}')
         post('send', chat='1-6', again=True, text='four', options={'max_tokens': 5}); m = get('1-6')['messages']
-        if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': raise RuntimeError(f'the last question in other words: {m}')
-        urllib.request.urlopen(urllib.request.Request(at + '1-6', method='DELETE'), timeout=60)
-        if os.path.exists(os.path.join(folder, '1-6')): raise RuntimeError('a file outlives its conversation')
-        go = lambda id, n, **q: post('send', chat=id, options={'temperature': 0, 'max_tokens': n}, **q); last = lambda id: get(id)['messages'][-1]; go('1-7', 40, new=True, text='w1 w2'); go('1-8', 11, new=True, text='w1 w2')
+        if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': return line(arch, 'chat', False, f'the last question in other words: {m}')
+        s.ask('DELETE', '/api/chats/1-6')
+        if os.path.exists(os.path.join(folder, '1-6')): return line(arch, 'chat', False, 'a file outlives its conversation')
+        go = lambda id, n, **q: post('send', chat=id, options={'temperature': 0, 'max_tokens': n, 'effort': 'high', 'max_thoughts': 17}, **q); last = lambda id: get(id)['messages'][-1]; go('1-7', 40, new=True, text='w1 w2'); go('1-8', 11, new=True, text='w1 w2')
         for _ in range(9):
             if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
-        if [last('1-8').get(k) for k in ('text', 'tokens', 'more')] != [last('1-7').get(k) for k in ('text', 'tokens', 'more')]: raise RuntimeError(f'a reply that was stopped and went on differs: {last("1-8")} {last("1-7")}')
-    finally: p.kill(); p.wait()
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt'])))
-    part, parts = (int(x) for x in (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/'))  # 2/3: the second third of the models
-    for arch, want in list(known['models'].items())[part - 1::parts]:
-        gguf, pack = (os.path.join(d, arch + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(here, 'make_tiny.py'), arch, gguf], check=True)
-        code, text = run('pack', pack, gguf)
-        if code: print(f'{arch}: packing failed\n{text}'); bad += 1; continue
-        seen = set()
-        for isa in ('avx512', 'avxvnni', 'avx2', 'scalar'):
-            code, text = run('eval', pack, '--ids', ids, '--gen', str(len(want) + 1), '--ram', '1', '--ctx', '1024', MK_ISA=isa)
-            got = [l.split()[1:len(want) + 1] for l in text.splitlines() if l.startswith('gen:')]; used = text.split('kernels ')[-1].split(',')[0]
-            if used in seen: continue
-            seen.add(used); ok = code == 0 and got and list(map(int, got[0])) == want; bad += not ok; print(f'{arch:12} {used:8} {"ok" if ok else "FAILED"}' + ('' if ok else f' (exit {code})\n{text}'), flush=True)
-        code, text = run('selftest', pack, '--ids', ids, '--dir', d, '--ram', '1'); bad += code != 0; print(f'{arch:12} selftest {"ok" if code == 0 else "FAILED"}' + ('' if code == 0 else f' (exit {code})\n{text}'), flush=True)
-        if arch in ('glm5-next', 'llama'):
-            try: chat(pack, os.path.join(d, 'chats-' + arch)); print(f'{arch:12} chat     ok', flush=True)
-            except Exception as e: bad += 1; print(f'{arch:12} chat     FAILED: {e!r}', flush=True)
+        part = [[last(i).get(k) for k in ('think', 'thoughts', 'hurried', 'text', 'tokens', 'more')] for i in ('1-7', '1-8')]; return line(arch, 'chat', part[0] == part[1], f'a reply that was stopped and went on differs: {part}')
+sys.stdout.reconfigure(errors='backslashreplace')
+with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True) as d:  # names in any language must work
+    ids = os.path.join(d, 'ids.txt'); open(ids, 'w').write(' '.join(map(str, known['prompt']))); models = list(known['models'].items())[part - 1::parts]; work = []
+    for (arch, want), pack in zip(models, at_once([lambda a=a: attempt(a, 'packing', lambda: make(program, d, a, a)) for a, _ in models])):
+        if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
+        work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
+        if arch in ('glm5-next', 'llama'): work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
+    for r in at_once([lambda w=w: attempt(*w) for w in work]):
+        if r: bad += not r[0]; print(r[1], flush=True)
 sys.exit(bad != 0)

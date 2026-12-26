@@ -1,12 +1,16 @@
 #include "server.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
+
+#include "platform.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -90,6 +94,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
         if (post && r.path == "/api/files") return reply(s, 200, "application/json", chat.add_file(Json::parse(r.body)).dump());
         if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(r.path.substr(11), Json::parse(r.body).str("title")); return reply(s, 200, "application/json", "{}"); }
+        if (post && r.path == "/api/answer-now") { chat.hurry(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/stop") { chat.stop(Json::parse(r.body).str("chat")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/send") { const Json q = Json::parse(r.body); const auto a = chat.ask(q); return follow(a ? a->id : q.str("chat"), a); }
         reply(s, 404, "text/plain", "not found");
@@ -97,26 +102,29 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
 }
 }  // namespace
 
-void serve(ChatEngine& chat, Monitor& monitor, int port) {
+void serve(ChatEngine& chat, Monitor& monitor, int port, bool guided) {
 #ifdef _WIN32
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) throw std::runtime_error("cannot start networking");
     const DWORD patience = 60000;
 #else
-    const timeval patience{60, 0};  // with a browser that takes nothing
+    const timeval patience{60, 0};  // with a browser that says or takes nothing
 #endif
     Sock l = own(::socket(AF_INET, SOCK_STREAM, 0)); int on = 1;
 #ifndef _WIN32
     ::setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof on);
 #endif
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (::bind(l, (sockaddr*)&a, sizeof a) || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
-    std::printf("ブラウザで開いてください: http://localhost:%d\n", port); std::fflush(stdout);
+    int others = guided ? 20 : 0; bool bound; while (!(bound = !::bind(l, (sockaddr*)&a, sizeof a)) && others-- > 0) a.sin_port = htons((uint16_t)++port);
+    if (!bound || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
+    const std::string url = "http://127.0.0.1:" + std::to_string(port);
+    if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください: %s\n  終わるときは、この窓を閉じてください。\n", url.c_str()); else std::printf("ブラウザで開いてください: %s\n", url.c_str());
+    std::fflush(stdout); if (guided) open_browser(url);
     std::thread([&chat] { chat.work(); }).detach();
     for (;;) {
-        Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) continue;
+        Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
-        ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&patience, sizeof patience);
-        std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach();
+        for (int way : {SO_RCVTIMEO, SO_SNDTIMEO}) ::setsockopt(s, SOL_SOCKET, way, (const char*)&patience, sizeof patience);
+        try { std::thread([s, &chat, &monitor, port] { try { handle(s, chat, monitor, port); } catch (...) {} close_sock(s); }).detach(); } catch (const std::system_error&) { close_sock(s); }
     }
 }
 }  // namespace mk
