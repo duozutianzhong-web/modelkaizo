@@ -35,21 +35,29 @@ class Releases(http.server.ThreadingHTTPServer):  # has: version -> archive; wro
                 if m: time.sleep(r.slow)
 
 class Place:  # a folder with the program in it, as it is unpacked, and a chat that is started from there
+    all = []; slowest = (0, '')  # of all requests to it
     def __init__(s, d, releases, version='1.0.0', pack='tiny', **more):
-        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; s.words = ''; os.makedirs(s.d, exist_ok=True)
+        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
         s.put(version, **more); shutil.copy(os.path.join(root, START), s.d); shutil.copy(PACKS[pack], s.path('m.mkp')); shutil.copy(PACKS['talks'][:-4] + '.gguf', s.d) if pack == 'talks' else None
-        open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'log', 'talks.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
+        open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'talks.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
     def path(s, *n): return os.path.join(s.d, *n)
     def put(s, version, **more): open(s.path(NAME), 'wb').write(program(version, **{'from': s.releases.at, **more})); os.chmod(s.path(NAME), 0o755)
     def start(s, *more, wait=True, by=None):
-        s.log = open(s.path('log'), 'a+', encoding='utf-8', errors='replace'); s.from_ = s.log.seek(0, 2); how = [s.path(by or NAME)]
-        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), '--ram', '1', '--ctx', '1024', '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile'))})
+        s.log = open(s.d + '.log', 'a+', encoding='utf-8', errors='replace'); s.from_ = s.log.seek(0, 2); how = [s.path(by or NAME)]
+        for i in range(9):  # a file that has just been written can still be open in a program that another thread is starting
+            try: s.run(how, by, more); break
+            except OSError:
+                if i == 8: raise
+                time.sleep(0.2)
         if wait: s.wait(lambda r: True)
         return s
+    def run(s, how, by, more):
+        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), '--ram', '1', '--ctx', '1024', '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile'))})
     def ask(s, method, path, body=None, head={}):
-        c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=10)
-        try: c.request(method, path, None if body is None else json.dumps(body), {'X-Secret': s.me, 'Content-Type': 'application/json', **head}); r = c.getresponse(); return r.status, r.read()
-        finally: c.close()
+        c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=60); t = time.time(); at = 'no connection'
+        try: c.connect(); at = 'no answer'; c.request(method, path, None if body is None else json.dumps(body), {'X-Secret': s.me, 'Content-Type': 'application/json', **head}); r = c.getresponse(); at = 'no end'; return r.status, r.read()
+        except TimeoutError: raise RuntimeError(f'{method} {path}: {at} within a minute. {s.said()} {s.files()}')
+        finally: c.close(); s.slowest = max(s.slowest, (round(time.time() - t, 1), f'{method} {re.sub("[0-9]+-[0-9]+", "ID", path)}, {at}'))
     def status(s): return json.loads(s.ask('GET', '/api/status')[1])
     def wait(s, ok, seconds=40):  # until its state is like that
         r = None
@@ -78,6 +86,9 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
     def files(s): return sorted(os.listdir(s.d)), {n: s.is_(n) for n in sorted(os.listdir(s.path('updates')))} if os.path.exists(s.path('updates')) else {}
     def is_(s, n):  # which version a file is
         m = re.search(rb'MK-TRIAL\|version=([0-9.]+)', open(s.path('updates', n), 'rb').read()) if n != 'running' else None; return m[1].decode() if m else ''
+    def settled(s):  # the keeper has seen the answer, too
+        t = time.time()
+        while f'old-{NAME}' in s.files()[1] and time.time() - t < 30: time.sleep(0.05)
     def clean(s, *kept):  # nothing is left but the program, what is the person's, and in one folder what is said here
         top, inside = s.files(); return set(top) <= s.mine | {'updates'} and {k: v for k, v in inside.items() if k not in ('settings', 'running', 'ready')} == {f'{k}-{NAME}': v for k, v in kept}
     def __enter__(s): return s
@@ -115,10 +126,8 @@ def changed(d):
         def seen(s): steps.add(s['update']['step']); return s['version'] == '1.1.0'
         p.wait(seen); check('loading' in steps, 'tells that it is being loaded', steps); check(p.p.poll() is None, 'the same window goes on')
         check(p.ask('GET', '/api/chats/' + id)[1] == before and json.loads(p.ask('GET', '/api/rules')[1]) == rules, 'conversations and settings are as they were'); check(p.talk(chat=id, text='three')[-1]['type'] == 'done', 'and go on')
-        t = time.time()
-        while not p.clean(('previous', '1.0.0')) and time.time() - t < 10: time.sleep(0.1)
-        check(p.clean(('previous', '1.0.0')) and p.is_(os.path.join('..', NAME)) == '1.1.0', 'nothing is left but the version before', p.files())
-        r.has = {'1.2.0': archive(program('1.2.0', **{'from': r.at}))}; p.ask('POST', '/api/update', {'check': True}); p.install(); p.wait(lambda s: s['version'] == '1.2.0'); time.sleep(3 if windows else 0.5); check({f'previous-{NAME}': '1.1.0'}.items() <= p.files()[1].items(), 'once more in the same window', p.files())
+        p.settled(); check(p.clean(('previous', '1.0.0')) and p.is_(os.path.join('..', NAME)) == '1.1.0', 'nothing is left but the version before', p.files())
+        r.has = {'1.2.0': archive(program('1.2.0', **{'from': r.at}))}; p.ask('POST', '/api/update', {'check': True}); p.install(); p.wait(lambda s: s['version'] == '1.2.0'); p.settled(); check({f'previous-{NAME}': '1.1.0'}.items() <= p.files()[1].items(), 'once more in the same window', p.files())
         p.end(); p.start(); check(p.status()['version'] == '1.2.0' and p.clean(('previous', '1.1.0')), 'and the next start is the new one', p.files())
 
 def refused(d):  # what is not as it should be is thrown away, and the old one goes on
@@ -164,7 +173,9 @@ def power(d):  # it fails after every step, once with a new version that is good
             if os.path.exists(p.path(NAME)) and p.is_(os.path.join('..', NAME)) == '1.0.0': p.put('1.0.0')  # the same without the fault
             for n in p.files()[1]:
                 if n == 'old-' + NAME: open(p.path('updates', n), 'wb').write(program('1.0.0', **{'from': r.at}))
-            p.start(by=after and START); s = p.wait(lambda s: s['version'] == '1.0.0' or good); time.sleep(0.3); same = p.ask('GET', '/api/chats/' + id)[1] == before; top, inside = p.files(); inside.pop('mine.txt'); kept = {k: v for k, v in inside.items() if k not in ('settings', 'running', 'ready')}
+            p.start(by=after and START); s = p.wait(lambda s: s['version'] == '1.0.0' or good); p.settled()
+            same = p.ask('GET', '/api/chats/' + id)[1] == before; top, inside = p.files(); inside.pop('mine.txt'); kept = {k: v for k, v in inside.items() if k not in ('settings', 'running', 'ready')}
+            if windows and kept.pop('gone-' + NAME, ''): p.end(); p.start(); time.sleep(0.3); check('gone-' + NAME not in p.files()[1], what + ': what still ran goes at the next start', p.files())  # the keeper was the one that did not answer
             check(same and p.is_(os.path.join('..', NAME)) == s['version'] and set(top) <= p.mine | {'updates'} and kept in ({}, {f'previous-{NAME}': '1.0.0'}), f'{what}: {s["version"]} starts, nothing is lost and nothing left', [same, s, left, p.files()])
             check(os.path.exists(p.path('mine.txt')) and os.path.exists(p.path('updates', 'mine.txt')), 'other files are not touched'); p.install() if s['version'] == '1.0.0' and good else None; p.wait(lambda s: s['version'] == '1.1.0') if good else None
     r, p = new(os.path.join(d, 'loading')); r.slow = 0.3
@@ -181,4 +192,4 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
     cases = [found, changed, refused, back, writing, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
-sys.exit(check.bad != 0)
+slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)

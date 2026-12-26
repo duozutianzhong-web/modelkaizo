@@ -72,7 +72,8 @@ private:
 };
 
 // Puts a complete, synced file in the place of another. Whenever the power fails, one of the two is there; once this returns, the new one.
-void replace_file(const std::string& from, const std::string& to);
+// `patience`: how often Windows is asked again, every 20 ms, while anyone holds one of them open.
+void replace_file(const std::string& from, const std::string& to, int patience = 100);
 
 constexpr size_t kPage = 4096;
 inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }

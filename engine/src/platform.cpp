@@ -143,10 +143,10 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
-void replace_file(const std::string& from, const std::string& to) {
+void replace_file(const std::string& from, const std::string& to, int patience) {
     // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
     for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); i++) {
-        if (const DWORD e = GetLastError(); i == 100 || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
+        if (const DWORD e = GetLastError(); i >= patience || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
         Sleep(20);
     }
 }
@@ -231,7 +231,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     }
 }
 void File::sync() { if (fsync(fd_)) fail("write", path_); }
-void replace_file(const std::string& from, const std::string& to) {
+void replace_file(const std::string& from, const std::string& to, int) {
     if (std::rename(from.c_str(), to.c_str())) fail("cannot replace", to);
     const std::string dir = fs_path(to).parent_path().string();
     if (const int fd = ::open(dir.empty() ? "." : dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); fd >= 0) { fsync(fd); ::close(fd); }  // the names are kept in the directory
