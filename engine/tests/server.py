@@ -71,6 +71,27 @@ def control(pack, d):
         id, e = thinking(s); s.end(); s.start(); m = s.get('/api/chats/' + id)['messages']; check([x['role'] for x in m] == ['user'] and s.say(id, 'noch da?').text == ANSWER, 'goes on after a crash in the middle of an answer', m)
         n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 400 and not os.path.exists(os.path.join(d, id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
 
+def renewed(pack, d):  # a deleted conversation is still being answered when a new one of the same name begins
+    with Server(program, pack, d) as s:
+        def send(method, path, body=b''): c = socket.create_connection(('127.0.0.1', s.port)); c.sendall(f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body); return c
+        ask = lambda id, text: send('POST', '/api/send', json.dumps({'chat': id, 'new': True, 'text': text, 'options': {'effort': 'high', 'max_tokens': 1e6}}).encode())
+        def until(f):
+            t = time.time()
+            while not f(s.get('/api/status')):
+                if time.time() - t > 20: raise RuntimeError('nothing happens')
+                time.sleep(0.01)
+        tried = 0; lost = []
+        for i in range(20):
+            x, y = f'1-{i}', f'2-{i}'; open_ = [ask(x, 'old')]; until(lambda r: r['answering'] == x); open_.append(ask(y, 'other')); until(lambda r: r['waiting'] == [y])
+            open_ += [send('DELETE', '/api/chats/' + x), ask(x, 'new')]; until(lambda r: r['answering'] == y); time.sleep(0.1)
+            if x in s.get('/api/status')['waiting']:  # else the question was first, and was refused
+                tried += 1; code, text = s.ask('GET', '/api/chats/' + x); code == 200 and [m['text'] for m in json.loads(text)['messages']] == ['new'] or lost.append(text)
+                if s.ask('POST', '/api/send', {'chat': x, 'new': True, 'text': 'x'})[0] != 400 or s.stop(x)[0] != 200 or s.ask('GET', '/api/chats/' + x)[0] != 400: lost.append('stopping it')
+            for c in open_: c.close()
+            for z in (y, x): s.stop(z)
+            idle(s)
+        check(tried > 3 and not lost, 'a new conversation is not deleted with the one that had its name', [tried, lost]); check(s.say('1-0', 'x', new=True).text == ANSWER and s.p.poll() is None, 'and the server goes on')
+
 def pictures(pack, d):  # as far as that goes with a model that cannot see
     with Server(program, pack, d, '--ctx', '4096') as s:
         def add(w=64, h=32, n=None, view='data:image/jpeg;base64,AAAA', rgb=None): return s.ask('POST', '/api/files', {'kind': 'image', 'name': 'a.png', 'size': 9, 'width': w, 'height': h, 'rgb': rgb or base64.b64encode(bytes(w * h * 3 if n is None else n)).decode(), 'view': view})
@@ -127,5 +148,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('f')), lambda: part('early', early, 'early llama', llama, sub('g'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('f')), lambda: part('early', early, 'early llama', llama, sub('g'))]): pass
 sys.exit(check.bad != 0)

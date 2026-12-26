@@ -321,7 +321,7 @@ static std::vector<std::string> files_without(const Json& q, const std::vector<J
 std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
     const Json* with = q.find("files"); const bool more = flag("more"), again = flag("again") || more, asks = !more && (!text.empty() || (with && !with->a.empty())); if (!asks && !again) throw std::runtime_error("質問がありません");
-    std::lock_guard<std::mutex> l(queue_);
+    std::unique_lock<std::mutex> l(queue_); stored_.wait(l, [&] { return !now_ || !now_->gone || now_->id != id; });  // the folder of a deleted conversation is cleared first: the new one of this name comes into the same
     Json files = Json::array(); std::vector<std::string> arrived; double tokens = 0; int pictures = 0;  // arrived: those that do not belong to the conversation yet
     if (with) for (const Json& x : with->a) {
         const std::string& f = x.s; if (std::any_of(files.a.begin(), files.a.end(), [&](auto& y) { return y.str("id") == f; })) continue;
@@ -331,7 +331,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
         if (files.a.back().str("kind") == "image" && ++pictures > 8) throw std::runtime_error("画像は1回に8枚までです");
         if ((tokens += files.a.back().num("tokens")) > m_.opt.context) throw std::runtime_error("添付したファイルは、モデルが一度に覚えていられる長さを超えています");
     }
-    if (id.empty() || (flag("new") && !fs::exists(fs_path(path(id) + "/chat.json")))) id = create(id);
+    if (id.empty() || (flag("new") && !fs::exists(fs_path(path(id) + "/chat.json")))) { if (!asks) throw std::runtime_error("やり直せる発言がありません"); id = create(id); }
     Json chat = read(id); if (!chat.find("title")) chat.set("title", "");  // now, as a new entry moves the others
     auto& msgs = const_cast<Json*>(chat.find("messages"))->a;
     size_t last = msgs.size(); while (last && msgs[last - 1].str("role") != "user") last--;  // the number behind it
@@ -367,12 +367,12 @@ void ChatEngine::stop(const std::string& id) {
     if (now_ && (id.empty() || now_->id == id)) { stop_ = true; return; }
     const auto i = std::find_if(waiting_.begin(), waiting_.end(), [&](auto& a) { return a->id == id; }); if (i == waiting_.end()) return;
     const auto a = *i; waiting_.erase(i); line_up();
-    if (a->added) {
-        Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
+    if (a->added) try {
+        Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; if (msgs.empty()) throw std::runtime_error("この会話のファイルは壊れています"); const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
         for (auto& f : files_without(q, a->replaced)) try { move_file(file_path(id, f), file_path("", f)); if (looking_ == f) { looking_in_.clear(); wishes_.push_back({f, now_s()}); } } catch (const std::exception&) {}  // it is gone
         if (!a->at && !msgs.empty() && chat.str("title") == title_of(q)) chat.set("title", title_of(msgs[0]));
         if (msgs.empty()) { discard(id); if (reading_early_ == id) stop_ = m_.halt = true; } else write_file(path(id) + "/chat.json", chat.dump());
-    }
+    } catch (const std::exception&) { a->end(Json::object({{"type", "withdrawn"}})); throw; }  // whoever listens must not wait for ever
     a->end(Json::object({{"type", "withdrawn"}}));
 }
 void ChatEngine::hurry(const std::string& id) { std::lock_guard<std::mutex> l(queue_); if (now_ && now_->id == id) hurry_ = true; }
@@ -399,7 +399,7 @@ void ChatEngine::work() {
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
         l.lock(); if (a.gone) { close(); try { discard(a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
-        const auto done = std::move(now_); now_ = nullptr; done->end(last);  // in this order: who hears of the end may ask the next question
+        const auto done = std::move(now_); now_ = nullptr; done->end(last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
         storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
     }
 }
