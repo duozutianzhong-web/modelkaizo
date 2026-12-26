@@ -4,6 +4,7 @@
 #include <atomic>
 #include <deque>
 #include <memory>
+#include <set>
 
 #include "async_read.h"
 #include "pack.h"
@@ -18,6 +19,7 @@ public:
 
     // Only reads the directory. native_books: keep the compact codebook layouts in RAM.
     WeightStore(const std::string& path, bool native_books, int io_threads);
+    WeightStore(PackDir d, bool native_books);  // without a file: every weight is zero. Shows whether a model with this directory could run
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
     // lend: how much borrow() must be able to give; without experts that much stays free.
@@ -52,6 +54,7 @@ public:
     void read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const;
     AsyncReader& io() { return io_; }
     const File& file() const { return buffered_; }
+    uint64_t mark() { return mark_ ? mark_ : mark_ = pack_mark(buffered_); }  // see there
     const File& ngram_file() const { return ngram_; }
 
     int slots() const { return (int)nslots_; }
@@ -60,18 +63,21 @@ public:
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
     uint64_t resident_bytes() const { return resident_bytes_; }
+    struct Need { uint64_t least = 0, whole = 0; };  // RAM for the weights: without which load() fails, and with which nothing is read from the SSD while computing
+    Need need() const { return need_; }
+    bool asked(const std::string& name) const { return asked_.count(name) != 0; }  // whether the model has looked at this matrix or vector
     Stats stats;
     PackDir dir;
 
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Pool { uint64_t bytes; int first, count, least = 0, lent = 0; std::vector<int> guests = {}; };  // experts of the same size share slots; guests: more of them, from move_in()
+    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0; std::vector<int> guests = {}; };  // experts of the same size share slots; few: how many borrow() leaves; guests: more slots, from move_in()
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
     static constexpr int kPlaces = 2;
-    uint64_t least_cache(int layers) const;
+    uint64_t least_cache(int layers, uint64_t lend) const;
     void init_cache(uint64_t ram, int layers);
     void read_ahead();
     void settle(Place& p);
@@ -85,7 +91,8 @@ private:
     double worth(int key) const;
 
     File buffered_, direct_, ngram_;
-    bool native_books_;
+    bool native_books_, hollow_ = false; Need need_; mutable std::set<std::string> asked_;
+    uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0;

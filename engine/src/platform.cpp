@@ -118,7 +118,7 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
     if (direct_ && reinterpret_cast<uintptr_t>(src) % kPage) { Buffer b(n); std::memcpy(b.p, src, n); return write_at(b.p, n, off); }
     for (size_t done = 0; done < n;) { DWORD got; if (!transfer(h_, true, static_cast<char*>(const_cast<void*>(src)) + done, n - done, off + done, got)) fail("write", path_); done += got; }
 }
-bool File::sync() { return FlushFileBuffers(h_); }
+void File::sync() { if (!FlushFileBuffers(h_)) fail("write", path_); }
 void* big_alloc(size_t n) {
     void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!p) throw std::bad_alloc();
@@ -127,7 +127,7 @@ void* big_alloc(size_t n) {
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
 void replace_file(const std::string& from, const std::string& to) {
     // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
-    for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING); i++) {
+    for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); i++) {
         if (const DWORD e = GetLastError(); i == 100 || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) fail("cannot replace", to);
         Sleep(20);
     }
@@ -198,8 +198,12 @@ void File::write_at(const void* src, size_t n, uint64_t off) {
         s += got; off += got; n -= got;
     }
 }
-bool File::sync() { return !fsync(fd_); }
-void replace_file(const std::string& from, const std::string& to) { std::filesystem::rename(fs_path(from), fs_path(to)); }
+void File::sync() { if (fsync(fd_)) fail("write", path_); }
+void replace_file(const std::string& from, const std::string& to) {
+    if (std::rename(from.c_str(), to.c_str())) fail("cannot replace", to);
+    const std::string dir = fs_path(to).parent_path().string();
+    if (const int fd = ::open(dir.empty() ? "." : dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); fd >= 0) { fsync(fd); ::close(fd); }  // the names are kept in the directory
+}
 static constexpr size_t kHuge = size_t(2) << 20;
 // Large blocks come straight from the kernel: zeroed, and only counted as used once touched.
 void* big_alloc(size_t n) {

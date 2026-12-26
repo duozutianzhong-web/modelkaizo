@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
-        tests: [parts server start search older, models, sweep]  # groups of all.sh; what they need is compiled once and then cached
+        tests: [parts server start search older, models kill, sweep]  # groups of all.sh; what they need is compiled once and then cached
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:

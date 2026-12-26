@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "check.h"
 #include "decode.h"
 #include "hub.h"
 #include "model.h"
@@ -53,6 +54,10 @@ int main(int argc, char** argv) try {
         if (a.pos.size() < 2) throw std::runtime_error("usage: modelkaizo pack OUT.mkp IN.gguf\nOf a model split as NAME-00001-of-00003.gguf one file is enough: the others are found next to it.");
         Working working; double t = now_s(); write_pack({a.pos.begin() + 1, a.pos.end()}, a.pos[0], (int)std::thread::hardware_concurrency());
         std::printf("done in %.0f s\n", now_s() - t); return 0;
+    }
+    if (cmd == "check") {  // IN.gguf [...] [--ram GB] [--json 1]
+        if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo check IN.gguf [--ram GB]");
+        const Json r = check_model(a.pos, uint64_t(a.f("ram", 0) * 1e9)); std::printf("%s\n", a.f("json", 0) ? r.dump().c_str() : describe(r).c_str()); return r.find("problems")->a.empty() ? 0 : 1;
     }
     const bool guided = cmd == "start"; if (guided) {  // the options of `serve`; the model is asked for and remembered
         std::printf("modelkaizo %s\n\n", kVersion); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
@@ -105,7 +110,9 @@ int main(int argc, char** argv) try {
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;
           const auto x = greedy(*r, 8); std::printf("  after %lld tokens with room for 4096: %s\n", (long long)r->len(), m.tok.decode(x).c_str()); check("keeps going past the context limit", ok);
-          m.save(*r, dir + "/b.state"); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); }
+          m.save(*r, dir + "/b.state"); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); q.reset();
+          int64_t least = 0; r->before_eviction = [&](int64_t k) { least = std::max(least, k); }; m.forward(*r, big.data(), 300, lg.data(), 1); m.save(*r, dir + "/c.state"); r.reset();
+          q = m.new_state(dir + "/b"); m.load(*q, dir + "/b.state"); std::copy_n(ref.data(), V, lg.data()); check("resume from before more blocks were dropped", least <= N && greedy(*q, 8) == y); }
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }
     if (cmd == "bench" && a.s("ids").empty()) { bench_memory(); auto mp = open_model(options(a)); bench_passes(*mp); return 0; }  // MODEL [--ram GB]: what limits the speed on this computer
@@ -124,7 +131,7 @@ int main(int argc, char** argv) try {
         for (int i : t.encode(in)) std::printf("%d ", i);
         std::printf("\n"); return 0;
     }
-    throw std::runtime_error("commands: start, pack, verify, serve, eval, bench, selftest, tokenize");
+    throw std::runtime_error("commands: start, check, pack, verify, serve, eval, bench, selftest, tokenize");
 } catch (const std::exception& e) {
     const bool guided = argc < 2 || std::string(argv[1]) == "start";
     if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());
