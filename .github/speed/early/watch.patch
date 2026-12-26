@@ -1,0 +1,49 @@
+diff -ru a/engine/src/qwen4.cpp engine/src/qwen4.cpp
+--- a/engine/src/qwen4.cpp	2026-12-26 12:20:07.965598074 +0000
++++ b/engine/src/qwen4.cpp	2026-12-26 12:20:08.013754583 +0000
+@@ -324,6 +324,7 @@
+         pool.dynamic((int)rows.size(), 4, [&](int a, int e) { ws->read_rows(ws->dir.ngram, ws->ngram_file(), &rows[a], e - a, emb + size_t(a) * hd, hd); });
+     }
+     mm(ple_key_, emb, c.ple_dim, n, key, W); mm(ple_value_, emb, c.ple_dim, n, val, D);
++    if (watch) watch(0, val, n);
+     pool.split(n * c.streams, [&](int a, int e) {
+         std::vector<float> qn(D);
+         for (int i = a; i < e; i++) {
+@@ -377,10 +378,12 @@
+             mix(L_[l].ffn_mix, res, m, mid + size_t(a) * D, inj + size_t(a) * c.streams, &gates_[l], {z, cinj}); lap(time.mix);
+         }
+         moe(rule_, L_[l].moe, l, mid, n, y); if (last) add_streams(all, {y, inj}, n); lap(time.moe);
++        if (watch && !last && watched[l + 1]) { std::vector<float> r(all, all + size_t(n) * W), h(size_t(n) * D); add_streams(r.data(), {y, inj}, n); mix(head_mix_, r.data(), n, h.data(), nullptr); watch(l + 1, h.data(), n); }
+     }
+     if (s.ahead) { ahead_store(s, tokens, P, all, n); lap(time.draft); }
+     if (n_logits > 0) {
+         mix(head_mix_, all + size_t(n - n_logits) * W, n_logits, cur, nullptr); lap(time.mix);
++        if (watch) watch(c.layers, cur, n_logits);
+         mm(head_, cur, D, n_logits, logits, head_.nr); lap(time.head);
+     }
+     s.fresh.assign(tokens, tokens + n);
+diff -ru a/engine/src/qwen4.h engine/src/qwen4.h
+--- a/engine/src/qwen4.h	2026-12-26 12:20:07.965614364 +0000
++++ b/engine/src/qwen4.h	2026-12-26 12:20:08.006226713 +0000
+@@ -51,6 +51,9 @@
+     int sees() const override { return c.dim; }
+     bool guess(State& s, int i, int token, Guess& g) override;
+     Config c;
++    // For research: what the head would get after some layers (what = number of layers done), the n-gram value of the words (0) and the look-ahead layer's input of the head (-1).
++    std::function<void(int what, const float* x, int n)> watch; std::vector<char> watched;
++    void head_row(int word, float* out) const { std::vector<float> g(size_t(kRows) * head_.nc); decode_group(head_, word / kRows, g.data()); std::copy_n(&g[size_t(word % kRows) * head_.nc], c.dim, out); }
+ 
+ private:
+     void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
+diff -ru a/engine/src/qwen4_ahead.cpp engine/src/qwen4_ahead.cpp
+--- a/engine/src/qwen4_ahead.cpp	2026-12-26 12:20:07.965624969 +0000
++++ b/engine/src/qwen4_ahead.cpp	2026-12-26 12:20:08.018967354 +0000
+@@ -49,7 +49,7 @@
+     gather_guess(s, al, i, qi.data(), qs.data(), A.kv.p, A.scale, looker(qh.data(), o.data()));
+     for (int h = 0; h < H; h++) K.sigmoid_mul(&o[size_t(h) * hd], &q[size_t(2 * h + 1) * hd], hd);
+     std::vector<float> to(c.streams); mm(L.o, o.data(), o.size(), 1, y.data(), D); mix(L.ffn_mix, res, 1, cur.data(), to.data(), nullptr, {y.data(), inj.data()});
+-    moe(rule_, L.moe, il, cur.data(), 1, y.data()); mix(ahead_mix_, res, 1, cur.data(), nullptr, nullptr, {y.data(), to.data()}); quick_head(cur.data(), 32, g); return true;
++    moe(rule_, L.moe, il, cur.data(), 1, y.data()); mix(ahead_mix_, res, 1, cur.data(), nullptr, nullptr, {y.data(), to.data()}); if (watch) watch(-1, cur.data(), 1); quick_head(cur.data(), 32, g); return true;
+ }
+ 
+ }  // namespace mk
