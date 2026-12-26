@@ -187,6 +187,7 @@ std::string Source::name() const { if (!title.empty()) return title; const std::
 static Source look_up_list(const std::string& url) {
     std::string got; if (run_loader(url, "", got, [] {})) throw Stopped("モデルの一覧を読めませんでした。アドレスと、インターネットのつながりを確かめてください。\n  " + url);
     const auto wrong = [&]() { return Stopped("モデルの一覧の内容が正しくありません。\n  " + url); }; Json j; try { j = Json::parse(got); } catch (const std::exception&) { throw wrong(); }
+    if (const Json* f = j.find("format"); f && f->s != kPackMagic) throw Stopped("このモデルを使うには、modelkaizoの新しい版が必要です。更新してから、もう一度始めてください。\n  " + url);  // the kind of model file that comes of it
     const auto size = [&](const Json& x) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15)) throw wrong(); return (uint64_t)n; };
     const auto sum = [&](const Json& x) { const std::string h = x.str("sha256"); if (h.size() != 64 || h.find_first_not_of("0123456789abcdef") != std::string::npos) throw wrong(); return h; };
     const Json *o = j.find("original"), *files = o ? o->find("files") : nullptr, *layers = j.find("layers"); if (!files || files->a.empty() || !layers) throw wrong();
