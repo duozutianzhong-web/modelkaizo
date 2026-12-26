@@ -93,6 +93,7 @@ async function write(j) {
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
+const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
 let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0;
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
 let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
@@ -111,7 +112,7 @@ http.createServer(async (q, r) => {
   if (u == '/test/came') return j({ came, codes: [...codes] });
   if (u == '/api/enter') { if (!codes.delete(m.code)) return no(403, 'このリンクはもう使えません。'); if (m.code == 'old') { owner = who; return j({ adopted: Object.keys(chats).length, left: 0 }); } const secret = m.code == 'own' ? OWN : PASSED; return j({ secret, own: secret == OWN }); }
   if (u == '/api/code') return j({ code: 'passed' });
-  if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN };
+  if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault() } : {}) };
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
   if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ });
   // attachments; a picture is looked at as long as somebody asks how far that is: ten questions and it is done
@@ -121,6 +122,10 @@ http.createServer(async (q, r) => {
   if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
   if (u == '/api/update') { if (m.install) install(); if (m.check === false) update = { step: 'none', check: false }; if (m.check) update = { step: 'none', check: true }; return j({}); }
+  if (u.startsWith('/api/notes')) {  // of this PC only: Obsidian
+    if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/save') { if (m.title.includes('満杯')) return no(400, 'SSDに空きがありません'); const file = `${notes.folder}/${m.title}${notes.saved.length ? ' ' + (notes.saved.length + 1) : ''}`; notes.saved.push(m); return j({ file: file + '.md', url: `obsidian://open?vault=${encodeURIComponent(vault())}&file=${encodeURIComponent(file)}` }); }
+    if (m) { if (m.path.includes('ない')) return no(400, 'このフォルダが見つかりません: ' + m.path); Object.assign(notes, { path: m.path, folder: m.folder }); } return j({ vault: vault(), path: notes.path, folder: notes.folder, ...(m ? {} : { vaults, saved: notes.saved }) });
+  }
   if (u == '/api/answer-now') return j({});
   if (u == '/api/find') return j(Object.values(chats).flatMap(c => { const at = c.messages.findIndex(x => x.text.includes(m.text)); if (at < 0) return []; const t = c.messages[at].text, i = t.indexOf(m.text), e = i + m.text.length; return [{ id: c.id, at, before: t.slice(Math.max(0, i - 10), i), hit: m.text, after: t.slice(e, e + 30) }]; }));
   const l = u.match(/^\/api\/chats\/([^/]*)\/live$/); if (l) { const x = find(l[1]); if (x) return x.follow(r); r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id: l[1] }); return r.end(); }
