@@ -86,7 +86,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
     for (const char* k : {"eos_token_id", "eot_token_id", "bos_token_id", "add_bos_token", "add_space_prefix"}) if (g.has("tokenizer.ggml." + std::string(k))) d.ints[k] = {g.meta("tokenizer.ggml." + std::string(k)).i};
     d.ints["eos"] = {d.i("eos_token_id", -1)};
     const int layers = int(d.i("block_count") - d.i("nextn_predict_layers", 0));
-    d.ints["layers"] = {layers};
+    d.ints["layers"] = {layers}; check_settings(d);
 
     File out; out.create(out_path); uint64_t pos = kPage;
     std::map<std::string, FmtChoice> chosen;

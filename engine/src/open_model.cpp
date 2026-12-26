@@ -9,6 +9,7 @@ namespace mk {
 const std::vector<std::string>& known_architectures() {
     static const auto v = [] { auto r = Transformer::architectures(); r.insert(r.begin(), {"qwen4exp", "glm5-next", "inkling2", "inkling2_loop"}); return r; }(); return v;
 }
+void check_settings(const PackDir& d) { if (d.text("architecture") == "glm5-next") Glm5::check(d); }
 std::unique_ptr<Model> open_model(const Options& o) {
     std::string arch; { File f; f.open(o.path); arch = read_pack_dir(f).text("architecture"); }
     if (arch == "qwen4exp") return std::make_unique<Qwen4>(o);
