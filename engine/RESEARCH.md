@@ -106,6 +106,7 @@ Do not repeat these unless the last column has come true.
 | Prompt pieces of 8,192 instead of 2,048 tokens | 1.6 instead of 6.5 MB per token [C], but waiting is 4.5% of reading [M] | if less load is wanted for long texts |
 | Name missing experts from signals of earlier layers | one layer ahead 22% found, 64% of them rightly; 58% found at 30% rightly [R] | a signal right in 90%; perfect: 62 to 77 tok/s for code on DDR5-8000 at 7 GB/s |
 | Learned rules for what leaves the cache | the present rule reads 58 experts a token, perfect knowledge of the future 33 [R]; result of the learned rules [?] | knowledge of the next tokens, not of the past |
+| Let the experts of wrong guesses leave the cache first | reads more: +0.7 / +1.6% (text / code) if they count half, +2.9 / +3.8% if they count nothing; 42-53% of them are used again in the very next pass [R] | - |
 | Smaller lossless experts | 3-4%; the signs need 6.999 of 7 bits [R] | nothing: the weights are random |
 | Experts as a base and differences | rows resemble each other by .085, shuffled ones by .081 [R] | another model |
 | Do not read rows whose inner value is zero | 18-21% are zero, but a 4 KB page would be free in 0.06% of the cases [C] | nothing known |
@@ -113,8 +114,10 @@ Do not repeat these unless the last column has come true.
 | Exact check in long batches | stays at 62 MB per token up to 32 tokens [R] | guesses right for 100 tokens in a row |
 | Output head or other fixed weights on the SSD, more room for experts | head: 11 MB per token saved, 6.5-13 spent; others: 1 MB costs .25-.4 and saves .03 [C] | nothing known |
 | AVX2: the hottest experts expanded in RAM, the rest compact | about 3 ms per pass for text, under 1 for code, with more reads [C] | nothing known; from about 7 GB of RAM all are expanded anyway |
+| AVX2: a form between compact and expanded for gate and up: the 256 codebook entries renumbered so that each is the xor of entries of five 16-byte tables, which one shuffle reads | 8% more bytes per matrix, 5% per expert; one input takes 28-31% less time in cache, 22-23% less out of RAM, four inputs 6% [M, test program, random weights, one thread]. In the engine about 3 of 115 ms per pass with 4 threads, minus the reads of 5% larger experts: under 2% [C]. Not possible for down: nine tables reach 495 of its 512 entries | a machine whose RAM holds nearly all experts and whose passes have one token |
 | Choose guesses by what is in RAM | perfect knowledge is worth 0.03-1.3 ms per guess [R] | nothing known |
 | Join reads, other order on disk, polling, registered buffers | under 3% each [exact figures ?]; reads are already 1.3 MB in one piece | many small reads |
+| Compute experts in the order in which they arrive from the SSD; split their reads into 2-16 parts | about 1% and nothing: missing experts are asked for together and arrive together. A corrected replay explains 63 of the 73 ms that code waits per pass, mostly plain reads of experts known only after the router [R] | names of experts one or more layers earlier |
 
 ### Fewer bytes per pass
 
@@ -154,6 +157,7 @@ What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sig
 | Look-ahead matrices with 3 bits; 16,384 words instead of 65,536 | 20 points and 2 points fewer right guesses [M] | - |
 | Wider guess head, look-ahead at nearly full precision, a matrix per depth, 4-bit router copy | no gain; numbers [?] | - |
 | Short form of the guess head | loses 28-39% of the words, .5% allowed [R] | - |
+| Words to guess from chosen by the script of the conversation (Japanese) | first guesses right .577 instead of .559, tokens per pass +1.6% +- 2.1, speed 0.0% +- 2.1 on five Japanese texts [M: 8 texts of 200 tokens, 3 rounds, 5 GB, temperature 1, same tokens written]; 1-3% cannot be excluded | - |
 | Separate small drafter | an untrained 0.6B model pays 2.96 nats per word, the model itself .35 [M]; as a second opinion 350 MB per guess [C] | a small drafter with a KL below 1 on text |
 | DFlash2 as drafter | 6.5 ms for 7 guesses and 240 MB of RAM [C]; own measurement [?] | - |
 | The model itself with fewer bits or only experts in RAM | 45-69 ms per guess [M] | - |
@@ -162,23 +166,16 @@ What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sig
 | MoE-Spec | changes the result; number [?] | - |
 | More copying from the conversation | an earlier place is right in 5% of the misses; mixing it in costs 3 points [R] | - |
 | Copying in passes of 31 instead of 15 | Python +17%, but HTML -5% [measured or simulated: ?]; 63 MB more RAM and a third copy of the state | a way to know beforehand which text gains |
+| Stay at the row that is being copied, and price the guesses of copies apart | copies better, 10.8 -> 13.8 tokens per pass, but not faster at 5 GB: copying +2 / +1%, code +4 / -7% (temperature 0 / 1, 60 tokens), rewrites of 200 tokens +3 to -10%. The bytes per token do not fall (135 -> 138 MB), and passes of 13-16 tokens wait 408-435 ms for the SSD [M] | more RAM, or fewer reads in long passes |
 | Write later parts of the answer ahead | agreement .73 with a 0.6B model [M], .8-.9 needed [C] | .90 with the large model |
-| Drop lost guesses inside the pass | +2-5% if all are found after half the layers [C] | comes with "next word early" |
+| Start the next word early: a trained map names it in the middle of the pass, and its own pass begins at once | right names at layer 13 / 17 / 20 / 23: .126 / .121 / .134 / .136 of all places, and no share of the places reaches .90; the look-ahead block has .703 there [M: 9,339 words of 16 replies, judged on replies not used for training; layers 26 and 36 are still being checked]. Needed at layer 20: .95 of all, or .97 at 70% of the places. That would bring +10-25 / +5-16% (text / code), not the +24-26% of an earlier figure, because the second pass has to guess without the final state of the word before it [C] | names right in .95 by layer 20; [2605.01106](https://arxiv.org/abs/2605.01106) never got half-depth guesses accepted either |
+| Drop lost guesses inside the pass | +1-5% if all are found after half the layers, about 0 if 5% of the names are wrong [C] | the names that the row above lacks |
 | Better choice of how many to guess | best possible stopping with the same chances +0.4% [R]; knowing every result beforehand +14-20% [C] | better chances: see "weighing guesses" |
 | Run the first layers before the first guess | four layers cost 5% of a pass, so 20 points would be needed [C] | - |
 
 ## 4. What is open, and which number decides
 
-**Start the next word early.** At layer 20 to 26 of 40 a learned map names the word after the last right guess; its pass starts at once, and both go through the last layers together. The real end of the first pass decides, so the output stays exact.
-Worth for text [C]: +24-26% (named at layer 20) or +14-15% (layer 26) if 90% of the names are right, +2-10% at 70%. Against it: half-depth guesses were never accepted in a small hybrid model ([2605.01106](https://arxiv.org/abs/2605.01106)).
-*Decides:* the recording in `.github/speed/early` (`go.sh`), run by whoever has the large model. Look only at places where the look-ahead failed. Right names of .90 or more at layer 26 or earlier: build it. Otherwise only for sure places, if at least half of the places are sure and .97 of those names right. Layer 26 below .80 and fewer than 30% sure places: closed. In between: record more text.
-The last lines that `go.sh` prints test only the .90, for text and code together; the sure places stand in the columns above.
+Nothing at 5 GB: every idea that was measured or calculated so far stands above. Two results closed the last open items on 26 December:
 
-**Small matrix in front of the guess head.** 2 MB of RAM; it adds what the block does not see (middle layers, the n-gram rows) and learns while writing. Five points more right guesses are worth +2-4% (text) and +4-8% (code) [C].
-*Decides:* the same recording: at least +4 points on replies that were not used for training, and clearly more than with the block's own state alone.
-
-**Guesses in the script of the conversation.** The 65,536 words that a guess is chosen from hold no kanji at the start of a chat. Filled by the scripts seen, they hold the best word in .906 instead of .801 of the places (text) and .960 instead of .932 (code) [R]; +4-5% tok/s in Japanese expected [C].
-*Decides:* speed with and without `.github/speed/early/scripts.patch`: the same tokens, at least +3% in Japanese, no loss for code. It is not in the engine yet.
-
-**Weighing guesses by how often such guesses are right.** The look-ahead block is too sure of likely words and too doubtful of the others; its probability is corrected before the engine decides how far to guess. +3% tok/s and 6% fewer MB [M].
-*Decides:* nothing more; it is on its way into the engine.
+- **Small matrix in front of the guess head:** -0.1 (text) and -0.6 points (code) of right guesses on replies that were not used for training, at best +0.5 / +0.3 as rank 128 [M: 9,339 words, 4,000 per fit]. A matrix fitted to 30,128 words gained 1.5 points, which made the engine .3-.8% faster.
+- **Weighing guesses by how often such guesses are right** is in the engine since cd70706: text +7%, code and copying unchanged in replies of 60 tokens at temperature 0 [M]. Whether guessing pays is judged only after 16 guesses; judged after one, code lost 24%.
