@@ -76,6 +76,7 @@ struct ChatFormat {
     struct Call { std::string name, id; std::map<std::string, std::string> args; size_t end = 0; };  // end: where its arguments do, 0: they do not
     Pieces list(const std::vector<Function>& f) const;            // describes them to the model
     Pieces call(const std::string& name, int number, const std::string& key, const std::string& value) const;  // begins one; without a name the model chooses it, the value is left open
+    Pieces call(const std::string& name, int number, const std::vector<std::pair<std::string, std::string>>& args) const;  // all of one, up to where complete() goes on
     std::vector<Call> calls(const std::string& said) const;
     // Whether the arguments are complete. What is left to write is then always the same.
     bool complete(const std::string& said, const std::vector<Function>& known, int number, std::string& rest) const;

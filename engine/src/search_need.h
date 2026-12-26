@@ -1,5 +1,6 @@
 // Whether a question can only be answered well with facts from the web. Left alone, models search far too seldom and make things up.
 // Asked directly they know better: a few short questions are put behind the conversation, the answers compared, and all of it undone.
+// In the same way: whether a question is about the user's own life. Only his notes can answer that, and it is not to go out.
 #pragma once
 #include <string>
 #include <vector>
@@ -11,12 +12,15 @@ namespace mk {
 
 class SearchNeed {
 public:
-    SearchNeed(Model& m, const ChatFormat& f);
+    enum What { FACTS, OWN_LIFE };
+    SearchNeed(Model& m, const ChatFormat& f, What what = FACTS);
     // Models answer such questions differently. Finds out on examples how this one does; the result is kept in `file`.
     // `work`: a prefix for temporary files.
     void learn(const std::string& file, const std::string& work);
     // `before`: tokens to read first, which are undone too. Very small models cannot tell; then the words of the question decide.
-    bool operator()(State& s, const std::vector<int>& before, const std::string& question) { return !own_text(question) && (known_ && able_ ? score(ask(s, before)) > 0 : by_words(question)); }
+    // Of the own life only what the model says counts here: the words were looked at before, see Notes::where().
+    // clear: a slight sign of it is not enough.
+    bool operator()(State& s, const std::vector<int>& before, const std::string& question, bool clear = false) { return what_ == OWN_LIFE ? known_ && able_ && score(ask(s, before)) > (clear ? clear_ : 0) : !own_text(question) && (known_ && able_ ? score(ask(s, before)) > 0 : by_words(question)); }
     static bool own_text(const std::string& question);  // about a passage that stands in it: nothing to look up
     static bool by_words(const std::string& question);
     std::vector<float> ask(State& s, const std::vector<int>& before);  // for each question: how much rather yes than no
@@ -25,7 +29,7 @@ public:
 
 private:
     struct Probe { std::vector<int> tokens; int yes, no; };
-    Model& m_; const ChatFormat& f_; std::vector<Probe> probes_; std::vector<double> weight_; double limit_ = 0; bool known_ = false, able_ = true;
+    Model& m_; const ChatFormat& f_; What what_; std::vector<Probe> probes_; std::vector<double> weight_; double limit_ = 0, clear_ = 0; bool known_ = false, able_ = true;
 };
 
 }  // namespace mk

@@ -66,7 +66,7 @@ def one_folder(d, repo='some'):  # from nothing to a chat, stopped again and aga
             f = text(s, 'wartet'); s.ask('POST', '/api/early', {'chat': '1-1', 'files': [f], 'text': 'a', 'options': {}}); time.sleep(rng.uniform(0, 0.1)); s.end(); s.start(); s.ask('DELETE', '/api/files/' + f); quiet(s)
         left = odd(tree(at), OURS); check(not left and not out.left() and len(s.get('/api/chats')) == 3, 'and after all one can do with a chat, with stops in between', left + out.left()); s.ask('POST', '/api/rules', {'text': ''})
         for c in s.get('/api/chats'): s.ask('DELETE', '/api/chats/' + c['id'])
-        quiet(s); s.end(); left = [x for x in tree(at) if not re.fullmatch(rf'{NAME}|start\.sh|settings\.txt|models/tiny\.mkp|chats/(\.need\.json|\.start-.*)', x)]; check(not left, 'of deleted conversations nothing is left', left)
+        quiet(s); s.end(); left = [x for x in tree(at) if not re.fullmatch(rf'{NAME}|start\.sh|settings\.txt|models/tiny\.mkp|chats/(\.need(-own)?\.json|\.start-.*)', x)]; check(not left, 'of deleted conversations nothing is left', left)
 
 def writable(d):  # not where the program lies
     a = unpacked(os.path.join(d, 'fixed')); out = Outside(os.path.join(d, 'user')); os.chmod(a, 0o555)
