@@ -117,7 +117,6 @@ http.createServer(async (q, r) => {
   if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
   if (u == '/api/answer-now') return j({});
-  if (u == '/api/files') return j({ id: '7-' + ++n, name: m.name, kind: 'text', size: m.size, tokens: 9 });
   if (u == '/api/find') return j(Object.values(chats).flatMap(c => { const at = c.messages.findIndex(x => x.text.includes(m.text)); if (at < 0) return []; const t = c.messages[at].text, i = t.indexOf(m.text), e = i + m.text.length; return [{ id: c.id, at, before: t.slice(Math.max(0, i - 10), i), hit: m.text, after: t.slice(e, e + 30) }]; }));
   const l = u.match(/^\/api\/chats\/([^/]*)\/live$/); if (l) { const x = find(l[1]); if (x) return x.follow(r); r.writeHead(200, { 'content-type': 'text/event-stream' }); put(r, { type: 'none', id: l[1] }); return r.end(); }
   if (q.method == 'GET') { const c = chats[u.slice(11)]; return c ? j({ ...c, live: !!find(c.id) }) : no(404, 'no such conversation'); }

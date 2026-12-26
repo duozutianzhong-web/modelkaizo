@@ -102,10 +102,11 @@ std::string ChatEngine::read_text(const Room& r) const {
     std::lock_guard<std::mutex> l(files_); const std::string p = r.dir + "/chat.json"; if (!exists(p)) throw std::runtime_error("no such conversation");
     try { return read_sealed(p, r.vault); } catch (const Locked& e) { std::fprintf(stderr, "%s\n", e.what()); throw std::runtime_error("この会話のファイルの暗号を解けません。ファイルが壊れているか、鍵が違います"); }
 }
-Json ChatEngine::read(const Room& r) const {
-    Json c = Json::parse(read_text(r)); if (const Json* m = c.find("messages"); !m || m->type != Json::Array) throw std::runtime_error("この会話のファイルは壊れています");
+static Json talk(const std::string& text) {
+    Json c = Json::parse(text); if (const Json* m = c.find("messages"); !m || m->type != Json::Array) throw std::runtime_error("この会話のファイルは壊れています");
     return c;
 }
+Json ChatEngine::read(const Room& r) const { return talk(read_text(r)); }
 static int64_t unix_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 static std::string new_id() { return std::to_string(unix_ms()) + "-" + std::to_string(std::random_device{}() % 10000); }
 std::string ChatEngine::create(const Owner& who, std::string id) {
@@ -123,7 +124,7 @@ Json ChatEngine::search(const Secret& secret, const std::string& wanted) const {
     for (auto& e : fs::directory_iterator(fs_path(home(who)), ec)) if (const std::string id = utf8(e.path().filename()); valid(id)) try {
         const std::string raw = read_text(room(who, id)), all = folded(raw);  // only a file with all words is worth parsing
         if (!std::all_of(words.begin(), words.end(), [&](auto& w) { return w.find_first_of("\"\\") != std::string::npos || all.find(w) != std::string::npos; })) continue;
-        const Json c = Json::parse(raw); std::vector<char> seen(words.size()); auto look = [&](const std::string& s) { const std::string f = folded(s); int n = 0; for (size_t i = 0; i < words.size(); i++) if (f.find(words[i]) != std::string::npos) { n++; seen[i] = 1; } return n; };
+        const Json c = talk(raw); std::vector<char> seen(words.size()); auto look = [&](const std::string& s) { const std::string f = folded(s); int n = 0; for (size_t i = 0; i < words.size(); i++) if (f.find(words[i]) != std::string::npos) { n++; seen[i] = 1; } return n; };
         look(c.str("title")); int best = 0, at = 0, i = 0; std::string text;
         for (const Json& m : c.find("messages")->a) {
             std::string s = m.str("text"); if (const Json* f = m.find("files")) for (const Json& x : f->a) s += "\n" + x.str("name");
@@ -328,7 +329,7 @@ std::string ChatEngine::words(const Room& room, const Json& q) const {
 }
 
 static std::string title_of(const Json& question) {
-    const Json* f = question.find("files"); return beginning_of(question.str("text").empty() && f ? f->a[0].str("name") : question.str("text"), 90);
+    const Json* f = question.find("files"); return beginning_of(question.str("text").empty() && f && !f->a.empty() ? f->a[0].str("name") : question.str("text"), 90);
 }
 static bool is(const Answer& a, const Owner& who, const std::string& id) { return a.id == id && a.owner.id == who.id; }
 void ChatEngine::rename(const Secret& secret, const std::string& id, const std::string& title) {

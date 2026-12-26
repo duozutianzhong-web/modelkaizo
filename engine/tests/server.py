@@ -71,6 +71,31 @@ def control(pack, d):
         id, e = thinking(s); s.end(); s.start(); m = s.get('/api/chats/' + id)['messages']; check([x['role'] for x in m] == ['user'] and s.say(id, 'noch da?').text == ANSWER, 'goes on after a crash in the middle of an answer', m)
         n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 404 and not os.path.exists(os.path.join(home(d), id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
 
+def renewed(pack, d):  # a deleted conversation is still being answered when a new one of the same name begins
+    with Server(program, pack, d) as s:
+        def send(method, path, body=b''): c = socket.create_connection(('127.0.0.1', s.port)); c.sendall(f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nX-Secret: {s.me}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body); return c
+        ask = lambda id, text: send('POST', '/api/send', json.dumps({'chat': id, 'new': True, 'text': text, 'options': {'effort': 'high', 'max_tokens': 1e6}}).encode())
+        def until(f):
+            t = time.time()
+            while not f(s.get('/api/status')):
+                if time.time() - t > 20: raise RuntimeError('nothing happens')
+                time.sleep(0.01)
+        tried = 0; lost = []
+        for i in range(20):
+            x, y = f'1-{i}', f'2-{i}'; open_ = [ask(x, 'old')]; until(lambda r: r['answering'] == x); open_.append(ask(y, 'other')); until(lambda r: r['waiting'] == [y])
+            open_ += [send('DELETE', '/api/chats/' + x), ask(x, 'new')]; until(lambda r: r['answering'] == y); time.sleep(0.1)
+            if x in s.get('/api/status')['waiting']:  # else the question was first, and was refused
+                tried += 1; code, text = s.ask('GET', '/api/chats/' + x); code == 200 and [m['text'] for m in json.loads(text)['messages']] == ['new'] or lost.append(text)
+                if s.ask('POST', '/api/send', {'chat': x, 'new': True, 'text': 'x'})[0] != 400 or s.stop(x)[0] != 200 or s.ask('GET', '/api/chats/' + x)[0] != 404: lost.append('stopping it')
+            for c in open_: c.close()
+            for z in (y, x): s.stop(z)
+            idle(s)
+        check(tried > 3 and not lost, 'a new conversation is not deleted with the one that had its name', [tried, lost]); check(s.say('1-0', 'x', new=True).text == ANSWER and s.p.poll() is None, 'and the server goes on')
+    for id, text in {'7-7': {'id': '7-7', 'title': 'Apfel'}, '7-8': {'messages': [{'role': 'user', 'text': '', 'files': []}, {'text': 'Apfel'}]}}.items(): os.makedirs(os.path.join(d, 'odd', id)); json.dump(text, open(os.path.join(d, 'odd', id, 'chat.json'), 'w'))
+    with Server(program, pack, os.path.join(d, 'odd')) as s:  # what a conversation from before holds may be anything
+        s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', s.words())[1]})[1])['secret']; got = [s.ask('GET', '/api/chats')[0], s.ask('POST', '/api/find', {'text': 'Apfel'})[0], s.ask('GET', '/api/chats/7-7')[0], s.ask('POST', '/api/send', {'chat': '7-8', 'again': True, 'text': 'x'})[0]]
+        check(got == [200, 200, 400, 200] and s.p.poll() is None, 'one without messages is told and does no harm', got)
+
 def owners(pack, d):  # people side by side: what is not theirs does not exist for them
     old = {'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes Geheimnis'}, {'role': 'assistant', 'text': 'alte Antwort', 'tokens': 2, 'seconds': 1}]}
     os.makedirs(os.path.join(d, '7-7')); json.dump(old, open(os.path.join(d, '7-7', 'chat.json'), 'w')); open(os.path.join(d, '.rules'), 'w').write('alte Regel')
@@ -170,27 +195,6 @@ def plain(pack, d):  # taking over conversations from before they were encrypted
         code, text, less = back('less'); check(code == 1 and '会話2件' in text and set(text.strip().split('読めなかったもの: ')[-1].split('、')) == {'7-7/files/8-8', new} and set(less) == set(got) - {new + '/chat.json', f'{new}/files/{f}', '7-7/files/8-8'}, 'plain: names what cannot be read and writes the rest', [text, list(less)])
     with Server(program, pack, os.path.join(d, 'all')) as s: s.me = enter(s); check(everything(s) == now, 'plain: and it can be taken over again', [everything(s), now]); check(s.say(id, 'weiter').text == ANSWER, 'plain: and goes on')
 def home_of(d, id): return next(os.path.join(d, x) for x in os.listdir(d) if os.path.exists(os.path.join(d, x, id)))
-
-def renewed(pack, d):  # a deleted conversation is still being answered when a new one of the same name begins
-    with Server(program, pack, d) as s:
-        def send(method, path, body=b''): c = socket.create_connection(('127.0.0.1', s.port)); c.sendall(f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nX-Secret: {s.me}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body); return c
-        ask = lambda id, text: send('POST', '/api/send', json.dumps({'chat': id, 'new': True, 'text': text, 'options': {'effort': 'high', 'max_tokens': 1e6}}).encode())
-        def until(f):
-            t = time.time()
-            while not f(s.get('/api/status')):
-                if time.time() - t > 20: raise RuntimeError('nothing happens')
-                time.sleep(0.01)
-        tried = 0; lost = []
-        for i in range(20):
-            x, y = f'1-{i}', f'2-{i}'; open_ = [ask(x, 'old')]; until(lambda r: r['answering'] == x); open_.append(ask(y, 'other')); until(lambda r: r['waiting'] == [y])
-            open_ += [send('DELETE', '/api/chats/' + x), ask(x, 'new')]; until(lambda r: r['answering'] == y); time.sleep(0.1)
-            if x in s.get('/api/status')['waiting']:  # else the question was first, and was refused
-                tried += 1; code, text = s.ask('GET', '/api/chats/' + x); code == 200 and [m['text'] for m in json.loads(text)['messages']] == ['new'] or lost.append(text)
-                if s.ask('POST', '/api/send', {'chat': x, 'new': True, 'text': 'x'})[0] != 400 or s.stop(x)[0] != 200 or s.ask('GET', '/api/chats/' + x)[0] != 404: lost.append('stopping it')
-            for c in open_: c.close()
-            for z in (y, x): s.stop(z)
-            idle(s)
-        check(tried > 3 and not lost, 'a new conversation is not deleted with the one that had its name', [tried, lost]); check(s.say('1-0', 'x', new=True).text == ANSWER and s.p.poll() is None, 'and the server goes on')
 
 def pictures(pack, d):  # as far as that goes with a model that cannot see
     with Server(program, pack, d, '--ctx', '4096') as s:
