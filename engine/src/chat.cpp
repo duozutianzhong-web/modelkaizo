@@ -523,6 +523,8 @@ static std::string once_more(const char* why, const std::string& question) {
     size_t n = std::min<size_t>(question.size(), 600); while (n < question.size() && n && (question[n] & 0xC0) == 0x80) n--;
     return why + ("Write 2 or 3 short queries about exactly this question: " + question.substr(0, n)) + "\nKeep what it is about, its names, products and places, and put other or more precise words around them. Not the question as it was typed, no addresses and no numbers of persons.";
 }
+// Whether one is the other in another order, as when words only change places.
+static bool same_signs(std::string a, std::string b) { std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); return a == b; }
 // Whether two calls look for the same: the same queries, or without any the same goal.
 static bool same_search(const ChatEngine::Call& a, const ChatEngine::Call& b, const std::string& date) {
     auto bare = [&](const std::string& s) { std::string x = letters(s); if (x.starts_with(date)) x.erase(0, date.size()); return x; }; auto all = [&](const ChatEngine::Call& c) { std::set<std::string> l; for (auto& q : c.queries) l.insert(bare(q)); return l; };
@@ -530,7 +532,7 @@ static bool same_search(const ChatEngine::Call& a, const ChatEngine::Call& b, co
 }
 void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun) {
     const std::string date = letters(begun); std::vector<std::pair<std::string, bool>> user; for (auto& w : written) if (auto x = letters(w); !x.empty()) user.push_back({std::move(x), one_word(w)});
-    auto own = [&](const std::string& s) { if (personal(s)) return false; std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && std::none_of(user.begin(), user.end(), [&](auto& w) { return copied(x, w.first) || (!w.second && x.find(w.first) != std::string::npos); }); };
+    auto own = [&](const std::string& s) { if (personal(s)) return false; std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && std::none_of(user.begin(), user.end(), [&](auto& w) { return copied(x, w.first) || (!w.second && x.find(w.first) != std::string::npos) || same_signs(x, w.first); }); };
     for (Call& x : c) {
         const bool taken = std::erase_if(x.queries, [&](auto& q) { return !own(q); }) || (!own(x.goal) && date.find(letters(x.goal)) == std::string::npos); if (!own(x.goal)) { x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; if (!own(x.goal) && !x.queries.empty()) x.goal = x.queries[0]; }  // together they could be the question again
         // What is left when others are gone must still be about the question.
@@ -550,10 +552,9 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     }
     {  // a call that begins like an earlier one easily goes on like it, whatever the question is
         const std::string date = letters(as_of(local_day(day), question)); std::vector<Call> before; std::string of;
-        for (const Json& m : msgs.a) { if (m.str("role") == "user") of = letters(m.str("text")); if (const Json* l = m.find("steps"); l && of != letters(question)) for (const Json& x : l->a) for (Call& y : calls(fmt_, words_of(x))) before.push_back(std::move(y)); }
+        for (const Json& m : msgs.a) { if (m.str("role") == "user") of = letters(m.str("text")); if (const Json* l = m.find("steps"); l && of != letters(question)) for (const Json& x : l->a) if (!x.str("result").starts_with("Nothing was searched for")) for (Call& y : calls(fmt_, words_of(x))) before.push_back(std::move(y)); }
         if (std::all_of(c.begin(), c.end(), [&](const Call& x) { return std::any_of(before.begin(), before.end(), [&](const Call& y) { return same_search(x, y, date); }); })) {
-            if (!insists) return once_more(kSearched, question);
-            std::vector<Call> l(1, c[0]); l[0].goal = reworded(question, ""); l[0].queries.clear(); own_words(l, written, as_of(local_day(day), question)); if (!l[0].goal.empty()) c = l;
+            return once_more(insists ? kOwnWords : kSearched, question);
         }
     }
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use

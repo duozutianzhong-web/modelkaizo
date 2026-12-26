@@ -175,7 +175,7 @@ std::string reworded(const std::string& question, const std::string& goal) {
     std::string r; int n = 0, own = 0; auto add = [&](const std::string& s) { r += (r.empty() ? "" : " ") + s; n++; };
     for (auto& x : b) if (own < 3 && question.find(x) == std::string::npos) add(x), own++;
     if (!a.empty()) { add(a.back()); a.pop_back(); for (auto& x : a) add(x); } else return "";
-    return n > 1 ? r : "";
+    return own ? r : "";
 }
 bool copied(const std::string& words, const std::string& written) {
     constexpr size_t kLong = 72;  // 24 Japanese characters, a dozen English words
