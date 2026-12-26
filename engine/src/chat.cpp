@@ -438,13 +438,11 @@ void ChatEngine::run(const std::vector<int>& t, float* logits, const Emit& emit)
         const int k = std::min(n - i, m_.opt.max_batch); const int64_t before = seen_; if (!see(t, i, k, emit)) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
         if (seen_ != before) emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}}));  // no longer looking
         m_.forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
+        for (auto& p : st_->pictures) if (p.v && p.first + int64_t(p.cols) * p.rows <= st_->len() + (int64_t)st_->fresh.size()) { p.v = nullptr; sights_.pop_front(); }  // read to the end: not all of a question's pictures at once
         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
         if (i < n && stop_) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
     }
     m_.accept(*st_, (int)st_->fresh.size()); pending_.clear();
-    for (auto& p : st_->pictures) if (p.first + int64_t(p.cols) * p.rows > st_->len()) return;  // the rest of it comes with the next call
-    for (auto& p : st_->pictures) p.v = nullptr;
-    sights_.clear();
 }
 
 std::string ChatEngine::opening(const std::tm& day) const { return std::string(kUse) + "\n\n" + today(day); }

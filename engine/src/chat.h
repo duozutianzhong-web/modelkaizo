@@ -129,7 +129,7 @@ private:
     std::vector<Reminder> reminders_;
     std::unique_ptr<Vision> eyes_;                  // turns pictures into what the model can read; may be missing
     std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
-    std::vector<Sight> sights_;                     // what the model is about to read of them
+    std::deque<Sight> sights_;                      // what the model is about to read of them: of the pictures in st_ that still have a `v`, in this order
     bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
