@@ -70,6 +70,9 @@ int main(int n, char** v) {
         check(left_out("マイクラ 統合版 自動釣り機", "Minecraft統合版の最新バージョン").size() == 2 && left_out("マイクラ 統合版 自動釣り機", "Minecraft 統合版 自動釣り機").empty() && left_out("大谷翔平 成績", "打率").empty() && left_out("大谷翔平の去年のホームランは何本？", "大谷翔平 2025 本塁打").empty(), "search words that leave out the subject");
         { const std::string page = [] { std::string s; for (int i = 0; i < 40000; i++) s += "row 12 of 340, "; return s; }(); const double t0 = now_s(); reveals("5678 rows", page + call); check(now_s() - t0 < 5 && reveals("5678 rows", page + call), "also in a long text"); std::printf("  %.2f s for %zu bytes\n", now_s() - t0, page.size()); }
         check(left("大谷翔平 成績", "成績 大谷翔平", "成績・大谷翔平\n大谷翔平").find("成績") == std::string::npos && left("大谷翔平", "大谷翔平", "大谷翔平").empty(), "the user's words in another order are still the user's, and a name alone is not sent");
+        auto lines = [&](const std::string& queries) { auto c = ChatEngine::calls(qwen, a + "x" + m + queries + z); std::string r; for (auto& y : c.at(0).queries) r += y + "|"; return r; };
+        check(lines("[2026年12月 首相\nprime minister 2026]") == "2026年12月 首相|prime minister 2026|" && lines("[\"a b\", \"c d\"]") == "a b|c d|" && lines("{\"a b\", \"c d\"}") == "a b|c d|" && lines("{\"queries\": \"a b\",\n\"c d\"}") == "a b|c d|" && lines("\"a b\",\nc d,") == "a b|c d|", "the marks of a list are not sent");
+        check(lines("\"RTX 5090\" \"2026\" 価格\noperator[]\nstd::vector<int> v{1, 2}\n- first") == "\"RTX 5090\" \"2026\" 価格|operator[]|std::vector<int> v{1, 2}|first|" && lines("[]").empty() && lines("\"\"").empty(), "those that belong to a query are");
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {
