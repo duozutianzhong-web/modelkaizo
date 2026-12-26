@@ -42,6 +42,8 @@ struct State {
     std::vector<int> older_notes;  // what the older form of saved states has besides: see ChatEngine::convert()
     int64_t capacity = 0, mem_len = 0;      // attention memory, in tokens; the conversation itself may be longer
     std::function<void(int64_t)> before_eviction;  // called before files are written that states saved with fewer tokens than this refer to
+    struct Picture { int64_t first; int cols, rows; const float* v; };  // stands for cols * rows tokens of the conversation, from `first` on, which are read as these vectors instead; v: only needed until they have been
+    std::vector<Picture> pictures;          // in order; the owner adds one before its first token is read
     int64_t len() const { return (int64_t)tokens.size(); }
     virtual ~State() = default;
     virtual int64_t room() const { return capacity - mem_len; }  // tokens until something must be dropped
@@ -66,6 +68,7 @@ public:
     virtual void save(State& s, const std::string& file) = 0;
     virtual void load(State& s, const std::string& file) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
+    virtual int sees() const { return 0; }  // length of the vectors it can read in place of the tokens of a picture; 0: none
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).
     virtual bool guess(State&, int /*i*/, int /*token*/, Guess&) { return false; }
     virtual void stretch(State&, int64_t /*len*/, uint64_t /*seed*/) { throw std::runtime_error("not available for this model"); }  // test aid, see bench.cpp

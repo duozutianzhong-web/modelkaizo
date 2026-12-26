@@ -59,6 +59,7 @@ public:
             throw std::runtime_error("unsupported kind of picture encoder");
     }
 
+    int dim() const override { return out_; }
     Size fit(int width, int height) const override {
         const int f = patch_ * 2; const double w = width, h = height; const int64_t least = int64_t(kLeast) * f * f, most = int64_t(kMost) * f * f;
         if (width < 1 || height < 1) throw std::runtime_error("the picture is empty");
