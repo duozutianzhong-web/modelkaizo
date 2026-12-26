@@ -61,6 +61,7 @@ public:
     uint64_t mark() { return mark_ ? mark_ : mark_ = pack_mark(buffered_); }  // see there
     const File& ngram_file() const { return ngram_; }
 
+    int experts() const { return per_layer_; }  // of one layer
     int slots() const { return (int)nslots_; }
     int slots_for(int layer) const { const auto& p = pools_[pool_of_[layer]]; return p.count - p.lent; }  // how many experts of a layer can be held at once
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass

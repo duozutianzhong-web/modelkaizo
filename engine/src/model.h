@@ -128,7 +128,7 @@ protected:
     // router_x: what the choice is made from, if not from x.
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr);
     // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will choose from. Worth it if foresee(): layers that seldom miss one are faster without.
-    bool foresee(int il, int n) const { return n <= 16 && ws->missing(il) > 1; }
+    bool foresee(int il, int n) const;
     // What it returns asks for them; other threads can go on meanwhile.
     std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
