@@ -373,7 +373,11 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * W, *z = y + size_t(a) * D;
             Sum add{l ? z : nullptr, inj + size_t(a) * c.streams}; std::function<void()> ask = [] {};  // add: from the layer before
             if (l == c.ple_layer) { if (l) add_streams(res, add, m); add.y = nullptr; ple(s, tokens, a, m, res); lap(time.ple); }
-            if (foresee(l, n)) { mix_guess(l, res, m, cur, add); add.y = nullptr; ask = expect(rule_, L_[l].moe, l, cur, m); lap(time.moe); }
+            if (!a && foresee(l, n) && (m == n || l != c.ple_layer)) {
+                mix_guess(l, spread(S_SPREAD, all, W, n, m), m, cur, {add.y ? spread(S_SPREAD_Y, y, D, n, m) : nullptr, spread(S_SPREAD_INJ, inj, c.streams, n, m)});
+                if (m == n) add.y = nullptr;
+                ask = expect(rule_, L_[l].moe, l, cur, m, n); lap(time.moe);
+            }
             mix(L_[l].attn_mix, res, m, cur, cinj, nullptr, add, ask); lap(time.mix);
             if (c.linear[l]) { linear(s, l, s.len() + a, cur, m, z); lap(time.linear); } else { attention(s, l, P + a, cur, m, z); lap(time.attn); }
             mix(L_[l].ffn_mix, res, m, mid + size_t(a) * D, inj + size_t(a) * c.streams, &gates_[l], {z, cinj}); lap(time.mix);

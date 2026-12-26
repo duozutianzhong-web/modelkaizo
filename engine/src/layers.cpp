@@ -90,22 +90,29 @@ void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t
 bool Model::foresee(int il, int n) const {
     if (n <= 16) return ws->missing(il) > 1;
     // The first layer gives the buffers their size, so it goes without. If the experts have to take turns, those read early would be gone again.
-    const int E = ws->experts(); if (n > kChunk || !il || ws->slots_for(il) < E) return false;
+    const int E = ws->experts(); if (!il || ws->slots_for(il) < E) return false;
     int gone = 0; for (int i = 0; i < E; i++) gone += !ws->resident(il, i);
     return gone > E / 16;
 }
-std::function<void()> Model::expect(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n) {
-    // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed.
+float* Model::spread(int id, float* x, size_t w, int n, int m) {
+    if (m == n) return x;
+    float* s = scratch(id, m * w); for (int i = 0; i < m; i++) std::memcpy(s + i * w, x + size_t(i) * n / m * w, w * 4);
+    return s;
+}
+std::function<void()> Model::expect(const MoeRule& R, const MoeLayer& L, int il, const float* x, int m, int n) {
+    // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed. If the pass has
+    // more tokens than these, so are those that two of them name.
     constexpr float kClear = 1.3f;
     const int E = R.experts, T = R.top_k, RS = L.router.nr; if (T >= E) return [] {};
-    float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, R.router_dim ? R.router_dim : R.dim, n, rl, RS);
+    float* rl = scratch(S_ROUTER, size_t(m) * RS); mm(L.router, x, R.router_dim ? R.router_dim : R.dim, m, rl, RS);
     return [=, this, &R, &L] {
-        std::vector<float> lead(E, 0.0f); std::vector<int> ids; std::vector<std::pair<float, int>> p(E);
-        for (int t = 0; t < n; t++) {
+        std::vector<float> lead(E, 0.0f); std::vector<int> ids, named(E); std::vector<std::pair<float, int>> p(E);
+        for (int t = 0; t < m; t++) {
             float* l = rl + size_t(t) * RS; if (L.tilt) for (int i = 0; i < E; i++) l[i] += L.tilt[i]; if (!R.sigmoid) K.softmax(l, E); for (int i = 0; i < E; i++) p[i] = {(R.sigmoid ? sigmoid(l[i]) : l[i]) + (L.bias ? L.bias[i] : 0.0f), i};
             std::partial_sort(p.begin(), p.begin() + T + 1, p.end(), std::greater<>()); const float next = std::max(p[T].first, 1e-9f);
-            for (int j = 0; j < T && p[j].first >= kClear * next; j++) { float& a = lead[p[j].second]; if (a == 0) ids.push_back(p[j].second); a = std::max(a, p[j].first / next); }
+            for (int j = 0; j < T; j++) { const int e = p[j].second; lead[e] = std::max(lead[e], p[j].first / next); named[e]++; }
         }
+        for (int e = 0; e < E; e++) if (lead[e] >= kClear || (m < n && named[e] > 1)) ids.push_back(e);
         std::sort(ids.begin(), ids.end(), [&](int a, int b) { return lead[a] != lead[b] ? lead[a] > lead[b] : a < b; }); ws->prefetch(il, ids.data(), (int)ids.size());
     };
 }
