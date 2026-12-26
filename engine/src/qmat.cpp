@@ -56,7 +56,9 @@ FmtChoice choose_format(uint32_t t, bool dense) {
 }
 
 static uint16_t rd16(const uint8_t* p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
-static void or64(uint8_t* p, int bit) { p[bit >> 3] |= uint8_t(1u << (bit & 7)); }
+static uint32_t rd32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
+static uint64_t rd64(const uint8_t* p) { uint64_t v; std::memcpy(&v, p, 8); return v; }
+static void or32(uint8_t* p, uint32_t v) { v |= rd32(p); std::memcpy(p, &v, 4); }
 
 // X2: 32 inputs x 16 rows take 128 bytes, arranged for the AVX-512 kernel. Eight inputs of a row are a codebook entry and the signs
 // s0..s7, whose number is even. The first 64 bytes hold the low 8 bits of the entries. In the others each byte (row*4 + k) has two
@@ -91,21 +93,28 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
         }
         return;
     }
-    // Low nibble store: chunk = 8 inputs x 16 rows; byte (row*4 + k) holds inputs k (low half) and k+4 (high half).
-    auto nib = [&](int r, int c, int v) { dst[L.codes + size_t(c / 8) * 64 + r * 4 + (c & 3)] |= uint8_t(v << ((c & 4) ? 4 : 0)); };
+    // Four or eight neighbouring inputs of a row are laid at once, one to a byte of a word.
+    // Low nibbles: chunk = 8 inputs x 16 rows; byte (row*4 + k) holds inputs k (low half) and k+4 (high half).
+    auto nibs = [&](int r, int c, uint64_t v) { const uint32_t w = uint32_t(v) | uint32_t(v >> 32) << 4; std::memcpy(dst + L.codes + size_t(c / 8) * 64 + r * 4, &w, 4); };
+    // Fields of 2 bits: chunk = 16 inputs x 16 rows; byte (row*4 + k) holds inputs k, k+4, k+8 and k+12.
+    auto pairs = [&](size_t base, int r, int c, uint32_t v) { or32(dst + base + size_t(c / 16) * 64 + r * 4, v << (2 * ((c >> 2) & 3))); };
+    // Signs of 8 inputs. Planes of 64 bits: per 16 inputs, plane k = input index mod 4, bit = row*4 + input/4.
+    auto signs = [&](uint8_t* planes, int n, int r, int c, uint32_t s) { for (int k = 0; k < n; k++) planes[k * 8 + r / 2] |= uint8_t(((s >> k & 1) | (s >> (k + 4) & 1) << 1) << ((r & 1) * 4 + (c >> 2 & 2))); };
+    constexpr uint64_t kNib = 0x0F0F0F0F0F0F0F0Fu; constexpr uint32_t kPair = 0x03030303u;
     for (int r = 0; r < have; r++) {
         for (int s = 0; s < nc / kSuper; s++) {
             const int c0 = s * kSuper;
             auto put_d = [&](size_t base, uint16_t h) { std::memcpy(dst + base + (s * kRows + r) * 2, &h, 2); };
             if (ch.fmt == Fmt::B8) {
                 for (int b = 0; b < 8; b++) {
-                    const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; uint32_t hi; std::memcpy(&hi, q + 2, 4);
+                    const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; const uint32_t hi = rd32(q + 2); int8_t v[32];
                     std::memcpy(dst + L.scales + ((s * 8 + b) * kRows + r) * 2, q, 2);
-                    for (int i = 0; i < 32; i++) {
-                        const int c = c0 + b * 32 + i, sh = i / 16 * 4, four = (q[2 + (i & 15)] >> sh) & 15;
-                        const int v = gt == G_Q8_0 ? (int8_t)q[2 + i] : gt == G_Q4_0 ? four - 8 : gt == G_IQ4_NL ? kLut[LUT_IQ4][four] : int(((q[6 + (i & 15)] >> sh) & 15) | ((hi >> i) & 1) << 4) - 16;
-                        dst[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)] = uint8_t(int8_t(v));
+                    if (gt == G_Q8_0) std::memcpy(v, q + 2, 32);
+                    else for (int i = 0; i < 32; i++) {
+                        const int sh = i / 16 * 4, four = (q[2 + (i & 15)] >> sh) & 15;
+                        v[i] = int8_t(gt == G_Q4_0 ? four - 8 : gt == G_IQ4_NL ? kLut[LUT_IQ4][four] : int(((q[6 + (i & 15)] >> sh) & 15) | ((hi >> i) & 1) << 4) - 16);
                     }
+                    for (int k = 0; k < 8; k++) std::memcpy(dst + L.codes + size_t((c0 + b * 32) / 4 + k) * 64 + r * 4, v + k * 4, 4);
                 }
                 continue;
             }
@@ -120,26 +129,25 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                 break;
             case G_IQ2_XXS: case G_IQ2_S: {
                 int code[256], sc[16]; iq2_codes(gt, q, code, sc); put_d(L.d, rd16(q));
-                for (int i = 0; i < 256; i++) nib(r, c0 + i, code[i] ^ (code[i] & 4 ? 4 : 8));
+                for (int i = 0; i < 256; i += 8) { uint64_t v = 0; for (int k = 0; k < 8; k++) v |= uint64_t(code[i + k] ^ (code[i + k] & 4 ? 4 : 8)) << (8 * k); nibs(r, c0 + i, v); }
                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = uint8_t(sc[b]);
                 break; }
             case G_Q2_K:
                 put_d(L.d, rd16(q + 80)); put_d(L.dmin, rd16(q + 82));
-                for (int i = 0; i < 256; i++) dst[L.codes + size_t((c0 + i) / 16) * 64 + r * 4 + (i & 3)] |= uint8_t(((q[16 + i / 128 * 32 + i % 32] >> (i % 128 / 32 * 2)) & 3) << (2 * ((i >> 2) & 3)));
+                for (int i = 0; i < 256; i += 4) pairs(L.codes, r, c0 + i, (rd32(q + 16 + i / 128 * 32 + i % 32) >> (i % 128 / 32 * 2)) & kPair);
                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = q[b];
                 break;
             case G_IQ3_XXS:
                 put_d(L.d, rd16(q));
                 for (int b = 0; b < 8; b++) {
-                    uint32_t u; std::memcpy(&u, q + 66 + 4 * b, 4);
+                    const uint32_t u = rd32(q + 66 + 4 * b);
                     if (dense) small_scale(b, u >> 28); else scale(b) = uint8_t(2 * (u >> 28) + 1);  // value = d * 0.25 * scale
-                    for (int g = 0; g < 8; g++) dst[L.codes + size_t((c0 + b * 32 + g * 4) / 16) * 64 + r * 4 + (g & 3)] = q[2 + b * 8 + g];
-                    for (int i = 0; i < 32; i++) {
-                        uint32_t sg = (u >> (7 * (i / 8))) & 127, par = sg; par ^= par >> 4; par ^= par >> 2; par ^= par >> 1; sg |= (par & 1) << 7;
-                        // Sign planes: per 16 inputs, plane p = input index mod 4, bit = row*4 + input/4.
-                        int c = c0 + b * 32 + i; if (!((sg >> (i & 7)) & 1)) continue;
-                        if (dense) { const int half = (c >> 4) & 1, bit = r * 4 + ((c >> 2) & 3); uint8_t* p = dst + L.extra + size_t(c / 32) * 56; if ((c & 3) < 3) or64(p + (half * 3 + (c & 3)) * 8, bit); else if (!(bit & 1)) or64(p + 48, bit + half); }
-                        else or64(dst + L.extra + size_t(c / 16) * 32 + (c & 3) * 8, r * 4 + ((c >> 2) & 3));
+                    for (int g = 0; g < 8; g += 4) std::memcpy(dst + L.codes + size_t((c0 + b * 32) / 16 + g / 4) * 64 + r * 4, q + 2 + b * 8 + g, 4);
+                    for (int g = 0; g < 4; g++) {
+                        uint32_t sg = (u >> (7 * g)) & 127, par = sg; par ^= par >> 4; par ^= par >> 2; par ^= par >> 1; sg |= (par & 1) << 7;
+                        const int c = c0 + b * 32 + g * 8, half = g >> 1; uint8_t* p = dst + L.extra + size_t(c / 32) * (dense ? 56 : 64);
+                        if (!dense) { signs(p + half * 32, 4, r, c, sg); continue; }
+                        signs(p + half * 24, 3, r, c, sg); p[48 + r / 2] |= uint8_t((sg >> 3 & 1) << ((r & 1) * 4 + (c >> 2 & 2) + half));
                     }
                 }
                 break;
@@ -148,13 +156,11 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                 put_d(L.d, rd16(q));
                 for (int b = 0; b < 8; b++) {
                     const int v = (sc[b / 2] >> (4 * (b & 1))) & 15; if (dense) small_scale(b, v); else scale(b) = uint8_t(1 + 2 * v);
-                    for (int i = 0; i < 32; i++) {
-                        int gi = b * 8 + i / 4, idx = ql[gi] | (((qh[gi / 8] >> (gi & 7)) & 1) << 8);
-                        int mag = (kGridIQ3S[idx] >> (3 * (i & 3))) & 7, neg = (sg[b * 4 + i / 8] >> (i & 7)) & 1;
-                        const int c = c0 + b * 32 + i, half = i >> 4, bit = r * 4 + ((c >> 2) & 3); uint8_t* p = dst + L.extra + size_t(c / 32) * 80;
-                        if (!dense) { nib(r, c, mag | (neg ? 0 : 8)); continue; }
-                        if (neg) or64(p + (half * 4 + (c & 3)) * 8, bit);
-                        if (!(c & 3)) { dst[L.codes + size_t(c / 16) * 64 + bit] = uint8_t(idx); if (idx >> 8) or64(p + 64 + half * 8, bit); }
+                    for (int g = 0; g < 4; g++) {  // eight inputs: two entries
+                        const int c = c0 + b * 32 + g * 8, half = g >> 1, at = b * 8 + g * 2, nine = (qh[b] >> (2 * g)) & 3; const uint32_t neg = sg[b * 4 + g];
+                        if (!dense) { uint64_t m = 0; for (int k = 0; k < 8; k++) m |= uint64_t(((kGridIQ3S[ql[at + k / 4] | ((nine >> (k / 4)) & 1) << 8] >> (3 * (k & 3))) & 7) | (neg >> k & 1 ? 0 : 8)) << (8 * k); nibs(r, c, m); continue; }
+                        uint8_t* p = dst + L.extra + size_t(c / 32) * 80; signs(p + half * 32, 4, r, c, neg);
+                        std::memcpy(dst + L.codes + size_t(c / 16) * 64 + r * 4 + (g & 1) * 2, ql + at, 2); p[64 + half * 8 + r / 2] |= uint8_t(nine << ((r & 1) * 4 + (g & 1) * 2));
                     }
                 }
                 break; }
@@ -162,35 +168,33 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                 int sh = rd16(q + 2); put_d(L.d, rd16(q));
                 for (int b = 0; b < 8; b++) {
                     scale(b) = uint8_t(int8_t((((q[4 + b / 2] >> (4 * (b & 1))) & 15) | (((sh >> (2 * b)) & 3) << 4)) - 32));
-                    for (int i = 0; i < 32; i++) nib(r, c0 + b * 32 + i, (q[8 + b * 16 + (i & 15)] >> (i / 16 * 4)) & 15);
+                    for (int i = 0; i < 32; i += 8) nibs(r, c0 + b * 32 + i, (rd64(q + 8 + b * 16 + (i & 15)) >> (i / 16 * 4)) & kNib);
                 }
                 break; }
             case G_Q4_K: case G_Q5_K: {  // same structure; the 4-bit kind has no high bits
-                static const uint8_t none[32] = {}; const bool five = gt == G_Q5_K; const uint8_t *k = q + 4, *qh = five ? q + 16 : none, *ql = q + (five ? 48 : 16);
+                const bool five = gt == G_Q5_K; const uint8_t *k = q + 4, *ql = q + (five ? 48 : 16);
                 put_d(L.d, rd16(q)); put_d(L.dmin, rd16(q + 2));
                 for (int b = 0; b < 8; b++) {
                     scale(b) = uint8_t(b < 4 ? k[b] & 63 : (k[b + 4] & 15) | ((k[b - 4] >> 6) << 4));
                     dst[L.mins + (s * 8 + b) * kRows + r] = uint8_t(b < 4 ? k[b + 4] & 63 : (k[b + 4] >> 4) | ((k[b] >> 6) << 4));
-                    for (int i = 0; i < 32; i++) {
-                        int c = c0 + b * 32 + i; nib(r, c, (ql[(b / 2) * 32 + i] >> (4 * (b & 1))) & 15);
-                        // High bits: one 64-byte vector per 32 inputs; bit (input/4) of byte (row*4 + input mod 4).
-                        if ((qh[i] >> b) & 1) dst[L.extra + size_t(c / 32) * 64 + r * 4 + (i & 3)] |= uint8_t(1u << (i >> 2));
-                    }
+                    for (int i = 0; i < 32; i += 8) nibs(r, c0 + b * 32 + i, (rd64(ql + (b / 2) * 32 + i) >> (4 * (b & 1))) & kNib);
+                    // High bits: one 64-byte vector per 32 inputs; bit (input/4) of byte (row*4 + input mod 4).
+                    if (five) { uint32_t v = 0; for (int i = 0; i < 8; i++) v |= ((rd32(q + 16 + i * 4) >> b) & 0x01010101u) << i; std::memcpy(dst + L.extra + size_t((c0 + b * 32) / 32) * 64 + r * 4, &v, 4); }
                 }
                 break; }
             case G_Q3_K:
                 put_d(L.d, rd16(q + 108));
-                for (int i = 0; i < 256; i++) { const int c = c0 + i, v = q3k_code(q, i) + 32; nib(r, c, v & 15); dst[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] |= uint8_t((v >> 4) << (2 * ((c >> 2) & 3))); }
+                for (int i = 0; i < 256; i += 8) {  // code + 32 = 28 + three bits, the third of which says that the code is not negative
+                    const int h = i / 128, k = i % 128 / 32, l = i & 31; const uint64_t v = 0x1C1C1C1C1C1C1C1Cu + (((rd64(q + 32 + h * 32 + l) >> (2 * k)) & 0x0303030303030303u) | ((rd64(q + l) >> (4 * h + k)) & 0x0101010101010101u) << 2);
+                    nibs(r, c0 + i, v & kNib); pairs(L.extra, r, c0 + i, uint32_t(v >> 4) & kPair); pairs(L.extra, r, c0 + i + 4, uint32_t(v >> 36) & kPair);
+                }
                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = uint8_t(int8_t(q3k_scale(q, b)));
                 break;
             case G_Q6_K: {
                 put_d(L.d, rd16(q + 208));
-                for (int i = 0; i < 256; i++) {
-                    int blk = i / 128, j = i % 128, c = c0 + i;
-                    nib(r, c, (q[blk * 64 + j % 64] >> (j / 64 * 4)) & 15);
-                    int hi = (q[128 + blk * 32 + j % 32] >> (j / 32 * 2)) & 3;
-                    // Two high bits: one 64-byte vector per 16 inputs, field (input/4).
-                    dst[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] |= uint8_t(hi << (2 * ((c >> 2) & 3)));
+                for (int i = 0; i < 256; i += 8) {
+                    const int h = i / 128, j = i % 128; const uint64_t hi = (rd64(q + 128 + h * 32 + j % 32) >> (j / 32 * 2)) & 0x0303030303030303u;
+                    nibs(r, c0 + i, (rd64(q + h * 64 + j % 64) >> (j / 64 * 4)) & kNib); pairs(L.extra, r, c0 + i, uint32_t(hi)); pairs(L.extra, r, c0 + i + 4, uint32_t(hi >> 32));
                 }
                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = q[192 + b];
                 break; }
