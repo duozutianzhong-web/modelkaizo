@@ -45,17 +45,19 @@ bool send_all(Sock s, const std::string& d) {
 }
 void reply(Sock s, int code, const char* type, const std::string& body) {
     const char* why = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
-    send_all(s, "HTTP/1.1 " + std::to_string(code) + " " + why + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
-        "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + body);
+    std::string all = "HTTP/1.1 " + std::to_string(code) + " " + why + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
+        "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + body;
+    send_all(s, all); wipe(all.data(), all.size());  // it can hold a secret
 }
 bool receive(Sock s, Request& r) {  // leaves somebody's secret only in r
-    std::string b; char buf[16384]; size_t end;
+    std::string b; b.reserve(65536 + 16384 + 1); char buf[16384]; size_t end;  // never moves
     while ((end = b.find("\r\n\r\n")) == std::string::npos) { auto n = ::recv(s, buf, sizeof buf, 0); if (n <= 0 || b.size() > 65536) return false; b.append(buf, size_t(n)); }
     size_t e = b.find("\r\n"); const std::string line = b.substr(0, e); const size_t a = line.find(' '), z = line.rfind(' '); if (a == std::string::npos || z <= a) return false;
     r.method = line.substr(0, a); r.path = line.substr(a + 1, z - a - 1); r.path = r.path.substr(0, r.path.find('?'));
     for (size_t p = e + 2; p < end + 2;) {
-        const size_t q = b.find("\r\n", p); const std::string h = b.substr(p, q - p); const size_t c = h.find(':');
-        if (c != std::string::npos) { std::string k = h.substr(0, c), v = h.substr(c + 1); for (char& x : k) x = (char)std::tolower((unsigned char)x); v.erase(0, v.find_first_not_of(' ')); r.head[k] = v; }
+        const size_t q = b.find("\r\n", p); std::string h = b.substr(p, q - p); const size_t c = h.find(':');
+        if (c != std::string::npos) { std::string k = h.substr(0, c), v = h.substr(c + 1); for (char& x : k) x = (char)std::tolower((unsigned char)x); v.erase(0, v.find_first_not_of(' ')); r.head[k] = v; wipe(v.data(), v.size()); }
+        wipe(h.data(), h.size());
         p = q + 2;
     }
     const size_t len = std::strtoull(r.head["content-length"].c_str(), nullptr, 10); if (len > (size_t(64) << 20)) return false;
@@ -99,7 +101,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, int po
             const auto e = door.enter(Json::parse(r.body).str("code"), from_outside(r));
             if (!e) return reply(s, 403, "application/json", Json::object({{"error", "このリンクはもう使えません。使えるのは1回だけで、1時間以内です。新しいリンクを作ってください。"}}).dump());
             if (e->kind == Door::Old) { const int n = chat.adopt(who); return say(Json::object({{"adopted", n}, {"left", chat.plain()}})); }
-            std::string h = hex(e->secret.b, sizeof e->secret.b), answer = "{\"secret\":\"" + h + "\",\"own\":" + (e->kind == Door::Own ? "true" : "false") + "}"; reply(s, 200, "application/json", answer); wipe(h.data(), h.size()); return wipe(answer.data(), answer.size());
+            std::string h = hex(e->secret.b, sizeof e->secret.b), answer; answer.reserve(128); answer += "{\"secret\":\""; answer += h; answer += e->kind == Door::Own ? "\",\"own\":true}" : "\",\"own\":false}"; reply(s, 200, "application/json", answer); wipe(h.data(), h.size()); return wipe(answer.data(), answer.size());
         }
         if (post && r.path == "/api/code") return say(Json::object({{"code", door.code(Door::Passed, &who)}}));
         if (get && r.path == "/api/chats") return say(chat.list(who));

@@ -1,8 +1,9 @@
 // node --test tools/share/test.mjs : worker.js in an imitation of Cloudflare's runtime, the real agent.mjs, and a small chat server.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -163,4 +164,12 @@ test("what it costs", async () => {
   for (let i = 0; i < 20; i++) { assert.equal((await ask("/api/status")).status, 200); await wait(30); } assert.ok(asked.length < 60, `${asked.length} requests for 20 questions`);
   const stream = async () => { asked = []; const t = Date.now(); await (await post("/api/send", { n: 600 })).text(); return [asked.length, (Date.now() - t) / 1000]; };
   let [n, s] = await stream(); assert.ok(n < 10 * s + 8, `${n} requests for an answer of ${s} seconds`); object.used = 9e4; [n, s] = await stream(); assert.ok(n < s + 5, `${n} requests for ${s} seconds when the day's are running out`);
+});
+test("deploy.sh shows its token to curl and to no other program", { skip: process.platform == "win32" }, () => {
+  const d = mkdtempSync(tmpdir() + "/mk-"), said = f => readFileSync(d + "/" + f, "utf8");
+  writeFileSync(d + "/curl", `#!/bin/bash
+echo "$@" >> "${d}/args"; while [ $# -gt 0 ]; do [ "$1" != -K ] || cat "$2" >> "${d}/config"; shift; done; echo '{"success": true, "result": {"subdomain": "x"}}'
+`); chmodSync(d + "/curl", 0o755);
+  const r = spawnSync("bash", [new URL("deploy.sh", import.meta.url).pathname], { env: { ...process.env, PATH: d + ":" + process.env.PATH, SHARE_KEYS: d + "/keys", CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_API_TOKEN: "t-o-k-e-n" }, encoding: "utf8" });
+  try { assert.ok(said("args").includes("api.cloudflare.com")); assert.ok(!said("args").includes("t-o-k-e-n")); assert.ok(said("config").includes('header = "Authorization: Bearer t-o-k-e-n"'), r.stderr); } finally { rmSync(d, { recursive: true }); }
 });
