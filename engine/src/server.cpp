@@ -82,7 +82,7 @@ bool from_outside(const Request& r) {
 }
 int code_of(const std::exception& e) { return std::strncmp(e.what(), "no such ", 8) ? 400 : 404; }
 std::string error(const std::exception& e) {
-    const auto* s = dynamic_cast<const std::system_error*>(&e); return Json::object({{"error", s && s->code() == std::errc::no_space_on_device ? kDiskFull : e.what()}}).dump();
+    const std::string s = for_guests(e); if (s != e.what()) std::fprintf(stderr, "%s\n", e.what()); return Json::object({{"error", s}}).dump();
 }
 
 void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel& tunnel, int port) {

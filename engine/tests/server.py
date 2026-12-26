@@ -96,6 +96,34 @@ def renewed(pack, d):  # a deleted conversation is still being answered when a n
         s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', s.words())[1]})[1])['secret']; got = [s.ask('GET', '/api/chats')[0], s.ask('POST', '/api/find', {'text': 'Apfel'})[0], s.ask('GET', '/api/chats/7-7')[0], s.ask('POST', '/api/send', {'chat': '7-8', 'again': True, 'text': 'x'})[0]]
         check(got == [200, 200, 400, 200] and s.p.poll() is None, 'one without messages is told and does no harm', got)
 
+def clash(pack, d):  # a conversation from before and a new one have the same name: both stay
+    old = lambda where, text, **more: (os.makedirs(where), json.dump({'title': text, 'updated': 1, 'messages': [{'role': 'user', 'text': text}], **more}, open(os.path.join(where, 'chat.json'), 'w')))
+    enter = lambda s: json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; own = os.path.join(d, 'own'); there = os.path.join(d, 'there')
+    with Server(program, pack, own) as s:
+        s.me = enter(s); s.say('7-7', 'neu', new=True); s.end(); old(os.path.join(own, '7-7'), 'alt', id='7-7'); s.start(); l = s.get('/api/chats'); got = {c['title']: [m['text'] for m in s.get('/api/chats/' + c['id'])['messages']][:1] for c in l}
+        check(got == {'neu': ['neu'], 'alt': ['alt']} and '7-7' in [c['id'] for c in l if c['title'] == 'neu'] and not os.path.exists(os.path.join(own, '7-7')), 'the one from before gets another name if its own is taken', [l, got])
+        id = next(c['id'] for c in l if c['title'] == 'alt'); check(s.say(id, 'weiter').text == ANSWER and len(s.get('/api/chats/' + id)['messages']) == 3, 'and goes on')
+    with Server(program, pack, there, '--shared') as s:  # taken only while the old one is being encrypted
+        s.say('7-7', 'neu', new=True); h = home(there); s.end(); old(os.path.join(h, '.old-7-7'), 'alt', id='7-7'); shutil.copytree(os.path.join(h, '7-7'), os.path.join(h, '.new-7-7')); s.start()
+        check(s.get('/api/chats/7-7')['title'] == 'neu' and json.load(open(os.path.join(there, '7-7', 'chat.json')))['title'] == 'alt' and [x for x in os.listdir(h) if x[0] == '.'] == [], 'or stays plain if that happens meanwhile', os.listdir(h))
+        code = re.search(r'#code=(\w+)', subprocess.run([program, 'code'], capture_output=True, encoding='utf-8', env=s.env, timeout=60).stdout)[1]; r = json.loads(s.ask('POST', '/api/enter', {'code': code})[1]); check((r['adopted'], r['left']) == (1, 0) and sorted(c['title'] for c in s.get('/api/chats')) == ['alt', 'neu'], 'and can still be taken over', r)
+
+def unreadable(pack, d):  # what goes wrong with a file is told without where it lies, which is only for whoever runs the program
+    with Server(program, pack, d, '--shared') as s:
+        put = lambda text: json.loads(s.ask('POST', '/api/files', {'name': 'a', 'text': text})[1])['id']; f, g = put('eins'), put('zwei'); id = Answer(list(s.listen('/api/send', {'text': 'x', 'files': [f], 'options': {'temperature': 0}}))).id; idle(s); s.ask('POST', '/api/rules', {'text': 'r'}); h = home(d)
+        def spoil(n): open(os.path.join(h, n), 'ab').write(b'x'); return n
+        told = lambda r: json.loads(r)['error']; lines = {}
+        n = spoil('.rules'); lines[n] = [told(s.ask('GET', '/api/rules')[1]), list(s.events(id, 'y'))[-1].get('message', '')]; n = spoil(f'{id}/files/{f}'); lines[n] = [told(s.ask('GET', f'/api/chats/{id}/files/{f}')[1])]
+        n = spoil(f'.files/{g}'); lines[n] = [told(s.ask('POST', '/api/send', {'text': 'x', 'files': [g]})[1])]; n = spoil(f'{id}/chat.json'); lines[n] = [told(s.ask('GET', '/api/chats/' + id)[1])]
+        b = copy.copy(s); b.me = secrets.token_hex(32); b.ask('POST', '/api/rules', {'text': 'r'}); his = next(x for x in os.listdir(d) if re.fullmatch('[0-9a-f]{32}', x) and x != os.path.basename(h)); open(os.path.join(d, his, '.files'), 'w').close(); lines[his] = [told(b.ask('POST', '/api/files', {'name': 'a', 'text': 'b'})[1])]
+        said = s.words().replace('\\', '/'); check(all(re.search('[ぁ-ん]', x) and not any(y in x for y in (d, h, n, '/', '\\')) for n, l in lines.items() for x in l), 'an error with a file names no path', lines); check(all(n in said for n in lines), 'but the program does, where it runs', [list(lines), said])
+
+def starts(pack, d):  # what is read ahead for one person: each has a key of its own, or who sees the disk would see where two of them are alike
+    with Server(program, pack, d, '--shared', '--search', 'https://127.0.0.1:1/', '--ctx', '4096') as s:
+        say = lambda effort: (idle(s, 60), s.say(text='hi', search=True, effort=effort, max_tokens=12), idle(s, 60))[1].events[-1]['read_tokens']
+        idle(s, 60); s.ask('POST', '/api/rules', {'text': 'kurz'}); first = [say(e) for e in ('off', 'low')]; h = home(d); a, b = (os.path.join(h, x) for x in os.listdir(h) if x.startswith('.start-')); s.end(); c = os.path.join(h, 'c'); os.rename(a, c); os.rename(b, a); os.rename(c, b); s.start()
+        again = [say(e) for e in ('off', 'low')]; said = s.words(); check(all(os.path.basename(x) + '/state: cannot be decrypted' in said for x in (a, b)) and again == first, 'no two beginnings share a key, and one that cannot be opened is read again', [first, again, said])
+
 def owners(pack, d):  # people side by side: what is not theirs does not exist for them
     old = {'id': '7-7', 'title': 'von frueher', 'updated': 1, 'messages': [{'role': 'user', 'text': 'altes Geheimnis'}, {'role': 'assistant', 'text': 'alte Antwort', 'tokens': 2, 'seconds': 1}]}
     os.makedirs(os.path.join(d, '7-7')); json.dump(old, open(os.path.join(d, '7-7', 'chat.json'), 'w')); open(os.path.join(d, '.rules'), 'w').write('alte Regel')
@@ -309,6 +337,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
         lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
 sys.exit(check.bad != 0)

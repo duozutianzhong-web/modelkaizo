@@ -83,8 +83,9 @@ ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const st
     fs::create_directories(fs_path(dir_)); std::vector<std::string> homes; std::vector<fs::path> starts; std::error_code ec;
     for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) { const std::string n = utf8(e.path().filename()); if (n.rfind(".start-", 0) == 0) starts.push_back(e.path()); else if (valid(n)) homes.push_back(dir_ + "/" + n); }
     for (auto& h : homes) try {
-        settle(h); if (unasked(h)) { discard(h); continue; }  // from before they were encrypted
+        if (unasked(h)) { discard(h); continue; }  // from before they were encrypted
         for (auto& n : names(h)) if (valid(n) && unasked(h + "/" + n)) discard(h + "/" + n);
+        settle(h);
     } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     for (auto& p : starts) try { SealedIn(utf8(p) + "/state", Vault()); } catch (const std::exception&) { fs::remove_all(p, ec); }  // not finished, or from before they were encrypted: rules may be in it
     auto& t = m.tok; const auto& d = m.ws->dir;
@@ -444,7 +445,7 @@ void ChatEngine::work() {
         now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = false; if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
-        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
+        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
         storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
@@ -638,18 +639,19 @@ std::vector<int> ChatEngine::beginning(int effort, const std::string& own) const
 }
 void ChatEngine::begin(const std::vector<int>& known, const Room& kept) {
     std::vector<int> all = known; const uint64_t mark = m_.ws->mark(); for (int i : {0, 32}) all.push_back(int(uint32_t(mark >> i)));  // other weights make something else of the same tokens
-    const Hash h = hmac(kept.vault.key.b, 32, all.data(), all.size() * sizeof(int)); const std::string f = kept.dir + "/.start-" + hex(h.data(), 8), p = open_.dir; const Room at = open_;
+    const Hash h = hmac(kept.vault.key.b, 32, all.data(), all.size() * sizeof(int)); const std::string name = ".start-" + hex(h.data(), 8), f = kept.dir + "/" + name, p = open_.dir; const Room at = open_;
+    const Vault key = kept.vault.chat.empty() ? kept.vault : Vault(kept.vault.key, name);  // of its own: under one key, equal blocks in two of them would look equal
     const auto hook = st_ ? st_->before_eviction : nullptr; const auto files = m_.memory_files(); std::error_code ec; st_.reset();
     for (int attempt = 0; attempt < 2; attempt++) try {
         if (attempt || !fs::exists(fs_path(f + "/state"))) {
             for (auto& e : fs::directory_iterator(fs_path(kept.dir), ec)) if (utf8(e.path().filename()).rfind(".start-", 0) == 0 && fs::file_time_type::clock::now() - fs::last_write_time(e.path(), ec) > std::chrono::hours(24 * (fmt_.daily() ? 1 : 30))) fs::remove_all(e.path(), ec);  // of older versions
-            fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory", kept.vault); doing_.reading((int64_t)known.size());
+            fs::remove_all(fs_path(f), ec); fs::create_directories(fs_path(f)); std::vector<float> lg(m_.vocab_out()); auto s = m_.new_state(f + "/memory", key); doing_.reading((int64_t)known.size());
             for (size_t i = 0; i < known.size();) { const int k = (int)std::min(known.size() - i, (size_t)m_.opt.max_batch); m_.forward(*s, &known[i], k, lg.data(), 0); i += k; }
-            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/state", kept.vault);
+            m_.accept(*s, (int)s->fresh.size()); m_.save(*s, f + "/state", key);
         }
         if (p.empty()) return;
-        for (auto& x : files) if (const std::string n = "/memory" + x.end; exists(f + n)) { const Units u(kept.vault, x.end); copy_units(f + n, &u, p + n, Units(at.vault, x.end), x.unit); }
-        st_ = m_.new_state(p + "/memory", at.vault); m_.load(*st_, f + "/state", kept.vault); if (st_->tokens != known) throw std::runtime_error("holds something else");
+        for (auto& x : files) if (const std::string n = "/memory" + x.end; exists(f + n)) { const Units u(key, x.end); copy_units(f + n, &u, p + n, Units(at.vault, x.end), x.unit); }
+        st_ = m_.new_state(p + "/memory", at.vault); m_.load(*st_, f + "/state", key); if (st_->tokens != known) throw std::runtime_error("holds something else");
         st_->before_eviction = hook; return;
     } catch (const std::exception& e) { tell(f, e); st_.reset(); }
     if (!p.empty()) { for (auto& x : files) fs::remove(fs_path(p + "/memory" + x.end), ec); st_ = m_.new_state(p + "/memory", at.vault); st_->before_eviction = hook; }
@@ -756,7 +758,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             if (pages[i].empty()) { got[i].error = "this page was neither found by a search nor named by the user"; continue; }
             emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"page", pages[i]}}));
         } else { got[i].error = "there is no function of this name"; continue; }
-        threads.emplace_back([&, i] { try { const auto gone = [this] { return stop_.load(); }; got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone) : web_.open(pages[i], c[i].goal, gone); } catch (const std::exception& e) { got[i].error = e.what(); } });
+        threads.emplace_back([&, i] { try { const auto gone = [this] { return stop_.load(); }; got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone) : web_.open(pages[i], c[i].goal, gone); } catch (const std::exception& e) { got[i].error = for_guests(e); } });
     }
     doing_.now(Activity::SEARCHING); threads.clear();
     // As much as is read in about twelve seconds.
@@ -953,21 +955,22 @@ Json ChatEngine::status(const Secret& secret) const {
 
 // --- From before conversations were encrypted
 // The encrypted form is made beside the place it goes to, as .new-ID. When it is whole, the plain one becomes .old-ID, and from then on
-// the new one counts. So .new- without .old- was not finished, and with it only the names are left to change.
+// the new one counts. So .new- without .old- was not finished, and with it only the names are left to change. If somebody has begun one
+// of the same name meanwhile, both stay: the plain one goes back to where it was.
+static std::string plain_text(const std::string& p) { std::ifstream f(fs_path(p), std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
 void ChatEngine::settle(const std::string& h) const {
     for (auto& n : names(h)) if (n.rfind(".old-", 0) == 0) {
         const std::string id = n.substr(5), old = h + "/" + n, made = h + "/.new-" + id, to = h + "/" + id;
-        const auto there = [&] { return exists(to + "/chat.json"); };  // else something was only read early under this name
-        if (exists(made) && !there()) { if (exists(to)) discard(to); if (!exists(to)) replace_file(made, to); }
-        if (there()) discard(old);
-        if (exists(old) && (there() || !exists(made)) && !exists(dir_ + "/" + id)) replace_file(old, dir_ + "/" + id);  // what is not ours in it goes back
+        if (exists(made) && !exists(to)) replace_file(made, to);
+        if (!exists(made) && exists(to)) discard(old);
+        if (exists(old)) replace_file(old, dir_ + "/" + (exists(dir_ + "/" + id) ? new_id() : id));  // also with what is not ours in it
     }
     for (auto& n : names(h)) if (n.rfind(".new-", 0) == 0 && !exists(h + "/.old-" + n.substr(5))) fs::remove_all(fs_path(h + "/" + n));
 }
 // What the model has seen of a picture. Without it, it looks once more.
 static void seal_seen(const std::string& from, const std::string& to, const Vault& v) { if (exists(seen_file(from))) try { seal_plain(seen_file(from), seen_file(to), v); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
 void ChatEngine::adopt(const Owner& who, const std::string& id) {
-    const std::string from = dir_ + "/" + id, h = home(who), to = h + "/.new-" + id; const Room r = room(who, id); if (exists(r.dir + "/chat.json")) throw std::runtime_error("he has a conversation of this name already");
+    const std::string from = dir_ + "/" + id, h = home(who), name = exists(room(who, id).dir) ? new_id() : id, to = h + "/.new-" + name; const Room r = room(who, name);  // he may have one of this name
     std::error_code ec; fs::remove_all(fs_path(to), ec); fs::create_directories(fs_path(to)); std::vector<std::string> states;
     // What the model remembers is only worth keeping if this model wrote it: another one would throw it away. The older form names it by its size.
     for (auto& n : names(from)) if (n == "state" || n == "state.prev" || length_of(n) >= 0) { File f; f.open(from + "/" + n); uint64_t x[2] = {}; if (f.size() >= sizeof x) f.read_at(x, sizeof x, 0); if (x[0] && (x[1] == m_.ws->mark() || x[1] == m_.ws->file().size())) states.push_back(n); }
@@ -978,15 +981,18 @@ void ChatEngine::adopt(const Owner& who, const std::string& id) {
         if (TurnLog(to + "/tokens", m_.ws->mark(), r.vault).read() != turns) throw std::runtime_error(to + "/tokens: is not what was written");
     }
     if (exists(from + "/files")) { fs::create_directories(fs_path(to + "/files")); for (auto& n : names(from + "/files")) if (valid(n)) { seal_plain(from + "/files/" + n, to + "/files/" + n, r.vault); seal_seen(from + "/files/" + n, to + "/files/" + n, r.vault); } }
-    seal_plain(from + "/chat.json", to + "/chat.json", r.vault); replace_file(from, h + "/.old-" + id); settle(h);
+    Json c; try { c = Json::parse(plain_text(from + "/chat.json")); } catch (const std::exception&) {}  // what cannot be read stays as it is
+    if (c.type != Json::Object || c.str("id") == name) seal_plain(from + "/chat.json", to + "/chat.json", r.vault);
+    else { c.set("id", name); const std::string s = c.dump(); write_sealed(to + "/chat.json", r.vault, s); if (read_sealed(to + "/chat.json", r.vault) != s) throw std::runtime_error(to + "/chat.json: is not what was written"); }
+    std::lock_guard<std::mutex> l(queue_); if (exists(r.dir)) throw std::runtime_error(r.dir + ": was begun meanwhile"); replace_file(from, h + "/.old-" + name); settle(h);
 }
 int ChatEngine::plain() const { int n = 0; for (auto& id : names(dir_)) n += valid(id) && exists(dir_ + "/" + id + "/chat.json"); return n; }
 int ChatEngine::adopt(const Secret& secret) {
-    std::lock_guard<std::mutex> l(adopting_); const Owner who(secret); const Room front = lobby(who); fs::create_directories(fs_path(front.dir)); settle(front.dir); int done = 0;
+    std::lock_guard<std::mutex> l(adopting_); const Owner who(secret); const Room front = lobby(who); fs::create_directories(fs_path(front.dir)); { std::lock_guard<std::mutex> q(queue_); settle(front.dir); } int done = 0;
     const auto attempt = [](auto&& f) { try { f(); return true; } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return false; } };
     for (auto& id : names(dir_)) if (valid(id) && exists(dir_ + "/" + id + "/chat.json")) done += attempt([&] { adopt(who, id); });
     if (const std::string old = dir_ + "/.rules"; exists(old)) attempt([&] {
-        std::ifstream f(fs_path(old), std::ios::binary); std::stringstream s; s << f.rdbuf(); f.close(); const std::string mine = rules(secret), theirs = s.str();
+        const std::string mine = rules(secret), theirs = plain_text(old);
         if (mine.find(theirs) == std::string::npos) { const std::string both = mine.empty() ? theirs : mine + "\n" + theirs; write_file(front, ".rules", both); if (rules(secret) != both) throw std::runtime_error(front.dir + "/.rules: is not what was written"); }
         fs::remove(fs_path(old));
     });

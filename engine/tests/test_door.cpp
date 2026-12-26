@@ -41,6 +41,11 @@ int main() {
     c = one.code(Door::Own, nullptr, t); for (int i = 0; i < Door::kTries; i++) enter(one, "", t); check(!enter(one, c, t), "more are not");
     c = one.code(Door::Passed, &he, t); const std::string left = Door::leave(d, Door::Old, t); for (int i = 0; i < 3 * Door::kTries; i++) enter(one, "x", t, true); check(enter(one, c, t, true) && enter(one, left, t, true) && !files(), "wrong ones from outside do not spoil those of others");
 
+    {   // Anybody can make up secrets and ask for codes.
+        const std::string link = one.code(Door::Own, nullptr, t), mine = one.code(Door::Passed, one.own(), t), oldest = one.code(Door::Passed, &he, t); std::string last; bool all = true;
+        for (size_t i = 0; i < Door::kCodes + 9; i++) { Secret x{}; x.b[0] = 1; x.b[1] = uint8_t(i); x.b[2] = uint8_t(i >> 8); last = one.code(Door::Passed, &x, t); all = all && !last.empty(); }
+        const std::string now = one.code(Door::Passed, &he, t); check(all && !enter(one, oldest, t) && enter(one, last, t) && enter(one, now, t), "many codes do not keep new ones from being made"); check(enter(one, link, t) && enter(one, mine, t), "nor do they end those of the person whose PC it is");
+    }
     c = Door::leave(d, Door::Old, t); check(files() == 1, "a code left for a program that runs"); { std::string all; for (auto& f : fs::directory_iterator(fs_path(d))) { std::ifstream in(f.path()); std::stringstream b; b << in.rdbuf(); all += utf8(f.path().filename()) + b.str(); } check(all.find(c) == std::string::npos, "it is not to be read there"); }
     e = enter(shared, c, t + 9, true); check(e && e->kind == Door::Old && !files(), "a shared one takes it, from outside too"); check(!enter(shared, c, t + 9) && !enter(one, c, t + 9), "once");
     c = Door::leave(d, Door::Own, t); check(!enter(shared, c, t) && !enter(one, c, t, true), "the own secret only from one that has it, and not outside"); e = enter(one, c, t); check(e && is(e->secret, *one.own()) && !files(), "there it is");
