@@ -22,6 +22,7 @@
 #include "decode.h"
 #include "json.h"
 #include "model.h"
+#include "notes.h"
 #include "search_need.h"
 #include "turn_log.h"
 #include "web_search.h"
@@ -79,6 +80,8 @@ public:
     struct Copied { int chats = 0; std::vector<std::string> unread; };
     static Copied copy_plain(const std::string& dir, const Secret& who, const std::string& to);
     const Activity& activity() const { return doing_; }
+    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own); }
+    std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; };  // of: the one of several persons or things that this search is for
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor

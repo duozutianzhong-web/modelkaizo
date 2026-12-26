@@ -772,6 +772,13 @@ void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>&
         }
     }
 }
+// What was found about one of several, as it stands under his heading: nothing in it looks like such a heading, and if all of it is his, he is not named again in 【】 above every passage.
+static std::string under_one(std::string s, const std::string& of) {
+    for (size_t k; (k = s.find("=====")) != s.npos;) s.erase(k, 3);
+    const std::string mark = "\n【", his = mark + of + "】"; for (size_t k = 0; (k = s.find(mark, k)) != s.npos; k++) if (s.compare(k, his.size(), his)) return s;
+    for (size_t k; (k = s.find(his)) != s.npos;) if (const size_t e = k + his.size(); s.compare(e, 1, " ") == 0) s.replace(k + 1, e - k, "# "); else s.erase(k, his.size());
+    return s;
+}
 std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Emit& emit) {
     if (c.empty()) { emit(Json::object({{"type", "search_failed"}, {"message", kNoWords}})); return "Error: the call was incomplete, nothing was looked up."; }
     const std::vector<Call> meant = c; int day = 0; std::vector<std::string> written; for (const Json& m : msgs.a) if (m.str("role") == "user") written.push_back(m.str("text")); written.push_back(question); own_words(c, written, as_of(local_day(day), question), of_files);
@@ -834,7 +841,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         // A page that was found before keeps its number.
         for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
         const bool any = !got[i].found.empty(); std::string s = condense(m_.tok, got[i].found, about, most, number + 1, shown); if (s.empty() && !any) listed(nothing, of);
-        for (size_t k; several && (k = s.find("=====")) != s.npos;) s.erase(k, 3);  // only a heading looks like one
+        if (several) s = under_one(std::move(s), of);
         r += (!s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.") + end;
         for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }
     }
