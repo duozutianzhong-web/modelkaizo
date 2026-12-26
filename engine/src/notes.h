@@ -1,13 +1,18 @@
-// Working together with Obsidian: its vault is a folder of Markdown files on this PC. Which folder that is, and new notes written into it.
-// All of it belongs to the person whose PC this is; server.cpp lets nobody else come here, and nobody through a relay.
+// Working together with Obsidian: its vault is a folder of Markdown files on this PC. Which folder that is, new notes written into it, and
+// finding what stands in the others. All of it belongs to the person whose PC this is; server.cpp lets nobody else come here, and nobody
+// through a relay.
 #pragma once
+#include <condition_variable>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "json.h"
 #include "sealed.h"
+#include "web_search.h"
 
 namespace mk {
 
@@ -17,12 +22,41 @@ public:
     static std::vector<Place> vaults();  // by Obsidian's own list, the one that was open last first. Of the folders themselves nothing is read
 
     // home: the folder where the choice is kept, encrypted for `owner`.
-    Notes(const std::string& home, const Secret& owner);
+    // busy: whether the model is at work, which must not be held up.
+    Notes(const std::string& home, const Secret& owner, std::function<bool()> busy = {});
+    const std::string owner;             // Owner::id
+    ~Notes();
     Json settings() const;               // {vault: its name, path, folder: where new notes go}; the first two are empty as long as none is chosen
     // Throws with a message for the user if one of them cannot be used. No path: from now on none.
     void choose(const std::string& path, const std::string& folder);
     // Writes a new note and returns {file, url}. One that is there already is never touched: the new one gets a number.
     Json save(const std::string& title, const std::string& text) const;
+
+    // What the notes say. An index knows which words stand in which of them; the best ones are read again when they are needed. It is brought
+    // up to date by a thread of its own, one changed file after the other, and lies on the disk as numbers, encrypted like the choice.
+    using Cancel = std::function<bool()>;
+    struct Found { std::vector<WebSource> notes; int read = 0, all = 0; };  // the best first; read, all: how many are in the index and in the vault
+    bool on() const { std::lock_guard<std::mutex> l(m_); return !path_.empty(); }
+    void refresh();                                        // looks for changed files, soon
+    Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {});  // waits a moment for changes to be read
+    Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
+    struct Fit { double any = 0, sure = 0; bool past = false, named = false, whole = false; };
+    // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single
+    // words are in many notes. past: it names nothing but days that are over, and there are notes of them.
+    // named: it has the name of a note, or of somebody the notes speak of. whole: all notes are in the index; it waits a moment for that.
+    Fit fit(const std::string& question);
+    // Where the answer to a question may be looked for. ONLY: in the notes, as it may be about the user's own life; nothing goes to the web.
+    // FIRST: there first, as something in them fits. ANYWHERE: as if there were no notes. words: what the model would search the web for.
+    enum Where { ANYWHERE, FIRST, ONLY };
+    Where where(const std::string& question, const std::string& words = "");
+    static bool is_own(const std::string& question);       // it has signs of the user's own life
+    static bool of_now(const std::string& question);       // it asks how things stand in the world: the weather, the news
+    static bool asks_web(const std::string& question);     // it asks for the web itself
+    static bool about_notes(const std::string& question);  // it speaks of notes itself
+    static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask
+    static std::vector<std::pair<int, int>> days(const std::string& question, int today);  // the days it means, from and to, counted since 1970
+    static int day_of(const std::string& text);            // the first whole date in a text, 0: none
+    static int today();
 
     static std::string file_name(const std::string& title);    // what of a title can be a name on every system, without the .md
     static std::string folder_name(const std::string& typed);  // of a folder in the vault, with / between its parts; throws if it cannot be one
@@ -31,8 +65,18 @@ public:
     static std::filesystem::path inside(const std::filesystem::path& root, const std::filesystem::path& p);
 
 private:
-    std::string file_; Vault key_;
-    mutable std::mutex m_; std::string path_, folder_ = "modelkaizo";
+    struct Note { std::string path; int64_t changed = 0; uint32_t id = 0, size = 0, terms = 0, part = 0; int day = 0; };  // changed: as the system counts. part: the file of the index that has its words, 0: still in fresh_
+    struct Scored { int note; double score, fit, sure = 0; };
+    void work(); void update(); void load(); void drop(); void flush(); void tidy(); void write_table(); void pause(); void start();
+    std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
+    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, bool* named = nullptr);  // m_ is held
+    WebSource read(const Note& n, const std::string& about) const;
+
+    std::string file_, dir_; Vault key_; std::function<bool()> busy_;
+    mutable std::mutex m_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
+    std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
+    uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; files in the vault
+    std::vector<Note> notes_; uint32_t next_ = 1; std::vector<uint32_t> parts_, fresh_;  // by id. A record: id, how many words, and for each 26 bits of its hash and 6 of its weight
 };
 
 }  // namespace mk

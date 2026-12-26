@@ -16,18 +16,23 @@ namespace {
 std::string bytes_of(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
 void put_bytes(const std::string& p, const std::string& b) { std::ofstream f(fs_path(p), std::ios::binary); f.write(b.data(), (std::streamsize)b.size()); }
 std::string ints(const std::vector<int>& v) { return std::string((const char*)v.data(), v.size() * 4); }
+// All that lies in a folder. The clean-up of a running chat may take something away meanwhile; then it is looked through once more.
+std::vector<fs::path> below(const std::string& dir) {
+    for (int i = 0;; i++) try { std::vector<fs::path> r; for (auto& e : fs::recursive_directory_iterator(fs_path(dir))) r.push_back(e.path()); return r; }
+        catch (const fs::filesystem_error&) { if (i == 50) throw; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+}
 // How many of `what` are somewhere in the files of a folder, or in their names.
 int found(const std::string& dir, const std::vector<std::string>& what) {
-    std::string all; for (auto& e : fs::recursive_directory_iterator(fs_path(dir))) { all += "\n" + utf8(e.path().filename()) + "\n"; if (e.is_regular_file()) all += bytes_of(e.path()); }
+    std::string all; for (auto& p : below(dir)) { all += "\n" + utf8(p.filename()) + "\n"; std::error_code ec; if (fs::is_regular_file(p, ec)) all += bytes_of(p); }
     return (int)std::count_if(what.begin(), what.end(), [&](auto& w) { return all.find(w) != std::string::npos; });
 }
 // The conversation in the form from before it was encrypted.
 void make_plain(const Model& m, const std::string& from, const Vault& v, const std::string& to) {
     fs::create_directories(fs_path(to + "/files")); const auto memory = m.memory_files();
-    for (auto& e : fs::recursive_directory_iterator(fs_path(from))) if (e.is_regular_file()) {
-        const std::string n = utf8(fs::relative(e.path(), fs_path(from)).generic_u8string()), p = utf8(e.path()); if (n == "tokens") continue;
+    for (auto& e : below(from)) if (fs::is_regular_file(e)) {
+        const std::string n = utf8(fs::relative(e, fs_path(from)).generic_u8string()), p = utf8(e); if (n == "tokens") continue;
         const auto x = std::find_if(memory.begin(), memory.end(), [&](auto& y) { return n == "memory" + y.end; }); if (x == memory.end()) { put_bytes(to + "/" + n, read_sealed(p, v)); continue; }
-        std::string b = bytes_of(e.path()); const Units u(v, x->end); for (size_t i = 0; (i + 1) * x->unit <= b.size(); i++) u.open(i, &b[i * x->unit], x->unit);
+        std::string b = bytes_of(e); const Units u(v, x->end); for (size_t i = 0; (i + 1) * x->unit <= b.size(); i++) u.open(i, &b[i * x->unit], x->unit);
         put_bytes(to + "/" + n, b);
     }
     std::string log; uint64_t h = m.ws->mark(); for (auto& t : TurnLog(from + "/tokens", h, v).read()) {
@@ -58,7 +63,7 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
     struct Open { ChatEngine e; std::thread t; Open(Model& m, const std::string& d, double every = 86400) : e(m, d, WebSearch("")), t([this, every] { e.clean_every = every; e.work(); }) {} ~Open() { e.end(); t.join(); } };
     auto ask = [&](ChatEngine& e, const Secret& who, const char* id, const std::string& text, Json files = Json::array()) {
         const auto a = e.ask(who, Json::object({{"chat", id}, {"new", true}, {"text", text}, {"files", files}, {"options", Json::object({{"temperature", 0}, {"max_tokens", 24}})}}));
-        std::string last; a->follow([&](const std::string& l) { last = l; return true; }); e.remove(who, "9-9");  // which waits until all is stored
+        std::string last; a->follow([&](const std::string& l) { const size_t p = l.size() < 3 ? l.npos : l.rfind("\n\n", l.size() - 3); last = p == l.npos ? l : l.substr(p + 2); return true; }); e.remove(who, "9-9");  // which waits until all is stored
         return last;
     };
     const std::string home = one + "/" + owner_id(anna), at = home + "/1-1", word = "Zebrafink", rule = "Immer mit Umlauten", name = "Steuerbescheid.txt", content = "Kontostand 471123 Euro"; std::string text = "Mein Kennwort ist " + word + ". "; for (int i = 0; i < 150; i++) text += "w" + std::to_string(i * 37 % 997) + " ";
@@ -103,7 +108,7 @@ void check_privacy(Model& m, const std::string& dir, const std::vector<int>& ids
     }
     {
         bool ok = true; std::vector<fs::path> files; const std::string keep = dir + "/kept"; fs::remove_all(fs_path(keep), ec); fs::copy(fs_path(at), fs_path(keep), fs::copy_options::recursive);
-        for (auto& i : fs::recursive_directory_iterator(fs_path(keep))) if (i.is_regular_file()) files.push_back(fs::relative(i.path(), fs_path(keep)));
+        for (auto& i : below(keep)) if (fs::is_regular_file(i)) files.push_back(fs::relative(i, fs_path(keep)));
         int how = (int)ids.size(); for (int i = 0; i < 9; i++) {
             ask(e, anna, "8-8", "x"); fs::remove_all(fs_path(at)); fs::copy(fs_path(keep), fs_path(at), fs::copy_options::recursive);  // another one in between, so that it is read from disk
             const fs::path p = files[size_t(i) % files.size()], file = fs_path(at) / p; std::string b = bytes_of(file); if (b.empty()) continue;

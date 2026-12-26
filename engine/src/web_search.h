@@ -11,7 +11,7 @@
 
 namespace mk {
 
-struct WebSource { std::string url, title, date; std::vector<std::string> excerpts; int number = 0; };
+struct WebSource { std::string url, title, date; std::vector<std::string> excerpts; int number = 0; std::string place; };  // place: of one of the user's own notes, its path in the vault
 
 class WebSearch {
 public:
@@ -60,6 +60,7 @@ std::string without_personal(const std::string& text);
 // Whether search words hold pieces of such things: four digits of a number in any order of its parts or backwards, the name of an
 // e-mail address, or two parts of an address. Numbers that stand in `spared` too may be sent.
 bool reveals(const std::string& words, const std::vector<std::string>& things, const std::string& spared = "");
+std::vector<std::string> nouns(const std::string& s, size_t least = 2);  // what is written in kanji, katakana, letters and digits, `least` signs and more
 // What a question of several nouns is about, if the first of them and all others but one are missing in the search words.
 std::vector<std::string> left_out(const std::string& question, const std::string& words);
 
