@@ -43,6 +43,9 @@ public:
     // nobody asks anything about is removed after two days. file: the text, or the view, of one that belongs to conversation `chat`.
     Json add_file(const Json& request);
     void remove_file(const std::string& id);
+    // Has the model look at an attached picture while nobody waits for it, and tells how far it is: {done}, 0 to 1. Who asks no more for ten
+    // seconds does not want it any longer. A question goes first, and what was not finished for it begins again afterwards.
+    Json prepare_file(const std::string& id);
     std::string file(const std::string& chat, const std::string& id) const;
     // Puts a question where its turn will come. chat: the conversation; none, or an unknown one with `new`, begins one. text: the question,
     // files: [id] that come with it; with `again` they replace the last question, or without both that
@@ -68,6 +71,8 @@ private:
     std::string words(const std::string& chat, const Json& question) const;       // what the model reads of it
     bool can_see(const std::string& chat, const Json& file) const;
     ChatWriter::Picture place(const Json& file) const;  // of a picture that can be seen
+    void look_ahead(std::unique_lock<std::mutex>& l);  // at the first of wishes_; l: of queue_
+    bool wished();                                     // forgets those that nobody asks for any more; queue_ is held
     bool load_seen(const std::string& file, uint64_t key, Sight& v) const;
     void save_seen(const std::string& file, uint64_t key, const Sight& v) const;
     Sight look(const std::string& file, const Vision::Watch& watch) const;  // only on the working thread
@@ -113,6 +118,10 @@ private:
     std::deque<std::shared_ptr<Answer>> waiting_;
     bool preparing_ = true, storing_ = false;
     std::atomic<bool> stop_{false}, hurry_{false};
+    struct Wish { std::string file; double at; bool failed = false; };
+    std::vector<Wish> wishes_;          // attached pictures to look at, with the last time somebody asked; this and the next ones are guarded by queue_
+    std::string looking_, looking_in_;  // the one it is looking at, and the conversation whose waiting question has it
+    double looked_ = 0; bool look_stop_ = false;
     // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
     std::string open_id_;
     std::unique_ptr<State> st_;

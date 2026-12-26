@@ -1,6 +1,6 @@
 # The server from outside: conversations, stopping, retrying, deleting, coming back after a crash, and requests that are broken or come from somewhere else.
 # server.py PROGRAM
-import http.client, os, re, socket, subprocess, sys, tempfile, threading, time
+import base64, http.client, os, re, socket, subprocess, sys, tempfile, threading, time
 from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks()
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
@@ -71,6 +71,15 @@ def control(pack, d):
         id, e = thinking(s); s.end(); s.start(); m = s.get('/api/chats/' + id)['messages']; check([x['role'] for x in m] == ['user'] and s.say(id, 'noch da?').text == ANSWER, 'goes on after a crash in the middle of an answer', m)
         n = len(s.get('/api/chats')); ok = s.ask('DELETE', '/api/chats/' + id)[0] == 200; check(ok and len(s.get('/api/chats')) == n - 1 and s.ask('GET', '/api/chats/' + id)[0] == 400 and not os.path.exists(os.path.join(d, id)), 'a deleted conversation is gone'); check(s.say(text='x').text == ANSWER, 'and a new one can begin')
 
+def pictures(pack, d):  # as far as that goes with a model that cannot see
+    with Server(program, pack, d, '--ctx', '4096') as s:
+        def add(w=64, h=32, n=None, view='data:image/jpeg;base64,AAAA', rgb=None): return s.ask('POST', '/api/files', {'kind': 'image', 'name': 'a.png', 'size': 9, 'width': w, 'height': h, 'rgb': rgb or base64.b64encode(bytes(w * h * 3 if n is None else n)).decode(), 'view': view})
+        code, text = add(); f = json.loads(text); check(code == 200 and f['tokens'] == 0 and f['width'] == 64 and not s.get('/api/status')['images'], 'a picture is taken, but not seen', text)
+        bad = [add(n=100), add(w=0), add(w=1.5, n=144), add(rgb='%%%'), add(rgb='AAAA'), add(view='http://x/'), add(view='data:image/jpeg;base64,A\nB')]; check([c for c, _ in bad] == [400] * len(bad), 'damaged pictures are refused', bad)
+        ask = lambda n: s.ask('POST', '/api/send', {'chat': '', 'text': '?', 'files': [json.loads(add()[1])['id'] for _ in range(n)], 'options': {'max_tokens': 3}}); code, text = ask(9); check(code == 400 and '8枚' in str(text if isinstance(text, str) else text.decode()), 'nine pictures at once are refused', text); check(ask(8)[0] == 200, 'eight are not')
+        check(json.loads(s.ask('GET', '/api/files/' + f['id'])[1]) == {'done': 1} and s.ask('GET', '/api/files/1-1')[0] == 400 and s.ask('GET', '/api/files/..%2f1')[0] == 400, 'nothing to prepare without an encoder')
+        s.ask('DELETE', '/api/files/' + f['id']); check(s.ask('GET', '/api/files/' + f['id'])[0] == 400, 'a removed picture is gone')
+
 def memory(name, pack, d):  # what is written must not depend on what happened in between
     n = {'max_tokens': 24}; q = ['Erzähl etwas.', 'Und dann?', '続きをお願いします。', 'Why?']
     with Server(program, pack, d, '--ctx', '4096') as s:
@@ -93,5 +102,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e'))]): pass
 sys.exit(check.bad != 0)

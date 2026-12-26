@@ -197,7 +197,35 @@ Json ChatEngine::add_file(const Json& q) {
     head.set("tokens", picture ? int64_t(eyes_ ? eyes_->fit((int)q.num("width"), (int)q.num("height")).tokens : 0) : (int64_t)m_.tok.encode(content).size()); if (q.num("pages") > 0) head.set("pages", q.num("pages"));
     write_file(dir + "/" + id, head.dump() + "\n", content); return head;
 }
-void ChatEngine::remove_file(const std::string& id) { drop_file(file_path("", id)); }
+void ChatEngine::remove_file(const std::string& id) {
+    std::lock_guard<std::mutex> l(queue_); std::erase_if(wishes_, [&](auto& w) { return w.file == id; }); if (looking_ == id && looking_in_.empty()) look_stop_ = true;
+    drop_file(file_path("", id));
+}
+constexpr double kWish = 10;  // seconds
+bool ChatEngine::wished() { std::erase_if(wishes_, [](auto& w) { return now_s() - w.at > kWish; }); return std::any_of(wishes_.begin(), wishes_.end(), [](auto& w) { return !w.failed; }); }
+Json ChatEngine::prepare_file(const std::string& id) {
+    std::lock_guard<std::mutex> l(queue_); const std::string file = file_path("", id); if (!fs::exists(fs_path(file))) throw std::runtime_error("no such file"); const auto done = [](double x) { return Json::object({{"done", x}}); };
+    auto w = std::find_if(wishes_.begin(), wishes_.end(), [&](auto& x) { return x.file == id; });
+    if (looking_ != id && (!eyes_ || (w != wishes_.end() && w->failed) || fs::exists(fs_path(seen_file(file))) || file_head(file).str("kind") != "image")) return done(1);
+    if (w != wishes_.end()) w->at = now_s(); else wishes_.push_back({id, now_s()});
+    more_.notify_one(); return done(looking_ == id ? std::min(looked_, 0.99) : 0);
+}
+void ChatEngine::look_ahead(std::unique_lock<std::mutex>& l) {
+    const std::string id = std::find_if(wishes_.begin(), wishes_.end(), [](auto& w) { return !w.failed; })->file, file = file_path("", id); looking_ = id; looking_in_.clear(); looked_ = 0; look_stop_ = false; storing_ = true; l.unlock();
+    double told = 0; bool failed = false; const auto watch = [&](double part) {
+        std::lock_guard<std::mutex> g(queue_); looked_ = part; if (look_stop_) return true;
+        if (looking_in_.empty()) { const auto w = std::find_if(wishes_.begin(), wishes_.end(), [&](auto& x) { return x.file == id; }); return w == wishes_.end() || now_s() - w->at > kWish; }
+        // The question is there already and waits for just this.
+        for (auto& a : waiting_) if (a->id == looking_in_ && now_s() - told > 0.5) { told = now_s(); a->tell(Json::object({{"type", "seeing"}, {"done", part}, {"total", std::max(1, a->pictures)}})); }
+        return false;
+    };
+    try { Working working; if (fs::exists(fs_path(file))) look(file, watch); } catch (const std::exception& e) { failed = true; std::fprintf(stderr, "%s\n", e.what()); }
+    l.lock(); storing_ = false; stored_.notify_all(); std::error_code ec; const std::string seen = seen_file(file);
+    if (!fs::exists(fs_path(file), ec) && fs::exists(fs_path(seen), ec)) {  // a question has taken the picture along meanwhile, or it was removed
+        const std::string there = looking_in_.empty() ? "" : file_path(looking_in_, id); if (!there.empty() && fs::exists(fs_path(there), ec)) fs::rename(fs_path(seen), fs_path(seen_file(there)), ec); else fs::remove(fs_path(seen), ec);
+    }
+    std::erase_if(wishes_, [&](auto& w) { if (w.file == id) w.failed = failed; return w.file == id && !failed && !look_stop_; }); looking_.clear(); looking_in_.clear();
+}
 std::string ChatEngine::file(const std::string& chat, const std::string& id) const { std::string s; if (file_head(file_path(chat, id), &s).str("kind") == "image") s.resize(s.find('\n')); return s; }
 bool ChatEngine::can_see(const std::string& chat, const Json& file) const { return eyes_ && file.str("kind") == "image" && fs::exists(fs_path(file_path(chat, file.str("id")))); }
 ChatWriter::Picture ChatEngine::place(const Json& file) const { return {file.str("id"), eyes_->fit((int)file.num("width"), (int)file.num("height")).tokens}; }
@@ -265,12 +293,12 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
         replaced.assign(msgs.begin() + last, msgs.end()); msgs.resize(last); msgs.push_back(Json::object({{"role", "user"}, {"text", text}})); if (!files.a.empty()) msgs[last].set("files", files);
         if (!named) chat.set("title", title_of(msgs[last]));
         if (!arrived.empty()) fs::create_directories(fs_path(path(id) + "/files"));
-        for (auto& f : arrived) move_file(file_path("", f), file_path(id, f));
+        for (auto& f : arrived) { move_file(file_path("", f), file_path(id, f)); std::erase_if(wishes_, [&](auto& w) { return w.file == f; }); if (looking_ == f) looking_in_ = id; }
     }
     if (!key.empty()) msgs[last].set("key", key);
     chat.set("updated", unix_ms()); write_file(path(id) + "/chat.json", chat.dump());
     const Json* o = q.find("options"); waiting_.push_back(std::make_shared<Answer>(id, (int)last, asks, o && o->type == Json::Object ? *o : Json::object()));
-    const auto a = waiting_.back(); a->replaced = std::move(replaced); a->more = more;
+    const auto a = waiting_.back(); a->replaced = std::move(replaced); a->more = more; a->pictures = pictures; if (looking_in_.empty()) look_stop_ = true;  // a question goes first, unless it needs just this picture
     if (more) {  // who listens hears first what is there already
         const Json& m = msgs.back(); if (const Json* l = m.find("recalled")) a->tell(Json::object({{"type", "recalled"}, {"texts", *l}}));
         if (const Json* l = m.find("searches")) for (const Json& s : l->a) a->tell(Json::object({{"type", "search"}, {"goal", s}}));
@@ -287,7 +315,7 @@ void ChatEngine::stop(const std::string& id) {
     const auto a = *i; waiting_.erase(i); line_up();
     if (a->added) {
         Json chat = read(id); auto& msgs = const_cast<Json*>(chat.find("messages"))->a; const Json q = msgs.back(); msgs.pop_back(); msgs.insert(msgs.end(), a->replaced.begin(), a->replaced.end());
-        for (auto& f : files_without(q, a->replaced)) try { move_file(file_path(id, f), file_path("", f)); } catch (const std::exception&) {}  // it is gone
+        for (auto& f : files_without(q, a->replaced)) try { move_file(file_path(id, f), file_path("", f)); if (looking_ == f) { looking_in_.clear(); wishes_.push_back({f, now_s()}); } } catch (const std::exception&) {}  // it is gone
         if (!a->at && !msgs.empty() && chat.str("title") == title_of(q)) chat.set("title", title_of(msgs[0]));
         if (msgs.empty()) discard(id); else write_file(path(id) + "/chat.json", chat.dump());
     }
@@ -295,7 +323,7 @@ void ChatEngine::stop(const std::string& id) {
 }
 void ChatEngine::hurry(const std::string& id) { std::lock_guard<std::mutex> l(queue_); if (now_ && now_->id == id) hurry_ = true; }
 void ChatEngine::remove(const std::string& id) {
-    std::unique_lock<std::mutex> l(queue_); stored_.wait(l, [&] { return !storing_; }); const Json last = Json::object({{"type", "deleted"}});
+    std::unique_lock<std::mutex> l(queue_); look_stop_ = true; stored_.wait(l, [&] { return !storing_; }); const Json last = Json::object({{"type", "deleted"}});
     if (now_ && now_->id == id) {  // its files are in use: the working thread removes the rest as soon as it has stopped
         now_->gone = stop_ = true; now_->end(last); std::lock_guard<std::mutex> f(files_); fs::remove(fs_path(path(id) + "/chat.json")); return;
     }
@@ -311,7 +339,7 @@ bool ChatEngine::keep(const Answer& a, Json& chat) const {
 void ChatEngine::work() {
     prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
     for (;;) {
-        more_.wait(l, [&] { return !waiting_.empty(); });
+        more_.wait(l, [&] { return !waiting_.empty() || wished(); }); if (waiting_.empty()) { look_ahead(l); continue; }
         now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = false; if (open_id_ != now_->id) close();
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }

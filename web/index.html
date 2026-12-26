@@ -99,7 +99,7 @@ dialog{border:0;padding:0;width:100dvw;height:100dvh;max-width:none;max-height:n
 #files{list-style:none;margin:0;padding:2px 4px 6px;display:flex;flex-wrap:wrap;gap:6px;max-height:30dvh;overflow:auto}#files li{display:flex;align-items:center;gap:8px;max-width:100%;border:1px solid var(--line);border-radius:7px;background:var(--bg);padding-left:11px;font-size:14px}
 #files span,.user summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#files img{width:34px;height:34px;object-fit:cover;border-radius:4px;margin-left:-7px}#files .gauge{width:60px;flex:none}#files small,.user summary small{color:var(--soft);font-size:12.5px;flex:none}#files button{border:0;padding:0;width:34px;min-height:34px;flex:none;font-size:18px;color:var(--soft)}#files button:hover{color:var(--bad)}
 #redo{margin:0;padding:2px 8px 6px;display:flex;align-items:center;gap:10px;font-size:14px;color:var(--soft)}#redo[hidden]{display:none}#redo button{font-size:14px;min-height:32px;padding:3px 10px}
-#filesay{margin:0;padding:0 8px 6px;font-size:14px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#filesay.err{color:var(--bad)}
+#filesay,#looksay{margin:0;padding:0 8px 6px;font-size:14px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#filesay.err{color:var(--bad)}
 .drop main::after{content:"ここに放すと添付します";position:absolute;inset:10px;z-index:2;display:grid;place-items:center;font-size:18px;font-weight:600;border:2px dashed var(--key);border-radius:12px;background:color-mix(in srgb,var(--bg) 88%,transparent);pointer-events:none}
 textarea{flex:1;min-width:0;border:0;background:none;resize:none;outline:0!important;max-height:38dvh;line-height:1.6;display:block;padding:8px}
 textarea::placeholder{color:var(--soft);opacity:1}
@@ -164,7 +164,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
     <div id="hint"></div>
     <div id="box">
-      <p id="redo" hidden>最後の質問を書き直しています。<button type="button">やめる</button></p><ul id="files" aria-label="添付したファイル" hidden></ul><p id="filesay" role="status" hidden></p>
+      <p id="redo" hidden>最後の質問を書き直しています。<button type="button">やめる</button></p><ul id="files" aria-label="添付したファイル" hidden></ul><p id="filesay" role="status" hidden></p><p id="looksay" hidden></p>
       <div class="write"><button id="add" type="button" aria-label="ファイルを添付" title="ファイルを添付"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.500l-8.300 8.300a5.300 5.300 0 0 1-7.500-7.500l8.600-8.600a3.500 3.500 0 0 1 5 5l-8.500 8.500a1.800 1.800 0 0 1-2.500-2.500l7.700-7.700" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"/></svg></button><input id="pick" type="file" multiple hidden><textarea id="text" rows="1" placeholder="質問や頼みごとを入力" aria-label="質問や頼みごと" enterkeyhint="enter"></textarea><button id="go">送信</button></div>
       <div class="row">
         <label id="webon" class="switch" hidden><input id="web" type="checkbox" role="switch" checked>ネット検索</label>
@@ -394,7 +394,10 @@ const weight=t=>new TextEncoder().encode(t).length,size=b=>b<1000?b+"B":b<1e6?(b
 let attached=[],then=false,wrong=[];try{attached=JSON.parse(tab.get("files"))||[]}catch{}  // then: send as soon as all are there
 function chips(){const u=$("files"),n=total(),s=$("filesay"),had=[...u.children].indexOf(document.activeElement.closest("#files li"));u.replaceChildren(...attached.map((f,i)=>{const l=el("li",f.stop?"coming":""),b=button("×",()=>{attached.splice(i,1);f.stop?f.stop.abort():fetch("/api/files/"+f.id,{method:"DELETE"}).catch(()=>{});wrong=[];chips()});b.setAttribute("aria-label",`${f.name}を外す`);l.title=f.name;if(f.view){const p=el("img");p.src=f.view;p.alt="";l.append(p)}l.append(el("span","",f.name),f.stop?f.bar:el("small","",about(f)),b);return l}));u.hidden=!attached.length;
  if(had>=0)(u.querySelectorAll("button")[Math.min(had,attached.length-1)]||$("text")).focus();
- s.className=wrong.length?"err":"";s.textContent=wrong.length?wrong.join("\n"):then?"ファイルを読み終えたら送ります。":n>20*reads()?`約${man(Math.round(n/100)*100)}トークン。読むのに${span(n/reads())}${attached.some(f=>f.kind=="image")?"と、画像を見る時間が":""}かかります。`:"";s.hidden=!s.textContent;const kept=attached.filter(f=>!f.stop);tab.set("files",kept.length?JSON.stringify(kept):"")}
+ s.className=wrong.length?"err":"";s.textContent=wrong.length?wrong.join("\n"):then?"ファイルを読み終えたら送ります。":n>20*reads()?`約${man(Math.round(n/100)*100)}トークン。読むのに${span(n/reads())}${attached.some(f=>f.kind=="image")?"と、画像を見る時間が":""}かかります。`:"";s.hidden=!s.textContent;const kept=attached.filter(f=>!f.stop);tab.set("files",kept.length?JSON.stringify(kept):"");prepare()}
+// The model looks at attached pictures while the question is still being written, as long as the page asks how far it is.
+let watching=false;async function prepare(){if(watching)return;watching=true;for(let l;(l=attached.filter(f=>f.kind=="image"&&!f.stop)).some(f=>!(f.seen>=1));await new Promise(r=>setTimeout(r,700))){for(const f of l)if(!(f.seen>=1))f.seen=await get("/api/files/"+f.id).then(r=>r.done,()=>1);looksay()}watching=false;looksay()}
+function looksay(){const l=attached.filter(f=>f.kind=="image"&&!f.stop),n=l.reduce((n,f)=>n+(f.seen||0),0),s=$("looksay");s.hidden=!n||n>=l.length;s.textContent=s.hidden?"":`画像を準備中 ${Math.floor(100*n/l.length)}%。待たずに送れます。`}
 // The last question in other words: it goes into the input field, and the draft that was there is kept until it is sent.
 let kept=null;const fill=q=>{$("text").value=q.text;attached=[...q.files||[]];wrong=[];grow();chips()},redo=()=>{$("redo").hidden=!kept;tab.set("kept",kept?JSON.stringify({...kept,files:kept.files.filter(f=>!f.stop)}):"")};
 function rewrite(q){kept??={chat,text:$("text").value,files:attached};fill(q);redo();$("text").focus()}
