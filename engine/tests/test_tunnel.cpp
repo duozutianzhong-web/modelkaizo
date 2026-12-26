@@ -1,8 +1,8 @@
 // The way through a relay: X25519 against published values, and everything a relay might do to a question.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <chrono>
-#include <functional>
 #include <stdexcept>
 
 #include "door.h"

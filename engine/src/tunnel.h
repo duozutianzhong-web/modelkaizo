@@ -32,7 +32,8 @@ public:
     class Answer {  // the lines to send, in this order
     public:
         explicit Answer(const Secret& key) : box_(key) {}
-        std::string head(int status, const std::string& type), data(const std::string& d), end() { return frame(2, "", 0); }
+        std::string head(int status, const std::string& type), data(const std::string& d);
+        std::string end() { return frame(2, "", 0); }
         std::string whole(int status, const std::string& type, const std::string& d) { std::string r = head(status, type); r += data(d); return r += end(); }  // not in one expression: the numbers must follow the order
         int64_t now = 0; std::string key;  // the passing key to use from here on
     private:
