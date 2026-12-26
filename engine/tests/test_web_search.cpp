@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "search_need.h"
 #include "source_numbers.h"
+#include "script.h"
 #include "web_search.h"
 
 using namespace mk;
@@ -73,6 +74,8 @@ int main(int n, char** v) {
         auto lines = [&](const std::string& queries) { auto c = ChatEngine::calls(qwen, a + "x" + m + queries + z); std::string r; for (auto& y : c.at(0).queries) r += y + "|"; return r; };
         check(lines("[2026年12月 首相\nprime minister 2026]") == "2026年12月 首相|prime minister 2026|" && lines("[\"a b\", \"c d\"]") == "a b|c d|" && lines("{\"a b\", \"c d\"}") == "a b|c d|" && lines("{\"queries\": \"a b\",\n\"c d\"}") == "a b|c d|" && lines("\"a b\",\nc d,") == "a b|c d|", "the marks of a list are not sent");
         check(lines("\"RTX 5090\" \"2026\" 価格\noperator[]\nstd::vector<int> v{1, 2}\n- first") == "\"RTX 5090\" \"2026\" 価格|operator[]|std::vector<int> v{1, 2}|first|" && lines("[]").empty() && lines("\"\"").empty(), "those that belong to a query are");
+        for (const char* s : {"東京 天気 明日", "RTX 5090 価格", "今日の円ドルは？", "日本の首相は誰"}) check(only_japanese(s), s);
+        for (const char* s : {"北京天气怎么样", "What is Rust?", "RTX 5090 price", "中国語で挨拶", "次の文を英訳して", "GTA6", "서울 날씨"}) check(!only_japanese(s), s);
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {

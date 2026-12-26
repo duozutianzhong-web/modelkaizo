@@ -32,7 +32,7 @@ constexpr double kWait = 3;              // seconds of reading again that are no
 constexpr uint64_t kRoom = 1000000000;   // bytes for the states of conversations that are not open; those that take over a minute to read again stay regardless
 
 const std::vector<Function> ChatEngine::kFunctions = {
-    {"web_search", "Search the web. Returns the most relevant passages of several pages, each with a number.", {{"goal", "One sentence: what exactly is to be found out"}, {"queries", "2 or 3 short keyword queries, one per line, in the languages in which good sources are written. The user's text is never sent as it was typed, however short it is: keep all its names, products, places and subjects, and put other or more precise words around them, like 京都 紅葉 -> 京都市 もみじ 見頃 2026 / Kyoto autumn leaves peak dates"}}},
+    {"web_search", "Search the web. Returns the most relevant passages of several pages, each with a number.", {{"goal", "One sentence in the language of the user: what exactly is to be found out"}, {"queries", "2 or 3 short keyword queries, one per line, in the languages in which good sources are written. The user's text is never sent as it was typed, however short it is: keep all its names, products, places and subjects, and put other or more precise words around them, like 京都 紅葉 -> 京都市 もみじ 見頃 2026 / Kyoto autumn leaves peak dates"}}},
     {"open_page", "Read more of a page that was found or that the user named.", {{"page", "The number of the source, or an address the user gave"}, {"goal", "What to look for on the page"}}}};
 const char* const ChatEngine::kUse = R"T(あなたの知識は古く、人名・数字・日付をよく間違える。だから、現実の世界についての質問には、覚えているつもりでも、まず何も書かずに web_search を呼び出す。対象: ニュース、人物、会社、価格、天気、製品の版、法律と制度、日付、統計、製品、場所、店、作品、スポーツ、おすすめ。
 単語だけの入力は、その言葉全部についての検索の依頼とみなす。
@@ -801,6 +801,7 @@ Json ChatEngine::answer(Answer& a) {
 
     msgs.a.push_back(question);
     Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
+    if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = false;
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
     bool hurried = old.find("hurried"), ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
@@ -900,6 +901,7 @@ Json ChatEngine::answer(Answer& a) {
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         if (begin.empty() && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
+        if (begin.empty() && only_japanese(text)) found += "\n\n(答えは日本語で書く)";  // foreign pages and refusals in English pull it into another language
         steps.a.back().set("result", found);
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens);
     }
