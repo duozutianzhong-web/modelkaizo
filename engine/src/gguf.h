@@ -1,5 +1,6 @@
 // Reader for (possibly split) GGUF files.
 #pragma once
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -39,12 +40,16 @@ struct GTensor {
     uint64_t bytes() const { return row_bytes() * rows(); }
 };
 
+// Where the bytes of a file come from; path is what it is called.
+struct GFile { std::string path; uint64_t size; std::function<void(void* dst, size_t n, uint64_t off)> read; };
+
 // Adds the other files of a model split as NAME-00001-of-00003.gguf; throws if one is not there.
 std::vector<std::string> gguf_parts(const std::vector<std::string>& paths);
 
 class Gguf {
 public:
     explicit Gguf(const std::vector<std::string>& paths);
+    explicit Gguf(std::vector<GFile> from);  // need not lie on this computer: the headers are read, and weights when they are asked for
     const GTensor* find(const std::string& name) const;
     const GTensor& get(const std::string& name) const;
     bool has(const std::string& key) const { return kv.count(key) != 0; }
@@ -53,10 +58,14 @@ public:
     void read_rows_f32(const GTensor& t, uint64_t r0, uint64_t n, float* out) const;
     std::vector<float> read_f32(const GTensor& t) const;
 
-    std::vector<std::unique_ptr<File>> files;
+    std::vector<std::unique_ptr<File>> files;  // none if they were given in another way
+    std::vector<GFile> from;
     std::map<std::string, GValue> kv;
     std::map<std::string, GTensor> tensors;
     int64_t extra = 0;  // how many of them come from files for look-ahead layers alone
+
+private:
+    void read_headers();
 };
 
 float half_to_float(uint16_t h);

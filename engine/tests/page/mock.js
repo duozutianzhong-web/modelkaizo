@@ -87,7 +87,7 @@ async function write(j) {
   if (m.options.search && /首相|検索|失敗|混雑/.test(text)) {
     e({ type: 'search', goal: '2026年12月26日現在の日本の首相', queries: ['首相 2026', '内閣'] }); await sleep(900); a.searches = ['2026年12月26日現在の日本の首相 (首相 2026 / 内閣)'];
     if (/混雑/.test(text)) for (let i = 2; i >= 0; i--) { e({ type: 'search_waits', seconds: i }); await sleep(i ? 1000 : 400); }
-    if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
+    if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); a.searches.push(`政策金利 (${src[2].url})`); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
   }
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
   if (!stop) await say('text', text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
@@ -98,7 +98,7 @@ const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, {
 let rules = '', down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0;
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
 let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
-async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(2); if (process.env.UPDATE == 'fails') update = { ...update, step: 'offered', why: '新しい版(1.2.0)が動かなかったので、前の版に戻しました。会話と設定はそのままです。' }; else { version = '1.2.0'; update = { step: 'none', check: true }; } down = false; }
+async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(2); if (process.env.UPDATE == 'fails') update = { ...update, step: 'offered', why: '新しい版(1.2.0)が動かなかったので、前の版に戻しました。会話と設定はそのままです。' }; else { version = '1.2.0'; update = { step: 'none', check: true, auto: update.auto }; } down = false; }
 const files = {}, taken = []; const early = []; let asked = 0;  // files: how far each is; taken: those that came with a question; early: what was to be read before one
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
@@ -123,7 +123,7 @@ http.createServer(async (q, r) => {
   if (u.startsWith('/api/files/')) { const id = u.slice(11); if (q.method == 'DELETE') { delete files[id]; return j({}); } asked++; return id in files ? j({ done: Math.min(1, ++files[id] / 10) }) : no(400, 'no such file'); }
   if (u == '/api/chats') return j(Object.values(chats).filter(c => c.messages.length).sort((a, b) => b.updated - a.updated).map(({ id, title, updated }) => ({ id, title, updated })));
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
-  if (u == '/api/update') { if (m.install) install(); if (m.check === false) update = { step: 'none', check: false }; if (m.check) update = { step: 'none', check: true }; return j({}); }
+  if (u == '/api/update') { if (m.install) install(); if (m.check === false) update = { step: 'none', check: false }; if ('auto' in m) { update.auto = m.auto; if (m.auto) install(); } if (m.check) update = { step: 'none', check: true }; return j({}); }
   if (u.startsWith('/api/notes')) {  // of this PC only: Obsidian
     if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/save') { if (m.title.includes('満杯')) return no(400, 'SSDに空きがありません'); const file = `${notes.folder}/${m.title}${notes.saved.length ? ' ' + (notes.saved.length + 1) : ''}`; notes.saved.push(m); return j({ file: file + '.md', url: `obsidian://open?vault=${encodeURIComponent(vault())}&file=${encodeURIComponent(file)}` }); }
     if (m) { if (m.path.includes('ない')) return no(400, 'このフォルダが見つかりません: ' + m.path); Object.assign(notes, { path: m.path, folder: m.folder }); } return j({ vault: vault(), path: notes.path, folder: notes.folder, ...(m ? {} : { vaults, saved: notes.saved }) });

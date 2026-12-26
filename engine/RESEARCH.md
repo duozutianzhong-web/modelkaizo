@@ -12,7 +12,7 @@ This file keeps the numbers, so that nobody has to repeat the work.
 ## 1. The road to 100
 
 **No PC was measured. All PC figures are [C], with an uncertainty of about -30 / +15%.** The same model gives the cloud machine 16.7 tok/s for text (measured 13-14) and 18.4 for code (measured 21); with AVX2 13.7 / 15.5 (measured 10.2 / 10.8), so the table below, which is for AVX2, is probably too high.
-Assumed: RAM reads 43 / 75 / 108 GB/s (DDR4-3200 / DDR5-5600 / DDR5-8000), 8 PC cores compute 3 times as fast as the 4 cloud cores, an SSD reaches 75% of its nominal speed, and the kernels read weights as fast as the RAM allows (on the cloud machine they reach about four fifths of a plain read, section 2).
+Assumed: RAM reads 43 / 75 / 108 GB/s (DDR4-3200 / DDR5-5600 / DDR5-8000), 8 PC cores compute 3 times as fast as the 4 cloud cores, an SSD reaches 75% of its nominal speed, and the kernels read weights as fast as the RAM allows (on the cloud machine nearly true for one token, less so for four and with AVX2, section 2).
 
 tok/s at 5 GB with AVX2 and 8 cores, text / code. The three columns on the right have all planned pieces and differ in the share of right guesses (today .58 / .78). "Expected" and "best case" are estimates:
 
@@ -79,7 +79,9 @@ These passes were measured in the morning. By part, with a faster version from n
 | sum without the SSD | 63.2 / 10.6 | 76.4 / 19.3 |
 
 - So a pass takes 53 ms + 10.6 per token without waiting (AVX2: 57 + 19.3). Section 1 was calculated with 57 + 12.5 (AVX2: 57 + 19), 4.5 ms per guess and 11.4 ms of waiting per token of code; the split gives 11.2 for a pass of 4 tokens.
-- **The fixed part is not at the limit of the RAM yet:** in another run all matrix kernels took 53 ms where a plain read of the same bytes took about 42, and threads waited for each other for 6 of 57 ms per pass [M: AVX-512, 12 GB, passes of one token].
+- **With one token and AVX-512 the fixed matrices are at the limit of the RAM.** An earlier run had 53 ms for the kernels where a plain read worked out to about 42. Timed again with both in alternate passes of one run [M: 12 GB, nothing read from the SSD, 4 threads]: AVX-512, 1 token 35.4 against 34.5 ms (2% of a pass of 53.9), 4 tokens 41.4 against 33.8 (9% of 80.9); AVX2, 1 token 38.1 against 34.0 (7% of 58.0). Why the earlier numbers were worse is not known; the kernels were older and the plain read was not timed beside them. What is left is computing: K5 and K6 with AVX2 and 4 tokens get 39-41 GB/s, and from L2 only 48-51.
+- Tried against the rest of the gap [M]: other prefetch distances (none 24-31% slower, 5 and 8 KB up to 21% slower for B8, 1 and 2 KB no better all in all); huge pages are in use on Linux already, and on Windows they need a right that only an administrator gives; uneven parts between threads cost about 1% of a pass, in B8 matrices of 272 rows.
+- Of a pass outside the experts (39.4 ms, AVX-512, 1 token) 32.6 ms are matrices. The other 6.8 are waiting between threads, norms and steps of one thread, not split yet.
 - **A trap in these numbers:** threads that waited for a layer's last reads were counted as computing, about 3 ms per token of text [M]. In the split above they were moved to the row of the SSD by hand; older splits hold them in the rows of the experts.
 - **Not explained:** in a pass of code the threads stand still for 73 ms [M], a replay of the reads gives 35 [R].
 - A further token reads as much from the SSD as the first. Its multiplications alone would take about 2.2 ms [C]; the rest is mostly experts from RAM.

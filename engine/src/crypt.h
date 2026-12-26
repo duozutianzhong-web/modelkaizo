@@ -21,6 +21,9 @@ public:
     ~Sha256() { wipe(this, sizeof *this); }
     void add(const void* p, size_t n);
     Hash done();
+    static constexpr size_t kState = 8 + 32 + 64;  // for what goes on another day; of nothing secret
+    void save(uint8_t* to) const;
+    void load(const uint8_t* from);
 private:
     void block(const uint8_t* p);
     uint32_t h_[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};

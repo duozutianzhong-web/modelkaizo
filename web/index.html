@@ -180,6 +180,8 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="updating" hidden><h3>更新</h3><p id="updatesay"></p><div class="row" hidden><button type="button" id="updateshow">内容を見て更新する</button></div>
         <h3><label class="switch"><input id="updatecheck" type="checkbox" role="switch" aria-describedby="updatewhy">新しい版を確かめる</label></h3>
         <p id="updatewhy">起動したときと1日に1回、配布元(GitHub)に新しい版があるかを聞きます。会話やこのPCのことは送りません。</p></div>
+      <div id="alone" hidden><h3><label class="switch"><input id="updateauto" type="checkbox" role="switch" aria-describedby="autowhy">自動で更新する</label></h3>
+        <p id="autowhy">新しい版が出たら、押さなくても入れ替えます。返事を書いている間は待ちます。</p></div>
       <details id="news"><summary>更新内容</summary></details>
     </div></div>
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
@@ -423,7 +425,7 @@ function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&changing;if(
   if(s.version!=mine&&!busy&&!opening&&(wished||document.hidden||!$("text").value&&!attached.length)){location.reload();return true}
   changing=/^(loading|waiting)$/.test(u.step);if(!changing)wished=false;
   const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
-  $("updating").hidden=false;$("updatecheck").checked=u.check;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
+  $("updating").hidden=false;$("updatecheck").checked=u.check;$("alone").hidden=!u.check;$("updateauto").checked=u.auto;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
  const now=JSON.stringify([u.step,u.version,u.done,u.why,lost,!!fresh]);if(now==drawn)return changing;drawn=now;
  const put=(...x)=>{const d=el("div");d.append(...x);b.replaceChildren(d);b.hidden=false},row=(...x)=>{const r=el("div","row");r.append(...x);return r},aside=(x,v)=>button(x,()=>{store.set("aside",v);b.hidden=true;$("text").focus()}),go=x=>button(x,()=>{wished=changing=true;update({install:true})},"yes"),seen=store.get("aside"),p=x=>el("p","",x);
  if(lost)put(el("h2","","新しい版に入れ替えています"),p("モデルを読み直すので、少し時間がかかります。画面は自動で開き直します。このままお待ちください。"));
@@ -435,7 +437,7 @@ function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&changing;if(
  else b.hidden=true;
  return changing}
 $("news").ontoggle=async()=>{const d=$("news");if(!d.open||d.children[1])return;let x;try{x=versions(await allchanges())}catch{x=el("p","","つながりません。少し待ってから、もう一度開いてください。")}if(d.children[1])return;d.append(x);if(x.matches("p"))d.addEventListener("toggle",()=>x.remove(),{once:true});x.scrollIntoView({block:"nearest"})};
-$("updateshow").onclick=()=>{store.set("aside","");drawn="";fresh=null;offer.why="";updates();panel(false);$("update").querySelector("button")?.focus()};$("updatecheck").onchange=()=>update({check:$("updatecheck").checked});
+$("updateshow").onclick=()=>{store.set("aside","");drawn="";fresh=null;offer.why="";updates();panel(false);$("update").querySelector("button")?.focus()};$("updatecheck").onchange=()=>update({check:$("updatecheck").checked});$("updateauto").onchange=()=>update({auto:$("updateauto").checked});
 
 // --- What the model is doing
 let since=0,clock=0;const lasts=t=>{const s=Math.floor(t);return s<60?s+"秒":`${Math.floor(s/60)}分${String(s%60).padStart(2,"0")}秒`},say=(id,x)=>{if($(id).textContent!=x)$(id).textContent=x},secs=()=>say("secs",lasts((Date.now()-since)/1000));
