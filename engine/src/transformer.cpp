@@ -7,13 +7,14 @@
 
 namespace mk {
 namespace {
+constexpr int kAll = 1 << 30;  // as a pattern: if there is a window, all layers have it unless the file says otherwise
 // What the metadata does not say.
 struct Kind { const char* name; bool pairs; bool gelu = false; bool scale_embedding = false; int pattern = 0; bool experts_normalised = true, norm_last = false; };
 const Kind kKinds[] = {
     {"llama", true}, {"mistral3", true}, {"qwen2", false}, {"qwen3", false}, {"qwen2moe", false, false, false, 0, false}, {"qwen3moe", false}, {"olmoe", false, false, false, 0, false}, {"olmo2", false, false, false, 4},
     {"granite", true}, {"granitemoe", true}, {"gemma", false, true, true}, {"gemma2", false, true, true, 2}, {"gemma3", false, true, true, 6},
     {"glm4", true}, {"glm4moe", false}, {"phi3", false}, {"smollm3", true}, {"internlm2", true}, {"seed_oss", false}, {"hunyuan-dense", false, false, false, 0, true, true}, {"ernie4_5", true}, {"deepseek2", true, false, false, 0, false}, {"muse-glimmer", true, false, false, 4}, {"gemma4", false, true, true, 6}, {"gpt-oss", false, false, false, 2}, {"flint", false, false, false, 2},
-    {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false},
+    {"qwen3next", false}, {"qwen35", false}, {"qwen35moe", false}, {"qwen2vl", false}, {"qwen3vl", false}, {"qwen3vlmoe", false}, {"lfm2", false, false, false, kAll}, {"lfm2moe", false}, {"lfm3", false, false, false, kAll},
 };
 const Kind& kind_of(const std::string& arch) { for (auto& k : kKinds) if (arch == k.name) return k; throw std::runtime_error("unsupported architecture: " + arch); }
 constexpr uint64_t kMagic = 0x3153544b4dull;  // "MKTS1"
@@ -59,9 +60,11 @@ Transformer::Transformer(const Options& o) : Model(o) {
     if (d.i("ssm.group_count", 0)) net_ = {(int)d.i("ssm.group_count"), (int)d.i("ssm.time_step_rank"), (int)d.i("ssm.state_size"), eps_}, net_.silu = true, net_.grouped = arch == "qwen3next", net_.key_eps = eps_;
     if (net_.dim && (d.i("ssm.conv_kernel") != 4 || net_.dim % 64 || net_.dim > 256 || net_.heads % net_.key_heads)) throw std::runtime_error("unsupported model shape");
     const auto rec = d.ints.find("attention.recurrent_layers"); const int every = (int)d.i("full_attention_interval", 4); int nets = 0;
+    reach_ = (int)d.i("shortconv.l_cache", 1) - 1;
     for (int l = 0; l < layers_; l++) {  // what each layer has to remember, which decides how much room is left for the weights
-        Layer y{}; y.from = l; y.slot = net_.dim && (rec != d.ints.end() ? rec->second.at(l) != 0 : (l + 1) % every != 0) ? nets++ : -1; if (y.slot >= 0) { L_.push_back(y); continue; }
-        y.heads = (int)(qh.size() > 1 ? qh.at(l) : qh[0]); y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]);
+        Layer y{}; y.from = l; y.heads = (int)(qh.size() > 1 ? qh.at(l) : qh[0]); y.kv_heads = latent_ ? 1 : (int)(kvh.size() > 1 ? kvh.at(l) : kvh[0]);
+        if (net_.dim && (rec != d.ints.end() ? rec->second.at(l) != 0 : (l + 1) % every != 0)) y.sort = Layer::Delta, y.slot = nets++; else if (reach_ > 0 && !y.kv_heads) y.sort = Layer::Conv, y.slot = (int)pasts_.size(), pasts_.push_back({dim_, reach_});
+        if (y.sort != Layer::Attention) { y.kv_heads = 0; L_.push_back(y); continue; }
         if (window_ > 0) { if (pat != d.ints.end() && pat->second.size() > 1) y.local = pat->second.at(l) != 0; else { const int p = pat != d.ints.end() ? (int)pat->second[0] : kind.pattern; y.local = l % p < p - 1; } }
         y.key = y.value = latent_ ? latent_ + rot : y.local ? hd_local : hd_;
         y.from = l < remembering ? l : remembering - (y.local ? 2 : 1); if (y.from < 0 || (y.from != l && L_[y.from].local != y.local)) throw std::runtime_error("unsupported sharing of the attention memory");
@@ -91,18 +94,23 @@ Transformer::Transformer(const Options& o) : Model(o) {
             }
             if (!y.moe.router.data || (y.router && !(y.en && y.pen && y.pdn && y.down.data))) throw std::runtime_error("the model lacks an expert router");
             if (!y.moe.gb != !y.moe.ub) throw std::runtime_error("unsupported layer structure"); }
-        if (y.slot >= 0) {
+        if (y.sort == Layer::Conv) {
+            y.into = M("shortconv.in_proj"); y.taps = V("shortconv.conv.weight"); y.o = M("shortconv.out_proj");
+            if (y.into.nr != 3 * dim_ || !y.taps || !y.o.data || !(y.experts || (y.up.data && y.down.data))) throw std::runtime_error("unsupported layer structure");
+            continue;
+        }
+        if (y.sort == Layer::Delta) {
             auto either = [&](const char* a, const char* c) { QMat m = M(a); return m.data ? m : M(c); }; auto& N = y.net;
             N.in = either("attn_qkv_gate", "ssm_in"); N.ga = either("ssm_g_a", "attn_gate"); N.gb = M("ssm_g_b"); N.ba = either("ssm_beta_alpha", "ssm_ba"); N.beta = M("ssm_beta"); N.fa = either("ssm_f_a", "ssm_alpha"); N.fb = M("ssm_f_b"); y.o = either("ssm_out", "attn_output");
             N.w = {planes({b + "ssm_conv1d.weight"}), V("ssm_a"), V("ssm_dt.bias"), V("ssm_norm.weight")};
             if (!y.o.data || !(N.in.data || ((y.qkv.data || (y.q.data && y.k.data && y.v.data)) && N.ga.data)) || !(N.ba.data || (N.beta.data && N.fa.data)) || !N.w.a || !N.w.dt || !N.w.norm || !(y.experts || (y.up.data && y.down.data))) throw std::runtime_error("unsupported layer structure");
             continue;
         }
-        y.paired = y.q.data && !latent_ && y.q.nr == 2 * y.heads * y.key;
-        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && (y.from != l || (y.k.data && (y.v.data || gemma4))))) || !(y.experts || (y.up.data && y.down.data)) || y.heads % y.kv_heads || (y.og.data && y.og.nr != y.heads * y.key) || (own_ && !(y.lgate.data && y.lproj.data && y.lpn))) throw std::runtime_error("unsupported layer structure");
+        y.by_head = y.og.data && y.og.nr == (int)align_up(y.heads, kRows); y.paired = y.q.data && !latent_ && y.q.nr == 2 * y.heads * y.key;
+        if (!y.o.data || !(latent_ ? compressed : y.qkv.data || (y.q.data && (y.from != l || (y.k.data && (y.v.data || gemma4))))) || !(y.experts || (y.up.data && y.down.data)) || y.heads % y.kv_heads || (y.og.data && !y.by_head && y.og.nr != y.heads * y.key) || (own_ && !(y.lgate.data && y.lproj.data && y.lpn))) throw std::runtime_error("unsupported layer structure");
     }
     if (own_) { own_proj_ = ws->mat("per_layer_model_proj.weight"); const float* w = ws->vec("per_layer_proj_norm.weight"); for (int i = 0; i < own_; i++) own_norm_.push_back(w[i] / std::sqrt(2.0f)); if (d.ngram.dim != layers_ * own_ || own_proj_.nr != layers_ * own_) throw std::runtime_error("unsupported embeddings of the layers"); }
-    out_norm_ = ws->vec("output_norm.weight"); head_ = ws->mat("output.weight");
+    out_norm_ = ws->vec(d.vecs.count("output_norm.weight") ? "output_norm.weight" : "token_embd_norm.weight"); head_ = ws->mat("output.weight");
     if (const int ne = (int)d.i("expert_count", 0)) {
         rule_ = {dim_, ne, (int)d.i("expert_used_count"), d.experts.back().part[0].rows}; const int64_t gating = d.i("expert_gating_func", arch == "glm4moe" || (arch == "deepseek2" && vocab == 154880) ? 2 : 1); rule_.sigmoid = gating == 2; rule_.gelu = gelu_;
         rule_.normalize = d.i("expert_weights_norm", arch == "glm4moe" ? 0 : kind.experts_normalised) != 0; if (const double k = d.r("expert_weights_scale", 0)) rule_.scale = (float)k;
@@ -111,13 +119,14 @@ Transformer::Transformer(const Options& o) : Model(o) {
     }
 }
 
-uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (int l = 0; l < layers_; l++) n += L_[l].slot >= 0 ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
+uint64_t Transformer::state_bytes() const { uint64_t n = 0; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
 std::unique_ptr<State> Transformer::new_state(const std::string& kv_path) {
     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
     for (int l = 0; l < layers_; l++) {
-        const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.slot >= 0) s->lin.emplace_back(net_);
+        const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.sort == Layer::Delta) s->lin.emplace_back(net_);
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
+    for (auto [width, reach] : pasts_) s->conv.emplace_back(width, reach);
     if (!kv_path.empty()) s->file.open_rw(kv_path + ".kv");
     return s;
 }
@@ -130,7 +139,8 @@ void Transformer::rotate(float* x, int h, const float* cs) const {
 }
 
 void Transformer::attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
-    if (L_[il].slot >= 0) { linear(s, il, P, x, n, y); return; }
+    if (L_[il].sort == Layer::Delta) { linear(s, il, P, x, n, y); return; }
+    if (L_[il].sort == Layer::Conv) { convolution(s, il, x, n, y); return; }
     if (latent_) { latent_attention(s, il, P, x, n, y); return; }
     const Layer& L = L_[il]; const bool own = L.from == il; const int H = L.heads, G = own ? L.kv_heads : 0, hd = L.key, Q = H * hd, W = G * hd;
     float *q = scratch(S_QX, size_t(n) * Q), *k = scratch(S_KX, size_t(n) * W), *v = scratch(S_VX, size_t(n) * W), *o = scratch(S_O, size_t(n) * Q), *gates = nullptr;
@@ -165,8 +175,22 @@ void Transformer::attention(TransformerState& s, int il, int64_t P, const float*
     } });
     look(s, il, P, q, n, o);
     if (gates) pool.split(n, [&](int a, int e) { for (int i = a * H; i < e * H; i++) K.sigmoid_mul(o + size_t(i) * hd, gates + size_t(i) * 2 * hd + hd, hd); });
-    if (L.og.data) { mm(L.og, x, dim_, n, q, Q); pool.split(n, [&](int a, int e) { K.sigmoid_mul(o + size_t(a) * Q, q + size_t(a) * Q, (e - a) * Q); }); }
+    if (L.by_head) { const int st = L.og.nr; float* g = scratch(S_GATE, size_t(n) * st); mm(L.og, x, dim_, n, g, st); for (int t = 0; t < n; t++) for (int h = 0; h < H; h++) { const float pass = sigmoid(g[size_t(t) * st + h]); float* p = o + (size_t(t) * H + h) * hd; for (int i = 0; i < hd; i++) p[i] *= pass; } }
+    else if (L.og.data) { mm(L.og, x, dim_, n, q, Q); pool.split(n, [&](int a, int e) { K.sigmoid_mul(o + size_t(a) * Q, q + size_t(a) * Q, (e - a) * Q); }); }
     mm(L.o, o, Q, n, y, dim_); if (L.ob) for (int t = 0; t < n; t++) for (int i = 0; i < dim_; i++) y[size_t(t) * dim_ + i] += L.ob[i];
+}
+
+// Every channel is a weighted sum of the latest few tokens, gated on its way in and on its way out.
+void Transformer::convolution(TransformerState& s, int il, const float* x, int n, float* y) {
+    const Layer& L = L_[il]; const int D = dim_, R = reach_ + 1; Recent& past = s.conv[L.slot]; const size_t st = size_t(3) * D;
+    float *f = scratch(S_QKV, n * st), *o = scratch(S_O, size_t(n) * D); mm(L.into, x, D, n, f, st); past.settle(0);
+    pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) { float *in = f + t * st, *v = in + 2 * D; for (int i = 0; i < D; i++) v[i] *= in[i]; } });
+    pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
+        float* to = o + size_t(t) * D; const float* pass = f + t * st + D; std::fill(to, to + D, 0.0f);
+        for (int k = 0; k < R; k++) { const int from = t - reach_ + k; const float *v = from < 0 ? past.before(-from) : f + from * st + 2 * D, *w = L.taps + k; for (int i = 0; i < D; i++) to[i] += v[i] * w[i * R]; }
+        for (int i = 0; i < D; i++) to[i] *= pass[i];
+    } });
+    past.add(f + 2 * D, st, n); mm(L.o, o, D, n, y, D);
 }
 
 void Transformer::linear(TransformerState& s, int il, int64_t P, const float* x, int n, float* y) {
@@ -299,8 +323,9 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
 }
 void Transformer::accept(State& base, int n) {
     auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
-    if (n < 0 || drop < 0 || (drop && net_.dim && (m > kChunk || drop > kUndo))) throw std::runtime_error("cannot step back that far");
+    if (n < 0 || drop < 0 || (drop && !(s.lin.empty() && s.conv.empty()) && (m > kChunk || drop > kUndo))) throw std::runtime_error("cannot step back that far");
     if (m) for (auto& l : s.lin) l.settle(drop, s.len() + n);
+    for (auto& c : s.conv) c.settle(drop);
     s.tokens.insert(s.tokens.end(), s.fresh.begin(), s.fresh.begin() + n); s.fresh.clear(); s.mem_len = std::min(s.len(), capacity_);
 }
 
@@ -330,6 +355,7 @@ void Transformer::save(State& base, const std::string& path) {
     std::vector<int64_t> h{(int64_t)kMagic, (int64_t)ws->file().size(), slots, (int64_t)record_, len, (int64_t)s.meta.size()};
     File f; f.create(path + ".tmp"); Put o{f}; o.raw(h.data(), h.size() * 8); o.raw(s.tokens.data(), s.tokens.size() * 4); o.raw(s.meta.data(), s.meta.size() * 4);
     for (auto& l : s.lin) l.save(o, len);
+    for (auto& c : s.conv) c.save(o);
     o.one(kMagic); f.sync(); f.close(); std::filesystem::rename(fs_path(path + ".tmp"), fs_path(path));
 }
 void Transformer::load(State& base, const std::string& path) {
@@ -338,6 +364,7 @@ void Transformer::load(State& base, const std::string& path) {
     if (h[4] < 0 || h[5] < 0 || f.size() < sizeof h + uint64_t(h[4] + h[5]) * 4) throw std::runtime_error("saved conversation is damaged");
     s.tokens.resize(h[4]); s.meta.resize(h[5]); i.raw(s.tokens.data(), h[4] * 4); i.raw(s.meta.data(), h[5] * 4);
     for (auto& l : s.lin) l.load(i);
+    for (auto& c : s.conv) c.load(i);
     if (i.one<uint64_t>() != kMagic) throw std::runtime_error("saved conversation is damaged");
     s.mem_len = std::min(s.len(), capacity_); s.stored = s.last_saves[0] = s.last_saves[1] = s.len(); records(s, std::max<int64_t>(0, s.len() - capacity_), s.len(), false);
 }

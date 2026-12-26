@@ -132,7 +132,7 @@ void write_pack(const std::vector<std::string>& paths, const std::string& out_pa
             for (uint64_t o = 0; o < t.bytes(); o += b.size()) { size_t n = std::min<uint64_t>(b.size(), t.bytes() - o); g.files[t.file]->read_at(b.data(), n, t.offset + o); out.write_at(b.data(), n, pos + o); }
             pos += t.bytes(); continue;
         }
-        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || name.find("compressor_ape") != std::string::npos;
+        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || name.find("shortconv.conv") != std::string::npos || name.find("compressor_ape") != std::string::npos;
         if (small) { auto v = g.read_f32(t); d.vecs[name] = {pos, v.size()}; out.write_at(v.data(), v.size() * 4, pos); pos += v.size() * 4; continue; }
         add_mat(name, t);
     }

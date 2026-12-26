@@ -9,18 +9,24 @@
 
 namespace mk {
 
-uint64_t DeltaState::bytes(const DeltaRule& r) {
-    return uint64_t(r.dim) * 4 * (2 * r.heads * r.dim + 2 * kGroup * (r.key_heads + r.heads)) + uint64_t(8) * kGroup * r.heads * r.paces() + uint64_t(3 + kUndo) * r.width() * 4;
+void Recent::add(const float* x, size_t step, int n) {
+    settle(0); held = std::min(n, kUndo); const int from = n - held - reach;  // the row that becomes the first one
+    for (int i = 0; i < reach + held; i++) {
+        const float* p = from + i < 0 ? before(-(from + i)) : x + size_t(from + i) * step; float* to = rows.as<float>() + size_t(i) * width;
+        if (p != to) std::memcpy(to, p, size_t(width) * 4);
+    }
 }
-DeltaState::DeltaState(const DeltaRule& r) {
+
+uint64_t DeltaState::bytes(const DeltaRule& r) {
+    return uint64_t(r.dim) * 4 * (2 * r.heads * r.dim + 2 * kGroup * (r.key_heads + r.heads)) + uint64_t(8) * kGroup * r.heads * r.paces() + Recent::bytes(r.width(), 3);
+}
+DeltaState::DeltaState(const DeltaRule& r) : conv(r.width(), 3) {
     const size_t d = r.dim, two = size_t(2) * kGroup * 4;
     for (auto& s : S) { s.reset(r.heads * d * d * 4); touch(s); }
-    k.reset(r.key_heads * two * d); delta.reset(r.heads * two * d); decay.reset(r.heads * two * r.paces()); conv.reset(size_t(3 + kUndo) * r.width() * 4);
+    k.reset(r.key_heads * two * d); delta.reset(r.heads * two * d); decay.reset(r.heads * two * r.paces());
 }
-size_t DeltaState::recent() const { return conv.n / (3 + kUndo) * 3; }
 void DeltaState::settle(int drop, int64_t len) {
-    if (held) std::memmove(conv.p, conv.p + size_t(held - drop) * (recent() / 3), recent());
-    held = 0; if (len < base * kGroup) { base--; cur ^= 1; }
+    conv.settle(drop); if (len < base * kGroup) { base--; cur ^= 1; }
 }
 
 std::vector<float> Transformer::planes(const std::vector<std::string>& names) const {
@@ -34,16 +40,14 @@ void Transformer::delta_net(const DeltaRule& r, const DeltaLayer& L, DeltaState&
     const int d = r.dim, kh = r.key_heads, vh = r.heads, W = r.width(), D = r.paces(), had = int(P % kGroup), all = had + n;  // k, delta and decay rows start at the group's first token
     float *mixd = scratch(S_CONV, size_t(n) * W), *kb = scratch(S_KEY, size_t(all) * kh * d), *qb = scratch(S_QUERY, size_t(n) * kh * d);
     s.settle(0, P);
-    float* hist = s.conv.as<float>(); auto row = [&](int t) -> const float* { return t < 0 ? hist + size_t(3 + t) * W : in.qkv + size_t(t) * in.qkv_step; };
+    auto row = [&](int t) -> const float* { return t < 0 ? s.conv.before(-t) : in.qkv + size_t(t) * in.qkv_step; };
     const int parts = n == 1 ? 8 : 1, cw = (int)align_up(W / parts, 16);  // a single token is split by channels
     pool.split(n * parts, [&](int a, int e) { for (int i = a; i < e; i++) {
         const int t = i / parts, o = (i % parts) * cw; const float *h[4], *w[4]; if (o >= W) continue;
         for (int k = 0; k < 4; k++) { h[k] = row(t - 3 + k) + o; w[k] = L.conv.data() + size_t(k) * W + o; }
         K.conv4_silu(h, w, std::min(cw, W - o), mixd + size_t(t) * W + o);
     } });
-    { const int keep = std::min(n, kUndo);  // the last inputs, enough to step back by up to kUndo tokens
-      for (int i = 0; i < 3 + keep; i++) { const float* p = row(n - keep - 3 + i); if (p != hist + size_t(i) * W) std::memcpy(hist + size_t(i) * W, p, size_t(W) * 4); }
-      s.held = keep; }
+    s.conv.add(in.qkv, in.qkv_step, n);
 
     const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup;
     pool.split(kh, [&](int a, int e) { for (int h = a; h < e; h++) {

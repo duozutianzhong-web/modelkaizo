@@ -1,5 +1,5 @@
-// The common transformer: attention over all earlier tokens (or a sliding window), or a gated delta net, followed by a
-// feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
+// The common transformer: attention over all earlier tokens (or a sliding window), a gated delta net or a short
+// convolution, followed by a feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
 #pragma once
 #include "delta_net.h"
 #include "model.h"
@@ -10,6 +10,7 @@ struct TransformerState : State {
     std::vector<Buffer> k, v;      // by layer: [kv head][ring][length] half floats (compressed attention has no v); the slot of a token is its position modulo the ring
     std::vector<int64_t> ring;
     std::vector<DeltaState> lin;   // of the layers that are delta nets
+    std::vector<Recent> conv;      // of the layers that are short convolutions
     File file; int64_t stored = 0;  // the same on disk, one record per token; tokens before `stored` are there
     int64_t last_saves[2] = {0, 0};
 };
@@ -35,12 +36,13 @@ private:
         const float* sinks;        // for each head: a score that competes with the tokens' but brings nothing
         QMat og;                   // decides from the input how much of the output passes, element by element
         int heads, kv_heads, key, value;  // the last two: length of what is remembered per head
-        int slot;                         // among the delta nets; -1 = attention
+        enum { Attention, Delta, Conv } sort; int slot;  // what comes before the feed-forward part; its place among those of its sort
+        QMat into; const float* taps;     // short convolution: makes two gates and the input from a token; weights, [channel][reach]
         int from;                         // the layer whose keys and values it looks at: itself or an earlier one
         const float *router, *en, *pen, *pdn;  // experts beside a feed-forward part: norms before the choice and the experts, after the experts and the other part
         QMat lgate, lproj; const float* lpn;   // brings in the layer's own embedding of the token
         float scale;                           // of everything, at the end of the layer
-        bool full_norm, local, rotate, experts, paired;  // paired: every query comes with a gate for what it gathers
+        bool full_norm, local, rotate, experts, by_head, paired;  // by_head: og has one gate per head; paired: every query comes with a gate for what it gathers
     };
     enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
@@ -52,6 +54,7 @@ private:
     void rotate(float* x, int half, const float* angles) const;
     void attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     void latent_attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
+    void convolution(TransformerState& s, int il, const float* x, int n, float* y);
     void linear(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     // One layer of a gated delta net: [n][heads * dim] to out, given the products of its input with the layer's matrices.
     void delta_net(const DeltaRule& r, const DeltaLayer& L, DeltaState& s, int64_t P, int n, const DeltaInput& in, float* out);
@@ -66,7 +69,8 @@ private:
     int64_t window_ = 0, capacity_, temper_len_ = 1; uint64_t record_ = 0;
     Rope rope_[2];             // of layers that see everything and of those with a window
     std::vector<float> ones_;  // the weight of norms that have none
-    std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{}; DeltaRule net_{};
+    std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{}; DeltaRule net_{}; int reach_ = 0;  // how many earlier tokens the short convolutions read
+    std::vector<std::pair<int, int>> pasts_;  // width and reach of every short convolution
     std::vector<std::unique_ptr<std::vector<float>>> made_;  // vectors that the file has in another form
     QMat own_proj_; std::vector<float> own_norm_;
 };
