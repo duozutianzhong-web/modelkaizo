@@ -1,4 +1,4 @@
-# For a few runs: where tiny/kill.py spends its time on Windows, and what the lower priority there brings
+# For a few runs: how fast the kernels are that each compiler makes, against a plain loop (test_speed.cpp, which becomes a test)
 name: measure
 on:
   push:
@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
+        copy: [1, 2, 3]  # they may meet different processors
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -31,27 +32,14 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=cl' >> $env:GITHUB_ENV
-      - name: build
+      - name: kernels
         shell: bash
         run: |
-          mkdir probe; cp -r engine web probe/; python .github/measure/probe.py probe/engine
-          cmake -S engine -B now > /dev/null; cmake --build now --target modelkaizo | tail -1; cmake -S probe/engine -B probed > /dev/null; cmake --build probed --target modelkaizo | tail -1
-      - name: phases
-        shell: bash
-        run: |
-          x=$([ "$RUNNER_OS" = Windows ] && echo .exe) || true; python .github/measure/phases.py now/modelkaizo$x probed/modelkaizo$x plain
-      - name: phases without the virus scanner  # only to see its part
-        if: runner.os == 'Windows'
-        run: |
-          Get-MpComputerStatus | Format-List AMRunningMode, RealTimeProtectionEnabled, OnAccessProtectionEnabled; Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath
-          Add-MpPreference -ExclusionPath $env:TEMP, "$env:GITHUB_WORKSPACE"; python .github/measure/phases.py now/modelkaizo.exe probed/modelkaizo.exe unscanned
-      - name: priority
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          python .github/speed/make.py m.gguf; now/modelkaizo.exe pack m.mkp m.gguf | tail -1
-          for v in without=51e0528~1 with=51e0528; do
-            mkdir src-${v%%=*}; git archive ${v#*=} engine web | tar x -C src-${v%%=*}
-            cmake -S src-${v%%=*}/engine -B ${v%%=*} > /dev/null; cmake --build ${v%%=*} --target modelkaizo | tail -1
+          cp .github/measure/test_speed.cpp engine/tests/; echo 'add_executable(test_speed tests/test_speed.cpp)
+          target_link_libraries(test_speed PRIVATE mk)' >> engine/CMakeLists.txt
+          compilers='g++ clang++'; if [ "$RUNNER_OS" = Windows ]; then compilers='cl clang-cl'; wmic cpu get name; else grep -m1 'model name' /proc/cpuinfo; fi
+          for c in $compilers; do
+            f=; [ $c = clang-cl ] && f='-DWIN32 -EHsc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
+            cmake -S engine -B $c -DCMAKE_CXX_COMPILER=$c -DCMAKE_CXX_FLAGS="$f" > /dev/null && cmake --build $c --target test_speed > log.txt || { tail -30 log.txt; exit 1; }
+            for i in 1 2 3; do $c/test_speed | sed "s/^/SPEED $c $i: /"; done
           done
-          python .github/measure/busy.py m.mkp 5 without=without/modelkaizo.exe with=with/modelkaizo.exe
