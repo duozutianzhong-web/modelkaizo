@@ -56,7 +56,7 @@ int run_loader(const std::string& url, const std::string& part, std::string& sai
     std::exception_ptr thrown; const auto stop = [&] { if (!thrown) try { tell(); } catch (...) { thrown = std::current_exception(); } return !!thrown; };
     int code = has_curl() ? run_program(part.empty() ? std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "10", "--max-time", "60", "-A", "modelkaizo", url}
                                                       : std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-A", "modelkaizo", "-C", "-", "-o", part, "-w", "%{http_code}", url}, "", said, stop)
-                          : run_program(part.empty() ? std::vector<std::string>{"wget", "-q", "-O", "-", "--timeout=60", "--tries=2", "-U", "modelkaizo", url} : std::vector<std::string>{"wget", "-q", "-c", "-O", part, "--timeout=60", "--tries=1", "-U", "modelkaizo", url}, "", said, stop);
+                          : run_program(part.empty() ? std::vector<std::string>{"wget", "--no-hsts", "-q", "-O", "-", "--timeout=60", "--tries=2", "-U", "modelkaizo", url} : std::vector<std::string>{"wget", "--no-hsts", "-q", "-c", "-O", part, "--timeout=60", "--tries=1", "-U", "modelkaizo", url}, "", said, stop);
     if (thrown) std::rethrow_exception(thrown);
     if (code == -1) no_loader();
     if (!has_curl()) code = code == 3 ? 23 : code == 5 ? 60 : code == 8 ? 22 : code;
@@ -112,7 +112,7 @@ int run_range(const std::string& url, uint64_t from, uint64_t n, const std::stri
     std::exception_ptr thrown; const auto stop = [&] { if (!thrown) try { tell(); } catch (...) { thrown = std::current_exception(); } return !!thrown; };
     const std::string a = std::to_string(from), many = std::to_string(n), most = std::to_string(std::max<uint64_t>(n, 1 << 16)); std::error_code no; fs::remove(fs_path(way), no);  // most: also for the page that sends us on
     const int code = run_program(has_curl() ? std::vector<std::string>{"curl", "--disable", "-fsSL", "--proto", only_safe(), "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-A", "modelkaizo", "-r", a + "-" + std::to_string(from + n - 1), "--max-filesize", most, "-D", "-", "-o", way, url}
-                                            : std::vector<std::string>{"sh", "-c", "exec 3>&1; wget -nv -S --timeout=60 --tries=1 -U modelkaizo \"$1\" -O - \"$0\" 2>&3 3>&- | head -c \"$2\" > \"$3\"", url, from ? "--start-pos=" + a : "--header=Range: bytes=0-" + std::to_string(n - 1), many, way}, "", said, stop);  // wget takes 0 for the whole file
+                                            : std::vector<std::string>{"sh", "-c", "exec 3>&1; wget --no-hsts -nv -S --timeout=60 --tries=1 -U modelkaizo \"$1\" -O - \"$0\" 2>&3 3>&- | head -c \"$2\" > \"$3\"", url, from ? "--start-pos=" + a : "--header=Range: bytes=0-" + std::to_string(n - 1), many, way}, "", said, stop);  // wget takes 0 for the whole file
     if (thrown) std::rethrow_exception(thrown);
     if (code == -1) no_loader();
     return code;
@@ -243,14 +243,6 @@ std::string convert(const std::vector<std::string>& files, bool ours, const Tell
     return out;
 }
 
-bool takes_large_files(const std::string& folder) {
-    const fs::path t = fs_path(folder) / "size-test"; std::error_code ec, gone; std::ofstream(t).close(); fs::resize_file(t, uint64_t(5) << 30, ec); fs::remove(t, gone); return !ec;
-}
-std::string default_folder() {
-    const fs::path here = fs::current_path(); std::error_code ec; fs::create_directories(here / "models", ec); bool elsewhere = !!ec;  // folders that OneDrive copies are no place for models: it would send them to its servers
-    for (const char* k : {"OneDrive", "OneDriveConsumer", "OneDriveCommercial"}) if (const char* v = std::getenv(k)) { const auto r = here.lexically_relative(v); elsewhere |= !r.empty() && *r.begin() != ".."; }
-    const char *local = std::getenv("LOCALAPPDATA"), *home = std::getenv("HOME"); if (!elsewhere || (!local && !home)) return utf8(here / "models");
-    return utf8((local ? fs::path(local) : fs::path(home) / ".local" / "share") / "modelkaizo" / "models");
-}
+bool takes_large_files(const std::string& folder) { try { File f; f.create_temporary(folder); f.resize(uint64_t(5) << 30); return true; } catch (const std::exception&) { return false; } }
 
 }  // namespace mk

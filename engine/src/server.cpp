@@ -11,6 +11,7 @@
 #include <system_error>
 #include <thread>
 
+#include "places.h"
 #include "platform.h"
 #include "update.h"
 
@@ -153,6 +154,10 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); return say(c);  // in this order: what is not live any more is complete
         }
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
+        if (r.path == "/api/place") {  // where the files are is only told on this PC
+            const bool own = door.is_own(who); bool done = true; if (post) { done = chat.lighten(who, own); if (own) places::clean_data(true); }
+            Json j = chat.taken(who, own, own && !outside); if (!done) j.set("later", true); return say(j);
+        }
         if (get && r.path == "/api/rules") return say(Json::object({{"text", chat.rules(who)}}));
         if (post && r.path == "/api/rules") { chat.set_rules(who, Json::parse(r.body).str("text")); return say(Json::object()); }
         if (post && r.path == "/api/find") return say(chat.search(who, Json::parse(r.body).str("text")));
