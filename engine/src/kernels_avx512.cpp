@@ -80,13 +80,6 @@ static constexpr X2Tables kX2;
 
 #define EACH for (int i = 0; i < M; i++)
 
-// Brings the group after this one into the cache while this one is computed. The hardware does not do it by itself, since a
-// group is read as several short streams.
-struct Fetch {
-    const char *p, *from; size_t stride; int steps;
-    Fetch(const uint8_t* g, const GroupLayout& L, int n, size_t skip = 0) : p((const char*)g + L.stride + skip), from(p), stride(L.stride - skip), steps(n) {}
-    void to(int i) { for (const char* e = from + stride * (i + 1) / steps; p < e; p += 64) _mm_prefetch(p, _MM_HINT_T0); }
-};
 // Weights are made unsigned by adding a constant, which the sums of the inputs put right.
 static inline I start(const QInput& x, int b, int shift) { return _mm512_set1_epi32(-shift * (x.sum16[2 * b] + x.sum16[2 * b + 1])); }  // for 32 inputs
 template <int M, Fmt F> static void book3(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
@@ -458,7 +451,7 @@ static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n
         for (int gi = g0; gi < g1; gi++) {
             const uint8_t* g = m.data + L.stride * gi; __m512 acc[kMost], sa[kMost], sm[kMost]; Panel P; Fetch f(g, L, m.nc / kSuper); for (int i = 0; i < k; i++) acc[i] = _mm512_setzero_ps();
             for (int s = 0; s < m.nc / kSuper; s++) {
-                if (gi + 1 < std::max(g1, m.next)) f.to(s);
+                f.to(s);
                 unpack(m, L, g, s, P);
                 if (plain) { apply_all<8, false>(P, tile, k, s, acc, sm); continue; }
                 for (int i = 0; i < k; i++) sa[i] = sm[i] = _mm512_setzero_ps();

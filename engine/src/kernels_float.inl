@@ -1,7 +1,26 @@
-// Float kernels shared by every instruction set. Lengths are multiples of the vector width unless map1 is used.
+// Float kernels and the prefetcher, shared by every instruction set. Lengths are multiples of the vector width unless map1 is used.
 #include <algorithm>
 
 namespace mk { namespace MK_NS {
+
+// Brings what comes next into the cache. The hardware does not do it by itself, since a group is read as several short streams.
+// Short groups: the group after this one. Long ones: codes and extra bits 3 KB ahead of their use, on into the next group, and the
+// short rest of that; so the first group of a range does not come unannounced and little is fetched in vain after the last.
+struct Fetch {
+    const char *g, *rest, *from; size_t stride, codes, code, more, per; int steps, lead = 0;
+    Fetch(const uint8_t* at, const GroupLayout& L, int n, size_t skip = 0) : g((const char*)at + skip), rest(g + L.stride), stride(L.stride), codes((L.extra ? skip ? L.scales : L.extra : L.stride) - skip), code(codes / n), more(skip ? 0 : (L.scales - L.extra) / n), per((L.stride - skip) / n + 1), steps(n) {
+        if (L.stride > 8192) { lead = std::min(n, int(3072 / code)); const size_t used = codes + more * n; rest += used; per = (L.stride - skip - used + n - 1) / n; }
+        from = rest;
+    }
+    void to(int i) {
+        if (lead) {
+            const bool on = i + lead >= steps; const char* p = on ? g + stride : g; const size_t x = on ? i + lead - steps : i + lead;
+            for (size_t k = 0; k < code; k += 64) MK_PREFETCH(p + x * code + k);
+            for (size_t k = 0; k < more; k += 64) MK_PREFETCH(p + codes + (x + 1) * more - 1 - k);
+        }
+        for (const char* e = from + per * (i + 1); rest < e; rest += 64) MK_PREFETCH(rest);
+    }
+};
 
 static float sum_sq(const float* x, int n) {
     V a = V::set(0), b = a; int i = 0;

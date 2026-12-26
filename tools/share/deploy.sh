@@ -13,13 +13,13 @@ known=$(cf "$api/accounts/$account/workers/scripts" | ok "'$name' in [x['id'] fo
 [ "${1:-}" != new-key ] || { rm -f "$keys/access"; make_key access; }
 make_key agent; [ "$known" = True ] || make_key access  # from another machine, the key that opens the page stays as it is
 meta=$(mktemp); trap 'rm -f "$meta"' EXIT
-python3 - "$keys" "$known" > "$meta" <<'P'
+python3 - "$keys" "$known" "$(sha256sum < "$here/worker.js" | cut -c1-16)" > "$meta" <<'P'
 import json, os, sys
 def secret(name, k):
     f = f"{sys.argv[1]}/{k}"
     return {"type": "secret_text", "name": name, "text": open(f).read().strip()} if os.path.exists(f) else {"type": "inherit", "name": name}
 m = {"main_module": "worker.js", "compatibility_date": "2026-12-01", "bindings": [{"type": "durable_object_namespace", "name": "RELAY", "class_name": "Relay"},
-     secret("ACCESS_KEY", "access"), secret("AGENT_KEY", "agent")], "observability": {"enabled": False}, "logpush": False}  # logs would hold addresses with ?key=
+     secret("ACCESS_KEY", "access"), secret("AGENT_KEY", "agent"), {"type": "plain_text", "name": "BUILD", "text": sys.argv[3]}], "observability": {"enabled": False}, "logpush": False}  # logs would hold addresses with ?key=
 if sys.argv[2] != "True": m["migrations"] = {"new_tag": "v1", "new_sqlite_classes": ["Relay"]}
 print(json.dumps(m))
 P
