@@ -43,11 +43,18 @@ void Buffer::reset(size_t bytes) {
     if (bytes) p = static_cast<uint8_t*>(big_alloc(bytes));
 }
 
+std::string for_guests(const std::exception& e) {
+    if (const auto* f = dynamic_cast<const FileError*>(&e)) return f->told;
+    if (const auto* f = dynamic_cast<const std::filesystem::filesystem_error*>(&e)) return f->code() == std::errc::no_space_on_device ? kDiskFull : FileError("").told;
+    return e.what();
+}
 [[noreturn]] static void fail(const char* what, const std::string& path) {
 #ifdef _WIN32
-    throw std::runtime_error(std::string(what) + ": " + path + " (error " + std::to_string(GetLastError()) + ")");
+    const DWORD e = GetLastError(); if (e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL || e == ERROR_DISK_QUOTA_EXCEEDED) throw std::runtime_error(kDiskFull);
+    throw FileError(std::string(what) + ": " + path + " (error " + std::to_string(e) + ")");
 #else
-    throw std::runtime_error(std::string(what) + ": " + path + ": " + std::strerror(errno));
+    const int e = errno; if (e == ENOSPC || e == EDQUOT) throw std::runtime_error(kDiskFull);
+    throw FileError(std::string(what) + ": " + path + ": " + std::strerror(e));
 #endif
 }
 
@@ -65,7 +72,8 @@ static std::string narrow(const std::wstring& w) {
 }
 // Always overlapped: on any other handle, reads and writes wait for each other, whichever threads they come from.
 static void* open_win(const std::string& p, DWORD access, DWORD disp, bool direct) {
-    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
+    // Another thread may remove a file while this one reads it, as elsewhere: what somebody has taken back must not stay for that.
+    HANDLE h = CreateFileW(widen(p).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, disp, FILE_FLAG_OVERLAPPED | (direct ? FILE_FLAG_NO_BUFFERING : 0), nullptr);
     return h == INVALID_HANDLE_VALUE ? nullptr : h;
 }
 void File::open(const std::string& path, bool direct) {
@@ -112,7 +120,7 @@ size_t File::load(void* dst, size_t n, uint64_t off) const {
     }
 }
 void File::read_at(void* dst, size_t n, uint64_t off) const {
-    const auto end = [&] { throw std::runtime_error("unexpected end of file: " + path_); };
+    const auto end = [&] { throw FileError("unexpected end of file: " + path_); };
     if (direct_ && (off | n | reinterpret_cast<uintptr_t>(dst)) % kPage) {  // by way of whole pages
         const uint64_t a = off / kPage * kPage; const size_t want = size_t(off - a) + n; Buffer b(align_up(want, kPage));
         if (load(b.p, b.n, a) < want) end();
@@ -206,7 +214,7 @@ void File::read_at(void* dst, size_t n, uint64_t off) const {
         ssize_t got = ::pread(fd_, d, n, (off_t)off);
         if (got < 0 && errno == EINTR) continue;
         if (got < 0) fail("read", path_);
-        if (got == 0) { if (direct_) return; throw std::runtime_error("unexpected end of file: " + path_); }
+        if (got == 0) { if (direct_) return; throw FileError("unexpected end of file: " + path_); }
         // An aligned direct read may legitimately run past the last byte of the file.
         if (direct_ && got % (ssize_t)kPage) return;
         d += got; off += got; n -= got;

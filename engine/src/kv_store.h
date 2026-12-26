@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "async_read.h"
+#include "sealed.h"
 
 namespace mk {
 
@@ -18,8 +19,8 @@ public:
     static constexpr int kBlock = 4096, kExtent = 64, kOlderExtent = 1024;  // blocks of one layer that lie next to each other in the files; files of the older form keep theirs
     struct Stats { uint64_t hits = 0, misses = 0, reads = 0; double wait_s = 0; };
 
-    // `path` is a prefix for the files. Empty: nothing is written and ram_blocks must cover layers * slots.
-    KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, int io_threads);
+    // `path` is a prefix for the files, which only v opens. Empty: nothing is written and ram_blocks must cover layers * slots.
+    KvStore(int layers, int slots, size_t ram_blocks, const std::string& path, const Vault& v, int io_threads);
 
     int8_t* create(int layer, int slot);  // a new block, held in RAM until finish() or discard()
     int8_t* reopen(int layer, int slot);  // an existing block, to continue filling it
@@ -42,7 +43,8 @@ public:
     void put_records(int layer, int slot, const BlockRecord* r, int n);
     void get_record(int layer, int slot, BlockRecord& r) const;
     // All layers at once, in the order of the file, by place: r[(which * layers + layer) * extent() + place % extent()]. What was never written is zero.
-    void get_extents(int from, int n, BlockRecord* r) const;
+    void get_extents(int from, int n, BlockRecord* r) const;  // as they are on disk
+    void open_extent(int from, int x, BlockRecord* r) const;  // then decrypts the x-th of them, on any thread
     void sync();
     // A slot that gets new contents moves to another place in the files, the one given up longest ago. So the old block stays there
     // for a while, and with it what was saved earlier can still be used. Slots move when the conversation has `len` tokens; returns
@@ -79,7 +81,7 @@ private:
     std::vector<Spare> spare_;            // places without a slot, given up longest ago first
     size_t hand_ = 0, high_ = 0;  // high_: entries that have been in use
     std::function<void(const uint8_t*, bool)> claim_;
-    File file_, read_, rec_;
+    File file_, read_, rec_; Units kv_units_, rec_units_;
     Buffer staging_;  // for runs of neighbouring blocks
     struct Run { int from, n; uint8_t* at; };
     std::vector<int> miss_; std::vector<Run> runs_; std::deque<std::atomic<int>> done_; size_t asked_ = 0, early_ = 0; bool open_ = false;  // reads under way; the first early_ were only expected

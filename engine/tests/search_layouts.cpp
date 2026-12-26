@@ -29,14 +29,14 @@ int main(int argc, char** argv) {
     f[1].apart = 1; f[1].list_at = ChatFormat::AFTER; SearchNeed need(m, f[0]); need.learn(folder + "/search.json", folder + "/learn");
     const auto read = [&](State& s, ChatWriter& w) { w.flush(); for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)m.opt.max_batch); m.forward(s, &w.tokens[i], k, lg.data(), 0); m.accept(s, k); i += k; } w.tokens.clear(); };
     const auto file = [&](int l) { return folder + (l ? "/two" : "/one"); };
-    for (int l = 0; l < 2; l++) if (!std::filesystem::exists(fs_path(file(l) + ".state"))) {
-        ChatWriter w(m.tok, f[l].cut); w.add(f[l].open(0, std::string(ChatEngine::kUse) + "\n\nToday is Saturday, 2026-12-26.", ChatEngine::kFunctions), !f[l].apart); auto s = m.new_state(file(l)); read(*s, w); m.save(*s, file(l) + ".state");
+    for (int l = 0; l < 2; l++) if (!std::filesystem::exists(fs_path(file(l) + ".state", Vault()))) {
+        ChatWriter w(m.tok, f[l].cut); w.add(f[l].open(0, std::string(ChatEngine::kUse) + "\n\nToday is Saturday, 2026-12-26.", ChatEngine::kFunctions), !f[l].apart); auto s = m.new_state(file(l), Vault()); read(*s, w); m.save(*s, file(l) + ".state", Vault());
     }
     double low[2] = {1e9, 1e9}, high[2] = {-1e9, -1e9}; int missed[2] = {}, needless[2] = {};
     for (size_t i = first; i < end; i++) {
         const auto& q = kQuestions[i]; std::printf("%d", q.need);
         for (int l = 0; l < 2; l++) {
-            auto s = m.new_state(file(l)); m.load(*s, file(l) + ".state"); ChatWriter w(m.tok, f[l].cut); w.add(f[l].question(q.text, false, true)); w.add(f[l].answer(false)); read(*s, w); const double x = need.score(need.ask(*s, {}));
+            auto s = m.new_state(file(l), Vault()); m.load(*s, file(l) + ".state", Vault()); ChatWriter w(m.tok, f[l].cut); w.add(f[l].question(q.text, false, true)); w.add(f[l].answer(false)); read(*s, w); const double x = need.score(need.ask(*s, {}));
             std::printf(" %7.2f", x); if (q.need) { low[l] = std::min(low[l], x); missed[l] += x <= 0; } else { high[l] = std::max(high[l], x); needless[l] += x > 0; }
         }
         std::printf("  %s\n", q.text); std::fflush(stdout);
