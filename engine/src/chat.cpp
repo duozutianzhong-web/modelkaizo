@@ -965,7 +965,9 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         std::string about = (several ? "" : question.substr(0, 1500) + "\n") + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;  // the question names the others too
         // A page that was found before keeps its number.
         for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
-        const bool any = !got[i].found.empty(); std::string s = condense(m_.tok, got[i].found, about, most, number + 1, shown); if (s.empty() && !any) join(nothing, of);
+        const bool any = !got[i].found.empty(); // A page that was asked for by itself is read further, most of all if everything on it is wanted: up to half a minute.
+        const int room = pages[i].empty() ? most : std::max(most, std::min(share, (int)std::clamp(reading_ * (wants_all(question + "\n" + c[i].goal) ? 30 : 18), 1000.0, 3000.0)));
+        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, shown); if (s.empty() && !any) join(nothing, of);
         if (several) s = under_one(std::move(s), of);
         r += (!s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.") + end;
         for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }
