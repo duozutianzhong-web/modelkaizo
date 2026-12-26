@@ -44,9 +44,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         code, text = run('selftest', pack, '--ids', ids, '--dir', d, '--ram', '1'); bad += code != 0; print(f'{arch:12} selftest {"ok" if code == 0 else "FAILED"}' + ('' if code == 0 else f' (exit {code})\n{text}'), flush=True)
         if arch == 'glm5-next':
             whole = open(pack, 'rb').read(); make = lambda part: (f := os.path.join(d, part + '.gguf'), subprocess.run([sys.executable, os.path.join(here, 'make_tiny.py'), arch, f, part], check=True))[0]
-            main, ahead = make('main'), make('ahead')
+            main, ahead, odd = make('main'), make('ahead'), make('no-tail')
             for name, files in (('main+ahead', (main, ahead)), ('ahead+main', (ahead, main))):
                 code, text = run('pack', os.path.join(d, 'two.mkp'), *files); ok = code == 0 and open(os.path.join(d, 'two.mkp'), 'rb').read() == whole; bad += not ok; print(f'{arch:12} {name} {"ok" if ok else "FAILED: not the same model"}', flush=True)
+            code, text = run('pack', os.path.join(d, 'odd.mkp'), odd); ok = code == 1 and 'latest tokens' in text; bad += not ok; print(f'{arch:12} refusal  {"ok" if ok else "FAILED"}', flush=True)
         if arch in ('glm5-next', 'llama'):
             try: chat(pack, os.path.join(d, 'chats-' + arch)); print(f'{arch:12} chat     ok', flush=True)
             except Exception as e: bad += 1; print(f'{arch:12} chat     FAILED: {e!r}', flush=True)
