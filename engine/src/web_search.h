@@ -20,9 +20,12 @@ public:
     explicit WebSearch(std::string url = kService, std::string key = "") : url_(std::move(url)), key_(std::move(key)) {}
     bool on() const { return !url_.empty(); }
     using Cancel = std::function<bool()>;
+    // When the service asks for at most kPatience seconds, `wait` is to let them pass and the same is asked once more, unless it returns false.
+    using Wait = std::function<bool(double seconds)>;
+    static constexpr double kPatience = 65;
     // Best results first. Both throw with a message for the user.
-    std::vector<WebSource> search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel) const;
-    std::vector<WebSource> open(const std::string& url, const std::string& goal, const Cancel& cancel) const;
+    std::vector<WebSource> search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel, const Wait& wait = {}) const;
+    std::vector<WebSource> open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait = {}) const;
 
     // Turns the service's answer into results; for tests.
     static std::vector<WebSource> parse(const std::string& answer);
@@ -30,7 +33,7 @@ public:
     static double retry_after(const std::string& header, int64_t now);
 
 private:
-    std::vector<WebSource> call(const std::string& body, const Cancel& cancel) const;
+    std::vector<WebSource> call(const std::string& body, const Cancel& cancel, const Wait& wait) const;
     std::string url_, key_;
     std::shared_ptr<std::atomic<double>> closed_ = std::make_shared<std::atomic<double>>(0);  // the service has asked not to be asked before then
 };

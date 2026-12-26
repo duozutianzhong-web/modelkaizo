@@ -395,7 +395,7 @@ void ChatEngine::work() {
     for (;;) {
         more_.wait(l, [&] { return !waiting_.empty() || wished() || (unasked_ && open_id_ != early_.id) || wanted(); });
         if (waiting_.empty()) { if (wished()) look_ahead(l); else if (unasked_ && open_id_ != early_.id) close(); else read_ahead(l); continue; }
-        now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = false; if (open_id_ != now_->id) { close(); early_.done = 0; }
+        now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = false; if (open_id_ != now_->id) { close(); early_.done = 0; }
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", e.what()}}); }
         l.lock(); if (a.gone) { close(); try { discard(a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
@@ -713,7 +713,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     }
     if (std::string l; !insists && std::all_of(c.begin(), c.end(), [&](const Call& x) { l += x.goal + "\n"; for (auto& q : x.queries) l += q + "\n"; return x.name == "web_search"; }))
         if (const auto out = left_out(question, l); !out.empty()) { std::string s; for (auto& x : out) s += (s.empty() ? "" : ", ") + x; return once_more(kLeftOut + s + ". ", question); }
-    struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
+    struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); int number = 0; const bool patient = !waited_; std::atomic<int> told{-1}; std::vector<std::jthread> threads;  // last: whatever happens, they end before what they use
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, number_of(x)); });
     for (size_t i = 0; i < c.size(); i++) {
@@ -728,7 +728,18 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             if (pages[i].empty()) { got[i].error = "this page was neither found by a search nor named by the user"; continue; }
             emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"page", pages[i]}}));
         } else { got[i].error = "there is no function of this name"; continue; }
-        threads.emplace_back([&, i] { try { const auto gone = [this] { return stop_.load(); }; got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone) : web_.open(pages[i], c[i].goal, gone); } catch (const std::exception& e) { got[i].error = e.what(); } });
+        threads.emplace_back([&, i] { try {
+            const auto gone = [this] { return stop_.load(); };
+            // The service has too much to do: the page counts the seconds, and the user can have the answer without it. Once in an answer.
+            const auto wait = [&](double left) {
+                for (const double end = now_s() + left; patient && !stop_ && !hurry_; std::this_thread::sleep_for(std::chrono::milliseconds(100))) {
+                    waited_ = true; const int s = std::max(0, (int)std::ceil(end - now_s())); if (told.exchange(s) != s) emit(Json::object({{"type", "search_waits"}, {"seconds", s}}));
+                    if (!s) return true;
+                }
+                return false;
+            };
+            got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait);
+        } catch (const std::exception& e) { if (!stop_) got[i].error = e.what(); } });
     }
     doing_.now(Activity::SEARCHING); threads.clear();
     // At first what is read in about seven seconds: it nearly always holds the answer. If the model searches again, the passages left out

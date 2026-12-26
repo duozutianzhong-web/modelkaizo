@@ -127,7 +127,7 @@ private:
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
     std::deque<std::shared_ptr<Answer>> waiting_;
     bool preparing_ = true, storing_ = false;
-    std::atomic<bool> stop_{false}, hurry_{false};
+    std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
     struct Wish { std::string file; double at; bool failed = false; };
     std::vector<Wish> wishes_;          // attached pictures to look at, with the last time somebody asked; this and the next ones are guarded by queue_
     std::string looking_, looking_in_;  // the one it is looking at, and the conversation whose waiting question has it

@@ -22,11 +22,11 @@ class Service(http.server.BaseHTTPRequestHandler):
         if mood == 'refuses': result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
         if 'urls' in a: result = {'structuredContent': {'results': [{'url': a['urls'][0], 'title': 'Shop', 'excerpts': ['The price is 500 yen.']}]}}
         body = json.dumps({'jsonrpc': '2.0', 'id': q['id'], 'result': result})
-        if mood == 'limit': code = 429
+        if mood in ('limit', 'limit long') or mood == 'limit once' and not again: code = 429
         if mood == 'broken' or mood == 'broken once' and not again: code = 503
         if mood == 'noise': body = '<html>busy</html>'
         if mood == 'stream': body = 'event: message\ndata: {"jsonrpc":"2.0","method":"progress"}\n\nevent: message\ndata: ' + body + '\n\n'
-        body = body.encode(); s.send_response(code); s.send_header('Content-Type', 'application/json'); code == 429 and s.send_header('Retry-After', '8'); s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
+        body = body.encode(); s.send_response(code); s.send_header('Content-Type', 'application/json'); code == 429 and s.send_header('Retry-After', '300' if mood == 'limit long' else '3'); s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     key, cert, secret = (os.path.join(d, x) for x in ('key', 'cert', 'secret')); subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', cert, '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True); open(secret, 'w').write('s3cret "key\\ \n')
@@ -44,7 +44,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         c = ask(s, effort='high'); check(len(c.all('sources')) == 1 and c.text == ANSWER, 'the same when it may think', c.events[:3])
         b = ask(s, how='text'); check(len(b.all('sources')) == 1, 'an answer in the other form', b.events[:4]); b = ask(s, how='stream'); check(len(b.all('sources')) == 1, 'an answer as a stream', b.events[:4])
         b = ask(s, how='empty'); check(not b.all('sources') and not b.all('search_failed') and 'Nothing was found.' in s.get('/api/chats/' + b.id)['messages'][-1]['steps'][0]['result'] and b.text == UNREAD, 'nothing found', b.events[:4])
-        failure('too many requests', ask(s, how='limit'), '上限', '約1分'); n = len(asked); failure('until the time it gave is over', ask(s), '上限'); check(len(asked) == n, 'it is not asked again'); time.sleep(8); failure('a service that is out of order, asked twice', ask(s, how='broken'), '503'); check(len(asked) == n + 2, 'not more often'); b = ask(s, how='broken once'); check(len(b.all('sources')) == 1 and not b.all('search_failed'), 'a service that is out of order for a moment', b.events[:5]); failure('an answer that is no answer', ask(s, how='noise'), '読めません'); failure('a refusal', ask(s, how='refuses'), 'not today')
+        n = len(asked); waits = lambda a: [x['seconds'] for x in a.all('search_waits')]; b = ask(s, how='limit once'); check(len(b.all('sources')) == 1 and not b.all('search_failed') and waits(b) == [3, 2, 1, 0] and len(asked) == n + 2 and asked[-1][0] == asked[-2][0], 'a service with too much to do is asked the same once more after the time it gave', b.events[:9])
+        n = len(asked); failure('too many requests, twice', ask(s, how='limit'), '上限', '約1分'); check(len(asked) == n + 2, 'not a third time'); b = ask(s); check(len(b.all('sources')) == 1 and waits(b)[-1:] == [0] and len(asked) == n + 3, 'the next question waits before it asks', b.events[:9])
+        def meanwhile(do): global mood; mood = 'limit'; n = len(asked); e = []; [(e.append(x), x['type'] == 'search_waits' and x['seconds'] == 3 and do(x)) for x in s.events(text='東京の人口は現在何人？', search=True)]; return Answer(e), len(asked) - n
+        b, n = meanwhile(lambda _: s.ask('POST', '/api/answer-now', {'chat': s.get('/api/status')['answering']})); failure('nobody has to wait', b, '上限'); check(n == 1 and 0 not in waits(b), 'then it is not asked again', b.events); time.sleep(3)
+        b, n = meanwhile(lambda _: s.stop()); check(b.done['stopped'] and n == 1 and 0 not in waits(b) and not b.all('search_failed'), 'the wait can be stopped', b.events); time.sleep(3); n = len(asked)
+        failure('a service that is out of order, asked twice', ask(s, how='broken'), '503'); check(len(asked) == n + 2, 'not more often'); b = ask(s, how='broken once'); check(len(b.all('sources')) == 1 and not b.all('search_failed'), 'a service that is out of order for a moment', b.events[:5]); failure('an answer that is no answer', ask(s, how='noise'), '読めません'); failure('a refusal', ask(s, how='refuses'), 'not today')
         n = len(asked); b = ask(s, PAGE + ' の価格は現在いくら？'); check(len(asked) == n + 1 and asked[-1][0]['params'] == {'name': 'web_fetch', 'arguments': {'urls': [PAGE], 'objective': 'the price'}} and b.all('sources')[0]['sources'][0]['url'] == PAGE, 'a page the user named is opened', b.events[:4])
         n = len(asked); failure('a page nobody named is not', ask(s, 'https://other.example/ の価格は現在いくら？'), 'neither found'); check(len(asked) == n, 'and nothing is sent')
         mood = 'slow'; e = s.events(text='東京の人口は現在何人？', search=True); next(x for x in e if x['type'] == 'search'); time.sleep(0.3); t = time.time(); s.stop(); last = list(e)[-1]; check(last['type'] == 'done' and last['stopped'] and time.time() - t < 5, 'a search can be stopped', last); check(ask(s).text == ANSWER, 'and the next one works')
@@ -55,6 +60,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             e = list(s.listen('/api/send', {'chat': id, 'new': True, 'text': '東京の人口は現在何人？', 'files': f, 'options': {'temperature': 0, 'search': now}})); return open(os.path.join(d, 'a', id, 'tokens'), 'rb').read(), len([x for x in e if x['type'] == 'sources']), e[-1]['read_tokens']
         mood = ''; one, two, three, four = asked_of('1-1'), asked_of('1-2', True), asked_of('1-3', now=False), asked_of('1-4', True, False); check(one[0] == two[0] and one[1] == two[1] == 1 and two[2] < one[2] - 100 and three[0] == four[0] and three[2] == four[2], 'a file that is read before the question changes nothing, nor does search switched off since', [x[1:] for x in (one, two, three, four)])
         s.end(); s.start(); check([x['n'] for x in ask(s, id=a.id, how='new again').all('sources')[0]['sources']] == [5, 6], 'counting goes on after starting again')
+    with Server(program, pack, os.path.join(d, 'f'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        a = ask(s, how='limit long'); n = len(asked); failure('a long time is not waited for', a, '上限', '約5分'); check(not a.all('search_waits'), 'nor announced'); failure('until it is over', ask(s), '上限'); check(len(asked) == n, 'it is not asked again')
     n = len(asked)
     with Server(program, pack, os.path.join(d, 'b'), '--search', at, env=direct) as s: failure('a certificate nobody vouches for is refused', ask(s), '60')
     with Server(program, pack, os.path.join(d, 'b'), '--search', at.replace('https', 'http'), env=direct) as s: failure('nothing goes out without encryption', ask(s), 'curl')

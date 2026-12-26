@@ -60,8 +60,13 @@ static std::string refused(double seconds, bool key) {
     return "検索サービスに断られました(使える量の上限)。あと約" + (m < 120 ? std::to_string(m) + "分" : std::to_string((m + 59) / 60) + "時間") + "は検索できません" + (key ? "" : "。--search-key-file で鍵を指定すると、上限が上がります");
 }
 
-std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel) const {
-    if (const double left = *closed_ - now_s(); left > 0) throw std::runtime_error(refused(left, !key_.empty()));
+std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel, const Wait& wait) const {
+    bool waited = false;
+    const auto opens = [&] {
+        for (double left; (left = *closed_ - now_s()) > 0; waited = true)
+            if (waited || left > kPatience || !wait || !wait(left)) throw std::runtime_error(refused(left, !key_.empty()));
+    };
+    opens();
     // Everything goes through standard input, where other programs cannot see it.
     std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
@@ -74,24 +79,24 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
         if (cancel && cancel()) return {};
         if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
         const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); after = p == std::string::npos || p + 5 > out.size() ? "" : out.substr(p + 5); if (p != std::string::npos) out.resize(p);
+        if (!code && status == 429) { *closed_ = now_s() + retry_after(after, (int64_t)std::time(nullptr)); opens(); continue; }
         if (again || (!code && status < 500) || now_s() - start > 10) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
-    if (status == 429) { const double wait = retry_after(after, (int64_t)std::time(nullptr)); *closed_ = now_s() + wait; throw std::runtime_error(refused(wait, !key_.empty())); }
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
 }
 static std::string request(const char* tool, Json arguments) {
     return Json::object({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"}, {"params", Json::object({{"name", tool}, {"arguments", std::move(arguments)}})}}).dump();
 }
-std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel) const {
+std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel, const Wait& wait) const {
     Json q = Json::array(); for (auto& s : queries) if (!s.empty() && q.a.size() < 5) q.a.push_back(s); if (q.a.empty()) q.a.push_back(goal);
-    return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel);
+    return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel, wait);
 }
-std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel) const {
+std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait) const {
     Json u = Json::array(); u.a.push_back(url); Json a = Json::object({{"urls", u}}); if (!goal.empty()) a.set("objective", cut(goal, 200));
-    return call(request("web_fetch", std::move(a)), cancel);
+    return call(request("web_fetch", std::move(a)), cancel, wait);
 }
 
 // [12] and [3, 5] are notes and literature in a page, but would be sources here: they become (12) and (3, 5), except in code.
