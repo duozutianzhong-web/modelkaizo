@@ -7,12 +7,25 @@ on:
 permissions:
   contents: read
 jobs:
+  linux:  # the program for Linux, which also runs inside WSL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S engine -B linux -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static && cmake --build linux --parallel 4 --target modelkaizo pool
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            linux/modelkaizo
+            linux/pool
   speed:
+    needs: linux
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
-        copy: [1, 2, 3]
+        copy: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -26,5 +39,9 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: linux
       - shell: bash
-        run: .github/speed/all.sh
+        run: chmod +x linux/*; .github/speed/all.sh
