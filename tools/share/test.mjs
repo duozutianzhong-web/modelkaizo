@@ -39,7 +39,7 @@ let seen = [], living = 0; const hall = http.createServer(async (q, a) => {
   if (q.url == "/api/chats/slow") { await wait(1500); return say("application/json", '"slow"'); }
   if (q.url == "/api/chats/large") return say("text/plain", "漢字😀".repeat(1e6));
   if (q.url == "/api/chats/a/live") { living++; a.on("close", () => living--); a.writeHead(200, { "content-type": "text/event-stream" }); for (let i = 0; !a.destroyed; i++) { a.write(`data: ${i}\n\n`); await wait(20); } return; }
-  if (q.url == "/api/files") return say("application/json", JSON.stringify({ size: body.length, whole: JSON.parse(body).text == "漢字😀\n".repeat(3e5) }));
+  if (q.url == "/api/files") return say("application/json", JSON.stringify({ size: body.length, whole: JSON.parse(body).text == "漢字😀\n".repeat(6e5) }));
   if (q.url == "/api/send") { const { n, cut } = JSON.parse(body); a.writeHead(200, { "content-type": "text/event-stream" }); for (let i = 0; i < n && !a.destroyed; i++) { a.write(`data: 返事${i}\n\n`); await wait(5); } return cut ? a.destroy() : a.end(); }
   say("application/json", "{}");
 });
@@ -84,14 +84,14 @@ test("only what the page needs reaches the PC", async () => {
   assert.equal((await fetch(site + "/_agent/next", { method: "POST", body: "{}" })).status, 403);
   for (const path of ["/secret", "/api/chats/a/b", "/api/chats/%2e%2e%2fx", "/api/chats/a/files/", "/api/chats/a/files/../../b/files", "/api/chats//files/1", "/api/chats/a/files/.rules", "/api/files/1", "/documents.jsx", "/api/send"]) assert.equal((await ask(path)).status, 404);
   for (const path of ["/api/chats", "/api/chats/a/live", "/api/files/1", "/api/status"]) assert.equal((await post(path, {})).status, 404); assert.equal((await ask("/api/send", { method: "PUT", body: "x" })).status, 404); assert.deepEqual(seen, []);
-  assert.equal((await post("/api/send", { n: 0, x: "x".repeat(4e6) })).status, 413);
+  assert.equal((await post("/api/send", { n: 0, x: "x".repeat(8e6) })).status, 413);
   const chunks = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1e6)); } }); assert.equal((await ask("/api/send", { method: "POST", body: chunks, duplex: "half" })).status, 413); assert.deepEqual(seen, []);
 });
 test("everything that the page needs reaches the PC", async () => {
   const paths = ["GET /", "GET /index.html", "GET /monitor", "GET /documents.js", "GET /api/status", "GET /api/load", "GET /api/load/12", "GET /api/rules", "GET /api/chats", "GET /api/chats/1-a", "GET /api/chats/1-a/files/17-2",
     "DELETE /api/chats/1-a", "DELETE /api/files/17-2", "POST /api/stop", "POST /api/answer-now", "POST /api/find", "POST /api/rules", "POST /api/chats/1-a"];
   for (const p of paths) { const [method, path] = p.split(" "); assert.equal((method == "POST" ? await post(path, {}) : await ask(path + "?1", { method })).status, 200, p); } assert.deepEqual(seen, paths);
-  const file = await post("/api/files", { text: "漢字😀\n".repeat(3e5) }); assert.equal(file.status, 200); assert.ok((await file.json()).whole);  // nearly 4 MB
+  const file = await post("/api/files", { text: "漢字😀\n".repeat(6e5) }); assert.equal(file.status, 200); assert.ok((await file.json()).whole);  // 7 MB
 });
 test("answers arrive whole", async () => {
   const r = await post("/api/send", { n: 300 }); assert.equal(r.headers.get("content-type"), "text/event-stream"); assert.match(r.headers.get("content-security-policy"), /default-src 'self'/); assert.equal(await r.text(), answer(300));
