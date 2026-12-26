@@ -55,19 +55,6 @@ int main() {
     put(in("changed.mkp"), whole.substr(0, whole.size() - 9)); refuses("a model cut off", "incomplete", [&] { verify_pack(in("changed.mkp")); });
     { std::string x = whole; std::fill(x.begin() + 24, x.begin() + 40, '\0'); put(in("changed.mkp"), x); check("a model without checksums", !verify_pack(in("changed.mkp"))); }
 
-    // Stopped after every so many pieces, until it is done.
-    auto stopped = [&](const std::string& from, const std::string& to, int after) {
-        int calls = 0; try { write_pack({from}, to, 2, [&](double x) { if (x < 1 && ++calls == after) throw std::runtime_error("stopped"); }, 1); return true; } catch (const std::exception& e) { check(std::string("stopping: ") + e.what(), e.what() == std::string("stopped")); return false; }
-    };
-    for (int after : {1, 3}) {
-        fs::remove(fs_path(out)); int runs = 1; for (; runs < 20 && !stopped(a, out, after); runs++) check("nothing unfinished has the name of a model", !fs::exists(fs_path(out)) && bytes_of(part).substr(0, 8) == "MKPART01");
-        check("continued " + std::to_string(runs) + " times", runs > 1 && runs < 20 && !fs::exists(fs_path(part))); check("continuing changes nothing", bytes_of(out) == whole);
-    }
-    stopped(a, out, 3); check("the old model stays", bytes_of(out) == whole); refuses("an unfinished model", "not finished", [&] { verify_pack(part); });
-    { File f; f.open_rw(part); f.lock(); refuses("two runs at once", "another run", [&] { write_pack({a}, out, 2); }); check("the first run's file stays", fs::exists(fs_path(part))); }
-    { std::string x = A; x.back() ^= 1; const std::string c = in("c.gguf"); put(c, x); write_pack({c}, in("c.mkp"), 2); fs::copy_file(fs_path(part), dir / "d.mkp.part"); write_pack({c}, in("d.mkp"), 2); check("another source starts anew", bytes_of(in("d.mkp")) == bytes_of(in("c.mkp")) && bytes_of(in("c.mkp")) != whole); }
-    put(part, ""); write_pack({a}, out, 2); check("an empty file is no obstacle", bytes_of(out) == whole && !fs::exists(fs_path(part)));
-
     // A run that fails: the old model stays and nothing else is left.
     auto kept = [&](const std::string& what) { check(what + ": the old model stays", bytes_of(out) == whole && !fs::exists(fs_path(part))); };
     {   // Many large matrices that all lie in the same place of the file. Sixteen rows are stored for the one that each has.

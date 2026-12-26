@@ -31,8 +31,6 @@ public:
     uint64_t size() const;
     void read_at(void* dst, size_t n, uint64_t off) const;
     void write_at(const void* src, size_t n, uint64_t off);
-    void resize(uint64_t n);
-    bool lock();  // against other programs, until it is closed; false if one of them has it
     bool sync();  // false if the system could not write everything
     const std::string& path() const { return path_; }
 #ifndef _WIN32
