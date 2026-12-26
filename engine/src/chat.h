@@ -84,7 +84,7 @@ public:
     Json taken(const Secret& who, bool all, bool here) const;
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     const Activity& activity() const { return doing_; }
-    double clean_every = 86400;  // seconds
+    double clean_every = places::day();
     void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; };  // of: the one of several persons or things that this search is for

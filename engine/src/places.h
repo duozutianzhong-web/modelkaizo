@@ -23,6 +23,7 @@
 // Elsewhere: updates/ next to the program (update.h), and the key and what belongs to it in the user's profile (door.h).
 #pragma once
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -34,8 +35,10 @@ namespace mk::places {
 
 using Time = std::filesystem::file_time_type;
 constexpr const char* kStart = ".start-";
+bool missing(const std::filesystem::path& p);  // false, too, if the system cannot tell
 bool is_id(const std::string& name);     // of a conversation or a file
 bool is_owner(const std::string& name);  // the folder of a person, see owner_id()
+inline double day() { const char* s = std::getenv("MK_DAY"); return s && *s ? std::atof(s) : 86400; }  // seconds from one clean-up to the next. Tests make it shorter
 
 // The one folder: that of the program, if it is one of its own, can be written to and is not copied by OneDrive; else one of the user. One
 // with settings from an earlier start comes first, also the current folder, where versions before this one kept them.

@@ -154,7 +154,7 @@ void ChatEngine::clear_starts(const Room& kept, const std::string& rules) {
 void ChatEngine::clean(bool alone) {
     cleaned_ = now_s(); int day = 0; std::tm d = local_day(day); d.tm_hour = d.tm_min = d.tm_sec = 0; const auto now = places::Time::clock::now();
     const auto old = fmt_.daily() ? now - std::chrono::seconds(std::time(nullptr) - std::mktime(&d)) : now - std::chrono::hours(24 * 30);  // read today, or used in the last 30 days
-    places::clean_chats(dir_, bin_, alone, open_.dir, old);
+    { std::lock_guard<std::mutex> l(files_); places::clean_chats(dir_, bin_, alone, open_.dir, old); }  // nothing is half written now
     if (alone) for (auto& n : names(dir_)) {  // after it: an empty folder must not be in the way of a conversation
         if (n.rfind(places::kStart, 0) == 0) try { SealedIn(dir_ + "/" + n + "/state", Vault()); } catch (const std::exception&) { std::error_code ec; fs::remove_all(fs_path(dir_ + "/" + n), ec); }  // not finished, or from before they were encrypted: rules may be in it
         if (places::is_owner(n)) try { settle(dir_ + "/" + n); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
@@ -1109,10 +1109,10 @@ void ChatEngine::settle(const std::string& h) const {
     for (auto& n : names(h)) if (n.rfind(".old-", 0) == 0) {
         const std::string id = n.substr(5), old = h + "/" + n, made = h + "/.new-" + id, to = h + "/" + id;
         if (exists(made) && !exists(to)) replace_file(made, to);
-        if (!exists(made) && exists(to)) discard(old);
+        if (places::missing(fs_path(made)) && exists(to)) discard(old);
         if (exists(old)) replace_file(old, dir_ + "/" + (exists(dir_ + "/" + id) ? new_id() : id));  // also with what is not ours in it
     }
-    for (auto& n : names(h)) if (n.rfind(".new-", 0) == 0 && !exists(h + "/.old-" + n.substr(5))) fs::remove_all(fs_path(h + "/" + n));
+    for (auto& n : names(h)) if (n.rfind(".new-", 0) == 0 && places::missing(fs_path(h + "/.old-" + n.substr(5)))) fs::remove_all(fs_path(h + "/" + n));
 }
 // What the model has seen of a picture. Without it, it looks once more.
 static void seal_seen(const std::string& from, const std::string& to, const Vault& v) { if (exists(seen_file(from))) try { seal_plain(seen_file(from), seen_file(to), v); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
