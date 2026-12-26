@@ -114,6 +114,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 #panel{position:absolute;bottom:calc(100% - 34px);left:24px;right:24px;z-index:1}
 #panel>div{max-width:736px;margin:0 auto;background:var(--field);border:1px solid var(--soft);border-radius:12px;padding:16px 20px 18px;box-shadow:0 8px 28px #0003;max-height:70dvh;overflow:auto}
 #panel h2{font-size:16px;margin:0}#panel h3{font-size:15px;margin:14px 0 0}#panel p{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}
+#rules{width:100%;resize:vertical;min-height:84px;max-height:40dvh;margin-top:6px;padding:8px 10px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:8px}#rulesay{margin-left:10px;font-size:13px;font-weight:400;color:var(--soft)}
 #panel header{display:flex;justify-content:space-between;align-items:center}
 .slide{display:flex;align-items:center;gap:14px;margin-top:4px}.slide input{flex:1;max-width:320px;min-width:0;height:32px;accent-color:var(--key)}
 
@@ -149,6 +150,9 @@ textarea::placeholder{color:var(--soft);opacity:1}
     <button id="down" type="button" hidden><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v9M2 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.800"/></svg>最新へ</button>
     <div id="panel" hidden role="dialog" aria-label="答え方の設定"><div>
       <header><h2>答え方の設定</h2><button id="shut" type="button">閉じる</button></header>
+      <h3><label for="rules">いつも守ってほしいこと</label><span id="rulesay" role="status"></span></h3>
+      <textarea id="rules" rows="3" maxlength="4000" placeholder="例: 結論から短く答える。専門用語には説明を付ける。" aria-describedby="ruleswhy"></textarea>
+      <p id="ruleswhy">どの会話でも、次の質問から守ります。</p>
       <h3><label for="temp">ゆらぎ</label></h3>
       <div class="slide"><input id="temp" type="range" min="0" max="2" step="0.1" value="0.7" aria-describedby="tempwhy"><output id="tempis" class="num"></output></div>
       <p id="tempwhy">低いほど手堅く、毎回ほぼ同じ答えになります。高いほど意外な答えが出ます。コードや調べものは0〜0.3、物語やアイデア出しは1前後が向いています。</p>
@@ -180,7 +184,10 @@ let chat="",busy=false,capacity=0,chats=[];
 for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
 $("web").checked=store.get("web")!="off";$("web").onchange=()=>store.set("web",$("web").checked?"on":"off");
 const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
-function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(on)$("temp").focus()}
+function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
+// The rules belong to the server, so that they hold on every device. known: what it has.
+let known="",later=0;async function keepRules(){clearTimeout(later);const text=$("rules").value;if($("rules").readOnly||text==known)return;const old=known;known=text;const r=await fetch("/api/rules",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})}).catch(()=>null);if(r?.ok)$("rulesay").textContent="保存しました";else{known=old;$("rulesay").textContent="保存できませんでした。つなぎ直しています";later=setTimeout(keepRules,3000)}}
+$("rules").oninput=()=>{$("rulesay").textContent="";clearTimeout(later);later=setTimeout(keepRules,700)};
 $("set").onclick=()=>panel($("panel").hidden);$("shut").onclick=()=>{panel(false);$("set").focus()};
 document.addEventListener("pointerdown",e=>{if(!$("panel").hidden&&!$("panel").contains(e.target)&&e.target!=$("set"))panel(false)});
 

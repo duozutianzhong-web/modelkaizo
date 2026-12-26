@@ -84,6 +84,8 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, int port) {
             const bool live = chat.live(id) != nullptr; Json c = chat.read(id); c.set("live", live); return reply(s, 200, "application/json", c.dump());  // in this order: what is not live any more is complete
         }
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
+        if (r.method == "GET" && r.path == "/api/rules") return reply(s, 200, "application/json", Json::object({{"text", chat.rules()}}).dump());
+        if (post && r.path == "/api/rules") { chat.set_rules(Json::parse(r.body).str("text")); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path == "/api/files") return reply(s, 200, "application/json", chat.add_file(Json::parse(r.body)).dump());
         if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(r.path.substr(11)); return reply(s, 200, "application/json", "{}"); }
         if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(r.path.substr(11), Json::parse(r.body).str("title")); return reply(s, 200, "application/json", "{}"); }

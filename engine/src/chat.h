@@ -30,6 +30,9 @@ public:
     Json read(const std::string& id) const;
     void remove(const std::string& id);
     void rename(const std::string& id, const std::string& title);
+    // What the user wants the model to keep to in every conversation.
+    std::string rules() const;
+    void set_rules(const std::string& text);
     // Files that come with questions. add_file: {name, size, text, pages}, or for a picture {name, size, kind: "image", width, height, rgb, view},
     // rgb: its pixels in base64, view: a small JPEG as data URL; returns {id, name, kind, size, tokens} and pages or width and height. A file
     // nobody asks anything about is removed after two days. file: the text, or the view, of one that belongs to conversation `chat`.
@@ -90,6 +93,7 @@ private:
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     int effort_ = -1;
     int told_ = 0;              // the day on which the model was told how to search the web; 0: not at all
+    int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none
     WebSearch web_;
     std::unique_ptr<SearchNeed> need_;
     double reading_ = 60;       // tokens read per second

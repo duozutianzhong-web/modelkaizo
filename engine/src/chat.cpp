@@ -104,6 +104,12 @@ void ChatEngine::discard(const std::string& id) const {
     std::error_code ec; fs::remove_all(fs_path(path(id) + "/files"), ec); fs::remove(fs_path(path(id)), ec);
 }
 
+std::string ChatEngine::rules() const { std::lock_guard<std::mutex> l(files_); std::ifstream f(fs_path(dir_ + "/.rules"), std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
+void ChatEngine::set_rules(const std::string& text) {
+    if (text.size() > 20000) throw std::runtime_error("長すぎます");
+    write_file(dir_ + "/.rules", text.find_first_not_of(" \t\r\n") == std::string::npos ? "" : text);
+}
+
 // --- Files that come with questions
 // One is a line of JSON that says what it is, then its text, or its view on a line and then its pixels. It waits in .files until a question takes it into its conversation.
 std::string ChatEngine::file_path(const std::string& chat, const std::string& id) const { return (chat.empty() ? dir_ + "/.files/" : path(chat) + "/files/") + checked(id); }
@@ -245,17 +251,19 @@ void ChatEngine::render(ChatWriter& w, const std::string& id, const Json& msgs, 
     }
 }
 
+constexpr int kRules = 1 << 24;  // which rules: a number from here on; there are never so many reminders
 // Makes `id` the conversation in memory. state_file empty: whichever saved state is usable, newest first.
 void ChatEngine::open(const std::string& id, const std::string& state_file) {
     const std::string p = path(id); if (open_id_ == id && st_ && state_file.empty()) return;
-    close(); from_.clear(); pending_.clear(); reminders_.clear(); effort_ = -1; told_ = 0; covered_ = 0;
+    close(); from_.clear(); pending_.clear(); reminders_.clear(); effort_ = -1; told_ = rules_ = 0; covered_ = 0;
     std::vector<std::string> tries; if (state_file.empty()) tries = {p + "/state", p + "/state.prev"}; else if (state_file != "-") tries = {state_file};
     for (auto& f : tries) if (fs::exists(fs_path(f))) try {
         st_ = m_.new_state(p + "/memory"); m_.load(*st_, f); if (st_->meta.size() < 2) throw std::runtime_error("incomplete");
         auto& t = st_->meta; covered_ = t[0]; effort_ = t[1] & 15; told_ = t[1] >> 4; size_t i = 2;
+        if (i < t.size() && t[i] <= -kRules) { rules_ = -t[i]; rules_at_ = t.at(i + 1); i += 2; }
         if (i < t.size() && t[i] < 0) for (int k = -t[i++]; k > 0; k--, i += 3) reminders_.push_back({t.at(i), t.at(i + 1), t.at(i + 2)});  // tokens are never negative
         pending_.assign(t.begin() + i, t.end()); from_ = f; break;
-    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); covered_ = 0; effort_ = -1; told_ = 0; }
+    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", f.c_str(), e.what()); st_.reset(); covered_ = 0; effort_ = -1; told_ = rules_ = 0; }
     if (!st_) st_ = m_.new_state(p + "/memory");
     // Blocks that saved states refer to are about to be reused: those states must not be loaded any more.
     st_->before_eviction = [p] { std::error_code ec; fs::remove(fs_path(p + "/state"), ec); fs::remove(fs_path(p + "/state.prev"), ec); };
@@ -391,6 +399,11 @@ Json ChatEngine::answer(Answer& a) {
     Json recalled = Json::array(); std::string note = recall(text, recalled); if (!recalled.a.empty()) emit(Json::object({{"type", "recalled"}, {"texts", recalled}}));
     const Json* on = opt.find("search"); const bool search = web_.on() && on && on->b; Json sources = Json::array(), searches = Json::array(), steps = Json::array(); const Emit tell = [&](const Json& j) { if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; searches.a.push_back(q.empty() ? s : s + " (" + q + ")"); } emit(j); }; int day = 0; const std::tm date = local_day(day); auto put_first = [&](const std::string& s) { note = s + (note.empty() ? "" : "\n\n") + note; };
     const bool tools = !fmt_.tool_a.empty();
+    const std::string rules = this->rules(); const int which = rules.empty() ? 0 : kRules + int(std::hash<std::string>()(rules) % 2000000000);
+    if (which != rules_ || (which && st_->len() - rules_at_ > st_->capacity / 2)) {  // the latter: it may have been forgotten by now
+        put_first(rules.empty() ? in_japanese(text) ? "前に伝えた「いつも守ってほしいこと」は取り消された。" : "What you were told to keep to in every reply no longer applies." : (in_japanese(rules) ? "ユーザーがいつも守ってほしいこと。すべての返事で守る:\n" : "What the user wants you to keep to in every reply:\n") + rules);
+        rules_ = which; rules_at_ = (int)st_->len();
+    }
     if (search && told_ != day) { put_first(tools && !told_ ? std::string(kTools) + "\n\n" + today(date) : today(date)); told_ = day; }
     else if (!search && told_) { if (tools) put_first("Searching the web is switched off now. Do not call functions."); told_ = 0; }
     if (fmt_.thinking == ChatFormat::LEVELS && effort != effort_) { if (fmt_.effort_alone) w.add(fmt_.note(fmt_.efforts[effort])); else put_first(fmt_.efforts[effort]); }
@@ -466,7 +479,7 @@ Json ChatEngine::answer(Answer& a) {
     }
 
     msgs.a.push_back(reply(false)); covered_ = msgs.a.size(); if (!keep(a, chat)) return {};
-    st_->meta = {(int)covered_, effort_ | told_ << 4};
+    st_->meta = {(int)covered_, effort_ | told_ << 4}; if (rules_) st_->meta.insert(st_->meta.end(), {-rules_, rules_at_});
     if (!reminders_.empty()) { st_->meta.push_back(-(int)reminders_.size()); for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) st_->meta.push_back(x); }
     st_->meta.insert(st_->meta.end(), pending_.begin(), pending_.end());
     fs::rename(fs_path(p + "/state"), fs_path(p + "/state.prev"), ec);  // if it is there, it is from before this question
