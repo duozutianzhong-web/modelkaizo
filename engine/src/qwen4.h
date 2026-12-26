@@ -56,7 +56,7 @@ private:
     struct Mix { const float* norm; QMat down, up; };
     struct Layer {
         Mix attn_mix, ffn_mix;
-        QMat qkvz, ba, out; const float *a, *dt, *norm; std::vector<float> conv;  // linear
+        QMat qkvz, ba, out; const float *a, *dt, *norm, *conv;  // linear
         QMat q, k, v, o, ixq, ixk; const float *qn, *kn, *ixqn, *ixkn;            // attention
         MoeLayer moe;
     };
@@ -92,8 +92,7 @@ private:
     Mix head_mix_, ahead_mix_;
     bool ahead_ = false; QMat ahead_in_; const float *ahead_en_ = nullptr, *ahead_hn_ = nullptr;
     QMat ple_key_, ple_value_;
-    const float *ple_nk_, *ple_nq_, *ple_nc_;
-    std::vector<float> ple_conv_;
+    const float *ple_nk_, *ple_nq_, *ple_nc_, *ple_conv_;
     std::vector<int64_t> ple_mul_, ple_off_, ple_size_;
     std::vector<uint64_t> ngram_ids_; std::vector<uint8_t> ngram_raw_; std::vector<std::atomic<int>> ngram_got_; int ngram_n_ = 0;  // reads under way
     std::vector<float> rope_lo_, rope_hi_;
