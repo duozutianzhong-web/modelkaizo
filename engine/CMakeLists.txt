@@ -75,6 +75,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
   endif()
 endif()
 
+add_executable(pool EXCLUDE_FROM_ALL ../.github/speed/pool.cpp)
+target_link_libraries(pool PRIVATE mk)
+
 enable_testing()
 add_executable(test_kernels tests/test_kernels.cpp)
 add_executable(test_chat_format tests/test_chat_format.cpp)
