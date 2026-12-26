@@ -1,6 +1,7 @@
-// The common transformer: attention over all earlier tokens (or a sliding window) followed by a feed-forward part or a
-// mixture of experts. Which of the variations a model uses is read from its file.
+// The common transformer: attention over all earlier tokens (or a sliding window), or a gated delta net, followed by a
+// feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
 #pragma once
+#include "delta_net.h"
 #include "model.h"
 
 namespace mk {
@@ -8,6 +9,7 @@ namespace mk {
 struct TransformerState : State {
     std::vector<Buffer> k, v;      // by layer: [kv head][ring][length] half floats (compressed attention has no v); the slot of a token is its position modulo the ring
     std::vector<int64_t> ring;
+    std::vector<DeltaState> lin;   // of the layers that are delta nets
     File file; int64_t stored = 0;  // the same on disk, one record per token; tokens before `stored` are there
     int64_t last_saves[2] = {0, 0};
 };
@@ -28,17 +30,19 @@ private:
         QMat q, k, v, qkv, o, gate, up, down; MoeLayer moe;
         QMat qa, qup, kva, kup, vup; const float *qan, *kvan;  // compressed attention: down and up projections
         const float *an, *pan, *fn, *pfn;                 // norms before and after attention and feed-forward; null = none
+        struct { QMat in, ga, gb, ba, beta, fa, fb; DeltaLayer w; } net;  // delta net; ga, fa: the first of two factors if there is a second one
         const float *qn, *kn, *qb, *kb, *vb, *ob, *qkvb;  // norms and biases of queries, keys, values, output
         const float* sinks;        // for each head: a score that competes with the tokens' but brings nothing
         QMat og;                   // decides from the input how much of the output passes, element by element
         int heads, kv_heads, key, value;  // the last two: length of what is remembered per head
+        int slot;                         // among the delta nets; -1 = attention
         int from;                         // the layer whose keys and values it looks at: itself or an earlier one
         const float *router, *en, *pen, *pdn;  // experts beside a feed-forward part: norms before the choice and the experts, after the experts and the other part
         QMat lgate, lproj; const float* lpn;   // brings in the layer's own embedding of the token
         float scale;                           // of everything, at the end of the layer
-        bool full_norm, local, rotate, experts;
+        bool full_norm, local, rotate, experts, paired;  // paired: every query comes with a gate for what it gathers
     };
-    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS };
+    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
     uint64_t remembered(int l) const { const Layer& L = L_[l]; return L.from != l ? 0 : uint64_t(L.kv_heads) * (L.key + (latent_ ? 0 : L.value)) * 2; }  // bytes per token
     int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }
@@ -48,6 +52,10 @@ private:
     void rotate(float* x, int half, const float* angles) const;
     void attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
     void latent_attention(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
+    void linear(TransformerState& s, int il, int64_t P, const float* x, int n, float* y);
+    // One layer of a gated delta net: [n][heads * dim] to out, given the products of its input with the layer's matrices.
+    void delta_net(const DeltaRule& r, const DeltaLayer& L, DeltaState& s, int64_t P, int n, const DeltaInput& in, float* out);
+    std::vector<float> planes(const std::vector<std::string>& names) const;  // weights of short convolutions, [channel][4], as four planes
     void look(const TransformerState& s, int il, int64_t P, const float* q, int n, float* o);
     void own_embeddings(const uint64_t* tokens, const float* x, int n, float* out);
     void feed_forward(const Layer& L, const float* x, int n, float* y);
@@ -58,7 +66,7 @@ private:
     int64_t window_ = 0, capacity_, temper_len_ = 1; uint64_t record_ = 0;
     Rope rope_[2];             // of layers that see everything and of those with a window
     std::vector<float> ones_;  // the weight of norms that have none
-    std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{};
+    std::vector<Layer> L_; const float* out_norm_ = nullptr; MoeRule rule_{}; DeltaRule net_{};
     std::vector<std::unique_ptr<std::vector<float>>> made_;  // vectors that the file has in another form
     QMat own_proj_; std::vector<float> own_norm_;
 };

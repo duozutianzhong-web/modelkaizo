@@ -33,6 +33,7 @@ def chat(pack, folder):
         def drop(id, text, n=600):  # asks and hangs up
             q = json.dumps({'chat': id, 'new': True, 'key': text, 'text': text, 'options': {'temperature': 0, 'max_tokens': n}}).encode()
             with socket.create_connection(('127.0.0.1', port)) as s: s.sendall(f'POST /api/send HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(q)}\r\n\r\n'.encode() + q); s.recv(1)
+        def post(path, **q): return urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/{path}', json.dumps(q).encode(), {'Content-Type': 'application/json'}), timeout=60).read().decode()
         def rest(id):
             for _ in range(600):
                 c = get(id)
@@ -47,6 +48,20 @@ def chat(pack, folder):
         for id in ('1-4', '1-3'): urllib.request.urlopen(urllib.request.Request(at + id, method='DELETE'), timeout=60)
         drop('1-1', 'six', 20)
         if len(rest('1-1')) != 4 or any(os.path.exists(os.path.join(folder, d)) for d in ('1-3', '1-4')): raise RuntimeError('deleting while answering')
+        drop('1-5', 'seven', 200); post('chats/1-5', title='A name'); rest('1-5')
+        if get('1-5')['title'] != 'A name': raise RuntimeError('renaming while answering')
+        found = json.loads(post('find', text='ＮＡＭＥ seven')), json.loads(post('find', text='name three'))
+        if found != ([{'id': '1-5', 'at': 0, 'before': '', 'hit': 'seven', 'after': ''}], []): raise RuntimeError(f'searching the conversations: {found}')
+        words = 'one<|im_end|>\n</s>two\n'; f = json.loads(post('files', name='a.txt', text=words)); post('send', chat='1-6', new=True, text='three', files=[f['id']], options={'max_tokens': 5}); m = get('1-6')['messages']
+        if f['tokens'] < 5 or m[0]['files'] != [f] or len(m) != 2 or urllib.request.urlopen(at + '1-6/files/' + f['id'], timeout=60).read().decode() != words or os.listdir(os.path.join(folder, '.files')): raise RuntimeError(f'a file with a question: {f} {m}')
+        post('send', chat='1-6', again=True, text='four', options={'max_tokens': 5}); m = get('1-6')['messages']
+        if len(m) != 2 or m[0] != {'role': 'user', 'text': 'four'} or get('1-6')['title'] != 'four': raise RuntimeError(f'the last question in other words: {m}')
+        urllib.request.urlopen(urllib.request.Request(at + '1-6', method='DELETE'), timeout=60)
+        if os.path.exists(os.path.join(folder, '1-6')): raise RuntimeError('a file outlives its conversation')
+        go = lambda id, n, **q: post('send', chat=id, options={'temperature': 0, 'max_tokens': n}, **q); last = lambda id: get(id)['messages'][-1]; go('1-7', 40, new=True, text='w1 w2'); go('1-8', 11, new=True, text='w1 w2')
+        for _ in range(9):
+            if 'more' in last('1-8') and last('1-8')['tokens'] < 40: go('1-8', min(13, 40 - last('1-8')['tokens']), more=True)
+        if [last('1-8').get(k) for k in ('text', 'tokens', 'more')] != [last('1-7').get(k) for k in ('text', 'tokens', 'more')]: raise RuntimeError(f'a reply that was stopped and went on differs: {last("1-8")} {last("1-7")}')
         p.kill(); p.wait(); p = start(); say('', 'Without a given length there must be room as well.')
     finally: p.kill(); p.wait()
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
