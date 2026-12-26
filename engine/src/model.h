@@ -33,6 +33,7 @@ struct Options {
 };
 
 constexpr int kUndo = 16;    // tokens of the latest forward() that can still be rejected
+static_assert(kUndo <= kGroup, "linear attention keeps its state at the last two group borders only, enough to step back by one group");
 constexpr int kChunk = 256;  // tokens computed together inside a layer
 
 // What a model remembers about one conversation. All of it is allocated up front.
