@@ -110,7 +110,7 @@ def new_folder(d):  # whoever unpacks a new version into another folder goes on 
     check(known() == [os.path.basename(a)] and os.stat(note).st_mtime_ns == was, 'the folder is remembered, and that is only written when it is another one', known()); before = {x: open(os.path.join(a, x), 'rb').read() for x in ('settings.txt', 'models/tiny.mkp')}
     b = unpacked(os.path.join(d, 'zwei', 'neu'))
     with start(out, b, [''], chats) as s: t = titles(s); send(s, text='neu'); quiet(s); w = s.words(); check(t == ['alt'] and found('モデルと会話', a) in w and ask not in w and 'ダウンロード' not in w, 'in a new folder Enter goes on with all of it', [t, w])
-    check(tree(b) == sorted([NAME, 'settings.txt', 'start.sh']) and 'ram=1' in open(os.path.join(b, 'settings.txt'), encoding='utf-8').read() and before == {x: open(os.path.join(a, x), 'rb').read() for x in before}, 'nothing is copied, and the settings come along', tree(b)); check(not out.left(), 'and nothing lies elsewhere', out.left())
+    check(tree(b) == sorted([NAME, 'settings.txt', 'start.sh']) and 'ram=1' in open(os.path.join(b, 'settings.txt'), encoding='utf-8').read() and before == {x: open(os.path.join(a, x), 'rb').read() for x in before}, 'nothing is copied, and the settings come along', tree(b)); rest = [f for f in out.left() if not windows or 'modelkaizo' in f]; check(not rest, 'and nothing lies elsewhere', rest)  # there the browser writes in this profile, too
     with start(out, b, [], chats) as s: t = titles(s); check(t == ['alt', 'neu'] and '見つかりました' not in s.words(), 'then it asks no more', [t, s.words()])
     with start(out, a) as s:
         t = titles(s); check(t == ['alt', 'neu'], 'the old folder goes on, too', t)
