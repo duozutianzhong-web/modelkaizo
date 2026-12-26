@@ -58,6 +58,7 @@ static std::tm local_day(int& number) {
     number = (l.tm_year + 1900) * 372 + l.tm_mon * 31 + l.tm_mday; return l;
 }
 // What a model that knows no functions is made to begin its reply with; the line it completes is what is searched for.
+static const char* const kUnread = "。この返事は何も調べずに、モデルの記憶だけで書いたものです";
 static const char* const kAsk[] = {"Search the web for: ", "ネットで調べる言葉: "};
 static std::string today(const std::tm& l) { char b[64]; static const char* const day[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}; std::snprintf(b, sizeof b, "Today is %s, %04d-%02d-%02d.", day[l.tm_wday], l.tm_year + 1900, l.tm_mon + 1, l.tm_mday); return b; }
 
@@ -237,6 +238,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Json& q) {
         const Json& m = msgs.back(); if (const Json* l = m.find("recalled")) a->tell(Json::object({{"type", "recalled"}, {"texts", *l}}));
         if (const Json* l = m.find("searches")) for (const Json& s : l->a) a->tell(Json::object({{"type", "search"}, {"goal", s}}));
         if (const Json* l = m.find("sources")) a->tell(Json::object({{"type", "sources"}, {"sources", *l}}));
+        if (!m.str("trouble").empty()) a->tell(Json::object({{"type", "search_failed"}, {"message", m.str("trouble")}}));
         for (const char* k : {"think", "text"}) if (!m.str(k).empty()) a->tell(Json::object({{"type", k}, {"delta", m.str(k)}}));
     }
     line_up(); more_.notify_one(); return a;
@@ -421,7 +423,7 @@ std::string ChatEngine::look_up(const std::vector<Call>& c, const std::string& q
     for (size_t i = 0; i < c.size(); i++) {
         if (!r.empty()) r += "\n\n";
         if (c.size() > 1) r += "## " + (c[i].goal.empty() ? c[i].name : c[i].goal) + "\n";
-        if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", got[i].error}})); continue; }
+        if (!got[i].error.empty()) { r += "Error: " + got[i].error; emit(Json::object({{"type", "search_failed"}, {"message", c[i].name == "web_search" && c[i].goal.empty() ? "モデルが検索の言葉を書きませんでした" : got[i].error}})); continue; }
         std::string about = question.substr(0, 1500) + "\n" + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;
         const std::string s = condense(m_.tok, got[i].found, about, most, number + 1); r += s.empty() ? "Nothing was found." : s;
         for (auto& x : got[i].found) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = x.number; }
@@ -448,7 +450,7 @@ Json ChatEngine::answer(Answer& a) {
     int effort = 0; for (int i = 0; i < 4; i++) if (opt.str("effort", "off") == kEffort[i]) effort = i;
     if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
-    const Json* on = opt.find("search"); const bool think = effort > 0, search = web_.on() && (goes_on ? told_ != 0 : on && on->b), ask_first = search && !a.more, tools = !fmt_.tool_a.empty(); const Emit tell = [&](const Json& j) { if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; searches.a.push_back(q.empty() ? s : s + " (" + q + ")"); } emit(j); }; int day = 0; const std::tm date = local_day(day);
+    const Json* on = opt.find("search"); const bool think = effort > 0, search = web_.on() && (goes_on ? told_ != 0 : on && on->b), ask_first = search && !a.more, tools = !fmt_.tool_a.empty(); std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; searches.a.push_back(q.empty() ? s : s + " (" + q + ")"); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     std::vector<int> t = pending_;
     if (!goes_on) {
         const bool fresh = pending_.empty() && !st_->len(); ChatWriter w(m_.tok); w.tokens = pending_;
@@ -488,6 +490,7 @@ Json ChatEngine::answer(Answer& a) {
         if (!recalled.a.empty()) r.set("recalled", recalled);
         if (!sources.a.empty()) r.set("sources", sources);
         if (!searches.a.empty()) r.set("searches", searches);
+        if (!trouble.empty()) r.set("trouble", trouble);
         return r;
     };
     // Numbers of sources that nobody gave are left out. Without web search every number is just text.
@@ -557,6 +560,7 @@ Json ChatEngine::answer(Answer& a) {
         ChatWriter x(m_.tok); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found)); x.add(fmt_.answer(think)); x.flush(); t = std::move(x.tokens);
     }
 
+    if (!trouble.empty() && sources.a.empty() && !said.empty() && !trouble.ends_with(kUnread)) { trouble += kUnread; emit(Json::object({{"type", "search_failed"}, {"message", trouble}})); }
     msgs.a.push_back(reply(false)); covered_ = msgs.a.size(); if (!keep(a, chat)) return {};
     st_->meta = {(int)covered_, effort_ | told_ << 4}; if (rules_) st_->meta.insert(st_->meta.end(), {-rules_, rules_at_});
     if (!reminders_.empty()) { st_->meta.push_back(-(int)reminders_.size()); for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) st_->meta.push_back(x); }

@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <initializer_list>
 #include <stdexcept>
 #include <thread>
@@ -38,24 +41,39 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     return out;
 }
 
+double WebSearch::retry_after(const std::string& h, int64_t now) {
+    double s = 60; char month[4] = {}; int d = 0, y = 0, hour = 0, minute = 0, second = 0; static const std::string months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    if (!h.empty() && h.find_first_not_of("0123456789") == std::string::npos) s = std::atof(h.c_str());
+    else if (std::sscanf(h.c_str(), "%*3s, %d %3s %d %d:%d:%d GMT", &d, month, &y, &hour, &minute, &second) == 6)
+        if (const size_t m = months.find(month); m != std::string::npos && m % 3 == 0) s = double((std::chrono::sys_days(std::chrono::year(y) / (unsigned(m) / 3 + 1) / d).time_since_epoch().count() * 86400LL + hour * 3600 + minute * 60 + second) - now);
+    return std::clamp(s, 1.0, 86400.0);
+}
+
+// Said to the user, who can do something about it.
+static std::string refused(double seconds, bool key) {
+    const int m = (int)std::ceil(seconds / 60);
+    return "検索サービスに断られました(使える量の上限)。あと約" + (m < 120 ? std::to_string(m) + "分" : std::to_string((m + 59) / 60) + "時間") + "は検索できません" + (key ? "" : "。--search-key-file で鍵を指定すると、上限が上がります");
+}
+
 std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel) const {
+    if (const double left = *closed_ - now_s(); left > 0) throw std::runtime_error(refused(left, !key_.empty()));
     // Everything goes through standard input, where other programs cannot see it.
-    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code}\"\n"
+    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
     if (!key_.empty()) c += "header = " + quoted("Authorization: Bearer " + key_) + "\n";
     c += "data-raw = " + quoted(body) + "\n";
     // Tried again here if need be: curl would wait for as long as the service says, up to hours, and put the answers of both attempts one after the other.
-    std::string out; int code = 0, status = 0; const double start = now_s();
+    std::string out, after; int code = 0, status = 0; const double start = now_s();
     for (bool again = false;; again = true) {
         out.clear(); code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel);
         if (cancel && cancel()) return {};
         if (code == -1) throw std::runtime_error("ネット検索にはcurlが必要です。見つかりませんでした");
-        const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); if (p != std::string::npos) out.resize(p);
+        const size_t p = out.rfind('\n'); status = p == std::string::npos ? 0 : std::atoi(out.c_str() + p + 1); after = p == std::string::npos || p + 5 > out.size() ? "" : out.substr(p + 5); if (p != std::string::npos) out.resize(p);
         if (again || (!code && status < 500) || now_s() - start > 10) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
-    if (status == 429) throw std::runtime_error("検索サービスの無料枠を使い切りました。しばらく待つか、--search-key-file で鍵を指定してください");
+    if (status == 429) { const double wait = retry_after(after, (int64_t)std::time(nullptr)); *closed_ = now_s() + wait; throw std::runtime_error(refused(wait, !key_.empty())); }
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
 }

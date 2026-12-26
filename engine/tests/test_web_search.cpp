@@ -50,6 +50,7 @@ int main(int n, char** v) {
         for (const char* s : {"take `a[1]` and a[1], f(row[3]) or x = row[1][3]", "x = [1]", "```\nint b = a[1];\nprint [1]\n```\ndone", "[x] done, [ ] open, [2026], [a], [", "`a [1]`, ``b` [1]``", "a  b [", "end  "}) same(s, s);
         check(!off, "numbers of sources that nobody gave are taken out, programs stay as they are");
     }
+    check(WebSearch::retry_after("120", 0) == 120 && WebSearch::retry_after("", 0) == 60 && WebSearch::retry_after("%header{retry-after}", 0) == 60 && WebSearch::retry_after("Sat, 26 Dec 2026 10:00:30 GMT", 1798279200) == 30 && WebSearch::retry_after("9999999", 0) == 86400, "the service says how long to wait");
     int wrong = 0;
     for (const char* q : {"任天堂の次の新作ゲームはいつ発売？", "東海道新幹線の東京-新大阪の料金は？", "トヨタの社長は誰ですか", "Rustの最新安定版のバージョンを教えて", "What's the population of Lagos?", "確定申告の期限はいつまで？", "アメリカの大統領って今誰だっけ", "箱根駅伝の前回の優勝校は？"}) wrong += !SearchNeed::by_words(q);
     for (const char* q : {"おはよう", "12×34を計算して", "俳句を3つ作って", "JavaScriptで配列をシャッフルする関数を書いて", "友達の誕生日メッセージを考えて", "Translate \"good night\" into Japanese", "英語で自己紹介文を書いて", "関数と方程式の違いは？"}) wrong += SearchNeed::by_words(q);
