@@ -54,6 +54,8 @@ public:
     // Whether the words quote something or have a number that stands neither in the note nor in what is new: then they speak of another text.
     static bool elsewhere(const std::string& words, const std::string& note);
     static std::string made_up(const std::string& text, const std::string& seen);  // the words of a text, if most of them stand nowhere in what was seen
+    // The first date of a text whose day of the week is wrong ("12/31(金)" in 2026), and what is right; empty: none. A date without a year is the nearest to `today` (days since 1970). What stands so in `seen` is copied, not reckoned.
+    static std::string wrong_day(const std::string& text, const std::string& seen, int today);
     enum Source { NONE, PERHAPS, NOTES }; static Source rests_on(const std::string& question);  // whether what it wants written down is to come out of the notes
     static void shorten(std::string& before, std::string& after);  // to the changed place and the lines around it
 

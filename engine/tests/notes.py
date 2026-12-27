@@ -215,6 +215,11 @@ def changing(program, d):
             code, r = s.ask('POST', '/api/notes/undo', {'ids': ['../own']}); check(code == 200 and json.loads(r)[0].get('error'), 'no such change', r)
             b = s.say(text='こんにちは', notes=False); check(not b.all('change') and text(file) == before, 'nothing with the switch off', b.events)
             if shutil.which('node'): r = sealed(s, ('GET', '/api/notes/changes', None), ('POST', '/api/notes/undo', {'ids': []})); check([x for x, _ in r] == [403] * 2, 'not through the relay', r)
+    # An order, a call, and then not a word: what the program says instead has to be so.
+    look = '\n<function=search_notes>\n<parameter=goal>\n京都\n</parameter>\n<parameter=queries>\n京都\n</parameter>\n</function>\n'
+    for name, c, said in (('made', call('append', '旅行', '- 奈良'), 'ノートへの操作はここまでです。'), ('not made', call('delete', '旅行', ''), 'ノートは変えていません。答えの文も書かれませんでした。もう一度頼んでください。'), ('looked', look, 'ノートは調べましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。')):
+        c = c[len('\n<function='):]
+        with Server(program, make(program, d, name, 'qwen4exp', json.dumps({'</think>': '<|im_end|>', '<think>': '</think>', '=': c, c: '</tool_call>'})), os.path.join(d, name)) as s: own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); a = s.say(text='旅行のノートに追記して', notes=True); check(a.text == said, name + ': no word from the model, and what is said for it is so', [a.text, chat(s, a)['messages'][-1]])
 
 class Cloud:  # a folder as OneDrive makes it, by the same part of Windows: `names` are only in the cloud. asked: how often one was to be downloaded
     def __init__(s, folder, names):

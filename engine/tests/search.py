@@ -45,11 +45,11 @@ class Service(http.server.BaseHTTPRequestHandler):
             result = {'structuredContent': {'results': [{'url': 'https://all.example/', 'title': '星の船 登場人物', 'excerpts': ['アキラの性格は冷静。\n年は19歳。\nアキラコの性格は気まぐれ。\n年は44歳。', '年は71歳で、性格は豪快。']}]}}
         if mood == 'empty': result = {'structuredContent': {'results': []}}
         if mood == 'text': result = {'content': [{'type': 'text', 'text': json.dumps({'results': found})}]}
-        if mood == 'refuses': result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
+        if mood == 'refuses' or mood == 'two ways' and '善逸' in a['objective']: result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
         if 'urls' in a: result = {'structuredContent': {'results': [{'url': a['urls'][0], 'title': 'Shop', 'excerpts': ['The price is 500 yen.'] + ([f'On day {nth} the price of the lamp was {nth * 7} yen.'] if mood == 'grows' else [])}]}}
         body = json.dumps({'jsonrpc': '2.0', 'id': q['id'], 'result': result})
         if mood in ('limit', 'limit long') or mood == 'limit once' and not again or mood == 'cast, third refused once' and nth == 3: code = 429
-        if mood == 'broken' or mood == 'broken once' and not again: code = 503
+        if mood == 'broken' or mood == 'two ways' and '善逸' not in a['objective'] or mood == 'broken once' and not again: code = 503
         if mood == 'noise': body = '<html>busy</html>'
         if mood == 'stream': body = 'event: message\ndata: {"jsonrpc":"2.0","method":"progress"}\n\nevent: message\ndata: ' + body + '\n\n'
         body = body.encode(); s.send_response(code); s.send_header('Content-Type', 'application/json'); code == 429 and s.send_header('Retry-After', '300' if mood == 'limit long' else '3'); s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
@@ -164,6 +164,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     with Server(program, make(program, d, 'nobody', 'qwen4exp', writes('架空院太郎丸 経歴', ['架空院太郎丸 経歴'])), os.path.join(d, 'nobody'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         for how, why in (('empty', '調べましたが、'), ('', '調べましたが、'), ('broken', '架空院太郎丸 のことは調べられませんでした。')):
             n = len(asked); a = ask(s, '架空院太郎丸は誰？', how=how); check(a.text.startswith(why) and '架空院太郎丸 のこと' in a.text and '分かりました' not in a.text and len(asked) > n, f'nothing about whom he asks for ({how}): not made up', a.events)
+    with Server(program, make(program, d, 'neither', 'qwen4exp', writes('炭治郎と善逸の設定', ['炭治郎: 鬼滅の刃 性格', '善逸: 鬼滅の刃 性格'])), os.path.join(d, 'neither'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        a = ask(s, '炭治郎、善逸は誰？', how='two ways'); check('調べられませんでした。' in a.text and '調べましたが' not in a.text and len(a.all('search_failed')) == 2, 'two that failed in different ways were not looked up', a.events)
     # The words of an earlier search once more: the model reads which sources they gave, and never that nothing was searched for.
     SHINOBU = writes('胡蝶しのぶの設定', ['胡蝶しのぶ 鬼滅の刃 性格 口調'])
     with Server(program, make(program, d, 'follows', 'qwen4exp', SHINOBU), os.path.join(d, 'follows'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert, 'TZ': 'AAA+12'}) as s:
