@@ -80,6 +80,10 @@ public:
     static bool asks_web(const std::string& question);     // it asks for the web itself
     // The conversation is a story or a role play, and this message is a part of it, not a question about the user's own life or notes. asked: his messages before.
     static bool in_story(const std::vector<std::string>& asked, const std::string& text);
+    // Whether a short question or order between the parts of a story is none of it: the notes speak of what it names, and the story does not.
+    // after: the answer before it came out of the notes, too.
+    static bool only_asks(const std::string& text);  // a question, and nothing is to be done: "本番はいつ？", "名前を教えて", but not "直してくれる？"
+    bool leaves(const std::string& story, const std::string& text, bool after);
     static bool about_notes(const std::string& question);  // it speaks of notes itself
     static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask
     static std::vector<std::pair<int, int>> days(const std::string& question, int today);  // the days it means, from and to, counted since 1970

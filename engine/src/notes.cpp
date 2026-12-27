@@ -346,6 +346,17 @@ bool Notes::in_story(const std::vector<std::string>& asked, const std::string& t
     if (std::any_of(l.begin(), l.end(), [&](auto& s) { return told(s) && !his(s); })) return l.size() < 2 || !his(l.back()) || told(l.front());
     return !l.empty() && !his(l.back()) && std::any_of(asked.begin(), asked.end(), [&](auto& x) { const auto l = wishes_in(x); return std::any_of(l.begin(), l.end(), told); });
 }
+bool Notes::only_asks(const std::string& text) {
+    static const std::regex to_do("(て|で|に)(くれ|もら|いただ|頂|ほし|欲し|おい)(?:(?!。)[^\n]){0,30}$|(に|を|は|変更|修正)(できる|できます|お願い)(?:(?!。)[^\n]){0,24}$"), tell("(教え|見せ|聞かせ|読ん|読み上げ|説明し)(て|で)(?:(?!。)[^\n]){0,24}$"), ask("(\\?|？|だった|でした|かな|っけ)(。|！|!|\\s)*$|^\\s*(what|when|where|who|which|how|is|are|do|does|did)\\b", std::regex::icase);
+    return std::regex_search(text, tell) || (std::regex_search(text, ask) && !std::regex_search(text, to_do));
+}
+bool Notes::leaves(const std::string& story, const std::string& text, bool after) {
+    static const std::regex of_it("主人公|登場|人物|場面|結末|台詞|セリフ|文章|物語|小説|話の|題名|「|\"");
+    static const std::regex wish("((て|で)(おいて|ください|下さい|くれ|くれる|くれない|ほしい|欲しい|もらえる|ね|よ)?|と[いっ]て|だった|でした|かな|っけ|お願い(します)?|\\?|？)(。|！|!|\\s)*$");  // it asks, or wants something done
+    if (text.size() > 200 || !std::regex_search(text, wish) || (asks_for_text(text) && !has(text, {"書き換え", "書きかえ", "書き加え", "書き込", "書き足"})) || std::regex_search(text, of_it)) return false;
+    const auto of = subjects(text); if (of.empty()) return after;
+    const std::string told = lower(story); return std::none_of(of.begin(), of.end(), [&](auto& w) { return told.find(w) != told.npos; }) && fit(text).any >= 0.3;
+}
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general, Pace pace) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
     const Fit q = fit(question, pace), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words, pace); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;

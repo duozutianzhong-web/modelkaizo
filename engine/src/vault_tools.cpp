@@ -89,6 +89,12 @@ bool VaultTools::of_tasks(const std::string& question) {
         world("調べ|検索|ネットで|最新|おすすめ|アプリ|マネージャ|スケジューラ|タスクバー|とは|\\b(search|look up|google|latest|apps?|manager|scheduler|taskbar)\\b");
     return std::regex_search(q, task) && std::regex_search(q, state) && !std::regex_search(q, world) && !Notes::asks_web(q);
 }
+bool VaultTools::claims(const std::string& answer) {
+    std::string s; int in = 0; for (size_t i = 0; i < answer.size(); i++) { if (!answer.compare(i, 3, "「")) in++; else if (!answer.compare(i, 3, "」")) in = std::max(0, in - 1); else if (answer[i] == '\n') in = 0; if (!in) s += answer[i]; }
+    static const std::regex done("(変更|保存|修正|訂正|更新|削除|追加|追記|記入|記録|登録|移動|改名|作成|完了に|済みに)(し|いたし|され|)(て(おき|あり)|)まし(た|て)|(直|消|外|移|残|足|増や|減ら|ずら|に)し(ておき|てあり|)まし(た|て)|(書き込み|書き加え|書き換え|書き足し|書いておき|付け|加え|替え|換え|変え|入れ|改め|取り除き)(ておき|てあり|)まし(た|て)|"
+        "\\b(i|i've|i have|has been|have been|was|were|is now|are now) (now |just |successfully )?(changed|saved|updated|deleted|removed|added|renamed|moved|corrected|noted|written)\\b");
+    static const std::regex not_so("(変更|保存|修正|更新|削除|追加)され(ていま|ませ)|only if|if it (was|has been)"); s = lower(s); return std::regex_search(s, done) && !std::regex_search(s, not_so);
+}
 bool VaultTools::orders(const std::string& question) {
     const std::string q = lower(question.substr(0, 2000));
     if (has(q, {"チェックを付け", "チェックをつけ", "チェックを入れ", "チェックを外", "変更を戻し", "変更を元に", "変更を取り消", "タスクを一覧", "タスクの一覧", "バックリンク", "孤立したノート", "孤立ノート", "obsidianのブックマーク", "保管庫のブックマーク", "backlink", "orphan", "終わっていないタスク", "未完了のタスク", "open tasks"})) return true;

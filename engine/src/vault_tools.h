@@ -17,6 +17,7 @@ class VaultTools {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // use: how the model is told of them
     static bool mine(const std::string& function);
+    static bool claims(const std::string& answer);  // whether it says, outside of quotations, that something was changed, saved or taken away
     static bool orders(const std::string& question);  // its words speak of a change of notes, or of a list of them
     static bool of_tasks(const std::string& question);  // what is to be done with a task that is there, or which are left: the notes know, and the web does not. Not if something is to be looked up, too
     static bool means_open(const std::string& question);  // and of the note that is open in Obsidian

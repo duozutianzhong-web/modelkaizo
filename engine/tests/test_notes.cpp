@@ -118,6 +118,12 @@ void reading(const fs::path& d) {
         for (const char* s : {"続きを書いて", "書き直して", "もっと長く書き直して。霧島は俺と言う", "物語に関係ないことは一切書くな"}) check(Notes::in_story({set + "この設定で物語を書いて"}, s), std::string("and on: ") + s);
         check(!Notes::in_story({}, set + "これをノートに保存して") && !Notes::in_story({}, set + "三崎は誰？"), "but not everything behind one is a story"); }
     check(Notes::in_story({}, "魔法使いの役になりきって話して") && !Notes::in_story({"短い小説を書いて"}, "私の歯医者の予約は何時だっけ？") && !Notes::in_story({"短い小説を書いて"}, "ノートに保存して"), "but not a question of one's own");
+    for (const char* s : {"本番はいつ？", "名前を教えて", "いくらだったかな", "何時だった？", "見せてください", "What is the rent?"}) check(Notes::only_asks(s), std::string("only asks: ") + s);
+    for (const char* s : {"直してくれる？", "9千円に上げといて", "黒にして", "変更をお願い", "消してもらえますか？", "5株に増やして", "続きを書いて"}) check(!Notes::only_asks(s), std::string("wants something done: ") + s);
+    {   const std::string tale = "竜を拾う少年の話を書いて\n少年は浜で竜を拾った。王の兵が三人来た。竜の名前はソラ。\n";
+        for (const char* s : {"歯医者の予約はどうなってる？", "電気代はいくら？", "大根の煮物は醤油をどれだけ入れる？", "歯医者の担当を山口に改めて", "電気代を9000円に書き換えてくれる？"}) check(one->leaves(tale, s, false), std::string("of the notes, not of the story: ") + s);
+        for (const char* s : {"続きを書いて", "竜は何歳？", "王の兵を五人にして", "主人公の名前を変えて", "結末を悲しくして", "少年が歯医者へ行く", "もっと長くして"}) check(!one->leaves(tale, s, false), std::string("of the story: ") + s);
+        check(one->leaves(tale, "ほかには？", true) && !one->leaves(tale, "ほかには？", false), "and on with what was asked last"); }
     check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
     // Where the answer to a question may be looked for: a title of a note, and who is spoken of in one, are as good as signs of the user's own life.
     put(vault / fs_path("富士山.md"), "8月に登った。\n"); put(vault / fs_path("連絡.md"), "鈴木さんと大谷翔平さんに電話した。東京で会う。\n"); one->refresh(); eventually([&] { return one->fit("富士山").named; });
