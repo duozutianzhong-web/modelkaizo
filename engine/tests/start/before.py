@@ -30,7 +30,7 @@ class Opened(Server):
             except OSError: time.sleep(0.02)
             if s.p.poll() is not None: break
         s.end(); raise RuntimeError('the server does not answer: ' + s.words())
-    def end(s): subprocess.run(['taskkill', '/T', '/F', '/PID', str(s.p.pid)], capture_output=True) if windows else s.p.poll() is None and os.killpg(s.p.pid, 9); s.p.wait()  # with the one that watches over updates
+    def end(s): close(s.p); s.p.wait()  # with the one that watches over updates
     def __exit__(s, *_): s.end(); s.said.close()
     def all(s): return {c['id']: [(m['role'], m.get('content'), [f['id'] for f in m.get('files', [])]) for m in s.get('/api/chats/' + c['id'])['messages']] for c in s.get('/api/chats')}
 

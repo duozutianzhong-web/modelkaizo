@@ -87,12 +87,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         while s.up() and time.time() - t < 10: time.sleep(0.02)
         assert not s.up(), 'it still answers'
     def end(s):  # as when its window is closed
-        for i in range(8):  # taskkill can leave the program running when a child of it, such as the look for graphics cards, ends in that very moment
-            if not s.p or s.p.poll() is not None: break
-            if not windows: os.killpg(s.p.pid, 9); break
-            r = subprocess.run(['taskkill', '/T', '/F', '/PID', str(s.p.pid)], capture_output=True)
-            try: s.p.wait(5)
-            except subprocess.TimeoutExpired: print('taskkill left it running:', r.returncode, (r.stdout + r.stderr).decode(errors='replace').strip(), flush=True)
+        if s.p and s.p.poll() is None: close(s.p)
         if s.p: s.gone(); s.log.close(); s.p = None
     def files(s):
         for i in range(50):
