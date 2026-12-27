@@ -188,8 +188,8 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <details id="news"><summary>更新内容</summary></details>
       <div id="limits" hidden><h3>使う量の上限</h3><p id="limitfixed" hidden></p><div id="limitrows"></div>
         <div class="row"><button type="button" id="limitset" disabled>変更する</button><button type="button" id="limitback">おすすめに戻す</button></div><p id="limitsay" role="status" hidden></p></div>
-      <div id="sizes" hidden><h3>モデルの大きさ</h3><dl id="sizetwo"></dl><p id="sizewhy"></p>
-        <div class="row"><button type="button" id="sizego" aria-describedby="sizewhy sizesay"></button><button type="button" id="sizestop">やめる</button><button type="button" id="sizedrop"></button><small id="sizefar" class="num"></small></div><p id="sizesay" role="status" hidden></p></div>
+      <div id="sizes" hidden><h3>モデルの大きさ</h3><dl id="sizetwo"></dl><p id="sizewhy"></p><p id="sizepace" role="status" hidden></p>
+        <div class="row"><button type="button" id="sizego" aria-describedby="sizewhy sizepace sizesay"></button><button type="button" id="sizestop">やめる</button><button type="button" id="sizedrop"></button><small id="sizefar" class="num"></small></div><p id="sizesay" role="status" hidden></p></div>
       <div id="place"><h3>ディスクの使用量</h3><p id="placeis"></p><p id="placeat" hidden></p>
         <div class="row"><button type="button" id="placeclear" aria-describedby="placewhy">作り直せるものを消す</button></div><p id="placesay" role="status" hidden></p>
         <p id="placewhy">消すのは、読み直しを省くための記録と、途中でやめたダウンロードだけです。会話、添付ファイル、モデルは残ります。前の会話を続けるときは、読み直すので最初の返事が遅くなります。</p></div>
@@ -247,7 +247,7 @@ async function enter(code){history.replaceState(null,"",location.pathname);const
 for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
 for(const k of["web","usenotes","pure","cites"]){const v=store.get(k),b=$(k),set=()=>{if(k=="cites")document.documentElement.classList.toggle("nocite",!b.checked)};if(v)b.checked=v=="on";set();b.onchange=()=>{store.set(k,b.checked?"on":"off");set()}}
 const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
-function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();limited();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
+function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();limited();paced();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
 // The rules belong to the server, so that they hold on every device. known: what it has.
 let known="",later=0;async function keepRules(){clearTimeout(later);const text=$("rules").value;if($("rules").readOnly||text==known)return;const old=known;known=text;const r=await post("/api/rules",{text}).catch(()=>null);if(r?.ok)$("rulesay").textContent="保存しました";else{known=old;$("rulesay").textContent="保存できませんでした。つなぎ直しています";later=setTimeout(keepRules,3000)}}
 $("rules").oninput=()=>{$("rulesay").textContent="";clearTimeout(later);later=setTimeout(keepRules,700)};
@@ -281,7 +281,7 @@ function limits(s){moved={};info.limits=s;const g=s.gpu,wait=s.step=="waiting",o
 async function limit(wish){$("limitset").disabled=$("limitback").disabled=true;const r=await post("/api/limits",wish).catch(()=>null);$("limitback").disabled=false;if(!r?.ok){$("limitset").disabled=!Object.keys(moved).length;return limitsay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。")}
  const s=await r.json();limits(s);if(!s.step)limitsay("変えました。");if(s.step=="waiting"){limiting=true;panel(false);$("set").focus();watch()}}  // the program can be back before the page looks again
 // The two sizes of the standard model: only told and wished for here, the program does the rest. sizes.was: what it said before
-const gigas=n=>(n/1e9).toFixed(1)+"GB",remains=s=>s<5400?span(s):`約${(s/3600).toFixed(1)}時間`,SIZES=[["軽量版","小さく縮めた版です。読む量が少なく、速く動きます。"],["8ビット版","元のモデルにずっと近い版です。縮めたことによる間違いは減りますが、読む量が増えるので、返事は遅くなります。どのくらい遅くなるかは、メモリとSSDによります。"]],
+const gigas=n=>(n/1e9).toFixed(1)+"GB",remains=s=>s<5400?span(s):`約${(s/3600).toFixed(1)}時間`,SIZES=[["軽量版","小さく縮めた版です。読む量が少なく、速く動きます。"],["8ビット版","元のモデルにずっと近い版です。縮めたことによる間違いは減りますが、読む量が増えるので、返事は遅くなります。速いSSDで半分ほどの速さ、遅いSSDやハードディスクではずっと遅くなります。"]],
  swap=wish=>{for(const b of $("sizes").querySelectorAll("button"))b.disabled=true;return post("/api/model",wish).then(async r=>{const x=r.ok?await r.json():null;sizes({other:x||info.other},x?"":await problem(r));watch()},()=>sizes({other:info.other},"つながりません。少し待ってからもう一度お試しください。"))};
 function sizes(s,no=""){const m=info.other=s.other||null,was=sizes.was,step=m?.step;$("sizes").hidden=!m;if(!m){$("bigger").hidden=true;return false}sizes.was=m;
  const to=SIZES[1-m.now][0],is=SIZES[m.now][0],offered=step=="offered",runs=/^(loading|checking)$/.test(step),here=m.have||0,all=m.sizes[1-m.now],short=offered&&m.missing>0;
@@ -289,12 +289,15 @@ function sizes(s,no=""){const m=info.other=s.other||null,was=sizes.was,step=m?.s
  if(m.why&&!runs&&tab.get("whysize")!=m.why)note(m.why);tab.set("whysize",m.why||"");
  $("sizetwo").replaceChildren(...SIZES.flatMap(([called,what],i)=>[el("dt","",`${called}(${gigas(m.sizes[i])})`+(i==m.now?" いま使っています":"")),el("dd","",what)]));
  $("sizewhy").textContent=m.old?`${to}は、${is}が次の返事を書き終えるまで残しています。${is}が動かなければ、自動で${to}に戻ります。`:`${here>=all?"":"ダウンロードの間も、いまのモデルで会話を続けられます。"}替えるときに、一度始め直します。${is}(${gigas(m.sizes[m.now])})は、${to}が最初の返事を書き終えたあとに消します。それまでに${to}が動かなければ、自動で${is}に戻ります。消したあとで${is}に戻すには、もう一度ダウンロードが必要です。会話と添付ファイルは残ります。前の会話を続けるときは、読み直すので最初の返事が遅くなります。`;
+ $("sizepace").hidden=!m.pace;$("sizepace").textContent=m.pace?`このPCのディスクは、1秒に約${gigas(m.reads)}読めます。${to}の速さは、メモリを5GB使うとき、1秒に約${m.pace.toFixed(1)}トークンの見込みです。`:"";
  $("sizego").textContent=to+(m.old?"に戻す":"に替える");$("sizego").hidden=!offered;$("sizego").disabled=short;$("sizestop").hidden=!runs;$("sizestop").disabled=false;$("sizedrop").hidden=!offered||!here||!!m.old;$("sizedrop").disabled=false;$("sizedrop").textContent=here>=all?`${to}を消す`:"届いた分を消す";
  $("sizefar").textContent=runs?`${Math.floor(100*(m.done||0))}%`+(step=="loading"?`(${gigas(all*(m.done||0))} / ${gigas(all)})`+(m.left?`、残り${remains(m.left)}`:""):""):"";
  const say=no||[m.why,short?`ディスクの空きが足りません。あと${gigas(m.missing)}空けてください。`:"",{loading:m.why?"":"ダウンロードしています。この画面を閉じても続きます。",checking:"正しく届いたか確かめています。",waiting:`返事を書き終えたら、${to}で始め直します。`,later:"次に開いたときから使います。黒い窓を閉じて、modelkaizoを開き直してください。"}[step],offered&&here&&!m.old?here>=all?m.why?`もう一度替えてみるか、${to}を消してからダウンロードし直せます。`:`${to}は届いています。すぐに替えられます。`:`${gigas(here)}は届いているので、続きから始めます。`:""].filter(Boolean).join(" ");
  const [line,stop,about]=$("bigger").children;$("bigger").hidden=!m.self;  // nobody has asked for it: told where it is seen
  if(m.self){const x=`${to}のモデル(${gigas(all)})を${step=="loading"?"ダウンロードしています":"確かめています"}。${$("sizefar").textContent}${m.why?"。"+m.why:"。"}答えは正確になりますが、遅くなります。届いたら一度始め直し、${is}(${gigas(m.sizes[m.now])})は${to}の最初の返事のあとに消します。`;if(line.textContent!=x)line.textContent=x;stop.disabled=false;stop.onclick=()=>{stop.disabled=true;swap({load:false}).then(()=>{$("text").focus();if(!info.other?.self||info.other.step=="offered")note("やめました。「設定」からいつでも始められます。")})};about.onclick=()=>{panel(true);$("sizes").scrollIntoView()}}
  $("sizesay").textContent=say;$("sizesay").hidden=!say;return step=="waiting"||runs&&!$("panel").hidden}
+// How fast the disk is: read once, half a second, while nobody waits for an answer
+const paced=()=>{const m=info.other;if(m&&!m.now&&!m.pace)post("/api/model",{measure:true}).then(async r=>{if(r.ok)sizes({other:await r.json()})},()=>{})};
 $("sizego").onclick=()=>swap({load:true});$("sizestop").onclick=()=>swap({load:false});$("sizedrop").onclick=()=>swap({drop:true});
 $("limitset").onclick=()=>limit(moved);$("limitback").onclick=()=>limit(Object.fromEntries([...LIMITS.map(([k])=>k),"gpu"].filter(k=>!info.limits[k].given).map(k=>[k,null])));
 const tolimits=()=>{history.replaceState(null,"",chat?"#"+chat:location.pathname);if(!info.limits)return;panel(true);limited().then(()=>{$("limits").scrollIntoView();$("limitram").focus({preventScroll:true})})};

@@ -153,7 +153,8 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         }
         if (post && r.path == "/api/model") {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを替えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
-            const auto l = update::question(); other_model::change(Json::parse(r.body)); return say(other_model::state().value_or(Json::object()));
+            const auto l = update::question(); const Json q = Json::parse(r.body); if (!q.find("measure")) other_model::change(q); else if (chat.idle()) other_model::measure();
+            return say(other_model::state().value_or(Json::object()));
         }
         if (r.path == "/api/limits" && (get || post)) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "使う量の上限を変えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
