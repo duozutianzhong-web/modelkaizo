@@ -1,6 +1,6 @@
 // Conversations that are computed now on the graphics card and now by the processor with only the matrices there, against the same without a
-// card: every logit bit for bit. In random order: passes on the card, long texts and pictures read here, tokens taken back, another
-// conversation, a new one, and saved ones that go on with the other program. test_gpu_reading MODEL [SEED [STEPS [MB]]], with MK_ISA=card; MB: of the card. Without a
+// card: every logit bit for bit. In random order: passes on the card, long texts and pictures read here, tokens taken back, two other
+// conversations, new ones, and saved ones that go on with the other program. test_gpu_reading MODEL [SEED [STEPS [MB]]], with MK_ISA=card; MB: of the card. Without a
 // model or a driver there is nothing to test (77).
 #include <cstdio>
 #include <cstring>
@@ -20,9 +20,9 @@ int main(int argc, char** argv) {
     struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet
     auto fresh = [&] { Talk t; t.a = utf8(dir / std::to_string(files++)); t.b = utf8(dir / std::to_string(files++)); t.pc = pc->new_state(t.a, Vault()); t.both = both->new_state(t.b, Vault()); return t; };
     {
-        std::mt19937 r(seed); Talk talk[2] = {fresh(), fresh()}; std::string said;
+        std::mt19937 r(seed); Talk talk[3] = {fresh(), fresh(), fresh()}; std::string said;
         for (int i = 0; i < steps && !bad; i++) {
-            Talk& t = talk[r() % 4 == 0]; const int what = i ? int(r() % 8) : 0; did[what]++; int n = 1 + int(r() % 16), back = 0; const bool here = what == 3 || what == 4; std::vector<float> seen;
+            const int who = r() % 4 ? 0 : 1 + int(r() % 2); Talk& t = talk[who]; const int what = i ? int(r() % 8) : 0; did[what]++; int n = 1 + int(r() % 16), back = 0; const bool here = what == 3 || what == 4; std::vector<float> seen;
             if (t.pc->len() > 3000 || what == 7) { t = fresh(); said += " new"; }
             if (here) n = 256 + int(r() % 80);
             if (what == 2) n = 17 + int(r() % 60);
@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
             if (what < 2 && n > 1) back = int(r() % std::min(n, 8));
             std::vector<int> ids(n); for (int& v : ids) v = 7 + int(r() % 200);
             q->reading = {}; if (here) q->reading.way[0] = {1e9, Reading::kLong}, q->reading.way[1] = {1, Reading::kLong};
-            const int k = std::min(n, 256); pc->forward(*t.pc, ids.data(), n, x.data(), k); both->forward(*t.both, ids.data(), n, y.data(), k); said += (&t == talk ? " " : " other:") + std::string(here ? "here " : what == 5 ? "picture " : "") + std::to_string(n);
+            const int k = std::min(n, 256); pc->forward(*t.pc, ids.data(), n, x.data(), k); both->forward(*t.both, ids.data(), n, y.data(), k); said += (who ? " " + std::to_string(who) + ":" : " ") + std::string(here ? "here " : what == 5 ? "picture " : "") + std::to_string(n);
             if (back) { pc->accept(*t.pc, n - back); both->accept(*t.both, n - back); said += "-" + std::to_string(back); }
             t.open = back ? 0 : n;
             if (std::memcmp(x.data(), y.data(), size_t(k) * V * 4)) { std::printf("OTHER logits after:%s\n", said.c_str()); bad++; }

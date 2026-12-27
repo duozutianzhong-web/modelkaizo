@@ -166,6 +166,12 @@ int main(int argc, char** argv) try {
         const int n = std::min((int)ids.size(), (int)a.f("n", 301));
         auto s = m.new_state(dir + "/a", Vault()); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state", Vault()); const auto want = greedy(*s, 12);
         { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }
+        if (m.sees()) {
+            const auto after = [&] { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::vector<float> all; for (int t : want) { m.forward(*r, &t, 1, lg.data(), 1); all.insert(all.end(), lg.begin(), lg.begin() + m.vocab); } return all; };
+            const auto before = after(); std::vector<float> seen(size_t(16) * m.sees()); for (size_t i = 0; i < seen.size(); i++) seen[i] = float(i * 7919 % 2001) / 1000 - 1;
+            { auto p = m.new_state(); p->pictures.push_back({2, 4, 4, seen.data()}); m.forward(*p, ids.data(), std::min(n, 24), lg.data(), 1); }
+            check("nor does another conversation's picture change that", after() == before);
+        }
         { auto r = m.new_state(); for (int i = 0; i < n; i += 37) m.forward(*r, &ids[i], std::min(37, n - i), lg.data(), 1); const double e = diff(); std::printf("  largest logit change with a different batch size: %.2g\n", e); check("batch size does not matter", e == 0 && greedy(*r, 12) == want); }
         { auto r = m.new_state(); m.forward(*r, ids.data(), n, lg.data(), 1); std::vector<int> out; int next = argmax(lg.data(), m.vocab);  // right and wrong guesses mixed, as a draft model would produce
           for (int round = 0; (int)out.size() < 12; round++) { int t[9] = {next}; const int good = round % 4; for (int j = 1; j < 9; j++) t[j] = j <= good && out.size() + j < want.size() ? want[out.size() + j] : 100 + 7 * j + round;
