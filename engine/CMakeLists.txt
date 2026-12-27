@@ -52,7 +52,7 @@ if(MSVC)
   set(F_AES "")
   set(F_VAES /arch:AVX2)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")  # clang-cl knows only the instructions it has been told of
-    target_compile_options(mk PUBLIC /clang:-ffp-contract=off)
+    target_compile_options(mk PUBLIC "SHELL:-Xclang -ffp-contract=off")  # as /clang:... it would do the same, but ccache keeps nothing that has /clang:
     list(APPEND F_AVX2 -mfma -mf16c)
     list(APPEND F_VNNI -mfma -mf16c -mavxvnni)
     list(APPEND F_512 -mfma -mf16c -mavx512vbmi -mavx512vnni -mprefer-vector-width=512)
