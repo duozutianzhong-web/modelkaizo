@@ -23,9 +23,10 @@ namespace fs = std::filesystem;
 namespace mk {
 
 // The commit, the sizes and the checksums are fixed here, so that nobody can put another file in its place later.
-const Source kQwen4 = {"SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", "f0341d188c5a9b7b1189705216afc071a94646c7", "apache-2.0", {
+Source kQwen4 = {"SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", "f0341d188c5a9b7b1189705216afc071a94646c7", "apache-2.0", {
     {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf", 16161538144, "d0ddbf1635bbb9fc23172aeb1d9782d3634bab620a6869268a13f3fe01218339"},
-    {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"}}, 16296669795, 1};
+    {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"}}, 16296669795, 1, "", "",
+    {"mmproj-BF16.gguf", 902822144, "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"}};
 
 namespace {
 
@@ -233,6 +234,8 @@ std::vector<std::string> download(const Source& s, const std::string& folder, co
     }
     return r;
 }
+
+void fetch_eyes(const std::string& folder, const Tell& tell) { Working working; const Remote& f = kQwen4.eyes; download_file(url_of(kQwen4, f), f, folder + "/vision.gguf", [&](Progress::Step step, uint64_t n, double rate) { tell({step, n, f.size, rate}); }); }
 
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell) {
     Working working;
