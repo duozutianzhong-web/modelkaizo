@@ -540,6 +540,8 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="think"||e.type=="text"){v.ponders(e.type=="think"&&!halting);if(e.type!=kind){kind=e.type;info.pace=""}m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");fresh=true}
   else if(e.type=="cut"){m.text=m.text.slice(0,m.text.length-e.text.length);fresh=true}
   else if(e.type=="speed"){info.pace=(kind=="think"&&e.thoughts?long(e)+"・":"")+`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;say("detail",info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
+  else if(e.type=="again"){  // the program starts anew under the answer and goes on with it when asked to
+   if(halting)return fin={type:"none"};ask=e.ask;edited=false;was=[...msgs];m.again=true;tab.set("sending",JSON.stringify(ask));doing("始め直しています","続きは、そのあとで書きます")}
   else if(/^(done|error|withdrawn|deleted|none)$/.test(e.type))fin=e};
  while(!fin){
   try{const r=await(ask?post("/api/send",{...ask,files:ask.files?.map(f=>f.id)},stop.signal):api(`/api/chats/${chat}/live`,{signal:stop.signal}));

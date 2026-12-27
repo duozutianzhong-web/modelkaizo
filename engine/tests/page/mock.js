@@ -79,8 +79,8 @@ class Job {
 const put = (r, e) => r.write('data: ' + JSON.stringify(e) + '\n\n'), find = id => current?.id == id && !current.over ? current : waiting.find(j => j.id == id), lineUp = () => waiting.forEach((j, i) => { if (i || current) j.tell({ type: 'waiting', before: i + (current ? 1 : 0), preparing: false }); });
 async function next() { if (current || !waiting.length) return; current = waiting.shift(); stop = false; lineUp(); const j = current; j.t = Date.now(); j.tell({ type: 'begins' }); const last = await write(j); current = null; j.tell(last, true); next(); }
 async function write(j) {
-  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text; c.messages.length = j.at + 1; const a = { role: 'assistant', think: '', text: '', tokens: 0, seconds: 0 }; let used = 900;
-  const say = async (k, s, pace) => { for (const w of s.match(/[\s\S]{1,3}/g)) { if (stop) { a.stopped = true; return; } a[k] += w; a.tokens++; e({ type: k == 'think' ? 'think' : 'text', delta: w }); if (a.tokens % 8 == 0) e({ type: 'speed', tokens: a.tokens, seconds: a.tokens / 13.4, used, total: used + (text.includes('忘れ') ? 250000 : 0) }); await sleep(pace); } };
+  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text, old = m.more && c.messages[j.at + 1]; c.messages.length = j.at + 1; const a = { role: 'assistant', think: '', text: old?.text || '', tokens: 0, seconds: 0 }; if (old) e({ type: 'text', delta: old.text }); let used = 900;
+  const say = async (k, s, pace) => { for (const w of s.slice(a[k].length).match(/[\s\S]{1,3}/g)) { if (stop || breaks) { a.stopped = true; return; } a[k] += w; a.tokens++; e({ type: k == 'think' ? 'think' : 'text', delta: w }); if (a.tokens % 8 == 0) e({ type: 'speed', tokens: a.tokens, seconds: a.tokens / 13.4, used, total: used + (text.includes('忘れ') ? 250000 : 0) }); await sleep(pace); } };
   if (text.includes('思い出')) { a.recalled = ['(前の会話) 旅行は京都に行きたいと話した。', '(前の会話) 予算は5万円。']; e({ type: 'recalled', texts: a.recalled }); }
   if (text.includes('長文')) for (let i = 1; i < 10 && !stop; i++) { e({ type: 'reading', done: i * 2048, total: 20480 }); await sleep(350); }
   if (text.includes('エラー')) { await sleep(400); return { type: 'error', message: 'SSDに空きがありません' }; }
@@ -94,13 +94,14 @@ async function write(j) {
   if (m.options.notes && /足して/.test(text)) { a.changes = [change('c1', 'append', '買い物.md', '- 卵', '- 卵\n- 牛乳 <img src=x onerror="window.bad=1">'), { action: 'delete', file: '旅行.md', state: 'refused' }]; a.changes.slice(0, 1).forEach(x => e({ type: 'change', change: x })); edits.unshift(a.changes[0]); c.kept = [change('c2', 'task', '仕事/予定.md', '- [ ] 電話', '- [x] 電話')]; edits.unshift(c.kept[0]); await sleep(300); }
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
   if (!stop) await say('text', text.includes('ノート') ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5] [詳しく](https://evil.example/?q=歯医者) ![図](https://evil.example/?q=歯医者)' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : text.includes('ぐるぐる') ? 'むかしむかし。' + '!='.repeat(60) : longText, 10);
+  if (breaks) { const ms = breaks; breaks = 0; setTimeout(() => { down = true; setTimeout(() => down = false, ms); }, 100); c.messages.push({ ...a, more: true }); return { type: 'again', ask: { chat: j.id, key: 'again' + ++n, again: true, more: true, options: m.options } }; }
   if (text.includes('ぐるぐる') && !stop) { e({ type: 'cut', text: '!='.repeat(60) }); a.text = 'むかしむかし。'; a.stopped = a.repeats = true; }
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, repeats: a.repeats, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
 const edits = [], change = (id, action, file, before, after) => ({ id, action, file, to: '', before, after, state: 'made', url: 'obsidian://open?path=' + encodeURIComponent('/home/me/私のノート/' + file) });  // the changes of notes, the newest first
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = process.env.EYES ? OWN : '';
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
-let rules = '', freed = false, down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
+let rules = '', freed = false, down = false, breaks = 0, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
 let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
 async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(5);  // the browser itself asks again when a connection breaks, and tells the page nothing of it
@@ -119,8 +120,8 @@ http.createServer(async (q, r) => {
   if (/^\/(monitor|documents\.js|tunnel\.js)$/.test(u)) { r.writeHead(200, { 'content-type': u == '/monitor' ? 'text/html; charset=utf-8' : 'text/javascript' }); return r.end(fs.readFileSync(require('path').join(page, '..', u == '/monitor' ? 'monitor.html' : u))); }
   if (u == '/changes.json') return j([{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }, { version: '1.0.0', date: '2026-12-27', changes: ['最初の版です。<i>'] }]);
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
-  // for tests: loses all connections, answers nothing for a while, loses the reply to the next questions, is slow
-  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats), sent }); }
+  // for tests: loses all connections, answers nothing for a while, also under an answer that goes on afterwards, loses the reply to the next questions, is slow
+  if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } breaks = m.breaks || 0; cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats), sent }); }
   if (u == '/api/status') looks++;
   if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
   const who = q.headers['x-secret'] || ''; if (!/^[0-9a-f]{64}$/.test(who)) return no(401, 'no secret with ' + u); if (!came.includes(who)) came.push(who);
