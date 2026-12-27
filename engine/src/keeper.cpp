@@ -181,7 +181,8 @@ Json keep(const Talk& t, Notes& notes, Vault_edit& vault, const std::string& cha
     });
     for (const Proposal& k : t.facts) tried([&] {
         const std::string title = Notes::file_name(k.note), own = folder_of(notes, kPerson).substr(1) + title + ".md", line = "- " + k.heading + ": " + k.text + source; std::string at = own;
-        auto [path, is] = vault.text(own); if (path.empty() && title != kPerson) std::tie(path, is) = vault.text(title);
+        auto [path, is] = vault.text(own); if (path.empty() && title != kPerson) std::tie(path, is) = vault.text(vault.subject(title));
+        if (is.find("\ntags: [調べたこと]\n") != is.npos) path.clear();  // of the web, about somebody else of this name
         if (path.empty()) { make(vault.create("/" + own, "---\n更新: " + today + "\ntags:\n  - 記憶\n---\n\n" + line + "\n")); return; }
         at = path;
         for (auto& o : facts_in(is)) if (letters(o.name) == letters(k.heading)) {

@@ -91,12 +91,12 @@ std::string error(const std::exception& e) {
 }
 
 // Obsidian (notes.h): for the page on this PC only, and only for the person whose PC it is. False: no such address.
-bool of_notes(ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
+bool of_notes(ChatEngine& chat, const Secret& who, const Request& r, const std::function<void(const Json&)>& say) {
     const bool post = r.method == "POST"; const Json q = post ? Json::parse(r.body) : Json(); Notes& n = *chat.notes;
     if (r.path == "/api/notes" && r.method == "GET") {
         Json j = n.settings(), l = Json::array(); for (auto& v : Notes::vaults()) l.a.push_back(Json::object({{"name", v.name}, {"path", v.path}})); j.set("vaults", l); say(j);
     } else if (r.path == "/api/notes" && post) { n.choose(q.str("path"), q.str("folder")); say(n.settings()); }
-    else if (r.path == "/api/notes/save" && post) say(n.save(q.str("title"), q.str("text")));
+    else if (r.path == "/api/notes/save" && post) { const Json made = n.save(q.str("title"), q.str("text")); if (const std::string id = q.str("chat"); !id.empty()) chat.saved(who, id, made.str("file")); say(made); }
     else if (r.path == "/api/notes/changes" && r.method == "GET") say(chat.vault->all(31));
     else if (r.path == "/api/notes/undo" && post) { std::vector<std::string> ids; if (const Json* l = q.find("ids")) for (const Json& x : l->a) ids.push_back(x.s); say(chat.vault->undo(ids)); }
     else return false;
@@ -143,7 +143,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         }
         if (r.path.rfind("/api/notes", 0) == 0) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
-            if (of_notes(chat, r, say)) return;
+            if (of_notes(chat, who, r, say)) return;
         }
         // What was read in notes does not leave the PC with the conversation, not even for the same person.
         if (outside) {

@@ -2,9 +2,11 @@
 // finding what stands in the others. All of it belongs to the person whose PC this is; server.cpp lets nobody else come here, and nobody
 // through a relay.
 #pragma once
+#include <algorithm>
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -37,6 +39,9 @@ public:
     using Cancel = std::function<bool()>;
     struct Found { std::vector<WebSource> notes; int read = 0, all = 0; };  // the best first; read, all: how many are in the index and in the vault
     bool on() const { std::lock_guard<std::mutex> l(m_); return !path_.empty(); }
+    // Notes made of the conversation that is answered now: what stands in them has been said there. search(), hint() and fit() pass over them, open() does not.
+    void leave_out(std::vector<std::string> files) { std::lock_guard<std::mutex> l(m_); left_out_ = std::move(files); }
+    bool left_out(const std::string& file) const { std::lock_guard<std::mutex> l(m_); return std::find(left_out_.begin(), left_out_.end(), file) != left_out_.end(); }
     void refresh();                                        // looks for changed files, soon
     Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {});  // waits a moment for changes to be read
     Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
@@ -54,6 +59,8 @@ public:
     static bool is_own(const std::string& question);       // it has signs of the user's own life
     static bool of_now(const std::string& question);       // it asks how things stand in the world: the weather, the news
     static bool asks_web(const std::string& question);     // it asks for the web itself
+    // The conversation is a story or a role play, and this message is a part of it, not a question about the user's own life or notes. asked: his messages before.
+    static bool in_story(const std::vector<std::string>& asked, const std::string& text);
     static bool about_notes(const std::string& question);  // it speaks of notes itself
     static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask
     static std::vector<std::pair<int, int>> days(const std::string& question, int today);  // the days it means, from and to, counted since 1970
@@ -75,9 +82,11 @@ private:
     bool talk(const std::string& path) const { const std::string in = (folder_.empty() ? "" : folder_ + "/") + "会話/"; return path.starts_with(in); }
     // least: of the question that has to stand in a note
     WebSource read(const Note& n, const std::string& about) const;
+    bool of_web(const Note& n);  // the program wrote it down from pages (learned.h): no reason to look into the notes instead of the web
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;
-    mutable std::mutex m_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
+    std::map<std::string, std::pair<int64_t, bool>> of_web_;  // when each was looked at, and what it was
+    mutable std::mutex m_; std::vector<std::string> left_out_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
     std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
     uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; files in the vault
     std::vector<Note> notes_; uint32_t next_ = 1; std::vector<uint32_t> parts_, fresh_;  // by id. A record: id, how many words, and for each 26 bits of its hash and 6 of its weight

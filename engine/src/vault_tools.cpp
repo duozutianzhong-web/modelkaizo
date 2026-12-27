@@ -149,7 +149,9 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
         if (c.name == "list_notes") {
             const std::string p = arg("period"), t = lower(arg("tasks")); const size_t to = p.find(".."); const bool tasks = t.starts_with("y") || t == "true" || t == "はい";
             const Json r = edit_.list(arg("folder"), bare(arg("tag"), "# "), bare(p.substr(0, to), " "), to == p.npos ? "" : bare(p.substr(to + 2), " "), tasks); std::string s; size_t n = 0; const Json* a = r.find(tasks ? "tasks" : "notes"), *online = r.find("online");
-            if (a) for (const Json& x : a->a) { if (s.size() > 6000) break; s += "- " + (tasks ? cut(x.str("text"), 300) + " | " + x.str("file") : x.str("file") + " | " + x.str("day")) + "\n"; n++; }
+            if (a) for (const Json& x : a->a) { if (s.size() > 6000) break;
+                if (!tasks && notes_.left_out(x.str("file"))) continue;
+                s += "- " + (tasks ? cut(x.str("text"), 300) + " | " + x.str("file") : x.str("file") + " | " + x.str("day")) + "\n"; n++; }
             const size_t all = (size_t)r.num("all"); if (n && all > n) s += "(" + std::to_string(n) + " of " + std::to_string(all) + ". Ask for a folder, a tag or a shorter period to see the others.)\n";
             if (online && !online->a.empty()) s += "(" + std::to_string(online->a.size()) + " notes lie only online and were not looked at.)\n";
             return n ? Result{s, true} : Result{(tasks ? "There is no such open task.\n" : "There is no such note.\n") + s};

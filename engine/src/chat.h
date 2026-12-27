@@ -97,6 +97,7 @@ public:
     // A conversation in which notes were read has {notes: "read"}; one in which they were only changed, "changed". From then on the words for the web are written where nothing of them is known,
     // see words_without_notes(). And notes stay on this PC: private_to_pc() tells whether a conversation has them, or may get them from the
     // answer that is being written.
+    void saved(const Secret& who, const std::string& id, const std::string& file);  // this conversation, or a part of it, is a note now
     bool private_to_pc(const Secret& who, const std::string& id) const;
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; std::vector<std::string> about; };  // of: the one of several persons or things that this search is for; about: all of them
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
@@ -122,7 +123,7 @@ private:
     bool wanted() const;                               // whether there is something to read early
     void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
     void keep_notes(std::unique_lock<std::mutex>& l);  // what is worth it of the conversation in memory; stops at once when somebody asks
-    std::string proposed(const Room& r, const std::string& request);  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
+    std::string proposed(const Room& r, const std::string& request, bool anew = false); bool learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
     bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
     ChatWriter first(const std::string& text, int effort, const std::string& told, const std::vector<Function>& known) const;  // a conversation up to the end of its first question
     bool load_seen(const Room& r, const std::string& id, uint64_t key, Sight& v) const;

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <locale>
 #include <regex>
 #include <set>
@@ -333,6 +334,11 @@ bool Notes::is_own(const std::string& question) {
     return std::regex_search(s, soon) || has(s, {"今日", "昨日", "明日", "一昨日", "おととい", "明後日", "あさって", "先週", "今週", "来週", "先月", "来月", "今度の", "この前", "この間", "さっき", "年末", "正月", "っけ", "予定", "打ち合わせ", "締め切り", "締切", "〆切", "案件", "進捗", "いくらだった", "どうなった", "どうなって", "会社の", "会社で", "会社に", "前回の", "次回の", "たはず"}) || std::regex_search(s, wish)
         || stands(s, {"計画", "プロジェクト"}, plan) || (!has(s, {"国際会議", "首脳会議", "閣僚会議", "平和会議", "軍縮会議"}) && stands(s, {"会議"}, plan));
 }
+bool Notes::in_story(const std::vector<std::string>& asked, const std::string& text) {
+    static const std::regex story("(物語|小説|ストーリー|短編|昔話|童話|寸劇|シーン|場面|セリフ|台詞)[^\n。]{0,60}(書い|書こ|作っ|作ろ|続け|始め|創作|考え)|ロールプレイ|なりきっ|(の役|を演じ)[^\n。]{0,20}(て|で|しよ)|(write|tell|make up|continue|invent)[^\n.]{0,60}\\b(story|tale|novel|scene)\\b|role-?\\s?play", std::regex::icase);
+    static const std::regex mine("ノート|メモ|日記|予定|っけ|覚えて|obsidian|\\bmy (notes?|diary|calendar|plans?)\\b|did i ", std::regex::icase);
+    return !about_notes(text) && !std::regex_search(text.substr(0, 2000), mine) && (std::regex_search(text.substr(0, 2000), story) || std::any_of(asked.begin(), asked.end(), [](auto& x) { return std::regex_search(x.substr(0, 2000), story); }));
+}
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
     const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;
@@ -447,6 +453,12 @@ std::vector<WebSource> Notes::hint(const std::string& question) {
     if (best.empty() || best[0].fit < 0.1) return {};
     const Note n = notes_[best[0].note]; l.unlock(); try { return {read(n, question)}; } catch (const std::exception&) { return {}; }  // it has gone meanwhile
 }
+bool Notes::of_web(const Note& n) {
+    if (!folder_.empty() && !n.path.starts_with(folder_ + "/")) return false;
+    auto& [when, is] = of_web_[n.path]; if (when == n.changed) return is;
+    is = false; try { std::ifstream f(fs_path(path_ + "/" + n.path), std::ios::binary); std::string s(2000, 0); f.read(s.data(), (std::streamsize)s.size()); s.resize((size_t)f.gcount()); is = s.starts_with("---") && s.find("\ntags: [調べたこと]\n") != s.npos; } catch (const std::exception&) {}
+    when = n.changed; return is;
+}
 std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries, Fit* names, double least, bool talks) {
     const size_t N = notes_.size(); if (!N) return {};
     struct Want { uint32_t word; float weight; int noun; double part; int in = 0; double rare = 0; }; std::vector<Want> want;
@@ -461,7 +473,7 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     // One pass over all notes. A hit: which note (20 bits), which word (6) and its weight there (6).
     std::vector<char> maybe(1 << 16); for (auto& w : want) maybe[w.word >> 10] = 1; std::vector<uint32_t> hits;
     auto look = [&](uint32_t id, const uint32_t* w, size_t n) {
-        const auto i = std::lower_bound(notes_.begin(), notes_.end(), id, [](auto& a, uint32_t x) { return a.id < x; }); if (i == notes_.end() || i->id != id || (!talks && talk(i->path))) return;
+        const auto i = std::lower_bound(notes_.begin(), notes_.end(), id, [](auto& a, uint32_t x) { return a.id < x; }); if (i == notes_.end() || i->id != id || std::find(left_out_.begin(), left_out_.end(), i->path) != left_out_.end() || (!talks && talk(i->path)) || (names && of_web(*i))) return;
         for (size_t k = 0; k < n; k++) if (maybe[w[k] >> 16]) for (uint32_t t = 0; t < want.size(); t++) if (want[t].word == w[k] >> 6) { want[t].in++; hits.push_back(uint32_t(i - notes_.begin()) << 12 | t << 6 | (w[k] & 63)); }
     };
     if (!want.empty()) {
@@ -474,7 +486,7 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     // A note whose name stands in the question, or whose day is meant, comes first whatever it says.
     const std::string asked = folded(all.substr(0, 2000)); const auto meant = days(question, today()); const double base = std::max(total, 2.0); std::vector<Scored> r; static const std::set<std::string> kinds{"のーと", "めも", "日記", "todo", "無題", "note", "notes", "memo", "untitled", "readme", "index"};
     for (size_t i = 0; i < N; i++) {
-        const Note& n = notes_[i]; if (!talks && talk(n.path)) continue; double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= least; const std::string whole = folded(stem(n.path));
+        const Note& n = notes_[i]; if (std::find(left_out_.begin(), left_out_.end(), n.path) != left_out_.end() || (!talks && talk(n.path)) || (names && of_web(n))) continue; double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= least; const std::string whole = folded(stem(n.path));
         for (const std::string& name : {whole, without_date(whole)}) if (const size_t k = signs(name); k > 1 && (k > 2 || (unsigned char)name[0] > 127) && name.find_first_not_of("0123456789-_/. ") != name.npos && !kinds.count(name) && stands_in(asked, name)) { s += base * std::min(1.5, 0.3 + 0.2 * double(k)); sure = true; if (names) names->named = true; break; }
         if (names && !names->named && signs(whole) < 9) names->named = std::any_of(things.begin(), things.end(), [&](auto& t) { const size_t k = signs(t); return k > 1 && 2 * k >= signs(whole) && whole.starts_with(folded(t)); });  // 佐藤 of 佐藤美咲
         if (!meant.empty()) { const int day = n.day ? n.day : day_changed(n.changed); if (std::any_of(meant.begin(), meant.end(), [&](auto& d) { return day >= d.first && day <= d.second; })) { s += base * (n.day ? 1 : 0.3); sure = true; } }

@@ -174,7 +174,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="effortwhy"><h3>考える深さ</h3><p>答える前に考える量です。深いほど難しい問題に強くなりますが、書き始めるまでの時間も長くなります。</p></div>
       <div id="webwhy"><h3>ネット検索</h3><p>新しい事実が必要な質問のときだけ検索します。外に送るのは、モデルが作った検索の言葉と、詳しく読むページのアドレスだけです。送り先は外部の検索サービス(標準はParallel)です。</p></div>
       <div id="obsidian"><h3>Obsidian</h3><p id="vaultwhy">返事の下の「Obsidianに保存」で、返事をノートとして残せます。会話全体は、一覧の「…」から保存できます。</p>
-        <div class="fields"><label for="vault" id="vaultis">保管庫</label><select id="vault"></select><label for="vaultat" hidden>場所</label><input id="vaultat" hidden spellcheck="false" autocomplete="off"><label for="vaultto">保存先のフォルダ</label><input id="vaultto" maxlength="120" spellcheck="false" autocomplete="off"></div><p id="vaultsay" role="status" hidden></p><p id="readwhy" hidden>入力欄の「Obsidianのノートを使う」が入っている間は、先にノートを探して答え、頼まれたとおりにノートを書いたり直したりします。頼まれていないときにするのは、新しいノートを作ることと、書き足すことだけです。変更はすぐに行い、返事の下と次の一覧から、30日以内なら元に戻せます。ノートはこのPCの中だけで読みます。ネットで調べるときの検索の言葉には、ノートの内容を入れません。</p>
+        <div class="fields"><label for="vault" id="vaultis">保管庫</label><select id="vault"></select><label for="vaultat" hidden>場所</label><input id="vaultat" hidden spellcheck="false" autocomplete="off"><label for="vaultto">保存先のフォルダ</label><input id="vaultto" maxlength="120" spellcheck="false" autocomplete="off"></div><p id="vaultsay" role="status" hidden></p><p id="readwhy" hidden>入力欄の「Obsidianのノートを使う」が入っている間は、先にノートを探して答え、頼まれたとおりにノートを書いたり直したりします。会話ごとに、話したことをまとめたノートを作り、続けるたびに新しくします。自分や家族のこと、好み、計画、予定も書き留めます。残したくない会話では「この会話はノートに残さないで」と伝えてください。頼まれていないときにするのは、新しいノートを作ることと、書き足すことだけです。変更はすぐに行い、返事の下と次の一覧から、30日以内なら元に戻せます。ノートはこのPCの中だけで読みます。ネットで調べるときの検索の言葉には、ノートの内容を入れません。</p>
         <details id="edits" hidden><summary>ノートの変更</summary><div class="changes"></div></details></div>
       <div id="keys"><h3>会話の鍵</h3><p>会話を開けるのは、この鍵のあるブラウザだけです。なくすと、だれにも開けません。</p>
         <div class="row"><button type="button" id="keysave">鍵を保存</button><button type="button" id="keyload">保存した鍵を使う</button><button type="button" id="keygive">別の端末で開く</button><button type="button" id="keyback" hidden>前の鍵に戻す</button></div>
@@ -438,8 +438,8 @@ $("vault").onchange=()=>{const o=$("vault").value==other;typedVault(o);vaultsay(
 for(const k of["vaultat","vaultto"])$(k).onkeydown=e=>{if(e.key=="Enter"&&!e.isComposing){e.preventDefault();$(k).blur()}};
 function asNote(title,time,parts){const d=new Date(time);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return["---","title: "+JSON.stringify(title),"date: "+d.toISOString().slice(0,19),"tags:","  - modelkaizo","---","",parts.join("\n\n"),""].join("\n")}
 // done(open): it is there, and open() shows it
-async function keepNote(title,text,done){if(atHome()&&!info.vault){panel(true);await vaults();$("obsidian").scrollIntoView();$("vault").focus({preventScroll:true});return vaultsay("先に保管庫を選んでください。")}
- const go=u=>location.href=u;if(atHome()){const r=await post("/api/notes/save",{title,text}).catch(()=>null);return r?.ok?r.json().then(n=>done(()=>go(n.url))):note(r?await problem(r):"保存できませんでした。少し待ってからもう一度お試しください。")}
+async function keepNote(title,text,done,of){if(atHome()&&!info.vault){panel(true);await vaults();$("obsidian").scrollIntoView();$("vault").focus({preventScroll:true});return vaultsay("先に保管庫を選んでください。")}
+ const go=u=>location.href=u;if(atHome()){const r=await post("/api/notes/save",{title,text,chat:of}).catch(()=>null);return r?.ok?r.json().then(n=>done(()=>go(n.url))):note(r?await problem(r):"保存できませんでした。少し待ってからもう一度お試しください。")}
  const v=store.get("vault"),to=(store.get("vaultto")??"modelkaizo").replace(/\\/g,"/").replace(/^\/+|\/+$/g,""),name=title.replace(/[\\/:*?"<>|#^[\]\x00-\x1f]/g," ").replace(/\s+/g," ").replace(/^[. ]+|[. ]+$/g,"").slice(0,50)||"無題",u="obsidian://new?"+(v?`vault=${encodeURIComponent(v)}&`:"")+"file="+encodeURIComponent((to?to+"/":"")+name),short=u+"&content="+encodeURIComponent(text),
   sent=()=>note("Obsidianに渡しました。開かないときは、一覧の「…」の「Markdownで保存」を使ってください。");
  if(short.length<1900){go(short);return sent()}  // Windows takes no longer address; then it goes through the clipboard
@@ -447,8 +447,8 @@ async function keepNote(title,text,done){if(atHome()&&!info.vault){panel(true);a
 // One answer, with its question and the pages it names
 function keepAnswer(b,m){const i=msgs.indexOf(m),q=msgs.slice(0,i).findLast(x=>x.role=="user"),was=upto(i),named=new Set([...m.text.matchAll(/\[([\d\s,、]+)\]/g)].flatMap(x=>x[1].split(/[^\d]+/))),s=Object.values(pages).filter(x=>named.has(String(x.n)));pages=was;
  const title=(q?.text||"").trim().split("\n")[0].slice(0,60).trim()||chats.find(c=>c.id==chat)?.title||"無題";b.disabled=true;
- return keepNote(title,asNote(title,Date.now(),[...(q?spoken(q):[]),...spoken(m,s.length?s:undefined)]),open=>{b.replaceWith(el("span","","保存しました"),button("Obsidianで開く",open));$("say").textContent="保存しました"}).finally(()=>b.disabled=false)}
-async function keepAll(c){const d=await whole(c),t=d?.title||"無題";if(d)await keepNote(t,asNote(t,d.updated,d.messages.flatMap(m=>spoken(m))),open=>note(`「${t}」をObsidianに保存しました。`,"Obsidianで開く",open))}
+ return keepNote(title,asNote(title,Date.now(),[...(q?spoken(q):[]),...spoken(m,s.length?s:undefined)]),open=>{b.replaceWith(el("span","","保存しました"),button("Obsidianで開く",open));$("say").textContent="保存しました"},chat).finally(()=>b.disabled=false)}
+async function keepAll(c){const d=await whole(c),t=d?.title||"無題";if(d)await keepNote(t,asNote(t,d.updated,d.messages.flatMap(m=>spoken(m))),open=>note(`「${t}」をObsidianに保存しました。`,"Obsidianで開く",open),c.id)}
 
 // --- The machine
 // Models differ in whether they can think first, and in how finely that can be set.
