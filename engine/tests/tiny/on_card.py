@@ -17,8 +17,10 @@ def one(name):  # ARCH or 'ARCH KIND'
         if ': 0.0 MB' in text or 'on ' not in text or arch == 'qwen4exp' and ' 0 whole' in text: return f'{arch:16} FAILED: nothing lies on the card\n{text}'
         r.append('same' if out[0][:2] == out[1][:2] else 'DIFFERENT')
     folder = os.path.join(d, arch + '-self'); os.mkdir(folder); code, text = go('selftest', pack, '--ids', ids, '--dir', folder, *CARD)
-    beside = os.path.join(os.path.dirname(program), 'test_gpu_reading' + os.path.splitext(program)[1])
-    if arch.startswith('qwen4exp') and os.path.exists(beside): r.append('here and there ' + ('DIFFERENT' if run(beside, pack, 0, 30, MK_ISA='card')[0] else 'same'))
+    def beside(name, *a):  # one of the tests that need a model, if it has been made
+        at = os.path.join(os.path.dirname(program), name + os.path.splitext(program)[1]); return ['DIFFERENT' if run(at, pack, *a, MK_ISA='card')[0] else 'same'] if os.path.exists(at) else []
+    if arch.startswith('qwen4exp'): r += ['here and there ' + x for x in beside('test_gpu_reading', 0, 30)]
+    if arch == 'qwen4exp-many': r += ['whole and in parts ' + x for x in beside('test_gpu_pass', 60, 1024, 40)]
     return f'{arch:16} passes of 1, 5, 64: {", ".join(r)}; self-test {"ok" if not code else "FAILED" + chr(10) + text}'
 with tempfile.TemporaryDirectory() as d:
     ids = os.path.join(d, 'ids'); open(ids, 'w').write(' '.join(map(str, known['ids'])) if 'ids' in known else ' '.join(str(7 + i * 37 % 200) for i in range(120)))
