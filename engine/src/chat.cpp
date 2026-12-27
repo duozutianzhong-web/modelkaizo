@@ -773,7 +773,8 @@ void ChatEngine::store(bool whole) {
 
 bool ChatEngine::see(const std::vector<int>& t, int from, int n, const Emit& emit) {
     if (!eyes_) return true;
-    const int token = m_.tok.special("<|image_pad|>"); const int64_t start = st_->len() + (int64_t)st_->fresh.size() - from;
+    m_.accept(*st_, (int)st_->fresh.size());  // as forward() would: of a long text on the card, most of `fresh` is counted in len() already
+    const int token = m_.tok.special("<|image_pad|>"); const int64_t start = st_->len() - from;
     for (int i = from; i < from + n;) {
         if (t[i] != token) { i++; continue; }
         if (!st_->pictures.empty()) if (auto& p = st_->pictures.back(); start + i < p.first + int64_t(p.cols) * p.rows) { i = int(p.first + int64_t(p.cols) * p.rows - start); continue; }  // begun earlier
