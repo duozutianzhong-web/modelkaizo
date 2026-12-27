@@ -150,7 +150,9 @@ Listed listed(const std::string& question) {
     const U q = wide(question), low = small(q); std::vector<U> lines{U()}, sentences{U()};
     for (size_t i = 0; i < q.size(); i++) {
         const Kind next = i + 1 < q.size() ? kind(q[i + 1]) : OTHER; if (q[i] == '\n') lines.push_back(U()); else lines.back() += q[i];
-        if (one_of(q[i], U"\n。！？!?：（）()[]【】；;…") || (q[i] == ':' && next != LATIN) || (q[i] == '.' && next == BLANK && i > 1 && kind(q[i - 2]) == LATIN)) sentences.push_back(U()); else sentences.back() += q[i];
+        if (one_of(q[i], U"\n。！？!?：（）()[]【】；;…") || (q[i] == ':' && next != LATIN) || (q[i] == '.' && next == BLANK && i > 1 && kind(q[i - 2]) == LATIN)) {
+            sentences.push_back(U()); if (one_of(q[i], U"！？!?") && next == HIRA && q[i + 1] == U'の' && i + 2 < q.size() && kind(q[i + 2]) != HIRA) i++;  // ぼっち・ざ・ろっく！の後藤ひとり、...
+        } else sentences.back() += q[i];
     }
     Chain best = in_lines(lines, low); for (auto& s : sentences) if (Chain c = in_sentence(s, low); c.names.size() > best.names.size()) best = std::move(c);
     Listed r; if (best.names.empty()) return r;
@@ -248,6 +250,13 @@ bool wants_search(const std::string& question) {
         if (const size_t i = q.find(w); i != q.npos && !ends(q.substr(0, i), {U"n't ", U"n’t ", U"not ", U"without ", U"never ", U"how to ", U"did i ", U"do i ", U"the ", U"in ", U"a "})) return true;
     return false;
 }
+
+bool heads_story(const std::string& line) {
+    const bool heading = line.starts_with("#") || line.starts_with("【") || (line.starts_with("**") && line.ends_with("**")); const auto has = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* w) { return line.find(w) != line.npos; }); };
+    return heading && has({"場面", "物語", "本編", "本文", "シーン", "ストーリー", "小説", "Scene", "scene", "Story", "story"}) && !has({"設定", "まとめ", "人物", "キャラ", "Character", "character", "Setting", "setting"});
+}
+bool gathers(const std::string& s) { for (const char* w : {"まとめ", "設定", "整理", "一覧", "プロフィール", "profile", "summar", "Summar"}) if (s.find(w) != s.npos) return true; return false; }
+bool speaks(const std::string& s) { for (const char* w : {"一人称", "二人称", "口調", "話し方", "しゃべり方", "喋り方", "呼び方", "呼称", "語尾", "口癖", "セリフ", "台詞", "speech", "speak", "talk", "pronoun", "catchphrase"}) if (s.find(w) != s.npos) return true; return false; }
 
 bool asks_anew(const std::string& question, const std::string& words) {
     if (!valid_utf8(question) || !valid_utf8(words)) return false;

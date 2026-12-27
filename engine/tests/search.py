@@ -173,13 +173,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     check(sorted(x['objective'] for x in sent) == sorted(['鬼滅の刃 炭治郎 性格'] + [f'{x} 鬼滅の刃 性格' for x in names[1:]]) and [x for x, _ in parts(r)] == names, 'who has no line gets one of the words of the goal', sent)
     a, r, sent = story('left', '鬼滅の刃 登場人物の性格', [f'鬼滅の刃 {x} 性格' for x in names[:3]] + ['Demon Slayer Inosuke 炭治郎'], tale + order)
     check(len(sent) == 3 and not any('義勇' in x or '伊之助' in x for x in words(sent)) and [x for x, _ in parts(r)] == names[:3] and '(伊之助、義勇 はまだ検索していない' in r, 'the service never hears a name that only the user wrote, and the model is told who is left', [sent, r[-900:]])
+    check('These words were searched for already' in r, 'and made to go on, though it would have answered', r)
+    def call(*l): return '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の口調</parameter>\n<parameter=queries>\n' + '\n'.join(l) + '\n</parameter>'
+    for title, start, then, want in [
+        ('nobody is searched for twice about how he speaks, whatever other words stand around it', ['鬼滅の刃 炭治郎 性格 口調', '鬼滅の刃 善逸 性格 口調'], ['鬼滅の刃 炭治郎 一人称 話し方', '鬼滅の刃 善逸 一人称 話し方 詳細'], ['鬼滅の刃 炭治郎 性格 口調', '鬼滅の刃 善逸 性格 口調']),
+        ('but once if the first search did not ask for it', ['鬼滅の刃 炭治郎 性格', '鬼滅の刃 善逸 性格'], ['鬼滅の刃 炭治郎 語尾', '鬼滅の刃 善逸 語尾'], ['鬼滅の刃 炭治郎 性格', '鬼滅の刃 善逸 性格', '鬼滅の刃 炭治郎 語尾', '鬼滅の刃 善逸 語尾'])]:
+        x = {**json.loads(writes('鬼滅の刃の性格', start)), '</think>': '<tool_call>', '<tool_call>': call(*then)}; name = f'limit{len(want)}'
+        with Server(program, make(program, d, name, 'qwen4exp', json.dumps(x)), os.path.join(d, name), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+            n = len(asked); a = ask(s, '炭治郎、善逸が出てくる短い物語を書いて。' + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]; sent = [x[0]['params']['arguments']['objective'] for x in asked[n:]]
+            check(sorted(sent) == sorted(want) and (len(want) > 2 or any('炭治郎、善逸 はもう検索しない' in x for x in l)), title, [sent, l])
     left = {**json.loads(writes('鬼滅の刃の性格', ['鬼滅の刃 炭治郎 性格 口調'])), '</think>': '<tool_call>', '<tool_call>': '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の口調</parameter>\n<parameter=queries>\n鬼滅の刃 義勇 性格 口調\n</parameter>'}
     with Server(program, make(program, d, 'alike', 'qwen4exp', json.dumps(left)), os.path.join(d, 'alike'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         a = ask(s, '炭治郎、義勇が出てくる短い物語を書いて。' + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        check(l.pop(1).startswith('These words were searched for already'), 'made to go on, it says the same once more', l)
         check(len(l) > 1 and all('口調と一人称は「俺」である。' in x and f'===== {n} =====' in x for x, n in zip(l, ('炭治郎', '義勇'))), 'what is true of two in the same words is shown for both, also if one is looked up later', l)
     left = {**json.loads(writes('鬼滅の刃 登場人物の性格', [f'鬼滅の刃 {x} 性格' for x in names[:3]])), '</think>': '<tool_call>', '<tool_call>': '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の年齢</parameter>\n<parameter=queries>\n鬼滅の刃 炭治郎 年齢\n鬼滅の刃 善逸 年齢\n</parameter>'}
     with Server(program, make(program, d, 'twice', 'qwen4exp', json.dumps(left)), os.path.join(d, 'twice'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         a = ask(s, tale + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        check(l.pop(1).startswith('These words were searched for already'), 'made to go on, it says the same once more', l)
         check(len(l) > 1 and '(伊之助、義勇 はまだ検索していない' in l[0] and '===== 善逸 =====' in l[1] and not any('まだ検索' in x for x in l[1:]), 'who is left is asked for once: a model that then searches for others is not told again', l)
     a, r, sent = story('none', 'Demon Slayer characters', ['Kimetsu no Yaiba cast', 'Demon Slayer personality'], tale + order, '')
     check(sent == [{'objective': 'Demon Slayer characters', 'search_queries': ['Kimetsu no Yaiba cast', 'Demon Slayer personality']}] and not parts(r) and 'leave out what the question is about' in r and '、'.join(names) + ' という名前ではまだ検索していない' in r, 'nor if the model names nobody, though it was told: then its one search stays as it is', [sent, r])
