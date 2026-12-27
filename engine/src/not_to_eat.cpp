@@ -39,6 +39,11 @@ NotToEat NotToEat::of(const std::string& passages) {
     for (size_t i = 0; i < std::min<size_t>(passages.size(), 20000); i++) { if (passages[i] != '\n') line += passages[i]; if (passages[i] == '\n' || line.ends_with("。")) look(); } look();
     if (r.foods_.size() > 12) r.foods_.resize(12); return r;
 }
+bool NotToEat::only_knows(const std::string& question) {
+    static const std::regex known("歴史|由来|語源|起源|発祥|意味|とは|文化|産地|生産|栄養|成分|カロリー|見分け|見方|数え方|育て|栽培|漢字|読み方|書き方|英語で|値段|価格|相場|なぜ|どうして|いつから|いつごろ|どこの国|どこから来|違いは|賞味期限|消費期限|保存|\\b(history|origin|meaning|etymology|calories|nutrition|price|why|grow|store)\\b", std::regex::icase),
+        eats("食べたい|食べよう|食べる|食べて|食べられ|作ろう|作りたい|作る|おすすめ|お勧め|献立|頼|注文|飲みたい|どうかな|どう思|にしよう|何がいい|何にし|大丈夫|平気|\\b(eat|cook|order|recommend|dinner|lunch|breakfast)\\b", std::regex::icase);
+    return std::regex_search(question, known) && !std::regex_search(question, eats);
+}
 void NotToEat::ask(const std::string& question) {
     static const std::regex for_others("(友達|友人|客|ゲスト|来客|妻|夫|母|父|祖母|祖父|兄|弟|姉|妹|息子|娘|子ども|子供|孫|彼女|彼氏|同僚|上司|先生|隣)(さん|たち|様)?(用|向け|のため|だけ|に(だけ)?(、)?(?:(?!。|は)[^\\n]){0,45}(出|作|あげ|贈|渡|ごちそう|振る舞|ふるま))|\\bfor (my |our |a |the )?(guests?|friends?|mother|father|wife|husband|sister|brother|son|daughter)\\b"), all("家族|みんな|皆|一緒|全員|うち|我が家|family|together|\\bus\\b");
     if (!whose_.empty()) only_tell_ = question.find(whose_) == question.npos && !std::regex_search(question, all); else only_tell_ = std::regex_search(question, for_others) && !std::regex_search(question, all);

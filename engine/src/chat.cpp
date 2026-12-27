@@ -1387,7 +1387,7 @@ std::string ChatEngine::about_him(const std::string& question) {
 
 std::string ChatEngine::must_not_eat(const std::string& question, const Json& msgs, Json& sources, const Emit& emit) {
     auto l = notes->must_not_eat(); if (l.size() > 3) l.resize(3); std::string plain, r; for (auto& n : l) { plain += n.title + ":\n"; for (auto& e : n.excerpts) plain += beginning_of(e, 400) + "\n"; }
-    if (plain.empty() || !(Notes::about_eating(question) || Notes::names_one_of(question, plain))) return ""; int last = 0; const auto known = [&](auto&& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
+    if (plain.empty() || NotToEat::only_knows(question) || !(Notes::about_eating(question) || Notes::names_one_of(question, plain))) return ""; int last = 0; const auto known = [&](auto&& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { last = std::max(last, number_of(x)); for (auto& n : l) if (x.str("url") == n.url) n.number = number_of(x); }); Json fresh = Json::array();
     for (auto& n : l) { if (!n.number) { n.number = ++last; fresh.a.push_back(Json::object({{"n", n.number}, {"title", n.title}, {"url", n.url}, {"date", n.date}, {"note", n.place}})); } r += "[" + std::to_string(n.number) + "] " + n.title + ":\n"; for (auto& e : n.excerpts) r += beginning_of(e, 400) + "\n"; }
     if (results_of(msgs, Json::array()).find(r) != std::string::npos) { eat_ = NotToEat::of(plain); eat_.ask(question); return ""; }  // it stands in this conversation, and holds in it

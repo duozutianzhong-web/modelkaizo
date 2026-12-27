@@ -23,6 +23,8 @@ int main() {
     check(has(filter("小麦のアレルギー", "鶏の唐揚げはどうですか？"), "「唐揚げ」には、ふつう小麦が入っています") && has(filter("小麦のアレルギー", "ご飯です。"), "表示か店でしか"), "what usually has it is told, and who can tell", filter("小麦のアレルギー", "鶏の唐揚げはどうですか？"));
     {   auto n = NotToEat::of("健康  そばのアレルギーがある。"); const std::string o = n.opening(1, true); check(o.starts_with("ノートに「そばのアレルギーがある」"), "the line itself, without its heading", o);
         const std::string twice = n.pass(o + "\n\n" + o + "\n\n鍋はどうですか？", true); check(twice == o + "\n\n鍋はどうですか？", "what the program said first is not said twice", twice); }
+    for (const char* q : {"そばの歴史を教えて", "卵の賞味期限の見方は？", "小麦の産地は？", "天ぷらはどこの国から伝わった？", "Why is bread brown?"}) check(NotToEat::only_knows(q), std::string("only to know: ") + q);
+    for (const char* q : {"そばにしようと思うけどどう？", "夕飯のおすすめは？", "歴史のある店で食べるなら何がいい？", "卵は食べても大丈夫？", "お弁当のおかず、3つ挙げて", "What should I cook?"}) check(!NotToEat::only_knows(q), std::string("to eat: ") + q);
     struct For { const char *note, *question; bool held; }; const std::string soba = "天ぷらそばにしましょう。\n";
     for (const For& x : {For{"そばのアレルギー", "夕飯は何がいい？", true}, {"そばのアレルギー", "友達に出すそばの作り方は？", false}, {"そばのアレルギー", "友達と食べる夕飯は？", true}, {"そばのアレルギー", "家族みんなに作る夕飯は？", true}, {"妹はそばアレルギー", "私の昼ごはんは何がいい？", false}, {"妹はそばアレルギー", "妹に作る昼ごはんは？", true}, {"妹はそばアレルギー", "家族の夕飯は？", true}})
         { auto n = NotToEat::of(x.note); n.ask(x.question); check((n.pass(soba, true) != soba) == x.held, std::string("held back only from whom it harms: ") + x.note + " " + x.question); check(!x.held == n.closing(true).empty(), "and so is what is said last"); }

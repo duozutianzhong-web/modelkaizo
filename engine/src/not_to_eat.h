@@ -7,6 +7,7 @@ namespace mk {
 class NotToEat {
 public:
     static NotToEat of(const std::string& passages);  // from the lines that tell of an allergy: 「えびとかにのアレルギーがある」
+    static bool only_knows(const std::string& question);  // it wants to know something of a food, not to eat it: そばの歴史を教えて
     bool empty() const { return foods_.empty(); }
     // Whom the meal of the question is for. Somebody else who may eat it, or a note about somebody who is not there: it is told, and nothing is held back.
     void ask(const std::string& question);
