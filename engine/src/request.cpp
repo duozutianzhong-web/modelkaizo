@@ -446,7 +446,7 @@ size_t table_end(const std::vector<std::string>& lines, size_t i) {
     size_t z = i; while (z < lines.size() && !lines[z].empty() && lines[z][0] != '#' && (framed ? lines[z][0] == '|' : bars(z) == n)) z++;
     return z;
 }
-void sort_table(const std::vector<std::string>& t, const Namer& who, const std::vector<size_t>& now, const std::function<void(const std::string&, const std::vector<size_t>&)>& give) {
+void sort_table(const std::vector<std::string>& t, const Namer& who, const std::vector<size_t>& now, bool under, const std::function<void(const std::string&, const std::vector<size_t>&)>& give) {  // under: his page or his part of it
     constexpr size_t NONE = size_t(-1); std::vector<std::vector<std::string>> c; for (auto& l : t) c.push_back(cells(l));
     const auto more = [](const U& u, size_t e) { return e + 1 < u.size() && u[e] == U' ' && kind(u[e - 1]) != KANJI && kind(u[e + 1]) == LATIN; };  // Aurora 5 Max is not Aurora 5
     // The cell is his name and no more than a little beside it, 水城レン（主人公）, but not 水城レンの師匠.
@@ -470,7 +470,7 @@ void sort_table(const std::vector<std::string>& t, const Namer& who, const std::
     }
     size_t of = NONE, most = 0; for (size_t j = 0; j < 8; j++) { size_t n = 0; for (size_t k = body; k < t.size(); k++) n += j < c[k].size() && one(c[k][j]) != NONE; if (n && ruled && j < c[0].size() && word(c[0][j])) n += t.size(); if (n > most) most = n, of = j; }
     const bool his = now.size() == 1 && [&] { for (size_t k = body; k < t.size(); k++) if (of < c[k].size() && one(c[k][of]) == now[0]) return true; return false; }();
-    if ((now.size() == 1 && !his) || (of != NONE && of && most < 2 && c[0].size() < 3)) of = NONE;  // his own page or part: what others are to him
+    if ((under && now.size() == 1 && !his) || (of != NONE && of && most < 2 && c[0].size() < 3)) of = NONE;  // his own page or part: what others are to him
     if (of == NONE) {
         for (size_t k = 0; k < t.size(); k++) { std::vector<size_t> s = now; if (s.empty()) for (auto& x : who.in(Namer::low(t[k]))) if (std::find(s.begin(), s.end(), x.who) == s.end()) s.push_back(x.who); give(t[k], s); }
         return;
@@ -482,6 +482,27 @@ void sort_table(const std::vector<std::string>& t, const Namer& who, const std::
         if (!head.empty() && begun.insert(s).second) give(head, s);
         give(t[k], s);
     }
+}
+// Lists with an entry for each: - 水城レン：慎重 / - 大門ゴウ：水城レンの師匠. What is indented below an entry belongs to it. Returns where the list ends, `i` if it is none of persons.
+size_t sort_list(const std::vector<std::string>& lines, size_t i, const Namer& who, const std::vector<size_t>& now, bool under, const std::function<void(const std::string&, const std::vector<size_t>&)>& give) {
+    constexpr size_t NONE = size_t(-1), FACT = size_t(-2), OPEN = size_t(-3); struct Entry { size_t depth, of; bool mark; };  // NONE: of somebody else; FACT: a trait; OPEN: it does not begin with a name
+    const auto entry = [&](const std::string& l) {
+        const U u = small(wide(l)); size_t a = 0; while (a < u.size() && kind(u[a]) == BLANK) a++;
+        Entry r{a, OPEN, false}; size_t d = a; while (d < u.size() && u[d] >= U'0' && u[d] <= U'9') d++;
+        if (d > a && d - a < 4 && d < u.size() && one_of(u[d], U".)")) a = d + 1, r.mark = true; else if (a < u.size() && (one_of(u[a], U"・●■◆○•") || (one_of(u[a], U"-*+") && a + 1 < u.size() && kind(u[a + 1]) == BLANK))) a++, r.mark = true;
+        const U x = u.substr(a); size_t e = x.find_first_of(U"：:（(…"); for (const U w : {U" - ", U" – ", U" — "}) e = std::min(e, x.find(w)); const bool whole = e == x.npos; const U n = bare(x.substr(0, e)); if (n.size() < 2 || n.size() > 30) return r;
+        const U t = Namer::low(narrow(n)); const auto m = who.in(t); if (m.size() == 1 && m[0].at == 0 && m[0].end == t.size()) r.of = m[0].who; else if (fact(n)) r.of = FACT; else if (name(bare(wide(l).substr(a, whole ? U::npos : e))) || !whole) r.of = has(n, {U"の", U"。", U"、"}) ? OPEN : m.empty() ? NONE : OPEN;
+        return r;
+    };
+    std::vector<Entry> l; for (size_t k = i; k < lines.size() && !lines[k].empty() && lines[k][0] != '#' && lines[k][0] != '|' && lines[k] != "..." && lines[k] != "…"; k++) { const Entry e = entry(lines[k]); if (!l.empty() && l[0].mark && !e.mark && e.depth <= l[0].depth) break; if (!l.empty() && !l[0].mark && (e.mark || e.of == OPEN || e.of == FACT)) break; l.push_back(e); }
+    if (l.empty()) return i;
+    size_t asked = 0, others = 0, facts = 0, open = 0; bool his = false; for (auto& e : l) if (e.depth <= l[0].depth) { facts += e.of == FACT; others += e.of == NONE; open += e.of == OPEN; if (e.of < OPEN) asked++, his = his || (now.size() == 1 && e.of == now[0]); }
+    const bool colons = l[0].mark || std::all_of(lines.begin() + (long)i, lines.begin() + (long)(i + l.size()), [](auto& x) { return x.find("：") != x.npos || x.find(':') != x.npos; });
+    if ((l.size() < 2 && !(under && l[0].mark)) || !colons) return i;
+    if (now.size() == 1 && !his && (asked ? under : facts || (under && !open))) { for (size_t k = 0; k < l.size(); k++) give(lines[i + k], now); return i + l.size(); }  // what is said of him, or who others are to him
+    if (facts || !asked || asked + others < 2) return i;
+    std::vector<size_t> s; for (size_t k = 0; k < l.size(); k++) { if (l[k].depth <= l[0].depth) { if (l[k].of < OPEN) s = {l[k].of}; else if (l[k].of == NONE) s.clear(); } give(lines[i + k], s); }
+    return i + l.size();
 }
 }  // namespace
 
@@ -502,7 +523,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
     // What is said of somebody: フリーレンは, フリーレンの性格, but フリーレンの弟子 and フリーレンを are said of another.
     enum Role { TOPIC, OBJECT, EITHER }; const auto role = [](const U& u, size_t end) {
         const U a = u.substr(end); if (a.empty() || at(a, 0, {U"は", U"が", U"も", U"：", U":", U"（", U"(", U"】", U"|", U" is ", U" was ", U" has ", U" had ", U"'s ", U","})) return TOPIC;
-        if (at(a, 0, {U"の"})) { const size_t e = std::min(a.find_first_of(U"はがをにでともへや、。：:（(|？?！! ", 1), a.size()); return ends(a.substr(1, e - 1), {U"弟子", U"師匠", U"師", U"先生", U"生徒", U"兄", U"弟", U"姉", U"妹", U"父", U"母", U"親", U"娘", U"息子", U"子", U"妻", U"夫", U"恋人", U"友", U"友人", U"親友", U"仲間", U"同僚", U"部下", U"上司", U"主君", U"家臣", U"敵", U"宿敵", U"ライバル", U"相棒", U"幼馴染", U"幼なじみ", U"継子", U"隣", U"下", U"もと", U"元", U"前", U"ため", U"死", U"死後", U"影響", U"面倒", U"世話", U"こと", U"方", U"側", U"護衛", U"後継者"}) ? OBJECT : TOPIC; }
+        if (at(a, 0, {U"の"})) { const size_t e = std::min(a.find_first_of(U"はがをにでともへや、。：:（(|？?！! ", 1), a.size()); if (e > 2 && a[e - 1] == U'方' && kind(a[e - 2]) == HIRA) return TOPIC; return ends(a.substr(1, e - 1), {U"弟子", U"師匠", U"師", U"先生", U"生徒", U"兄", U"弟", U"姉", U"妹", U"父", U"母", U"親", U"娘", U"息子", U"子", U"妻", U"夫", U"恋人", U"友", U"友人", U"親友", U"仲間", U"同僚", U"部下", U"上司", U"主君", U"家臣", U"敵", U"宿敵", U"ライバル", U"相棒", U"幼馴染", U"幼なじみ", U"継子", U"隣", U"下", U"もと", U"元", U"前", U"ため", U"死", U"死後", U"影響", U"面倒", U"世話", U"こと", U"方", U"側", U"護衛", U"後継者"}) ? OBJECT : TOPIC; }
         if (Namer::calls(a, a[0] == U'、' || a[0] == U',')) return TOPIC;
         return at(a, 0, {U"を", U"に", U"へ", U"と", U"から", U"より", U"や", U"、"}) ? OBJECT : EITHER;
     };
@@ -541,7 +562,9 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
                 else if (marks < level && level != 99) { now = base; level = 99; foreign = false; }
                 give(l, now); continue;
             }
-            if (const size_t z = table_end(lines, i); z > i) { const auto put = [&](const std::string& t, const std::vector<size_t>& s) { give(t, s); }; sort_table({lines.begin() + (long)i, lines.begin() + (long)z}, who, mine != NONE ? std::vector<size_t>{mine} : now, put); last = now; i = z - 1; continue; }
+            const auto put = [&](const std::string& t, const std::vector<size_t>& s) { give(t, s); }; const bool under = mine != NONE || level != 99; const std::vector<size_t> of = mine != NONE ? std::vector<size_t>{mine} : now;
+            if (const size_t z = table_end(lines, i); z > i) { sort_table({lines.begin() + (long)i, lines.begin() + (long)z}, who, of, under, put); last = now; i = z - 1; continue; }
+            if (const size_t z = sort_list(lines, i, who, of, under, put); z > i) { last = now; i = z - 1; continue; }
             // What somebody says names whom he speaks to.
             if (const auto said = [&] { std::vector<Naming> r; for (auto& x : m) { int open = 0; for (size_t k = 0; k < x.at; k++) open += one_of(u[k], U"「『“") - one_of(u[k], U"」』”"); if (open <= 0) r.push_back(x); } return r; }(); !said.empty() || !now.empty()) m = said;
             if (const size_t c = Namer::calls(u, lead); c && m.empty() && lead + c < u.size() && one_of(u[lead + c], U"はが:：")) if (const size_t k = mine != NONE ? mine : now.size() == 1 ? now[0] : NONE; k != NONE) who.also(Namer::one_name(u, lead + c), k);
