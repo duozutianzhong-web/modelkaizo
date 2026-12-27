@@ -33,14 +33,14 @@ int main() {
             for (const int n : {1, 3, 6, 16}) for (const bool stop : {false, true}) {
                 if (stop && n != 3) continue;
                 const int pairs = n * kT; const uint32_t in = uint32_t(Gpu::input_bytes(e.part[0].fmt, kIn) / 4), mid = uint32_t(Gpu::input_bytes(e.part[2].fmt, kMid) / 4) + 16;  // with a gap
-                const uint32_t table = 16, ids = table + (kLayer + 1) * 256, x = ids + pairs, y = x + n * in, gate = y + pairs * mid, up = gate + pairs * kMid, out = up + pairs * kMid, all = out + pairs * kIn;
+                const uint32_t table = 16, ids = table + (kLayer + 1) * 256, x = ids + 2 * pairs, y = x + n * in, gate = y + pairs * mid, up = gate + pairs * kMid, out = up + pairs * kMid, all = out + pairs * kIn;
                 g->work(size_t(all) * 4); auto* t = reinterpret_cast<uint32_t*>(g->there()); std::fill(t, t + all, kUntouched); t[0] = stop;
                 // Expert id 7 * place + 3 lies at the place, ids from 250 on lie nowhere. All tokens choose place 5, only the last one place 9.
                 std::fill(t + table, t + ids, 0u); for (uint32_t i = 0; i < kPlaces; i++) t[table + kLayer * 256 + 7 * i + 3] = i + 1;
                 std::vector<int> place(pairs);
                 for (int i = 0; i < n; i++) {
                     int c[12] = {5, i == n - 1 ? 9 : -4, 0, 1, 2, 3, 4, 6, 7, 8, -1, -2}; std::shuffle(c + 2, c + 12, rng); std::shuffle(c, c + kT, rng);
-                    for (int r = 0; r < kT; r++) { place[i * kT + r] = c[r]; t[ids + i * kT + r] = c[r] < 0 ? 255 + c[r] : 7 * c[r] + 3; }
+                    for (int r = 0; r < kT; r++) { place[i * kT + r] = c[r]; t[ids + i * 2 * kT + r] = c[r] < 0 ? 255 + c[r] : 7 * c[r] + 3; }
                 }
                 std::vector<QInput> q(n + pairs); std::vector<float> f(size_t(n) * kIn + size_t(pairs) * kMid); std::normal_distribution<float> d(0, 1); const size_t each = align_up(qinput_bytes(kIn), 64); Buffer room(each * q.size());
                 for (int i = 0; i < n + pairs; i++) {

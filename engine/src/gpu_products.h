@@ -12,7 +12,7 @@ class ExpertProducts {
 public:
     static constexpr int kRanks = 8, kIds = 256, kTokens = 16;  // experts of a token, all different; entries of a layer in the table of places; tokens at most
     struct Shelf { Gpu::Block at; uint32_t first, end; };  // the places [first, end) lie there, one behind the other
-    // ids: [n][kRanks] of them. table: at layer * kIds + id 1 + the place where the expert lies, as in the file, 0: nowhere, nothing is computed for it.
+    // ids: [n][2 * kRanks], of each token its experts and then their weights (GpuMix::Places::picks). table: at layer * kIds + id 1 + the place where the expert lies, as in the file, 0: nowhere, nothing is computed for it.
     struct Which { uint32_t ids, table; int layer; const PackExperts& expert; };
     explicit ExpertProducts(Gpu& g);
     static bool takes(const PackExperts& e);

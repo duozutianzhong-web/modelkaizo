@@ -25,7 +25,7 @@ layout(constant_id = 8) const uint V3 = 0;
 layout(local_size_x = 64) in;                   // one row each; y: the pair of token and rank; z: which of the matrices with this input
 layout(std430, binding = 0) readonly buffer Weights { uint w[]; };
 layout(std430, binding = 1) buffer Work { uint b[]; };
-// In words of 32 bits. places: of the layer, 1 + the place of each expert or 0. This arena has the places [first, end), a place p at base + p * size (modulo 2^32).
+// In words of 32 bits. ids: of each token its RANKS experts, then as many weights, which are for others. places: of the layer, 1 + the place of each expert or 0. This arena has the places [first, end), a place p at base + p * size (modulo 2^32).
 layout(push_constant) uniform Push { uint ids, places, base, size, first, end, from, step_in, rows, stride, extra, scales, d, n, at[2], to[2]; } p;
 #include "float.glsl"
 #include "books.glsl"
@@ -59,8 +59,8 @@ uint values(uint codes) {  // kLut of four codes, a byte each: every bit of them
 
 void main() {
     if (stopped()) return;
-    const uint pair = gl_WorkGroupID.y, id = b[p.ids + pair], place = b[p.places + id] - 1, me = gl_LocalInvocationID.x, row = gl_GlobalInvocationID.x; if (place < p.first || place >= p.end) return;
-    if (me < p.n) { uint c = NONE; for (uint i = me * RANKS; i < (me + 1) * RANKS; i++) if (b[p.ids + i] == id) c = i; chose[me] = c; }
+    const uint pair = gl_WorkGroupID.y, id = b[p.ids + pair / RANKS * 2 * RANKS + pair % RANKS], place = b[p.places + id] - 1, me = gl_LocalInvocationID.x, row = gl_GlobalInvocationID.x; if (place < p.first || place >= p.end) return;
+    if (me < p.n) { uint c = NONE; for (uint i = 0; i < RANKS; i++) if (b[p.ids + me * 2 * RANKS + i] == id) c = me * RANKS + i; chose[me] = c; }
     barrier();
     uint count = 0, leader = NONE, mine = NONE; for (uint t = 0; t < p.n; t++) if (chose[t] != NONE) { if (count == 0) leader = chose[t]; if (count == me) mine = chose[t]; count++; }
     if (leader != pair) return;
