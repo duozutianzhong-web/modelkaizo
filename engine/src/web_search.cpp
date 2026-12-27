@@ -42,6 +42,7 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     for (const Json& x : list->a) {
         WebSource s; s.url = x.str("url"); s.title = cut(x.str("title"), 200); s.date = cut(x.str("publish_date"), 30); if (s.url.size() > 2000 || (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0)) continue;
         if (const Json* e = x.find("excerpts")) for (const Json& t : e->a) if (t.type == Json::String) s.excerpts.push_back(t.s);
+        if (std::string t = x.str("full_content"); !t.empty()) s.excerpts = {cut(std::move(t), 600000)};  // the parts are in it
         if (!s.excerpts.empty()) out.push_back(std::move(s));
     }
     return out;
@@ -61,7 +62,7 @@ static std::string refused(double seconds, bool key) {
     return "検索サービスに断られました(使える量の上限)。あと約" + (m < 120 ? std::to_string(m) + "分" : std::to_string((m + 59) / 60) + "時間") + "は検索できません" + (key ? "" : "。--search-key-file で鍵を指定すると、上限が上がります");
 }
 
-std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel, const Wait& wait) const {
+std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel, const Wait& wait, size_t most) const {
     bool waited = false;
     const auto opens = [&] {
         for (double left; (left = *closed_ - now_s()) > 0; waited = true)
@@ -69,7 +70,7 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
     };
     opens();
     // Everything goes through standard input, where other programs cannot see it.
-    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
+    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = " + std::to_string(most) + "\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
     if (!key_.empty()) c += "header = " + quoted("Authorization: Bearer " + key_) + "\n";
     c += "data-raw = " + quoted(body) + "\n";
@@ -84,6 +85,7 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
         if (again || (!code && status < 500) || now_s() - start > 10) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
+    if (code == 63) throw TooLong("検索サービスの返事が長すぎます");
     if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
@@ -95,8 +97,9 @@ std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vec
     Json q = Json::array(); for (auto& s : queries) if (!s.empty() && q.a.size() < 5) q.a.push_back(s); if (q.a.empty()) q.a.push_back(goal);
     return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel, wait);
 }
-std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait) const {
+std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait, bool whole) const {
     Json u = Json::array(); u.a.push_back(url); Json a = Json::object({{"urls", u}}); if (!goal.empty()) a.set("objective", cut(goal, 200));
+    if (whole) { Json b = a; b.set("full_content", true); try { return call(request("web_fetch", std::move(b)), cancel, wait, 3000000); } catch (const TooLong&) {} }
     return call(request("web_fetch", std::move(a)), cancel, wait);
 }
 
@@ -705,6 +708,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     // Everybody of a long page: a few sentences for each come before more about anyone.
     int step = 1; if (!of_user && sources.size() == 1 && cast.size() > 5 && wants_all(question)) {
         std::vector<std::string> names; std::unordered_map<std::string, std::vector<Piece*>> by; int whole = 0; for (Piece& p : all) { whole += (int)tok.encode(p.text).size() + 8; if (!p.who.empty() && p.who != "?") { if (by[p.who].empty()) names.push_back(p.who); by[p.who].push_back(&p); } }
+        for (auto& [n, of_him] : by) std::stable_partition(of_him.begin(), of_him.end(), [&](const Piece* p) { return same_name(without_reading(last_of(p->heading))) == same_name(n) || p->heading.empty(); });  // the own entry before the part of another's that names him
         if (whole > most && names.size() > 5) {
             const int share = std::max(25, (most * 9 / 10 - 60) / (int)names.size() - 10); const bool facts = has_any(asked, {"誕生日", "年齢", "何歳", "身長", "体重", "声優", "cv", "血液型", "birthday", "how old", " age", "height", "voice"});
             step = 2; for (Piece& p : all) p.order = 2 * p.order + 1;
