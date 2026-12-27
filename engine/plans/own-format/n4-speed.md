@@ -2,7 +2,7 @@
 
 27 December 2026, main 12f6b90, --ram 5, 4 threads of the cloud machine, disk .8-2.1 GB/s in direct reads of one thread. Today's fixed matrices written anew, experts as today. Runs alternate; AVX2 4 rounds, AVX-512 2. x today by mean time per word [M].
 
-- **Small:** qkv_gate, ssm_out, head and attn_q in N4: 1,679 instead of 2,127 MB, 2,197 places for experts instead of 1,828.
+- **Small:** qkv_gate, ssm_out, head and attn_q in N4: 1,641 instead of 2,127 MB, 2,197 places for experts instead of 1,828.
 - **Full:** all fixed layers but routers, indexer and n-gram in N4: 2,397 places.
 
 | | | own text, 100 words, temperature 0: text / code | mean | the same 300 words, one a pass: text / code | mean |
