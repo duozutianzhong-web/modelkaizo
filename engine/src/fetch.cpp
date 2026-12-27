@@ -59,7 +59,10 @@ void check_space(const std::string& folder, uint64_t need) {
     char b[256]; std::snprintf(b, sizeof b, "空きが足りません。あと%.1fGB必要ですが、いまの空きは%.1fGBです。", double(need) / 1e9, double(room) / 1e9); throw NoSpace(b);
 }
 
-struct Own { std::vector<GroupHead> heads; std::vector<int> part; uint64_t stride = 0; };  // the first expert's, in the order of the file; stride: from one expert to the next
+struct Own {  // a file with experts of our own. heads: of the first expert of each way, one way after the other; part: which parts these are; at: where each expert begins
+    std::vector<GroupHead> heads; std::vector<int> part, way; std::vector<uint64_t> at;
+    const GroupHead& head(int x, size_t k) const { return heads[way[x] * part.size() + k]; }
+};
 
 struct Fetcher {
     const Source& s; const std::string &folder; const Tell& tell; const std::string out, plan_path; const uint64_t all, piece; const size_t n, given;  // given: files of the original; the others hold experts of our own
@@ -78,51 +81,58 @@ struct Fetcher {
     bool seldom() { if (now_s() - told < 0.5) return false; told = now_s(); return true; }
     uint64_t before(const Place& p, bool with_apart) const { uint64_t r = p.file == apart ? 0 : p.got; for (size_t i = 0; i < n; i++) if (i == apart ? with_apart : i < p.file) r += s.files[i].bytes(); return r; }
 
-    // The beginning of a file is kept as far as its header goes.
+    // The beginning of a file of the original is kept as far as its header goes; of ours only the heads are loaded that are asked for.
     void read(size_t i, uint8_t* dst, uint64_t k, uint64_t off) {
         std::string& h = plan.heads[i]; const auto wait = [&](uint64_t, bool lost) { if (seldom()) tell({lost ? Progress::Waiting : Progress::Loading, 0, all, 0}); };
-        while (parsing && h.size() < off + k) { const uint64_t have = h.size(), more = std::min<uint64_t>(have ? 8 << 20 : 1 << 20, files[i].size - have); std::vector<char> b(more); files[i].read(b.data(), more, have, way, wait); h.append(b.data(), more); }
+        while (parsing && i < given && h.size() < off + k) { const uint64_t have = h.size(), more = std::min<uint64_t>(have ? 8 << 20 : 1 << 20, files[i].size - have); std::vector<char> b(more); files[i].read(b.data(), more, have, way, wait); h.append(b.data(), more); }
         if (off + k <= h.size()) std::memcpy(dst, &h[off], k); else files[i].read(dst, k, off, way, wait);
     }
-    // The files with experts of our own hold for every expert, in the order of their numbers, the same parts in the same order. So the heads of
-    // the first one, which are kept, tell the places of all, and whether they fit to the original. The kinds may be others in every layer.
+    // The files with experts of our own hold for every expert, in the order of their numbers, the same parts in the same order. So the heads of the
+    // first one of each way, which are kept, tell the places of all, and whether they fit to the original. The ways may be others in every layer.
     void look_own(const Gguf& g) {
         PackDir d = plan_pack(g); groups::Places places(d); own.assign(n, {}); std::map<groups::Table, uint16_t> tables;
         for (size_t i = given; i < n; i++) {
             const auto wrong = [&] { return Stopped("追加の重みのファイルが、元のモデルに合いません: " + s.files[i].path); };
-            Own& o = own[i]; std::string& kept = plan.heads[i]; const bool known = kept.size() % sizeof(GroupHead) == 0 && !kept.empty(); GroupHead h; const uint64_t size = s.files[i].size;
-            for (;; o.stride += sizeof h + h.bytes) {
-                if (known ? o.heads.size() * sizeof h == kept.size() : o.stride == size) break;
-                if (o.stride + sizeof h > size) throw wrong();
-                if (known) std::memcpy(&h, &kept[o.heads.size() * sizeof h], sizeof h); else read(i, reinterpret_cast<uint8_t*>(&h), sizeof h, o.stride);
-                if (std::memcmp(h.magic, kGroupMagic, 8)) throw wrong();
-                if (h.expert) break;
-                const std::string name(h.name, std::find(h.name, h.name + sizeof h.name, '\0')); const auto at = places.parts.find(name); if (at == places.parts.end() || at->second.first != s.files[i].layer || !groups::fault(h, name, places).empty()) throw wrong();
-                for (int p : o.part) if (p == at->second.second) throw wrong();
-                o.heads.push_back(h); o.part.push_back(at->second.second); if (groups::ring(h)) tables[groups::table_of(h)] = 0;
+            Own& o = own[i]; std::string& kept = plan.heads[i]; const uint64_t size = s.files[i].size; uint64_t at = 0; o.way = s.files[i].ways; if (o.way.empty()) o.way.assign(places.each, 0);
+            if (o.way.size() != (size_t)places.each) throw wrong();
+            const size_t ways = 1 + *std::max_element(o.way.begin(), o.way.end()); const bool known = !kept.empty() && kept.size() % (ways * sizeof(GroupHead)) == 0; size_t parts = known ? kept.size() / sizeof(GroupHead) / ways : 0, seen = 0;
+            for (int x = 0; x < places.each; x++) {
+                o.at.push_back(at);
+                if (o.way[x] < (int)seen) { for (size_t k = 0; k < parts; k++) at += sizeof(GroupHead) + o.head(x, k).bytes; continue; }
+                for (size_t k = 0; !parts || k < parts; k++) {
+                    GroupHead h; if (at == size && !seen && k) break;
+                    if (at > size || size - at < sizeof h) throw wrong();
+                    if (known) std::memcpy(&h, &kept[o.heads.size() * sizeof h], sizeof h); else read(i, reinterpret_cast<uint8_t*>(&h), sizeof h, at);
+                    if (std::memcmp(h.magic, kGroupMagic, 8)) throw wrong();
+                    if (!seen && k && h.expert) break;
+                    const std::string name(h.name, std::find(h.name, h.name + sizeof h.name, '\0')); const auto it = places.parts.find(name); if (h.expert != x || it == places.parts.end() || it->second.first != s.files[i].layer || !groups::fault(h, name, places).empty()) throw wrong();
+                    const int p = it->second.second; if (seen) { if (p != o.part[k]) throw wrong(); } else if (std::find(o.part.begin(), o.part.end(), p) != o.part.end()) throw wrong(); else o.part.push_back(p);
+                    o.heads.push_back(h); at += sizeof h + h.bytes; if (groups::ring(h)) tables[groups::table_of(h)] = 0;
+                }
+                parts = o.part.size(); seen++;
             }
-            if (o.heads.empty() || o.stride * places.each != size) throw wrong();
-            kept.assign(reinterpret_cast<const char*>(o.heads.data()), o.heads.size() * sizeof h);
+            if (at != size) throw wrong();
+            kept.assign(reinterpret_cast<const char*>(o.heads.data()), o.heads.size() * sizeof(GroupHead));
         }
         for (auto& [t, k] : tables) { k = uint16_t(ours.tables.size() / t.size()); ours.tables.insert(ours.tables.end(), t.begin(), t.end()); }  // numbered as make/repack.cpp does it
         for (size_t i = given; i < n; i++) {
-            const int l = s.files[i].layer; auto& to = ours.layers[l]; const Own& o = own[i];
-            for (size_t k = 0; k < o.heads.size(); k++) { const GroupHead& h = o.heads[k]; PackMat& m = to.part[o.part[k]]; m = d.experts[l].part[o.part[k]]; m.fmt = Fmt(h.fmt); m.lut = groups::ring(h) ? tables.at(groups::table_of(h)) : uint16_t(h.lut); m.pad = uint16_t(h.pad); m.nc = (int)h.nc; m.bytes = h.bytes; }
+            const int l = s.files[i].layer; auto& to = ours.layers[l]; const Own& o = own[i]; to.resize(places.each);
+            for (int x = 0; x < places.each; x++) for (size_t k = 0; k < o.part.size(); k++) { const GroupHead& h = o.head(x, k); PackMat& m = to[x].part[o.part[k]]; m = d.experts[l].part[o.part[k]]; m.fmt = Fmt(h.fmt); m.lut = groups::ring(h) ? tables.at(groups::table_of(h)) : uint16_t(h.lut); m.pad = uint16_t(h.pad); m.nc = (int)h.nc; m.bytes = h.bytes; }
             const auto leave = [&](const std::string& name) {  // with what fills up to the next one
                 const GTensor* t = g.find("blk." + std::to_string(l) + "." + name + ".weight"); if (!t) return;
                 uint64_t end = s.files[t->file].size; for (auto& [k, x] : g.tensors) if (x.file == t->file && x.offset > t->offset) end = std::min(end, x.offset);
                 gaps[t->file].push_back({t->offset, end});
             };
-            for (int p = 0; p < 3; p++) if (to.part[p].nc) leave(kExpertParts[p]);
-            if (to.part[0].nc && to.part[1].nc) leave("ffn_gate_up_exps");
+            for (int p = 0; p < 3; p++) if (to[0].part[p].nc) leave(kExpertParts[p]);
+            if (to[0].part[0].nc && to[0].part[1].nc) leave("ffn_gate_up_exps");
         }
     }
     void add_own(PackPlan& p) {
         for (auto& k : p.takes) for (auto& [from, to] : gaps[k.t->file]) if (const uint64_t a = k.t->offset + k.first * k.t->row_bytes(); a < to && a + k.rows * k.t->row_bytes() > from) throw Stopped("元のモデルのファイルが正しくありません: " + s.files[k.t->file].path);
         const PackDir& d = p.layout.dir;
         for (size_t i = given; i < n; i++) {
-            const int l = s.files[i].layer; uint64_t at = 0;
-            for (int x = 0; x < d.count("expert_count"); x++) for (int part : own[i].part) { const PackMat& m = d.experts[l].part[part]; records.push_back({"", {sizeof(GroupHead) + m.bytes}, G_I8, (int)i, at}); at += records.back().bytes(); p.takes.push_back({&records.back(), 0, 1, {}, d.experts[l].off + x * d.expert_size(l) + m.off, false, l}); }
+            const int l = s.files[i].layer; const Own& o = own[i];
+            for (int x = 0; x < (int)o.at.size(); x++) for (uint64_t k = 0, at = o.at[x]; k < o.part.size(); k++) { records.push_back({"", {sizeof(GroupHead) + o.head(x, k).bytes}, G_I8, (int)i, at}); at += records.back().bytes(); p.takes.push_back({&records.back(), 0, 1, {}, d.expert_off(l, x) + d.expert(l, x).part[o.part[k]].off, false, l}); }
         }
         for (size_t i = 0; i < given; i++) {
             auto& a = gaps[i]; std::sort(a.begin(), a.end()); uint64_t left = s.files[i].size; for (auto& [from, to] : a) left -= to - from;
@@ -130,8 +140,8 @@ struct Fetcher {
         }
     }
     void put_own(PackWriter& w, const PackTake& k, const uint8_t* raw) const {
-        const Own& o = own[k.t->file]; uint64_t at = k.t->offset % o.stride; size_t j = 0; while (at) { at -= sizeof(GroupHead) + o.heads[j].bytes; j++; }
-        GroupHead h = o.heads[j]; h.expert = int32_t(k.t->offset / o.stride); h.sum = digest(raw + sizeof h, h.bytes); if (std::memcmp(&h, raw, sizeof h)) throw Damaged{(size_t)k.t->file};
+        const Own& o = own[k.t->file]; const int x = int(std::upper_bound(o.at.begin(), o.at.end(), k.t->offset) - o.at.begin()) - 1; size_t j = 0; for (uint64_t at = o.at[x]; at < k.t->offset; j++) at += sizeof(GroupHead) + o.head(x, j).bytes;
+        GroupHead h = o.head(x, j); h.expert = x; h.sum = digest(raw + sizeof h, h.bytes); if (std::memcmp(&h, raw, sizeof h)) throw Damaged{(size_t)k.t->file};
         w.write(raw + sizeof h, h.bytes, k.off);
     }
 

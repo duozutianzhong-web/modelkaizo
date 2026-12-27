@@ -11,6 +11,7 @@
 #include "door.h"
 #include "hub.h"
 #include "kernels.h"
+#include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
 #include "update.h"
@@ -63,13 +64,15 @@ void show(const Progress& p) {
     std::fflush(stdout);
 }
 
+// What is still to be loaded of the file with which it sees pictures.
+uint64_t eyes_to_load(const Source& s, const std::string& dir) { const std::string at = utf8(fs_path(dir) / "vision.gguf"); return fs::exists(fs_path(at)) ? 0 : s.eyes.size - std::min(s.eyes.size, size_of(at + ".part")); }
 std::string ask_folder(const Source& s) {
     std::string dir = places::models();
     for (;;) {  // nothing is created before he says that the download may begin
         const std::string other = ask("\nモデルを置く場所(SSDをおすすめします): " + dir + "\n  ここでよければ、そのままEnter。変えるときは、フォルダを入力してEnter: "); if (!other.empty()) dir = utf8(typed_path(other));
         const std::string at = places::existing(dir); std::error_code ec; if (!fs::is_directory(fs_path(at), ec) || !places::writable(at)) { std::printf("  このフォルダには書き込めません。\n"); dir = places::models(); continue; }
         if (fs::exists(fs_path(dir) / fs_path(s.name() + ".mkp"))) return dir;
-        const uint64_t need = space_needed(s, dir), room = fs::space(fs_path(at), ec).available;
+        const uint64_t need = space_needed(s, dir) + eyes_to_load(s, dir), room = fs::space(fs_path(at), ec).available;
         if (ec || room < need) { std::printf("  空きが足りません。あと%s必要ですが、いまの空きは%sです。\n  ファイルを整理するか、別のドライブのフォルダを入力してください。\n", size_text(need).c_str(), size_text(ec ? 0 : room).c_str()); continue; }
         if (need > uint64_t(5) << 30 && !takes_large_files(at)) { std::printf("  ここには大きなファイルを置けません(書き込めないフォルダか、FAT32形式のドライブです)。\n"); continue; }
         std::printf("  空きは%sあります。\n", size_text(room).c_str()); return dir;
@@ -79,16 +82,19 @@ std::string ask_folder(const Source& s) {
 std::string from_hub(const Source& s) {
     for (;;) {
         const std::string dir = ask_folder(s), done = utf8(fs_path(dir) / fs_path(s.name() + ".mkp")); if (fs::exists(fs_path(done))) return done;
-        const uint64_t have = loaded_before(s, dir), rest = s.bytes() - have;
-        std::printf("\nこれからダウンロードするもの\n  モデル      %s\n  配布元      https://huggingface.co/%s\n  ライセンス  %s\n  大きさ      %s", s.name().c_str(), s.repo.c_str(), s.licence.empty() ? "記載なし(配布元のページを確かめてください)" : s.licence.c_str(), size_text(s.bytes()).c_str());
+        const uint64_t all = s.bytes() + s.eyes.size, have = loaded_before(s, dir) + s.eyes.size - eyes_to_load(s, dir), rest = all - have;
+        std::printf("\nこれからダウンロードするもの\n  モデル      %s\n  配布元      https://huggingface.co/%s\n  ライセンス  %s\n  大きさ      %s", s.name().c_str(), s.repo.c_str(), s.licence.empty() ? "記載なし(配布元のページを確かめてください)" : s.licence.c_str(), size_text(all).c_str());
+        if (s.eyes.size) std::printf("(画像を見るためのファイル%sを含む)", size_text(s.eyes.size).c_str());
         if (have) std::printf("(うち%sは届いています)", size_text(have).c_str());
-        std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    約%s使います\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(s.bytes()).c_str());
+        std::printf("\n  時間の目安  毎秒10MBの回線で%s、毎秒50MBの回線で%s\n  ディスク    約%s使います\n", time_text(rest / 10e6).c_str(), time_text(rest / 50e6).c_str(), size_text(all).c_str());
         if (s.repo == kQwen4.repo) std::printf("  注意        研究用に、質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。\n              配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。\n");
         std::printf("  届いた分から順に、使える形に変換して置きます。変換前のファイルのうち、いらないものは残しません。\n  途中で窓を閉じても、次は続きから始まります。\n");
         if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
         std::error_code ec; const bool made = fs::create_directories(fs_path(dir), ec); if (ec) throw Stopped("このフォルダを作れませんでした: " + dir);
         std::vector<std::string> fresh; for (auto& f : s.files) if (const fs::path p = fs_path(f.path).filename(); !fs::exists(fs_path(dir) / p)) fresh.push_back(utf8(p));
-        places::loading(dir, s.name() + ".mkp", fresh); std::printf("\n"); try { const std::string m = fetch(s, dir, show); std::printf("\n"); return m; }
+        places::loading(dir, s.name() + ".mkp", fresh); std::printf("\n"); try { const std::string m = fetch(s, dir, show); std::printf("\n");
+            if (eyes_to_load(s, dir)) try { std::printf("\n画像を見るためのファイル\n"); fetch_eyes(dir, show); std::printf("\n"); } catch (const std::exception& e) { std::printf("\n%s\n画像を見るためのファイルは、まだ届いていません。チャットはこのまま使えます。画面で画像を添付すると、続きからダウンロードできます。\n", e.what()); }
+            return m; }
         catch (const NoSpace& e) { std::printf("\n\n%s\nファイルを整理するか、別のドライブのフォルダを選んでください。\n", e.what()); if (made) fs::remove(fs_path(dir), ec); }  // nothing large has been loaded yet
     }
 }
@@ -107,7 +113,7 @@ std::string from_disk(const fs::path& path) {
 std::string choose() {
     std::vector<fs::path> ready; std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(places::models()), ec)) if (e.path().extension() == ".mkp") ready.push_back(e.path());
     std::printf("\nどのモデルを使いますか?\n"); size_t n = 0; for (auto& p : ready) std::printf("  %d  %s(すぐに使えます)\n", (int)++n, utf8(p.stem()).c_str());
-    std::printf("  %d  Qwen4-35B-A3B 無検閲版(標準のモデル。ダウンロード%s)\n  %d  ほかのモデル(Hugging Faceのページのアドレスか、このPCにあるファイルを指定します)\n", (int)n + 1, size_text(kQwen4.bytes()).c_str(), (int)n + 2);
+    std::printf("  %d  Qwen4-35B-A3B 無検閲版(標準のモデル。ダウンロード%s)\n  %d  ほかのモデル(Hugging Faceのページのアドレスか、このPCにあるファイルを指定します)\n", (int)n + 1, size_text(kQwen4.bytes() + kQwen4.eyes.size).c_str(), (int)n + 2);
     const size_t k = ask_number("番号を入力してEnter(そのままEnterなら1): ", n + 2);
     if (k <= n) return utf8(ready[k - 1]);
     if (k == n + 1) return from_hub(kQwen4);
@@ -141,7 +147,7 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
         places::use(e); o = places::settings(); options.insert(o.begin(), o.end());
         std::printf("  元の場所に置いたまま使います。次のものは消さないでください。\n%s%s\n", e.model.empty() ? "" : ("    モデル  " + e.model + "\n").c_str(), e.chats.empty() ? "" : ("    会話    " + e.chats + "\n").c_str()); break;
     }
-    const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : usual_ram_bytes() / 1e9, room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
+    limits::begin(options); const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : usual_ram_bytes() / 1e9, room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
     std::printf("CPU  %s(%s、%dコア)\nRAM  %.1fGB(空き%.1fGB)。最大で約%.1fGBを使います\n", cpu == "scalar" ? "動きますが、古い種類なのでとても遅くなります" : "問題ありません", cpu.c_str(), physical_cores(), total, room, ram);
     if (total < 7) std::printf("     RAMが少ないため、標準のモデルはとても遅いか、動かないことがあります。\n");
     if (room < ram) std::printf("     空きが少なめです。ほかのアプリを閉じると速くなります。\n");

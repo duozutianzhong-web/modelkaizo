@@ -5,6 +5,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <system_error>
@@ -164,7 +165,14 @@ bool writable(const std::string& folder) { try { File f; f.create_temporary(fold
 std::string existing(const std::string& folder) { fs::path p = fs::absolute(fs_path(folder)); while (!there(p) && p.has_relative_path()) p = p.parent_path(); return utf8(p); }
 std::map<std::string, std::string> settings() { return settings_in(fs_path(data().folder)); }
 std::string settings_text() { return text_of(fs_path(settings_file())); }
-void keep_settings(const std::string& text) { write_whole(settings_file(), text); }
+static std::mutex& keeping() { static std::mutex m; return m; }  // the settings are being written: the clean-up of what is left half written waits
+void keep_settings(const std::string& text) { std::lock_guard<std::mutex> l(keeping()); write_whole(settings_file(), text); }
+void change_settings(const std::map<std::string, std::string>& to) {
+    std::lock_guard<std::mutex> g(keeping()); std::string r; auto more = to; std::stringstream s(settings_text());
+    for (std::string l; std::getline(s, l);) if (const auto i = to.find(setting(l, {}).first); i == to.end()) r += l + "\n"; else if (more.erase(i->first) && !i->second.empty()) r += i->first + "=" + i->second + "\n";
+    for (auto& [k, v] : more) if (!v.empty()) r += k + "=" + v + "\n";
+    write_whole(settings_file(), r);
+}
 void take_over() {
     const std::string& old = data().old; if (old.empty() || there(fs_path(settings_file()))) return;
     const fs::path from = fs_path(old) / "settings.txt"; std::string text; std::stringstream s(text_of(from));
@@ -218,10 +226,11 @@ void loading(const std::string& folder, const std::string& model, const std::vec
     Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
+std::atomic<bool> arriving = false;
 bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
 void clean_data(bool all_of_them) try {
     if (!held) return;
-    const fs::path d = fs_path(data().folder); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n);
+    const fs::path d = fs_path(data().folder); { std::lock_guard<std::mutex> l(keeping()); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n); }
     // What File::create_temporary makes has no name on Linux and goes by itself on Windows, but for a power cut.
     for (const char* n : {".", "models", "temp"}) for (auto& e : list(d / n)) if (!e.folder && e.name.starts_with("modelkaizo-") && e.name.ends_with(".tmp") && e.name.find_first_not_of("0123456789", 11) == e.name.size() - 4 && older(e.path, std::chrono::hours(24))) drop(e.path);
     for (auto& e : list(d / "temp")) if (e.name.starts_with("bench.") && older(e.path, std::chrono::hours(24))) drop(e.path);
@@ -234,7 +243,7 @@ void clean_data(bool all_of_them) try {
         }
         if (left.a.empty()) drop(fs_path(downloads())); else if (left.a.size() != all.a.size()) write_whole(downloads(), left.dump());
     }
-    if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && of_making(e.name)) drop(e.path);
+    if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && (of_making(e.name) || (e.name == "vision.gguf.part" && !arriving))) drop(e.path);
     for (const char* n : {"temp", "models"}) drop(d / n);  // if empty
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 
@@ -243,14 +252,14 @@ Taken taken(const std::string& folder, const std::string& owner, const std::stri
     const auto files = [&](const fs::path& p) { for (auto& f : list(p)) (f.name.ends_with(".seen") ? t.again : t.chats) += size(f); };
     const auto person = [&](const fs::path& p) {
         for (auto& e : list(p)) {
-            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files" || e.name == ".notes-index") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
+            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files" || e.name == ".notes-index" || e.name == ".notes-undo") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
             else for (auto& x : list(e.path)) { if (x.folder) files(x.path); else (start || x.name.starts_with("state") || x.name.starts_with("memory.") ? t.again : t.chats) += size(x); }
         }
     };
     if (!owner.empty()) { person(fs_path(folder) / owner); return t; }
     person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path);
     std::set<fs::path> half; if (held) { const Json all = unfinished(); for (auto& j : all.a) for (auto& p : loaded(j, "")) half.insert(p); }
-    for (auto& e : list(fs_path(models()))) if (of_making(e.name)) half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".gguf"))) t.models += size(e);
+    for (auto& e : list(fs_path(models()))) if (of_making(e.name) || e.name == "vision.gguf.part") half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".gguf"))) t.models += size(e);
     for (auto& p : half) t.again += disk_bytes(utf8(p));
     if (const fs::path m = fs::absolute(fs_path(model)); !within(m, fs_path(models()))) { t.models += disk_bytes(utf8(m)); try { File f; f.open(utf8(m)); if (const std::string n = read_pack_dir(f).ngram_file; !n.empty()) t.models += disk_bytes(utf8(m.parent_path() / fs_path(n))); } catch (const std::exception&) {} }
     for (auto& e : list(beside() / "updates")) t.updates += size(e);
@@ -328,7 +337,7 @@ void clean_models(const std::string& folder) {
             if ((e.path == part || e.path == plan) && !missing(plan) && !there(fs_path(model)) ? old(part) && old(plan) : older(e.path, kWriting)) drop(e.path);
         }
         else if (n == "size-test" && (!size || size == uint64_t(5) << 30)) drop(e.path);  // versions before this one found out with it whether large files can lie here
-        else if (cut(n, ".part") && older(e.path, kLoading) && std::any_of(kQwen4.files.begin(), kQwen4.files.end(), [&](auto& f) { return f.path.ends_with("/" + n); })) drop(e.path);
+        else if (cut(n, ".part") && older(e.path, kLoading) && (n == "vision.gguf" || std::any_of(kQwen4.files.begin(), kQwen4.files.end(), [&](auto& f) { return f.path.ends_with("/" + n); }))) drop(e.path);
     }
 }
 void clean_profile(const std::string& folder) {

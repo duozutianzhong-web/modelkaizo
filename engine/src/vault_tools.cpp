@@ -51,6 +51,18 @@ bool card_number(const std::string& s) {  // 13 to 19 digits, in groups or not, 
     }
     return false;
 }
+// Obsidian loads pictures and frames from the web as soon as it shows a note, and their addresses can carry something away. One that the person
+// did not name becomes a link, or words that are only shown.
+std::string plain(const std::string& text, const std::string& words) {
+    static const std::regex picture(R"(!(\[(?!\[)[^\]\n]*\](\(\s*<?((https?:)?//[^\s)>]*)|\[|(?!\())))", std::regex::icase), tag(R"(<((?!a\s)[a-z][a-z0-9-]*[\s/][^>]*//[^\s"'>)]*))", std::regex::icase); std::string s = text;
+    for (const auto& [e, with] : {std::pair{&picture, ""}, std::pair{&tag, "&lt;"}}) {
+        std::string r; size_t at = 0; for (std::sregex_iterator i(s.begin(), s.end(), *e), end; i != end; ++i) {
+            const std::string x = i->str(); const size_t a = x.find("//"); r.append(s, at, size_t(i->position()) - at); at = size_t(i->position()) + x.size(); r += (a == x.npos ? s.find("]:") == s.npos : x.size() > a + 5 && words.find(x.substr(a)) != words.npos) ? x : with + x.substr(1);
+        }
+        s = r + s.substr(at);
+    }
+    return s;
+}
 const char* const kNotAsked = "Refused, nothing was changed: the user has not asked for this. On your own you may only make new notes and add to old ones. If it would help, offer it in the answer.";
 }  // namespace
 
@@ -130,7 +142,7 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
 }
 
 VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l) {
-    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; const std::string action = lower(bare(arg("action"), " \t\r\n\"'")), place = arg("place"), text = arg("text");
+    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; const std::string action = lower(bare(arg("action"), " \t\r\n\"'")), place = arg("place"), text = plain(arg("text"), words_);
     if (std::find(std::begin(kActions), std::end(kActions), action) == std::end(kActions)) return {"Error: there is no action \"" + cut(action, 40) + "\". The actions are create, append, replace, task, property, move, delete and undo."};
     if (note.empty() && action != "undo") return {"Error: say which note is meant."};
     const auto wanted = [&](const std::string& file) {
