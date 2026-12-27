@@ -117,6 +117,10 @@ def rounds(program, d):
         a = s.say(text='プロジェクトの締め切りはいつ？', **both); x = steps(s, a); check(where(a)[:2] == ['notes', 'web'] and 'web_search' in json.dumps(x[0]['call']) and empty in x[0]['result'] and '1400万' in x[0]['result'], 'the notes first, but if they say nothing they cost no round', x[:2])
     with of('asks', call('web_search', '会議の様子', '国際会議 様子')) as s:
         n = len(heard); a = s.say(text='さっきの会議はどうだった？', **both); x = steps(s, a); check(where(a)[:2] == ['notes', 'web'] and empty in x[0]['result'] and '1400万' in x[0]['result'] and '国際会議 様子' in heard[n], 'nor where the model asks for the web, and its own words are sent', [x[:2], heard[n:]])
+    # Asked about three, it looks for the same one again and again: the others are put into its call, and in the end there is an answer all the same
+    with of('stuck', call('web_search', '鯨の性格', '鯨 性格')) as s:
+        a = s.say(text='メロスとセリヌンティウスとディオニスの性格をそれぞれ教えて', max_tokens=40, **both); x = steps(s, a); c = [json.dumps(y.get('call', ''), ensure_ascii=False) for y in x]
+        check(any('セリヌンティウス' in y and 'ディオニス' in y and 'about' in y for y in c), 'those who were not looked up yet stand in the next call', c); check(a.text.strip() and '答えの文が書かれませんでした' not in a.text and '<tool_call>' not in a.text, 'once there is nothing left to search, the answer is written', [a.text, len(x), x[-2:]])
     # It asks for the one or the other by chance. The web has its five rounds, whatever was looked for in the notes, and the notes are read after them, too.
     web_, some = call('web_search', '人口の統計', '日本 人口 統計'), [call('search_notes', f'{w}の好物', f'{w} 好物') for w in ('鯨', '狐', '鯱', '河馬', '山本')]
     with of('chance', [web_, web_.replace('日本', '世界'), *some]) as s:
