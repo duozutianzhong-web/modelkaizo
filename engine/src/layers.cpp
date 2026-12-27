@@ -20,19 +20,19 @@ static constexpr uint64_t kCardRam = uint64_t(208) << 20, kSightRam = uint64_t(8
 void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     if (!card_error_.empty()) return;
     try {
-        struct In { const QInput* at; bool floats; int nc; size_t to, step; }; std::vector<In> ins; std::vector<size_t> from(jobs.size()), to(jobs.size()); size_t one = 0;  // bytes for each of the n
+        struct In { const QInput* at; bool floats; int nc; size_t to, step; }; std::vector<In> ins; std::vector<size_t> from(jobs.size()), to(jobs.size()); size_t one = 0; double products = 0;  // bytes and products for each of the n
         for (auto& j : jobs) {
             const bool f = Gpu::floats(j.m->fmt); size_t i = 0; while (i < ins.size() && !(ins[i].at == j.in && ins[i].floats == f)) i++;
             if (i == ins.size()) { ins.push_back({j.in, f, j.m->nc, 0, align_up(Gpu::input_bytes(j.m->fmt, j.m->nc), 64)}); one += ins[i].step; }
-            from[&j - jobs.data()] = i; one += align_up(size_t(j.end - j.first) * kRows * 4, 64);
+            from[&j - jobs.data()] = i; one += align_up(size_t(j.end - j.first) * kRows * 4, 64); products += double(j.end - j.first) * kRows * j.m->nc;
         }
         const int most = std::max<int>(1, int(kCardWork / one)); card->work(std::max(kCardWork, one)); card->overwrite();
         for (int a = 0, m; a < n; a += m) {
-            m = std::min(most, n - a); size_t at = 0;
+            m = std::min({most, n - a, std::max(1, int(std::min(card_share_.most / products, 1e6)))}); size_t at = 0;
             for (auto& i : ins) { i.to = at; at += i.step * m; for (int t = 0; t < m; t++) Gpu::put_input(i.floats ? Fmt::BF : Fmt::B8, i.nc, i.at[a + t], card->there() + i.to + i.step * t); }
             const size_t sent = at; card->begin(); card->up(0, sent); card->then();
             for (size_t k = 0; k < jobs.size(); k++) { const auto& j = jobs[k]; const auto& i = ins[from[k]]; const size_t step = align_up(size_t(j.end - j.first) * kRows * 4, 64); card->product(j.m->card, i.to, i.step, m, to[k] = at, step, j.first, j.end); at += step * m; }
-            card->then(); card->down(sent, at - sent); card->run();
+            card->then(); card->down(sent, at - sent); card->run(); card_share_.ran(products * m, card->took());
             for (size_t k = 0; k < jobs.size(); k++) { const auto& j = jobs[k]; const size_t bytes = size_t(j.end - j.first) * kRows * 4; for (int t = 0; t < m; t++) std::memcpy(j.out + size_t(a + t) * j.stride, card->back() + to[k] + align_up(bytes, 64) * t, bytes); }
         }
     } catch (const std::exception& e) { card_error_ = e.what(); }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace mk {
 
@@ -11,7 +12,6 @@ namespace mk {
 namespace {
 uint32_t even(uint32_t n, uint32_t to) { return (n + to - 1) / to * to; }
 uint32_t groups(int n, int of) { return uint32_t((n + of - 1) / of); }
-constexpr double kAtOnce = 3e10;                 // products in one list
 constexpr uint64_t kScores = uint64_t(64) << 20;  // bytes
 }  // namespace
 
@@ -39,7 +39,8 @@ SightSteps::SightSteps(Gpu& g, const SightPrograms& programs, const Shape& s, co
 }
 
 uint32_t SightSteps::send(int l, size_t bytes) { const Gpu::Block b = aside_.more(W); const uint32_t at = uint32_t(place(l) / 4); g_.up_to({b.arena, at}, place(l), bytes); g_.then(); return at; }
-void SightSteps::spent(double products) { done_ += products; if (done_ > kAtOnce) { g_.run(); g_.begin(); g_.then(); done_ = 0; } }
+void SightSteps::spent(double products) { done_ += products; if (done_ > share_.most) { run(); g_.begin(); g_.then(); } }
+void SightSteps::run() { g_.run(); share_.ran(std::exchange(done_, 0), g_.took()); }
 void SightSteps::step(int shader, std::initializer_list<uint32_t> constants, int own, const void* push, size_t bytes, uint32_t x, uint32_t y, uint32_t z) { g_.step(shader, constants, aside_.more(own).arena, push, bytes, x, y, z); g_.then(); }
 void SightSteps::take(int own, uint32_t from, uint32_t to, uint32_t words, bool out) { g_.move({aside_.more(own).arena, from}, size_t(to) * 4, size_t(words) * 4, out); g_.then(); }
 void SightSteps::product(const Matrix& m, uint32_t from, uint32_t step, uint32_t w, uint32_t bias, uint32_t to, uint32_t step_to, int rows, bool more) {
@@ -51,7 +52,7 @@ void SightSteps::norm(uint32_t x, uint32_t w, int rows) {
 void SightSteps::gelu(int rows, int dim) { const uint32_t p[] = {at_.f, uint32_t(rows), uint32_t(dim)}; step(P.gelu, {}, W, p, sizeof p, groups(dim, 64), uint32_t(rows)); }
 
 void SightSteps::run(int l, const Layer& m) {
-    const uint32_t dim = uint32_t(s_.dim), n = uint32_t(s_.n), H = uint32_t(s_.heads), head = uint32_t(head_), ff = uint32_t(s_.ff); g_.begin(); done_ = 0;
+    const uint32_t dim = uint32_t(s_.dim), n = uint32_t(s_.n), H = uint32_t(s_.heads), head = uint32_t(head_), ff = uint32_t(s_.ff); g_.begin();
     const Matrix* all[4] = {&m.qkv, &m.join, &m.up, &m.down}; size_t bytes = 4 * size_t(4 * dim); for (auto* a : all) bytes += a->bytes() + size_t(a->out) * 4;
     uint32_t at = send(l, bytes), w[4], bias[4]; for (int i = 0; i < 4; i++) { w[i] = at; at += uint32_t(all[i]->bytes() / 4); } for (int i = 0; i < 4; i++) { bias[i] = at; at += uint32_t(all[i]->out); }
     for (uint32_t t = 0; t < n; t += kTokens) {
@@ -59,7 +60,7 @@ void SightSteps::run(int l, const Layer& m) {
         for (uint32_t part = 0; part < 3; part++) {
             const struct { uint32_t from, to, turn, place, first, rows, n, heads, head; float scale; } p{at_.f, 0, at_.turn, at_.place, t, k, n, H, head, part ? 1.0f : 1 / std::sqrt(float(head))}; g_.step(P.deal, {part}, aside_.more(Q + int(part)).arena, &p, sizeof p, groups(int(k * H), 64));
         }
-        g_.then();
+        g_.then(); spent(3.0 * k * dim * dim);
     }
     for (uint32_t t = 0; t < n; t += uint32_t(at_.rows)) {  // the patches [t, t + r) look at all, in every head
         const uint32_t r = std::min(uint32_t(at_.rows), n - t); take(Q, t * dim, at_.s, r * dim);
@@ -70,19 +71,19 @@ void SightSteps::run(int l, const Layer& m) {
     }
     for (uint32_t t = 0; t < n; t += kTokens) {
         const uint32_t k = std::min<uint32_t>(kTokens, n - t); take(X, t * dim, at_.x, k * dim); take(O, t * dim, at_.s, k * dim); product(m.join, at_.s, dim, w[1], bias[1], at_.x, dim, int(k), true);
-        norm(at_.x, at + 2 * dim, int(k)); product(m.up, at_.s, dim, w[2], bias[2], at_.f, ff, int(k)); gelu(int(k), int(ff)); product(m.down, at_.f, ff, w[3], bias[3], at_.x, dim, int(k), true); take(X, t * dim, at_.x, k * dim, true);
+        norm(at_.x, at + 2 * dim, int(k)); product(m.up, at_.s, dim, w[2], bias[2], at_.f, ff, int(k)); gelu(int(k), int(ff)); product(m.down, at_.f, ff, w[3], bias[3], at_.x, dim, int(k), true); take(X, t * dim, at_.x, k * dim, true); spent((dim + 2.0 * ff) * k * dim);
     }
-    g_.run();
+    run();
 }
 
 const float* SightSteps::end(const Matrix& a, const Matrix& b) {
-    const uint32_t dim = uint32_t(s_.dim), n = uint32_t(s_.n), out = uint32_t(s_.out), wb = uint32_t(a.bytes() / 4), ba = wb + uint32_t(b.bytes() / 4), bb = ba + uint32_t(a.out), ln = bb + out; g_.begin(); done_ = 0;
+    const uint32_t dim = uint32_t(s_.dim), n = uint32_t(s_.n), out = uint32_t(s_.out), wb = uint32_t(a.bytes() / 4), ba = wb + uint32_t(b.bytes() / 4), bb = ba + uint32_t(a.out), ln = bb + out; g_.begin();
     const uint32_t w = send(s_.layers, size_t(ln + 2 * dim) * 4);
     for (uint32_t t = 0; t < n; t += kTokens) {
         const uint32_t k = std::min<uint32_t>(kTokens, n - t), four = k / 4; take(X, t * dim, at_.x, k * dim); norm(at_.x, w + ln, int(k)); product(a, at_.s, 4 * dim, w, w + ba, at_.f, 4 * dim, int(four)); gelu(int(four), int(4 * dim));
-        product(b, at_.f, 4 * dim, w + wb, w + bb, at_.x, out, int(four)); g_.down(size_t(at_.x) * 4, size_t(four) * out * 4, size_t(t / 4) * out * 4); g_.then();
+        product(b, at_.f, 4 * dim, w + wb, w + bb, at_.x, out, int(four)); g_.down(size_t(at_.x) * 4, size_t(four) * out * 4, size_t(t / 4) * out * 4); g_.then(); spent(4.0 * (4 * dim + out) * four * dim);
     }
-    g_.run(); return reinterpret_cast<const float*>(g_.back());
+    run(); return reinterpret_cast<const float*>(g_.back());
 }
 
 }  // namespace mk
