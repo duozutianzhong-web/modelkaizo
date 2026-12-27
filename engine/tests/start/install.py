@@ -35,6 +35,7 @@ def files():  # with their size and time of writing, and the empty folders
     for place in {os.path.realpath(p) for p in places}:
         for folder, inside, names in os.walk(place):
             if folder == downloads: inside.clear(); continue
+            if windows: inside[:] = [d for d in inside if not os.path.isjunction(os.path.join(folder, d))]  # ProgramData\Application Data is ProgramData again, without end where long paths are on
             if not inside and not names: found[folder] = None
             for n in names:
                 try: s = os.lstat(p := os.path.join(folder, n)); found[p] = s.st_size, s.st_mtime_ns
