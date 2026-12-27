@@ -20,6 +20,7 @@
 #include "recall.h"
 #include "text_find.h"
 #include "unicode.h"
+#include "vault_links.h"
 
 namespace fs = std::filesystem;
 namespace mk {
@@ -94,7 +95,7 @@ void Notes::choose(const std::string& typed, const std::string& to) {
     if (path.empty()) { std::error_code ec; fs::remove(fs_path(file_), ec); }  // nothing is kept of what is not used
     else { fs::create_directories(fs_path(file_).parent_path()); write_sealed(file_, key_, Json::object({{"path", path}, {"folder", folder}}).dump()); }
     std::lock_guard<std::mutex> l(m_); folder_ = folder; if (path == path_) return;
-    drop(); path_ = path; choice_++; all_ = 0; whole_ = false; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
+    drop(); path_ = path; choice_++; all_ = 0; since_ = 0; whole_ = false; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
 }
 
 fs::path Notes::inside(const fs::path& root, const fs::path& p) {
@@ -331,9 +332,9 @@ bool Notes::is_own(const std::string& question) {
     return std::regex_search(s, soon) || has(s, {"今日", "昨日", "明日", "一昨日", "おととい", "明後日", "あさって", "先週", "今週", "来週", "先月", "来月", "今度の", "この前", "この間", "さっき", "年末", "正月", "っけ", "予定", "打ち合わせ", "締め切り", "締切", "〆切", "案件", "進捗", "いくらだった", "どうなった", "どうなって", "会社の", "会社で", "会社に", "前回の", "次回の", "たはず"}) || std::regex_search(s, wish)
         || stands(s, {"計画", "プロジェクト"}, plan) || (!has(s, {"国際会議", "首脳会議", "閣僚会議", "平和会議", "軍縮会議"}) && stands(s, {"会議"}, plan));
 }
-Notes::Where Notes::where(const std::string& question, const std::string& words, bool general) {
+Notes::Where Notes::where(const std::string& question, const std::string& words, bool general, Pace pace) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
-    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;
+    const Fit q = fit(question, pace), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words, pace); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;
     return !of_now(question) && std::max(q.any, w.any) >= 0.6 ? FIRST : ANYWHERE;  // no note tells today's news, whatever words stand in it
 }
 bool Notes::about_notes(const std::string& question) {
@@ -344,7 +345,7 @@ bool Notes::about_notes(const std::string& question) {
 }
 
 Notes::~Notes() { { std::lock_guard<std::mutex> l(m_); end_ = true; } turn_.notify_all(); if (thread_.joinable()) thread_.join(); }
-void Notes::start() { wanted_++; hurry_ = now_s() + 4; if (!thread_.joinable()) thread_ = std::thread([this] { work(); }); turn_.notify_all(); }  // m_ is held
+void Notes::start() { wanted_++; hurry_ = now_s() + 4; if (!since_) since_ = now_s(); if (!thread_.joinable()) thread_ = std::thread([this] { work(); }); turn_.notify_all(); }  // m_ is held
 void Notes::refresh() { std::lock_guard<std::mutex> l(m_); if (!path_.empty()) start(); }
 void Notes::work() {
     std::unique_lock<std::mutex> l(m_);
@@ -488,9 +489,10 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     }
     return r;
 }
-Notes::Fit Notes::fit(const std::string& question) {
+static constexpr double kSoon = 0.5;  // enough for a small vault
+Notes::Fit Notes::fit(const std::string& question, Pace pace) {
     std::unique_lock<std::mutex> l(m_); Fit best; if (path_.empty()) return best; if (!whole_ && wanted_ == done_) start();
-    if (!whole_) { hurry_ = now_s() + 3; for (int i = 0; i < 25 && !whole_ && !end_; i++) turn_.wait_for(l, std::chrono::milliseconds(100)); }
+    if (!whole_) { if (!pace) hurry_ = now_s() + 3; for (int i = 0; i < 25 && !whole_ && !end_ && (!pace || now_s() < since_ + kSoon); i++) turn_.wait_for(l, std::chrono::milliseconds(100)); }
     best.whole = whole_; if (!loaded_) return best; const int now = today();
     if (subjects(question).empty()) { for (auto& d : days(question, now)) for (auto& n : notes_) best.past = best.past || (d.second < now && n.day >= d.first && n.day <= d.second); return best; }
     try { for (auto& s : rank(question, {}, &best)) { best.any = std::max(best.any, s.fit); best.sure = std::max(best.sure, s.sure); } } catch (const std::exception&) { drop(); start(); }
@@ -499,7 +501,8 @@ Notes::Fit Notes::fit(const std::string& question) {
 
 WebSource Notes::read(const Note& n, const std::string& about) const {
     std::unique_lock<std::mutex> l(m_); const std::string path = path_; l.unlock(); WebSource r; r.url = link(name_of(path), n.path); r.title = stem(n.path); r.place = n.path; r.date = date_of(n.day ? n.day : day_changed(n.changed));
-    std::string s = parsed(text_at(long_path(utf8(fs::canonical(long_path(path)))), n.path)).all;
+    const fs::path base = long_path(utf8(fs::canonical(long_path(path)))); std::string s = parsed(text_at(base, n.path)).all;
+    if (s.find("![[") != s.npos) { std::vector<std::string> all; l.lock(); if (path == path_) for (auto& x : notes_) all.push_back(x.path); l.unlock(); s = with_embeds(s, n.path, all, [&](const std::string& p) { return text_at(base, p); }); }
     if (s.size() > kText) {  // the parts that have most of the words, in their order
         struct Cut { size_t at, n; double worth; }; std::vector<Cut> cuts; std::unordered_map<uint64_t, float> want; for_words(about, [&](uint64_t h, float w) { want.insert({h, w}); });
         for (size_t p = 0; p < s.size();) { size_t e = s.size() - p > 2000 ? s.rfind('\n', p + 2000) : s.size(); if (e == s.npos || e <= p) { e = p + 2000; while (e < s.size() && ((unsigned char)s[e] & 0xC0) == 0x80) e++; } auto left = want; double v = p ? 0 : 1e-3; for_words(s.substr(p, e - p), [&](uint64_t h, float) { if (auto i = left.find(h); i != left.end()) { v += i->second; i->second *= 0.5f; } }); cuts.push_back({p, e - p, v}); p = e; }
@@ -508,16 +511,46 @@ WebSource Notes::read(const Note& n, const std::string& about) const {
     } else r.excerpts.push_back(std::move(s));
     return r;
 }
-Notes::Found Notes::search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel) {
+std::vector<std::pair<std::string, std::string>> Notes::himself(const std::string& question) {
+    std::unique_lock<std::mutex> l(m_); if (path_.empty()) return {}; const std::string in = (folder_.empty() ? "" : folder_ + "/") + "本人/", path = path_; std::vector<std::string> which{in + "本人.md"};
+    const auto add = [&](const std::string& p) { if (p.starts_with(in) && which.size() < 5 && std::find(which.begin(), which.end(), p) == which.end()) which.push_back(p); }; const auto stem = [&](const std::string& p) { return p.substr(in.size(), p.size() - in.size() - 3); };
+    const std::string q = folded(question); for (auto& n : notes_) if (n.path.starts_with(in) && q.find(folded(stem(n.path))) != q.npos) add(n.path);
+    try { for (auto& x : rank(question, {})) add(notes_[x.note].path); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // the index is put right by the next search
+    l.unlock(); std::vector<std::pair<std::string, std::string>> r; std::error_code ec; const fs::path base = long_path(utf8(fs::canonical(long_path(path), ec))); if (ec) return r;
+    for (auto& p : which) try { std::stringstream lines(parsed(text_at(base, p)).all); std::string s; for (std::string x; std::getline(lines, x);) if (x.find("~~") == x.npos && !trimmed(x, " \t\r-").empty()) s += x + "\n"; if (!s.empty()) r.push_back({stem(p), s}); } catch (const std::exception&) {}  // there is none
+    return r;
+}
+static std::vector<std::unique_ptr<Note_query>> asked_exactly(const std::vector<std::string>& queries) {
+    std::vector<std::unique_ptr<Note_query>> r; for (size_t i = 0; i < std::max<size_t>(queries.size(), 2) - 1 && i < std::min<size_t>(queries.size(), 10); i++) if (auto q = std::make_unique<Note_query>(queries[i]); q->any) r.push_back(std::move(q));
+    return r;
+}
+Notes::Found Notes::search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel, Pace pace) {
     constexpr size_t kBest = 8; std::unique_lock<std::mutex> l(m_); if (path_.empty()) throw std::runtime_error("no vault is chosen"); if (wanted_ == done_ && now_s() > hurry_ + 20) start();
-    const uint64_t w = wanted_; hurry_ = now_s() + 3; for (int i = 0; i < 25 && done_ < w && !end_ && !(cancel && cancel()); i++) turn_.wait_for(l, std::chrono::milliseconds(100));
-    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); std::vector<Scored> best; try { best = rank(question, queries); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(); start(); return r; }
+    const uint64_t w = wanted_; const double until = pace && !whole_ ? since_ + kSoon : now_s() + (pace == ASIDE ? 0.3 : 2.5); if (!pace || whole_) hurry_ = now_s() + 3; while (now_s() < until && done_ < w && !end_ && !(cancel && cancel())) turn_.wait_for(l, std::chrono::milliseconds(100));
+    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); std::vector<Scored> best; try { best = rank(question, queries); if (best.empty() && !queries.empty() && pace != ASIDE) best = rank("", queries); }  // the model may want something else by now than the question says
+    catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(); start(); return r; }
+    std::vector<uint32_t> order; for (auto& x : best) order.push_back(notes_[x.note].id);
     if (const auto meant = days(question, today()); !meant.empty()) {  // of notes with a date only those of the days that are meant
         auto of_them = [&](auto& x) { const int day = notes_[x.note].day; return std::any_of(meant.begin(), meant.end(), [&](auto& d) { return day >= d.first && day <= d.second; }); };
         if (std::any_of(best.begin(), best.end(), of_them)) std::erase_if(best, [&](auto& x) { return notes_[x.note].day && !of_them(x); });
     }
     std::string about = question; for (auto& q : queries) about += "\n" + q; if (!best.empty()) { const double least = 0.35 * best[0].score; std::erase_if(best, [&](auto& x) { return x.score < least; }); if (best.size() > kBest) best.resize(kBest); }
     std::vector<Note> take; for (auto& x : best) take.push_back(notes_[x.note]);
+    const auto exact = asked_exactly(queries); if (!exact.empty()) {  // the best of those that fit, then the newest
+        auto all = notes_; const fs::path root = long_path(path_); l.unlock(); std::error_code ec; const fs::path base = long_path(utf8(fs::canonical(root, ec))); std::stable_sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.changed > b.changed; });
+        std::vector<Note> fit; const double end = now_s() + 10; int looked = 0; for (auto& n : all) {
+            if (now_s() > end || (cancel && cancel())) break;
+            looked++; std::string s; bool have = false; const auto text = [&]() -> const std::string& { if (!std::exchange(have, true)) s = text_at(base, n.path); return s; };
+            try { if (std::any_of(exact.begin(), exact.end(), [&](auto& q) { return q->fits(n.path, text); })) fit.push_back(n); } catch (const std::exception&) {}  // it has gone meanwhile
+        }
+        const bool strict = std::any_of(exact.begin(), exact.end(), [](auto& q) { return q->strict; }); if (strict || !fit.empty()) {
+            std::unordered_map<uint32_t, size_t> place; for (size_t i = 0; i < order.size(); i++) place[order[i]] = i;
+            auto of = [&](const Note& n) { const auto i = place.find(n.id); return i == place.end() ? order.size() : i->second; }; std::stable_sort(fit.begin(), fit.end(), [&](auto& a, auto& b) { return of(a) < of(b); });
+            if (looked < (int)all.size()) r.read = std::min(r.read, looked);
+            for (auto& n : fit) { if (r.notes.size() == kBest) break; try { r.notes.push_back(read(n, about)); } catch (const std::exception&) {} } return r;
+        }
+        l.lock();
+    }
     // What the best one points to may hold the rest of the answer.
     l.unlock(); for (size_t i = 0; i < take.size(); i++) try {
         r.notes.push_back(read(take[i], about)); if (i || subjects(question).empty()) continue;
@@ -528,7 +561,7 @@ Notes::Found Notes::search(const std::string& question, const std::vector<std::s
     return r;
 }
 Notes::Found Notes::open(const std::string& note, const std::string& goal) {
-    std::unique_lock<std::mutex> l(m_); std::string want = folded(trimmed(note, " []\"'「」")); if (want.ends_with(".md")) want.resize(want.size() - 3); const Note* n = nullptr;
+    std::unique_lock<std::mutex> l(m_); std::string want = trimmed(note, " []\"'"); if (want.starts_with("「") && want.ends_with("」")) want = want.substr(3, want.size() - 6); want = folded(want); if (want.ends_with(".md")) want.resize(want.size() - 3); const Note* n = nullptr;
     for (auto& x : notes_) if (x.path == note) n = &x;
     for (auto& x : notes_) if (!n && (folded(stem(x.path)) == want || folded(x.path.substr(0, x.path.size() - 3)) == want)) n = &x;
     if (!n && signs(want) > 2) for (auto& x : notes_) if (folded(stem(x.path)).find(want) != want.npos && (!n || x.changed > n->changed)) n = &x;

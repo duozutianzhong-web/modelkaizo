@@ -15,6 +15,7 @@
 #include "platform.h"
 #include "text_find.h"
 #include "unicode.h"
+#include "vault_links.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -696,6 +697,7 @@ namespace {
 // Which file a link means, as Obsidian finds it: the whole path; else a file whose path ends so, one in the folder of the note first, then the one highest up.
 struct Finder {
     std::unordered_map<std::string, Strings> by;
+    explicit Finder(const Strings& files) { for (auto& p : files) by[alike(file_of(p))].push_back(p); }
     explicit Finder(const Tree& t, const std::string& gone = "", const std::string& come = "") { for (auto& f : t.files) { const std::string& p = f.path == gone ? come : f.path; by[alike(file_of(p))].push_back(p); } }
     std::string of(std::string link, const std::string& from) const {
         const bool top = link.starts_with("/"), beside = link.starts_with("./") || link.starts_with("../"); if (top) link.erase(0, 1); if (link.empty()) return "";
@@ -747,12 +749,16 @@ Change Vault_edit::move(const std::string& note, const std::string& typed) {
 }
 
 // --- Looking
-Json Vault_edit::list(const std::string& in_folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks) {
+Json Vault_edit::list(const std::string& in_folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, const std::string& links) {
     const Tree t(notes_); const int now = Notes::today(); const std::string in = alike(trimmed(clean(in_folder), " /")), want = alike(trimmed(clean(tag), " #")); int a = 0, b = 1 << 30;
     if (!in.empty() && std::none_of(t.folders.begin(), t.folders.end(), [&](auto& f) { return alike(f) == in; })) { const Strings alike_ones = nearest(Strings(t.folders.begin(), t.folders.end()), in_folder, 5, 0); say("There is no folder " + trimmed(in_folder) + " in the vault." + (alike_ones.empty() ? " It has no folders." : " There are: " + listed(alike_ones) + ".")); }
     for (const std::string* x : {&from, &to}) if (!trimmed(*x).empty()) { const auto d = Notes::days(*x, now); if (d.empty()) say("The day \"" + *x + "\" is not understood. Write it like 2026-12-27."); (x == &from ? a : b) = x == &from ? d[0].first : d[0].second; }
+    Linked only; const bool by_links = !trimmed(clean(links)).empty(); if (by_links) {
+        const Which w = lower(trimmed(links)) == "orphans" ? Which{} : which(t, links); Strings notes, files; std::unordered_map<std::string, const Seen*> by; for (auto& f : t.files) { files.push_back(f.path); if (f.note) { notes.push_back(f.path); by[f.path] = &f; } }
+        only = linked(w.path, notes, files, [&](const std::string& p) { return t.read(*by.at(p)); });
+    }
     struct Note { const Seen* f; int day; }; std::vector<Note> l; Json online = Json::array(); std::map<std::string, std::vector<std::pair<size_t, std::string>>> tasks; size_t all = 0;
-    for (auto& f : t.files) if (f.note && (in.empty() || alike(f.path).starts_with(in + "/"))) {
+    for (auto& f : t.files) if (f.note && (in.empty() || alike(f.path).starts_with(in + "/")) && (!by_links || only.notes.count(f.path))) {
         int day = Notes::day_of(stem(f.path)); std::string s; if (open_tasks || !want.empty() || !day) { if (f.online) { online.a.push_back(f.path); continue; } if (f.size > kLargest) continue; try { s = all_of(t.at(f.path)); } catch (const std::exception&) { continue; } if (!valid_utf8(s)) continue; }
         const Lines lines = s.empty() ? Lines() : lines_of(s); std::set<std::string> tags; const auto fits = [&](const std::set<std::string>& x) { return want.empty() || std::any_of(x.begin(), x.end(), [&](auto& y) { return y == want || y.starts_with(want + "/"); }); };
         for (auto& p : properties(s, lines)) { const std::string n = lower(p.name); if (n == "tags" || n == "tag") for (auto x : p.list ? p.items : entries(p.value)) { if (x.starts_with("#")) x.erase(0, 1); tags.insert(alike(x)); } if (!day && (n == "date" || n == "created")) day = Notes::day_of(p.value); }
@@ -770,9 +776,18 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
     }
     std::stable_sort(l.begin(), l.end(), [](auto& x, auto& y) { return x.day != y.day ? x.day > y.day : x.f->changed > y.f->changed; }); Json r = Json::array();
     for (auto& n : l) { if (!open_tasks) { if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"title", stem(n.f->path)}, {"day", in_format("YYYY-MM-DD", n.day, kLanguages[0])}})); } else for (auto& [line, text] : tasks[n.f->path]) if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"line", (int64_t)line}, {"text", text}})); }
-    Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); return j;
+    Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); if (only.unread) j.set("unread", (int64_t)only.unread); return j;
 }
 std::string Vault_edit::daily(int day) { return daily_of(Tree(notes_), day).path; }
 std::string Vault_edit::open_now() { try { return open_in(Tree(notes_)); } catch (const std::exception&) { return ""; } }
+
+// For vault_links.cpp
+std::vector<Note_line> note_lines(const std::string& s) { std::vector<Note_line> r; for (auto& l : lines_of(s).all) r.push_back({l.at, l.end, l.level, l.code, l.head}); return r; }
+std::set<std::string> tags_of(const std::string& s) {
+    const Lines l = lines_of(s); std::set<std::string> r; for (auto& p : properties(s, l)) if (const std::string n = lower(p.name); n == "tags" || n == "tag") for (auto x : p.list ? p.items : entries(p.value)) r.insert(alike(x.starts_with("#") ? x.substr(1) : x));
+    for (auto& x : l.all) if (!x.code && !x.head) tags_in(text_of(s, x), r);
+    return r;
+}
+Link_finder link_finder(const Strings& files) { return [f = std::make_shared<Finder>(files)](const std::string& link, const std::string& from) { return f->of(link, from); }; }
 
 }  // namespace mk

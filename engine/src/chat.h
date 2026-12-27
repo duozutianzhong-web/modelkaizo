@@ -164,11 +164,12 @@ private:
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
     // web, own: whether it may search the web and read notes; with the former, `read` is what it has read of notes before. guard: as {notes} above.
-    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; };  // shut: why not the web
+    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; bool aside = false; };  // shut: why not the web; aside: the notes are asked before it
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, int refused, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // refused: how often it had to write other words for this question
     bool note_matters(const std::string& question);  // one says something the answer has to know, though the question does not ask for it
-    void words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down);  // msgs: with the question; searches: of this answer
-    std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
+    bool words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down);  // msgs: with the question; searches: of this answer. true: all it would look for was looked for already
+    std::string about_him(const std::string& question);  // from the notes, as the model reads it, or nothing
+    std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
     void learn_need(int may);  // WEB, NOTES
