@@ -136,11 +136,12 @@ void arenas(const std::string& path) {
 
 // What supply() itself takes of the processor when all comes from RAM.
 void measure(const std::string& path, const char* name, ThreadPool* pool) {
-    std::string why; auto g = Gpu::open(0, 0, why); WeightStore ws(path, 0, 2); const uint64_t bytes = ws.dir.expert_size(0); const int E = ws.experts(); ws.load(bytes * E + (4 << 20), 1);
+    std::string why; WeightStore ws(path, 0, 2); const uint64_t bytes = ws.dir.expert_size(0); const int E = ws.experts(); ws.load(bytes * E + (4 << 20), 1);
     std::printf("supply() from RAM, %s, %.2f MB each:", name, bytes / 1e6);
     for (int n : {1, 8, 32}) {
         double best = 1e9, wall = 1e9;
         for (int i = 0; i < 5; i++) {
+            auto g = Gpu::open(0, 0, why);  // each time anew, as nothing gives back what the experts lie in
             CardExperts c(*g, ws, 1, bytes * E, pool); std::vector<int> ids(n); for (int k = 0; k < n; k++) ids[k] = k; ws.acquire(0, ids.data(), n); ws.send(); for (int k : ids) ws.wait(0, k); ws.release(0, ids.data(), n);
             const auto r = report(range(0, n)); const std::clock_t a = std::clock(); const double t = now_s(); c.supply(0, r); wall = std::min(wall, now_s() - t); best = std::min(best, double(std::clock() - a) / CLOCKS_PER_SEC); expect(c.stats.ram == uint64_t(n), "all from RAM");
         }
