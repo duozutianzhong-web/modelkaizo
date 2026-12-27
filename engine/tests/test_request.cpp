@@ -132,6 +132,9 @@ int main() {
         for (const char* q : {"口調がおかしい。書き直して", "口調も筋もおかしい", "口調がおかしい。最初から書いて", "口調も設定もめちゃくちゃだ"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "blames"}});
         for (const char* q : {"最後の場面が意味不明。そこだけ直して", "もっと短く書き直して"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "amends"}});
         for (const char* q : {"仕事の話だけど、上司の話がおかしい", "この文章の感想を書いて", "主人公の名前は？", "タイトルの意味を教えて", "このコードの誤字を直して"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "-"}});
+        for (const char* q : {"やっぱり前の版に戻して", "前の版に戻してください。", "一つ前のバージョンがいい", "さっきの話に戻して！", "Go back to the previous version", "没にした版を見せて"}) check(std::to_string(int(goes_back(q))), "1", std::string("the version before: ") + q);
+        for (const char* q : {"最初の版に戻して", "Restore the first version, please"}) check(std::to_string(int(goes_back(q))), q[0] == 'R' ? "0" : "2", std::string("the first one, and nothing else: ") + q);
+        for (const char* q : {"前の版に戻して、結末だけ変えて", "前の版は何文字？", "前の版と比べて", "前の版をノートに保存して", "前の話の続きを書いて", "書き直して"}) check(std::to_string(int(goes_back(q))), "0", std::string("something else: ") + q);
         check(std::to_string(story_talk({"物語を書いて", "書き直して"}, "やっぱり前の版に戻して").back && !story_talk({"物語を書いて"}, "前の版はおかしい。書き直して").back && !story_talk({"物語を書いて"}, "続きを書いて").back && !story_talk({}, "前の版に戻して").back), "1", "a rejected version is wanted once more");
         talk({{"設定をまとめてから物語を書いて", "-"}, {"書き直せ", "anew"}});
     }
