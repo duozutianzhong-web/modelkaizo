@@ -1358,7 +1358,7 @@ Json ChatEngine::answer(Answer& a) {
             if (need) { for (auto& [mark, s] : asked_notes ? in_notes(number, asked_notes == 2) : page && !orders ? fmt_.call("open_page", number, "page", "") : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (!opened) x.add(fmt_.answer(think));
             x.flush(); if (!pending_.empty() || asked_notes == 2) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
         }
-        read_s += took; read_n += (int)t.size(); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / (took - seeing_) - reading_);
+        read_s += took; read_n += (int)t.size(); if (has_read && !stop_) has_read((int)t.size(), took - seeing_); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / (took - seeing_) - reading_);
         const bool goes = a.more && round == begun; if (!goes) { said_at = said.size(); thought_at = thought.size(); }
         std::string batch, rest, held; const auto part_now = asking ? ReplyReader::CALL : (goes ? in_thought : ponder && !(round && fmt_.goes_on)) ? ReplyReader::THOUGHT : ReplyReader::TEXT;
         ReplyReader reader(fmt_, part_now, functions(tools ? may : 0), goes); bool thinking = reader.part() == ReplyReader::THOUGHT; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
