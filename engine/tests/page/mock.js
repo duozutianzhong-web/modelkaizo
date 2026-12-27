@@ -123,9 +123,13 @@ async function swap(m) {
 // The models of this PC (MODELS=1, with LIMITS): the small one in use, pieces of the other one, the file for pictures; MODELS=own: one from elsewhere, too little room; MODELS=both: the two sizes are there.
 const GB = 1e9, kind = (id, size, there, o) => ({ id, name: id, size: size * GB, there: there * GB, part: 0, used: false, ours: true, whole: there > 0, ...o }), M = process.env.MODELS;
 const models = M && { folder: '/home/me/modelkaizo/models', free: 80 * GB, list: [kind('small', 27.7, M == 'own' ? 0 : 27.7, { used: M != 'own' }), kind('large', 62.3, M == 'both' ? 62.3 : 0, M == '1' ? { part: 6.2 * GB } : M == 'own' ? { missing: 23.1 * GB } : {}), kind('eyes', .9, M == 'own' ? 0 : .9), ...M == 'own' ? [kind('own', 4.1, 4.1, { name: 'meins.gguf', used: true, ours: false, where: '/data/meins.gguf' })] : []] }, wished = [];
-const can = m => [...!m.used && m.whole && m.id != 'eyes' ? ['use'] : [], m.there ? m.ours ? 'again' : 'forget' : 'load', ...m.there && m.ours ? ['delete'] : [], ...m.part ? ['part'] : []], theirs = () => ({ ...models, list: models.list.map(m => ({ ...m, can: can(m) })) }), none = () => !!models && !models.list.some(m => m.used);
+const can = m => [...!m.used && m.whole && m.id != 'eyes' ? ['use'] : [], m.there ? m.ours ? 'again' : 'forget' : 'load', ...m.there && m.ours ? ['delete'] : [], ...m.part ? ['part'] : []], theirs = () => ({ ...models, list: models.list.map(m => ({ ...m, can: can(m) })), files: ['meins2.gguf'] }), none = () => !!models && !models.list.some(m => m.used);
 async function wishing(w) {  // a new start can be over before anybody looks: with MODELS=both
-  wished.push(w); const at = id => models.list.find(m => m.id == id), restart = async f => { await sleep(100); if (M == 'both') return f(); down = true; await looked(2); f(); down = false; }; if (w.stop) { const m = at(models.job.id); m.part = models.job.done * m.size; delete models.job; return; }
+  wished.push(w); const at = id => models.list.find(m => m.id == id), restart = async f => { await sleep(100); if (M == 'both') return f(); down = true; await looked(2); f(); down = false; }; if (w.stop) { const m = at(models.job.id); if (m.id == 'own') models.list.pop(); m.part = models.job.done * m.size; delete models.job; return; }
+  if (w.own) {
+    const o = kind('own', 4.1, 0, { name: 'meins2', where: '/data/' + w.own }), mine = models.job = { id: 'own', step: 'converting', done: .37 }; models.list.push(o); await looked(3); if (models.job != mine) return;
+    mine.step = 'waiting'; return restart(() => { delete models.job; for (const x of models.list) x.used = x == o; o.there = o.size; o.whole = true; });
+  }
   const m = at(w.delete || w.load || w.use), lost = () => { m.there = 0; m.whole = m.used = false; if (!m.ours) models.list = models.list.filter(x => x != m); }; if (w.part) return m.part = 0;
   if (w.use) return restart(() => { for (const x of models.list) x.used = x == m; }); if (w.delete) return m.used ? restart(() => { lost(); const o = models.list.find(x => x.whole && x.id != 'eyes'); if (o) o.used = true; }) : lost();
   const mine = models.job = { id: m.id, step: 'loading', done: .43, left: 12000 }; await looked(4); if (models.job != mine) return; mine.step = 'checking'; await looked(2); const first = none(); const there = () => { delete models.job; m.there = m.size; m.whole = true; m.part = 0; if (first) m.used = true; }; first ? await restart(there) : there();
@@ -155,7 +159,7 @@ http.createServer(async (q, r) => {
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }
   if (u == '/test/wished') return j(wished);
   if (u == '/api/models' && sizes && !models) { if (!at_.other) return no(403, 'x'); if (m) { if (m.stop) swap({ load: false }); else if (m.delete) swap({ drop: true }); else return no(400, 'x'); } return j(both()); }
-  if (u == '/api/models') { if (!models || !at_.limits) return no(403, 'x'); if (m) wishing(m); return j(theirs()); }
+  if (u == '/api/models') { if (!models || !at_.limits) return no(403, 'x'); if (m?.own?.includes('ない')) return no(400, 'ファイルが見つかりません: ' + m.own); if (m) wishing(m); return j(theirs()); }
   if (none() && /^.api.(send|files|early)$/.test(u)) return no(400, 'モデルがありません。');
   if (u == '/api/place') { if (m) freed = true; return j({ models: 28.1e9, chats: 12.3e6, again: freed ? 0 : 1.31e9, updates: 4.2e6, ...!q.headers['x-relay'] && at_.own && { places: ['/home/me/modelkaizo'] } }); }
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...process.env.EYES && { images: !sight }, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }

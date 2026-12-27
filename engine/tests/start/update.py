@@ -509,12 +509,24 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
         with lay('fremd, gleicher Name', Two()) as p:  # the standard one, but the person has put it there
             at = os.path.join(d, 'daneben'); os.makedirs(at, exist_ok=True); [open(os.path.join(at, n), 'wb').write(b) for n, b in begun.items()]; [os.remove(p.path('models', n)) for n in begun]; open(p.path('settings.txt'), 'w').write(f"model={os.path.join(at, 'small.mkp')}\nram=1\n"); go(p); l = [m for m in lists(p)['list'] if m['used']]; [do(p, delete=m['id']) for m in l if m['id'] != 'eyes']; p.wait(none)
             check(all(open(os.path.join(at, n), 'rb').read() == b for n, b in begun.items()) and not l[0]['ours'], 'owned: nor is the standard one deleted if it lies elsewhere', [l, os.listdir(at)])
+    def his():  # a file of his own: by its name in our folder, by its place elsewhere, one that has to be converted, and what cannot be used
+        with lay('eigene', Two()) as p:
+            out = os.path.join(d, 'D eigene', 'モデル'); os.makedirs(out); at = os.path.join(out, 'meins.gguf'); open(at, 'wb').write(big); shutil.copy(p.path('models', 'small.mkp'), p.path('models', 'zweites.mkp')); open(p.path('models', 'kaputt.mkp'), 'wb').write(b'x' * 9999); go(p); id = say(p)[0]['id']; l = json.loads(p.ask('GET', '/api/models')[1])
+            check(l['files'] == ['kaputt.mkp', 'mine.gguf', 'other.mkp', 'zweites.mkp'], 'owned: what can be chosen', l['files'])
+            use = lambda path: p.ask('POST', '/api/models', {'own': path}); no = [use(x) for x in ('', out, os.path.join(out, 'nichts.gguf'), 'big.txt', 'kaputt.mkp', 'small.mkp')]; check(all(a[0] == 400 for a in no) and p.status().get('job') is None and is_small(say(p)), 'owned: what cannot be used is told at once', [a[1].decode() for a in no])
+            a = use('mine.gguf'); l = until(p, lambda m, l: l.get('why') and not l.get('job')); check(a[0] == 200 and '作れませんでした' in l['why'] and open(p.path('models', 'mine.gguf'), 'rb').read() == b'mine' and is_small(say(p)), 'owned: nor one that is broken, and it stays', [a, l.get('why')])
+            a = use(f' "{at}" '); p.wait(lambda s: of(s) == {} and idle(s)); e = entry(p, 'own'); check(a[0] == 200 and is_big(say(p, chat=id)) and e['used'] and not e['ours'] and e['name'] == 'meins' and open(at, 'rb').read() == big and there(p) >= SMALL, 'owned: his own, converted beside it, in the same conversation', [a, e, p.said()])
+            a = p.ask('POST', '/api/models', {'use': 'small'}); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); check(is_small(say(p, chat=id)) and sorted(os.listdir(out)) == ['meins.gguf', 'meins.mkp'], 'owned: and back, his files stay', [a, os.listdir(out)])
+            a = use('zweites.mkp'); p.wait(lambda s: of(s) == {} and idle(s)); check(is_small(say(p, chat=id)) and entry(p, 'own')['name'] == 'zweites', 'owned: one from our folder by its name', a)
+    def figure():  # one figure for the whole way, with the checking in it
+        hub = Two(); hub.slow = 0.01; seen = []
+        with lay('Anzeige', hub) as p: go(p); do(p, load='large'); p.wait(lambda s: seen.append(s.get('job')) or idle(s)); seen = [j for j in seen if j]; at = [j['done'] for j in seen]; check(at == sorted(at) and len(set(at)) > 5 and max(at) <= 1 and all(j['got'] <= len(big) for j in seen) and entry(p, 'large')['whole'], 'owned: how far it is never goes back', seen[::9])
     def alone():  # the program without the file that starts it: its folder is known by the settings, also while they name no model
         other = os.path.join(d, 'des Benutzers'); os.makedirs(other)
         with lay('allein', Two(), HOME=other, XDG_DATA_HOME=other, LOCALAPPDATA=other) as p:
             os.remove(p.path(START)); go(p); id = say(p)[0]['id']; a = p.ask('POST', '/api/models', {'delete': 'small'}); p.wait(lambda s: s.get('none')); p.end(); go(p); chats = json.loads(p.ask('GET', '/api/chats')[1]); chats = chats if isinstance(chats, list) else chats.get('chats')
             b = p.ask('POST', '/api/models', {'load': 'small'}); p.wait(lambda s: not s.get('none')); check(a[0] == b[0] == 200 and [c['id'] for c in chats] == [id] and is_small(say(p, 'three', chat=id)) and not [n for _, _, f in os.walk(other) for n in f if n == 'settings.txt'], 'owned: without a model it stays in its folder', [a, b, chats, p.said()])
-    for f in (used, both, half, broken, cut, wrongs, narrow, foreign, alone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
+    for f in (used, both, half, broken, cut, wrongs, narrow, foreign, figure, his, alone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
         try: f()
         except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
 
