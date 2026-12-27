@@ -87,6 +87,15 @@ std::string with_embeds(const std::string& s, const std::string& path, const std
     return r + s.substr(at);
 }
 
+std::vector<Linked_file> files_in(const std::string& s, const std::string& path, const std::vector<std::string>& files) {
+    std::vector<Linked_file> r; if (files.empty() || (s.find("[[") == s.npos && s.find("](") == s.npos)) return r;
+    const auto links = links_of(s, note_lines(s)); const auto find = link_finder(files);
+    for (const bool shown : {true, false}) for (auto& x : links) if (x.shown == shown && !x.to.empty()) if (const std::string to = find(x.to, path); !to.empty()) {
+        const int page = x.part.starts_with("page=") ? std::atoi(x.part.c_str() + 5) : 0; if (std::none_of(r.begin(), r.end(), [&](auto& y) { return y.path == to && y.page == page; })) r.push_back({to, page});
+    }
+    return r;
+}
+
 Linked linked(const std::string& note, const std::vector<std::string>& notes, const std::vector<std::string>& files, const Read_note& read, double seconds) {
     Linked r; std::set<std::string> some; const std::set<std::string> known(notes.begin(), notes.end()); const auto find = link_finder(files); const double end = now_s() + seconds;
     for (auto& from : notes) {
@@ -97,6 +106,8 @@ Linked linked(const std::string& note, const std::vector<std::string>& notes, co
     if (note.empty()) for (auto& n : notes) if (!some.count(n)) r.notes.insert(n);
     return r;
 }
+
+std::vector<std::string> link_targets(const std::string& s) { std::vector<std::string> r; if (s.find("[[") != s.npos || s.find("](") != s.npos) for (auto& x : links_of(s, note_lines(s))) if (!x.to.empty()) r.push_back(x.to); return r; }
 
 // --- Queries
 struct Note_query::Part {

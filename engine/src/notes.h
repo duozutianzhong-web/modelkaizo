@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -43,7 +44,16 @@ public:
     // about to be asked: hardly at all, and what is only about the queries does not count.
     enum Pace { PATIENT, SOON, ASIDE };
     Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {}, Pace pace = PATIENT);  // queries: also in Obsidian's syntax (vault_links.h), but for the last of several, which is a sentence
-    Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
+    Found open(const std::string& note, const std::string& goal);  // also a canvas or a base (vault_views.h), whose view the goal may name; its path in the vault or its title; nothing but what the index knows is ever opened
+    // Pictures and PDFs in the vault (note_files.cpp). The engine cannot read them, the page can. They are known by name, and looked for with the notes.
+    struct File { std::string path; int page = 0; bool picture = false; uint64_t size = 0; };  // page: only that one, 0: all
+    std::optional<File> file(const std::string& name);     // as a link or a person writes it
+    static bool names_file(const std::string& name);       // it ends like one
+    std::vector<File> files_of(const WebSource& note);     // what the passages of a note show or link to
+    std::vector<File> files_named(const std::string& text);  // whose whole name stands in a text
+    std::vector<File> files_like(const std::vector<std::string>& queries);  // whose name has the words of one of them
+    std::string file_at(File& f) const;                    // where it lies, with its size. Throws with a sentence for the model if it is not to be read
+    WebSource of_file(const File& f, std::string text, const std::string& about) const;
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     // What is kept about the user himself in the folder of new notes: 本人/本人.md, then the others in 本人/ that the question is about; title and
     // text, without the lines that are struck out as no longer true. Read from the disk, nothing is waited for.
@@ -80,6 +90,9 @@ private:
     std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
     std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr, double least = 0.2);  // m_ is held. least: of the question that has to stand in a note
     WebSource read(const Note& n, const std::string& about) const;
+    static std::vector<std::string> cut(std::string s, const std::string& about);  // the parts of a long text that say most about it
+    std::vector<std::string> files(bool wait = false, bool fresh = false);  // wait: a moment, until they are known; fresh: and looked for again
+    static bool of_kind(const std::string& path, bool& picture);
     bool of_web(const Note& n);  // the program wrote it down from pages (learned.h): no reason to look into the notes instead of the web
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;
@@ -87,6 +100,7 @@ private:
     mutable std::mutex m_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
     std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
     uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0, since_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; when the first reading began; files in the vault
+    std::vector<std::string> files_; bool listed_ = false;  // pictures and PDFs; whether they have been looked for
     std::vector<Note> notes_; uint32_t next_ = 1; std::vector<uint32_t> parts_, fresh_;  // by id. A record: id, how many words, and for each 26 bits of its hash and 6 of its weight
 };
 
