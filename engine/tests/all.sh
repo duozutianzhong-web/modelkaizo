@@ -26,6 +26,7 @@ compile() {  # the unit tests only for the groups that run them
     cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS" $what
 }
 modules() { "$python" -c 'import numpy, gguf' || { "$python" -m venv "$build/venv" && "$ours" -m pip install -q numpy gguf; }; }
+start() { "$python" "$here/start/run.py" "$program" && { [[ $program != *.exe ]] || "$python" "$here/start/bat.py" "$here/../../start.bat"; }; }
 older() {
     command -v qemu-x86_64 || { echo 'needs qemu-x86_64'; return 77; }
     local cpu; for cpu in Nehalem Haswell; do echo "$cpu"; qemu-x86_64 -cpu $cpu "$bin/test_kernels" || return 1; qemu-x86_64 -cpu $cpu "$program" help; [ $? = 1 ] || return 1; done  # 1: no such command
@@ -35,7 +36,7 @@ aside modules modules; alone build compile; finish || exit 1
 "$python" -c 'import numpy, gguf' 2> /dev/null || python=$ours
 bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkaizo; [ -f "$program.exe" ] && program=$program.exe
 alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program" $(part models); alone server "$python" "$here/server.py" "$program"
-aside older older; aside start "$python" "$here/start/run.py" "$program"; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program"
+aside older older; aside start start; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program"
 aside fetch "$python" "$here/fetch.py" "$program"
 aside page node "$here/page/check.js"
 alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"; alone files "$python" "$here/files.py" "$program"; alone places "$python" "$here/places.py" "$program"

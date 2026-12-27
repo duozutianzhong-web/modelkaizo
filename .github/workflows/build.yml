@@ -218,9 +218,12 @@ jobs:
         shell: bash
         env: { PYTHONUTF8: 1, VERSION: '${{ inputs.version }}' }
       - run: engine/tests/start/defender.ps1 found
-  update:  # the version that people have, as published, changes itself for this one by a click on the page; and undoes one that does not start
+  update:  # the versions that people have, as published (the one before, and the first), change themselves for this one by a click on the page; and undoes one that does not start
     if: inputs.version
     needs: archives
+    strategy:
+      fail-fast: false
+      matrix: { from: [before, 1.1.0] }
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -228,10 +231,10 @@ jobs:
       - name: the version before
         shell: bash
         run: |
-          from=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -uV | grep -Fx -B1 "$VERSION" | head -1)
+          from=$FROM; [ "$from" != before ] || from=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -uV | grep -Fx -B1 "$VERSION" | head -1)
           [ "$from" != "$VERSION" ] || { echo "$VERSION is the first one: nothing to change from"; exit 0; }
           gh release download "v$from" --repo "$GITHUB_REPOSITORY" --dir before; echo "OLD=$from" | tee -a "$GITHUB_ENV"
-        env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ inputs.version }}' }
+        env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ inputs.version }}', FROM: '${{ matrix.from }}' }
       - *python
       - run: python -m pip install numpy gguf playwright==1.63
       - uses: actions/download-artifact@v4

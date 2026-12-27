@@ -69,9 +69,9 @@ def unpack(data):
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
 
-class Visit:  # of the page, from the opening of start.bat to the closing of its window
+class Visit:  # of the page, from the opening of start.bat to the closing of its window. Windows begins with its Japanese code page, with which the start.bat of 1.1.0 could not be opened
     def __init__(s, browser, version):
-        file = os.path.join(home, START); s.end, text, ok = window(f'cmd /c ""{file}""' if windows else [file], ['終わるときは、この窓を閉じてください。']); s.c = None; s.text = text
+        file = os.path.join(home, START); s.end, text, ok = window(f'cmd /c "chcp {437 if version == "1.1.0" else 932} > nul & cmd /c ""{file}"""' if windows else [file], ['終わるときは、この窓を閉じてください。']); s.c = None; s.text = text
         link = re.search(rf'http://127\.0\.0\.1:{port}/#code=\w+', text); check(ok and link and '入力してEnter' not in plain(text).split('準備ができました')[0] and plain(f'modelkaizo {version}') in plain(text), f'{START} starts {version} without a question', text)
         try:
             s.c = browser.launch_persistent_context(os.path.join(downloads, 'browser'), channel='msedge' if windows else None, env=temporary); s.p = s.c.new_page(); s.wrong = []; s.p.on('pageerror', lambda e: s.wrong.append(e.message)); s.p.set_default_timeout(60000); s.p.goto(link[0])
@@ -172,6 +172,7 @@ with sync_playwright() as p:
     else: old = newest[1]['version']; u = updates(more); was = updates(sys.argv[-1]); r = u.Releases(); r.has[NEXT] = with_program(u.program(NEXT, **{'from': r.at})); unpack(with_program(was.program(old, **{'from': r.at})))
     with Visit(p.chromium, old) as v: v.ask('最初の質問'); v.update(NEXT); told = v.p.inner_text('#update'); check(NEXT != newest[0]['version'] or all(c in told for c in newest[0]['changes']), 'and tells what is new', told); v.there('最初の質問'); v.ask('次の質問')
     with Visit(p.chromium, NEXT) as v: check(more != NEXT or not sys.argv[4:] or '最大で約5.0GB' in plain(v.text) and open(SETTINGS, 'rb').read() == mine, 'the settings are as they were', v.text); v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
+    if windows and old == '1.1.0': check(open(os.path.join(home, START), 'rb').read() == open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', START), 'rb').read() and marked(START), 'the start.bat of 1.1.0 has been changed for the new one')
     # `ready`, where the program says its port, stays when its window is closed; the next start takes it away
     left = set(os.listdir(os.path.join(home, 'updates'))); check(left - {'ready'} == {'previous-' + NAME, 'settings'} and (not windows or marked(NAME)), 'only the version before is left, and the new one has the mark of the old one', left); nothing_outside(before)
 sys.exit(check.bad != 0)
