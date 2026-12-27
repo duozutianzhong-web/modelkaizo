@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <regex>
 
 #include "platform.h"
@@ -50,6 +51,20 @@ size_t sentence_end(const std::string& said, size_t from) {
     if (ends(last)) return from;
     for (size_t i = from; i < said.size(); i++) if (int n = ends(i)) { if (said[i] == '\n') return i; for (i += n; (n = ends(i)) == 3; i += n) {} return i; }
     return from;
+}
+
+size_t told_twice(const std::string& said) {
+    std::vector<std::pair<size_t, std::string>> l;
+    for (size_t i = 0, n; (n = said.find('\n', i)) != said.npos; i = n + 1) { size_t a = i, b = n; while (a < b && std::strchr(" \t\r", said[a])) a++; while (b > a && std::strchr(" \t\r", said[b - 1])) b--; if (b > a) l.push_back({i, said.substr(a, b - a)}); }
+    const size_t n = l.size(); size_t first = said.npos;
+    for (size_t j = 0; j + 1 < n; j++) {  // the last line is line j, too
+        size_t k = 0, bytes = 0; while (k <= j && j + k + 1 < n && l[j - k].second == l[n - 1 - k].second) bytes += l[n - 1 - k].second.size(), k++;
+        if (k >= kSameLines && bytes >= kSameBytes) first = std::min(first, n - k);
+    }
+    if (first == said.npos) return first;
+    const auto before = [&](size_t i) { return std::any_of(l.begin(), l.begin() + i, [&](auto& x) { return x.second == l[i].second; }); };  // it may have begun earlier, but for a line
+    for (size_t i = first, miss = 0; i-- > 1 && miss < 3;) if (before(i)) first = i, miss = 0; else miss++;
+    return l[first].first;
 }
 
 bool Rounds::push(int token) {
