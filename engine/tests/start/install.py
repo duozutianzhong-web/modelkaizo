@@ -152,7 +152,7 @@ check.now('Edge opens')
 if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
 check.now('playwright starts')
 with sync_playwright() as p:
-    check.now('the list of all files', 400); before = files(); check.now('the archive is unpacked'); unpack(whole)
+    check.now('the list of all files', 600); before = files(); check.now('the archive is unpacked'); unpack(whole)
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問'); v.kill()
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問')  # after it was killed

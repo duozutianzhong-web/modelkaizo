@@ -259,7 +259,7 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
     const int from = ahead_ ? 0 : n - n_logits; float* h = scratch(S_LAST, size_t(n) * D); if (n > from) finish(all + from * W, n - from, h + size_t(from) * D);
     if (n_logits > 0) { mm(head_, h + size_t(n - n_logits) * D, D, n_logits, logits, head_.nr); lap(time.head); }
     if (ahead_) { ahead_store(s, tokens, P, h, n); lap(time.draft); }
-    s.fresh.assign(tokens, tokens + n);
+    card_sound(); s.fresh.assign(tokens, tokens + n);
     for (int t = 0; t < n; t++) ws->tick();
 }
 

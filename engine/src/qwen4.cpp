@@ -451,7 +451,7 @@ void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_l
         mix(head_mix_, all + size_t(n - n_logits) * W, n_logits, cur, nullptr); lap(time.mix);
         mm(head_, cur, D, n_logits, logits, head_.nr); lap(time.head);
     }
-    s.fresh.assign(tokens, tokens + n);
+    card_sound(); s.fresh.assign(tokens, tokens + n);
     for (int t = 0; t < n; t++) ws->tick();
 }
 

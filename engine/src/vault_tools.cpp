@@ -158,7 +158,9 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
             }
             if (!links.empty()) links = numbered(links);
             const Json r = edit_.list(arg("folder"), bare(arg("tag"), "# "), bare(p.substr(0, to), " "), to == p.npos ? "" : bare(p.substr(to + 2), " "), tasks, links); std::string s; size_t n = 0; const Json* a = r.find(tasks ? "tasks" : "notes"), *online = r.find("online");
-            if (a) for (const Json& x : a->a) { if (s.size() > 6000) break; s += "- " + (tasks ? cut(x.str("text"), 300) + " | " + x.str("file") : x.str("file") + " | " + x.str("day")) + "\n"; n++; }
+            if (a) for (const Json& x : a->a) { if (s.size() > 6000) break;
+                if (!tasks && notes_.left_out(x.str("file"))) continue;
+                s += "- " + (tasks ? cut(x.str("text"), 300) + " | " + x.str("file") : x.str("file") + " | " + x.str("day")) + "\n"; n++; }
             const size_t all = (size_t)r.num("all"); if (n && all > n) s += "(" + std::to_string(n) + " of " + std::to_string(all) + ". Ask for a folder, a tag or a shorter period to see the others.)\n";
             if (online && !online->a.empty()) s += "(" + std::to_string(online->a.size()) + " notes lie only online and were not looked at.)\n";
             if (r.num("unread") > 0) s += "(" + std::to_string((int)r.num("unread")) + " notes could not be read, so their links are not known.)\n";
