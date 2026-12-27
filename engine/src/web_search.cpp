@@ -1,5 +1,6 @@
 #include "web_search.h"
 
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -461,7 +462,7 @@ static std::string without_reading(std::string n) {
     if (n.ends_with("】")) n.erase(n.size() - 3);
     if (const size_t q = n.find_first_not_of("0123456789#.) "); q && q != std::string::npos && q < 5 && !std::isdigit((unsigned char)n[q - 1])) n.erase(0, q);
     if (n.rfind("名前 ", 0) == 0) n.erase(0, 7);
-    for (const char* z : {"（", "(", "【", "：", "…", " CV", " voiced by", " played by", " portrayed by"}) if (const size_t q = n.find(z); q != std::string::npos && q) n.erase(q);
+    for (const char* z : {"（", "(", "【", "：", "…", " ― ", " CV", " voiced by", " played by", " portrayed by"}) if (const size_t q = n.find(z); q != std::string::npos && q) n.erase(q);
     while (!n.empty() && (n.back() == ' ' || n.back() == ':')) n.pop_back();
     return n;
 }
@@ -478,7 +479,7 @@ static bool with_reading(const std::string& l) {
 static std::string who_begins(const std::string& l, bool& weak) {
     std::string n; weak = false; if (l[0] == '#') n = l.substr(std::min(l.size(), l.find_first_not_of("# "))); else if (l[0] == '|') return "";
     else {
-        n = subject(l); if (n.empty() && l.size() <= 45) n = l.substr(std::min(l.find_first_not_of("*- "), l.size())), weak = true;
+        n = subject(l); if (n.empty() && l.size() <= (l.starts_with("* ") ? 60 : 45)) { n = l.substr(std::min(l.find_first_not_of("*- "), l.size())), weak = true; for (const char* z : {" 、 ", " ・ "}) for (size_t q; (q = n.find(z)) != n.npos;) n.replace(q, 5, "・"); }  // two in one entry
         if (const size_t q = l.find(n) + n.size(); !weak && q < l.size() && (l[q] == ':' || starts(l, q, {"：", "…"})) && l.size() - q < 45) return "";  // a field like "Age: 17"
     }
     n = without_reading(n); return name_like(n) && word_of(n) != TRAIT ? n : "";  // "声 - ..." is what is told of somebody
@@ -486,18 +487,24 @@ static std::string who_begins(const std::string& l, bool& weak) {
 // The persons that the pages treat one after the other: at least three, each with something said of them or asked for.
 static std::unordered_map<std::string, std::string> cast_of(const std::vector<std::vector<std::string>>& pages, std::unordered_set<std::string>& entries) {
     std::unordered_map<std::string, std::string> r; for (auto& page : pages) {
-        std::unordered_map<std::string, std::pair<std::string, bool>> found; std::unordered_map<std::string, int> fields; std::unordered_set<std::string> loose, alone; int read = 0; for (const std::string& x : page) {
+        std::unordered_map<std::string, std::pair<std::string, bool>> found; std::unordered_map<std::string, int> fields; std::unordered_set<std::string> loose, alone; std::map<size_t, std::vector<std::string>> headed; int read = 0; for (const std::string& x : page) {
             std::string who, maybe; int lines = 0, few = 0; std::istringstream in(x); std::string l;
             while (std::getline(in, l)) {
                 std::erase_if(l, [](char c) { return c == kLink || c == kLinked; });  // a name is often a link
                 const size_t a = l.find_first_not_of(" \t\r"); if (a == std::string::npos) continue; l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); if (l == "...") { who.clear(); maybe.clear(); continue; }
                 bool weak; const std::string n = who_begins(l, weak); if (!n.empty()) { if (const size_t q = l.find(n) + n.size(); l[0] != '#' && q < l.size() && (l[q] == ':' || starts(l, q, {"："}))) fields[same_name(n)]++;
+                    if (l[0] == '#') headed[l.find_first_not_of('#')].push_back(same_name(n));
                     found.insert({same_name(n), {n, false}}); if (weak) maybe = n, few = 0; else who = n, maybe.clear(), lines = 0; } else if (l[0] == '#') continue;
                 if (!n.empty()) { if (with_reading(l)) found[same_name(n)].second = true, read += l[0] == '*'; else if (weak && l.starts_with("* ")) alone.insert(same_name(n)); }
                 if (l == n || !of_someone(l)) { lines++; few++; continue; }
                 if (!who.empty() && lines++ < 8) found[same_name(who)].second = true;
                 if (!maybe.empty() && few++ < 3 && !found[same_name(maybe)].second) found[same_name(maybe)].second = true, loose.insert(same_name(maybe));
             }
+        }
+        // Where most headings of a rank are persons, the others are, too, whatever words are used of them.
+        for (auto& [rank, k] : headed) {
+            while (!k.empty() && !found[k.back()].second) k.pop_back();  // comments, who wrote it
+            if (const auto sure = std::count_if(k.begin(), k.end(), [&](auto& x) { return found[x].second; }); sure > 4 && 4 * sure >= 3 * (long)k.size()) for (auto& x : k) if (!x.ends_with("は")) found[x].second = true;
         }
         std::erase_if(found, [&](auto& x) { const size_t q = x.first.find("と"); return !x.second.second || (q != std::string::npos && found.count(x.first.substr(0, q)) && found.count(x.first.substr(q + 3))); });
         if (read > 4) for (auto& k : alone) found[k].second = true, entries.insert(k), loose.erase(k);  // in a list of persons with their readings one without
@@ -560,7 +567,7 @@ static std::string first_words(const Tokenizer& tok, const std::vector<Piece*>& 
         for (Piece* p : of) { std::string rest, l; std::istringstream in(p->text); while (std::getline(in, l)) for (size_t b = 0, e; b < l.size(); b = e) {
             e = l.size(); if (sentences) for (const char* z : {"。", ". "}) if (const size_t q = l.find(z, b); q != l.npos) e = std::min(e, q + std::strlen(z));
             const std::string x = l.substr(b, e - b); const bool fits = !sentences || x.find("。") != x.npos || x.ends_with(". ") || x.ends_with('.');
-            const int n = fits && !left ? (int)tok.encode(x).size() : 0; if (fits && !left && (r.empty() || spent + n <= most)) r += x + (e == l.size() ? "\n" : ""), spent += n; else { left = left || fits; rest += x + (e == l.size() ? "\n" : ""); }
+            const int n = fits && !left ? (int)tok.encode(x).size() : 0; if (fits && !left && (r.empty() || (r.size() < 45 && r.find(of[0]->who) != r.npos && !has_any(r, {"は", "が", "の", "で", " "})) || spent + n <= most)) r += x + (e == l.size() ? "\n" : ""), spent += n; else { left = left || fits; rest += x + (e == l.size() ? "\n" : ""); }
         } while (!rest.empty() && rest.back() == '\n') rest.pop_back(); p->text = rest; }
     }
     while (!r.empty() && (r.back() == '\n' || r.back() == ' ')) r.pop_back();
