@@ -1,6 +1,7 @@
 #include "gpu_check.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -37,6 +38,23 @@ public:
         (void)out; std::printf("  %-28s %6d x %5d, %2d vectors: ", name.c_str(), nr, m.nc, n); if (off) std::printf("WRONG, %zu of %zu numbers differ, by %.2g of them at most\n", off, a.size(), worst); else std::printf("same bits\n");
         std::fflush(stdout); return !off;
     }
+    // Quotients, roots and the functions of card_math.h.
+    bool numbers() {
+        const uint32_t n = 1 << 16; size_t wrong[4] = {}; float a[4] = {}, b[4] = {}, had[4] = {}, want[4] = {}; g_.work(size_t(n) * 24);
+        for (int round = 0; round < 32; round++) {
+            std::vector<float> x(size_t(n) * 2);
+            for (uint32_t i = 0; i < n; i++) {
+                const int kind = round % 4; auto any = [&](int low, int high) { return std::bit_cast<float>(uint32_t(rng_() & 0x80000000u) | uint32_t(low + rng_() % (high - low)) << 23 | uint32_t(kind == 1 ? rng_() % 4 * 0x1fffffu : rng_() & 0x7fffffu)); };
+                x[2 * i] = kind == 3 ? float(int(rng_() % 200001) - 100000) / 1000 : any(kind == 2 ? 126 : 70, kind == 2 ? 129 : 180); x[2 * i + 1] = kind == 3 ? -float(rng_() % 10000) / 3000 - 0.0001f : any(kind == 2 ? 126 : 70, kind == 2 ? 129 : 180);
+            }
+            std::memcpy(g_.there(), x.data(), x.size() * 4); g_.begin(); g_.up(0, x.size() * 4); g_.then(); g_.step(Gpu::NUMBERS, {n, 0, 2 * n}, -1, (n + 63) / 64); g_.then(); g_.down(size_t(n) * 8, size_t(n) * 16); g_.run();
+            const float* r = reinterpret_cast<const float*>(g_.back() + size_t(n) * 8);
+            for (uint32_t i = 0; i < n; i++) { const float p = x[2 * i], q = x[2 * i + 1], w[4] = {p / q, std::sqrt(std::fabs(p)), card_sigmoid(p), card_decay(p, q)}; for (int k = 0; k < 4; k++) if (std::isnormal(w[k]) && std::memcmp(&w[k], &r[4 * i + k], 4) && !wrong[k]++) { a[k] = p; b[k] = q; had[k] = r[4 * i + k]; want[k] = w[k]; } }
+        }
+        bool ok = true; const char* const names[] = {"quotients", "roots", "sigmoid", "decay"};
+        for (int k = 0; k < 4; k++) { std::printf("  %s: ", names[k]); if (wrong[k]) { ok = false; std::printf("WRONG, %zu of 2 million, such as %.9g instead of %.9g from %.9g and %.9g\n", wrong[k], had[k], want[k], a[k], b[k]); } else std::printf("same bits\n"); }
+        return ok;
+    }
     // Milliseconds of one product; the best of several.
     double time(int card, const QMat& m, int n) { const auto q = vectors(m, n); double best = 1e9; for (int i = 0; i < 20; i++) { const double t = now_s(); run(card, m, q, 0, m.groups()); best = std::min(best, now_s() - t); } return best * 1000; }
 private:
@@ -69,7 +87,7 @@ bool check_gpu(const std::string& model, bool* none) {
         const auto& i = all[which]; std::printf("%d: %s, %s, %.1f GB, %.1f GB free\n", which, i.name.c_str(), kKinds[i.kind < 0 || i.kind > 4 ? 0 : i.kind], i.memory / 1e9, i.free / 1e9);
         for (int plain = i.dot ? 0 : 1; plain < 2; plain++) try {
             auto g = Gpu::open(which, 0, why, plain); if (!g) { std::printf("  cannot be used: %s\n", why.c_str()); good = false; break; }
-            std::printf(" %s fast integer products\n", plain ? "without" : "with"); Check c(*g); std::vector<uint8_t> w;
+            std::printf(" %s fast integer products\n", plain ? "without" : "with"); Check c(*g); std::vector<uint8_t> w; { std::vector<float> none(16); g->vectors(none); } expect(c.numbers());
             for (Fmt f : {Fmt::K5, Fmt::K6, Fmt::B8, Fmt::BF, Fmt::FF}) for (int n : {1, 3, 8, 13}) { const QMat m = random_mat(c, f, n == 3 ? 272 : 1024, n == 1 ? 256 : 2048, w); expect(c.same(name_of(f), m, n)); if (n == 3) expect(c.same(name_of(f), m, n, 5, 11)); }
             if (!model.empty()) {
                 File file; file.open(model); const PackDir d = read_pack_dir(file); std::string last;

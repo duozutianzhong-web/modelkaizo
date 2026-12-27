@@ -24,7 +24,8 @@ public:
     static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false);
     ~Gpu();
     const Info& info() const { return info_; }
-    uint64_t left() const { return limit_ - used_; }
+    uint64_t left() const { return limit_ - std::min(limit_, used_ + spare_); }
+    void spare(uint64_t bytes) { spare_ = bytes; }  // that much is for conversations, and not for matrices
     static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
@@ -34,12 +35,21 @@ public:
     void work(size_t bytes);
     uint8_t* there() { return static_cast<uint8_t*>(up_.host); }           // written here, then sent with up()
     const uint8_t* back() const { return static_cast<const uint8_t*>(down_.host); }  // to be read here after run()
+    void vectors(const std::vector<float>& all);  // what the steps read besides matrices; once, before the first step
+    // Memory on the card that keeps its contents, for a conversation; full of zeros.
+    int room(uint64_t bytes);
+    void leave(int room);
+    void up_to(int room, size_t from, size_t to, size_t bytes);  // from there(); as steps
+    void down_from(int room, size_t from, size_t to, size_t bytes);
     // One list of steps, then run(). Steps may overlap unless a then() stands between them.
     void begin();
     void up(size_t at, size_t bytes);
     // Of the groups [first, end) of a matrix with n vectors, which are as put_input() leaves them and step_in apart. The first result is
     // that of the first row of `first`.
     void product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end);
+    // A step of gpu/layer.comp on x * y work groups; `state`: from room(), or -1 if it needs none.
+    enum Step : uint32_t { TAKE, LOW, GATE, BYTES, CONVOLVE, KEEP, LENGTHS, DELTA, FOLD, ACT, SHARE, NUMBERS };
+    void step(Step s, const std::vector<uint32_t>& places, int state, uint32_t x, uint32_t y = 1);
     void then();
     void down(size_t at, size_t bytes);
     void run();
@@ -56,16 +66,20 @@ private:
     void start(uint64_t limit);
     Room take(uint64_t bytes, vk::Flags usage, vk::Flags must, vk::Flags should);
     void drop(Room& r);
-    vk::Handle program(Fmt f, int n);
+    void wipe(const Room& r);
+    void send(const Room& to, uint64_t at, const uint8_t* from, uint64_t bytes);
+    vk::Handle program(uint32_t id, vk::Handle shader, uint32_t a, uint32_t b);
     void bind_sets();
     void barrier(vk::Flags from_stage, vk::Flags to_stage, vk::Flags from, vk::Flags to);
     void check(int32_t r, const char* what) const;
 
     std::shared_ptr<void> library_; vk::Functions f_; vk::Instance instance_ = nullptr; vk::Physical card_ = nullptr; vk::Device device_ = nullptr; vk::Queue queue_ = nullptr;
     vk::Properties properties_{}; vk::Memory memory_{}; uint32_t family_ = 0;
-    vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, shader_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
+    vk::Handle pool_ = 0, set_layout_ = 0, state_layout_ = 0, layout_ = 0, shader_ = 0, steps_ = 0, state_sets_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
+    static constexpr int kStates = 256;  // conversations at a time
+    struct Kept { Room room; vk::Handle set = 0; }; std::vector<Kept> kept_; int vectors_ = -1;
     std::vector<std::pair<uint32_t, vk::Handle>> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false;
+    Room up_, down_, work_; Info info_; uint64_t spare_ = 0, limit_ = 0, used_ = 0, range_ = 0; bool open_ = false;
 };
 
 }  // namespace mk
