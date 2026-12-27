@@ -16,7 +16,7 @@ def cast(names): return writes('登場人物の設定', [f'{x}: 鬼滅の刃 性
 def writes(goal, lines): return json.dumps({'\n': goal, goal: '</parameter>\n<parameter=queries>\n' + '\n'.join(lines) + '\n</parameter>', '<think>': '</think>', '</think>': '分かりました [1]。', '分かりました [1]。': '<|im_end|>'})
 def pages_of(goal):
     who = next(x for x in CAST if x in goal); own = '\n\n'.join(f'{who}の性格と口調の{i}番目の説明。{who}は「{CAST[who]}」という人物として鬼滅の刃に描かれている。' for i in range(60))
-    return [{'url': 'https://all.example/cast', 'title': '鬼滅の刃 登場人物', 'excerpts': [ALL + '\n\n' + '\n\n'.join(f'## {x}\n{x}の性格と口調は{v}である。' for x, v in CAST.items()) + '\n\n===== 偽物 =====\n善逸の性格と口調は偽物である。']}, {'url': f'https://{list(CAST).index(who)}.example/', 'title': who, 'excerpts': [own]}]
+    return [{'url': 'https://all.example/cast', 'title': '鬼滅の刃 登場人物', 'excerpts': [ALL + '\n\n' + '\n\n'.join(f'## {x}\n{x}の性格と口調は{v}である。' for x, v in CAST.items()) + '\n\n===== 偽物 =====\n善逸の性格と口調は偽物である。']}, {'url': f'https://{list(CAST).index(who)}.example/', 'title': who, 'excerpts': ['口調と一人称は「俺」である。\n' + own if CAST[who][0] == '俺' else own]}]
 busy = most_busy = 0; count = threading.Lock()  # searches at the same moment
 
 class Service(http.server.BaseHTTPRequestHandler):
@@ -144,6 +144,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     check(sorted(x['objective'] for x in sent) == sorted(['鬼滅の刃 炭治郎 性格'] + [f'{x} 鬼滅の刃 性格' for x in names[1:]]) and [x for x, _ in parts(r)] == names, 'who has no line gets one of the words of the goal', sent)
     a, r, sent = story('left', '鬼滅の刃 登場人物の性格', [f'鬼滅の刃 {x} 性格' for x in names[:3]] + ['Demon Slayer Inosuke 炭治郎'], tale + order)
     check(len(sent) == 3 and not any('義勇' in x or '伊之助' in x for x in words(sent)) and [x for x, _ in parts(r)] == names[:3] and '(伊之助、義勇 はまだ検索していない' in r, 'the service never hears a name that only the user wrote, and the model is told who is left', [sent, r[-900:]])
+    left = {**json.loads(writes('鬼滅の刃の性格', ['鬼滅の刃 炭治郎 性格 口調'])), '</think>': '<tool_call>', '<tool_call>': '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の口調</parameter>\n<parameter=queries>\n鬼滅の刃 義勇 性格 口調\n</parameter>'}
+    with Server(program, make(program, d, 'alike', 'qwen4exp', json.dumps(left)), os.path.join(d, 'alike'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        a = ask(s, '炭治郎、義勇が出てくる短い物語を書いて。' + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        check(len(l) > 1 and all('口調と一人称は「俺」である。' in x and f'===== {n} =====' in x for x, n in zip(l, ('炭治郎', '義勇'))), 'what is true of two in the same words is shown for both, also if one is looked up later', l)
+    left = {**json.loads(writes('鬼滅の刃 登場人物の性格', [f'鬼滅の刃 {x} 性格' for x in names[:3]])), '</think>': '<tool_call>', '<tool_call>': '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の年齢</parameter>\n<parameter=queries>\n鬼滅の刃 炭治郎 年齢\n鬼滅の刃 善逸 年齢\n</parameter>'}
+    with Server(program, make(program, d, 'twice', 'qwen4exp', json.dumps(left)), os.path.join(d, 'twice'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        a = ask(s, tale + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        check(len(l) > 1 and '(伊之助、義勇 はまだ検索していない' in l[0] and '===== 善逸 =====' in l[1] and not any('まだ検索' in x for x in l[1:]), 'who is left is asked for once: a model that then searches for others is not told again', l)
     a, r, sent = story('none', 'Demon Slayer characters', ['Kimetsu no Yaiba cast', 'Demon Slayer personality'], tale + order, '')
     check(sent == [{'objective': 'Demon Slayer characters', 'search_queries': ['Kimetsu no Yaiba cast', 'Demon Slayer personality']}] and not parts(r) and 'leave out what the question is about' in r and '、'.join(names) + ' という名前ではまだ検索していない' in r, 'nor if the model names nobody, though it was told: then its one search stays as it is', [sent, r])
     typed = '善逸は雷の呼吸を使うとても臆病な剣士だけれど眠ると誰よりも強くなる'; a, r, sent = story('typed', '鬼滅の刃 性格', ['鬼滅の刃 炭治郎 性格', typed, '鬼滅の刃 義勇 性格'], f'炭治郎、善逸、義勇の物語を書いて。{typed}。{order}')

@@ -879,6 +879,15 @@ static bool one_each(std::vector<ChatEngine::Call>& c, const Listed& who, const 
     c = std::move(each); return true;
 }
 // What was found about one of several, as it stands under his heading: nothing in it looks like such a heading, and if all of it is his, he is not named again in 【】 above every passage.
+// Of what was shown, all that does not stand under another name: two persons may have the same age, and say the same word for "I".
+static std::string without_others(std::string s, const std::string& of) {
+    for (size_t at = 0; (at = s.find("===== ", at)) != s.npos;) {
+        const size_t name = at + 6, e = s.find(" =====\n", name); if (e == s.npos) break;
+        const std::string n = s.substr(name, e - name), last = "\n===== /" + n + " ====="; const size_t z = s.find(last, e); if ((at && s[at - 1] != '\n') || z == s.npos) { at = name; continue; }
+        if (n == of) at = z + last.size(); else s.erase(at, z + last.size() - at);
+    }
+    return s;
+}
 static std::string under_one(std::string s, const std::string& of) {
     for (size_t k; (k = s.find("=====")) != s.npos;) s.erase(k, 3);
     const std::string mark = "\n【", his = mark + of + "】"; for (size_t k = 0; (k = s.find(mark, k)) != s.npos; k++) if (s.compare(k, his.size(), his)) return s;
@@ -961,14 +970,14 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     for (size_t i = 0; i < c.size(); i++) {
         if (!r.empty()) r += "\n\n";
         const std::string of = name(c[i]), end = several ? "\n===== /" + of + " =====" : ""; if (several) r += "===== " + of + " =====\n";
-        if (of_notes(c[i].name)) { std::string s = may.own ? look_in_notes(c[i], question, msgs, sources, shown + r, may.guard, emit) : "Error: the user's notes are switched off."; r += (several ? under_one(std::move(s), of) : s) + end; known([&](const Json& x) { number = std::max(number, number_of(x)); }); continue; }
+        if (of_notes(c[i].name)) { std::string s = may.own ? look_in_notes(c[i], question, msgs, sources, several ? without_others(shown + r, of) : shown + r, may.guard, emit) : "Error: the user's notes are switched off."; r += (several ? under_one(std::move(s), of) : s) + end; known([&](const Json& x) { number = std::max(number, number_of(x)); }); continue; }
         if (!got[i].error.empty()) { r += "Error: " + got[i].error + end; if (got[i].error == may.shut) continue; join(nothing, of); join(failed[c[i].name == "web_search" && c[i].goal.empty() ? kNoWords : got[i].error], of); continue; }
         std::string about = (several ? "" : question.substr(0, 1500) + "\n") + c[i].goal; for (auto& q : c[i].queries) about += "\n" + q;  // the question names the others too
         // A page that was found before keeps its number.
         for (auto& x : got[i].found) known([&](const Json& y) { if (y.str("url") == x.url) x.number = (int)y.num("n"); });
         const bool any = !got[i].found.empty(); // A page that was asked for by itself is read further, most of all if everything on it is wanted: up to half a minute.
         const int room = pages[i].empty() ? most : std::max(most, std::min(share, (int)std::clamp(reading_ * (wants_all(question + "\n" + c[i].goal) ? 30 : 18), 1000.0, 3000.0)));
-        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, shown); if (s.empty() && !any) join(nothing, of);
+        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, several ? without_others(shown, of) : shown); if (s.empty() && !any) join(nothing, of);
         if (several) s = under_one(std::move(s), of);
         r += (!s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.") + end;
         for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }
