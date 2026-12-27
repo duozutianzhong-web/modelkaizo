@@ -31,6 +31,7 @@ public:
     const Info& info() const { return info_; }
     uint64_t left() const { return limit_ - used_; }
     uint64_t used() const { return used_; }
+    uint64_t ram() const { return ram_; }  // of the PC, for the way there and back
     uint64_t range() const { return range_; }  // bytes of a room that programs can look at
     static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
@@ -105,7 +106,7 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false; std::atomic<bool> lost_{false};
+    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, ram_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false; std::atomic<bool> lost_{false};
 };
 
 }  // namespace mk
