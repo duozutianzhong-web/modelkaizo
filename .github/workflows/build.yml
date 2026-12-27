@@ -72,7 +72,7 @@ jobs:
         run: |
           choco install ccache --no-progress --yes
           # The compiler and library of Visual Studio 2026, for 3 minutes: with those of 2022, which are there, a search in a long line takes 76 s instead of 0.4.
-          # The machines that come with them (windows-2025) could not be had for hours.
+          # The machines that come with them (windows-2025) could not be had when a version was due.
           Invoke-WebRequest https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile $env:RUNNER_TEMP\tools.exe -MaximumRetryCount 5 -RetryIntervalSec 5
           $p = Start-Process $env:RUNNER_TEMP\tools.exe -Wait -PassThru -ArgumentList (@('--quiet', '--wait', '--norestart', '--nocache') + ('VC.Tools.x86.x64', 'VC.Llvm.Clang', 'Windows11SDK.26100' | ForEach-Object { '--add', "Microsoft.VisualStudio.Component.$_" }))
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version '[18,19)' -products * -latest -property installationPath
