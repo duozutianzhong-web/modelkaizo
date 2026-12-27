@@ -144,6 +144,7 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
+void drop_pages(void* p, size_t n) { if (VirtualAlloc(p, n, MEM_RESET, PAGE_READWRITE)) VirtualUnlock(p, n); }  // unlocking what is not locked takes it out of the working set
 void replace_file(const std::string& from, const std::string& to, int patience) {
     // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
     for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); i++) {
@@ -266,6 +267,7 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t n) { if (n < kHuge) free(p); else munmap(p, align_up(n, kHuge)); }
+void drop_pages(void* p, size_t n) { auto a = align_up(reinterpret_cast<uintptr_t>(p), kPage), e = (reinterpret_cast<uintptr_t>(p) + n) / kPage * kPage; if (a < e) madvise(reinterpret_cast<void*>(a), e - a, MADV_DONTNEED); }
 double cpu_seconds() { struct rusage u; getrusage(RUSAGE_SELF, &u); return double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1e-6; }
 uint64_t peak_rss_bytes() {
     struct rusage u; getrusage(RUSAGE_SELF, &u);

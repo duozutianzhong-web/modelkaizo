@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,7 @@
 #include "model.h"
 #include "pack.h"
 #include "places.h"
+#include "pens.h"
 #include "platform.h"
 #include "server.h"
 #include "start.h"
@@ -109,7 +111,7 @@ int main(int argc, char** argv) try {
         const auto r = ChatEngine::copy_plain(a.s("dir"), who, a.pos[0]); std::string left; for (auto& x : r.unread) left += (left.empty() ? "" : "、") + x;
         std::printf("会話%d件を暗号のない形で書き出しました: %s。%s%s\n", r.chats, a.pos[0].c_str(), left.empty() ? "読めなかったものはありません。" : "読めなかったもの: ", left.c_str()); return r.unread.empty() ? 0 : 1;
     }
-    if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
+    if (cmd == "eval") {  // MODEL --ids FILE [--gen N [--parts FILE --pens N]] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
         const auto ids = read_ids(a);
@@ -124,6 +126,13 @@ int main(int argc, char** argv) try {
         if (out) std::fclose(out);
         report(m, s.get(), "prompt", n, now_s() - t, cpu_seconds() - cpu); if (!a.s("save").empty()) m.save(*s, a.s("save"), Vault());
         const int gen = (int)a.f("gen", 0); if (!gen) return 0;
+        if (!a.s("parts").empty()) {  // each line the ids that a part begins with
+            std::vector<std::vector<int>> parts, made; std::ifstream f(fs_path(a.s("parts"))); for (std::string l; std::getline(f, l);) { std::istringstream x(l); parts.emplace_back(std::istream_iterator<int>(x), std::istream_iterator<int>()); if (parts.back().empty()) parts.pop_back(); }
+            made.resize(parts.size()); m.accept(*s, (int)s->fresh.size()); Sampling sp; sp.temperature = a.f("temp", 0); t = now_s(); cpu = cpu_seconds(); double begun = 0; int n = 0; m.time = {}; m.ws->stats = {};
+            const int pens = write_parts(m, *s, parts, (int)a.f("pens", 4), sp, 1, [&](int p, int k) { made[p].push_back(k); n++; if (made[p].size() == 1) begun = now_s() - t; return (int)made[p].size() < gen; });
+            const double secs = now_s() - t; for (size_t p = 0; p < made.size(); p++) { std::printf("part %zu:", p); for (int k : made[p]) std::printf(" %d", k); std::printf("\n"); }
+            std::printf("%d at once: %.2f tokens a second, the last part begun after %.1f s\n", pens, n / secs, begun); report(m, s.get(), "parts", n, secs, cpu_seconds() - cpu); return 0;
+        }
         std::printf("gen:"); t = now_s(); cpu = cpu_seconds(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); dec.echo = a.f("echo", 1) != 0; bool ended = false; m.accept(*s, (int)s->fresh.size());
         while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
         const double secs = now_s() - t; cpu = cpu_seconds() - cpu; const int count = (int)made.size() - 1; made.resize(gen); for (int k : made) std::printf(" %d", k);
