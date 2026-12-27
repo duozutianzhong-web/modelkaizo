@@ -164,7 +164,8 @@ jobs:
       - name: build and test
         shell: bash
         run: |
-          engine/tests/all.sh build build; program=build/modelkaizo; if [ "$RUNNER_OS" = Windows ]; then program+=.exe; fi; $program gpu
+          unset LDFLAGS  # the program that is given away for Linux is static, and such a one falls when it loads Mesa's driver
+          engine/tests/all.sh build build; cmake --build build; program=build/modelkaizo; if [ "$RUNNER_OS" = Windows ]; then program+=.exe; fi; $program gpu
           ctest --test-dir build -R '^gpu' --output-on-failure | tee parts.txt; if grep 'gpu .*Skipped' parts.txt; then echo 'no card was found'; exit 1; fi
           python engine/tests/tiny/on_card.py $program
   same:  # what is given away is, byte by byte, what the tests ran
