@@ -8,6 +8,15 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)  # nothing has to be installed first
 find_package(Threads REQUIRED)
+if(MSVC)
+  add_compile_options(/Brepro)  # no time of day in the files: the same source makes the same program, byte by byte
+  add_link_options(/Brepro)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")  # newer CMake asks clang-cl by /clang:-MD what a file includes, and ccache keeps nothing that has /clang:
+    set(CMAKE_DEPFILE_FLAGS_CXX /showIncludes)
+    set(CMAKE_CXX_DEPFILE_FORMAT msvc)
+    set(CMAKE_CL_SHOWINCLUDES_PREFIX "Note: including file: ")
+  endif()
+endif()
 
 file(GLOB SRC CONFIGURE_DEPENDS src/*.cpp)
 list(REMOVE_ITEM SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
