@@ -21,7 +21,7 @@ void run() {
     try {
         fetch_eyes(s.folder, [](const Progress& p) { std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped(""); s.step = p.step == Progress::Checking ? "checking" : "loading"; s.done = double(p.done) / double(std::max<uint64_t>(1, p.all)); });
         std::lock_guard<std::mutex> l(s.m); s.step = update::again("画像を見られるようにして、始め直します。") ? "waiting" : "later";
-    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : e.what(); }
+    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : why_not(e); }
     places::arriving--;
 }
 }  // namespace
