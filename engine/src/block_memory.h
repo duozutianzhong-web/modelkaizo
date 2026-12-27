@@ -58,6 +58,7 @@ protected:
     void init_blocks(BlockState& s, int layers, const std::string& kv_path, const Vault& v) const;
     void add_blocks(BlockState& s, int n);
     void accept_blocks(BlockState& s, int n);
+    void step_back(BlockState& s, int al, int64_t len);  // one layer forgets what it has of the tokens from `len` on, within a pass
     void open_blocks(BlockState& s, int al, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh);
     void close_blocks(BlockState& s, int al, int64_t P, int n, const std::function<void(int64_t, float*)>& key);
     // Picks the best blocks for each of n tokens. Queries are given in 8 bits, [token][head][dim], with a factor per head.

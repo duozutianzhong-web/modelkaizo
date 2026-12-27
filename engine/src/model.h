@@ -80,6 +80,9 @@ public:
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
     virtual void forward(State& s, const int* tokens, int n, float* logits, int n_logits) = 0;
+    // The same for n tokens that stay, with their last logits, and in one go for what is only asked behind them: `answers` receives the last logits of
+    // each of the asides, as if forward() had read it alone after the n tokens and accept(0) had undone it. False if this cannot be done here; then nothing has happened.
+    virtual bool forward_asking(State&, const int* /*tokens*/, int /*n*/, float* /*logits*/, const std::vector<std::vector<int>>& /*asides*/, float* /*answers*/) { return false; }
     // Keeps the first n tokens of the latest forward(); the rest are undone.
     virtual void accept(State& s, int n) = 0;
     virtual void save(State& s, const std::string& file, const Vault& v) = 0;

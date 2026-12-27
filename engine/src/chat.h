@@ -185,7 +185,7 @@ private:
     struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; bool aside = false, story = false; };  // shut: why not the web; aside: the notes are asked before it
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, int refused, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // refused: how often it had to write other words for this question
     bool note_matters(const std::string& question);  // one says something the answer has to know, though the question does not ask for it
-    std::string must_not_eat(const std::string& question);  // from the notes, if it matters for a question about food
+    std::string must_not_eat(const std::string& question, const Json& msgs, Json& sources, const Emit& emit);  // from the notes, if it matters for a question about food
     bool words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down, const std::string& open);  // msgs: with the question; searches: of this answer. true: all it would look for was looked for already
     std::string about_him(const std::string& question);  // from the notes, as the model reads it, or nothing
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
@@ -194,6 +194,7 @@ private:
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
+    SearchNeed::Along along_;  // asked with the last tokens that read_tokens() reads
     // What the model remembers can have been damaged on disk. Then it reads the whole conversation, t, once more: who waits for an answer only waits longer.
     // To be called where e is caught; throws it again if that has been done already for this answer, or cannot help.
     Json without_card(const Answer& a);
