@@ -220,6 +220,11 @@ def changing(program, d):
             code, r = s.ask('POST', '/api/notes/undo', {'ids': ['../own']}); check(code == 200 and json.loads(r)[0].get('error'), 'no such change', r)
             b = s.say(text='こんにちは', notes=False); check(not b.all('change') and text(file) == before, 'nothing with the switch off', b.events)
             if shutil.which('node'): r = sealed(s, ('GET', '/api/notes/changes', None), ('POST', '/api/notes/undo', {'ids': []})); check([x for x, _ in r] == [403] * 2, 'not through the relay', r)
+
+def silent(program, d):
+    chat = lambda s, a: s.get('/api/chats/' + a.id); changes = lambda s: [x for x in s.get('/api/notes/changes') if '会話' not in x['file'] and '- [[20' not in x['after']]  # without the note of the conversation itself
+    vault = os.path.join(d, 'vault'); put(vault, '買い物.md', text='- 卵\n'); put(vault, '旅行.md', text='京都\n'); text = lambda n: open(os.path.join(vault, n), encoding='utf-8').read() if os.path.exists(os.path.join(vault, n)) else None
+    call = lambda action, note, more: '\n<function=change_note>\n<parameter=action>\n' + action + '\n</parameter>\n<parameter=note>\n' + note + '\n</parameter>\n<parameter=place>\n\n</parameter>\n<parameter=text>\n' + more + '\n</parameter>\n</function>\n'
     # An order, a call, and then not a word: what the program says instead has to be so.
     look = '\n<function=search_notes>\n<parameter=goal>\n京都\n</parameter>\n<parameter=queries>\n京都\n</parameter>\n</function>\n'
     for name, c, said in (('made', call('append', '旅行', '- 奈良'), 'ノートへの操作はここまでです。'), ('not made', call('delete', '旅行', ''), 'ノートは変えていません。答えの文も書かれませんでした。もう一度頼んでください。'), ('looked', look, 'ノートは調べましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。')):
@@ -399,6 +404,7 @@ if __name__ == '__main__':
         if '2/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('rounds, to its end', lambda: rounds(program, os.path.join(d, 'rounds')))
         if '1/3' in part or 'files' in part: check.attempt('attachments, to its end', lambda: attachments(program, os.path.join(d, 'attachments')))
         if '3/3' in part or 'writing' in part: check.attempt('keeping, to its end', lambda: keeping(program, make(program, d, 'keep', 'qwen4exp', json.dumps({'<think>': '</think>', '</think>': KEEP, KEEP: '<|im_end|>', '\n': 'a', 'a': 'b'})), os.path.join(d, 'keeping')))
+        if '3/3' in part or 'writing' in part: check.attempt('silent, to its end', lambda: silent(program, os.path.join(d, 'silent')))
         if '3/3' in part or 'changing' in part:
             check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
             check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
