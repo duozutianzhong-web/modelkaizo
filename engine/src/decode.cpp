@@ -11,17 +11,16 @@ static double noise(uint64_t seed, uint64_t at, int token) {
     for (uint64_t k : {0xBF58476D1CE4E5B9ull, 0x94D049BB133111EBull}) { x ^= x >> 30; x *= k; x ^= x >> 27; } x ^= x >> 31;
     return -std::log(-std::log((double(x >> 11) + 0.5) / 9007199254740992.0));
 }
-static bool greedy(const Sampling& s) { return s.temperature <= 0 || s.top_k == 1; }
-static int choices(const Sampling& s) { return greedy(s) ? s.home == Script::NONE ? 1 : 20 : std::clamp(s.top_k > 0 ? s.top_k : 1000, 1, 1000); }
 // One draw from candidates sorted best first. The highest sum of logit / temperature and noise wins, which picks every token with
 // exactly its probability. A guess that adds the same noise to slightly different logits mostly finds the same winner.
-int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at) {
+static int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at) {
     k = std::min(k, (int)top.size()); std::vector<char> out; strangers(tok, top, k, s.home, out, s.latin, s.own, s.prose);
-    if (greedy(s)) return top[std::find(out.begin(), out.end(), 0) - out.begin()].second;  // the best that is no slip: there always is one
     std::vector<double> l(k); double sum = 0; for (int i = 0; i < k; i++) { l[i] = (top[i].first - top[0].first) / s.temperature; if (!out[i]) sum += std::exp(l[i]); }
     double cut = 0, best = 0; int won = -1; for (int i = 0; i < k && cut < s.top_p * sum; i++) { if (out[i]) continue; cut += std::exp(l[i]); const double v = l[i] + noise(seed, at, top[i].second); if (won < 0 || v > best) { best = v; won = top[i].second; } }
     return won;
 }
+static bool greedy(const Sampling& s) { return s.temperature <= 0 || s.top_k == 1; }
+static int choices(const Sampling& s) { return std::clamp(s.top_k > 0 ? s.top_k : 1000, 1, 1000); }
 
 Sampling recommended(const PackDir& d, bool thinking) {
     Sampling s; (void)thinking; if (d.text("architecture") == "qwen4exp") { s.temperature = 0.7; return s; }  // as before, until 0.7 / 0.8 / presence 1.5 without and 1.0 / 0.95 / 0 with thinking are measured; a GGUF has only one set, theirs for thinking
@@ -29,7 +28,7 @@ Sampling recommended(const PackDir& d, bool thinking) {
 }
 
 int Decoder::pick(const float* logits) {
-    const int k = choices(sp_); const bool less = sp_.presence > 0 && !greedy(sp_); const auto again = [&](int t) { return less && said_.count(t); };
+    const int k = greedy(sp_) ? 1 : choices(sp_); const bool less = sp_.presence > 0 && !greedy(sp_); const auto again = [&](int t) { return less && said_.count(t); };
     // What has been said moves down, and what was behind it up: k that are new have to be among them.
     for (int most = less ? k + 64 : std::max(k, 16);; most *= 4) { m_.best(logits, m_.vocab, most, top_); if (!less || most >= m_.vocab || std::count_if(top_.begin(), top_.end(), [&](auto& x) { return !again(x.second); }) >= k) break; }
     for (size_t i = 0; i < std::min<size_t>(16, top_.size()); i++) m_.notice(top_[i].second);
@@ -87,7 +86,7 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
         if (!m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
         idle_ = 0; stats.tried++; double all = 1; const float first = g_.top[0].first;
         if (sp_.presence > 0 && !greedy(sp_)) { for (auto& c : g_.top) if (said_.count(c.second) || std::find(t.begin() + 1, t.end(), c.second) != t.end()) all -= g_.p * std::exp(double(c.first) - first) * (1 - std::exp(-sp_.presence)), c.first -= (float)sp_.presence; std::sort(g_.top.begin(), g_.top.end(), better); }
-        const int k = choices(sp_) == 1 ? g_.top[0].second : draw(m_.tok, g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get
+        const int k = greedy(sp_) ? g_.top[0].second : draw(m_.tok, g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get
         double p = g_.p; for (auto& c : g_.top) if (c.second == k) p = g_.p * std::exp(double(c.first) - first) / all;
         const double c = chance(bin(p), expected(p)), cost = now_s() - before; guess_cost_ = guess_cost_ > 0 ? 0.9 * guess_cost_ + 0.1 * cost : cost;
         if (recent_.size() < 64) recent_.push_back(c); else recent_[at_++ % 64] = c;
