@@ -46,7 +46,7 @@ public:
     Change append(const std::string& note, const std::string& heading, const std::string& text);  // heading "": at the end. One that is missing is made. A daily note that is missing, too, by its template
     Change replace(const std::string& note, const std::string& old_text, const std::string& new_text);  // must stand there exactly once; blanks, line ends and the width of letters are forgiven if only one place fits
     Change task(const std::string& note, const std::string& words, bool done);  // the one task that has these words
-    Change property(const std::string& note, const std::string& name, const std::string& value);  // in front of the text (YAML). "" takes it out; "a, b" or "[a, b]" where a list belongs
+    Change property(const std::string& note, const std::string& name, const std::string& value);  // in front of the text (YAML). "" takes it out; "a, b" or "[a, b]" where a list belongs. Written as the type wants it that Obsidian has for this name; one that does not fit is refused
     Change move(const std::string& note, const std::string& to);  // a new title; a path; a folder, with / at its end or if there is one of that name. Links in all notes follow
     Change trash(const std::string& note);
 

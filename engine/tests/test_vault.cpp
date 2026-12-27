@@ -1,5 +1,6 @@
 // Changing notes of a vault (vault.h), with made-up ones in a temporary folder.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -64,6 +65,12 @@ void texts(const fs::path& d) {
     auto prop = [&](const char* what, const std::string& name, const std::string& value, const std::string& was, const std::string& now) { round(p, std::string("property: ") + what, n, was, now, [&] { return v.property("会議", name, value); }); };
     prop("the first", "status", "完了", "本文\r\n", "---\r\nstatus: 完了\r\n---\r\n本文\r\n"); prop("behind a BOM", "a", "b", bom + "x", bom + "---\na: b\n---\nx"); prop("changed", "Status", "完了", "---\ntags: [a]\nstatus: 進行中 # x\nz: 1\n---\nstatus: x\n", "---\ntags: [a]\nstatus: 完了\nz: 1\n---\nstatus: x\n"); prop("one more", "b", "2026-12-27", "---\na: 1\n---\n", "---\na: 1\nb: 2026-12-27\n---\n"); prop("taken out", "a", "", "---\na:\n  - x\n  - y\nb: 1\n---\nz\n", "---\nb: 1\n---\nz\n"); prop("the last taken out", "a", "", "---\na: 1\n---\nz\n", "z\n");
     prop("a list in one line", "tags", "#仕事, 会議", "---\ntags: [a]\n---\n", "---\ntags: [仕事, 会議]\n---\n"); prop("a list in lines", "tags", "[a, b]", "---\ntags:\n  - a\nz: 1\n---\n", "---\ntags:\n  - a\n  - b\nz: 1\n---\n"); prop("what YAML would misread", "a", "x: [y] \"z\"", "z", "---\na: \"x: [y] \\\"z\\\"\"\n---\nz"); prop("a link", "bei", "[[佐藤]]", "z", "---\nbei: \"[[佐藤]]\"\n---\nz"); prop("a line at the top is no front matter", "a", "1", "---\nx\n", "---\na: 1\n---\n---\nx\n");
+    // By the types that the vault has.
+    const std::string types = "{\"types\": {\"Text\": \"text\", \"list\": \"multitext\", \"n\": \"number\", \"ok\": \"checkbox\", \"am\": \"date\", \"um\": \"datetime\", \"other\": \"plugin\"}}"; p.set(".obsidian/types.json", types);
+    for (const auto& [name, value, line] : std::vector<std::array<const char*, 3>>{{"text", "2026", "\"2026\""}, {"text", "True", "\"True\""}, {"text", "a, b", "a, b"}, {"text", "[a, b]", "\"[a, b]\""}, {"text", "1.1.2", "1.1.2"}, {"list", "a", "[a]"}, {"list", "a, 12", "[a, \"12\"]"}, {"n", "-3.5", "-3.5"}, {"n", "\"12\"", "12"}, {"ok", "TRUE", "true"}, {"am", "1965-02-28", "1965-02-28"}, {"um", "2026-12-27T15:30", "2026-12-27T15:30:00"}, {"um", "2026-12-27T15:30:05", "2026-12-27T15:30:05"}, {"other", "[a, b]", "[a, b]"}, {"other", "7", "7"}, {"aliases", "a, 2026", "[a, \"2026\"]"}}) prop(line, name, value, "z\r\n", std::string("---\r\n") + name + ": " + line + "\r\n---\r\nz\r\n");
+    prop("a list becomes the one text it is to be", "text", "x", "---\nText:\n  - a\n  - b\nz: 1\n---\n", "---\nText: x\nz: 1\n---\n"); prop("a list in lines, by its type", "list", "1, b", "---\nlist:\n- a\n---\n", "---\nlist:\n- \"1\"\n- b\n---\n");
+    p.set(n, "z\n"); for (const auto& [name, value, says] : std::vector<std::array<const char*, 3>>{{"n", "1,000", "like 12 or 3.5"}, {"n", "zwölf", "is a number"}, {"ok", "done", "true or false"}, {"am", "2026/12/24", "like 2026-12-24."}, {"am", "2026-02-30", "is a date"}, {"am", "2026-12-27T15:30", "like 2026-12-27."}, {"um", "2026-12-27", "like 2026-12-27T15:30."}, {"um", "2026-12-27T25:00", "with a time"}, {"tags", "a b", "without blanks"}, {"tags", "a, 2026", "\"2026\" cannot be a tag"}}) { const std::string e = fails([&] { v.property("会議", name, value); }); check(has(e, says), std::string("property: does not fit: ") + name + " " + value, e); }
+    check(p.get(".obsidian/types.json") == types && p.get(n) == "z\n", "property: the types are only read"); fs::remove_all(p.at(".obsidian"));
     p.set(n, "---\na: 1\n---\n"); check(has(fails([&] { v.property("会議", "b", ""); }), "It has: a") && !fails([&] { v.property("会議", "a: b", "1"); }).empty() && has(fails([&] { v.property("会議", "a", "1"); }), "already"), "property: what cannot be is said");
 }
 

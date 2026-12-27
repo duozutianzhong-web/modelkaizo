@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <regex>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -245,10 +246,28 @@ std::vector<Property> properties(const std::string& s, const Lines& l) {
     }
     return r;
 }
+std::string in_quotes(const std::string& v) { std::string r = "\""; for (char c : v) { if (c == '\n') { r += "\\n"; continue; } if (c == '\t') { r += "\\t"; continue; } if (c == '"' || c == '\\') r += '\\'; r += c; } return r + "\""; }
 std::string written(const std::string& v) {  // a value of YAML
     const bool plain = !v.empty() && v == trimmed(v) && !std::strchr("[]{}&*!|>'\"%@`#,?", v[0]) && !(v[0] == '-' && (v.size() == 1 || v[1] == ' ')) && v.find(": ") == v.npos && v.find(" #") == v.npos && v.back() != ':' && v.find_first_of("\n\t\\") == v.npos;
-    if (plain) return v;
-    std::string r = "\""; for (char c : v) { if (c == '\n') { r += "\\n"; continue; } if (c == '\t') { r += "\\t"; continue; } if (c == '"' || c == '\\') r += '\\'; r += c; } return r + "\"";
+    return plain ? v : in_quotes(v);
+}
+std::string as_text(const std::string& v) { static const std::regex other(R"([-+]?(\.\d+|\d+(\.\d*)?)(e[-+]?\d+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.(inf|nan)|~|null|true|false)", std::regex::icase); return v.size() < 40 && std::regex_match(v, other) ? in_quotes(v) : written(v); }  // YAML would take these for something else
+std::string type_of(const Tree& t, const std::string& name) {  // what Obsidian has this property for: text, multitext, number, checkbox, date, datetime, tags, aliases; "": nothing is set
+    const std::string n = alike(name); if (n == "tags" || n == "aliases") return n; if (n == "cssclasses") return "multitext";
+    const Json j = setting(t, "types.json"); if (const Json* a = j.find("types")) for (auto& [k, x] : a->o) if (alike(k) == n) return x.s;
+    return "";
+}
+const std::set<std::string> kTypes{"text", "multitext", "number", "checkbox", "date", "datetime", "tags", "aliases"};
+std::string date_like(const std::string& s);
+// The value as it is to be written in a property of this type, which holds one thing.
+std::string fitting(const std::string& type, const std::string& name, const std::string& given) {
+    static const std::regex number(R"([-+]?\d+(\.\d+)?([eE][-+]?\d+)?)"), date(R"((\d{4})-(\d\d)-(\d\d)(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?)?)"); const std::string v = unquoted(given); std::smatch m;
+    if (type == "text") return as_text(given);
+    if (type == "number") { if (v.size() > 40 || !std::regex_match(v, number)) say(name + " is a number in this vault. Give only the number, like 12 or 3.5."); return v; }
+    if (type == "checkbox") { if (lower(v) != "true" && lower(v) != "false") say(name + " is a checkbox in this vault. Give true or false."); return lower(v); }
+    if (type != "date" && type != "datetime") return written(given);
+    const bool timed = type == "datetime"; if (!std::regex_match(v, m, date) || m[4].matched != timed || !std::chrono::year_month_day(std::chrono::year(std::stoi(m[1])), std::chrono::month(std::stoi(m[2])), std::chrono::day(std::stoi(m[3]))).ok()) say(name + " is a date" + (timed ? " with a time" : "") + " in this vault. Write it like " + date_like(v) + (timed ? "T15:30." : "."));
+    return timed && !m[6].matched ? v + ":00" : v;
 }
 
 // --- The name of a daily note, in the notation of moment.js
@@ -298,6 +317,7 @@ std::string in_format(const std::string& format, int day, const Language& in) {
     }
     return r;
 }
+std::string date_like(const std::string& s) { const int day = Notes::day_of(s); return in_format("YYYY-MM-DD", day ? day : Notes::today(), kLanguages[0]); }  // the one that is meant, or today
 const Language& own_language() {
     std::string s;
 #ifdef _WIN32
@@ -695,10 +715,11 @@ Change Vault_edit::property(const std::string& note, const std::string& typed, c
         Strings names; for (auto& x : all) names.push_back(x.name); if (!p) say(w.path + " has no property " + name + (names.empty() ? ", and no other either." : ". It has: " + listed(names, 20) + "."));
         const bool last = close == p->last - p->first + 2; s.now = s.was.substr(0, l.all[last ? 0 : p->first].at) + s.was.substr(l.all[last ? close : p->last].next);
     } else {
-        const std::string low = lower(name); const bool list = (value.starts_with("[") && value.ends_with("]") && !(value.starts_with("[[") && value.find("]]") == value.size() - 2)) || (p && p->list) || low == "tags" || low == "aliases" || low == "cssclasses"; std::string x = p ? text_of(s.was, l.all[p->first]) : ""; const std::string key = p ? x.substr(0, x.find(':')) : name; x = key + ":";
-        if (list) { Strings items = entries(value); if (low == "tags") for (auto& i : items) if (i.starts_with("#")) i.erase(0, 1); if (p && p->value.empty() && p->last > p->first) { const std::string y = text_of(s.was, l.all[p->first + 1]); const std::string in = y.substr(0, std::min(y.find('-'), y.size())); for (auto& i : items) x += nl + (trimmed(in).empty() ? in : "  ") + "- " + written(i); }
-            else { x += " ["; for (auto& i : items) { const std::string v = i.find_first_of(",]") != i.npos ? "\"" + i + "\"" : written(i); x += (x.back() == '[' ? "" : ", ") + v; } x += "]"; } }
-        else x += " " + written(value);
+        const std::string low = lower(name), type = type_of(t, p ? p->name : name); const bool some = type == "multitext" || type == "tags" || type == "aliases", list = type.empty() || !kTypes.count(type) ? (value.starts_with("[") && value.ends_with("]") && !(value.starts_with("[[") && value.find("]]") == value.size() - 2)) || (p && p->list) : some; std::string x = p ? text_of(s.was, l.all[p->first]) : ""; const std::string key = p ? x.substr(0, x.find(':')) : name; x = key + ":";
+        if (list) { Strings items = entries(value); if (type == "tags") for (auto& i : items) { if (i.starts_with("#")) i.erase(0, 1); size_t k = 0; while (k < i.size() && in_tag(i, k)) k++; if (k < i.size() || i.find_first_not_of("0123456789") == i.npos) say("\"" + i + "\" cannot be a tag. Write tags with commas between them and without blanks, not only of digits, like: work, project/alpha."); }
+            if (p && p->value.empty() && p->last > p->first) { const std::string y = text_of(s.was, l.all[p->first + 1]); const std::string in = y.substr(0, std::min(y.find('-'), y.size())); for (auto& i : items) x += nl + (trimmed(in).empty() ? in : "  ") + "- " + (some ? as_text(i) : written(i)); }
+            else { x += " ["; for (auto& i : items) { const std::string v = i.find_first_of(",]") != i.npos ? in_quotes(i) : some ? as_text(i) : written(i); x += (x.back() == '[' ? "" : ", ") + v; } x += "]"; } }
+        else x += " " + fitting(type, key, value);
         if (p) { const Line& e = l.all[p->last]; s.now = s.was.substr(0, l.all[p->first].at) + x + s.was.substr(e.end); }
         else if (front) s.now = s.was.substr(0, l.all[close].at) + x + nl + s.was.substr(l.all[close].at); else s.now = s.was.substr(0, begin_of(s.was)) + "---" + nl + x + nl + "---" + nl + s.was.substr(begin_of(s.was));
     }
