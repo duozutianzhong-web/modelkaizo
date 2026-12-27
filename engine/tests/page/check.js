@@ -232,7 +232,9 @@ const sizing = async b => {
   t = await all(p); ok(t.includes('8ビット版(62.3GB) いま使っています') && t.includes('自動で軽量版に戻ります') && t.includes('軽量版に戻す') && !await p.isVisible('#sizedrop') && await p.inputValue('#text') == '書きかけ', 'sizes: until the first answer the way back is there', t); await c.close();
   ({ p, c } = await open('full')); ok(await says(p, 'あと23.1GB空けてください') && await p.isDisabled('#sizego'), 'sizes: how much room is missing', await all(p)); await c.close();
   ({ p, c } = await open('dies')); await p.click('#sizego'); await says(p, '続けられませんでした'); await p.click('#sizego'); await says(p, '43%'); await p.click('#sizestop'); await says(p, '26.8GBは'); await p.click('#sizego'); ok(await says(p, '元のモデルに戻しました', 'note') && await says(p, '元のモデルに戻しました') && await says(p, '8ビット版を消す') && (await all(p)).includes('軽量版(27.7GB) いま使っています'), 'sizes: back to the one before, and why', await all(p)); await c.close();
-  ({ p, c } = await open('1', '')); ok(!await p.isVisible('#sizes'), 'sizes: nobody else sees them'); await c.close();
+  ({ p, c } = await open('self')); await p.click('#shut'); ok(await says(p, '8ビット版のモデル(62.3GB)をダウンロードしています。43%(26.8GB / 62.3GB)、残り約3.3時間', 'bigger') && await says(p, '軽量版(27.7GB)は8ビット版の最初の返事のあとに消します', 'bigger') && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'sizes: what begins by itself is told at the top', await p.innerText('#bigger')); await p.click('#bigger >> text=くわしく'); ok(await p.isVisible('#sizestop'), 'sizes: with a way to the details'); await p.click('#shut');
+  await p.click('#bigger >> text=やめる'); ok(await says(p, 'いつでも始められます', 'note') && !await p.isVisible('#bigger'), 'sizes: and one to stop it', await p.innerText('#note')); await c.close();
+  ({ p, c } = await open('1', '')); ok(!await p.isVisible('#sizes') && !await p.isVisible('#bigger'), 'sizes: nobody else sees them'); await c.close();
 };
 
 // The file with which the model sees pictures is fetched when one is attached.

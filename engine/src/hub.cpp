@@ -31,6 +31,7 @@ Source kQwen8 = {kQwen4.repo, kQwen4.commit, kQwen4.licence, {
     {"UD-Q8_K_XL/Qwen4-35B-A3B-abliterated-UD-Q8_K_XL-00001-of-00002.gguf", 40530169952, "547cc05a95fef0ba62db3e4fb516025509f27e09ee9f6f86fd031a3841ecd967"},
     {"UD-Q8_K_XL/Qwen4-35B-A3B-abliterated-UD-Q8_K_XL-00002-of-00002.gguf", 21760487616, "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"}}, 40497812091, 1, "", "", kQwen4.eyes};
 
+double kWaits = 1;
 namespace {
 
 bool ends_with(const std::string& s, const std::string& e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
@@ -73,7 +74,7 @@ void check_loader(int code) {
     if (code == 60) throw Stopped("配布元が本物かどうかを確かめられなかったので、やめました。PCの日付と時刻が正しいか見てください。");
 }
 [[noreturn]] void gave_up() { throw Offline("ダウンロードを続けられませんでした。インターネットにつながるときにもう一度始めると、続きから進みます。"); }
-template <class F> void wait_after(int failed, F&& tell) { for (const double until = now_s() + std::min(30, 2 << failed); now_s() < until;) { tell(); std::this_thread::sleep_for(std::chrono::milliseconds(500)); } }
+template <class F> void wait_after(int failed, F&& tell) { for (const double until = now_s() + kWaits * std::min(30, 2 << failed); now_s() < until;) { tell(); std::this_thread::sleep_for(std::chrono::milliseconds(500)); } }
 
 // Downloads into f's place in the folder. A part that is there already is continued. tell: the step, the bytes of this file, the speed
 void download_file(const std::string& url, const Remote& f, const std::string& to, const std::function<void(Progress::Step, uint64_t, double)>& tell) {
