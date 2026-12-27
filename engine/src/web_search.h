@@ -5,11 +5,8 @@
 #include <atomic>
 #include <functional>
 #include <memory>
-<<<<<<< HEAD
-#include <stdexcept>
-=======
 #include <mutex>
->>>>>>> dec1299
+#include <stdexcept>
 #include <string>
 #include <vector>
 
