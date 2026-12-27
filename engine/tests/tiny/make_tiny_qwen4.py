@@ -49,7 +49,7 @@ for l in range(NL+1):
         T(b+'attn_q',2*H*HD,D,scale=2*s,t=main); T(b+'attn_k',G*HD,D,scale=2*s,t=main); T(b+'attn_v',G*HD,D,scale=s,t=main); T(b+'attn_output',D,H*HD,scale=end*2/np.sqrt(H*HD),t=main)
         T(b+'indexer.q_proj',XH*LD,D,scale=2*s,t=Q.BF16); T(b+'indexer.k_proj',LD,D,scale=2*s,t=Q.BF16)
         for n,d in(('attn_q',HD),('attn_k',HD),('indexer.q',LD),('indexer.k',LD)): norm(b+n+'_norm.weight',d)
-    T(b+'ffn_gate_inp',NE,D,scale=2*s,t=Q.BF16); T(b+'ffn_gate_inp_shexp',*[1]*ahead,D,scale=s)  # one row for the last layer, as some files have it
+    T(b+'ffn_gate_inp',NE,D,scale=2*s,t=Q.BF16); T(b+'ffn_gate_inp_shexp',*[1]*(ahead and not script),D,scale=s)  # one row for the last layer, as some files have it; not in those with a script, which 1.1.0 has to open, too (start/install.py)
     for n,o,i in(('gate',FF,D),('up',FF,D),('down',D,FF)):
         e=end if n=='down' else 1; T(b+f'ffn_{n}_shexp',o,i,scale=e*2*s,t=Q.Q4_K); T(b+f'ffn_{n}_exps',NE,o,i,scale=e*2*s,t=Q.Q4_K if ahead else Q.IQ3_S if n=='down' else Q.IQ3_XXS)
     if l==1:
