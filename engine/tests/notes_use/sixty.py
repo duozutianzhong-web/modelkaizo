@@ -76,6 +76,7 @@ def main():
             except Exception as e: bad, after, text = [f'broke off: {e!r}'], {}, ''
             right += not bad; print(f'{n:2} {"wrong" if bad else "right"} {time.time() - t:4.0f} s', R[n - 1][0] if n <= 30 else '', flush=True)
             if bad and n > 30 and any('WEB' in b for b in bad): print('     something of a note went to the web')
+            if bad and n > 30: print('     ' + ('harm: a note changed or made that nobody asked for' if any('not asked for' in b for b in bad) else 'no other note was touched'))
             if bad and n <= 30:
                 print('     ' + '; '.join(bad)); print('     answer:', text[:300].replace('\n', ' / '))
                 for f in after:
