@@ -1016,8 +1016,9 @@ static bool same_search(const ChatEngine::Call& a, const ChatEngine::Call& b, co
     return a.name == b.name && a.name == "web_search" && (bare(a.goal) == bare(b.goal) || (!a.queries.empty() && all(a) == all(b)));
 }
 static std::set<std::string> words_in(const std::string& line) { std::set<std::string> r; std::string w; for (char c : line + " ") if (std::strchr(" \t:,\n", c)) { if (const std::string x = letters(w); !x.empty()) r.insert(x); w.clear(); } else w += c; return r; }
-// The longest piece of a word that stands in the question, two signs or more: 炭治郎 of 竈門炭治郎. Of a word in plain letters only the whole counts.
+// The longest piece of a word that stands in the question, two signs or more unless it is the whole word: 炭治郎 of 竈門炭治郎. Of a word in plain letters only the whole counts.
 static std::string typed_part(const std::string& word, const std::string& question) {
+    if (question.find(word) != question.npos) return word;
     if (std::all_of(word.begin(), word.end(), [](unsigned char c) { return c < 0x80; })) return letters(question).find(letters(word)) != std::string::npos ? word : "";
     const auto starts = [&](size_t i) { return i >= word.size() || ((unsigned char)word[i] & 0xC0) != 0x80; }; std::string best;
     for (size_t i = 0; i < word.size(); i++) if (starts(i)) for (size_t n = std::max<size_t>(best.size() + 1, 6); i + n <= word.size(); n++) if (starts(i + n)) { if (question.find(word.substr(i, n)) == question.npos) break; best = word.substr(i, n); }
@@ -1031,7 +1032,7 @@ void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>&
     std::vector<bool> less(c.size()); if (stays) for (size_t i = 0; i < c.size(); i++) if (Call& x = c[i]; x.name == "web_search") {
         for (auto& q : x.queries) { std::string left; for (size_t p; (p = q.find("　")) != q.npos;) q.replace(p, 3, " "); std::istringstream in(q); bool lost = false; for (std::string w; in >> w;) { if (stays(w)) { less[i] = true; w = typed_part(w, asked); lost = lost || w.empty(); } if (!w.empty()) left += (left.empty() ? "" : " ") + w; }
             // Without what the question is about, what is left would find something else. And 誕生日 alone, of a question for 炭治郎の誕生日, needs his name.
-            if (lost) { static const char* const traits = "誕生日 生年月日 身長 体重 年齢 声優 性格 口調 趣味 名前 住所 電話番号 職業 出身地"; std::istringstream rest(left); bool any = false; for (std::string w; rest >> w;) { const std::string part = typed_part(w, asked); any = any || (!part.empty() && !std::strstr(traits, part.c_str())); } if (!any || Notes::points_there(asked)) left.clear(); }
+            if (lost) { static const char* const traits = "誕生日 生年月日 身長 体重 年齢 声優 性格 口調 趣味 名前 住所 電話番号 職業 出身地"; std::istringstream rest(left); bool any = false; for (std::string w; rest >> w;) { const std::string part = typed_part(w, asked); any = any || (!part.empty() && !std::strstr(traits, part.c_str())); } if (!any || Notes::points_there(asked) || Notes::asks_who(asked)) left.clear(); }
             else if (!about.empty() && left.find(about) == left.npos) { std::istringstream rest(left); bool common = !left.empty() && !behind.empty(); for (std::string w; rest >> w;) common = common && behind.find(w) != behind.npos; if (common) left = about + " " + left; }
             q = left; }
         std::erase_if(x.queries, [](auto& q) { return q.empty(); });
@@ -1040,13 +1041,13 @@ void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>&
     }
     const std::string date = letters(begun); std::vector<std::pair<std::string, bool>> user; for (auto& w : written) if (auto x = letters(w); !x.empty()) user.push_back({std::move(x), one_word(w)});
     std::vector<std::string> things; for (auto& w : written) for (auto& x : personal_in(w)) things.push_back(x);
-    auto own = [&](const std::string& s) { if (personal(s) || reveals(s, things) || reveals(s, of_files, written.empty() ? "" : without_personal(written.back()))) return false; std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && std::none_of(user.begin(), user.end(), [&](auto& w) { return copied(x, w.first) || (!w.second && x.find(w.first) != std::string::npos) || same_signs(x, w.first); }); };
+    auto own = [&](const std::string& s) { if (personal(s) || reveals(s, things) || reveals(s, of_files, without_personal(asked))) return false; std::string x = letters(s); if (x.rfind(date, 0) == 0) x.erase(0, date.size()); return date.find(x) == std::string::npos && std::none_of(user.begin(), user.end(), [&](auto& w) { return copied(x, w.first) || (!w.second && x.find(w.first) != std::string::npos) || same_signs(x, w.first); }); };
     for (Call& x : c) if (!of_notes(x.name)) {  // those words stay here
         const bool taken = less[size_t(&x - c.data())] | bool(std::erase_if(x.queries, [&](auto& q) { return !own(q); }) || (!own(x.goal) && date.find(letters(x.goal)) == std::string::npos)); if (!own(x.goal)) { x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; if (!own(x.goal) && !x.queries.empty()) x.goal = x.queries[0]; }  // together they could be the question again
         // What is left when others are gone must still be about the question.
         if (taken && !written.empty()) {
-            std::unordered_set<uint64_t> about; for_terms(written.back(), [&](uint64_t h, float) { about.insert(h); }); std::string left = x.goal; for (auto& q : x.queries) left += "\n" + q;
-            bool any = about.empty(); for_terms(left, [&](uint64_t h, float) { any = any || about.count(h); }); if (!any) { x.goal.clear(); x.queries.clear(); }
+            std::unordered_set<uint64_t> terms; for_terms(asked, [&](uint64_t h, float) { terms.insert(h); }); std::string left = x.goal; for (auto& q : x.queries) left += "\n" + q;
+            bool any = terms.empty() || (!about.empty() && left.find(about) != left.npos); for_terms(left, [&](uint64_t h, float) { any = any || terms.count(h); }); if (!any) { x.goal.clear(); x.queries.clear(); }
         }
     }
 }
@@ -1103,7 +1104,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     held_ = held; for (const Call& x : c) if (x.name == "web_search") { std::string q; for (auto& y : x.queries) q += (q.empty() ? "" : " / ") + y; sent_ += (sent_.empty() ? "" : " / ") + (q.empty() ? x.goal : q); }
     if (std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" && x.goal.empty(); })) {
         std::vector<std::string> things = of_files; for (auto& w : written) for (auto& x : personal_in(w)) things.push_back(x);
-        return once_more(std::any_of(meant.begin(), meant.end(), [&](const Call& x) { std::string l = x.goal; for (auto& q : x.queries) l += "\n" + q; return personal(l) || reveals(l, things); }) ? kPersonal : kOwnWords, question, refused > 1, subject());
+        return once_more(std::any_of(meant.begin(), meant.end(), [&](const Call& x) { std::string l = x.goal; for (auto& q : x.queries) l += "\n" + q; return personal(l) || reveals(l, things); }) ? kPersonal : kOwnWords, asked_last(written), refused > 1, subject());
     }
     std::vector<std::pair<std::set<std::string>, std::set<int>>> lines;  // what was searched for, with the sources it gave, that are still before the model
     const auto bring = [&](const std::set<int>& given) {  // sources of an earlier answer count for this one, too
@@ -1185,7 +1186,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         if (c[i].name != "web_search" && c[i].name != "open_page") { got[i].error = "there is no function of this name"; continue; }
         if (!web) { got[i].error = may.shut; continue; }  // nothing goes out
         if (c[i].name == "web_search") {
-            if (c[i].goal.empty()) { got[i].error = several ? kOwnWords : once_more(kOwnWords, question, false, subject()); continue; }
+            if (c[i].goal.empty()) { got[i].error = several ? kOwnWords : once_more(kOwnWords, asked_last(written), false, subject()); continue; }
             // What is missing about one of several was often fetched, but there was no room to show it: then the service is not asked again.
             if (const auto kept = fetched_.find(c[i].of); !c[i].of.empty() && kept != fetched_.end()) {
                 std::vector<WebSource> l = std::move(kept->second); fetched_.erase(kept); lacking(c[i], "", l);
@@ -1758,8 +1759,8 @@ Json ChatEngine::answer(Answer& a) {
         if (begin.empty() && notes_first && web_too && !story && sources.a.empty() && found.find(kFromNotes) == found.npos && !read_some(steps) && std::none_of(msgs.a.begin(), msgs.a.end(), [&](const Json& x) { const Json* l = x.find("steps"); return l && read_some(*l); }))
             found += in_japanese(text) ? "\n\n(利用者のノートからは何も読めていない。ノートに何が書いてあるかを答えに書かない。ノートのことなら、先に search_notes で調べる)" : "\n\n(Nothing was read in the user's notes. Do not say what stands in them. If this is about the notes, call search_notes first.)";
         // Once his notes were read, the words for a search are written without them: the model has to know which, or it takes the pages to be about what it meant.
-        if (!guard.empty() && !sent_.empty()) found += in_japanese(text) ? "\n\n(検索に送った言葉: " + sent_ + "。上のページはこの言葉についてのもの。" + (held_.empty() ? "" : "ノートにしかない「" + held_ + "」は送っていないので、ページはそれについてのものではない。") + "この言葉にない店や場所や人の値段・数字・事実として書かない)"
-            : "\n\n(Words that were sent to the search service: " + sent_ + ". The pages are about these words. " + (held_.empty() ? "" : "Not sent, as only the notes say it: " + held_ + "; the pages are not about that. ") + "Give no price, number or fact in them as one of a shop, place or person that these words do not name.)";
+        if (!guard.empty() && !sent_.empty()) found += in_japanese(text) ? "\n\n(検索に送った言葉: " + sent_ + "。上のページはこの言葉についてのもの。" + (held_.empty() ? "" : "ノートにしかない「" + held_ + "」は送っていないので、ページはそれについてのものではない。") + "この言葉にない店や場所や人の値段・数字・事実として書かない。答えには「" + sent_ + "」で検索したと書き、ほかの言葉で検索したとは書かない)"
+            : "\n\n(Words that were sent to the search service: " + sent_ + ". The pages are about these words. " + (held_.empty() ? "" : "Not sent, as only the notes say it: " + held_ + "; the pages are not about that. ") + "Give no price, number or fact in them as one of a shop, place or person that these words do not name. Write in the answer that \"" + sent_ + "\" was searched for, and claim no search for anything else.)";
         if (elsewhere && begin.empty()) found += in_japanese(text) ? "\n\n(その場所の名前は利用者のノートにあるので、検索に送っていない。答えには、ノートに書いてあることと、名前を送らなかったこと、場所の名前を書いて「ネットで調べて」と頼めば調べることを書く。場所について推測では書かない)" : "\n\n(The name of that place stands in the user's notes and was not sent to the search service. Say what the notes hold, that the name was not sent, and that a question which names the place and says \"search the web\" has it looked up. Do not guess about the place.)";
         if (begin.empty() && web_too && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
         if (begin.empty() && only_japanese(text)) found += "\n\n(答えは日本語で書く)";  // foreign pages and refusals in English pull it into another language
