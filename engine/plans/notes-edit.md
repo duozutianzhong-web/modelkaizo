@@ -42,7 +42,10 @@ The chat is to make full use of Obsidian: read, write, change and tidy notes. To
 - Load: at most one pass of about 150 words per conversation, in the state that the conversation has already (nothing is read twice).
 
 ## Interface (engine/src/vault.h, vault.cpp; new files, so nobody waits for anybody)
-struct Change { std::string id, file, to, what, before, after; bool applied = false, asked = false; int64_t time = 0; std::string chat; };  // file: path in the vault. to: new path of a move
+vault.h says more on every one of these.
+struct Change { std::string id, file, to, what, before, after; bool applied = false, asked = false; int64_t time = 0; std::string chat; std::vector<std::string> also, online; Json json() const; };
+  // file: path in the vault. to: new path of a move. what: create, append, replace, task, property, move, trash. before, after: the lines that differ
+  // also: other notes that change with it, as their links follow a move. online: notes only online, which nobody could look into for links
 class Vault_edit {
   Vault_edit(Notes& notes, const std::string& home, const Secret& owner);
   // Each plans one change; throws with a short message for the MODEL, in English, that says how to do it right (e.g. the three nearest passages).
@@ -53,14 +56,16 @@ class Vault_edit {
   Change property(const std::string& note, const std::string& name, const std::string& value);  // YAML front matter; "" takes it out
   Change move(const std::string& note, const std::string& to);  // renames or moves; [[links]], ![[embeds]], [text](path.md) in all other notes follow
   Change trash(const std::string& note);
-  Json apply(const std::string& id); Json undo(const std::string& id);
+  Json apply(const std::string& id, bool asked = false, const std::string& chat = "");  // asked: by the person's own message; without it, rule 3 is kept here
+  Json undo(const std::string& id);                       // both: Change::json() and url. A plan is known until the program ends, what was applied for 30 days
   std::vector<Change> done(int days);                     // what was applied, the newest first
   bool own(const std::string& note);                      // the program made it and the person has not written in it since
   Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks);  // notes or open tasks
   std::string daily(int day);     // path of the daily note by .obsidian/daily-notes.json (folder, moment format, template), made when first written to
   std::string open_now();         // the note open in Obsidian: by its command line, else by .obsidian/workspace.json (only read); "" if unknown
 };
-`note` is a path in the vault, a title, a number the model was given, "today", or "open".
+`note` is a path in the vault, a title, "today" (or "yesterday", "tomorrow", a date), or "open". A number that the model was given is turned into the path by the
+model's tools, which alone know it.
 
 ## Who
 A  vault.h/.cpp and engine/tests/test_vault.cpp: a helper of the coordinator.
