@@ -241,6 +241,11 @@ struct Fetcher {
 }  // namespace
 
 uint64_t kRoom = 0;
+std::string why_not(const std::exception& e) {
+    if (dynamic_cast<const Stopped*>(&e)) return e.what();
+    std::fprintf(stderr, "%s\n", e.what()); if (dynamic_cast<const FileError*>(&e) || dynamic_cast<const fs::filesystem_error*>(&e)) return for_guests(e);
+    return "届いたファイルを使える形にできませんでした。途中まで届いたものを消してから、もう一度ダウンロードしてください。";
+}
 uint64_t room(const std::string& folder) { if (kRoom) return kRoom; std::error_code no; const auto n = fs::space(fs_path(folder), no).available; return no ? 0 : n; }
 uint64_t loaded_before(const Source& s, const std::string& folder) {
     const std::string out = out_of(s, folder); const Place at = Plan::load(out + ".part.plan").source == source_of(s) ? place_in(PackWriter::kept(out)) : Place{}; uint64_t r = 0;

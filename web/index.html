@@ -302,7 +302,7 @@ function sizes(s,no=""){const m=info.other=s.other||null,was=sizes.was,step=m?.s
 let owned=null,asking=0,restart=0;const CALLED={small:"軽量版",large:"8ビット版",eyes:"画像を見るためのファイル"},called=m=>CALLED[m.id]||m.name,
  modelled=()=>{if(!info.limits&&!info.none)return Promise.resolve();const me=++asking;return get("/api/models").then(l=>{if(me==asking)models(l)},e=>{if(me==asking&&owned==null&&e.status!=403)models(null,"読み込めませんでした。")})},
  wishes=async(wish,b)=>{b.disabled=true;const me=++asking,r=await post("/api/models",wish).catch(()=>null);if(r?.ok&&(wish.use||!wish.part&&owned?.list.find(m=>m.id==wish.delete)?.used))restart=Date.now()+6e4;if(me!=asking)return;models(r?.ok?await r.json():owned,r?.ok?"":r?await problem(r):"つながりません。少し待ってからもう一度お試しください。");watch()},
- after=m=>{const next=owned.list.find(x=>x!=m&&x.whole&&(x.id=="small"||x.id=="large")),back=m.id=="own"?"":`また使うには、${gigas(m.size)}のダウンロードが必要です。`;
+ after=m=>{const next=owned.list.find(x=>x!=m&&x.whole&&(x.id=="small"||x.id=="large")),back=m.id=="own"||!m.ours?"":`また使うには、${gigas(m.size)}のダウンロードが必要です。`;
   return m.id=="eyes"?"画像を見られなくなります。"+(m.used?"modelkaizoは一度始め直します。":"")+back:m.used?(next?`modelkaizoが一度始め直し、${called(next)}に替わります。`:"modelkaizoが一度始め直し、モデルのない状態になります。ダウンロードするまで、質問はできません。")+"書いている途中の返事は、そこで終わります。会話、ノート、設定は残ります。"+back:"会話、ノート、設定は残ります。"+back},
  DO={use:["使う",m=>`${called(m)}を使いますか？\nmodelkaizoが一度始め直します。書いている途中の返事は、そこで終わります。`,m=>({use:m.id})],load:["ダウンロード",null,m=>({load:m.id})],
   again:["もう一度ダウンロード",m=>`${called(m)}(${gigas(m.size)})をもう一度ダウンロードしますか？\nいまのファイルは、新しいものが正しく届いてから入れ替えます。`,m=>({load:m.id})],
