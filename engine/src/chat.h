@@ -27,6 +27,7 @@
 #include "places.h"
 #include "search_need.h"
 #include "turn_log.h"
+#include "vault.h"
 #include "web_search.h"
 #include "vision.h"
 
@@ -86,9 +87,10 @@ public:
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
     const Activity& activity() const { return doing_; }
-    double clean_every = places::day();
-    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); }
+    double clean_every = places::day(), rest = 60;  // rest: seconds after an answer until what is worth keeping of the conversation goes into the notes, see keeper.h
+    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); vault = std::make_unique<Vault_edit>(*notes, home(Owner(own)), own); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
+    std::unique_ptr<Vault_edit> vault;  // changes them
     // What the model has read of the notes must not get into the words that it searches the web for. So from then on a conversation has
     // {notes: "read"} and the web is closed to it, until allow() makes that "allowed". And notes stay on this PC: private_to_pc() tells
     // whether a conversation has them, or may get them from the answer that is being written.
@@ -117,6 +119,8 @@ private:
     bool wished() const;
     bool wanted() const;                               // whether there is something to read early
     void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
+    void keep_notes(std::unique_lock<std::mutex>& l);  // what is worth it of the conversation in memory; stops at once when somebody asks
+    std::string proposed(const Room& r, const std::string& request);  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
     bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
     ChatWriter first(const std::string& text, int effort, const std::string& told, const std::vector<Function>& known) const;  // a conversation up to the end of its first question
     bool load_seen(const Room& r, const std::string& id, uint64_t key, Sight& v) const;
@@ -195,6 +199,8 @@ private:
     struct Early { std::optional<Owner> who; std::string dir, what; Json question, options; double came = 0, at = 0, done = 0; bool failed = false; };
     Early early_;                       // what to read before it is asked, if anything; who: only as long as he asks, dir: of the conversation, what: all of it as text, came: when he asked first, at: last
     struct Window { std::string key; double came, at; }; std::vector<Window> windows_;  // those that asked for it lately: conversation and files, when they came and when they asked last
+    double keep_at_ = 0;                // when the conversation in memory will have rested for long enough; 0: nothing is to be kept
+    Room keep_in_;                      // where it lies
     std::string reading_early_;         // the folder of the conversation this is being done for right now
     // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
     Room open_;
