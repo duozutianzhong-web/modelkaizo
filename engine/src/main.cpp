@@ -16,6 +16,7 @@
 #include "check.h"
 #include "decode.h"
 #include "eyes.h"
+#include "other_model.h"
 #include "gpu_check.h"
 #include "graphics.h"
 #include "hub.h"
@@ -63,8 +64,12 @@ void report(Model& m, State* st, const char* what, int n, double s, double cpu) 
 }  // namespace
 
 #ifdef MK_UPDATE_TRIAL
-// Only in the program for tests, which is never published: another small model in the place of the standard one. "REPO COMMIT PATH SIZE SHA256 PATH SIZE SHA256", of the model and of what it sees with.
-static void other_standard() { const char* e = std::getenv("MK_STANDARD"); if (!e) return; std::istringstream in(e); Source s; Remote f{"", 0, ""}; in >> s.repo >> s.commit >> f.path >> f.size >> f.sha256 >> s.eyes.path >> s.eyes.size >> s.eyes.sha256; s.files = {f}; s.packed = f.size * 3 / 2; kQwen4 = s; }
+// Only in the program for tests, which is never published: small models in the place of the standard ones. "REPO COMMIT PATH SIZE SHA256 PATH SIZE SHA256", of the model and of what it sees with; MK_STANDARD8 the same for the one with 8 bits. MK_ROOM: bytes that the disk is to have free.
+static void other_standard() {
+    const auto put = [](const char* name, Source& to) { const char* e = std::getenv(name); if (!e) return false; std::istringstream in(e); Source s; Remote f{"", 0, ""}; in >> s.repo >> s.commit >> f.path >> f.size >> f.sha256 >> s.eyes.path >> s.eyes.size >> s.eyes.sha256; s.files = {f}; s.packed = f.size * 3 / 2; to = s; return true; };
+    if (put("MK_STANDARD", kQwen4) && !put("MK_STANDARD8", kQwen8)) kQwen8 = {};
+    if (const char* e = std::getenv("MK_ROOM")) kRoom = std::strtoull(e, nullptr, 10);
+}
 // Cards that are not there.
 static bool trial_cards() { const char* e = std::getenv("MK_CARDS"); if (!e) return false; if (!std::strcmp(e, "breaks")) std::abort(); std::printf("%s\n", e); return true; }
 // MK_CARD_BREAKS: "opens" ends the program where a driver could, FILE has the card fail once there is such a file.
@@ -119,7 +124,7 @@ int main(int argc, char** argv) try {
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         if (door.own()) chat.open_notes(*door.own());
-        card_works(m); limits::opened(m, [&chat](int n) { chat.use_threads(n); }); chat.answered = limits::answered; chat.has_read = limits::has_read; chat.card_failed = limits::card_failed; serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
+        card_works(m); limits::opened(m, [&chat](int n) { chat.use_threads(n); }); chat.answered = limits::answered; chat.has_read = limits::has_read; chat.card_failed = limits::card_failed; if (guided) { other_model::opened(o.path); chat.starts = other_model::asked; chat.ends = other_model::ended; } serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
     }
     if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
     if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets. ADDRESS: of a relay, or a whole link to it
