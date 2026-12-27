@@ -260,6 +260,8 @@ def seeing(d):  # the file with which the model sees pictures: with a new instal
         hub.cut = 1 << 18; hub.slow = 0; n = len(hub.asked); said = p.talk(text='one', options={'max_tokens': 8, 'temperature': 0}); id = said[0]['id']; chat = p.ask('GET', '/api/chats/' + id)[1]; load(p); s = p.wait(lambda s: s['images']); more = [x for _, x in hub.asked[n:]]
         check(there(p) and 'eyes' not in s and p.p.poll() is None and len(more) >= 2 and more[0] == f'bytes={part}-' and p.ask('GET', '/api/chats/' + id)[1] == chat, 'seeing: goes on from there, also after a break, and then sees with the same conversations', [s, more, part]); check(not there(p, 'vision.gguf.part') and not os.path.exists(p.path('models', 'vision.gguf.part')), 'seeing: nothing is left')
         a = p.ask('POST', '/api/limits', {'ram': p.status()['limits']['ram']['least']}); s = p.wait(lambda s: s['limits']['ram']['now'] == s['limits']['ram']['least'] or 'why' in s['limits']); check(a[0] == 200 and (s['images'] or step(s) == 'unfit'), 'seeing: with the least memory, too, or it says why not', [a, s])
+        eye = lambda: next(m for m in json.loads(p.ask('GET', '/api/models')[1])['list'] if m['id'] == 'eyes'); m = eye(); a = p.ask('POST', '/api/models', {'delete': 'eyes'}); s = p.wait(lambda s: not s['images'] and not there(p)); check(a[0] == 200 and m['whole'] and m['there'] == len(eyes) and p.talk(text='one', chat=id)[-1]['type'] == 'done', 'seeing: that file can be deleted', [m, a, s])
+        p.ask('POST', '/api/models', {'load': 'eyes'}); s = p.wait(lambda s: s['images']); check(there(p) and eye()['whole'], 'seeing: and loaded again', s)
     wrong = Store(model, eyes); wrong.has['eyes.gguf'] = bytes(len(eyes))
     with place('falsch', hub=wrong) as p: load(p); s = p.wait(lambda s: 'why' in s['eyes']); check(step(s) == 'offered' and '2回とも' in s['eyes']['why'] and not [x for x in os.listdir(p.path('models')) if x.startswith('vision')] and p.p.poll() is None, 'seeing: a wrong one is not used', [s, os.listdir(p.path('models'))])
     with place('allein', None, '--update', 'off') as p: load(p); s = p.wait(lambda s: step(s) == 'later'); p.end(); p.start('--ctx', '65536', '--update', 'off'); check(there(p) and p.status()['images'], 'seeing: with nobody to start it again, from the next start on', s)
@@ -365,7 +367,7 @@ def failing(d):  # the card fails within a list, at the beginning of a pass, in 
     kinds = [(x, y) for x in ('talks', 'words', 'many') for y in (True, False)]; want = dict(zip(kinds, at_once([lambda x=x: one(*x, 0) for x in kinds])))
     for x, k, got in at_once([lambda x=x, k=k: (x, k, one(*x, k)) for x in kinds for k in (1, 3, 8)]): check(got == want[x], f'failing: {x[0]}, {"reading" if x[1] else "writing"}, list {k}: the same words as without a card, in that answer and in the next', [got, want[x]])
 
-def sizes(d):  # the standard model in two sizes, here two tiny ones that say other words: from one to the other and back
+def sizes(d, owned=False):  # the standard model in two sizes, here two tiny ones that say other words: from one to the other and back
     small, big = (open(PACKS[x][:-4] + '.gguf', 'rb').read() for x in ('talks', 'words')); BIG = 'Q8/big.gguf'; r = Releases(); how = '--ctx', '8192'; MINE = {'mine.gguf': b'mine', 'other.mkp': b'other', 'big.txt': b'text'}
     class Two(Store):
         def __init__(s, data=big, said=None): super().__init__(small, b''); s.has[BIG] = data; s.wants[BIG] = len(data), hashlib.sha256(said or data).hexdigest(); s.late = BIG
@@ -433,9 +435,56 @@ def sizes(d):  # the standard model in two sizes, here two tiny ones that say ot
         with lay('gestoppt', Two(), 'model-next=big\n') as p:
             [open(p.path('models', n), 'wb').write(b) for n, b in big_.items()]; go(p); c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 4000, 'temperature': 0}}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(9)]; p.ask('POST', '/api/stop', {'chat': ''}); a.read(); c.close()
             m = of(p.status()); check(m.get('old') is True and same(p), 'sizes: an answer that was stopped is no proof', [m, there(p)]); want(p); s = p.wait(lambda s: of(s).get('now') == 0); check(is_small(say(p)), 'sizes: and one can go back at once', of(s))
-    for f in (whole, room, away, by_itself, wrong, dies, falls):
+    # The list of them: deleting and loading again, whether it is in use or not
+    lists = lambda p: json.loads(p.ask('GET', '/api/models')[1]); entry = lambda p, id: next(m for m in lists(p)['list'] if m['id'] == id); do = lambda p, **x: p.ask('POST', '/api/models', x); none = lambda s: s.get('none') is True; idle = lambda s: not s.get('job')
+    def until(p, ok, seconds=60):  # the list, once it is like that; the program can be starting anew
+        end = time.time() + seconds; l = None
+        while time.time() < end:
+            try:
+                l = lists(p)
+                if ok({m['id']: m for m in l['list']}, l): return l
+            except (OSError, ValueError, KeyError, http.client.HTTPException): pass
+            time.sleep(0.1)
+        raise TimeoutError(f'the list is {l}')
+    def writing(p, **q):  # an answer has begun and is long
+        c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 4000, 'temperature': 0}, **q}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(30)]; return c, a
+    def used():  # the only one goes under an answer, and comes again
+        hub = Two()
+        with lay('weg damit', hub) as p:
+            go(p); a = say(p); id = a[0]['id']; l = {m['id']: m for m in lists(p)['list']}; check(l['small']['used'] and l['small']['ours'] and l['small']['whole'] and l['small']['size'] == len(small) and l['small']['there'] >= len(small) and not l['large']['there'] and not l['large']['used'] and l['large']['size'] == len(big) and {'delete', 'again'} <= set(l['small']['can']) and 'load' in l['large']['can'] and 'delete' not in l['large']['can'], 'owned: what is there', l)
+            me = p.me; p.me = '2' * 64; got = [do(p, delete='small')[0], p.ask('GET', '/api/models')[0]]; p.me = me; got += [p.ask('POST', '/api/models', {'delete': 'small'}, h)[0] for h in ({'X-Relay': '1'}, {'X-Forwarded-For': '1.2.3.4'}, {'Origin': 'http://evil.example'}, {'Sec-Fetch-Site': 'cross-site'})] + [p.ask('GET', '/api/models', None, {'X-Relay': '1'})[0]]
+            bad = [do(p, **x)[0] for x in ({}, {'delete': 'nobody'}, {'delete': '../mine.gguf'}, {'delete': 'mine.gguf'}, {'delete': 1}, {'use': 'large'})]; check(got == [403] * 7 and bad == [400] * 6 and same(p) and ours(p) and p.p.poll() is None, 'owned: nobody else may, and nothing else goes', [got, bad])
+            c, _ = writing(p, chat=id); r_ = do(p, delete='small'); s = p.wait(none); c.close(); m = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(r_[0] == 200 and not there(p) and ours(p) and s['model'] == '', 'owned: the one in use is deleted under an answer', [r_, there(p), s])
+            check(len(m) == 4 and m[1]['text'] + m[1].get('thoughts', '') and m[3]['role'] == 'assistant' and len(m[3]['text'] + m[3].get('thoughts', '')) > 10, 'owned: what was said is there, also of that answer', m); got = [p.ask('POST', '/api/send', {'text': 'one', 'chat': id})[0], p.ask('GET', '/api/chats')[0], p.ask('GET', '/api/rules')[0], p.ask('GET', '/')[0], p.ask('GET', '/api/chats/' + id)[0]]; check(got == [400, 200, 200, 200, 200], 'owned: without a model one can read, not ask', got)
+            p.end(); go(p); check(none(p.status()) and p.p.poll() is None, 'owned: it starts without a model, too', p.said()); do(p, load='small'); s = p.wait(lambda s: not none(s) and idle(s)); b = say(p, 'three', chat=id); now = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(is_small(b) and now[:4] == m and SMALL <= there(p) and ours(p), 'owned: loaded again, the conversation goes on', [words(b), there(p), s])
+            do(p, delete='small'); p.wait(none); do(p, load='large'); p.wait(lambda s: not none(s) and idle(s)); check(is_big(say(p, 'four', chat=id)) and there(p) == LARGE, 'owned: or the other one instead', there(p))
+    def both():  # the other one beside it, put to use, deleted
+        hub = Two()
+        with lay('beide', hub) as p:
+            go(p); id = say(p)[0]['id']; do(p, load='large'); l = until(p, lambda m, l: m['large']['whole'] and not l.get('job')); check(entry(p, 'small')['used'] and not entry(p, 'large')['used'] and 'use' in entry(p, 'large')['can'] and is_small(say(p, chat=id)) and same(p) and LARGE <= there(p), 'owned: the other one is loaded and only lies there', l)
+            do(p, delete='large'); l = until(p, lambda m, l: not m['large']['there']); check(is_small(say(p, chat=id)) and there(p) == SMALL and same(p) and ours(p), 'owned: the other one is deleted, the chat goes on', there(p)); do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job'))
+            do(p, use='large'); until(p, lambda m, l: m['large']['used']); check(is_big(say(p, chat=id)) and same(p), 'owned: it is put to use, and nothing is deleted for that', there(p)); do(p, delete='large'); until(p, lambda m, l: m['small']['used']); check(is_small(say(p, chat=id)) and there(p) == SMALL and ours(p) and not none(p.status()), 'owned: with that one deleted it goes on with the other', there(p))
+    def half():  # an unfinished one
+        hub = Two(); hub.slow = 0.02
+        with lay('unfertig', hub) as p:
+            go(p); do(p, load='large'); p.wait(lambda s: (s.get('job') or {}).get('done', 0) > 0.2); b = say(p); do(p, stop=True); p.wait(idle); m = entry(p, 'large'); check(is_small(b) and 0 < m['part'] < len(big) and not m['whole'] and 'part' in m['can'], 'owned: a loading that was stopped is told', m)
+            do(p, delete='large', part=True); l = until(p, lambda m, l: not m['large']['part']); check(there(p) == SMALL and same(p) and ours(p) and not any('piece' in n or 'part' in n for n in os.listdir(p.path('models'))), 'owned: what came of it is deleted', os.listdir(p.path('models')))
+    def broken():
+        with lay('kaputt', Two()) as p:
+            go(p); id = say(p)[0]['id']; do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job')); at = p.path('models', 'big.mkp'); b = open(at, 'rb').read(); open(at, 'wb').write(b[:len(b) // 2]); do(p, use='large'); l = until(p, lambda m, l: m['small']['used'] and l.get('why')); check(is_small(say(p, chat=id)) and same(p), 'owned: a broken one is not used, and that is told', l)
+            do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job') and os.path.getsize(at) == len(b)); do(p, use='large'); until(p, lambda m, l: m['large']['used']); check(is_big(say(p, chat=id)) and open(at, 'rb').read() == b, 'owned: loaded again it is whole')
+            do(p, load='large'); p.wait(lambda s: s.get('job')); p.wait(idle); check(is_big(say(p, chat=id)) and open(at, 'rb').read() == b and same(p), 'owned: the one in use is loaded again', [there(p), lists(p)])
+    def narrow():
+        with lay('kein Platz', Two(), MK_ROOM=str(len(big) // 2)) as p: go(p); m = entry(p, 'large'); a = do(p, load='large'); b = do(p, load='small'); check(m['missing'] > len(big) // 4 and a[0] == b[0] == 400 and '足りません' in json.loads(a[1])['error'] and same(p) and is_small(say(p)), 'owned: no room for both: told before', [m, a, b])
+    def foreign():  # one of the person's own, from somewhere else
+        with lay('fremd', Two()) as p:
+            at = os.path.join(d, 'woanders'); os.makedirs(at, exist_ok=True); [open(os.path.join(at, n.replace('small', 'eigen')), 'wb').write(b) for n, b in begun.items()]; mine = {n: open(os.path.join(at, n), 'rb').read() for n in os.listdir(at)}; [os.remove(p.path('models', n)) for n in begun]; open(p.path('settings.txt'), 'w').write(f"model={os.path.join(at, 'eigen.mkp')}\nram=1\n"); go(p); m = entry(p, 'own')
+            check(m['used'] and not m['ours'] and os.path.basename(m['where']) == 'eigen.mkp' and 'forget' in m['can'] and 'delete' not in m['can'], 'owned: one from elsewhere', m); do(p, delete='own'); p.wait(none); check({n: open(os.path.join(at, n), 'rb').read() for n in os.listdir(at)} == mine and ours(p), 'owned: that one stays where it is', os.listdir(at)); do(p, load='small'); p.wait(lambda s: not none(s) and idle(s)); check(is_small(say(p)), 'owned: and the standard one is loaded in its place')
+    for f in (used, both, half, broken, narrow, foreign) if owned else (whole, room, away, by_itself, wrong, dies, falls):
         try: f()
         except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
+
+def owned(d): sizes(d, True)
 
 def power(d):  # it fails after every step, once with a new version that is good and then with one that is not
     STEPS = [('loaded', 1), ('half', 1), ('written', 1), ('complete', 1), ('tried', 1), ('ended', 1), ('away', 1), ('placed', 1), ('started', 1), ('answered', 1), ('silent', 0), ('back', 0)]
@@ -463,6 +512,6 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1]
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, failing, sizes, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, failing, sizes, owned, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)
