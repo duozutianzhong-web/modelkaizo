@@ -30,6 +30,12 @@ int main() {
     check(!repeated({}) && !repeated(times({}, {1, 2, 3, 4, 5, 6, 7, 8, 9}, 1000)), "nothing, and a piece of 9 tokens, do not count as repeated");
     for (int p = 1; p <= 8; p++) { std::vector<int> piece; for (int i = 0; i < p; i++) piece.push_back(i + 1); const std::string what = "a piece of " + std::to_string(p); check(!repeated(times({50, 51}, piece, 100)), (what + " may fill 100 tokens").c_str()); check(repeated(times({50, 51}, piece, kRepeated)) == kRepeated, (what + " may not go on").c_str()); }
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
+    const auto when = [](const std::vector<int>& t) { Rounds r; for (size_t i = 0; i < t.size(); i++) if (r.push(t[i])) return (int)i + 1; return 0; };
+    std::vector<int> part, fresh; for (int i = 0; i < 300; i++) part.push_back(i * 7919 % 1009); for (int i = 0; i < 20000; i++) fresh.push_back(int(uint32_t(i) * 2654435761u >> 18));
+    check(!when(fresh) && !when(times({}, part, 600)) && !when(times(fresh, part, 700)), "thoughts that go on, or say a thing twice, are not cut short");
+    for (int p : {1, 8, 50, 300}) { const int n = when(times({5, 6}, std::vector<int>(part.begin(), part.begin() + p), 5000)); check(n >= 240 && n < 3 * p + 300, ("thoughts that go round after " + std::to_string(p) + " tokens are noticed").c_str()); }
+    std::vector<int> mixed; uint32_t x = 1; for (int i = 0; i < 600; i++) { x = x * 1103515245 + 12345; const int s = x >> 16 & 7; for (int j = 0; j < 11; j++) mixed.push_back(s * 20 + j); }
+    check(when(mixed) > 250 && when(mixed) < 3000, "and those that say the same few sentences in any order");
     Answer a(Secret{}, "1-1", 4, true, Json::object()); std::string think, text; std::vector<Heard> all(24); std::vector<std::thread> threads; std::atomic<bool> written{false};
     a.tell(Json::object({{"type", "waiting"}, {"before", 1}}));
     for (size_t i = 0; i < all.size(); i++) threads.emplace_back([&, i] {

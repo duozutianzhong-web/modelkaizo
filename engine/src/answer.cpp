@@ -12,6 +12,15 @@ int repeated(const std::vector<int>& t) {
     return 0;
 }
 
+bool Rounds::push(int token) {
+    if (round_) return true;
+    last_.push_back(token); if (last_.size() < 6) return false;
+    if (last_.size() > 6) last_.erase(last_.begin());
+    uint64_t h = 1469598103934665603ull; for (int x : last_) h = (h ^ (uint64_t)(uint32_t)x) * 1099511628211ull, h ^= h >> 29;
+    old_.push_back(seen_[h]++ >= 2); olds_ += old_.back(); if ((int)old_.size() > kRound) olds_ -= old_.front(), old_.pop_front();
+    return round_ = olds_ >= kRound * 15 / 16;
+}
+
 Answer::Answer(const Owner& who, std::string i, int question, bool a, Json o) : owner(who), id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
 
 void Answer::begin() { { std::lock_guard<std::mutex> l(m_); since_ = now_s(); } tell(Json::object({{"type", "begins"}})); }

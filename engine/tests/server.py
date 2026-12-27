@@ -14,7 +14,7 @@ def idle(s, within=10):  # how long until nothing is being written any more
         time.sleep(0.02)
     return time.time() - t
 def thinking(s, id=''):  # begins an answer that does not end; returns once it is under way
-    e = s.events(id, 'x', effort='high', max_tokens=1e6); head = next(e); assert head['type'] == 'chat', head
+    e = s.events(id, 'x', effort='high', max_tokens=1e6, max_thoughts=1e6); head = next(e); assert head['type'] == 'chat', head
     thought = ''
     while not thought.startswith('tick tick'): thought += next(x['delta'] for x in e if x['type'] == 'think')
     return head['id'], e
@@ -59,6 +59,7 @@ def control(pack, d):
     with Server(program, pack, d) as s:
         odd = '漢字 😀 "q" \\ \t<b>&amp;</b>\n<|im_end|>\x01 ' + 'あ' * 50; a = s.say(text=odd); c = s.get('/api/chats/' + a.id); m = c['messages']
         check(a.text == ANSWER and not a.done['stopped'] and m[0]['text'] == odd and m[1]['text'] == ANSWER and 'stopped' not in m[1], 'question and answer are kept as they were', c); check(c['title'] and re.sub(r'[\x00-\x1f]', ' ', odd).startswith(c['title']), 'the title', c['title'])
+        t = s.say(text='x', effort='high', max_tokens=600); check(240 <= t.done['thoughts'] < 300 and t.done['hurried'], 'thoughts that only go round are ended, and the reply begins', t.done)
         t = s.say(text='x', effort='low', max_tokens=7); check(t.thought == 'tick ' * 7 and t.text == '' and t.done['stopped'] and t.done['tokens'] == 7, 'ends at the number of tokens allowed', t.events[-1])
         id, e = thinking(s); r = s.get('/api/status'); check(r['busy'] and r['answering'] == id and s.get('/api/chats/' + id)['live'], 'says that it is busy', r); check(s.ask('POST', '/api/send', {'chat': id, 'text': 'x'})[0] == 400, 'one answer at a time in a conversation')
         w = s.events(text='x'); other = next(w)['id']; got = next(w); check(got['type'] == 'waiting' and got['before'] == 1 and s.get('/api/status')['waiting'] == [other], 'another one waits', got)
@@ -76,7 +77,7 @@ def control(pack, d):
 def renewed(pack, d):  # a deleted conversation is still being answered when a new one of the same name begins
     with Server(program, pack, d) as s:
         def send(method, path, body=b''): c = socket.create_connection(('127.0.0.1', s.port)); c.sendall(f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nX-Secret: {s.me}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body); return c
-        ask = lambda id, text: send('POST', '/api/send', json.dumps({'chat': id, 'new': True, 'text': text, 'options': {'effort': 'high', 'max_tokens': 1e6}}).encode())
+        ask = lambda id, text: send('POST', '/api/send', json.dumps({'chat': id, 'new': True, 'text': text, 'options': {'effort': 'high', 'max_tokens': 1e6, 'max_thoughts': 1e6}}).encode())
         def until(f):
             t = time.time()
             while not f(s.get('/api/status')):
