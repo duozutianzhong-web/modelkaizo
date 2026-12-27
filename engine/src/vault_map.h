@@ -12,11 +12,11 @@ namespace mk {
 class Notes; class Vault_edit; struct Change;
 
 inline const std::string kMapName = "の目次";  // what the title of each overview ends with, wherever it lies: so they are found
-struct Listed { std::string path, link, group; bool sure = true; };  // link: as Vault_edit::link_to() writes it. group: the folder it is shown under, "": none. sure: false if nobody can tell now whether it belongs here; it stays if it is there
+struct Mapped { std::string path, link, group; bool sure = true; };  // link: as Vault_edit::link_to() writes it. group: the folder it is shown under, "": none. sure: false if nobody can tell now whether it belongs here; it stays if it is there
 
 std::string theme_of(const std::string& text);  // of the overview in a note: a folder, or a tag with # before it; "" if there is none, or its marks are not whole
 // The text of a note with its overview renewed, or with one at the end. The same notes give the same text again. Throws if the marks are not whole.
-std::string with_map(const std::string& was, const std::string& theme, const std::vector<Listed>& notes);
+std::string with_map(const std::string& was, const std::string& theme, const std::vector<Mapped>& notes);
 // Whether nothing but an overview is different, and nothing that the person wrote is missing in it.
 bool only_map(const std::string& was, const std::string& now);
 
