@@ -1,0 +1,21 @@
+#version 450
+// From the counts: the next bits of the score of the last block that is chosen, and how many are still to be chosen among those that share its bits so far.
+// With fewer blocks than can be chosen both stay 0: every score is above that.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+shared uint bin[BINS], sum[64];
+
+void main() {
+    if (stopped()) return;
+    const uint I = gl_LocalInvocationIndex, at = CHOICE + gl_WorkGroupID.x * CHOICES; uint s = 0;
+    for (uint i = I * 32; i < I * 32 + 32; i++) { bin[i] = b[at + i]; s += bin[i]; b[at + i] = 0; }
+    sum[I] = s; barrier(); if (I != 0) return;
+    uint need = MODE == 0 ? TOP : b[at + LIMIT + 1], limit = 0;
+    if (need != 0) {
+        int i = 63; for (; i >= 0; i--) { if (sum[i] >= need) break; need -= sum[i]; }
+        if (i < 0) need = 0;
+        else { uint k = uint(i) * 32 + 31; for (; bin[k] < need; k--) need -= bin[k]; limit = (MODE == 0 ? 0 : b[at + LIMIT] << 10) | k; }
+    }
+    b[at + LIMIT] = limit; b[at + LIMIT + 1] = need;
+}

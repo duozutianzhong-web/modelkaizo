@@ -1,0 +1,64 @@
+// Conversations that are computed now on the graphics card and now by the processor with only the matrices there, against the same without a
+// card: every logit bit for bit. In random order: passes on the card, long texts and pictures read here, tokens taken back, two other
+// conversations, new ones, and saved ones that go on with the other program. Between a pass and accept(), and after it: guesses of the look-ahead
+// layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB]]], with MK_ISA=card; MB: of the card. Without a
+// model or a driver there is nothing to test (77).
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <random>
+
+#include "qwen4.h"
+using namespace mk;
+namespace fs = std::filesystem;
+
+int main(int argc, char** argv) {
+    std::string why; if (argc < 2 || !Gpu::open(0, 0, why)) return 77;
+    const fs::path dir = fs::temp_directory_path() / ("mk_gpu_reading_" + std::to_string(std::random_device{}())); fs::create_directories(dir); struct Away { fs::path p; ~Away() { std::error_code e; fs::remove_all(p, e); } } away{dir};
+    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 1024; o.threads = 2; auto pc = open_model(o); o.card = 0; if (argc > 4) o.card_memory = uint64_t(std::atoi(argv[4])) * 1000000; auto both = open_model(o);
+    auto* q = dynamic_cast<Qwen4*>(both.get()); if (!q || !q->card_layers()) { std::printf("no whole layers on the card\n"); return 1; }
+    const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {}, between[5] = {}, dropped = 0;
+    struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet
+    auto fresh = [&] { Talk t; t.a = utf8(dir / std::to_string(files++)); t.b = utf8(dir / std::to_string(files++)); t.pc = pc->new_state(t.a, Vault()); t.both = both->new_state(t.b, Vault()); return t; };
+    {
+        std::mt19937 r(seed); Talk talk[3] = {fresh(), fresh(), fresh()}; std::string said;
+        const auto meanwhile = [&](Talk& t) {  // none of it may change what the conversations say
+            const int what = int(r() % 5); between[what]++; const auto token = [&] { return 7 + int(r() % 200); };
+            if (what < 2) { Talk& g = what ? t : talk[&t == talk]; if (g.open || !g.both->len()) return; Guess to; int x = token(); said += what ? " guess" : " other-guess"; for (int i = 0, n = 1 + int(r() % 9); i < n && both->guess(*g.both, i, x, to); i++) x = to.top[0].second; }
+            if (what == 2) {
+                said += " brief"; Model::Brief a(*pc), b(*both); std::vector<int> ids(1 + r() % 16); for (int& v : ids) v = token();
+                for (int k = 0; k < 2; k++) { pc->forward(*a, ids.data(), int(ids.size()), x.data(), 1); both->forward(*b, ids.data(), int(ids.size()), y.data(), 1); if (std::memcmp(x.data(), y.data(), size_t(V) * 4)) { std::printf("OTHER logits on the side after:%s\n", said.c_str()); bad++; } }
+            }
+            if (what == 3) {
+                said += " broken"; auto s = both->new_state(); std::vector<int> ids(40, token()); both->on_layer = [&](double done) { if (done > 0.3) both->halt = true; };
+                try { both->forward(*s, ids.data(), int(ids.size()), y.data(), 1); std::printf("a pass was not broken off\n"); bad++; } catch (const std::exception&) {}
+                both->halt = false; both->on_layer = nullptr;
+            }
+            if (what == 4) try { said += " aside"; Gpu& g = *both->card; const size_t n = 1 << 20; Gpu::Aside a(g, n, n, n, {n}); std::memset(g.there(), 0x5a, n); g.begin(); g.up(0, n); g.then(); g.down(0, n); g.run(); } catch (const GpuError&) {}  // no room for that
+        };
+        for (int i = 0; i < steps && !bad; i++) {
+            const int who = r() % 4 ? 0 : 1 + int(r() % 2); Talk& t = talk[who]; const int what = i ? int(r() % 8) : 0; did[what]++; int n = 1 + int(r() % 16), back = 0; const bool here = what == 3 || what == 4; std::vector<float> seen;
+            if (t.pc->len() > 5000 || what == 7) { t = fresh(); said += " new"; }
+            if (here) n = 256;
+            if (what == 2) n = 17 + int(r() % 60);
+            if (what == 5) { pc->accept(*t.pc, int(t.pc->fresh.size())); both->accept(*t.both, int(t.both->fresh.size())); t.open = 0; const int64_t at = t.pc->len(); n = 24; seen.resize(size_t(16) * D); for (float& v : seen) v = float(int(r() % 2001) - 1000) / 1000; for (State* s : {t.pc.get(), t.both.get()}) s->pictures.push_back({at + 2, 4, 4, seen.data()}); }
+            if (what == 6 && t.pc->len() && t.pc->pictures.empty()) {  // each goes on with what the other one has saved
+                pc->save(*t.pc, t.a + ".state", Vault()); both->save(*t.both, t.b + ".state", Vault()); t.pc.reset(); t.both.reset(); std::swap(t.a, t.b); said += " saved";
+                t.pc = pc->new_state(t.a, Vault()); pc->load(*t.pc, t.a + ".state", Vault()); t.both = both->new_state(t.b, Vault()); both->load(*t.both, t.b + ".state", Vault());
+            }
+            if (what < 2 && n > 1) back = int(r() % std::min(n, 8));
+            std::vector<int> ids(n); for (int& v : ids) v = 7 + int(r() % 200);
+            q->reading = {}; if (here) q->reading.way[0] = {1e9, Reading::kLong}, q->reading.way[1] = {1, Reading::kLong};
+            const int k = std::min(n, 256); for (int a = 0, m; a < n; a += m) { m = here || !t.pc->pictures.empty() ? n : (n - a) % 16 ? (n - a) % 16 : 16; pc->forward(*t.pc, &ids[size_t(a)], m, &x[size_t(std::max(0, a - n + k)) * V], std::clamp(a + m - n + k, 0, m)); }  // old blocks go by what each pass needs
+            both->forward(*t.both, ids.data(), n, y.data(), k); said += (who ? " " + std::to_string(who) + ":" : " ") + std::string(here ? "here " : what == 5 ? "picture " : "") + std::to_string(n);
+            dropped += t.both->mem_len < t.both->len();
+            t.open = n; if (r() % 2) meanwhile(t);
+            if (back) { pc->accept(*t.pc, n - back); both->accept(*t.both, n - back); said += "-" + std::to_string(back); }
+            if (back) t.open = 0;
+            else if (r() % 2) { pc->accept(*t.pc, int(t.pc->fresh.size())); both->accept(*t.both, int(t.both->fresh.size())); t.open = 0; }
+            if (r() % 2) meanwhile(t);
+            if (std::memcmp(x.data(), y.data(), size_t(k) * V * 4)) { std::printf("OTHER logits after:%s\n", said.c_str()); bad++; }
+        }
+    }
+    std::printf("seed %d: %d passes, %d on the card, %d longer, %d read here, %d with a picture, %d saved, %d new; between: %d guesses, %d on the side, %d broken off, %d at work beside; %d with blocks dropped: %s\n", seed, steps, did[0] + did[1], did[2], did[3] + did[4], did[5], did[6], did[7], between[0] + between[1], between[2], between[3], between[4], dropped, bad ? "FAILED" : "same bits"); return bad != 0;
+}

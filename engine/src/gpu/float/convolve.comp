@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "float.glsl"
+#include "lanes.glsl"
+// conv4_silu(), then l2_norm() for queries and keys: four vectors of a token in a work group.
+layout(constant_id = 1) const uint RING = 32;
+layout(push_constant) uniform Push { uint x, step, key_heads, heads, history, weights, had, q, k, v; float shrink; } p;  // had: tokens before these, modulo RING
+shared float v[4 * DIM];
+
+void main() {
+    if (stopped()) return;
+    const uint me = gl_LocalInvocationIndex, h = gl_GlobalInvocationID.x / 16, t = gl_GlobalInvocationID.y, all = 2 * p.key_heads + p.heads, width = all * DIM; const bool there = h < all;
+    precise float sum = 0.0f;
+    if (there) for (uint i = me & 15u; i < DIM; i += 16) {
+        const uint c = h * DIM + i; float a = 0.0f;
+        for (uint k = 0; k < 4; k++) {
+            const float x = t + k >= 3 ? get(p.x + (t + k - 3) * p.step + c) : constant(p.history + (p.had + t + k + RING - 3) % RING * width + c), f = constant(p.weights + k * width + c);
+            a = k == 0 ? product_of(x, f) : mul_add(x, f, a);
+        }
+        const float f = vsilu(a); if (h >= 2 * p.key_heads) set(p.v + (t * p.heads + h - 2 * p.key_heads) * DIM + i, f); else { v[me / 16 * DIM + i] = f; sum = mul_add(f, f, sum); }
+    }
+    sum = joined(sum); if (h >= 2 * p.key_heads) return;
+    const bool key = h >= p.key_heads; const float scale = divide(key ? 1.0f : p.shrink, root(sum_of(sum, 1e-6f))); const uint to = key ? p.k + (t * p.key_heads + h - p.key_heads) * DIM : p.q + (t * p.key_heads + h) * DIM;
+    for (uint i = me & 15u; i < DIM; i += 16) set(to + i, product_of(v[me / 16 * DIM + i], scale));
+}

@@ -1,0 +1,13 @@
+#version 450
+// Changes of a layer's tables, as pairs of a place and a value: p.y of them at p.x, p.z more at the layer's own. With MODE 1 also the raw index keys of new tokens, at p.stage.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    if (stopped()) return;
+    const uint i = gl_GlobalInvocationID.x, own = OWN + p.layer * 64;
+    if (i < p.y) w[p.at + b[p.x + 2 * i]] = b[p.x + 2 * i + 1];
+    if (i < p.z) w[p.at + b[own + 2 * i]] = b[own + 2 * i + 1];
+    if (MODE == 1 && i < p.n * 128) w[p.at + RAWS + (p.P + i / 128) % RAW * 128 + i % 128] = b[p.stage + i];
+}

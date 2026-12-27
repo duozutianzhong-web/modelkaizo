@@ -135,6 +135,39 @@ jobs:
       - uses: actions/upload-artifact@v4  # never published: a new version that does not start, for `update`
         if: runner.os == 'Windows'
         with: { name: trial, path: build/modelkaizo_trial.exe }
+  card:  # Whole passes on a graphics card that is a program, against the processor bit by bit: Mesa's on Linux, on Windows the one that comes with Chrome and Edge. No machine here has a real one.
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, windows-2022] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: *env
+    steps:
+      - *source
+      - *version
+      - *python
+      - *compiled
+      - *linux
+      - *windows
+      - *modules
+      - name: a driver (Linux)
+        if: runner.os == 'Linux'
+        run: engine/tests/again.sh sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
+      - name: a driver (Windows)  # the registry, as Vulkan does not look at the environment of an administrator
+        if: runner.os == 'Windows'
+        run: |
+          $driver = Get-ChildItem "$env:ProgramFiles\Google\Chrome\Application\*\vk_swiftshader_icd.json", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\vk_swiftshader_icd.json" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$driver) { throw 'no browser with a driver' }; $driver.FullName
+          if (!(Test-Path $env:SystemRoot\System32\vulkan-1.dll)) { Copy-Item (Join-Path $driver.DirectoryName vulkan-1.dll) $env:SystemRoot\System32 }
+          New-Item -Force HKLM:\SOFTWARE\Khronos\Vulkan\Drivers | Out-Null
+          New-ItemProperty -Force HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name $driver.FullName -Value 0 -PropertyType DWord | Out-Null
+      - name: build and test
+        shell: bash
+        run: |
+          unset LDFLAGS  # the program that is given away for Linux is static, and such a one falls when it loads Mesa's driver
+          engine/tests/all.sh build build; cmake --build build; program=build/modelkaizo; if [ "$RUNNER_OS" = Windows ]; then program+=.exe; fi; $program gpu
+          ctest --test-dir build -R '^gpu' --output-on-failure | tee parts.txt; if grep 'gpu .*Skipped' parts.txt; then echo 'no card was found'; exit 1; fi
+          python engine/tests/tiny/on_card.py $program
   same:  # what is given away is, byte by byte, what the tests ran
     needs: [build, program]
     runs-on: ubuntu-24.04

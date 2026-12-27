@@ -1,9 +1,8 @@
 // Qwen4 text model: 30 gated delta-net layers, 10 block-sparse attention layers, four residual streams, 256-expert MoE,
 // a hashed n-gram table, and a look-ahead layer that guesses tokens.
 #pragma once
-#include <algorithm>
-
 #include "block_memory.h"
+#include "reading.h"
 
 namespace mk {
 
@@ -29,23 +28,19 @@ struct Ahead {
 };
 
 // Everything the model remembers about one conversation.
-// Memory of the graphics card that belongs to one conversation.
-struct CardRoom {
-    CardRoom(std::shared_ptr<Gpu> g, uint64_t bytes) : card(std::move(g)), id(card->room(bytes)) {}
-    ~CardRoom() { card->leave(id); }
-    CardRoom(const CardRoom&) = delete;
-    std::shared_ptr<Gpu> card; const int id;
-};
-
 struct Qwen4State : BlockState {
     struct Linear {
         Buffer S; int64_t base = 0;                    // S: before token group `base`, which no step back can undo
         Buffer k, delta; std::vector<float> decay;     // the updates of the latest two groups: [head][group & 1][token]
         Buffer conv; int held = 0;                     // recent inputs of the short convolution
     };
-    std::vector<Linear> lin; std::unique_ptr<CardRoom> on_card;  // on_card: all but `base` of the layers that are there
+    std::vector<Linear> lin;
     Buffer ple; int ple_held = 0;  // recent inputs of the n-gram convolution
     std::unique_ptr<Ahead> ahead;
+    bool lost = false;  // it was on the graphics card when a pass there broke off: what is here is older than its tokens
+    int early = 0;  // so many of `fresh` are accepted already, as the card takes few at a time: none of them can be rejected
+    bool again = false;  // the rest of `fresh` was taken back: see Qwen4::step_aside()
+    std::shared_ptr<char> alive = std::make_shared<char>();  // gone with the state: see Qwen4::OnCard
 };
 
 class Qwen4 : public BlockModel {
@@ -59,8 +54,12 @@ public:
     void load(State& s, const std::string& file, const Vault& v) override;
     bool can_guess() const override { return ahead_; }
     int sees() const override { return c.dim; }
+    uint64_t card_work() const override;
+    int card_layers() const override { return card_pass_ ? c.layers : 0; }
     bool guess(State& s, int i, int token, Guess& g) override;
+    void stretch(State& s, int64_t len, uint64_t seed) override { if (!s.fresh.empty()) accept(s, (int)s.fresh.size()); leave(s); BlockModel::stretch(s, len, seed); }
     Config c;
+    Reading reading;
 
 private:
     void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
@@ -70,38 +69,16 @@ private:
         QMat qkvz, ba, out; const float *a, *dt, *norm, *conv;  // linear
         QMat q, k, v, o, ixq, ixk; const float *qn, *kn, *ixqn, *ixkn;            // attention
         MoeLayer moe;
-        struct { uint32_t attn_mix, ffn_mix, sgate, conv, a, dt, norm; } at;  // the vectors on the graphics card
     };
     enum { S_RES = S_BLOCK_FIRST, S_XN, S_LO, S_GATE, S_CUR, S_INJ, S_Y, S_QKVZ, S_BA, S_QKV, S_K, S_QH, S_V, S_DELTA, S_OUT, S_LIN, S_ATTN_Q, S_ATTN_QH, S_ATTN_K, S_ATTN_V, S_IXQ, S_IXK,
-           S_PLE, S_PK, S_PV, S_PQ, S_PG, S_PN, S_X, S_BINJ, S_AIN, S_ARES, S_QLO, S_SCORES, S_FIRST_GATES };
+           S_PLE, S_PK, S_PV, S_PQ, S_PG, S_PN, S_X, S_BINJ, S_AIN, S_ARES, S_QLO };
     struct Sum { const float *y, *inject; };  // a layer's result and how much of it each stream takes up
     void take_up(float* res, const Sum& add, int i) const { if (add.y) K.add_scaled(res + size_t(i) * c.dim, add.y + size_t(i / c.streams) * c.dim, add.inject[i], c.dim); }  // i: token * streams + stream
     void add_streams(float* res, const Sum& add, int n);
     void mix(const Mix& m, float* res, int n, float* cur, float* inject, std::vector<float>* usual = nullptr, const Sum& add = {}, const std::function<void()>& own = [] {});
     void mix_guess(int layer, float* res, int n, float* cur, const Sum& add);
-    // Layers on the graphics card: see qwen4_card.cpp. Parts: where the inputs of the experts, the streams, how much of its result each
-    // takes up, what the router says and the shared expert's part go to.
-    struct Parts { float *x, *res, *inject, *scores, *y; };
-    struct Whole { float* res; const Sum* add; float* gates; const Parts* to; };
-    struct OnCard; friend struct OnCard;
-    static constexpr int kCardChunk = 64, kWidest = 2048;  // kWidest: 64 invocations with 32 numbers each
-    bool card_layer(int il) const;
-    uint64_t card_bytes() const override;
-    int card_layers() const override { return (int)std::count(steps_.begin(), steps_.end(), 1); }
-    void prepare_card() override;
-    void fill_card_vectors();
-    void linear_on_card(Qwen4State& st, int il, int64_t P, float* res, int n, const Sum& add, float* gates, const Parts& to);
-    void attention_on_card(int il, float* res, int n, const Sum& add, float* inject, const std::vector<std::pair<const QMat*, float*>>& to);
-    void attended_on_card(int il, float* res, int n, const float* looked, const float* inject, float* gates, const Parts& to);
-    void head_on_card(const float* res, int n, float* logits);
-    void fetch_linear(Qwen4State& st, int il, Qwen4State::Linear& to);
-    void send_linear(Qwen4State& st, int il, const Qwen4State::Linear& from);
-    std::unique_ptr<CardRoom> card_room() const;
-    std::vector<char> steps_; std::vector<int> lin_on_card_; std::vector<float> card_vecs_; int card_linear_ = 0; uint32_t card_head_ = 0; bool given_ = false;  // steps_: by layer, whether it is there; lin_on_card_: its place in the state; given_: remember() finds its products made
-    void follow(int layer, const float* g) { auto& u = gates_[layer]; const int W = c.dim * c.streams; if (u.empty()) u.assign(g, g + W); else for (int i = 0; i < W; i++) u[i] += 0.1f * (g[i] - u[i]); }
-
     void linear(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
-    void attention(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y, const Whole* card = nullptr);
+    void attention(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
     template <class Each, class... More> void remember(Qwen4State& s, int il, int64_t P, const float* x, int n, const int8_t** at, std::vector<int8_t*>& fresh, int extra, const Each& each, const More&... more);
     void remember(Qwen4State& s, int il, int64_t P, const float* x, int n, const int8_t** at, std::vector<int8_t*>& fresh);
     Look looker(const float* qh, float* o) const;
@@ -116,6 +93,7 @@ private:
     void ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float* all, int n);
     void ngram_rows(const Qwen4State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;
     void ngram_start(const Qwen4State& s, const int* tokens, int n);
+    const float* ngram_embed(const Qwen4State& s, const int* tokens, int at, int n);  // [n][ple_dim]
     void ple(Qwen4State& s, const int* tokens, int at, int n, float* res);
     void settle(Qwen4State::Linear& l, int drop) const;
     void fold(Qwen4State::Linear& l, int h, int64_t len) const;  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
@@ -127,6 +105,20 @@ private:
     void locate(const Qwen4State& s);
     void rope(int64_t count, float* cs, float* sn) const;
     void turn(int64_t pos, float* cs, float* sn) const;
+
+    // Whole passes on the graphics card: qwen4_card.cpp
+    void pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there);  // there: on the card, at most kUndo tokens
+    struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> card_pass_;  // null: there is no card, or too little room on it
+    void settle_on_card();
+    bool holds(const State& s) const;
+    void step_aside(Qwen4State& s);  // the same with tokens that can still be rejected: they are taken back, and accept() computes those that stay again
+    void lose(Qwen4State& s, const char* why);  // why: null unless it is the card that failed
+    static void whole(const Qwen4State& s) { if (s.lost) throw std::runtime_error("the conversation was lost with a pass on the graphics card"); }
+    void leave(State& s);  // what the card has of this conversation comes back; all of its tokens are accepted
+    std::function<void(int layer, int slot, uint8_t* to)> blocks(Qwen4State& s);
+    void forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits);
+    void take_blocks(Qwen4State& s, int n);
+    bool guess_on_card(Qwen4State& s, int i, int token, Guess& g);
 
     MoeRule rule_;
     std::vector<Layer> L_; std::vector<std::vector<float>> gates_;  // gates_: by layer, those of the mix before the experts lately

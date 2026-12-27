@@ -145,7 +145,8 @@ void SearchNeed::learn(const std::string& file) {
     for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += (own ? 3 : facts ? 1.5 : 1) * (x <= c); for (double x : no) bad += (facts || own ? 1 : 3) * (x > c); bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
     double middle = 0; for (double x : all) middle += x / double(all.size()); limit_ = at; clear_ = std::max(0.0, middle - at); known_ = true; able_ = best < 3;
     if (std::getenv("MK_DEBUG_SEARCH")) { std::fprintf(stderr, "weights"); for (double x : weight_) std::fprintf(stderr, " %.3f", x); std::fprintf(stderr, ", limit %.2f, cost of mistakes %.1f\n", limit_, best); }
-    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); { std::ofstream f(fs_path(file + ".tmp")); f << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"clear", clear_}, {"able", able_}}).dump(); if (!f.flush()) return; } replace_file(file + ".tmp", file);
+    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); const std::string s = Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"clear", clear_}, {"able", able_}}).dump();
+    try { { File f; f.create(file + ".tmp"); f.write_at(s.data(), s.size(), 0); } replace_file(file + ".tmp", file); } catch (const std::exception& e) { std::error_code ec; std::filesystem::remove(fs_path(file + ".tmp"), ec); std::fprintf(stderr, "%s\n", e.what()); }  // then it is learned again at the next start
 }
 
 }  // namespace mk

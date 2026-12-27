@@ -1,0 +1,35 @@
+#version 450
+// Softmax over the experts and the choice of the best, as Model::moe makes it. One work group for a token.
+#extension GL_GOOGLE_include_directive : require
+layout(constant_id = 0) const uint EXPERTS = 256;
+layout(constant_id = 1) const uint TOP = 8;
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint x, step_in, picks; } p;
+#include "float.glsl"
+shared float q[EXPERTS]; shared float part[64]; shared float all; shared uint id[TOP];
+
+void main() {
+    if (stopped()) return;
+    const uint t = gl_WorkGroupID.x, l = gl_LocalInvocationIndex;
+    float top = uintBitsToFloat(0xff7fffffu); for (uint i = l; i < EXPERTS; i += 64) { q[i] = get(p.x + t * p.step_in + i); top = max(top, q[i]); }
+    part[l] = top; barrier();
+    if (l == 0) { for (uint i = 1; i < 64; i++) top = max(top, part[i]); all = top; }
+    barrier();
+    for (uint i = l; i < EXPERTS; i += 64) q[i] = vexp(sum_of(q[i], -all));
+    barrier();
+    if (l < 8) { float a = 0; for (uint i = l; i < EXPERTS / 8 * 8; i += 8) a = sum_of(a, q[i]); part[l] = a; }
+    barrier();
+    if (l == 0) { float s = 0; for (uint i = 0; i < 8; i++) s = sum_of(s, part[i]); for (uint i = EXPERTS / 8 * 8; i < EXPERTS; i++) s = sum_of(s, q[i]); all = divide(1.0, s); }
+    barrier();
+    for (uint i = l; i < EXPERTS; i += 64) q[i] = product_of(q[i], all);
+    barrier();
+    for (uint i = l; i < EXPERTS; i += 64) {  // its place: how many are better, or as good with a smaller number
+        const float x = q[i]; uint before = 0; for (uint j = 0; j < EXPERTS; j++) before += q[j] > x || (q[j] == x && j < i) ? 1 : 0;
+        if (before < TOP) id[before] = i;
+    }
+    barrier();
+    if (l == 0) { float s = 0; for (uint i = 0; i < TOP; i++) s = sum_of(s, q[id[i]]); all = s; }
+    barrier();
+    const uint to = p.picks + t * 2 * TOP; for (uint i = l; i < TOP; i += 64) { b[to + i] = id[i]; set(to + TOP + i, divide(q[id[i]], all)); }
+}

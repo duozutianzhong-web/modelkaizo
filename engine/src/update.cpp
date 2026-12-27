@@ -62,7 +62,7 @@ fs::path folder() { return fs_path(program_file()).parent_path() / "updates"; }
 std::string named(const char* what) { return utf8(folder() / fs_path(what + utf8(fs_path(program_file()).filename()))); }
 void drop(const std::string& path) { std::error_code ec; fs::remove(fs_path(path), ec); }
 std::string read(const std::string& path) { File f; f.open(path); std::string r(f.size(), 0); f.read_at(r.data(), r.size(), 0); return r; }
-void write(const std::string& path, const std::string& text) { File f; f.create(path); f.write_at(text.data(), text.size(), 0); f.sync(); }
+void write(const std::string& path, const std::string& text) { try { File f; f.create(path); f.write_at(text.data(), text.size(), 0); f.sync(); } catch (...) { drop(path); throw; } }
 
 #ifdef _WIN32
 void mark_like(const std::string& old, const std::string& next) {  // if Windows has been told that a file came from the internet, that holds for the new one as well
@@ -74,7 +74,7 @@ void load() {
     for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line == "auto=on") s.by_itself = true; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
 }
 void save() {  // m is held
-    const std::string to = utf8(folder() / "settings"); try { write(to + ".new", std::string("check=") + (s.check ? "on" : "off") + "\nauto=" + (s.by_itself ? "on" : "off") + "\nlast=" + s.last + "\n"); replace_file(to + ".new", to); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    const std::string to = utf8(folder() / "settings"); try { write(to + ".new", std::string("check=") + (s.check ? "on" : "off") + "\nauto=" + (s.by_itself ? "on" : "off") + "\nlast=" + s.last + "\n"); replace_file(to + ".new", to); } catch (const std::exception& e) { drop(to + ".new"); std::fprintf(stderr, "%s\n", e.what()); }
 }
 
 // Sends nothing but the question itself. curl's exit code, or -1: there is no curl.
@@ -260,7 +260,7 @@ static void mend_start() try {
     const std::string file = utf8(fs_path(program_file()).parent_path() / "start.bat"), next = utf8(folder() / "part-start.bat"); if (!fs::exists(fs_path(file))) return;
     const std::string is = read(file); Sha256 h; h.add(is.data(), is.size()); const Hash sum = h.done(); if (hex(sum.data(), sum.size()) != "c6356a94f1af1661ad72ebb950226e860a7f224efd0f4e34840052630426b533") return;
     write(next, std::string((const char*)kStartBat.text, kStartBat.size)); mark_like(file, next); replace_file(next, file);
-} catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+} catch (const std::exception& e) { drop(utf8(folder() / "part-start.bat")); std::fprintf(stderr, "%s\n", e.what()); }
 #else
 static void mend_start() {}
 #endif

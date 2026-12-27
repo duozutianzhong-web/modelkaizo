@@ -1,0 +1,17 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Rows of n numbers become e to them, divided by their sum; a work group for each row.
+#include "room.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Pass { uint x, n; } p;
+shared float part[64];
+
+void main() {
+    const uint me = gl_LocalInvocationID.x, x = (p.x + gl_WorkGroupID.x * p.n) / 4, n = p.n / 4;
+    vec4 m = vec4(-1e30), s = vec4(0); for (uint i = me; i < n; i += 64) m = max(m, f[x + i]);
+    part[me] = max(max(m.x, m.y), max(m.z, m.w)); barrier();
+    float top = part[0]; for (uint i = 1; i < 64; i++) top = max(top, part[i]);
+    barrier(); for (uint i = me; i < n; i += 64) { const vec4 v = f[x + i] - top, e = vec4(vexp(v.x), vexp(v.y), vexp(v.z), vexp(v.w)); f[x + i] = e; s += e; }
+    part[me] = dot(s, vec4(1)); barrier(); float all = 0; for (uint i = 0; i < 64; i++) all += part[i];
+    for (uint i = me; i < n; i += 64) f[x + i] /= all;
+}

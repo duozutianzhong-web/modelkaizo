@@ -105,7 +105,7 @@ int main(int argc, char** argv) try {
         Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel([] { std::error_code ec; return std::filesystem::exists(fs_path(Door::profile()) / "relay", ec) ? std::optional(relay_key()) : std::nullopt; });
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::string sight = a.s("vision"), blind; const std::string at_model = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; const bool beside = sight.empty() && std::filesystem::exists(fs_path(at_model)); if (beside) sight = at_model;  // the encoder for pictures may lie next to the model. If it cannot be used, the chat starts without
-        if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
+        if (!sight.empty()) { o.besides = uint64_t(32) << 20; o.card_besides = uint64_t(352) << 20; }  // a picture and what the model gets to see of it; the encoder itself works where experts lie. On the card: enough for pictures of 2 megapixels
         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); std::unique_ptr<Model> mp; card_opens(o);
         if (o.card != kNoCard && guided && !limits::card_given()) try { mp = open_model(o); } catch (const std::exception& e) { limits::without_card(e.what()); o.card = kNoCard; o.card_memory = 0; }
         if (!mp) try { mp = open_model(o); } catch (const std::exception&) { if (!beside) throw; o.besides = 0; mp = open_model(o); blind = "メモリの上限が小さいため、画像を見られません。「設定」の「使う量の上限」で増やしてください。"; }
@@ -139,7 +139,7 @@ int main(int argc, char** argv) try {
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
-        if (m.card) std::printf("on %s: %.1f MB, %d whole layers\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_layers());
+        if (m.card) std::printf("on %s: %.1f MB, %d whole layers, places for %d experts\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_layers(), m.card_experts);
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
@@ -166,6 +166,12 @@ int main(int argc, char** argv) try {
         const int n = std::min((int)ids.size(), (int)a.f("n", 301));
         auto s = m.new_state(dir + "/a", Vault()); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state", Vault()); const auto want = greedy(*s, 12);
         { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }
+        if (m.sees()) {
+            const auto after = [&] { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::vector<float> all; for (int t : want) { m.forward(*r, &t, 1, lg.data(), 1); all.insert(all.end(), lg.begin(), lg.begin() + m.vocab); } return all; };
+            const auto before = after(); std::vector<float> seen(size_t(16) * m.sees()); for (size_t i = 0; i < seen.size(); i++) seen[i] = float(i * 7919 % 2001) / 1000 - 1;
+            { auto p = m.new_state(); p->pictures.push_back({2, 4, 4, seen.data()}); m.forward(*p, ids.data(), std::min(n, 24), lg.data(), 1); }
+            check("nor does another conversation's picture change that", after() == before);
+        }
         { auto r = m.new_state(); for (int i = 0; i < n; i += 37) m.forward(*r, &ids[i], std::min(37, n - i), lg.data(), 1); const double e = diff(); std::printf("  largest logit change with a different batch size: %.2g\n", e); check("batch size does not matter", e == 0 && greedy(*r, 12) == want); }
         { auto r = m.new_state(); m.forward(*r, ids.data(), n, lg.data(), 1); std::vector<int> out; int next = argmax(lg.data(), m.vocab);  // right and wrong guesses mixed, as a draft model would produce
           for (int round = 0; (int)out.size() < 12; round++) { int t[9] = {next}; const int good = round % 4; for (int j = 1; j < 9; j++) t[j] = j <= good && out.size() + j < want.size() ? want[out.size() + j] : 100 + 7 * j + round;
@@ -204,6 +210,19 @@ int main(int argc, char** argv) try {
             x = small->new_state(dir + "/x", Vault()); const int before = small->ws->guests(); run(*x, 0, part); const int some = small->ws->guests(); const auto got = far(*small, *x); const int after = small->ws->guests();
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
+        }
+        if (m.card) {  // which then breaks: no wrong state may be written, whether a conversation is in a pass there or not
+            const auto fails = [](auto f) { try { f(); return false; } catch (const std::exception&) { return true; } };
+            for (const bool idle : {false, true}) {
+                Options q = o; q.context = 1024; const auto w = open_model(q); auto r = w->new_state(); const std::string f = dir + "/broken.state"; std::error_code none; std::filesystem::remove(fs_path(f), none);
+                w->forward(*r, ids.data(), 40, lg.data(), 1); w->accept(*r, 40); w->card->lose(); const bool told = idle || fails([&] { w->forward(*r, &ids[40], 1, lg.data(), 1); });
+                const bool kept = fails([&] { w->save(*r, f, Vault()); }) && fails([&] { w->save(*r, f, Vault()); }) && !std::filesystem::exists(fs_path(f));
+                check(idle ? "a card that breaks between passes leaves no wrong state" : "nor one that breaks in a pass", w->card_layers() ? told && kept && !w->card_error().empty() : told);
+            }
+            Options q = o; q.context = 1024; const auto w = open_model(q); if (!w->card_layers()) {
+                auto r = w->new_state(); double last = 0; w->on_layer = [&](double done) { last = done; }; w->forward(*r, ids.data(), 1, lg.data(), 1); w->accept(*r, 1); w->on_layer = [&](double done) { if (done == last) w->card->lose(); };
+                check("nor does one end that breaks in its last layer", fails([&] { w->forward(*r, &ids[1], 1, lg.data(), 1); }) && r->fresh.empty());
+            }
         }
         { Options q = o; q.context = 1024; q.max_batch = 256; check_privacy(*open_model(q).release(), dir, ids, a.f("people", 0) != 0, check); }  // its threads stay until the end
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;

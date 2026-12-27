@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// to[z][row][column] = the sum over i of a[z][row][i] * w[z][column][i], plus a bias, plus what is there already. The weights and the bias lie in the arena, as
+// panels of 8 columns, [panel][i][8]. Each invocation makes 8 rows of 8 columns, so that all it reads is used eight times.
+#include "room.glsl"
+layout(std430, binding = 0) readonly buffer Pairs { uvec4 h[]; };
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const uint HALF = 0;  // 1: the weights are the upper halves of floats
+layout(constant_id = 1) const uint MORE = 0;  // 1: added to what is there
+layout(push_constant) uniform Pass { uint a, step_a, next_a, w, next_w, to, step_to, next_to, bias, depth, rows, columns; } p;  // next: from z to z; bias: 0 without
+
+void main() {
+    const uint z = gl_WorkGroupID.z, row = gl_GlobalInvocationID.x * 8, column = gl_GlobalInvocationID.y * 8; if (row >= p.rows || column >= p.columns) return;
+    uint at[8]; vec4 y[8], u[8]; for (uint r = 0; r < 8; r++) { at[r] = (p.a + z * p.next_a + min(row + r, p.rows - 1) * p.step_a) / 4; y[r] = vec4(0); u[r] = vec4(0); }
+    uint w = (p.w + z * p.next_w + column * p.depth / (HALF + 1)) / 4;
+    for (uint i = 0; i < p.depth; i += 4) {
+        vec4 x[8]; for (uint r = 0; r < 8; r++) x[r] = f[at[r] + i / 4];
+        for (uint k = 0; k < 4; k++) {
+            vec4 c, d;
+            if (HALF == 1) { const uvec4 v = h[w++]; c = uintBitsToFloat(uvec4(v.x << 16, v.x & 0xffff0000u, v.y << 16, v.y & 0xffff0000u)); d = uintBitsToFloat(uvec4(v.z << 16, v.z & 0xffff0000u, v.w << 16, v.w & 0xffff0000u)); }
+            else { c = e[w]; d = e[w + 1]; w += 2; }
+            for (uint r = 0; r < 8; r++) { y[r] += x[r][k] * c; u[r] += x[r][k] * d; }
+        }
+    }
+    for (uint r = 0; r < 8 && row + r < p.rows; r++) for (uint k = 0; k < 8 && column + k < p.columns; k++) {
+        const uint o = p.to + z * p.next_to + (row + r) * p.step_to + column + k; float v = k < 4 ? y[r][k] : u[r][k - 4];
+        if (p.bias != 0) v += g[p.bias + column + k]; if (MORE == 1) v += get(o); set(o, v);
+    }
+}

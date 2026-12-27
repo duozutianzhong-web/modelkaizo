@@ -1,0 +1,16 @@
+#version 450
+// How often each value of the highest 11 bits occurs in the scores, then (MODE 1, 2) of the next 10 in those that still can be the limit. Group: 4096 slots of one token.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+shared uint bin[BINS];
+
+void main() {
+    if (stopped()) return;
+    const uint I = gl_LocalInvocationIndex, t = gl_WorkGroupID.y, from = gl_WorkGroupID.x * 4096, to = CHOICE + t * CHOICES, down = 20 - MODE * 10, prefix = b[to + LIMIT];
+    for (uint i = I; i < BINS; i += 64) bin[i] = 0;
+    barrier();
+    for (uint i = from + I; i < min(from + 4096, p.high); i += 64) { const uint key = b[KEYS + t * SLOTS + i]; if (key != 0 && (MODE == 0 || key >> (down + 10) == prefix)) atomicAdd(bin[MODE == 0 ? key >> 20 : key >> down & 1023], 1); }
+    barrier();
+    for (uint i = I; i < BINS; i += 64) if (bin[i] != 0) atomicAdd(b[to + i], bin[i]);
+}
