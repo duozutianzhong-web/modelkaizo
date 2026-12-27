@@ -17,6 +17,8 @@ bool asks_anew(const std::string& question, const std::string& words);
 // Whether somebody's settings are to be written down, and not only a story about him. And the line over the story that comes after them:
 // "# 全員が出る場面", not "# 設定まとめ".
 bool gathers(const std::string& question);
+// Whether a turn in which stories are written asks for the text of one: "続きを書け", but not "その小説の作者は？" or "去年書いた小説は？".
+bool asks_for_text(const std::string& question);
 // Whether words for a search ask how somebody speaks.
 bool speaks(const std::string& words);
 bool heads_story(const std::string& line);

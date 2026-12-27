@@ -304,8 +304,9 @@ int main(int argc, char** argv) {
     { ChatWriter w(t); w.text("a\1x\1" "9\1a" + ChatWriter::place_of({"y", 2})); check("only a real picture is one", std::to_string(w.pictures.size()) + w.pictures.at(0).file + std::to_string(w.pictures[0].tokens), "1y2"); }
     // Words of other languages in a Japanese text: ka, a letter, a Chinese sign, a full stop.
     PackDir k; k.texts = d.texts; k.tokens = {"ãģĭ", "a", "è¿Ļ", "."}; k.token_types = {1, 1, 1, 1}; Tokenizer u; u.init(k);
-    auto out = [&](std::vector<double> share, bool latin, const std::unordered_set<int>& own = {}) {
-        std::vector<std::pair<float, int>> top; for (int i = 0; i < 4; i++) top.push_back({(float)std::log(share[i]), i}); std::vector<char> o; strangers(u, top, 4, Script::JAPANESE, o, latin, own); std::string r; for (char x : o) r += x ? 'x' : '.'; return r; };
+    auto out = [&](std::vector<double> share, bool latin, const std::unordered_set<int>& own = {}, bool prose = false) {
+        std::vector<std::pair<float, int>> top; for (int i = 0; i < 4; i++) top.push_back({(float)std::log(share[i]), i}); std::vector<char> o; strangers(u, top, 4, Script::JAPANESE, o, latin, own, prose); std::string r; for (char x : o) r += x ? 'x' : '.'; return r; };
     check("slips are left out", out({.2, .5, .1, .2}, true) + out({.2, .5, .1, .2}, false), ".xx...x."); check("what is wanted for sure is not", out({.1, .7, .1, .1}, true) + out({.1, .1, .7, .1}, true), "..x..x.."); check("nor what the user wrote", out({.2, .5, .1, .2}, true, {1}), "..x.");
+    check("where a full stop is likely, only prose knows a slip", out({.01, .2, .01, .78}, true) + out({.01, .2, .01, .78}, true, {}, true), "..x..xx.");
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }

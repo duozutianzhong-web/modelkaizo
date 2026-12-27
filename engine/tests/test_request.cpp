@@ -94,6 +94,8 @@ int main() {
     for (const char* q : {"調べて、設定をまとめてから物語を書いて", "登場人物を整理して", "Summarize the characters, then write a story"}) check(std::to_string(gathers(q)), "1", std::string("the settings, too: ") + q);
     for (const char* q : {"炭治郎 一人称 口調", "善逸 話し方", "Tanjiro speech style"}) check(std::to_string(speaks(q)), "1", std::string("how somebody speaks: ") + q);
     for (const char* q : {"炭治郎 性格 設定", "Tanjiro age"}) check(std::to_string(speaks(q)), "0", std::string("something else: ") + q);
+    for (const char* q : {"続きを書いて", "続き。敵が来る。", "物語を書け", "設定を調べて、物語を書いて", "Write a story", "Go on."}) check(std::to_string(asks_for_text(q)), "1", std::string("asks for the text: ") + q);
+    for (const char* q : {"その小説の作者は？", "去年書いた小説は？", "明日の予定は？", "調べて、設定をまとめてから物語を書いて", "Who is the author?"}) check(std::to_string(asks_for_text(q)), "0", std::string("asks for something else: ") + q);
     for (const char* q : {"続きを書いて", "炭治郎が出てくる物語を書いて", "Write a story"}) check(std::to_string(gathers(q)), "0", std::string("only the story: ") + q);
 
     const std::pair<const char*, const char*> pages[] = {{"https://example.com/page の価格は？", "https://example.com/page"}, {"https://example.com/pageを要約して", "https://example.com/page"}, {"見て(https://a.example/x)。", "https://a.example/x"}, {"Read https://a.example/x_(y).", "https://a.example/x_(y)"}, {"https://a.example/ と https://a.example/", "https://a.example/"},

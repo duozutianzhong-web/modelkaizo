@@ -19,6 +19,6 @@ bool only_japanese(std::string_view text);
 // Marks those of the k best candidates that leave the script `home` unless they are kSure times as likely as going on in it, all such
 // candidates taken together. Names, code and translations are not affected: there the other script is nearly all that the model wants.
 constexpr double kSure = 4;
-void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin = true, const std::unordered_set<int>& own = {});  // latin: letters are strange too; own: tokens that never are
+void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin = true, const std::unordered_set<int>& own = {}, bool prose = false);  // latin: letters are strange too; own: tokens that never are; prose: a comma goes on in it, too
 
 }  // namespace mk
