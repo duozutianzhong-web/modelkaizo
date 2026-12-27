@@ -106,6 +106,8 @@ Do not repeat these unless the last column has come true.
 | Put tokens that share experts into one pass | 0-8% fewer reads; 82-83% of the misses serve one token only [R] | another model |
 | Two answers in one pass | 89 MB per token instead of 57 [R] | nothing known |
 | Prompt pieces of 8,192 instead of 2,048 tokens | 1.6 instead of 6.5 MB per token [C], but waiting is 4.5% of reading [M] | if less load is wanted for long texts |
+| Long texts: ask for the next layer's experts while this one computes, guessed from the state before its experts | 878 tokens, experts of 3.34 MB, 5 GB: 17.0-18.1 s instead of 15.8-17.3 (4 runs each), 2-4% more MB; the SSD is busy 85% of the time without it [M] | an SSD much faster than 2 GB/s, so that computing is the larger part |
+| The fixed beginning of a conversation and its first question in one pass | saves 4.2-5.6 of 21-22 s, only while the beginning is not kept on the disk yet; the state has to be saved in the middle of a pass [M] | open for beginnings that are not prepared: thinking, own rules, notes |
 | Name missing experts from signals of earlier layers | one layer ahead 22% found, 64% of them rightly; 58% found at 30% rightly [R] | a signal right in 90%; perfect: 62 to 77 tok/s for code on DDR5-8000 at 7 GB/s |
 | Learned rules for what leaves the cache | the present rule reads 58 experts a token, perfect knowledge of the future 33 [R]; result of the learned rules [?] | knowledge of the next tokens, not of the past |
 | Let the experts of wrong guesses leave the cache first | reads more: +0.7 / +1.6% (text / code) if they count half, +2.9 / +3.8% if they count nothing; 42-53% of them are used again in the very next pass [R] | - |
