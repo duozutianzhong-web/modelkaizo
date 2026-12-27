@@ -137,7 +137,17 @@ def rounds(program, d):
         for q in (people, 'プロジェクトの締め切りはいつ？'):
             s.ask('POST', '/api/notes', {'path': '', 'folder': ''}); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); time.sleep(0.6); took = first(s, q, **both); r = steps(s, s.say(text='日記には何がある？', notes=True))[0]['result']
             check('So far only' in r and took < usual + 0.5, 'a large vault is still being read, and the web does not wait: ' + q, [usual, took, r[-200:]])
-    shutil.rmtree(os.path.join(vault, 'viel'), ignore_errors=True); check(not re.search('イカ|蕎麦', ''.join(heard)), 'the web has heard nothing of the notes', heard); web.shutdown()
+    shutil.rmtree(os.path.join(vault, 'viel'), ignore_errors=True)
+    # What is kept about the user comes with the first question, after the words for the web were written
+    put(vault, 'modelkaizo', '本人', '本人.md', text='# 本人\n- 住まい: 琵琶湖の北 ([[1]], 2026-12-27)\n- ~~住まい: 摩周湖~~\n'); put(vault, 'modelkaizo', '本人', '尺八.md', text='- 尺八: 琴古流を習う\n'); put(vault, 'modelkaizo', '本人', '登山.md', text='- 登山: 剱岳\n')
+    with of('himself', call('web_search', '人口の統計', '日本 人口 統計')) as s:
+        s.ask('POST', '/api/notes', {'path': vault, 'folder': 'modelkaizo'}); n = len(heard); told = lambda x: ['琵琶湖' in y.get('result', '') for y in x]
+        a = s.say(text=people, **both); x = steps(s, a); check(told(x)[0] and sum(told(x)) == 1 and '1400万' in x[0]['result'] and '摩周湖' not in str(x) and '剱岳' not in str(x) and '人口の推移' in str(x[0]['call']), 'what is known about the user comes with what the web said, once', x[:2])
+        check(len(heard) > n and len(set(heard[n:])) == len(heard[n:]) and any('looked' in y.get('result', '') or 'searched for in this answer already' in y.get('result', '') for y in x), 'the same words are not sent again and again', [heard[n:], x[-2:]])
+        a = s.say(a.id, 'こんにちは', **both); check(not any(told(steps(s, a))), 'not again with the next question')
+        a = s.say(text='尺八の練習', notes=True); x = steps(s, a); check(told(x)[0] and '琴古流' in x[0]['result'] and '剱岳' not in str(x), 'without a search it comes by itself, with what fits the question', x[:2])
+        a = s.say(text='猫の物語を書いて', notes=True); check(not any(told(steps(s, a))), 'not for a story', steps(s, a)); a = s.say(text='こんにちは', search=True); check('琵琶湖' not in str(steps(s, a)), 'nor with the notes switched off')
+    shutil.rmtree(os.path.join(vault, 'modelkaizo')); check(not re.search('イカ|蕎麦|琵琶湖|琴古流|剱岳', ''.join(heard)), 'the web has heard nothing of the notes', heard); web.shutdown()
 
 # What an attacker would try: every way out for a text, a name or a place of a note.
 def leaks(program, d):

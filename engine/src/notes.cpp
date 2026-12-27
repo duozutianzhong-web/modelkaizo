@@ -511,6 +511,15 @@ WebSource Notes::read(const Note& n, const std::string& about) const {
     } else r.excerpts.push_back(std::move(s));
     return r;
 }
+std::vector<std::pair<std::string, std::string>> Notes::himself(const std::string& question) {
+    std::unique_lock<std::mutex> l(m_); if (path_.empty()) return {}; const std::string in = (folder_.empty() ? "" : folder_ + "/") + "本人/", path = path_; std::vector<std::string> which{in + "本人.md"};
+    const auto add = [&](const std::string& p) { if (p.starts_with(in) && which.size() < 5 && std::find(which.begin(), which.end(), p) == which.end()) which.push_back(p); }; const auto stem = [&](const std::string& p) { return p.substr(in.size(), p.size() - in.size() - 3); };
+    const std::string q = folded(question); for (auto& n : notes_) if (n.path.starts_with(in) && q.find(folded(stem(n.path))) != q.npos) add(n.path);
+    try { for (auto& x : rank(question, {})) add(notes_[x.note].path); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // the index is put right by the next search
+    l.unlock(); std::vector<std::pair<std::string, std::string>> r; std::error_code ec; const fs::path base = long_path(utf8(fs::canonical(long_path(path), ec))); if (ec) return r;
+    for (auto& p : which) try { std::stringstream lines(parsed(text_at(base, p)).all); std::string s; for (std::string x; std::getline(lines, x);) if (x.find("~~") == x.npos && !trimmed(x, " \t\r-").empty()) s += x + "\n"; if (!s.empty()) r.push_back({stem(p), s}); } catch (const std::exception&) {}  // there is none
+    return r;
+}
 static std::vector<std::unique_ptr<Note_query>> asked_exactly(const std::vector<std::string>& queries) {
     std::vector<std::unique_ptr<Note_query>> r; for (size_t i = 0; i < std::max<size_t>(queries.size(), 2) - 1 && i < std::min<size_t>(queries.size(), 10); i++) if (auto q = std::make_unique<Note_query>(queries[i]); q->any) r.push_back(std::move(q));
     return r;
