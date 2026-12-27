@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     if (argc > 4) { experts = std::make_unique<GpuMoe>(*g, *m.ws, c, uint64_t(std::atof(argv[4]) * 1e6)); words = GpuMoe::words(c, int(m.ws->dir.experts.size())); } else experts = std::make_unique<HostExperts>(*g, m);
     const GpuPass::Size size{16, words, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}; const uint64_t least = GpuPass::bytes(c, *m.ws, size), before = g->used();
     GpuPass pass(*g, c, *m.ws, size, *experts); const uint64_t took = g->used() - before; std::printf("%.1f MB on the card besides experts, %.1f MB expected\n", took / 1e6, least / 1e6);
-    const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = g->ram() > 2 * ((uint64_t(32) << 20) + GpuPass::for_blocks(c, size)) + (argc < 5 ? 0 : uint64_t(65) << 20), lists = 0, passes = 0; bad += argc < 5 && (took > least + (uint64_t(1) << 20) || least > took + (uint64_t(1) << 20)); const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
+    const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = g->ram() > 2 * ((uint64_t(32) << 20) + GpuPass::for_blocks(c, size)) + (argc < 5 ? 0 : uint64_t(65) << 20), passes = 0, lists[2] = {}; double time[2] = {}; bad += argc < 5 && (took > least + (uint64_t(1) << 20) || least > took + (uint64_t(1) << 20)); const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
     const int layers = int(std::count(c.linear.begin(), c.linear.end(), 0));
     const auto block = [&](int l, int slot, uint8_t* to) {
         std::vector<const int8_t*> at(1024); s.kv->pin(l, &slot, 1, at.data()); std::memcpy(to, at[slot], KvStore::kBlock); s.kv->unpin(l, &slot, 1); std::memcpy(to + KvStore::kBlock, s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16, 32);
@@ -71,9 +71,13 @@ int main(int argc, char** argv) {
         const int n = std::min<int>(sizes[turn % 8], int(ids.size()) - P), stay = turn % 5 == 3 ? n / 2 : n;  // sometimes only some of the tokens stay
         m.forward(s, &ids[P], n, want.data(), n); std::vector<uint64_t> rows(ids.begin() + P, ids.begin() + P + n); m.ws->read_rows(m.ws->dir.embed, m.ws->file(), rows.data(), n, embed.data(), c.dim);
         rows = hashes(m, ids, P, n); m.ws->read_rows(m.ws->dir.ngram, m.ws->ngram_file(), rows.data(), int(rows.size()), hashed.data(), m.ws->dir.ngram.dim);
-        lists += pass.run({P, P, n, n, embed.data(), hashed.data(), slots.data() + P / 4}, block); passes++;
-        size_t off = 0; double worst = 0; for (size_t i = 0; i < size_t(n) * V; i++) if (std::memcmp(&want[i], pass.logits() + i, 4)) { off++; worst = std::max(worst, std::fabs(double(want[i]) - pass.logits()[i])); }
-        if (off) { std::printf("pass %d, %d tokens after %d: %zu of %zu logits differ, by %g at most\n", turn, n, P, off, size_t(n) * V, worst); bad++; if (bad > 3) break; }
+        for (const bool cut : {turn % 2 == 0, turn % 2 != 0}) {  // all at once and a list for each stage: one takes back what the other one did
+            pass.share() = cut ? GpuShare{1, 0} : GpuShare{1e9, 1e9}; const double t = now_s(); const int k = pass.run({P, P, n, n, embed.data(), hashed.data(), slots.data() + P / 4}, block); time[cut] += now_s() - t; lists[cut] += k; if (cut && k < 10) { std::printf("only %d lists\n", k); bad++; }
+            size_t off = 0; double worst = 0; for (size_t i = 0; i < size_t(n) * V; i++) if (std::memcmp(&want[i], pass.logits() + i, 4)) { off++; worst = std::max(worst, std::fabs(double(want[i]) - pass.logits()[i])); }
+            if (off) { std::printf("pass %d, %d tokens after %d: %zu of %zu logits differ, by %g at most\n", turn, n, P, off, size_t(n) * V, worst); bad++; }
+        }
+        if (bad > 3) break;
+        passes++; if (turn % 3) pass.share() = {1, 0};  // for the guesses
         m.accept(s, stay); P += stay;
         for (int l = 0; l < layers; l++) for (int b = (P - stay) / 4; b < P / 4; b++) {
             uint8_t mine[GpuAttention::kBlock], theirs[GpuAttention::kBlock]; pass.attention().get(l, b, mine); block(l, b, theirs); if (std::memcmp(mine, theirs, sizeof mine)) { std::printf("block %d of attention layer %d differs\n", b, l); bad++; }
@@ -93,5 +97,5 @@ int main(int argc, char** argv) {
             pass.close(s); const int more = std::min<int>(1 + turn % 6, int(ids.size()) - P); if (more) { m.forward(s, &ids[P], more, nullptr, 0); m.accept(s, more); P += more; } pass.open(s);
         }
     }
-    std::printf("%d passes, %.1f lists each, %d guesses, the same up to %.1g but for %d that looked at other blocks: %s\n", passes, double(lists) / passes, guesses, apart, other, bad ? "NOT the same" : "same bits"); return bad != 0;
+    std::printf("%d passes in %.1f lists each, %.1f ms, and in %.1f lists, %.1f ms; %d guesses, the same up to %.1g but for %d that looked at other blocks: %s\n", passes, double(lists[0]) / passes, time[0] * 1000 / passes, double(lists[1]) / passes, time[1] * 1000 / passes, guesses, apart, other, bad ? "NOT the same" : "same bits"); return bad != 0;
 }

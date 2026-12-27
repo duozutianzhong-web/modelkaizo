@@ -20,9 +20,8 @@ struct GpuError : std::runtime_error { using std::runtime_error::runtime_error; 
 // How much work goes into one list. Meanwhile the screen may stand still, and after two seconds Windows takes the driver for dead. So it begins
 // with little and follows what the lists have taken: on a fast card everything soon goes at once.
 struct GpuShare {
-    static constexpr double kLong = 0.1;  // seconds
-    double most;                          // in whatever the work is counted
-    void ran(double work, double seconds) { if (work > 0) most = std::min(8 * most, work * kLong / std::max(seconds, 1e-6)); }
+    double most, seconds = 0.1;  // most: in whatever the work is counted; seconds: that a list may take
+    void ran(double work, double took) { if (work > 0) most = std::min(8 * most, work * seconds / std::max(took, 1e-6)); }
 };
 
 class Gpu {

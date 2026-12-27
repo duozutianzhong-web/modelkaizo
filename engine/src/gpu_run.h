@@ -19,10 +19,11 @@ public:
     struct Stage { std::function<void(uint32_t stage)> record; std::function<void(const Report&)> supply; };
     explicit GpuRun(Gpu& g) : g_(g) {}
     void add(Stage s) { stages_.push_back(std::move(s)); }
+    GpuShare share{4};  // stages
     void clear() { stages_.clear(); }
     int run();  // all of them; returns how many lists it took. Results that a stage sends with down() are in back() afterwards
 private:
-    Gpu& g_; std::vector<Stage> stages_; GpuShare share_{4};
+    Gpu& g_; std::vector<Stage> stages_;
 };
 
 }  // namespace mk
