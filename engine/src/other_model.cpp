@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "bench_pc.h"
 #include "hub.h"
 #include "pack.h"
 #include "places.h"
@@ -17,10 +18,12 @@
 namespace fs = std::filesystem;
 namespace mk::other_model {
 bool kBySelf = false;
+// What one token of text costs with 8 bits and 5 GB of RAM, measured: read from the disk, and computed beside that.
+constexpr double kReadPerToken = 405e6, kWorkPerToken = 0.085;
 namespace {
 constexpr bool kNewGetLarge = false;  // until its speed on PCs with 8 GB of RAM is known
 constexpr uint64_t kPiece = 8 << 20;  // small ones, as the chat has the RAM
-struct { std::mutex m; int now = -1; std::string folder, step, why, old; double done = 0, left = 0, looked = 0; uint64_t have = 0, need = 0; int asked = 0; bool stop = false, self = false; } s;  // looked: when have and need were right
+struct { std::mutex m; int now = -1; std::string folder, step, why, old; double done = 0, left = 0, looked = 0; uint64_t have = 0, need = 0; int asked = 0; bool stop = false, self = false; double reads = 0; } s;  // looked: when have and need were right
 
 const Source& source(int i) { return i ? kQwen8 : kQwen4; }
 const char* called(int i) { return i ? "8ビット版" : "軽量版"; }
@@ -115,9 +118,15 @@ std::optional<Json> state() {
         if (now_s() - s.looked > 20) { const bool here = there(file(s.folder, to.name())); s.have = here ? to.bytes() : loaded_before(to, s.folder); s.need = here ? 0 : space_needed(to, s.folder); s.looked = now_s(); }
         j.set("have", double(s.have)); if (const uint64_t is = room(s.folder); is < s.need) j.set("missing", double(s.need - is));
     }
+    if (!s.now && s.reads > 0) { j.set("reads", s.reads); j.set("pace", 1 / (kReadPerToken / s.reads + kWorkPerToken)); }
     if (!s.why.empty()) j.set("why", s.why);
     if (!s.old.empty()) j.set("old", true);
     return j;
+}
+void measure() {
+    std::string path; { std::lock_guard<std::mutex> l(s.m); if (s.now || s.reads > 0) return; path = file(s.folder, source(0).name()); }
+    constexpr size_t kRead = 1300000 / kPage * kPage; File f; f.open(path, true); if (f.size() < 8 * kRead) return;  // as large as an expert, as many at once as the engine reads
+    const auto r = measure_reads(f, kRead, {16}, 0.4); std::lock_guard<std::mutex> l(s.m); if (!r.empty()) s.reads = r[0].rate;
 }
 void change(const Json& wish) {
     const Json* load = wish.find("load"); std::lock_guard<std::mutex> l(s.m);
