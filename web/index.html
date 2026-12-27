@@ -458,7 +458,7 @@ function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s
  const m=$("machine"),t=el("div","top"),a=el("a","btn","負荷"),d=el("dl"),row=(k,v)=>d.append(el("dt","",k),el("dd","num",v));a.href="/monitor";a.target="monitor";a.title="CPU・メモリ・SSDの使われ方を見る";t.append(el("b","",info.model||""),a);
  if(info.ram)row("メモリ",gb(info.ram));if(info.speed)row("速さ",`毎秒${info.speed.toFixed(1)}トークン`);
  if(info.used!=null){row("会話",`${man(info.used)} / ${man(capacity)}トークン`);const g=el("span","gauge"),i=el("i");g.setAttribute("aria-hidden","true");i.style.width=Math.min(100,100*info.used/capacity)+"%";g.append(i);d.append(g);if(info.total>info.used)row("これまでの合計",`${man(info.total)}トークン`)}
- m.replaceChildren(t,d);if(info.limits?.gpu.on)m.append(el("small","gpu",`GPU ${info.limits.gpu.name}: モデルの${gpuof(info.limits.gpu)}を計算`));if(info.version)m.append(el("small","","版 "+info.version));if(info.lost)m.append(el("p","","モデルにつながりません。つなぎ直しています。"))}
+ m.replaceChildren(t,d);if(info.limits?.gpu.on)m.append(el("small","gpu",`GPU ${info.limits.gpu.name}: モデルの${gpuof(info.limits.gpu)}を計算`));if(info.version)m.append(el("br"),el("small","","版 "+info.version));if(info.lost)m.append(el("p","","モデルにつながりません。つなぎ直しています。"))}
 const hint=x=>$("hint").textContent=x||(touch.matches?"":"Enterで送信、Shift+Enterで改行。")+"答えには間違いもあります。";
 // Which conversations are being answered. Those that were and are not any more have an answer that waits to be read.
 let writes={answering:"",waiting:[]},timer=0,byHand=false;const ids=k=>new Set((store.get(k)||"").split(" ").filter(Boolean)),awaited=ids("awaited"),ready=ids("ready"),remember=()=>{store.set("awaited",[...awaited].join(" "));store.set("ready",[...ready].join(" "))};
