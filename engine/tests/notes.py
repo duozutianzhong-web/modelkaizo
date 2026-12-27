@@ -341,7 +341,7 @@ def attachments(program, d):
         b = talk(s, a.id, '鯨の好物は？', page=page, again=False); os.remove(os.path.join(kept, l[0])); s.end(); s.start(); b = talk(s, a.id, 'こんにちは'); check(b.done['type'] == 'done', 'also when the picture is gone', b.done)
         r = [talk(s, text='机の高さは？'), s.say(text='海の水はなぜ塩辛い？')]; check(not any(y.all('file') for y in r) and 'files' not in steps(s, r[0])[0], 'a note without any is read as before')
         asked.clear(); a = talk(s, text='Rechnung 2026.pdf を要約して', page=page); check(asked == ['Rechnung 2026.pdf'] and '120 Euro' in steps(s, a)[0]['result'], 'a question that names a file has it read', [asked, steps(s, a)])
-        asked.clear(); a = talk(s, text='rechnungのノートは？', page=page); check(asked == ['Rechnung 2026.pdf'], 'and one is found by its name', [asked, steps(s, a)]); quiet(s); check(os.path.isdir(os.path.join(vault, 'modelkaizo', '会話')) and not [f for f in files(vault) if re.match(r'\d', f)], 'who has no daily notes gets none', files(vault))
+        asked.clear(); a = talk(s, text='rechnungのノートは？', page=page); check(asked == ['Rechnung 2026.pdf'], 'and one is found by its name', [asked, steps(s, a)]); quiet(s); check(os.path.isdir(os.path.join(vault, '会話')) and not [f for f in files(vault) if re.match(r'\d', f)], 'who has no daily notes gets none', files(vault))
         # who may come to it
         def tries(s, e):
             u = '/api/notes/file/' + e['id']; other = '22' * 32; codes = [s.ask(m, u, b, h)[0] for m, b in (('GET', None), ('POST', {'text': 'falsch'})) for h in ({'x-relay': '1'}, {'X-Secret': other}, {'Sec-Fetch-Site': 'cross-site'}, {'Origin': 'https://evil.example'})]
