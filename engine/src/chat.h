@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -182,6 +183,8 @@ private:
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
     std::deque<std::shared_ptr<Answer>> waiting_;
     bool preparing_ = true, storing_ = false;
+    std::map<std::string, std::vector<WebSource>> fetched_;  // in this answer, for each of several: more than there was room to show
+    std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
     // What is done early belongs to one person: his files and folders tell whose it is.
     struct Wish { Room front; std::string id, file; double at; bool failed = false; };

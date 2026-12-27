@@ -34,6 +34,7 @@ public:
     // returns false generation ends: the state then holds everything before that token. Returns the last token sampled.
     int step(State& s, int token, const std::function<bool(int)>& take, bool& ended);
     int pick(const float* logits);  // the next token
+    void temperature(double t) { sp_.temperature = t; }  // from the next token on, within a step too: guesses made before are checked by it
     Stats stats;
     int most = 14;       // guesses of the look-ahead layer per step; 0 = none
     bool echo = true;    // guess by looking back as well

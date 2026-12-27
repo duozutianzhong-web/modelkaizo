@@ -14,20 +14,33 @@ int main() {
         {"胡蝶しのぶ、冨岡義勇、竈門炭治郎、不死川実弥の4人が出てくる短い物語を書いて。公式の設定を調べてから", "胡蝶しのぶ|冨岡義勇|竈門炭治郎|不死川実弥"}, {"鬼滅の刃の胡蝶しのぶ、冨岡義勇、竈門炭治郎と不死川実弥について調べて", "胡蝶しのぶ|冨岡義勇|竈門炭治郎|不死川実弥"},
         {"『葬送のフリーレン』のフリーレン、フェルン、シュタルクの性格と口調を教えて", "フリーレン|フェルン|シュタルク"}, {"うずまきナルト、うちはサスケ、春野サクラの性格", "うずまきナルト|うちはサスケ|春野サクラ"}, {"「炭治郎」「禰豆子」と「善逸」の口調", "炭治郎|禰豆子|善逸"},
         {"次のキャラを調べて:\n- 胡蝶しのぶ\n- 冨岡義勇: 水柱\n- 竈門炭治郎", "胡蝶しのぶ|冨岡義勇|竈門炭治郎"}, {"次のキャラを調べて\n胡蝶しのぶ\n冨岡義勇\n竈門炭治郎\n物語を書いて", "胡蝶しのぶ|冨岡義勇|竈門炭治郎"}, {"炭治郎と義勇の物語を書いて", "炭治郎|義勇"}, {"炭治郎、善逸の性格", "炭治郎|善逸"}, {"織田信長、明智光秀、豊臣秀吉、徳川家康の生年、没年、幼名、主な戦いを調べて表で比べて", "織田信長|明智光秀|豊臣秀吉|徳川家康"}, {"iPhone 17、Pixel 10、Galaxy S26の画面サイズ、重さ、バッテリー容量、日本での価格を調べて表にして", "iPhone 17|Pixel 10|Galaxy S26"}, {"栗花落カナヲと胡蝶しのぶの性格、能力、年齢", "栗花落カナヲ|胡蝶しのぶ"},
+        {"ぼっち・ざ・ろっく！の後藤ひとり、伊地知虹夏、山田リョウについて調べて、物語を書いて。", "後藤ひとり|伊地知虹夏|山田リョウ"},
         {"Write a story with Goku, Vegeta and Frieza in it", "Goku|Vegeta|Frieza"}, {"Compare Python, Java and Rust", "Python|Java|Rust"}, {"iPhone 17とPixel 10の違い", "iPhone 17|Pixel 10"}, {"鬼滅の刃、呪術廻戦、ワンピースの発売日", "鬼滅の刃|呪術廻戦|ワンピース"},
+        {"のぞみ、はやぶさ、かがやきの最高速度、営業開始年、編成両数を表にして", "のぞみ|はやぶさ|かがやき"}, {"新幹線のN700S、E5系、E7系について、最高速度、製造年、車両長、定員を調べて", "N700S|E5系|E7系"}, {"路面電車のK3形、K5形を比べたいです。それぞれの定員、製造会社、最高速度、車体の色を教えて", "K3形|K5形"},
+        {"モーターのAX-1、AX-2、BX-7の出力、重さ、価格をまとめて", "AX-1|AX-2|BX-7"}, {"ライオン、トラ、ヒョウの体長、寿命、生息地、走る速さを調べて", "ライオン|トラ|ヒョウ"}, {"織田信長、徳川家康、武田信玄の居城、家紋、正室", "織田信長|徳川家康|武田信玄"}, {"棋士の名取康介と名取玲奈の段位と師匠を教えて", "名取康介|名取玲奈"},
+        {"双子の歌手、日向ナギと日向ナミの違いは？", "日向ナギ|日向ナミ"}, {"Tell me about the botanists Hester Lund and Paul Aveling.", "Hester Lund|Paul Aveling"}, {"E5系の最高速度、営業開始年、定員、編成両数を教えて", ""}, {"フランスの首都、人口、面積、公用語、通貨を教えて", ""}, {"高慢と偏見のあらすじ", ""},
         // None of these lists several that are each to be looked up.
         {"鬼滅の刃のキャラを調べて", ""}, {"胡蝶しのぶの性格、口調、関係を調べて", ""}, {"鬼滅の刃、炭治郎の性格", ""}, {"りんご、みかんを使ったレシピ", ""}, {"今日、東京の天気は？", ""}, {"罪と罰の作者は誰", ""}, {"美女と野獣の登場人物の性格", ""}, {"友達と京都に行く", ""}, {"見て、聞いて、考えて書いて", ""}, {"最新の情報を調べて、比較、分析して、まとめて", ""}, {"What is the latest stable version of Rust?", ""}, {"", ""}, {"、、と、", ""}, {"\xE3\x80", ""}};
     for (auto& [q, names] : lists) check(join(listed(q).names), names, std::string("listed: ") + q);
     for (const char* q : {"『葬送のフリーレン』のフリーレン、フェルンの性格", "葬送のフリーレンに出てくるフリーレン、フェルン、シュタルク", "葬送のフリーレンのフリーレン、フェルン、シュタルク"}) check(join(listed(q).works), "葬送のフリーレン", std::string("the title of a work is not the one it is named after: ") + q);
 
-    for (const char* q : {"胡蝶しのぶの性格は？", "このキャラを教えて", "鬼滅の刃 胡蝶しのぶ プロフィール 設定", "Goku personality and powers"}) check(about_someone(q) ? "1" : "0", "1", q);
-    for (const char* q : {"東京スカイツリーの高さと開業した年", "キャラメルの作り方", "Wi-Fiの設定を教えて", "What is the population of Tokyo?"}) check(about_someone(q) ? "1" : "0", "0", q);
+    for (const char* q : {"胡蝶しのぶの性格は？", "このキャラを教えて", "鬼滅の刃 胡蝶しのぶ プロフィール 設定", "Goku personality and powers", "架空太郎は誰？"}) check(about_someone(q) ? "1" : "0", "1", q);
+    for (const char* q : {"東京スカイツリーの高さと開業した年", "キャラメルの作り方", "Rustについて教えて", "日本の首相は誰？", "この人は誰？", "What is the population of Tokyo?"}) check(about_someone(q) ? "1" : "0", "0", q);
+    for (auto [q, n] : {std::pair("鬼滅の刃の胡蝶しのぶの性格を教えて", "胡蝶しのぶ"), {"のび太は誰？", "のび太"}, {"胡蝶しのぶの公式の設定を調べて", "胡蝶しのぶ"}, {"大谷翔平選手の経歴", "大谷翔平"}, {"この間、田中花子さんって誰と聞かれた", "田中花子"}, {"アメリカの大統領は誰", ""}, {"性格を教えて", ""}, {"Who is Goku?", ""}}) check(someone(q), n, q);
+    check(speaks_of("つゆり 栗花落 カナヲ は…", "栗花落カナオ") && speaks_of("斎藤飛鳥は", "齋藤飛鳥") && !speaks_of("鈴木太郎は俳優", "架空院太郎丸") && !speaks_of("", "のび太") ? "1" : "0", "1", "a name written nearly like that is he");
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
 
     const char* const before = "東京 人口 胡蝶しのぶ 鬼滅の刃 性格 Goku";
     for (const char* q : {"大阪の人口は現在何人？", "大阪は？", "冨岡義勇は？", "What about Osaka?", "もう一度、大阪を調べて"}) check(std::to_string(asks_anew(q, before)), "1", std::string("asks about something else: ") + q);
     for (const char* q : {"もっと詳しく", "もう一度調べて", "もう一度検索して", "詳細を説明して", "胡蝶しのぶの家族は？", "この4人で物語を書いて", "4人の物語を書いて", "その人の身長は？", "Tell me more", "Search again", "How tall is he?", "More about Goku", ""}) check(std::to_string(asks_anew(q, before)), "0", std::string("about the same: ") + q);
+
+    for (const char* q : {"# 全員が出る場面（オリジナルシーン）", "### 【オリジナル場面】全員が出る場面", "# 【場面】STARRYに集まる夜", "## 物語", "**本編**", "【物語】", "## The story", "# Scene 1"}) check(std::to_string(heads_story(q)), "1", std::string("the story begins: ") + q);
+    for (const char* q : {"# 鬼滅の刃 主要5キャラクター 設定まとめ", "## 1. 竈門炭治郎", "## 物語の登場人物", "**1. ダミアン・デズモンド**", "- 物語の主人公", "**性格：** 物語が進むと変わる。", "この場面では", "## Characters of the story", "---", ""}) check(std::to_string(heads_story(q)), "0", std::string("it does not yet: ") + q);
+    for (const char* q : {"調べて、設定をまとめてから物語を書いて", "登場人物を整理して", "Summarize the characters, then write a story"}) check(std::to_string(gathers(q)), "1", std::string("the settings, too: ") + q);
+    for (const char* q : {"炭治郎 一人称 口調", "善逸 話し方", "Tanjiro speech style"}) check(std::to_string(speaks(q)), "1", std::string("how somebody speaks: ") + q);
+    for (const char* q : {"炭治郎 性格 設定", "Tanjiro age"}) check(std::to_string(speaks(q)), "0", std::string("something else: ") + q);
+    for (const char* q : {"続きを書いて", "炭治郎が出てくる物語を書いて", "Write a story"}) check(std::to_string(gathers(q)), "0", std::string("only the story: ") + q);
 
     const std::pair<const char*, const char*> pages[] = {{"https://example.com/page の価格は？", "https://example.com/page"}, {"https://example.com/pageを要約して", "https://example.com/page"}, {"見て(https://a.example/x)。", "https://a.example/x"}, {"Read https://a.example/x_(y).", "https://a.example/x_(y)"}, {"https://a.example/ と https://a.example/", "https://a.example/"},
         {"https://a.example/ と https://b.example/", ""}, {"https://ja.example/wiki/鬼滅の刃 を要約", ""}, {"http://localhost:8080/x が動かない", ""}, {"http://192.168.0.1/ を開く", ""}, {"fetch(\"https://a.example/x\")", ""}, {"https://user:pw@a.example/", ""}, {"httpとは", ""}, {"https://", ""}};
