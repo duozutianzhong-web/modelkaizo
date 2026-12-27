@@ -3,14 +3,24 @@
 #include "room.glsl"
 #include "float.glsl"
 #include "lanes.glsl"
-layout(push_constant) uniform Push { uint x, gate, step_gate, norm, heads, to; float eps; } p;
+#include "ready.glsl"
+layout(push_constant) uniform Push { uint x, gate, step_gate, norm, heads, to, record; float eps; } p;  // one of `to` and `record` may be missing
+shared float v[4 * DIM];
 
 void main() {
     if (stopped()) return;
-    const uint h = gl_GlobalInvocationID.x / 16, t = gl_GlobalInvocationID.y, at = (t * p.heads + h) * DIM; const bool there = h < p.heads;
-    const float sum = squares(p.x + at, there); if (!there) return;
-    precise const float mean = divide(sum, float(DIM)) + p.eps; const float scale = divide(1.0f, root(mean));
-    for (uint c = gl_LocalInvocationIndex & 15u; c < DIM; c += 16) {
-        precise const float f = get(p.x + at + c) * scale; precise const float g = f * constant(p.norm + c); precise const float o = g * vsigmoid(get(p.gate + t * p.step_gate + h * DIM + c)); set(p.to + at + c, o);
+    const uint me = gl_LocalInvocationIndex, h = gl_GlobalInvocationID.x / 16, t = gl_GlobalInvocationID.y, at = (t * p.heads + h) * DIM; const bool there = h < p.heads;
+    const float sum = squares(p.x + at, there);
+    if (there) {
+        precise const float mean = divide(sum, float(DIM)) + p.eps; const float scale = divide(1.0f, root(mean));
+        for (uint c = me & 15u; c < DIM; c += 16) {
+            const float f = product_of(product_of(get(p.x + at + c), scale), constant(p.norm + c)), o = product_of(f, vsigmoid(get(p.gate + t * p.step_gate + h * DIM + c))); v[me / 16 * DIM + c] = o; if (p.to != ~0u) set(p.to + at + c, o);
+        }
+    }
+    if (p.record == ~0u) return;
+    barrier(); const uint nc = p.heads * DIM;
+    for (uint k = me; k < DIM / 8; k += 64) {
+        const uint part = gl_WorkGroupID.x * (DIM / 8) + k; if (part >= nc / 32) return;
+        float x[32]; for (uint i = 0; i < 32; i++) x[i] = v[k * 32 + i]; ready(p.record + t * record(nc), nc, part, x);
     }
 }

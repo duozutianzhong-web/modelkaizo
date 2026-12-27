@@ -42,8 +42,8 @@ GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, 
 
 // The part of a layer of attention up to its choice of blocks: from the streams to everything that needs only the new tokens.
 void GpuPass::attend(int layer, const Tokens& t, uint32_t y) {
-    const Layer& L = layers_[layer]; const auto& at = linear_.at(); const int nc = int(align_up(c_.dim, kSuper)); const uint32_t each = uint32_t(Gpu::input_bytes(Fmt::K6, nc) / 4);
-    linear_.mix(L.before, y, at.inject, t.n, at.cur, at.inject_attn); g_.then(); float_.quantize(at.cur, c_.dim, nc, nc - c_.dim, t.n, record_, each); g_.then();
+    const Layer& L = layers_[layer]; const auto& at = linear_.at();
+    linear_.mix(L.before, y, at.inject, t.n, at.cur, at.inject_attn, record_, int(align_up(c_.dim, kSuper))); g_.then();
     product(L.q, at.cur, record_, t.n, q_); product(L.k, at.cur, record_, t.n, k_); product(L.v, at.cur, record_, t.n, v_); product(L.ixq, at.cur, record_, t.n, ixq_); product(L.ixk, at.cur, record_, t.n, ixk_); g_.then();
     attention_.remember(L.attention, k_, v_, ixk_); attention_.query(L.attention, q_, ixq_); g_.then();
 }
@@ -76,10 +76,8 @@ int GpuPass::run(const Tokens& t, const std::function<void(int, int, uint8_t*)>&
         run_.add({[=, this, &at, &L](uint32_t) { experts_.compute(l, mix_.at().picks, mix_.at().record, n, outs_); mix_.shared(L.moe, n); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
     }
     run_.add({[=, this, &t, &at](uint32_t) {
-        linear_.mix(last_, at.y, at.inject, n, at.cur, LinearLayers::kNone); g_.then(); g_.down(res, n * W * 4); if (!t.logits) return;
-        const uint32_t from = at.cur + uint32_t(n - t.logits) * D, each = uint32_t(Gpu::input_bytes(Fmt::K6, head_.nc) / 4);
-        if (!Gpu::floats(head_.fmt)) { float_.quantize(from, D, head_.nc, head_.pad, t.logits, record_, each); g_.then(); }
-        product(head_, from, record_, t.logits, logits_); g_.then(); g_.down(size_t(logits_) * 4, size_t(t.logits) * head_.nr * 4);
+        linear_.mix(last_, at.y, at.inject, n, at.cur, LinearLayers::kNone, record_, int(align_up(D, kSuper))); g_.then(); g_.down(res, n * W * 4); if (!t.logits) return;
+        const uint32_t skip = uint32_t(n - t.logits); product(head_, at.cur + skip * D, record_ + skip * uint32_t(Gpu::input_bytes(head_.fmt, head_.nc) / 4), t.logits, logits_); g_.then(); g_.down(size_t(logits_) * 4, size_t(t.logits) * head_.nr * 4);
     }, {}});
     try { const int lists = run_.run(); linear_.ran(state, 0, linear_.layers()); return lists; } catch (...) { linear_.ran(state, 0, 0); throw; }
 }

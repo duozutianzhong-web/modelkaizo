@@ -2,15 +2,14 @@
 #extension GL_GOOGLE_include_directive : require
 #include "room.glsl"
 #include "float.glsl"
-// quantize() of the kernels: 32 inputs each, which share a scale. What stays below 3e-36 in all of them counts as zero, since cards may do so.
+#include "ready.glsl"
+// quantize() of the kernels: 32 inputs each, which share a scale.
 layout(local_size_x = 64) in;
 layout(push_constant) uniform Push { uint x, step, nc, have, to, step_to; } p;  // have: inputs that are there; the others are zeros
 
 void main() {
     if (stopped()) return;
     const uint k = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; if (k >= p.nc / 32) return;
-    const uint from = p.x + t * p.step + k * 32; float x[32], top = 0.0f;
-    for (uint i = 0; i < 32; i++) { x[i] = k * 32 + i < p.have ? get(from + i) : 0.0f; top = max(top, abs(x[i])); }
-    if (top < 3e-36f) for (uint i = 0; i < 32; i++) x[i] = 0.0f;
-    put_part(p.to + t * p.step_to, p.nc, k, x);
+    float x[32]; for (uint i = 0; i < 32; i++) x[i] = k * 32 + i < p.have ? get(p.x + t * p.step + k * 32 + i) : 0.0f;
+    ready(p.to + t * p.step_to, p.nc, k, x);
 }

@@ -2,15 +2,20 @@
 #extension GL_GOOGLE_include_directive : require
 #include "room.glsl"
 #include "float.glsl"
+#include "ready.glsl"
 // Between the two products of a mix: one token in a work group.
 layout(local_size_x = 64) in;
-layout(push_constant) uniform Push { uint lo, step, rank, streams, inject; float by; } p;
+layout(push_constant) uniform Push { uint lo, step, rank, streams, inject, to, nc; float by; } p;
+shared float v[256];
 
 void main() {
     if (stopped()) return;
-    const uint t = gl_WorkGroupID.y, row = p.lo + t * p.step;
-    for (uint i = gl_LocalInvocationIndex; i < p.rank + (p.inject != ~0u ? p.streams : 0u); i += 64) {
-        precise const float x = get(row + i) * p.by;
-        if (i < p.rank) { precise const float f = x * vsigmoid(x); set(row + i, f); } else { precise const float f = 2.0f * sigmoid(x); set(p.inject + t * p.streams + i - p.rank, f); }
+    const uint me = gl_LocalInvocationIndex, t = gl_WorkGroupID.y, row = p.lo + t * p.step;
+    for (uint i = me; i < p.rank + (p.inject != ~0u ? p.streams : 0u); i += 64) {
+        const float x = product_of(get(row + i), p.by);
+        if (i < p.rank) { v[i] = vsilu(x); set(row + i, v[i]); } else set(p.inject + t * p.streams + i - p.rank, product_of(2.0f, sigmoid(x)));
     }
+    if (p.to == ~0u) return;
+    barrier();
+    for (uint k = me; k < p.nc / 32; k += 64) { float x[32]; for (uint i = 0; i < 32; i++) x[i] = k * 32 + i < p.rank ? v[k * 32 + i] : 0.0f; ready(p.to + t * record(p.nc), p.nc, k, x); }
 }

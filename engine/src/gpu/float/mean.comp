@@ -2,12 +2,17 @@
 #extension GL_GOOGLE_include_directive : require
 #include "room.glsl"
 #include "float.glsl"
+#include "ready.glsl"
 layout(local_size_x = 64) in;
-layout(push_constant) uniform Push { uint xn, gate, streams, dim, to; float by; } p;
+layout(push_constant) uniform Push { uint xn, gate, streams, dim, to, record, nc; float by; } p;
+shared float v[64];
 
 void main() {
     if (stopped()) return;
-    const uint c = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; if (c >= p.dim) return;
-    precise float a = 0.0f; for (uint s = 0; s < p.streams; s++) { const uint at = (t * p.streams + s) * p.dim + c; a = get(p.xn + at) * vsigmoid(get(p.gate + at)) + a; }
-    precise const float f = a * p.by; set(p.to + t * p.dim + c, f);
+    const uint me = gl_LocalInvocationIndex, c = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; float a = 0.0f;
+    if (c < p.dim) { for (uint s = 0; s < p.streams; s++) { const uint at = (t * p.streams + s) * p.dim + c; a = mul_add(get(p.xn + at), vsigmoid(get(p.gate + at)), a); } a = product_of(a, p.by); set(p.to + t * p.dim + c, a); }
+    if (p.record == ~0u) return;
+    v[me] = a; barrier(); const uint k = gl_WorkGroupID.x * 2 + me; if (me >= 2 || k >= p.nc / 32) return;
+    float x[32]; for (uint i = 0; i < 32; i++) x[i] = v[me * 32 + i];
+    ready(p.record + t * record(p.nc), p.nc, k, x);
 }
