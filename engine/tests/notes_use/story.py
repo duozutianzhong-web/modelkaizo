@@ -48,7 +48,10 @@ try:
         s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; code, r = s.ask('POST', '/api/notes', {'path': vault, 'folder': 'modelkaizo'}); assert code == 200, r; time.sleep(3); id = ''; was = notes()
         for n, x in enumerate(TALK, 1):
             had = len(asked); t = time.time()
-            try: a = s.say(id, x, notes=True, search=True, effort=effort, seed=SEED, temperature=float(sys.argv[7])); id = a.id; text = a.text; thought = a.thought
+            try:
+                a = s.say(id, x, notes=True, search=True, effort=effort, seed=SEED, temperature=float(sys.argv[7])); id = a.id; text = ''
+                for e in a.events: text = text + e['delta'] if e['type'] == 'text' else text[:len(text) - len(e['text'])] if e['type'] == 'cut' else text  # as the page shows it: what went round is taken back
+                thought = a.thought
             except Exception as e: a = None; text = f'BROKE OFF {e!r}'; thought = ''
             say(f'\n===== {n} ({time.time() - t:.0f} s, {len(text)} letters, thought {len(thought)}) {x}\n{text}')
             if a:
