@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <regex>
 
 #include "platform.h"
@@ -11,9 +12,15 @@ namespace mk {
 int repeated(const std::vector<int>& t, int asked) {
     for (size_t p = 1; p <= std::max<size_t>(8, t.size() / 6); p++) {
         size_t n = std::min(p, t.size()); while (n < t.size() && t[t.size() - 1 - n] == t[t.size() - 1 - n + p]) n++;
-        if (n >= std::max(p > 8 ? std::max<size_t>(2 * kRepeated, 6 * p) : kRepeated, asked ? (asked + 5) * p : 0)) return (int)(n - p);
+        if (n >= std::max(p > 8 ? std::max<size_t>(2 * kRepeated, 6 * p) : kRepeated, asked ? (asked + 5) * p : 0)) { const auto numbers = std::count(t.end() - p, t.end(), kNumber); return numbers && (p <= 8 || (numbers == 1 && n < size_t(kInRows))) ? 0 : (int)(n - p); }  // counting, or a form with numbered lines
     }
     return 0;
+}
+
+bool numbers_line(const std::string& said, size_t at, std::string_view piece) {
+    if (piece.empty() || piece.find_first_not_of("0123456789") != piece.npos) return false;
+    while (at && std::strchr(" *#-0123456789", said[at - 1])) at--;
+    return !at || said[at - 1] == '\n';
 }
 
 int times_asked(const std::string& question) {

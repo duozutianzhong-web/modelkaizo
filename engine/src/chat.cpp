@@ -1638,7 +1638,7 @@ Json ChatEngine::answer(Answer& a) {
             if (asking && tools && fmt_.complete(asked, needed, number, rest)) { natural = true; return false; }
             for (auto& b : reader.push(std::string(m_.tok.bytes(k)), m_.tok.is_mark(k) ? m_.tok.name(k) : "")) { turn(b.part); if (asking) add_call(b.mark, b.s); else { batch += u8.push(b.s); flush(false); } }
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
-            if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
+            if (thinking || asking) shown.clear(), until.clear(); else { const int was = shown.empty() ? 0 : shown.back(), as = numbers_line(said, so_far, m_.tok.bytes(k)) ? kNumber : k; if (as != kNumber || was != kNumber) shown.push_back(as), until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
             if (no_more && said.size() > said_at) dec.never(calls_begin);
             dec.prose(story && !asking && !thinking); dec.presence(asking ? 0 : sp.presence); dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find

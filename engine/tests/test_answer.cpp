@@ -31,6 +31,12 @@ int main() {
     for (int p = 1; p <= 8; p++) { std::vector<int> piece; for (int i = 0; i < p; i++) piece.push_back(i + 1); const std::string what = "a piece of " + std::to_string(p); check(!repeated(times({50, 51}, piece, 100)), (what + " may fill 100 tokens").c_str()); check(repeated(times({50, 51}, piece, kRepeated)) == kRepeated - p, (what + " may not go on, and stays once").c_str()); }
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
     { const std::vector<int> end{60, 61, 62, 63}; check(repeated(times({50, 51}, end, 32 * 4)) == 31 * 4, "of 32 times （了） one is left"); }
+    {   // a list that goes round counts on; counting does not go round, and a form has more lines
+        const std::vector<int> three = times({}, {kNumber, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, kNumber, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, kNumber, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56}, 51 * 6);
+        check(repeated(three) == 51 * 5 && !repeated(times({}, {kNumber, 1}, 3000)) && !repeated(times({}, {kNumber, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 1000)), "three numbered points in turn are noticed, counting and a form are not");
+        const auto at = [](const std::string& s, const char* piece) { return numbers_line(s, s.size(), piece); };
+        check(at("a\n**", "8") && at("a\n**8", "5") && at("", "1") && at("a\n\n### ", "3") && !at("a\n**85. ", "ゼ") && !at("a\n**85. 塩", "3") && !at("| ", "1"), "the number of a line is the one it begins with");
+    }
     for (int p : {9, 16, 60, 700}) {  // a sentence, or a whole scene: the first stays, and nothing before it is lost
         std::vector<int> piece, some; for (int i = 0; i < p; i++) piece.push_back(1000 + i); for (int i = 0; i < 400; i++) some.push_back(i); int at = 0, gone = 0;
         for (int n = 1; n < 40 * p + 300 && !at; n++) if ((gone = repeated(times(some, piece, n)))) at = n;
