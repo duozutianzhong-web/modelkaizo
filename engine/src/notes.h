@@ -71,7 +71,9 @@ private:
     struct Scored { int note; double score, fit, sure = 0; };
     void work(); void update(); void load(); void drop(); void flush(); void tidy(); void write_table(); void pause(); void start();
     std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
-    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr, double least = 0.2);  // m_ is held. least: of the question that has to stand in a note
+    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr, double least = 0.2, bool talks = true);  // m_ is held. talks: with the notes of conversations: they hold what was asked, so that the same question again would look like one about the notes.
+    bool talk(const std::string& path) const { const std::string in = (folder_.empty() ? "" : folder_ + "/") + "会話/"; return path.starts_with(in); }
+    // least: of the question that has to stand in a note
     WebSource read(const Note& n, const std::string& about) const;
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;

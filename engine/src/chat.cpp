@@ -475,10 +475,11 @@ bool ChatEngine::private_to_pc(const Secret& secret, const std::string& id) cons
     const std::string file = home(who) + "/" + id + "/chat.json"; try { return read(room(who, id)).find("notes"); } catch (const std::exception&) { return valid(id) && !missing(file); }  // one that cannot be read now may have them
 }
 void ChatEngine::hurry(const Secret& secret, const std::string& id) { const Owner who(secret); std::lock_guard<std::mutex> l(queue_); if (now_ && is(*now_, who, id)) hurry_ = true; }
-void ChatEngine::take_back(const Owner& who, const std::string& id, const Json* msgs, size_t to) {
+void ChatEngine::take_back(const Owner& who, const std::string& id, const Json* chat, size_t to) {
     if (!vault || notes->owner != who.id) return;
-    std::vector<std::string> l; for (size_t i = 0; msgs && i < to; i++) for (const char* k : {"changes", "kept"}) if (const Json* c = msgs->a[i].find(k)) for (const Json& x : c->a) l.push_back(x.str("id"));
-    vault->edit().withdraw(id, [&](const Change& c) { return msgs ? std::find(l.begin(), l.end(), c.id) != l.end() : c.asked; });
+    std::vector<std::string> l; if (const Json* n = chat ? chat->find("note") : nullptr) l = {n->str("id"), n->str("day")};
+    for (size_t i = 0; chat && i < to; i++) for (const char* k : {"changes", "kept"}) if (const Json* c = chat->find("messages")->a[i].find(k)) for (const Json& x : c->a) l.push_back(x.str("id"));
+    vault->edit().withdraw(id, [&](const Change& c) { return chat ? std::find(l.begin(), l.end(), c.id) != l.end() : c.asked; });
 }
 void ChatEngine::remove(const Secret& secret, const std::string& id) {
     const Owner who(secret); const std::string p = room(who, id).dir;
@@ -512,20 +513,38 @@ std::string ChatEngine::proposed(const Room& r, const std::string& request) {
     int last = dec.pick(lg.data()); bool ended = !take(last); while (!ended) last = dec.step(*s, last, take, ended);
     return cut && made < kMostSaid ? "" : cut ? said.substr(0, said.rfind('\n') == said.npos ? 0 : said.rfind('\n')) : said;
 }
+static std::string iso_day() { int day = 0; const std::tm d = local_day(day); char b[40]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", d.tm_year + 1900, d.tm_mon + 1, d.tm_mday); return b; }
+void ChatEngine::write_notes(const Room& r, const Talk* said) {
+    Json chat; { std::lock_guard<std::mutex> g(queue_); if (!exists(r.dir + "/chat.json")) return; chat = read(r); }
+    const auto& msgs = chat.find("messages")->a; const std::string id = r.dir.substr(r.dir.rfind('/') + 1), day = iso_day(); if (msgs.empty() || chat.find("unkept")) return;
+    Json note = chat.find("note") ? *chat.find("note") : Json::object(), done = Json::array(); std::vector<std::string> asked; bool no = false; const size_t many = msgs.size(); const std::string last = msgs.back().dump();
+    for (const Json& m : msgs) if (m.str("role") == "user") { asked.push_back(m.str("text")); no = no || not_to_be_kept(asked.back()); }
+    if (no) vault->edit().withdraw(id, [](const Change& c) { return c.asked; });
+    else {
+        Talk t; if (said) t = *said; else for (const Json& m : msgs) if (const Json* x = m.find("talk")) t = Talk::of(*x);
+        if (note.str("begun").empty()) note.set("begun", day);
+        const std::string begun = note.str("begun"); try { write_talk(note, talk_title(chat.str("title"), begun), talk_note(t, asked, begun, day), *notes, vault->edit(), id, done); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); }
+        note.set("begun", begun); if (said) for (Json& x : mk::keep(t, *notes, vault->edit(), id, note.str("file"), day).a) done.a.push_back(std::move(x));
+    }
+    std::lock_guard<std::mutex> g(queue_); if (!exists(r.dir + "/chat.json")) return;
+    chat = read(r); if (no) chat.set("unkept", true); else chat.set("note", note);
+    if (auto& a = const_cast<Json*>(chat.find("messages"))->a; a.size() >= many && a[many - 1].dump() == last) {  // else it has been written again meanwhile, and this goes with the old one
+        Json l = a[many - 1].find("kept") ? *a[many - 1].find("kept") : Json::array(); for (Json& x : done.a) l.a.push_back(std::move(x)); if (!l.a.empty()) a[many - 1].set("kept", l); if (said) a[many - 1].set("talk", said->json());
+    }
+    write_file(r, "chat.json", chat.dump());
+}
 void ChatEngine::keep_notes(std::unique_lock<std::mutex>& l) {
-    keep_at_ = 0; const Room r = std::exchange(keep_in_, {}); if (!notes->on() || missing(r.dir + "/chat.json")) return;
+    keep_at_ = 0; if (keep_.empty()) return; const Room r = keep_.front(); keep_.erase(keep_.begin()); if (!keep_.empty()) keep_at_ = now_s(); if (!notes->on() || missing(r.dir + "/chat.json")) return;
     reading_early_ = r.dir + kKeeping; storing_ = true; stop_ = false; bool again = false; l.unlock(); try {
         Json chat = read(r); Json& msgs = *const_cast<Json*>(chat.find("messages")); if (open_.dir != r.dir || !st_) open(r, msgs);
-        store(true); if (!chat.find("unkept") && st_->pictures.empty() && kept_ && kept_ == st_->len() && !msgs.a.empty() && msgs.a.back().str("role") != "user" && !msgs.a.back().find("kept")) {
-            std::string all, asked; std::vector<std::string> before, titles; for (const Json& m : msgs.a) { all += m.str("text") + "\n"; if (m.str("role") == "user") asked = m.str("text"); if (const Json* k = m.find("kept")) for (const Json& x : k->a) before.push_back(x.str("after")); }
-            for (auto& n : notes->search(asked, {}).notes) titles.push_back(n.title);
-            int day = 0; const std::tm date = local_day(day); char b[80], iso[40]; static const char* const kDays[] = {"日", "月", "火", "水", "木", "金", "土"}; std::snprintf(b, sizeof b, "%d年%d月%d日(%s)", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, kDays[date.tm_wday]); std::snprintf(iso, sizeof iso, "%04d-%02d-%02d", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday);
-            const std::string s = proposed(r, keep_request(b, titles, before)); again = s.empty();
-            std::vector<Proposal> k = kept_in(s); std::erase_if(k, [&](auto& x) { return !may_be_kept(x, all, iso); });
-            if (!again && !stop_) { const Json done = mk::keep(k, *notes, vault->edit(), r.dir.substr(r.dir.rfind('/') + 1)); std::lock_guard<std::mutex> g(queue_); if (exists(r.dir + "/chat.json")) { const size_t many = msgs.a.size(); const std::string was = msgs.a.back().dump(); chat = read(r); auto& a = const_cast<Json*>(chat.find("messages"))->a; if (a.size() >= many && a[many - 1].dump() == was) { a[many - 1].set("kept", done); write_file(r, "chat.json", chat.dump()); } } }
+        store(true); if (!chat.find("unkept") && st_->pictures.empty() && kept_ && kept_ == st_->len() && !msgs.a.empty() && msgs.a.back().str("role") != "user" && !msgs.a.back().find("talk")) {
+            std::string all, said; Talk before; for (const Json& m : msgs.a) { all += m.str("text") + "\n"; if (m.str("role") == "user") said += m.str("text") + "\n"; if (const Json* k = m.find("talk")) before = Talk::of(*k); }
+            const auto lost = st_->forgotten(); const bool forgotten = std::find(lost.begin(), lost.end(), 1) != lost.end(); int day = 0; const std::tm date = local_day(day); char b[80]; static const char* const kDays[] = {"日", "月", "火", "水", "木", "金", "土"}; std::snprintf(b, sizeof b, "%d年%d月%d日(%s)", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, kDays[date.tm_wday]);
+            const std::string s = proposed(r, talk_request(b, known_facts(said.size() > 2000 ? said.substr(said.size() - 2000) : said, *notes, vault->edit()))); again = s.empty();
+            if (!again && !stop_) { Talk t = talk_in(s); check(t, all, said, iso_day()); if (forgotten) t.add(before); write_notes(r, &t); }
         }
     } catch (const std::exception& e) { if (!m_.halt) std::fprintf(stderr, "%s\n", e.what()); else again = true; }
-    l.lock(); if (!st_) close(); if (again && waiting_.empty() && !end_) keep_at_ = now_s() + rest, keep_in_ = r;  // somebody was typing, or looked at a picture
+    l.lock(); if (!st_) close(); if (again && !end_ && !missing(r.dir + "/chat.json")) { keep_.push_back(r); if (waiting_.empty()) keep_at_ = now_s() + rest; }  // somebody was typing, or looked at a picture
     m_.halt = false; reading_early_.clear(); storing_ = false; stored_.notify_all();
 }
 void ChatEngine::work() {
@@ -538,15 +557,16 @@ void ChatEngine::work() {
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
             if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else daily(); continue; }
-        keep_at_ = 0; keep_in_ = {}; now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
+        keep_at_ = 0; now_ = waiting_.front(); std::erase_if(keep_, [&](auto& r) { return r.dir == home(now_->owner) + "/" + now_->id; }); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", m_.card_error().empty() || !card_failed ? for_guests(e) : card_failed(m_.card_error())}}); }
         if (last.str("type") == "done" && answered) answered((int)doing_.reply, doing_.speed > 0 ? double(doing_.reply) / doing_.speed : 0);
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); take_back(a.owner, a.id, nullptr, 0); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
-        if (last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES)) keep_at_ = now_s() + rest, keep_in_ = room(a.owner, a.id);
+        const bool noted = last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES); const Room in = room(a.owner, a.id);
+        if (noted) { keep_.push_back(in); if (keep_.size() > 8) keep_.erase(keep_.begin()); } if (!keep_.empty()) keep_at_ = now_s() + rest;
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
-        storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
+        storing_ = true; l.unlock(); for (const bool notes : {false, true}) try { if (!notes) store(); else if (noted) write_notes(in, nullptr); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
     }
 }
 
@@ -1207,7 +1227,7 @@ Json ChatEngine::answer(Answer& a) {
     for (auto& n : names(here.dir + "/files", false)) if (valid(n) && std::none_of(msgs.a.begin(), msgs.a.end(), [&](const Json& m) { const Json* f = m.find("files"); return f && std::any_of(f->a.begin(), f->a.end(), [&](const Json& x) { return x.str("id") == n; }); })) drop_file(file_path(here, n));  // of a question that was replaced, now or before a stop: it cannot come back any more
     const auto list = [&](const char* k) { const Json* l = old.find(k); return l ? *l : Json::array(); }; Json steps = list("steps"), sources = list("sources"), searches = list("searches"), recalled = list("recalled");
     // What an answer had written into the notes goes with it. What could not be taken back stays with the new one.
-    Json kept = Json::array(); if (!a.more && (!a.added || !a.replaced.empty())) take_back(a.owner, a.id, &msgs, at);
+    Json kept = Json::array(); if (!a.more && (!a.added || !a.replaced.empty())) take_back(a.owner, a.id, &chat, at);
     { const auto keep_changes = [&](const Json& m) { if (const Json* l = m.find("changes")) for (const Json& x : l->a) if (x.str("state") != "refused") kept.a.push_back(x); };
       for (size_t i = at + 1; i < msgs.a.size(); i++) keep_changes(msgs.a[i]);
       for (const Json& m : a.replaced) keep_changes(m);

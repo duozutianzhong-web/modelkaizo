@@ -131,7 +131,8 @@ private:
     void move_file(const Room& from, const Room& to, const std::string& id) const;  // with what the model has seen of it
     void move_seen(const Room& from, const Room& to, const std::string& id) const;
     std::string read_text(const Room& r) const;  // chat.json as it is
-    void take_back(const Owner& who, const std::string& id, const Json* msgs, size_t to);  // what was written into the notes in this conversation, except for its messages before `to`. No messages: it is deleted, and what the person had asked for stays
+    void take_back(const Owner& who, const std::string& id, const Json* chat, size_t to);  // what was written into the notes in this conversation, except for its own note and its messages before `to`. No chat: it is deleted, and what the person had asked for stays
+    void write_notes(const Room& r, const struct Talk* said);  // the note of a conversation as it is now, and what the model has just said of it
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);
     std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's
@@ -207,8 +208,8 @@ private:
     struct Early { std::optional<Owner> who; std::string dir, what; Json question, options; double came = 0, at = 0, done = 0; bool failed = false; };
     Early early_;                       // what to read before it is asked, if anything; who: only as long as he asks, dir: of the conversation, what: all of it as text, came: when he asked first, at: last
     struct Window { std::string key; double came, at; }; std::vector<Window> windows_;  // those that asked for it lately: conversation and files, when they came and when they asked last
-    double keep_at_ = 0;                // when the conversation in memory will have rested for long enough; 0: nothing is to be kept
-    Room keep_in_;                      // where it lies
+    double keep_at_ = 0;                // when the conversations of keep_ will have rested for long enough; 0: nothing is to be kept
+    std::vector<Room> keep_;            // those of which the model has not yet said what is worth keeping, the last one at the end
     std::string reading_early_;         // the folder of the conversation this is being done for right now
     // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
     Room open_;

@@ -208,30 +208,38 @@ def odd_ones(program, pack, d):
             else: r = [said(q)[0] for q in ('鯱の好物は？', '海豚のノートはある？')]; check(not cloud.asked and r == ['', ''], 'what is only in the cloud is not downloaded', [cloud.asked, r]); check('草' in said('河馬の好物は？')[0], 'the others are still read'); cloud.end(); shutil.rmtree(away, ignore_errors=True)
         raw(big(0), '動物', '狐.md'); s.ask('POST', '/api/notes', {'path': '', 'folder': ''}); check({f: open(whole(os.path.join(vault, f)), 'rb').read() for f in files(whole(vault)) if not f.startswith('雲')} == before, 'nothing in the vault has changed'); check(not [f for f in files(os.path.join(d, 'c')) if '.notes' in f], 'and of the index nothing is left', files(os.path.join(d, 'c')))
 
-KEEP = 'ノート: 猫\n見出し: 世話\n内容: 散歩は朝にする\n日付:'
-def keeping(program, pack, d):  # what the program writes by itself a minute after an answer: here the model says the same to everything
-    vault = os.path.join(d, 'ノート'); put(vault, '犬.md', text='# 犬\n')
+KEEP = '話題: 猫の散歩のこと\n決定: 散歩は朝にする\n本人: 猫 | 散歩 | 散歩は朝にする'
+def keeping(program, pack, d):  # what the program writes by itself: here the model says the same to everything
+    vault = os.path.join(d, 'ノート'); put(vault, '犬.md', text='# 犬\n'); q = '猫の散歩は朝にする'
     with Server(program, pack, os.path.join(d, 'chats'), '--search', 'off') as s:
-        own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': 'modelkaizo'}); note = os.path.join(vault, 'modelkaizo', '猫.md'); last = lambda id: s.get('/api/chats/' + id)['messages'][-1]
-        def rested(id, wait=100):
+        own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': 'modelkaizo'}); chat = lambda id: s.get('/api/chats/' + id); last = lambda id: chat(id)['messages'][-1]
+        def until(f, wait=100):
             t = time.time()
-            while 'kept' not in last(id) and time.time() - t < wait: time.sleep(0.5)
-            return last(id).get('kept')
-        a = s.say(text='猫の散歩は朝にする', notes=False); b = s.say(text='猫の散歩は朝にする', notes=True); before = files(vault); k = rested(b.id)
-        check(k and k[0]['file'] == 'modelkaizo/猫.md' and not k[0]['asked'] and '散歩は朝にする' in open(note, encoding='utf-8').read() and before == ['犬.md'], 'a minute after the answer it stands in a new note', [k, before, files(vault), s.words()[-500:]])
-        was = open(note, encoding='utf-8').read(); c = s.say(b.id, 'もう一度', notes=True); check(c.text == a.text and len(s.get('/api/chats/' + b.id)['messages']) == 4, 'the conversation goes on as if nothing had been', c.text)
-        k = rested(b.id); check(k == [] and open(note, encoding='utf-8').read() == was and open(os.path.join(vault, '犬.md'), encoding='utf-8').read() == '# 犬\n', 'and nothing is kept twice', k)
-        # Written again, once and twice, with another question, with a line of the person in between, and deleted
-        has = lambda f=note: open(f, encoding='utf-8').read() if os.path.exists(f) else ''; e = b
-        def fresh(q): return s.say(text=q, notes=True)
-        s.ask('DELETE', '/api/chats/' + b.id); t = time.time()
-        while has() and time.time() - t < 20: time.sleep(0.1)
-        check(not has() and files(vault) == ['犬.md'], 'deleted: what was kept of it by itself goes, too', [has(), files(vault)])
-        e = fresh('猫の散歩は朝にする'); k = rested(e.id); one = has(); s.say(e.id, again=True, notes=True); gone = has(); s.say(e.id, again=True, notes=True); k2 = rested(e.id)
-        check(one and not gone and len(k2) == 1 and has().count('散歩は朝にする') == 1 and k2[0]['id'] != k[0]['id'], 'written again twice: it stands there once', [one, gone, k2, has()])
-        s.say(e.id, 'もう一度', notes=True); s.say(e.id, again=True, notes=True); check(has().count('散歩は朝にする') == 1, 'what the answer before had kept stays', has()); s.ask('DELETE', '/api/chats/' + e.id); check(not has(), 'deleted, with a later answer', has())
-        e = fresh('猫の散歩は朝にする'); rested(e.id); put(note, text=has() + '- 私の行\n'); s.say(e.id, '猫の散歩は夜にする', again=True, notes=True); check('私の行' in has() and '散歩は朝にする' not in has(), 'another question: the line of the person stays', has())
-        check('kept' not in last(a.id), 'nothing of a conversation without the notes'); check(not [x for x in tree(s.chats) if '.keep' in x], 'no files stay behind', tree(s.chats))
+            while not f() and time.time() - t < wait: time.sleep(0.1)
+            return f()
+        rested = lambda id: until(lambda: last(id).get('talk')); noted = lambda id: until(lambda: chat(id).get('note', {}).get('file'), 20)
+        def has(f): p = os.path.join(vault, f); return open(p, encoding='utf-8').read() if os.path.exists(p) else ''
+        fact, talks = 'modelkaizo/本人/猫.md', lambda: [f for f in files(vault) if '会話' in f]; line = '- 散歩: 散歩は朝にする'; daily = lambda: ''.join(has(f) for f in files(vault) if re.fullmatch(r'[0-9-]+\.md', os.path.basename(f)))
+        a = s.say(text=q, notes=False); b = s.say(text=q, notes=True); f = noted(b.id).replace('\\', '/'); check(f.startswith('modelkaizo/会話/2') and f.endswith(q + '.md') and '- ' + q in has(f) and not has(fact), 'right after the answer there is a note of the conversation', [f, files(vault), has(f)])
+        name = os.path.basename(f)[:-3]; check(daily().count('[[' + name + ']]') == 1, 'and the daily note leads to it', daily())
+        k = rested(b.id); check(k and '猫の散歩のこと' in has(f) and '## 決めたこと' in has(f) and '[[猫]]' in has(f) and line in has(fact) and '[[' + name + ']]' in has(fact) and talks() == [f.replace('/', os.sep)], 'a minute later what the model says of it, and a lasting note', [k, has(f), has(fact), s.words()[-500:]])
+        was = has(fact); c = s.say(b.id, 'もう一度', notes=True); check(c.text == a.text and len(chat(b.id)['messages']) == 4 and until(lambda: '- もう一度' in has(f), 20) and '猫の散歩のこと' in has(f), 'going on brings the note up to date', has(f))
+        rested(b.id); check(has(fact) == was and daily().count(name) == 1 and len(talks()) == 1, 'and nothing is kept twice', [has(fact), daily(), talks()])
+        check('note' not in chat(a.id) and 'talk' not in last(a.id), 'nothing of a conversation without the notes'); check(not [x for x in tree(s.chats) if '.keep' in x], 'no files stay behind', tree(s.chats))
+        # Written again, with another question, with a line of the person in between, and deleted
+        s.ask('DELETE', '/api/chats/' + b.id); check(until(lambda: files(vault) == ['犬.md'], 20), 'deleted: what was kept of it by itself goes, too', files(vault))
+        e = s.say(text=q, notes=True); f = noted(e.id); rested(e.id); one = has(fact); s.say(e.id, again=True, notes=True); gone = has(fact); there = has(f); s.say(e.id, again=True, notes=True); rested(e.id)
+        check(one and not gone and has(fact).count(line) == 1 and daily().count('[[') == 1 and len(talks()) == 1 and there, 'written again twice: it stands there once', [one, gone, has(fact), daily(), talks()])
+        s.say(e.id, 'もう一度', notes=True); s.say(e.id, again=True, notes=True); check(has(fact).count(line) == 1, 'what the answer before had kept stays', has(fact))
+        for x in (fact, f): put(vault, x, text=has(x) + '- 私の行\n')
+        s.say(e.id, '夜は？', notes=True); check(until(lambda: '- 夜は？' in has(f), 20) and '- 私の行' in has(f) and len(talks()) == 1, 'a note that the person has written in is only added to', has(f))
+        s.say(e.id, '昼は？', again=True, notes=True); check(until(lambda: '- 昼は？' in has(f), 20) and '- 夜は？' not in has(f) and '- 私の行' in has(f), 'also when it is asked in other words', has(f))
+        s.ask('DELETE', '/api/chats/' + e.id); check(until(lambda: line not in has(fact), 20) and '私の行' in has(fact) and '私の行' in has(f) and '昼は' not in has(f), 'deleted: only the lines of the person are left', [has(fact), has(f)])
+        for x in (fact, f): os.remove(os.path.join(vault, x))
+        e = s.say(text=q, notes=True); f = noted(e.id); s.say(e.id, 'この会話はノートに残さないで', notes=True); check(until(lambda: files(vault) == ['犬.md'] and chat(e.id).get('unkept'), 20), 'not when the person does not want it', files(vault))
+        e = s.say(text='私のパスワードは neko-2468', notes=True); f = noted(e.id); check(f and 'neko' not in f + has(f) + daily() and 'パスワード' not in f + has(f) + daily(), 'no secret in it, nor that there was one', [f, has(f)])
+        n = noted(e.id); os.remove(os.path.join(vault, n)); s.say(e.id, 'もう一度', notes=True); time.sleep(1); check(not has(n), 'one that the person has taken away does not come back', talks())
+        check(has('犬.md') == '# 犬\n', 'nothing else has changed')
 
 if __name__ == '__main__':
     program = os.path.abspath(sys.argv[1])
