@@ -14,6 +14,7 @@ int dot4(uint a, uint b) {
 #endif
 layout(constant_id = 0) const uint KIND = 2;  // Fmt: 2 K5, 3 K6, 4 B8, 5 BF, 6 FF
 layout(constant_id = 1) const uint M = 1;     // vectors at a time: they share the reading of the weights
+layout(constant_id = 2) const uint STOPS = 0;  // 1: nothing is done if b[0] is not 0
 layout(local_size_x = 64) in;                 // one row each
 layout(std430, binding = 0) readonly buffer Weights { uint w[]; };
 layout(std430, binding = 1) buffer Work { uint b[]; };
@@ -28,7 +29,7 @@ float half_at(uint word, uint i) {
 }
 
 void main() {
-    const uint row = gl_GlobalInvocationID.x; if (row >= p.rows) return;
+    const uint row = gl_GlobalInvocationID.x; if (row >= p.rows || (STOPS == 1 && b[0] != 0)) return;
     const uint g = p.at + (row >> 4) * p.stride, r = row & 15; precise float acc[M]; for (uint i = 0; i < M; i++) acc[i] = 0;
     const uint scale = p.nc / 4, sums = scale + p.nc / 32;
     if (KIND >= 5) {
@@ -74,5 +75,6 @@ void main() {
         const float f = half_at(g + p.d, s * 16 + r); for (uint i = 0; i < M; i++) { precise const float t = f * sa[i]; acc[i] += t; }
         if (KIND == 2) { const float e = half_at(g + p.dmin, s * 16 + r); for (uint i = 0; i < M; i++) { precise const float t = e * sm[i]; acc[i] -= t; } }
     }
-    for (uint i = 0; i < M; i++) b[p.to + i * p.step_out + row] = floatBitsToUint(acc[i]);
+    // A driver may leave out 0 + x at the beginning, and then a sum can be -0, which the scalar kernels never give.
+    for (uint i = 0; i < M; i++) { const uint u = floatBitsToUint(acc[i]); b[p.to + i * p.step_out + row] = u == 0x80000000u ? 0 : u; }
 }

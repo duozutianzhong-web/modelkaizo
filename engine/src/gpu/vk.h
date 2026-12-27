@@ -86,10 +86,10 @@ using GetInstanceProc = Any(MK_VK*)(Instance, const char*);
     X(CreateDescriptorPool, int32_t, (Device, const PoolCreate*, const void*, Handle*)) X(DestroyDescriptorPool, void, (Device, Handle, const void*)) \
     X(AllocateDescriptorSets, int32_t, (Device, const SetAllocate*, Handle*)) X(UpdateDescriptorSets, void, (Device, uint32_t, const WriteSet*, uint32_t, const void*)) \
     X(CreateCommandPool, int32_t, (Device, const CommandPoolCreate*, const void*, Handle*)) X(DestroyCommandPool, void, (Device, Handle, const void*)) \
-    X(AllocateCommandBuffers, int32_t, (Device, const CommandsAllocate*, Commands*)) X(FreeCommandBuffers, void, (Device, Handle, uint32_t, const Commands*)) X(BeginCommandBuffer, int32_t, (Commands, const CommandsBegin*)) X(EndCommandBuffer, int32_t, (Commands)) \
+    X(AllocateCommandBuffers, int32_t, (Device, const CommandsAllocate*, Commands*)) X(BeginCommandBuffer, int32_t, (Commands, const CommandsBegin*)) X(EndCommandBuffer, int32_t, (Commands)) \
     X(CmdBindPipeline, void, (Commands, int32_t, Handle)) X(CmdBindDescriptorSets, void, (Commands, int32_t, Handle, uint32_t, uint32_t, const Handle*, uint32_t, const uint32_t*)) \
     X(CmdPushConstants, void, (Commands, Handle, Flags, uint32_t, uint32_t, const void*)) X(CmdDispatch, void, (Commands, uint32_t, uint32_t, uint32_t)) \
-    X(CmdPipelineBarrier, void, (Commands, Flags, Flags, Flags, uint32_t, const Barrier*, uint32_t, const void*, uint32_t, const void*)) X(CmdFillBuffer, void, (Commands, Handle, Size, Size, uint32_t)) X(CmdCopyBuffer, void, (Commands, Handle, Handle, uint32_t, const Copy*)) \
+    X(CmdPipelineBarrier, void, (Commands, Flags, Flags, Flags, uint32_t, const Barrier*, uint32_t, const void*, uint32_t, const void*)) X(CmdCopyBuffer, void, (Commands, Handle, Handle, uint32_t, const Copy*)) \
     X(QueueSubmit, int32_t, (Queue, uint32_t, const Submit*, Handle)) X(CreateFence, int32_t, (Device, const FenceCreate*, const void*, Handle*)) X(DestroyFence, void, (Device, Handle, const void*)) \
     X(ResetFences, int32_t, (Device, uint32_t, const Handle*)) X(WaitForFences, int32_t, (Device, uint32_t, const Handle*, uint32_t, uint64_t))
 struct Functions {

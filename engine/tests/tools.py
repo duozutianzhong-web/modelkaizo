@@ -10,10 +10,11 @@ def cores(n):  # waits until so many are free: threads that have to share one ma
     try: yield
     finally:
         with _change: _free += n; _change.notify_all()
+LIMIT = int(os.environ.get('RUN_LIMIT', 300))  # seconds for one run of the program
 def run(program, *a, **env):
     with cores(a[a.index('--threads') + 1] if '--threads' in a else 1):
-        try: r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}, timeout=300)
-        except subprocess.TimeoutExpired as e: return 'none, it still ran after 300 s', (e.stdout or b'').decode(errors='replace')
+        try: r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}, timeout=LIMIT)
+        except subprocess.TimeoutExpired as e: return 'none, it still ran after ' + f'{LIMIT} s', (e.stdout or b'').decode(errors='replace')
     return r.returncode, r.stdout + r.stderr
 def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
     gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)

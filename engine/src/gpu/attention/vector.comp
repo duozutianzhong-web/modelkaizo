@@ -1,0 +1,54 @@
+#version 450
+// One vector for each group: normed, turned to its position, in 8 bits. MODE 0: keys and values (p.x, p.y) into their block; 1: queries, and what
+// their gates let through (p.x); 2: queries of the index (p.x); 3: the index key of a block that is complete now (p.x: raw keys of the new tokens).
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+shared float f[256], part[64], factor; shared uint half_scale;
+#define I gl_LocalInvocationIndex
+
+void norm(uint len, uint by) {  // as rms_norm
+    if (I < 16) { float s = 0; for (uint i = I; i < len; i += 16) s = mul_add(f[i], f[i], s); part[I] = s; } barrier();
+    if (I == 0) { float s = 0; for (uint i = 0; i < 8; i++) s = sum_of(s, sum_of(part[i], part[i + 8])); factor = divide(1.0, root(sum_of(divide(s, float(len)), uintBitsToFloat(EPS)))); } barrier();
+    for (uint i = I; i < len; i += 64) f[i] = product_of(product_of(f[i], factor), on_card(by + i));
+    barrier();
+}
+void turn(uint count) {
+    if (I < 32) { const vec2 v = turned(vec2(f[I], f[I + 32]), angle(count, I)); f[I] = v.x; f[I + 32] = v.y; }
+    barrier();
+}
+void quantize(uint len) {  // as quantize8: f becomes whole numbers
+    float m = 0; for (uint i = I; i < len; i += 64) m = max(m, abs(f[i]));
+    part[I] = m; barrier();
+    if (I == 0) { for (uint i = 1; i < 64; i++) m = max(m, part[i]); half_scale = to_half(product_of(divide(m, 127.0), 1.0005)); const float s = half_float(half_scale); factor = s > 0 ? divide(1.0, s) : 0; } barrier();
+    for (uint i = I; i < len; i += 64) f[i] = roundEven(clamp(product_of(f[i], factor), -127.0, 127.0));
+    barrier();
+}
+uint four(uint j) { uint v = 0; for (uint i = 0; i < 4; i++) v |= uint(int(f[j * 4 + i]) & 255) << (8 * i); return v; }
+
+void main() {
+    if (stopped()) return;
+    const uint id = gl_WorkGroupID.x, own = OWN + p.layer * 64 + 48;  // own: slot and place of each block the new tokens go to
+    if (MODE == 0) {
+        const uint t = id / 4, value = id >> 1 & 1, g = id & 1, at = p.P + t, block = block_at(b[own + (at / 4 - p.P / 4) * 2 + 1]), row = value * 8 + (at & 3) * 2 + g;
+        for (uint i = I; i < 256; i += 64) f[i] = get((value == 0 ? p.x : p.y) + t * 512 + g * 256 + i);
+        barrier(); if (value == 0) norm(256, KN);
+        quantize(256); w[block + row * 64 + I] = four(I);
+        if (I == 0) { const uint s = block + 1024 + row / 2, up = (row & 1) * 16; atomicAnd(w[s], 0xffff0000u >> up); atomicOr(w[s], half_scale << up); }  // the other half may be written at the same time
+    } else if (MODE == 1) {
+        for (uint i = I; i < 256; i += 64) { f[i] = get(p.x + id * 512 + i); set(GATE + id * 256 + i, vsigmoid(get(p.x + id * 512 + 256 + i))); }
+        barrier(); norm(256, QN); turn(p.P + id / HEADS); for (uint i = I; i < 256; i += 64) set(QUERY + id * 256 + i, product_of(f[i], 0.0625));
+    } else if (MODE == 2) {
+        for (uint i = I; i < 128; i += 64) f[i] = get(p.x + id * 128 + i);
+        barrier(); norm(128, IXQN); turn(p.P + id / IX_HEADS); quantize(128); if (I < 32) b[IXQ + id * 32 + I] = four(I);
+        if (I == 0) set(IXS + id, half_float(half_scale));
+    } else {
+        const uint rank = p.P / 4 + id, slot = b[own + id * 2], record = RECORDS + (p.layer * 4 + id) * 33;
+        for (uint i = I; i < 128; i += 64) { float m = 0; for (uint at = rank * 4; at < rank * 4 + 4; at++) m = mul_add(at < p.P ? on_card(RAWS + at % RAW * 128 + i) : get(p.x + (at - p.P) * 128 + i), 0.25, m); f[i] = m; }
+        barrier(); norm(128, IXKN); quantize(128); if (I < 32) b[record + I] = four(I);
+        if (I == 0) b[record + 32] = half_scale;
+        barrier(); const float s = half_float(half_scale); for (uint i = I; i < 128; i += 64) f[i] = product_of(f[i], s);
+        barrier(); turn(rank * 4); quantize(128); if (I < 32) w[p.at + slot / 16 * 512 + I * 16 + slot % 16] = four(I) ^ 0x80808080u;
+        if (I == 0) w[p.at + SCALE + slot] = floatBitsToUint(half_float(half_scale));
+    }
+}

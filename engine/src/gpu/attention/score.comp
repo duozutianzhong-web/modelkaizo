@@ -1,0 +1,29 @@
+#version 450
+// The scores of one block's tokens for all heads of one query, in the order of kv_scores: four sums, each over every fourth vector of 8. An invocation for each head and token.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x_id = 9) in;
+layout(constant_id = 9) const uint EACH = 64;
+shared float k[2048];  // [token][key head][256]
+
+void main() {
+    if (stopped()) return;
+    const uint I = gl_LocalInvocationIndex, i = gl_WorkGroupID.x, t = gl_WorkGroupID.y; const uvec3 s = seen(t, i); if (s.z == 0) return;
+    for (uint j = I; j < 512; j += EACH) { const int v = int(w[s.x + j]); const float by = scale_of(s.x, j / 64); for (int x = 0; x < 4; x++) k[j * 4 + x] = product_of(float(bitfieldExtract(v, x * 8, 8)), by); }
+    barrier();
+    for (uint j = I; j < 128; j += EACH) { const vec2 cs = angle(s.y * 4 + j / 32, j % 32); for (uint at = j / 32 * 512 + j % 32, g = 0; g < 2; g++, at += 256) { const vec2 v = turned(vec2(k[at], k[at + 32]), cs); k[at] = v.x; k[at + 32] = v.y; } }
+    barrier();
+    const uint h = I / 4, r = I & 3; if (r >= s.z) return;
+    const uint q = QUERY + (t * HEADS + h) * 256, key = r * 512 + h / (HEADS / 2) * 256; precise vec4 lo[4], hi[4];
+    for (uint l = 0; l < 4; l++) {
+        precise vec4 a = vec4(0), c = vec4(0);
+        for (uint d = l * 8; d < 256; d += 32) {
+            precise const vec4 x = vec4(get(q + d), get(q + d + 1), get(q + d + 2), get(q + d + 3)) * vec4(k[key + d], k[key + d + 1], k[key + d + 2], k[key + d + 3]);
+            precise const vec4 y = vec4(get(q + d + 4), get(q + d + 5), get(q + d + 6), get(q + d + 7)) * vec4(k[key + d + 4], k[key + d + 5], k[key + d + 6], k[key + d + 7]); a = x + a; c = y + c;
+        }
+        lo[l] = a; hi[l] = c;
+    }
+    precise const vec4 x = (lo[0] + lo[1]) + (lo[2] + lo[3]), y = (hi[0] + hi[1]) + (hi[2] + hi[3]); precise float sum = 0; for (int l = 0; l < 4; l++) sum += x[l];
+    for (int l = 0; l < 4; l++) sum += y[l];
+    set(WEIGHTS + (t * HEADS + h) * MOST + i * 4 + r, sum);
+}

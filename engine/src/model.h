@@ -34,6 +34,7 @@ struct Options {
     int max_batch = 2048;    // tokens whose experts are loaded together
     uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
     int card = kNoCard;        // number of the graphics card to use, kAnyCard: the best one with memory of its own
+    uint64_t card_besides = 0;  // so much of its memory stays free of experts, for what the program computes there besides the model
     uint64_t card_memory = 0;  // at most so much of its memory; 0 = 80% of what is free there
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
@@ -76,8 +77,6 @@ public:
     struct Brief { Model& m; std::unique_ptr<State> s; explicit Brief(Model& m); ~Brief() { s.reset(); m.ws->take_back(); } State& operator*() { return *s; } };
     virtual std::vector<Memory> memory_files(uint64_t form = 0) const = 0;  // what new_state() adds to the prefix; form: that of an older conversation, the number its saved states begin with
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
-    virtual int card_layers() const { return 0; }  // layers that run there as a whole
-    virtual uint64_t card_bytes() const { return 0; }  // memory of the graphics card for conversations, and for prepare_card()
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
     virtual void forward(State& s, const int* tokens, int n, float* logits, int n_logits) = 0;
     // Keeps the first n tokens of the latest forward(); the rest are undone.
@@ -85,6 +84,8 @@ public:
     virtual void save(State& s, const std::string& file, const Vault& v) = 0;
     virtual void load(State& s, const std::string& file, const Vault& v) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
+    virtual uint64_t card_work() const { return 0; }  // how much more than kCardWork the room for vectors on the graphics card takes
+    virtual int card_layers() const { return 0; }  // layers that run on the graphics card as a whole
     virtual int sees() const { return 0; }  // length of the vectors it can read in place of the tokens of a picture; 0: none
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).
     virtual bool guess(State&, int /*i*/, int /*token*/, Guess&) { return false; }
@@ -99,9 +100,10 @@ public:
     int vocab = 0;
     std::string name;
     Tokenizer tok;
-    std::shared_ptr<Gpu> card;  // null without one
+    std::unique_ptr<Gpu> card;  // null without one
+    int card_experts = 0;       // so many experts have a place there; 0: they are computed here
     const std::string& card_error() const { return card_error_; }  // the card is lost; nothing can be computed any more
-    void lose_card(const std::string& why) { card_error_ = why; }          // as if it had failed: for tests
+    void lose_card(const std::string& why) { card_error_ = why; if (card) card->lose(); }  // from now on every pass says so
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
@@ -111,7 +113,6 @@ public:
     std::atomic<bool> halt{false};  // another thread needs the model: the pass under way ends before its next layer by throwing, and its state is of no use any more
 
 protected:
-    virtual void prepare_card() {}  // when the matrices are there
     explicit Model(const Options& o);
     struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; float situ = 0, situ_up = 0; bool square = false; int router_dim = 0; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1; situ: the activation is bounded smoothly, the factors by these; square: experts without a gate, relu(x)^2; router_dim: length of what the router reads, if not dim
     struct Limits { float gate = 0, up = 0; };  // of the two factors in a feed-forward part, before the activation; up = 0: none
@@ -156,16 +157,16 @@ protected:
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
     // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
     void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
-    // router_x: what the choice is made from, if not from x. scores: what the router gives, if that is known already; then y holds the
-    // part of the shared expert.
-    void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr, const float* scores = nullptr);
+    // router_x: what the choice is made from, if not from x.
+    void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr);
     // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will choose from. Worth it if foresee(): layers that seldom miss one are faster without.
     // Of a long pass as many tokens as a chunk has are enough if they come from all over it: spread() copies m of the n rows of x.
     bool foresee(int il, int n) const;
     float* spread(int id, float* x, size_t width, int n, int m);
     // What it returns asks for them; other threads can go on meanwhile. x: of m tokens, n: all of the pass.
     std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int m, int n);
-    void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
+    using Rows = std::function<void(const std::vector<std::pair<int, int>>& groups, float* to)>;
+    void quick_head(const float* x, int most, Guess& g, const Rows& rows = {});  // rows: gives the logits of these groups, in full, instead of the product with x; among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);

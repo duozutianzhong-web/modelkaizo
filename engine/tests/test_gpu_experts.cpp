@@ -1,0 +1,164 @@
+// The experts on the graphics card: with few places and random passes, every pass must find what it needs there, byte for byte as in the file. Without
+// a driver there is nothing to test (77).
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <set>
+
+#include "gpu_experts.h"
+using namespace mk;
+namespace fs = std::filesystem;
+#include "gpu/words.inl"
+
+namespace {
+int bad = 0; void expect(bool ok, const std::string& what) { if (ok) return; std::printf("%s: NO\n", what.c_str()); bad++; }
+template <class E, class F> std::string thrown(F f) { try { f(); } catch (const E& e) { return e.what(); } return ""; }
+struct Kind { Fmt fmt; int rows, nc; };
+// A model of nothing but experts; a layer without rows has none. random: so many bytes of each expert are not zero; the others take no space.
+void make(const std::string& to, int count, const std::vector<Kind>& layers, uint64_t random) {
+    PackLayout l; auto& d = l.dir; d.texts["architecture"] = "qwen3"; d.ints["layers"] = {(int64_t)layers.size()}; d.ints["expert_count"] = {count}; l.table(d.embed, G_Q8_0, 32, 4);
+    for (size_t i = 0; i < layers.size(); i++) {
+        const auto& k = layers[i]; if (!k.rows) { d.experts.resize(i + 1); continue; }
+        PackMat m{}; m.fmt = k.fmt; m.rows = m.nr = k.rows; m.nc = k.nc; m.bytes = qmat_bytes(k.fmt, k.rows, k.nc); l.experts(int(i), std::vector<PackExperts>(count, PackExperts{0, {m, m, m}}));
+    }
+    l.settle(); PackWriter w(to, l, 1); std::mt19937 r(11); std::vector<uint32_t> x;
+    if (random) for (auto& e : l.dir.experts) if (e.part[0].nc) { const uint64_t n = l.dir.expert_size(int(&e - l.dir.experts.data())); x.resize(n / 4); for (int i = 0; i < count; i++) { for (auto& v : x) v = r(); w.write(x.data(), std::min(n, random), e.off + i * n); } }
+    w.finish();
+}
+using Ids = std::vector<uint32_t>;
+GpuRun::Report report(const Ids& missing) {
+    static GpuRun::Report r; r.stage = 1; r.count = (uint32_t)missing.size(); std::memcpy(r.missing, missing.data(), missing.size() * 4); return r;
+}
+
+class Test {
+public:
+    Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool) : g(g), ws(path, compact, 2), layers(layers) {
+        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, 0);
+        g.work((c->end() + size_t(layers) * 2 * kMost) * 4);
+    }
+    static Ids picks(const Ids& ids) { Ids r; for (size_t i = 0; i < ids.size(); i += 8) { r.insert(r.end(), &ids[i], &ids[i] + 8); r.insert(r.end(), 8, 0x3e000000u + uint32_t(i)); } return r; }  // with weights behind the numbers
+    std::vector<uint8_t> in_file(int l, int id) { std::vector<uint8_t> b(ws.dir.expert_size(l)); file.read_at(b.data(), b.size(), ws.dir.experts[l].off + id * b.size()); return b; }
+    uint32_t number(int l, int id) {
+        if (want[l].empty()) for (int i = 0; i < ws.experts(); i++) { const auto b = in_file(l, i); uint32_t x = 1, w; for (size_t k = 0; k < b.size(); k += 4) std::memcpy(&w, &b[k], 4), x = x * 31 + w; want[l].push_back(x); }
+        return want[l][id];
+    }
+    // One pass: ids[l] is what the tokens need of layer l. Returns the number of lists.
+    int pass(std::vector<Ids> ids, int tokens, bool report = false) {
+        for (auto& x : ids) while (x.size() % 8) x.push_back(x[0]);
+        run.clear(); const uint32_t end = c->end();
+        run.add({[&](uint32_t) { for (int l = 0; l < layers; l++) if (!ids[l].empty()) { auto* p = reinterpret_cast<uint32_t*>(g.there()) + at(l); std::memset(p, 0, 2 * kMost * 4); const auto x = picks(ids[l]); std::memcpy(p, x.data(), x.size() * 4); g.up(at(l) * 4, 2 * kMost * 4); } g.then(); }, {}});
+        for (int l = 0; l < layers; l++) if (!ids[l].empty()) {
+            run.add({[&, l](uint32_t stage) { c->look(l, stage, at(l), int(ids[l].size() / 8)); }, [&, l](const GpuRun::Report& r) {
+                Ids missing; std::set<uint32_t> seen; for (uint32_t i : ids[l]) if (seen.insert(i).second && !c->holds(l, i)) missing.push_back(i);
+                expect(r.count == missing.size() && !std::memcmp(r.missing, missing.data(), missing.size() * 4), "the report names each missing expert once"); most = std::max(most, r.count); const auto before = held(); c->supply(l, r); std::set<int> needed; for (int k = 0; k < l; k++) for (uint32_t i : ids[k]) needed.insert(k * 256 + int(i));
+                for (uint32_t i : ids[l]) { expect(c->holds(l, i), "all are there after supply()"); }
+                // What had to go was used less than what stayed, and nothing the pass has needed went while there was anything else.
+                double gone = 0, stays = 1e300; bool early = false, other = false;
+                for (int k : before) if (ws.dir.expert_size(k / 256) == ws.dir.expert_size(l) && !(k / 256 == l && seen.count(k % 256))) { const bool still = c->holds(k / 256, k % 256), need = needed.count(k); if (!need) { if (still) stays = std::min(stays, uses[k]), other = true; else gone = std::max(gone, uses[k]); } else if (!still) early = true; }
+                expect(gone <= stays * (1 + 1e-9), "the least used goes"); expect(!(early && other), "what the pass needs goes last");
+            }});
+            run.add({[&, l](uint32_t) { c->head(); for (auto& p : c->shelves(l)) { const uint32_t push[7] = {CardExperts::kTable + uint32_t(l) * 256, at(l), at(l) + kMost, p.at.at, p.first, p.end - p.first, uint32_t(ws.dir.expert_size(l) / 4)}; g.step(shader, {}, p.at.arena, push, sizeof push, (uint32_t)ids[l].size()); } g.then(); }, {}});
+        }
+        run.add({[&](uint32_t) { g.down(CardExperts::kTable * 4, (end - CardExperts::kTable + size_t(layers) * 2 * kMost) * 4); }, {}});
+        const int lists = run.run(); const auto* b = reinterpret_cast<const uint32_t*>(g.back()); std::vector<uint32_t> table(b + CardExperts::kTable, b + end); bool same = true, right = true;
+        for (int l = 0; l < layers; l++) for (size_t i = 0; i < ids[l].size(); i++) right = right && b[at(l) + kMost + i] == number(l, ids[l][i]);
+        expect(right, "the programs read the right experts"); std::set<std::pair<uint64_t, uint32_t>> places;
+        for (int l = 0; l < layers; l++) for (int i = 0; i < 256; i++) if (const uint32_t p = table[l * 256 + i]; p || c->holds(l, i)) same = same && p && c->holds(l, i) && places.insert({ws.dir.expert_size(l), p}).second && p <= uint32_t(c->places(l));
+        expect(same, "the table on the card is the one here, and no place has two experts"); last = std::move(table);
+        for (int l = 0; l < layers; l++) if (!ids[l].empty()) { if (!report) c->used(l, picks(ids[l]).data(), int(ids[l].size() / 8)); std::set<uint32_t> once; for (uint32_t i : ids[l]) if (once.insert(i).second || !report) uses[l * 256 + i]++; }
+        if (report) c->used();
+        c->done(tokens); for (auto& u : uses) u *= std::exp2(-tokens / 100.0);
+        return lists;
+    }
+    void compare() {  // everything on the card with the file
+        bool same = true; size_t n = 0; for (int l = 0; l < layers; l++) for (int i = 0; i < ws.experts(); i++) if (const uint32_t p = last[l * 256 + i]) for (auto& x : c->shelves(l)) if (p - 1 >= x.first && p - 1 < x.end) {
+            const auto w = in_file(l, i); std::vector<uint8_t> h(w.size()); g.read({x.at.arena, x.at.at + (p - 1 - x.first) * uint32_t(w.size() / 4)}, h.data(), h.size()); same = same && h == w; n++;
+        }
+        expect(same && n == held().size(), "the bytes on the card are those of the file");
+    }
+    std::vector<int> held() const { std::vector<int> r; for (int l = 0; l < layers; l++) for (int i = 0; i < ws.experts(); i++) if (c->holds(l, i)) r.push_back(l * 256 + i); return r; }
+    uint32_t at(int l) const { return c->end() + uint32_t(l) * 2 * kMost; }
+    static constexpr uint32_t kMost = 512;
+    Gpu& g; WeightStore ws; File file; std::unique_ptr<CardExperts> c; GpuRun run{g}; int layers, shader; uint32_t most = 0; std::vector<uint32_t> last; std::vector<std::vector<uint32_t>> want; std::vector<double> uses;
+};
+Ids range(uint32_t a, uint32_t e) { Ids r; for (; a < e; a++) r.push_back(a); return r; }
+
+// Few places, and between the passes the processor uses experts too.
+void random_passes(const std::string& path, float compact, uint64_t card, ThreadPool* pool) {
+    std::string why; auto g = Gpu::open(0, 0, why); Test t(*g, path, 5, compact, 14 << 20, card, pool); std::mt19937 r(5); int lists = 0; const int n = 150, E = t.ws.experts();
+    for (int i = 0; i < n; i++) {
+        std::vector<Ids> ids(5); const int tokens = i % 25 == 7 ? 16 : 1 + r() % 8;
+        for (int l : {0, 1, 2, 4}) for (int k = 0; k < tokens * 8; k++) ids[l].push_back(i % 25 == 7 ? (k + i) % E : r() % 4 ? (r() % 40 + i / 30 * 20) % E : r() % E);
+        if (i % 3 == 1) ids[4].clear(); lists += t.pass(ids, tokens, i % 2); t.ws.tick(); if (i % 30 == 0) t.compare();
+        if (r() % 3 == 0) { const int l = int(r() % 3); int some[8]; for (int k = 0; k < 8; k++) some[k] = int((r() % (E / 8)) * 8 + k); t.ws.acquire(l == 1 ? 4 : l, some, 8); t.ws.send(); for (int x : some) t.ws.wait(l == 1 ? 4 : l, x); t.ws.release(l == 1 ? 4 : l, some, 8); }
+    }
+    t.compare(); expect(t.c->stats.ram && t.c->stats.disk && t.c->stats.dropped, "from RAM and from the file");
+    std::printf("%d passes, places %d %d %d: %.1f lists each, %llu experts from RAM, %llu from the file, %llu dropped\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.dropped);
+}
+
+void rules(const std::string& path, ThreadPool* pool) {
+    std::string why; auto g = Gpu::open(0, 0, why); Test t(*g, path, 5, 0, 14 << 20, 1 << 30, pool); auto& c = *t.c; const Ids none; const int E = t.ws.experts();
+    expect(c.places(0) == 2 * E && c.places(1) == E && c.shelves(0)[0].at.arena == c.shelves(4)[0].at.arena, "room for all in one arena");
+    Ids twice; for (int i = 0; i < 160; i++) twice.push_back(uint32_t(i * 7 % 20)); expect(t.pass({twice, none, none, none, none}, 20) == 2 && t.most == 20, "repeated ids"); expect(t.pass({twice, none, none, none, none}, 20) == 1, "the table survives");
+    expect(t.pass({none, range(0, 160), none, none, range(0, 128)}, 16) == 3, "more than the stage holds"); g->work(8 << 20); expect(t.pass({twice, range(0, 160), none, none, range(3, 9)}, 1) == 1, "the table comes again when the room for vectors is a new one");
+    std::memset(g->there(), 0, c.end() * 4); g->overwrite(); g->begin(); g->up(0, c.end() * 4); g->run(); expect(t.pass({twice, range(0, 160), none, none, range(3, 9)}, 1) == 1, "and when somebody wrote over it");
+    c.supply(2, report(range(0, 9))); c.supply(2, report(range(20, 30))); expect(t.pass({none, none, range(0, 9), none, none}, 1) == 1, "two of them without a list between"); t.compare();
+    expect(!thrown<GpuError>([&] { c.supply(0, report({1})); }).empty() && !thrown<GpuError>([&] { c.supply(0, report({160})); }).empty(), "a report that makes no sense");
+    expect(c.stats.dropped == 0, "nothing goes while there is room");
+
+    auto h = Gpu::open(0, 0, why); const uint64_t least = 128 * (t.ws.dir.expert_size(0) + t.ws.dir.expert_size(1) + t.ws.dir.expert_size(4)); expect(thrown<GpuError>([&] { CardExperts x(*h, t.ws, 5, least - 1); }).find("needs at least") != std::string::npos, "a card that is too small");
+    Test s(*h, path, 5, 0, 14 << 20, least, pool); expect(s.c->places(0) == 128 && s.c->places(1) == 128, "just enough"); expect(thrown<GpuError>([&] { s.pass({none, range(0, 129), none, none, none}, 17); }).find("a pass needs 129") != std::string::npos, "a pass that is too large"); s.c->done(0); s.most = 0;
+    s.pass({range(0, 100), none, none, none, none}, 0); s.pass({range(0, 100), none, none, none, none}, 0); s.pass({none, none, range(0, 128), none, none}, 0);
+    expect(s.most == 128, "128 missing"); expect(s.held().size() == 128 && s.c->stats.dropped == 100, "one layer takes the place of another"); for (auto& x : s.held()) expect(x / 256 == 2, "only the last layer");
+    // In RAM what lies on the card goes first: eight copies make room for eight others.
+    auto k = Gpu::open(0, 0, why); Test u(*k, path, 1, 0, 128 * t.ws.dir.expert_size(0) + (64 << 10), 1 << 30, pool); std::vector<int> ids; for (int i = 0; i < E; i++) { ids.push_back(i); if (u.ws.turns(0, ids).size() > 2) { ids.pop_back(); break; } } const int slots = (int)ids.size(); expect(slots < E - 8, "RAM for a part of them");
+    u.ws.acquire(0, ids.data(), slots); u.ws.send(); for (int i : ids) u.ws.wait(0, i); u.ws.release(0, ids.data(), slots); u.pass({range(40, 48)}, 1); expect(u.c->stats.ram == 8 && !u.c->stats.disk, "from RAM");
+    int more[8]; for (int i = 0; i < 8; i++) more[i] = slots + i; u.ws.acquire(0, more, 8); u.ws.send(); for (int i : more) u.ws.wait(0, i); u.ws.release(0, more, 8);
+    for (int i = 0; i < slots + 8; i++) expect(u.ws.resident(0, i) == (i < 40 || i >= 48), "a copy goes first");
+    // A place that cannot be read: an error, and the table names nothing that did not come.
+    auto& off = u.ws.dir.experts[0].off; const uint64_t right = off; off = uint64_t(1) << 63; std::fprintf(stderr, "(two reads fail now)\n"); expect(!thrown<std::runtime_error>([&] { u.c->supply(0, report({150, 151})); }).empty() && !u.c->holds(0, 150) && !u.c->holds(0, 151), "a read that fails"); u.c->done(1); off = right;
+    expect(u.pass({range(40, 48)}, 1) == 1 && u.pass({range(140, 160)}, 1) == 2, "goes on after it"); u.compare();
+}
+
+// More than one arena, of which each has whole experts, and every size as few of them as it can.
+void arenas(const std::string& path) {
+    std::string why; auto g = Gpu::open(0, 0, why); const uint64_t widest = std::min<uint64_t>(g->widest(), 1 << 30), all = 2 * widest - (8 << 20); if (g->widest() > uint64_t(1) << 28) { std::printf("one arena is as large as the test\n"); return; }
+    Test t(*g, path, 6, 0, 200 << 20, all, nullptr); std::mt19937 r(3); size_t parts = 0; std::map<int, uint64_t> end; uint64_t held = 0; std::printf("%.0f MB in arenas of %.0f:", all / 1e6, widest / 1e6);
+    for (int l : {0, 4, 5}) { std::printf("  %d places", t.c->places(l)); uint32_t next = 0; for (auto& p : t.c->shelves(l)) { const uint64_t b = (p.end - p.first) * t.ws.dir.expert_size(l), from = uint64_t(p.at.at) * 4; expect(p.first == next && from >= end[p.at.arena] && from + b <= widest, "an arena"); end[p.at.arena] = from + b; held += b; parts++; next = p.end; std::printf(" [%d: %u-%u]", p.at.arena, p.first, p.end); } expect(next == uint32_t(t.c->places(l)), "the places of a pool"); }
+    std::printf("\n"); expect(end.size() == 2 && parts <= 4 && held <= all && held > all - (8 << 20), "few and full arenas");
+    for (int i = 0; i < 12; i++) { std::vector<Ids> ids(6); for (int l = 0; l < 6; l++) for (int k = 0; k < 64; k++) ids[l].push_back(r() % 240); t.pass(ids, 8); }
+    t.compare(); expect(t.c->stats.dropped, "more than the places");
+}
+
+// What supply() itself takes of the processor when all comes from RAM.
+void measure(const std::string& path, const char* name, ThreadPool* pool) {
+    std::string why; auto g = Gpu::open(0, 0, why); WeightStore ws(path, 0, 2); const uint64_t bytes = ws.dir.expert_size(0); const int E = ws.experts(); ws.load(bytes * E + (4 << 20), 1);
+    std::printf("supply() from RAM, %s, %.2f MB each:", name, bytes / 1e6);
+    for (int n : {1, 8, 32}) {
+        double best = 1e9, wall = 1e9;
+        for (int i = 0; i < 5; i++) {
+            CardExperts c(*g, ws, 1, bytes * E, pool); std::vector<int> ids(n); for (int k = 0; k < n; k++) ids[k] = k; ws.acquire(0, ids.data(), n); ws.send(); for (int k : ids) ws.wait(0, k); ws.release(0, ids.data(), n);
+            const auto r = report(range(0, n)); const std::clock_t a = std::clock(); const double t = now_s(); c.supply(0, r); wall = std::min(wall, now_s() - t); best = std::min(best, double(std::clock() - a) / CLOCKS_PER_SEC); expect(c.stats.ram == uint64_t(n), "all from RAM");
+        }
+        std::printf("  %d: %.3f ms of processor time, %.3f ms", n, best * 1e3, wall * 1e3);
+    }
+    std::printf("\n");
+}
+}  // namespace
+
+int main() {
+    std::string why; if (!Gpu::open(0, 0, why)) { std::printf("%s\n", why.c_str()); return 77; }
+    const fs::path dir = fs::temp_directory_path() / ("mk_gpu_experts_" + std::to_string(std::random_device{}())); fs::create_directories(dir); struct Away { fs::path p; ~Away() { std::error_code e; fs::remove_all(p, e); } } away{dir};
+    ThreadPool pool(4); const std::string small = utf8(dir / "small.mkp"), large = utf8(dir / "large.mkp");
+    try {
+        make(small, 160, {{Fmt::K6, 32, 256}, {Fmt::K5, 48, 256}, {Fmt::K6, 32, 256}, {Fmt::K6, 0, 0}, {Fmt::D3, 16, 256}}, ~uint64_t(0)); const uint64_t least = 128 * (24576 + 28672 + 8192);
+        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); rules(small, &pool);
+        make(large, 240, {{Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K5, 128, 1024}, {Fmt::B8, 16, 1024}}, 4096); arenas(large); fs::remove(large);
+        measure(small, "small ones", &pool); make(large, 48, {{Fmt::K6, 512, 2048}}, 0); measure(large, "one thread", nullptr); measure(large, "4 threads", &pool);
+    } catch (const std::exception& e) { std::printf("%s\n", e.what()); bad++; }
+    std::printf("%s\n", bad ? "FAILED" : "ok"); return bad != 0;
+}

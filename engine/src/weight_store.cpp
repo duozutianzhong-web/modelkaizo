@@ -29,10 +29,10 @@ WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 static const uint8_t* const kElsewhere = reinterpret_cast<const uint8_t*>(uintptr_t(64));  // not null, as that means that there is no such matrix, and not to be read
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
 
-// Whole layers, so that every step of one is on the same side. Not the one row that weighs the shared expert: some models read it themselves.
+// Whole layers, so that every step of one is on the same side. Not what has a single group: models may want to read it themselves.
 void WeightStore::fill_card(Gpu& card, int layers) {
-    std::map<int, std::vector<const std::string*>> of; std::map<int, uint64_t> bytes; auto& chosen = on_card_; uint64_t left = card.left() / 100 * 99, most = 0;
-    for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && n.find("ffn_gate_inp_shexp") == std::string::npos) { of[l].push_back(&n); bytes[l] += m.bytes; }
+    std::map<int, std::vector<const std::string*>> of; std::map<int, uint64_t> bytes; std::set<int> chosen; uint64_t left = card.left() / 100 * 99, most = 0;
+    for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && m.nr > kRows) { of[l].push_back(&n); bytes[l] += m.bytes; }
     for (auto& [l, b] : bytes) if (b <= left) { chosen.insert(l); left -= b; card_bytes_ += b; for (auto* n : of[l]) most = std::max(most, dir.mats.at(*n).bytes); }
     Buffer b(align_up(most, kPage) + kPage); card.expect(card_bytes_);
     for (int l : chosen) for (auto* n : of[l]) {
@@ -41,7 +41,8 @@ void WeightStore::fill_card(Gpu& card, int layers) {
     }
 }
 
-void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) {
+void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, Gpu* card) {
+    if (card && card_.empty() && !hollow_) fill_card(*card, layers);
     constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
     const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
     for (auto& [n, m] : dir.mats) {
@@ -190,6 +191,7 @@ void WeightStore::bind(Slot& s, int k, uint8_t* p) const {
 // How much an expert deserves its place: what it was used for lately counts most, but one that is needed again and again stays
 // through a pause. Measured on recorded passes, this reads 4-6% less than a single memory of 32 tokens.
 double WeightStore::worth(int k) const { return uses_[k].lately / now_.lately + 0.3 * uses_[k].often / now_.often; }
+double WeightStore::value(const Slot& x, double near) const { const double w = worth(x.key); return x.copy ? -1 / (1 + w) : w * near; }  // a copy of what lies elsewhere: less than anything else
 void WeightStore::new_subject() { std::fill(old_.begin(), old_.end(), 1); }
 void WeightStore::tick() {
     static const double a = std::exp(1 / 8.0), b = std::exp(1 / 128.0); now_.lately *= a; now_.often *= b;
@@ -205,7 +207,7 @@ void WeightStore::find_victims(int layer, int from, int n, double max_score, std
     for (int i = 0; i < pool.count + (int)pool.guests.size(); i++) {
         const int s = i < pool.count ? pool.first + i : pool.guests[i - pool.count]; auto& x = slots_[s]; if (x.pins) continue;
         const int st = x.state.load(std::memory_order_acquire); if (st == LOADING || st == EXPANDING) continue;
-        const double v = st == FREE || st == FAILED ? -1 : worth(x.key) * near[x.key / per_layer_]; if (v > max_score || ((int)best.size() == n && v >= best[0].first)) continue;
+        const double v = st == FREE || st == FAILED ? -2 : value(x, near[x.key / per_layer_]); if (v > max_score || ((int)best.size() == n && v >= best[0].first)) continue;
         if ((int)best.size() == n) { std::pop_heap(best.begin(), best.end()); best.pop_back(); }
         best.push_back({v, s}); std::push_heap(best.begin(), best.end());
     }
@@ -213,7 +215,7 @@ void WeightStore::find_victims(int layer, int from, int n, double max_score, std
 }
 void WeightStore::start_load(int k, int s, bool urgent) {
     const int layer = k / per_layer_, id = k % per_layer_; auto& x = slots_[s]; if (x.key >= 0) where_[x.key] = -1;
-    x.key = k; x.pins = 0; x.speculative = !urgent; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, k, x.p);
+    x.key = k; x.pins = 0; x.speculative = !urgent; x.copy = false; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, k, x.p);
     // The compact form goes to the end of the slot, so that it can be expanded in place from the front.
     const size_t n = dir.expert_size(layer, id); const uint64_t off = dir.expert_off(layer, id); const bool stored = as_stored(dir.expert(layer, id));
     io_.read(direct_, stored ? x.p : x.p + pools_[pool_of_[k]].bytes - n, n, off, &x.state, stored ? READY : RAW, FAILED); stats.bytes_read += n;
@@ -252,12 +254,15 @@ std::vector<size_t> WeightStore::turns(int layer, const std::vector<int>& ids) c
     cut.push_back(ids.size()); return cut;
 }
 
-void WeightStore::acquire(int layer, int* ids, int n) {
+void WeightStore::used(int layer, const int* ids, int n) {
     // Layer by layer, because until a layer is reached the best guess for it is what the conversation before used.
     if (old_[layer]) { for (int i = 0; i < per_layer_; i++) { auto& u = uses_[key(layer, i)]; u.lately *= kOld; u.often *= kOld; } old_[layer] = 0; }
-    int front = 0, early = 0;
+    for (int i = 0; i < n; i++) { auto& u = uses_[key(layer, ids[i])]; u.lately += now_.lately; u.often += now_.often; }
+}
+void WeightStore::acquire(int layer, int* ids, int n) {
+    used(layer, ids, n); int front = 0, early = 0;
     for (int i = 0; i < n; i++) {  // pin what is here first, so loading the rest cannot evict it
-        int k = key(layer, ids[i]), s = where_[k]; uses_[k].lately += now_.lately; uses_[k].often += now_.often;
+        int k = key(layer, ids[i]), s = where_[k];
         if (s >= 0 && slots_[s].state.load(std::memory_order_acquire) == FAILED) { where_[k] = -1; slots_[s].key = -1; s = -1; }
         if (s < 0) continue;
         slots_[s].pins++; stats.hits++; if (slots_[s].speculative) { slots_[s].speculative = false; stats.prefetch_used++; early++; }
@@ -280,6 +285,26 @@ void WeightStore::prefetch(int layer, const int* ids, int n) {
     for (int s : here) slots_[s].pins--;
     if (!to.empty()) io_.flush();
 }
+bool WeightStore::hold(int layer, int id) {
+    const int s = where_[key(layer, id)]; if (s < 0) return false;
+    auto& x = slots_[s]; const int st = x.state.load(std::memory_order_acquire); if (st != LOADING && st != RAW && (st != READY || !as_stored(dir.expert(layer, id)))) return false;
+    x.pins++; stats.hits++; if (x.speculative) { x.speculative = false; stats.prefetch_used++; } return true;
+}
+std::vector<int> WeightStore::take(int layer, std::vector<int> ids) {
+    for (int id : ids) if (const int k = key(layer, id), s = where_[k]; s >= 0 && slots_[s].state.load(std::memory_order_acquire) == FAILED) { where_[k] = -1; slots_[s].key = -1; }
+    std::erase_if(ids, [&](int id) { return where_[key(layer, id)] >= 0; }); std::vector<int> r;
+    for (auto& [id, s] : find_room(layer, ids, 0)) { start_load(key(layer, id), s, true); slots_[s].pins++; stats.misses++; r.push_back(id); }
+    return r;
+}
+const uint8_t* WeightStore::stored(int layer, int id) {
+    auto& x = slots_[where_[key(layer, id)]]; io_.wait(x.state, LOADING); if (x.state.load(std::memory_order_acquire) == FAILED) throw std::runtime_error("reading an expert from disk failed");
+    return as_stored(dir.expert(layer, id)) ? x.p : x.p + pools_[pool_of_[key(layer, id)]].bytes - dir.expert_size(layer, id);
+}
+void WeightStore::fetch(int layer, int id, uint8_t* to, std::atomic<int>* state) {
+    const uint64_t n = dir.expert_size(layer, id); io_.read(direct_, to, n, dir.expert_off(layer, id), state, 1, 2); stats.misses++; stats.bytes_read += n;
+}
+bool WeightStore::reads_to(uint8_t* page) const { try { direct_.read_at(page, kPage, 0); return true; } catch (const std::exception&) { return false; } }
+void WeightStore::elsewhere(int layer, int id, bool yes) { if (const int s = where_[key(layer, id)]; s >= 0) slots_[s].copy = yes; }
 const Expert& WeightStore::wait(int layer, int id) {
     auto& s = slots_[where_[key(layer, id)]]; io_.wait(s.state, LOADING); int st = RAW;
     if (s.state.compare_exchange_strong(st, EXPANDING, std::memory_order_acq_rel)) { expand(s); s.state.store(st = READY, std::memory_order_release); }
@@ -296,7 +321,7 @@ uint8_t* WeightStore::borrow(size_t& bytes) {
         for (int i = 0; i < p.count; i++) {
             auto& x = slots_[p.first + i]; if (again && !x.pins) io_.wait(x.state, LOADING);  // reads under way may stand between free slots
             const int st = x.state.load(std::memory_order_acquire);
-            v[i] = x.pins || st == LOADING || st == EXPANDING ? -1 : st == FREE || st == FAILED ? 0 : worth(x.key);
+            v[i] = x.pins || st == LOADING || st == EXPANDING ? -1 : st == FREE || st == FAILED || x.copy ? 0 : worth(x.key);
             busy += v[i] < 0; sum += std::max(v[i], 0.0); if (i >= n) { busy -= v[i - n] < 0; sum -= std::max(v[i - n], 0.0); }
             if (i >= n - 1 && !busy && (from < 0 || sum < best)) { from = i - n + 1; best = sum; }
         }
@@ -348,11 +373,11 @@ void WeightStore::move_out(int s, bool over) {
     const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
     for (auto& p : pools_) if (auto i = std::find(p.guests.begin(), p.guests.end(), s); i != p.guests.end()) { p.guests.erase(i); pool = &p; }
     if (k >= 0) {
-        std::vector<int> to; if (st != FAILED) find_victims(k / per_layer_, pool_of_[k], 1, worth(k), to);
+        std::vector<int> to; if (st != FAILED && !x.copy) find_victims(k / per_layer_, pool_of_[k], 1, worth(k), to);
         where_[k] = -1;
         if (!to.empty()) {
             auto& y = slots_[to[0]]; if (y.key >= 0) where_[y.key] = -1;
-            std::memcpy(y.p, x.p, pool->bytes); y.key = k; y.speculative = x.speculative; bind(y, k, y.p); y.state.store(st, std::memory_order_release); where_[k] = to[0];
+            std::memcpy(y.p, x.p, pool->bytes); y.key = k; y.speculative = x.speculative; y.copy = false; bind(y, k, y.p); y.state.store(st, std::memory_order_release); where_[k] = to[0];
         }
     }
     x.key = -1; x.pins = 0; x.speculative = false; x.state.store(FREE, std::memory_order_release); unused_.push_back(s);

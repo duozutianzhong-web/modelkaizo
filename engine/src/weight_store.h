@@ -24,10 +24,7 @@ public:
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
     // lend: how much borrow() must be able to give; without experts that much stays free.
-    void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0));
-    // Before load(): puts the matrices that the graphics card knows and has room for there, those outside the layers first.
-    void fill_card(Gpu& card, int layers);
-    bool on_card(int layer) const { return on_card_.count(layer) != 0; }  // all that fill_card() can put there
+    void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0), Gpu* card = nullptr);  // card: takes what it knows and has room for, the head first
 
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
     // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
@@ -44,6 +41,14 @@ public:
     void prefetch(int layer, const int* ids, int n);  // best effort, never blocks; the most important first
     double missing(int layer) const { return missing_[layer]; }  // how many experts a pass finds missing lately
     bool resident(int layer, int id) const { int s = where_[key(layer, id)]; if (s < 0) return false; s = slots_[s].state.load(std::memory_order_acquire); return s >= RAW && s <= READY; }
+    // For experts that also lie elsewhere, see gpu_experts.h: they come from here as they are in the file, and leave the cache first.
+    bool hold(int layer, int id);  // pins it if it is in the cache in that form, or on its way there. release() as after acquire()
+    std::vector<int> take(int layer, std::vector<int> ids);  // reads those that hold() does not have into the cache, as far as there is room, and pins them; returns which. send(), release()
+    const uint8_t* stored(int layer, int id);  // of one that is held; blocks until loaded
+    void fetch(int layer, int id, uint8_t* to, std::atomic<int>* state);  // reads it past the cache, once send() lets it go: state becomes 1, or 2 if that fails. to: aligned to kPage
+    bool reads_to(uint8_t* page) const;  // whether fetch() can write there: the system may refuse memory that belongs to a driver
+    void elsewhere(int layer, int id, bool yes);
+    void used(int layer, const int* ids, int n);  // counts as acquire() does
     // Lends memory of the expert cache as work space until give_back(): neighbouring slots with the least useful experts are emptied.
     // Null if there are none to spare; `bytes` becomes what was given.
     uint8_t* borrow(size_t& bytes);
@@ -89,7 +94,7 @@ private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
     struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0, aside = 0; int64_t experts = 0; std::vector<int> guests = {}; };  // experts of the same size share slots, whichever layers they are of; few: how many borrow() leaves; aside: those of the lent that set_aside() has; guests: more slots, from move_in()
-    struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
+    struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false, copy = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
     static constexpr int kPlaces = 2;
@@ -111,6 +116,7 @@ private:
     bool as_stored(const PackExperts& e) const { for (auto& p : e.part) if (held(p.fmt) != p.fmt) return false; return true; }
     void expand(Slot& s);
     double worth(int key) const;
+    double value(const Slot& s, double near) const;  // of what lies there
 
     File buffered_, direct_, ngram_;
     float compact_below_; bool compact_ = false;  // experts keep their codebook layouts
@@ -118,7 +124,8 @@ private:
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
-    uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_; std::set<int> on_card_;  // numbers there; layers
+    uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
+    void fill_card(Gpu& card, int layers);
     std::vector<Streamed> stream_; Place place_[kPlaces];
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed

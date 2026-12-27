@@ -1,5 +1,6 @@
 // The picture encoder against a plain one in double precision, with a small random model written here. With FILE RGB WIDTH HEIGHT
-// OUT [THREADS]: encodes a real picture and reports how long it takes.
+// OUT [THREADS] [CARD]: encodes a real picture and reports how long it takes. CARD: a number in the list of graphics cards.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -12,11 +13,14 @@
 #include <sstream>
 
 #include "gguf.h"
+#include "gpu.h"
 #include "vision.h"
 #include "vision_math.h"
 
 using namespace mk;
 constexpr int D = 64, H = 4, F = 96, L = 2, P = 16, O = 32, SIDE = 6;
+// Written as the upper halves of floats if nothing is lost by it.
+static bool half(const std::pair<std::vector<uint64_t>, std::vector<float>>& t) { return std::all_of(t.second.begin(), t.second.end(), [](float x) { uint32_t u; std::memcpy(&u, &x, 4); return !(u & 0xffff); }); }
 using Tensors = std::map<std::string, std::pair<std::vector<uint64_t>, std::vector<float>>>;
 
 static void write(const std::string& path, const Tensors& t) {
@@ -27,9 +31,9 @@ static void write(const std::string& path, const Tensors& t) {
     for (auto [k, v] : std::initializer_list<std::pair<const char*, uint32_t>>{{"embedding_length", D}, {"attention.head_count", H}, {"feed_forward_length", F}, {"block_count", L}, {"patch_size", P}, {"projection_dim", O}, {"spatial_merge_size", 2}, {"image_size", 96}}) { key(("clip.vision." + std::string(k)).c_str(), 4); raw(v); }
     key("clip.vision.attention.layer_norm_epsilon", 6); raw(1e-6f);
     for (const char* k : {"clip.vision.image_mean", "clip.vision.image_std"}) { key(k, 9); raw(uint32_t(6)); raw(uint64_t(3)); for (int i = 0; i < 3; i++) raw(0.5f); }
-    uint64_t at = 0; for (auto& [n, x] : t) { str(n); raw((uint32_t)x.first.size()); for (uint64_t e : x.first) raw(e); raw(uint32_t(0)); raw(at); at += (x.second.size() * 4 + 31) / 32 * 32; }
+    uint64_t at = 0; for (auto& [n, x] : t) { str(n); raw((uint32_t)x.first.size()); for (uint64_t e : x.first) raw(e); raw(uint32_t(half(x) ? 30 : 0)); raw(at); at += (x.second.size() * (half(x) ? 2 : 4) + 31) / 32 * 32; }
     while (f.tellp() % 32) f.put(0);
-    for (auto& [n, x] : t) { f.write((const char*)x.second.data(), x.second.size() * 4); while (f.tellp() % 32) f.put(0); }
+    for (auto& [n, x] : t) { if (half(x)) for (float v : x.second) f.write((const char*)&v + 2, 2); else f.write((const char*)x.second.data(), x.second.size() * 4); while (f.tellp() % 32) f.put(0); }
 }
 
 // Slow and obvious: rows of patches, one after the other, in double precision.
@@ -60,18 +64,19 @@ static std::vector<double> plain(const Tensors& T, const uint8_t* rgb, int cols,
     std::vector<double> r; for (auto& v : apply(gelu(apply(four, "mm.0")), "mm.2")) r.insert(r.end(), v.begin(), v.end()); return r;
 }
 
-static int measure(char** v, int threads) {
-    ThreadPool pool(threads); auto e = open_vision(v[1], pool); const int w = std::atoi(v[3]), h = std::atoi(v[4]); std::ifstream f(v[2], std::ios::binary); std::stringstream s; s << f.rdbuf(); const std::string b = s.str(); if (b.size() != size_t(w) * h * 3) { std::printf("the file does not have that size\n"); return 1; }
+static int measure(char** v, int threads, int which) {
+    ThreadPool pool(threads); std::string why; auto card = which < 0 ? nullptr : Gpu::open(which, 0, why); if (which >= 0 && !card) { std::printf("%s\n", why.c_str()); return 1; }
+    auto e = open_vision(v[1], pool); e->use(card.get()); const int w = std::atoi(v[3]), h = std::atoi(v[4]); std::ifstream f(v[2], std::ios::binary); std::stringstream s; s << f.rdbuf(); const std::string b = s.str(); if (b.size() != size_t(w) * h * 3) { std::printf("the file does not have that size\n"); return 1; }
     const auto t0 = std::chrono::steady_clock::now(); const Sight r = e->encode((const uint8_t*)b.data(), w, h); std::printf("%d x %d vectors, %.2f s, %s\n", r.cols, r.rows, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), vision_math().name);
     std::ofstream(v[5], std::ios::binary).write((const char*)r.v.data(), r.v.size() * 4); return 0;
 }
 
 int main(int argc, char** argv) {
-    if (argc > 5) return measure(argv, argc > 6 ? std::atoi(argv[6]) : 4);
+    if (argc > 5) return measure(argv, argc > 6 ? std::atoi(argv[6]) : 4, argc > 7 ? std::atoi(argv[7]) : -1);
     int bad = 0; auto check = [&](bool ok, const char* what, double x) { std::printf("%-4s %-34s %s %.3g\n", ok ? "ok" : "FAIL", what, vision_math().name, x); bad += !ok; };
     std::mt19937 rng(3); std::normal_distribution<float> g; Tensors T;
     auto add = [&](const std::string& n, std::vector<uint64_t> ne, float scale, float mid = 0) { size_t c = 1; for (uint64_t e : ne) c *= e; std::vector<float> x(c); for (float& a : x) a = mid + scale * g(rng); T[n] = {std::move(ne), std::move(x)}; };
-    auto both = [&](const std::string& n, uint64_t in, uint64_t out) { add(n + ".weight", {in, out}, 1.5f / std::sqrt((float)in)); add(n + ".bias", {out}, 0.1f); };
+    auto both = [&](const std::string& n, uint64_t in, uint64_t out) { add(n + ".weight", {in, out}, 1.5f / std::sqrt((float)in)); if (n.find("ffn") != n.npos || n == "mm.0") for (float& x : T[n + ".weight"].second) { uint32_t u; std::memcpy(&u, &x, 4); u &= 0xffff0000u; std::memcpy(&x, &u, 4); } add(n + ".bias", {out}, 0.1f); };
     for (const char* n : {"v.patch_embd.weight", "v.patch_embd.weight.1"}) add(n, {P, P, 3, D}, 0.05f);
     add("v.patch_embd.bias", {D}, 0.1f); add("v.position_embd.weight", {D, SIDE * SIDE}, 0.5f); both("mm.0", 4 * D, 4 * D); both("mm.2", 4 * D, O);
     auto norm = [&](const std::string& n) { add(n + ".weight", {D}, 0.2f, 1); add(n + ".bias", {D}, 0.1f); }; norm("v.post_ln");
@@ -88,6 +93,17 @@ int main(int argc, char** argv) {
         bool sizes = true; for (auto [w, h] : {std::pair{1, 1}, {31, 4000}, {4000, 3000}, {100000, 10}, {10, 100000}, {8000, 8000}, {1024, 1024}, {50, 50}}) { const auto z = a->fit(w, h), again = a->fit(z.width, z.height); sizes &= z.width >= 32 && z.height >= 32 && z.width % 32 == 0 && z.height % 32 == 0 && z.tokens == z.width / 32 * (z.height / 32) && z.tokens >= 8 && z.tokens <= 4096 && again.width == z.width && again.height == z.height; if (!sizes) std::printf("%d x %d -> %d x %d\n", w, h, z.width, z.height); }
         check(sizes, "sizes", 0); bool stopped = false; try { a->encode(flat.data(), 288, 96, nullptr, [](double) { return true; }); } catch (const std::exception&) { stopped = true; } check(stopped, "can be cancelled", 0);
         double last = 0; int told = 0; bool rising = true; a->encode(flat.data(), 288, 96, nullptr, [&](double x) { rising &= x >= last && x <= 1; last = x; told++; return false; }); check(rising && last == 1 && told > L, "says how far it is", last);
+        std::string why; const auto cards = Gpu::list(why); for (size_t c = 0; c < cards.size(); c++) {
+            auto g = Gpu::open((int)c, 0, why); if (!g) { check(false, why.c_str(), 0); continue; }
+            b->use(g.get()); const uint64_t free = g->left();
+            for (auto [w, h] : {std::pair{64, 128}, {96, 224}, {1056, 544}}) {
+                std::vector<uint8_t> rgb(size_t(w) * h * 3); for (auto& x : rgb) x = (uint8_t)rng(); const Sight s = b->encode(rgb.data(), w, h), t = a->encode(rgb.data(), w, h);
+                double most = 0, size = 0; for (size_t i = 0; i < t.v.size(); i++) { most = std::max<double>(most, std::abs(s.v[i] - t.v[i])); size += t.v[i] * t.v[i]; }
+                check(most > 0 && most < 2e-4 * std::sqrt(size / t.v.size()), "the card against the processor", most);  // 0: the card was not asked
+            }
+            check(free - g->left() <= 4096, "nothing stays on the card", double(free - g->left()));
+            auto small = Gpu::open((int)c, 1 << 16, why); b->use(small.get()); check(small && b->encode(flat.data(), 288, 96).v == a->encode(flat.data(), 288, 96).v, "a full card: computed here", 0); b->use(nullptr);
+        }
         // In memory it is given: nothing that lies there matters, and nothing behind it is touched.
         bool within = true; for (auto [w, h] : {std::pair{96, 96}, {320, 320}, {64, 640}}) {
             std::vector<uint8_t> rgb(size_t(w) * h * 3); for (auto& x : rgb) x = (uint8_t)rng(); const size_t n = b->needs(w, h); Buffer m(n + 4096); std::memset(m.p, 0xFF, m.n);

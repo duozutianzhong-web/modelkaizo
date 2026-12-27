@@ -29,6 +29,7 @@ public:
     // rgb: 3 bytes a pixel, rows from the top without gaps. A picture that does not have the size of fit() is scaled first.
     // The encoder's weights are only in memory during the call. They and all it computes with lie in `work`, of needs() bytes, in
     // steps of 64; without one it takes that memory itself. Only the result and small things come on top.
+    virtual void use(class Gpu* card) = 0;  // from now on, null: without. What the card cannot take is computed here as before
     virtual uint64_t needs(int width, int height) const = 0;
     virtual Sight encode(const uint8_t* rgb, int width, int height, uint8_t* work = nullptr, const Watch& watch = {}) = 0;
 };

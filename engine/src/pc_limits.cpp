@@ -21,6 +21,7 @@ struct Speeds { double writing = 0, tokens[kReads] = {}, seconds[kReads] = {}; d
 struct {
     std::mutex m; bool fixed = true; std::string step, why; std::map<std::string, std::string> tried; std::function<void(int)> threads;
     std::vector<Limit> all{{.name = "ram", .called = "メモリ", .unit = "GB", .again = true}, {.name = "threads", .called = "CPU", .unit = "コア", .whole = true}, {.name = "gpu", .called = "GPU", .unit = "GB", .least = graphics::kLeast, .again = true}};  // named as in the settings
+    bool left = false;  // the next start is without the card
     bool on = false, ready = false, looked = false; double used = 0; std::string no_card, was, say; graphics::Card card; int number = -1;  // on: the model is there; no_card: why there is none; was: gpu= before what is tried now; say: what there is to say while it is being left
     double before = 0, seconds = 0; int warm = 0, tokens = 0;  // speed without the card, and what has been written since the start
     Speeds without, now; double would = 0, took = 0; int read = 0;  // the same with reading; with the card: seconds that all of it would have taken without, that it took, and tokens read of these
@@ -115,7 +116,7 @@ void change(const Json& wish) {
 static std::string leave_card(const std::string& why) {
     if (gpu().given || s.fixed) return s.say = why + "GPUを使わないときは、--gpu を外して開き直してください。";
     try { places::change_settings({{"gpu", ""}, {"tried-gpu", ""}, {"gpu-before", ""}, {"gpu-read", ""}, {"gpu-why", why + "GPUを使わずに始め直しました。"}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return why; }
-    s.tried.erase("gpu"); s.why = why; s.step = update::again(why + "GPUを使わずに始め直します。") ? "waiting" : "later"; return s.say = why + (s.step == "waiting" ? "GPUを使わずに始め直します。少し待ってから、もう一度質問してください。" : "modelkaizoを開き直すと、GPUを使わずに始まります。");
+    s.left = true; s.tried.erase("gpu"); s.why = why; s.step = update::again(why + "GPUを使わずに始め直します。") ? "waiting" : "later"; return s.say = s.step == "waiting" ? "" : why + "modelkaizoを開き直すと、GPUを使わずに始まります。";
 }
 void answered(int tokens, double seconds) {
     std::lock_guard<std::mutex> g(s.m); if (tokens < 8 || seconds <= 0 || !s.step.empty()) return;
@@ -135,5 +136,5 @@ void has_read(int tokens, double seconds) {
     s.without = {}; if (s.would < s.took * 0.95) { char b[200]; std::snprintf(b, sizeof b, "GPUを使うと、長い文章を読む時間も入れて%.0f秒かかりました。使わなければ約%.0f秒です。", s.took, s.would); leave_card(b); }
     else try { places::change_settings({{"gpu-read", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 }
-std::string card_failed(const std::string& why) { std::lock_guard<std::mutex> g(s.m); std::fprintf(stderr, "%s\n", why.c_str()); return !s.say.empty() ? s.say : leave_card("GPUでエラーが起きました。"); }
+std::string card_failed(const std::string& why) { std::lock_guard<std::mutex> g(s.m); std::fprintf(stderr, "%s\n", why.c_str()); return s.left || !s.say.empty() ? s.say : leave_card("GPUでエラーが起きました。"); }
 }  // namespace mk::limits

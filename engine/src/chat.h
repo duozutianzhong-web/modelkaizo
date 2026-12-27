@@ -88,7 +88,7 @@ public:
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     std::function<void(int tokens, double seconds)> answered;                // after each answer, on the thread that answers, as is
     std::function<void(int tokens, double seconds)> has_read;                // and after each text read for one
-    std::function<std::string(const std::string& why)> card_failed;          // the graphics card does not compute any more; returns what to say. Both are set before work()
+    std::function<std::string(const std::string& why)> card_failed;          // the graphics card does not compute any more; returns what to say, nothing if the program starts anew without it. Both are set before work()
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
     const Activity& activity() const { return doing_; }
     double clean_every = places::day(), rest = 60;  // rest: seconds after an answer until what is worth keeping of the conversation goes into the notes, see keeper.h
@@ -192,6 +192,7 @@ private:
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
     // What the model remembers can have been damaged on disk. Then it reads the whole conversation, t, once more: who waits for an answer only waits longer.
     // To be called where e is caught; throws it again if that has been done already for this answer, or cannot help.
+    Json without_card(const Answer& a);
     void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
     enum : int { WEB = 1, NOTES = 2 };  // which functions it may call

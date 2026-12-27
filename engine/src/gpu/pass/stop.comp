@@ -1,0 +1,7 @@
+#version 450
+// Stops the list at a stage for which the processor has to do something.
+layout(local_size_x = 1) in;
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint stage; } p;
+
+void main() { if (b[0] == 0) { b[1] = 0; b[0] = p.stage; } }

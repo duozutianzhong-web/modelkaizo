@@ -1,0 +1,139 @@
+#include "gpu_experts.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <tuple>
+
+namespace mk {
+
+#include "gpu/words.inl"
+
+static constexpr int kPass = 16 * 8;           // experts that a layer may need at once
+static constexpr double kHalf = 100;           // tokens after which a use counts half
+static constexpr size_t kPiece = 1 << 20;      // for one thread to copy
+
+CardExperts::CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool) : g_(g), ws_(ws), pool_(pool), layers_(layers) {
+    if (ws.experts() > int(kEach)) throw GpuError("too many experts in a layer for the graphics card");
+    for (int l = 0; l < layers; l++) {
+        if (l >= (int)ws.dir.experts.size() || !ws.dir.experts[l].part[0].nc) { size_of_.push_back(-1); continue; }
+        const uint64_t b = ws.dir.expert_size(l); size_t i = 0; while (i < sizes_.size() && sizes_[i].bytes != b) i++;
+        if (i == sizes_.size()) sizes_.push_back({b});
+        sizes_[i].users++; size_of_.push_back(int(i));
+    }
+    if (kTable < 2 + kEach + uint32_t(layers) * kBits) throw GpuError("too many layers with experts for the graphics card");
+    if (sizes_.empty()) throw GpuError("a model without experts");
+    table_.assign(size_t(layers) * kEach, 0); uses_.assign(table_.size(), 0); changed_.assign(layers, 1);
+    g_.work(size_t(end()) * 4); make_places(std::min(bytes, g_.left())); shader_ = g_.shader(k_look, sizeof k_look);
+    uint64_t most = 0; for (auto& s : sizes_) most = std::max(most, s.bytes);
+    stage_bytes_ = std::max(most, std::min(kStage, most * std::min(kPass, ws.experts()))); uint8_t* p = g_.stage(stage_bytes_ + kPage);
+    std::memset(p, 0, stage_bytes_ + kPage); stage_at_ = align_up(reinterpret_cast<uintptr_t>(p), kPage) - reinterpret_cast<uintptr_t>(p); stage_ = p + stage_at_; if (!ws_.reads_to(stage_)) { detour_.reset(stage_bytes_); std::memset(detour_.p, 0, stage_bytes_); }  // written once now, as getting memory from the system would hold up the passes
+}
+
+// As few arenas as the card allows, since each costs every layer more steps. Every size gets what a pass needs, and of the rest the same share of its experts.
+void CardExperts::make_places(uint64_t bytes) {
+    uint64_t least = 0, all = 0, largest = 0, total = 0; const int each = ws_.experts(), few = std::min(each, kPass);
+    for (auto& s : sizes_) { least += s.bytes * few; all += s.bytes * s.users * each; largest = std::max(largest, s.bytes); }
+    const auto small = [&] { throw GpuError("too little memory for experts on the graphics card: a pass needs at least " + std::to_string(least / 1000000 + 1) + " MB"); };
+    struct Room { Gpu::Block at; uint64_t left; }; std::vector<Room> rooms; const auto lost = [&](uint64_t n) { return n > 1 ? n * largest : 0; };  // at the ends, as no expert lies in two arenas
+    if (bytes < least) small();
+    bytes = std::min(bytes, all + lost((all + g_.widest() - 1) / g_.widest()));
+    for (uint64_t limit = g_.widest(); total < bytes;) {
+        const uint64_t n = std::min({limit, bytes - total, g_.left()}) / kPage * kPage; if (n < largest || (n < total / 16 && total >= least + lost(rooms.size()))) break;  // not one more for a few places
+        try { rooms.push_back({g_.room(n, false), n}); total += n; } catch (const GpuError&) { limit = n / 2; if (limit < uint64_t(64) << 20) break; }  // many drivers give less at once than the card can look at
+    }
+    total -= std::min(total, lost(rooms.size())); if (total < least) small();
+    const double share = all > least ? std::min(1.0, double(total - least) / double(all - least)) : 1; std::vector<std::pair<uint64_t, size_t>> order;
+    for (size_t i = 0; i < sizes_.size(); i++) { auto& s = sizes_[i]; s.places = few + int(share * (s.users * each - few)); order.push_back({s.bytes * s.places, i}); }
+    std::sort(order.rbegin(), order.rend());
+    for (auto [b, i] : order) { sizes_[i].from = uint32_t(lies_.size()); for (int want = sizes_[i].places; want;) {  // where it fits as a whole, the tightest one, else as much as the emptiest one takes
+        auto& s = sizes_[i]; const uint64_t need = want * s.bytes; Room* to = nullptr;
+        for (auto& r : rooms) if (r.left >= need && (!to || r.left < to->left)) to = &r;
+        if (!to) for (auto& r : rooms) if (!to || r.left > to->left) to = &r;
+        const int k = (int)std::min<uint64_t>(want, to->left / s.bytes); const uint32_t first = uint32_t(lies_.size()) - s.from; s.shelves.push_back({to->at, first, first + uint32_t(k)}); lies_.resize(lies_.size() + k, -1);
+        to->at.at += uint32_t(k * s.bytes / 4); to->left -= k * s.bytes; want -= k;
+    } }
+    needed_.assign(lies_.size(), 0);
+}
+
+void CardExperts::head() {
+    bool any = !sent_.empty(); if (works_ != g_.works()) { works_ = g_.works(); std::fill(changed_.begin(), changed_.end(), 1); }
+    for (int l = 0; l < layers_; l++) if (changed_[l]) { const size_t at = size_t(kTable + l * kEach) * 4; std::memcpy(g_.there() + at, &table_[key(l, 0)], kEach * 4); g_.up(at, kEach * 4); changed_[l] = 0; any = true; }
+    for (auto& s : sent_) g_.up_stage(s.to, s.from, s.bytes);
+    sent_.clear(); if (any) g_.then();
+}
+void CardExperts::flush() { g_.begin(); head(); g_.run(); }
+void CardExperts::look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t, uint32_t) {
+    head(); const uint32_t push[6] = {stage, kTable + uint32_t(layer) * kEach, picks, uint32_t(n), bits_at(layer), kTable}; g_.step(shader_, {}, shelves(layer)[0].at.arena, push, sizeof push, 1); g_.then();
+}
+std::vector<int> CardExperts::needs(const uint32_t* report, int layer) const {
+    std::vector<int> r; if (size_of_[layer] >= 0) for (int i = 0; i < ws_.experts(); i++) if (report[bits_at(layer) + i / 32] >> (i % 32) & 1) r.push_back(i);
+    return r;
+}
+
+// n places for experts of `layer`, empty ones first.
+std::vector<uint32_t> CardExperts::make_room(int layer, uint32_t n) {
+    std::vector<std::tuple<int, double, uint32_t>> can; const auto& S = sizes_[size_of_[layer]];
+    for (uint32_t p = S.from; p < S.from + S.places; p++) {
+        const int k = lies_[p]; if (needed_[p] < 2) can.push_back({k < 0 ? 0 : 1 + needed_[p], k < 0 ? 0 : uses_[k], p});
+    }
+    if (can.size() < n) throw GpuError("the graphics card has room for " + std::to_string(S.places) + " experts of layer " + std::to_string(layer) + ", but a pass needs " + std::to_string(S.places - can.size() + n));
+    std::partial_sort(can.begin(), can.begin() + n, can.end()); std::vector<uint32_t> r;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t p = std::get<2>(can[i]); r.push_back(p); needed_[p] = 0; const int k = lies_[p]; if (k < 0) continue;
+        lies_[p] = -1; table_[k] = 0; changed_[k / kEach] = 1; stats.dropped++; ws_.elsewhere(k / kEach, k % kEach, false);
+    }
+    return r;
+}
+void CardExperts::copy(const std::vector<std::pair<uint8_t*, const uint8_t*>>& what, size_t bytes) {
+    const int each = int((bytes + kPiece - 1) / kPiece), n = int(what.size()) * each;
+    const auto some = [&](int a, int e) { for (int i = a; i < e; i++) { const size_t at = i % each * kPiece; std::memcpy(what[i / each].first + at, what[i / each].second + at, std::min(kPiece, bytes - at)); } };
+    if (pool_ && what.size() * bytes >= 4 * kPiece) pool_->spread(n, 1, some); else some(0, n);
+}
+void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, int n) {
+    const size_t bytes = sizes_[size_of_[layer]].bytes; std::vector<std::atomic<int>> got(n); std::vector<int> held; std::vector<std::pair<uint8_t*, const uint8_t*>> ram, round;
+    struct End { CardExperts& c; int layer; std::vector<std::atomic<int>>& got; std::vector<int>& held; int asked = 0; ~End() { c.ws_.send(); for (int i = 0; i < asked; i++) c.ws_.io().wait(got[i], 0); c.ws_.release(layer, held.data(), (int)held.size()); } } end{*this, layer, got, held};  // nobody may write into the stage later
+    std::vector<int> rest; const auto keep = [&](int i) { held.push_back(ids[i]); ram.push_back({stage_ + i * bytes, nullptr}); };
+    for (int i = 0; i < n; i++) {  // all reads first, so that they run while the rest is copied
+        got[i] = 1; end.asked = i + 1; if (ws_.hold(layer, ids[i])) { stats.ram++; keep(i); } else rest.push_back(i);
+    }
+    // The others through the cache: they leave it first, but until something needs their place they need no reading once the card has dropped them.
+    std::vector<int> want; for (int i : rest) want.push_back(int(ids[i])); const auto taken = ws_.take(layer, std::move(want));
+    for (int i : rest) {
+        stats.disk++; if (std::find(taken.begin(), taken.end(), int(ids[i])) != taken.end()) { keep(i); continue; }
+        uint8_t* to = stage_ + i * bytes; if (detour_.p) { to = detour_.p + i * bytes; round.push_back({stage_ + i * bytes, to}); }
+        got[i] = 0; ws_.fetch(layer, ids[i], to, &got[i]);
+    }
+    ws_.send(); for (size_t i = 0; i < held.size(); i++) ram[i].second = ws_.stored(layer, held[i]);
+    copy(ram, bytes);
+    for (auto& s : got) { ws_.io().wait(s, 0); if (s != 1) throw std::runtime_error("reading an expert from disk failed"); }
+    copy(round, bytes);
+    for (int i = 0; i < n; i++) {  // only now, so that the table never names what did not come
+        const uint32_t p = places[i], own = p - sizes_[size_of_[layer]].from; const int k = key(layer, ids[i]); const Shelf* at = nullptr; for (auto& x : shelves(layer)) if (own >= x.first && own < x.end) at = &x;
+        sent_.push_back({{at->at.arena, at->at.at + uint32_t((own - at->first) * bytes / 4)}, stage_at_ + i * bytes, bytes});
+        lies_[p] = k; needed_[p] = 2; table_[k] = own + 1; changed_[layer] = 1; ws_.elsewhere(layer, ids[i], true);
+    }
+}
+void CardExperts::supply(int layer, const GpuRun::Report& r) {
+    bool sound = r.count && r.count <= kEach;
+    for (uint32_t i = 0; sound && i < r.count; i++) { const uint32_t id = r.missing[i]; sound = id < uint32_t(ws_.experts()) && !holds(layer, id); }
+    if (!sound) throw GpuError("the graphics card failed: a report that makes no sense");
+    // What was needed so far, as the layers before have run in this pass. If a report of others lay there since, only the choice of what goes is a worse one.
+    std::fill(needed_.begin(), needed_.end(), 0); for (int l = 0; l <= layer; l++) for (int i : needs(&r.stage, l)) if (const uint32_t p = table_[key(l, i)]) needed_[sizes_[size_of_[l]].from + p - 1] = l == layer ? 2 : 1;
+    if (!sent_.empty()) flush();  // no list has come since the last time, and the stage is needed
+    const auto places = make_room(layer, r.count); const int most = int(stage_bytes_ / sizes_[size_of_[layer]].bytes);
+    for (int i = 0; i < int(r.count); i += most) { if (i) flush(); bring(layer, r.missing + i, &places[i], std::min(most, int(r.count) - i)); }
+}
+
+void CardExperts::used(int layer, const uint32_t* picks, int n) {
+    std::vector<int> ids; for (int i = 0; i < n * 8; i++) { ids.push_back(int(picks[i / 8 * 16 + i % 8])); uses_[key(layer, ids.back())] += now_; }
+    std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end()); ws_.used(layer, ids.data(), (int)ids.size());
+}
+void CardExperts::used() {
+    for (int l = 0; l < layers_; l++) { const auto ids = needs(reinterpret_cast<const uint32_t*>(g_.back()), l); for (int i : ids) uses_[key(l, i)] += now_; if (!ids.empty()) ws_.used(l, ids.data(), (int)ids.size()); }
+}
+void CardExperts::done(int tokens) {
+    std::fill(needed_.begin(), needed_.end(), 0); now_ *= std::exp2(tokens / kHalf); if (now_ > 1e200) { for (auto& u : uses_) u /= now_; now_ = 1; }
+}
+
+}  // namespace mk
