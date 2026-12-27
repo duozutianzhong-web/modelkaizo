@@ -1,6 +1,6 @@
 # Random tiny Qwen4; called by make_tiny.py: make_tiny_qwen4.py OUT.gguf [KIND]
-# many: mixed, with as many experts for a token as the real one, so that they can lie on a graphics card
-# KIND: float = all weights as float32; mixed = in the formats of the real model; {...} = a model that writes what it is told: JSON that
+# KIND: float = all weights as float32; mixed = in the formats of the real model; many = mixed, with as
+# many experts for a token as the real one, so that they can lie on a graphics card; {...} = a model that writes what it is told: JSON that
 # maps what the text ends with, the last thing written, a control token or a letter, to what is written next; of a list one by chance. Everything between
 # embedding and output is then without effect, but is computed all the same.
 import json, os, sys, numpy as np

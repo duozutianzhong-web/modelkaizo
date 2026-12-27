@@ -26,7 +26,7 @@ void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
             if (i == ins.size()) { ins.push_back({j.in, f, j.m->nc, 0, align_up(Gpu::input_bytes(j.m->fmt, j.m->nc), 64)}); one += ins[i].step; }
             from[&j - jobs.data()] = i; one += align_up(size_t(j.end - j.first) * kRows * 4, 64);
         }
-        const int most = std::max<int>(1, int(kCardWork / one)); card->work(std::max(kCardWork, one));
+        const int most = std::max<int>(1, int(kCardWork / one)); card->work(std::max(kCardWork, one)); card->overwrite();
         for (int a = 0, m; a < n; a += m) {
             m = std::min(most, n - a); size_t at = 0;
             for (auto& i : ins) { i.to = at; at += i.step * m; for (int t = 0; t < m; t++) Gpu::put_input(i.floats ? Fmt::BF : Fmt::B8, i.nc, i.at[a + t], card->there() + i.to + i.step * t); }
