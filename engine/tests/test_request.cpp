@@ -20,8 +20,10 @@ int main() {
     for (auto& [q, names] : lists) check(join(listed(q).names), names, std::string("listed: ") + q);
     for (const char* q : {"『葬送のフリーレン』のフリーレン、フェルンの性格", "葬送のフリーレンに出てくるフリーレン、フェルン、シュタルク", "葬送のフリーレンのフリーレン、フェルン、シュタルク"}) check(join(listed(q).works), "葬送のフリーレン", std::string("the title of a work is not the one it is named after: ") + q);
 
-    for (const char* q : {"胡蝶しのぶの性格は？", "このキャラを教えて", "鬼滅の刃 胡蝶しのぶ プロフィール 設定", "Goku personality and powers"}) check(about_someone(q) ? "1" : "0", "1", q);
-    for (const char* q : {"東京スカイツリーの高さと開業した年", "キャラメルの作り方", "Wi-Fiの設定を教えて", "What is the population of Tokyo?"}) check(about_someone(q) ? "1" : "0", "0", q);
+    for (const char* q : {"胡蝶しのぶの性格は？", "このキャラを教えて", "鬼滅の刃 胡蝶しのぶ プロフィール 設定", "Goku personality and powers", "架空太郎は誰？"}) check(about_someone(q) ? "1" : "0", "1", q);
+    for (const char* q : {"東京スカイツリーの高さと開業した年", "キャラメルの作り方", "Rustについて教えて", "日本の首相は誰？", "この人は誰？", "What is the population of Tokyo?"}) check(about_someone(q) ? "1" : "0", "0", q);
+    for (auto [q, n] : {std::pair("鬼滅の刃の胡蝶しのぶの性格を教えて", "胡蝶しのぶ"), {"のび太は誰？", "のび太"}, {"胡蝶しのぶの公式の設定を調べて", "胡蝶しのぶ"}, {"大谷翔平選手の経歴", "大谷翔平"}, {"この間、田中花子さんって誰と聞かれた", "田中花子"}, {"アメリカの大統領は誰", ""}, {"性格を教えて", ""}, {"Who is Goku?", ""}}) check(someone(q), n, q);
+    check(speaks_of("つゆり 栗花落 カナヲ は…", "栗花落カナオ") && speaks_of("斎藤飛鳥は", "齋藤飛鳥") && !speaks_of("鈴木太郎は俳優", "架空院太郎丸") && !speaks_of("", "のび太") ? "1" : "0", "1", "a name written nearly like that is he");
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
 

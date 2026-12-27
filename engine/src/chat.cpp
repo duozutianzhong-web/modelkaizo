@@ -1117,7 +1117,7 @@ Json ChatEngine::answer(Answer& a) {
     });
     cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
     int numbered = 0; if (&msgs != &all) for (const Json& m : all.a) if (const Json* l = m.find("sources")) for (const Json& x : l->a) numbered = std::max(numbered, number_of(x));
-    int rounds = 5, number = results(msgs, at) + begun; bool again = false, listed_there = false; const std::vector<std::string> names = listed(text).names; std::vector<std::string> looked_into; bool told_refused = false; ChatFormat::Pieces begin;  // of a call that the model is made to write
+    int rounds = 5, number = results(msgs, at) + begun; bool again = false, listed_there = false; const std::vector<std::string> names = listed(text).names; std::vector<std::string> looked_into; bool told_nothing = false, once_more_for = false; ChatFormat::Pieces begin;  // of a call that the model is made to write
     // The model writes all of the goal: begun for it with the date, it often went on with what many people ask on a day, not with the question.
     auto first = [&](int n) { return tools ? fmt_.call("web_search", n, "goal", "") : ChatFormat::Pieces{{false, kAsk[in_japanese(text)]}}; };
     // What the notes are searched for is written by the model only if the question itself has no good words for it.
@@ -1265,16 +1265,24 @@ Json ChatEngine::answer(Answer& a) {
             const std::string all = results_of(msgs, steps) + found; listed_there = std::all_of(names.begin(), names.end(), [&](const std::string& x) { return all.find("===== " + x + " =====") != all.npos; });
             if (listed_there) rounds = std::min(rounds, round + 2);
         }
-        // Nothing could be looked up about any of them. Told not to, the model still writes whole profiles from memory, so this is said for it.
+        // Nothing was learned about whom the question asks for. Told not to, the model still writes whole profiles from memory, so this is said for it.
         std::string sought = text; for (auto& x : wanted) { sought += "\n" + x.goal; for (auto& q : x.queries) sought += "\n" + q; }
-        if (const int m = web_.minutes(); m && (names.size() > 1 || about_someone(sought)) && sources.a.empty() && !steps.a.back().find("notes") && begin.empty() && !stop_) {
-            const std::string past = results_of(msgs, Json::array()); if (names.size() > 1 ? std::none_of(names.begin(), names.end(), [&](const std::string& x) { return past.find("===== " + x + " =====") != past.npos; }) : std::none_of(msgs.a.begin(), msgs.a.end(), [](const Json& x) { return x.find("sources"); })) {
-                const bool ja = in_japanese(text); std::string who = names.size() > 1 ? "" : ja ? "この" : "this"; if (names.size() > 1) for (auto& x : names) who += (who.empty() ? "" : ja ? "、" : ", ") + x;
-                const std::string time = m < 120 ? std::to_string(m) + (ja ? "分" : m == 1 ? " minute" : " minutes") : std::to_string((m + 59) / 60) + (ja ? "時間" : " hours");
-                const std::string s = ja ? who + (names.size() > 1 ? " の" : "") + "ことは調べられませんでした。検索サービスに断られています(使える量の上限)。記憶だけで書くと間違いが混ざるので、内容は書いていません。\n\n約" + time + "たったら、同じ質問をもう一度送ってください。"
-                    : "Nothing could be looked up about " + who + ": the search service refuses more for now. What is written from memory alone would hold mistakes, so nothing is written here.\n\nPlease send the same question again in about " + time + ".";
-                steps.a.back().set("result", found); ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); x.add(fmt_.answer(false, true)); x.text(s); x.layout(fmt_.end(false, false)); x.flush(); pending_ = std::move(x.tokens);
-                said_at = said.size(); thought_at = thought.size(); const std::string shown = (said.empty() ? "" : "\n\n") + s; said += shown; emit(Json::object({{"type", "text"}, {"delta", shown}})); steps.a.push_back(step()); told_refused = true; break;
+        if (const bool many = names.size() > 1; search && web_too && begin.empty() && !stop_ && (many || about_someone(sought)) && std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); }) && std::none_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) {
+            const std::string past = results_of(msgs, Json::array()), one = many ? "" : someone(text); const bool ja = in_japanese(text), shut = web_.minutes() || trouble.starts_with("検索サービス") || trouble.starts_with("ネット検索");
+            const bool known = many ? std::any_of(names.begin(), names.end(), [&](const std::string& x) { return past.find("===== " + x + " =====") != past.npos; }) : std::any_of(msgs.a.begin(), msgs.a.end(), [](const Json& x) { return x.find("sources"); });
+            if (!known && (sources.a.empty() || (!one.empty() && !speaks_of(results_of(Json::array(), steps) + found, one)))) {
+                if (!(shut && sources.a.empty()) && !once_more_for && round < rounds - 1) { once_more_for = true; begin = first(number + 1); }
+                else {
+                    std::string who = one; for (auto& x : names) if (many) who += (who.empty() ? "" : ja ? "、" : ", ") + x;
+                    who = who.empty() ? ja ? "この" : "this" : ja ? who + " の" : who; const int m = web_.minutes(); std::string s;
+                    const std::string time = m < 120 ? std::to_string(m) + (ja ? "分" : m == 1 ? " minute" : " minutes") : std::to_string((m + 59) / 60) + (ja ? "時間" : " hours");
+                    if (!shut || !sources.a.empty()) s = ja ? "調べましたが、" + who + "ことは見つかりませんでした。記憶だけで書くと間違いが混ざるので、内容は書いていません。\n\n名前の書き方を確かめるか、作品名や職業などの手がかりを足して、もう一度送ってください。"
+                        : "The web was searched, but nothing was found about " + who + ". What is written from memory alone would hold mistakes, so nothing is written here.\n\nPlease check the spelling, or add the work or the profession, and ask again.";
+                    else s = ja ? who + "ことは調べられませんでした。" + (m ? "検索サービスに断られています(使える量の上限)" : trouble.substr(0, trouble.find("。"))) + "。記憶だけで書くと間違いが混ざるので、内容は書いていません。\n\n" + (m ? "約" + time + "たったら" : "しばらくしてから") + "、同じ質問をもう一度送ってください。"
+                        : "Nothing could be looked up about " + who + ": the search service " + (m ? "refuses more for now" : "could not be reached") + ". What is written from memory alone would hold mistakes, so nothing is written here.\n\nPlease send the same question again " + (m ? "in about " + time : "a little later") + ".";
+                    steps.a.back().set("result", found); ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); x.add(fmt_.answer(false, true)); x.text(s); x.layout(fmt_.end(false, false)); x.flush(); pending_ = std::move(x.tokens);
+                    said_at = said.size(); thought_at = thought.size(); const std::string shown = (said.empty() ? "" : "\n\n") + s; said += shown; emit(Json::object({{"type", "text"}, {"delta", shown}})); steps.a.push_back(step()); told_nothing = true; break;
+                }
             }
         }
         if (round == rounds - 1) found += "\n\nThis was the last search. Answer now, and say what was not found.";
@@ -1286,7 +1294,7 @@ Json ChatEngine::answer(Answer& a) {
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens);
     }
 
-    if (!trouble.empty() && !told_refused && sources.a.empty() && !said.empty() && !trouble.ends_with(kUnread)) { trouble += kUnread; emit(Json::object({{"type", "search_failed"}, {"message", trouble}})); }
+    if (!trouble.empty() && !told_nothing && sources.a.empty() && !said.empty() && !trouble.ends_with(kUnread)) { trouble += kUnread; emit(Json::object({{"type", "search_failed"}, {"message", trouble}})); }
     if (natural && steps.a.size() > 1 && steps.a.back().str("text").empty()) {  // it has only searched, or asked for one more search than there may be
         const std::string s = std::string(said.empty() ? "" : "\n\n") + (in_japanese(text) ? "検索はしましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The web was searched, but no answer was written. Please ask again in other words."); said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
     }
