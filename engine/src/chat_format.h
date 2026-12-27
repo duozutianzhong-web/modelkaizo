@@ -80,6 +80,8 @@ struct ChatFormat {
     std::vector<Call> calls(const std::string& said) const;
     // Whether the arguments are complete. What is left to write is then always the same.
     bool complete(const std::string& said, const std::vector<Function>& known, int number, std::string& rest) const;
+    // The same, if its last argument is still being written: it is to end with `with`, a few plain words.
+    bool ended(const std::string& said, const std::string& with, const std::vector<Function>& known, int number, std::string& rest) const;
     Pieces result(const std::string& text, const Call& c, int number) const;  // models that know no functions get it as if the user had brought it
 };
 

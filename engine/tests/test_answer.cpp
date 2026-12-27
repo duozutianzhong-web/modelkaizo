@@ -28,8 +28,9 @@ static std::vector<int> times(std::vector<int> before, const std::vector<int>& p
 
 int main() {
     check(!repeated({}) && !repeated(times({}, {1, 2, 3, 4, 5, 6, 7, 8, 9}, 200)), "nothing, and a piece of 9 tokens that fills 200, do not count as repeated");
-    for (int p = 1; p <= 8; p++) { std::vector<int> piece; for (int i = 0; i < p; i++) piece.push_back(i + 1); const std::string what = "a piece of " + std::to_string(p); check(!repeated(times({50, 51}, piece, 100)), (what + " may fill 100 tokens").c_str()); check(repeated(times({50, 51}, piece, kRepeated)) == kRepeated, (what + " may not go on").c_str()); }
+    for (int p = 1; p <= 8; p++) { std::vector<int> piece; for (int i = 0; i < p; i++) piece.push_back(i + 1); const std::string what = "a piece of " + std::to_string(p); check(!repeated(times({50, 51}, piece, 100)), (what + " may fill 100 tokens").c_str()); check(repeated(times({50, 51}, piece, kRepeated)) == kRepeated - p, (what + " may not go on, and stays once").c_str()); }
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
+    { const std::vector<int> end{60, 61, 62, 63}; check(repeated(times({50, 51}, end, 32 * 4)) == 31 * 4, "of 32 times （了） one is left"); }
     for (int p : {9, 16, 60, 700}) {  // a sentence, or a whole scene: the first stays, and nothing before it is lost
         std::vector<int> piece, some; for (int i = 0; i < p; i++) piece.push_back(1000 + i); for (int i = 0; i < 400; i++) some.push_back(i); int at = 0, gone = 0;
         for (int n = 1; n < 40 * p + 300 && !at; n++) if ((gone = repeated(times(some, piece, n)))) at = n;

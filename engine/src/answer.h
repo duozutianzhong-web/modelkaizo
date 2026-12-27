@@ -15,7 +15,7 @@
 namespace mk {
 
 // How many tokens at the end are to go because they only repeat themselves; 0 unless they are too many for a line across a table or a program.
-// Of a piece of more than 8 the first is left: it was said, and only then went round. It has to stand there 6 times in a row, more often than a refrain.
+// The first is left: it was said, and only then went round. One of more than 8 has to stand there 6 times in a row, more often than a refrain.
 // asked: how often the user wanted something said.
 constexpr int kRepeated = 128;
 int repeated(const std::vector<int>& tokens, int asked = 0);
