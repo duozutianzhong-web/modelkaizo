@@ -277,3 +277,25 @@ What differs on purpose or for lack of memory:
 - **The chat text** has the effort, the functions and what we tell the model in one system message, theirs has a message of its own for the effort and the functions. When the model searches was measured with ours.
 
 Not compared: pictures, the guesses of the look-ahead layer (the model checks them), the real model against the makers' program.
+
+## 9. An 8-bit file of the main model at 5 GB: nothing left in its reads (27 December)
+
+612 places for experts of 3.34 MB beside 2.55 GB of fixed weights; 402 MB read a token for text, 354 for code, half of the time waiting [M]. Replays use the choices of the 2-bit file; speeds are for SSDs of 0.5 / 1 / 3 GB/s.
+
+- Longer guesses read more: with 73% right 394 MB a token without guesses, 423 / 459 / 509 with 1 / 2 / 3; with 87% right 394, 387, 395, 400 [R]. The decoder chooses by measured time already.
+- Lossless packing: 7.6 of 8 bits a number even if row, column and scale of the block are known, 7.5% of the bytes at the very best [M, 132 matrices]. A coder of 32 streams unpacks 1.15 (AVX2) and 1.74 GB/s a core (AVX-512) [M] and costs 29 to 97 ms a token more than it saves; scales in a byte save 2.6% of the bytes [C].
+- Reading only the rows a pass needs: it needs all of them.
+- Fixed weights on the SSD: 100 MB more places save 11 MB a token, 100 MB fetched in every pass cost about 57 [R].
+- Naming experts before the attention with a lead of 1.15 instead of 1.3: calculated 0 / +2 / +5% together with naming them in the layer before. The lead alone, 2-bit file with 642 and 1,906 places, 4 threads: 0 to 4% faster, 2% in the mean of runs that differ by up to 9%, for 7 to 11% more read [M].
+- The cache counts the last 128 tokens .15 instead of .3: 3% fewer reads at 612 places, 1% at 1,850, where two texts of six get 1% worse [R]. One memory with a half life of 50 or 100 tokens reads 8 to 38% more, perfect knowledge of the future 41 to 46% less [R].
+- To open it again: more places. 6 instead of 5 GB of RAM read about a quarter less [R].
+
+## 10. The first word, and what goes to the graphics card and back
+
+Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with an Obsidian vault [M].
+
+- The first question with notes, once for each installation or new wording of the functions: 2,048 + 111 tokens (21-24 s) before the 41 of the question. They are now read at the start, as those of the web alone were: 2.6 s to the end of the question instead of 24.4. The start itself takes 24 s longer that one time.
+- The beginning and the question in one pass would save 3 of these 24 s. It is left for thinking, own rules and notes alone: the state has to be saved in the middle of a pass.
+- The first order for the notes after a story: 21-25 s to the first word. 14.4-15.7 s of them read 1,420 tokens, nearly all of them the functions, 1.9 s ask whether it is an order, 2.1 s read the result, about 3 s write the call. Of the reading, 0.6-1.4 s wait for the SSD; two thirds of the processor's time are the products of matrices. Only reading while the user still types would hide it.
+- Writing with AVX2: 10.0-10.7 tok/s for a story, 9.7-10.2 with thinking. Of 94-103 ms per token 17 (29 with thinking) wait for the SSD, 44-58 are the experts with that waiting, 15-19 the linear attention.
+- On the software card, 1,622 places for experts, per token written: 37 lists of commands, 66 MB of experts to the card (50 of them), 0.12 MB of other data there, 3.2 MB back, 0.02 MB of attention memory. Each layer that misses an expert stops the list and starts another one. First to do: name what the next layers will need at such a stop, so that one stop serves several layers and the SSD reads for them together.

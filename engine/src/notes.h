@@ -62,6 +62,7 @@ public:
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     // What is kept about the user himself in the folder of new notes: 本人/本人.md, then the others in 本人/ that the question is about; title and
     // text, without the lines that are struck out as no longer true. Read from the disk, nothing is waited for.
+    static bool names_one_of(const std::string& question, const std::string& passage);  // a food of such a passage
     std::vector<WebSource> must_not_eat();  // the passages that tell of an allergy or the like
     std::vector<std::pair<std::string, std::string>> himself(const std::string& question);
     struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
