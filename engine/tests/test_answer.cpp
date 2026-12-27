@@ -27,9 +27,19 @@ struct Heard {
 static std::vector<int> times(std::vector<int> before, const std::vector<int>& piece, int n) { for (int i = 0; i < n; i++) before.push_back(piece[i % piece.size()]); return before; }
 
 int main() {
-    check(!repeated({}) && !repeated(times({}, {1, 2, 3, 4, 5, 6, 7, 8, 9}, 1000)), "nothing, and a piece of 9 tokens, do not count as repeated");
+    check(!repeated({}) && !repeated(times({}, {1, 2, 3, 4, 5, 6, 7, 8, 9}, 200)), "nothing, and a piece of 9 tokens that fills 200, do not count as repeated");
     for (int p = 1; p <= 8; p++) { std::vector<int> piece; for (int i = 0; i < p; i++) piece.push_back(i + 1); const std::string what = "a piece of " + std::to_string(p); check(!repeated(times({50, 51}, piece, 100)), (what + " may fill 100 tokens").c_str()); check(repeated(times({50, 51}, piece, kRepeated)) == kRepeated, (what + " may not go on").c_str()); }
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
+    for (int p : {9, 16, 60, 700}) {  // a sentence, or a whole scene: the first stays, and nothing before it is lost
+        std::vector<int> piece, some; for (int i = 0; i < p; i++) piece.push_back(1000 + i); for (int i = 0; i < 400; i++) some.push_back(i); int at = 0, gone = 0;
+        for (int n = 1; n < 40 * p + 300 && !at; n++) if ((gone = repeated(times(some, piece, n)))) at = n;
+        check(at == std::max(256, 6 * p) && 400 + at - gone == 400 + p, ("a piece of " + std::to_string(p) + " that goes round is noticed, and stays once").c_str());
+        check(!repeated(times(some, piece, 5 * p)) && !repeated(times(some, piece, 20 * p), 20) && repeated(times(some, piece, std::max(256, 26 * p)), 20), "a refrain and what was asked for 20 times stay");
+    }
+    for (auto& [q, n] : std::vector<std::pair<std::string, int>>{{"「今日もよい一日でした」と20回書いて", 20}, {"同じ文を３０行書いて", 30}, {"ありがとうを百二十回", 120}, {"Write it 25 times", 25}, {"「がんばれ」 x30", 30}, {"このxは5と等しい", 0}, {"この文を繰り返して", 50}, {"雪の夜の短い物語を書いて", 0}, {"2025年の売上は？", 0}, {"3000文字で書いて", 0}}) check(times_asked(q) == n, ("how often it is wanted: " + q + " " + std::to_string(times_asked(q))).c_str());
+    check(in_rows("a\n```c\nx = 1;\nx = 1;\n") && in_rows("| a |\n|---|\n| | |\n") && !in_rows("```\nx\n```\nThen") && !in_rows("雪が降る。") && !in_rows("| a |\n\nund"), "in a program or a table equal lines are left longer");
+    const std::string tale = "雪だ。\n\n彼は「寒い。」と言った。\n\n彼は「寒い。」と言った。"; const size_t mid = tale.find("と言った") + 3;
+    check(tale.substr(0, sentence_end(tale, mid)) == "雪だ。\n\n彼は「寒い。」と言った。" && sentence_end(tale, 11) == 11 && sentence_end(tale, 9) == 9 && sentence_end("One. Two is. Two is.", 7) == 12 && sentence_end("abc", 2) == 2, "what is left ends with its sentence");
     const auto when = [](const std::vector<int>& t) { Rounds r; for (size_t i = 0; i < t.size(); i++) if (r.push(t[i])) return (int)i + 1; return 0; };
     std::vector<int> part, fresh; for (int i = 0; i < 300; i++) part.push_back(i * 7919 % 1009); for (int i = 0; i < 20000; i++) fresh.push_back(int(uint32_t(i) * 2654435761u >> 18));
     check(!when(fresh) && !when(times({}, part, 600)) && !when(times(fresh, part, 700)), "thoughts that go on, or say a thing twice, are not cut short");

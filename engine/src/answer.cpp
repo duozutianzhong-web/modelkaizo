@@ -2,14 +2,54 @@
 
 #include <algorithm>
 #include <chrono>
+#include <regex>
 
 #include "platform.h"
 
 namespace mk {
 
-int repeated(const std::vector<int>& t) {
-    for (size_t p = 1; p <= 8; p++) { size_t n = std::min(p, t.size()); while (n < t.size() && t[t.size() - 1 - n] == t[t.size() - 1 - n + p]) n++; if (n >= kRepeated) return (int)n; }
+int repeated(const std::vector<int>& t, int asked) {
+    for (size_t p = 1; p <= std::max<size_t>(8, t.size() / 6); p++) {
+        size_t n = std::min(p, t.size()); while (n < t.size() && t[t.size() - 1 - n] == t[t.size() - 1 - n + p]) n++;
+        if (n >= std::max(p > 8 ? std::max<size_t>(2 * kRepeated, 6 * p) : kRepeated, asked ? (asked + 5) * p : 0)) return (int)(p > 8 ? n - p : n);
+    }
     return 0;
+}
+
+int times_asked(const std::string& question) {
+    static const std::regex number("([0-9]{1,4}|(?:０|１|２|３|４|５|６|７|８|９){1,4}|(?:一|二|三|四|五|六|七|八|九|十|百|千){1,7}) ?(?:回|度|個|つ|行|本|枚|匹|人|連|x\\b|(?:times|lines|rows|copies|items)\\b)|(?:\\bx|×) ?([0-9]{1,4})", std::regex::icase),
+        again("繰り?返|くり返|くりかえ|リピート|連呼|\\b(repeat|repeatedly|over and over|again and again|forever)\\b", std::regex::icase);
+    const std::string q = question.substr(0, 4000); int most = std::regex_search(q, again) ? 50 : 0;
+    for (std::sregex_iterator i(q.begin(), q.end(), number), e; i != e; ++i) {
+        const std::string s = (*i)[(*i)[1].matched ? 1 : 2]; int all = 0, now = 0;
+        for (size_t k = 0; k < s.size(); k += s[k] & 0x80 ? 3 : 1) {
+            static const std::vector<std::string> wide{"０", "１", "２", "３", "４", "５", "６", "７", "８", "９"}, kanji{"", "一", "二", "三", "四", "五", "六", "七", "八", "九"};
+            const std::string c = s.substr(k, s[k] & 0x80 ? 3 : 1); const auto of = [&](auto& l) { const auto x = std::find(l.begin(), l.end(), c); return x == l.end() ? -1 : int(x - l.begin()); };
+            if (c == "十" || c == "百" || c == "千") all += std::max(now, 1) * (c == "十" ? 10 : c == "百" ? 100 : 1000), now = 0;
+            else now = now * 10 + (c.size() == 1 ? c[0] - '0' : std::max(of(wide), of(kanji)));
+        }
+        most = std::max(most, std::min(all + now, 1000));
+    }
+    return most;
+}
+
+bool in_rows(const std::string& said) {
+    bool code = false, table = false;
+    for (size_t p = 0, e; p < said.size(); p = e + 1) {
+        e = std::min(said.find('\n', p), said.size()); const size_t a = said.find_first_not_of(" \t", p); if (a >= e) continue;
+        if (!said.compare(a, 3, "```") || !said.compare(a, 3, "~~~")) code = !code;
+        table = said[a] == '|';
+    }
+    return code || table;
+}
+
+size_t sentence_end(const std::string& said, size_t from) {
+    const auto ends = [&](size_t i) { if (i < said.size() && (said[i] == '\n' || ((said[i] == '.' || said[i] == '!' || said[i] == '?') && (i + 1 == said.size() || said[i + 1] == ' ' || said[i + 1] == '\n')))) return 1; for (const char* c : {"。", "！", "？", "」", "』"}) if (!said.compare(std::min(i, said.size()), 3, c)) return 3; return 0; };
+    size_t last = said.find_last_not_of(" \n", from ? from - 1 : 0); if (!from || last == said.npos || said.find('\n', last) < from) return from;
+    while (last && (said[last] & 0xC0) == 0x80) last--;
+    if (ends(last)) return from;
+    for (size_t i = from; i < said.size(); i++) if (int n = ends(i)) { if (said[i] == '\n') return i; for (i += n; (n = ends(i)) == 3; i += n) {} return i; }
+    return from;
 }
 
 bool Rounds::push(int token) {

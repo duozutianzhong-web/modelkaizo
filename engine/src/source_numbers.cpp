@@ -30,10 +30,28 @@ std::string SourceNumbers::take(bool all) {
             pass(n); continue;
         }
         if (code_) { if (s[i] == '\n' && code_ < 3) code_ = 0; pass(1); continue; }
+        if (s[i] == '<') {  // the marks of a call or of a source. Those of a page or a program that the answer is about look like others: they are begun in it, and stay
+            static const std::vector<std::string> names{"cited", "note_id", "note_title", "note_path", "tool_call", "tool_response", "note", "parameter", "function", "result"};  // of the first four what they hold goes, too
+            const bool ends = s.compare(i + 1, 1, "/") == 0; const size_t a = i + 1 + ends; size_t e = a; while (e < s.size() && word(s[e])) e++; const std::string name = s.substr(a, e - a);
+            if (e == s.size() && !all && std::any_of(names.begin(), names.end(), [&](auto& x) { return x.starts_with(name); })) break;
+            const size_t of = std::find(names.begin(), names.end(), name) - names.begin(); if (of == names.size()) { pass(1); continue; }
+            size_t z = s.find_first_of(">\n", e); if (z == s.npos && s.size() - e < 80 && !all) break;
+            bool mine = z != s.npos && s[z] == '>' && (z == e || s[e] == '=');
+            if (mine && ends) mine = begun_.find("<" + name + ">") == s.npos;
+            else if (mine && name == "note") { const size_t n = s.find_first_not_of(" \n", z + 1); if ((n == s.npos || s.size() - n < 6) && !all) break; mine = n != s.npos && s.compare(n, 6, "<note_") == 0; }
+            else if (mine && of > 6) mine = z != e;  // <parameter=goal>
+            if (!mine) { if (!ends) begun_ += "<" + name + ">"; pass(e - i); continue; }
+            z++; if (!ends && of < 4) {
+                const std::string end = "</" + name + ">"; const size_t q = s.find(end, z), stop = std::min(s.find('\n', z), z + 300);
+                if (q == s.npos && stop >= s.size() && !all) break;
+                if (q != s.npos && q <= stop) z = q + end.size();
+            }
+            i = z; out_ = true; continue;
+        }
         if (s[i] != ' ' && s[i] != '[') { pass(1); continue; }
         size_t at = i; while (at < s.size() && s[at] == ' ') at++;
         if (at == s.size()) { if (!all) break; pass(at - i); continue; }
-        if (out_ && line_.empty()) i = at;  // no space where a line begins
+        if (out_ && (line_.empty() || line_.back() == ' ')) i = at;  // no space where a line begins, and no second one
         if (s[at] != '[') { if (at > i) pass(at - i); continue; }
         program_ = (at == i && in_program()) || (!line_.empty() && line_.back() == '=');  // or x = [1]
         // [ digits, digits ]

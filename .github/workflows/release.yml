@@ -5,7 +5,7 @@ name: release
 on:
   workflow_dispatch:
     inputs:
-      version: { description: 'such as 1.2.3', default: '1.1.8' }
+      version: { description: 'such as 1.2.3', default: '1.1.9' }
       publish: { description: 'publish it; without: only a draft', type: boolean, default: true }
 permissions:
   contents: write
@@ -21,6 +21,7 @@ jobs:
     steps:
       - name: what was prepared
         run: |
+          if gh api "repos/$REPO/releases/tags/$TAG" --jq .published_at > out_already 2>/dev/null; then echo "::error::${TAG#v}はもう公開済みです。何も変えていません。ここの版番号が新しくなってから押してください。(Already published: nothing was changed.)"; exit 1; fi
           gh api "repos/$REPO/actions/workflows/prepare.yml/runs?branch=$GITHUB_REF_NAME&status=success&event=workflow_dispatch&per_page=50" --jq ".workflow_runs[] | select(.display_title | startswith(\"prepare ${TAG#v} \")) | \"\(.id) \(.display_title | split(\" \")[2])\"" > ready
           read -r run commit < ready || { echo "::error::Version ${TAG#v} is not prepared yet, or a test of it was red (prepare.yml)."; exit 1; }
           echo "COMMIT=$commit" >> "$GITHUB_ENV"; echo "run $run, commit $commit"
