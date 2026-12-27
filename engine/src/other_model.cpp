@@ -16,10 +16,11 @@
 
 namespace fs = std::filesystem;
 namespace mk::other_model {
+bool kBySelf = false;
 namespace {
 constexpr bool kNewGetLarge = false;  // until its speed on PCs with 8 GB of RAM is known
 constexpr uint64_t kPiece = 8 << 20;  // small ones, as the chat has the RAM
-struct { std::mutex m; int now = -1; std::string folder, step, why, old; double done = 0, left = 0, looked = 0; uint64_t have = 0, need = 0; int asked = 0; bool stop = false; } s;  // looked: when have and need were right
+struct { std::mutex m; int now = -1; std::string folder, step, why, old; double done = 0, left = 0, looked = 0; uint64_t have = 0, need = 0; int asked = 0; bool stop = false, self = false; } s;  // looked: when have and need were right
 
 const Source& source(int i) { return i ? kQwen8 : kQwen4; }
 const char* called(int i) { return i ? "8ビット版" : "軽量版"; }
@@ -57,12 +58,22 @@ void run() {
             std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped("");
             if (p.step == Progress::Loading && p.rate > 0) s.why.clear();
             s.step = p.step == Progress::Checking || p.step == Progress::Converting ? "checking" : "loading"; s.done = double(p.done) / double(std::max<uint64_t>(1, p.all)); s.left = p.step == Progress::Loading && p.rate > 1e4 ? double(p.all - p.done) / p.rate : 0;
-        }, kPiece); here = true; } catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }  // it goes on once there is a connection again, if that takes the night
+        }, kPiece); here = true; } catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }  // it goes on once there is a connection again, if that takes the night
         std::lock_guard<std::mutex> l(s.m); places::change_settings({{"model-load", ""}, {"model-next", to.name()}}); s.step = update::again(std::string(called(!s.now)) + "のモデルに替えて、始め直します。") ? "waiting" : "later";
     } catch (const std::exception& e) {  // only what the end of the program interrupts goes on by itself: a fault would load all of it at every start
         std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : e.what(); try { places::change_settings({{"model-load", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); }
     }
     { std::lock_guard<std::mutex> l(s.m); s.looked = 0; } places::arriving--;
+}
+// Why it cannot be fetched; empty if it can, or is there already.
+std::string obstacle(const Source& to) {
+    if (there(file(s.folder, to.name()))) return "";
+    const uint64_t need = space_needed(to, s.folder), is = room(s.folder); if (is < need) { char b[96]; std::snprintf(b, sizeof b, "ディスクの空きが、あと%.1fGB足りません。", std::max(0.1, double(need - is) / 1e9)); return b; }
+    return need > uint64_t(5) << 30 && !takes_large_files(s.folder) ? "モデルのあるドライブには、大きなファイルを置けません(FAT32形式のドライブです)。" : "";
+}
+void expect(const Source& to) {  // its files, as ours
+    if (there(file(s.folder, to.name()))) return;
+    std::vector<std::string> fresh; for (auto& f : to.files) if (const std::string n = in_folder("", f); !there(in_folder(s.folder, f))) fresh.push_back(n); places::loading(s.folder, to.name() + ".mkp", fresh);
 }
 void begin() { s.step = "loading"; s.done = s.left = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }
 }  // namespace
@@ -86,7 +97,8 @@ std::string to_open(const std::string& model) {
 void opened(const std::string& model) {
     std::lock_guard<std::mutex> l(s.m); s.now = which(utf8(fs_path(model).stem())); if (s.now < 0 || source(!s.now).files.empty()) { s.now = -1; return; }
     s.folder = folder_of(model); s.step = "offered"; const auto o = places::settings(); s.old = get(o, "model-old"); s.asked = std::atoi(get(o, "model-asked").c_str()); finish();
-    if (get(o, "model-load") == source(!s.now).name()) begin();
+    const Source& to = source(!s.now); const bool goes_on = get(o, "model-load") == to.name(); s.self = get(o, "model-self") == "1" && goes_on; if (goes_on) return begin();
+    if (kBySelf && !s.now && s.old.empty() && !o.count("model-self") && obstacle(to).empty()) try { expect(to); places::change_settings({{"model-load", to.name()}, {"model-self", "1"}}); s.self = true; begin(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 }
 void works() { std::lock_guard<std::mutex> l(s.m); if (s.now >= 0 && !s.old.empty()) try { places::change_settings({{"model-tried", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
 void asked() { std::lock_guard<std::mutex> l(s.m); if (s.now >= 0 && !s.old.empty()) try { places::change_settings({{"model-asked", std::to_string(++s.asked)}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
@@ -98,7 +110,7 @@ void ended(bool whole) {
 std::optional<Json> state() {
     std::lock_guard<std::mutex> l(s.m); if (s.now < 0) return {};
     Json sizes = Json::array(); for (int i : {0, 1}) sizes.a.push_back(Json(double(source(i).bytes()))); Json j = Json::object({{"now", s.now}, {"sizes", sizes}, {"step", s.step}}); const Source& to = source(!s.now);
-    if (s.step == "loading" || s.step == "checking") { j.set("done", s.done); if (s.left > 0) j.set("left", s.left); }
+    if (s.step == "loading" || s.step == "checking") { j.set("done", s.done); if (s.left > 0) j.set("left", s.left); if (s.self) j.set("self", true); }
     else if (s.step == "offered") {
         if (now_s() - s.looked > 20) { const bool here = there(file(s.folder, to.name())); s.have = here ? to.bytes() : loaded_before(to, s.folder); s.need = here ? 0 : space_needed(to, s.folder); s.looked = now_s(); }
         j.set("have", double(s.have)); if (const uint64_t is = room(s.folder); is < s.need) j.set("missing", double(s.need - is));
@@ -110,20 +122,17 @@ std::optional<Json> state() {
 void change(const Json& wish) {
     const Json* load = wish.find("load"); std::lock_guard<std::mutex> l(s.m);
     if (const Json* d = wish.find("drop"); d && d->b && s.now >= 0 && s.step == "offered") {
-        const Source& no = source(!s.now); std::error_code ec; places::change_settings({{"model-old", ""}, {"model-asked", ""}, {"model-drop", no.name()}}); s.old.clear(); s.why.clear(); s.looked = 0;
+        const Source& no = source(!s.now); std::error_code ec; places::change_settings({{"model-old", ""}, {"model-asked", ""}, {"model-self", "0"}, {"model-drop", no.name()}}); s.old.clear(); s.why.clear(); s.looked = 0;
         std::vector<fs::path> begun; for (auto& e : fs::directory_iterator(fs_path(s.folder), ec)) if (const std::string n = utf8(e.path().filename()), m = no.name() + ".mkp."; n.starts_with(m + "part") || n.starts_with(m + "piece-")) begun.push_back(e.path());
         for (auto& p : begun) fs::remove(p, ec);
         for (auto& f : no.files) fs::remove(fs_path(in_folder(s.folder, f) + ".part"), ec);
         return finish();
     }
     if (!load || load->type != Json::Bool || s.now < 0) throw std::runtime_error("いまは、モデルを替えられません。");
-    const bool runs = s.step == "loading" || s.step == "checking"; if (!load->b) { if (runs) { places::change_settings({{"model-load", ""}}); s.stop = true; } return; }
-    if (runs) { places::change_settings({{"model-load", source(!s.now).name()}}); s.stop = false; } if (s.step != "offered") return;
-    const Source& to = source(!s.now); if (!there(file(s.folder, to.name()))) {
-        const uint64_t need = space_needed(to, s.folder), is = room(s.folder); if (is < need) { char b[96]; std::snprintf(b, sizeof b, "ディスクの空きが、あと%.1fGB足りません。", std::max(0.1, double(need - is) / 1e9)); throw std::runtime_error(b); }
-        if (need > uint64_t(5) << 30 && !takes_large_files(s.folder)) throw std::runtime_error("モデルのあるドライブには、大きなファイルを置けません(FAT32形式のドライブです)。");
-        std::vector<std::string> fresh; for (auto& f : to.files) if (const std::string n = in_folder("", f); !there(in_folder(s.folder, f))) fresh.push_back(n); places::loading(s.folder, to.name() + ".mkp", fresh);
-    }
-    places::change_settings({{"model-load", to.name()}, {"model-old", ""}, {"model-asked", ""}}); s.old.clear(); begin();
+    const bool runs = s.step == "loading" || s.step == "checking"; if (!load->b) { if (runs) { places::change_settings({{"model-load", ""}, {"model-self", "0"}}); s.stop = true; } return; }
+    if (runs) { places::change_settings({{"model-load", source(!s.now).name()}, {"model-self", "0"}}); s.stop = s.self = false; } if (s.step != "offered") return;
+    const Source& to = source(!s.now); if (const std::string no = obstacle(to); !no.empty()) throw std::runtime_error(no);
+    expect(to);
+    places::change_settings({{"model-load", to.name()}, {"model-self", "0"}, {"model-old", ""}, {"model-asked", ""}}); s.old.clear(); s.self = false; begin();
 }
 }  // namespace mk::other_model
