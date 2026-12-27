@@ -32,7 +32,8 @@ for name, a, e in (('test', 0, cut), ('calibration', cut, n)):
 # Beginnings only: the first words of a text have outputs of their own size, and all that follows looks back at them. Conversations as the engine begins them, whole files of code, pages.
 tools = '# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n'
 rules = ['', tools, 'あなたは親切で正確なアシスタントです。\n', 'You are a helpful assistant. Answer briefly.\n', '回答は日本語で、簡潔に書いてください。\n', '今日の日付は2026年12月27日です。\n']
-random.shuffle(files); asked = [t.split('\n')[0][:200] for t in ja[n:] + ja[:n]], [t.split('<|im_start|>user\n')[1][:300] for t in chat]
+files = [t for t in files if not t.endswith(tuple(src[:cut]))]  # nothing of the test
+random.shuffle(files); asked = [t.split('\n')[0][:200] for t in ja[n:] + ja[cut:n]], [t.split('<|im_start|>user\n')[1][:300] for t in chat[cut:]]
 def begin(i): r = rules[i % len(rules)]; return (f'<|im_start|>system\n{r}<|im_end|>\n' if r else '') + f'<|im_start|>user\n{asked[i % 2][i // 2 % len(asked[i % 2])]}<|im_end|>\n<|im_start|>assistant\n<think>\n'
 starts = [t for i in range(165) for t in (begin(i), files[i], (ja, en)[i % 2][-1 - i // 2], files[-1 - i])]
 with open(os.path.join(out, 'starts.txt'), 'w', encoding='utf8') as f: f.write('\f'.join(t[:1000].replace('\f', '') for t in starts))

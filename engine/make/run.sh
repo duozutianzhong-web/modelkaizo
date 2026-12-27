@@ -10,7 +10,7 @@ mkdir -p "$WORK/out" "$WORK/bin"; WORK=$(cd "$WORK" && pwd); inputs=$WORK/inputs
 [ -f "${MODEL:-}" ] || { echo "MODEL has to name today's model file"; exit 1; }
 cmake -S "$here/.." -B "$WORK/bin" >/dev/null; cmake --build "$WORK/bin" -j4 --target weights | tail -1
 python3 -I "$here/texts.py" "$WORK/text"
-echo "166136f5abcf07f526f627bb465d24f668f2deb5c2633b462e0777c84750e6b7  $WORK/text/calibration.txt" | sha256sum -c --quiet  # the same text on every machine
+printf '%s  %s\n' 166136f5abcf07f526f627bb465d24f668f2deb5c2633b462e0777c84750e6b7 "$WORK/text/calibration.txt" a2fa3295f3242fac2dd94ee667005a94ad9c1e431b156c6aa83574de0a73e0f8 "$WORK/text/starts.txt" | sha256sum -c --quiet  # the same text on every machine
 left=() names=(); for ((l = first; l <= last; l++)); do [ -f "$WORK/out/layer-$l.sha256" ] || { left+=("$l"); names+=("blk.$l.ffn_gate_inp.weight"); }; done
 if [ ${#left[@]} -gt 0 ]; then
   for n in "${names[@]}"; do [ -f "$inputs/$n.f16" ] || rm -rf "$inputs"; [ -f "$inputs/starts/$n.f16" ] || rm -rf "$inputs/starts"; done
