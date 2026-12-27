@@ -100,8 +100,8 @@ void Gpu::start(uint64_t limit) {
     CommandPoolCreate cp{.family = family_}; check(f_.CreateCommandPool(device_, &cp, nullptr, &pool_), "command pool"); CommandsAllocate ca{.pool = pool_}; check(f_.AllocateCommandBuffers(device_, &ca, &commands_), "command list");
     FenceCreate fc; check(f_.CreateFence(device_, &fc, nullptr, &fence_), "fence");
     const Binding b[2] = {{0, 7, 1, 0x20, nullptr}, {1, 7, 1, 0x20, nullptr}}; SetLayoutCreate sl{.bindings = 2, .binding = b}; check(f_.CreateDescriptorSetLayout(device_, &sl, nullptr, &set_layout_), "layout");
-    const PushRange range{0x20, 0, sizeof(Push)}; LayoutCreate lc{.sets = 1, .set = &set_layout_, .pushes = 1, .push = &range}; check(f_.CreatePipelineLayout(device_, &lc, nullptr, &layout_), "layout");
-    ShaderCreate sc{.bytes = info_.dot ? sizeof k_product_dot : sizeof k_product, .words = info_.dot ? k_product_dot : k_product}; check(f_.CreateShaderModule(device_, &sc, nullptr, &shader_), "program");
+    const PushRange range{0x20, 0, 128}; LayoutCreate lc{.sets = 1, .set = &set_layout_, .pushes = 1, .push = &range}; check(f_.CreatePipelineLayout(device_, &lc, nullptr, &layout_), "layout");
+    if (info_.dot) shader(k_product_dot, sizeof k_product_dot); else shader(k_product, sizeof k_product);
     up_ = take(kStage, kSource, kSeen | kInStep, 0);
 }
 Gpu::~Gpu() {
@@ -109,9 +109,9 @@ Gpu::~Gpu() {
         if (f_.DeviceWaitIdle) f_.DeviceWaitIdle(device_);
         for (auto& a : arenas_) drop(a.room);
         drop(up_); drop(down_); drop(work_);
-        for (auto& p : programs_) f_.DestroyPipeline(device_, p.second, nullptr);
+        for (auto& p : programs_) f_.DestroyPipeline(device_, p.handle, nullptr);
         if (sets_) f_.DestroyDescriptorPool(device_, sets_, nullptr);
-        if (shader_) f_.DestroyShaderModule(device_, shader_, nullptr);
+        for (Handle s : shaders_) f_.DestroyShaderModule(device_, s, nullptr);
         if (layout_) f_.DestroyPipelineLayout(device_, layout_, nullptr);
         if (set_layout_) f_.DestroyDescriptorSetLayout(device_, set_layout_, nullptr);
         if (fence_) f_.DestroyFence(device_, fence_, nullptr);
@@ -157,26 +157,46 @@ void Gpu::bind_sets() {
         const BufferPart b[2] = {{a.room.buffer, 0, a.room.bytes}, {work_.buffer, 0, work_.bytes}}; const WriteSet w[2] = {{.set = a.set, .binding = 0, .buffer = &b[0]}, {.set = a.set, .binding = 1, .buffer = &b[1]}}; f_.UpdateDescriptorSets(device_, 2, w, 0, nullptr);
     }
 }
-Handle Gpu::program(Fmt fmt, int n) {
-    const uint32_t id = uint32_t(fmt) * 16 + uint32_t(n); for (auto& p : programs_) if (p.first == id) return p.second;
-    const uint32_t v[2] = {uint32_t(fmt), uint32_t(n)}; const Constant at[2] = {{0, 0, 4}, {1, 4, 4}}; const Constants cs{2, at, sizeof v, v}; Handle h = 0;
-    ComputeCreate c{.stage = {.shader = shader_, .constants = &cs}, .layout = layout_}; check(f_.CreateComputePipelines(device_, 0, 1, &c, nullptr, &h), "program"); programs_.push_back({id, h}); return h;
+int Gpu::shader(const uint32_t* words, size_t bytes) {
+    ShaderCreate c{.bytes = bytes, .words = words}; Handle h = 0; check(f_.CreateShaderModule(device_, &c, nullptr, &h), "program"); shaders_.push_back(h); return int(shaders_.size()) - 1;
+}
+Handle Gpu::program(int shader, const uint32_t* v, uint32_t n) {
+    for (auto& p : programs_) if (p.shader == shader && std::equal(p.constants.begin(), p.constants.end(), v, v + n)) return p.handle;
+    std::vector<Constant> at(n); for (uint32_t i = 0; i < n; i++) at[i] = {i, i * 4, 4};
+    const Constants cs{n, at.data(), n * size_t(4), v}; Handle h = 0;
+    ComputeCreate c{.stage = {.shader = shaders_[shader], .constants = &cs}, .layout = layout_}; check(f_.CreateComputePipelines(device_, 0, 1, &c, nullptr, &h), "program"); programs_.push_back({shader, {v, v + n}, h}); return h;
 }
 
+Gpu::Arena& Gpu::space(uint64_t least) {
+    if (arenas_.empty() || arenas_.back().room.bytes - arenas_.back().used < least) {
+        const uint64_t want = std::min(std::min(range_, kArena), left() / 4096 * 4096); if (want < least) throw GpuError("its memory is full");
+        Arena a; a.room = take(want, kStorage | kSource | kTarget, kOnCard, 0); arenas_.push_back(a); if (sets_) { f_.DeviceWaitIdle(device_); f_.DestroyDescriptorPool(device_, sets_, nullptr); sets_ = 0; }
+    }
+    return arenas_.back();
+}
+Gpu::Block Gpu::room(size_t bytes) {
+    bytes = align_up(bytes, 4); Arena& a = space(bytes); const Block b{int(arenas_.size()) - 1, uint32_t(a.used / 4)}; a.used += bytes; transfer(b, nullptr, bytes, true); return b;
+}
+void Gpu::write(Block b, const void* from, size_t bytes) { transfer(b, static_cast<uint8_t*>(const_cast<void*>(from)), bytes, true); }
+void Gpu::read(Block b, void* to, size_t bytes) { transfer(b, static_cast<uint8_t*>(to), bytes, false); }
+void Gpu::transfer(Block b, uint8_t* host, size_t bytes, bool there) {
+    if (!there && !down_.buffer) work(1 << 20);
+    for (size_t done = 0; done < bytes;) {
+        const size_t k = std::min<size_t>(bytes - done, there ? kStage : down_.bytes & ~uint64_t(1)); const Handle card = arenas_[b.arena].room.buffer; const uint64_t at = uint64_t(b.at) * 4 + done;
+        if (there) { if (host) std::memcpy(up_.host, host + done, k); else std::memset(up_.host, 0, k); }
+        begin(); const Copy c = there ? Copy{0, at, k} : Copy{at, 0, k};
+        if (there) { f_.CmdCopyBuffer(commands_, up_.buffer, card, 1, &c); then(); } else { then(); f_.CmdCopyBuffer(commands_, card, down_.buffer, 1, &c); }
+        run(); if (!there) std::memcpy(host + done, down_.host, k);
+        done += k;
+    }
+}
 Gpu::Matrix Gpu::put(const QMat& m) {
     if (!takes(m.fmt)) throw GpuError("a layout the card does not know");
     const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nr = m.nr; r.nc = m.nc; const uint8_t* from = m.data;
     for (int left = m.groups(); left > 0;) {
-        if (arenas_.empty() || arenas_.back().room.bytes - arenas_.back().used < stride) {
-            const uint64_t most = std::min(range_, kArena), want = std::min(most, this->left() / 4096 * 4096); if (want < stride) throw GpuError("its memory is full");
-            Arena a; a.room = take(want, kStorage | kTarget, kOnCard, 0); arenas_.push_back(a); if (sets_) { f_.DeviceWaitIdle(device_); f_.DestroyDescriptorPool(device_, sets_, nullptr); sets_ = 0; }
-        }
-        Arena& a = arenas_.back(); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
+        Arena& a = space(stride); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
         r.part.push_back({int(arenas_.size()) - 1, uint32_t(a.used / 4), g * kRows});
-        for (uint64_t done = 0; done < bytes;) {
-            const uint64_t k = std::min(bytes - done, kStage); std::memcpy(up_.host, from + done, k); begin(); const Copy c{0, a.used + done, k}; f_.CmdCopyBuffer(commands_, up_.buffer, a.room.buffer, 1, &c);
-            barrier(kTransfer, kCompute, kTransferWrite, kShaderRead); run(); done += k;
-        }
+        write({r.part.back().arena, r.part.back().at}, from, bytes);
         a.used += bytes; from += bytes; left -= g;
     }
     return r;
@@ -195,7 +215,7 @@ void Gpu::product(const Matrix& m, size_t from, size_t step_in, int n, size_t to
     bind_sets(); const auto L = group_layout(m.fmt, m.nc);
     for (int i = 0; i < n;) {
         int k = kAtOnce; while (k > n - i) k /= 2;
-        f_.CmdBindPipeline(commands_, 1, program(m.fmt, k)); size_t row = 0;
+        const uint32_t constants[2] = {uint32_t(m.fmt), uint32_t(k)}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 2)); size_t row = 0;
         for (auto& p : m.part) {
             f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
             auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
@@ -204,6 +224,10 @@ void Gpu::product(const Matrix& m, size_t from, size_t step_in, int n, size_t to
         }
         i += k;
     }
+}
+void Gpu::step(int shader, std::initializer_list<uint32_t> constants, int arena, const void* push, size_t bytes, uint32_t x, uint32_t y, uint32_t z) {
+    bind_sets(); f_.CmdBindPipeline(commands_, 1, program(shader, constants.begin(), uint32_t(constants.size()))); f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[arena].set, 0, nullptr);
+    f_.CmdPushConstants(commands_, layout_, 0x20, 0, uint32_t(bytes), push); f_.CmdDispatch(commands_, x, y, z);
 }
 void Gpu::run() {
     barrier(kTransfer, kHost, kTransferWrite, kHostRead); check(f_.EndCommandBuffer(commands_), "end"); open_ = false; Submit s{.commands = &commands_};
