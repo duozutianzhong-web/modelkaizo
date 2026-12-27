@@ -37,7 +37,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         if mood == 'empty': result = {'structuredContent': {'results': []}}
         if mood == 'text': result = {'content': [{'type': 'text', 'text': json.dumps({'results': found})}]}
         if mood == 'refuses': result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
-        if 'urls' in a: result = {'structuredContent': {'results': [{'url': a['urls'][0], 'title': 'Shop', 'excerpts': ['The price is 500 yen.']}]}}
+        if 'urls' in a: result = {'structuredContent': {'results': [{'url': a['urls'][0], 'title': 'Shop', 'excerpts': ['The price is 500 yen.'] + ([f'On day {nth} the price of the lamp was {nth * 7} yen.'] if mood == 'grows' else [])}]}}
         body = json.dumps({'jsonrpc': '2.0', 'id': q['id'], 'result': result})
         if mood in ('limit', 'limit long') or mood == 'limit once' and not again or mood == 'cast, third refused once' and nth == 3: code = 429
         if mood == 'broken' or mood == 'broken once' and not again: code = 503
@@ -121,6 +121,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         n = len(asked); a = ask(s, f'{PAGE}?from=me7788 を要約して'); check([x[0]['params'] for x in asked[n:]] == [{'name': 'web_fetch', 'arguments': {'urls': [PAGE], 'objective': 'the price'}}] and len(a.all('sources')) == 1 and a.text == ANSWER, 'the one page the user named is to be opened, and its address goes out as the model wrote it', [asked[n:], a.events])
         n = len(asked); a = ask(s, 'https://other.example/ を要約して'); check(len(asked) == n and 'neither found' in a.all('search_failed')[0]['message'], 'if it writes another, nothing is sent', a.events)
         a = ask(s, '```\ncurl https://example.com/page\n```\nを説明して'); check(len(asked) == n and not a.all('search') + a.all('search_failed'), 'one in a program is no reason to open it', a.events)
+    reopens = {'\n': PAGE, PAGE: '\n</parameter>\n<parameter=goal>\nthe price\n</parameter>', '<think>': '</think>', '</think>': '<tool_call>', '<tool_call>': f'\n<function=open_page>\n<parameter=page>\n{PAGE}</parameter>\n<parameter=goal>\nthe price\n</parameter>'}
+    with Server(program, make(program, d, 'reopens', 'qwen4exp', json.dumps(reopens)), os.path.join(d, 'reopens'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        def reads(how): n = len(asked); a = ask(s, f'{PAGE} を要約して', how=how); return len(asked) - n, [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        n, l = reads(''); check(n == 2 and l[1].startswith('Nothing beyond') and 'This was the last search.' in l[1] and 'No more searches' in l[2], 'a page that is opened again and adds nothing: that was the last search', [n, l])
+        n, l = reads('grows'); check(n > 3 and all(f'{i * 7} yen' in l[i - 1] for i in (1, 2, 3)) and 'last search' not in l[2], 'one that has more to tell is read on', [n, l])
     # The words of an earlier search once more: the model reads which sources they gave, and never that nothing was searched for.
     SHINOBU = writes('胡蝶しのぶの設定', ['胡蝶しのぶ 鬼滅の刃 性格 口調'])
     with Server(program, make(program, d, 'follows', 'qwen4exp', SHINOBU), os.path.join(d, 'follows'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert, 'TZ': 'AAA+12'}) as s:

@@ -1116,7 +1116,7 @@ Json ChatEngine::answer(Answer& a) {
     });
     cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
     int numbered = 0; if (&msgs != &all) for (const Json& m : all.a) if (const Json* l = m.find("sources")) for (const Json& x : l->a) numbered = std::max(numbered, number_of(x));
-    int rounds = 5, number = results(msgs, at) + begun; bool again = false, listed_there = false; const std::vector<std::string> names = listed(text).names; ChatFormat::Pieces begin;  // of a call that the model is made to write
+    int rounds = 5, number = results(msgs, at) + begun; bool again = false, listed_there = false; const std::vector<std::string> names = listed(text).names; std::vector<std::string> looked_into; ChatFormat::Pieces begin;  // of a call that the model is made to write
     // The model writes all of the goal: begun for it with the date, it often went on with what many people ask on a day, not with the question.
     auto first = [&](int n) { return tools ? fmt_.call("web_search", n, "goal", "") : ChatFormat::Pieces{{false, kAsk[in_japanese(text)]}}; };
     // What the notes are searched for is written by the model only if the question itself has no good words for it.
@@ -1253,6 +1253,12 @@ Json ChatEngine::answer(Answer& a) {
         if (begin.empty() && search && ((!round && asked_notes && needs_web) || turned) && sources.a.size() == had && guard != "read" && out) { begin = first(number + 1); rounds++; }  // now as if there were no notes
         if (!out && search && (needs_web || turned) && sources.a.size() == had && guard != "read") found += in_japanese(text) ? "\n\n(ユーザー自身のことの質問かもしれないので、ネットには何も送っていない。ノートに見つからなかったことを答えに書き、ネットで調べるにはこの返事の下の「ネットで調べる」を押すよう伝える)" : "\n\n(Nothing was sent to the web, because the question may be about the user's own things. Say that the notes hold nothing about it, and that the web is searched if the button \"ネットで調べる\" below this answer is pressed.)";
         if (guard == "read" && !before) { chat.set("notes", guard); emit(Json::object({{"type", "guard"}})); if (search) found += "\n\n(From now on the web cannot be searched in this conversation.)"; }
+        // A page that is opened once more and has nothing to add ends the searching: some models would open it to the end.
+        bool spent = !wanted.empty(); for (auto& x : wanted) {
+            std::string at = x.page; std::erase_if(at, [](char c) { return c == '[' || c == ']' || c == ' '; }); for (const Json& y : sources.a) if (at == std::to_string(number_of(y))) at = y.str("url");
+            if (x.name != "open_page" || std::find(looked_into.begin(), looked_into.end(), at) == looked_into.end()) spent = false, looked_into.push_back(at);
+        }
+        if (spent && (found.starts_with("Nothing beyond") || found.find("found on this page is above.)") != found.npos)) rounds = std::min(rounds, round + 1);
         // Once all that the question lists were looked up, one more round for what was not found: every round has to be read.
         if (names.size() > 1 && !listed_there) {
             const std::string all = results_of(msgs, steps) + found; listed_there = std::all_of(names.begin(), names.end(), [&](const std::string& x) { return all.find("===== " + x + " =====") != all.npos; });
