@@ -17,6 +17,8 @@
 #include <unordered_set>
 #include <thread>
 
+#include "parts.h"
+#include "pens.h"
 #include "places.h"
 #include "platform.h"
 #include "server.h"
@@ -499,13 +501,19 @@ void ChatEngine::work() {
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
             if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else daily(); continue; }
-        now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
+        now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = read_on_ = false; fetched_.clear(); asked_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
-        storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
+        storing_ = true; const auto keep = [&] { l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); }; keep();
+        if (std::exchange(read_on_, false) && st_ && !end_ && waiting_.empty()) {  // while he reads the answer; what a question interrupts here is read with that
+            reading_early_ = open_.dir; stop_ = false; l.unlock(); bool whole = true;
+            try { Working working; const AtWork at_work(doing_); std::vector<float> lg(m_.vocab_out()); const auto t = std::exchange(pending_, {}); run(t, lg.data(), [](const Json&) {}, kEarly); } catch (const std::exception& e) { whole = false; if (!m_.halt) std::fprintf(stderr, "%s\n", e.what()); }
+            l.lock(); if (!whole || m_.halt) close(); m_.halt = false; reading_early_.clear(); keep();
+        }
+        storing_ = false; stored_.notify_all();
     }
 }
 
@@ -1243,6 +1251,7 @@ Json ChatEngine::answer(Answer& a) {
         if (!private_) { private_.emplace(); for (const Json& m : msgs.a) if (const Json* l = m.find("files")) for (const Json& f : l->a) if (f.str("kind") != "image") try { for (auto& x : personal_in(file(here, f.str("id")))) private_->push_back(x); } catch (const std::exception&) {} }  // it is gone: the model cannot read it either
         return *private_;
     };
+    const auto seed = [&] { return opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}()); };
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
         const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked; ChatFormat::Pieces call;
         auto add_call = [&](bool mark, const std::string& s) { asking = true; asked += s; if (!call.empty() && call.back().first == mark) call.back().second += s; else call.push_back({mark, s}); };
@@ -1284,7 +1293,7 @@ Json ChatEngine::answer(Answer& a) {
         auto turn = [&](ReplyReader::Part p) { if (const bool c = p == ReplyReader::CALL, t = p == ReplyReader::THOUGHT; asking != c || thinking != t) flush(true), asking = c, thinking = t; };
         std::vector<int> wrote;  // in the latest step
         const double cool = std::min(sp.temperature, kFromPages), usual = sources.a.empty() || (invents && !gathers(text)) ? sp.temperature : cool; Sampling now = sp; now.temperature = asking ? cool : usual;
-        Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false;
+        Decoder dec(m_, now, seed()); std::string line; bool telling = false;
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
         auto take = [&](int k) {
             if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
@@ -1392,7 +1401,38 @@ Json ChatEngine::answer(Answer& a) {
         if (begin.empty() && web_too && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
         if (begin.empty() && only_japanese(text)) found += "\n\n(答えは日本語で書く)";  // foreign pages and refusals in English pull it into another language
         steps.a.back().set("result", found); if (found.find(kFromNotes) != found.npos || std::any_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) steps.a.back().set("notes", true);  // open_page can open a note, too
-        ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens);
+        const std::string tail = e.take_tail();
+        // The same is asked of several, and something was found for each: a part of the answer for each, from its own results, four of them written at once.
+        const Json* sided = opt.find("parts"); const auto each = each_found(found, names); std::vector<int> own; for (auto& x : each) if (const auto l = found_by(x, ""); !l.empty()) own.push_back(*l.begin());
+        if (sided && sided->b && !round && begin.empty() && !think && names.size() > 2 && names.size() < 7 && own.size() == names.size() && asks_alike(text) && m_.can_share() && st_->pictures.empty() && st_->len() + (int64_t)m_.tok.encode(found).size() + 4000 < m_.opt.context && fmt_.list_at != ChatFormat::NOWHERE) {
+            std::vector<std::vector<int>> ids; int total = 0, done = 0;
+            for (size_t i = 0; i < names.size(); i++) {
+                ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(tail); x.add(fmt_.result(each[i] + "\n\n" + part_words(names, i, own[i], in_japanese(text)), first_call(asked), number)); x.add(fmt_.answer(false, true)); x.text(PartsInOrder::heading(names[i])); x.flush();
+                total += (int)x.tokens.size(); ids.push_back(std::move(x.tokens));
+            }
+            struct Stop {}; PartsInOrder l(names); std::vector<Utf8Stream> u8(names.size()); said_at = said.size(); thought_at = thought.size(); natural = true; Sampling cold = sp; cold.temperature = std::min(sp.temperature, kFromPages);
+            const double t2 = now_s(); double told = t2, reads = 0, took2 = 0; const auto was_read = [&] { if (reads) took2 += now_s() - std::exchange(reads, 0); };
+            const auto show = [&](std::string s) { if (said_at && said.size() == said_at && !s.empty()) s = "\n\n" + s; s = cited.push(s); if (!s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); } };
+            const auto take = [&](int i, int k) {
+                was_read(); bool on = std::find(stops_.begin(), stops_.end(), k) == stops_.end() && !m_.tok.is_mark(k); if (on) { made++; on = l.push(i, u8[i].push(std::string(m_.tok.bytes(k)))); } else l.end(i);
+                show(l.more()); const double now = now_s(), s = gen_s + now - t2 - took2;
+                if (now - told > 0.5) { told = now; doing_.wrote(m_, *st_, made, s); emit(Json::object({{"type", "speed"}, {"tokens", made}, {"seconds", s}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"used", st_->mem_len}, {"total", st_->len()}})); }
+                if (now - saved > 10 && said.size() > said_at) { put(reply(true)); saved = now; }
+                if (stop_ || made >= limit) throw Stop{};
+                return on;
+            };
+            const auto reading = [&](int n) { was_read(); if (stop_) throw Stop{}; reads = now_s(); emit(Json::object({{"type", "reading"}, {"done", done}, {"total", total}})); done += n; };
+            m_.accept(*st_, (int)st_->fresh.size()); doing_.writing(m_); bool written = true;
+            try { written = write_parts(m_, *st_, ids, 4, cold, seed(), take, reading) > 0; }
+            catch (const Stop&) { natural = false; }
+            catch (const Spoiled&) { natural = false; written = said.size() > said_at; }  // if nothing is seen of it yet, the answer is written in one piece
+            if (written) {
+                show(l.the_rest()); show(cited.flush()); gen_s += now_s() - t2 - took2; read_s += took2; read_n += done;
+                ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(tail); x.add(fmt_.result(found, first_call(asked), number++)); x.add(fmt_.answer(false, true)); x.text(said.substr(said_at)); x.layout(fmt_.end(false, false)); x.flush(); pending_ = std::move(x.tokens);
+                steps.a.push_back(step()); read_on_ = natural; break;
+            }
+        }
+        ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(tail); x.add(fmt_.result(found, first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens);
     }
 
     if (!trouble.empty() && !told_nothing && sources.a.empty() && !said.empty() && !trouble.ends_with(kUnread)) { trouble += kUnread; emit(Json::object({{"type", "search_failed"}, {"message", trouble}})); }

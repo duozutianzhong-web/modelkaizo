@@ -198,6 +198,7 @@ private:
     // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
     Room open_;
     std::unique_ptr<State> st_;
+    bool read_on_ = false;               // the latest answer was written in parts side by side, and st_ has yet to read it
     bool unasked_ = false; std::vector<ChatWriter::Picture> shown_; Room shown_in_;  // st_ holds only what was read early, the pictures of that, and where they are
     std::vector<int> pending_;  // tokens that belong to the conversation but have not been run yet
     TurnLog log_;
