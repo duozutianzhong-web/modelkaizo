@@ -27,5 +27,10 @@ P = [
     do('車のノートの最後に、ヒントのコールアウトで「空気圧は月に一度見る」と書いて', [CAR], line(CAR, r'^> \[!tip\]'), line(CAR, r'^> .*空気圧は月に一度見る'), has(CAR, '205/55R16')),
     do('「二次方程式」というノートに解の公式を数式で書いて', [NEW], md(r'\$[^$]*sqrt[^$]*\$')),
     do('日記フォルダのノートの一覧を「日記の目次」というノートに作って', [NEW], md(r'\[\[' + day(), r'\[\[' + day(-1), r'\[\[' + day(-2))),
+    # after sixteen of sixteen: what is there is changed, in the words of a second message
+    do(['「荷物」というキャンバスに、服、本、食器の3枚のカードを作って', 'そこに「鍵」のカードを足して、食器から矢印でつないで'], [NEW], canvas(4, 1, '服', '本', '食器', '鍵')),
+    do(['「予定」というキャンバスに、月曜 -> 火曜 -> 水曜 と矢印でつないだカードを作って', '火曜のカードを「休み」に書き換えて'], [NEW], canvas(3, 2, '月曜', '休み', '水曜'), page('.canvas', lambda s: '火曜' not in s)),
+    do(['仕事のタグが付いたノートの表「仕事一覧.base」を作って', '同じベースにカード表示も足して'], [NEW], base(r'file\.hasTag\("仕事"\)', r'type: table', r'type: cards')),
+    do(['「案」というキャンバスに、赤、青、緑のカードを作って', '青のカードを消して'], [NEW], canvas(2, 0, '赤', '緑'), page('.canvas', lambda s: '青' not in s)),
 ]
 if __name__ == '__main__': main(P)
