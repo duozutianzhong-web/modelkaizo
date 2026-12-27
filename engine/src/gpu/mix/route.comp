@@ -10,6 +10,7 @@ layout(push_constant) uniform Push { uint x, step_in, picks; } p;
 shared float q[EXPERTS]; shared float part[64]; shared float all; shared uint id[TOP];
 
 void main() {
+    if (stopped()) return;
     const uint t = gl_WorkGroupID.x, l = gl_LocalInvocationIndex;
     float top = uintBitsToFloat(0xff7fffffu); for (uint i = l; i < EXPERTS; i += 64) { q[i] = get(p.x + t * p.step_in + i); top = max(top, q[i]); }
     part[l] = top; barrier();

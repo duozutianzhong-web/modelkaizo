@@ -2,6 +2,7 @@
 // sum. Every number has the bits that Model::moe gets from the scalar kernels.
 // Each method adds steps to the list that the Gpu is making. It sets the then() between its own steps, but none before the first and
 // none after the last: what it reads must be finished, and what it writes is so after the next then().
+// Once the list has stopped (gpu/float.glsl) none of them changes anything.
 //   choose(); then(); shared() and the experts' gate and up; then(); act() for them; then(); their down; then(); sum(); then();
 #pragma once
 #include "gpu.h"

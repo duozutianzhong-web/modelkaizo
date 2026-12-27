@@ -10,6 +10,7 @@ layout(push_constant) uniform Push { uint shared_out, weight, picks, outs, y; } 
 shared uint order[TOP];
 
 void main() {
+    if (stopped()) return;
     const uint t = gl_WorkGroupID.x, l = gl_LocalInvocationIndex, at = p.picks + t * 2 * TOP, from = p.outs + t * TOP * DIM, n = p.outs != ~0u ? TOP : 0;
     for (uint i = l; i < n; i += 64) { uint before = 0; for (uint j = 0; j < TOP; j++) before += b[at + j] < b[at + i] ? 1 : 0; order[before] = i; }
     barrier(); const float g = get(p.weight + t);

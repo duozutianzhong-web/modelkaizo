@@ -9,6 +9,7 @@ layout(push_constant) uniform Push { uint from, up, step_in, count, len, to, ste
 #include "float.glsl"
 
 void main() {
+    if (stopped()) return;
     const uint parts = (p.nc + 31) / 32, i = gl_GlobalInvocationID.x / parts, k = gl_GlobalInvocationID.x % parts; if (i >= p.count) return;
     const uint from = p.from + i * p.step_in, to = p.to + i * p.step_to; float x[32];
     for (uint c = 0; c < 32; c++) {
