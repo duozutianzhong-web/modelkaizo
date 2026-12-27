@@ -116,7 +116,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 #panel>div{max-width:736px;margin:0 auto;background:var(--field);border:1px solid var(--soft);border-radius:12px;padding:16px 20px 18px;box-shadow:0 8px 28px #0003;max-height:70dvh;overflow:auto}
 #panel h2{font-size:16px;margin:0}#panel h3{font-size:15px;margin:14px 0 0}#panel .switch{padding:0;white-space:normal}#panel p{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}
 #rules{width:100%;resize:vertical;min-height:84px;max-height:40dvh;margin-top:6px;padding:8px 10px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:8px}#rulesay{margin-left:10px;font-size:13px;font-weight:400;color:var(--soft)}
-#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#placeat{overflow-wrap:anywhere;user-select:text}#panel #keys .row,#panel #place .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button,#place button{font-size:14px;white-space:nowrap}
+#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#placeat{overflow-wrap:anywhere;user-select:text}#panel #keys .row,#panel #place .row,#limits .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button,#place button,#limits button{font-size:14px;white-space:nowrap}#panel #limitrows+p{margin-top:10px}#limitrows label{display:block;font-size:14px;font-weight:600;margin-top:8px}#limitrows output{min-width:8.5em}button:disabled{opacity:.5;cursor:default}
 .fields{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;margin:8px 0 4px;font-size:14px}.fields select,.fields input{width:100%;min-width:0;min-height:38px;padding:4px 10px;background:var(--bg);border:1px solid var(--line);border-radius:7px}
 #panel header{display:flex;justify-content:space-between;align-items:center}
 .slide{display:flex;align-items:center;gap:14px;margin-top:4px}.slide input{flex:1;max-width:320px;min-width:0;height:32px;accent-color:var(--key)}
@@ -183,6 +183,8 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="alone" hidden><h3><label class="switch"><input id="updateauto" type="checkbox" role="switch" aria-describedby="autowhy">自動で更新する</label></h3>
         <p id="autowhy">新しい版が出たら、押さなくても入れ替えます。返事を書いている間は待ちます。</p></div>
       <details id="news"><summary>更新内容</summary></details>
+      <div id="limits" hidden><h3>使う量の上限</h3><p id="limitfixed" hidden></p><div id="limitrows"></div><p>GPU: この版ではまだ使いません。</p>
+        <div class="row"><button type="button" id="limitset" disabled>変更する</button><button type="button" id="limitback">おすすめに戻す</button></div><p id="limitsay" role="status" hidden></p></div>
       <div id="place"><h3>ディスクの使用量</h3><p id="placeis"></p><p id="placeat" hidden></p>
         <div class="row"><button type="button" id="placeclear" aria-describedby="placewhy">作り直せるものを消す</button></div><p id="placesay" role="status" hidden></p>
         <p id="placewhy">消すのは、読み直しを省くための記録と、途中でやめたダウンロードだけです。会話、添付ファイル、モデルは残ります。前の会話を続けるときは、読み直すので最初の返事が遅くなります。</p></div>
@@ -240,7 +242,7 @@ async function enter(code){history.replaceState(null,"",location.pathname);const
 for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
 for(const k of["web","usenotes","pure","cites"]){const v=store.get(k),b=$(k),set=()=>{if(k=="cites")document.documentElement.classList.toggle("nocite",!b.checked)};if(v)b.checked=v=="on";set();b.onchange=()=>{store.set(k,b.checked?"on":"off");set()}}
 const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
-function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
+function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();limited();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
 // The rules belong to the server, so that they hold on every device. known: what it has.
 let known="",later=0;async function keepRules(){clearTimeout(later);const text=$("rules").value;if($("rules").readOnly||text==known)return;const old=known;known=text;const r=await post("/api/rules",{text}).catch(()=>null);if(r?.ok)$("rulesay").textContent="保存しました";else{known=old;$("rulesay").textContent="保存できませんでした。つなぎ直しています";later=setTimeout(keepRules,3000)}}
 $("rules").oninput=()=>{$("rulesay").textContent="";clearTimeout(later);later=setTimeout(keepRules,700)};
@@ -254,6 +256,21 @@ function holds(p){again=p.again;$("placeis").textContent=[["モデル",p.models]
 const placesay=x=>{$("placesay").hidden=!x;$("placesay").textContent=x||""},placed=()=>{placesay();return get("/api/place").then(holds,()=>{$("placeis").textContent="調べられませんでした。"})};
 $("placeclear").onclick=async()=>{$("placeclear").disabled=true;const was=again,r=await post("/api/place",{}).catch(()=>null);if(!r?.ok){$("placeclear").disabled=false;return placesay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。")}
  const p=await r.json();holds(p);placesay(p.later?"いまの返事が終わったら消します。":(was>again?room(was-again)+"を消しました。":"")+(again?"いま開いている会話と、とても長い会話の記録は残しました。":""))};
+// How much of this PC may be used: for the page on the PC itself. One line for each limit; {name, called, how a value is told, step, why}. More of them can follow.
+// moved: what has been set here and is not sent yet; limiting: the program is about to start again, or does so.
+const LIMITS=[["ram","メモリ",(v,l)=>v.toFixed(1)+"GB",l=>l.most-l.least>6?.5:.1,"このソフト全体で使う量です。少なくすると、SSDから読む量が増えて遅くなります。答えは変わりません。"],
+ ["threads","CPU",(v,l)=>`${v}コア(${Math.round(100*v/l.most)}%)`,()=>1,"少なくすると遅くなりますが、ほかの作業をしやすくなります。答えは変わりません。"]];let moved={},limiting=false;
+const limitsay=x=>{$("limitsay").hidden=!x;$("limitsay").textContent=x||""},limited=()=>info.limits&&get("/api/limits").then(limits,()=>limitsay("読み込めませんでした。"));
+function limits(s){moved={};info.limits=s;const wait=s.step=="waiting";limitsay(wait?"返事を書き終えたら、新しい上限で始め直します。":s.step=="later"?"次に開いたときから使います。黒い窓を閉じて、modelkaizoを開き直してください。":s.why);$("limitset").disabled=true;$("limitset").parentElement.hidden=!!s.fixed;$("limitback").disabled=wait;
+ const given=LIMITS.filter(([k])=>s[k].given||s.fixed);$("limitfixed").hidden=!given.length;$("limitfixed").textContent=s.fixed?"serveで動かしているときは、起動するときの --ram と --threads で決めます。":`起動するときの ${given.map(([k])=>"--"+k).join(" と ")} が優先されます。ここで変えるときは、それを外して開き直してください。`;
+ $("limitrows").replaceChildren(...LIMITS.map(([k,called,tell,by,why])=>{const l=s[k],d=el("div"),row=el("div","slide"),n=el("label","",called),i=el("input"),o=el("output","num"),p=el("p"),m=el("datalist"),step=by(l),up=v=>+(Math.ceil(v/step-1e-6)*step).toFixed(1),down=v=>+(Math.floor(v/step+1e-6)*step).toFixed(1),show=()=>{o.textContent=tell(+i.value,l);i.setAttribute("aria-valuetext",o.textContent)};
+  n.htmlFor=i.id="limit"+k;i.type="range";i.min=Math.min(up(l.least),down(l.now));i.max=Math.max(down(l.most),up(l.now));i.step=step;i.value=l.now;i.disabled=!!(l.given||s.fixed||wait);p.id=i.id+"why";m.id=i.id+"marks";i.setAttribute("aria-describedby",p.id);i.setAttribute("list",m.id);m.append(...new Set([l.now,l.usual]).values().map(v=>new Option("",v)));
+  i.oninput=()=>{show();delete moved[k];if(+i.value!=+i.dataset.now)moved[k]=+i.value;const more=k=="ram"&&moved[k]>s.free;limitsay(more?`いま使えるメモリは約${s.free.toFixed(1)}GBです。ほかのアプリを閉じてから増やしてください。`:"");$("limitset").disabled=!Object.keys(moved).length||more};
+  p.textContent=`いま${tell(l.now,l)}、おすすめ${tell(l.usual,l)}。${why}`;row.append(i,o);d.append(n,row,m,p);i.dataset.now=i.value;show();o.textContent=tell(l.now,l);return d}))}
+async function limit(wish){$("limitset").disabled=$("limitback").disabled=true;const r=await post("/api/limits",wish).catch(()=>null);$("limitback").disabled=false;if(!r?.ok){$("limitset").disabled=!Object.keys(moved).length;return limitsay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。")}
+ const s=await r.json();limits(s);if(!s.step)limitsay("変えました。");if(s.step=="waiting"){panel(false);$("set").focus();watch()}}
+$("limitset").onclick=()=>limit(moved);$("limitback").onclick=()=>limit(Object.fromEntries(LIMITS.filter(([k])=>!info.limits[k].given).map(([k])=>[k,null])));
+const tolimits=()=>{history.replaceState(null,"",chat?"#"+chat:location.pathname);if(!info.limits)return;panel(true);limited().then(()=>{$("limits").scrollIntoView();$("limitram").focus({preventScroll:true})})};
 const keysay=(...x)=>{$("keysay").hidden=!x.length;$("keysay").replaceChildren(...x)};
 $("keysave").onclick=()=>{const a=el("a"),u=a.href=URL.createObjectURL(new Blob([`modelkaizoの会話の鍵です。これを持つ人は、あなたの会話をすべて読めます。人に渡さないでください。\r\n${secret}\r\n`],{type:"text/plain"}));a.download="modelkaizoの鍵.txt";a.click();setTimeout(()=>URL.revokeObjectURL(u),6e4);keysay("ファイルに保存しました。人に見せないでください。")};
 $("relaywhy").hidden=here;$("keyload").onclick=()=>$("keyfile").click();
@@ -421,7 +438,7 @@ async function keepAll(c){const d=await whole(c),t=d?.title||"無題";if(d)await
 // Models differ in whether they can think first, and in how finely that can be set.
 function thinking(k){const e=$("effort"),v=e.value;e.hidden=$("effortwhy").hidden=k=="none";if(k=="switch"){e.replaceChildren(new Option("考えない","off"),new Option("考えてから答える","high"));e.value=v=="off"?"off":"high"}}
 const gb=b=>(b/1e9).toFixed(1)+"GB",man=n=>n>=1e4?(n/1e4).toFixed(n%1e4?1:0)+"万":count(n),info={};
-function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;canRead();guarded(guard);
+function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;$("limits").hidden=!info.limits;canRead();guarded(guard);
  const m=$("machine"),t=el("div","top"),a=el("a","btn","負荷"),d=el("dl"),row=(k,v)=>d.append(el("dt","",k),el("dd","num",v));a.href="/monitor";a.target="monitor";a.title="CPU・メモリ・SSDの使われ方を見る";t.append(el("b","",info.model||""),a);
  if(info.ram)row("メモリ",gb(info.ram));if(info.speed)row("速さ",`毎秒${info.speed.toFixed(1)}トークン`);
  if(info.used!=null){row("会話",`${man(info.used)} / ${man(capacity)}トークン`);const g=el("span","gauge"),i=el("i");g.setAttribute("aria-hidden","true");i.style.width=Math.min(100,100*info.used/capacity)+"%";g.append(i);d.append(g);if(info.total>info.used)row("これまでの合計",`${man(info.total)}トークン`)}
@@ -442,7 +459,9 @@ async function watch(){clearTimeout(timer);const mine=turn,was=busy;let next=400
 let mine="",changing=false,wished=false,drawn="",offer={},fresh=null;const update=q=>post("/api/update",q).then(async r=>{if(!r.ok)note(await problem(r));watch()},()=>note("つながりません。少し待ってからもう一度お試しください。")),
  newer=(a,b)=>a.localeCompare(b,"en",{numeric:true})>0,allchanges=()=>fetch("/changes.json").then(r=>{if(!r.ok)throw 0;return r.json()}),
  versions=l=>{const d=el("div","changes");d.tabIndex=0;d.setAttribute("role","group");d.setAttribute("aria-label","変わったこと");for(const v of l){const u=el("ul");for(const c of v.changes||[])u.append(el("li","",c));if(l.length>1||v.head)d.append(el("h3","",v.version+`(${v.date?.replace(/^(\d+)-0?(\d+)-0?(\d+)$/,"$1年$2月$3日")||"準備中"})`));if(u.firstChild)d.append(u)}return d};
-function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&changing;if(!u)return false;if(s){mine||=s.version;offer=u;
+function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&(changing||limiting);if(s){const was=limiting,l=s.limits;limiting=l?.step=="waiting";if(was&&!limiting&&l){drawn="";b.hidden=true;note(l.why||`使う量の上限を変えました。${LIMITS.map(([k,called,tell])=>called+" "+tell(l[k].now,l[k])).join("、")}`);if(!$("panel").hidden)limits(l)}}
+ if(limiting){const now="limits"+lost;if(now!=drawn){drawn=now;const d=el("div");d.append(el("h2","","使う量の上限を変えています"),el("p","",lost?"モデルを読み直すので、少し時間がかかります。会話はそのままです。このままお待ちください。":"返事を書き終えたら始め直します。"));b.replaceChildren(d);b.hidden=false}return true}
+ if(!u)return false;if(s){mine||=s.version;offer=u;
   if(s.version!=mine&&!busy&&!opening&&(wished||document.hidden||!$("text").value&&!attached.length)){location.reload();return true}
   changing=/^(loading|waiting)$/.test(u.step);if(!changing)wished=false;
   const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
@@ -515,7 +534,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
  if(fin.type=="withdrawn")await(halting&&(edited||!m.again)?back():openChat(chat,true))
  await list();watch();if(document.hidden&&fin.type=="done")document.title="返事ができました - modelkaizo";if(mine==turn&&!touch.matches&&!getSelection().toString()&&(document.activeElement==document.body||document.activeElement==$("go")))$("text").focus()}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){draw();wake();watch()}});addEventListener("online",()=>{wake();watch()});
-addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(/^(key|code|e)=/.test(id))location.reload();else if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
+addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(/^(key|code|e)=/.test(id))location.reload();else if(id=="set=limits")tolimits();else if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
 
 // --- Writing
 const grow=()=>{const t=$("text");t.style.height="auto";t.style.height=t.scrollHeight+"px";tab.set("draft",t.value)};
@@ -573,7 +592,7 @@ document.addEventListener("keydown",e=>{if(e.key!="Escape"||e.isComposing||docum
 
 hint();$("text").value=tab.get("draft")||"";grow();chips();try{kept=JSON.parse(tab.get("kept"))}catch{}redo();
 (async()=>{if(tab.get("note")){note(tab.get("note"));tab.set("note","")}if(store.get("secret")!=secret)note(unkept);
- const code=/^#code=(\w+)$/.exec(location.hash);if(code)await enter(code[1]);watch();let o;try{o=JSON.parse(tab.get("sending"))}catch{}await list();await openChat(o?.chat||(/^#[0-9a-z-]{1,40}$/.test(location.hash)?location.hash.slice(1):""),!!o);
+ const code=/^#code=(\w+)$/.exec(location.hash),set=location.hash=="#set=limits";if(code)await enter(code[1]);const seen=watch();if(set)seen.then(tolimits);let o;try{o=JSON.parse(tab.get("sending"))}catch{}await list();await openChat(o?.chat||(/^#[0-9a-z-]{1,40}$/.test(location.hash)?location.hash.slice(1):""),!!o);
  // A question that was on its way when the page was left
  if(o&&!busy&&!msgs.some(m=>m.key==o.key))put(o);else tab.set("sending","");begun=true;if(soon&&!busy)$("foot").requestSubmit()})();
 </script>

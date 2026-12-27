@@ -33,10 +33,12 @@ std::string trial(const std::string& key) {
     return all.substr(a + key.size() + 2, all.find('|', a + 1) - a - key.size() - 2);
 }
 void step(const char* name) { if (trial("cut") == name) std::_Exit(99); }
+bool old_keeper() { return trial("keeper") == "old"; }  // plays one that knows nothing of kAgain
 const std::string kList = trial("from") + "/releases", kFiles = trial("from") + "/download/", kProto = "=http";
 const double kPatience = trial("patience").empty() ? 300 : std::atof(trial("patience").c_str());
 #else
 inline void step(const char*) {}
+inline bool old_keeper() { return false; }
 const std::string kList = "https://api.github.com/repos/duozutianzhong-web/modelkaizo/releases?per_page=30", kFiles = "https://github.com/duozutianzhong-web/modelkaizo/releases/download/", kProto = "=https";
 constexpr double kPatience = 300;  // seconds until a new version answers: a large model on a slow disk
 #endif
@@ -51,7 +53,7 @@ struct Failed : std::runtime_error { using std::runtime_error::runtime_error; };
 
 struct {
     std::mutex m; std::condition_variable wake; std::shared_mutex asking;  // m guards what follows
-    bool kept = false, page = false, wanted = false, check = true, by_itself = false;
+    bool kept = false, again = false, page = false, wanted = false, check = true, by_itself = false;
     std::string step = "none", why, last; double done = 0; std::optional<Release> next; int64_t due = 0;  // last: the version it changed to, or tried to; due: when to look again
     int port = 0; std::function<bool()> idle;
 } s;
@@ -122,15 +124,18 @@ void lay_down(const Release& r) {
     }
     step("tried");
 }
-void install(const Release& r) try {
-    { std::lock_guard<std::mutex> l(s.m); s.step = "loading"; s.done = 0; s.why.clear(); }
-    lay_down(r); { std::lock_guard<std::mutex> l(s.m); s.step = "waiting"; }
+// Ends the program for the keeper, between two answers.
+void leave(int code, const std::string& why, const std::function<void()>& before) {
     for (;;) {
         while (!s.idle()) std::this_thread::sleep_for(std::chrono::milliseconds(200));
         std::unique_lock<std::shared_mutex> none(s.asking); if (!s.idle()) continue;
-        { std::lock_guard<std::mutex> l(s.m); s.last = r.version; save(); }
-        std::printf("\n新しい版(%s)に入れ替えます。\n", r.version.c_str()); std::fflush(stdout); std::_Exit(kExchange);
+        before(); std::printf("\n%s\n", why.c_str()); std::fflush(stdout); std::_Exit(code);
     }
+}
+void install(const Release& r) try {
+    { std::lock_guard<std::mutex> l(s.m); s.step = "loading"; s.done = 0; s.why.clear(); }
+    lay_down(r); { std::lock_guard<std::mutex> l(s.m); s.step = "waiting"; }
+    leave(kExchange, "新しい版(" + r.version + ")に入れ替えます。", [&] { std::lock_guard<std::mutex> l(s.m); s.last = r.version; save(); });
 } catch (const std::exception& e) {
     for (const char* x : {"part-", "new-"}) drop(named(x));
     const std::string why = for_guests(e); if (why != e.what()) std::fprintf(stderr, "%s\n", e.what()); std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = why;
@@ -151,7 +156,7 @@ void run() {
 // Whether the new version answers. code: that it has ended with, if it has.
 bool answers(Child& c, const std::string& ready, std::optional<int>& code) {
     for (const double until = now_s() + kPatience; now_s() < until;) {
-        int is; if (c.ended(is, 0.1)) { code = is; return is == 0 || is == kExchange; }  // 0: another window has it running already
+        int is; if (c.ended(is, 0.1)) { code = is; return is == 0 || is == kExchange || is == kAgain; }  // 0: another window has it running already
         std::ifstream f(fs_path(ready)); std::string port; if (!std::getline(f, port)) continue;
         if (port == "0") return true;
         try { if (!Json::parse(chat_at("http://127.0.0.1:" + port)).str("version").empty()) return true; } catch (const std::exception&) {}
@@ -218,15 +223,17 @@ std::optional<int> keep(const std::vector<std::string>& args) {
     for (const char* x : {"part-", "new-", "gone-"}) drop(named(x));
     drop(utf8(folder() / "settings.new"));
     std::vector<std::string> given(args.begin() + 1, args.end()), more; if (given.empty()) given = {"start"};
-    given.push_back("--kept=" + this_process());
-    for (bool fresh = fs::exists(fs_path(named("old-")), ec);;) {  // fresh: the one before is still there, as nobody has seen yet whether this one answers
+    given.push_back("--kept=" + this_process()); if (!old_keeper()) given.push_back("--again=1");
+    for (bool fresh = fs::exists(fs_path(named("old-")), ec), anew = false;;) {  // fresh: the one before is still there, as nobody has seen yet whether this one answers; anew: the same one, once more
         drop(ready); std::vector<std::string> a = given; a.insert(a.end(), more.begin(), more.end()); std::optional<int> code; bool good = true;
         try {
-            Child c(me, a); if (fresh) { step("started"); good = answers(c, ready, code); }
+            Child c(me, a); if (fresh) step("started"); if (fresh || anew) good = answers(c, ready, code);
             if (good) { if (fresh) settle(); if (int is; !code) { c.ended(is); code = is; } }
         } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); if (!fresh) return {}; good = false; }
         std::string port; { std::ifstream f(fs_path(ready)); std::getline(f, port); } drop(ready); if (!port.empty() && port != "0") more = {"--at=" + port};
+        if (good ? *code == kAgain : anew) { anew = good; fresh = false; continue; }  // if it does not answer, it goes back to how it was started before, see pc_limits.h
         if (good && *code != kExchange) return code;
+        anew = false;
         fresh = false;
         try { if (good) { exchange(); fresh = true; } else take_back(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); good = false; }
         if (!good) { std::printf("\n新しい版が動かなかったので、前の版に戻しました。\n"); std::fflush(stdout); more.erase(std::remove(more.begin(), more.end(), "--after=failed"), more.end()); more.push_back("--after=failed"); }
@@ -235,7 +242,7 @@ std::optional<int> keep(const std::vector<std::string>& args) {
 
 void begin(const std::map<std::string, std::string>& options) {
     const auto kept = options.find("kept"); if (kept == options.end()) return;
-    end_with(kept->second); s.kept = true; s.page = options.count("at"); load();
+    end_with(kept->second); s.kept = true; s.again = options.count("again"); s.page = options.count("at"); load();
 #ifdef MK_UPDATE_TRIAL
     if (trial("does") == "ends") std::_Exit(1);
     if (trial("does") == "hangs") std::this_thread::sleep_for(std::chrono::hours(1));
@@ -261,5 +268,12 @@ void change(const Json& wish) {
     if (const Json* now = wish.find("install"); now && now->b) update::wish();
     s.wake.notify_all();
 }
+bool again() {
+    if (!s.kept) return false;
+    if (!s.again) try { const std::string part = named("part-"), next = named("new-"); fs::create_directories(folder()); fs::copy_file(fs_path(program_file()), fs_path(part), fs::copy_options::overwrite_existing); { File f; f.open_rw(part); f.sync(); } replace_file(part, next); }
+        catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(named("part-")); return false; }
+    std::thread([] { leave(s.again ? kAgain : kExchange, "使う量の上限を変えて、始め直します。", [] {}); }).detach(); return true;
+}
+void same_version() { std::lock_guard<std::mutex> l(s.m); s.why.clear(); }
 std::shared_lock<std::shared_mutex> question() { return std::shared_lock<std::shared_mutex>(s.asking); }
 }  // namespace mk::update

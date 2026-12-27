@@ -37,7 +37,7 @@ class Releases(http.server.ThreadingHTTPServer):  # has: version -> archive; wro
 class Place:  # a folder with the program in it, as it is unpacked, and a chat that is started from there
     all = []; slowest = (0, '')  # of all requests to it
     def __init__(s, d, releases, version='1.0.0', pack='tiny', **more):
-        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
+        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; s.free = False; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
         s.put(version, **more); shutil.copy(os.path.join(root, START), s.d); shutil.copy(PACKS[pack], s.path('m.mkp')); shutil.copy(PACKS['talks'][:-4] + '.gguf', s.d) if pack == 'talks' else None
         open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'talks.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
     def path(s, *n): return os.path.join(s.d, *n)
@@ -52,7 +52,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         if wait: s.wait(lambda r: True)
         return s
     def run(s, how, by, more):
-        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), '--ram', '1', '--ctx', '1024', '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile'))})
+        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), *([] if s.free else ['--ram', '1']), '--ctx', '1024', '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile'))})
     def ask(s, method, path, body=None, head={}):
         c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=60); t = time.time(); at = 'no connection'
         try: c.connect(); at = 'no answer'; c.request(method, path, None if body is None else json.dumps(body), {'X-Secret': s.me, 'Content-Type': 'application/json', **head}); r = c.getresponse(); at = 'no end'; return r.status, r.read()
@@ -188,6 +188,37 @@ def writing(d):  # an answer is being written
         check(s['answering'] == id and s['version'] == '1.0.0', 'waits for the answer', s); time.sleep(0.5); check(p.status()['version'] == '1.0.0', 'as long as it takes'); check(p.ask('POST', '/api/stop', {'chat': id})[0] == 200, 'which can be stopped')
         t.join(); s = p.wait(lambda s: s['version'] == '1.1.0'); m = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(said[-1]['type'] == 'done' and m[-1]['text'] + m[-1].get('think', '') == ''.join(x.get('delta', '') for x in said) and len(m) == 2, 'then it changes, and the answer is whole', [said[-1], m[-1]])
 
+def limited(d):  # how much memory and how many cores the program may use, chosen on the page
+    r = Releases(); values = lambda s: tuple(s['limits'][k]['now'] for k in ('ram', 'threads')); mine = '# von mir\nmodel=m.mkp\n#ram=5\nctx=1024\n'; greedy = lambda p: p.talk(text='one two three', options={'max_tokens': 24, 'temperature': 0})
+    def place(name, *more, pack='tiny', text=mine, **how):
+        p = Place(os.path.join(d, name), r, pack=pack, **how); p.free = True; open(p.path('settings.txt'), 'w').write(text); p.start(*more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return p
+    kept = lambda p: open(p.path('settings.txt')).read(); wish = lambda p, **x: p.ask('POST', '/api/limits', x); told = lambda a: json.loads(a[1]).get('error', ''); lines = lambda p: set(kept(p).split('\n')); run_ = lambda p: json.loads(p.ask('GET', '/api/load')[1])['run']
+    with place('all') as p:
+        s = p.status()['limits']; cores = s['threads']['most']; check(values({'limits': s}) == (s['ram']['usual'], s['threads']['usual']) and 0 < s['ram']['least'] <= s['ram']['usual'] <= s['ram']['most'] and 'step' not in s, 'limits: at first as recommended', s)
+        before = greedy(p); id = before[0]['id']; text = lambda a: ''.join(x.get('delta') or '' for x in a if x['type'] in ('text', 'think')); chat = p.ask('GET', '/api/chats/' + id)[1]; was = kept(p); first = run_(p)
+        got = [wish(p, **{k: v}) for k, v in (('ram', '5'), ('ram', 'viel'), ('ram', 0), ('ram', -5), ('ram', 1e9), ('ram', True), ('ram', []), ('threads', 0), ('threads', 1.5), ('threads', cores + 1), ('threads', '1'), ('threads', {}))] + [wish(p), wish(p, gpu=1)]
+        check(all(x[0] == 400 and told(x) for x in got) and kept(p) == was and values(p.status()) == values({'limits': s}), 'limits: letters and numbers out of range are refused', [got, kept(p)]); check('から' in told(got[4]) and 'GB' in told(got[4]), 'limits: which says what is possible', told(got[4]))
+        me = p.me; p.me = '2' * 64; got = [p.ask('GET', '/api/limits')[0], wish(p, threads=1)[0], 'limits' in p.status(), 'limits' in json.loads(p.ask('GET', '/api/load')[1])]; p.me = me; got += [p.ask(m, '/api/limits', b, h)[0] for m, b in (('GET', None), ('POST', {'threads': 1})) for h in ({'X-Relay': '1'}, {'X-Forwarded-For': '1.2.3.4'}, {'Origin': 'http://evil.example'}, {'Sec-Fetch-Site': 'cross-site'})]
+        check(got == [403, 403, False, False] + [403] * 8 and kept(p) == was, 'limits: a visitor, another site and what comes through a relay neither see nor change them', got)
+        a = wish(p, threads=1); s = p.wait(lambda s: s['threads'] == 1); check(a[0] == 200 and s['limits']['threads']['now'] == 1 and 'step' not in s['limits'] and lines(p) == lines(p) | set(was.split('\n')) and 'threads=1' in lines(p) and run_(p) == first, 'limits: fewer cores at once, and the lines of the person stay', [a, kept(p)]); check(text(greedy(p)) == text(before) != '', 'limits: the same answer with one core')
+        a = wish(p, ram=0.8, threads=min(2, cores)); s = p.wait(lambda s: s['limits']['ram']['now'] == 0.8); check(json.loads(a[1])['step'] == 'waiting' and values(s) == (0.8, min(2, cores)) and run_(p) != first and p.p.poll() is None, 'limits: another amount of memory by a new start in the same window', [a, s['limits']])
+        check(lines(p) == {*was.split('\n'), 'ram=0.8', f'threads={min(2, cores)}'} and p.clean(), 'limits: kept in the settings, and nothing is left', [kept(p), p.files()]); check(p.ask('GET', '/api/chats/' + id)[1] == chat and text(greedy(p)) == text(before), 'limits: the same conversation, and the same answer with less of both')
+        p.end(); p.start(); check(values(p.status()) == (0.8, min(2, cores)), 'limits: and after the next start', p.status()['limits']); a = wish(p, ram=None, threads=None); s = p.wait(lambda s: s['limits']['ram']['now'] == s['limits']['ram']['usual']); check(kept(p) == was and s['limits']['threads']['now'] == cores, 'limits: back to what is recommended', [a, s['limits'], kept(p)])
+    def fails(old):  # what is to be tried cannot work
+        with place('fails' + str(old), '--ctx', '100000', pack='talks', text='model=m.mkp\nram=1\nthreads=1\n', **({'keeper': 'old'} if old else {})) as p:
+            what = 'limits: ' + ('under a keeper from before, ' if old else ''); t = threading.Thread(target=lambda: p.talk(text='one', options={'max_tokens': 1e6, 'temperature': 0, 'effort': 'high'})); t.start(); id = p.wait(lambda s: s['answering'])['answering']; a = wish(p, ram=1.5, threads=None); time.sleep(0.7); s = p.status()
+            check(s['answering'] == id and s['limits']['step'] == 'waiting' and values(s) == (1, 1) and wish(p, ram=2)[0] == 400, what + 'an answer that is being written ends first', [a, s]); now = kept(p); open(p.path('settings.txt'), 'w').write(now.replace('new-ram=1.5', 'new-ram=0.01')); p.ask('POST', '/api/stop', {'chat': id}); t.join()
+            s = p.wait(lambda s: 'why' in s['limits']); check('new-ram=1.5' in now and values(s) == (1, 1) and '元の値に戻しました' in s['limits']['why'] and '0.01GB' in s['limits']['why'] and lines(p) == {'model=m.mkp', 'ram=1', 'threads=1', ''}, what + 'what does not start is taken back, and it says so', [s, kept(p), p.said()]); check('why' not in s['update'], what + 'and no new version is blamed', s['update'])
+            m = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(len(m) == 2 and m[1].get('stopped'), what + 'the answer is there', m); wish(p, ram=1.5); s = p.wait(lambda s: s['limits']['ram']['now'] == 1.5); check('why' not in s['limits'] and 'ram=1.5' in lines(p), what + 'then one that works', s['limits']); p.settled(); check(p.clean(*([('previous', '1.0.0')] if old else [])), what + 'nothing is left', p.files())
+    fails(False); fails(True)
+    with place('given', '--ram', '1') as p:
+        a = wish(p, ram=2); s = p.status()['limits']; check(a[0] == 400 and '--ram' in told(a) and s['ram']['given'] and 'given' not in s['threads'] and wish(p, threads=1)[0] == 200 and p.wait(lambda s: s['threads'] == 1), 'limits: what the command line gives holds, and it says so', [a, s])
+    with place('alone', '--update', 'off') as p:
+        a = json.loads(wish(p, ram=0.8)[1]); check(a['step'] == 'later' and values(p.status())[0] == a['ram']['usual'], 'limits: with nobody to start it again it is told to be for the next time', a); p.end(); p.start('--update', 'off'); check(values(p.status())[0] == 0.8 and lines(p) == {*mine.split('\n'), 'ram=0.8'}, 'limits: which has it', [p.status()['limits'], kept(p)])
+        got = []
+        for _ in range(10): p.end(); open(p.path('settings.txt'), 'w').write(mine + 'new-ram=0.8\n'); p.start('--update', 'off'); got.append(lines(p) == {*mine.split('\n'), 'ram=0.8'})  # the clean-up at the start leaves alone what is just being written
+        check(all(got), 'limits: at every start', [got, p.said()])
+
 def power(d):  # it fails after every step, once with a new version that is good and then with one that is not
     STEPS = [('loaded', 1), ('half', 1), ('written', 1), ('complete', 1), ('tried', 1), ('ended', 1), ('away', 1), ('placed', 1), ('started', 1), ('answered', 1), ('silent', 0), ('back', 0)]
     def one(cut, good, after):  # after: whether the next start is by the file that people open
@@ -214,6 +245,6 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1]
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [listed, found, changed, automatic, refused, back, writing, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, limited, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)

@@ -16,6 +16,7 @@
 #include "check.h"
 #include "decode.h"
 #include "hub.h"
+#include "pc_limits.h"
 #include "model.h"
 #include "pack.h"
 #include "places.h"
@@ -73,7 +74,7 @@ int main(int argc, char** argv) try {
     if (cmd == "version") { std::printf("%s\n", update::version().c_str()); return 0; }
     const bool guided = cmd == "start"; if (guided || cmd == "serve") {  // --update off: no look for new versions, no keeper
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
-        update::begin(a.opt);
+        update::begin(a.opt); limits::given(a.opt, guided);
     }
     if (guided) {  // the options of `serve`; the model is asked for and remembered
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
@@ -94,7 +95,7 @@ int main(int argc, char** argv) try {
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         if (door.own()) chat.open_notes(*door.own());
-        serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
+        limits::opened(m, [&chat](int n) { chat.use_threads(n); }); serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
     }
     if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
     if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets. ADDRESS: of a relay, or a whole link to it

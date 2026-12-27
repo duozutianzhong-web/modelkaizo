@@ -57,7 +57,7 @@ modelkaizo serve model.mkp --ram 5
 | `--search-key-file key.txt` | 検索サービスの鍵を1行目に書いたファイル。省略すると鍵なしで使います |
 | `--update off` | 新しい版を調べず、更新もしません |
 
-RAMの上限は、大きいほどSSDの読み込みが減って速くなります。
+RAMの上限は、大きいほどSSDの読み込みが減って速くなります。`modelkaizo start`で開いたときは、RAMとCPUの上限を画面の「設定」でも変えられます。`--ram`や`--threads`を付けて起動したときは、そちらが優先されます。
 
 ## 会話の鍵
 

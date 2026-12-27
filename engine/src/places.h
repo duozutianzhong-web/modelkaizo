@@ -2,7 +2,7 @@
 // at every start and once a day: only what has one of these names, and only if no program that runs has a use for it.
 //
 // All of it lies in one folder, see data(), unless the user named another place or earlier versions put it there:
-//   settings.txt                     what was chosen, see start.h                   stays
+//   settings.txt                     what was chosen, see start.h and pc_limits.h   stays
 //   downloads.json                   which files belong to a download that is not finished, and where    until none is left
 //   temp/                            what `bench` measures with                     until it ends, or a day
 //   models/ X.mkp                    a model                                        stays
@@ -55,6 +55,7 @@ std::string existing(const std::string& folder);  // or what it would be created
 std::map<std::string, std::string> settings();    // what the file says; paths in it are complete. An error if it is there and cannot be read
 std::string settings_text();
 void keep_settings(const std::string& text);
+void change_settings(const std::map<std::string, std::string>& to);  // these lines only; an empty value: without that line
 void take_over();                                 // the settings from data().old
 // What a start in a folder with nothing of ours in it can go on with, so that whoever unpacks a new version beside the old one neither downloads
 // the model again nor misses his conversations. All of it stays where it is, and the older version can go on with it, too.
