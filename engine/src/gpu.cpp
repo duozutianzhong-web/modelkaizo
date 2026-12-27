@@ -205,7 +205,7 @@ void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
     std::memcpy(to, in.q, nc); std::memcpy(to + nc, in.scale, nc / 32 * 4); std::memcpy(to + nc + nc / 32 * 4, in.sum16, nc / 16 * 4);
 }
 
-void Gpu::begin() { CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; }
+void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; }
 void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { const Barrier b{.from = from, .to = to}; f_.CmdPipelineBarrier(commands_, from_stage, to_stage, 0, 1, &b, 0, nullptr, 0, nullptr); }
 void Gpu::up(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
@@ -216,7 +216,7 @@ void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, siz
     bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         int k = kAtOnce; while (k > n - i) k /= 2;
-        const uint32_t constants[2] = {uint32_t(m.fmt), uint32_t(k)}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 2)); int g = 0;  // of the part
+        const uint32_t constants[3] = {uint32_t(m.fmt), uint32_t(k), stops_}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 3)); int g = 0;  // of the part
         for (auto& p : m.part) {
             const int a = std::max(first, g), e = std::min(end, g + p.groups);
             if (a < e) {

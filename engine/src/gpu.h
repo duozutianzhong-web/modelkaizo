@@ -43,7 +43,7 @@ public:
     uint8_t* there() { return static_cast<uint8_t*>(up_.host); }           // written here, then sent with up()
     const uint8_t* back() const { return static_cast<const uint8_t*>(down_.host); }  // to be read here after run()
     // One list of steps, then run(). Steps may overlap unless a then() stands between them.
-    void begin();
+    void begin(bool stops = false);  // stops: the products do nothing once word 0 of the room for vectors is not 0. See gpu_run.h
     void up(size_t at, size_t bytes);
     // Of the groups [first, end) of a matrix with n vectors, which are as put_input() leaves them and step_in apart. The first result is
     // that of the first row of `first`.
@@ -79,7 +79,7 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false;
+    Room up_, down_, work_; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false;
 };
 
 }  // namespace mk
