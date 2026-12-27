@@ -29,6 +29,7 @@ using Tell = std::function<void(const Progress&)>;  // called about twice a seco
 
 uint64_t room(const std::string& folder);  // free on that disk; 0 if the system cannot tell
 extern uint64_t kRoom;                     // instead of that, in the program for tests
+extern double kWaits;                      // 1; there it makes all that is waited for a lost connection shorter
 uint64_t loaded_before(const Source& s, const std::string& folder);  // bytes an earlier attempt has left
 struct NoSpace : Stopped { using Stopped::Stopped; };
 struct Offline : Stopped { using Stopped::Stopped; };  // no connection for some minutes

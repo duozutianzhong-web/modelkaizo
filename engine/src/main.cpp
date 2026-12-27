@@ -64,11 +64,13 @@ void report(Model& m, State* st, const char* what, int n, double s, double cpu) 
 }  // namespace
 
 #ifdef MK_UPDATE_TRIAL
-// Only in the program for tests, which is never published: small models in the place of the standard ones. "REPO COMMIT PATH SIZE SHA256 PATH SIZE SHA256", of the model and of what it sees with; MK_STANDARD8 the same for the one with 8 bits. MK_ROOM: bytes that the disk is to have free.
+// Only in the program for tests, which is never published: small models in the place of the standard ones. "REPO COMMIT PATH SIZE SHA256 PATH SIZE SHA256", of the model and of what it sees with; MK_STANDARD8 the same for the one with 8 bits. MK_ROOM: bytes that the disk is to have free. MK_WAITS, MK_BY_SELF: see kWaits, kBySelf.
 static void other_standard() {
     const auto put = [](const char* name, Source& to) { const char* e = std::getenv(name); if (!e) return false; std::istringstream in(e); Source s; Remote f{"", 0, ""}; in >> s.repo >> s.commit >> f.path >> f.size >> f.sha256 >> s.eyes.path >> s.eyes.size >> s.eyes.sha256; s.files = {f}; s.packed = f.size * 3 / 2; to = s; return true; };
     if (put("MK_STANDARD", kQwen4) && !put("MK_STANDARD8", kQwen8)) kQwen8 = {};
     if (const char* e = std::getenv("MK_ROOM")) kRoom = std::strtoull(e, nullptr, 10);
+    if (const char* e = std::getenv("MK_WAITS")) kWaits = std::atof(e);
+    other_model::kBySelf = std::getenv("MK_BY_SELF") != nullptr;
 }
 // Cards that are not there.
 static bool trial_cards() { const char* e = std::getenv("MK_CARDS"); if (!e) return false; if (!std::strcmp(e, "breaks")) std::abort(); std::printf("%s\n", e); return true; }
