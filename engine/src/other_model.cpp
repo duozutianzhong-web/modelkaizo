@@ -40,7 +40,7 @@ void drop(const std::string& folder, const std::string& name) {
     if (there(mine)) fs::remove(fs_path(mine));  // last: as long as it is there this can be done again
 }
 void finish() {  // with the lock held, or before anybody else is there
-    try { const std::string name = get(places::settings(), "model-drop"); if (name.empty()) return; if (name != source(s.now).name()) drop(s.folder, name); places::change_settings({{"model-drop", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // the next start tries again
+    try { const std::string name = get(places::settings(), "model-drop"); if (name.empty()) return; if (name != source(s.now).name()) drop(s.folder, name); s.looked = 0; places::change_settings({{"model-drop", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // the next start tries again
 }
 void run() {
     const Source& to = source(!s.now); std::string why;
@@ -48,11 +48,13 @@ void run() {
     try {
         for (bool here = false; !here;) try { fetch(to, s.folder, [](const Progress& p) {
             std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped("");
+            if (p.step == Progress::Loading && p.rate > 0) s.why.clear();
             s.step = p.step == Progress::Checking || p.step == Progress::Converting ? "checking" : "loading"; s.done = double(p.done) / double(std::max<uint64_t>(1, p.all)); s.left = p.step == Progress::Loading && p.rate > 1e4 ? double(p.all - p.done) / p.rate : 0;
-        }, kPiece); here = true; } catch (const Offline&) { for (int i = 0; i < 600 && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); }  // it goes on once there is a connection again, if that takes the night
+        }, kPiece); here = true; } catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }  // it goes on once there is a connection again, if that takes the night
         std::lock_guard<std::mutex> l(s.m); places::change_settings({{"model-load", ""}, {"model-next", to.name()}}); s.step = update::again(std::string(called(!s.now)) + "のモデルに替えて、始め直します。") ? "waiting" : "later";
-    } catch (const NoSpace& e) { why = e.what(); std::lock_guard<std::mutex> l(s.m); try { places::change_settings({{"model-load", ""}}); } catch (const std::exception&) {} s.step = "offered"; s.why = why; }
-    catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : e.what(); }  // the next start goes on by itself
+    } catch (const std::exception& e) {  // only what the end of the program interrupts goes on by itself: a fault would load all of it at every start
+        std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : e.what(); try { places::change_settings({{"model-load", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); }
+    }
     { std::lock_guard<std::mutex> l(s.m); s.looked = 0; } places::arriving--;
 }
 void begin() { s.step = "loading"; s.done = s.left = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }
@@ -102,7 +104,8 @@ void change(const Json& wish) {
     const Json* load = wish.find("load"); std::lock_guard<std::mutex> l(s.m);
     if (const Json* d = wish.find("drop"); d && d->b && s.now >= 0 && s.step == "offered") {
         const Source& no = source(!s.now); std::error_code ec; places::change_settings({{"model-old", ""}, {"model-asked", ""}, {"model-drop", no.name()}}); s.old.clear(); s.why.clear(); s.looked = 0;
-        for (const char* x : {".part", ".part.plan"}) fs::remove(fs_path(file(s.folder, no.name()) + x), ec);
+        std::vector<fs::path> begun; for (auto& e : fs::directory_iterator(fs_path(s.folder), ec)) if (const std::string n = utf8(e.path().filename()), m = no.name() + ".mkp."; n.starts_with(m + "part") || n.starts_with(m + "piece-")) begun.push_back(e.path());
+        for (auto& p : begun) fs::remove(p, ec);
         for (auto& f : no.files) fs::remove(fs_path(in_folder(s.folder, f) + ".part"), ec);
         return finish();
     }
