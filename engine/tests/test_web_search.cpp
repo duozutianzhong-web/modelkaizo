@@ -50,6 +50,10 @@ int main(int n, char** v) {
             const std::string t = keep({other}, "全員をまとめて", 700); const size_t at = t.find("【猗窩座】"); check(at != t.npos && has(t.substr(at, 90), "猗窩座(あかざ)\n猗窩座は17歳"), "who has an entry is introduced by it, not by the part of another's");
             const auto one = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/","title":"A","excerpts":["a part"],"full_content":"all of the page, a part too"}]}}})"); check(one.size() == 1 && one[0].excerpts.size() == 1 && has(one[0].excerpts[0], "all of the page"), "the whole page is read where the service sends it");
         }
+        {
+            const std::string k = keep({"## 登場人物\n### 安奈（あんな）\n声 - 鈴木風\n無口な少女で、一人称は「僕」。\n### 文太（ぶんた）\n声 - 佐藤海\n旅の剣士。短気だが情に厚い。\n### 千代\n声 - 田中空\n塔の料理人。のんびりしている。\n### 大吉\n演 - 木村林\n森の番人。無愛想な老人。"}, "登場人物を全員、それぞれまとめて", 700);
+            check(!has(k, "【声】") && !has(k, "【演】") && has(k, "【安奈】") && has(k, "【文太】") && has(k, "【千代】") && has(k, "【大吉】"), "who lends the voice is told of a person, not a person called voice");
+        }
         {   // The page is opened again: what was shown is left out, and nobody of whom it told is said to have only a name.
             std::vector<WebSource> again{{"https://a.example/", "Page", "", {nine}, 1}}; const std::string second = condense(tok, again, "Tell me about each of the nine", 1700, 2, everyone + "\n\n" + few); check(!has(second, "Only the name") && !has(second, "Only these facts"), "who was told of above is not said to have only a name");
             std::string list; for (const char* x : {"Anna", "Ben", "Cora", "Dan", "Eva", "Finn", "Gus", "Hugo", "Ida"}) list += std::string("* ") + x + "\n"; check(!has(keep({list + "\n...\n" + nine}, "Tell me about each of the nine", 1700), "* Ben"), "a list of contents without numbers is nobody's description");
