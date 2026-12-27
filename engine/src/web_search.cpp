@@ -42,6 +42,20 @@ static std::string with_speaker(const std::string& title, const std::string& tex
     return r;
 }
 
+// On the page 「桜木カナ | 星の船 Wiki」 the heading 「性格」 does not say whose: 「桜木カナの性格」.
+static std::string with_subject(const std::string& title, const std::string& text) {
+    static const char* const parts[] = {"性格", "人物", "人物像", "外見", "容姿", "能力", "経歴", "過去", "来歴", "生い立ち", "プロフィール", "人間関係", "関係", "口調", "話し方", "戦闘能力", "身体能力", "概要", "生涯", "名言", "最期"};
+    size_t e = title.npos; for (const char* x : {"|", "｜", " - ", " – ", "(", "（", "【", "「", "『"}) e = std::min(e, title.find(x)); if (e == title.npos) return text;
+    std::string who = title.substr(0, e); while (who.ends_with(' ')) who.pop_back(); while (who.starts_with(' ')) who.erase(0, 1);
+    if (who.size() < 6 || who.size() > 45 || (unsigned char)who[0] < 0x80) return text; for (const char* x : {"の", "と", "、", "・・", "!", "！", "?", "？", "[", "#", "\n", "一覧", "まとめ", "キャラ", "登場", "ランキング", "解説", "紹介", "考察", "アニメ", "漫画", "声優"}) if (who.find(x) != who.npos) return text;
+    std::string r; std::stringstream in(text); for (std::string l; std::getline(in, l);) {
+        if (const size_t k = l.find_first_not_of('#'), t = k == l.npos ? k : l.find_first_not_of(' ', k); k && k <= 6 && t != l.npos) { std::string h = l.substr(t); while (h.ends_with(' ') || h.ends_with('\r')) h.pop_back(); if (std::any_of(std::begin(parts), std::end(parts), [&](const char* x) { return h == x; })) l.insert(t, who + "の"); }
+        r += l + "\n";
+    }
+    if (!text.ends_with('\n') && !r.empty()) r.pop_back();
+    return r;
+}
+
 std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     Json j; std::string text = answer;
     // The answer comes as it is or as a stream of events, the last of which has the result.
@@ -57,7 +71,7 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
         WebSource s; s.url = x.str("url"); s.title = cut(x.str("title"), 200); s.date = cut(x.str("publish_date"), 30); if (s.url.size() > 2000 || (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0)) continue;
         if (const Json* e = x.find("excerpts")) for (const Json& t : e->a) if (t.type == Json::String) s.excerpts.push_back(t.s);
         if (std::string t = x.str("full_content"); !t.empty()) s.excerpts = {cut(std::move(t), 600000)};  // the parts are in it
-        for (auto& e : s.excerpts) e = with_speaker(s.title, e);
+        for (auto& e : s.excerpts) e = with_subject(s.title, with_speaker(s.title, e));
         if (!s.excerpts.empty()) out.push_back(std::move(s));
     }
     return out;
