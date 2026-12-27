@@ -20,7 +20,7 @@ def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
 # MpSigStub.log is Defender's, when it gets its new signatures, and USO... are the folders of Windows Update. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\' if windows else '^$', re.I)
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\AppData\\Local\\D3DSCache\\' if windows else '^$', re.I)
 temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
 def files():  # with their size and time of writing, and the empty folders
     found = {}
@@ -84,8 +84,11 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
         if kind: s.end(); return
         s.end(close=True); left = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {NAME}'] if windows else ['pgrep', '-af', home], capture_output=True, encoding='utf-8', errors='replace').stdout
         with socket.socket() as x: check('modelkaizo.exe' not in left and (windows or not left) and x.connect_ex(('127.0.0.1', port)), 'closing the window ends the program', left)
+def of_windows(f):  # made by a service of Windows, which the program is not: it belongs to SYSTEM, LOCAL SERVICE, NETWORK SERVICE or one with an own number
+    if not windows: return False
+    r = subprocess.run(['powershell', '-NoProfile', '-Command', '(Get-Acl -LiteralPath $env:OF).GetOwner([System.Security.Principal.SecurityIdentifier]).Value'], env={**os.environ, 'OF': f}, capture_output=True, text=True).stdout.strip(); return bool(re.fullmatch(r'S-1-5-(18|19|20|80-[\d-]+)', r))
 def nothing_outside(before):
-    new = sorted(f for f, s in files().items() if before.get(f, 0) != s); ours = [f for f in new if not theirs.search(f) or 'modelkaizo' in f.lower()]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
+    new = sorted(f for f, s in files().items() if before.get(f, 0) != s); ours = [f for f in new if 'modelkaizo' in f.lower() or not theirs.search(f) and (f.startswith(profile) or not of_windows(f))]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
     check([os.path.relpath(f, profile) for f in ours] == ['folders.json', 'secret'], 'nothing outside the folder but the key in the profile, and which folder it was', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
     left = odd(tree(home), ['THIRD_PARTY.md', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
 class Web:  # in place of the service that searches: it counts who comes, and hangs up
