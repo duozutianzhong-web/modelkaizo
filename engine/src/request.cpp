@@ -316,6 +316,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     for (size_t i = 0; i <= n; i++) {
         const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about);
         if (on && !named && any(q, other)) on = false;
+        const bool was = on;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
         const bool rewrites = any(q, std::regex("(書|描|作り|やり|練り|考え)き?直|rewrite")), some = !any(q, whole) && (any(q, alone) || (!r.blames && (!rewrites || any(q, length)) && (any(q, part) || (any(q, slight) && any(q, object) && !any(q, all)))));
         if (any(q, further) && !r.blames && !rewrites && !any(q, whole)) r.anew = false;
@@ -324,6 +325,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
         r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
+        r.further = was && r.writes && !r.anew && !r.amends && (goes_on || any(q, further)) && (!named || any(q, further));
         r.on = on; r.back = on && !r.anew && any(q, again);
     }
     return r;
