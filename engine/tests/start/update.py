@@ -38,8 +38,8 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
     all = []; slowest = (0, '')  # of all requests to it
     def __init__(s, d, releases, version='1.0.0', pack='tiny', **more):
         s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; s.free = False; s.env = {}; s.answers = None; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
-        s.put(version, **more); shutil.copy(os.path.join(root, START), s.d); shutil.copy(PACKS[pack], s.path('m.mkp')); shutil.copy(PACKS['talks'][:-4] + '.gguf', s.d) if pack == 'talks' else None
-        open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'talks.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
+        s.put(version, **more); shutil.copy(os.path.join(root, START), s.d); shutil.copy(PACKS[pack], s.path('m.mkp')); shutil.copy(PACKS[pack][:-4] + '.gguf', s.d) if pack != 'tiny' else None
+        open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'talks.gguf', 'words.gguf', 'many.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
     def path(s, *n): return os.path.join(s.d, *n)
     def put(s, version, **more): open(s.path(NAME), 'wb').write(program(version, **{'from': s.releases.at, **more})); os.chmod(s.path(NAME), 0o755)
     def start(s, *more, wait=True, by=None):
@@ -283,8 +283,27 @@ def carded(d):  # the graphics card. What is told of one needs none; the rest ru
         after = ask(p); check(p.ask('GET', '/api/chats/' + id)[1] == chat and after[-1]['type'] == 'done' and len(text(after)) > 0, 'card: the conversations are there, and it answers', after[-1]); print('note   card: the greedy answer is', 'the same' if text(after) == text(before) else 'another one'); load = json.loads(p.ask('GET', '/api/load')[1]); check(load['limits']['gpu']['on'] and load['limits']['gpu']['used'] > 0, 'card: the page of the load has it', load.get('limits'))
         p.end(); p.start(*how); check(p.status()['limits']['gpu']['on'], 'card: and after the next start'); wish(p, gpu=1); s = p.wait(lambda s: abs(s['limits']['gpu'].get('now', 0) - 1) < 0.01 and s['limits']['gpu']['on']); check('gpu=1.0' in kept(p), 'card: with another share of its memory', kept(p)); wish(p, gpu=None); s = p.wait(lambda s: not s['limits']['gpu']['on']); check(kept(p) == mine + 'ram=1\n' and 'why' not in s['limits'], 'card: and off again', [s['limits'], kept(p)])
     f = os.path.join(d, 'jetzt')
+    def halfway(p, f, **q):  # what is told of an answer under which the card fails: f appears once it has begun
+        c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps(q), {'X-Secret': p.me, 'Content-Type': 'application/json'}); r = c.getresponse(); got = []
+        while line := r.readline():
+            if line.startswith(b'data: '): got.append(json.loads(line[6:]))
+            if len(text(got)) > 40 and not os.path.exists(f): open(f, 'w').close()
+        c.close(); return got
+    for pack in ('talks', 'words', 'many'):  # it fails while the model thinks, while it writes, and with one whose words come from all it has read; one arithmetic for all, so that they can be compared
+        said = {}; most = 400 if pack == 'talks' else 120; long = {'max_tokens': most, 'temperature': 0, 'effort': 'high' if pack == 'talks' else 'off'}
+        for on in ('', 'gpu=on\n'):
+            with place(pack + on[:3], *how, text=mine + 'ram=1\n' + on, pack=pack, env={'MK_CARD_BREAKS': f, 'MK_ISA': 'card'}) as p:
+                id = p.talk(text='one two three', options=long)[0]['id']; q = dict(chat=id, text='four five', options=long)
+                if not on: p.talk(**q)
+                else:
+                    was = p.status()['limits']['gpu']['on']; a = halfway(p, f, **q); os.remove(f); s = p.wait(lambda s: not s['limits']['gpu']['on']); begun = text(a); ask_on = a[-1].get('ask', {})
+                    check(was and a[-1]['type'] == 'again' and ask_on.get('more') in (True, pack != 'many') and 'GPUを使わずに始め直しました' in s['limits']['why'], f'card: it fails under an answer ({pack}): a new start without', [a[-1], s])
+                    left = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages'][-1]; check(not ask_on['more'] or (left.get('more') is True and left['think'] + left['text'] == begun), 'card: with all that was written', [left, begun])
+                    b = p.talk(**ask_on | {'options': long | {'max_tokens': most - (left['tokens'] if ask_on['more'] else 0)}}); check(b[-1]['type'] == 'done' and text(b).startswith(begun) and len(text(b)) > len(begun), 'card: the answer goes on there', [b[-1], begun, text(b)])
+                p.talk(chat=id, text='six'); p.talk(text='seven eight', options=long); said[on] = [[(m['role'], m.get('think'), m['text'], m.get('tokens')) for m in json.loads(p.ask('GET', '/api/chats/' + c['id'])[1])['messages']] for c in sorted(json.loads(p.ask('GET', '/api/chats')[1]), key=lambda c: c['id'])]
+        check(said[''] == said['gpu=on\n'], 'card: the same words as without, in that answer and in what follows', said)
     with place('fällt aus', *how, text=mine + 'ram=1\ngpu=on\n', env={'MK_CARD_BREAKS': f}) as p:
-        on = p.status()['limits']['gpu']['on']; open(f, 'w').close(); time.sleep(0.3); a = ask(p); os.remove(f); s = p.wait(lambda s: not s['limits']['gpu']['on']); check(on and a[-1]['type'] == 'error' and 'GPUを使わずに始め直します' in a[-1]['message'] and 'GPUでエラーが起きました' in s['limits']['why'] and kept(p) == mine + 'ram=1\n' and p.p.poll() is None and ask(p)[-1]['type'] == 'done', 'card: an error while it computes: goes on without, and says so', [a, s, kept(p)])
+        on = p.status()['limits']['gpu']['on']; open(f, 'w').close(); time.sleep(0.3); a = ask(p); os.remove(f); s = p.wait(lambda s: not s['limits']['gpu']['on']); check(on and a[-1]['type'] == 'again' and not a[-1]['ask']['more'] and p.talk(**a[-1]['ask'])[-1]['type'] == 'done' and 'GPUでエラーが起きました' in s['limits']['why'] and kept(p) == mine + 'ram=1\n' and p.p.poll() is None and ask(p)[-1]['type'] == 'done', 'card: an error while it computes: goes on without, and says so', [a, s, kept(p)])
     for name, before, slow in (('langsam', '99999', True), ('schnell', '0.01', False)):
         with place(name, *how, text=mine + f'ram=1\ngpu=on\ngpu-before={before}\n', pack='talks') as p:
             n = 0
@@ -325,7 +344,7 @@ def power(d):  # it fails after every step, once with a new version that is good
 
 os.environ.update(NO_PROXY='127.0.0.1', no_proxy='127.0.0.1'); os.environ.pop('DISPLAY', None); os.environ.pop('WAYLAND_DISPLAY', None)
 with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1])) if windows else None, ignore_cleanup_errors=True) as d:  # there, as the other disk of GitHub's Windows takes seconds for each write that has to be safe
-    whole = os.path.join(d, NAME); open(whole, 'wb').write(trial); os.chmod(whole, 0o755); PACKS = {'tiny': make(whole, d, 'tiny', 'llama'), 'talks': make(whole, d, 'talks', 'qwen4exp', json.dumps({'<think>': 'tick ', 'tick ': 'tick '}))}
+    whole = os.path.join(d, NAME); open(whole, 'wb').write(trial); os.chmod(whole, 0o755); PACKS = {'tiny': make(whole, d, 'tiny', 'llama'), 'talks': make(whole, d, 'talks', 'qwen4exp', json.dumps({'<think>': 'tick ', 'tick ': 'tick '})), 'words': make(whole, d, 'words', 'qwen4exp', json.dumps({'\n': 'w0 ', **{f'w{i} ': f'w{(i + 1) % 40} ' for i in range(40)}})), 'many': make(whole, d, 'many', 'qwen4exp', 'many')}
     def case(f):
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))

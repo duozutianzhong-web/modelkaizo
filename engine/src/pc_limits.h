@@ -32,6 +32,6 @@ Json state(bool look = false);
 void change(const Json& wish);  // {ram: GB, threads: N, gpu: false, true or GB}, only what is to change; null: as recommended. An error says what is wrong with it
 void answered(int tokens, double seconds);        // so fast was an answer written: if the card makes it slower, it is left
 void has_read(int tokens, double seconds);        // the same for a text that was read
-std::string card_failed(const std::string& why);  // while it computed: goes on without it after a new start. Returns what to say to the person
+std::string card_failed(const std::string& why);  // while it computed: goes on without it after a new start. Returns what to say to the person, nothing if that start comes by itself
 
 }  // namespace mk::limits

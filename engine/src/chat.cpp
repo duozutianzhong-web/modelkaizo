@@ -562,6 +562,12 @@ void ChatEngine::keep_notes(std::unique_lock<std::mutex>& l) {
     l.lock(); if (!st_) close(); if (again && waiting_.empty() && !end_) keep_at_ = now_s() + rest, keep_in_ = r;  // somebody was typing, or looked at a picture
     m_.halt = false; reading_early_.clear(); storing_ = false; stored_.notify_all();
 }
+// The card failed under an answer. If the program starts anew without it, whoever listens is told what to ask then: only he has the secret.
+Json ChatEngine::without_card(const Answer& a) {
+    if (const std::string s = card_failed(m_.card_error()); !s.empty()) return Json::object({{"type", "error"}, {"message", s}});
+    bool more = false; try { const Json chat = read(room(a.owner, a.id)); more = chat.find("messages")->a.back().find("more"); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    return Json::object({{"type", "again"}, {"ask", Json::object({{"chat", a.id}, {"key", new_id()}, {"again", true}, {"more", more}, {"options", a.options}})}});
+}
 void ChatEngine::work() {
     prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
     for (;;) {
@@ -575,7 +581,8 @@ void ChatEngine::work() {
         keep_at_ = 0; keep_in_ = {}; now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
-        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", m_.card_error().empty() || !card_failed ? for_guests(e) : card_failed(m_.card_error())}}); }
+        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
+        if (!m_.card_error().empty() && card_failed && (last.str("type") == "error" || (a.broken && !stop_))) { close(); last = without_card(a); }
         if (last.str("type") == "done" && answered) answered((int)doing_.reply, doing_.speed > 0 ? double(doing_.reply) / doing_.speed : 0);
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); take_back(a.owner, a.id, nullptr, 0); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         if (last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES)) keep_at_ = now_s() + rest, keep_in_ = room(a.owner, a.id);
@@ -1346,6 +1353,10 @@ Json ChatEngine::answer(Answer& a) {
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", effort == 1 ? kLight : 1e18); Rounds circle; bool round_and_round = false;  // without a limit only as long as they get anywhere; who asks for a number of them gets it
     bool hurried = old.find("hurried"), repeats = false, ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
 
+    if (goes_on && in_thought && steps.a.empty() && !opt.find("max_thoughts")) {  // it may have gone round before it was stopped
+        std::vector<int> had = st_->tokens; had.insert(had.end(), t.begin(), t.end()); for (size_t i = had.size() - std::min<size_t>(had.size(), thoughts); i < had.size(); i++) circle.push(had[i]);
+    }
+
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || round_and_round || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
@@ -1492,6 +1503,11 @@ Json ChatEngine::answer(Answer& a) {
             catch (const Spoiled& e) {
                 std::vector<int> all = st_->tokens; if (!wrote.empty()) { all.push_back(last); all.insert(all.end(), wrote.begin(), wrote.end() - 1); last = wrote.back(); }
                 read_again(e, all, lg.data(), emit); doing_.writing(m_); if (!pending_.empty()) { pending_.push_back(last); more = !asking; ended = true; }  // stopped before it was through
+            }
+            catch (const std::exception&) {  // without the card it goes on behind the same tokens, unless they end within a character or a mark
+                if (m_.card_error().empty() || asking || !reader.within() || !u8.whole()) throw;
+                pending_.push_back(last); if (!wrote.empty()) pending_.insert(pending_.end(), wrote.begin(), wrote.end());
+                more = ended = a.broken = true;
             }
             if (thinking) thought_s += now_s() - t;
             doing_.wrote(m_, *st_, made, gen_s + now_s() - t1);
