@@ -36,6 +36,7 @@ struct Qwen4State : BlockState {
     std::vector<Linear> lin;
     Buffer ple; int ple_held = 0;  // recent inputs of the n-gram convolution
     std::unique_ptr<Ahead> ahead;
+    std::shared_ptr<char> alive = std::make_shared<char>();  // gone with the state: see Qwen4::OnCard
 };
 
 class Qwen4 : public BlockModel {
@@ -50,6 +51,7 @@ public:
     bool can_guess() const override { return ahead_; }
     int sees() const override { return c.dim; }
     bool guess(State& s, int i, int token, Guess& g) override;
+    void stretch(State& s, int64_t len, uint64_t seed) override { if (!s.fresh.empty()) accept(s, (int)s.fresh.size()); leave(s); BlockModel::stretch(s, len, seed); }
     Config c;
 
 private:
@@ -84,6 +86,7 @@ private:
     void ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float* all, int n);
     void ngram_rows(const Qwen4State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;
     void ngram_start(const Qwen4State& s, const int* tokens, int n);
+    const float* ngram_embed(const Qwen4State& s, const int* tokens, int at, int n);  // [n][ple_dim]
     void ple(Qwen4State& s, const int* tokens, int at, int n, float* res);
     void settle(Qwen4State::Linear& l, int drop) const;
     void fold(Qwen4State::Linear& l, int h, int64_t len) const;  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
@@ -95,6 +98,16 @@ private:
     void locate(const Qwen4State& s);
     void rope(int64_t count, float* cs, float* sn) const;
     void turn(int64_t pos, float* cs, float* sn) const;
+
+    // Whole passes on the graphics card: qwen4_card.cpp
+    struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> card_pass_;  // null: there is no card, or too little room on it
+    void settle_on_card();
+    bool holds(const State& s) const;
+    void leave(State& s);  // what the card has of this conversation comes back; all of its tokens are accepted
+    std::function<void(int layer, int slot, uint8_t* to)> blocks(Qwen4State& s);
+    void forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits);
+    void take_blocks(Qwen4State& s, int n);
+    bool guess_on_card(Qwen4State& s, int i, int token, Guess& g);
 
     MoeRule rule_;
     std::vector<Layer> L_; std::vector<std::vector<float>> gates_;  // gates_: by layer, those of the mix before the experts lately

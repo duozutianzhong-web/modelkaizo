@@ -46,10 +46,15 @@ public:
     };
     int guess(const Guess& t, const Read& block);
     const float* logits() const { return reinterpret_cast<const float*>(g_.back() + size_t(logits_) * 4); }   // [logits][rows of the head]
-    GpuAttention& attention() { return attention_; }  // for the blocks that a pass has completed
+    GpuAttention& attention() { return attention_; }
+    // Of the pass before, until the next list: the i-th block that its tokens complete, as GpuAttention::Read has it, and its index key, as GpuAttention::record(). choice() of the
+    // attention there knows which blocks a token looked at, if there are more than that.
+    const uint8_t* block(int attention, int i) const { return g_.back() + size_t(blocks_) * 4 + (size_t(attention) * kDone + i) * GpuAttention::kBlock; }
+    bool chose(int64_t mem) const { return mem / 4 > c_.ix_budget / 4; }  // whether a token after which so many are remembered had a choice
     bool ahead() const { return ahead_ != nullptr; }  // whether the model has the layer for guesses
 
 private:
+    static constexpr int kDone = GpuAttention::kTokens / 4;  // blocks that a pass can complete
     struct Input { uint32_t at, step; };
     struct Matrix { int at; Fmt fmt; int nr, nc, pad; };
     struct Layer { int linear = -1, attention = -1; LinearLayers::Mix before, after; Matrix q, k, v, o, ixq, ixk; GpuMix::Moe moe; };
@@ -66,7 +71,7 @@ private:
     LinearLayers linear_; GpuMix mix_; GpuAttention attention_; GpuNgram ngram_; FloatSteps float_; std::unique_ptr<GpuAhead> ahead_;
     std::vector<Layer> layers_; LinearLayers::Mix last_, guess_; Matrix head_;
     LinearLayers::State state_; Gpu::Block history_;  // of the conversation at hand
-    uint32_t record_, q_, k_, v_, ixq_, ixk_, o_, outs_, logits_, rows_, embed_ = 0, joined_ = 0;
+    uint32_t record_, q_, k_, v_, ixq_, ixk_, o_, outs_, logits_, rows_, embed_ = 0, joined_ = 0, blocks_;
 };
 
 }  // namespace mk

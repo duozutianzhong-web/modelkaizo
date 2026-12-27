@@ -71,9 +71,9 @@ protected:
     void save_head(StateOut& o, const BlockState& s) const;
     void save_slots(StateOut& o, const BlockState& s) const; void load_slots(StateIn& i, BlockState& s) const;
     void save_tail(StateOut& o, BlockState& s, int al) const; void load_tail(StateIn& i, BlockState& s, int al) const;
+    void index_put(BlockState::Attn& a, int slot, const BlockRecord& r, int64_t block) const;
 
 private:
-    void index_put(BlockState::Attn& a, int slot, const BlockRecord& r, int64_t block) const;
     void make_room(BlockState& s, int blocks);
 };
 

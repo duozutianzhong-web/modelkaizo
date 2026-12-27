@@ -1,0 +1,110 @@
+// Passes of Qwen4 as a whole on the graphics card (gpu_pass.h), if it has room for everything but the experts, which are computed here.
+// One conversation at a time is there. What it needs of the attention memory comes back after each pass; the rest comes back with
+// leave(), before anything that only the processor does: long passes, pictures, dropping blocks, saving.
+#include <cstring>
+
+#include "gpu_pass.h"
+
+namespace mk {
+
+#include "gpu/pass/words.inl"
+
+namespace {
+class HostExperts : public GpuExperts {
+public:
+    HostExperts(Gpu& g, const Config& c, WeightStore& ws, ThreadPool& pool, const Kernels& k, const std::function<void(int)>& enter) : g_(g), c_(c), ws_(ws), pool_(pool), K(k), enter_(enter), stop_(g.shader(k_stop, sizeof k_stop)) {}
+    void look(int, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t) override {
+        n_ = n; picks_ = picks; x_ = x; g_.down(size_t(picks) * 4, size_t(n) * 2 * c_.top_k * 4); g_.down(size_t(x) * 4, size_t(n) * c_.dim * 4); g_.step(stop_, {}, 0, &stage, 4, 1);
+    }
+    void supply(int layer, const GpuRun::Report&) override {
+        enter_(layer); const int D = c_.dim, T = c_.top_k, nc = int(align_up(D, kSuper)), nf = int(align_up(c_.ff, kSuper)); const auto* x = reinterpret_cast<const float*>(g_.back()) + x_; const auto* pick = reinterpret_cast<const uint32_t*>(g_.back()) + picks_;
+        std::vector<Ready> in(n_); for (int t = 0; t < n_; t++) in[t].make(K, x + size_t(t) * D, D, nc);
+        std::vector<std::vector<int>> by(c_.experts); std::vector<int> all; for (int i = 0; i < n_ * T; i++) by[pick[i / T * 2 * T + i % T]].push_back(i);
+        for (int e = 0; e < c_.experts; e++) if (!by[e].empty()) all.push_back(e);
+        outs_.resize(size_t(n_) * T * D); const int room = ws_.slots_for(layer), turn = (int)all.size() <= room ? room : std::max(1, room / 2);
+        for (size_t from = 0; from < all.size(); from += turn) {
+            std::vector<int> ids(all.begin() + from, all.begin() + std::min(all.size(), from + turn)); const std::vector<int> held = ids; ws_.acquire(layer, ids.data(), (int)ids.size()); ws_.send(); std::vector<std::pair<int, int>> jobs; for (int e : ids) for (int i : by[e]) jobs.push_back({e, i});
+            std::atomic<bool> bad{false};
+            pool_.dynamic((int)jobs.size(), 1, [&](int a, int end) { std::vector<float> f, u, d; Ready r; for (; a < end && !bad; a++) try {
+                const auto [e, i] = jobs[a]; const Expert& w = ws_.wait(layer, e); f.assign(std::max(w.gate.nr, nf), 0); u.assign(w.up.nr, 0); d.resize(w.down.nr); const QInput& q = in[i / T].at;
+                K.matmul(w.gate, &q, 1, f.data(), w.gate.nr, 0, w.gate.groups()); K.matmul(w.up, &q, 1, u.data(), w.up.nr, 0, w.up.groups()); K.silu_mul(f.data(), u.data(), c_.ff);
+                r.make(K, f.data(), c_.ff, nf); K.matmul(w.down, &r.at, 1, d.data(), w.down.nr, 0, w.down.groups()); std::memcpy(&outs_[size_t(i) * D], d.data(), size_t(D) * 4);
+            } catch (const std::exception&) { bad = true; } });
+            ws_.release(layer, held.data(), (int)held.size()); if (bad) throw std::runtime_error("reading an expert from disk failed");
+        }
+        fresh_ = true;
+    }
+    void compute(int, uint32_t, uint32_t, int, uint32_t to) override {
+        if (!fresh_) return;  // a later layer, whose turn comes after its own stop
+        fresh_ = false; std::memcpy(g_.there() + size_t(to) * 4, outs_.data(), outs_.size() * 4); g_.up(size_t(to) * 4, outs_.size() * 4);
+    }
+
+private:
+    struct Ready {  // an input with zeros up to nc, quantised
+        std::vector<float> x, s; std::vector<int8_t> q, p; std::vector<int32_t> sum; QInput at{};
+        void make(const Kernels& K, const float* from, int n, int nc) { x.assign(nc, 0); std::copy_n(from, n, x.begin()); s.resize(nc / 32); q.resize(nc); p.resize(nc); sum.resize(nc / 16); K.quantize(x.data(), nc, q.data(), p.data(), s.data(), sum.data()); at = {x.data(), q.data(), p.data(), s.data(), sum.data()}; }
+    };
+    Gpu& g_; const Config& c_; WeightStore& ws_; ThreadPool& pool_; const Kernels& K; std::function<void(int)> enter_; int stop_, n_ = 0; uint32_t picks_ = 0, x_ = 0; std::vector<float> outs_; bool fresh_ = false;
+};
+}  // namespace
+
+struct Qwen4::OnCard {
+    HostExperts experts; GpuPass pass; Qwen4State* at = nullptr; std::weak_ptr<char> alive;
+    OnCard(Qwen4& m, const GpuPass::Size& s) : experts(*m.card, m.c, *m.ws, m.pool, m.K, [&m](int l) { if (l < m.c.layers) m.enter(l); }), pass(*m.card, m.c, *m.ws, s, experts) {}
+    Qwen4State* owner() const { return alive.expired() ? nullptr : at; }
+    void forget() { at = nullptr; alive.reset(); }
+};
+void Qwen4::Drop::operator()(OnCard* p) const { delete p; }
+
+void Qwen4::settle_on_card() {
+    if (!card || ws->streamed()) return;
+    const int top = c.ix_budget / 4; try { card_pass_.reset(new OnCard(*this, {kUndo, GpuRun::kReport, int((opt.context + 3) / 4), top * kUndo + 12})); } catch (const GpuError&) {}  // then only its matrices are there
+}
+bool Qwen4::holds(const State& s) const { return card_pass_ && card_pass_->owner() == &s; }
+void Qwen4::leave(State& s) { if (holds(s)) { card_pass_->pass.close(static_cast<Qwen4State&>(s)); card_pass_->forget(); } }
+GpuPass::Read Qwen4::blocks(Qwen4State& s) {
+    return [this, &s](int l, int slot, uint8_t* to) {
+        thread_local std::vector<const int8_t*> at; if (at.size() < s.pos.size()) at.resize(s.pos.size());
+        s.kv->pin(l, &slot, 1, at.data()); std::memcpy(to, at[slot], KvStore::kBlock); s.kv->unpin(l, &slot, 1); std::memcpy(to + KvStore::kBlock, s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16, 32);
+    };
+}
+
+void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits) {
+    auto& o = *card_pass_; const int64_t M = s.mem_len;
+    if (auto* other = o.owner(); other != &s) { if (other) leave(*other); o.pass.open(s); o.at = &s; o.alive = s.alive; }
+    std::vector<float> embed(size_t(n) * c.dim); const std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, embed.data(), c.dim);
+    const float* hashed = ngram_embed(s, tokens, 0, n);
+    try { o.pass.run({s.len(), M, n, n_logits, embed.data(), hashed, s.slots.data() + M / 4}, blocks(s)); }
+    catch (const GpuError& e) { o.forget(); card_failed(e.what()); throw; }
+    catch (...) { o.forget(); throw; }
+    if (n_logits) std::memcpy(logits, o.pass.logits(), size_t(n_logits) * head_.nr * 4);
+    for (int l = 0; l < c.layers; l++) if (!c.linear[l]) for (int t = 0; t < n; t++) if (o.pass.chose(M + t + 1)) {  // as BlockModel::select() counts
+        const bool firm = t < n - kUndo; for (int v : o.pass.attention().choice(attn_index_[l], t)) if (firm) s.use[v] += 1; else s.looked.push_back({M + t, v});
+    }
+}
+
+// The blocks that the first n of the latest tokens complete go to where the processor keeps them.
+void Qwen4::take_blocks(Qwen4State& s, int n) {
+    if (!holds(s)) return;
+    auto& p = card_pass_->pass; const int first = int(s.mem_len / 4), done = int((s.mem_len + n) / 4) - first;
+    for (int l = 0; l < (int)s.attn.size(); l++) for (int i = 0; i < done; i++) {
+        const int slot = s.slots[size_t(first) + i]; const uint8_t *b = p.block(l, i), *key = p.attention().record(l, i); BlockRecord r{}; uint16_t* scale = s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16;
+        std::memcpy(s.kv->create(l, slot), b, KvStore::kBlock); std::memcpy(scale, b + KvStore::kBlock, 32); std::memcpy(r.scale, scale, 32); std::memcpy(r.key, key, c.ix_dim); std::memcpy(&r.key_scale, key + c.ix_dim, 2);
+        r.sum = s.kv->sum(l, slot); index_put(s.attn[l], slot, r, first + i); s.kv->put_records(l, slot, &r, 1);
+    }
+}
+
+bool Qwen4::guess_on_card(Qwen4State& s, int i, int token, Guess& g) {
+    const int64_t M = s.mem_len + i; const size_t block = size_t(M / 4), had = s.slots.size(); if (block >= had + s.free_slots.size()) return false;
+    const int32_t slot = block < had ? s.slots[block] : s.free_slots[s.free_slots.size() - 1 - (block - had)];  // the one that add_blocks() will take
+    std::vector<float> embed(c.dim); const uint64_t row = uint64_t(token); ws->read_rows(ws->dir.embed, ws->file(), &row, 1, embed.data(), c.dim); auto& o = *card_pass_;
+    try {
+        quick_head(nullptr, 32, g, [&](const std::vector<std::pair<int, int>>& rows, float* to) {
+            o.pass.guess({s.len() + i, M, embed.data(), &slot, rows}, blocks(s)); int k = 0; for (auto [a, e] : rows) k += e - a;
+            std::memcpy(to, o.pass.logits(), size_t(k) * kRows * 4);
+        });
+    } catch (const GpuError& e) { o.forget(); card_failed(e.what()); throw; } catch (...) { o.forget(); throw; }
+    return true;
+}
+
+}  // namespace mk

@@ -37,7 +37,7 @@ GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, 
     last_ = linear_.put(LinearLayers::MixSource{ws.vec("output_hc_norm.weight"), ws.mat("output_hc_down.weight"), ws.mat("output_hc_up.weight")}); head_ = put(ws.mat("output.weight"));
     size_t at = align_up(ngram_.end(), 64) / 4; const auto room = [&](size_t each) { const size_t a = at; at += align_up(each * s.most, 16); return uint32_t(a); };
     const size_t H = size_t(c.heads) * c.head_dim, G = size_t(c.kv_heads) * c.head_dim; record_ = room(Gpu::input_bytes(Fmt::K6, int(align_up(c.dim, kSuper))) / 4);
-    q_ = room(2 * H); k_ = room(G); v_ = room(G); ixq_ = room(size_t(c.ix_heads) * c.ix_dim); ixk_ = room(c.ix_dim); o_ = room(H); outs_ = room(size_t(c.top_k) * c.dim); logits_ = room(head_.nr); rows_ = room(c.ple_dim);
+    q_ = room(2 * H); k_ = room(G); v_ = room(G); ixq_ = room(size_t(c.ix_heads) * c.ix_dim); ixk_ = room(c.ix_dim); o_ = room(H); outs_ = room(size_t(c.top_k) * c.dim); logits_ = room(head_.nr); rows_ = room(c.ple_dim); blocks_ = uint32_t(at); at += size_t(attention) * kDone * GpuAttention::kBlock / 4;
     if (int(c.linear.size()) > c.layers) {
         const std::string b = "blk." + std::to_string(c.layers) + ".nextn."; ahead_ = std::make_unique<GpuAhead>(g, GpuAhead::Source{ws.mat(b + "eh_proj.weight"), ws.vec(b + "enorm.weight"), ws.vec(b + "hnorm.weight")}, c.dim, c.streams, c.eps);
         guess_ = linear_.put(LinearLayers::MixSource{ws.vec(b + "hc_head_norm.weight"), ws.mat(b + "hc_head_down.weight"), ws.mat(b + "hc_head_up.weight")}); embed_ = room(c.dim); joined_ = room(GpuAhead::input_bytes(c.dim, c.streams) / 4);
@@ -49,12 +49,12 @@ void GpuPass::open(const Qwen4State& s) {
     if (!s.fresh.empty() || !s.pictures.empty()) throw GpuError("a conversation that the card cannot take over as it is");
     const int64_t P = s.len(), M = s.mem_len; const int tail = int(M & 3); std::vector<float> none;
     for (int i = 0; i < int(s.lin.size()); i++) { int64_t base = s.lin[i].base; linear_.put(state_, i, P, host(s.lin[i], &base)); }
-    ngram_.put(history_, P, s.ple.as<float>()); attention_.open(s.slots);
+    ngram_.put(history_, P, s.ple.as<float>()); attention_.open({s.slots.begin(), s.slots.begin() + (M + 3) / 4});
     if (ahead_ && P) { none.resize(size_t(c_.dim) * c_.streams); ahead_->put(P, s.ahead && s.ahead->ready ? s.ahead->h.as<float>() : none.data()); }
     for (int l = 0; l < int(s.attn.size()); l++) {
         const auto& a = s.attn[l]; if (s.high) attention_.put_index(l, 0, int(align_up(s.high, 16)), a.index.p, a.index_scale.as<float>()); if (!tail) continue;
         attention_.put_raw(l, M - tail, tail, &a.raw[size_t((M - tail) % (2 * kChunk)) * c_.ix_dim]);
-        attention_.put(l, {s.slots.back()}, [&](int slot, uint8_t* to) { std::memcpy(to, s.kv->held(l, slot), KvStore::kBlock); std::memcpy(to + KvStore::kBlock, a.scale.as<uint16_t>() + size_t(slot) * 16, 32); });
+        attention_.put(l, {s.slots[size_t(M / 4)]}, [&](int slot, uint8_t* to) { std::memcpy(to, s.kv->held(l, slot), KvStore::kBlock); std::memcpy(to + KvStore::kBlock, a.scale.as<uint16_t>() + size_t(slot) * 16, 32); });
     }
 }
 void GpuPass::close(Qwen4State& s) {
@@ -62,7 +62,7 @@ void GpuPass::close(Qwen4State& s) {
     for (int i = 0; i < int(s.lin.size()); i++) { linear_.get(state_, i, P, host(s.lin[i], &s.lin[i].base)); s.lin[i].held = 0; }
     ngram_.get(history_, P, s.ple.as<float>()); s.ple_held = 0; if (ahead_ && s.ahead && P) { ahead_->get(P, s.ahead->h.as<float>()); s.ahead->ready = true; s.ahead->held = 0; }
     if (tail) for (int l = 0; l < int(s.attn.size()); l++) {
-        auto& a = s.attn[l]; const int slot = s.slots.back(); attention_.get_raw(l, M - tail, tail, &a.raw[size_t((M - tail) % (2 * kChunk)) * c_.ix_dim]);
+        auto& a = s.attn[l]; const int slot = s.slots[size_t(M / 4)]; attention_.get_raw(l, M - tail, tail, &a.raw[size_t((M - tail) % (2 * kChunk)) * c_.ix_dim]);
         uint8_t b[GpuAttention::kBlock]; attention_.get(l, slot, b); std::memcpy(s.kv->create(l, slot), b, KvStore::kBlock); std::memcpy(a.scale.as<uint16_t>() + size_t(slot) * 16, b + KvStore::kBlock, 32);
     }
 }
@@ -112,6 +112,8 @@ int GpuPass::run(const Tokens& t, const Read& block) {
         if (t.logits) { const uint32_t skip = uint32_t(n - t.logits); product(head_, at.cur + skip * D, record_ + skip * uint32_t(Gpu::input_bytes(head_.fmt, head_.nc) / 4), t.logits, logits_); }
         g_.then(); if (t.logits) g_.down(size_t(logits_) * 4, size_t(t.logits) * head_.nr * 4);
         if (ahead_) { ahead_->input(t.P, n, embed_, joined_, at.res); g_.then(); attend(layers_.back(), n, LinearLayers::kNone, false); }  // for its guesses it has to remember these tokens
+        const int first = int(t.mem / 4), done = int((t.mem + n) / 4) - first; if (chose(t.mem + n)) attention_.down_choices();
+        for (const Layer& L : layers_) if (L.attention >= 0) { attention_.down_records(L.attention); for (int i = 0; i < done; i++) attention_.down_block(L.attention, t.slots[i], size_t(blocks_) * 4 + (size_t(L.attention) * kDone + i) * GpuAttention::kBlock); }
     }, {}});
     return finish();
 }

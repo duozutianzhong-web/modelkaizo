@@ -11,7 +11,7 @@ namespace mk {
 void Qwen4::save(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Qwen4State&>(base);
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const size_t d = c.lin_dim, conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * d;
+    leave(s); const size_t d = c.lin_dim, conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * d;
     StateOut o(file, v); save_head(o, s); save_slots(o, s);
     for (auto& l : s.lin) {
         settle(l, 0); for (int h = 0; h < c.lin_v_heads; h++) fold(l, h, s.len());
