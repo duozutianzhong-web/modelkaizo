@@ -64,16 +64,16 @@ int GpuPass::run(const Tokens& t, const std::function<void(int, int, uint8_t*)>&
         }, {}});
         const auto choose = [this, &L, &at, l, n](uint32_t stage) { g_.then(); mix_.choose(L.moe, at.mid, n); g_.then(); experts_.look(l, stage, mix_.at().picks, n, at.mid, mix_.at().record); g_.then(); };
         const auto supply = [this, l, done](const GpuRun::Report& r) { linear_.ran(state, 0, done); experts_.supply(l, r); };
-        if (L.linear >= 0) run_.add({[=, this, &t, &L](uint32_t stage) { linear_.add(state, L.linear, t.P, n, y); choose(stage); }, supply});
+        if (L.linear >= 0) run_.add({[=, this, &t, &L](uint32_t stage) { linear_.add(state, L.linear, t.P, n, y, mix_.at().record, mix_.at().nc); choose(stage); }, supply});
         else {
             run_.add({[=, this, &t, &L](uint32_t stage) { attend(l, t, y); attention_.choose(L.attention, stage); g_.then(); },
                 [&, done](const GpuRun::Report& r) { linear_.ran(state, 0, done); attention_.bring(L.attention, r, [&](int slot, uint8_t* to) { block(L.attention, slot, to); }); }});
             run_.add({[=, this, &at, &L](uint32_t stage) {
                 attention_.attend(L.attention, o_, uint32_t((Gpu::floats(L.o.fmt) ? size_t(L.o.nc) * 4 : Gpu::input_bytes(L.o.fmt, L.o.nc)) / 4), Gpu::floats(L.o.fmt)); g_.then();
-                product(L.o, o_, o_, n, at.y); g_.then(); linear_.mix(L.after, at.y, at.inject_attn, n, at.mid, at.inject); choose(stage);
+                product(L.o, o_, o_, n, at.y); g_.then(); linear_.mix(L.after, at.y, at.inject_attn, n, at.mid, at.inject, mix_.at().record, mix_.at().nc); choose(stage);
             }, supply});
         }
-        run_.add({[=, this, &at, &L](uint32_t) { experts_.compute(l, mix_.at().picks, mix_.at().record, n, outs_); mix_.shared(L.moe, n); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
+        run_.add({[=, this, &at, &L](uint32_t) { mix_.shared(L.moe, n); experts_.compute(l, mix_.at().picks, mix_.at().record, n, outs_); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
     }
     run_.add({[=, this, &t, &at](uint32_t) {
         linear_.mix(last_, at.y, at.inject, n, at.cur, LinearLayers::kNone, record_, int(align_up(D, kSuper))); g_.then(); g_.down(res, n * W * 4); if (!t.logits) return;

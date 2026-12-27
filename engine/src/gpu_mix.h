@@ -30,7 +30,7 @@ public:
     Moe put(const QMat& router, const QMat& gate, const QMat& up, const QMat& down, const float* sgate);
     static size_t picks_bytes(const Shape& s, int n) { return size_t(n) * 2 * s.top_k * 4; }  // to bring them back: g.down(at().picks * 4, picks_bytes())
 
-    // x: [n][dim] floats. Leaves record and picks, and the shared expert half done. 2 steps, then(), 3 products, then(), 2 steps
+    // x: [n][dim] floats, which at().record has to hold too, as put_input() makes them for at().nc inputs. Leaves picks, and the shared expert half done. 1 step, 3 products, then(), 2 steps
     void choose(const Moe& m, uint32_t x, int n);
     void shared(const Moe& m, int n);  // the rest of the shared expert, beside whatever the experts do. 1 product
     // y [n][dim] = 0 + the shared expert's share + weight * output of each chosen one, in the order of their numbers. outs: [n][top_k][dim], ranks as in picks, or kNone. 1 step
@@ -40,7 +40,6 @@ public:
 
 private:
     void product(const Matrix& m, uint32_t x, int n, uint32_t to);  // of the layer's input
-    void ready(bool gated, uint32_t from, uint32_t up, uint32_t step, int count, int len, Fmt f, int nc, uint32_t to);
     template <class T> void step(int shader, std::initializer_list<uint32_t> constants, const T& push, size_t groups, int arena = 0) { static_assert(sizeof(T) <= 128); g_.step(shader, constants, arena, &push, sizeof push, uint32_t(groups)); }
     Gpu& g_; const Shape s; const int most_; const Places at_; int act_, route_, weigh_, sum_;
 };

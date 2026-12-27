@@ -6,6 +6,7 @@
 #include <cstring>
 #include <random>
 
+#include "gpu_float.h"
 #include "gpu_mix.h"
 #include "kernels.h"
 #include "model.h"
@@ -64,11 +65,11 @@ static void layer(Gpu& g, int D, int F, int H, int n, const Fmt (&f)[4], bool ti
     }
     if (ties && !tied) { std::printf("  no ties\n"); bad++; }
 
-    const size_t from = 64 + size_t(n) * 4 * (D * 3 + T * (D + 2 * FP + 2 * FC)); GpuMix M(g, {D, E, T, H}, n, from); const auto m = M.put(router.m, sg.m, su.m, sd.m, sgate.data()); g.work(M.at().end);
+    const size_t from = 64 + size_t(n) * 4 * (D * 3 + T * (D + 2 * FP + 2 * FC)); GpuMix M(g, {D, E, T, H}, n, from); const auto m = M.put(router.m, sg.m, su.m, sd.m, sgate.data()); FloatSteps steps(g); g.work(M.at().end);
     uint32_t end = 16; auto put = [&](size_t count, const std::vector<float>* v) { const uint32_t at = end; end += uint32_t(count); if (v) std::memcpy(g.there() + size_t(at) * 4, v->data(), count * 4); return at; };
     const uint32_t px = put(x.size(), &x), po = put(outs.size(), &outs), pg = put(gate.size(), &gate), pu = put(up.size(), &up), sent = end, py = put(y.size(), nullptr), pa = put(y.size(), nullptr), pr = put(size_t(n) * T * FC, nullptr), pf = put(size_t(n) * T * FC, nullptr);
     auto list = [&](uint32_t stop) {
-        std::memcpy(g.there(), &stop, 4); g.begin(stop != 0); g.up(0, size_t(sent) * 4); g.then(); M.choose(m, px, n); M.act(pg, pu, FP, n * T, F, Fmt::K6, FC, pr); M.act(pg, pu, FP, n * T, F, Fmt::BF, F, pf); g.then(); M.shared(m, n); g.then(); M.sum(n, po, py); M.sum(n, GpuMix::kNone, pa); g.then(); g.down(0, M.at().end); g.run();
+        std::memcpy(g.there(), &stop, 4); g.begin(stop != 0); g.up(0, size_t(sent) * 4); g.then(); steps.quantize(px, D, M.at().nc, M.at().nc - D, n, M.at().record, M.at().step_record); g.then(); M.choose(m, px, n); M.act(pg, pu, FP, n * T, F, Fmt::K6, FC, pr); M.act(pg, pu, FP, n * T, F, Fmt::BF, F, pf); g.then(); M.shared(m, n); g.then(); M.sum(n, po, py); M.sum(n, GpuMix::kNone, pa); g.then(); g.down(0, M.at().end); g.run();
     };
     list(0);
     auto got = [&](uint32_t at) { return g.back() + size_t(at) * 4; };
@@ -78,7 +79,6 @@ static void layer(Gpu& g, int D, int F, int H, int n, const Fmt (&f)[4], bool ti
         std::vector<float> z(nc), sc(nc / 32); std::copy_n(v, len, z.begin()); std::vector<int8_t> q(nc), qp(nc); std::vector<int32_t> s16(nc / 16); K.quantize(z.data(), nc, q.data(), qp.data(), sc.data(), s16.data());
         std::vector<uint8_t> r(Gpu::input_bytes(Fmt::K6, nc)); Gpu::put_input(Fmt::K6, nc, {z.data(), q.data(), qp.data(), sc.data(), s16.data()}, r.data()); same(what, at, r.data(), r.size() / 4);
     };
-    for (int t = 0; t < n; t++) record("input", &x[size_t(t) * D], D, M.at().nc, got(M.at().record + uint32_t(t) * M.at().step_record));
     for (int i = 0; i < n * T; i++) {
         std::vector<float> v(gate.begin() + size_t(i) * FP, gate.begin() + size_t(i + 1) * FP); K.silu_mul(v.data(), &up[size_t(i) * FP], FP);
         record("activation", v.data(), F, FC, got(pr) + one * i); same("activation, floats", got(pf + uint32_t(i * F)), v.data(), F);

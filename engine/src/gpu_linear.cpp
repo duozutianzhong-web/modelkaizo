@@ -57,10 +57,10 @@ void LinearLayers::mix(const Mix& m, uint32_t y, uint32_t take, int n, uint32_t 
     product(m.up, input(m.up, at_.lo, rd, at_.low), n, at_.gates, W); g_.then();
     float_.gate_mean(at_.xn, at_.gates, S, D, n, to, ready, nc);
 }
-void LinearLayers::add(State& st, int layer, int64_t P, int n, uint32_t y) {
+void LinearLayers::add(State& st, int layer, int64_t P, int n, uint32_t y, uint32_t ready, int nc) {
     if (n < 1 || n > most_) throw GpuError("too much at once");
     const Layer& L = layers_[layer]; mix(L.attn, y, at_.inject, n, at_.cur, at_.inject_attn, Gpu::floats(L.qkvz.fmt) ? kNone : at_.in, L.qkvz.nc); g_.then();
-    net(st, layer, P, n, at_.cur, at_.in, at_.y); g_.then(); mix(L.ffn, at_.y, at_.inject_attn, n, at_.mid, at_.inject);
+    net(st, layer, P, n, at_.cur, at_.in, at_.y); g_.then(); mix(L.ffn, at_.y, at_.inject_attn, n, at_.mid, at_.inject, ready, nc);
 }
 void LinearLayers::net(State& st, int layer, int64_t P, int n, uint32_t x, uint32_t ready, uint32_t to) {
     if (n < 1 || n > most_) throw GpuError("too much at once");
