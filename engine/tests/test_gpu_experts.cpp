@@ -88,16 +88,18 @@ public:
 Ids range(uint32_t a, uint32_t e) { Ids r; for (; a < e; a++) r.push_back(a); return r; }
 
 // Few places, and between the passes the processor uses experts too.
-void random_passes(const std::string& path, float compact, uint64_t card, ThreadPool* pool) {
-    std::string why; auto g = Gpu::open(0, 0, why); Test t(*g, path, 5, compact, 14 << 20, card, pool); std::mt19937 r(5); int lists = 0; const int n = 150, E = t.ws.experts();
+void random_passes(const std::string& path, float compact, uint64_t card, ThreadPool* pool, bool plain = false) {
+    std::string why; auto g = Gpu::open(0, 0, why, plain); Test t(*g, path, 5, compact, 14 << 20, card, pool); std::mt19937 r(5); int lists = 0; const int n = 150, E = t.ws.experts();
     for (int i = 0; i < n; i++) {
         std::vector<Ids> ids(5); const int tokens = i % 25 == 7 ? 16 : 1 + r() % 8;
         for (int l : {0, 1, 2, 4}) for (int k = 0; k < tokens * 8; k++) ids[l].push_back(i % 25 == 7 ? (k + i) % E : r() % 4 ? (r() % 40 + i / 30 * 20) % E : r() % E);
+        if (i % 20 == 11) t.ws.set_aside(2 << 20); if (i % 20 == 14) t.ws.take_back();
         if (i % 3 == 1) ids[4].clear(); lists += t.pass(ids, tokens, i % 2); if (i % 30 == 0) t.compare();
         if (r() % 3 == 0) { const int l = int(r() % 3); int some[8]; for (int k = 0; k < 8; k++) some[k] = int((r() % (E / 8)) * 8 + k); for (int x : some) for (double& u : t.uses[(l == 1 ? 4 : l) * 256 + x]) u++; t.ws.acquire(l == 1 ? 4 : l, some, 8); t.ws.send(); for (int x : some) t.ws.wait(l == 1 ? 4 : l, x); t.ws.release(l == 1 ? 4 : l, some, 8); }
     }
     t.compare(); expect(t.c->stats.ram && t.c->stats.disk && t.c->stats.dropped, "from RAM and from the file");
-    std::printf("%d passes, places %d %d %d: %.1f lists each, %llu experts from RAM, %llu from the file, %llu dropped\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.dropped);
+    expect(plain == (t.c->stats.copied == t.c->stats.ram + t.c->stats.disk), "the card fetches out of the cache itself, if it can");
+    std::printf("%d passes, places %d %d %d: %.1f lists each, %llu experts from RAM, %llu from the file, %llu copied, %llu dropped\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.copied, (unsigned long long)t.c->stats.dropped);
 }
 
 void rules(const std::string& path, ThreadPool* pool) {
@@ -157,7 +159,7 @@ int main() {
     ThreadPool pool(4); const std::string small = utf8(dir / "small.mkp"), large = utf8(dir / "large.mkp");
     try {
         make(small, 160, {{Fmt::K6, 32, 256}, {Fmt::K5, 48, 256}, {Fmt::K6, 32, 256}, {Fmt::K6, 0, 0}, {Fmt::D3, 16, 256}}, ~uint64_t(0)); const uint64_t least = 128 * (24576 + 28672 + 8192);
-        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); rules(small, &pool);
+        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); random_passes(small, 0, least, &pool, true); rules(small, &pool);
         make(large, 240, {{Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K5, 128, 1024}, {Fmt::B8, 16, 1024}}, 4096); arenas(large); fs::remove(large);
         measure(small, "small ones", &pool); make(large, 48, {{Fmt::K6, 512, 2048}}, 0); measure(large, "one thread", nullptr); measure(large, "4 threads", &pool);
     } catch (const std::exception& e) { std::printf("%s\n", e.what()); bad++; }

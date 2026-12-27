@@ -16,8 +16,10 @@ public:
     static constexpr uint32_t kTable = GpuRun::kReport, kEach = 256;
     struct Shelf { Gpu::Block at; uint32_t first, end; };  // the places [first, end) lie there, one behind the other, each with an expert as it is in the file
     // For the experts of the first `layers` layers, with at most `bytes` of the card's memory. Throws GpuError if a pass of 16 tokens with 8 experts
-    // each would not fit in every layer. pool: helps to copy what comes from RAM.
+    // each would not fit in every layer. pool: helps to copy what comes from RAM, if the card cannot fetch it there.
     CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool = nullptr);
+    ~CardExperts();
+    CardExperts(const CardExperts&) = delete;
     uint32_t end() const { return kTable + uint32_t(layers_) * kEach; }  // the first word behind the table; Gpu::work() must give more than that
     const std::vector<Shelf>& shelves(int layer) const { return sizes_[size_of_[layer]].shelves; }  // where experts of this layer can lie, one for each arena
     int places(int layer) const { return sizes_[size_of_[layer]].places; }
@@ -35,12 +37,13 @@ public:
     void used(int layer, const uint32_t* picks, int n);  // after a pass: the experts of its tokens
     void used();  // or, before anything else is read from the card, for all layers what look() has seen: each expert counts once
     void done();  // the pass is over, also if it was broken off: nothing is needed any more
-    struct Stats { uint64_t ram = 0, disk = 0, dropped = 0; } stats;  // experts
+    struct Stats { uint64_t ram = 0, disk = 0, dropped = 0, copied = 0; } stats;  // experts; copied: those that did not go straight from the cache in RAM
 
 private:
     static constexpr uint32_t kBits = kEach / 32;
     struct Size { uint64_t bytes; int users = 0, places = 0; uint32_t from = 0; std::vector<Shelf> shelves = {}; };  // a pool; from: its place 0 in lies_
-    struct Sent { Gpu::Block to; size_t from, bytes; };
+    struct Sent { Gpu::Block to; size_t from, bytes; const uint8_t* ram; int key; };  // ram: where the card fetches it itself, or null: in the stage
+    void landed();  // the list that brought them has run
     static constexpr uint64_t kStage = uint64_t(64) << 20;  // RAM for the way there, unless 128 experts take less; Model::open_weights() counts it
     uint32_t bits_at(int layer) const { return kTable - uint32_t(layers_ - layer) * kBits; }  // the end of the report, where others can write only if they stop the list: look() says there what a layer needs
     std::vector<int> needs(const uint32_t* report, int layer) const;
@@ -55,7 +58,8 @@ private:
     std::vector<uint32_t> table_; std::vector<char> changed_; int works_ = -1;  // changed_: layers whose part of the table is still to be sent
     std::vector<int> lies_; std::vector<char> needed_;  // by place, one pool after the other: the expert or -1, and whether the running pass needs it: 1 in an earlier layer, 2 in this one
     uint8_t* stage_ = nullptr; size_t stage_at_ = 0, stage_bytes_ = 0; Buffer detour_;  // detour_: if the system cannot read into the memory of the driver
-    std::vector<Sent> sent_;    // lie in the stage, for the next list
+    std::vector<Sent> sent_;    // for the next list
+    std::vector<int> flying_;   // what the card fetches from the cache: it stays there until then
 };
 
 }  // namespace mk
