@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include <algorithm>
+#include <regex>
 #include <cctype>
 #include <cstring>
 #include <functional>
@@ -266,6 +267,17 @@ bool wants_search(const std::string& question) {
 bool heads_story(const std::string& line) {
     const bool heading = line.starts_with("#") || line.starts_with("【") || (line.starts_with("**") && line.ends_with("**")); const auto has = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* w) { return line.find(w) != line.npos; }); };
     return heading && has({"場面", "物語", "本編", "本文", "シーン", "ストーリー", "小説", "Scene", "scene", "Story", "story"}) && !has({"設定", "まとめ", "人物", "キャラ", "Character", "character", "Setting", "setting"});
+}
+std::vector<std::string> wishes_in(const std::string& s) {
+    if (s.size() <= 1200) return {s};
+    std::vector<std::string> r; const auto lines = [&](size_t a, size_t e) { for (size_t n; a < e; a = n + 1) { n = std::min(s.find('\n', a), e); if (n > a) r.push_back(s.substr(a, n - a)); } };
+    size_t a = 300, b = s.size() - 600; while (a && (s[a] & 0xC0) == 0x80) a--; while (b < s.size() && (s[b] & 0xC0) == 0x80) b++; lines(0, a); lines(b, s.size()); return r;
+}
+bool tale(const std::string& s) {
+    // 話 behind kana stands for itself: 短い話, 灯台守の話, but not 電話 or 会話.
+    static const std::regex asks("((短編|掌編|昔話|童話|怪談|寓話)(?!映画|集)|\xE3[\x81-\x83][\x80-\xBF]話を)(?:(?!。)[^\n]){0,60}(書い|書こ|書け|作っ|作ろ|作れ|考えて)");
+    static const std::regex real("(この|その|あの|上の|前の|次の|今の)話|ノート|メモ|日記|議事録|会議|打ち合わせ|電話|昨日|今日|今朝|さっき|先ほど|先週|先月|先日|さんの話|(私|僕|俺|自分|うち)の|残し|まとめ|要約");
+    const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [&](auto& q) { return std::regex_search(q, asks) && !std::regex_search(q, real); });
 }
 bool gathers(const std::string& s) { for (const char* w : {"まとめ", "設定", "整理", "一覧", "プロフィール", "profile", "summar", "Summar"}) if (s.find(w) != s.npos) return true; return false; }
 bool asks_for_text(const std::string& s) {

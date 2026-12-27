@@ -68,6 +68,7 @@ public:
     std::shared_ptr<Answer> ask(const Secret& who, const Json& request);
     std::shared_ptr<Answer> live(const Secret& who, const std::string& id) const;  // what is being written or waits in this conversation, if anything
     void hurry(const Secret& who, const std::string& id);  // enough thought: the reply is to begin
+    void leave_off();  // for good: ends the answer that is being written and withdraws the others; what is asked after that is refused
     void stop(const Secret& who, const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written for him.
     void work();                       // answers what is asked, until end() is called
     void end() { std::lock_guard<std::mutex> l(queue_); end_ = look_stop_ = true; if (!reading_early_.empty()) stop_ = m_.halt = true; more_.notify_all(); }  // work() returns when nothing waits any more
@@ -113,6 +114,7 @@ public:
 private:
     using Emit = std::function<void(const Json&)>;
     struct Room { std::string dir; Vault vault; };  // where a conversation lies, and what opens it
+    std::atomic<bool> left_{false}; void no_model() const;  // throws if nothing can be asked: there is none, or the program is about to start again
     std::string home(const Owner& who) const { return dir_ + "/" + who.id; }
     Room room(const Owner& who, const std::string& id) const;
     Room lobby(const Owner& who) const { return {home(who), Vault(who.secret, "")}; }  // what is his but in no conversation: rules, and files no question has taken along yet

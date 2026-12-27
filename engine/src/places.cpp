@@ -76,7 +76,7 @@ fs::path of_user() {
 #endif
     return p.is_absolute() ? p / "modelkaizo" : fs::path();
 }
-bool has_settings(const fs::path& d) { const std::string s = text_of(d / "settings.txt"); return s.starts_with("model=") || s.find("\nmodel=") != std::string::npos; }  // ours, and not those of something else
+bool has_settings(const fs::path& d) { const std::string s = "\n" + text_of(d / "settings.txt"); return s.find("\nmodel=") != std::string::npos || s.find("\nmodel-none=1") != std::string::npos; }  // ours, and not those of something else; the second: it is there without a model
 std::string unfit(const fs::path& d) {
     if (!writable(utf8(d))) return "プログラムのフォルダに書き込めないため";
     for (const char* k : {"OneDrive", "OneDriveConsumer", "OneDriveCommercial"}) if (const auto o = said(k); !o.empty() && within(d, o)) return "プログラムのフォルダはOneDriveがコピーするため";

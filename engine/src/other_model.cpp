@@ -10,6 +10,7 @@
 
 #include "bench_pc.h"
 #include "hub.h"
+#include "models_here.h"
 #include "pack.h"
 #include "places.h"
 #include "platform.h"
@@ -34,20 +35,20 @@ std::string get(const std::map<std::string, std::string>& o, const char* k) { co
 bool there(const std::string& path) { std::error_code ec; return fs::exists(fs_path(path), ec); }
 std::string in_settings(const std::string& m) { return places::inside(m) ? utf8(fs_path(m).lexically_relative(fs_path(places::data().folder))) : m; }  // see remember()
 
-// A model, and the table beside it unless another one here reads it, too. Only of these two: nothing else in the folder is ours.
+// A model, and the table beside it unless another one here reads it, too. Only of these two, and only what we have put there.
 void drop(const std::string& folder, const std::string& name) {
-    const int i = which(name); if (i < 0) return;
+    const int i = which(name); if (i < 0 || !models_here::ours(file(folder, name))) return;
     const auto table = [](const std::string& m) { try { File f; f.open(m); return read_pack_dir(f).ngram_file; } catch (const std::exception&) { return std::string(); } };
     const std::string mine = file(folder, name); std::error_code ec; bool used = false;
     for (auto& e : fs::directory_iterator(fs_path(folder), ec)) if (e.path().extension() == ".mkp" && e.path() != fs_path(mine)) used |= table(utf8(e.path())) != "" && std::any_of(source(i).files.begin(), source(i).files.end(), [&](auto& f) { return in_folder("", f) == table(utf8(e.path())); });
     if (!used) for (auto& f : source(i).files) fs::remove(fs_path(in_folder(folder, f)), ec);
-    if (there(mine)) fs::remove(fs_path(mine));  // last: as long as it is there this can be done again
+    if (there(mine)) fs::remove(fs_path(mine)), models_here::gone(mine);  // last: as long as it is there this can be done again
 }
 void finish() {  // with the lock held, or before anybody else is there
     try { const std::string name = get(places::settings(), "model-drop"); if (name.empty()) return; if (name != source(s.now).name()) drop(s.folder, name); s.looked = 0; places::change_settings({{"model-drop", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // the next start tries again
 }
 void run() {
-    const Source& to = source(!s.now); std::string why;
+    const Source& to = source(!s.now);
     const auto stopped = [] { std::lock_guard<std::mutex> l(s.m); return s.stop; };
     try {
         if (const std::string at = file(s.folder, to.name()); get(places::settings(), "model-doubt") == to.name()) {
@@ -64,7 +65,7 @@ void run() {
         }, kPiece); here = true; } catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }  // it goes on once there is a connection again, if that takes the night
         std::lock_guard<std::mutex> l(s.m); places::change_settings({{"model-load", ""}, {"model-next", to.name()}}); s.step = update::again(std::string(called(!s.now)) + "のモデルに替えて、始め直します。") ? "waiting" : "later";
     } catch (const std::exception& e) {  // only what the end of the program interrupts goes on by itself: a fault would load all of it at every start
-        std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : e.what(); try { places::change_settings({{"model-load", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); }
+        std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-load", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); }
     }
     { std::lock_guard<std::mutex> l(s.m); s.looked = 0; } places::arriving--;
 }
@@ -76,7 +77,7 @@ std::string obstacle(const Source& to) {
 }
 void expect(const Source& to) {  // its files, as ours
     if (there(file(s.folder, to.name()))) return;
-    std::vector<std::string> fresh; for (auto& f : to.files) if (const std::string n = in_folder("", f); !there(in_folder(s.folder, f))) fresh.push_back(n); places::loading(s.folder, to.name() + ".mkp", fresh);
+    models_here::loading(to, s.folder); std::vector<std::string> fresh; for (auto& f : to.files) if (const std::string n = in_folder("", f); !there(in_folder(s.folder, f))) fresh.push_back(n); places::loading(s.folder, to.name() + ".mkp", fresh);
 }
 void begin() { s.step = "loading"; s.done = s.left = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }
 }  // namespace
@@ -121,6 +122,7 @@ std::optional<Json> state() {
     if (!s.now && s.reads > 0) { Json pace = Json::array(); for (auto& t : kToken) pace.a.push_back(Json(1 / (t.read / s.reads + t.work))); j.set("reads", s.reads); j.set("pace", pace); }
     if (!s.why.empty()) j.set("why", s.why);
     if (!s.old.empty()) j.set("old", true);
+    if (!models_here::ours(file(s.folder, s.old.empty() ? source(s.now).name() : s.old))) j.set("stays", true);
     return j;
 }
 void measure() {
@@ -131,7 +133,7 @@ void measure() {
 void change(const Json& wish) {
     const Json* load = wish.find("load"); std::lock_guard<std::mutex> l(s.m);
     if (const Json* d = wish.find("drop"); d && d->b && s.now >= 0 && s.step == "offered") {
-        const Source& no = source(!s.now); std::error_code ec; places::change_settings({{"model-old", ""}, {"model-asked", ""}, {"model-self", "0"}, {"model-drop", no.name()}}); s.old.clear(); s.why.clear(); s.looked = 0;
+        const Source& no = source(!s.now); std::error_code ec; if (const std::string at = file(s.folder, no.name()); there(at) && !models_here::ours(at)) throw std::runtime_error("このファイルはmodelkaizoのフォルダの外にあるので、消しません。"); places::change_settings({{"model-old", ""}, {"model-asked", ""}, {"model-self", "0"}, {"model-drop", no.name()}}); s.old.clear(); s.why.clear(); s.looked = 0;
         std::vector<fs::path> begun; for (auto& e : fs::directory_iterator(fs_path(s.folder), ec)) if (const std::string n = utf8(e.path().filename()), m = no.name() + ".mkp."; n.starts_with(m + "part") || n.starts_with(m + "piece-")) begun.push_back(e.path());
         for (auto& p : begun) fs::remove(p, ec);
         for (auto& f : no.files) fs::remove(fs_path(in_folder(s.folder, f) + ".part"), ec);

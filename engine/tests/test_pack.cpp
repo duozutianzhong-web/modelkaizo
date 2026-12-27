@@ -95,6 +95,18 @@ int main() {
         broken("reference", "Git LFS", "version https://git-lfs.github.com/spec/v1\noid sha256:0\n"); broken("web page", "web page", "<!DOCTYPE html>"); broken("model", "converted already", whole); check("the model stays", bytes_of(to) == last);
     }
 
+    {   // What comes in 16 bits, kept in 8: no number is off by more than half a step, of which the largest of 32 has 127.
+        GTensor t; t.name = "blk.0.attn_q.weight"; t.ne = {300, 20}; t.type = G_BF16; std::mt19937 r(9); std::vector<uint16_t> raw(300 * 20); for (auto& x : raw) x = uint16_t((r() & 1) << 15 | (110 + r() % 12) << 7 | (r() & 127));
+        PackMat m{}; m.fmt = Fmt::B8; m.nc = 512; m.pad = 212; m.rows = 20; m.nr = 32; m.bytes = qmat_bytes(m.fmt, 20, 512); std::vector<uint8_t> b(m.bytes); pack_rows({&t, 0, 20, m, 0}, reinterpret_cast<const uint8_t*>(raw.data()), 20, b.data());
+        const auto L = group_layout(Fmt::B8, 512); double worst = 0; bool none = true;
+        for (int row = 0; row < 20; row++) for (int c = 0; c < 512; c++) {
+            const uint8_t* g = &b[row / kRows * L.stride]; uint16_t h; std::memcpy(&h, g + L.scales + (c / 32 * kRows + row % kRows) * 2, 2); const float d = half_to_float(h), x = d * int8_t(g[L.codes + size_t(c / 4) * 64 + row % kRows * 4 + c % 4]);
+            float was = 0; if (c < 300) { const uint32_t u = uint32_t(raw[row * 300 + c]) << 16; std::memcpy(&was, &u, 4); } else none &= x == 0;
+            worst = std::max(worst, std::fabs(double(x) - was) / d);
+        }
+        check("16 bits kept in 8: " + std::to_string(worst), worst < 0.57 && none);
+    }
+
     {   // A model in our own layouts, fixed matrices and experts, each with a table of its own.
         std::mt19937 r(5); PackDir d; d.texts["architecture"] = "qwen3"; d.ints["layers"] = {1}; d.ints["expert_count"] = {4}; std::string file(4096, '\0');
         auto put_in = [&](uint64_t n) { const uint64_t at = align_up(file.size(), kPage); file.resize(at + n); for (uint64_t i = at; i < file.size(); i++) file[i] = char(r()); return at; };

@@ -65,6 +65,7 @@ public:
     int guests() const { int n = 0; for (auto& p : pools_) n += (int)p.guests.size(); return n; }
     const uint8_t* slot_memory(int slot) const { return slots_[slot].p; }
     void tick();  // once per token: ages the usage statistics
+    double worth(int layer, int id, int now) const { return worth(key(layer, id)) * near(layer, now); }  // how much an expert deserves its place, here or on the card, when layer `now` needs one
     void new_subject();  // what was used so far says little about what comes now
 
     // Fetches rows of the embedding / n-gram tables, dequantised.
@@ -116,6 +117,7 @@ private:
     bool as_stored(const PackExperts& e) const { for (auto& p : e.part) if (held(p.fmt) != p.fmt) return false; return true; }
     void expand(Slot& s);
     double worth(int key) const;
+    double near(int of, int layer) const;  // the layers that were just computed have the longest time until they are needed again
     double value(const Slot& s, double near) const;  // of what lies there
 
     File buffered_, direct_, ngram_;

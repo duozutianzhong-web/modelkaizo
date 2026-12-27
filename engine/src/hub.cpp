@@ -29,7 +29,7 @@ Source kQwen4 = {"SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", "f0341d188c5a9b7b118
     {"mmproj-BF16.gguf", 902822144, "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"}};
 Source kQwen8 = {kQwen4.repo, kQwen4.commit, kQwen4.licence, {
     {"UD-Q8_K_XL/Qwen4-35B-A3B-abliterated-UD-Q8_K_XL-00001-of-00002.gguf", 40530169952, "547cc05a95fef0ba62db3e4fb516025509f27e09ee9f6f86fd031a3841ecd967"},
-    {"UD-Q8_K_XL/Qwen4-35B-A3B-abliterated-UD-Q8_K_XL-00002-of-00002.gguf", 21760487616, "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"}}, 40497812091, 1, "", "", kQwen4.eyes};
+    {"UD-Q8_K_XL/Qwen4-35B-A3B-abliterated-UD-Q8_K_XL-00002-of-00002.gguf", 21760487616, "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"}}, 38186627683, 1, "", "", kQwen4.eyes};
 
 double kWaits = 1;
 namespace {

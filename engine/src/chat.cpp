@@ -91,7 +91,7 @@ static bool greets(const std::string& s) {
 static bool makes_up(std::string s) {
     for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     for (const char* w : {"物語", "小説", "ストーリー", "創作", "脚本", "台本", "シナリオ", "セリフ", "台詞", "歌詞", "短歌", "俳句", "詩を", "お話を", "なりきって", "二次創作", "story", "novel", "poem", "lyrics", "fiction", "screenplay", "role-play", "roleplay"}) if (s.find(w) != std::string::npos) return true;
-    return false;
+    return tale(s);
 }
 // Told with every question that asks for the text of a story. Otherwise the rules for answers out of pages make it begin with lists of facts.
 static const char* const kStory[] = {"This reply is the text of a story and nothing else; the rule to put numbers of sources does not hold for it. Begin with its first sentence. No introduction, no list of facts or settings used, no comments, no afterword, no \"The End\", no suggestions and no questions to the user. What was found about the work stands above your own invention: who is whose enemy, who pays and helps whom, who knows whom, sums, ages and dates. Only the user stands above that: where the user wants it otherwise, write it so, without explaining. If the user is in it as \"I\", tell it as that \"I\". Think briefly: one line for everybody in it, how they speak of themselves, on which side they stand, what they hide from whom; see that sums and days add up, make no draft, and begin to write. Keep to that list, and let nobody tell the enemy what they hide. Do not state as a fact of the work what was not found.",
@@ -273,7 +273,9 @@ static std::string beginning_of(std::string s, size_t most) {
     size_t n = std::min(s.size(), most); while (n && n < s.size() && (s[n] & 0xC0) == 0x80) n--;
     s.resize(n); for (char& c : s) if ((unsigned char)c < 32) c = ' '; return s;
 }
+void ChatEngine::no_model() const { if (!m_.vocab) throw std::runtime_error("モデルがありません。「設定」からダウンロードしてください。"); if (left_) throw std::runtime_error("始め直すところです。少し待ってからもう一度お試しください。"); }
 Json ChatEngine::add_file(const Secret& who, const Json& q) {
+    no_model();
     const Room r = lobby(who); const std::string dir = r.dir + "/.files"; fs::create_directories(fs_path(dir)); places::clean_waiting(dir); return take_file(r, q);
 }
 Json ChatEngine::take_file(const Room& r, const Json& q) const {
@@ -327,6 +329,7 @@ void ChatEngine::look_ahead(std::unique_lock<std::mutex>& l) {
     if (deleted_) { const std::string p = open_.dir; deleted_ = false; close(); if (!p.empty() && missing(p + "/chat.json")) discard(p); }
 }
 Json ChatEngine::read_early(const Secret& secret, const Json& q) {
+    no_model();
     const Owner who(secret); const Room front = lobby(who); const std::string dir = room(who, q.str("chat")).dir;
     std::lock_guard<std::mutex> l(queue_); const auto done = [](double x) { return Json::object({{"done", x}}); }; if (exists(dir + "/chat.json")) return done(1);
     Json files = Json::array(); if (const Json* f = q.find("files")) for (const Json& x : f->a) files.a.push_back(file_head(file_path(front, x.s), front.vault)); if (files.a.empty()) return done(1);
@@ -427,7 +430,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Secret& secret, const Json& q) {
     const Owner who(secret); const Room front = lobby(who);
     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
     const Json* with = q.find("files"); const bool more = flag("more"), again = flag("again") || more, asks = !more && (!text.empty() || (with && !with->a.empty())); if (!asks && !again) throw std::runtime_error("質問がありません");
-    std::unique_lock<std::mutex> l(queue_); stored_.wait(l, [&] { return !now_ || !now_->gone || !is(*now_, who, id); });  // the folder of a deleted conversation is cleared first: the new one of this name comes into the same
+    std::unique_lock<std::mutex> l(queue_); no_model(); stored_.wait(l, [&] { return !now_ || !now_->gone || !is(*now_, who, id); });  // the folder of a deleted conversation is cleared first: the new one of this name comes into the same
     Json files = Json::array(); std::vector<std::string> arrived; double tokens = 0; int pictures = 0;  // arrived: those that do not belong to the conversation yet
     if (with) for (const Json& x : with->a) {
         const std::string& f = x.s; if (std::any_of(files.a.begin(), files.a.end(), [&](auto& y) { return y.str("id") == f; })) continue;
@@ -472,6 +475,10 @@ std::shared_ptr<Answer> ChatEngine::ask(const Secret& secret, const Json& q) {
     line_up(); more_.notify_one(); return a;
 }
 static void over(Answer& a, const Json& last) { a.end(last); wipe(a.owner.secret.b, sizeof a.owner.secret.b); }  // not while it is being answered
+void ChatEngine::leave_off() {
+    std::vector<std::pair<Secret, std::string>> all; { std::lock_guard<std::mutex> l(queue_); left_ = true; early_.who.reset(); for (auto& a : waiting_) all.push_back({a->owner.secret, a->id}); if (now_) stop_ = true; if (!reading_early_.empty()) stop_ = m_.halt = true; }
+    for (auto& [who, id] : all) try { stop(who, id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+}
 void ChatEngine::stop(const Secret& secret, const std::string& id) {
     const Owner who(secret); std::lock_guard<std::mutex> l(queue_);
     if (now_ && now_->owner.id == who.id && (id.empty() || now_->id == id)) { stop_ = true; return; }
@@ -874,6 +881,7 @@ void ChatEngine::learn_need(int may) {
     if ((may & NOTES) && !own_->known()) own_->learn(dir_ + "/.need-own.json");
 }
 void ChatEngine::prepare() {
+    if (!m_.vocab) return doing_.now(Activity::IDLE);
     doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); learn_need(notes && notes->on() ? WEB | NOTES : WEB); if (const auto k = beginning(0, ""); !k.empty()) begin(k, {dir_, Vault()}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     doing_.now(Activity::IDLE);
 }
@@ -1374,13 +1382,15 @@ Json ChatEngine::answer(Answer& a) {
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     bool invents = makes_up(text); int asked_before = 1; for (size_t i = msgs.a.size(); i-- > 0 && asked_before < 3;) if (msgs.a[i].str("role") == "user") { asked_before++; invents = invents || makes_up(msgs.a[i].str("text")); }  // also in "go on" after a story
     const bool story = invents && asks_for_text(text);
+    std::vector<std::string> his_words; for (const Json& m : msgs.a) if (m.str("role") == "user") his_words.push_back(m.str("text"));
+    const bool notes_first = (may & NOTES) && !Notes::in_story(his_words, text); const int given = notes_first ? may : may & ~NOTES;  // for a story the model is not told of the notes: else it looks for the story in them, and says that it is not there
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
     if (!goes_on) {
         const bool fresh = early || (pending_.empty() && !st_->len()), first = msgs.a.empty(); ChatWriter w(m_.tok, fmt_.cut); w.tokens = pending_; std::string told; std::vector<Function> known;
-        const int off = able_ & ~may; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & NOTES ? "The user's notes are switched off now. " : "") + (!may ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
-        if (tools && (may & ~able_)) { known = functions(may); told = opening(date, may); } else if (may && told_ != day) told += (told.empty() ? "" : "\n\n") + today(date);
-        able_ = may; told_ = may ? day : 0;
+        const int off = able_ & ~given; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & ~may & NOTES ? "The user's notes are switched off now. " : off & NOTES ? "Nothing of this story stands in the user's notes; do not mention them. " : "") + (!given ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
+        if (tools && (given & ~able_)) { known = functions(given); told = opening(date, given); } else if (given && told_ != day) told += (told.empty() ? "" : "\n\n") + today(date);
+        able_ = given; told_ = given ? day : 0;
         const int which = rules.empty() ? 0 : 1 + int(std::hash<std::string>()(rules) % 2000000000);
         const int64_t so_far = early ? 0 : st_->len() + (int64_t)pending_.size(); if (which != rules_ || (which && so_far - rules_at_ > st_->capacity / 2)) {  // the latter: it may have been forgotten by now
             told += rules.empty() ? in_japanese(text) ? "\n\n前に伝えた「いつも守ってほしいこと」は取り消された。" : "\n\nWhat you were told to keep to in every reply no longer applies." : in_force(rules);
@@ -1459,8 +1469,7 @@ Json ChatEngine::answer(Answer& a) {
         return !tools ? ChatFormat::Pieces{{false, kAskNotes[in_japanese(text)] + (own ? " " + goal : "")}} : own ? fmt_.call("search_notes", n, {{"goal", goal}, {"queries", q.empty() ? goal : q}}) : fmt_.call("search_notes", n, "goal", "");
     };
     // While the notes may be read, they come first for a question that may be about the user's own life.
-    std::vector<std::string> his_words; for (const Json& m : msgs.a) if (m.str("role") == "user") his_words.push_back(m.str("text"));
-    const bool notes_first = (may & NOTES) && !Notes::in_story(his_words, text); const Notes::Pace pace = search ? Notes::SOON : Notes::PATIENT; Notes::Where where = notes_first ? notes->where(text, "", false, pace) : Notes::ANYWHERE; bool own_life = false, general = false;
+    const Notes::Pace pace = search ? Notes::SOON : Notes::PATIENT; Notes::Where where = notes_first ? notes->where(text, "", false, pace) : Notes::ANYWHERE; bool own_life = false, general = false;
     // 0: the question does not call for the notes. 1: it does, 2: and says itself what to look for. web: it seems to need facts from the web.
     auto calls_for_notes = [&](bool web) {
         if (!Notes::asks_web(text) && !notes->files_named(text).empty()) return 2;
@@ -1500,7 +1509,7 @@ Json ChatEngine::answer(Answer& a) {
                 else if (own_->able()) general = true, where = notes->where(text, "", true, pace);
             }
             const bool orders = can && notes_first && tools && VaultTools::orders(text);  // then the model chooses the function
-            needs_web = can && search && (page || wants_search(text) || (!orders && judge(*need_))); asked_notes = can && notes_first && !orders ? calls_for_notes(needs_web) : 0;
+            needs_web = can && search && (page || (!his_tasks && (wants_search(text) || (!orders && judge(*need_))))); asked_notes = can && notes_first && !orders ? std::max(calls_for_notes(needs_web), int(his_tasks)) : 0;
             if (can && notes_first && !orders && !asked_notes && !page && !story && note_matters(text)) asked_notes = 2;
             if (asked_notes == 2 && needs_web && !notes_say(own_call())) asked_notes = 0;
             if (can && notes_first && !orders && !page && !story && Notes::about_eating(text)) if (const std::string s = must_not_eat(text); !s.empty() && results_of(msgs, Json::array()).find(s) == std::string::npos) himself += (himself.empty() ? "" : "\n\n") + s;  // with what the web says of the dish, not instead of it
@@ -1687,7 +1696,9 @@ Json ChatEngine::answer(Answer& a) {
 Json ChatEngine::status() const { std::lock_guard<std::mutex> l(queue_); return Json::object({{"busy", preparing_ || now_ || !waiting_.empty()}}); }
 Json ChatEngine::status(const Secret& secret) const {
     const Owner who(secret); std::lock_guard<std::mutex> l(queue_); Json waiting = Json::array(); for (auto& a : waiting_) if (a->owner.id == who.id) waiting.a.push_back(a->id);
-    return Json::object({{"version", update::version()}, {"busy", preparing_ || now_ || !waiting_.empty()}, {"preparing", preparing_}, {"answering", now_ && now_->owner.id == who.id && !now_->gone ? now_->id : ""}, {"waiting", waiting}, {"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"search", web_.on()}, {"images", eyes_ != nullptr}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
+    Json j = Json::object({{"version", update::version()}, {"busy", preparing_ || now_ || !waiting_.empty()}, {"preparing", preparing_}, {"answering", now_ && now_->owner.id == who.id && !now_->gone ? now_->id : ""}, {"waiting", waiting}, {"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"search", web_.on()}, {"images", eyes_ != nullptr}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
+    if (!m_.vocab) j.set("none", true);
+    return j;
 }
 
 // --- From before conversations were encrypted

@@ -111,6 +111,8 @@ int main() {
     for (const char* q : {"炭治郎 一人称 口調", "善逸 話し方", "Tanjiro speech style"}) check(std::to_string(speaks(q)), "1", std::string("how somebody speaks: ") + q);
     for (const char* q : {"炭治郎 性格 設定", "Tanjiro age"}) check(std::to_string(speaks(q)), "0", std::string("something else: ") + q);
     for (const char* q : {"続きを書いて", "続き。敵が来る。", "物語を書け", "設定を調べて、物語を書いて", "Write a story", "Go on."}) check(std::to_string(asks_for_text(q)), "1", std::string("asks for the text: ") + q);
+    for (const char* q : {"海辺の灯台守の短い話を書いて。", "雨の日に傘を貸す少女の話を短く書いて。", "俺が竜を拾う短編を書いて。", "雪の村に届いた荷物の話を書いて。", "怖い話を作って", "子どもが寝る前に読む話を考えて", "狐と狸の話を、優しい文体で書いてください", "海賊の掌編を一つ書いてほしい", "桃太郎みたいな昔話を作って", "猫の童話を書いて"}) check(std::to_string(tale(q)), "1", std::string("a tale: ") + q);
+    for (const char* q : {"昨日の会議の話を書いて", "電話を書いて残して", "さっきの電話の話を書いておいて", "母との会話を書いて", "今日の話を日記に書いて", "この話を英語で書いて", "上の話をまとめて書いて", "私の仕事の話を書いて残して", "短編映画のおすすめは？", "昔話で有名な桃太郎の発祥地は？", "祖母の世話を考えてくれる施設は？", "田中さんの話を議事録に書いて", "先週の打ち合わせの話を書いて", "話を戻して、見積もりを書いて", "手話を考えた人は誰？", "その話を短く書いて"}) check(std::to_string(tale(q)), "0", std::string("no tale: ") + q);
     for (const char* q : {"その小説の作者は？", "去年書いた小説は？", "明日の予定は？", "調べて、設定をまとめてから物語を書いて", "Who is the author?"}) check(std::to_string(asks_for_text(q)), "0", std::string("asks for something else: ") + q);
     for (const char* q : {"続きを書いて", "炭治郎が出てくる物語を書いて", "Write a story"}) check(std::to_string(gathers(q)), "0", std::string("only the story: ") + q);
 
