@@ -37,7 +37,7 @@ Instance begin_vulkan(std::shared_ptr<void>& library, Functions& f, std::string&
     auto fetch = [&](Instance i, auto& to, const char* name) { to = reinterpret_cast<std::decay_t<decltype(to)>>(get(i, name)); return to != nullptr; };
     if (!fetch(nullptr, f.CreateInstance, "vkCreateInstance")) { why = "the Vulkan driver is incomplete"; return nullptr; }
     Application app{.name = "modelkaizo", .version = 1, .engine = "modelkaizo", .engine_version = 1, .api = kApi}; InstanceCreate c{.app = &app}; Instance i = nullptr;
-    if (const int r = f.CreateInstance(&c, nullptr, &i); r != SUCCESS || !i) { why = "Vulkan does not start (" + std::to_string(r) + ")"; return nullptr; }
+    if (const int r = f.CreateInstance(&c, nullptr, &i); r != SUCCESS || !i) { why = r == -9 ? "no graphics card has a Vulkan driver" : "Vulkan does not start (" + std::to_string(r) + ")"; return nullptr; }
     bool all = true;
 #define MK_X(name, result, args) all = fetch(i, f.name, "vk" #name) && all;
     MK_VK_INSTANCE(MK_X)
@@ -167,15 +167,15 @@ Handle Gpu::program(int shader, const uint32_t* v, uint32_t n) {
     ComputeCreate c{.stage = {.shader = shaders_[shader], .constants = &cs}, .layout = layout_}; check(f_.CreateComputePipelines(device_, 0, 1, &c, nullptr, &h), "program"); programs_.push_back({shader, {v, v + n}, h}); return h;
 }
 
-Gpu::Arena& Gpu::space(uint64_t least) {
+Gpu::Arena& Gpu::space(uint64_t least, uint64_t all) {
     if (arenas_.empty() || arenas_.back().room.bytes - arenas_.back().used < least) {
-        const uint64_t want = std::min(std::min(range_, kArena), left() / 4096 * 4096); if (want < least) throw GpuError("its memory is full");
+        const uint64_t want = std::min({range_, std::max(kArena, least), align_up(std::max(all, least), 4096), left() / 4096 * 4096}); if (want < least) throw GpuError("its memory is full");
         Arena a; a.room = take(want, kStorage | kSource | kTarget, kOnCard, 0); arenas_.push_back(a); if (sets_) { f_.DeviceWaitIdle(device_); f_.DestroyDescriptorPool(device_, sets_, nullptr); sets_ = 0; }
     }
     return arenas_.back();
 }
 Gpu::Block Gpu::room(size_t bytes) {
-    bytes = align_up(bytes, 4); Arena& a = space(bytes); const Block b{int(arenas_.size()) - 1, uint32_t(a.used / 4)}; a.used += bytes; transfer(b, nullptr, bytes, true); return b;
+    bytes = align_up(bytes, 4); Arena& a = space(bytes, expected_ + bytes); const Block b{int(arenas_.size()) - 1, uint32_t(a.used / 4)}; a.used += bytes; transfer(b, nullptr, bytes, true); return b;
 }
 void Gpu::write(Block b, const void* from, size_t bytes) { transfer(b, static_cast<uint8_t*>(const_cast<void*>(from)), bytes, true); }
 void Gpu::read(Block b, void* to, size_t bytes) { transfer(b, static_cast<uint8_t*>(to), bytes, false); }
@@ -190,19 +190,18 @@ void Gpu::transfer(Block b, uint8_t* host, size_t bytes, bool there) {
         done += k;
     }
 }
-Gpu::Matrix Gpu::put(const QMat& m) {
+int Gpu::put(const QMat& m) {
     if (!takes(m.fmt)) throw GpuError("a layout the card does not know");
-    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nr = m.nr; r.nc = m.nc; const uint8_t* from = m.data;
+    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nc = m.nc; const uint8_t* from = m.data;
     for (int left = m.groups(); left > 0;) {
-        Arena& a = space(stride); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
-        r.part.push_back({int(arenas_.size()) - 1, uint32_t(a.used / 4), g * kRows});
-        write({r.part.back().arena, r.part.back().at}, from, bytes);
-        a.used += bytes; from += bytes; left -= g;
+        Arena& a = space(stride, std::max<uint64_t>(expected_, uint64_t(left) * stride)); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
+        r.part.push_back({int(arenas_.size()) - 1, uint32_t(a.used / 4), g}); write({r.part.back().arena, r.part.back().at}, from, bytes);
+        a.used += bytes; from += bytes; left -= g; expected_ -= std::min(expected_, bytes);
     }
-    return r;
+    matrices_.push_back(std::move(r)); return int(matrices_.size()) - 1;
 }
 void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
-    if (f == Fmt::BF) { std::memcpy(to, in.x, size_t(nc) * 4); return; }
+    if (floats(f)) { std::memcpy(to, in.x, size_t(nc) * 4); return; }
     std::memcpy(to, in.q, nc); std::memcpy(to + nc, in.scale, nc / 32 * 4); std::memcpy(to + nc + nc / 32 * 4, in.sum16, nc / 16 * 4);
 }
 
@@ -210,17 +209,23 @@ void Gpu::begin() { CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b),
 void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { const Barrier b{.from = from, .to = to}; f_.CmdPipelineBarrier(commands_, from_stage, to_stage, 0, 1, &b, 0, nullptr, 0, nullptr); }
 void Gpu::up(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
+void Gpu::up_to(Block b, size_t from, size_t bytes) { const Copy c{from, uint64_t(b.at) * 4, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
+void Gpu::down_from(Block b, size_t to, size_t bytes) { const Copy c{uint64_t(b.at) * 4, to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, down_.buffer, 1, &c); }
 void Gpu::then() { barrier(kCompute | kTransfer, kCompute | kTransfer, kShaderWrite | kTransferWrite, kShaderRead | kShaderWrite | kTransferRead | kTransferWrite); }
-void Gpu::product(const Matrix& m, size_t from, size_t step_in, int n, size_t to, size_t step_out) {
-    bind_sets(); const auto L = group_layout(m.fmt, m.nc);
+void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {
+    bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         int k = kAtOnce; while (k > n - i) k /= 2;
-        const uint32_t constants[2] = {uint32_t(m.fmt), uint32_t(k)}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 2)); size_t row = 0;
+        const uint32_t constants[2] = {uint32_t(m.fmt), uint32_t(k)}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 2)); int g = 0;  // of the part
         for (auto& p : m.part) {
-            f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
-            auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
-            const Push u{p.at, w(L.stride), w(L.extra), w(L.scales), w(L.mins), w(L.d), w(L.dmin), uint32_t(p.rows), uint32_t(m.nc), w(from + i * step_in), w(step_in), w(to + i * step_out + row * 4), w(step_out)};
-            f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, uint32_t((p.rows + kLocal - 1) / kLocal), 1, 1); row += p.rows;
+            const int a = std::max(first, g), e = std::min(end, g + p.groups);
+            if (a < e) {
+                f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
+                const Push u{uint32_t(p.at + w(L.stride) * size_t(a - g)), w(L.stride), w(L.extra), w(L.scales), w(L.mins), w(L.d), w(L.dmin), uint32_t(e - a) * kRows, uint32_t(m.nc),
+                    w(from + i * step_in), w(step_in), w(to + i * step_out + size_t(a - first) * kRows * 4), w(step_out)};
+                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, uint32_t(((e - a) * kRows + kLocal - 1) / kLocal), 1, 1);
+            }
+            g += p.groups;
         }
         i += k;
     }
