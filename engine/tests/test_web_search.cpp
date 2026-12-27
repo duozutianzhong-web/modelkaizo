@@ -45,6 +45,20 @@ int main(int n, char** v) {
         const std::string everyone = keep({nine}, "Tell me about each of the nine", 1700), few = keep({nine}, "Tell me about each of the nine", 250), short_of = keep({nine}, "Tell me about each of the nine", 600); int there = 0, told = 0; for (const char* n : {"Anna", "Ben", "Cora", "Dan", "Eva", "Finn", "Gus", "Hugo", "Ida"}) { there += has(everyone, std::string("【") + n + "】"); told += has(few, n); }
         check(there == 9 && !has(everyone, "Left out") && has(everyone, "(Every person and heading that was found on this page is above.)") && told == 9 && has(few, "(Left out here for want of room: "), "everybody of a list is shown, or named as left out");
         std::string six; for (const char* n : {"安奈", "文太", "千代", "大吉", "英子", "福助", "銀次", "花子"}) six += std::string("## ") + n + "\n年齢：17歳\n" + (std::string("安奈大吉").find(n) == std::string::npos ? "騎士団の騎士の一人で、村の外れの丘の上に祖母と二人で住んでいる。\n" : "村の鍛冶屋の見習いで、いつも犬を二匹連れて川の近くを歩いている。\n");
+        {
+            std::string other; for (const char* x : {"安奈", "文太", "千代", "大吉", "英子", "福助", "銀次", "猗窩座"}) other += std::string("## ") + (x == std::string("猗窩座") ? "上弦の参：猗窩座(あかざ)" : x) + "\n" + x + "は17歳の弓の使い手。\n村の外れの丘の上に祖母と二人で住んでいて、朝はいつも川で水を汲む。\n" + (x == std::string("文太") ? "### 猗窩座と戦い死亡\n無限列車の後に猗窩座が現れた。\n\n[猗窩座](https://a.example/a) (あかざ)と対決し、相手にもかなりの傷を与えるが、橋の上で敗れた。\n" : "");
+            const std::string t = keep({other}, "全員をまとめて", 700); const size_t at = t.find("【猗窩座】"); check(at != t.npos && has(t.substr(at, 90), "猗窩座(あかざ)\n猗窩座は17歳"), "who has an entry is introduced by it, not by the part of another's");
+            const auto one = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/","title":"A","excerpts":["a part"],"full_content":"all of the page, a part too"}]}}})"); check(one.size() == 1 && one[0].excerpts.size() == 1 && has(one[0].excerpts[0], "all of the page"), "the whole page is read where the service sends it");
+        }
+        {
+            const std::string k = keep({"## 登場人物\n### 安奈（あんな）\n声 - 鈴木風\n無口な少女で、一人称は「僕」。\n### 文太（ぶんた）\n声 - 佐藤海\n旅の剣士。短気だが情に厚い。\n### 千代\n声 - 田中空\n塔の料理人。のんびりしている。\n### 大吉\n演 - 木村林\n森の番人。無愛想な老人。"}, "登場人物を全員、それぞれまとめて", 700);
+            check(!has(k, "【声】") && !has(k, "【演】") && has(k, "【安奈】") && has(k, "【文太】") && has(k, "【千代】") && has(k, "【大吉】"), "who lends the voice is told of a person, not a person called voice");
+        }
+        {   // Nobody of a page is passed over in silence.
+            std::string page = "# 塔の物語 登場人物\n"; for (const char* x : {"安奈", "文太", "千代", "大吉", "英子", "福助"}) page += std::string("## ") + x + "\n彼女の弟と暮らす弓の使い手。\n村の外れの丘の上に祖母と二人で住んでいて、朝はいつも川で水を汲む。\n"; page += "## 村田さん\n先輩にあたる槍の使い手。\n## 銀次 ― 森の楽団\n作詞と笛を受け持つ。\n## 花子\n彼女の兄は船乗り。\n## 書いた人\nいつもありがとう。\n";
+            const std::string t = keep({page}, "登場人物を全員、それぞれまとめて", 260); check(has(t, "村田さん") && has(t, "銀次") && !has(t, "【書いた人】"), "where most headings are persons, those are too of whom no usual word is said");
+            std::string list; for (const char* x : {"安奈 （あんな）", "文太 （ぶんた）", "千代 （ちよ）", "大吉 （だいきち）", "英子 （えいこ）"}) list += std::string("* ") + x + "\n\n弓の使い手で、村の外れに住む。\n\n"; list += "* 太郎 、 花子\n\n橋で出会った二人組。\n"; const std::string u = keep({list}, "登場人物を全員、それぞれまとめて", 400); check(has(u, "【太郎・花子】\n"), "two in one entry are not told of the one before");
+        }
         {   // The page is opened again: what was shown is left out, and nobody of whom it told is said to have only a name.
             std::vector<WebSource> again{{"https://a.example/", "Page", "", {nine}, 1}}; const std::string second = condense(tok, again, "Tell me about each of the nine", 1700, 2, everyone + "\n\n" + few); check(!has(second, "Only the name") && !has(second, "Only these facts"), "who was told of above is not said to have only a name");
             std::string list; for (const char* x : {"Anna", "Ben", "Cora", "Dan", "Eva", "Finn", "Gus", "Hugo", "Ida"}) list += std::string("* ") + x + "\n"; check(!has(keep({list + "\n...\n" + nine}, "Tell me about each of the nine", 1700), "* Ben"), "a list of contents without numbers is nobody's description");
