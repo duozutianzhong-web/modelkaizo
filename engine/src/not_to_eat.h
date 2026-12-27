@@ -25,6 +25,7 @@ private:
     std::vector<Food> foods_; std::string said_, rest_; std::vector<std::pair<std::string, std::string>> usual_;  // a dish, and what it usually has
     std::string whose_; bool only_tell_ = false; size_t told_of_ = 0;  // whose allergy it is, if not his own; how much of the answer was shown
     bool left_out_ = false, skipping_ = false, gap_ = false, to_avoid_ = false, fresh_ = true, empty_ = false; bool over_ = false; size_t depth_ = 0, letters_ = 0; int most_ = 8; std::map<size_t, std::pair<int, int>> points_;  // of each rank: seen, shown
+    std::map<size_t, int> gone_;  // and numbers that were left out
     int told_ = 0; std::string said_first_;
 };
 }

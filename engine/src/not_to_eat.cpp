@@ -143,7 +143,7 @@ std::string NotToEat::pass(const std::string& s, bool all) {
     if (over_) return ""; rest_ += s; std::string out;
     while (!rest_.empty()) {
         size_t e = end_of(rest_, 0); if (e == rest_.npos) { if (!all) break; e = rest_.size(); }
-        const std::string u = rest_.substr(0, e); rest_.erase(0, e); const bool begins = std::exchange(fresh_, u.ends_with('\n')), blank = u.find_first_not_of(" \t\n") == u.npos; if (blank && begins && empty_) continue; const bool after_gap = std::exchange(empty_, blank && begins); const auto as_before = [&] { if (begins) fresh_ = true, empty_ = after_gap; };  // a line of which nothing is left leaves no empty one
+        std::string u = rest_.substr(0, e); rest_.erase(0, e); const bool begins = std::exchange(fresh_, u.ends_with('\n')), blank = u.find_first_not_of(" \t\n") == u.npos; if (blank && begins && empty_) continue; const bool after_gap = std::exchange(empty_, blank && begins); const auto as_before = [&] { if (begins) fresh_ = true, empty_ = after_gap; };  // a line of which nothing is left leaves no empty one
         bool mine = false; if (const std::string x = plain(u); !x.empty() && plain(said_first_).find(x) != std::string::npos) { mine = true; if (told_++ > 1) { as_before(); continue; } }  // the model says once more what the program said first
         const size_t high = begins ? rank(u) : 99;
         if (high < 99) {  // the points that count are the highest of which there is more than one
@@ -156,8 +156,10 @@ std::string NotToEat::pass(const std::string& s, bool all) {
         }
         // Under 「避けたほうがよいもの：」 the points are a warning, up to the next heading or text.
         if (static const std::regex shun("避け|食べられ(な|ま)|食べてはいけ|食べない|控え|NG|ダメ|だめ|不可|avoid|not (to )?eat|do not", std::regex::icase); begins && !blank) { std::string s = u; while (!s.empty() && std::strchr(" \n*", s.back())) s.pop_back(); const bool head = high < 2 || s.ends_with("：") || s.ends_with(":"); if (head) to_avoid_ = std::regex_search(s, shun) && !(high < 99 && !offers(u).empty()); else if (high == 99) to_avoid_ = false; }
-        const bool risky = !blank && (has_it_tried(u) || says_it_looked(u)); if (risky || (!blank && !only_tell_ && !to_avoid_ && !offers(u).empty())) { left_out_ |= !risky; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
-        if (!blank && !only_tell_ && !to_avoid_) usual_in(u); if (!blank && !std::exchange(mine, false)) told_of_ += u.size(); if (high < 99) points_[high].second++; letters_ += std::count_if(u.begin(), u.end(), [](char c) { return (c & 0xC0) != 0x80; }); out += u;
+        size_t at = high < 99 ? u.find_first_not_of(" \t#*") : u.npos, to = at; while (to < u.size() && std::isdigit((unsigned char)u[to])) to++;  // the points are counted anew where some were left out
+        const int nth = to < u.size() && to > at && to - at < 3 && (u[to] == '.' || u[to] == ')') ? std::stoi(u.substr(at, to - at)) : 0; if (nth == 1) gone_[high] = 0;
+        const bool risky = !blank && (has_it_tried(u) || says_it_looked(u)); if (risky || (!blank && !only_tell_ && !to_avoid_ && !offers(u).empty())) { left_out_ |= !risky; if (nth) gone_[high]++; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
+        if (!blank && !only_tell_ && !to_avoid_) usual_in(u); if (nth && gone_[high]) u.replace(at, to - at, std::to_string(std::max(1, nth - gone_[high]))); if (!blank && !std::exchange(mine, false)) told_of_ += u.size(); if (high < 99) points_[high].second++; letters_ += std::count_if(u.begin(), u.end(), [](char c) { return (c & 0xC0) != 0x80; }); out += u;
     }
     return out;
 }

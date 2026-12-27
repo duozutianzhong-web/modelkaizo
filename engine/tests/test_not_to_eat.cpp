@@ -20,7 +20,7 @@ int main() {
         { const auto l = NotToEat::of(std::string(x.food) + "のアレルギー").offers(x.s); check(l.empty(), std::string(x.food) + " is not offered: " + x.s, l.empty() ? "" : l[0]); }
     const std::string list = "おすすめです。\n\n- **年越しそば** — 温かい。\n  - 具はネギ\n- **お雑煮** — 餅と鶏肉。\n- 鍋物\n\nどれがいいですか？\n", kept = "おすすめです。\n\n- **お雑煮** — 餅と鶏肉。\n- 鍋物\n\nどれがいいですか？\n";
     for (size_t step : {1, 3, 7, 1000}) check(filter("そばのアレルギー", list, step).starts_with(kept), "a point goes with what is set in below it, however it comes", filter("そばのアレルギー", list, step));
-    const std::string bold = "**1. パンケーキ**\n- 薄力粉を混ぜる\n- 焼く\n\n**2. ゼリー**\n- 寒天を溶かす\n"; check(filter("小麦のアレルギー", bold).starts_with("**2. ゼリー**\n- 寒天を溶かす\n") || filter("小麦のアレルギー", bold).starts_with("\n**2. ゼリー**\n- 寒天を溶かす\n"), "a heading with its points", filter("小麦のアレルギー", bold));
+    const std::string bold = "**1. パンケーキ**\n- 薄力粉を混ぜる\n- 焼く\n\n**2. ゼリー**\n- 寒天を溶かす\n"; check(filter("小麦のアレルギー", bold).starts_with("**1. ゼリー**\n- 寒天を溶かす\n") || filter("小麦のアレルギー", bold).starts_with("\n**1. ゼリー**\n- 寒天を溶かす\n"), "a heading with its points", filter("小麦のアレルギー", bold));
     check(has(filter("そばのアレルギー", list), "そばを使う料理の案は、答えから除きました") && !has(filter("そばのアレルギー", kept), "除きました"), "and that is said, if it was so");
     check(has(filter("小麦のアレルギー", "鶏の唐揚げはどうですか？"), "「唐揚げ」には、ふつう小麦が入っています") && has(filter("小麦のアレルギー", "ご飯です。"), "表示か店でしか"), "what usually has it is told, and who can tell", filter("小麦のアレルギー", "鶏の唐揚げはどうですか？"));
     {   auto n = NotToEat::of("健康  そばのアレルギーがある。"); const std::string o = n.opening(1, true); check(o.starts_with("ノートに「そばのアレルギーがある」"), "the line itself, without its heading", o);
@@ -45,6 +45,7 @@ int main() {
     const std::string how = "* 材料: 米\n* 作り方: 炊くだけ。\n\n"; std::string wide = "* "; for (int i = 0; i < 300; i++) wide += "米"; wide += "\n";
     check(points("おやつは何がいい？", 40, "おにぎり", how) == std::pair(8, 9), "40 points end after 8"); check(points("おやつは何がいい？", 6, "おにぎり", how) == std::pair(6, 6), "6 are not cut"); check(points("おやつを20個挙げて", 40, "おにぎり", how) == std::pair(20, 21), "20 were asked for");
     check(points("おやつは何がいい？", 40, "天ぷらそば", how) == std::pair(0, 21), "points held back count, too"); check(points("おやつは何がいい？", 40, "おにぎり", wide).first == 5, "long points end sooner"); check(points("一週間の献立は？", 21, "おにぎり", how).first == 21, "a week is long");
+    check(filter("そばのアレルギー", "1. **天ぷらそば**\n   - ゆでる\n2. **鍋**\n3. そばがき\n4. おにぎり\n\n### 1. 雑炊\n### 2. ざるそば\n### 3. 焼き魚\n").starts_with("1. **鍋**\n2. おにぎり\n\n### 1. 雑炊\n### 2. 焼き魚\n"), "what is left is counted anew", filter("そばのアレルギー", "1. **天ぷらそば**\n   - ゆでる\n2. **鍋**\n3. そばがき\n4. おにぎり\n\n### 1. 雑炊\n### 2. ざるそば\n### 3. 焼き魚\n"));
     check(filter("水曜はジム", list, 5) == list, "without such a note nothing is changed");
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad > 0;
 }
