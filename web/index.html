@@ -303,7 +303,7 @@ function blocks(box,src){const L=src.split("\n");let i=0;const cells=r=>r.trim()
 // collapse there.
 class Growing{
  constructor(box){this.box=box;this.src="";this.done=0;this.part=null;this.code=null}
- set(src){const box=this.box,c=this.code;if(src==this.src)return;
+ set(src){const box=this.box;if(src==this.src)return;if(src.length<this.src.length){box.replaceChildren();this.src="";this.done=0;this.part=this.code=null}const c=this.code;
   if(c){const from=src.lastIndexOf("\n",this.src.length-1)+1;if(!src.slice(from).split("\n").some(l=>l.trim().startsWith(c.fence))){c.text.appendData(src.slice(this.src.length));this.src=src;return}}
   let end=this.done,fence="";for(let p=this.done,e;(e=src.indexOf("\n",p))>=0;p=e+1){const l=src.slice(p,e).trim();if(fence){if(l.startsWith(fence))fence=""}else{const m=l.match(/^(```+|~~~+)/);if(m)fence=m[1];else if(!l)end=e+1}}
   while(box.lastChild!=this.part)box.lastChild.remove();
@@ -340,7 +340,7 @@ function answer(m,live){const e=el("article","msg bot"),r=el("details"),k=el("de
  const v={e,look:()=>looked(k,m),recalled(){r.hidden=!m.recalled?.length;if(!r.hidden)r.replaceChildren(el("summary","",`前の会話から思い出した部分(${m.recalled.length}件)`),el("div","",m.recalled.join("\n\n———\n\n")))},
   think(x){const seen=d.open||d.hidden;thought+=x;d.hidden=false;if(d.open)pour();return seen},ponders(on,s="考えるのをやめて答える"){if(!n.disabled)n.textContent=s;if(n.hidden==on)n.hidden=!on},anew(){t.textContent=thought="";last=null},body:b,foot:f,
   finish(last){n.remove();pour();head();if(!m.text&&!m.trouble&&!live)b.append(el("p","","(本文はありません)"));named(b,m.text||"");if(m.text){const c=button("コピー",()=>copy(c,()=>$("cites").checked?m.text:unnumbered(m.text),"コピー"));c.title="返事の全文をコピー";const o=button("Obsidianに保存",()=>keepAnswer(o,m));f.append(c,o)}
-   if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last&&m.closed&&info.search)f.append(button("ネットで調べる",()=>send("",true,undefined,false,true),"again net"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"));
+   if(last&&m.more)f.append(button("続きを書く",()=>send("",false,undefined,true),"again"));if(last&&m.closed&&info.search)f.append(button("ネットで調べる",()=>send("",true,undefined,false,true),"again net"));if(last)f.append(button("やり直す",()=>send("",true),"again"),button("質問を直す",()=>rewrite(msgs.findLast(m=>m.role=="user")),"again"));if(m.tokens)f.append(el("span","num",`${count(m.tokens)}トークン・毎秒${(m.tokens/Math.max(m.seconds,.01)).toFixed(1)}トークン`));if(m.stopped)f.append(el("span","",m.broken?"途中で途切れました":"途中で停止"));if(m.repeats)f.append(el("p","","同じ言葉の繰り返しになったので、返事をここで終わりにしました。"));
    const read=m.closed>1?"「ネットで調べる」は、この質問だけを調べます。ノートを読んでからのやり取りは、検索にも答えにも使いません。":m.closed&&m.sources?.some(noted)?"「ネットで調べる」は、ノートを使わずに調べ、この返事と入れ替えます。":"";if(last&&read&&info.search)f.append(el("p","again",read))}};
  d.append(ds,t);e.append(r,k,d,n,b,f);d.hidden=!m.think;if(m.think)t.textContent=m.think;v.recalled();v.look();if(!live)blocks(b,m.text||"");return v}
 const example=[["文章","納期が3日遅れることをお詫びする、取引先へのメールを書いて"],["コード","フォルダの写真を撮影日ごとに分けるPythonのプログラムを書いて"],["調べもの","日経平均の直近の終値と、動いた理由を調べて"],["説明","円安になると家計はどう変わる？ 中学生にもわかるように教えて"]];
@@ -503,7 +503,7 @@ function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?
 async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop=new AbortController,left=()=>line!=me,
   me=line={end(){if(!ask)stop.abort()},drop(){if(!ask)return;ask=null;leave();awaited.delete(chat);tab.set("sending","");v.e.remove();if(m.again){show(was);return edited&&rewrite(asked)}box.lastElementChild.remove();msgs.pop();giveBack(asked);if(!msgs.length)openChat("")}};  // drop: it never got there
  halting=false;working(true);const back=async()=>{await openChat(chat,true);edited?rewrite(asked):giveBack(asked)},m={again:ask?.again||ask?.more},v=answer(m,true),g=new Growing(v.body),w=el("div","wait"),wg=el("span","gauge any");wg.append(el("i"));wg.setAttribute("aria-hidden","true");w.append(wg,el("span","","質問を読んでいます"));v.body.replaceWith(w);box.append(v.e);toEnd();me.gauge=wg;
- let fresh=false,fin=null,thought="",waited=false,kind="",tries=0,quiet=0,mark=null;const paint=me.paint=()=>{if(!fresh)return;fresh=false;let grew=!!m.text;if(thought){grew=v.think(thought)||grew;thought=""}if(m.text){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}if(grew)keep()};
+ let fresh=false,fin=null,thought="",waited=false,kind="",tries=0,quiet=0,mark=null;const paint=me.paint=()=>{if(!fresh)return;fresh=false;let grew=!!m.text;if(thought){grew=v.think(thought)||grew;thought=""}if(m.text||v.body.isConnected){if(w.isConnected)w.replaceWith(v.body);g.set(m.text)}if(grew)keep()};
  const hear=e=>{
   if(e.type=="chat"){tries=0;tab.set("sending","");if(ask){ask=null;list();watch()}if(left())return stop.abort();if(e.at!=msgs.length-1)return fin={type:"none"};history.replaceState(null,"","#"+chat);since=Date.now()-1000*e.seconds;secs();m.think=m.text=thought="";m.sources=m.searches=m.trouble=undefined;pages={};for(const x of msgs)know(x.sources);v.anew();if(halting)quit()}
   else if(e.type=="waiting"){waited=true;waits(true);doing(e.preparing?"モデルの準備が終わるのを待っています":e.before>1?`前の${e.before}件の返事が終わるのを待っています`:"前の返事が終わるのを待っています")}
@@ -517,6 +517,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="seeing")doing("画像を見ています",e.total>1?`${Math.min(e.total,Math.floor(e.done)+1)} / ${e.total}枚`:"",e.done/e.total);
   else if(e.type=="reading"){const t=Date.now()/1e3,pace=mark&&e.done>mark.done?(e.done-mark.done)/Math.max(t-mark.t,.1):reads();mark??={done:e.done,t};doing("読んでいます",`${count(e.done)} / ${count(e.total)}トークン・あと${span((e.total-e.done)/pace)}`,e.done/e.total)}
   else if(e.type=="think"||e.type=="text"){v.ponders(e.type=="think"&&!halting);if(e.type!=kind){kind=e.type;info.pace=""}m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");fresh=true}
+  else if(e.type=="cut"){m.text=m.text.slice(0,m.text.length-e.text.length);fresh=true}
   else if(e.type=="speed"){info.pace=(kind=="think"&&e.thoughts?long(e)+"・":"")+`毎秒${(e.tokens/e.seconds).toFixed(1)}トークン`;say("detail",info.pace);machine({speed:e.tokens/e.seconds,used:e.used,total:e.total})}
   else if(/^(done|error|withdrawn|deleted|none)$/.test(e.type))fin=e};
  while(!fin){
@@ -527,7 +528,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   if(stop.signal.aborted||(left()&&!ask))return;if(fin)break;
   if(!left()&&tries)doing(halting?"止めています":"つなぎ直しています",tries>3?"つながりしだい、続きを表示します":"");await pause(Math.min(5000,300*2**tries++));if(stop.signal.aborted||(left()&&!ask))return}
  tab.set("sending","");if(left())return;ask=null;if(fin.type=="none")return opening||openChat(chat);paint();g.end();w.remove();const mine=turn;
- if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more,closed:fin.closed,hurried:fin.hurried,thoughts:fin.thoughts,thought_seconds:fin.thought_seconds});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
+ if(fin.type=="done"){if(fin.read_tokens>500&&!fin.stopped)store.set("reads",fin.read_tokens/fin.read_seconds);Object.assign(m,{role:"assistant",tokens:fin.tokens,seconds:fin.seconds,stopped:fin.stopped,more:fin.more,closed:fin.closed,hurried:fin.hurried,repeats:fin.repeats,thoughts:fin.thoughts,thought_seconds:fin.thought_seconds});msgs.push(m);v.finish(true);if(!v.body.isConnected&&!m.text)v.foot.before(el("p","","本文が始まる前に止めました。"));machine({ram:fin.ram,used:fin.used,total:fin.total,speed:fin.tokens/Math.max(fin.seconds,.01)});$("say").textContent=fin.stopped?"停止しました":"返事ができました"}
  else if(fin.type=="error"){if(!m.text&&!m.think)v.e.remove();else named(v.body,m.text);box.append(fin.refused?trouble("エラー: "+fin.message,"質問を入力欄に戻す",back):trouble("エラー: "+fin.message,"もう一度答えてもらう",()=>send("",true)));$("say").textContent="エラー: "+fin.message}
  line=null;info.pace="";working(false);keep();awaited.delete(chat);remember();
  if(fin.type=="deleted"){await openChat("");$("say").textContent="この会話は削除されました"}

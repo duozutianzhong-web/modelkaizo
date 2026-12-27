@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <unordered_set>
 #include <thread>
+#include <utility>
 
 #include "places.h"
 #include "platform.h"
@@ -23,6 +24,7 @@
 #include "source_numbers.h"
 #include "recall.h"
 #include "request.h"
+#include "keeper.h"
 #include "text_find.h"
 #include "update.h"
 
@@ -32,6 +34,8 @@ namespace mk {
 static const char* kEffort[] = {"off", "low", "high", "xhigh"};
 static int effort_of(const Json& options) { for (int i = 0; i < 4; i++) if (options.str("effort", "off") == kEffort[i]) return i; return 0; }
 constexpr size_t kAtOnce = 7;            // of several persons or things, how many one call looks up: what is found about them has to be read
+constexpr int kMostSaid = 400;           // tokens of what the model proposes for the notes
+constexpr const char* kKeeping = "/.keep";  // in the folder of a conversation: its memory files while that goes on
 constexpr double kWait = 3;              // seconds of reading again that are not worth a saved state
 constexpr uint64_t kRoom = 1000000000;   // bytes for the states of conversations that are not open; those that take over a minute to read again stay regardless
 
@@ -476,7 +480,7 @@ bool ChatEngine::private_to_pc(const Secret& secret, const std::string& id) cons
 void ChatEngine::hurry(const Secret& secret, const std::string& id) { const Owner who(secret); std::lock_guard<std::mutex> l(queue_); if (now_ && is(*now_, who, id)) hurry_ = true; }
 void ChatEngine::remove(const Secret& secret, const std::string& id) {
     const Owner who(secret); const std::string p = room(who, id).dir;
-    std::unique_lock<std::mutex> l(queue_); if (looking_in_.dir == p) look_stop_ = true; if (reading_early_ == p) stop_ = m_.halt = true;
+    std::unique_lock<std::mutex> l(queue_); if (looking_in_.dir == p) look_stop_ = true; if (reading_early_ == p || reading_early_ == p + kKeeping) stop_ = m_.halt = true;
     // What is done early for another conversation goes on.
     stored_.wait(l, [&] { return !storing_ || (!looking_.empty() && looking_in_.dir != p) || (!reading_early_.empty() && reading_early_ != p && open_.dir != p); }); const Json last = Json::object({{"type", "deleted"}});
     if (now_ && is(*now_, who, id)) {  // its files are in use: the working thread removes the rest as soon as it has stopped
@@ -491,20 +495,52 @@ bool ChatEngine::keep(const Answer& a, Json& chat) const {
     if (!a.title.empty()) chat.set("title", a.title);
     write_file(room(a.owner, a.id), "chat.json", chat.dump()); return true;
 }
+// The conversation itself is left as it is: this happens in a copy of what the model remembers, which is gone afterwards.
+std::string ChatEngine::proposed(const Room& r, const std::string& request) {
+    struct Work { const std::string dir; ~Work() { std::error_code ec; fs::remove_all(fs_path(dir), ec); } } work{r.dir + kKeeping}; std::error_code ec; fs::remove_all(fs_path(work.dir), ec); fs::create_directories(fs_path(work.dir));
+    const Vault key(r.vault.key, r.vault.chat + kKeeping); const std::string f = r.dir + "/state-" + std::to_string(kept_); ChatWriter w(m_.tok, fmt_.cut); w.tokens = pending_; { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
+    w.add(fmt_.question(request, false, false)); w.add(fmt_.answer(false)); w.flush();
+    const auto files = m_.memory_files(); st_.reset();  // two at once would not fit into the memory
+    for (auto& x : files) if (const std::string n = "/memory" + x.end; exists(r.dir + n)) { const Units u(r.vault, x.end); copy_units(r.dir + n, &u, work.dir + n, Units(key, x.end), x.unit); if (stop_) return ""; }
+    const AtWork at_work(doing_); auto s = m_.new_state(work.dir + "/memory", key); m_.load(*s, f, r.vault); std::vector<float> lg(m_.vocab_out()); doing_.reading((int64_t)w.tokens.size());
+    const auto busy = [&] { if (stop_) return true; std::lock_guard<std::mutex> g(queue_); lapse(); return !waiting_.empty() || wished() || wanted() || end_; };
+    for (size_t i = 0; i < w.tokens.size();) { if (busy()) return ""; const int k = (int)std::min(w.tokens.size() - i, (size_t)std::min(kEarly, m_.opt.max_batch)); m_.forward(*s, &w.tokens[i], k, lg.data(), i + k == w.tokens.size()); i += k; doing_.done = (int64_t)i; }
+    m_.accept(*s, (int)s->fresh.size()); m_.check(lg.data()); doing_.writing(m_);
+    Sampling sure; sure.temperature = 0; Decoder dec(m_, sure, 1); std::string said; int made = 0; bool cut = false; const auto take = [&](int k) { if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) return false; said += m_.tok.is_mark(k) ? "" : std::string(m_.tok.bytes(k)); return !(cut = ++made >= kMostSaid || busy()); };
+    int last = dec.pick(lg.data()); bool ended = !take(last); while (!ended) last = dec.step(*s, last, take, ended);
+    return cut && made < kMostSaid ? "" : cut ? said.substr(0, said.rfind('\n') == said.npos ? 0 : said.rfind('\n')) : said;
+}
+void ChatEngine::keep_notes(std::unique_lock<std::mutex>& l) {
+    keep_at_ = 0; const Room r = std::exchange(keep_in_, {}); if (!notes->on() || missing(r.dir + "/chat.json")) return;
+    reading_early_ = r.dir + kKeeping; storing_ = true; stop_ = false; bool again = false; l.unlock(); try {
+        Json chat = read(r); Json& msgs = *const_cast<Json*>(chat.find("messages")); if (open_.dir != r.dir || !st_) open(r, msgs);
+        store(true); if (!chat.find("unkept") && st_->pictures.empty() && kept_ && kept_ == st_->len() && !msgs.a.empty() && msgs.a.back().str("role") != "user" && !msgs.a.back().find("kept")) {
+            std::string all, asked; std::vector<std::string> before, titles; for (const Json& m : msgs.a) { all += m.str("text") + "\n"; if (m.str("role") == "user") asked = m.str("text"); if (const Json* k = m.find("kept")) for (const Json& x : k->a) before.push_back(x.str("after")); }
+            for (auto& n : notes->search(asked, {}).notes) titles.push_back(n.title);
+            int day = 0; const std::tm date = local_day(day); char b[80], iso[40]; static const char* const kDays[] = {"日", "月", "火", "水", "木", "金", "土"}; std::snprintf(b, sizeof b, "%d年%d月%d日(%s)", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, kDays[date.tm_wday]); std::snprintf(iso, sizeof iso, "%04d-%02d-%02d", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday);
+            const std::string s = proposed(r, keep_request(b, titles, before)); again = s.empty();
+            std::vector<Proposal> k = kept_in(s); std::erase_if(k, [&](auto& x) { return !may_be_kept(x, all, iso); });
+            if (!again && !stop_) { const Json done = mk::keep(k, *notes, *vault, r.dir.substr(r.dir.rfind('/') + 1)); std::lock_guard<std::mutex> g(queue_); if (exists(r.dir + "/chat.json")) { chat = read(r); auto& a = const_cast<Json*>(chat.find("messages"))->a; if (a.size() == msgs.a.size()) { a.back().set("kept", done); write_file(r, "chat.json", chat.dump()); } } }
+        }
+    } catch (const std::exception& e) { if (!m_.halt) std::fprintf(stderr, "%s\n", e.what()); else again = true; }
+    l.lock(); if (!st_) close(); if (again && waiting_.empty() && !end_) keep_at_ = now_s() + rest, keep_in_ = r;  // somebody was typing, or looked at a picture
+    m_.halt = false; reading_early_.clear(); storing_ = false; stored_.notify_all();
+}
 void ChatEngine::work() {
     prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
     for (;;) {
-        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || now_s() - cleaned_ > clean_every; };
-        while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, cleaned_ + clean_every - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
+        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || (keep_at_ && !unasked_ && now_s() > keep_at_) || now_s() - cleaned_ > clean_every; };
+        while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, std::min(cleaned_ + clean_every, keep_at_ && !unasked_ ? keep_at_ : 1e300) - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
         if (threads_) { m_.set_threads(std::exchange(threads_, 0), true); continue; }
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
-            if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else daily(); continue; }
-        now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
+            if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else daily(); continue; }
+        keep_at_ = 0; keep_in_ = {}; now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
+        if (last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES)) keep_at_ = now_s() + rest, keep_in_ = room(a.owner, a.id);
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
         storing_ = true; l.unlock(); try { store(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
     }
@@ -1180,7 +1216,7 @@ Json ChatEngine::answer(Answer& a) {
         for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
-    bool hurried = old.find("hurried"), ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
+    bool hurried = old.find("hurried"), repeats = false, ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
 
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || thoughts >= most; };
@@ -1194,6 +1230,7 @@ Json ChatEngine::answer(Answer& a) {
         if (more) { r.set("more", true); if (in_thought) r.set("in_thought", true); }
         if (thoughts) { r.set("thoughts", thoughts); r.set("thought_seconds", thought_s); }
         if (hurried) r.set("hurried", true);
+        if (repeats) r.set("repeats", true);
         if (!recalled.a.empty()) r.set("recalled", recalled);
         if (!sources.a.empty()) r.set("sources", sources);
         if (!searches.a.empty()) r.set("searches", searches);
@@ -1284,6 +1321,7 @@ Json ChatEngine::answer(Answer& a) {
         };
         auto turn = [&](ReplyReader::Part p) { if (const bool c = p == ReplyReader::CALL, t = p == ReplyReader::THOUGHT; asking != c || thinking != t) flush(true), asking = c, thinking = t; };
         std::vector<int> wrote;  // in the latest step
+        std::vector<int> shown; std::vector<size_t> until; size_t good = 0;  // the tokens of the text, how long it was before each, and before it began to repeat itself
         const double cool = std::min(sp.temperature, kFromPages), usual = sources.a.empty() || (invents && !gathers(text)) ? sp.temperature : cool; Sampling now = sp; now.temperature = asking ? cool : usual;
         Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false;
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
@@ -1291,13 +1329,14 @@ Json ChatEngine::answer(Answer& a) {
             if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
             auto enough = [&] { return stop_ || made >= limit; };
             if (enough() && (asking || ++late > 8)) return false;
-            made++; wrote.push_back(k);
+            made++; wrote.push_back(k); const size_t so_far = said.size();
             // Once the last argument is complete the rest of a call is always the same: it is read together with the result instead of being written.
             if (asking && asked.size() > (tools ? 3000 : 300)) { natural = true; return false; }  // it does not find an end
             if (asking && !tools && m_.tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
             if (asking && tools && fmt_.complete(asked, functions(may), number, rest)) { natural = true; return false; }
             for (auto& b : reader.push(std::string(m_.tok.bytes(k)), m_.tok.is_mark(k) ? m_.tok.name(k) : "")) { turn(b.part); if (asking) add_call(b.mark, b.s); else { batch += u8.push(b.s); flush(false); } }
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
+            if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown)) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
             dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
             thoughts += thinking; if (asking || !reader.within() || !u8.whole()) return true;
@@ -1326,6 +1365,7 @@ Json ChatEngine::answer(Answer& a) {
             if (now_s() - saved > 10) { more = !asking && (some(true) || some(false)); in_thought = thinking; put(reply(true)); more = false; saved = now_s(); }
         }
         batch += u8.push(reader.held()); flush(true); in_thought = thinking; gen_s += now_s() - t1; if (cut >= 0) { pending_.push_back(cut); more = true; }
+        if (repeats) { emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
         if (!rest.empty()) add_call(true, rest);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.end(reader.part() == ReplyReader::THOUGHT, asking)); pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         auto whole = [](const std::string& s) { Utf8Stream u; std::string r = u.push(s); return r += u.flush(); };  // the service refuses half a character
@@ -1401,9 +1441,9 @@ Json ChatEngine::answer(Answer& a) {
         const std::string s = std::string(said.empty() ? "" : "\n\n") + (in_japanese(text) ? "検索はしましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The web was searched, but no answer was written. Please ask again in other words."); said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
     }
     if ((wished & WEB) && !web_now && !went && !a.more && (guard == "read" || (needs_web && where == Notes::ONLY) || std::any_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); }))) closed = notes_at < place ? 2 : 1;
-    const auto done = [&] { return Json::object({{"type", "done"}, {"stopped", !natural}, {"more", more}, {"closed", closed}, {"hurried", hurried}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
+    const auto done = [&] { return Json::object({{"type", "done"}, {"stopped", !natural}, {"more", more}, {"closed", closed}, {"hurried", hurried}, {"repeats", repeats}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
     if (web_now && notes_at == place && chat.str("notes") == "read") { std::erase_if(chat.o, [](auto& x) { return x.first == "notes"; }); emit(Json::object({{"type", "guard"}, {"open", true}})); }  // the answer that had read them is gone
-    if (&msgs != &all) { if (!put(reply(false))) return {}; const Json r = done(); close(); return r; }  // what the model has read is not this conversation: the next question reads it as it is
+    if (&msgs != &all || repeats) { if (!put(reply(false))) return {}; const Json r = done(); close(); return r; }  // what the model has read is not this conversation, or holds what was cut away: the next question reads it as it is
     msgs.a.push_back(reply(false)); covered_ = msgs.a.size(); Turn turn; turn.from = before_; turn.notes = {(int)covered_, mark(msgs.a.back()), effort_ | told_ << 4 | able_ << 28, rules_, rules_at_, (int)pending_.size()}; for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) turn.notes.push_back(x);
     const int64_t len = st_->len(); if (before_ < len) turn.tokens.assign(st_->tokens.begin() + before_, st_->tokens.end());
     turn.tokens.insert(turn.tokens.end(), pending_.begin() + std::max<int64_t>(0, before_ - len), pending_.end());

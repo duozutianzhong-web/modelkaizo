@@ -1,7 +1,7 @@
 # Obsidian: python notes.py PROGRAM. Who may write into the vault and have it read, and what of it can leave the PC, with a made-up vault and a
 # scripted tiny model.
 import http.server, os, pathlib, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
-from tools import Answer, Checks, Server, at_once, home, json, make
+from tools import Answer, Checks, Server, at_once, home, json, make, tree
 check = Checks(); web = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web')
 
 def own(s): s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; return s
@@ -201,10 +201,25 @@ def odd_ones(program, pack, d):
             else: r = [said(q)[0] for q in ('鯱の好物は？', '海豚のノートはある？')]; check(not cloud.asked and r == ['', ''], 'what is only in the cloud is not downloaded', [cloud.asked, r]); check('草' in said('河馬の好物は？')[0], 'the others are still read'); cloud.end(); shutil.rmtree(away, ignore_errors=True)
         raw(big(0), '動物', '狐.md'); s.ask('POST', '/api/notes', {'path': '', 'folder': ''}); check({f: open(whole(os.path.join(vault, f)), 'rb').read() for f in files(whole(vault)) if not f.startswith('雲')} == before, 'nothing in the vault has changed'); check(not [f for f in files(os.path.join(d, 'c')) if '.notes' in f], 'and of the index nothing is left', files(os.path.join(d, 'c')))
 
+KEEP = 'ノート: 猫\n見出し: 世話\n内容: 散歩は朝にする\n日付:'
+def keeping(program, pack, d):  # what the program writes by itself a minute after an answer: here the model says the same to everything
+    vault = os.path.join(d, 'ノート'); put(vault, '犬.md', text='# 犬\n')
+    with Server(program, pack, os.path.join(d, 'chats'), '--search', 'off') as s:
+        own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': 'modelkaizo'}); note = os.path.join(vault, 'modelkaizo', '猫.md'); last = lambda id: s.get('/api/chats/' + id)['messages'][-1]
+        def rested(id, wait=100):
+            t = time.time()
+            while 'kept' not in last(id) and time.time() - t < wait: time.sleep(0.5)
+            return last(id).get('kept')
+        a = s.say(text='猫の散歩は朝にする', notes=False); b = s.say(text='猫の散歩は朝にする', notes=True); before = files(vault); k = rested(b.id)
+        check(k and k[0]['file'] == 'modelkaizo/猫.md' and not k[0]['asked'] and '散歩は朝にする' in open(note, encoding='utf-8').read() and before == ['犬.md'], 'a minute after the answer it stands in a new note', [k, before, files(vault), s.words()[-500:]])
+        was = open(note, encoding='utf-8').read(); c = s.say(b.id, 'もう一度', notes=True); check(c.text == a.text and len(s.get('/api/chats/' + b.id)['messages']) == 4, 'the conversation goes on as if nothing had been', c.text)
+        k = rested(b.id); check(k == [] and open(note, encoding='utf-8').read() == was and open(os.path.join(vault, '犬.md'), encoding='utf-8').read() == '# 犬\n', 'and nothing is kept twice', k)
+        check('kept' not in last(a.id), 'nothing of a conversation without the notes'); check(not [x for x in tree(s.chats) if '.keep' in x], 'no files stay behind', tree(s.chats))
+
 if __name__ == '__main__':
     program = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         packs = {k: make(program, d, k, 'qwen4exp', v) for k, v in (('good', script('合図の鳥', '合図 鳥')), ('nosy', NOSY), ('many', MANY), ('pieces', script('担当の人口', '7788 担当 5544')))}
-        check.attempt('saving, to its end', lambda: saving(program, packs['good'], os.path.join(d, 'saving'))); check.attempt('reading, to its end', lambda: reading(program, packs, os.path.join(d, 'reading'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
+        check.attempt('saving, to its end', lambda: saving(program, packs['good'], os.path.join(d, 'saving'))); check.attempt('reading, to its end', lambda: reading(program, packs, os.path.join(d, 'reading'))); check.attempt('keeping, to its end', lambda: keeping(program, make(program, d, 'keep', 'qwen4exp', json.dumps({'<think>': '</think>', '</think>': KEEP, KEEP: '<|im_end|>', '\n': 'a', 'a': 'b'})), os.path.join(d, 'keeping'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
         if sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
     print(f'{check.bad} failed' if check.bad else 'all passed'); sys.exit(bool(check.bad))
