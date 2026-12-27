@@ -130,11 +130,13 @@ int main(int argc, char** argv) try {
         std::printf("\n"); if (dec.stats.echoed) std::printf("copied guesses: %lld, %lld right\n", (long long)dec.stats.echoed, (long long)dec.stats.echo_right);
         if (dec.stats.guessed) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs, cpu); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
-    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1]: undoing, resuming and dropping old blocks must not change what comes next
+    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1] [--streams 1: only conversations side by side]: undoing, resuming and dropping old blocks must not change what comes next
         Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir"); if (!named) throw std::runtime_error("--dir FOLDER is missing"); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
         auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
         auto check = [&](const char* what, bool ok) { std::printf("%-58s %s\n", what, ok ? "ok" : "FAILED"); std::fflush(stdout); fails += !ok; };
         auto diff = [&] { double e = 0; for (int i = 0; i < m.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
+        if (m.can_share()) check_streams(m, dir, ids, check);
+        if (a.f("streams", 0)) return fails ? 1 : 0;
         const int n = std::min((int)ids.size(), (int)a.f("n", 301));
         auto s = m.new_state(dir + "/a", Vault()); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state", Vault()); const auto want = greedy(*s, 12);
         { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }

@@ -70,6 +70,12 @@ public:
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
     virtual void forward(State& s, const int* tokens, int n, float* logits, int n_logits) = 0;
+    // Runs one token for each of S conversations, at most kUndo, in one pass that reads every matrix once. Each gets its row of logits, and is
+    // left, as by a pass of its own: bit for bit. After an exception none of them is of use any more. Those with pictures have to go on alone.
+    virtual bool can_share() const { return false; }
+    virtual void forward(State* const* /*s*/, const int* /*tokens*/, int /*S*/, float* /*logits*/) { throw std::runtime_error("not available for this model"); }
+    // A second conversation with the same beginning, which leaves nothing on disk.
+    virtual std::unique_ptr<State> copy(State&) { throw std::runtime_error("not available for this model"); }
     // Keeps the first n tokens of the latest forward(); the rest are undone.
     virtual void accept(State& s, int n) = 0;
     virtual void save(State& s, const std::string& file, const Vault& v) = 0;
@@ -164,5 +170,6 @@ inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatil
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 void bench_computer(const Options& o);
 void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep = false);
+void check_streams(Model& m, const std::string& dir, const std::vector<int>& ids, const std::function<void(const char*, bool)>& check);
 
 }  // namespace mk
