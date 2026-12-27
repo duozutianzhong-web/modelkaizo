@@ -10,6 +10,7 @@ layout(push_constant) uniform Push { uint x, gate, to; } p;  // gate: in the are
 shared float v[DIM];
 
 void main() {
+    if (stopped()) return;
     const uint t = gl_WorkGroupID.x; for (uint i = gl_LocalInvocationIndex; i < DIM; i += 64) v[i] = product_of(get(p.x + t * DIM + i), uintBitsToFloat(w[p.gate + i]));
     barrier(); if (gl_LocalInvocationIndex != 0) return;
     float s = 0; for (uint i = 0; i < DIM; i++) s = sum_of(s, v[i]); set(p.to + t, sigmoid(s));

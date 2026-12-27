@@ -67,7 +67,10 @@ static void layer(Gpu& g, int D, int F, int H, int n, const Fmt (&f)[4], bool ti
     const size_t from = 64 + size_t(n) * 4 * (D * 3 + T * (D + 2 * FP + 2 * FC)); GpuMix M(g, {D, E, T, H}, n, from); const auto m = M.put(router.m, sg.m, su.m, sd.m, sgate.data()); g.work(M.at().end);
     uint32_t end = 16; auto put = [&](size_t count, const std::vector<float>* v) { const uint32_t at = end; end += uint32_t(count); if (v) std::memcpy(g.there() + size_t(at) * 4, v->data(), count * 4); return at; };
     const uint32_t px = put(x.size(), &x), po = put(outs.size(), &outs), pg = put(gate.size(), &gate), pu = put(up.size(), &up), sent = end, py = put(y.size(), nullptr), pa = put(y.size(), nullptr), pr = put(size_t(n) * T * FC, nullptr), pf = put(size_t(n) * T * FC, nullptr);
-    g.begin(); g.up(0, size_t(sent) * 4); g.then(); M.choose(m, px, n); M.act(pg, pu, FP, n * T, F, Fmt::K6, FC, pr); M.act(pg, pu, FP, n * T, F, Fmt::BF, F, pf); g.then(); M.shared(m, n); g.then(); M.sum(n, po, py); M.sum(n, GpuMix::kNone, pa); g.then(); g.down(0, M.at().end); g.run();
+    auto list = [&](uint32_t stop) {
+        std::memcpy(g.there(), &stop, 4); g.begin(stop != 0); g.up(0, size_t(sent) * 4); g.then(); M.choose(m, px, n); M.act(pg, pu, FP, n * T, F, Fmt::K6, FC, pr); M.act(pg, pu, FP, n * T, F, Fmt::BF, F, pf); g.then(); M.shared(m, n); g.then(); M.sum(n, po, py); M.sum(n, GpuMix::kNone, pa); g.then(); g.down(0, M.at().end); g.run();
+    };
+    list(0);
     auto got = [&](uint32_t at) { return g.back() + size_t(at) * 4; };
     same("picks", got(M.at().picks), picks.data(), picks.size()); same("shared expert", got(pa), alone.data(), y.size()); same("sum", got(py), y.data(), y.size());
     const size_t one = Gpu::input_bytes(Fmt::K6, FC); std::vector<uint8_t> want(one);
@@ -80,6 +83,7 @@ static void layer(Gpu& g, int D, int F, int H, int n, const Fmt (&f)[4], bool ti
         std::vector<float> v(gate.begin() + size_t(i) * FP, gate.begin() + size_t(i + 1) * FP); K.silu_mul(v.data(), &up[size_t(i) * FP], FP);
         record("activation", v.data(), F, FC, got(pr) + one * i); same("activation, floats", got(pf + uint32_t(i * F)), v.data(), F);
     }
+    const std::vector<uint8_t> before(got(sent), g.back() + M.at().end); const auto other = floats(sent - 16); std::memcpy(g.there() + 64, other.data(), other.size() * 4); list(1); same("a stopped list", got(sent), before.data(), before.size() / 4);
 }
 int main() {
     std::string why; auto g = Gpu::open(0, 0, why); if (!g) { std::printf("%s\n", why.c_str()); return 77; }
