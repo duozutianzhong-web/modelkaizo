@@ -4,7 +4,7 @@
 # changes the version before the newest of web/changes.json, made from TRIAL_BEFORE if given, for the newest. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, faulthandler, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, types, urllib.parse, zipfile
+import ast, faulthandler, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
@@ -27,20 +27,22 @@ NAME_OF_VAULT = 'Vault'; vault = os.path.join(user, 'OneDrive', 'Documents', NAM
 def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok=True); open(os.path.join(*path), 'x', encoding='utf-8').write(text)
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
-# MpSigStub.log is Defender's, when it gets its new signatures, and USO... are the folders of Windows Update. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\AppData\\Local\\D3DSCache\\' if windows else '^$', re.I)
+# MpSigStub.log is Defender's, when it gets its new signatures, and USO... are the folders of Windows Update. Firefox has a task of its own that runs in the background. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\AppData\\Local\\D3DSCache\\|\\(AppData\\Local|AppData\\Roaming|ProgramData)\\Mozilla' if windows else '^$', re.I)
 temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
-def files():  # with their size and time of writing, and the empty folders
-    found = {}
-    for place in {os.path.realpath(p) for p in places}:
-        for folder, inside, names in os.walk(place):
-            if folder == downloads: inside.clear(); continue
-            if windows: inside[:] = [d for d in inside if not os.path.isjunction(os.path.join(folder, d))]  # ProgramData\Application Data is ProgramData again, without end where long paths are on
-            if not inside and not names: found[folder] = None
-            for n in names:
-                try: s = os.lstat(p := os.path.join(folder, n)); found[p] = s.st_size, s.st_mtime_ns
-                except OSError: pass  # gone meanwhile
-    return found
+def files():  # with their size and time of writing, and the empty folders. As the folders tell it: on GitHub's machines it takes many minutes to open each of the 40000 files for it
+    found = {}; todo = list({os.path.realpath(p) for p in places}); start = time.time()
+    while todo:
+        folder = todo.pop()
+        try: inside = list(os.scandir(folder))
+        except OSError: continue  # gone meanwhile, or closed to us
+        if not inside: found[folder] = None
+        for e in inside:
+            try:
+                if not e.is_dir(follow_symlinks=False) or e.is_junction(): s = e.stat(follow_symlinks=False); found[e.path] = s.st_size, s.st_mtime_ns
+                elif e.path != downloads: todo.append(e.path)
+            except OSError: pass
+    print(f'       {len(found)} files listed in {time.time() - start:.1f} s', flush=True); return found
 def about(file):  # how large it is and how it begins
     try: b = open(file, 'rb').read(); return f'{file}  {len(b)} bytes: {b[:60]!r}'
     except OSError as e: return f'{file}  {e}'
