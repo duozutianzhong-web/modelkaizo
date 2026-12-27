@@ -289,6 +289,7 @@ std::vector<std::pair<int, int>> Notes::days(const std::string& question, int to
     if (has(s, {"来月", "next month"})) month(y, mo + 1);
     return r;
 }
+static const char* const kDone[] = {"り", "き", "ぎ", "け", "げ", "み", "び"};
 std::vector<std::string> Notes::subjects(const std::string& question) {
     static const std::set<std::string> asks{"ノート", "メモ", "obsidian", "今日", "本日", "今朝", "今夜", "今晩", "昨日", "一昨日", "明日", "明後日", "今週", "先週", "来週", "今月", "先月", "来月", "今年", "去年", "昨年", "来年", "最近", "最新", "直近", "現在", "以前", "前回", "今回", "内容", "一覧", "要約", "説明", "情報", "全部", "全て", "結局", "質問", "回答", "場合", "自分", "必要", "教", "書", "見", "探", "調", "出", "言", "思", "話", "私", "僕", "俺", "君", "今", "人", "時", "中", "前", "後", "上", "下", "方", "事", "物", "所", "次", "他", "日", "月", "年", "回", "分", "点", "型", "気", "手", "目", "間",
         "a", "an", "the", "of", "to", "in", "on", "at", "for", "and", "or", "is", "are", "was", "were", "be", "do", "does", "did", "my", "your", "our", "what", "when", "where", "who", "which", "how", "why", "me", "you", "we", "it", "this", "that", "these", "with", "from", "by", "about", "tell", "please", "note", "notes", "any", "have", "has", "had", "can", "could", "should", "will", "there", "as", "if", "not", "so", "much", "many", "say", "says", "said", "write", "wrote", "written", "today", "yesterday", "tomorrow", "week", "month", "last", "next", "find", "show", "list", "in", "am", "i"};
@@ -300,6 +301,13 @@ std::vector<std::string> Notes::subjects(const std::string& question) {
         if (asks.count(lower(n)) || n.starts_with("何") || n.starts_with("誰")) continue;
         std::string rest = n; for (const char* x : {"年", "月", "日", "時", "分"}) for (size_t p; (p = rest.find(x)) != rest.npos;) rest.erase(p, std::strlen(x)); if (rest.find_first_not_of("0123456789.") == rest.npos) continue;  // a date
         r.push_back(n);
+    }
+    {   // One sign and what is done with it, as one word: 水やり, 窓ふき, 草むしり. A particle or the end stands behind it.
+        static const std::set<std::string> none{"代わり", "変わり", "終わり", "始まり", "決まり", "集まり", "止まり"}; const std::string q = question.substr(0, 1500); const auto kana = [&](size_t i) { return !q.compare(i, 2, "\xE3\x81") || (!q.compare(i, 2, "\xE3\x82") && i + 2 < q.size() && (unsigned char)q[i + 2] < 0x97); }; const auto sign = [&](size_t i) { return i + 2 < q.size() && (unsigned char)q[i] >= 0xE4 && (unsigned char)q[i] <= 0xE9; };
+        for (size_t i = 0; i + 9 <= q.size(); i++) if (sign(i) && !(i >= 3 && sign(i - 3)) && kana(i + 3)) for (size_t n = 9; n <= 15 && i + n <= q.size() && kana(i + n - 3); n += 3) {
+            const std::string w = q.substr(i, n); if (std::none_of(std::begin(kDone), std::end(kDone), [&](const char* x) { return w.ends_with(x); }) || none.count(w) || w.starts_with("何") || w.starts_with("誰")) continue;
+            bool word = i + n == q.size(); for (const char* x : {"の", "は", "が", "を", "も", "、", "？", "?", "。", " "}) word = word || q.compare(i + n, std::strlen(x), x) == 0; if (word) { r.push_back(w); break; }
+        }
     }
     add_plain(question.substr(0, 1500), r); return r;
 }
@@ -397,8 +405,8 @@ bool Notes::points_there(const std::string& question) {
 }
 bool Notes::asks_who(const std::string& question) {
     static const std::regex who("^(私の|僕の|俺の|うちの|わたしの|その|この)?(案件|プロジェクト|社内|主治医|担任|担当|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|上司|部下|同僚|大家|税理士|弁護士|取引先|顧客|販売店|美容師|かかりつけ|車|宿|旅行|予約|保険証|免許証)(さん|の先生|の人|者)?(の|は|って)(?:(?!。)[^\\n]){0,60}(誰|名前|電話番号|番号|住所|誕生日|生年月日|出身(地|大学|校)?|連絡先|メールアドレス|ナンバー|(どこに|どこで)(住|暮ら))(?:(?!。)[^\\n]){0,30}(。|\\?|？|\\s)*$"),
-        world("プレゼント|おすすめ|お勧め|選び方|変更|書き方|調べ方|取り方|決め方|相場|とは|意味"), english("^(what is|what's|who is|who's|where does|when is)( the)?( name| number| address| birthday| phone number)?( of)? (my|our) \\w+('s)?( (name|number|address|birthday|phone number|email|live))?\\??\\s*$");
-    const std::string s = lower(question.substr(0, 400)); return !asks_web(question) && ((std::regex_search(s, who) && !std::regex_search(s, world)) || std::regex_search(s, english));
+        usual("^(行きつけ|かかりつけ|いつもの|いつも行く|よく行く)(?:(?!。)[^\\n]){1,60}(誰|名前|番号|連絡先)(?:(?!。)[^\\n]){0,30}(。|\\?|？|\\s)*$"), world("プレゼント|おすすめ|お勧め|選び方|変更|書き方|調べ方|取り方|決め方|相場|とは|意味"), english("^(what is|what's|who is|who's|where does|when is)( the)?( name| number| address| birthday| phone number)?( of)? (my|our) \\w+('s)?( (name|number|address|birthday|phone number|email|live))?\\??\\s*$");
+    const std::string s = lower(question.substr(0, 400)); return !asks_web(question) && (((std::regex_search(s, who) || std::regex_search(s, usual)) && !std::regex_search(s, world)) || std::regex_search(s, english));
 }
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general, Pace pace) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
@@ -512,9 +520,13 @@ void Notes::update() {
 
 bool Notes::about_eating(const std::string& question) {
     static const std::regex eating("(^|[^a-z])(eat(ing)?|food|foods|dish(es)?|meals?|menu|recipes?|cook(ing)?|dinner|lunch|breakfast|supper|restaurants?|snacks?|bake|tapas|sushi|order)(?![a-z])");
-    const std::string q = lower(question.substr(0, 1500)); return has(q, {"食べ", "食事", "食材", "食品", "朝食", "昼食", "夕食", "外食", "給食", "夕飯", "昼飯", "朝飯", "ごはん", "ご飯", "献立", "レシピ", "料理", "メニュー", "ランチ", "ディナー", "弁当", "おかず", "おやつ", "おつまみ", "居酒屋", "レストラン", "食堂", "寿司", "鮨", "刺身", "海鮮", "天ぷら", "鍋パ", "鍋の", "丼", "ラーメン", "パスタ", "カレー", "中華", "洋食", "和食", "バイキング", "ビュッフェ", "を作りたい", "飲み会", "具は"}) || std::regex_search(q, eating);
+    const std::string q = lower(question.substr(0, 1500)); return has(q, {"食べ", "食事", "食材", "食品", "朝食", "昼食", "夕食", "外食", "給食", "夕飯", "昼飯", "朝飯", "ごはん", "ご飯", "献立", "レシピ", "料理", "メニュー", "ランチ", "ディナー", "弁当", "おかず", "おやつ", "おつまみ", "居酒屋", "レストラン", "食堂", "寿司", "鮨", "刺身", "海鮮", "天ぷら", "鍋パ", "鍋の", "丼", "ラーメン", "パスタ", "カレー", "中華", "洋食", "和食", "バイキング", "ビュッフェ", "を作りたい", "飲み会", "具は", "麺", "うどん", "蕎麦", "パン", "ピザ", "餃子", "味噌汁", "スープ", "サラダ", "お菓子", "ケーキ", "クッキー", "チョコ", "アイス", "デザート", "おにぎり", "サンド", "グラタン", "シチュー", "オムレツ", "お好み焼", "たこ焼", "炒め", "揚げ", "煮物", "煮込", "屋台", "カフェ", "差し入れ", "手土産", "おいし", "美味し", "飲も", "飲む"}) || std::regex_search(q, eating);
 }
 // It shares no word with the dish, but leaving it out can do harm.
+bool Notes::names_one_of(const std::string& question, const std::string& passage) {
+    std::istringstream in(passage); for (std::string line; std::getline(in, line);) if (has(lower(line), {"アレルギ", "食べられな", "食べてはいけな", "食事制限", "allerg", "intoleran"})) for (auto& w : subjects(question.substr(0, 1500))) if (w.size() >= 3 && lower(line).find(lower(w)) != std::string::npos) return true;
+    return false;
+}
 std::vector<WebSource> Notes::must_not_eat() {
     static const char* const about = "アレルギー 食べられない 食事制限 allergy"; std::unique_lock<std::mutex> l(m_); if (path_.empty() || !loaded_ || !whole_) return {};
     std::vector<Scored> best; try { best = rank("", {about}, nullptr, 0.05, false); } catch (const std::exception&) { drop(); start(); return {}; }

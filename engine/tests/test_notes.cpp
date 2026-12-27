@@ -111,6 +111,8 @@ void reading(const fs::path& d) {
     check(ask("ヒマラヤ").notes.empty() && ask("量子力学の歴史").notes.empty(), "hidden, thrown away, too large, others and outside: none of them", titles(ask("ヒマラヤ"))); check(f.notes[0].url == Notes::link("保管庫", "健康/歯医者.md") && f.notes[0].place == "健康/歯医者.md", "with its address");
     check(one->fit("歯医者の予約はいつ？").sure > 0.9 && one->fit("ブラジルの首都").any == 0 && one->fit("電気自動車の値段").any < 0.3 && one->fit("佐藤さんの誕生日").any >= 0.25, "how much a question is about the notes", std::to_string(one->fit("佐藤さんの誕生日").any));
     { put(vault / fs_path("健診.md"), "身長と体重を測った。\n\nえびのアレルギーがある。\n"); one->refresh(); const auto got = [&] { const auto h = one->must_not_eat(); return h.size() == 1 && h[0].place == "健診.md"; }; check(eventually(got), "what somebody must not eat is found");
+      for (const char* q : {"今夜はうどんにしようかな", "手土産はケーキでいいかな？", "What should I cook tonight?"}) check(Notes::about_eating(q), std::string("about eating: ") + q);
+      check(Notes::names_one_of("卵を使い切りたい", "# 健康\n卵アレルギーがある。\n水曜はジム") && !Notes::names_one_of("水曜はジムに行ける？", "# 健康\n卵アレルギーがある。\n水曜はジム"), "so is a question that names it");
       fs::remove(vault / fs_path("健診.md")); one->refresh(); check(eventually([&] { return one->must_not_eat().empty(); }), "and nothing else is taken for it"); }
     for (const char* q : {"回転寿司に誘われた。何を頼もう？", "今夜の献立を考えて", "Which tapas should I order?"}) check(Notes::about_eating(q), q); for (const char* q : {"富士山の高さは？", "The border town", "Pythonでリストを逆順にする方法"}) check(!Notes::about_eating(q), q);
     { const auto h = one->hint("今度はみょうがのスープを作ろうと思う"); check(h.size() == 1 && h[0].place == "レシピ.md" && one->hint("富士山の高さは？").empty() && one->hint("これはどうかな？").empty(), "one that shares a rare word, and else none"); }
@@ -134,8 +136,10 @@ void reading(const fs::path& d) {
         for (const char* q : {"京都の宿をネットで調べて", "調べて", "ネットの速度を調べて"}) check(!Notes::only_web(q), std::string("names something itself: ") + q);
         for (const char* q : {"今そこの天気は？", "その近くでおいしい店は？", "5月のそのあたりの見どころを調べて", "What is the weather there today?"}) check(Notes::points_there(q), std::string("a place named before: ") + q);
         for (const char* q : {"その人に贈る退職祝いの相場は？", "そこそこ安い宿は？", "京都の近くの温泉は？", "Is there a train?"}) check(!Notes::points_there(q), std::string("no such place: ") + q);
-        for (const char* q : {"主治医の出身大学はどこ？", "妹の電話番号は？", "大家さんの名前は？", "車のナンバーを教えて", "販売店の担当者の電話番号は？", "旅行の予約番号は？", "What is my dentist's name?"}) check(Notes::asks_who(q), std::string("no web knows it: ") + q);
-        for (const char* q : {"母の誕生日プレゼントは何がいい？", "織田信長の妹の名前は？", "日本の首相は誰？", "税理士に頼むといくらかかる？", "車の番号の変更はどこでできる？", "車検の費用の相場は？", "妹の電話番号をネットで調べて", "Who is the president?"}) check(!Notes::asks_who(q), std::string("the world may know it: ") + q);
+        for (const auto& [q, w] : std::vector<std::pair<std::string, std::string>>{{"水やりは何時だった？", "水やり"}, {"窓ふきを忘れてた", "窓ふき"}, {"次の草むしりはいつ？", "草むしり"}}) { const auto l = Notes::subjects(q); check(std::find(l.begin(), l.end(), w) != l.end(), "what is done with a thing is a word: " + w); }
+        for (const char* q : {"代わりはある？", "私たちは何をする？", "安いのはどれ？"}) check(Notes::subjects(q).empty(), std::string("no subject in it: ") + q);
+        for (const char* q : {"主治医の出身大学はどこ？", "妹の電話番号は？", "大家さんの名前は？", "車のナンバーを教えて", "販売店の担当者の電話番号は？", "旅行の予約番号は？", "行きつけの喫茶店の店主は誰？", "What is my dentist's name?"}) check(Notes::asks_who(q), std::string("no web knows it: ") + q);
+        for (const char* q : {"母の誕生日プレゼントは何がいい？", "いつもの頭痛薬のおすすめの名前は？", "織田信長の妹の名前は？", "日本の首相は誰？", "税理士に頼むといくらかかる？", "車の番号の変更はどこでできる？", "車検の費用の相場は？", "妹の電話番号をネットで調べて", "Who is the president?"}) check(!Notes::asks_who(q), std::string("the world may know it: ") + q);
         check(one->leaves(tale, "ほかには？", true) && !one->leaves(tale, "ほかには？", false), "and on with what was asked last"); }
     check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
     // Where the answer to a question may be looked for: a title of a note, and who is spoken of in one, are as good as signs of the user's own life.
