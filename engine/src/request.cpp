@@ -340,7 +340,7 @@ std::vector<std::string> names_in_lines(const std::vector<std::string>& lines) {
     for (auto& l : w) {
         // The work first, in every line, then a word that no other line has, and then what is to be known.
         const bool one = l.size() > 2 && l.size() < 12 && in(l[0]) == (std::ptrdiff_t)w.size() && in(l[1]) == 1 && l[1].size() > 1 && l[1].size() < 25 && !fact(small(l[1])) && !filler(l[1]) && !trait(small(l[1]))
-            && !has(l[1], {U"キャラ", U"登場人物", U"人物", U"一覧", U"作品", U"世界", U"設定", U"最新", U"あらすじ", U"用語", U"時系列", U"概要", U"アニメ", U"漫画", U"原作", U"主要", U"主人公"}) && std::any_of(l[1].begin(), l[1].end(), [](char32_t c) { const Kind k = kind(c); return k == KANJI || k == KATA || upper(c); })
+            && !has(l[1], {U"キャラ", U"登場人物", U"人物", U"一覧", U"作品", U"世界", U"設定", U"最新", U"あらすじ", U"用語", U"時系列", U"概要", U"アニメ", U"漫画", U"原作", U"主要", U"主人公"}) && std::any_of(l[1].begin(), l[1].end(), [](char32_t c) { const Kind k = kind(c); return k == KANJI || k == KATA || k == HIRA || upper(c); })
             && std::any_of(l.begin() + 2, l.end(), [](const U& x) { return fact(small(x)) || speaks(narrow(x)); });
         r.push_back(one ? narrow(l[1]) : ""); named += one;
     }
