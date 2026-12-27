@@ -75,6 +75,9 @@ static std::string day_before(int days) { int n = 0; std::tm d = local_day(n); d
 // What a model that knows no functions is made to begin its reply with; the line it completes is what is searched for.
 static const char* const kUnread = "。この返事は何も調べずに、モデルの記憶だけで書いたものです";
 static const char* const kNotSent = "番号や住所は検索サービスに送らないので、検索していません";
+static const char* const kThePage[] = {"What the page says", "ページの内容"};
+// Words that a search has sent, of an answer's list of what it looked for. Not of a page that was opened: the goal is the model's, and may hold what it had read in the notes.
+static bool sent(const std::string& s) { return !s.starts_with("ノート: ") && s.find(" (http") == s.npos; }
 static const char* const kNameStays = "あなたのノートにある名前は検索サービスに送らないので、検索していません";
 static const char* const kNoWords = "検索に使う言葉をモデルが自分で書かなかったので、何も送っていません";
 static const char* const kAsk[] = {"Search the web for:", "ネットで調べる言葉:"};
@@ -1153,6 +1156,9 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     struct Got { std::vector<WebSource> found; std::string error; bool kept = false; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); std::vector<size_t> todo; const bool web = may.web; int number = 0; std::vector<std::vector<WebSource>> learned(c.size());
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, number_of(x)); });
+    // Once the notes were asked, a page is opened without a word of the model's: all of it comes, and what it is opened for is looked for here.
+    const auto noted = [](const Json& l) { return std::any_of(l.a.begin(), l.a.end(), [](const Json& x) { return x.find("notes"); }); };
+    const bool quiet = !may.guard.empty() || noted(steps) || std::any_of(msgs.a.begin(), msgs.a.end(), [&](const Json& m) { const Json* l = m.find("steps"); return l && noted(*l); });
     for (size_t i = 0; i < c.size(); i++) {
         std::string want = c[i].page; while (!want.empty() && (want.front() == '[' || want.front() == ' ')) want.erase(0, 1); while (!want.empty() && (want.back() == ']' || want.back() == ' ')) want.pop_back();
         if (c[i].name == "open_page") known([&](const Json& x) { if (x.find("note") && (want == std::to_string(number_of(x)) || want == x.str("url"))) { c[i].name = "open_note"; c[i].page = std::to_string(number_of(x)); } });  // its address has the names of the vault and the file
@@ -1182,7 +1188,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             known([&](const Json& x) { if (want == std::to_string(number_of(x)) || want == x.str("url")) pages[i] = x.str("url"); });
             if (pages[i].empty() && want.size() > 10 && (want.rfind("https://", 0) == 0 || want.rfind("http://", 0) == 0)) { bool named = question.find(want) != std::string::npos; for (const Json& m : msgs.a) named = named || (m.str("role") == "user" && m.str("text").find(want) != std::string::npos); if (named) pages[i] = want; }
             if (pages[i].empty()) { got[i].error = "this page was neither found by a search nor named by the user"; continue; }
-            emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"page", pages[i]}}));
+            emit(Json::object({{"type", "search"}, {"goal", quiet ? kThePage[in_japanese(question)] : c[i].goal}, {"page", pages[i]}}));
         }
         todo.push_back(i);
     }
@@ -1205,7 +1211,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             return false;
         };
         if (more) { extra[i] = web_.search(asks[i].goal, asks[i].queries, gone, wait); continue; }
-        got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait, wants_all(question + "\n" + c[i].goal));
+        got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], quiet ? kThePage[0] : c[i].goal, gone, wait, quiet || wants_all(question + "\n" + c[i].goal));
     } catch (const std::exception& e) { if (!stop_ && !more) got[i].error = for_guests(e); } } };
     const auto all_of_them = [&] { std::vector<std::jthread> threads; for (size_t k = 0; k < std::min<size_t>(jobs.size(), 2); k++) threads.emplace_back(work); };
     doing_.now(Activity::SEARCHING); all_of_them(); for (size_t i : todo) if (got[i].error.empty()) reached_ = !stop_ || reached_; else unreached_ = got[i].error;
@@ -1236,7 +1242,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             }
             if (!lacks) continue;
             if (std::string all; !names_one(line, called, works, i)) { for (auto& x : meant) { all += x.of + "\n" + x.goal + "\n"; for (auto& q : x.queries) all += q + "\n"; } if (names_one(all, called, works, i)) line = c[i].of + " " + line; }
-            std::vector<Call> one{c[i]}; one[0].goal = line; one[0].queries = {line}; own_words(one, written, as_of(local_day(day), question), of_files); if (one[0].goal.empty() || !may_ask(one[0], true)) continue;
+            std::vector<Call> one{c[i]}; one[0].goal = line; one[0].queries = {line}; own_words(one, written, as_of(local_day(day), question), of_files, stays); if (one[0].goal.empty() || !may_ask(one[0], true)) continue;
             emit(Json::object({{"type", "search"}, {"goal", line}, {"queries", Json::array()}})); asks[i] = one[0]; jobs.push_back(i);
         }
         if (!jobs.empty()) { next = 0; more = true; all_of_them(); sort_out(std::move(extra)); }
@@ -1304,11 +1310,11 @@ bool ChatEngine::words_without_notes(std::vector<Call>& c, const std::string& qu
         // The first question stays: later ones seldom say again what all of it is about. So do the words that were sent before.
         std::string s, had; if (from) s = (ja ? "最初の質問: " : "The first question: ") + beginning_of(msgs.a[0].str("text"), 400) + "\n\n";
         for (size_t i = from; i + 1 < n; i++) if (const bool his = msgs.a[i].str("role") == "user"; his || i < clean) s += (his ? ja ? "前の質問: " : "Earlier question: " : ja ? "前の答え: " : "Earlier answer: ") + beginning_of(msgs.a[i].str("text"), 400) + "\n\n";
-        for (size_t i = 0; i + 1 < n; i++) if (const Json* l = msgs.a[i].find("searches")) for (const Json& x : l->a) if (!x.s.starts_with("ノート: ") && had.size() < 900) had += (had.empty() ? "" : " / ") + beginning_of(x.s, 200);
+        for (size_t i = 0; i + 1 < n; i++) if (const Json* l = msgs.a[i].find("searches")) for (const Json& x : l->a) if (sent(x.s) && had.size() < 900) had += (had.empty() ? "" : " / ") + beginning_of(x.s, 200);
         if (!had.empty()) s += (ja ? "前の答えのために調べた言葉: " : "Searched for, for earlier answers: ") + had + "\n\n";
         if (!s.empty()) s += ja ? "いまの質問: " : "The question now: ";
         s += beginning_of(question, most); bool first = true;
-        for (const Json& x : searches.a) if (!x.s.starts_with("ノート: ")) { s += (first ? ja ? "\n\nもう調べた言葉(別の言葉で調べる): " : "\n\nSearched for already, so take other words: " : " / ") + beginning_of(x.s, 200); first = false; }
+        for (const Json& x : searches.a) if (sent(x.s)) { s += (first ? ja ? "\n\nもう調べた言葉(別の言葉で調べる): " : "\n\nSearched for already, so take other words: " : " / ") + beginning_of(x.s, 200); first = false; }
         if (!first && !open.empty()) s += (ja ? "\n\nまだ調べていない(今度はこれを調べる。一行に一つ、「名前: 言葉」の形で): " : "\n\nNot looked up yet (search for these now, one line for each, as name: words): ") + open;
         if (!turned_down.empty()) s += (ja ? "\n\n使えなかった言葉(質問の文と同じ。何の、誰の、何を知りたいかを、短い自分の言葉で書き直す): " : "\n\nRefused, as it repeats the question (write in a few words of your own what of what is to be known): ") + turned_down;
         ChatWriter w(m_.tok, fmt_.cut); w.add(fmt_.open(0, told, known), !fmt_.apart); w.add(fmt_.question(s, false, true, told, known)); if (!fmt_.call_alone || !tools) w.add(fmt_.answer(false)); else w.add(fmt_.answered("", "", true));
