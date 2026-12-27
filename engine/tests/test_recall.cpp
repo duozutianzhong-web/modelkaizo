@@ -29,5 +29,17 @@ int main() {
     }
     if (!find_passages(tok, pool, ids, std::vector<char>(gone.size(), 0), [](int64_t, int64_t) { return false; }, facts[0].questions[0], 768).empty()) { std::printf("FAILED: what the model still has is not repeated\n"); bad++; }
     if (!find_passages(tok, pool, ids, gone, [](int64_t, int64_t) { return false; }, "ありがとう!", 768).empty()) { std::printf("FAILED: nothing comes back for a word of thanks\n"); bad++; }
+    // Once more in the conversation, as brought back and with a question behind it: the original comes, and what only stands behind the copy does, too.
+    all += std::string(kExcerpts) + "\n\n---\n" + facts[0].line + "\n\nWELL_COVER = 5\n"; fill(300); ids.clear(); for (unsigned char c : all) ids.push_back(c); gone.assign(ids.size() / 4 + 1, 1);
+    auto r = find_passages(tok, pool, ids, gone, [](int64_t, int64_t) { return false; }, facts[0].questions[0], 768); int64_t copy = (int64_t)all.find(kExcerpts); bool first = false, twice = false;
+    for (auto& p : r) { first = first || (p.at <= (int64_t)at[0] && (int64_t)at[0] < p.end); twice = twice || (p.at >= copy - 192 && p.text.find("WELL_DEPTH") != std::string::npos) || p.text.find("抜粋") != std::string::npos; }
+    if (!first || twice) { std::printf("FAILED: a copy does not take the place of the original\n"); bad++; }
+    bool behind = false; for (auto& p : find_passages(tok, pool, ids, gone, [](int64_t, int64_t) { return false; }, "What is the value of WELL_COVER?", 768)) behind = behind || p.text.find("WELL_COVER = 5") != std::string::npos;
+    if (!behind) { std::printf("FAILED: what stands behind a copy is found\n"); bad++; }
+    // A passage that is lost ends just before the answer, and of the next one, which has it, only the answer is lost.
+    while (all.size() % 96 != 60) all += '.'; const size_t cut = all.size() / 96; all += "\nthe beam above the oven came from HUT_NINE = 58\n"; fill(300); ids.clear(); for (unsigned char c : all) ids.push_back(c);
+    gone.assign(ids.size() / 4 + 1, 0); std::fill(gone.begin() + (cut - 1) * 24, gone.begin() + cut * 24, 1); gone[all.find("58\n", cut * 96) / 4] = 1;
+    bool whole = false; for (auto& p : find_passages(tok, pool, ids, gone, [](int64_t, int64_t) { return false; }, "The beam above the oven: what is HUT_NINE?", 768)) whole = whole || p.text.find("HUT_NINE = 58") != std::string::npos;
+    if (!whole) { std::printf("FAILED: a passage does not end before what is asked for\n"); bad++; }
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }
