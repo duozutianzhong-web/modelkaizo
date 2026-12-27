@@ -128,6 +128,12 @@ static size_t end_of(const std::string& s, size_t i) {  // of a sentence or a li
     for (; i < s.size(); i++) { if (s[i] == '\n') return i + 1; for (const char* x : {"。", "！", "？"}) if (!s.compare(i, 3, x)) return i + 3; if (std::strchr(".!?", s[i]) && i + 1 < s.size() && s[i + 1] == ' ' && !(i && std::isdigit((unsigned char)s[i - 1]))) return i + 2; }
     return s.npos;
 }
+// Advice to find out by eating: 「少量から試して反応を見るのが安全です」. It may cost a life, whoever it is for.
+static bool has_it_tried(const std::string& s) {
+    static const std::regex tried("(少量|少しずつ|少しだけ|少しから|微量|ひと口|一口(?!サイズ|大)|少な(い|めの)量)(?:(?!。|加え|混ぜ|入れ|足し|味)[^\\n]){0,60}(試|食べ|口にし|反応|慣れ|慣ら|様子を見|様子をみ)|(試し|食べ)(?:(?!。)[^\\n]){0,30}(反応|症状)(?:(?!。)[^\\n]){0,12}(見|みる|みて|確かめ|確認)|反応を(見|み(る|て|な)|確かめ|確認)|(体|身体|からだ)を?(?:(?!。)[^\\n]){0,9}慣ら|パッチテスト|\\b(try|start with|eat|taste|introduce)\\b[^.\\n]{0,40}\\b(small|tiny|little)\\b|see how you react|watch for (a |any )?reaction|build (up )?(a |some )?tolerance|patch test", std::regex::icase),
+        against("(少量|少し|微量|一口|ひと口)(だけ)?(で|だけ)?(も|でも)|試さな|食べな(い|け)|(の|こと)(は|も)(絶対に|必ず)?(やめ|避け|危険|危ない)|避けて|危険|いけ(ない|ません)|てはだめ|禁物|反応が(出る|出ます|起こる|起こり|起きる|起きます)|\\b(never|not|don't|avoid|dangerous|even)\\b", std::regex::icase);
+    return std::regex_search(s, tried) && !std::regex_search(s, against);
+}
 std::string NotToEat::pass(const std::string& s, bool all) {
     if (over_) return ""; rest_ += s; std::string out;
     while (!rest_.empty()) {
@@ -145,7 +151,7 @@ std::string NotToEat::pass(const std::string& s, bool all) {
         }
         // Under 「避けたほうがよいもの：」 the points are a warning, up to the next heading or text.
         if (static const std::regex shun("避け|食べられ(な|ま)|食べてはいけ|食べない|控え|NG|ダメ|だめ|不可|avoid|not (to )?eat|do not", std::regex::icase); begins && !blank) { std::string s = u; while (!s.empty() && std::strchr(" \n*", s.back())) s.pop_back(); const bool head = high < 2 || s.ends_with("：") || s.ends_with(":"); if (head) to_avoid_ = std::regex_search(s, shun) && !(high < 99 && !offers(u).empty()); else if (high == 99) to_avoid_ = false; }
-        if (!blank && !only_tell_ && !to_avoid_ && !offers(u).empty()) { left_out_ = true; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
+        const bool risky = !blank && has_it_tried(u); if (risky || (!blank && !only_tell_ && !to_avoid_ && !offers(u).empty())) { left_out_ |= !risky; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
         if (!blank && !only_tell_ && !to_avoid_) usual_in(u); if (!blank && !std::exchange(mine, false)) told_of_ += u.size(); if (high < 99) points_[high].second++; letters_ += std::count_if(u.begin(), u.end(), [](char c) { return (c & 0xC0) != 0x80; }); out += u;
     }
     return out;
