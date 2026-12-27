@@ -13,6 +13,7 @@
 //   chats/  OWNER/ID/                a conversation: chat.json (its text), tokens, files/, and what only saves time: state-N, memory.*, files/N.seen
 //                                                                                   until it is deleted; without chat.json it is what a deletion has left
 //           OWNER/.rules, .notes, .notes-index/   what he wants the model to keep to; his choice for Obsidian, and what finds his notes    stays
+//           OWNER/.notes-undo/       notes as they were before the chat changed them, see vault.h; which notes it has made    30 days, at most 20 MB; the latter stays
 //           OWNER/.files/            files that no question has taken along yet     two days
 //           .start-N/, OWNER/.start-N/   what conversations begin with, read already    as long as this version uses it on this day
 //           .need.json, .need-own.json   when this model is to search, and what it takes for the user's own life    stays; another model writes its own

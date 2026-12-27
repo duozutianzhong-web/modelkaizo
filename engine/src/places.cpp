@@ -243,7 +243,7 @@ Taken taken(const std::string& folder, const std::string& owner, const std::stri
     const auto files = [&](const fs::path& p) { for (auto& f : list(p)) (f.name.ends_with(".seen") ? t.again : t.chats) += size(f); };
     const auto person = [&](const fs::path& p) {
         for (auto& e : list(p)) {
-            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files" || e.name == ".notes-index") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
+            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files" || e.name == ".notes-index" || e.name == ".notes-undo") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
             else for (auto& x : list(e.path)) { if (x.folder) files(x.path); else (start || x.name.starts_with("state") || x.name.starts_with("memory.") ? t.again : t.chats) += size(x); }
         }
     };

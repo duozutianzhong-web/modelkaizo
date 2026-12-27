@@ -16,6 +16,7 @@
 
 #include "json.h"
 #include "notes.h"
+#include "platform.h"
 #include "sealed.h"
 
 namespace mk {
@@ -72,6 +73,7 @@ private:
     void clear_up(); void tidy(uint64_t more); void write_own();
     std::string at(const std::string& id) const { return dir_ + "/" + id; }
     Notes& notes_; std::string dir_; Vault key_;
+    std::unique_ptr<Claim> claim_;  // on dir_: only one program clears up there
     std::mutex m_, one_; std::deque<std::shared_ptr<Plan>> plans_; std::map<std::string, std::string> own_;  // m_ guards these two: vault and path, and the hash of what we wrote there last. one_: one change after the other
 };
 

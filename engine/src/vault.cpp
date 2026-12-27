@@ -1,7 +1,10 @@
 #include "vault.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <set>
@@ -21,7 +24,6 @@
 #else
 #include <cerrno>
 #include <fcntl.h>
-#include <cstdio>
 #include <unistd.h>
 #endif
 
@@ -140,12 +142,14 @@ std::string passages(const std::string& note, const std::string& wanted) {
 }
 
 // The lines that are different, and whether the new ones only add to the old ones: whole lines, links, tags, a tick, an entry of a list.
-struct Different { Strings was, now; bool head = false; };
+struct Different { Strings was, now; std::vector<int> was_kind, now_kind; bool head = false, turned = false; };  // turned: a line that was there has become code or front matter, or is none any more
 Different different(const std::string& a, const std::string& b) {
     const Lines x = lines_of(a), y = lines_of(b); const size_t n = x.all.size(), m = y.all.size(); size_t p = 0, q = 0; auto same = [&](size_t i, size_t k) { return text_of(a, x.all[i]) == text_of(b, y.all[k]); };
     while (p < n && p < m && same(p, p)) p++;
     while (q < n - p && q < m - p && same(n - 1 - q, m - 1 - q)) q++;
-    Different d; for (size_t i = p; i < n - q; i++) { d.was.push_back(text_of(a, x.all[i])); d.head = d.head || x.all[i].head; } for (size_t i = p; i < m - q; i++) d.now.push_back(text_of(b, y.all[i])); return d;
+    Different d; for (size_t i = p; i < n - q; i++) { d.was.push_back(text_of(a, x.all[i])); d.head = d.head || x.all[i].head; } for (size_t i = p; i < m - q; i++) d.now.push_back(text_of(b, y.all[i]));
+    const auto kind = [](const Line& l) { return l.code * 2 + l.head; }; for (size_t i = p; i < n - q; i++) d.was_kind.push_back(kind(x.all[i])); for (size_t i = p; i < m - q; i++) d.now_kind.push_back(kind(y.all[i])); for (size_t i = 0; i < n; i++) if (i < p || i >= n - q) d.turned = d.turned || kind(x.all[i]) != kind(y.all[i < p ? i : i + m - n]);
+    return d;
 }
 std::string together(const Strings& l) { std::string r; for (auto& x : l) r += (r.empty() && &x == &l[0] ? "" : "\n") + x; return r; }
 bool in_tag(const std::string& s, size_t i) { return (unsigned char)s[i] >= 128 ? s.compare(i, 3, "\u3000") != 0 : std::isalnum((unsigned char)s[i]) || std::strchr("_-/", s[i]); }
@@ -175,7 +179,9 @@ bool carries(const std::string& a, const std::string& b, bool head) {
     return true;
 }
 bool only_adds(const std::string& was, const std::string& now) {
-    const Different d = different(was, now); size_t k = 0; for (auto& x : d.was) { while (k < d.now.size() && x != d.now[k] && !carries(x, d.now[k], d.head)) k++; if (k++ == d.now.size()) return false; }
+    const auto hides = [](const std::string& s) { size_t n = 0; for (const char* x : {"%%", "<!--"}) for (size_t p = 0; (p = s.find(x, p)) != s.npos; p += 2) n++; return n; };
+    const Different d = different(was, now); if (d.turned || hides(now) > hides(was)) return false;
+    size_t k = 0; for (size_t i = 0; i < d.was.size(); i++) { const std::string& x = d.was[i]; while (k < d.now.size() && x != d.now[k] && !carries(x, d.now[k], d.head)) k++; if (k == d.now.size() || d.was_kind[i] != d.now_kind[k++]) return false; }
     return was.starts_with("\xEF\xBB\xBF") == now.starts_with("\xEF\xBB\xBF");
 }
 
@@ -391,10 +397,13 @@ struct Only_bin : IFileOperationProgressSink {
 bool to_system_trash(const fs::path& p) {
     std::wstring w = p.wstring(); if (w.starts_with(LR"(\\?\UNC\)")) w = L"\\" + w.substr(7); else if (w.starts_with(LR"(\\?\)")) w = w.substr(4);  // the shell does not know that form
     std::thread([&] {
-        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return; IFileOperation* o = nullptr; IShellItem* i = nullptr; Only_bin sink;
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return;
+        IFileOperation* o = nullptr; IShellItem* i = nullptr; Only_bin sink;
         if (SUCCEEDED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_IFileOperation, reinterpret_cast<void**>(&o))) && SUCCEEDED(o->SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | 0x00080000 | 0x00100000))  // FOFX_RECYCLEONDELETE, FOFX_EARLYFAILURE
             && SUCCEEDED(SHCreateItemFromParsingName(w.c_str(), nullptr, IID_IShellItem, reinterpret_cast<void**>(&i))) && SUCCEEDED(o->DeleteItem(i, &sink))) o->PerformOperations();
-        if (i) i->Release(); if (o) o->Release(); CoUninitialize();
+        if (i) i->Release();
+        if (o) o->Release();
+        CoUninitialize();
     }).join();
     return !there(p);
 }
@@ -413,7 +422,7 @@ bool to_system_trash(const fs::path&) { return false; }  // not yet; the one of 
 std::string temporary(const std::string& path, const std::string& id) { return joined(folder(path), ".modelkaizo-" + id + ".tmp"); }  // hidden from Obsidian
 void remove_or_throw(const fs::path& p) { std::error_code ec; for (int i = 0; i < 100; i++) { if (fs::remove(p, ec) || !ec) return; if (!kOneWay) break; std::this_thread::sleep_for(std::chrono::milliseconds(20)); } throw FileError("cannot remove: " + ec.message()); }
 fs::path in(const fs::path& root, const std::string& path) { return long_path(utf8(root / fs_path(path))); }
-void make_folders(const fs::path& root, const std::string& path) { for (size_t p = 0; (p = path.find('/', p)) != path.npos; p++) { std::error_code ec; const fs::path d = in(root, path.substr(0, p)); fs::create_directory(d, ec); Notes::inside(root, d); } }  // one after the other: nothing is made behind a link that leads elsewhere
+void make_folders(const fs::path& root, const std::string& path) { for (size_t p = 0; (p = path.find('/', p)) != path.npos; p++) { std::error_code ec; const fs::path d = in(root, path.substr(0, p)); fs::create_directory(d, ec); try { Notes::inside(root, d); } catch (const std::exception&) { say("The folder " + path.substr(0, p) + " cannot be reached or leads out of the vault. Nothing was changed. Use another folder."); } } }  // one after the other: nothing is made behind a link that leads elsewhere
 
 void to_trash(const fs::path& root, const std::string& path, const std::string& option) {
     if (option != "local" && to_system_trash(in(root, path))) return;
@@ -429,6 +438,7 @@ using Step = Vault_edit::Step;
 std::string held(const std::string& path) { return path + " cannot be written: another program holds it, or it is write-protected. Nothing was changed. Try again in a moment; if that fails, tell the user."; }
 [[noreturn]] void changed(const std::string& path) { say(path + " has been changed meanwhile. Nothing was changed now. Read it again and plan the change anew."); }
 // What a file is now: its text, or nothing
+bool moved(const fs::path& a, const fs::path& b) { std::error_code ec; return there(b) && (!there(a) || (fs::equivalent(a, b, ec) && fs::canonical(a, ec).filename() == b.filename())); }  // the second one: only upper and lower case were changed, where that is the same file
 bool is(const fs::path& p, bool wanted, const std::string& text, const std::string& seal = "") { if (!wanted) return !there(p); if (!plain_file(p)) return false; const std::string s = all_of(p); return seal.empty() ? s == text : hash_of(s) == seal; }
 Step back(const Step& s) { Step r = s; if (!s.to.empty()) std::swap(r.path, r.to); else { std::swap(r.was, r.now); std::swap(r.there, r.stays); r.bin = false; } return r; }
 
@@ -482,7 +492,7 @@ std::shared_ptr<Vault_edit::Plan> Vault_edit::read_record(const std::string& id,
     if (const Json* a = j.find("steps")) for (auto& x : a->a) { Step s; s.path = x.str("path"); s.to = x.str("to"); s.there = yes(x, "there"); s.stays = yes(x, "stays"); s.bin = yes(x, "bin"); s.mine = yes(x, "mine"); s.made = yes(x, "made"); s.seal = x.str("seal"); const uint64_t size = (uint64_t)x.num("size"); if (size > f.left()) throw Locked(id); s.was.resize((size_t)size); f.get(s.was.data(), s.was.size()); p->steps.push_back(std::move(s)); }
     return p;
 }
-void Vault_edit::write_own() { Json j = Json::object(); { std::lock_guard<std::mutex> l(m_); for (auto& [k, h] : own_) j.o.emplace_back(k, h); } write_sealed(at("own"), key_, j.dump()); }
+void Vault_edit::write_own() { Json j = Json::object(); { std::lock_guard<std::mutex> l(m_); for (auto& [k, h] : own_) j.o.emplace_back(k, h); } try { write_sealed(at("own"), key_, j.dump()); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }  // then they count as the person's at the next start
 void Vault_edit::settle(const Plan& p, bool taken_back) {
     { std::lock_guard<std::mutex> l(m_); auto key = [&](const std::string& path) { return p.vault + "\n" + path; };
       if (!taken_back) for (auto& s : p.steps) { own_.erase(key(s.path)); if (s.stays && (s.mine || s.made)) own_[key(s.to.empty() ? s.path : s.to)] = !s.seal.empty() ? s.seal : hash_of(s.to.empty() ? s.now : s.was); }
@@ -496,12 +506,13 @@ void Vault_edit::tidy(uint64_t more) {
 void Vault_edit::clear_up() {
     std::error_code ec; if (!fs::is_directory(fs_path(dir_), ec)) return;
     if (there(fs_path(at("own")))) try { const Json j = Json::parse(read_sealed(at("own"), key_)); for (auto& [k, h] : j.o) own_[k] = h.s; } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // then all count as the person's
-    Strings begun; for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) { const std::string n = utf8(e.path().filename()); if (n.ends_with(".begun") && is_change(n.substr(0, n.size() - 6))) begun.push_back(n.substr(0, n.size() - 6)); else if (n.ends_with(".tmp")) { std::error_code e2; fs::remove(e.path(), e2); } }
+    if (!claim_) claim_ = std::make_unique<Claim>(dir_);
+    Strings begun; if (*claim_) for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) { const std::string n = utf8(e.path().filename()); if (n.ends_with(".begun") && is_change(n.substr(0, n.size() - 6))) begun.push_back(n.substr(0, n.size() - 6)); else if (n.ends_with(".tmp")) { std::error_code e2; fs::remove(e.path(), e2); } }
     for (auto& id : begun) try {
         const fs::path mark = fs_path(at(id) + ".begun"); if (!there(fs_path(at(id)))) { fs::remove(mark, ec); continue; }  // nothing was done yet
         const auto p = read_record(id); const fs::path root = fs::canonical(long_path(p->vault), ec); if (ec) continue;  // a drive that is not there now: at another start
         for (auto& s : p->steps) for (auto& x : {s.path, s.to}) if (!x.empty()) fs::remove(in(root, temporary(x, id)), ec);
-        auto made = [&](const Step& s) { return !s.to.empty() ? !there(in(root, s.path)) && there(in(root, s.to)) : is(in(root, s.path), s.stays, "", s.seal); };
+        auto made = [&](const Step& s) { return !s.to.empty() ? moved(in(root, s.path), in(root, s.to)) : is(in(root, s.path), s.stays, "", s.seal); };
         if (std::all_of(p->steps.begin(), p->steps.end(), made)) { settle(*p, false); fs::remove(mark, ec); continue; }
         bool all = true; for (size_t i = p->steps.size(); i--;) if (Step s = p->steps[i]; made(s)) try { if (s.stays && s.to.empty()) s.now = all_of(in(root, s.path)); go(root, back(s), id, "local"); if (s.bin) out_of_trash(root, s.path, s.was); } catch (const std::exception& e) { all = false; std::fprintf(stderr, "%s\n", e.what()); }
         if (!all) continue;
@@ -526,7 +537,8 @@ Json Vault_edit::apply(const std::string& id, bool asked, const std::string& cha
     const Tree t(notes_); if (t.vault != p->vault) say("Another vault has been chosen since this was planned. Plan it again.");
     for (size_t i = 0; i < p->steps.size(); i++) {
         Step& s = p->steps[i]; const bool after = i && p->steps[i - 1].to == s.path; if (after) s.mine = p->steps[i - 1].mine; else { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(p->vault + "\n" + s.path); s.mine = s.there && o != own_.end() && o->second == hash_of(s.was); }
-        if (!after && !is(t.at(s.path), s.there, s.was)) { if (!s.there) say("There is a note " + s.path + " already. Use append or replace to change it, or another title."); changed(s.path); }
+        bool same = after; try { same = same || is(t.at(s.path), s.there, s.was); } catch (const std::exception&) { say(held(s.path)); }
+        if (!same) { if (!s.there) say("There is a note " + s.path + " already. Use append or replace to change it, or another title."); changed(s.path); }
         if (asked || s.mine || !s.there) continue;
         if (!s.stays || !s.to.empty()) say("The user did not ask for this and wrote " + s.path + ", so it is neither deleted nor renamed. Leave it as it is, or suggest it to the user.");
         if (!only_adds(s.was, s.now)) say("The user did not ask for this and wrote " + s.path + ", so nothing in it is taken away or reworded. Add lines with append, or make a note of your own with create.");
@@ -534,7 +546,7 @@ Json Vault_edit::apply(const std::string& id, bool asked, const std::string& cha
     p->c.asked = asked; p->c.chat = chat; p->c.applied = true; p->c.time = seconds(); const std::string bin = setting(t, "app.json").str("trashOption", "system"); std::error_code ec; const fs::path mark = fs_path(at(id) + ".begun");
     p->folders.clear(); for (auto& s : p->steps) if (const std::string& to = s.to.empty() ? s.path : s.to; s.stays) for (size_t k = 0; (k = to.find('/', k)) != to.npos; k++) if (const std::string f = to.substr(0, k); !there(t.at(f)) && std::find(p->folders.begin(), p->folders.end(), f) == p->folders.end()) p->folders.push_back(f);
     size_t room = 0; for (auto& s : p->steps) room += s.was.size();
-    try { fs::create_directories(fs_path(dir_)); tidy(room); File m; m.create(utf8(mark)); m.close(); write_record(*p); }  // first of all what it takes to get everything back
+    try { fs::create_directories(fs_path(dir_)); if (!claim_) claim_ = std::make_unique<Claim>(dir_); tidy(room); File m; m.create(utf8(mark)); m.close(); write_record(*p); }  // first of all what it takes to get everything back
     catch (const std::exception& e) { fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec); std::fprintf(stderr, "%s\n", e.what()); say("The old state of the note cannot be kept, perhaps the disk is full. Nothing was changed. Tell the user."); }
     bool whole = false; try { whole = go_all(t.root, p->steps, id, bin); } catch (const Told&) { drop_folders(t.root, p->folders); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec); throw; }
     if (!whole) say("The change stopped half-way, as another program holds a note. It will be taken back at the next start of modelkaizo. Tell the user to start it again.");
@@ -546,7 +558,7 @@ Json Vault_edit::undo(const std::string& id) {
     const Tree t(notes_); if (t.vault != p->vault) say("This change was made in another vault. Tell the user to choose that one first."); std::vector<Step> l;
     for (size_t i = p->steps.size(); i--;) {
         Step s = p->steps[i]; const bool later = i + 1 < p->steps.size() && !s.to.empty() && p->steps[i + 1].path == s.to; const std::string& now = s.to.empty() ? s.path : s.to; bool good = false;
-        try { good = !s.to.empty() ? (later || is(t.at(s.to), true, "", s.seal)) && !there(t.at(s.path)) : is(t.at(s.path), s.stays, "", s.seal); if (good && s.stays && s.to.empty()) s.now = all_of(t.at(s.path)); } catch (const std::exception&) { say(held(now)); }
+        try { good = !s.to.empty() ? (later || is(t.at(s.to), true, "", s.seal)) && moved(t.at(s.path), t.at(s.to)) : is(t.at(s.path), s.stays, "", s.seal); if (good && s.stays && s.to.empty()) s.now = all_of(t.at(s.path)); } catch (const std::exception&) { say(held(now)); }
         if (!good) say(now + " has been changed since, so nothing was taken back. Take back the later changes first, or change it with replace.");
         l.push_back(back(s));
     }
