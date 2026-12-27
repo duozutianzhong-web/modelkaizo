@@ -22,6 +22,10 @@ bool asks_for_text(const std::string& question);
 // Whether words for a search ask how somebody speaks.
 bool speaks(const std::string& words);
 bool heads_story(const std::string& line);
+// Whether a tale is asked for that is not called a story: "雪の村に届いた荷物の話を書いて", but not "昨日の会議の話を書いて" or "この話を英語で書いて".
+bool tale(const std::string& question);
+// Where a wish may stand: a short text as it is; of a long one the lines at its beginning and its end, as most of it was pasted.
+std::vector<std::string> wishes_in(const std::string& text);
 // The one page of the web whose address stands in a question. Empty if there are more, or if it is part of a program. Only to see that there
 // is one: it is the user's text and is not sent.
 std::string address(const std::string& question);
