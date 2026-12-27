@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,7 @@ public:
     // `reserve`: the pages of Wikipedia (see wikipedia.h), asked while the service refuses or cannot be reached. Empty: nothing else is asked.
     explicit WebSearch(std::string url = kService, std::string key = "", std::string reserve = "") : url_(std::move(url)), key_(std::move(key)), reserve_(std::move(reserve)) {}
     bool on() const { return !url_.empty(); }
+    int minutes() const;  // until the service may be asked again, 0: at once
     using Cancel = std::function<bool()>;
     // When the service asks for at most kPatience seconds, `wait` is to let them pass and the same is asked once more, unless it returns false.
     using Wait = std::function<bool(double seconds)>;
@@ -36,11 +38,11 @@ public:
     // Seconds to wait by a Retry-After header, which holds a number or a date; a minute if it says nothing. `now`: seconds since 1970.
     static double retry_after(const std::string& header, int64_t now);
 
+    std::vector<WebSource> from_reserve(const std::string& address, const Cancel& cancel) const;  // throws with what came instead of pages
 private:
     std::vector<WebSource> call(const std::string& body, const Cancel& cancel, const Wait& wait, size_t most = 8000000) const;
     struct TooLong : std::runtime_error { using std::runtime_error::runtime_error; };
     struct Unavailable : std::runtime_error { using std::runtime_error::runtime_error; };
-    std::vector<WebSource> from_reserve(const std::string& address, const Cancel& cancel) const;
     std::string url_, key_, reserve_;
     struct Reserve { std::mutex one; double closed = 0; }; std::shared_ptr<Reserve> second_ = std::make_shared<Reserve>();  // one request at a time, as Wikipedia asks for
     std::shared_ptr<std::atomic<double>> closed_ = std::make_shared<std::atomic<double>>(0);  // the service has asked not to be asked before then
