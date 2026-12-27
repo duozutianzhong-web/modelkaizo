@@ -139,7 +139,7 @@ int main(int argc, char** argv) try {
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
-        if (m.card) std::printf("on %s: %.1f MB\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6);
+        if (m.card) std::printf("on %s: %.1f MB, and places for %d experts\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_experts);
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");

@@ -98,6 +98,7 @@ public:
     std::string name;
     Tokenizer tok;
     std::unique_ptr<Gpu> card;  // null without one
+    int card_experts = 0;       // so many experts have a place there; 0: they are computed here
     const std::string& card_error() const { return card_error_; }  // the card is lost; nothing can be computed any more
     void lose_card(const std::string& why) { card_error_ = why; }          // from now on every pass says so
     std::shared_ptr<WeightStore> ws;
