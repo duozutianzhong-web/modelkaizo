@@ -195,6 +195,23 @@ std::string VaultTools::made_up(const std::string& text, const std::string& seen
     std::erase_if(all, [&](auto& w) { return common.count(w); }); return new_.size() >= 3 && new_.size() * 2 > all.size() ? r : "";
 }
 
+std::string VaultTools::wrong_day(const std::string& text, const std::string& seen, int today) {
+    using namespace std::chrono; static const char* const names[] = {"日", "月", "火", "水", "木", "金", "土"}, * const english[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const std::regex date("(?:(\\d{4}) ?(?:-|/|年) ?)?(\\d{1,2}) ?(?:-|/|月) ?(\\d{1,2})(?:日)? ?(?:(?:\\(|（)(日|月|火|水|木|金|土|sun|mon|tue|wed|thu|fri|sat)(?:曜(?:日)?|[a-z]*)(?:\\)|）)|(日|月|火|水|木|金|土)曜)");
+    const std::string s = lower(ascii_digits(text)), had = lower(ascii_digits(seen)); const sys_days now{days(today)};
+    for (std::sregex_iterator i(s.begin(), s.end(), date), end; i != end; ++i) {
+        const auto& m = *i; if (const size_t at = (size_t)m.position(); (at && (std::isdigit((unsigned char)s[at - 1]) || std::strchr("/-.", s[at - 1]))) || had.find(m.str()) != had.npos) continue;
+        const std::string w = m[4].matched ? m[4].str() : m[5].str(); unsigned said = 0; while (said < 7 && w != names[said] && w != lower(english[said]).substr(0, 3)) said++;
+        const month_day md{month(std::stoi(m[2])), day(std::stoi(m[3]))}; const int here = int(year_month_day(now).year()); std::vector<year_month_day> l;
+        if (m[1].matched) l = {year(std::stoi(m[1])) / md}; else for (int y = here - 1; y <= here + 1; y++) l.push_back(year(y) / md);
+        std::erase_if(l, [](auto& x) { return !x.ok(); }); if (l.empty()) continue;
+        const sys_days is = *std::min_element(l.begin(), l.end(), [&](auto& a, auto& b) { return abs(sys_days(a) - now) < abs(sys_days(b) - now); }); const unsigned right = weekday(is).c_encoding(); if (right == said) continue;
+        const auto told = [](sys_days d) { const year_month_day x(d); char b[40]; std::snprintf(b, sizeof b, "%04d-%02u-%02u", int(x.year()), unsigned(x.month()), unsigned(x.day())); return std::string(b); };
+        const sys_days before = is - days((right + 7 - said) % 7); return told(is) + " is a " + english[right] + ", not a " + english[said] + ". The nearest " + english[said] + "s are " + told(before) + " and " + told(before + days(7));
+    }
+    return "";
+}
+
 std::string VaultTools::begin(const std::string& chat, const std::string& words, Json& before, const Json& kept) {
     std::lock_guard<std::mutex> l(m_); chat_ = chat; words_ = words; changes_ = kept; earlier_ = offered_ = Json::array(); seen_ = words + "\n"; unread_ = 0; std::string news;
     for (const Json& m : before.a) { seen_ += m.str("text") + "\n"; if (const Json* l = m.find("steps")) for (const Json& x : l->a) seen_ += x.str("result") + "\n"; }
@@ -272,6 +289,7 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     if (const Source from = rests_on(words_); from != NONE && (from == NOTES || !unread_) && (action == "create" || action == "append" || action == "replace")) if (const std::string new_ = made_up(text, seen_); !new_.empty()) {
         unread_++; return {"Nothing was changed: these words stand in nothing you have read: " + new_ + ". Never make up what the user did, wrote or plans. Read every note this is about first: list_notes with the period or folder, then open_note for each one. Then call change_note with nothing but what stands there." + (from == NOTES ? "" : " If it is not about the user or the notes, call change_note again.")};
     }
+    if (action != "delete" && action != "undo" && action != "map") if (const std::string no = wrong_day(text, seen_, Notes::today()); !no.empty()) return {"Nothing was changed: " + no + ". Work out which day the user means, and call change_note again with the right date."};
     if (action == "link") {  // the line may need a name first, and the note that gets the link may be another
         auto [link, name] = edit_.link_to(note, place); const std::string into = text.empty() ? "" : edit_.append(text, "", "- " + link).file, where = name.id.empty() ? into : name.file;
         const bool his = !where.empty() && wanted(where);
