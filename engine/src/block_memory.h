@@ -67,7 +67,7 @@ protected:
     void gather_guess(BlockState& s, int al, int i, const int8_t* qi, const float* qs, const uint8_t* own, const uint16_t* own_scale, const Look& f);
     void look(int t, const std::vector<Seen>& z, const Look& f, float* p, KvStore* reading, int al);
     void rebuild_index(BlockState& s);
-    virtual void settle_all(State&) {}  // stretch(): the rest of the state just carries on
+    virtual void settle_all(State&, int64_t /*was*/) {}  // stretch(): the rest of the state just carries on from the `was` tokens it has seen
     void save_head(StateOut& o, const BlockState& s) const;
     void save_slots(StateOut& o, const BlockState& s) const; void load_slots(StateIn& i, BlockState& s) const;
     void save_tail(StateOut& o, BlockState& s, int al) const; void load_tail(StateIn& i, BlockState& s, int al) const;

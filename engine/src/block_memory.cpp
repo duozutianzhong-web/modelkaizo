@@ -264,7 +264,7 @@ void BlockModel::stretch(State& base, int64_t len, uint64_t seed) {
     auto& s = static_cast<BlockState&>(base);
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     if (s.mem_len % 4 || s.mem_len < 4) throw std::runtime_error("stretch needs whole blocks");
-    std::mt19937_64 rng(seed); std::vector<const int8_t*> at(s.pos.size());
+    const int64_t was = s.len(); std::mt19937_64 rng(seed); std::vector<const int8_t*> at(s.pos.size());
     while (s.len() + 4 <= len) {
         make_room(s, 1); const int m = (int)std::min<int64_t>({(len - s.len()) / 4, (int64_t)s.free_slots.size(), 1024}); std::vector<int> from(m), to(m), need;
         for (int i = 0; i < m; i++) {
@@ -284,7 +284,7 @@ void BlockModel::stretch(State& base, int64_t len, uint64_t seed) {
         for (int i = 0; i < m; i++) { s.pos[to[i]] = (int)s.slots.size(); s.slots.push_back(to[i]); const size_t o = size_t(rng() % (s.tokens.size() / 4)) * 4; for (int j = 0; j < 4; j++) { const int t = s.tokens[o + j]; s.tokens.push_back(t); } }
         s.mem_len += int64_t(m) * 4; for (auto& a : s.attn) a.open_from = s.mem_len / 4;
     }
-    settle_all(s);
+    settle_all(s, was);
     rebuild_index(s); s.kv->sync();
 }
 
