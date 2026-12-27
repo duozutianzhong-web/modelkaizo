@@ -1220,7 +1220,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
 
 // What stands in notes must not get into the words that go to the web. A model that has read notes could put it there, so its own words are
 // thrown away: others are written in a state that has only the user's messages, and the answers from before any note was read.
-bool ChatEngine::words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down) {
+bool ChatEngine::words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down, const std::string& open) {  // open: whom the question names and nobody has looked up yet
     if (!std::erase_if(c, [](auto& x) { return x.name == "web_search"; })) return false;
     const bool ja = in_japanese(question), tools = fmt_.list_at != ChatFormat::NOWHERE; const size_t n = msgs.a.size(), clean = first_notes(msgs); std::string call, rest; bool whole = false;
     std::vector<Function> known = tools ? std::vector<Function>{kFunctions[0]} : std::vector<Function>{}; if (tools) known[0].args.erase(known[0].args.begin()); int day = 0; const std::string told = today(local_day(day)); constexpr int kWritten = 400;
@@ -1235,6 +1235,7 @@ bool ChatEngine::words_without_notes(std::vector<Call>& c, const std::string& qu
         if (!s.empty()) s += ja ? "いまの質問: " : "The question now: ";
         s += beginning_of(question, most); bool first = true;
         for (const Json& x : searches.a) if (!x.s.starts_with("ノート: ")) { s += (first ? ja ? "\n\nもう調べた言葉(別の言葉で調べる): " : "\n\nSearched for already, so take other words: " : " / ") + beginning_of(x.s, 200); first = false; }
+        if (!first && !open.empty()) s += (ja ? "\n\nまだ調べていない(今度はこれを調べる。一行に一つ、「名前: 言葉」の形で): " : "\n\nNot looked up yet (search for these now, one line for each, as name: words): ") + open;
         if (!turned_down.empty()) s += (ja ? "\n\n使えなかった言葉(質問の文と同じ。何の、誰の、何を知りたいかを、短い自分の言葉で書き直す): " : "\n\nRefused, as it repeats the question (write in a few words of your own what of what is to be known): ") + turned_down;
         ChatWriter w(m_.tok, fmt_.cut); w.add(fmt_.open(0, told, known), !fmt_.apart); w.add(fmt_.question(s, false, true, told, known)); if (!fmt_.call_alone || !tools) w.add(fmt_.answer(false)); else w.add(fmt_.answered("", "", true));
         w.add(begun); w.flush(); t = std::move(w.tokens); if ((int)t.size() + kWritten < Model::kBrief || most < 100) break;
@@ -1394,10 +1395,11 @@ Json ChatEngine::answer(Answer& a) {
         return std::any_of(sources.a.begin(), sources.a.end(), [&](const Json& x) { return (int)x.num("n") == n; }) || std::any_of(msgs.a.begin(), msgs.a.end(), of);
     });
     cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
-    int rounds = 5, number = results(msgs, at) + begun; int refused = 0; std::string turned_down; bool listed_there = false; const std::vector<std::string> names = listed(text).names; std::vector<std::string> looked_into; bool told_nothing = false, once_more_for = false; ChatFormat::Pieces begin;  // of a call that the model is made to write
+    int rounds = 5, number = results(msgs, at) + begun; int refused = 0; std::string turned_down; bool listed_there = false; const std::vector<std::string> names = listed(text).names; std::vector<std::string> looked_into; bool told_nothing = false, once_more_for = false, pressed = false, no_more = false; ChatFormat::Pieces begin;  // of a call that the model is made to write
+    const auto open_yet = [&](const std::string& found, const char* between) { std::string r; if (names.size() < 2) return r; const std::string all = results_of(msgs, steps) + found; for (auto& x : names) if (all.find("===== " + x + " =====") == all.npos) r += (r.empty() ? "" : between) + x; return r; };
     // The model writes all of the goal: begun for it with the date, it often went on with what many people ask on a day, not with the question.
     std::vector<Function> needed = functions(may); for (auto& f : needed) std::erase_if(f.args, [](auto& x) { return x.first == "about"; });  // a call is whole without it
-    auto first = [&](int n) { return tools ? fmt_.call("web_search", n, may_list(text) ? "about" : "goal", "") : ChatFormat::Pieces{{false, kAsk[in_japanese(text)]}}; };
+    auto first = [&](int n, const std::string& about = "") { return tools ? fmt_.call("web_search", n, !about.empty() || may_list(text) ? "about" : "goal", about) : ChatFormat::Pieces{{false, kAsk[in_japanese(text)]}}; };
     // What the notes are searched for is written by the model only if the question itself has no good words for it.
     auto in_notes = [&](int n, bool own) {
         const std::string goal = beginning_of(text, 300); std::string q; for (auto& x : Notes::subjects(text)) if (q.size() < 100) q += (q.empty() ? "" : " ") + x;
@@ -1475,6 +1477,8 @@ Json ChatEngine::answer(Answer& a) {
         const double cool = std::min(sp.temperature, kFromPages), usual = sources.a.empty() || (invents && !gathers(text)) ? sp.temperature : cool; Sampling now = sp; now.temperature = asking ? cool : usual;
         Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false;
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
+        // No call is written any more, and no end before a word was said.
+        std::vector<int> calls_begin; if (no_more) { for (auto& x : fmt_.call("", number, "", "")) if (x.first && calls_begin.empty()) { ChatWriter w(m_.tok); w.add({x}); w.flush(); calls_begin = w.tokens; } if (calls_begin.size() != 1) calls_begin.clear(); auto l = calls_begin; l.insert(l.end(), stops_.begin(), stops_.end()); dec.never(std::move(l)); }
         auto take = [&](int k) {
             if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
             auto enough = [&] { return stop_ || made >= limit; };
@@ -1488,6 +1492,7 @@ Json ChatEngine::answer(Answer& a) {
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown)) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
+            if (no_more && said.size() > said_at) dec.never(calls_begin);
             dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
             thoughts += thinking; if (thinking && !asking && !opt.find("max_thoughts") && circle.push(k)) round_and_round = true;
             if (asking || !reader.within() || !u8.whole()) return true;
@@ -1526,8 +1531,9 @@ Json ChatEngine::answer(Answer& a) {
         // What only reads the notes takes no round from the web, and may come after its last one, but not twice for the same.
         const bool only_notes = notes_first && search && !tools_too && !wanted.empty() && !any_of([](auto& x) { return !of_notes(x.name); }) && looked_for.insert(what).second; if (only_notes) rounds = std::min(std::max(rounds, round) + 1, 16);
         else if (tools_too) rounds = std::min(std::max(rounds, round + 1), 16);
-        if (round > rounds) break;
-        const bool all_known = search && !guard.empty() && round < rounds && words_without_notes(wanted, text, msgs, searches, turned_down) && wanted.empty();
+        // It asks once more though there is nothing left: then it has to write the answer, for words are what the user waits for.
+        if (round > rounds) { if (no_more || !tools || !steps.a.back().str("text").empty()) break; no_more = true; rounds = round; }
+        const bool all_known = search && !guard.empty() && round < rounds && words_without_notes(wanted, text, msgs, searches, turned_down, open_yet("", "、")) && wanted.empty();
         if (search && !guard.empty() && round < rounds) { Json l = Json::array(); for (auto& x : wanted) if (x.name == "web_search" && !x.goal.empty()) { Json q = Json::array(); for (auto& y : x.queries) q.a.push_back(y); l.a.push_back(Json::object({{"goal", x.goal}, {"queries", q}, {"of", x.of}})); } if (!l.a.empty()) steps.a.back().set("sent", l); }  // what went out, not what the model wrote
         const bool read_already = !in_vault.empty() && asked_notes; bool turned = false; Call one; Notes::Where to = where;
         if (notes_first && search) {  // what the model would send counts, too
@@ -1563,7 +1569,8 @@ Json ChatEngine::answer(Answer& a) {
             const std::string all = results_of(msgs, steps) + found; listed_there = std::all_of(names.begin(), names.end(), [&](const std::string& x) { return all.find("===== " + x + " =====") != all.npos; });
             if (listed_there) rounds = std::min(rounds, round + 2);
         }
-        if (begin.empty() && found.find(kNoMore[in_japanese(text)]) != found.npos && found_by(found, "").empty()) rounds = std::min(rounds, round + 1);
+        // It asks for the same one again while others are open: their names are put into the call, once, and no round is lost for it.
+        if (begin.empty() && (all_known || (found.find(kNoMore[in_japanese(text)]) != found.npos && found_by(found, "").empty()))) { if (const std::string l = open_yet(found, "\n"); search && !pressed && !l.empty() && round + 1 < rounds) pressed = true, begin = first(number + 1, l); else rounds = std::min(rounds, round + 1); }
         // Nothing was learned about whom the question asks for. Told not to, the model still writes whole profiles from memory, so this is said for it.
         std::string sought = text; for (auto& x : wanted) { sought += "\n" + x.goal; for (auto& q : x.queries) sought += "\n" + q; }
         if (const bool many = names.size() > 1; search && web_too && begin.empty() && in_vault.empty() && !stop_ && (many || about_someone(sought)) && std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); }) && std::none_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) {
