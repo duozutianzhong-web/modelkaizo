@@ -1538,7 +1538,7 @@ Json ChatEngine::answer(Answer& a) {
             if (listed_there) rounds = std::min(rounds, round + 2);
         }
         // It asks for the same one again while others are open: their names are put into the call, once, and no round is lost for it.
-        if (begin.empty() && (all_known || (found.find(kNoMore[in_japanese(text)]) != found.npos && found_by(found, "").empty()))) { if (const std::string l = open_yet(found, "\n"); search && !pressed && !l.empty() && round + 1 < rounds) pressed = true, begin = first(number + 1, l); else rounds = std::min(rounds, round + 1); }
+        if (begin.empty() && (all_known || (found.find(kNoMore[in_japanese(text)]) != found.npos && found_by(found, "").empty()))) { if (const std::string l = open_yet(found, "\n"); search && !pressed && !l.empty() && round + 1 < rounds) pressed = true, begin = first(number + 1, l); else if (!all_known) rounds = std::min(rounds, round + 1); }
         // Nothing was learned about whom the question asks for. Told not to, the model still writes whole profiles from memory, so this is said for it.
         std::string sought = text; for (auto& x : wanted) { sought += "\n" + x.goal; for (auto& q : x.queries) sought += "\n" + q; }
         if (const bool many = names.size() > 1; search && web_too && begin.empty() && in_vault.empty() && !stop_ && (many || about_someone(sought)) && std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); }) && std::none_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) {
