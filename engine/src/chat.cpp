@@ -940,6 +940,18 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     // Once told, the model may know better: not all that a question lists is somebody to look up.
     const auto told_of = [&](const std::string& x) { for (const Json& l : steps.a) { std::stringstream in(l.str("result")); for (std::string t; std::getline(in, t);) if ((t.find("まだ検索していない") != t.npos || t.find("have not been searched for yet") != t.npos) && t.find(x) != t.npos) return true; } return false; };
     for (auto& x : missing) if (!told_of(x)) join(later, x);
+    // The words asked for about one of several that he was not shown with, and of the pages those that hold one.
+    const auto lacking = [&](const Call& x, const std::string& now, std::vector<WebSource>& l) {
+        const std::string of = letters(x.of), head = "===== " + x.of + " =====\n"; std::string then = letters(now), r;
+        for (const Json& y : steps.a) { const std::string s = y.str("result"); if (const size_t a = s.find(head); a != s.npos) then += letters(s.substr(a, s.find("\n===== /", a) - a)); }
+        std::set<std::string> words; for (auto& q : x.queries) for (auto& w : words_in(q)) if (of.find(w) == of.npos && w.find(of) == w.npos && then.find(w) == then.npos) words.insert(w);
+        std::vector<std::string> pages; for (auto& y : l) { pages.emplace_back(); for (auto& e : y.excerpts) pages.back() += letters(e); }
+        const auto in = [&](const std::string& w) { return [&w](const std::string& t) { return t.find(w) != t.npos; }; };
+        std::erase_if(words, [&](const std::string& w) { return std::none_of(pages.begin(), pages.end(), in(w)); }); size_t k = 0;
+        std::erase_if(l, [&](const WebSource&) { const std::string& t = pages[k++]; return std::none_of(words.begin(), words.end(), [&](auto& w) { return in(w)(t); }); });
+        for (auto& w : words) r += "\n" + w;
+        return r;
+    };
     struct Got { std::vector<WebSource> found; std::string error; bool kept = false; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); std::vector<size_t> todo; const bool web = may.web; int number = may.numbered;
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, number_of(x)); });
@@ -952,11 +964,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             if (c[i].goal.empty()) { got[i].error = several ? kOwnWords : once_more(kOwnWords, question); continue; }
             // What is missing about one of several was often fetched, but there was no room to show it: then the service is not asked again.
             if (const auto kept = fetched_.find(c[i].of); !c[i].of.empty() && kept != fetched_.end()) {
-                const std::string now = letters(c[i].of), head = "===== " + c[i].of + " =====\n"; std::string then; std::vector<std::string> missing;
-                for (const Json& x : steps.a) { const std::string s = x.str("result"); if (const size_t a = s.find(head); a != s.npos) then += letters(s.substr(a, s.find("\n===== /", a) - a)); }
-                for (auto& y : c[i].queries) for (auto& w : words_in(y)) if (now.find(w) == now.npos && w.find(now) == w.npos && then.find(w) == then.npos) missing.push_back(w);
-                std::vector<WebSource> l = std::move(kept->second); fetched_.erase(kept);
-                std::erase_if(l, [&](const WebSource& x) { std::string all; for (auto& y : x.excerpts) all += letters(y); return std::none_of(missing.begin(), missing.end(), [&](auto& w) { return all.find(w) != all.npos; }); });
+                std::vector<WebSource> l = std::move(kept->second); fetched_.erase(kept); lacking(c[i], "", l);
                 if (!l.empty()) { got[i] = {std::move(l), "", true}; continue; }
             }
             Json q = Json::array(); for (auto& x : c[i].queries) if (c[i].of.empty() || x != c[i].goal) q.a.push_back(x); emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"queries", q}}));
@@ -971,20 +979,41 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     }
     // Two at a time: the service refuses who asks for too much at once.
     const bool patient = !waited_; std::atomic<bool> over{false}; std::atomic<double> until{0}; std::atomic<int> told{INT_MAX}; std::atomic<size_t> next{0}; const auto lift = [](auto& to, auto x, auto better) { for (auto now = to.load(); better(x, now);) if (to.compare_exchange_weak(now, x)) return true; return false; };
-    const auto work = [&] { for (size_t k; !stop_ && (k = next++) < todo.size();) { const size_t i = todo[k]; try {
+    bool more = false; std::vector<size_t> jobs = todo; std::vector<Call> asks = c;
+    const auto work = [&] { for (size_t k; !stop_ && (k = next++) < jobs.size();) { const size_t i = jobs[k]; try {
         const auto gone = [this] { return stop_.load(); };
         // The service has too much to do: the page counts the seconds, and the user can have the answer without it. Once in an answer.
         const auto wait = [&](double left) {
-            lift(until, now_s() + left, std::greater()); if (over) return false;  // both wait for the later of two refusals
+            lift(until, now_s() + left, std::greater()); if (over || more) return false;  // both wait for the later of two refusals
             for (; patient && !stop_ && !hurry_; std::this_thread::sleep_for(std::chrono::milliseconds(100))) {
                 waited_ = true; const int s = std::max(0, (int)std::ceil(until - now_s())); if (lift(told, s, std::less())) emit(Json::object({{"type", "search_waits"}, {"seconds", s}}));
                 if (!s) return over = true;
             }
             return false;
         };
+        if (more) { for (auto& x : web_.search(asks[i].goal, asks[i].queries, gone, wait)) if (std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(std::move(x)); continue; }
         got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait, wants_all(question + "\n" + c[i].goal));
-    } catch (const std::exception& e) { if (!stop_) got[i].error = for_guests(e); } } };
-    doing_.now(Activity::SEARCHING); { std::vector<std::jthread> threads; for (size_t k = 0; k < std::min<size_t>(todo.size(), 2); k++) threads.emplace_back(work); }
+    } catch (const std::exception& e) { if (!stop_ && !more) got[i].error = for_guests(e); } } };
+    const auto all_of_them = [&] { std::vector<std::jthread> threads; for (size_t k = 0; k < std::min<size_t>(jobs.size(), 2); k++) threads.emplace_back(work); };
+    doing_.now(Activity::SEARCHING); all_of_them();
+    // What the user asked and was found for another of them, but is on no page about him, is searched for once more by itself, with the words the model wrote.
+    if (named_here && fetched_.empty() && !over) {
+        const std::string wish = letters(question); std::vector<std::string> on(c.size()); jobs.clear(); for (size_t i : todo) for (auto& x : got[i].found) for (auto& e : x.excerpts) on[i] += letters(e);
+        const auto anywhere = [&](const std::string& w) { return std::any_of(on.begin(), on.end(), [&](auto& t) { return t.find(w) != t.npos; }); };
+        for (size_t i : todo) if (const std::string of = letters(c[i].of); !of.empty() && !on[i].empty() && !c[i].queries.empty()) {
+            std::string line; bool lacks = false; std::stringstream in(c[i].queries[0]);
+            for (std::string w; in >> w;) {
+                const std::string l = letters(w); const bool his = l.find(of) != l.npos, trait = !his && of.find(l) == of.npos && wish.find(l) != wish.npos;
+                if (trait && (on[i].find(l) != on[i].npos || !anywhere(l))) continue;
+                if (trait) lacks = true; else if (!his && !anywhere(l)) continue;
+                line += (line.empty() ? "" : " ") + w;
+            }
+            if (!lacks) continue;
+            std::vector<Call> one{c[i]}; one[0].goal = line; one[0].queries = {line}; own_words(one, written, as_of(local_day(day), question), of_files); if (one[0].goal.empty()) continue;
+            emit(Json::object({{"type", "search"}, {"goal", line}, {"queries", Json::array()}})); asks[i] = one[0]; jobs.push_back(i);
+        }
+        if (!jobs.empty()) { next = 0; more = true; all_of_them(); }
+    }
     // As much as is read in about twelve seconds, and in about ten for each of several persons or things.
     const int share = 3000 / std::max(1, (int)std::count_if(got.begin(), got.end(), [](const Got& x) { return !x.found.empty(); })), most = several ? std::max(400, std::min(share, (int)std::clamp(reading_ * 10, 400.0, 700.0))) : (int)std::clamp(reading_ * 12, 700.0, 1500.0); std::string r; Json fresh = Json::array(); std::string shown; for (const Json& x : steps.a) shown += x.str("result") + "\n";
     std::map<std::string, std::string> failed;  // what went wrong, and for whom
@@ -1000,6 +1029,12 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         const bool any = !got[i].found.empty(); // A page that was asked for by itself is read further, most of all if everything on it is wanted: up to half a minute.
         const int room = got[i].kept ? std::min(most, 350) : pages[i].empty() ? most : std::max(most, std::min(share, (int)std::clamp(reading_ * (wants_all(question + "\n" + c[i].goal) ? 30 : 18), 1000.0, 3000.0)));
         std::string s = condense(m_.tok, got[i].found, about, room, number + 1, several ? without_others(shown, of) : shown); if (s.empty() && !any) join(nothing, of);
+        // What was asked for and had no room is shown at once: the model would ask for it, and read half as much again for the answer.
+        if (const auto all = fetched_.find(c[i].of); !c[i].of.empty() && !got[i].kept && all != fetched_.end()) {
+            std::vector<WebSource> l = all->second; for (auto& x : got[i].found) number = std::max(number, x.number);
+            const std::string words = lacking(c[i], s, l); for (auto& x : l) for (auto& y : got[i].found) if (x.url == y.url) x.number = y.number;
+            if (const std::string t = l.empty() ? "" : condense(m_.tok, l, c[i].of + words, 250, number + 1, without_others(shown, of) + s); !t.empty()) { s += "\n\n" + t; for (auto& x : l) if (std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(x); }
+        }
         if (several) s = under_one(std::move(s), of);
         r += (!s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.") + end;
         for (auto& x : got[i].found) if (std::none_of(sources.a.begin(), sources.a.end(), [&](const Json& y) { return y.num("n") == x.number; })) { Json j = Json::object({{"n", x.number}, {"title", x.title}, {"url", x.url}}); if (!x.date.empty()) j.set("date", x.date); fresh.a.push_back(j); sources.a.push_back(j); number = std::max(number, x.number); }

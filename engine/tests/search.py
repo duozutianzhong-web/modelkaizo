@@ -32,6 +32,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             time.sleep(0.2)
             with count: busy -= 1
             result = {'structuredContent': {'results': pages_of(a['objective'])}}
+            if mood == 'cast, one word missing' and '義勇' in a['objective'] and '性格' in a['objective']: result = {'structuredContent': {'results': [{'url': 'https://giyu.example/', 'title': '義勇', 'excerpts': ['義勇の性格は無口である。人と話すのは得意ではない。']}]}}
             if mood == 'cast but one' and '善逸' in a['objective']: result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
             if mood == 'cast but one' and '義勇' in a['objective']: result = {'structuredContent': {'results': []}}
         if mood == 'empty': result = {'structuredContent': {'results': []}}
@@ -133,6 +134,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調と年齢を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]; sent = [x[0]['params']['arguments']['objective'] for x in asked[n:]]
         check(len(sent) == 4 and '年齢' in sent[3] and '(炭治郎、善逸 は同じ言葉で調べてある。' in l[1], 'a second search only for the one with a new word', [sent, l])
         n = len(asked); b = ask(s, '炭治郎、善逸、義勇の物語を、性格と口調を調べて書いて', a.id, how='cast'); check(len(asked) - n < 3 and b.all('sources') and not b.all('search_failed'), 'and in a later answer what was found is used again', [[x[0]['params'] for x in asked[n:]], b.events])
+    once = json.loads(writes('鬼滅の刃の登場人物', ['鬼滅の刃 炭治郎 性格 口調', '鬼滅の刃 善逸 性格 口調', '鬼滅の刃 義勇 性格 口調']))
+    with Server(program, make(program, d, 'once', 'qwen4exp', json.dumps(once)), os.path.join(d, 'once'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調を調べて', how='cast, one word missing'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']; goals = [x[0]['params']['arguments']['objective'] for x in asked[n:]]; part = lambda x: r.split(f'===== {x} =====')[1].split('=====')[0]
+        check(len(goals) == 4 and goals[3] == '鬼滅の刃 義勇 口調' and a.all('search')[3]['goal'] == goals[3] and '義勇の性格は無口' in part('義勇') and '口調' in part('義勇'), 'what was found for the others only is searched for once more, by itself', [goals, r])
     more = {**few, '<tool_call>': few['<tool_call>'].replace('炭治郎 口調\n善逸 性格\n鬼滅の刃 義勇 年齢', '鬼滅の刃 善逸 33番目の説明')}
     with Server(program, make(program, d, 'more', 'qwen4exp', json.dumps(more)), os.path.join(d, 'more'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
