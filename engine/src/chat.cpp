@@ -1442,7 +1442,8 @@ Json ChatEngine::answer(Answer& a) {
         notes->leave_out(l);
     }
     std::string guard = chat.str("notes"); const int wished = wishes(opt, a.owner), may = goes_on ? (able_ | (able_ & READ ? NOTES : 0)) & wished : wished;
-    const std::string undone = may & NOTES ? vault->begin(a.id, text, msgs, kept) : ""; const auto changes = [&] { return may & NOTES ? vault->changes() : kept; }; if (may & NOTES) for (const Json& x : steps.a) vault->seen(x.str("result"));
+    std::vector<Copies::File> texts; const auto add_texts = [&](const Json& m) { if (const Json* l = m.find("files")) for (const Json& f : l->a) if (f.str("kind") != "image") texts.push_back({f.str("name"), [this, here, id = f.str("id")] { return file(here, id); }}); }; for (const Json& m : msgs.a) add_texts(m); const size_t older = texts.size(); add_texts(question); const size_t came = texts.size() - older;
+    const std::string undone = may & NOTES ? vault->begin(a.id, text, msgs, kept, texts, came) : ""; const auto changes = [&] { return may & NOTES ? vault->changes() : kept; }; if (may & NOTES) for (const Json& x : steps.a) vault->seen(x.str("result"));
     for (const Json& c : changes().a) emit(Json::object({{"type", "change"}, {"change", c}}));
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     bool invents = makes_up(text); int asked_before = 1; for (size_t i = msgs.a.size(); i-- > 0 && asked_before < 3;) if (msgs.a[i].str("role") == "user") { asked_before++; invents = invents || makes_up(msgs.a[i].str("text")); }  // also in "go on" after a story
@@ -1627,6 +1628,7 @@ Json ChatEngine::answer(Answer& a) {
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
         // No call is written any more, and no end before a word was said.
         std::vector<int> calls_begin; if (no_more) { for (auto& x : fmt_.call("", number, "", "")) if (x.first && calls_begin.empty()) { ChatWriter w(m_.tok); w.add({x}); w.flush(); if (!w.tokens.empty() && m_.tok.is_mark(w.tokens[0])) calls_begin = {w.tokens[0]}; } auto l = calls_begin; l.insert(l.end(), stops_.begin(), stops_.end()); dec.never(std::move(l)); }
+        size_t compared = 0;
         auto take = [&](int k) {
             if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
             auto enough = [&] { return stop_ || made >= limit; };
@@ -1636,6 +1638,9 @@ Json ChatEngine::answer(Answer& a) {
             if (asking && asked.size() > (!tools ? 300 : asked.find("change_note") == asked.npos ? 3000 : 100000)) { natural = true; return false; }  // it does not find an end
             if (asking && !tools && m_.tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
             if (asking && tools && fmt_.complete(asked, needed, number, rest)) { natural = true; return false; }
+            if (asking && tools && (may & NOTES) && asked.size() > compared + 120 && valid_utf8(asked)) {  // a text that is there already is not written once more
+                compared = asked.size(); std::string end; if (fmt_.ended(asked, "", needed, number, end)) if (const auto l = calls(fmt_, asked + end); !l.empty() && vault->copies(l.back()) && fmt_.ended(asked, Copies::kRest, needed, number, rest)) { natural = true; return false; }
+            }
             for (auto& b : reader.push(std::string(m_.tok.bytes(k)), m_.tok.is_mark(k) ? m_.tok.name(k) : "")) { turn(b.part); if (asking) add_call(b.mark, b.s); else { batch += u8.push(b.s); flush(false); } }
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
