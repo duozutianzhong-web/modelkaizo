@@ -342,7 +342,7 @@ bool Notes::is_own(const std::string& question) {
 bool Notes::in_story(const std::vector<std::string>& asked, const std::string& text) {
     static const std::regex story("(物語|小説|ストーリー|短編|昔話|童話|寸劇|シーン|場面|セリフ|台詞)(?:(?!。)[^\n]){0,60}(書い|書こ|作っ|作ろ|続け|始め|創作|考え)|ロールプレイ|なりきっ|(の役|を演じ)(?:(?!。)[^\n]){0,20}(て|で|しよ)|(write|tell|make up|continue|invent)[^\n.]{0,60}\\b(story|tale|novel|scene)\\b|role-?\\s?play", std::regex::icase);
     static const std::regex mine("ノート|メモ|日記|予定|っけ|覚えて|obsidian|\\bmy (notes?|diary|calendar|plans?)\\b|did i ", std::regex::icase);
-    const auto l = wishes_in(text); const auto his = [](const std::string& s) { return about_notes(s) || std::regex_search(s, mine); }, told = [](const std::string& s) { return std::regex_search(s, story) || tale(s); };
+    const auto l = wishes_in(text); const auto his = [](const std::string& s) { return about_notes(s) || std::regex_search(s, mine); }; const auto told = [](const std::string& s) { return std::regex_search(s, story) || tale(s); };
     if (std::any_of(l.begin(), l.end(), [&](auto& s) { return told(s) && !his(s); })) return l.size() < 2 || !his(l.back()) || told(l.front());
     return !l.empty() && !his(l.back()) && std::any_of(asked.begin(), asked.end(), [&](auto& x) { const auto l = wishes_in(x); return std::any_of(l.begin(), l.end(), told); });
 }
