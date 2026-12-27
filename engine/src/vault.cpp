@@ -396,15 +396,27 @@ Daily daily_of(const Tree& t, int day) {
     std::string p = path(day, *use); try { p = Notes::folder_name(p); } catch (const std::exception&) { say("The daily notes of this vault have a name that cannot be used. Give the title or the path of the note."); }
     const Seen* f = t.find(p); return {f ? f->path : p, use};
 }
-std::string from_template(const Tree& t, const Daily& d, int day) {
-    std::string name = trimmed(setting(t, "daily-notes.json").str("template"), " /"); if (name.empty()) return ""; const Seen* f = t.find(of_note(name) ? name : name + ".md"); if (!f) return "";
-    const Json j = setting(t, "templates.json"); const std::string s = t.read(*f), date = j.str("dateFormat").empty() ? "YYYY-MM-DD" : j.str("dateFormat"), time = j.str("timeFormat").empty() ? "HH:mm" : j.str("timeFormat"); std::string r;
+std::string filled(const Tree& t, const Seen& f, const Daily& d, int day) {  // a template, for the note d
+    const Json j = setting(t, "templates.json"); const std::string s = t.read(f), date = j.str("dateFormat").empty() ? "YYYY-MM-DD" : j.str("dateFormat"), time = j.str("timeFormat").empty() ? "HH:mm" : j.str("timeFormat"); std::string r;
     for (size_t i = 0; i < s.size();) {
         const size_t e = s.compare(i, 2, "{{") == 0 ? s.find("}}", i) : s.npos; if (e == s.npos) { r += s[i++]; continue; }
         const std::string x = trimmed(s.substr(i + 2, e - i - 2)); const size_t c = x.find(':'); const std::string what = lower(trimmed(x.substr(0, c))), how = c == x.npos ? "" : trimmed(x.substr(c + 1));
         if (what == "title") r += stem(d.path); else if (what == "date" || what == "time") r += in_format(!how.empty() ? how : what == "date" ? date : time, day, *d.in); else r += s.substr(i, e + 2 - i); i = e + 2;
     }
     return r;
+}
+std::string from_template(const Tree& t, const Daily& d, int day) { const std::string name = trimmed(setting(t, "daily-notes.json").str("template"), " /"); const Seen* f = name.empty() ? nullptr : t.find(of_note(name) ? name : name + ".md"); return f ? filled(t, *f, d, day) : ""; }
+std::vector<const Seen*> templates_of(const Tree& t, std::string& in) {  // in: their folder, by Obsidian's own setting; "": none is set
+    in = trimmed(setting(t, "templates.json").str("folder"), " /"); std::vector<const Seen*> r; if (!in.empty()) for (auto& f : t.files) if (f.note && alike(f.path).starts_with(alike(in) + "/")) r.push_back(&f);
+    return r;
+}
+const Seen& template_named(const Tree& t, const std::string& typed) {
+    std::string in, s = trimmed(clean(typed), " \t\r\n\"'/"); if (s.starts_with("[[") && s.ends_with("]]")) s = s.substr(2, s.size() - 4); std::replace(s.begin(), s.end(), '\\', '/'); const std::string want = alike(bare(s)); const auto all = templates_of(t, in); Strings names, fit; const Seen* one = nullptr;
+    if (all.empty()) say(in.empty() ? "No folder for templates is set in Obsidian. Make the note without one." : "There are no templates in the folder " + in + ". Make the note without one.");
+    for (auto* f : all) { const std::string name = bare(f->path.substr(in.size() + 1)); names.push_back(name); if (alike(name) == want || alike(bare(f->path)) == want) return *f; if (alike(stem(name)) == want) fit.push_back(name), one = f; }
+    if (fit.size() == 1) return *one;
+    if (fit.size() > 1) say("Several templates fit \"" + s + "\": " + listed(fit) + ". Give one of these.");
+    say("There is no template \"" + s + "\". There are: " + listed(names, 20) + ".");
 }
 
 // --- Which note is meant
@@ -745,11 +757,13 @@ static std::string behind(const std::string& was, const Lines& l, const Block& b
 }
 static Step first_text(const Tree& t, const Which& w, const std::string& body, const std::string& heading) { Step s; s.path = w.path; s.there = false; const std::string start = from_template(t, {w.path, w.in}, w.day); s.now = with(start, heading, body); s.made = start.empty(); return s; }
 
-Change Vault_edit::create(const std::string& typed, const std::string& text) {
+Change Vault_edit::create(const std::string& typed, const std::string& text, const std::string& like) {
     const Tree t(notes_); std::string s = trimmed(clean(typed)); std::replace(s.begin(), s.end(), '\\', '/'); if (s.starts_with("[[") && s.ends_with("]]")) s = s.substr(2, s.size() - 4); if (trimmed(s, " /").empty()) say("Give the new note a title."); Change c; c.what = "create"; const std::string l = lower(s);
-    if (l == "today" || l == "tomorrow" || l == "yesterday" || s == "今日") { const Which w = which(t, s, true); if (w.seen) say("The daily note " + w.path + " is there already. Use append to add to it."); c.file = w.path; return keep(t.vault, c, {first_text(t, w, body_of(text), "")}); }
+    const auto from = [&](const Daily& d, int day) { Step n; n.path = d.path; n.there = false; n.now = filled(t, template_named(t, like), d, day); if (!trimmed(clean(text)).empty()) n.now = with(n.now, "", body_of(text)); if (trimmed(n.now).empty()) say("The template is empty, and there is no text to write."); return n; };  // not the program's own: the person wrote the template
+    if (l == "today" || l == "tomorrow" || l == "yesterday" || s == "今日") { const Which w = which(t, s, true); if (w.seen) say("The daily note " + w.path + " is there already. Use append to add to it."); c.file = w.path; return keep(t.vault, c, {like.empty() ? first_text(t, w, body_of(text), "") : from({w.path, w.in}, w.day)}); }
     const size_t slash = s.rfind('/'); std::string path; try { path = joined(Notes::folder_name(slash == s.npos ? notes_.settings().str("folder") : s.substr(0, slash)), Notes::file_name(bare(s.substr(slash + 1))) + ".md"); } catch (const std::exception&) { say("This folder has a name that cannot be used: " + folder(s) + ". Use plain names with / between them."); }
     if (const Seen* f = t.find(path)) say("There is a note " + f->path + " already. Use append or replace to change it, or another title.");
+    if (!like.empty()) { const int day = Notes::today(); const Language* in = &own_language(); try { in = daily_of(t, day).in; } catch (const std::exception&) {} c.file = path; return keep(t.vault, c, {from({path, in}, day)}); }
     Step n; n.path = c.file = path; n.there = false; n.made = true; n.now = clean(text); std::erase(n.now, '\r'); if (trimmed(n.now).empty()) say("There is no text to write. Say what is to stand in the note."); return keep(t.vault, c, {n});
 }
 Change Vault_edit::append(const std::string& note, const std::string& heading, const std::string& text) {
@@ -906,6 +920,7 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
     for (auto& n : l) { if (!open_tasks) { if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"title", stem(n.f->path)}, {"day", in_format("YYYY-MM-DD", n.day, kLanguages[0])}})); } else for (auto& [line, text] : tasks[n.f->path]) if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"line", (int64_t)line}, {"text", text}})); }
     Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); return j;
 }
+Strings Vault_edit::templates() { const Tree t(notes_); std::string in; Strings r; for (auto* f : templates_of(t, in)) r.push_back(bare(f->path.substr(in.size() + 1))); return r; }
 std::string Vault_edit::daily(int day) { return daily_of(Tree(notes_), day).path; }
 std::string Vault_edit::open_now() { try { return open_in(Tree(notes_)); } catch (const std::exception&) { return ""; } }
 

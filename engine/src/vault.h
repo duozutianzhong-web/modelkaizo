@@ -42,7 +42,7 @@ public:
     // Each plans one change. `note`: its path in the vault or its title, also as [[title]], or, if no title fits, one of its `aliases`; "today", "yesterday", "tomorrow" or a date like
     // 2026-12-27: the daily note; "open": the one that is open in Obsidian. A number that the model was given is known only to who gave it:
     // that one passes the path. All throw std::runtime_error with a short English sentence for the model that says what to do instead.
-    Change create(const std::string& path_or_title, const std::string& text);  // with a / it is a path from the top of the vault, else a title in the folder for new notes
+    Change create(const std::string& path_or_title, const std::string& text, const std::string& like = "");  // with a / it is a path from the top of the vault, else a title in the folder for new notes. like: one of templates(), which it begins with; `text` comes behind that and may be empty then
     Change append(const std::string& note, const std::string& heading, const std::string& text);  // heading "": at the end. One that is missing is made. A daily note that is missing, too, by its template
     Change replace(const std::string& note, const std::string& old_text, const std::string& new_text);  // must stand there exactly once; blanks, line ends and the width of letters are forgiven if only one place fits
     Change task(const std::string& note, const std::string& words, bool done);  // the one task that has these words
@@ -71,6 +71,7 @@ public:
     // {notes: [{file, title, day}], all} or, with open_tasks, {tasks: [{file, line, text}], all}, the newest notes first, at most 200; all: how many there are.
     // online: notes that could not be looked at.
     Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks);
+    std::vector<std::string> templates();  // the names of the vault's templates, as paths in the folder that Obsidian has for them; none if there is no such folder
     std::string daily(int day);     // the path of the daily note as Obsidian is set to; it need not be there yet. day: counted since 1970, see Notes::today()
     std::string open_now();         // the path of the note that is open in Obsidian; "" if nobody knows
 
