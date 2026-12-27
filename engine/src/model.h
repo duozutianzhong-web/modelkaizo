@@ -178,6 +178,7 @@ protected:
     std::vector<QInput> qin_;
 
 private:
+    mutable GpuShare card_share_{3e9};  // products
     mutable std::string card_error_;
     uint64_t besides_ = 0;  // RAM for other things than weights
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from

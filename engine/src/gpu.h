@@ -1,6 +1,7 @@
 // Matrix products on a graphics card, through whatever Vulkan driver the PC has. Without one, open() says why and the engine computes as
 // before. The results are those of the scalar kernels, bit for bit. Not thread-safe: one thread talks to the card.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <climits>
 #include <initializer_list>
@@ -15,6 +16,14 @@
 namespace mk {
 
 struct GpuError : std::runtime_error { using std::runtime_error::runtime_error; };
+
+// How much work goes into one list. Meanwhile the screen may stand still, and after two seconds Windows takes the driver for dead. So it begins
+// with little and follows what the lists have taken: on a fast card everything soon goes at once.
+struct GpuShare {
+    static constexpr double kLong = 0.1;  // seconds
+    double most;                          // in whatever the work is counted
+    void ran(double work, double seconds) { if (work > 0) most = std::min(8 * most, work * kLong / std::max(seconds, 1e-6)); }
+};
 
 class Gpu {
 public:
@@ -46,6 +55,7 @@ public:
     int shader(const uint32_t* words, size_t bytes);
     // Room for vectors, on the card and for the way there and back. Offsets are in bytes and multiples of 4.
     void work(size_t bytes);
+    double took() const { return took_; }  // seconds, the latest list
     void lose() { lost_ = true; }  // it has failed: run() throws from now on
     int works() const { return works_; }  // goes up when nothing of what was in the room is left: work() made it anew, or somebody wrote over it
     void overwrite() { works_++; }        // for who writes there without a care for what others keep
@@ -107,7 +117,7 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, ram_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false; std::atomic<bool> lost_{false};
+    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, ram_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false; double took_ = 0; std::atomic<bool> lost_{false};
 };
 
 }  // namespace mk
