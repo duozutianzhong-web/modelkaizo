@@ -18,9 +18,9 @@ void main() {
     barrier();
     for (uint i = l; i < EXPERTS; i += 64) q[i] = vexp(sum_of(q[i], -all));
     barrier();
-    if (l < 8) { float a = 0; for (uint i = l; i < EXPERTS; i += 8) a = sum_of(a, q[i]); part[l] = a; }
+    if (l < 8) { float a = 0; for (uint i = l; i < EXPERTS / 8 * 8; i += 8) a = sum_of(a, q[i]); part[l] = a; }
     barrier();
-    if (l == 0) { float s = 0; for (uint i = 0; i < 8; i++) s = sum_of(s, part[i]); all = divide(1.0, s); }
+    if (l == 0) { float s = 0; for (uint i = 0; i < 8; i++) s = sum_of(s, part[i]); for (uint i = EXPERTS / 8 * 8; i < EXPERTS; i++) s = sum_of(s, q[i]); all = divide(1.0, s); }
     barrier();
     for (uint i = l; i < EXPERTS; i += 64) q[i] = product_of(q[i], all);
     barrier();

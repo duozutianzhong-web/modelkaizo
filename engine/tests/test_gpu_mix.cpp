@@ -88,7 +88,7 @@ static void layer(Gpu& g, int D, int F, int H, int n, const Fmt (&f)[4], bool ti
 int main() {
     std::string why; auto g = Gpu::open(0, 0, why); if (!g) { std::printf("%s\n", why.c_str()); return 77; }
     const Fmt K5 = Fmt::K5, K6 = Fmt::K6, B8 = Fmt::B8, BF = Fmt::BF, FF = Fmt::FF;
-    struct { int D, F, H, n; Fmt f[4]; bool ties; } all[] = {{256, 128, 256, 1, {K6, K6, K6, K6}, false}, {256, 200, 200, 3, {BF, K5, B8, BF}, true}, {64, 48, 40, 3, {B8, BF, K6, K5}, false}, {64, 48, 40, 16, {FF, B8, FF, FF}, true},
+    struct { int D, F, H, n; Fmt f[4]; bool ties; } all[] = {{256, 128, 256, 1, {K6, K6, K6, K6}, false}, {256, 200, 200, 3, {BF, K5, B8, BF}, true}, {64, 48, 40, 3, {B8, BF, K6, K5}, false}, {64, 12, 40, 3, {BF, K6, K5, K6}, false}, {64, 48, 40, 16, {FF, B8, FF, FF}, true},
         {2048, 512, 1024, 1, {BF, K5, K5, K6}, false}, {2048, 512, 1024, 3, {K6, K6, K6, K5}, true}, {2048, 1000, 1024, 16, {B8, K5, K5, K6}, false}};
     for (auto& t : all) { const int before = bad; layer(*g, t.D, t.F, t.H, t.n, t.f, t.ties); std::printf("dim %4d, experts %4d, shared %4d, %2d tokens%s: %s\n", t.D, t.F, t.H, t.n, t.ties ? ", ties" : "", bad == before ? "same bits" : "DIFFERENT"); }
     return bad != 0;

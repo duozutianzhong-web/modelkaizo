@@ -13,7 +13,7 @@ GpuMix::Places GpuMix::places(const Shape& s, int most, size_t from) {
     p.end = end * 4; return p;
 }
 GpuMix::GpuMix(Gpu& g, const Shape& shape, int most, size_t from) : g_(g), s(shape), most_(most), at_(places(s, most, from)) {
-    if (s.dim % 32 || s.dim > 4096 || s.experts % 8 || s.experts > 2048 || s.top_k > s.experts) throw GpuError("a model of a size the card's programs do not know");  // 16 KB is all the shared memory a card must have
+    if (s.dim % 32 || s.dim > 4096 || s.experts > 2048 || s.top_k > s.experts) throw GpuError("a model of a size the card's programs do not know");  // 16 KB is all the shared memory a card must have
     act_ = g.shader(k_act, sizeof k_act); route_ = g.shader(k_route, sizeof k_route); weigh_ = g.shader(k_weigh, sizeof k_weigh); sum_ = g.shader(k_sum, sizeof k_sum);
 }
 GpuMix::Moe GpuMix::put(const QMat& router, const QMat& gate, const QMat& up, const QMat& down, const float* sgate) {
