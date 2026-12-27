@@ -272,7 +272,7 @@ function limits(s){moved={};info.limits=s;const g=s.gpu,wait=s.step=="waiting",o
   set=(k,v)=>{if(v===undefined)delete moved[k];else moved[k]=v};
  // The graphics card: a switch, and below it how much of its memory
  const box=el("div"),sw=el("label","switch"),on=el("input"),about=el("p");on.type="checkbox";on.id="limitgpuon";on.setAttribute("role","switch");on.checked=g.on;on.disabled=off(g)||!g.ready;about.id="limitgpuabout";on.setAttribute("aria-describedby",about.id);sw.append(on,"GPUを使う(試験中)");box.append(sw,about);
- about.textContent=!g.ready?`使えません。${g.why||""}`:`${g.name}(メモリ ${g.memory.toFixed(1)}GB、空き ${g.free.toFixed(1)}GB)。`+(g.on?g.used?`いま、モデルのうち${gpuof(g)}をGPUに置いています。`:"上限が小さすぎて、GPUにはまだ何も置けていません。":"モデルの一部をGPUで計算します。")+(g.on?g.compared?"使う前と速さを比べているところです。遅ければ、自動でCPUだけに戻します。":"":g.compared?"エラーのときや遅くなったときは、自動でCPUだけに戻します。":"エラーのときは、自動でCPUだけに戻します。遅くなったときにも戻せるように、先に何度か質問して、いまの速さを測っておいてください。");
+ about.textContent=!g.ready?`使えるGPUが見つかりません。${g.why||""}`:`${g.name}(メモリ ${g.memory.toFixed(1)}GB、空き ${g.free.toFixed(1)}GB)。`+(g.on?g.used?`いま、モデルのうち${gpuof(g)}をGPUに置いています。`:"上限が小さすぎて、GPUにはまだ何も置けていません。":"モデルの一部をGPUで計算します。")+(g.on?g.compared?"使う前と速さを比べているところです。遅ければ、自動でCPUだけに戻します。":"":g.compared?"エラーのときや遅くなったときは、自動でCPUだけに戻します。":"エラーのときは、自動でCPUだけに戻します。遅くなったときにも戻せるように、先に何度か質問して、いまの速さを測っておいてください。")+"変更すると、modelkaizoが一度始め直します。会話は残ります。";
  if(g.ready){let v;const how=()=>set("gpu",on.checked?g.on?v:v??true:g.on?false:undefined),d=bar(["gpu","GPUのメモリの上限",x=>x.toFixed(1)+"GB",l=>l.most-l.least>6?.5:.1,"多いほど、モデルの多くを置けます。"],g,x=>{v=x;how()});if(!g.on)d.lastChild.textContent=`おすすめ${g.usual.toFixed(1)}GB。多いほど、モデルの多くを置けます。`;d.hidden=!g.on;box.append(d);on.onchange=()=>{d.hidden=!on.checked;how();more()}}
  $("limitrows").replaceChildren(...LIMITS.map(x=>bar(x,s[x[0]],v=>set(x[0],v))),box)}
 async function limit(wish){$("limitset").disabled=$("limitback").disabled=true;const r=await post("/api/limits",wish).catch(()=>null);$("limitback").disabled=false;if(!r?.ok){$("limitset").disabled=!Object.keys(moved).length;return limitsay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。")}
@@ -532,7 +532,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="guard")guarded("read");
   else if(e.type=="change"){const l=m.changes??=[],i=l.findIndex(c=>c.id==e.change.id);i<0?l.push(e.change):l[i]=e.change;doing("ノートを変えました",e.change.file);v.edits();keep()}
   else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);const k=m.sources.filter(noted).length;doing(k?m.sources.some(x=>http(x.url))?"ノートとページを読んでいます":`${k}件のノートを読んでいます`:`${m.sources.length}件のページを読んでいます`);v.look();keep()}
-  else if(e.type=="seeing")doing("画像を見ています",e.total>1?`${Math.min(e.total,Math.floor(e.done)+1)} / ${e.total}枚`:"",e.done/e.total);
+  else if(e.type=="seeing")doing("画像を見ています",e.total>1?`${Math.min(e.total,Math.floor(e.done)+1)} / ${e.total}枚`:`${Math.floor(100*e.done/e.total)}%`,e.done/e.total);
   else if(e.type=="reading"){const t=Date.now()/1e3,pace=mark&&e.done>mark.done?(e.done-mark.done)/Math.max(t-mark.t,.1):reads();mark??={done:e.done,t};doing("読んでいます",`${count(e.done)} / ${count(e.total)}トークン・あと${span((e.total-e.done)/pace)}`,e.done/e.total)}
   else if(e.type=="think"||e.type=="text"){v.ponders(e.type=="think"&&!halting);if(e.type!=kind){kind=e.type;info.pace=""}m[e.type]+=e.delta;if(e.type=="think")thought+=e.delta;if(!halting)doing(e.type=="think"?"考えています":"書いています",info.pace||"");fresh=true}
   else if(e.type=="cut"){m.text=m.text.slice(0,m.text.length-e.text.length);fresh=true}

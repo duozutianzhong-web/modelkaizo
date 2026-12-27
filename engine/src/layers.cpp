@@ -38,6 +38,7 @@ void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     } catch (const std::exception& e) { card_error_ = e.what(); }
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
+    layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
     if (opt.card != kNoCard && !opt.hollow && !card) {
         std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
