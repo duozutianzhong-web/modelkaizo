@@ -616,7 +616,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
             if (subject != NONE && s.size() > 1 && at(u, m[0].end, {U"("}) == false && at(u, m[0].end, {U",", U" and "})) subject = NONE;  // A, B and C
             if (label && s.empty() && mine == NONE && !now.empty() && !fact(bare(u.substr(lead, u.size() - lead - 1)))) { now.clear(); foreign = true; give(l, now); continue; }
             if (mine != NONE) { if (subject != NONE && subject != mine) to_whom = {subject}; else if (m.empty() && ((family && kin(u.substr(lead))) || stranger(u.substr(lead), l))) to_whom.clear(); else to_whom = {mine}; }
-            else if (s.size() == 1 && now == s && unnamed(u, m[0])) { to_whom.clear(); if (level == 99) now.clear(); }
+            else if (s.size() == 1 && (now == s || now.empty()) && unnamed(u, m[0])) { to_whom.clear(); if (level == 99) now.clear(); }
             else if (subject != NONE) { now = to_whom = {subject}; foreign = false; }
             else if (!s.empty()) { if (now.empty()) { std::vector<Naming> l; for (auto& x : m) if ((role(u, x.end) != OBJECT || s.size() > 1) && !other_topic(u, m, x.at)) l.push_back(x); to_whom = several(l); if (to_whom.size() == 1 && m[0].at < 13) now = to_whom; } if (!to_whom.empty()) foreign = false; }
             else if (stranger(u.substr(lead), l) || (lead < u.size() && turns(u.substr(lead), l))) { now.clear(); to_whom.clear(); }
