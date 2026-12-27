@@ -225,7 +225,7 @@ def limited(d):  # how much memory and how many cores the program may use, chose
 
 class Store(http.server.ThreadingHTTPServer):  # the model hub, with a small model and what it sees pictures with
     daemon_threads = True
-    def __init__(s, model, eyes): super().__init__(('127.0.0.1', 0), Store.Ask); s.has = {'m/small.gguf': model, 'eyes.gguf': eyes}; s.slow = 0; s.cut = 0; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; s.wants = {n: (len(b), hashlib.sha256(b).hexdigest()) for n, b in s.has.items()}; threading.Thread(target=s.serve_forever, daemon=True).start()
+    def __init__(s, model, eyes): super().__init__(('127.0.0.1', 0), Store.Ask); s.has = {'m/small.gguf': model, 'eyes.gguf': eyes}; s.slow = 0; s.cut = 0; s.late = 'eyes.gguf'; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; s.wants = {n: (len(b), hashlib.sha256(b).hexdigest()) for n, b in s.has.items()}; threading.Thread(target=s.serve_forever, daemon=True).start()
     def env(s): return {'HF_ENDPOINT': s.at, 'MK_STANDARD': ' '.join(['some/tiny', 'c0ffee'] + [str(x) for n in ('m/small.gguf', 'eyes.gguf') for x in (n, *s.wants[n])])}
     class Ask(http.server.BaseHTTPRequestHandler):
         def log_message(s, *a): pass
@@ -233,11 +233,11 @@ class Store(http.server.ThreadingHTTPServer):  # the model hub, with a small mod
             r = s.server; name = s.path.split('/resolve/c0ffee/')[-1]; body = r.has.get(name); ask = s.headers.get('Range'); r.asked.append((name, ask))
             if body is None: s.send_response(404); s.send_header('Content-Length', 0); s.end_headers(); return
             a, z = (ask or 'bytes=0-').split('=')[1].split('-'); a, z = int(a), min(len(body), int(z or len(body)) + 1); s.send_response(206 if ask else 200); s.send_header('Content-Length', z - a); s.send_header('Content-Range', f'bytes {a}-{z - 1}/{len(body)}') if ask else None; s.end_headers()
-            if name == 'eyes.gguf' and r.cut: z = a + r.cut; r.cut = 0  # the connection breaks
+            if name == r.late and r.cut: z = a + r.cut; r.cut = 0  # the connection breaks
             for i in range(a, z, 1 << 16):
                 try: s.wfile.write(body[i:min(z, i + (1 << 16))])
                 except OSError: return
-                time.sleep(r.slow if name == 'eyes.gguf' else 0)
+                time.sleep(r.slow if name == r.late else 0)
 
 def seeing(d):  # the file with which the model sees pictures: with a new installation, and fetched from the page
     eyes = os.path.join(d, 'eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tiny', 'make_tiny_vision.py'), eyes], check=True); eyes = open(eyes, 'rb').read(); model = open(PACKS['talks'][:-4] + '.gguf', 'rb').read(); hub = Store(model, eyes); r = Releases(); there = lambda p, n='vision.gguf': os.path.exists(p.path('models', n)) and open(p.path('models', n), 'rb').read() == eyes
@@ -363,6 +363,60 @@ def failing(d):  # the card fails within a list, at the beginning of a pass, in 
     kinds = [(x, y) for x in ('talks', 'words', 'many') for y in (True, False)]; want = dict(zip(kinds, at_once([lambda x=x: one(*x, 0) for x in kinds])))
     for x, k, got in at_once([lambda x=x, k=k: (x, k, one(*x, k)) for x in kinds for k in (1, 3, 8)]): check(got == want[x], f'failing: {x[0]}, {"reading" if x[1] else "writing"}, list {k}: the same words as without a card, in that answer and in the next', [got, want[x]])
 
+def sizes(d):  # the standard model in two sizes, here two tiny ones that say other words: from one to the other and back
+    small, big = (open(PACKS[x][:-4] + '.gguf', 'rb').read() for x in ('talks', 'words')); BIG = 'Q8/big.gguf'; r = Releases(); how = '--ctx', '8192'; MINE = {'mine.gguf': b'mine', 'other.mkp': b'other', 'big.txt': b'text'}
+    class Two(Store):
+        def __init__(s, data=big, said=None): super().__init__(small, b''); s.has[BIG] = data; s.wants[BIG] = len(data), hashlib.sha256(said or data).hexdigest(); s.late = BIG
+        def env(s): return super().env() | {'MK_STANDARD8': ' '.join(['some/tiny', 'c0ffee', BIG, *map(str, s.wants[BIG]), 'eyes.gguf', '0', 'x'])}
+    first = Place(os.path.join(d, 'erst'), r); os.remove(first.path('settings.txt')); os.remove(first.path('m.mkp')); first.free = True; first.env = Two().env(); first.answers = '1\n\ny\n'
+    with first.start(*how): begun = {n: open(first.path('models', n), 'rb').read() for n in os.listdir(first.path('models'))}; settings = open(first.path('settings.txt')).read()  # as a new installation leaves it
+    if not check(set(begun) == {'small.mkp', 'small.gguf'} and 'model=' in settings, 'sizes: a new installation', [list(begun), settings]): return
+    def lay(name, hub, more='', **env):
+        p = Place(os.path.join(d, name), r); os.remove(p.path('m.mkp')); p.free = True; p.env = hub.env() | env; os.makedirs(p.path('models')); [open(p.path('models', n), 'wb').write(b) for n, b in (begun | MINE).items()]; open(p.path('settings.txt'), 'w').write(settings + 'ram=1\n' + more); return p
+    def go(p, *more): p.start(*how, *more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return p
+    want = lambda p, **x: p.ask('POST', '/api/model', x or {'load': True}); of = lambda s: s.get('other') or {}; step = lambda s: of(s).get('step'); kept = lambda p: [l for l in open(p.path('settings.txt')).read().split() if re.match('model[-=]', l)]; there = lambda p: set(os.listdir(p.path('models'))) - set(MINE)
+    say = lambda p, text='one two', n=16, **q: p.talk(text=text, options={'max_tokens': n, 'temperature': 0}, **q); words = lambda a: ''.join(x.get('delta') or '' for x in a if x['type'] in ('text', 'think')); is_small = lambda a: a[-1]['type'] == 'done' and 'tick' in words(a); is_big = lambda a: a[-1]['type'] == 'done' and bool(re.search(r'w\d+ w\d+', words(a)))
+    ours = lambda p: all(open(p.path('models', n), 'rb').read() == b for n, b in MINE.items()); same = lambda p: all(os.path.exists(p.path('models', n)) and open(p.path('models', n), 'rb').read() == b for n, b in begun.items()); SMALL, LARGE = {'small.mkp', 'small.gguf'}, {'big.mkp', 'big.gguf'}
+    def whole():
+        hub = Two(); hub.slow = 0.02
+        with lay('ganz', hub) as p:
+            go(p); s = p.status(); m = of(s); a = say(p); id = a[0]['id']; check(is_small(a) and m['now'] == 0 and m['sizes'] == [len(small), len(big)] and m['step'] == 'offered' and not m['have'] and not {'missing', 'why', 'old'} & set(m), 'sizes: the other one is offered', [m, words(a)])
+            me = p.me; p.me = '2' * 64; got = [want(p)[0], 'other' in p.status()]; p.me = me; got += [p.ask('POST', '/api/model', {'load': True}, h)[0] for h in ({'X-Relay': '1'}, {'X-Forwarded-For': '1.2.3.4'}, {'Origin': 'http://evil.example'}, {'Sec-Fetch-Site': 'cross-site'})] + [p.ask('POST', '/api/model', x)[0] for x in ({}, {'load': 1})]; check(got == [403, False, 403, 403, 403, 403, 400, 400] and not hub.asked, 'sizes: a visitor, another site and what comes through a relay begin nothing', [got, hub.asked])
+            want(p); s = p.wait(lambda s: of(s).get('done', 0) > 0.2 or of(s).get('now')); b = say(p, 'three', chat=id); check(step(s) == 'loading' and is_small(b), 'sizes: meanwhile the chat goes on', [of(s), b[-1]]); want(p, load=False); s = p.wait(lambda s: step(s) == 'offered'); n = len(hub.asked); time.sleep(0.5)
+            check('why' not in of(s) and 0 < of(s)['have'] < len(big) and same(p) and len(hub.asked) == n, 'sizes: can be stopped', [of(s), kept(p)]); hub.cut = 1 << 18; want(p); p.wait(lambda s: of(s).get('done', 0) > 0.5); p.p.kill(); p.gone(); check(same(p) and 'model-load=big' in kept(p), 'sizes: the program is killed while it loads', kept(p))
+            n = len(hub.asked); go(p); p.wait(lambda s: step(s) in ('loading', 'checking', 'waiting') or of(s).get('now')); s = p.wait(lambda s: of(s).get('now') == 1); more = sum(int(z) - int(a) + 1 for _, x in hub.asked[n:] if x for a, z in [x.split('=')[1].split('-')] if z); check(more < 0.8 * len(big), 'sizes: the next start goes on by itself where it was', [more, len(big), hub.asked[n:]])
+            check(of(s).get('old') is True and SMALL | LARGE <= there(p) and same(p), 'sizes: it runs, and the one before is still there', [of(s), there(p)]); c = say(p, 'four', chat=id); s = p.wait(lambda s: 'old' not in of(s)); check(is_big(c) and there(p) == LARGE and ours(p) and kept(p) == [l.replace('small', 'big') for l in settings.split() if l.startswith('model=')], 'sizes: the same conversation goes on with it, and only the one before is deleted', [words(c), there(p), kept(p)])
+            old = p.ask('GET', '/api/chats/' + id)[1]; want(p); p.wait(lambda s: of(s).get('now') == 0); e = say(p, 'five', chat=id); p.wait(lambda s: 'old' not in of(s)); now = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(is_small(e) and there(p) == SMALL and ours(p) and now[:len(json.loads(old)['messages'])] == json.loads(old)['messages'], 'sizes: and back, with all that was said', [words(e), there(p), kept(p)])
+    def room():
+        hub = Two()
+        with lay('eng', hub, MK_ROOM=str(len(big) // 2)) as p: go(p); m = of(p.status()); a = want(p); check(m.get('missing', 0) > len(big) // 4 and a[0] == 400 and '足りません' in a[1].decode() and not hub.asked and same(p) and is_small(say(p)), 'sizes: too little room is told before anything is loaded', [m, a, hub.asked])
+        if windows or os.geteuid(): print('left   sizes: a disk that runs full, which needs a small one'); return
+        p = lay('voll', hub, MK_ROOM=str(10 ** 12)); at = p.path('models'); keep = at + '-'; shutil.copytree(at, keep); subprocess.run(['mount', '-t', 'tmpfs', '-o', f'size={sum(map(len, begun.values())) + len(big) // 2}', 'x', at], check=True)
+        try:
+            shutil.copytree(keep, at, dirs_exist_ok=True)
+            with p: go(p); want(p); s = p.wait(lambda s: 'why' in of(s)); check(step(s) == 'offered' and same(p) and is_small(say(p)), 'sizes: the disk runs full while it loads: that is told, and the chat goes on', [of(s), there(p)]); a = want(p, drop=True); check(a[0] == 200 and there(p) == SMALL and ours(p), 'sizes: what has come can be deleted', [a, there(p)])
+        finally: subprocess.run(['umount', '-l', at])
+    def wrong():
+        with lay('falsch', Two(said=b'x')) as p: go(p); want(p); s = p.wait(lambda s: 'why' in of(s)); check(step(s) == 'offered' and not of(s)['now'] and same(p) and is_small(say(p)) and p.p.poll() is None and not any(l.startswith('model-next') for l in kept(p)), 'sizes: another file than the right one is not used', [of(s), there(p), kept(p)])
+    def dies():  # at the start, and it goes back by itself
+        for name, data in (('stirbt', b'no'), ('stirbt halb', None)):
+            with lay(name, Two()) as p:
+                go(p); id = say(p)[0]['id']; open(p.path('models', 'big.mkp'), 'wb').write(data or begun['small.mkp'][:len(begun['small.mkp']) // 2]); a = want(p); s = p.wait(lambda s: 'why' in of(s)); check(not of(s)['now'] and '始められなかった' in of(s)['why'] and same(p) and ours(p) and is_small(say(p, 'three', chat=id)) and not [l for l in kept(p) if not l.startswith('model=')], f'sizes: {name}: back to the one before', [a, of(s), kept(p), p.said()])
+    def falls():  # under its first answer
+        with lay('fällt', Two()) as p:
+            go(p); id = say(p)[0]['id']; want(p); p.wait(lambda s: of(s).get('now') == 1); p.end(); big_ = {n: open(p.path('models', n), 'rb').read() for n in LARGE}
+        with lay('fällt zweimal', Two(), 'model-next=big\n') as p:
+            [open(p.path('models', n), 'wb').write(b) for n, b in big_.items()]
+            for time_ in (1, 2):
+                go(p); check(of(p.status()).get('now') == 1, f'sizes: it is tried, start {time_}', [of(p.status()), kept(p)]); c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 4000, 'temperature': 0}}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(9)]; p.p.kill(); p.gone(); c.close(); check(SMALL <= there(p) and same(p), 'sizes: it ends under its first answer: the one before is there', [there(p), kept(p)])
+            go(p); m = of(p.status()); check(m['now'] == 0 and '2回' in m['why'] and same(p) and is_small(say(p)) and LARGE <= there(p), 'sizes: after the second time it is the one before', [m, kept(p)])
+        with lay('gestoppt', Two(), 'model-next=big\n') as p:
+            [open(p.path('models', n), 'wb').write(b) for n, b in big_.items()]; go(p); c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 4000, 'temperature': 0}}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(9)]; p.ask('POST', '/api/stop', {'chat': ''}); a.read(); c.close()
+            m = of(p.status()); check(m.get('old') is True and same(p), 'sizes: an answer that was stopped is no proof', [m, there(p)]); want(p); s = p.wait(lambda s: of(s).get('now') == 0); check(is_small(say(p)), 'sizes: and one can go back at once', of(s))
+    for f in (whole, room, wrong, dies, falls):
+        try: f()
+        except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
+
 def power(d):  # it fails after every step, once with a new version that is good and then with one that is not
     STEPS = [('loaded', 1), ('half', 1), ('written', 1), ('complete', 1), ('tried', 1), ('ended', 1), ('away', 1), ('placed', 1), ('started', 1), ('answered', 1), ('silent', 0), ('back', 0)]
     def one(cut, good, after):  # after: whether the next start is by the file that people open
@@ -389,6 +443,6 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1]
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, failing, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, failing, sizes, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)
