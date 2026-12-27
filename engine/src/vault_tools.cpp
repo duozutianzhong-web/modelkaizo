@@ -1,4 +1,5 @@
 #include "vault_tools.h"
+#include "vault_pages.h"
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +17,7 @@
 
 namespace mk {
 namespace {
-constexpr const char* kActions[] = {"create", "append", "replace", "task", "property", "move", "delete", "undo"};
+constexpr const char* kActions[] = {"create", "append", "replace", "task", "property", "move", "delete", "undo", "overview"};
 constexpr int kDays = 31;             // as long as a change can be undone
 constexpr size_t kAround = 160, kShown = 1200;  // bytes on the page: before and behind a changed place, and of itself
 
@@ -69,10 +70,10 @@ const char* const kNotAsked = "Refused, nothing was changed: the user has not as
 const std::vector<Function> VaultTools::kFunctions = {
     {"list_notes", "List notes, or the open tasks in them, the newest first.", {{"folder", "Only in this folder, or empty"}, {"tag", "Only with this tag, or empty"}, {"period", "One day or two with .. between them, like 2026-12-21..2026-12-27, or empty"}, {"tasks", "yes: the open tasks instead of the notes, otherwise no"}}},
     {"change_note", "Make one change to the user's notes. The result says whether it was made.", {
-        {"action", "create: a new note. append: add text. replace: put new words in place of old ones, or take a line out. task: tick a task that is done or open it again; the line stays. property: set a property. move: rename or move a note, all links follow. delete: into the trash. undo: take back the latest change of the note"},
-        {"note", "The number of the note, its path or its title; today: the daily note of today; open: the note that is open in Obsidian. For create the title of the new note, or its path with folders"},
-        {"place", "replace: the old words exactly as they stand in the note. append: the heading to add under, or empty for the end. task: the words of the task. property: its name. Otherwise empty"},
-        {"text", "create and append: the text in Markdown. replace: the new words, or empty to take the old ones out. task: done or open. property: the value, or empty to take it out. move: the new title or path. Otherwise empty"}}}};
+        {"action", "create: a new note. append: add text. replace: put new words in place of old ones, or take a line out. task: tick a task that is done or open it again; the line stays. property: set a property. move: rename or move a note, all links follow. delete: into the trash. undo: take back the latest change of the note. overview: make or renew a note with links to all notes of a place"},
+        {"note", "The number of the note, its path or its title; today: the daily note of today; open: the note that is open in Obsidian. For create the title of the new note, or its path with folders; with .canvas at its end a canvas, with .base a table of notes"},
+        {"place", "replace: the old words exactly as they stand in the note. append: the heading to add under, or empty for the end. task: the words of the task. property: its name. overview: a folder, a #tag, or empty for all. Otherwise empty"},
+        {"text", "create and append: the text in Markdown. For .canvas lines like: # Group, - card, - [[note]], A -> B: words. For .base lines like: folder: x, tag: x, where: status != \"done\", columns: file.name, status, sort: status asc, view: table or cards. replace: the new words, or empty to take the old ones out. task: done or open. property: the value, or empty to take it out. move: the new title or path. Otherwise empty"}}}};
 const char* const VaultTools::kUse = R"T(ノートの作成・追記・修正・チェック・改名・移動・削除・取り消しを頼まれたら、返事に書くだけにせず change_note を呼び出す。変更が複数あれば一つずつ続けて呼び出す。ノートの一覧、期間やタグで選ぶこと、終わっていないタスクには list_notes を使う。「このノート」「開いているノート」は note に open、「今日のノート」は today と書く。言葉を直す前に open_note でそのノートを読む。ノートや日記をまとめるときは、先に list_notes で探して open_note で一つずつ全部読み、そこに書いてあることだけを書く。
 Say that a note was changed only if the result of change_note begins with Done. Without being asked you may only make new notes and add to old ones.)T";
 bool VaultTools::mine(const std::string& f) { return f == "list_notes" || f == "change_note"; }
@@ -81,7 +82,7 @@ bool VaultTools::means_open(const std::string& q) { return has(lower(q), {"こ�
 bool VaultTools::orders(const std::string& question) {
     const std::string q = lower(question.substr(0, 2000));
     if (has(q, {"チェックを付け", "チェックをつけ", "チェックを入れ", "チェックを外", "変更を戻し", "変更を元に", "変更を取り消", "タスクを一覧", "タスクの一覧", "終わっていないタスク", "未完了のタスク", "open tasks"})) return true;
-    if (!has(q, {"ノート", "メモ", "日記", "リスト", "タスク", "プロパティ", "タグ", "obsidian", "note", "vault", "diary"}) || has(q, {"ノートpc", "ノートパソコン", "notebook"})) return false;
+    if (!has(q, {"ノート", "メモ", "日記", "キャンバス", "canvas", ".base", "リスト", "タスク", "プロパティ", "タグ", "obsidian", "note", "vault", "diary"}) || has(q, {"ノートpc", "ノートパソコン", "notebook"})) return false;
     static const std::regex change("足し(て|と)|加え(て|と)|書い(て|と)|書き(足|加|込|直|換)|入れ(て|と)|追加|追記|付け(て|と)|外し(て|と)|直し(て|と)|変え(て|と)|変更|修正|置き換え|改名|(名前|題名)を|移(し|動)|消し(て|と)|削除|捨て(て|と)|残し(て|と)|保存|作(っ|成)|まとめて[^。]*ノートに|ノートに[^。]*まとめ|にして|戻し(て|と)|一覧|"
         "\\b(add|append|write|put|create|make|change|replace|fix|correct|rename|move|delete|remove|tick|check off|undo|revert|save|list|set)\\b");
     return std::regex_search(q, change);
@@ -107,7 +108,7 @@ Json VaultTools::card(const Change& c, const std::string& action) const {
 }
 
 std::string VaultTools::wish(const std::string& words, const std::string& action, const std::string& target, bool offered) {
-    static const std::map<std::string, const char*> does = {{"create", "を新しく作る"}, {"append", "に書き足す"}, {"replace", "の言葉を書き換える"}, {"task", "のタスクの印を変える"}, {"property", "のプロパティを変える"}, {"move", "の名前か場所を変える"}, {"delete", "を消す"}, {"undo", "への変更を元に戻す"}};
+    static const std::map<std::string, const char*> does = {{"create", "を新しく作る"}, {"append", "に書き足す"}, {"replace", "の言葉を書き換える"}, {"task", "のタスクの印を変える"}, {"property", "のプロパティを変える"}, {"move", "の名前か場所を変える"}, {"delete", "を消す"}, {"undo", "への変更を元に戻す"}, {"overview", "に一覧を書く"}};
     std::string said = words.size() > 1500 ? cut(words, 900) + "\n" + words.substr([&] { size_t i = words.size() - 500; while (within(words, i)) i++; return i; }()) : words, to = cut(target, 160);
     for (std::string* s : {&said, &to}) for (char& c : *s) if ((unsigned char)c < 32) c = ' ';
     const std::string act = to + does.at(action); return (offered ? "アプリの提案: " + act + "\n" : "") + "ユーザーの言葉: " + said + "\nアプリの操作: " + act;
@@ -161,9 +162,10 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
 }
 
 VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l) {
-    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; const std::string action = lower(bare(arg("action"), " \t\r\n\"'")), place = arg("place"), text = plain(arg("text"), words_);
-    if (std::find(std::begin(kActions), std::end(kActions), action) == std::end(kActions)) return {"Error: there is no action \"" + cut(action, 40) + "\". The actions are create, append, replace, task, property, move, delete and undo."};
-    if (note.empty() && action != "undo") return {"Error: say which note is meant."};
+    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; const std::string action = lower(bare(arg("action"), " \t\r\n\"'")), place = arg("place"); std::string text = plain(arg("text"), words_);
+    if (std::find(std::begin(kActions), std::end(kActions), action) == std::end(kActions)) return {"Error: there is no action \"" + cut(action, 40) + "\". The actions are create, append, replace, task, property, move, delete, undo and overview."};
+    if (of_page(note)) text = page_without_web(note, text, words_);
+    if (note.empty() && action != "undo" && action != "overview") return {"Error: say which note is meant."};
     const auto wanted = [&](const std::string& file) {
         const bool offered = std::any_of(offered_.a.begin(), offered_.a.end(), [&](const Json& x) { return x.str("action") == action && x.str("file") == file; });
         const std::string w = wish(words_, action, (note == "open" ? "いま開いているノート「" : note == "today" ? "今日のノート「" : "ノート「") + title(file) + "」", offered);
@@ -185,17 +187,29 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     // Asked for once more, as an answer is written anew, it must not be done twice.
     const std::string same = action + "\n" + note + "\n" + place + "\n" + text;
     for (const Json& x : changes_.a) if (state(x) == "made" && x.str("call") == same) return {"Done already: this change was made before, in this answer. Do not make it again."};
-    Change p = action == "create" ? edit_.create(note, text) : action == "append" ? edit_.append(note, place, text) : action == "replace" ? edit_.replace(note, place, text) : action == "property" ? edit_.property(note, bare(place, " :"), text)
-        : action == "move" ? edit_.move(note, text) : action == "delete" ? edit_.trash(note) : edit_.task(note, place, !has(lower(text), {"open", "undone", "not done", "todo", "未完", "外", "false"}));
+    // [[note#^some words]]: the line that has them gets its name first. If the change itself then fails, that is taken back.
+    struct Lines { Vault_edit& e; std::vector<Json> l; bool stay = false; ~Lines() { if (!stay) for (auto& x : l) try { e.undo(x.str("id")); } catch (const std::exception&) {} } } named{edit_, {}};
+    const bool writes = action == "create" || action == "append" || action == "replace"; if (writes && !of_page(note)) for (const std::string& x : links_in(text)) if (const size_t h = x.find("#^"); h != x.npos && h) {
+        const size_t bar = std::min(x.find('|'), x.size()); const std::string words = bare(x.substr(h + 2, bar - h - 2), " \t"); if (words.empty() || words.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") == words.npos) continue;
+        auto [link, c2] = edit_.link_by_words(x.substr(0, h), words); if (!c2.id.empty()) { edit_.apply(c2.id, false, chat_); c2.applied = true; named.l.push_back(card(c2, "append")); }
+        const std::string to = link.substr(0, link.size() - 2) + x.substr(bar) + "]]", from = "[[" + x + "]]"; for (size_t at = 0; (at = text.find(from, at)) != text.npos; at += to.size()) text.replace(at, from.size(), to);
+    }
+    const auto planned = [&](const std::string& text) { return action == "overview" ? edit_.overview(note, bare(place, " \t")) : action == "create" ? edit_.create(note, text) : action == "append" ? edit_.append(note, place, text) : action == "replace" ? edit_.replace(note, place, text) : action == "property" ? edit_.property(note, bare(place, " :"), text)
+        : action == "move" ? edit_.move(note, text) : action == "delete" ? edit_.trash(note) : edit_.task(note, place, !has(lower(text), {"open", "undone", "not done", "todo", "未完", "外", "false"})); };
+    Change p = planned(text);
+    if ((action == "create" || action == "append") && !of_page(p.file)) {  // as Obsidian shows it
+        std::string there; if (action == "append") { std::ifstream f(fs_path(notes_.settings().str("path") + "/" + p.file), std::ios::binary); std::ostringstream s; s << f.rdbuf(); there = s.str(); } if (const std::string m = mended(text, there); m != text) p = planned(m);
+    }
     // Of a line whose words are taken out nothing stays, neither its mark nor an empty line.
     static const std::regex rest(R"(\s*([-*+]\s*(\[[ xX]\])?)?\s*)"); if (action == "replace" && text.empty() && !bare(p.before, "\n").empty() && std::regex_match(p.after, rest)) try { p = edit_.replace(note, bare(p.before, "\n") + "\n", ""); } catch (const std::exception&) {}  // the last one, without an end
     static const std::regex away("消し(て|と)|削除|外し(て|と)|取り除|\\b(remove|delete|take)\\b"), tick("チェック|完了|済|印|\\b(check|tick|done|complete)"); const std::string q = lower(words_.substr(0, 1500));
     if (action == "task" && std::regex_search(q, away) && !std::regex_search(q, tick)) return {"Nothing was changed: the user wants this taken out, not ticked. Use replace with place: " + bare(p.before, " \t\n") + " and an empty text."};
     const bool his = wanted(p.file);
     try { edit_.apply(p.id, his, chat_); } catch (const std::exception& e) { if (std::string(e.what()).starts_with("The user did not ask")) return refused(p.file); throw; }
+    named.stay = true; for (auto& x : named.l) { changes_.a.push_back(x); tell(Json::object({{"type", "change"}, {"change", x}})); }
     p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); changes_.a.push_back(j);
     tell(Json::object({{"type", "change"}, {"change", j}}));
-    return {"Done: " + (action == "create" ? "the new note " + p.file + " was made" : action == "move" ? "the note " + p.file + " is now " + p.to : action == "delete" ? "the note " + p.file + " is in the trash" : "the note " + p.file + " was changed (" + action + "): " + (action == "task" ? "the line is still there and reads now " + cut(p.after, 200) : action == "replace" && text.empty() ? "the words were taken out" : "as asked")) +
+    return {"Done: " + (action == "create" || (action == "overview" && p.what == "create") ? "the new note " + p.file + " was made" : action == "move" ? "the note " + p.file + " is now " + p.to : action == "delete" ? "the note " + p.file + " is in the trash" : "the note " + p.file + " was changed (" + action + "): " + (action == "task" ? "the line is still there and reads now " + cut(p.after, 200) : action == "replace" && text.empty() ? "the words were taken out" : "as asked")) +
         ". The user sees the change below the answer and can undo it there. Say in one short sentence what was done; do not repeat the text."};
 }
 
@@ -205,6 +219,9 @@ void VaultTools::show(Json& chat) {
     for (Json& m : msgs->a) if (Json* l = const_cast<Json*>(m.find("changes"))) for (Json& c : l->a) { there.insert(c.str("id")); if (state(c) == "made" && !made.count(c.str("id"))) c.set("state", "undone"); }
     for (auto i = all.rbegin(); i != all.rend(); ++i) if (i->chat == id && !there.count(i->id)) kept.a.push_back(card(*i, i->what));
     if (!kept.a.empty()) chat.set("kept", kept);
+}
+Json VaultTools::addresses(const std::string& answer) {
+    std::lock_guard<std::mutex> l(m_); Json r = Json::array(); for (const std::string& x : links_in(answer)) { if (r.a.size() == 50) break; const std::string name = bare(x.substr(0, x.find_first_of("|#")), " \t"); if (name.empty()) continue; const std::string f = edit_.path_of(name); if (!f.empty()) r.a.push_back(Json::object({{"name", x}, {"note", f}, {"url", address(notes_.settings().str("path") + "/" + f)}})); } return r;
 }
 Json VaultTools::all(int days) { std::lock_guard<std::mutex> l(m_); Json r = Json::array(); for (auto& c : edit_.done(days)) r.a.push_back(card(c, c.what)); return r; }
 Json VaultTools::undo(const std::vector<std::string>& ids) {
