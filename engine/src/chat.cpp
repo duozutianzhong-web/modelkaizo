@@ -1689,11 +1689,8 @@ Json ChatEngine::answer(Answer& a) {
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(result_of(here, steps.a.back()), first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens); unseen_.insert(unseen_.end(), x.pictures.begin(), x.pictures.end());
     }
 
-    // The model may say that it changed a note without having done so. The program knows. In a long answer it may be the text itself that was changed.
-    const Json so_far = changes();
-    if ((may & NOTES) && natural && !repeats && SearchNeed::sounds(text) != -1 && (notes_first ? said.size() < 600 || VaultTools::orders(text) : said.size() < 600) && VaultTools::claims(said) && std::none_of(so_far.a.begin(), so_far.a.end(), [](const Json& c) { return c.str("state") == "made"; })) {
-        const std::string s = in_japanese(text) ? "\n\n(プログラムからの確認: この返事では、ノートは何も変更されていません。)" : "\n\n(From the program: no note was changed in this answer.)"; said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
-    }
+    // The model may say that it did what it did not. The program knows. A story is left as it is, and so is an answer to a question.
+    if (natural && !repeats && !story && !SearchNeed::own_text(text) && !Notes::only_asks(text)) if (const std::string s = VaultTools::correction(text, said, changes(), may & NOTES); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (!trouble.empty() && !told_nothing && sources.a.empty() && !said.empty() && !trouble.ends_with(kUnread)) { trouble += kUnread; emit(Json::object({{"type", "search_failed"}, {"message", trouble}})); }
     if (natural && steps.a.size() > 1 && steps.a.back().str("text").empty()) {  // it has only searched, or asked for one more search than there may be
         const std::string s = std::string(said.empty() ? "" : "\n\n") + (!changes().a.empty() ? in_japanese(text) ? "ノートへの操作はここまでです。" : "This is all that was done with the notes." : in_japanese(text) ? "検索はしましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The web was searched, but no answer was written. Please ask again in other words."); said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
