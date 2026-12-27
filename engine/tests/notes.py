@@ -154,6 +154,7 @@ def changing(program, d):
             own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); a = s.say(text='こんにちは', notes=True); c = chat(s, a); check(text(file) == after, name + ': what was not asked for may only add', [text(file), c['messages'][-1]])
             l = s.get('/api/notes/changes'); check(len(l) == (name == 'adds') and len(a.all('change')) == len(l) and c.get('notes'), name + ': the page and the list know of it', [l, a.events])
             check({x['state'] for x in c['messages'][-1]['changes']} == {'made' if l else 'refused'}, name + ': and the conversation', c['messages'][-1])
+            if l: r = s.say(a.id, again=True, notes=True); c = chat(s, a); check(text(file) == after and len(r.all('change')) == 1 and [x['state'] for x in c['messages'][-1]['changes']] == ['made'] and c['messages'][-1]['changes'][0]['id'] != l[0]['id'], name + ': written again, it is made once', [text(file), c['messages'][-1]]); l = s.get('/api/notes/changes')
             for x in l: code, r = s.ask('POST', '/api/notes/undo', {'ids': [x['id']]}); check(code == 200 and json.loads(r)[0]['state'] == 'undone' and text(file) == before and chat(s, a)['messages'][-1]['changes'][0]['state'] == 'undone' and not s.get('/api/notes/changes'), 'undone', r)
             code, r = s.ask('POST', '/api/notes/undo', {'ids': ['../own']}); check(code == 200 and json.loads(r)[0].get('error'), 'no such change', r)
             b = s.say(text='こんにちは', notes=False); check(not b.all('change') and text(file) == before, 'nothing with the switch off', b.events)
@@ -220,16 +221,27 @@ def keeping(program, pack, d):  # what the program writes by itself a minute aft
         check(k and k[0]['file'] == 'modelkaizo/猫.md' and not k[0]['asked'] and '散歩は朝にする' in open(note, encoding='utf-8').read() and before == ['犬.md'], 'a minute after the answer it stands in a new note', [k, before, files(vault), s.words()[-500:]])
         was = open(note, encoding='utf-8').read(); c = s.say(b.id, 'もう一度', notes=True); check(c.text == a.text and len(s.get('/api/chats/' + b.id)['messages']) == 4, 'the conversation goes on as if nothing had been', c.text)
         k = rested(b.id); check(k == [] and open(note, encoding='utf-8').read() == was and open(os.path.join(vault, '犬.md'), encoding='utf-8').read() == '# 犬\n', 'and nothing is kept twice', k)
+        # Written again, once and twice, with another question, with a line of the person in between, and deleted
+        has = lambda f=note: open(f, encoding='utf-8').read() if os.path.exists(f) else ''; e = b
+        def fresh(q): return s.say(text=q, notes=True)
+        s.ask('DELETE', '/api/chats/' + b.id); t = time.time()
+        while has() and time.time() - t < 20: time.sleep(0.1)
+        check(not has() and files(vault) == ['犬.md'], 'deleted: what was kept of it by itself goes, too', [has(), files(vault)])
+        e = fresh('猫の散歩は朝にする'); k = rested(e.id); one = has(); s.say(e.id, again=True, notes=True); gone = has(); s.say(e.id, again=True, notes=True); k2 = rested(e.id)
+        check(one and not gone and len(k2) == 1 and has().count('散歩は朝にする') == 1 and k2[0]['id'] != k[0]['id'], 'written again twice: it stands there once', [one, gone, k2, has()])
+        s.say(e.id, 'もう一度', notes=True); s.say(e.id, again=True, notes=True); check(has().count('散歩は朝にする') == 1, 'what the answer before had kept stays', has()); s.ask('DELETE', '/api/chats/' + e.id); check(not has(), 'deleted, with a later answer', has())
+        e = fresh('猫の散歩は朝にする'); rested(e.id); put(note, text=has() + '- 私の行\n'); s.say(e.id, '猫の散歩は夜にする', again=True, notes=True); check('私の行' in has() and '散歩は朝にする' not in has(), 'another question: the line of the person stays', has())
         check('kept' not in last(a.id), 'nothing of a conversation without the notes'); check(not [x for x in tree(s.chats) if '.keep' in x], 'no files stay behind', tree(s.chats))
 
 if __name__ == '__main__':
     program = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         packs = {k: make(program, d, k, 'qwen4exp', v) for k, v in (('good', script('合図の鳥', '合図 鳥')), ('nosy', NOSY), ('many', MANY), ('pieces', script('担当の人口', '7788 担当 5544')))}
-        half = sys.argv[2:] or ['1/2', '2/2']  # so that two machines can share it. writing: only what the chat does to notes
-        if '1/2' in half: check.attempt('saving, to its end', lambda: saving(program, packs['good'], os.path.join(d, 'saving'))); check.attempt('reading, to its end', lambda: reading(program, packs, os.path.join(d, 'reading')))
-        if '2/2' in half or 'writing' in half:
+        part = sys.argv[2:] or ['1/3', '2/3', '3/3']  # so that machines can share it. writing: only what the chat does to notes
+        if '1/3' in part: check.attempt('saving, to its end', lambda: saving(program, packs['good'], os.path.join(d, 'saving')))
+        if '2/3' in part: check.attempt('reading, to its end', lambda: reading(program, packs, os.path.join(d, 'reading')))
+        if '3/3' in part or 'writing' in part:
             check.attempt('keeping, to its end', lambda: keeping(program, make(program, d, 'keep', 'qwen4exp', json.dumps({'<think>': '</think>', '</think>': KEEP, KEEP: '<|im_end|>', '\n': 'a', 'a': 'b'})), os.path.join(d, 'keeping'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
             check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
-            if '2/2' in half and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
+            if '3/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
     print(f'{check.bad} failed' if check.bad else 'all passed'); sys.exit(bool(check.bad))

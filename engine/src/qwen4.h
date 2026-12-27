@@ -36,6 +36,7 @@ struct Qwen4State : BlockState {
     std::vector<Linear> lin;
     Buffer ple; int ple_held = 0;  // recent inputs of the n-gram convolution
     std::unique_ptr<Ahead> ahead;
+    bool lost = false;  // it was on the graphics card when a pass there broke off: what is here is older than its tokens
     int early = 0;  // so many of `fresh` are accepted already, as the card takes few at a time: none of them can be rejected
     bool again = false;  // the rest of `fresh` was taken back: see Qwen4::step_aside()
     std::shared_ptr<char> alive = std::make_shared<char>();  // gone with the state: see Qwen4::OnCard
@@ -108,6 +109,8 @@ private:
     void settle_on_card();
     bool holds(const State& s) const;
     void step_aside(Qwen4State& s);  // the same with tokens that can still be rejected: they are taken back, and accept() computes those that stay again
+    void lose(Qwen4State& s, const char* why);  // why: null unless it is the card that failed
+    static void whole(const Qwen4State& s) { if (s.lost) throw std::runtime_error("the conversation was lost with a pass on the graphics card"); }
     void leave(State& s);  // what the card has of this conversation comes back; all of its tokens are accepted
     std::function<void(int layer, int slot, uint8_t* to)> blocks(Qwen4State& s);
     void forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits);

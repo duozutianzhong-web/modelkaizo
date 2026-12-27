@@ -205,6 +205,15 @@ int main(int argc, char** argv) try {
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
         }
+        if (m.card) {  // which then breaks: no wrong state may be written, whether a conversation is in a pass there or not
+            const auto fails = [](auto f) { try { f(); return false; } catch (const std::exception&) { return true; } };
+            for (const bool idle : {false, true}) {
+                Options q = o; q.context = 1024; const auto w = open_model(q); auto r = w->new_state(); const std::string f = dir + "/broken.state"; std::error_code none; std::filesystem::remove(fs_path(f), none);
+                w->forward(*r, ids.data(), 40, lg.data(), 1); w->accept(*r, 40); w->card->lose(); const bool told = idle || fails([&] { w->forward(*r, &ids[40], 1, lg.data(), 1); });
+                const bool kept = fails([&] { w->save(*r, f, Vault()); }) && fails([&] { w->save(*r, f, Vault()); }) && !std::filesystem::exists(fs_path(f));
+                check(idle ? "a card that breaks between passes leaves no wrong state" : "nor one that breaks in a pass", w->card_layers() ? told && kept && !w->card_error().empty() : told);
+            }
+        }
         { Options q = o; q.context = 1024; q.max_batch = 256; check_privacy(*open_model(q).release(), dir, ids, a.f("people", 0) != 0, check); }  // its threads stay until the end
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
     }

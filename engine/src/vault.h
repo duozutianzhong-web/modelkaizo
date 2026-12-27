@@ -56,6 +56,9 @@ public:
     // but nowhere what loads something from the web when Obsidian shows it.
     Json apply(const std::string& id, bool asked = false, const std::string& chat = "");
     Json undo(const std::string& id);
+    // What was written in a conversation comes out again, the newest first, because the answers it belongs to are gone. stays: which of it is to be kept.
+    // Other than undo(), if a note has been changed since: only the lines of the change go, as far as they still stand there; what the person made of them stays.
+    void withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays);
     std::vector<Change> done(int days);  // what was applied since then and not taken back, the newest first
     bool own(const std::string& note);   // this program made it, and nobody else has written in it or renamed it since
 
