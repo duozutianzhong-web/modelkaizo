@@ -103,6 +103,17 @@ bool of_notes(ChatEngine& chat, const Request& r, const std::function<void(const
     return true;
 }
 
+// A picture or a PDF of the vault for the answer that waits for it, piece by piece, and what the page makes of it. Under the same rule as of_notes().
+bool of_file(Sock s, ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
+    const std::string at = "/api/notes/file/"; if (r.path.rfind(at, 0) != 0) return false;
+    const std::string id = r.path.substr(at.size()); if (r.method == "POST") { if (r.body.size() > (16 << 20)) throw std::runtime_error("長すぎます"); chat.file_came(id, Json::parse(r.body)); say(Json::object()); return true; }
+    if (r.method != "GET") return false;
+    File f; f.open(chat.wanted_file(id)); const uint64_t n = f.size(); std::string b(65536, 0);
+    if (!send_all(s, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(n) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")) return true;
+    try { for (uint64_t i = 0; i < n; i += b.size()) { b.resize(size_t(std::min<uint64_t>(b.size(), n - i))); f.read_at(b.data(), b.size(), i); if (!send_all(s, b)) break; } } catch (const std::exception&) {}  // too short: the page sees that
+    return true;
+}
+
 void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel& tunnel, int port) {
     Request r; if (!receive(s, r)) return;
     // Other web sites open in the same browser must not be able to talk to the engine.
@@ -143,7 +154,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         }
         if (r.path.rfind("/api/notes", 0) == 0) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
-            if (of_notes(chat, r, say)) return;
+            if (of_file(s, chat, r, say) || of_notes(chat, r, say)) return;
         }
         // What was read in notes does not leave the PC with the conversation, not even for the same person.
         if (outside) {

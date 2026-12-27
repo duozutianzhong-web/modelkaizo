@@ -529,6 +529,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="search"){v.ponders(false);(m.searches??=[]).push((e.notes?"ノート: ":"")+e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.notes?e.page?"ノートを読んでいます":"ノートを探しています":e.page?"ページを読んでいます":"検索しています",e.page&&(e.notes||http(e.page))?e.notes?e.page:host(e.page):e.goal);v.look();keep()}
   else if(e.type=="search_waits"){v.ponders(e.seconds>0,"今ある情報で答える");e.seconds?doing("検索サービスが混み合っています",`あと${e.seconds}秒待って、もう一度検索します`):doing("もう一度検索しています")}
   else if(e.type=="search_failed"){v.ponders(false);m.trouble="検索できませんでした: "+e.message;doing("検索できませんでした","わかる範囲で答えます");v.look();keep()}
+  else if(e.type=="file"){doing(e.kind=="image"?"ノートの画像を開いています":"ノートのPDFを読んでいます",e.name);bring(e)}
   else if(e.type=="guard")guarded("read");
   else if(e.type=="change"){const l=m.changes??=[],i=l.findIndex(c=>c.id==e.change.id);i<0?l.push(e.change):l[i]=e.change;doing("ノートを変えました",e.change.file);v.edits();keep()}
   else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);const k=m.sources.filter(noted).length;doing(k?m.sources.some(x=>http(x.url))?"ノートとページを読んでいます":`${k}件のノートを読んでいます`:`${m.sources.length}件のページを読んでいます`);v.look();keep()}
@@ -591,6 +592,11 @@ async function picture(file){const b=new Image,u=b.src=URL.createObjectURL(file)
 let documents;const reader=()=>documents??=import("/documents.js?"+Date.now()).catch(()=>{documents=null;throw Error("つながりません。少し待ってからもう一度お試しください。")}),
  upload=async(q,at,stop)=>{if(here)return uploadhere(q,at,stop);const r=await api("/api/files",{method:"POST",headers:{"Content-Type":"application/json"},body:q,progress:at,signal:stop}).catch(()=>{throw Error("つながりません。少し待ってからもう一度お試しください。")});if(!r.ok)throw Error(away(r)?"送れませんでした。少し待ってからもう一度お試しください。":await problem(r));return r.json()},
  uploadhere=(q,at,stop)=>new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open("POST","/api/files");x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("X-Secret",secret);x.responseType="json";x.upload.onprogress=e=>at(e.loaded/e.total);x.onload=()=>x.status==200?ok(x.response):no(Error(x.response?.error||"送れませんでした。少し待ってからもう一度お試しください。"));x.onerror=()=>no(Error("つながりません。少し待ってからもう一度お試しください。"));stop.onabort=()=>{x.abort();no(Error())};x.send(q)});
+// A picture or a PDF of the vault that an answer waits for: the server has the bytes, and this page makes pixels or text of them. Of several windows the
+// first one counts, and an answer that waits no longer, as when it is heard again from its beginning, gives nothing.
+async function bring(e){if(!here)return;const at="/api/notes/file/"+e.id,r=await api(at).catch(()=>null);if(!r?.ok)return;let q;
+ try{const f=new File([await r.blob()],e.name);q=e.kind=="image"?await picture(f):await(await reader()).read(f)}catch(x){q={error:x.message||"?"}}
+ post(at,q).catch(()=>{})}
 // The file with which the model sees pictures: fetched when one is attached, if this is the page on the PC itself. unseen: the pictures that wait
 // for it. They are attached once the program has started itself again; the page stays as it is meanwhile. sighted: what the program last said of it.
 let unseen=[],sighted=null;const look=load=>post("/api/eyes",{load}).then(async r=>{if(!r.ok)note(await problem(r));watch()},()=>note("つながりません。少し待ってからもう一度お試しください。"));
