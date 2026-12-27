@@ -70,8 +70,8 @@ test("other sites can link to the page and nothing else", async () => {
 });
 test("only what the page needs reaches the PC", async () => {
   assert.equal((await fetch(site + "/_agent/next", { method: "POST", body: "{}" })).status, 403);
-  for (const path of ["/secret", "/api/status", "/api/chats", "/api/chats/a/live", "/api/load", "/api/sealed", "/api/sealed/", "/api/sealed/lapse", "/documents.jsx", "/tunnel.js/x", "/api/update", "/api/limits", "/changes.jsonx"]) assert.equal((await raw(path)).status, 404, path);
-  for (const path of ["/", "/api/send", "/api/enter", "/api/files", "/api/sealed/x", "/api/%73ealed", "/api/update", "/api/limits", "/changes.json"]) assert.equal((await raw(path, { method: "POST", body: "x" })).status, 404, path); assert.equal((await raw("/api/sealed", { method: "PUT", body: "x" })).status, 404); assert.deepEqual(seen, []);
+  for (const path of ["/secret", "/api/status", "/api/chats", "/api/chats/a/live", "/api/load", "/api/sealed", "/api/sealed/", "/api/sealed/lapse", "/documents.jsx", "/tunnel.js/x", "/api/update", "/api/limits", "/api/eyes", "/changes.jsonx"]) assert.equal((await raw(path)).status, 404, path);
+  for (const path of ["/", "/api/send", "/api/enter", "/api/files", "/api/sealed/x", "/api/%73ealed", "/api/update", "/api/limits", "/api/eyes", "/changes.json"]) assert.equal((await raw(path, { method: "POST", body: "x" })).status, 404, path); assert.equal((await raw("/api/sealed", { method: "PUT", body: "x" })).status, 404); assert.deepEqual(seen, []);
   assert.equal((await post("/api/send", { n: 0, x: "x".repeat(1.1e7) })).status, 413);
   const chunks = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1e6)); } }); assert.equal((await raw("/api/sealed", { method: "POST", body: chunks, duplex: "half" })).status, 413); assert.deepEqual(seen, []);
 });

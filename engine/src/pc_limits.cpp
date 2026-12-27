@@ -68,7 +68,7 @@ void change(const Json& wish) {
         next["new-" + l.name] = usual ? kUsual : text(l, v); to[l.name] = usual ? "" : text(l, v); to["new-" + l.name] = ""; if (other && l.again) again = true; else if (other) threads = (int)v;
     }
     if (next.empty()) throw std::runtime_error("変えるものがありません。");
-    s.why.clear(); if (again) { places::change_settings(next); s.step = update::again() ? "waiting" : "later"; return; }
+    s.why.clear(); if (again) { places::change_settings(next); s.step = update::again("使う量の上限を変えて、始め直します。") ? "waiting" : "later"; return; }
     places::change_settings(to); if (wish.find("ram")) s.step.clear();
     if (threads) { s.threads(threads); s.all[1].now = threads; }
 }

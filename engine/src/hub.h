@@ -17,10 +17,11 @@ struct Remote { std::string path; uint64_t size; std::string sha256;  // empty: 
 struct Source {
     std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed; int table = -1;  // packed: size of the model file, estimated from above; exact if the file is known here that is still needed next to it, the table
     std::string title = "", base = "";  // of such a list: the name of the model, and the address of the folder with the list. The files with experts come last
+    Remote eyes = {"", 0, ""};  // the file next to the model with which it sees pictures, not counted in bytes(); size 0: none is known
     uint64_t bytes() const { uint64_t n = 0; for (auto& f : files) n += f.bytes(); return n; }
     std::string name() const;
 };
-extern const Source kQwen4;
+extern Source kQwen4;  // nothing changes it but the program for tests
 std::vector<Source> look_up(std::string address);  // what a page or one file of it offers, smallest first; never empty. An address that ends in .json is that of a list made by make/list.py: a model of which some layers have experts of our own
 
 struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting, Changed } step; uint64_t done, all; double rate; };  // Waiting: for the connection; Broken: a file was damaged and is loaded again; Changed: another one has taken its place, and all begins anew
@@ -32,6 +33,7 @@ uint64_t space_needed(const Source& s, const std::string& folder);   // free spa
 // Returns the model. It is made while its files arrive, so there is never more on the disk than the model and a little of them. Goes on
 // with what an earlier attempt has left. If the server sends only whole files, they are loaded and then converted.
 std::string fetch(const Source& s, const std::string& folder, const Tell& tell, uint64_t piece = 32 << 20);  // piece: what is loaded at a time; up to five of them are in RAM
+void fetch_eyes(const std::string& folder, const Tell& tell);   // those of kQwen4, as vision.gguf. Goes on with vision.gguf.part
 std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell);  // returns the files, all of them checked
 // Returns the model, which is written next to the files. ours: those that are not needed any more are removed.
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell);

@@ -98,7 +98,7 @@ async function write(j) {
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, repeats: a.repeats, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
 const edits = [], change = (id, action, file, before, after) => ({ id, action, file, to: '', before, after, state: 'made', url: 'obsidian://open?path=' + encodeURIComponent('/home/me/私のノート/' + file) });  // the changes of notes, the newest first
-const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
+const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = process.env.EYES ? OWN : '';
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
 let rules = '', freed = false, down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
@@ -109,6 +109,9 @@ async function install() { const say = async o => { update = { ...update, why: u
 const bounds = { free: 11.3, ram: { now: 5, least: 3.2, most: 12.6, usual: 5 }, threads: { now: 8, least: 1, most: 8, usual: 8 }, ...process.env.LIMITS == 'given' && { ram: { now: 8, least: 3.2, most: 12.6, usual: 5, given: true } } };
 async function bound(m) { const to = { ram: m.ram === null ? 5 : m.ram ?? bounds.ram.now, threads: m.threads === null ? 8 : m.threads ?? bounds.threads.now }, again = to.ram != bounds.ram.now; delete bounds.why; if (!again) { bounds.threads.now = to.threads; return; }
   bounds.step = 'waiting'; (async () => { await looked(3); down = true; await looked(3); if (process.env.LIMITS == 'fails') bounds.why = `新しい上限(メモリ ${to.ram.toFixed(1)}GB)では始められなかったので、元の値に戻しました。`; else { bounds.ram.now = to.ram; bounds.threads.now = to.threads; } delete bounds.step; down = false; })(); }
+// The file for pictures: EYES=1 has it still to be fetched. The first time it cannot be had.
+let sight = process.env.EYES ? { step: 'offered', size: 902822144 } : null, tries = 0;
+async function see(load) { if (!load) { sight = { step: 'offered', size: sight.size }; return; } const mine = sight = { step: 'loading', size: sight.size, done: .1 }; await looked(2); if (sight != mine) return; if (!tries++) { sight = { step: 'offered', size: mine.size, why: 'ダウンロードを続けられませんでした。' }; return; } mine.done = .43; await looked(tries > 2 ? 2 : 99); if (sight != mine) return; mine.step = 'waiting'; await looked(2); down = true; await looked(3); sight = null; down = false; }
 const files = {}, taken = []; const early = []; let asked = 0;  // files: how far each is; taken: those that came with a question; early: what was to be read before one
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
@@ -124,11 +127,12 @@ http.createServer(async (q, r) => {
   if (u == '/test/came') return j({ came, codes: [...codes] });
   if (u == '/api/enter') { if (!codes.delete(m.code)) return no(403, 'このリンクはもう使えません。'); if (m.code == 'old') { owner = who; return j({ adopted: Object.keys(chats).length, left: 0 }); } const secret = m.code == 'own' ? OWN : PASSED; return j({ secret, own: secret == OWN }); }
   if (u == '/api/code') return j({ code: 'passed' });
-  if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds } } : {}) };
+  if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight } } : {}) };
+  if (u == '/api/eyes') { if (!at_.eyes) return no(403, 'x'); see(m.load); return j(sight); }
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }
   if (u == '/api/place') { if (m) freed = true; return j({ models: 28.1e9, chats: 12.3e6, again: freed ? 0 : 1.31e9, updates: 4.2e6, ...!q.headers['x-relay'] && at_.own && { places: ['/home/me/modelkaizo'] } }); }
-  if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
-  if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ });
+  if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...process.env.EYES && { images: !sight }, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
+  if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: !sight, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ });
   // attachments; a picture is looked at as long as somebody asks how far that is: ten questions and it is done
   if (u == '/api/files') { const id = 'f' + ++n; files[id] = 0; const { rgb, view, text, ...f } = m; return j({ ...f, id, tokens: 100 }); }
   if (u == '/api/early') { early.push(m); return j({ done: Math.min(1, early.filter(x => x.chat == m.chat).length / 8) }); }
