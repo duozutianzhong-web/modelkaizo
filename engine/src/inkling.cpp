@@ -28,7 +28,7 @@ Inkling::Inkling(const Options& o) : Transformer(o, nullptr) {
         if (!y.heads || !y.kv_heads || y.heads % y.kv_heads) throw std::runtime_error("unsupported model shape");
         L_.push_back(y); record_ += remembered(l); for (int w : {y.kv_heads * hd_, y.kv_heads * hd_, dim_, dim_}) pasts_.push_back({w, taps_ - 1});
     }
-    if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : total_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);
+    if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);
     opt.context = capacity_; open_weights(uint64_t(200) << 20, uint64_t(opt.max_batch) * dim_ * 4 * (5 + 2 * (real_ / block_ + 2)), real_); X_.resize(real_);
     for (int l = 0; l < real_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l]; Extra& x = X_[l]; const int H = y.heads, G = y.kv_heads;
