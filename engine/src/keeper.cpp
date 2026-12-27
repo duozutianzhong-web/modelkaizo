@@ -140,7 +140,7 @@ std::string dated(const std::string& text, int today, const std::string& older, 
     return r + rest;
 }
 void date_all(Talk& t, int today, const std::string& older) {
-    for (auto* l : {&t.points, &t.decided, &t.open}) for (auto& x : *l) x = dated(x, today, older);
+    t.topic = dated(t.topic, today, older); for (auto* l : {&t.points, &t.decided, &t.open}) for (auto& x : *l) x = dated(x, today, older);
     for (auto& k : t.facts) k.text = dated(k.text, today, older); for (auto& k : t.days) k.text = dated(k.text, today, older, &k.date);
 }
 bool same_task(const std::string& now, const std::string& known) {
