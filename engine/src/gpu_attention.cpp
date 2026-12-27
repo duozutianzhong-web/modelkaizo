@@ -56,6 +56,7 @@ void GpuAttention::open(const std::vector<int32_t>& slots, bool same, const Wher
 void GpuAttention::put_index(int layer, int slot, int n, const uint8_t* keys, const float* scales) { write(layer, uint32_t(slot) * 32, keys, size_t(n) * 32); write(layer, scale_ + slot, scales, n); }
 void GpuAttention::put_raw(int layer, int64_t from, int n, const float* x) { for (int i = std::max(0, n - int(kRaw)); i < n; i++) write(layer, raw_ + uint32_t((from + i) % kRaw) * 128, x + size_t(i) * 128, 128); }
 
+void GpuAttention::get_raw(int layer, int64_t from, int n, float* x) { for (int i = 0; i < n; i++) g_.read({at_[layer].arena, at_[layer].at + raw_ + uint32_t((from + i) % kRaw) * 128}, x + size_t(i) * 128, 128 * 4); }
 void GpuAttention::leave(int layer, int slot) { int32_t& p = where_[layer][slot]; if (p >= 0) { holds_[layer][p] = -1; kept_[layer][p] = 0; p = -1; } }
 int GpuAttention::take(int layer, int slot, int& gone) {
     gone = -1; int32_t& p = where_[layer][slot]; if (p >= 0) return p;

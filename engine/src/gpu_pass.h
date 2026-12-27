@@ -32,6 +32,10 @@ public:
         const int32_t* slots;                    // of the blocks that they go to, from mem / 4 on
     };
     using Read = std::function<void(int layer, int slot, uint8_t* to)>;
+    // Between lists: a conversation comes to the card, all of whose tokens are accepted; then what passes there have changed goes back into it, but for the blocks
+    // that they completed and their index keys, which the caller has to have taken over after each. Pictures are not supported yet.
+    void open(const Qwen4State& s);
+    void close(Qwen4State& s);
     int run(const Tokens& t, const Read& block);  // block: reads one of the attention memory. Returns how many lists it took
     // What the look-ahead layer expects after a token that follows the P there are, be they from run() or guesses themselves. Each guess stands in the attention memory
     // where the next run() puts its tokens: that one begins at the first guess or before. In a layer that looks at all blocks there are, the logits are those of
@@ -42,11 +46,8 @@ public:
     };
     int guess(const Guess& t, const Read& block);
     const float* logits() const { return reinterpret_cast<const float*>(g_.back() + size_t(logits_) * 4); }   // [logits][rows of the head]
-    GpuAttention& attention() { return attention_; }
-    LinearLayers& linear() { return linear_; }
-    GpuNgram& ngram() { return ngram_; }
-    GpuAhead* ahead() { return ahead_.get(); }   // null: the model has none
-    LinearLayers::State state; Gpu::Block history;  // of the conversation at hand: from new_state() and history(); its attention memory is what open() was told
+    GpuAttention& attention() { return attention_; }  // for the blocks that a pass has completed
+    bool ahead() const { return ahead_ != nullptr; }  // whether the model has the layer for guesses
 
 private:
     struct Input { uint32_t at, step; };
@@ -57,12 +58,14 @@ private:
     static std::vector<float> angles(const Config& c, int n, double step);
     Matrix put(const QMat& m) { return {g_.put(m), m.fmt, m.nr, m.nc, m.pad}; }
     void product(const Matrix& m, uint32_t x, uint32_t record, int n, uint32_t to, int first = 0, int end = INT_MAX) { const bool f = Gpu::floats(m.fmt); g_.product(m.at, size_t(f ? x : record) * 4, f ? size_t(m.nc) * 4 : Gpu::input_bytes(m.fmt, m.nc), n, size_t(to) * 4, size_t(m.nr) * 4, first, end); }
+    static LinearLayers::Host host(const Qwen4State::Linear& l, int64_t* base) { return {{l.S.as<float>(), l.k.as<float>(), l.delta.as<float>(), const_cast<float*>(l.decay.data())}, l.conv.as<float>(), base}; }
     void attend(const Layer& L, int n, uint32_t y, bool asks);  // a layer of attention up to its choice of blocks: all that needs only the new tokens. asks: not just remembers them
     void add(int l, int64_t P, int n, uint32_t y, int done, const Read& block);
     int finish();
     Gpu& g_; const Config c_; const Size size_; GpuExperts& experts_; GpuRun run_;
     LinearLayers linear_; GpuMix mix_; GpuAttention attention_; GpuNgram ngram_; FloatSteps float_; std::unique_ptr<GpuAhead> ahead_;
     std::vector<Layer> layers_; LinearLayers::Mix last_, guess_; Matrix head_;
+    LinearLayers::State state_; Gpu::Block history_;  // of the conversation at hand
     uint32_t record_, q_, k_, v_, ixq_, ixk_, o_, outs_, logits_, rows_, embed_ = 0, joined_ = 0;
 };
 

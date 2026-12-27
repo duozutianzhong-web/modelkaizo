@@ -42,7 +42,29 @@ GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, 
         const std::string b = "blk." + std::to_string(c.layers) + ".nextn."; ahead_ = std::make_unique<GpuAhead>(g, GpuAhead::Source{ws.mat(b + "eh_proj.weight"), ws.vec(b + "enorm.weight"), ws.vec(b + "hnorm.weight")}, c.dim, c.streams, c.eps);
         guess_ = linear_.put(LinearLayers::MixSource{ws.vec(b + "hc_head_norm.weight"), ws.mat(b + "hc_head_down.weight"), ws.mat(b + "hc_head_up.weight")}); embed_ = room(c.dim); joined_ = room(GpuAhead::input_bytes(c.dim, c.streams) / 4);
     }
-    g_.work(at * 4);
+    g_.work(at * 4); state_ = linear_.new_state(); history_ = ngram_.history();
+}
+
+void GpuPass::open(const Qwen4State& s) {
+    if (!s.fresh.empty() || !s.pictures.empty()) throw GpuError("a conversation that the card cannot take over as it is");
+    const int64_t P = s.len(), M = s.mem_len; const int tail = int(M & 3); std::vector<float> none;
+    for (int i = 0; i < int(s.lin.size()); i++) { int64_t base = s.lin[i].base; linear_.put(state_, i, P, host(s.lin[i], &base)); }
+    ngram_.put(history_, P, s.ple.as<float>()); attention_.open(s.slots);
+    if (ahead_ && P) { none.resize(size_t(c_.dim) * c_.streams); ahead_->put(P, s.ahead && s.ahead->ready ? s.ahead->h.as<float>() : none.data()); }
+    for (int l = 0; l < int(s.attn.size()); l++) {
+        const auto& a = s.attn[l]; if (s.high) attention_.put_index(l, 0, int(align_up(s.high, 16)), a.index.p, a.index_scale.as<float>()); if (!tail) continue;
+        attention_.put_raw(l, M - tail, tail, &a.raw[size_t((M - tail) % (2 * kChunk)) * c_.ix_dim]);
+        attention_.put(l, {s.slots.back()}, [&](int slot, uint8_t* to) { std::memcpy(to, s.kv->held(l, slot), KvStore::kBlock); std::memcpy(to + KvStore::kBlock, a.scale.as<uint16_t>() + size_t(slot) * 16, 32); });
+    }
+}
+void GpuPass::close(Qwen4State& s) {
+    const int64_t P = s.len(), M = s.mem_len; const int tail = int(M & 3);
+    for (int i = 0; i < int(s.lin.size()); i++) { linear_.get(state_, i, P, host(s.lin[i], &s.lin[i].base)); s.lin[i].held = 0; }
+    ngram_.get(history_, P, s.ple.as<float>()); s.ple_held = 0; if (ahead_ && s.ahead && P) { ahead_->get(P, s.ahead->h.as<float>()); s.ahead->ready = true; s.ahead->held = 0; }
+    if (tail) for (int l = 0; l < int(s.attn.size()); l++) {
+        auto& a = s.attn[l]; const int slot = s.slots.back(); attention_.get_raw(l, M - tail, tail, &a.raw[size_t((M - tail) % (2 * kChunk)) * c_.ix_dim]);
+        uint8_t b[GpuAttention::kBlock]; attention_.get(l, slot, b); std::memcpy(s.kv->create(l, slot), b, KvStore::kBlock); std::memcpy(a.scale.as<uint16_t>() + size_t(slot) * 16, b + KvStore::kBlock, 32);
+    }
 }
 
 void GpuPass::attend(const Layer& L, int n, uint32_t y, bool asks) {
@@ -55,11 +77,11 @@ void GpuPass::attend(const Layer& L, int n, uint32_t y, bool asks) {
 void GpuPass::add(int l, int64_t P, int n, uint32_t y, int done, const Read& block) {
     const Layer& L = layers_[l]; const auto& at = linear_.at();
     const auto choose = [this, &L, &at, l, n](uint32_t stage) { g_.then(); mix_.choose(L.moe, at.mid, n); g_.then(); experts_.look(l, stage, mix_.at().picks, n, at.mid, mix_.at().record); g_.then(); };
-    const auto supply = [this, l, done](const GpuRun::Report& r) { linear_.ran(state, 0, done); experts_.supply(l, r); };
-    if (L.linear >= 0) run_.add({[=, this, &L](uint32_t stage) { linear_.add(state, L.linear, P, n, y, mix_.at().record, mix_.at().nc); choose(stage); }, supply});
+    const auto supply = [this, l, done](const GpuRun::Report& r) { linear_.ran(state_, 0, done); experts_.supply(l, r); };
+    if (L.linear >= 0) run_.add({[=, this, &L](uint32_t stage) { linear_.add(state_, L.linear, P, n, y, mix_.at().record, mix_.at().nc); choose(stage); }, supply});
     else {
         run_.add({[=, this, &L](uint32_t stage) { attend(L, n, y, true); attention_.choose(L.attention, stage); g_.then(); },
-            [this, &L, &block, done](const GpuRun::Report& r) { linear_.ran(state, 0, done); attention_.bring(L.attention, r, [&](int slot, uint8_t* to) { block(L.attention, slot, to); }); }});
+            [this, &L, &block, done](const GpuRun::Report& r) { linear_.ran(state_, 0, done); attention_.bring(L.attention, r, [&](int slot, uint8_t* to) { block(L.attention, slot, to); }); }});
         run_.add({[=, this, &at, &L](uint32_t stage) {
             attention_.attend(L.attention, o_, uint32_t((Gpu::floats(L.o.fmt) ? size_t(L.o.nc) * 4 : Gpu::input_bytes(L.o.fmt, L.o.nc)) / 4), Gpu::floats(L.o.fmt)); g_.then();
             product(L.o, o_, o_, n, at.y); g_.then(); linear_.mix(L.after, at.y, at.inject_attn, n, at.mid, at.inject, mix_.at().record, mix_.at().nc); choose(stage);
@@ -67,7 +89,7 @@ void GpuPass::add(int l, int64_t P, int n, uint32_t y, int done, const Read& blo
     }
     run_.add({[=, this, &at, &L](uint32_t) { mix_.shared(L.moe, n); experts_.compute(l, mix_.at().picks, mix_.at().record, n, outs_); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
 }
-int GpuPass::finish() { try { const int lists = run_.run(); linear_.ran(state, 0, linear_.layers()); return lists; } catch (...) { linear_.ran(state, 0, 0); throw; } }
+int GpuPass::finish() { try { const int lists = run_.run(); linear_.ran(state_, 0, linear_.layers()); return lists; } catch (...) { linear_.ran(state_, 0, 0); throw; } }
 
 int GpuPass::run(const Tokens& t, const Read& block) {
     if (t.n < 1 || t.n > size_.most || t.logits > t.n) throw GpuError("too much at once");
@@ -81,7 +103,7 @@ int GpuPass::run(const Tokens& t, const Read& block) {
     for (int l = 0, done = 0; l < c_.layers; l++) {
         if (l == c_.ple_layer) run_.add({[=, this, &t, &at](uint32_t) {
             if (l) { float_.streams(at.res, at.y, at.inject, last_.norm, at.xn, n, S, D, c_.eps); g_.then(); }  // for what the streams take up: the norm is not needed
-            ngram_.add(history, t.P, n, rows_, at.res); g_.then();
+            ngram_.add(history_, t.P, n, rows_, at.res); g_.then();
         }, {}});
         done += layers_[l].linear >= 0; add(l, t.P, n, l && l != c_.ple_layer ? at.y : LinearLayers::kNone, done, block);
     }

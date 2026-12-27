@@ -28,6 +28,8 @@ public:
     void open(const std::vector<int32_t>& slots, bool same = false, const Where* where = nullptr);
     void put_index(int layer, int slot, int n, const uint8_t* keys, const float* scales);  // as in BlockState::Attn: keys in groups of 16 blocks; slot, n: multiples of 16
     void put_raw(int layer, int64_t from, int n, const float* x);  // raw index keys of the latest tokens, at least those of the unfinished block
+    void get_raw(int layer, int64_t from, int n, float* x);        // and back, as far as put_raw() keeps them
+    void get(int layer, int slot, uint8_t* to) { g_.read({at_[layer].arena, block_at(layer, where_[layer][slot])}, to, kBlock); }  // a block that is on the card, as the unfinished one always is
     using Read = std::function<void(int slot, uint8_t* to)>;       // kBlock bytes
     void put(int layer, const std::vector<int>& slots, const Read& read);  // the unfinished block has to be there before start()
     void bring(int layer, const GpuRun::Report& r, const Read& read);      // supplies what choose() missed

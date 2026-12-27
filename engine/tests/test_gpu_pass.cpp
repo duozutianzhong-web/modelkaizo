@@ -55,31 +55,38 @@ int main(int argc, char** argv) {
 #endif
     Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
     std::mt19937 rng(7); std::vector<int> ids(std::atoi(argv[2])); for (int& i : ids) i = int(rng() % m.ws->dir.embed.rows);
-    HostExperts experts(*g, m); GpuPass pass(*g, c, *m.ws, {16, GpuRun::kReport, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}, experts); pass.state = pass.linear().new_state(); pass.history = pass.ngram().history(); pass.attention().open({});
-    const auto s = m.new_state("", {}); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = 0, lists = 0, passes = 0; const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
+    HostExperts experts(*g, m); GpuPass pass(*g, c, *m.ws, {16, GpuRun::kReport, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}, experts);
+    const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = 0, lists = 0, passes = 0; const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
     const int layers = int(std::count(c.linear.begin(), c.linear.end(), 0));
-    std::vector<std::vector<uint8_t>> kept(size_t(1024) * layers);  // the blocks as the engine would have them
-    const auto block = [&](int l, int slot, uint8_t* to) { std::memcpy(to, kept[size_t(l) * 1024 + slot].data(), GpuAttention::kBlock); }; int guesses = 0, other = 0; double apart = 0;
+    const auto block = [&](int l, int slot, uint8_t* to) {
+        std::vector<const int8_t*> at(1024); s.kv->pin(l, &slot, 1, at.data()); std::memcpy(to, at[slot], KvStore::kBlock); s.kv->unpin(l, &slot, 1); std::memcpy(to + KvStore::kBlock, s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16, 32);
+    };
+    int guesses = 0, other = 0; double apart = 0;
     const int sizes[] = {1, 3, 16, 1, 1, 7, 2, 5};
     for (int P = 0, turn = 0; P < (int)ids.size(); turn++) {
         const int n = std::min<int>(sizes[turn % 8], int(ids.size()) - P), stay = turn % 5 == 3 ? n / 2 : n;  // sometimes only some of the tokens stay
-        m.forward(*s, &ids[P], n, want.data(), n); std::vector<uint64_t> rows(ids.begin() + P, ids.begin() + P + n); m.ws->read_rows(m.ws->dir.embed, m.ws->file(), rows.data(), n, embed.data(), c.dim);
+        m.forward(s, &ids[P], n, want.data(), n); std::vector<uint64_t> rows(ids.begin() + P, ids.begin() + P + n); m.ws->read_rows(m.ws->dir.embed, m.ws->file(), rows.data(), n, embed.data(), c.dim);
         rows = hashes(m, ids, P, n); m.ws->read_rows(m.ws->dir.ngram, m.ws->ngram_file(), rows.data(), int(rows.size()), hashed.data(), m.ws->dir.ngram.dim);
         lists += pass.run({P, P, n, n, embed.data(), hashed.data(), slots.data() + P / 4}, block); passes++;
         size_t off = 0; double worst = 0; for (size_t i = 0; i < size_t(n) * V; i++) if (std::memcmp(&want[i], pass.logits() + i, 4)) { off++; worst = std::max(worst, std::fabs(double(want[i]) - pass.logits()[i])); }
         if (off) { std::printf("pass %d, %d tokens after %d: %zu of %zu logits differ, by %g at most\n", turn, n, P, off, size_t(n) * V, worst); bad++; if (bad > 3) break; }
-        for (int l = 0; l < layers; l++) for (int b = P / 4; b < (P + n) / 4; b++) {
-            g->begin(); pass.attention().down_block(l, b, 0); g->run(); kept[size_t(l) * 1024 + b].assign(g->back(), g->back() + GpuAttention::kBlock);
+        m.accept(s, stay); P += stay;
+        for (int l = 0; l < layers; l++) for (int b = (P - stay) / 4; b < P / 4; b++) {
+            uint8_t mine[GpuAttention::kBlock], theirs[GpuAttention::kBlock]; pass.attention().get(l, b, mine); block(l, b, theirs); if (std::memcmp(mine, theirs, sizeof mine)) { std::printf("block %d of attention layer %d differs\n", b, l); bad++; }
         }
-        m.accept(*s, stay); P += stay;
         for (int i = 0, token = ids[P % ids.size()]; i < 1 + turn % 5 && pass.ahead(); i++) {  // a guess after each, all of which the next pass takes back
-            Guess want; if (!m.guess(*s, i, token, want)) break;
+            Guess want; if (!m.guess(s, i, token, want)) break;
             const uint64_t row = uint64_t(token); m.ws->read_rows(m.ws->dir.embed, m.ws->file(), &row, 1, embed.data(), c.dim); const int half = m.ws->mat("output.weight").groups() / 2;
             pass.guess({P + i, P + i, embed.data(), slots.data() + (P + i) / 4, {{0, half}, {half, INT_MAX}}}, block); guesses++;
             double off = 0; const auto [first, best] = want.top[0]; for (auto [l, id] : want.top) { const double d = std::fabs((double(l) - first) - (double(pass.logits()[id]) - pass.logits()[best])); if (!(d <= off)) off = d; }  // the engine gives them up to a constant
             const bool same = off < 1e-5; if (same) apart = std::max(apart, off);
             other += !same; if (!same && ((P + i + 1) / 4 <= c.ix_budget / 4 || (P + i + 1) / 4 == P / 4)) { std::printf("guess %d after %d is another one, by %g\n", i, P, off); bad++; }
             token = want.top[0].second;
+        }
+        if (turn % 7 == 4) {  // the PC goes on with what the card gives back, for some tokens alone, and hands the conversation over again
+            for (auto& l : s.lin) { for (Buffer* b : {&l.S, &l.k, &l.delta, &l.conv}) std::memset(b->p, 0, b->n); std::fill(l.decay.begin(), l.decay.end(), 0.0f); }
+            std::memset(s.ple.p, 0, s.ple.n); if (s.ahead) std::memset(s.ahead->h.p, 0, s.ahead->h.n);
+            pass.close(s); const int more = std::min<int>(1 + turn % 6, int(ids.size()) - P); if (more) { m.forward(s, &ids[P], more, nullptr, 0); m.accept(s, more); P += more; } pass.open(s);
         }
     }
     std::printf("%d passes, %.1f lists each, %d guesses, the same up to %.1g but for %d that looked at other blocks: %s\n", passes, double(lists) / passes, guesses, apart, other, bad ? "NOT the same" : "same bits"); return bad != 0;
