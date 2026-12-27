@@ -604,6 +604,14 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
     const auto kin = [](U l) { for (const U p : {U"his ", U"her ", U"their "}) if (l.starts_with(p)) { l.erase(0, p.size()); return at(l, 0, {U"brother", U"sister", U"father", U"mother", U"son ", U"daughter", U"wife", U"husband"}); } for (const U k : {U"兄", U"弟", U"姉", U"妹", U"父", U"母", U"息子", U"娘", U"妻", U"夫"}) if (l.starts_with(k)) return at(l, k.size(), {U"は", U"が", U"も", U"の"}); return false; };
     // A page with an entry for each: the headings beside theirs are of others, whose part is not wanted.
     std::set<size_t> entries; for (auto& e : excerpts) { std::stringstream in(e); for (std::string l; std::getline(in, l);) if (const size_t k = l.find_first_not_of('#'); k && k != l.npos && !who.in(Namer::low(l)).empty()) entries.insert(k); }
+    // ## 大門ゴウ(だいもん), 大門ゴウは: somebody nobody asked for. 最終巻で生存 does not say who.
+    const auto another = [&](const U& u) {
+        const size_t b = std::min(u.find_first_not_of(U"#*-・ \t"), u.size()); const bool heading = u.starts_with(U"#"); size_t e = heading ? u.find_first_of(U"(（", b) : u.find_first_of(U"はが", b);
+        if (!heading && (e == u.npos || e < b + 3 || e > b + 15)) return false;
+        U t = u.substr(b, e == u.npos ? e : e - b); if (const size_t q = t.find_last_of(U":："); heading && q != t.npos && q + 1 < t.size()) t.erase(0, q + 1); while (!t.empty() && t.back() == U' ') t.pop_back();
+        return !t.empty() && who.in(u).empty() && (heading || kind(t.back()) == KANJI || kind(t.back()) == KATA || t.back() == U'」' || t.back() == U'』') && !has(t, {U"、", U"。", U"その", U"で", U"は", U"が"}) && name(t) && !fact(t) && !trait(t);
+    };
+    const U page = head.substr(0, head.find_first_of(U"|｜")); bool others = page.size() < head.size() && !has(page, {U"登場人物", U"キャラ", U"一覧", U"まとめ"}) && another(U"# " + page); for (auto& e : excerpts) { std::stringstream in(e); for (std::string l; !others && std::getline(in, l);) others = another(Namer::low(l)); }
     for (const std::string& e : excerpts) {
         std::vector<std::string> to(names.size()); std::string none; std::vector<size_t> now, last; if (mine != NONE) base = {mine};
         now = last = base; size_t level = 99; bool foreign = false;  // foreign: beneath the heading of somebody else
@@ -658,17 +666,12 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         const auto any = [](const std::string& t) { std::stringstream in(t); for (std::string l; std::getline(in, l);) if (!l.empty() && l[0] != '#' && l != "..." && l.find_first_not_of("|-: \t") != l.npos) return true; return false; };
         for (size_t k = 0; k < names.size(); k++) if (any(to[k])) r.of[k].push_back(to[k]);
         if (any(none)) r.nobody.push_back(none);
-        // Behind a gap 「…アオイとの対決に敗れる。」 has no owner whom anybody could find: shown, it would be given to one of them all the same.
-        std::string clear; bool gap = true; std::stringstream in(none); for (std::string l; std::getline(in, l);) {
-            const U u = Namer::low(l); const auto m = who.in(u); const size_t b = std::min(u.find_first_not_of(U"*-・ \t"), u.size()), e = u.find_first_of(U"はが", b);
-            const U t = e == u.npos || e < b + 3 || e > b + 15 ? U() : u.substr(b, e - b);
-            const bool other = !t.empty() && (kind(t.back()) == KANJI || kind(t.back()) == KATA || t.back() == U'」' || t.back() == U'』') && !has(t, {U"、", U"。", U"その"}) && name(t) && !fact(t) && !trait(t);  // 大門ゴウは
-            if (l.starts_with("...") || l.starts_with("…")) gap = true; else if (u.starts_with(U"#")) {
-                U h = u.substr(std::min(u.find_first_not_of(U"# "), u.size())); h.resize(std::min(h.find_first_of(U"(（"), h.size())); if (const size_t q = h.find_last_of(U":："); q != h.npos && q + 1 < h.size()) h.erase(0, q + 1);
-                if (!m.empty() || (name(h) && !fact(h) && !trait(h) && !has(h, {U"で", U"は", U"が"}))) gap = false;  // 最終巻で生存 does not say who
-            }
-            else if (gap && !other && l.find_first_not_of(" \t\r") != l.npos && l[0] != '|' && !has(u, {U"どちらも", U"両者", U"両方", U"二人", U"2人", U"3人", U"三人", U"ふたり", U"それぞれ", U"both", U"each"}) && std::all_of(m.begin(), m.end(), [&](const Naming& x) { return role(u, x.end) == OBJECT || unnamed(u, x); })) continue;
-            else if (!m.empty() || other) gap = false;
+        // On a page that speaks of others, too, 「…アオイとの対決に敗れる。」 behind a gap has no owner whom anybody could find: shown, it would be given to one of them all the same.
+        std::string clear; bool gap = others; std::stringstream in(none); for (std::string l; std::getline(in, l);) {
+            const U u = Namer::low(l); const auto m = who.in(u); const bool other = another(u);
+            if (l.starts_with("...") || l.starts_with("…")) gap = others; else if (!m.empty() ? u.starts_with(U"#") : other) gap = false;
+            else if (gap && !u.starts_with(U"#") && l.find_first_not_of(" \t\r") != l.npos && l[0] != '|' && !has(u, {U"どちらも", U"両者", U"両方", U"二人", U"2人", U"3人", U"三人", U"ふたり", U"それぞれ", U"both", U"each"}) && std::all_of(m.begin(), m.end(), [&](const Naming& x) { return role(u, x.end) == OBJECT || unnamed(u, x); })) continue;
+            else if (!m.empty()) gap = false;
             clear += l + "\n";
         }
         if (any(clear)) r.shown.push_back(clear);
