@@ -57,8 +57,8 @@ protected:
     uint64_t block_bytes(int layers) const;
     void init_blocks(BlockState& s, int layers, const std::string& kv_path, const Vault& v) const;
     void add_blocks(BlockState& s, int n);
-    void make_room(BlockState& s, int blocks);
     int wanted(const BlockState& s, int n) const { return int((s.mem_len + n + 3) / 4 - (int64_t)s.slots.size()); }  // slots that n new tokens need
+    void make_room(BlockState& s, int blocks);
     void accept_blocks(BlockState& s, int n);
     void step_back(BlockState& s, int al, int64_t len);  // one layer forgets what it has of the tokens from `len` on, within a pass
     void open_blocks(BlockState& s, int al, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh);

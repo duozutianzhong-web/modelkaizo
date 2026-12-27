@@ -206,7 +206,7 @@ jobs:
           restore-keys: ccache-${{ matrix.kind }}-
       - run: engine/tests/again.sh sudo apt-get update && engine/tests/again.sh sudo apt-get install -y ccache && engine/tests/again.sh python -m pip install numpy gguf && ccache --zero-stats
       - run: engine/tests/sanitize.sh ${{ matrix.kind }} build ${{ matrix.models }}
-        timeout-minutes: 18  # a fault may stand still
+        timeout-minutes: 21  # a fault may stand still
       - if: always()
         run: ccache --show-stats
   once:  # what does not depend on the system: reading files, the relay, and the page in a browser against a scripted engine

@@ -309,7 +309,12 @@ template <class F> static bool stands(const std::string& s, std::initializer_lis
     return false;
 }
 bool Notes::asks_web(const std::string& question) {
-    return has(lower(question), {"http://", "https://", "ネットで調べ", "ネットで検索", "ネットで探", "ネット検索", "ウェブで調べ", "ウェブで検索", "webで調べ", "webで検索", "web検索", "オンラインで調べ", "ググ", "search the web", "search online", "look up online", "on the web"});
+    static const std::regex also("(ネット|ウェブ|web|インターネット|オンライン)(上)?で(も|は)?(、)?(もう一度|一応|ちゃんと|詳しく|少し|ちょっと)?(調べ|検索|探|確認|見て)");
+    return std::regex_search(lower(question.substr(0, 2000)), also) || has(lower(question), {"http://", "https://", "ネットで調べ", "ネットで検索", "ネットで探", "ネット検索", "ウェブで調べ", "ウェブで検索", "webで調べ", "webで検索", "web検索", "オンラインで調べ", "ググ", "search the web", "search online", "look up online", "on the web"});
+}
+bool Notes::only_web(const std::string& question) {
+    static const std::set<std::string> how{"ネット", "ウェブ", "web", "インターネット", "オンライン", "検索", "確認", "一度", "一応", "少", "詳", "上", "願", "search", "look", "up", "online", "too", "also", "now", "internet"};
+    if (question.size() > 90 || !asks_web(question) || question.find("://") != question.npos) return false; const auto l = subjects(question); return std::all_of(l.begin(), l.end(), [](auto& w) { return how.count(lower(w)) > 0; });
 }
 // It only knows words. What is likely to be in notes counts as own, and in doubt it is.
 // What all the world talks about.
