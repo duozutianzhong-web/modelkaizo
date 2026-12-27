@@ -164,7 +164,7 @@ int main(int n, char** v) {
         for (const char* s : {"take `a[1]` and a[1], f(row[3]) or x = row[1][3]", "x = [1]", "```\nint b = a[1];\nprint [1]\n```\ndone", "[x] done, [ ] open, [2026], [a], [", "`a [1]`, ``b` [1]``", "a  b [", "end  "}) same(s, s);
         check(!off, "numbers of sources that nobody gave are taken out, programs stay as they are"); off = 0;
         same("まとめました。\n\n<cited>0</cited>\n\n<note>\n<note_id>0</note_id>\n<note_title>時計の話</note_title>\n<note_path>modelkaizo/時計の話.md</note_path>\n</note>\n</parameter>", "まとめました。\n\n\n\n\n\n\n\n\n");
-        same("です<cited>1</cited>。次です", "です。次です"); same("<parameter=goal>\n終わり\n</parameter>\n</function>\n</tool_call>", "\n終わり\n\n\n"); same("始め <cited>長い文\n次の行", "始め 長い文\n次の行");
+        same("です<cited>1</cited>。次です", "です。次です"); same("書きました。\n</result>", "書きました。\n"); same("<result>1</result>", "<result>1</result>"); same("<parameter=goal>\n終わり\n</parameter>\n</function>\n</tool_call>", "\n終わり\n\n\n"); same("始め <cited>長い文\n次の行", "始め 長い文\n次の行");
         for (const char* s : {"`<cited>` と `</parameter>`", "```xml\n<note>\n<note_id>0</note_id>\n</note>\n```\n", "XMLでは <note>本文</note> と書き、<parameter name=\"a\">1</parameter> や <function>f</function> もあります。", "<cite>本</cite> <br> <notebook> <b>x</b> <not", "a < b, a<b, x <", "1 <= 2", "<note"}) same(s, s);
         check(!off, "marks that a model writes for itself are not shown, those of a program are");
     }

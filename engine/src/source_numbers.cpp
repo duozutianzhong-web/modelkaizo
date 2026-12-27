@@ -31,7 +31,7 @@ std::string SourceNumbers::take(bool all) {
         }
         if (code_) { if (s[i] == '\n' && code_ < 3) code_ = 0; pass(1); continue; }
         if (s[i] == '<') {  // the marks of a call or of a source. Those of a page or a program that the answer is about look like others: they are begun in it, and stay
-            static const std::vector<std::string> names{"cited", "note_id", "note_title", "note_path", "tool_call", "tool_response", "note", "parameter", "function"};  // of the first four what they hold goes, too
+            static const std::vector<std::string> names{"cited", "note_id", "note_title", "note_path", "tool_call", "tool_response", "note", "parameter", "function", "result"};  // of the first four what they hold goes, too
             const bool ends = s.compare(i + 1, 1, "/") == 0; const size_t a = i + 1 + ends; size_t e = a; while (e < s.size() && word(s[e])) e++; const std::string name = s.substr(a, e - a);
             if (e == s.size() && !all && std::any_of(names.begin(), names.end(), [&](auto& x) { return x.starts_with(name); })) break;
             const size_t of = std::find(names.begin(), names.end(), name) - names.begin(); if (of == names.size()) { pass(1); continue; }
