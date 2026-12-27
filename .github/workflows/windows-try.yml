@@ -60,7 +60,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          git fetch --depth 1 origin 802145dfc40c0ee7d637614412d8eabf51d07794 && git worktree add --detach before/src FETCH_HEAD
+          git fetch --depth 1 origin 336a881345060978c5c0d44ab087805798377971 && git worktree add --detach before/src FETCH_HEAD
           cmake -S before/src/engine -B before/build -DCMAKE_BUILD_TYPE=Release && cmake --build before/build --target modelkaizo_trial
       - name: install
         if: ${{ !cancelled() }}
