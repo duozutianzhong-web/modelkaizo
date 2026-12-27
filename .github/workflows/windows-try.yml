@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: windows-try-ccache
+  group: windows-try-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   install:
@@ -40,22 +40,45 @@ jobs:
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=clang-cl' >> $env:GITHUB_ENV
       - run: python -m pip install numpy gguf playwright==1.63
-      - name: why
+      - name: the program and its archive  # as the job `archives` of build.yml packs it: the files as they are in the repository, whatever git makes of line ends here
         shell: bash
         run: |
-          cmake --version | head -1; ccache --version | head -1; export CCACHE_LOGFILE=$PWD/cc.log
-          go() { rm -rf "$1"; : > cc.log; ccache --zero-stats > /dev/null; SECONDS=0; cmake -S engine -B "$1" -DCMAKE_BUILD_TYPE=Release > /dev/null; cmake --build "$1" --target modelkaizo --parallel 4 | tail -1; echo "TIME $2 $SECONDS s"; ccache --show-stats -vv | grep -vE ' 0 |  0$|^ *0' ; grep -iE 'unsupported|too hard|Result:|not supported|Failed' cc.log | sed 's/^[^]]*\] *//' | sort | uniq -c | sort -rn | head -8; sha256sum "$1/modelkaizo.exe"; }
-          go b1 'as it is'; grep -m1 'Command line' cc.log | cut -c1-1500; grep -hE 'deps|depfile|clang:' b1/CMakeFiles/rules.ninja | sort | uniq -c | head; grep -oE 'link(er)?[^ ]*\.exe' b1/CMakeCache.txt | sort | uniq -c | head -3
-          python - <<'E'
-          p='engine/CMakeLists.txt'; s=open(p,encoding='utf-8').read(); a='find_package(Threads REQUIRED)\n'; assert s.count(a)==1
-          s=s.replace(a, a+"""if(MSVC)
-            set(CMAKE_DEPFILE_FLAGS_CXX /showIncludes)
-            set(CMAKE_CXX_DEPFILE_FORMAT msvc)
-            set(CMAKE_CL_SHOWINCLUDES_PREFIX "Note: including file: ")
-            add_compile_options(/Brepro)
-            add_link_options(/Brepro)
-          endif()
-          """); open(p,'w',encoding='utf-8').write(s)
-          E
-          go b2 'cured, cold'; grep -hE 'deps|depfile|clang:' b2/CMakeFiles/rules.ninja | sort | uniq -c | head -5; go b2 'cured, warm'; mv b2 b3; CCACHE_DISABLE=1 go b2 'cured, without ccache'
-          echo '// x' >> engine/src/json.h; cmake --build b2 --target modelkaizo -- -n | tail -1; ninja -C b2 -t deps | head -3
+          git tag v0.0.1  # only here: as in a release, the program gets its version from the tag and looks for newer ones
+          engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial
+          mkdir -p out windows/modelkaizo; cp build/modelkaizo.exe windows/modelkaizo/
+          for file in THIRD_PARTY.md start.bat; do git cat-file blob "HEAD:$file" > "windows/modelkaizo/$file"; done
+          git cat-file blob HEAD:docs/はじめかた.md | sed 's/$/\r/' > windows/modelkaizo/はじめかた.txt
+          (cd windows && python -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo)
+          cd out && sha256sum * > SHA256SUMS.txt
+      - name: Defender as on a PC at home  # GitHub's machines have it off and all drives excluded
+        run: engine/tests/start/defender.ps1 on
+      - name: notes, with long paths switched off  # as Windows comes; GitHub has them on
+        run: |
+          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          python engine/tests/notes.py build/modelkaizo.exe
+      - name: the version before  # 1.1.0, which a click on the page changes for this one
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          git fetch --depth 1 origin 802145dfc40c0ee7d637614412d8eabf51d07794 && git worktree add --detach before/src FETCH_HEAD
+          cmake -S before/src/engine -B before/build -DCMAKE_BUILD_TYPE=Release && cmake --build before/build --target modelkaizo_trial
+      - name: install
+        if: ${{ !cancelled() }}
+        run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe before/build/modelkaizo_trial.exe
+      - name: all in one folder
+        if: ${{ !cancelled() }}
+        run: python engine/tests/places.py build/modelkaizo.exe
+      - name: from 1.0.0 to this one  # never published, but it is how things lay before there was one folder for all. GitHub keeps its archive until 2027-03-26; then this step goes
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          gh run download 52007706199 --repo "$GITHUB_REPOSITORY" --name archives --dir old
+          python -m zipfile -e old/modelkaizo-windows.zip old
+          git fetch --depth 1 origin cbf38794f6dff0ec1630b1730cbd83afc49ade82 && git worktree add --detach old/src FETCH_HEAD
+          cmake -S old/src/engine -B old/build -DCMAKE_BUILD_TYPE=Release && cmake --build old/build --target modelkaizo_trial
+          python engine/tests/start/before.py old/modelkaizo/modelkaizo.exe build/modelkaizo.exe old/build/modelkaizo_trial.exe build/modelkaizo_trial.exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: what Defender found
+        if: always()
+        run: engine/tests/start/defender.ps1 found
