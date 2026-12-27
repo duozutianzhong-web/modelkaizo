@@ -44,7 +44,7 @@ public:
     // that one passes the path. All throw std::runtime_error with a short English sentence for the model that says what to do instead.
     Change create(const std::string& path_or_title, const std::string& text, const std::string& like = "");  // with a / it is a path from the top of the vault, else a title in the folder for new notes. like: one of templates(), which it begins with; `text` comes behind that and may be empty then
     Change append(const std::string& note, const std::string& heading, const std::string& text);  // heading "": at the end. One that is missing is made. A daily note that is missing, too, by its template
-    Change replace(const std::string& note, const std::string& old_text, const std::string& new_text);  // must stand there exactly once; blanks, line ends and the width of letters are forgiven if only one place fits
+    Change replace(const std::string& note, const std::string& old_text, const std::string& new_text);  // must stand there exactly once, and no ^id for links may get lost with a line that stays, or stand there twice; blanks, line ends and the width of letters are forgiven if only one place fits
     Change task(const std::string& note, const std::string& words, bool done);  // the one task that has these words
     Change property(const std::string& note, const std::string& name, const std::string& value);  // in front of the text (YAML). "" takes it out; "a, b" or "[a, b]" where a list belongs. Written as the type wants it that Obsidian has for this name; one that does not fit is refused
     Change move(const std::string& note, const std::string& to);  // a new title; a path; a folder, with / at its end or if there is one of that name. Links in all notes follow
@@ -56,10 +56,13 @@ public:
     // The link to a line, counted from 1: [[note#Heading]], or [[note#^id]] with what the line ends with. If there is no such ^id yet, the change
     // makes one, at the end of the text the line belongs to; it is to be applied first. Its id is empty if the link can be used as it is.
     std::pair<std::string, Change> link_to(const std::string& note, int line);
+    std::pair<std::string, Change> link_to(const std::string& note, const std::string& words);  // to the one line with these words
+    std::vector<std::string> links_to(const std::vector<std::string>& paths);                   // as link_to(path), for many
+    std::vector<std::string> files(const std::string& end = "");  // the paths of all notes but the templates; with `end` those whose title ends so and that do not lie only online
 
     // Makes a change that was planned since this program started, and takes back one of the last 30 days. Both return Change::json() with `url`,
     // the address that opens the note in Obsidian. asked: the person's own message asked for it. If not, apply() refuses to delete, to rename and
-    // to take away or alter words in every note that is not own(). It may add lines, a property, a tag or a link, and tick a task,
+    // to take away or alter words in every note that is not own(), but for the program's part of an overview (vault_map.h). It may add lines, a property, a tag or a link, and tick a task,
     // but nowhere what loads something from the web when Obsidian shows it.
     Json apply(const std::string& id, bool asked = false, const std::string& chat = "");
     Json undo(const std::string& id);
@@ -70,9 +73,9 @@ public:
     bool own(const std::string& note);   // this program made it, and nobody else has written in it or renamed it since
 
     // What there is. from, to: days in words, like 2026-12-01, 今週, today; a note's day is the one in its name, else in its front matter, else the last change.
-    // {notes: [{file, title, day}], all} or, with open_tasks, {tasks: [{file, line, text}], all}, the newest notes first, at most 200; all: how many there are.
+    // {notes: [{file, title, day}], all} or, with open_tasks, {tasks: [{file, line, text}], all}, the newest notes first, at most `most`; all: how many there are.
     // online: notes that could not be looked at. links: a note, for those that link to it, or "orphans", for those without links; unread: how many might have some.
-    Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, const std::string& links = "");
+    Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, const std::string& links = "", size_t most = 200);
     // The tags and properties of the vault, in how many notes each stands, the most used first: {tags: [{name, notes}], properties: [{name, notes, type}], all, online}.
     // A nested tag counts for those above it, too: with 仕事/A there is 仕事. type: only if Obsidian has one for it. all: how many notes were looked at
     Json used();
