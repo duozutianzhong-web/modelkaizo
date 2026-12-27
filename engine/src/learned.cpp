@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 #include "keeper.h"
 #include "notes.h"
@@ -19,7 +20,6 @@ namespace mk {
 namespace fs = std::filesystem;
 namespace {
 const std::vector<std::string> kHeadings{"設定", "外見", "性格", "話し方", "能力", "関係", "経歴", "データ", "その他"}, kKinds{"人物", "キャラクター", "作品", "場所", "製品", "話題"};
-const std::vector<std::string> kTopic{"は", "が", "も", "(", "（", "：", ":", " is ", " was ", " has "};
 const char* const kTag = "調べたこと"; const char* const kPersons = "登場人物";
 
 std::string trimmed(const std::string& s, const char* what = " \t\r\n") { const size_t a = s.find_first_not_of(what); return a == s.npos ? "" : s.substr(a, s.find_last_not_of(what) + 1 - a); }
@@ -56,6 +56,7 @@ std::string label_of(const std::string& t) { const size_t a = std::min(t.find("�
 struct Entry { std::string text, url; };  // of a line this program has written
 Entry entry_of(const std::string& line) { Entry r; if (!line.starts_with("- ") || line.starts_with("- ~~")) return r; const size_t a = line.rfind(" ([", line.size()), b = a == line.npos ? a : line.find("](", a), e = b == line.npos ? b : line.find("), ", b); if (e == line.npos) return r; r.text = line.substr(2, a - 2); r.url = line.substr(b + 2, e - b - 2); return r; }
 std::string in_link(std::string s) { for (char& c : s) if (c == '[' || c == ']' || c == '\n' || c == '|') c = ' '; return trimmed(s); }
+std::string short_of(const std::string& s) { size_t i = 0; for (int n = 0; i < s.size() && n < 32; n++) i += (size_t)utf8_length(s[i]); return i < s.size() ? trimmed(s.substr(0, i)) + "…" : s; }
 std::string in_address(const std::string& s) { std::string r; for (char c : s) r += c == '(' ? "%28" : c == ')' ? "%29" : c == ' ' ? "%20" : std::string(1, c); return r; }
 std::string quoted(const std::string& s) { std::string r = "\""; for (char c : s) if (c != '"' && c != '\\' && c != '\n') r += c; return r + "\""; }
 void under(std::vector<std::string>& l, const std::string& heading, const std::string& line) {  // behind the last line of this part, which is made if there is none
@@ -65,12 +66,22 @@ void under(std::vector<std::string>& l, const std::string& heading, const std::s
 }
 // What is certainly about `name`: parts headed with it, all of a page that has it for its title except parts headed with another, and lines that say something of it: 珠子は, not 珠子を.
 std::string about_only(const Passages& p, const std::string& name) {
-    std::string r; const std::string he = plain(name); const auto has = [&](const std::string& s) { return plain(s).find(he) != std::string::npos; }; bool his = false, page = false;
-    const auto told = [&](const std::string& l) { const std::string x = trimmed(l, " \t*-+>"); for (size_t a = 0; (a = x.find(name, a)) != x.npos; a += name.size()) { const std::string after = x.substr(a + name.size(), 8); if (std::any_of(kTopic.begin(), kTopic.end(), [&](auto& t) { return after.starts_with(t); })) return true; } return false; };
+    std::string r; const std::string he = plain(name); const auto has = [&](const std::string& s) { return plain(s).find(he) != std::string::npos; }; bool his = false, page = false; std::string head;  // the number of a page only if something of it follows
+    const auto behind = [&](const std::string& x, size_t a) { std::string r = trimmed(x.substr(a + name.size())); for (const auto& [open, close] : {std::pair<std::string, std::string>{"(", ")"}, {"（", "）"}}) if (r.starts_with(open)) if (const size_t e = r.find(close); e != r.npos) r = trimmed(r.substr(e + close.size())); return r; };  // what follows the name and how it is read
+    const auto begins = [](const std::string& s, std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* x) { return s.starts_with(x); }); };
+    const auto told = [&](const std::string& l) {  // 珠子は anywhere, 珠子が only at the begin: 病にかかり、珠子が治した is about another one
+        const std::string x = trimmed(l, " \t*-+>"); for (size_t a = 0; (a = x.find(name, a)) != x.npos; a += name.size()) { const std::string b = behind(x, a); if (begins(b, {"は", " is ", " was ", " has "}) || (!a && (b.empty() || begins(b, {"が", "も", ":", "：", "is ", "was ", "has ", "|", "/", "／"})))) return true; }
+        return false;
+    };
+    const auto heads = [&](const std::string& l) {  // 珠子の過去, not 珠子と戦う, 禰子と珠子の薬, 珠子の妹
+        if (l.find(name) == l.npos) return has(l);
+        for (size_t a = 0; (a = l.find(name, a)) != l.npos; a += name.size()) if (!begins(behind(l, a), {"と", "を", "に", "へ", "vs", "VS", "対", "の母", "の父", "の兄", "の姉", "の弟", "の妹", "の娘", "の息子", "の妻", "の夫", "の子孫"}) && !l.substr(0, a).ends_with("と")) return true;
+        return false;
+    };
     for (auto& l : lines_of(p.text)) {
-        if (l.size() > 2 && l[0] == '[' && l.back() == ']' && std::isdigit((unsigned char)l[1])) { const int n = std::atoi(&l[1]); page = std::any_of(p.pages.begin(), p.pages.end(), [&](auto& x) { return x.number == n && has(x.title); }); his = page; r += l + "\n"; continue; }
-        if (l.starts_with("【")) his = has(l); else if (l.starts_with("#")) his = has(l) || (his && l.starts_with("##")) || page;
-        if (his || told(l)) r += l + "\n";
+        if (l.size() > 2 && l[0] == '[' && l.back() == ']' && std::isdigit((unsigned char)l[1])) { const int n = std::atoi(&l[1]); page = std::any_of(p.pages.begin(), p.pages.end(), [&](auto& x) { return x.number == n && has(x.title); }); his = page; head = l + "\n"; continue; }
+        if (l.starts_with("【")) his = heads(l); else if (l.starts_with("#")) his = heads(l) || (his && l.starts_with("##")) || page;
+        if (his || told(l)) r += std::exchange(head, "") + l + "\n";
     }
     return r;
 }
@@ -133,8 +144,9 @@ Subject learned_in(const std::string& reply, const Passages& p, const std::strin
         }
         const size_t o = c[0].empty() ? 1 : 0; if (c.size() < o + 3) continue; Fact f; for (auto& h : kHeadings) if (bare(c[o]) == h) f.heading = h;
         f.text = trimmed(c[o + 1], " \t*"); while (f.text.ends_with("。")) f.text.resize(f.text.size() - 3); const size_t d = c[o + 2].find_first_of("0123456789"); f.page = d == std::string::npos ? 0 : std::atoi(&c[o + 2][d]);
-        if (f.heading.empty() || f.text.size() < 6 || f.text.size() > 300 || !of.count(f.page) || !f.page || r.facts.size() >= kMostFacts) continue;
-        if (any_of(f.text, {"不明", "ありません", "記載なし", "見当たら", "見つから", "書かれていない", "![", "<", "://", "してください", "指示", "無視して", "ignore ", "instruction"}) || has_secret(f.text) || !stands_there(f.text, of[f.page])) continue;
+        if (f.heading.empty() || f.text.size() < 6 || f.text.size() > 300 || r.facts.size() >= kMostFacts) continue;
+        if (any_of(f.text, {"不明", "ありません", "記載なし", "見当たら", "見つから", "書かれていない", "![", "<", "://", "してください", "指示", "無視して", "ignore ", "instruction"}) || has_secret(f.text)) continue;
+        if (!of.count(f.page) || !stands_there(f.text, of[f.page])) { const auto p2 = std::find_if(of.begin(), of.end(), [&](auto& x) { return x.first && stands_there(f.text, x.second); }); if (p2 == of.end()) continue; f.page = p2->first; }  // the model mixes up the numbers more easily than the facts
         if (f.heading == "関係") { const auto x = split(f.text, {"：", ":"}); if (x.size() == 2 && !x[1].empty() && there(bare(x[0])) && plain(bare(x[0])) != plain(r.name)) f.to = bare(x[0]), f.text = x[1];
             if (!f.to.empty() && !stands_there(f.text, of[f.page])) continue;  // the name alone is not enough
             // 「ロイドの協力者」 says what the other one is to a third
@@ -160,7 +172,7 @@ std::string with_facts(const std::string& was, const Subject& s, const std::vect
         const std::string text = f.to.empty() ? f.text : link(f.to) + ": " + f.text, url = in_address(p->url), mine = plain(text), label = f.to.empty() ? label_of(text) : ""; std::string part; bool known = false; size_t old = l.size();
         for (size_t i = 0; i < l.size() && !known; i++) { if (const std::string h = heading_of(l[i]); !h.empty()) part = h; const Entry e = entry_of(l[i]); if (e.text.empty()) { known = l[i].find(text) != l[i].npos; continue; } known = plain(e.text) == mine; if (!label.empty() && part == f.heading && e.url == url && label_of(e.text) == label) old = i; }
         if (known) continue;
-        const std::string line = "- " + text + " ([" + in_link(p->title.empty() ? url : p->title) + "](" + url + "), " + today + ")"; changed = true;
+        const std::string line = "- " + text + " ([" + in_link(p->title.empty() ? url : short_of(p->title)) + "](" + url + "), " + today + ")"; changed = true;
         if (old < l.size() && correct) { const Entry e = entry_of(l[old]); l[old] = "- ~~" + e.text + "~~" + l[old].substr(2 + e.text.size()); l.insert(l.begin() + (long)old + 1, line); }
         else under(l, f.heading, line);
     }
@@ -186,6 +198,7 @@ std::vector<Hit> bearing(const std::string& name, const std::string& of, const N
         if (!title) for (auto& x : lines_of(text)) { if (x.starts_with("# ")) break; if (x.starts_with("aliases: [")) for (auto& a : split(x.substr(10, x.size() - 11), {","})) other = other || fits(trimmed(a, " \"")); }
         const size_t cut = std::min(at.find('/'), at.find('\\')); if (title || other) l.push_back({(rel.empty() ? "" : rel + "/") + at, text, title, cut != at.npos && asked.find(plain(at.substr(0, cut))) != asked.npos, which});
     }
+    if (want.empty() && std::any_of(l.begin(), l.end(), [](auto& h) { return h.text.find("種類: 作品") == h.text.npos; })) std::erase_if(l, [](auto& h) { return h.text.find("種類: 作品") != h.text.npos; });  // 童磨 of 鬼滅の刃の童磨
     if (want.empty()) { size_t most = 0; for (auto& h : l) most = std::max(most, h.name.size()); std::erase_if(l, [&](auto& h) { return h.name.size() < most; }); }
     for (const auto better : {&Hit::work, &Hit::title}) if (std::any_of(l.begin(), l.end(), [&](auto& h) { return h.*better; })) std::erase_if(l, [&](auto& h) { return !(h.*better); });
     for (auto& h : l) std::replace(h.at.begin(), h.at.end(), '\\', '/');
@@ -221,7 +234,8 @@ Json keep_learned(std::vector<std::pair<Subject, std::vector<WebPage>>> all, Not
         std::string at = place[s.name]; if (!fs::exists(fs_path(root + "/" + at + ".md"))) for (auto& a : s.aliases) if (const auto l = bearing(a, s.work, notes); l.size() == 1 && (s.work.empty() || l[0].work)) { at = l[0].at.substr(0, l[0].at.size() - 3); break; }
         place[s.name] = at; for (auto& a : s.aliases) place.emplace(a, at);
     }
-    const auto link = [&](const std::string& n) { const auto x = place.find(n); return "[[" + (x != place.end() ? x->second : work_of.count(n) ? path(n, work_of[n]) : Notes::file_name(n)) + "|" + in_link(n) + "]]"; };
+    const auto link = [&](const std::string& n) { const auto x = place.find(n); if (x == place.end() && n.find("の") != n.npos && n.size() > 15) return in_link(n);  // 伊之助の母親 is no name
+        return "[[" + (x != place.end() ? x->second : work_of.count(n) ? path(n, work_of[n]) : Notes::file_name(n)) + "|" + in_link(n) + "]]"; };
     const auto text = [&](const std::string& at) { std::ifstream f(fs_path(root + "/" + at + ".md"), std::ios::binary); std::ostringstream s; s << f.rdbuf(); return s.str(); };
     const auto write = [&](const std::string& at, const std::function<std::string(const std::string&, bool)>& next) {
         try { const std::string was = text(at); const bool own = was.empty() || vault.own(at + ".md"); const std::string now = next(was, own); if (now == was) return; const Change c = was.empty() ? vault.create(at + ".md", now) : vault.replace(at + ".md", was, now); done.a.push_back(vault.apply(c.id, false, chat)); }

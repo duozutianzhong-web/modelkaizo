@@ -94,11 +94,11 @@ Json setting(const Tree& t, const char* name) {  // what Obsidian keeps of its o
 }
 
 // --- The text of a note
-struct Line { size_t at, end, next; int level = 0; bool code = false, head = false; };  // end: without the line end. level: of a heading. head: front matter
+struct Line { size_t at, end, next; int level = 0; bool code = false, head = false; int shut = 0; bool last = false; };  // end: without the line end. level: of a heading. head: front matter. shut: of math (1) or a comment (2) over several lines; last: its last one
 struct Lines { std::vector<Line> all; bool open = false; };  // open: a code block goes on at the end
 size_t begin_of(const std::string& s) { return s.starts_with("\xEF\xBB\xBF") ? 3 : 0; }
 Lines lines_of(const std::string& s) {
-    Lines r; char fence = 0; size_t length = 0;
+    Lines r; char fence = 0; size_t length = 0; static const std::tuple<int, const char*, const char*> kShut[] = {{1, "$$", "$$"}, {2, "%%", "%%"}, {2, "<!--", "-->"}}; bool open[3] = {};  // open: one of these goes on at the end, which hides nothing here
     for (size_t p = begin_of(s); p < s.size();) { Line l{p, s.find('\n', p), 0}; l.next = l.end == s.npos ? s.size() : l.end + 1; if (l.end == s.npos) l.end = s.size(); if (l.end > p && s[l.end - 1] == '\r') l.end--; p = l.next; r.all.push_back(l); }
     auto text = [&](const Line& l) { return s.substr(l.at, l.end - l.at); }; size_t first = 0;
     if (!r.all.empty() && trimmed(text(r.all[0])) == "---" && s[r.all[0].at] == '-') for (size_t i = 1; i < r.all.size(); i++) if (s[r.all[i].at] == '-' && trimmed(text(r.all[i])) == "---") { for (size_t k = 0; k <= i; k++) r.all[k].head = true; first = i + 1; break; }
@@ -108,10 +108,15 @@ Lines lines_of(const std::string& s) {
         size_t n = 0; if (a < x.size() && (x[a] == '`' || x[a] == '~')) while (a + n < x.size() && x[a + n] == x[a]) n++;
         if (fence) { l.code = true; if (n >= length && x[a] == fence && trimmed(x.substr(a + n)).empty()) fence = 0; continue; }
         if (n >= 3 && (x[a] == '~' || x.find('`', a + n) == x.npos)) { fence = x[a]; length = n; l.code = true; continue; }
+        size_t to = i; for (size_t k = 0; k < 3 && to == i; k++) if (const auto& [kind, from, end] = kShut[k]; !open[k] && x.compare(a, std::strlen(from), from) == 0 && x.find(end, a + std::strlen(from)) == x.npos) {
+            for (to = i + 1; to < r.all.size() && text(r.all[to]).find(end) == s.npos;) to++;
+            if (to == r.all.size()) { open[k] = true; to = i; } else { for (size_t m = i; m <= to; m++) r.all[m].shut = kind; r.all[to].last = true; }
+        }
+        if (to > i) { i = to; continue; }
         const size_t b = x.find_first_not_of(' '); if (b == x.npos || b > 3) continue;
         if (size_t k = 0; x[b] == '#') { while (b + k < x.size() && x[b + k] == '#') k++; if (k < 7 && (b + k == x.size() || x[b + k] == ' ' || x[b + k] == '\t')) l.level = (int)k; }
         else if ((x[b] == '=' || x[b] == '-') && trimmed(x).find_first_not_of(x[b]) == x.npos && i > first) {  // a line under the text makes it one, too
-            Line& o = r.all[i - 1]; const std::string y = text(o); const size_t c = y.find_first_not_of(' '); if (!o.code && !o.level && c != y.npos && c < 4 && !std::strchr("-*+>|=", y[c]) && !(y[c] >= '0' && y[c] <= '9')) { o.level = x[b] == '=' ? 1 : 2; }
+            Line& o = r.all[i - 1]; const std::string y = text(o); const size_t c = y.find_first_not_of(' '); if (!o.code && !o.shut && !o.level && c != y.npos && c < 4 && !std::strchr("-*+>|=", y[c]) && !(y[c] >= '0' && y[c] <= '9')) { o.level = x[b] == '=' ? 1 : 2; }
         }
     }
     r.open = fence != 0; return r;
@@ -152,7 +157,7 @@ Different different(const std::string& a, const std::string& b) {
     while (p < n && p < m && same(p, p)) p++;
     while (q < n - p && q < m - p && same(n - 1 - q, m - 1 - q)) q++;
     Different d; for (size_t i = p; i < n - q; i++) { d.was.push_back(text_of(a, x.all[i])); d.head = d.head || x.all[i].head; } for (size_t i = p; i < m - q; i++) d.now.push_back(text_of(b, y.all[i]));
-    const auto kind = [](const Line& l) { return l.code * 2 + l.head; }; for (size_t i = p; i < n - q; i++) d.was_kind.push_back(kind(x.all[i])); for (size_t i = p; i < m - q; i++) d.now_kind.push_back(kind(y.all[i])); for (size_t i = 0; i < n; i++) if (i < p || i >= n - q) d.turned = d.turned || kind(x.all[i]) != kind(y.all[i < p ? i : i + m - n]);
+    const auto kind = [](const Line& l) { return l.shut * 4 + l.code * 2 + l.head; }; for (size_t i = p; i < n - q; i++) d.was_kind.push_back(kind(x.all[i])); for (size_t i = p; i < m - q; i++) d.now_kind.push_back(kind(y.all[i])); for (size_t i = 0; i < n; i++) if (i < p || i >= n - q) d.turned = d.turned || kind(x.all[i]) != kind(y.all[i < p ? i : i + m - n]);
     return d;
 }
 std::string together(const Strings& l) { std::string r; for (auto& x : l) r += (r.empty() && &x == &l[0] ? "" : "\n") + x; return r; }
@@ -227,7 +232,7 @@ std::string id_of(const std::string& line) {  // at its end: ^id
 struct Block { size_t first, last; char kind; };  // lines. h: heading, p: text, i: item of a list without those below it, s: one whose ^id stands behind it on a line of its own, ^: that line, x: nothing to link to
 std::vector<Block> blocks_of(const std::string& s, const Lines& l) {
     std::vector<Block> r; const size_t n = l.all.size(); const auto text = [&](size_t i) { return text_of(s, l.all[i]); }; const auto first = [&](size_t i) { return trimmed(text(i)); };
-    const auto on = [&](size_t i) { return i < n && !l.all[i].code && !l.all[i].level && !first(i).empty() && !(first(i)[0] == '^' && !id_of(first(i)).empty()); };
+    const auto on = [&](size_t i) { return i < n && !l.all[i].code && !l.all[i].shut && !l.all[i].level && !first(i).empty() && !(first(i)[0] == '^' && !id_of(first(i)).empty()); };
     const auto table = [&](size_t i) { return first(i).find('|') != s.npos && on(i + 1) && first(i + 1).find_first_not_of("|-: \t") == s.npos && first(i + 1).find('-') != s.npos; };
     bool closed = true; for (size_t i = 0, k; i < n; i = k) {
         const bool within = !closed && i && l.all[i - 1].code; const std::string x = first(i); k = i + 1; if (x.empty() || l.all[i].head) continue;
@@ -250,7 +255,7 @@ std::vector<Block> blocks_of(const std::string& s, const Lines& l) {
 // The lines of the one with this ^id, with what stands below an item of a list.
 // The names of lines, for links to them: none is to stand there twice after a change, or be missing (all) while its line only gets other words.
 void mind_ids(const std::string& was, const std::string& now, bool all) {
-    const auto of = [](const std::string& s) { std::map<std::string, int> r; for (auto& l : lines_of(s).all) if (!l.code && !l.head) if (const std::string id = id_of(text_of(s, l)); !id.empty()) r[id]++; return r; }; auto a = of(was), b = of(now);
+    const auto of = [](const std::string& s) { std::map<std::string, int> r; for (auto& l : lines_of(s).all) if (!l.code && !l.head && !l.shut) if (const std::string id = id_of(text_of(s, l)); !id.empty()) r[id]++; return r; }; auto a = of(was), b = of(now);
     for (auto& [id, n] : b) if (n > 1 && n > a[id]) say("^" + id + " would stand in this note twice, so that links to it lead nowhere. Leave it out of the new text.");
     if (all) for (auto& [id, n] : a) if (n && !b.count(id)) say("Other notes can link to this line by ^" + id + ". Write it at the end of the new text, too, behind a blank.");
 }
@@ -279,7 +284,7 @@ size_t heading_at(const std::string& s, const Lines& l, const std::string& part)
 
 struct Task { size_t at, size; std::string text; };  // the sign between the brackets
 bool task_in(const std::string& s, const Line& l, Task& t) {
-    if (l.code || l.head) return false;
+    if (l.code || l.head || l.shut) return false;
     size_t p = l.at; while (p < l.end && std::strchr(" \t>", s[p])) p++;
     if (p < l.end && std::strchr("-*+", s[p])) p++; else { const size_t d = p; while (p < l.end && s[p] >= '0' && s[p] <= '9') p++; if (p == d || p >= l.end || (s[p] != '.' && s[p] != ')')) return false; p++; }
     const size_t b = p; while (p < l.end && (s[p] == ' ' || s[p] == '\t')) p++; if (p == b || p + 2 >= l.end || s[p] != '[') return false;
@@ -721,6 +726,18 @@ Json Vault_edit::undo(const std::string& id) {
     drop_folders(t.root, p->folders); settle(*p, true); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec);
     notes_.refresh(); p->c.applied = false; Json j = p->c.json(); j.set("url", p->c.what == "create" ? "" : Notes::link(notes_.settings().str("vault"), p->c.file)); return j;
 }
+std::pair<std::string, std::string> Vault_edit::text(const std::string& note) {
+    const Tree t(notes_); const Seen* f = t.find(note); if (!f) for (auto& x : t.files) if (x.note && lower(stem(x.path)) == lower(note)) { if (f) return {}; f = &x; }
+    if (!f || f->online) return {};
+    return {f->path, t.read(*f)};
+}
+void Vault_edit::rewrite(const std::string& id, const std::string& text) {
+    std::lock_guard<std::mutex> one(one_); if (!is_change(id) || !there(fs_path(at(id)))) say("This change is not known any more."); const auto p = read_record(id); const Tree t(notes_); Step& s = p->steps.at(0);
+    if (t.vault != p->vault || p->steps.size() != 1 || s.there || !s.stays || !is(t.at(s.path), true, "", s.seal)) changed(s.path);
+    if (fetches(text)) say("A note must not load a picture or a page from the web.");
+    Step n = s; n.there = true; n.was = all_of(t.at(s.path)); n.now = text; if (n.was == text) return;
+    go(t.root, n, id, "local"); s.now = text; s.seal.clear(); p->c.after = trimmed(text, "\n"); write_record(*p); settle(*p, false); notes_.refresh();
+}
 void Vault_edit::withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays) {
     for (auto& c : done(kDays)) if (c.chat == chat && !stays(c)) try {
         try { undo(c.id); continue; } catch (const Told&) {}
@@ -751,16 +768,25 @@ bool Vault_edit::own(const std::string& note) {
 static std::string body_of(const std::string& text) {
     const std::string s = trimmed(clean(text), "\r\n"); if (trimmed(s).empty()) say("There is no text to write. Say what is to stand in the note."); if (lines_of(s).open) say("The text opens a code block with ``` and does not close it. Close it and try again."); return s;
 }
+// Whether `body` needs an empty line in front of it, as it would otherwise belong to what line `i` ends: the name of a block, a table, a callout, a footnote.
+static bool apart(const std::string& was, const Line& l, const std::string& body) {
+    const std::string x = trimmed(text_of(was, l)), y = trimmed(body.substr(0, body.find('\n'))); if (x.empty() || y.empty() || l.head || (l.code && x[0] != '>')) return false;
+    if (x[0] == '^' && !id_of(x).empty()) return true;
+    if (x[0] == '>') return y[0] != '>' || y.find("[!") != y.npos;
+    if (l.shut) return false;
+    if (x[0] == '|') return y[0] != '|';
+    return x.starts_with("[^") && x.find("]:") != x.npos && !of_item(y) && !y.starts_with("[^");
+}
 static std::string under(const std::string& was, const Lines& l, size_t heading, const std::string& body) {
     const std::string nl = line_end(was);
     size_t last = heading; for (size_t i = heading + 1; i < l.all.size() && !l.all[i].level; i++) if (!trimmed(text_of(was, l.all[i])).empty()) last = i;  // up to the next heading, whichever it is: what stands below that belongs to that
-    const Line& e = l.all[last]; const std::string front = was.substr(0, e.next), rest = was.substr(e.next); return e.next == e.end ? front + nl + body + rest : front + body + nl + rest;
+    const Line& e = l.all[last]; const std::string front = was.substr(0, e.next), rest = was.substr(e.next); const std::string gap = last != heading && apart(was, e, body) ? nl : ""; return e.next == e.end ? front + nl + gap + body + rest : front + gap + body + nl + rest;
 }
 // The text with `body` at its end or under a heading.
 static std::string with(const std::string& was, const std::string& heading, std::string body) {
     const std::string nl = line_end(was); body = as_in(was, body); const Lines l = lines_of(was); auto at_end = [&](const std::string& x) {
         if (was.size() == begin_of(was)) return was + x + nl;
-        const bool closed = was.back() == '\n', gap = x[0] == '#' && lines_of(x).all[0].level && !trimmed(text_of(was, l.all.back())).empty(); return was + (closed ? "" : nl) + (gap ? nl : "") + x + (closed ? nl : ""); };
+        const bool closed = was.back() == '\n', gap = (x[0] == '#' && lines_of(x).all[0].level && !trimmed(text_of(was, l.all.back())).empty()) || apart(was, l.all.back(), x); return was + (closed ? "" : nl) + (gap ? nl : "") + x + (closed ? nl : ""); };
     std::string name = trimmed(clean(heading)); if (name.find('\n') != name.npos) say("A heading is one line. Give only the heading here and the rest as text."); size_t level = 0; while (level < name.size() && name[level] == '#') level++; name = heading_text(name); if (level > 6 || (level && heading.find("# ") == heading.npos)) level = 0; if (name.empty()) return at_end(body);
     const auto fit = headings(was, l, name, (int)level);
     if (fit.size() > 1) { std::string where; for (size_t i : fit) where += (where.empty() ? "" : ", ") + std::to_string(i + 1); say("Several headings fit \"" + name + "\" (lines " + where + "). Use replace on the last line under the right one, and add the text behind it."); }
@@ -886,7 +912,7 @@ std::string relinked(const std::string& s, const std::string& path, const Finder
         const bool ends = !of_note(to) || of_note(link); auto shape = [&](const std::string& p) { return ends ? p : bare(p); }; if (link.starts_with("./") || link.starts_with("../")) { const std::string x = relative(here, to); return shape((link[1] == '/' && !x.starts_with("../") ? "./" : "") + (link[1] != '/' && !x.starts_with("../") ? "./" + x : x)); }
         if (link.starts_with("/")) return "/" + shape(to);
         if (link.find('/') == link.npos) { if (now.of(shape(file_of(to)), here) == to) return shape(file_of(to)); } else if (md && !folder(path).empty() && alike(joined(folder(path), link)) == alike(meant)) return shape(relative(here, to)); return shape(to); };
-    for (auto& l : lines_of(s).all) if (!l.code) for (size_t i = l.at; i < l.end; i++) {
+    for (auto& l : lines_of(s).all) if (!l.code && l.shut != 1) for (size_t i = l.at; i < l.end; i++) {
         if (s[i] == '`' && !l.head) { size_t n = 1; while (i + n < l.end && s[i + n] == '`') n++; const size_t e = s.find(std::string(n, '`'), i + n); i = e != s.npos && e < l.end ? e + n - 1 : i + n - 1; continue; }
         if (s[i] == '\\') { i++; continue; } if (s.compare(i, 2, "[[") == 0) {
             const size_t e = s.find("]]", i); if (e == s.npos || e >= l.end) continue; const size_t a = i + 2; size_t b = std::min(s.find_first_of("|#", a), e); if (b > a && s[b] == '|' && s[b - 1] == '\\') b--; const std::string link = trimmed(s.substr(a, b - a)); if (std::string x = fresh(link, false); !x.empty()) { if (l.head && i > l.at && s[i - 1] == '\'') for (size_t q = 0; (q = x.find('\'', q)) != x.npos; q += 2) x.insert(q, "'"); put(a, b, x); } i = e + 1; continue; }

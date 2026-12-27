@@ -174,7 +174,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div id="effortwhy"><h3>考える深さ</h3><p>答える前に考える量です。深いほど難しい問題に強くなりますが、書き始めるまでの時間も長くなります。</p></div>
       <div id="webwhy"><h3>ネット検索</h3><p>新しい事実が必要な質問のときだけ検索します。外に送るのは、モデルが作った検索の言葉と、詳しく読むページのアドレスだけです。送り先は外部の検索サービス(標準はParallel)です。</p></div>
       <div id="obsidian"><h3>Obsidian</h3><p id="vaultwhy">返事の下の「Obsidianに保存」で、返事をノートとして残せます。会話全体は、一覧の「…」から保存できます。</p>
-        <div class="fields"><label for="vault" id="vaultis">保管庫</label><select id="vault"></select><label for="vaultat" hidden>場所</label><input id="vaultat" hidden spellcheck="false" autocomplete="off"><label for="vaultto">保存先のフォルダ</label><input id="vaultto" maxlength="120" spellcheck="false" autocomplete="off"></div><p id="vaultsay" role="status" hidden></p><p id="readwhy" hidden>入力欄の「Obsidianのノートを使う」が入っている間は、先にノートを探して答え、頼まれたとおりにノートを書いたり直したりします。頼まれていないときにするのは、新しいノートを作ることと、書き足すことだけです。変更はすぐに行い、返事の下と次の一覧から、30日以内なら元に戻せます。ノートはこのPCの中だけで読みます。ネットで調べるときの検索の言葉には、ノートの内容を入れません。</p>
+        <div class="fields"><label for="vault" id="vaultis">保管庫</label><select id="vault"></select><label for="vaultat" hidden>場所</label><input id="vaultat" hidden spellcheck="false" autocomplete="off"><label for="vaultto">保存先のフォルダ</label><input id="vaultto" maxlength="120" spellcheck="false" autocomplete="off"></div><p id="vaultsay" role="status" hidden></p><p id="readwhy" hidden>入力欄の「Obsidianのノートを使う」が入っている間は、先にノートを探して答え、頼まれたとおりにノートを書いたり直したりします。会話ごとに、話したことをまとめたノートを作り、続けるたびに新しくします。自分や家族のこと、好み、計画、予定も書き留めます。残したくない会話では「この会話はノートに残さないで」と伝えてください。頼まれていないときにするのは、新しいノートを作ることと、書き足すことだけです。変更はすぐに行い、返事の下と次の一覧から、30日以内なら元に戻せます。ノートはこのPCの中だけで読みます。ネットで調べるときの検索の言葉には、ノートの内容を入れません。</p>
         <details id="edits" hidden><summary>ノートの変更</summary><div class="changes"></div></details></div>
       <div id="keys"><h3>会話の鍵</h3><p>会話を開けるのは、この鍵のあるブラウザだけです。なくすと、だれにも開けません。</p>
         <div class="row"><button type="button" id="keysave">鍵を保存</button><button type="button" id="keyload">保存した鍵を使う</button><button type="button" id="keygive">別の端末で開く</button><button type="button" id="keyback" hidden>前の鍵に戻す</button></div>
@@ -441,8 +441,8 @@ $("vault").onchange=()=>{const o=$("vault").value==other;typedVault(o);vaultsay(
 for(const k of["vaultat","vaultto"])$(k).onkeydown=e=>{if(e.key=="Enter"&&!e.isComposing){e.preventDefault();$(k).blur()}};
 function asNote(title,time,parts){const d=new Date(time);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return["---","title: "+JSON.stringify(title),"date: "+d.toISOString().slice(0,19),"tags:","  - modelkaizo","---","",parts.join("\n\n"),""].join("\n")}
 // done(open): it is there, and open() shows it
-async function keepNote(title,text,done){if(atHome()&&!info.vault){panel(true);await vaults();$("obsidian").scrollIntoView();$("vault").focus({preventScroll:true});return vaultsay("先に保管庫を選んでください。")}
- const go=u=>location.href=u;if(atHome()){const r=await post("/api/notes/save",{title,text}).catch(()=>null);return r?.ok?r.json().then(n=>done(()=>go(n.url))):note(r?await problem(r):"保存できませんでした。少し待ってからもう一度お試しください。")}
+async function keepNote(title,text,done,of){if(atHome()&&!info.vault){panel(true);await vaults();$("obsidian").scrollIntoView();$("vault").focus({preventScroll:true});return vaultsay("先に保管庫を選んでください。")}
+ const go=u=>location.href=u;if(atHome()){const r=await post("/api/notes/save",{title,text,chat:of}).catch(()=>null);return r?.ok?r.json().then(n=>done(()=>go(n.url))):note(r?await problem(r):"保存できませんでした。少し待ってからもう一度お試しください。")}
  const v=store.get("vault"),to=(store.get("vaultto")??"modelkaizo").replace(/\\/g,"/").replace(/^\/+|\/+$/g,""),name=title.replace(/[\\/:*?"<>|#^[\]\x00-\x1f]/g," ").replace(/\s+/g," ").replace(/^[. ]+|[. ]+$/g,"").slice(0,50)||"無題",u="obsidian://new?"+(v?`vault=${encodeURIComponent(v)}&`:"")+"file="+encodeURIComponent((to?to+"/":"")+name),short=u+"&content="+encodeURIComponent(text),
   sent=()=>note("Obsidianに渡しました。開かないときは、一覧の「…」の「Markdownで保存」を使ってください。");
  if(short.length<1900){go(short);return sent()}  // Windows takes no longer address; then it goes through the clipboard
@@ -450,8 +450,8 @@ async function keepNote(title,text,done){if(atHome()&&!info.vault){panel(true);a
 // One answer, with its question and the pages it names
 function keepAnswer(b,m){const i=msgs.indexOf(m),q=msgs.slice(0,i).findLast(x=>x.role=="user"),was=upto(i),named=new Set([...m.text.matchAll(/\[([\d\s,、]+)\]/g)].flatMap(x=>x[1].split(/[^\d]+/))),s=Object.values(pages).filter(x=>named.has(String(x.n)));pages=was;
  const title=(q?.text||"").trim().split("\n")[0].slice(0,60).trim()||chats.find(c=>c.id==chat)?.title||"無題";b.disabled=true;
- return keepNote(title,asNote(title,Date.now(),[...(q?spoken(q):[]),...spoken(m,s.length?s:undefined)]),open=>{b.replaceWith(el("span","","保存しました"),button("Obsidianで開く",open));$("say").textContent="保存しました"}).finally(()=>b.disabled=false)}
-async function keepAll(c){const d=await whole(c),t=d?.title||"無題";if(d)await keepNote(t,asNote(t,d.updated,d.messages.flatMap(m=>spoken(m))),open=>note(`「${t}」をObsidianに保存しました。`,"Obsidianで開く",open))}
+ return keepNote(title,asNote(title,Date.now(),[...(q?spoken(q):[]),...spoken(m,s.length?s:undefined)]),open=>{b.replaceWith(el("span","","保存しました"),button("Obsidianで開く",open));$("say").textContent="保存しました"},chat).finally(()=>b.disabled=false)}
+async function keepAll(c){const d=await whole(c),t=d?.title||"無題";if(d)await keepNote(t,asNote(t,d.updated,d.messages.flatMap(m=>spoken(m))),open=>note(`「${t}」をObsidianに保存しました。`,"Obsidianで開く",open),c.id)}
 
 // --- The machine
 // Models differ in whether they can think first, and in how finely that can be set.
@@ -532,6 +532,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
   else if(e.type=="search"){v.ponders(false);(m.searches??=[]).push((e.notes?"ノート: ":"")+e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.notes?e.page?"ノートを読んでいます":"ノートを探しています":e.page?"ページを読んでいます":"検索しています",e.page&&(e.notes||http(e.page))?e.notes?e.page:host(e.page):brief(e.goal));v.look();keep()}
   else if(e.type=="search_waits"){v.ponders(e.seconds>0,"今ある情報で答える");e.seconds?doing("検索サービスが混み合っています",`あと${e.seconds}秒待って、もう一度検索します`):doing("もう一度検索しています")}
   else if(e.type=="search_failed"){v.ponders(false);m.trouble="検索できませんでした: "+e.message;doing("検索できませんでした","わかる範囲で答えます");v.look();keep()}
+  else if(e.type=="file"){doing(e.kind=="image"?"ノートの画像を開いています":"ノートのPDFを読んでいます",e.name);bring(e)}
   else if(e.type=="guard")guarded("read");
   else if(e.type=="change"){const l=m.changes??=[],i=l.findIndex(c=>c.id==e.change.id);i<0?l.push(e.change):l[i]=e.change;doing("ノートを変えました",e.change.file);v.edits();keep()}
   else if(e.type=="sources"){know(e.sources);(m.sources??=[]).push(...e.sources);const k=m.sources.filter(noted).length;doing(k?m.sources.some(x=>http(x.url))?"ノートとページを読んでいます":`${k}件のノートを読んでいます`:`${m.sources.length}件のページを読んでいます`);v.look();keep()}
@@ -594,6 +595,11 @@ async function picture(file){const b=new Image,u=b.src=URL.createObjectURL(file)
 let documents;const reader=()=>documents??=import("/documents.js?"+Date.now()).catch(()=>{documents=null;throw Error("つながりません。少し待ってからもう一度お試しください。")}),
  upload=async(q,at,stop)=>{if(here)return uploadhere(q,at,stop);const r=await api("/api/files",{method:"POST",headers:{"Content-Type":"application/json"},body:q,progress:at,signal:stop}).catch(()=>{throw Error("つながりません。少し待ってからもう一度お試しください。")});if(!r.ok)throw Error(away(r)?"送れませんでした。少し待ってからもう一度お試しください。":await problem(r));return r.json()},
  uploadhere=(q,at,stop)=>new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open("POST","/api/files");x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("X-Secret",secret);x.responseType="json";x.upload.onprogress=e=>at(e.loaded/e.total);x.onload=()=>x.status==200?ok(x.response):no(Error(x.response?.error||"送れませんでした。少し待ってからもう一度お試しください。"));x.onerror=()=>no(Error("つながりません。少し待ってからもう一度お試しください。"));stop.onabort=()=>{x.abort();no(Error())};x.send(q)});
+// A picture or a PDF of the vault that an answer waits for: the server has the bytes, and this page makes pixels or text of them. Of several windows the
+// first one counts, and an answer that waits no longer, as when it is heard again from its beginning, gives nothing.
+async function bring(e){if(!here)return;const at="/api/notes/file/"+e.id,r=await api(at).catch(()=>null);if(!r?.ok)return;let q;
+ try{const f=new File([await r.blob()],e.name);q=e.kind=="image"?await picture(f):await(await reader()).read(f)}catch(x){q={error:x.message||"?"}}
+ post(at,q).catch(()=>{})}
 // The file with which the model sees pictures: fetched when one is attached, if this is the page on the PC itself. unseen: the pictures that wait
 // for it. They are attached once the program has started itself again; the page stays as it is meanwhile. sighted: what the program last said of it.
 let unseen=[],sighted=null;const look=load=>post("/api/eyes",{load}).then(async r=>{if(!r.ok)note(await problem(r));watch()},()=>note("つながりません。少し待ってからもう一度お試しください。"));
