@@ -22,7 +22,7 @@ Layer random_layer(const Kind& a, const Kind& b, int number) {
     size = align_up(size, 4096); if (!ExpertProducts::takes(l.e)) throw std::runtime_error(l.name + " is not taken");
     // Places 0 to 2 are extreme: all bits 0, all 1, and random ones, with the largest and the smallest sizes.
     std::vector<uint8_t> w(size * kPlaces); for (size_t i = 0; i < w.size(); i += 4) { const uint32_t v = i < size ? 0 : i < 2 * size ? ~0u : uint32_t(rng()); std::memcpy(&w[i], &v, 4); }
-    for (int x = 0; x < kPlaces; x++) for (auto& m : l.e.part) { const auto L = group_layout(m.fmt, m.nc); for (int q = 0; q < m.nr / kRows; q++) for (size_t i = L.d; i < L.d + size_t(m.nc) / kSuper * (m.fmt == Fmt::K5 ? 64 : 32); i += 2) {
+    for (int x = 0; x < kPlaces; x++) for (auto& m : l.e.part) { const auto L = group_layout(m.fmt, m.nc); for (int q = 0; q < m.nr / kRows; q++) for (size_t at = m.fmt == Fmt::B8 ? L.scales : L.d, i = at; i < at + size_t(m.nc) / kSuper * (m.fmt == Fmt::B8 ? 256 : m.fmt == Fmt::K5 ? 64 : 32); i += 2) {
         const uint16_t h = uint16_t((rng() & 0x8000) | (x < 3 ? (rng() & 1 ? 0x7bff : rng() % 3) : rng() % 40 == 0 ? rng() % 1024 : (8 + rng() % 12) << 10 | rng() % 1024)); std::memcpy(&w[size * x + m.off + L.stride * q + i], &h, 2);
     } }
     l.size = size; l.w = std::move(w); return l;
@@ -89,14 +89,14 @@ int wrong(Gpu& g, ExpertProducts& P, const std::vector<Layer>& all_layers) {
     return bad;
 }
 int main(int argc, char** argv) {
-    const Kind D3{"D3", Fmt::D3, LUT_IQ3XXS}, Y3{"Y3", Fmt::Y3, LUT_IQ3S}, N4{"N4", Fmt::N4, LUT_IQ4}, N4S{"N4 of IQ3_S", Fmt::N4, LUT_IQ3S}, K5{"K5", Fmt::K5, 0};
+    const Kind D3{"D3", Fmt::D3, LUT_IQ3XXS}, Y3{"Y3", Fmt::Y3, LUT_IQ3S}, N4{"N4", Fmt::N4, LUT_IQ4}, N4S{"N4 of IQ3_S", Fmt::N4, LUT_IQ3S}, K5{"K5", Fmt::K5, 0}, B8{"B8", Fmt::B8, 0};
     std::string why; int bad = 0; std::vector<Layer> real; if (argc > 1) real = real_layers(argv[1]);
     for (const bool plain : {false, true}) {
         auto g = Gpu::open(0, 0, why, plain); if (!g) { std::printf("%s\n", why.c_str()); return 77; }
         if (!plain && !g->info().dot) continue;
         std::printf("%s fast integer products\n", plain ? "without" : "with"); ExpertProducts P(*g);
         // Two layers of different size at a time.
-        const Kind* const pairs[][4] = {{&D3, &Y3, &K5, &K5}, {&D3, &N4, &D3, &D3}, {&D3, &N4S, &D3, &K5}, {&Y3, &Y3, &N4, &N4}, {&K5, &D3, &N4S, &N4S}};
+        const Kind* const pairs[][4] = {{&D3, &Y3, &K5, &K5}, {&D3, &N4, &D3, &D3}, {&D3, &N4S, &D3, &K5}, {&Y3, &Y3, &N4, &N4}, {&K5, &D3, &N4S, &N4S}, {&B8, &B8, &K5, &B8}};
         for (auto& k : pairs) { const std::vector<Layer> two{random_layer(*k[0], *k[1], 2), random_layer(*k[2], *k[3], 5)}; if (two[0].size == two[1].size) { std::printf("of the same size\n"); return 1; } bad += wrong(*g, P, two); }
         if (!real.empty()) { std::printf("  of the model:\n"); bad += wrong(*g, P, real); }
     }
