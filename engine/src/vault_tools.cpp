@@ -385,7 +385,7 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); changes_.a.push_back(j);
     tell(Json::object({{"type", "change"}, {"change", j}})); if (action != "map") keep_maps(notes_, edit_, chat_);
     return {"Done: " + (action == "create" ? "the new note " + p.file + " was made" : action == "map" ? "the overview " + p.file + " has links to all notes of " + note + " now and is kept up to date" : action == "move" ? "the note " + p.file + " is now " + p.to : action == "delete" ? "the note " + p.file + " is in the trash" : "the note " + p.file + " was changed (" + action + "): " + (action == "task" ? "the line is still there and reads now " + cut(p.after, 200) : action == "replace" && text.empty() ? "the words were taken out" : "as asked")) +
-        ". The user sees the change below the answer and can undo it there. Say in one short sentence what was done; do not repeat the text."};
+        ". The user sees the change below the answer and can undo it there. Unless more was asked for, your whole answer is one short sentence that says what was done, without the text itself. It ends there."};
 }
 
 void VaultTools::show(Json& chat) {
