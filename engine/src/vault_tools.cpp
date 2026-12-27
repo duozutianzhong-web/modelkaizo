@@ -206,7 +206,8 @@ Json keep(Vault_edit& v, const Notes& notes, const Kept& k, const std::string& c
     Change c; const std::string note = k.note.empty() ? days_date(k.day) : k.note; bool made = false;
     if (!k.note.empty()) try { c = v.create(note, k.heading.empty() ? text : "## " + k.heading + "\n" + text); made = true; } catch (const std::exception&) {}  // it is there already
     if (!made) c = v.append(note, k.heading, text);
-    std::ifstream f(fs_path(notes.settings().str("path") + "/" + c.file), std::ios::binary); std::ostringstream s; s << f.rdbuf(); std::string old = "\n" + s.str() + "\n"; std::erase(old, '\r');
+    std::ifstream f(fs_path(notes.settings().str("path") + "/" + c.file), std::ios::binary); std::ostringstream s; s << f.rdbuf(); f.close();  // Windows does not replace what is open
+    std::string old = "\n" + s.str() + "\n"; std::erase(old, '\r');
     if (!made && old.find("\n" + text + "\n") != old.npos) throw std::runtime_error("it stands in " + c.file + " already");
     return v.apply(c.id, false, chat);
 }
