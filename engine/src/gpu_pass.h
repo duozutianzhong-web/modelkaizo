@@ -51,6 +51,7 @@ public:
     int guess(const Guess& t, const Read& block);
     const float* logits() const { return reinterpret_cast<const float*>(g_.back() + size_t(logits_) * 4); }   // [logits][rows of the head]
     GpuAttention& attention() { return attention_; }
+    GpuShare& share() { return run_.share; }  // of the stages
     // Of the pass before, until the next list: the i-th block that its tokens complete, as GpuAttention::Read has it, and its index key, as GpuAttention::record(). choice() of the
     // attention there knows which blocks a token looked at, if there are more than that.
     const uint8_t* block(int attention, int i) const { return g_.back() + size_t(blocks_) * 4 + (size_t(attention) * kDone + i) * GpuAttention::kBlock; }
@@ -71,6 +72,7 @@ private:
     void attend(const Layer& L, int n, uint32_t y, bool asks);  // a layer of attention up to its choice of blocks: all that needs only the new tokens. asks: not just remembers them
     void add(int l, int64_t P, int n, uint32_t y, int done, const Read& block);
     int finish(int n);
+    int n_ = 1;  // tokens of the pass before: what was measured with one of them says little about the time of 16, see GpuShare
     Gpu& g_; const Config c_; const Size size_; GpuExperts& experts_; GpuRun run_;
     LinearLayers linear_; GpuMix mix_; GpuAttention attention_; GpuNgram ngram_; FloatSteps float_; std::unique_ptr<GpuAhead> ahead_;
     std::vector<Layer> layers_; LinearLayers::Mix last_, guess_; Matrix head_;

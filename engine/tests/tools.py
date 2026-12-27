@@ -108,3 +108,10 @@ def age(folder, hours):
 def picture(s, w=64): return json.loads(s.ask('POST', '/api/files', {'kind': 'image', 'name': 'p.png', 'size': 9, 'width': w, 'height': w, 'rgb': base64.b64encode(bytes(w * w * 3)).decode(), 'view': 'data:image/jpeg;base64,AAAA'})[1])['id']
 def text(s, x): return json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': x})[1])['id']
 def send(s, id='', text='', files=(), new=False, **options): return Answer(list(s.listen('/api/send', {'chat': id, 'text': text, 'files': list(files), 'new': new, 'options': {'temperature': 0, 'max_tokens': 24, **options}})))
+def close(p):  # ends a program that was started in a group of its own, with all that it has started
+    for i in range(8):  # on Windows taskkill can leave it running when a child of it, such as the look for graphics cards, ends in that very moment
+        if p.poll() is not None: return
+        if os.name != 'nt': os.killpg(p.pid, 9); return
+        r = subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+        try: p.wait(5)
+        except subprocess.TimeoutExpired: print('taskkill left it running:', r.returncode, (r.stdout + r.stderr).decode(errors='replace').strip(), flush=True)

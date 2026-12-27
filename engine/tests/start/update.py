@@ -87,7 +87,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         while s.up() and time.time() - t < 10: time.sleep(0.02)
         assert not s.up(), 'it still answers'
     def end(s):  # as when its window is closed
-        if s.p and s.p.poll() is None: subprocess.run(['taskkill', '/T', '/F', '/PID', str(s.p.pid)], capture_output=True) if windows else os.killpg(s.p.pid, 9)
+        if s.p and s.p.poll() is None: close(s.p)
         if s.p: s.gone(); s.log.close(); s.p = None
     def files(s):
         for i in range(50):

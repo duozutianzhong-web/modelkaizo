@@ -34,8 +34,9 @@ private:
     void take(int own, uint32_t from, uint32_t to, uint32_t words, bool out = false);  // from a place of its own into the room; out: the other way
     void norm(uint32_t x, uint32_t w, int rows);
     void gelu(int rows, int dim);
-    void spent(double products);  // no list may take so long that the screen stands still
-    Gpu& g_; Shape s_; const SightPrograms& P; int head_; size_t half_; Gpu::Aside aside_; double done_ = 0;
+    void spent(double products);  // counts them, between two steps; if they are enough for one list, another one begins
+    void run();
+    Gpu& g_; Shape s_; const SightPrograms& P; int head_; size_t half_; Gpu::Aside aside_; GpuShare share_{3e9}; double done_ = 0;  // products
 };
 
 }  // namespace mk
