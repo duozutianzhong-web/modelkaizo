@@ -46,6 +46,13 @@ void run() {
     const Source& to = source(!s.now); std::string why;
     const auto stopped = [] { std::lock_guard<std::mutex> l(s.m); return s.stop; };
     try {
+        if (const std::string at = file(s.folder, to.name()); get(places::settings(), "model-doubt") == to.name()) {
+            { std::lock_guard<std::mutex> l(s.m); s.step = "checking"; }
+            bool good = there(at); try { if (good) verify_pack(at); } catch (const std::exception& e) { good = false; std::fprintf(stderr, "%s\n", e.what()); }
+            if (stopped()) throw Stopped("");
+            if (!good) fs::remove(fs_path(at));
+            places::change_settings({{"model-doubt", ""}});
+        }
         for (bool here = false; !here;) try { fetch(to, s.folder, [](const Progress& p) {
             std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped("");
             if (p.step == Progress::Loading && p.rate > 0) s.why.clear();
@@ -69,7 +76,7 @@ const Source& for_new(const std::string& folder) {
 std::string to_open(const std::string& model) {
     const auto o = places::settings(); const std::string folder = folder_of(model), next = get(o, "model-next"), tried = get(o, "model-tried"), old = get(o, "model-old");
     if (!old.empty() && there(file(folder, old)) && (!tried.empty() || std::atoi(get(o, "model-asked").c_str()) > 1)) {
-        const std::string back = file(folder, old); places::change_settings({{"model", in_settings(back)}, {"model-next", ""}, {"model-tried", ""}, {"model-old", ""}, {"model-asked", ""}});
+        const std::string back = file(folder, old); places::change_settings({{"model", in_settings(back)}, {"model-next", ""}, {"model-tried", ""}, {"model-old", ""}, {"model-asked", ""}, {"model-doubt", source(!which(old)).name()}});
         s.why = std::string(called(!which(old))) + (tried.empty() ? "は返事の途中で2回止まったので、" : "では始められなかったので、") + "元のモデルに戻しました。届いたファイルは残してあります。"; update::same_version(); std::printf("%s\n", s.why.c_str()); return back;
     }
     if (next.empty()) return model;

@@ -4,6 +4,7 @@
 // What is kept of that in the settings, as names of models in the folder of the one in use:
 //   model-load=   is being fetched         model-next=   to be tried by the next start      model-tried=   is being tried
 //   model-old=    goes when the new one has answered      model-asked=   answers of the new one that were begun      model-drop=   is being deleted
+//   model-doubt=   has failed: what is there of it is checked before it is tried again, and loaded anew if it is broken
 #pragma once
 #include <optional>
 #include <string>
