@@ -105,6 +105,7 @@ void rules(const std::string& path, ThreadPool* pool) {
     expect(c.places(0) == 2 * E && c.places(1) == E && c.shelves(0)[0].at.arena == c.shelves(4)[0].at.arena, "room for all in one arena");
     Ids twice; for (int i = 0; i < 160; i++) twice.push_back(uint32_t(i * 7 % 20)); expect(t.pass({twice, none, none, none, none}, 20) == 2 && t.most == 20, "repeated ids"); expect(t.pass({twice, none, none, none, none}, 20) == 1, "the table survives");
     expect(t.pass({none, range(0, 160), none, none, range(0, 128)}, 16) == 3, "more than the stage holds"); g->work(8 << 20); expect(t.pass({twice, range(0, 160), none, none, range(3, 9)}, 1) == 1, "the table comes again when the room for vectors is a new one");
+    std::memset(g->there(), 0, c.end() * 4); g->overwrite(); g->begin(); g->up(0, c.end() * 4); g->run(); expect(t.pass({twice, range(0, 160), none, none, range(3, 9)}, 1) == 1, "and when somebody wrote over it");
     c.supply(2, report(range(0, 9))); c.supply(2, report(range(20, 30))); expect(t.pass({none, none, range(0, 9), none, none}, 1) == 1, "two of them without a list between"); t.compare();
     expect(!thrown<GpuError>([&] { c.supply(0, report({1})); }).empty() && !thrown<GpuError>([&] { c.supply(0, report({160})); }).empty(), "a report that makes no sense");
     expect(c.stats.dropped == 0, "nothing goes while there is room");

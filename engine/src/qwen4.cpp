@@ -405,15 +405,17 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     for (auto& p : s.pictures) if (!p.v && p.first < s.len() + n && p.first + int64_t(p.cols) * p.rows > s.len()) throw std::runtime_error("a picture is missing");
-    if (n > kUndo && s.pictures.empty() && card_pass_) {  // in slices, the last one with all that can be rejected
-        const int from = n - n_logits;
-        for (int a = 0, k; a < n; a += k) {
-            k = (n - a) % kUndo ? (n - a) % kUndo : kUndo; if (on_layer) on_layer(double(a) / n);
-            forward(s, tokens + a, k, logits + size_t(std::max(0, a - from)) * head_.nr, std::clamp(a + k - from, 0, k));
-        }
-        s.early = n - kUndo; s.fresh.insert(s.fresh.begin(), tokens, tokens + s.early); return;
+    const bool there = card_pass_ && s.pictures.empty(); if (!there || n <= kUndo) return pass(s, tokens, n, logits, n_logits, there);
+    const int from = n - n_logits; int a = 0;  // on the card in slices, the last one with all that can be rejected
+    for (int k; a < n; a += k) {
+        if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+        const bool here = reading.here(n - a); k = here ? n - a : (n - a) % kUndo ? (n - a) % kUndo : kUndo; if (on_layer && !here) on_layer(double(a) / n);
+        const double t = now_s(); pass(s, tokens + a, k, logits + size_t(std::max(0, a - from)) * head_.nr, std::clamp(a + k - from, 0, k), !here); reading.add(here, k, now_s() - t);
     }
-    const bool there = n <= kUndo && s.pictures.empty() && card_pass_; if (!there || (s.mem_len + n + 3) / 4 - (int64_t)s.slots.size() > (int64_t)s.free_slots.size()) leave(s);
+    s.early = n - (int)s.fresh.size(); s.fresh.insert(s.fresh.begin(), tokens, tokens + s.early);
+}
+void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there) {
+    if (!there || (s.mem_len + n + 3) / 4 - (int64_t)s.slots.size() > (int64_t)s.free_slots.size()) leave(s);
     const size_t gone = s.evicted.size(); spans_.clear();
     Work work(*this, n); add_blocks(s, n); if (!s.pictures.empty()) { locate(s); if (s.evicted.size() != gone) rebuild_index(s); }  // counts have moved
     const int64_t P = s.mem_len; const int D = c.dim, W = D * c.streams; ngram_start(s, tokens, n);

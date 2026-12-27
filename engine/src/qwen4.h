@@ -2,6 +2,7 @@
 // a hashed n-gram table, and a look-ahead layer that guesses tokens.
 #pragma once
 #include "block_memory.h"
+#include "reading.h"
 
 namespace mk {
 
@@ -58,6 +59,7 @@ public:
     bool guess(State& s, int i, int token, Guess& g) override;
     void stretch(State& s, int64_t len, uint64_t seed) override { if (!s.fresh.empty()) accept(s, (int)s.fresh.size()); leave(s); BlockModel::stretch(s, len, seed); }
     Config c;
+    Reading reading;
 
 private:
     void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
@@ -105,6 +107,7 @@ private:
     void turn(int64_t pos, float* cs, float* sn) const;
 
     // Whole passes on the graphics card: qwen4_card.cpp
+    void pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there);  // there: on the card, at most kUndo tokens
     struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> card_pass_;  // null: there is no card, or too little room on it
     void settle_on_card();
     bool holds(const State& s) const;

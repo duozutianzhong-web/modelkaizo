@@ -47,7 +47,8 @@ public:
     // Room for vectors, on the card and for the way there and back. Offsets are in bytes and multiples of 4.
     void work(size_t bytes);
     void lose() { lost_ = true; }  // it has failed: run() throws from now on
-    int works() const { return works_; }  // goes up when work() makes the room anew: then nothing of what was there is left
+    int works() const { return works_; }  // goes up when nothing of what was in the room is left: work() made it anew, or somebody wrote over it
+    void overwrite() { works_++; }        // for who writes there without a care for what others keep
     // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way.
     class Aside {
     public:
