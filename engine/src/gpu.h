@@ -30,6 +30,7 @@ public:
     const Info& info() const { return info_; }
     uint64_t left() const { return limit_ - used_; }
     uint64_t used() const { return used_; }
+    uint64_t range() const { return range_; }  // bytes of a room that programs can look at
     static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
@@ -45,12 +46,14 @@ public:
     // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way.
     class Aside {
     public:
-        Aside(Gpu& g, size_t bytes, size_t there, size_t back);  // throws as put()
+        Aside(Gpu& g, size_t bytes, size_t there, size_t back, const std::vector<size_t>& more = {});  // more: bytes of places of its own, as room() makes them. Throws as put()
         ~Aside();
         Aside(const Aside&) = delete;
         Aside& operator=(const Aside&) = delete;
+        Block more(int i) const { return {first_ + i, 0}; }
     private:
-        Gpu& g_; struct Kept; std::unique_ptr<Kept> kept_;
+        Gpu& g_; struct Kept; std::unique_ptr<Kept> kept_; int first_ = 0;
+        void end();
     };
     uint8_t* there() { return static_cast<uint8_t*>(up_.host); }           // written here, then sent with up()
     const uint8_t* back() const { return static_cast<const uint8_t*>(down_.host); }  // to be read here after run()
@@ -64,6 +67,7 @@ public:
     void step(int shader, std::initializer_list<uint32_t> constants, int arena, const void* push, size_t bytes, uint32_t x, uint32_t y = 1, uint32_t z = 1);  // x, y, z: work groups
     void up_to(Block b, size_t from, size_t bytes);  // from there() + from into a place of one's own, and from one to back() + to
     void down_from(Block b, size_t to, size_t bytes);
+    void move(Block b, size_t at, size_t bytes, bool out);  // between the room for vectors, from byte `at` on, and a place of one's own; out: into that
     void then();
     void down(size_t at, size_t bytes) { down(at, bytes, at); }
     void down(size_t at, size_t bytes, size_t to);  // to back() + to
