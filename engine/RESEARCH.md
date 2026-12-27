@@ -256,3 +256,24 @@ A group of nine asked again whether 100 tok/s can be had for new text, for Qwen4
 - Why: every part reads a beginning of its own (some 400 tokens, 7 s), and an ordinary answer writes such lists at 16.7 tok/s as its guesses copy from the results; parts written together go without guesses and came to 13.
 - Quality, judged blind on 13 pairs: 6 better, 4 worse, 3 alike, but persons were mixed up more often where one page tells of all. Chapters that do not know of each other were not tried: they would repeat and contradict each other.
 - Not in main. To take it up again: d76b82c (engine) and the parts of the chat behind the option `parts` on claude/team-compute up to 5fd4fe0; it needs beginnings that are read together, and guesses for all of them.
+
+## 8. Where the engine differs from the makers' own (27 December) [M]
+
+Compared line by line with `modeling_qwen4_moe.py` of transformers 5.27.1, and in long runs: `tests/reference/qwen4.py` puts a tiny random model into both. With our rounding of the attention memory put into the reference, too, both choose the same best token at all of 3000 positions, for passes of 7, 100 and 256 tokens. The tokens of 403 texts are those of the makers' tokenizer, and the hash factors and table sizes of the n-grams those that follow from their seed.
+
+What differs on purpose or for lack of memory:
+- **The index of the sparse layers is in 8 bits**, theirs in floats. It counts from 2048 tokens on. The real 2-bit model, 5000 tokens of text and code: 2.07 of 512 blocks are others than with floats, 1.51 with an exact query, 1.25 if the key is rounded only once, too. This changes what comes out no more than a change of the input by a millionth does:
+
+  | against an exact index, 2952 places | KL | another best token | loss |
+  |---|---|---|---|
+  | index as it is | 0.0153 | 5.5% | -0.004 +- 0.004 |
+  | exact query, key rounded once | 0.0159 | 5.4% | 0.000 |
+  | exact index, input times 1.000001 | 0.0191 | 5.8% | +0.001 +- 0.005 |
+
+  So more exact keys would cost memory (370 MB for a million tokens in 16 bits) and bring nothing that can be measured. With the tiny random model it looks worse than it is (KL 0.001, 3% other tokens), as its blocks are all nearly equally good.
+- **The inputs of the packed matrices are rounded to 8 bits**, as in llama.cpp. Real model, the first 1200 tokens of the same text, against the kernels `exact`: KL 0.018, another best token at 5.5% of the places, loss -0.001 +- 0.006. An input times 1.000001 or 0.999999 does as much: KL 0.016 and 0.017, 5.3% and 6.2%.
+- **Keys and values are in 8 bits**, one scale for 256 numbers, theirs in 16. Tiny model: KL 0.0001, another best token at 0.4% of the places.
+- **A full context drops the blocks that were looked at least** and moves the others together; theirs keeps everything. Tiny model, 3000 tokens with room for 2048: KL 0.017.
+- **The chat text** has the effort, the functions and what we tell the model in one system message, theirs has a message of its own for the effort and the functions. When the model searches was measured with ours.
+
+Not compared: pictures, the guesses of the look-ahead layer (the model checks them), the real model against the makers' program.

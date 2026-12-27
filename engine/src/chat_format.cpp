@@ -318,7 +318,8 @@ std::vector<ChatFormat::Call> ChatFormat::calls(const std::string& s) const {
     auto word = [&](size_t p) { return p < s.size() && (std::isalnum((unsigned char)s[p]) || s[p] == '_' || s[p] == '-'); }; auto read = [&](size_t& p) { std::string w; while (word(p)) w += s[p++]; return w; };
     for (size_t p = 0, next; (p = s.find(before, p)) != std::string::npos; p = next) {
         Call c; next = p += before.size(); while (p < s.size() && (s[p] == ' ' || (json && (s[p] == ':' || s[p] == '"')))) p++;
-        c.name = read(p); const size_t end = std::min({s.find(before, p), key.empty() ? s.size() : s.find(close, p), s.size()});
+        c.name = read(p); while (p + 1 < s.size() && s[p] == ':' && std::isalpha((unsigned char)s[p + 1])) c.name = read(++p);  // call:look
+        const size_t end = std::min({s.find(before, p), key.empty() ? s.size() : s.find(close, p), s.size()});
         if (const size_t i = name_b.find("%i"); i != std::string::npos && starts(s, name_b.substr(0, i), p)) { p += i; c.id = read(p); }
         if (!key.empty()) for (size_t a, b, e; (a = s.find(key, p)) < end; p = next = e + (e < end ? value_end.size() : 0)) {
             a += key.size(); b = s.find(key_end, a); if (b >= end) break;

@@ -202,6 +202,7 @@ int main(int argc, char** argv) try {
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;
           const auto x = greedy(*r, 8); std::printf("  after %lld tokens with room for 4096: %s\n", (long long)r->len(), m.tok.decode(x).c_str()); check("keeps going past the context limit", ok);
+          { auto q = m.new_state(); std::vector<float> l(lg.size()); for (int i = 0; i < N; i += 1024) m.forward(*q, &big[i], std::min(1024, N - i), l.data(), 1); m.accept(*q, (int)q->fresh.size()); std::swap(l, lg); check("the same without a file", greedy(*q, 8) == x); std::swap(l, lg); }
           m.save(*r, dir + "/b.state", Vault()); std::copy_n(lg.data(), V, ref.data()); const auto y = greedy(*r, 8); auto q = m.new_state(dir + "/b", Vault()); m.load(*q, dir + "/b.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume after dropping blocks", greedy(*q, 8) == y); q.reset();
           int64_t least = 0; r->before_eviction = [&](int64_t k) { least = std::max(least, k); }; m.forward(*r, big.data(), 300, lg.data(), 1); m.save(*r, dir + "/c.state", Vault()); r.reset();
           q = m.new_state(dir + "/b", Vault()); m.load(*q, dir + "/b.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from before more blocks were dropped", least <= N && greedy(*q, 8) == y); }

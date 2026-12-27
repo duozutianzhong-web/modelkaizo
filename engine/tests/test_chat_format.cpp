@@ -279,6 +279,7 @@ int main(int argc, char** argv) {
     auto said = [&](const char* family, const std::string& s) { std::string r; for (auto& c : of.at(family).calls(s)) { r += c.name + (c.id.empty() ? "" : "#" + c.id) + "("; for (auto& [k, v] : c.args) r += k + "=" + v + ";"; r += ")"; } return r; };
     check("two calls", said("qwen3", "<tool_call>\n{\"name\": \"a\", \"arguments\": {\"x\": [\"1\", \"2\"], \"y\": 3}}\n</tool_call>\n<tool_call>{ \"name\" : \"b\", \"parameters\" : {} }"), "a(x=1\n2;y=3;)b()");
     check("tags", said("qwen4", "<tool_call>\n<function=a>\n<parameter=x>\n1 <b>\n2\n</parameter>\n<parameter=y>3</parameter></function>\n<function=b>\n</function>\n<parameter=x>\n4\n</parameter>"), "a(x=1 <b>\n2;y=3;)b()");
+    check("a name with a prefix", said("qwen4", "<tool_call>\n<function=call:a>\n<parameter=x>\n1:2\n</parameter>\n</function>"), "a(x=1:2;)");
     check("ids", said("mistral 7", "[TOOL_CALLS][{\"name\": \"a\", \"arguments\": {\"id\": \"7\"}, \"id\": \"abcDEF123\"}, {\"name\": \"b\", \"arguments\": {\"x\": \"}\"}}]") + said("kimi k2", "<|tool_call_begin|>functions.a:12<|tool_call_argument_begin|>{}<|tool_call_end|>") + said("mistral small 3.2", "[TOOL_CALLS]a[CALL_ID]abcDEF123[ARGS]{\"x\": \"1\"}"), "a#abcDEF123(id=7;)b(x=};)a#12()a#abcDEF123(x=1;)");
     check("channels", said("gpt-oss", "<|channel|>commentary to=functions.a <|constrain|>json<|message|>{\"x\":\"1\"}"), "a(x=1;)");
     check("half a call", said("qwen3", "<tool_call>\n{\"name\": \"a\", \"arguments\": {\"x\": \"1"), "a()");
