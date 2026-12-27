@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <tuple>
 
@@ -42,6 +43,11 @@ std::string talk_request(const std::string& day, const std::vector<std::string>&
     std::string l; for (auto& x : known) l += "\n- " + x; if (!l.empty()) s += "\nすでにノートにある名前と項目(書かなくてよい。内容が変わったときだけ、同じ名前と項目で新しい内容を書く):" + l;
     return s;
 }
+// "なし。", "（特になし）" or "-": the model fills in the form, and there is nothing to be kept.
+static bool nothing(const std::string& s) {
+    static const std::set<std::string> known{"", "空", "なし", "無し", "特になし", "特に無し", "とくになし", "特にありません", "特にない", "ありません", "ない", "該当なし", "該当なしです", "なしです", "特になしです", "未定", "不明", "none", "nothing", "na", "nothing special", "nothingspecial"};
+    return known.count(letters(s));
+}
 Talk talk_in(const std::string& reply) {
     Talk t; std::stringstream in(reply);
     for (std::string l; std::getline(in, l);) {
@@ -51,13 +57,12 @@ Talk talk_in(const std::string& reply) {
             const std::string key = k; if (!l.starts_with(key)) return false; std::string v = trim(l.substr(key.size())); if (v.starts_with("**")) v.erase(0, 2);
             if (v.starts_with("：")) v.erase(0, 3); else if (v.starts_with(":")) v.erase(0, 1); else return false;
             if (v.starts_with("**")) v.erase(0, 2);
-            value = trim(v); std::string none = value; if (none.starts_with("（") && none.ends_with("）")) none = none.substr(3, none.size() - 6); else if (none.starts_with("(") && none.ends_with(")")) none = none.substr(1, none.size() - 2);
-            if (none == "空" || none == "なし" || none == "特になし" || none == "-") value.clear(); return !value.empty(); };
+            value = trim(v); if (nothing(value)) value.clear(); return !value.empty(); };
         const auto parts = [&] { std::vector<std::string> r(1); for (size_t i = 0; i < value.size(); i++) if (value[i] == '|' || value.compare(i, 3, "｜") == 0) { if (value[i] != '|') i += 2; r.emplace_back(); } else r.back() += value[i]; for (auto& x : r) x = trim(x); return r; };
         if (is("話題")) t.topic = value; else if (is("要点")) { if (t.points.size() < 6) t.points.push_back(value); } else if (is("決定")) { if (t.decided.size() < 6) t.decided.push_back(value); } else if (is("未決")) { if (t.open.size() < 6) t.open.push_back(value); }
         else if (is("予定")) {
             const auto p = parts(); Proposal k; k.note = "today"; int y = 0, m = 0, d = 0, n = 0; if (std::sscanf(p[0].c_str(), "%4d-%2d-%2d%n", &y, &m, &d, &n) == 3 && n == 10 && y > 1900 && m > 0 && m < 13 && d > 0 && d < 32) k.date = p[0].substr(0, 10);
-            for (size_t i = p.size() > 1; i < p.size(); i++) if (!p[i].empty() && p[i] != "-") k.text += (k.text.empty() ? "" : " ") + p[i];
+            for (size_t i = p.size() > 1; i < p.size(); i++) if (!nothing(p[i])) k.text += (k.text.empty() ? "" : " ") + p[i];
             if (!k.text.empty() && t.days.size() < 6) t.days.push_back(k);
         } else if (is("本人")) {
             auto p = parts(); if (p.size() < 3) continue;
@@ -67,7 +72,7 @@ Talk talk_in(const std::string& reply) {
             if (n == "私" || n == "自分" || n == "ユーザー") n = kPerson;
             const std::string low = small(n); if (n.empty() || n.size() > 90 || low == "today" || low == "open" || low == "tomorrow" || low == "yesterday" || n == "今日" || n.find('/') != n.npos || std::strspn(n.c_str(), "0123456789-") == n.size()) continue;
             while (p[1].ends_with(":")) p[1].pop_back();
-            if (p[1].empty() || p[1].size() > 90 || p[2].empty() || p[1].find(": ") != p[1].npos) continue;
+            if (nothing(n) || nothing(p[1]) || p[1].size() > 90 || nothing(p[2]) || p[1].find(": ") != p[1].npos) continue;
             if (t.facts.size() < 8) t.facts.push_back({n, p[1], p[2], ""});
         }
     }
@@ -210,6 +215,7 @@ void write_talk(Json& note, const std::string& title, const std::string& text, N
     const std::string in = folder_of(notes, kTalks); Change c; for (int i = 1;; i++) try { c = vault.create(in + title + (i > 1 ? " " + std::to_string(i) : ""), text); break; } catch (const std::exception& e) { if (i > 30 || !std::strstr(e.what(), "already")) throw; }
     done.a.push_back(vault.apply(c.id, false, chat)); note = Json::object({{"id", c.id}, {"file", c.file}});
     std::string name = c.file.substr(c.file.rfind('/') + 1); name.resize(name.size() - 3);
-    try { const Json d = vault.apply(vault.append("today", kTalks, "- [[" + name + "]]").id, false, chat); note.set("day", d.str("id")); done.a.push_back(d); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); }
+    // Who has no daily notes gets none for this: they lie at the top of the vault.
+    try { if (!vault.keeps_days()) return; const Json d = vault.apply(vault.append("today", kTalks, "- [[" + name + "]]").id, false, chat); note.set("day", d.str("id")); done.a.push_back(d); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); }
 }
 }  // namespace mk
