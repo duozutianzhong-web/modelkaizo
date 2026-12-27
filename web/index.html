@@ -171,7 +171,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <div class="slide"><input id="temp" type="range" min="0" max="2" step="0.1" value="0.7" aria-describedby="tempwhy"><output id="tempis" class="num"></output></div>
       <p id="tempwhy">低いほど手堅く、毎回ほぼ同じ答えになります。高いほど意外な答えが出ます。コードや調べものは0〜0.3、物語やアイデア出しは1前後が向いています。ネットで調べた答えは、数字や名前を写し間違えないように0.2以下で書きます(物語などの創作を除く)。</p>
       <div id="effortwhy"><h3>考える深さ</h3><p>答える前に考える量です。深いほど難しい問題に強くなりますが、書き始めるまでの時間も長くなります。</p></div>
-      <div id="webwhy"><h3>ネット検索</h3><p>新しい事実が必要な質問のときだけ検索します。外に送るのは、モデルが作った検索の言葉と、詳しく読むページのアドレスだけです。送り先は外部の検索サービス(標準はParallel)です。</p></div>
+      <div id="webwhy"><h3>ネット検索</h3><p>新しい事実が必要な質問のときだけ検索します。外に送るのは、モデルが作った検索の言葉と、詳しく読むページのアドレスだけです。送り先は外部の検索サービス(標準はParallel)です。検索サービスに断られている間やつながらないときは、同じ言葉をこのPCから直接Wikipediaへ送ります(WikipediaにこのPCのIPアドレスが伝わります)。</p></div>
       <div id="obsidian"><h3>Obsidian</h3><p id="vaultwhy">返事の下の「Obsidianに保存」で、返事をノートとして残せます。会話全体は、一覧の「…」から保存できます。</p>
         <div class="fields"><label for="vault" id="vaultis">保管庫</label><select id="vault"></select><label for="vaultat" hidden>場所</label><input id="vaultat" hidden spellcheck="false" autocomplete="off"><label for="vaultto">保存先のフォルダ</label><input id="vaultto" maxlength="120" spellcheck="false" autocomplete="off"></div><p id="vaultsay" role="status" hidden></p><p id="readwhy" hidden>入力欄の「Obsidianのノートを使う」を入れると、先にノートを探して答えます。ノートはこのPCの中だけで読みます。予定や知り合いなど、自分のことらしい質問は、ネットでは調べません。調べたいときは、返事の下の「ネットで調べる」を押します。ノートを読んだ会話では、許可するまでネット検索を止めます。</p></div>
       <div id="keys"><h3>会話の鍵</h3><p>会話を開けるのは、この鍵のあるブラウザだけです。なくすと、だれにも開けません。</p>
