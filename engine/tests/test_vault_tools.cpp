@@ -54,6 +54,7 @@ int main() {
             t.begin("c6", "灯台の物語を書いてノートに保存して", talk, Json::array()); check(has(call("create", "灯台", "", "一つめの話"), "Done"), "a story is written down"); say("灯台の物語を書いてノートに保存して");
             t.begin("c6", "続きを書いて足して", talk, Json::array()); call("append", "灯台", "", "その続き"); say("続きを書いて足して"); check(has(get("灯台.md"), "一つめの話") && has(get("灯台.md"), "その続き"), "what goes on is added", get("灯台.md"));
             t.begin("c6", "最初から書き直せ", talk, Json::array()); say("最初から書き直せ"); t.begin("c6", "ノートに追加して", talk, Json::array()); check(has(call("append", "灯台", "", "二つめの話"), "Done") && has(get("灯台.md"), "二つめの話") && !has(get("灯台.md"), "一つめの話") && !has(get("灯台.md"), "その続き"), "the version that was rejected goes", get("灯台.md"));
+            say("ノートに追加して"); t.begin("c6", "もう一度最初から書き直して", talk, Json::array()); say("もう一度最初から書き直して"); t.begin("c6", "ノートに追加して", talk, Json::array()); const std::string was = get("灯台.md"); call("append", "灯台", "無い見出し", ""); check(get("灯台.md") == was, "and stays as long as nothing comes in its place", get("灯台.md"));
         }
         t.begin("c5", "今日のノートに俳句を一つ書いて", before, Json::array()); check(has(call("append", "3", "", "古池や蛙飛びこむ水の音、夏草や兵どもが夢の跡、閑さや岩にしみ入る蝉の声"), "Done"), "a poem needs no source"); t.undo({t.all(1).a[0].str("id")}); yes = false;
         // "値段を520円にして" names no note: the one that was just spoken of is meant, or the only one with such a line; else it is asked which

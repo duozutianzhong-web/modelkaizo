@@ -289,20 +289,23 @@ bool makes_up(std::string s) {
 // A talk about a story stays one until a text of another kind is asked for: "it makes no sense" names no story, but wants it written anew.
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question) {
     static const std::regex other("(メール|報告書|レポート|議事録|履歴書|志望動機|作文|論文|プログラム|スクリプト|コード|関数|記事|翻訳|e-?mail|report|essay|program|script|code|function)(?:(?!。)[^\n]){0,30}(書|作|直|write|fix)|(write|fix)[^\n.]{0,30}\\b(e-?mail|report|essay|program|script|code|function)\\b", std::regex::icase);
-    static const std::regex anew("((書|描)き|作り|やり|練り|考え)直|(直|修正し|変更し|改稿し|改善し)(て|ろ|なさい|てくれ)|直せ|直しろ|書き換え(て|ろ)|(変え|改め)(て|ろ)|最初から(書|頼|お願|やれ)|もう(一度|一回|いちど)(書|作)|rewrite|re-write|start over|write it again|(fix|redo|revise|correct) (it|this|that|the (story|text|scene))", std::regex::icase);
-    static const std::regex blame("支離滅裂|(め|む)ちゃくちゃ|めちゃめちゃ|(滅|目)茶苦茶|意味不明|(^|。|、|！|!|\\s|文章の|話の|文の|全然|全く|まったく|もう)意味が(全然|全く|まったく)?(分|わ)か(らない|らん|りません)|話になら(ない|ん)|(つじつま|辻褄)が合|破綻し|矛盾(し|だらけ|が(多|あ))|(文章|日本語|設定|口調|話し方|性格|展開|流れ|内容|呼び方|一人称|セリフ|台詞|キャラ)(が|は|も)?(全然|全く|まったく|色々|いろいろ|完全に)?(おかし|変だ|変す|違う|違い|ちが|ひど|酷|不自然|崩壊|崩れ)|(さっき|前|元)と(ほとんど|ほぼ|全く|まったく)?(同じ|変わ(ら|って(い)?な))|(何も|全然|全く|ほとんど)(変わ|直)って(い)?な|(makes?|making) no sense|nonsense|incoherent|out of character", std::regex::icase);
+    static const std::regex anew("((書|描)き|作り|やり|練り|考え)直|(直|修正し|変更し|改稿し|改善し)(て|ろ|なさい|てくれ)|直せ|直し(て|ろ)|書き換え(て|ろ)|(変え|改め)(て|ろ)|最初から(書|頼|お願|やれ)|もう(一度|一回|いちど)(書|作)|rewrite|re-write|start over|write it again|(fix|redo|revise|correct) (it|this|that|the (story|text|scene))", std::regex::icase);
+    static const std::regex blame("支離滅裂|(め|む)ちゃくちゃ|めちゃめちゃ|(滅|目)茶苦茶|意味不明|(^|。|、|！|!|\\s|文章の|話の|文の|全然|全く|まったく|もう)意味が(全然|全く|まったく)?(分|わ)か(らない|らん|りません)|話になら(ない|ん)|(つじつま|辻褄)が合|破綻し|矛盾(し|だらけ|が(多|あ))|(文章|日本語|設定|口調|話し方|性格|展開|流れ|内容|呼び方|一人称|セリフ|台詞|キャラ|話|筋|立場|人物)(が|は|も)?(全然|全く|まったく|色々|いろいろ|完全に)?(おかし|変だ|変す|違う|違い|ちが|ひど|酷|不自然|崩壊|崩れ|ばらばら|バラバラ)|筋が(通(ら|って(い)?な)|見えな)|(さっき|前|元)と(ほとんど|ほぼ|全く|まったく)?(同じ|変わ(ら|って(い)?な))|(何も|全然|全く|ほとんど)(変わ|直)って(い)?な|(makes?|making) no sense|nonsense|incoherent|out of character", std::regex::icase);
     static const std::regex kept("ノート|メモ|obsidian|フォルダ|ファイル|vault|\\bnotes?\\b", std::regex::icase), only("^[^\n]{0,60}(？|\\?|ですか|ますか|かな)[。\\s]*$");
+    // "Write a story and put it into a note" is an order for a story, "write what this story is about into a note" is not.
+    static const std::regex tells("(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き|story|novel|poem)(を|も|が読みたい)?(?:(?!。|、)[^\n]){0,12}(書|作|考え|聞かせ|直)|(write|tell|make)[^\n.]{0,40}(story|novel|poem)", std::regex::icase), there("(この|その|今の|いまの|さっきの|上の|先ほどの)(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き)を|(this|that|the) (story|novel|poem)", std::regex::icase);
     const auto any = [](const std::string& s, const std::regex& r) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [&](auto& x) { return std::regex_search(x, r); }); };
     const auto asks = [](const std::string& s) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [](auto& x) { return asks_for_text(x); }); };
+    static const std::regex again("(前|さっき|元|最初|一つ前|ひとつ前|先ほど|没にした)の(版|バージョン)|(版|物語|話|文章|バージョン)(に|へ)戻し|(previous|earlier|old|first|last) (version|one|draft)|go back", std::regex::icase);
     StoryTalk r; bool on = false, wrote = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
-        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = any(q, kept) && !named;
+        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = any(q, kept) && (!named || !any(q, tells) || any(q, there));
         if (on && !named && any(q, other)) on = false;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
         r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
-        r.on = on;
+        r.on = on; r.back = on && !r.anew && any(q, again);
     }
     return r;
 }

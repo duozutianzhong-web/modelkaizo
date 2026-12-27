@@ -116,9 +116,9 @@ void reading(const fs::path& d) {
     { const auto h = one->hint("今度はみょうがのスープを作ろうと思う"); check(h.size() == 1 && h[0].place == "レシピ.md" && one->hint("富士山の高さは？").empty() && one->hint("これはどうかな？").empty(), "one that shares a rare word, and else none"); }
     one->leave_out({"レシピ.md"}); check(one->hint("今度はみょうがのスープを作ろうと思う").empty() && [&] { for (auto& n : one->search("みょうがのスープ", {}).notes) if (n.place == "レシピ.md") return false; return true; }() && one->open("レシピ", "").notes.size() == 1, "a note made of this conversation is only opened by name"); one->leave_out({});
     for (const char* s : {"私は東京の本社の会長室にいる", "私の秘書が入ってくる", "続きを書いて"}) check(Notes::in_story({"社長が主人公の物語を書いて"}, s) && !Notes::in_story({"明日の天気は？"}, s), std::string("in a story: ") + s);
-    {   std::string set = "【設定】\n主人公は海運会社の会長、霧島。\n"; for (int i = 0; i < 60; i++) set += "秘書の三崎は会長の予定と日記を預かる。今日の会議のメモも三崎が持つ。\n";
-        check(Notes::in_story({}, set + "この設定で物語を書いて。物語に関係ないことは一切書くな") && Notes::in_story({}, "次の設定で小説を書いて。\n" + set) && Notes::in_story({}, set + "霧島が港で少年に会う話を書いて"), "a long setting is not the wish, whatever stands in it");
-        for (const char* s : {"続きを書いて", "書き直して", "もっと長く書き直して。霧島は俺と言う", "物語に関係ないことは一切書くな"}) check(Notes::in_story({set + "この設定で物語を書いて"}, s), std::string("and on: ") + s);
+    {   std::string set = "【設定】\n主人公は海運会社の会長、瀬名。\n"; for (int i = 0; i < 60; i++) set += "秘書の三崎は会長の予定と日記を預かる。今日の会議のメモも三崎が持つ。\n";
+        check(Notes::in_story({}, set + "この設定で物語を書いて。話に要らないことは書かないで") && Notes::in_story({}, "次の設定で小説を書いて。\n" + set) && Notes::in_story({}, set + "瀬名が港で少年に会う話を書いて"), "a long setting is not the wish, whatever stands in it");
+        for (const char* s : {"続きを書いて", "書き直して", "もっと長く書き直して。瀬名は俺と言う", "話に要らないことは書かないで"}) check(Notes::in_story({set + "この設定で物語を書いて"}, s), std::string("and on: ") + s);
         check(!Notes::in_story({}, set + "これをノートに保存して") && !Notes::in_story({}, set + "三崎は誰？"), "but not everything behind one is a story"); }
     check(Notes::in_story({}, "魔法使いの役になりきって話して") && !Notes::in_story({"短い小説を書いて"}, "私の歯医者の予約は何時だっけ？") && !Notes::in_story({"短い小説を書いて"}, "ノートに保存して"), "but not a question of one's own");
     for (const char* s : {"本番はいつ？", "名前を教えて", "いくらだったかな", "何時だった？", "見せてください", "What is the rent?"}) check(Notes::only_asks(s), std::string("only asks: ") + s);

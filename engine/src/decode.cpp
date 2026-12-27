@@ -30,24 +30,14 @@ Sampling recommended(const PackDir& d, bool thinking) {
     s.temperature = d.r("sampling.temp", 0.7); s.top_p = d.r("sampling.top_p", 0.95); s.top_k = (int)d.r("sampling.top_k", 20); return s;
 }
 
-static uint64_t run_of(const int* t, int n, int next) { uint64_t h = (uint64_t)n; for (int i = 0; i <= n - 1; i++) h = (h ^ uint32_t(i < n - 1 ? t[i] : next)) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; return h; }
-void Decoder::unlike(const std::vector<std::vector<int>>& old, const std::vector<std::vector<int>>& free) {
-    const auto all = [](const std::vector<std::vector<int>>& l, auto&& f) { for (auto& t : l) for (auto& [n, less] : kLess) for (size_t i = 0; i + n <= t.size(); i++) f(run_of(&t[i], n, t[i + n - 1])); };
-    old_.clear(); all(old, [&](uint64_t h) { old_.insert(h); }); all(free, [&](uint64_t h) { old_.erase(h); });
-}
-
 int Decoder::pick(const float* logits) {
     const int k = choices(sp_); const bool less = sp_.presence > 0 && !greedy(sp_); const auto again = [&](int t) { return less && said_.count(t); };
     // What has been said moves down, and what was behind it up: k that are new have to be among them.
     for (int most = less ? k + 64 : std::max(k, 16);; most *= 4) { m_.best(logits, m_.vocab, most, top_); if (!less || most >= m_.vocab || std::count_if(top_.begin(), top_.end(), [&](auto& x) { return !again(x.second); }) >= k) break; }
     for (size_t i = 0; i < std::min<size_t>(16, top_.size()); i++) m_.notice(top_[i].second);
     if (less) { for (auto& x : top_) if (again(x.second)) x.first -= (float)sp_.presence; std::sort(top_.begin(), top_.end(), better); }
-    if (apart_ && !old_.empty()) {
-        for (auto& x : top_) for (auto& [n, less] : kLess) if ((int)tail_.size() >= n - 1 && old_.count(run_of(tail_.data() + tail_.size() - (n - 1), n, x.second))) x.first -= less;
-        std::sort(top_.begin(), top_.end(), better);
-    }
     if (!never_.empty()) std::erase_if(top_, [&](auto& x) { return std::find(never_.begin(), never_.end(), x.second) != never_.end(); });
-    const int won = k == 1 ? top_[0].second : draw(m_.tok, top_, k, sp_, seed_, drawn_++); if (less) said_.insert(won); if (apart_) { if (tail_.size() > 4 * kRun) tail_.erase(tail_.begin(), tail_.end() - kRun); tail_.push_back(won); } else tail_.clear(); return won;
+    const int won = k == 1 ? top_[0].second : draw(m_.tok, top_, k, sp_, seed_, drawn_++); if (less) said_.insert(won); return won;
 }
 
 Decoder::Decoder(Model& m, const Sampling& s, uint64_t seed) : m_(m), sp_(s), seed_(seed) {}

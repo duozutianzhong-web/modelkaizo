@@ -368,12 +368,14 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     for (const Json& x : changes_.a) if (state(x) == "made" && x.str("call") == same) return {"Done already: this change was made before, in this answer. Do not make it again."};
     const auto planned = [&](const std::string& text) { return action == "create" ? edit_.create(note, text) : action == "append" ? edit_.append(note, place, text) : action == "replace" ? edit_.replace(note, place, text) : action == "property" ? edit_.property(note, bare(place, " :"), text)
         : action == "move" ? edit_.move(note, text) : action == "delete" ? edit_.trash(note) : action == "map" ? plan_map(notes_, edit_, note) : edit_.task(note, place, !has(lower(text), {"open", "undone", "not done", "todo", "未完", "外", "false"})); };
+    struct Back { std::function<void()> f; ~Back() { if (f) try { f(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } } } back;  // if nothing comes in its place it stands there again
     if (action == "append" || action == "create") {  // the version of the story that was rejected goes, the last one first
-        std::string file; try { file = action == "append" ? planned(text).file : edit_.create(note, text).file; } catch (const std::exception&) {}
+        std::string file, was; try { file = action == "append" ? planned(text).file : edit_.create(note, text).file; } catch (const std::exception&) {}
         const std::string asked_for = note.ends_with(".md") ? note : note + ".md"; bool gone = false; for (size_t i = earlier_.a.size(); i-- > 0;) if (Json& c = earlier_.a[i]; state(c) == "made" && std::find(rejected_.begin(), rejected_.end(), c.str("id")) != rejected_.end() && (c.str("file") == file || c.str("file") == asked_for || c.str("file").ends_with("/" + asked_for))) {
-            note = c.str("file"); try { edit_.undo(c.str("id")); c.set("state", "undone"); gone = gone || c.str("action") == "create"; } catch (const std::exception&) { break; }  // the person has written in it since: then it stays
+            note = c.str("file"); try { if (was.empty()) was = edit_.text(note).second; edit_.undo(c.str("id")); c.set("state", "undone"); gone = gone || c.str("action") == "create"; } catch (const std::exception&) { break; }  // the person has written in it since: then it stays
         }
         if (gone) action = "create", place.clear();
+        if (!was.empty()) back.f = [this, note, was, gone] { const std::string now = gone ? "" : edit_.text(note).second; if (was.size() > now.size() && was.starts_with(now)) edit_.apply((gone ? edit_.create(note, was) : edit_.append(note, "", was.substr(now.size()))).id, true, chat_); };
     }
     Change p = planned(text);
     if ((action == "create" || action == "append") && !of_page(p.file)) {  // as Obsidian shows it
@@ -393,7 +395,7 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     }
     if (!his) his = !(action == "replace" && note != "open" && note != "today" && words_.find(title(p.file)) == words_.npos && elsewhere(words_, title(p.file) + "\n" + edit_.text(p.file).second + "\n" + p.after)) && wanted(p.file);
     try { edit_.apply(p.id, his, chat_); } catch (const std::exception& e) { if (std::string(e.what()).starts_with("The user did not ask")) return refused(p.file); throw; }
-    p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); changes_.a.push_back(j);
+    back.f = nullptr; p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); changes_.a.push_back(j);
     tell(Json::object({{"type", "change"}, {"change", j}})); if (action != "map") keep_maps(notes_, edit_, chat_);
     return {"Done: " + (action == "create" ? "the new note " + p.file + " was made" : action == "map" ? "the overview " + p.file + " has links to all notes of " + note + " now and is kept up to date" : action == "move" ? "the note " + p.file + " is now " + p.to : action == "delete" ? "the note " + p.file + " is in the trash" : "the note " + p.file + " was changed (" + action + "): " + (action == "task" ? "the line is still there and reads now " + cut(p.after, 200) : action == "replace" && text.empty() ? "the words were taken out" : "as asked")) +
         ". The user sees the change below the answer and can undo it there. Say in one short sentence what was done; do not repeat the text."};

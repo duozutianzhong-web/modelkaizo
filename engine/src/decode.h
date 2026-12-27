@@ -43,9 +43,6 @@ public:
     void written(const std::vector<int>& t) { said_.insert(t.begin(), t.end()); }  // of this answer, before now
     void presence(double p) { sp_.presence = p; }
     void prose(bool is) { sp_.prose = is; }
-    // What is written now is not to be an earlier text once more: of kRun tokens in a row that stand in `old`, the last is another one, and a shorter run is made less likely. What stands in `free`, too, may be said again.
-    void unlike(const std::vector<std::vector<int>>& old, const std::vector<std::vector<int>>& free);
-    void unlike(bool now) { apart_ = now; }
     void temperature(double t) { sp_.temperature = t; }  // from the next token on, within a step too: guesses made before are checked by it
     Stats stats;
     int most = 14;       // guesses of the look-ahead layer per step; 0 = none
@@ -53,8 +50,7 @@ public:
     bool always = false;  // for tests: use every guess, however unlikely
 
 private:
-    static constexpr int kRun = 16; static constexpr std::pair<int, float> kLess[] = {{8, 1.5f}, {12, 1.5f}, {kRun, 1e9f}};  // what a run of so many takes off
-    std::vector<int> never_; std::unordered_set<int> said_; std::unordered_set<uint64_t> old_; std::vector<int> tail_; bool apart_ = false;
+    std::vector<int> never_; std::unordered_set<int> said_;
     static constexpr int kBins = 12, kEchoBins = 8, kMostEcho = kUndo - 1;
     // How often guesses of class b are right: what was seen, and `expected` with the weight of three guesses.
     double chance(int b, double expected) const { return (right_[b] + 3 * expected) / (seen_[b] + 3); }
