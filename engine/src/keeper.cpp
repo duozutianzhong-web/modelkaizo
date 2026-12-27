@@ -51,7 +51,8 @@ Talk talk_in(const std::string& reply) {
             const std::string key = k; if (!l.starts_with(key)) return false; std::string v = trim(l.substr(key.size())); if (v.starts_with("**")) v.erase(0, 2);
             if (v.starts_with("：")) v.erase(0, 3); else if (v.starts_with(":")) v.erase(0, 1); else return false;
             if (v.starts_with("**")) v.erase(0, 2);
-            value = trim(v); if (value == "空" || value == "なし" || value == "(なし)" || value == "特になし" || value == "-") value.clear(); return !value.empty(); };
+            value = trim(v); std::string none = value; if (none.starts_with("（") && none.ends_with("）")) none = none.substr(3, none.size() - 6); else if (none.starts_with("(") && none.ends_with(")")) none = none.substr(1, none.size() - 2);
+            if (none == "空" || none == "なし" || none == "特になし" || none == "-") value.clear(); return !value.empty(); };
         const auto parts = [&] { std::vector<std::string> r(1); for (size_t i = 0; i < value.size(); i++) if (value[i] == '|' || value.compare(i, 3, "｜") == 0) { if (value[i] != '|') i += 2; r.emplace_back(); } else r.back() += value[i]; for (auto& x : r) x = trim(x); return r; };
         if (is("話題")) t.topic = value; else if (is("要点")) { if (t.points.size() < 6) t.points.push_back(value); } else if (is("決定")) { if (t.decided.size() < 6) t.decided.push_back(value); } else if (is("未決")) { if (t.open.size() < 6) t.open.push_back(value); }
         else if (is("予定")) {
@@ -89,11 +90,13 @@ void Talk::add(const Talk& before) {
 void check(Talk& t, const std::string& conversation, const std::string& said, const std::string& today) {
     const auto bad = [&](const Proposal& k, const std::string& seen) { return !may_be_kept(k, conversation, today) || !VaultTools::made_up(k.text, seen).empty(); };
     // Half of a fact at least has to be the person's own words, two signs at a time.
-    const std::string own = letters(said); const bool other = std::none_of(own.begin(), own.end(), [](char c) { return (unsigned char)c >= 0xE3; });
-    const auto told = [&](const std::string& s) { const std::string x = letters(s); int all = 0, there = 0; const auto len = [&](size_t i) { const unsigned char c = x[i]; return size_t(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4); }; for (size_t i = 0; i < x.size();) { const size_t n = len(i); if (i + n >= x.size()) break; all++; there += own.find(x.substr(i, n + len(i + n))) != own.npos; i += n; } return other || !all || 2 * there >= all; };
-    if (bad({"", "", t.topic, ""}, conversation)) t.topic.clear();
-    for (auto* l : {&t.points, &t.decided, &t.open}) std::erase_if(*l, [&](auto& x) { return bad({"", "", x, ""}, conversation); });
-    std::erase_if(t.days, [&](auto& k) { return bad(k, conversation); }); std::erase_if(t.facts, [&](auto& k) { return bad(k, said) || !told(k.text); });
+    // Where a secret was told, that holds for every line, and what was said along with the secret does not count: the answers describe it.
+    const bool secret = has_secret(said); std::string open; { std::stringstream in(said); for (std::string l; std::getline(in, l);) if (!has_secret(l)) open += l + "\n"; }
+    const std::string own = letters(open); const bool other = std::none_of(own.begin(), own.end(), [](char c) { return (unsigned char)c >= 0xE3; });
+    const auto told = [&](const std::string& s) { const std::string x = letters(s); int all = 0, there = 0; const auto len = [&](size_t i) { const unsigned char c = x[i]; return size_t(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4); }; for (size_t i = 0; i < x.size();) { const size_t n = len(i); if (i + n >= x.size()) break; all++; there += own.find(x.substr(i, n + len(i + n))) != own.npos; i += n; } return other ? !secret : !all || 2 * there >= all; };
+    if (bad({"", "", t.topic, ""}, conversation) || (secret && !told(t.topic))) t.topic.clear();
+    for (auto* l : {&t.points, &t.decided, &t.open}) std::erase_if(*l, [&](auto& x) { return bad({"", "", x, ""}, conversation) || (secret && !told(x)); });
+    std::erase_if(t.days, [&](auto& k) { return bad(k, conversation) || (secret && !told(k.text)); }); std::erase_if(t.facts, [&](auto& k) { return bad(k, said) || !told(k.text); });
 }
 bool not_to_be_kept(const std::string& message) {
     const std::string s = small(message.substr(0, 3000)); static const std::regex about("ノート|メモ|会話|記録|記憶|obsidian|\\bnotes?\\b|\\bvault\\b|memory"), no("(残さ|書か|書き込ま|入れ|保存し|記録し|記憶し|覚え|メモし)な(いで|くていい|くてもいい|いように|いこと)|(do not|don't|never) (keep|save|write|store|remember|note)");
