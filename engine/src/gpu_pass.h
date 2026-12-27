@@ -29,7 +29,6 @@ public:
     GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, GpuExperts& experts);
     // Of the card's memory, as if it was empty but for the matrices that are there already; the way there and back takes as much of the PC's as the room for vectors, twice.
     static uint64_t bytes(const Config& c, const WeightStore& ws, const Size& s);
-    void use(GpuExperts& e) { experts_ = &e; }  // others from now on, which find room in the same words
     struct Tokens {
         int64_t P, mem; int n, logits;           // tokens before these, all and in the attention memory; how many; of how many of the last ones the logits are wanted
         const float *embed, *ngram;              // [n][dim], [n][ple_dim]
@@ -71,7 +70,7 @@ private:
     void attend(const Layer& L, int n, uint32_t y, bool asks);  // a layer of attention up to its choice of blocks: all that needs only the new tokens. asks: not just remembers them
     void add(int l, int64_t P, int n, uint32_t y, int done, const Read& block);
     int finish(int n);
-    Gpu& g_; const Config c_; const Size size_; GpuExperts* experts_; GpuRun run_;
+    Gpu& g_; const Config c_; const Size size_; GpuExperts& experts_; GpuRun run_;
     LinearLayers linear_; GpuMix mix_; GpuAttention attention_; GpuNgram ngram_; FloatSteps float_; std::unique_ptr<GpuAhead> ahead_;
     std::vector<Layer> layers_; LinearLayers::Mix last_, guess_; Matrix head_;
     LinearLayers::State state_; Gpu::Block history_;  // of the conversation at hand
