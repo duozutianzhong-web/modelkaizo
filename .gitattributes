@@ -1,2 +1,3 @@
 start.bat -text
 *.sh text eol=lf
+engine/tests/start/*.bat -text
