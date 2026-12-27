@@ -95,6 +95,8 @@ bool of_notes(ChatEngine& chat, const Request& r, const std::function<void(const
         Json j = n.settings(), l = Json::array(); for (auto& v : Notes::vaults()) l.a.push_back(Json::object({{"name", v.name}, {"path", v.path}})); j.set("vaults", l); say(j);
     } else if (r.path == "/api/notes" && post) { n.choose(q.str("path"), q.str("folder")); say(n.settings()); }
     else if (r.path == "/api/notes/save" && post) say(n.save(q.str("title"), q.str("text")));
+    else if (r.path == "/api/notes/changes" && r.method == "GET") say(chat.vault->all(31));
+    else if (r.path == "/api/notes/undo" && post) { std::vector<std::string> ids; if (const Json* l = q.find("ids")) for (const Json& x : l->a) ids.push_back(x.s); say(chat.vault->undo(ids)); }
     else return false;
     return true;
 }
@@ -157,7 +159,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (get && r.path.rfind("/api/chats/", 0) == 0) {
             std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(who, id)); }
             if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(w, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
-            const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); return say(c);  // in this order: what is not live any more is complete
+            const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); if (at_home) chat.vault->show(c); return say(c);  // in this order: what is not live any more is complete
         }
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
         if (r.path == "/api/place") {  // where the files are is only told on this PC

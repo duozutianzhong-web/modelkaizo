@@ -91,10 +91,12 @@ async function write(j) {
     if (/失敗/.test(text)) e({ type: 'search_failed', message: '検索サービスにつながりませんでした(curl 6)' }); else { e({ type: 'sources', sources: src.slice(0, 2) }); await sleep(500); e({ type: 'search', goal: '政策金利', page: src[2].url }); a.searches.push(`政策金利 (${src[2].url})`); await sleep(500); e({ type: 'sources', sources: src.slice(2) }); a.sources = src; } await sleep(900);
   }
   if (m.options.notes && /ノート/.test(text)) { e({ type: 'search', notes: true, goal: '歯医者の予約の日', queries: ['歯医者 予約'] }); await sleep(900); a.searches = ['ノート: 歯医者の予約の日 (歯医者 予約)']; a.sources = noted; e({ type: 'sources', sources: noted }); if (!c.notes) { c.notes = 'read'; e({ type: 'guard' }); } await sleep(500); }
+  if (m.options.notes && /足して/.test(text)) { a.changes = [change('c1', 'append', '買い物.md', '- 卵', '- 卵\n- 牛乳 <img src=x onerror="window.bad=1">'), { action: 'delete', file: '旅行.md', state: 'refused' }]; a.changes.slice(0, 1).forEach(x => e({ type: 'change', change: x })); edits.unshift(a.changes[0]); c.kept = [change('c2', 'task', '仕事/予定.md', '- [ ] 電話', '- [x] 電話')]; edits.unshift(c.kept[0]); await sleep(300); }
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
   if (!stop) await say('text', text.includes('ノート') ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5] [詳しく](https://evil.example/?q=歯医者) ![図](https://evil.example/?q=歯医者)' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
+const edits = [], change = (id, action, file, before, after) => ({ id, action, file, to: '', before, after, state: 'made', url: 'obsidian://open?path=' + encodeURIComponent('/home/me/私のノート/' + file) });  // the changes of notes, the newest first
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
 let rules = '', freed = false, down = false, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
@@ -129,7 +131,8 @@ http.createServer(async (q, r) => {
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
   if (u == '/api/update') { if (m.install) install(); if (m.check === false) update = { step: 'none', check: false }; if ('auto' in m) { update.auto = m.auto; if (m.auto) install(); } if (m.check) update = { step: 'none', check: true }; return j({}); }
   if (u.startsWith('/api/notes')) {  // of this PC only: Obsidian
-    if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/save') { if (m.title.includes('満杯')) return no(400, 'SSDに空きがありません'); const file = `${notes.folder}/${m.title}${notes.saved.length ? ' ' + (notes.saved.length + 1) : ''}`; notes.saved.push(m); return j({ file: file + '.md', url: `obsidian://open?vault=${encodeURIComponent(vault())}&file=${encodeURIComponent(file)}` }); }
+    if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/changes') return j(edits.filter(x => x.state == 'made')); if (u == '/api/notes/undo') return j(m.ids.map(id => { const x = edits.find(x => x.id == id); if (id == 'c2') return { id, state: 'made', error: 'changed since' }; x.state = 'undone'; return { id, state: 'undone' }; }));
+    if (u == '/api/notes/save') { if (m.title.includes('満杯')) return no(400, 'SSDに空きがありません'); const file = `${notes.folder}/${m.title}${notes.saved.length ? ' ' + (notes.saved.length + 1) : ''}`; notes.saved.push(m); return j({ file: file + '.md', url: `obsidian://open?vault=${encodeURIComponent(vault())}&file=${encodeURIComponent(file)}` }); }
     if (m) { if (m.path.includes('ない')) return no(400, 'このフォルダが見つかりません: ' + m.path); Object.assign(notes, { path: m.path, folder: m.folder }); } return j({ vault: vault(), path: notes.path, folder: notes.folder, ...(m ? {} : { vaults, saved: notes.saved }) });
   }
   if (u == '/api/answer-now') return j({});

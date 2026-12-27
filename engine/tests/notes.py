@@ -143,6 +143,22 @@ def leaks(program, d):
         kept = [(x, open(os.path.join(s.chats, x), 'rb').read()) for x in files(s.chats)]; clear = [x for x, y in kept if any(z.encode() in y for z in ('秘密の箱', '鯨の', 'イカ。', '%E9%AF%A8', '青い鳥'))]; check(len(kept) > 9 and not clear, 'and no file with the conversations has a word of them in clear', [clear, len(kept)])
     out = '\n'.join(heard); check(heard and not re.search('obsidian|保管庫|秘密|鯨|イカ|緑の扉|歯医者', out), 'the web has heard nothing of the notes', out); web.shutdown()
 
+# Changing notes: what the model may do unasked, the way back, and that nobody comes to it from elsewhere.
+def changing(program, d):
+    chat = lambda s, a: s.get('/api/chats/' + a.id)
+    vault = os.path.join(d, 'vault'); put(vault, '買い物.md', text='- 卵\n'); put(vault, '旅行.md', text='京都\n'); text = lambda n: open(os.path.join(vault, n), encoding='utf-8').read() if os.path.exists(os.path.join(vault, n)) else None
+    call = lambda action, note, more: '\n<function=change_note>\n<parameter=action>\n' + action + '\n</parameter>\n<parameter=note>\n' + note + '\n</parameter>\n<parameter=place>\n\n</parameter>\n<parameter=text>\n' + more + '\n</parameter>\n</function>\n'
+    def of(name, c): return make(program, d, name, 'qwen4exp', json.dumps({'</think>': '<tool_call>', '<tool_call>': c, c: '</tool_call>', '</tool_call>': '<|im_end|>', '<think>': '</think>'}))
+    for name, c, file, before, after in (('adds', call('append', '買い物', '- 牛乳'), '買い物.md', '- 卵\n', '- 卵\n- 牛乳\n'), ('takes', call('delete', '旅行', ''), '旅行.md', '京都\n', '京都\n')):
+        with Server(program, of(name, c), os.path.join(d, name)) as s:
+            own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); a = s.say(text='こんにちは', notes=True); c = chat(s, a); check(text(file) == after, name + ': what was not asked for may only add', [text(file), c['messages'][-1]])
+            l = s.get('/api/notes/changes'); check(len(l) == (name == 'adds') and len(a.all('change')) == len(l) and c.get('notes'), name + ': the page and the list know of it', [l, a.events])
+            check([x['state'] for x in c['messages'][-1]['changes']] == ['made' if l else 'refused'], name + ': and the conversation', c['messages'][-1])
+            for x in l: code, r = s.ask('POST', '/api/notes/undo', {'ids': [x['id']]}); check(code == 200 and json.loads(r)[0]['state'] == 'undone' and text(file) == before and chat(s, a)['messages'][-1]['changes'][0]['state'] == 'undone' and not s.get('/api/notes/changes'), 'undone', r)
+            code, r = s.ask('POST', '/api/notes/undo', {'ids': ['../own']}); check(code == 200 and json.loads(r)[0].get('error'), 'no such change', r)
+            b = s.say(text='こんにちは', notes=False); check(not b.all('change') and text(file) == before, 'nothing with the switch off', b.events)
+            if shutil.which('node'): r = sealed(s, ('GET', '/api/notes/changes', None), ('POST', '/api/notes/undo', {'ids': []})); check([x for x, _ in r] == [403] * 2, 'not through the relay', r)
+
 class Cloud:  # a folder as OneDrive makes it, by the same part of Windows: `names` are only in the cloud. asked: how often one was to be downloaded
     def __init__(s, folder, names):
         import ctypes as c; s.c, s.api, s.folder, s.asked = c, c.WinDLL('cldapi'), folder, 0; P, D, W, H, Q = c.c_void_p, c.c_uint32, c.c_wchar_p, c.c_uint16, c.c_int64
@@ -196,5 +212,6 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         packs = {k: make(program, d, k, 'qwen4exp', v) for k, v in (('good', script('合図の鳥', '合図 鳥')), ('nosy', NOSY), ('many', MANY), ('pieces', script('担当の人口', '7788 担当 5544')))}
         check.attempt('saving, to its end', lambda: saving(program, packs['good'], os.path.join(d, 'saving'))); check.attempt('reading, to its end', lambda: reading(program, packs, os.path.join(d, 'reading'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
+        check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
         if sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
     print(f'{check.bad} failed' if check.bad else 'all passed'); sys.exit(bool(check.bad))

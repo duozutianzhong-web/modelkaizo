@@ -27,6 +27,7 @@
 #include "places.h"
 #include "search_need.h"
 #include "turn_log.h"
+#include "vault_tools.h"
 #include "web_search.h"
 #include "vision.h"
 
@@ -86,9 +87,10 @@ public:
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     const Activity& activity() const { return doing_; }
     double clean_every = places::day();
-    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); }
+    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); vault = std::make_unique<VaultTools>(*notes, home(Owner(own)), own); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
-    // A conversation in which notes were read has {notes: "read"}. From then on the words for the web are written where nothing of them is known,
+    std::unique_ptr<VaultTools> vault;  // and what changes them
+    // A conversation in which notes were read has {notes: "read"}; one in which they were only changed, "changed". From then on the words for the web are written where nothing of them is known,
     // see words_without_notes(). And notes stay on this PC: private_to_pc() tells whether a conversation has them, or may get them from the
     // answer that is being written.
     bool private_to_pc(const Secret& who, const std::string& id) const;
@@ -158,6 +160,8 @@ private:
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
     void words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches);  // msgs: with the question; searches: of this answer
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
+    std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
+    bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
@@ -209,7 +213,7 @@ private:
     int able_ = 0;              // where: WEB, NOTES
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none
     WebSearch web_;
-    std::unique_ptr<SearchNeed> need_, own_;
+    std::unique_ptr<SearchNeed> need_, own_, order_;
     double reading_ = 60;       // tokens read per second
     double seeing_ = 0;         // seconds that the pictures took in the latest run()
     int64_t seen_ = 0;          // how many there were
