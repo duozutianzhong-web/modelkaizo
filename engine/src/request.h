@@ -26,8 +26,12 @@ std::string address(const std::string& question);
 
 // The persons, works or things a question lists: A、B、CとD, "A, B and C", or one in a line. None if there are not two of them, or if it is
 // not clear that each is meant for itself. These are the user's words: they must not leave this computer.
-struct Listed { std::vector<std::string> names, works; };  // works: titles in the question, which may hold a name themselves, as 葬送のフリーレン does
+struct Listed { std::vector<std::string> names, works, fuller; };  // works: titles in the question, which may hold a name themselves, as 葬送のフリーレン does; fuller: another form of each name, or none: 平沢唯 of 唯
 Listed listed(const std::string& question);
+// The same from what the model wrote: `about`, the names it gave, and the lines it searches with, each found again in the texts of the conversation, the question first.
+// サザンオールスターズ is サザン there. Fewer than two: what listed() finds.
+Listed asked_about(const std::vector<std::string>& texts, const std::vector<std::string>& about, const std::vector<std::string>& lines);
+bool may_list(const std::string& question);  // whether it could be about several, so that it is worth asking the model for their names
 
 // The lines a model has written to search for them, given to the one each is about. Who has none gets the goal without the others. All of it
 // is made of what the model wrote: a name it did not write is not put in.
@@ -35,7 +39,7 @@ struct Shares { std::vector<std::vector<std::string>> of; std::vector<bool> made
 Shares share_out(const Listed& who, const std::string& goal, const std::vector<std::string>& lines);
 
 // The lines of one page, each given to the one it is about: whoever it names, or the last one named before it. nobody: what has no clear owner.
-// works: titles that may hold a name. found_for: whose search brought the page, asked only if the page names none of them.
+// works: titles that may hold a name. names: other forms of one stand behind a line break. found_for: whose search brought the page, asked only if the page names none of them.
 struct Owned { std::vector<std::vector<std::string>> of; std::vector<std::string> nobody; bool other = false; };  // of: for each name; other: a page about somebody not asked for
 bool names_one(const std::string& text, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t which);  // the title of a work does not count
 Owned owned(const std::string& title, const std::vector<std::string>& excerpts, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t found_for);

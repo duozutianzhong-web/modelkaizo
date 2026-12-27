@@ -32,6 +32,25 @@ int main() {
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
 
+    // Whom the model says a question is about, in the words of the conversation.
+    struct Asked { std::vector<std::string> texts, about, lines; const char* is; };
+    for (const Asked& x : std::vector<Asked>{
+        {{"スピッツ・ミスチル・サザンの結成年を調べて"}, {"スピッツ", "ミスチル", "サザンオールスターズ"}, {}, "スピッツ|ミスチル|サザン"},
+        {{"ニュートンとライプニッツ、微積分はどちらが先？"}, {"アイザック・ニュートン", "ゴットフリート・ライプニッツ", "微積分の発見の時期"}, {}, "ニュートン|ライプニッツ"},
+        {{"Compare the Sony WH-1000XM6 and the Bose QuietComfort Ultra: weight"}, {"Sony WH-1000XM6", "Bose QuietComfort Ultra Headphones"}, {}, "Sony WH-1000XM6|Bose QuietComfort Ultra"},
+        {{"トヨタのプリウス vs ホンダのインサイト 燃費"}, {"トヨタ プリウス", "ホンダ インサイト"}, {}, "プリウス|インサイト"},
+        {{"この3人の代表作を調べて", "はい。", "好きな作家は芥川龍之介、太宰治です。"}, {"芥川龍之介", "太宰治", "川端康成"}, {}, "芥川龍之介|太宰治"},
+        {{"夏目漱石の「こころ」と「三四郎」のあらすじ"}, {"夏目漱石"}, {"夏目漱石 こころ あらすじ", "夏目漱石 三四郎 あらすじ"}, "こころ|三四郎"},
+        {{"「けいおん！」の唯と澪と律って、何の楽器？"}, {"琴吹紬"}, {"けいおん！ 唯 澪 律 楽器"}, "唯|澪|律"},
+        {{"西郷、大久保の関係を調べて"}, {"西郷隆盛", "大久保利通"}, {}, "西郷|大久保"}, {{"けいおんの唯と澪って何の楽器？"}, {"平沢唯", "秋山澪"}, {}, "唯|澪"},
+        {{"大谷翔平の今年の成績と年俸を調べて"}, {"大谷翔平"}, {"大谷翔平 成績", "大谷翔平 年俸"}, ""},
+        {{"大谷翔平の成績と年俸を調べて"}, {"-"}, {"大谷翔平 2026"}, ""},
+        {{"アオイ、ハルトの性格を調べて"}, {}, {}, "アオイ|ハルト"},
+        {{"進撃の巨人のエレン ミカサ アルミン 身長"}, {"進撃の巨人", "エレン・イェーガー", "ミカサ・アッカーマン", "アルミン・アルレルト"}, {}, "エレン|ミカサ|アルミン"},
+        {{"おでんの大根とこんにゃくの下ごしらえ"}, {"大根", "こんにゃく", "おでん", "下処理", "下ごしらえ"}, {}, "大根|こんにゃく"},
+        {{"アオイ、ハルト、ミナトの性格を調べて"}, {"星の船のアオイ", "ハルト", "ミナトの性格"}, {}, "アオイ|ハルト|ミナト"}, {{"エレン ミカサ アルミン 身長"}, {"エレン・イェーガー", "ミカサ・アッカーマン"}, {}, "エレン|ミカサ"},
+    }) check(join(asked_about(x.texts, x.about, x.lines).names), x.is, "asked about: " + x.texts[0]);
+    { Listed w = asked_about({"スピッツ・サザンの結成年"}, {"スピッツ", "サザンオールスターズ"}, {}); const Shares s = share_out(w, "結成年", {"スピッツ 結成 年", "サザンオールスターズ 結成 年"}); check(join(s.of[1]) + "/" + join(s.rest), "サザンオールスターズ 結成 年/", "a line with the fuller name is his"); }
     // Whom each line of a page is about.
     struct Page { const char *what, *title, *text; std::vector<std::string> names, works; size_t found_for; const char* is; };
     for (const Page& p : std::vector<Page>{
@@ -48,6 +67,10 @@ int main() {
         {"who is only spoken of", "ハルト（星の船）", "アオイの弟子であり、慎重。\nアオイの性格は短気。", {"アオイ", "ハルト"}, {"星の船"}, 0, "アオイの性格は短気。; アオイの弟子であり、慎重。; "},
         {"nor after a gap", "星の船 登場人物", "ハルトは短気。\n...\n口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。", {"アオイ", "ハルト"}, {}, 0, "; ハルトは短気。/...; 口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。"},
         {"two in a title: the first", "アオイとは？ ハルトの姉、星の船の船長", "20歳で慎重。", {"アオイ", "ハルト"}, {}, 1, "20歳で慎重。; ; "},
+        {"the fuller name", "軽音部", "平沢唯はギター。\n秋山澪はベース。\n唯一の後輩は中野梓。", {"唯\n平沢唯", "澪\n秋山澪"}, {}, 0, "平沢唯はギター。; 秋山澪はベース。; 唯一の後輩は中野梓。"},
+        {"a page of one that speaks of another", "ハルト（星の船）", "短気である。\n怒ると怖いのはアオイで、声が低い。\nアオイを姉と慕う。\n歌ならアオイ、絵ならミナトが上手。", {"アオイ", "ハルト", "ミナト"}, {"星の船"}, 1, "怒ると怖いのはアオイで、声が低い。; 短気である。/アオイを姉と慕う。; ; 歌ならアオイ、絵ならミナトが上手。"},
+        {"a line that turns to another", "星の船 登場人物", "アオイは慎重。\n性格は穏やか。\n副長は怒りっぽい。\n18歳である。", {"アオイ", "ハルト"}, {}, 0, "アオイは慎重。/性格は穏やか。; ; 副長は怒りっぽい。/18歳である。"},
+        {"and in English", "Painters", "Ilsa Marrow trained as a glazier.\nShe was born in Lorn.\nThe old teacher was a drinker.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier./She was born in Lorn.; ; The old teacher was a drinker."},
         {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
     }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
 
