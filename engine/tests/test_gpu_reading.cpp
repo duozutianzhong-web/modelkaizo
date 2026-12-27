@@ -1,6 +1,6 @@
 // Conversations that are computed now on the graphics card and now by the processor with only the matrices there, against the same without a
 // card: every logit bit for bit. In random order: passes on the card, long texts and pictures read here, tokens taken back, another
-// conversation, a new one, and saved ones that go on with the other program. test_gpu_reading MODEL [SEED [STEPS]], with MK_ISA=card; without a
+// conversation, a new one, and saved ones that go on with the other program. test_gpu_reading MODEL [SEED [STEPS [MB]]], with MK_ISA=card; MB: of the card. Without a
 // model or a driver there is nothing to test (77).
 #include <cstdio>
 #include <cstring>
@@ -14,7 +14,7 @@ namespace fs = std::filesystem;
 int main(int argc, char** argv) {
     std::string why; if (argc < 2 || !Gpu::open(0, 0, why)) return 77;
     const fs::path dir = fs::temp_directory_path() / ("mk_gpu_reading_" + std::to_string(std::random_device{}())); fs::create_directories(dir); struct Away { fs::path p; ~Away() { std::error_code e; fs::remove_all(p, e); } } away{dir};
-    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 4096; o.threads = 2; auto pc = open_model(o); o.card = 0; auto both = open_model(o);
+    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 4096; o.threads = 2; auto pc = open_model(o); o.card = 0; if (argc > 4) o.card_memory = uint64_t(std::atoi(argv[4])) * 1000000; auto both = open_model(o);
     auto* q = dynamic_cast<Qwen4*>(both.get()); if (!q || !q->card_layers()) { std::printf("no whole layers on the card\n"); return 1; }
     const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {};
     struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet
