@@ -49,6 +49,8 @@ public:
     Change property(const std::string& note, const std::string& name, const std::string& value);  // in front of the text (YAML). "" takes it out; "a, b" or "[a, b]" where a list belongs. Written as the type wants it that Obsidian has for this name; one that does not fit is refused
     Change move(const std::string& note, const std::string& to);  // a new title; a path; a folder, with / at its end or if there is one of that name. Links in all notes follow
     Change trash(const std::string& note);
+    std::string subject(const std::string& name);    // the path of the one note with this title, or else with this other name; "" if there is none, or several
+    std::string link_to(const std::string& path);    // the shortest link that leads only there: [[title]], or [[folder/title]]. The note need not be there yet
     // For append and replace `note` can also be a link to a place in it: note#Heading, note#Heading#One below it, or note#^id. append puts the text
     // at its end (also with ^id as the heading), replace looks only there.
     // The link to a line, counted from 1: [[note#Heading]], or [[note#^id]] with what the line ends with. If there is no such ^id yet, the change

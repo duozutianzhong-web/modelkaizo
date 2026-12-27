@@ -449,19 +449,21 @@ Which which(const Tree& t, const std::string& asked, bool may_miss = false) {
     if (!day) {
         if (const Seen* f = t.find(s)) return {f->path, f};
         if (const Seen* f = t.find(s + ".md")) return {f->path, f};
+        const auto called = [&]() -> const Seen* {  // no title is the same: what a note is also called
+            Strings same, close; const std::string name = composed(s), f = folded(name); for (auto& x : t.files) if (x.note) { const Strings l2 = aliases_of(t, x); if (std::find(l2.begin(), l2.end(), name) != l2.end()) same.push_back(x.path); else if (std::any_of(l2.begin(), l2.end(), [&](auto& y) { return folded(y) == f; })) close.push_back(x.path); }
+            if (same.empty()) same = close;
+            if (same.size() > 1) say("Several notes are also called \"" + s + "\": " + listed(same) + ". Give the path of the right one.");
+            return same.empty() ? nullptr : t.find(same[0]);
+        };
         const std::string want = bare(s); if (want.find('/') == want.npos) for (int round = 0; round < 3; round++) {
+            if (round == 2 && (s.size() >= 25 || !Notes::day_of(s))) if (const Seen* f = called()) return {f->path, f};
             Strings l2; const Seen* one = nullptr; const std::string f = folded(composed(want)); if (round == 2 && f.size() < 4) break;
             for (auto& x : t.files) if (x.note) { const std::string n = composed(stem(x.path)); if (round == 0 ? n == composed(want) : round == 1 ? folded(n) == f : folded(n).find(f) != std::string::npos) { l2.push_back(x.path); one = &x; } }
             if (l2.size() == 1) return {one->path, one};
             if (l2.size() > 1 && !(round == 2 && Notes::day_of(s))) say("Several notes fit \"" + s + "\": " + listed(l2) + ". Give the path of the right one.");
         }
         if (s.size() < 25 && Notes::day_of(s)) day = Notes::day_of(s);
-        if (!day) {  // no title: what a note is also called
-            Strings same, close; const std::string name = composed(s), f = folded(name); for (auto& x : t.files) if (x.note) { const Strings l2 = aliases_of(t, x); if (std::find(l2.begin(), l2.end(), name) != l2.end()) same.push_back(x.path); else if (std::any_of(l2.begin(), l2.end(), [&](auto& y) { return folded(y) == f; })) close.push_back(x.path); }
-            if (same.empty()) same = close;
-            if (same.size() == 1) return {same[0], t.find(same[0])};
-            if (same.size() > 1) say("Several notes are also called \"" + s + "\": " + listed(same) + ". Give the path of the right one.");
-        }
+        else if (want.find('/') != want.npos) if (const Seen* f = called()) return {f->path, f};
     }
     if (day) { const Daily d = daily_of(t, day); const Seen* f = t.find(d.path); if (!f && !may_miss) say("The daily note " + d.path + " does not exist yet. Use append to begin it."); return {d.path, f, day, d.in}; }
     Strings names; for (auto& f : t.files) if (f.note) names.push_back(bare(f.path)); const Strings alike_ones = nearest(names, s, 3, 0.25); say("There is no note \"" + s + "\"." + (alike_ones.empty() ? " Search for it, or make it with create." : " The nearest are: " + listed(alike_ones) + ". Use one of these, or make it with create."));
@@ -873,6 +875,16 @@ Change Vault_edit::move(const std::string& note, const std::string& typed) {
         c.also.push_back(f.path); show(f.path, x.was, x.now); l.push_back(std::move(x));
     }
     return keep(t.vault, c, l);
+}
+std::string Vault_edit::subject(const std::string& name) {
+    const Tree t(notes_); const std::string f = folded(composed(trimmed(clean(name)))); Strings l; if (f.empty()) return "";
+    for (auto& x : t.files) if (x.note && folded(composed(stem(x.path))) == f) l.push_back(x.path);
+    if (l.empty()) for (auto& x : t.files) if (x.note) { const Strings also = aliases_of(t, x); if (std::any_of(also.begin(), also.end(), [&](auto& y) { return folded(composed(y)) == f; })) l.push_back(x.path); }
+    return l.size() == 1 ? l[0] : "";
+}
+std::string Vault_edit::link_to(const std::string& path) {
+    const Tree t(notes_); const std::string p = bare(path), name = stem(path), f = folded(composed(name));
+    return "[[" + (std::none_of(t.files.begin(), t.files.end(), [&](auto& x) { return x.note && bare(x.path) != p && folded(composed(stem(x.path))) == f; }) ? name : p) + "]]";
 }
 std::pair<std::string, Change> Vault_edit::link_to(const std::string& note, int line) {
     const Tree t(notes_); const Which w = which(t, spot_of(t, note).note); Step s; s.path = w.path; s.was = t.read(*w.seen); const Lines l = lines_of(s.was); const auto all = blocks_of(s.was, l); const std::string where = "Line " + std::to_string(line) + " of " + w.path;
