@@ -447,7 +447,7 @@ async function keepAll(c){const d=await whole(c),t=d?.title||"無題";if(d)await
 // Models differ in whether they can think first, and in how finely that can be set.
 function thinking(k){const e=$("effort"),v=e.value;e.hidden=$("effortwhy").hidden=k=="none";if(k=="switch"){e.replaceChildren(new Option("考えない","off"),new Option("考えてから答える","high"));e.value=v=="off"?"off":"high"}}
 const gb=b=>(b/1e9).toFixed(1)+"GB",man=n=>n>=1e4?(n/1e4).toFixed(n%1e4?1:0)+"万":count(n),info={};
-function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;$("limits").hidden=!info.limits;canRead();guarded(guard);
+function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s.thinking)thinking(s.thinking);if(s.search!=null)$("webon").hidden=$("webwhy").hidden=!s.search;$("limits").hidden=!info.limits;canRead();
  const m=$("machine"),t=el("div","top"),a=el("a","btn","負荷"),d=el("dl"),row=(k,v)=>d.append(el("dt","",k),el("dd","num",v));a.href="/monitor";a.target="monitor";a.title="CPU・メモリ・SSDの使われ方を見る";t.append(el("b","",info.model||""),a);
  if(info.ram)row("メモリ",gb(info.ram));if(info.speed)row("速さ",`毎秒${info.speed.toFixed(1)}トークン`);
  if(info.used!=null){row("会話",`${man(info.used)} / ${man(capacity)}トークン`);const g=el("span","gauge"),i=el("i");g.setAttribute("aria-hidden","true");i.style.width=Math.min(100,100*info.used/capacity)+"%";g.append(i);d.append(g);if(info.total>info.used)row("これまでの合計",`${man(info.total)}トークン`)}
