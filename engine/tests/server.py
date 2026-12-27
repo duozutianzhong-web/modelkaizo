@@ -355,9 +355,9 @@ def scene(pack, d):  # also with a whole sentence, but not where it was to be sa
 def turns(pack, d):  # an answer that only repeats itself
     with Server(program, pack, d) as s:
         a = s.say(text='x', effort='off', max_tokens=1000); m = s.get('/api/chats/' + a.id)['messages'][-1]; cut = a.all('cut'); check(a.done['tokens'] < 200 and a.done['repeats'] and a.done['stopped'] and not a.done['more'], 'an answer that repeats itself is ended', a.done)
-        check(m['text'] == 'Es war einmal ' and m['repeats'] and len(cut) == 1 and a.text == m['text'] + cut[0]['text'] and set(cut[0]['text']) == set('!='), 'what it repeated is neither kept nor shown', [m, cut])
+        check(m['text'] == 'Es war einmal !=' and m['repeats'] and len(cut) == 1 and a.text == m['text'] + cut[0]['text'] and set(cut[0]['text']) == set('!='), 'what it repeated is kept and shown once', [m, cut])
         b = s.say(a.id, 'y', effort='off', max_tokens=5); check(b.done['read_tokens'] < 200 and b.text.startswith('Es war einmal !=') and not b.done['repeats'], 'nor before the model at the next question', b.done)
-        idle(s); s.end(); s.start(); check([x.get('text') for x in s.get('/api/chats/' + a.id)['messages']] == ['x', 'Es war einmal ', 'y', b.text], 'and the conversation is whole', s.get('/api/chats/' + a.id))
+        idle(s); s.end(); s.start(); check([x.get('text') for x in s.get('/api/chats/' + a.id)['messages']] == ['x', 'Es war einmal !=', 'y', b.text], 'and the conversation is whole', s.get('/api/chats/' + a.id))
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     sub = lambda x: os.path.join(d, x); talks, circles, scenes, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'circles', 'qwen4exp', ROUND), lambda: make(program, d, 'scenes', 'qwen4exp', SCENE), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)

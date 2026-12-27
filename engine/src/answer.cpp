@@ -11,7 +11,7 @@ namespace mk {
 int repeated(const std::vector<int>& t, int asked) {
     for (size_t p = 1; p <= std::max<size_t>(8, t.size() / 6); p++) {
         size_t n = std::min(p, t.size()); while (n < t.size() && t[t.size() - 1 - n] == t[t.size() - 1 - n + p]) n++;
-        if (n >= std::max(p > 8 ? std::max<size_t>(2 * kRepeated, 6 * p) : kRepeated, asked ? (asked + 5) * p : 0)) return (int)(p > 8 ? n - p : n);
+        if (n >= std::max(p > 8 ? std::max<size_t>(2 * kRepeated, 6 * p) : kRepeated, asked ? (asked + 5) * p : 0)) return (int)(n - p);
     }
     return 0;
 }
