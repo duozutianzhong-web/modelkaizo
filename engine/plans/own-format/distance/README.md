@@ -28,3 +28,18 @@ The errors of the experts were measured on layers 5 (.484 of today's) and 20 (.7
 | all 16 | +.0122 +- .0054 | 11 of 16 | .0436 |
 
 So the original does not do better than today's file on the real next word of code; it tends to do worse. A small loss there against today is therefore no sign of being farther from the original. The eight unpicked documents alone do not prove it (1.1 standard errors). What decides is KL and TV of the pack itself.
+
+## 36 more documents [M]
+
+Parts of the same `test.txt`, taken by number from 112 on, 400 tokens each (three English parts were shorter and left out); `more_original.npz`. Nats per word:
+
+| Kind | documents | original minus today, on the real next word | original loses more in | KL of today from the original | KL of bf16 arithmetic |
+|---|---|---|---|---|---|
+| code | 12 | +.0071 +- .0055 | 8 | .0389 +- .0056 | .0054 |
+| Japanese | 8 | +.0650 +- .0116 | 8 | .1143 +- .0073 | .0260 |
+| English | 8 | +.0275 +- .0101 | 6 | .0708 +- .0061 | .0177 |
+| chat | 8 | +.0249 +- .0045 | 8 | .0650 +- .0029 | .0159 |
+
+With the eight above, code has 20 documents not picked by results: +.0076 +- .0043, the original loses more in 13.
+
+**The loss on the real next word does not measure the distance from the original**: today's file, whose experts are rounded, guesses the real next word of these texts better than the original does, in every kind. The likely reason, not shown: the original is too sure of itself on such texts, and rounding makes it less so. So a pack is judged by KL and TV only.
