@@ -1,0 +1,21 @@
+#version 450
+// Whether the experts that a layer needs lie on the card; see gpu_experts.h. If some do not, the list stops here: the report gets the number of the
+// stage, how many are missing, and each of them once in the order of the ids. `needs` gets 256 bits, one for each expert that is needed, in any case,
+// and what follows up to `end`, which is of the layers behind this one and thus of an earlier pass, becomes 0.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 1) in;
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint stage, table, picks, n, needs, end; } p;  // places in words
+#include "float.glsl"
+
+void main() {
+    if (stopped()) return;
+    uint need[8], missing = 0; for (uint i = 0; i < 8; i++) need[i] = 0;
+    for (uint i = 0; i < p.n * 8; i++) {
+        const uint id = b[p.picks + i / 8 * 16 + i % 8], bit = 1u << (id & 31); if ((need[id >> 5 & 7] & bit) != 0) continue;
+        need[id >> 5 & 7] |= bit; if (b[p.table + id] == 0) b[2 + missing++] = id;
+    }
+    for (uint i = 0; i < 8; i++) b[p.needs + i] = need[i];
+    for (uint i = p.needs + 8; i < p.end; i++) b[i] = 0;
+    if (missing > 0) { b[1] = missing; b[0] = p.stage; }
+}

@@ -36,13 +36,15 @@ public:
 
     int put(const QMat& m);  // copies the weights over, unless they are there, and returns the number for product(); throws GpuError if there is no room
     void expect(uint64_t bytes) { expected_ = bytes; }  // that much will be put, so that no more memory is taken than that
-    Block room(size_t bytes);  // for what stays from list to list, such as states; zeros. Throws as put()
+    Block room(size_t bytes, bool zeros = true);  // for what stays from list to list, such as states. Throws as put()
+    uint64_t widest() const { return range_; }  // the most that room() can give at once
     void write(Block b, const void* from, size_t bytes);  // these two not while a list is being made
     void read(Block b, void* to, size_t bytes);
     // Other programs: they see an arena as buffer 0 and the room for vectors as buffer 1, both of words, and up to 128 bytes of push constants.
     int shader(const uint32_t* words, size_t bytes);
     // Room for vectors, on the card and for the way there and back. Offsets are in bytes and multiples of 4.
     void work(size_t bytes);
+    int works() const { return works_; }  // goes up when work() makes the room anew: then nothing of what was there is left
     // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way.
     class Aside {
     public:
@@ -68,6 +70,9 @@ public:
     void up_to(Block b, size_t from, size_t bytes);  // from there() + from into a place of one's own, and from one to back() + to
     void down_from(Block b, size_t to, size_t bytes);
     void move(Block b, size_t at, size_t bytes, bool out);  // between the room for vectors, from byte `at` on, and a place of one's own; out: into that
+    // One more room for the way there, whose size work() leaves alone, for what is large and may be written before a list is begun.
+    uint8_t* stage(size_t bytes);
+    void up_stage(Block b, size_t from, size_t bytes);
     void then();
     void down(size_t at, size_t bytes) { down(at, bytes, at); }
     void down(size_t at, size_t bytes, size_t to);  // to back() + to
@@ -98,7 +103,7 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false;
+    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false;
 };
 
 }  // namespace mk

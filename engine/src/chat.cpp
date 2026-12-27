@@ -111,7 +111,7 @@ static std::vector<std::string> names(const std::string& dir, bool needed = true
 static bool exists(const std::string& path) { return fs::exists(fs_path(path)); }
 static bool missing(const std::string& path) { return places::missing(fs_path(path)); }
 ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const std::string& sight) : m_(m), dir_(dir), bin_(dir), web_(std::move(web)) {
-    if (!sight.empty()) { eyes_ = open_vision(sight, m.pool); eyes_mark_ = mark_of(sight); }
+    if (!sight.empty()) { eyes_ = open_vision(sight, m.pool); eyes_->use(m.card.get()); eyes_mark_ = mark_of(sight); }
     if (eyes_ && (eyes_->dim() != m.sees() || m.tok.special("<|image_pad|>") < 0)) throw std::runtime_error("画像を読むファイルがこのモデルに合いません");
     auto& t = m.tok; const auto& d = m.ws->dir;
     fmt_ = ChatFormat::of(d, t);

@@ -41,7 +41,7 @@ public:
     double time(int card, const QMat& m, int n) { const auto q = vectors(m, n); double best = 1e9; for (int i = 0; i < 20; i++) { const double t = now_s(); run(card, m, q, 0, m.groups()); best = std::min(best, now_s() - t); } return best * 1000; }
 private:
     std::vector<QInput> vectors(const QMat& m, int n) {
-        x_.resize(size_t(n) * m.nc); std::normal_distribution<float> d(0, 1); for (int i = 0; i < n; i++) { const float s = std::exp(4 * d(rng_)); for (int j = 0; j < m.nc; j++) x_[size_t(i) * m.nc + j] = j / 32 % 9 == 8 ? 0 : s * d(rng_); }
+        x_.resize(size_t(n) * m.nc); std::normal_distribution<float> d(0, 1); for (int i = 0; i < n; i++) { const float s = std::exp(4 * d(rng_)); for (int j = 0; j < m.nc; j++) x_[size_t(i) * m.nc + j] = i % 4 == 1 || j / 32 % 9 == 8 ? 0 : s * d(rng_); }
         const size_t one = align_up(qinput_bytes(m.nc), 64); room_.reset(one * n); std::vector<QInput> q(n);
         for (int i = 0; i < n; i++) {
             uint8_t* p = room_.p + one * i; auto* v = reinterpret_cast<int8_t*>(p); auto* vp = v + align_up(m.nc, 64); auto* sc = reinterpret_cast<float*>(vp + align_up(m.nc, 64)); auto* su = reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(sc) + align_up(m.nc / 32 * 4, 64));
@@ -71,6 +71,11 @@ bool check_gpu(const std::string& model, bool* none) {
             auto g = Gpu::open(which, 0, why, plain); if (!g) { std::printf("  cannot be used: %s\n", why.c_str()); good = false; break; }
             std::printf(" %s fast integer products\n", plain ? "without" : "with"); Check c(*g); std::vector<uint8_t> w;
             for (Fmt f : {Fmt::K5, Fmt::K6, Fmt::B8, Fmt::BF, Fmt::FF}) for (int n : {1, 3, 8, 13}) { const QMat m = random_mat(c, f, n == 3 ? 272 : 1024, n == 1 ? 256 : 2048, w); expect(c.same(name_of(f), m, n)); if (n == 3) expect(c.same(name_of(f), m, n, 5, 11)); }
+            for (Fmt f : {Fmt::K6, Fmt::B8, Fmt::BF, Fmt::FF}) {  // nothing but -0 to add up: the kernels start at 0, so the sum is 0
+                const QMat m = random_mat(c, f, 16, 256, w); const auto L = group_layout(f, m.nc); if (f == Fmt::K6) std::memset(&w[L.scales], 0xff, L.d - L.scales);
+                for (size_t i = f == Fmt::B8 ? L.scales + 1 : f == Fmt::K6 ? L.stride : f == Fmt::FF ? 3 : 1; i < L.stride; i += f == Fmt::FF ? 4 : 2) w[i] |= 0x80;
+                expect(c.same(std::string(name_of(f)) + ", all below 0", m, 2));
+            }
             if (!model.empty()) {
                 File file; file.open(model); const PackDir d = read_pack_dir(file); std::string last;
                 for (const char* layer : {"blk.0.", "blk.3.", ""}) for (auto& [n, x] : d.mats) {
