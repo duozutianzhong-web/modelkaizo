@@ -1,6 +1,6 @@
 # Making the model while its files arrive, from a small web server that plays the model hub and has its moods: fetch.py PROGRAM
 # The model must be, byte for byte, the one that `pack` makes of the same files, whatever happens on the way.
-import functools, hashlib, http.server, json, os, random, re, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.parse
+import concurrent.futures, functools, hashlib, http.server, json, os, random, re, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.parse
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, here)
 import numpy as np, gguf
 from tools import *
@@ -72,6 +72,8 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
         name = ours.get(repo, 'm') + '.mkp'; code, text = end(start(repo, f, piece)); model = os.path.join(f, name); is_ = open(model, 'rb').read() if os.path.exists(model) else b''
         return check(not code and is_ == want and sorted(os.listdir(f)) == sorted([name, *left]) and also(text), what, f'{text}\n{len(is_)} bytes, {len(want)} expected; {os.listdir(f)}')
 
+    slowly = concurrent.futures.ThreadPoolExecutor(8); waits = []  # the cases in which the connections break mostly wait, so they run beside all else
+    def aside(*a, **k): waits.append(slowly.submit(right, *a, **k)); return waits[-1]
     def tiny(arch):
         g = os.path.join(d, arch + '.gguf'); subprocess.run([sys.executable, os.path.join(here, 'tiny', 'make_tiny.py'), arch, g], check=True); names = [t.name for t in gguf.GGUFReader(g).tensors]
         apart = [n for n in names if n == 'per_layer_token_embd.weight'] if arch == 'qwen4exp' else names[5:40:2] if arch in ('llama', 'qwen35') else []; b = split(g, apart) if apart else [open(g, 'rb').read()]
@@ -85,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     # What goes wrong with connections and files
     large(os.path.join(d, 'large.gguf')); files = dict(zip(made['llama'][0], split(os.path.join(d, 'large.gguf'), ['output_norm.weight', 'blk.0.attn_q.weight', 'blk.1.ffn_up_exps.weight', 'blk.2.ffn_gate_exps.weight']))); want = truth(files); size = sum(map(len, files.values())); rng = random.Random(7); biggest = max(files, key=lambda n: len(files[n]))
     def moody(r, name, a, e): x = rng.random(); return 503 if x < 0.05 else r.files[name][a:a + (e - a) // 2] if x < 0.2 else None  # refusals, and answers that break off
-    r = repos['moody'] = Repo(files, mood=moody); right('connections that break', 'moody', folder(), want, 200000, also=lambda t: 'waiting' in t and r.sent < size + (3 << 20))
+    r = repos['moody'] = Repo(files, mood=moody); aside('connections that break', 'moody', folder(), want, 200000, also=lambda t, r=r: 'waiting' in t and r.sent < size + (3 << 20))
     repos['whole'] = Repo(files, ranges=False); right('a server without ranges', 'whole', folder(), want, 100000, also=lambda t: 'converting' in t)
     def wrong(times):
         seen = [0]
@@ -160,14 +162,22 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
         return original, {n: open(os.path.join(mine, n), 'rb').read() for n in os.listdir(mine)}, f, direct, left
     def offer(repo, original, beside, **k):  # the list names the repository
         l = json.loads(beside['list.json']); l['original']['repo'] = 'some/' + repo; ours[repo] = l['name']; r = repos[repo] = Repo({**original, **beside, 'list.json': json.dumps(l).encode()}, **k); return r
+    def moody_own(r, name, a, e): x = rng.random(); return 503 if x < 0.05 and name != 'list.json' else r.files[name][a:a + (e - a) // 2] if x < 0.2 and name != 'list.json' else None
+    third = lambda x: x % 3 == 1; every = lambda x: True; none = lambda x: False
+    # Some experts stay as today, in the kinds of the original. What came out is looked at further down
+    large(os.path.join(d, 'dense.gguf'), ['IQ3_XXS', 'IQ2_XS', 'IQ3_S']); dense = {'m.gguf': open(os.path.join(d, 'dense.gguf'), 'rb').read()}; made['dense'] = dense, truth(dense), []
+    cases = []
+    for arch, layers, today in (('qwen4exp', [0, 1, 2, 3], {1: (third, [0, 5, 6]), 2: (None, [3, 11]), 3: (None, [0, 7])}), ('glm5-next', [1, 2, 3, 4], {1: (none, [0, 1, 2]), 3: (third, [2, 6]), 4: (None, [7])}), ('dense', [0, 1, 2], {0: (third, [0, 5]), 1: (None, [2, 3]), 2: (lambda x: x < 3, [5, 1])})):
+        original, beside, f, whole, left = own(arch, layers, today=today); l = json.loads(beside['list.json']); repo = f'today-{arch}'; shutil.rmtree(f); offer(repo, original, beside, mood=moody_own); cases.append((arch, today, beside, whole, left, l, repo, folder())); aside(f'{arch} with experts as today, as repack makes it', repo, cases[-1][-1], whole, 100000, left)
+
+    # Whole layers
     for arch, layers in (('qwen4exp', None), ('glm5-next', None), ('large', [1]), ('large', [0, 2]), ('large', [0, 1, 2])):
         if arch == 'large': made[arch] = files, want, []
         else: layers = [int(re.search(r'blk\.(\d+)\.ffn_down_exps', t.name)[1]) for t in gguf.GGUFReader(os.path.join(d, arch + '.gguf')).tensors if 'ffn_down_exps.weight' in t.name][::2]
         original, beside, f, whole, left = own(arch, layers); repo = f'own-{arch}-{len(layers)}'; r = offer(repo, original, beside); piece = 100000; code, text = end(start(repo, f, piece)); model = os.path.join(f, 'm-own.mkp')
         got = open(model, 'rb').read() if not code else b''; l = json.loads(beside['list.json']); loads = sum(x.get('rest', x)['size'] for x in l['original']['files']) + sum(x['size'] for x in l['layers']); skipped = sum(map(len, original.values())) + sum(x['size'] for x in l['layers']) - loads
         check(got == whole and skipped > 0 and f'before 0 of {loads}\n' in text and f'loaded {loads}\n' in text and sorted(os.listdir(f)) == sorted(['plain.mkp', 'ours', 'm-own.mkp', *left]) and r.sent < loads + (len(layers) + 2) * (1 << 20) + (3 << 19), f'{arch} with our own experts in layers {layers}, as repack makes it', f'{text}\n{len(got)} bytes, {len(whole)} expected, {r.sent} sent, {loads} needed, {skipped} left out; {os.listdir(f)}')
-    def moody_own(r, name, a, e): x = rng.random(); return 503 if x < 0.05 and name != 'list.json' else r.files[name][a:a + (e - a) // 2] if x < 0.2 and name != 'list.json' else None
-    offer('own-moody', original, beside, mood=moody_own); right('our own experts and connections that break', 'own-moody', folder(), whole, 200000, also=lambda t: 'waiting' in t)
+    offer('own-moody', original, beside, mood=moody_own); aside('our own experts and connections that break', 'own-moody', folder(), whole, 200000, also=lambda t: 'waiting' in t)
     r = offer('own-slow', original, beside, slow=3); f = folder(); model = os.path.join(f, 'm-own.mkp'); kills = 0
     while kills < 12 and not os.path.exists(model): until('own-slow', f, 60000, r.sent + (0 if os.path.exists(model + '.part') else 5 << 20) + rng.randrange(loads // 8)); kills += 1
     r.slow = 0; right(f'our own experts and {kills} kills', 'own-slow', f, whole, 60000, also=lambda t: r.sent < loads * 1.1 + kills * 6 * 60000 + (7 << 20))
@@ -195,7 +205,6 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     offer('own-whole', original, beside, ranges=False); refused_own('our own experts from a server without ranges', '一部だけ', 'own-whole', 1 << 40)
 
     # Layers of which some experts have the smaller `down`
-    third = lambda x: x % 3 == 1; every = lambda x: True; none = lambda x: False
     for arch, layers, small, forms in (('qwen4exp', None, (third, every, none), 'MKPACK02'), ('glm5-next', None, (lambda x: x % 3 != 1, third, every), 'MKPACK02'), ('large', [0, 1, 2], (none, every, None), 'MKPACK01'), ('large', [0, 1, 2], (third, None, lambda x: x < 4), 'MKPACK02')):
         layers = layers or [int(re.search(r'blk\.(\d+)\.', t.name)[1]) for t in gguf.GGUFReader(os.path.join(d, arch + '.gguf')).tensors if 'ffn_down_exps.weight' in t.name]
         original, beside, f, whole, left = own(arch, layers, {l: small[i % 3] for i, l in enumerate(layers) if small[i % 3]}); l = json.loads(beside['list.json']); repo = f'mixed-{arch}-{forms}'; r = offer(repo, original, beside); code, text = end(start(repo, f, 100000)); model = os.path.join(f, 'm-own.mkp'); got = open(model, 'rb').read() if not code else b''
@@ -204,7 +213,7 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
         check(all(sum(asked[n]) == x['size'] and len(asked[n]) < x['size'] / 40000 + 3 for n, x in mine.items()), f'{arch}: each file in one go', f'{asked} {mine}'); shutil.rmtree(f)
     check([x.get('ways') for x in l['layers']] == [[0, 1, 0, 0, 1, 0], None, [0, 0, 0, 0, 1, 1]], 'what the list says of them', l['layers'])
     f = folder(); open(os.path.join(f, 'layer-1.down3.groups'), 'wb').close(); code, text = run(sys.executable, os.path.join(here, '..', 'make', 'list.py'), f, 'm-own', 'some/plain', 'c0ffee', *original); check(code == 1 and 'repack --merge' in text and os.listdir(f) == ['layer-1.down3.groups'], 'no list of files that are not merged', text)
-    offer('mix-moody', original, beside, mood=moody_own); right('mixed layers and connections that break', 'mix-moody', folder(), whole, 200000, also=lambda t: 'waiting' in t)
+    offer('mix-moody', original, beside, mood=moody_own); aside('mixed layers and connections that break', 'mix-moody', folder(), whole, 200000, also=lambda t: 'waiting' in t)
     r = offer('mix-slow', original, beside, slow=3); f = folder(); model = os.path.join(f, 'm-own.mkp'); kills = 0
     while kills < 12 and not os.path.exists(model): until('mix-slow', f, 60000, r.sent + (0 if os.path.exists(model + '.part') else 4 << 20) + rng.randrange(loads // 8)); kills += 1
     r.slow = 0; right(f'mixed layers and {kills} kills', 'mix-slow', f, whole, 60000, also=lambda t: r.sent < loads * 1.1 + kills * 6 * 60000 + (7 << 20))
@@ -223,12 +232,7 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     for what, says, x in (('too few experts', fits_not, but(ways=[0, 0, 0, 0, 1])), ('too many', fits_not, but(ways=[0, 0, 0, 0, 1, 1, 1])), ('other ways than those of the file', fits_not, but(ways=[0, 1, 0, 0, 1, 1])), ('a mixed layer that is not called one', fits_not, but(ways=[])), ('ways in another order', wrong_list, but(ways=[1, 0, 0, 0, 1, 1])), ('a way that is left out', wrong_list, but(ways=[0, 0, 0, 0, 2, 2])), ('half a way', wrong_list, but(ways=[0, 0, 0, 0, 0.5, 1])), ('ways that are no numbers', wrong_list, but(ways=['0'] * 6)), ('a mixed layer twice', wrong_list, l['layers'] + l['layers'][2:])):
         offer('mix-wrong', original, {**beside, 'list.json': json.dumps({**l, 'layers': x}).encode()}); refused_own(what, says, 'mix-wrong')
 
-    # Some experts stay as today, in the kinds of the original
-    large(os.path.join(d, 'dense.gguf'), ['IQ3_XXS', 'IQ2_XS', 'IQ3_S']); dense = {'m.gguf': open(os.path.join(d, 'dense.gguf'), 'rb').read()}; made['dense'] = dense, truth(dense), []
-    cases = []
-    for arch, layers, today in (('qwen4exp', [0, 1, 2, 3], {1: (third, [0, 5, 6]), 2: (None, [3, 11]), 3: (None, [0, 7])}), ('glm5-next', [1, 2, 3, 4], {1: (none, [0, 1, 2]), 3: (third, [2, 6]), 4: (None, [7])}), ('dense', [0, 1, 2], {0: (third, [0, 5]), 1: (None, [2, 3]), 2: (lambda x: x < 3, [5, 1])})):
-        original, beside, f, whole, left = own(arch, layers, today=today); l = json.loads(beside['list.json']); repo = f'today-{arch}'; shutil.rmtree(f); offer(repo, original, beside, mood=moody_own); cases.append((arch, today, beside, whole, left, l, repo, folder()))
-    for _ in at_once([lambda arch=arch, repo=repo, f=f, whole=whole, left=left: right(f'{arch} with experts as today, as repack makes it', repo, f, whole, 100000, left) for arch, _, _, whole, left, _, repo, f in cases]): pass  # they mostly wait
+    for w in waits: w.result()
     for arch, today, beside, whole, left, l, repo, f in cases:
         got = open(os.path.join(f, 'm-own.mkp'), 'rb').read() if os.path.exists(os.path.join(f, 'm-own.mkp')) else b''; ways = {x['layer']: x.get('ways') for x in l['layers']}
         check(l['format'] == 'MKPACK02' == got[:8].decode() and all(ways[i] and all(b in got for e, p, k, b in heads(beside[f'layer-{i}.groups']) if e in some) for i, (few, some) in today.items()), f'{arch}: with the bytes of today', ways); shutil.rmtree(f)
