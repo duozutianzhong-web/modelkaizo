@@ -1,0 +1,75 @@
+# The one proof with the standard models as they are, which no other machine of ours has the room for: real.py. Started by hand; 91GB come from the net.
+name: real
+run-name: real ${{ inputs.commit }}
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: commit, required: true }
+permissions:
+  contents: read
+jobs:
+  real:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, windows-2022] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      PYTHON: python
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache/restore@v4  # what this branch compiled before, or else the main branch
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}${{ matrix.cxx }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}${{ matrix.cxx }}-
+      - name: tools (Linux)  # qemu for the tests on older processors; no shared library, so that the program runs on old and new distributions alike
+        if: runner.os == 'Linux'
+        run: |
+          engine/tests/again.sh sudo apt-get update && engine/tests/again.sh sudo apt-get install -y ccache qemu-user
+          echo LDFLAGS=-static >> "$GITHUB_ENV"
+      - name: tools (Windows)  # Ninja needs the environment of the compiler: the clang inside Visual Studio, which fits its library and makes faster kernels than cl
+        if: runner.os == 'Windows'
+        run: |
+          foreach ($i in 1..3) { choco install ccache --no-progress --yes; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 10 }
+          # The compiler and library of Visual Studio 2026, for 3 minutes: with those of 2022, which are there, a search in a long line takes 76 s instead of 0.4.
+          # The machines that come with them (windows-2025) could not be had when a version was due.
+          Invoke-WebRequest https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile $env:RUNNER_TEMP\tools.exe -MaximumRetryCount 5 -RetryIntervalSec 5
+          foreach ($i in 1..3) {  # now and then the installer gives up after seconds
+            $p = Start-Process $env:RUNNER_TEMP\tools.exe -Wait -PassThru -ArgumentList (@('--quiet', '--wait', '--norestart', '--nocache') + ('VC.Tools.x86.x64', 'VC.Llvm.Clang', 'Windows11SDK.26100' | ForEach-Object { '--add', "Microsoft.VisualStudio.Component.$_" }))
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version '[18,19)' -products * -latest -property installationPath
+            if ($vs) { break }; "attempt ${i}: exit $($p.ExitCode)"; Start-Sleep 10
+          }
+          if (!$vs) { throw 'no Visual Studio 2026' }
+          $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          'CXX=${{ matrix.cxx || 'clang-cl' }}' >> $env:GITHUB_ENV
+          'TEMP=${{ runner.temp }}', 'TMP=${{ runner.temp }}' >> $env:GITHUB_ENV  # the tests write much, and the disk of C: is several times slower
+      - { shell: bash, run: engine/tests/again.sh python -m pip install numpy gguf psutil }
+      - { shell: bash, run: engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial }
+      - name: room  # large tools that come with the machine and are not needed here
+        shell: bash
+        run: |
+          df -h
+          [ "$RUNNER_OS" != Linux ] || sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          python - >> "$GITHUB_ENV" <<'END'
+          import os, shutil
+          at = max([p for p in (['C:\\', 'D:\\'] if os.name == 'nt' else ['/home/runner', '/mnt']) if os.path.exists(p)], key=lambda p: shutil.disk_usage(p).free); print('ROOM=' + os.path.join(at, 'real').replace('\\', '/'))
+          END
+      - name: folder
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo mkdir -p "$ROOM" && sudo chown "$USER" "$ROOM"; else mkdir -p "$ROOM"; fi
+          echo "$ROOM"; df -h
+      - name: real
+        shell: bash
+        run: python engine/tests/start/real.py build/modelkaizo_trial${{ runner.os == 'Windows' && '.exe' || '' }} "$ROOM"
