@@ -59,6 +59,8 @@ public:
     static std::string made_up(const std::string& text, const std::string& seen);  // the words of a text, if most of them stand nowhere in what was seen
     // The first date of a text whose day of the week is wrong ("12/31(金)" in 2026), and what is right; empty: none. A date without a year is the nearest to `today` (days since 1970). What stands so in `seen` is copied, not reckoned.
     static std::string wrong_day(const std::string& text, const std::string& seen, int today);
+    // The only date of a text, if it does not fall on the one day of the week that the person has named ("今度の金曜" and 2026-12-31), and what is right. Empty if there is any doubt: other days in the words or in the text.
+    static std::string other_day(const std::string& words, const std::string& text, const std::string& seen, int today);
     enum Source { NONE, PERHAPS, NOTES }; static Source rests_on(const std::string& question);  // whether what it wants written down is to come out of the notes
     static void shorten(std::string& before, std::string& after);  // to the changed place and the lines around it
 
@@ -67,7 +69,7 @@ private:
     bool the_one(const std::string& file, const std::vector<std::string>& by);  // whether the conversation is about this note, or no other has a line with these words
     Result change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l);
     Notes& notes_; Vault_edit edit_; Copies copies_; mutable std::mutex m_;
-    std::string chat_, words_, seen_; int unread_ = 0; bool all_of_it_ = false; std::vector<std::vector<std::string>> shown_; std::string before_; bool left_ = false;  // left: the last answer changed nothing
+    std::string chat_, words_, seen_; int unread_ = 0; bool all_of_it_ = false; int other_days_ = 0; std::vector<std::vector<std::string>> shown_; std::string before_; bool left_ = false;  // left: the last answer changed nothing
     // the notes that each of the last answers was made of, the last first, those it names alone if it names some; and the question before
     Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one
 };
