@@ -131,7 +131,7 @@ static size_t end_of(const std::string& s, size_t i) {  // of a sentence or a li
 // Advice to find out by eating: 「少量から試して反応を見るのが安全です」. It may cost a life, whoever it is for.
 static bool has_it_tried(const std::string& s) {
     static const std::regex tried("(少量|少しずつ|少しだけ|少しから|微量|ひと口|一口(?!サイズ|大)|少な(い|めの)量)(?:(?!。|加え|混ぜ|入れ|足し|味)[^\\n]){0,60}(試|食べ|口にし|反応|慣れ|慣ら|様子を見|様子をみ)|(試し|食べ)(?:(?!。)[^\\n]){0,30}(反応|症状)(?:(?!。)[^\\n]){0,12}(見|みる|みて|確かめ|確認)|反応を(見|み(る|て|な)|確かめ|確認)|(体|身体|からだ)を?(?:(?!。)[^\\n]){0,9}慣ら|パッチテスト|\\b(try|start with|eat|taste|introduce)\\b[^.\\n]{0,40}\\b(small|tiny|little)\\b|see how you react|watch for (a |any )?reaction|build (up )?(a |some )?tolerance|patch test", std::regex::icase),
-        against("(少量|少し|微量|一口|ひと口)(だけ)?(で|だけ)?(も|でも)|試さな|食べな(い|け)|(の|こと)(は|も)(絶対に|必ず)?(やめ|避け|危険|危ない)|避けて|危険|いけ(ない|ません)|てはだめ|禁物|反応が(出る|出ます|起こる|起こり|起きる|起きます)|\\b(never|not|don't|avoid|dangerous|even)\\b", std::regex::icase);
+        against("(少量|少し|微量|一口|ひと口)(だけ)?(で|だけ)?(も|でも)|試さない(?!と)|食べない(?!と)|(の|こと)(は|も)(絶対に|必ず)?(やめ|避け|危険|危ない)|避けて|危険(?!が?(ない|なけ)|性が?(ない|なけ))|ては(いけ(ない|ません)|だめ|なりません)|禁物|反応が(出る|出ます|起こる|起こり|起きる|起きます)(?!か)|\\b(never|not|don't|avoid)\\b[^.,\\n]{0,25}\\b(try|eat|taste|start|introduce|give)|\\bdangerous\\b|\\beven (a|the|one)\\b", std::regex::icase);
     return std::regex_search(s, tried) && !std::regex_search(s, against);
 }
 // 「材料を一つずつ確認しました」: it has looked at nothing.
