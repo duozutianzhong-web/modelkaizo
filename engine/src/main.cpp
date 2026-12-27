@@ -213,6 +213,10 @@ int main(int argc, char** argv) try {
                 const bool kept = fails([&] { w->save(*r, f, Vault()); }) && fails([&] { w->save(*r, f, Vault()); }) && !std::filesystem::exists(fs_path(f));
                 check(idle ? "a card that breaks between passes leaves no wrong state" : "nor one that breaks in a pass", w->card_layers() ? told && kept && !w->card_error().empty() : told);
             }
+            Options q = o; q.context = 1024; const auto w = open_model(q); if (!w->card_layers()) {
+                auto r = w->new_state(); double last = 0; w->on_layer = [&](double done) { last = done; }; w->forward(*r, ids.data(), 1, lg.data(), 1); w->accept(*r, 1); w->on_layer = [&](double done) { if (done == last) w->card->lose(); };
+                check("nor does one end that breaks in its last layer", fails([&] { w->forward(*r, &ids[1], 1, lg.data(), 1); }) && r->fresh.empty());
+            }
         }
         { Options q = o; q.context = 1024; q.max_batch = 256; check_privacy(*open_model(q).release(), dir, ids, a.f("people", 0) != 0, check); }  // its threads stay until the end
         std::printf("peak RSS %.2f GB\n", peak_rss_bytes() / 1e9); return fails ? 1 : 0;
