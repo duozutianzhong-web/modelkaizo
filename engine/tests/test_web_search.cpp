@@ -19,9 +19,10 @@ static void check(bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  
 static bool throws(const std::string& s) { try { WebSearch::parse(s); return false; } catch (const std::runtime_error&) { return true; } }
 
 int main(int n, char** v) {
-    if (n == 3 && std::string(v[1]) == "wikipedia") {  // the words of a search: asks the real Wikipedia, as the program does where the service cannot be reached; one request, two if nothing is found
-        std::printf("%s\n", wikipedia::search_address(wikipedia::kPlace, wikipedia::fewer_words(v[2])).c_str());
-        try { const auto r = WebSearch("https://127.0.0.1:9/", "", wikipedia::kPlace).search(v[2], {v[2]}, {}); for (auto& x : r) std::printf("ok   %s, %zu bytes: %s\n", x.url.c_str(), x.excerpts.at(0).size(), x.title.c_str()); return r.empty(); } catch (const std::exception& e) { std::printf("FAIL nothing came (%s)\n", e.what()); return 1; }
+    if (n > 1 && std::string(v[1]) == "wikipedia") {  // asks the real Wikipedia once, with the program's own request; the words stand here, as Windows hands over no Japanese ones
+        const std::string at = wikipedia::search_address(wikipedia::kPlace, wikipedia::fewer_words("東京都 人口")); std::printf("%s\n", at.c_str());
+        try { const auto r = WebSearch("", "", wikipedia::kPlace).from_reserve(at, {}); std::printf("%s status 200, %d pages\n", r.empty() ? "FAIL" : "ok  ", (int)r.size()); for (auto& x : r) std::printf("     %s, %zu bytes: %s\n", x.url.c_str(), x.excerpts.at(0).size(), x.title.c_str()); return r.empty(); }
+        catch (const std::exception& e) { std::printf("FAIL %s\n", e.what()); return 1; }
     }
     const std::string answer = R"J({"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}],"structuredContent":{"results":[{"url":"https://a.example/x","title":"A","publish_date":"2026-01-02","excerpts":["one\ntwo"]},{"url":"javascript:alert(1)","title":"B","excerpts":["bad"]},{"url":"https://c.example/","title":null,"publish_date":null,"excerpts":[]}]}}})J";
     for (const std::string& s : {answer, "event: message\ndata: " + answer + "\n\n"}) { const auto r = WebSearch::parse(s); check(r.size() == 1 && r[0].url == "https://a.example/x" && r[0].date == "2026-01-02" && r[0].excerpts.at(0) == "one\ntwo", "an answer is read, other addresses than web pages are left out"); }

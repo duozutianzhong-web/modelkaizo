@@ -124,10 +124,10 @@ std::vector<WebSource> WebSearch::open(const std::string& url, const std::string
 std::vector<WebSource> WebSearch::from_reserve(const std::string& address, const Cancel& cancel) const {
     std::lock_guard l(second_->one); if (now_s() < second_->closed) throw Unavailable("Wikipedia"); std::string out;
     const std::string c = "url = " + quoted(address) + "\nproto = \"=https\"\nsilent\ngloboff\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n";
-    if (run_program({"curl", "--disable", "--config", "-"}, c, out, cancel)) throw Unavailable("Wikipedia");
-    const size_t p = out.rfind('\n'); const int status = p == out.npos ? 0 : std::atoi(out.c_str() + p + 1);
-    if (status == 429 || status == 503) second_->closed = now_s() + retry_after(p + 5 > out.size() ? "" : out.substr(p + 5), (int64_t)std::time(nullptr));
-    if (status != 200) throw Unavailable("Wikipedia");
+    if (const int code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel)) throw Unavailable("Wikipedia: curl " + std::to_string(code));
+    const size_t p = out.rfind('\n'); const int status = p == out.npos ? 0 : std::atoi(out.c_str() + p + 1); const std::string after = p == out.npos || p + 5 > out.size() ? "" : out.substr(p + 5);
+    if (status == 429 || status == 503) second_->closed = now_s() + retry_after(after, (int64_t)std::time(nullptr));
+    if (status != 200) throw Unavailable("Wikipedia: status " + std::to_string(status) + ", retry-after " + (after.empty() ? "none" : after) + ", " + std::to_string(p == out.npos ? 0 : p) + " bytes: " + cut(out.substr(std::min(out.size(), out.find("</style>") + 1), p), 1500));
     out.resize(p); return wikipedia::parse(out);
 }
 
