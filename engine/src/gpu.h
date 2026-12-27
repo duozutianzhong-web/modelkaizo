@@ -25,9 +25,11 @@ public:
     // The card with the number `which` in list(), -1: the best real one. `limit`: bytes of its memory to use at most, 0: 80% of what is free. `plain`: without the
     // fast integer instructions, to test what older cards run.
     static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false);
+    static std::unique_ptr<Gpu> plan();  // not a card, but adds up in used() what one would have to hold; no list may be made with it
     ~Gpu();
     const Info& info() const { return info_; }
     uint64_t left() const { return limit_ - used_; }
+    uint64_t used() const { return used_; }
     static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
@@ -42,11 +44,22 @@ public:
     // Room for vectors, on the card and for the way there and back. Offsets are in bytes and multiples of 4.
     void work(size_t bytes);
     int works() const { return works_; }  // goes up when work() makes the room anew: then nothing of what was there is left
+    // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way.
+    class Aside {
+    public:
+        Aside(Gpu& g, size_t bytes, size_t there, size_t back);  // throws as put()
+        ~Aside();
+        Aside(const Aside&) = delete;
+        Aside& operator=(const Aside&) = delete;
+    private:
+        Gpu& g_; struct Kept; std::unique_ptr<Kept> kept_;
+    };
     uint8_t* there() { return static_cast<uint8_t*>(up_.host); }           // written here, then sent with up()
     const uint8_t* back() const { return static_cast<const uint8_t*>(down_.host); }  // to be read here after run()
     // One list of steps, then run(). Steps may overlap unless a then() stands between them.
     void begin(bool stops = false);  // stops: the products do nothing once word 0 of the room for vectors is not 0. See gpu_run.h
-    void up(size_t at, size_t bytes);
+    void up(size_t at, size_t bytes) { up(at, bytes, at); }
+    void up(size_t at, size_t bytes, size_t from);  // from there() + from
     // Of the groups [first, end) of a matrix with n vectors, which are as put_input() leaves them and step_in apart. The first result is
     // that of the first row of `first`.
     void product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first = 0, int end = INT_MAX);
@@ -57,7 +70,8 @@ public:
     uint8_t* stage(size_t bytes);
     void up_stage(Block b, size_t from, size_t bytes);
     void then();
-    void down(size_t at, size_t bytes);
+    void down(size_t at, size_t bytes) { down(at, bytes, at); }
+    void down(size_t at, size_t bytes, size_t to);  // to back() + to
     void run();
     static size_t input_bytes(Fmt f, int nc) { return floats(f) ? size_t(nc) * 4 : size_t(nc) + nc / 32 * 4 + nc / 16 * 4; }
     static void put_input(Fmt f, int nc, const QInput& in, uint8_t* to);
@@ -76,6 +90,7 @@ private:
     void transfer(Block b, uint8_t* host, size_t bytes, bool there);
     vk::Handle program(int shader, const uint32_t* v, uint32_t n);
     void bind_sets();
+    void free_sets();
     void barrier(vk::Flags from_stage, vk::Flags to_stage, vk::Flags from, vk::Flags to);
     void check(int32_t r, const char* what) const;
 
@@ -84,7 +99,7 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false;
+    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false;
 };
 
 }  // namespace mk

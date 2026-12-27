@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Turns queries and keys by the place of their patch and deals them out by head: queries [head][patch][i], keys [head][patch / 8][i][8],
+// values [head][i / 8][patch][8].
+#include "room.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Pass { uint from, q, k, v, turn, place, first, rows, n, heads, head; float scale; } p;  // turn: [place][cos, sin][head / 4]; place: column and row of each patch
+
+void main() {
+    const uint h = gl_GlobalInvocationID.x % p.heads, r = gl_GlobalInvocationID.x / p.heads, t = p.first + r, dim = p.heads * p.head, quarter = p.head / 4; if (r >= p.rows) return;
+    const uint from = p.from + r * 3 * dim + h * p.head, place[2] = {b[p.place + 2 * t + 1], b[p.place + 2 * t]};
+    const uint q = p.q + (h * p.n + t) * p.head, k = p.k + (h * ((p.n + 7) / 8) + t / 8) * 8 * p.head + t % 8, v = p.v + h * p.n * ((p.head + 7) / 8 * 8) + t * 8;
+    for (uint i = 0; i < 2 * quarter; i++) {
+        const uint at = p.turn + (place[i / quarter] * 2) * quarter + i % quarter, o = i + 2 * quarter; const float c = get(at), s = get(at + quarter);
+        const float a = get(from + i), d = get(from + o), e = get(from + dim + i), g = get(from + dim + o);
+        set(q + i, (a * c - d * s) * p.scale); set(q + o, (a * s + d * c) * p.scale); set(k + i * 8, e * c - g * s); set(k + o * 8, e * s + g * c);
+    }
+    for (uint i = 0; i < p.head; i++) set(v + i / 8 * p.n * 8 + i % 8, get(from + 2 * dim + i));
+}

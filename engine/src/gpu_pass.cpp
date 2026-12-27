@@ -45,6 +45,11 @@ GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, 
     g_.work(at * 4); state_ = linear_.new_state(); history_ = ngram_.history();
 }
 
+uint64_t GpuPass::bytes(const Config& c, const WeightStore& ws, const Size& s) {
+    struct : GpuExperts { void look(int, uint32_t, uint32_t, int, uint32_t, uint32_t) override {} void supply(int, const GpuRun::Report&) override {} void compute(int, uint32_t, uint32_t, int, uint32_t) override {} } none;
+    const auto g = Gpu::plan(); GpuPass(*g, c, ws, s, none); return g->used();
+}
+
 void GpuPass::open(const Qwen4State& s) {
     if (!s.fresh.empty() || !s.pictures.empty()) throw GpuError("a conversation that the card cannot take over as it is");
     const int64_t P = s.len(), M = s.mem_len; const int tail = int(M & 3); std::vector<float> none;

@@ -27,6 +27,8 @@ public:
     // words: how much of the room for vectors is taken from its beginning, by the report and by the experts' tables. slots: blocks that the attention memory can have; places: of these on the card, by layer
     struct Size { int most; uint32_t words; int slots, places; };
     GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, GpuExperts& experts);
+    // Of the card's memory, as if it was empty but for the matrices that are there already; the way there and back takes as much of the PC's as the room for vectors, twice.
+    static uint64_t bytes(const Config& c, const WeightStore& ws, const Size& s);
     struct Tokens {
         int64_t P, mem; int n, logits;           // tokens before these, all and in the attention memory; how many; of how many of the last ones the logits are wanted
         const float *embed, *ngram;              // [n][dim], [n][ple_dim]

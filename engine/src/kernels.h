@@ -5,8 +5,10 @@
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #define MK_PREFETCH(p) _mm_prefetch(reinterpret_cast<const char*>(p), _MM_HINT_T0)
+#define MK_PREFETCH_FAR(p) _mm_prefetch(reinterpret_cast<const char*>(p), _MM_HINT_T1)  // not into the nearest cache
 #else
 #define MK_PREFETCH(p) __builtin_prefetch(p)
+#define MK_PREFETCH_FAR(p) __builtin_prefetch(p, 0, 2)  // not into the nearest cache
 #endif
 
 namespace mk {
