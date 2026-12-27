@@ -71,7 +71,7 @@ private:
     static LinearLayers::Host host(const Qwen4State::Linear& l, int64_t* base) { return {{l.S.as<float>(), l.k.as<float>(), l.delta.as<float>(), const_cast<float*>(l.decay.data())}, l.conv.as<float>(), base}; }
     void attend(const Layer& L, int n, uint32_t y, bool asks);  // a layer of attention up to its choice of blocks: all that needs only the new tokens. asks: not just remembers them
     void add(int l, int64_t P, int n, uint32_t y, int done, const Read& block);
-    int finish(int n);
+    int finish(int n);  // 0: a guess, whose only token does not stay
     int n_ = 1;  // tokens of the pass before: what was measured with one of them says little about the time of 16, see GpuShare
     Gpu& g_; const Config c_; const Size size_; GpuExperts& experts_; GpuRun run_;
     LinearLayers linear_; GpuMix mix_; GpuAttention attention_; GpuNgram ngram_; FloatSteps float_; std::unique_ptr<GpuAhead> ahead_;

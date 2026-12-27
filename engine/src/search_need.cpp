@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -74,9 +75,14 @@ bool SearchNeed::alone(const std::string& question) {
     Model::Brief st(m_); ChatWriter w(m_.tok); w.add(f_.open(0)); w.add(f_.question(question, false, true)); w.add(f_.answer(false)); w.flush(); std::vector<float> lg(m_.vocab_out());
     for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)std::min(m_.opt.max_batch, Model::kBrief / 4)); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; }
     if (what_ != ORDER || !known_ || !able_ || !lean_) return (*this)(*st, {}, question);
-    static const std::string his = "ユーザーの言葉: ", act = "\nアプリの操作: "; const size_t a = question.find(his), e = question.rfind(act); int way = a == std::string::npos || e == std::string::npos || e < a ? 0 : sounds(question.substr(a + his.size(), e - a - his.size()));
-    if (way > 0 && question.ends_with("」を消す")) way = 0;
-    return score(ask(*st, {})) + lean_ * way > 0;
+    return score(ask(*st, {})) + lean_ * leans(question) > 0;
+}
+int SearchNeed::leans(const std::string& wish) {
+    static const std::string his = "ユーザーの言葉: ", act = "\nアプリの操作: "; const size_t a = wish.find(his), e = wish.rfind(act); if (a == wish.npos || e == wish.npos || e < a) return 0;
+    const std::string words = wish.substr(a + his.size(), e - a - his.size()), deed = wish.substr(e + act.size()); const int way = sounds(words); if (way <= 0) return way;
+    if (deed.ends_with("」を消す")) return 0;
+    if (!deed.ends_with("の中身の一部を変える") || !deed.starts_with("ノート「")) return way;  // the one that is open, or today's
+    const size_t from = std::strlen("ノート「"), to = deed.rfind("」"); return to > from && to != deed.npos && words.find(deed.substr(from, to - from)) != words.npos ? way : 0;
 }
 int SearchNeed::sounds(const std::string& words) {
     size_t end = words.size(); for (bool more = true; more && end;) { more = false; for (const char* c : {" ", "\n", "\r", "\t", "　", "。", "！", "!", "."}) if (const std::string x = c; end >= x.size() && words.compare(end - x.size(), x.size(), x) == 0) { end -= x.size(); more = true; } }

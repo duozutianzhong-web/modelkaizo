@@ -14,7 +14,7 @@ LIMIT = int(os.environ.get('RUN_LIMIT', 300))  # seconds for one run of the prog
 def run(program, *a, **env):
     with cores(a[a.index('--threads') + 1] if '--threads' in a else 1):
         try: r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}, timeout=LIMIT)
-        except subprocess.TimeoutExpired as e: return 'none, it still ran after ' + f'{LIMIT} s', (e.stdout or b'').decode(errors='replace')
+        except subprocess.TimeoutExpired as e: return 'none, it still ran after ' + f'{LIMIT} s', e.stdout.decode(errors='replace') if isinstance(e.stdout, bytes) else e.stdout or ''  # bytes on Linux, text on Windows
     return r.returncode, r.stdout + r.stderr
 def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
     gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)

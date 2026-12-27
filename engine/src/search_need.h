@@ -26,6 +26,7 @@ public:
     // How the end of what the person says sounds: 1 like a request to change something, -1 like a question, or a request to be told something,
     // 0 neither. It only leans on what the model says about an order, and never towards throwing a note away.
     static int sounds(const std::string& words);
+    static int leans(const std::string& wish);  // the same for a whole VaultTools::wish(). Words in a note are only to be changed by that if the person names the note: it may be another one, or no note at all
     static bool own_text(const std::string& question);  // about a passage that stands in it: nothing to look up
     static bool by_words(const std::string& question);
     std::vector<float> ask(State& s, const std::vector<int>& before);  // for each question: how much rather yes than no
