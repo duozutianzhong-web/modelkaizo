@@ -7,6 +7,7 @@
 float key(uint h, uint row, uint i) { return row < p.lead ? s[p.K + (h * 2 * GROUP + slot(row)) * p.d + i] : b[p.k + ((row - p.lead) * p.key_heads + h) * p.d + i]; }
 
 void main() {
+    if (stopped()) return;
     const uint rows = p.lead + p.n, id = gl_GlobalInvocationID.x, t = id % GROUP, row = id / GROUP % rows, h = id / GROUP / rows; if (h >= p.key_heads) return;
     const uint part = p.d / GROUP; for (uint i = t * part; i < (t + 1) * part; i++) b[p.rows_k + (h * rows + row) * p.d + i] = key(h, row, i);
     if (t == 0) for (uint v = h; v < p.heads; v += p.key_heads) b[p.rows_e + v * rows + row] = row < p.lead ? s[p.E + v * 2 * GROUP + slot(row)] : b[p.decay + (row - p.lead) * p.heads + v];

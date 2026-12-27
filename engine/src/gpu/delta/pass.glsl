@@ -12,3 +12,4 @@ layout(push_constant) uniform Pass {
 } p;
 const uint GROUP = 16;
 uint slot(uint row) { return ((row / GROUP + p.odd) & 1) * GROUP + row % GROUP; }
+bool stopped() { return floatBitsToUint(b[0]) != 0; }  // as in float.glsl

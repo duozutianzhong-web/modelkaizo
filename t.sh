@@ -1,1 +1,2 @@
-cd /home/user/merge/engine; for t in "$@"; do (g++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Isrc src/gpu.cpp src/gpu_float.cpp src/gpu_delta.cpp src/gpu_linear.cpp tests/test_gpu_$t.cpp ../build/libmk.a -lpthread -ldl -o ../build/t_$t && timeout 100 ../build/t_$t > ../build/t_$t.txt 2>&1; echo "$t exit $?") & done; wait
+cd /home/user/merge; cmake -S engine -B build >/dev/null; cmake --build build -j4 --target $(printf 'test_gpu%s ' "$@") 2>&1 | grep -E "error|warning|Error" ; cd build
+for t in "$@"; do (timeout 100 ./test_gpu$t > t$t.txt 2>&1; echo "$t exit $?") & done; wait

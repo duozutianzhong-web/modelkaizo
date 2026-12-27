@@ -6,6 +6,7 @@ layout(local_size_x = 64) in;
 layout(push_constant) uniform Push { uint xn, gate, streams, dim, to; float by; } p;
 
 void main() {
+    if (stopped()) return;
     const uint c = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; if (c >= p.dim) return;
     precise float a = 0.0f; for (uint s = 0; s < p.streams; s++) { const uint at = (t * p.streams + s) * p.dim + c; a = get(p.xn + at) * vsigmoid(get(p.gate + at)) + a; }
     precise const float f = a * p.by; set(p.to + t * p.dim + c, f);

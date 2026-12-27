@@ -1,0 +1,15 @@
+#version 450
+// A stage of a pass for tests/test_gpu_run.cpp: takes the number `item` out of the arena and mixes it into the result, or stops if it is not there yet.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) readonly buffer Card { uint w[]; };
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint stage, item, table, to; } p;
+#include "float.glsl"
+
+void main() {
+    if (stopped()) return;
+    const uint x = w[p.table + p.item];
+    if (x == 0) { b[2] = p.item; b[1] = 1; b[0] = p.stage; return; }
+    b[p.to] = b[p.to] * 31 + x;
+}

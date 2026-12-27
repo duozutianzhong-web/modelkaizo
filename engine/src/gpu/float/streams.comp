@@ -9,6 +9,7 @@ layout(push_constant) uniform Push { uint res, y, inject, norm, xn, streams; flo
 shared float v[DIM]; shared float part[16];
 
 void main() {
+    if (stopped()) return;
     const uint me = gl_LocalInvocationIndex, s = gl_WorkGroupID.x, t = gl_WorkGroupID.y, row = p.res + (t * p.streams + s) * DIM;
     const bool more = p.y != ~0u; const float a = more ? get(p.inject + t * p.streams + s) : 0.0f;
     for (uint c = me; c < DIM; c += 128) {

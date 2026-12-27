@@ -7,7 +7,8 @@
 layout(constant_id = 0) const uint M = 16;  // new tokens of one group at most
 
 void main() {
-    const uint h = gl_GlobalInvocationID.x / p.d, j = gl_GlobalInvocationID.x % p.d; if (h >= p.heads || floatBitsToUint(b[0]) != 0) return;  // word 0: the list was stopped, see stopped() in float.glsl
+    if (stopped()) return;
+    const uint h = gl_GlobalInvocationID.x / p.d, j = gl_GlobalInvocationID.x % p.d; if (h >= p.heads) return;
     const uint rows = p.lead + p.n, kh = h % p.key_heads, keys = p.rows_k + kh * rows * p.d, decays = p.rows_e + h * rows, updates = p.D + (h * 2 * p.d + j) * GROUP;
     const uint first = p.lead / GROUP, last = (rows - 1) / GROUP, home = p.S + (h * p.d + j) * p.d; bool away = false;  // away: the column is in `part`
     for (uint g = 0; g <= last; g++) {
