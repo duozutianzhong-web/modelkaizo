@@ -14,7 +14,7 @@ static double noise(uint64_t seed, uint64_t at, int token) {
 // One draw from candidates sorted best first. The highest sum of logit / temperature and noise wins, which picks every token with
 // exactly its probability. A guess that adds the same noise to slightly different logits mostly finds the same winner.
 static int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at) {
-    k = std::min(k, (int)top.size()); std::vector<char> out; strangers(tok, top, k, s.home, out, s.latin, s.own);
+    k = std::min(k, (int)top.size()); std::vector<char> out; strangers(tok, top, k, s.home, out, s.latin, s.own, s.prose);
     std::vector<double> l(k); double sum = 0; for (int i = 0; i < k; i++) { l[i] = (top[i].first - top[0].first) / s.temperature; if (!out[i]) sum += std::exp(l[i]); }
     double cut = 0, best = 0; int won = -1; for (int i = 0; i < k && cut < s.top_p * sum; i++) { if (out[i]) continue; cut += std::exp(l[i]); const double v = l[i] + noise(seed, at, top[i].second); if (won < 0 || v > best) { best = v; won = top[i].second; } }
     return won;
@@ -25,6 +25,7 @@ static int choices(const Sampling& s) { return std::clamp(s.top_k > 0 ? s.top_k 
 int Decoder::pick(const float* logits) {
     const int k = greedy(sp_) ? 1 : choices(sp_); m_.best(logits, m_.vocab, std::max(k, 16), top_);
     for (int i = 0; i < 16; i++) m_.notice(top_[i].second);
+    if (!never_.empty()) std::erase_if(top_, [&](auto& x) { return std::find(never_.begin(), never_.end(), x.second) != never_.end(); });
     return k == 1 ? top_[0].second : draw(m_.tok, top_, k, sp_, seed_, drawn_++);
 }
 
