@@ -58,6 +58,16 @@ void record(const std::string& model, const std::string& text, const std::string
     std::printf("%d passages of %d tokens, %.0f s, %.1f GB of RAM\n", passage, kPassage, now_s() - t0, double(peak_rss_bytes()) / 1e9); taps.clear();
 }
 
+std::vector<uint8_t> text_kinds(const std::string& model, const std::string& text, int passages) {
+    File f; f.open(model); Tokenizer tok; tok.init(read_pack_dir(f)); std::ifstream all(fs_path(text), std::ios::binary); std::vector<uint8_t> v; const size_t end = size_t(passages) * kPassage; size_t n = 0; int number = 0;
+    for (std::string doc; v.size() < end && std::getline(all, doc, '\f'); number++) {
+        const size_t add = std::min(tokens(tok, doc).size(), kPassage - n); v.insert(v.end(), add, uint8_t(number % 4)); n += add;
+        if (n < kPassage) { v.push_back(uint8_t(number % 4)); n++; }
+        if (n == kPassage) n = 0;
+    }
+    return v;
+}
+
 std::vector<float> recorded(const std::string& folder, const std::string& mat, int nc, int passages, int from) {
     File f; f.open(folder + "/" + mat + ".f16"); const size_t per = mat == "output.weight" ? kChunk : kPassage; std::vector<uint16_t> h(per * size_t(passages) * nc); f.read_at(h.data(), h.size() * 2, uint64_t(from) * per * nc * 2);
     std::vector<float> x(h.size()); for (size_t i = 0; i < h.size(); i++) x[i] = half_to_float(h[i]); return x;

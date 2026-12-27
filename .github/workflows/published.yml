@@ -6,7 +6,7 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
-      from: { description: 'such as 1.0.0; empty: the one before the newest', default: '' }
+      from: { description: 'such as 1.1.0; empty: the one before the newest', default: '' }
 permissions:
   contents: read
 jobs:

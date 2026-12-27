@@ -222,6 +222,8 @@ bool claim() { static const Claim c(data().folder); held = bool(c); return held;
 void clean_data(bool all_of_them) try {
     if (!held) return;
     const fs::path d = fs_path(data().folder); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n);
+    // What File::create_temporary makes has no name on Linux and goes by itself on Windows, but for a power cut.
+    for (const char* n : {".", "models", "temp"}) for (auto& e : list(d / n)) if (!e.folder && e.name.starts_with("modelkaizo-") && e.name.ends_with(".tmp") && e.name.find_first_not_of("0123456789", 11) == e.name.size() - 4 && older(e.path, std::chrono::hours(24))) drop(e.path);
     for (auto& e : list(d / "temp")) if (e.name.starts_with("bench.") && older(e.path, std::chrono::hours(24))) drop(e.path);
     if (Json all = unfinished(), left = Json::array(); !all.a.empty()) {
         for (auto& j : all.a) {

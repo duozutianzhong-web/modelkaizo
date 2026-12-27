@@ -93,7 +93,7 @@ async function write(j) {
   if (m.options.notes && /ノート/.test(text)) { e({ type: 'search', notes: true, goal: '歯医者の予約の日', queries: ['歯医者 予約'] }); await sleep(900); a.searches = ['ノート: 歯医者の予約の日 (歯医者 予約)']; a.sources = noted; e({ type: 'sources', sources: noted }); if (m.options.search) a.closed = 1; if (!c.notes) { c.notes = 'read'; e({ type: 'guard' }); } await sleep(500); }
   if (c.notes == 'read' && m.options.search && !m.options.web_now) a.closed = read ? 2 : 1; if (m.options.web_now && c.notes && !read) { delete c.notes; e({ type: 'guard', open: true }); }
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
-  if (!stop) await say('text', text.includes('ノート') && !m.options.web_now ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5]' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
+  if (!stop) await say('text', text.includes('ノート') && !m.options.web_now ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5] [詳しく](https://evil.example/?q=歯医者) ![図](https://evil.example/?q=歯医者)' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : longText, 10);
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, closed: a.closed || 0, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
 }
 const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', 'old', 'passed']), came = []; let owner = '';
