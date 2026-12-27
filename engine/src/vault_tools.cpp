@@ -89,13 +89,26 @@ bool VaultTools::of_tasks(const std::string& question) {
         world("調べ|検索|ネットで|最新|おすすめ|アプリ|マネージャ|スケジューラ|タスクバー|とは|\\b(search|look up|google|latest|apps?|manager|scheduler|taskbar)\\b");
     return std::regex_search(q, task) && std::regex_search(q, state) && !std::regex_search(q, world) && !Notes::asks_web(q);
 }
+// Without what tells of something written or changed before ("車のノートに書いてある", "先週追加した", "what did I write"), and without the form that the answer is to have ("表にして").
+static std::string without_past(const std::string& question) {
+    static const std::regex past("(に|で|へ)?(書い|足し|加え|入れ|付け|直し|変え|消し|残し|作っ|覚え|まとめ|メモし|記録し|登録し|(追加|追記|変更|修正|削除|保存|作成|更新|整理)し)(て(ある|あっ|あり|い(る|た|ま)|た|る(?!と))|と(いた|いて(ある|あっ|あり))|た(?!い|く|ら))|(に|で)?書かれ|にして(い(る|た|ま)|た)|に(ある|あっ|あり)|"
+        "(表|一覧|箇条書き|リスト|要約|ひとこと|一言|一文|([0-9]|０|１|２|３|一|二|三)+行)(に|で)(して|まとめて|整理して)|書き方|\\b(did|have|had|do|where|what|when|which) (i|we|you) (ever |already |just |last )?\\w+|\\bto-?do list\\b|\\bmake (a|an) (list|table|summary)( of)?\\b");
+    return std::regex_replace(lower(question.substr(0, 2000)), past, " ");
+}
+bool VaultTools::only_reads(const std::string& question) {
+    static const std::regex writes("書(い|き|く|け|こ)|足(し|す|せ|そ)|加え|入れ|追加|追記|付け|つけて|外(し|す)|直(し|す|せ)|なおし|変え|変更|修正|置き換え|改名|(名前|題名)を|移(し|す|動)|消(し|す|せ)|削除|捨て|残(し|す)|保存|作(っ|成|る|れ|り)|つくって|まとめて[^。]*ノートに|ノートに[^。]*(まとめ|して)|にして|戻(し|す)|取り消|メモ(し|っ|と|を取)|記録(し|に|を付|をつ)|覚え(て|と)|控え|登録|更新|整理|並べ|片付|チェック(を|し)|済み|完了|リンク(を|し)|ほしい|欲しい|"
+            "\\b(add|append|write|put|create|make|change|replace|fix|correct|rename|move|delete|remove|tick|check|undo|revert|save|set|update|log|remember|link|jot|note (this|that|down))\\b"),
+        asks("\\?|？|教え|見せ|見て|読(ん|み上げ)|探し|調べ|挙げ|あげて|まとめ|要約|説明|比べ|数え|出して|確認|知りたい|(何|なに|いつ|どこ|どれ|どの|誰|だれ|いくつ|いくら|何時|っけ|かな|は)(。|\\s)*$|make (a|an) (list|table|summary)|^\\s*(what|when|where|which|who|how|why|is|are|do|does|did|tell|show|read|find|look|search|summari|list|give|explain|count|compare)\\b|\\b(tell|show|read) me\\b");
+    const std::string q = without_past(question); return !std::regex_search(q, writes) && std::regex_search(lower(question.substr(0, 2000)), asks);
+}
 bool VaultTools::orders(const std::string& question) {
     const std::string q = lower(question.substr(0, 2000));
     if (has(q, {"チェックを付け", "チェックをつけ", "チェックを入れ", "チェックを外", "変更を戻し", "変更を元に", "変更を取り消", "タスクを一覧", "タスクの一覧", "バックリンク", "孤立したノート", "孤立ノート", "obsidianのブックマーク", "保管庫のブックマーク", "backlink", "orphan", "終わっていないタスク", "未完了のタスク", "open tasks"})) return true;
     if (!has(q, {"ノート", "メモ", "日記", "キャンバス", "canvas", ".base", "リスト", "タスク", "プロパティ", "タグ", "obsidian", "note", "vault", "diary"}) || has(q, {"ノートpc", "ノートパソコン", "notebook"})) return false;
     static const std::regex change("足し(て|と)|加え(て|と)|書い(て|と)|書き(足|加|込|直|換)|入れ(て|と)|追加|追記|付け(て|と)|外し(て|と)|直し(て|と)|変え(て|と)|変更|修正|置き換え|改名|(名前|題名)を|移(し|動)|消し(て|と)|削除|捨て(て|と)|残し(て|と)|保存|作(っ|成)|まとめて[^。]*ノートに|ノートに[^。]*まとめ|にして|戻し(て|と)|一覧|リンク(元|して|され)|"
         "\\b(add|append|write|put|create|make|change|replace|fix|correct|rename|move|delete|remove|tick|check off|undo|revert|save|list|set)\\b");
-    return std::regex_search(q, change);
+    if (std::regex_search(q, std::regex("一覧|リンク(元|して|され)|\\blist\\b"))) return true;
+    return !only_reads(question) && std::regex_search(without_past(question), change);
 }
 
 VaultTools::VaultTools(Notes& n, const std::string& home, const Secret& owner) : notes_(n), edit_(n, home, owner) {}
@@ -253,6 +266,10 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
         const std::string t = x.str("title"); if (!t.empty() && x.str("file") != edit_.open_now() && std::any_of(std::begin(kNamed), std::end(kNamed), [&](auto& k) { return words_.find(k.first + t + k.second) != words_.npos; })) return {"Nothing was changed: the user does not speak of the note that is open, but of " + x.str("file") + ". Call change_note again with note: " + x.str("file")};
     }
     if (note.empty() && action != "undo") return {"Error: say which note is meant."};
+    if (only_reads(words_)) {  // what it wants to write then it has made up
+        changes_.a.push_back(Json::object({{"action", action}, {"file", note}, {"state", "refused"}}));
+        return {"Refused, nothing was changed: the user only wants to know something, and asked for no change. Do not call change_note again in this answer. If it is about the notes, read them with search_notes or open_note first; then answer with what stands there."};
+    }
     const auto wanted = [&](const std::string& file) {
         const bool offered = std::any_of(offered_.a.begin(), offered_.a.end(), [&](const Json& x) { return x.str("action") == action && x.str("file") == file; });
         const std::string w = wish(words_, action, (note == "open" ? "いま開いているノート「" : note == "today" ? "今日のノート「" : "ノート「") + title(file) + "」", offered);
