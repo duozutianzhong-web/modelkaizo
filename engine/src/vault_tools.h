@@ -1,0 +1,59 @@
+// What the model can do with the user's notes beside searching them (notes.h): the functions it may call, what becomes of a call, whether
+// the person asked for it, and the door for what the program keeps by itself. The files are changed by vault.h, which also sees to the rights. All of it belongs to the person whose PC this is, like the notes.
+#pragma once
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "chat_format.h"
+#include "json.h"
+#include "vault.h"
+
+namespace mk {
+
+class VaultTools {
+public:
+    static const std::vector<Function> kFunctions; static const char* const kUse;  // use: how the model is told of them
+    static bool mine(const std::string& function);
+    static bool orders(const std::string& question);  // its words speak of a change of notes, or of a list of them
+    static bool means_open(const std::string& question);  // and of the note that is open in Obsidian
+
+    VaultTools(Notes& notes, const std::string& home, const Secret& owner);
+    // An answer begins in conversation `chat`: `words` are the person's own message, `before` what was said before it. kept: the changes of the
+    // answer that is replaced or goes on; they were made, so they stay with it. Returns what the model has to know: changes undone since.
+    std::string begin(const std::string& chat, const std::string& words, Json& before, const Json& kept);
+    // Whether the person has asked for something. Whoever answers that gets to see only what stands in the text it is given: see wish().
+    using Asked = std::function<bool(const std::string&)>;
+    using Tell = std::function<void(const Json&)>;  // {type: "change", change}, for the page
+    struct Result { std::string text; bool notes = false; };  // for the model; notes: something that stands in them is in it
+    Result call(const ChatFormat::Call& c, const std::function<std::string(const std::string&)>& numbered, const Asked& asked, const Tell& tell);  // numbered: the path of the note with this number, or what it was given
+    Json changes() const { std::lock_guard<std::mutex> l(m_); return changes_; }  // of this answer: [{id, action, file, to, before, after, url, asked, state}], state: "made", "undone", or "refused", which only the next answer has to know
+    std::string place(const std::string& note);  // of "open" and "today": the path, or nothing
+
+    // For the page. shown: a conversation with the state its changes have now, and as {kept} those that belong to it but to none of its answers.
+    void show(Json& chat);
+    Json all(int days);                          // the newest first
+    Vault_edit& edit() { return edit_; }        // for keep()
+    Json undo(const std::vector<std::string>& ids);  // one after the other: [{id, state, error}]
+
+    // --- The rules, for themselves
+    // The only text that is looked at to tell whether it was asked for: the person's own message, what is to be done to which note, and whether
+    // just that was refused and offered in the answer before, to which the message may say yes.
+    static std::string wish(const std::string& words, const std::string& action, const std::string& target, bool offered);
+    static void shorten(std::string& before, std::string& after);  // to the changed place and the lines around it
+
+private:
+    Json card(const Change& c, const std::string& action) const;
+    Result change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l);
+    Notes& notes_; Vault_edit edit_; mutable std::mutex m_;
+    std::string chat_, words_; Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one
+};
+
+struct Kept { std::string note, heading, text; int day = 0; bool task = false; };  // note "": the daily note of `day`, counted since 1970
+// Adds to a note unasked, or makes it if there is none. Returns Change::json(). Throws if it stands there already, or if it looks like a password, a key or a card number.
+Json keep(Vault_edit& v, const Notes& notes, const Kept& k, const std::string& chat = "");
+bool looks_secret(const std::string& text);
+
+}  // namespace mk

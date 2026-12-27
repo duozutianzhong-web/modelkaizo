@@ -70,6 +70,10 @@ public:
     virtual ~Model() = default;
     virtual std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) = 0;  // kv_path: a prefix for the files of its attention memory, which only v opens
     std::unique_ptr<State> new_state() { return new_state("", Vault()); }  // leaves nothing on disk
+    // A short second conversation beside the one that is open, for a question that is not to see it. It lies in RAM that experts leave to it
+    // for as long as it is there. Only one at a time, and at most kBrief / 4 tokens in one pass; of more than kBrief in all the oldest are lost.
+    static constexpr int kBrief = 4096;
+    struct Brief { Model& m; std::unique_ptr<State> s; explicit Brief(Model& m); ~Brief() { s.reset(); m.ws->take_back(); } State& operator*() { return *s; } };
     virtual std::vector<Memory> memory_files(uint64_t form = 0) const = 0;  // what new_state() adds to the prefix; form: that of an older conversation, the number its saved states begin with
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).

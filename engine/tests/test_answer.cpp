@@ -24,7 +24,12 @@ struct Heard {
     }
 };
 
+static std::vector<int> times(std::vector<int> before, const std::vector<int>& piece, int n) { for (int i = 0; i < n; i++) before.push_back(piece[i % piece.size()]); return before; }
+
 int main() {
+    check(!repeated({}) && !repeated(times({}, {1, 2, 3, 4, 5, 6, 7, 8, 9}, 1000)), "nothing, and a piece of 9 tokens, do not count as repeated");
+    for (int p = 1; p <= 8; p++) { std::vector<int> piece; for (int i = 0; i < p; i++) piece.push_back(i + 1); const std::string what = "a piece of " + std::to_string(p); check(!repeated(times({50, 51}, piece, 100)), (what + " may fill 100 tokens").c_str()); check(repeated(times({50, 51}, piece, kRepeated)) == kRepeated, (what + " may not go on").c_str()); }
+    check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
     Answer a(Secret{}, "1-1", 4, true, Json::object()); std::string think, text; std::vector<Heard> all(24); std::vector<std::thread> threads; std::atomic<bool> written{false};
     a.tell(Json::object({{"type", "waiting"}, {"before", 1}}));
     for (size_t i = 0; i < all.size(); i++) threads.emplace_back([&, i] {

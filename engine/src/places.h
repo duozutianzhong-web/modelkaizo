@@ -2,20 +2,22 @@
 // at every start and once a day: only what has one of these names, and only if no program that runs has a use for it.
 //
 // All of it lies in one folder, see data(), unless the user named another place or earlier versions put it there:
-//   settings.txt                     what was chosen, see start.h                   stays
+//   settings.txt                     what was chosen, see start.h and pc_limits.h   stays
 //   downloads.json                   which files belong to a download that is not finished, and where    until none is left
 //   temp/                            what `bench` measures with                     until it ends, or a day
 //   models/ X.mkp                    a model                                        stays
 //           X.mkp.part, X.mkp.part.plan   the same while its files arrive, see fetch.cpp    until it is complete; two weeks after its last byte if nobody goes on
 //           X.mkp.piece-N, X.gguf, X.gguf.part   what has arrived for it            until it is in the model; as above
 //           X.mkp.part without a plan     made from files of the user               until it is complete. One that was stopped cannot be continued
-//           vision.gguf              the encoder for pictures, if the user put it there    stays
+//           vision.gguf              the encoder for pictures                             stays
+//           vision.gguf.part         the same while it arrives, see eyes.h                until it is complete; two weeks after its last byte if nobody goes on
 //   chats/  OWNER/ID/                a conversation: chat.json (its text), tokens, files/, and what only saves time: state-N, memory.*, files/N.seen
 //                                                                                   until it is deleted; without chat.json it is what a deletion has left
 //           OWNER/.rules, .notes, .notes-index/   what he wants the model to keep to; his choice for Obsidian, and what finds his notes    stays
+//           OWNER/.notes-undo/       notes as they were before the chat changed them, see vault.h; which notes it has made    30 days, at most 20 MB; the latter stays
 //           OWNER/.files/            files that no question has taken along yet     two days
 //           .start-N/, OWNER/.start-N/   what conversations begin with, read already    as long as this version uses it on this day
-//           .need.json, .need-own.json   when this model is to search, and what it takes for the user's own life    stays; another model writes its own
+//           .need.json, .need-own.json, .need-order.json, .need-matters.json   when this model is to search, what it takes for the user's own life, for an order to change notes, and when a note matters    stays; another model writes its own
 //           .need.kv, .need.rec      for finding that out                           until that is done
 //           .gone/                   what is being deleted                          at once
 //           OWNER/.new-ID, .old-ID   a conversation while it is encrypted           see ChatEngine::settle()
@@ -23,6 +25,7 @@
 // Elsewhere: updates/ next to the program (update.h), and in the user's profile the key and what belongs to it (door.h), and folders.json: the
 // folders that `start` has used last, for one in a new folder, each until it is gone.
 #pragma once
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -55,6 +58,7 @@ std::string existing(const std::string& folder);  // or what it would be created
 std::map<std::string, std::string> settings();    // what the file says; paths in it are complete. An error if it is there and cannot be read
 std::string settings_text();
 void keep_settings(const std::string& text);
+void change_settings(const std::map<std::string, std::string>& to);  // these lines only; an empty value: without that line
 void take_over();                                 // the settings from data().old
 // What a start in a folder with nothing of ours in it can go on with, so that whoever unpacks a new version beside the old one neither downloads
 // the model again nor misses his conversations. All of it stays where it is, and the older version can go on with it, too.
@@ -69,6 +73,7 @@ std::string chats(const std::string& model, bool here);
 // A download begins; when its model is there, or it was given up, its files go. files: names of those that were not there before.
 void loading(const std::string& folder, const std::string& model, const std::vector<std::string>& files);
 bool claim();       // makes the folder this program's; false if another one works in it
+extern std::atomic<bool> arriving;  // vision.gguf.part is being written
 void clean_data(bool all = false);  // the rest of them, and other remains, if this program has the folder; all: also what could still go on
 
 // What is to go is first put into the folder .gone: that takes no time, however large it is, and happens at one stroke. There it is deleted
