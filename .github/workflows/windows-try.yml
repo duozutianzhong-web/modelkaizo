@@ -39,46 +39,9 @@ jobs:
           $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=clang-cl' >> $env:GITHUB_ENV
-      - run: python -m pip install numpy gguf playwright==1.63
-      - name: the program and its archive  # as the job `archives` of build.yml packs it: the files as they are in the repository, whatever git makes of line ends here
+      - name: one request to Wikipedia, by the code of the program  # whatever comes of it, it is only told
         shell: bash
         run: |
-          git tag v0.0.1  # only here: as in a release, the program gets its version from the tag and looks for newer ones
-          engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial
-          mkdir -p out windows/modelkaizo; cp build/modelkaizo.exe windows/modelkaizo/
-          for file in THIRD_PARTY.md start.bat; do git cat-file blob "HEAD:$file" > "windows/modelkaizo/$file"; done
-          git cat-file blob HEAD:docs/はじめかた.md | sed 's/$/\r/' > windows/modelkaizo/はじめかた.txt
-          (cd windows && python -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo)
-          cd out && sha256sum * > SHA256SUMS.txt
-      - name: Defender as on a PC at home  # GitHub's machines have it off and all drives excluded
-        run: engine/tests/start/defender.ps1 on
-      - name: notes, with long paths switched off  # as Windows comes; GitHub has them on
-        run: |
-          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
-          python engine/tests/notes.py build/modelkaizo.exe
-      - name: the version before  # 1.1.0, which a click on the page changes for this one
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          git fetch --depth 1 origin 802145dfc40c0ee7d637614412d8eabf51d07794 && git worktree add --detach before/src FETCH_HEAD
-          cmake -S before/src/engine -B before/build -DCMAKE_BUILD_TYPE=Release && cmake --build before/build --target modelkaizo_trial
-      - name: install
-        if: ${{ !cancelled() }}
-        run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe before/build/modelkaizo_trial.exe
-      - name: all in one folder
-        if: ${{ !cancelled() }}
-        run: python engine/tests/places.py build/modelkaizo.exe
-      - name: from 1.0.0 to this one  # never published, but it is how things lay before there was one folder for all. GitHub keeps its archive until 2027-03-26; then this step goes
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          gh run download 52007706199 --repo "$GITHUB_REPOSITORY" --name archives --dir old
-          python -m zipfile -e old/modelkaizo-windows.zip old
-          git fetch --depth 1 origin cbf38794f6dff0ec1630b1730cbd83afc49ade82 && git worktree add --detach old/src FETCH_HEAD
-          cmake -S old/src/engine -B old/build -DCMAKE_BUILD_TYPE=Release && cmake --build old/build --target modelkaizo_trial
-          python engine/tests/start/before.py old/modelkaizo/modelkaizo.exe build/modelkaizo.exe old/build/modelkaizo_trial.exe build/modelkaizo_trial.exe
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: what Defender found
-        if: always()
-        run: engine/tests/start/defender.ps1 found
+          cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target test_web_search
+          curl --version | head -1; /c/Windows/System32/curl.exe --version | head -1
+          SECONDS=0; build/test_web_search wikipedia && r=0 || r=$?; echo "exit $r after $SECONDS s"
