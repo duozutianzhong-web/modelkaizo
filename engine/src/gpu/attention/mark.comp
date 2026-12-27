@@ -1,0 +1,12 @@
+#version 450
+// Marks the blocks above the limit and those that equal it, by rank. One token for each row of groups.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    if (stopped()) return;
+    const uint slot = gl_GlobalInvocationID.x, t = gl_WorkGroupID.y, at = CHOICE + t * CHOICES; if (slot >= p.high) return;
+    const uint key = b[KEYS + t * SLOTS + slot], limit = b[at + LIMIT]; if (key == 0 || key < limit) return;
+    const uint rank = w[p.at + RANK + slot], equal = key == limit ? 1 : 0; atomicOr(b[at + BITS + equal * (SLOTS / 32) + rank / 32], 1u << (rank & 31)); atomicAdd(b[at + SETS + equal * (SLOTS / 1024) + rank / 1024], 1);
+}

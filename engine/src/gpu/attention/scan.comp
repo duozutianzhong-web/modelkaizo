@@ -1,0 +1,33 @@
+#version 450
+// The score of each block for each token, as index_scan makes it. Kept as whole numbers in the order of the scores: 0 for what cannot be
+// chosen, else 1 more than the bits of the score, which is never negative. Also clears what the choice counts in.
+#ifdef DOT
+#extension GL_EXT_spirv_intrinsics : require
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450) int signed_dot(uint a, uint b, spirv_literal int packed);  // OpSDotKHR
+#define dot4(a, b) signed_dot(a, b, 0)
+#else
+int dot4(uint a, uint b) {
+    ivec4 x = ivec4(int(a << 24), int(a << 16), int(a << 8), int(a)) >> 24, y = ivec4(int(b << 24), int(b << 16), int(b << 8), int(b)) >> 24;
+    x *= y; return x.x + x.y + x.z + x.w;
+}
+#endif
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    if (stopped()) return;
+    const uint slot = gl_GlobalInvocationID.x, all = gl_NumWorkGroups.x * 64; for (uint i = slot; i < p.n * CHOICES; i += all) b[CHOICE + i] = 0;
+    if (slot >= p.high) return;
+    const uint rank = w[p.at + RANK + slot]; const float scale = on_card(SCALE + slot);  // rank: of a free slot the largest number
+    uint k[32]; if (rank < (p.P + p.n) / 4) for (uint i = 0; i < 32; i++) k[i] = w[p.at + slot / 16 * 512 + i * 16 + slot % 16] ^ 0x80808080u;
+    for (uint t = 0; t < p.n; t++) {
+        uint key = 0;
+        if (rank < (p.P + t + 1) / 4) {
+            float sum = 0;
+            for (uint h = t * IX_HEADS; h < (t + 1) * IX_HEADS; h++) { int d = 0; for (uint i = 0; i < 32; i++) d += dot4(k[i], b[IXQ + h * 32 + i]); if (d > 0) sum = mul_add(float(d), get(IXS + h), sum); }
+            key = floatBitsToUint(product_of(sum, scale)) + 1;
+        }
+        b[KEYS + t * SLOTS + slot] = key;
+    }
+}
