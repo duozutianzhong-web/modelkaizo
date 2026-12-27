@@ -4,6 +4,7 @@ import functools, hashlib, http.server, json, os, random, re, shutil, struct, su
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, here)
 import numpy as np, gguf
 from tools import *
+sys.path.insert(0, os.path.join(here, 'tiny')); from blocks import blocks
 program = os.path.abspath(sys.argv[1]); fetch = os.path.join(os.path.dirname(program), 'fetch' + '.exe' * (os.name == 'nt')); repack = os.path.join(os.path.dirname(program), 'repack' + '.exe' * (os.name == 'nt')); check = Checks(); known = json.load(open(os.path.join(here, 'tiny', 'expected.json')))['models']
 
 class Repo:  # files: name -> bytes. mood(repo, name, first, last) may change what is sent: bytes, or a status
@@ -44,11 +45,11 @@ def split(path, apart):  # the same model in two files, with these tensors in th
         for t in mine: n = t.name.encode(); h += struct.pack('<Q', len(n)) + n + struct.pack('<I', len(t.shape)) + b''.join(struct.pack('<Q', int(x)) for x in t.shape) + struct.pack('<IQ', int(t.tensor_type), len(data)); data += t.data.tobytes(); data += bytes(-len(data) % 32)
         out.append(h + bytes(-len(h) % 32) + data)
     return out
-def large(path):  # much more than a header, mostly 8-bit matrices
+def large(path, dense=[]):  # much more than a header, mostly 8-bit matrices. dense: what the experts have instead, in turn
     w = gguf.GGUFWriter(path, 'llama'); r = np.random.default_rng(6); w.add_block_count(3); w.add_uint32('llama.expert_count', 6); w.add_token_list([b'a', b'b']); w.add_tokenizer_model('llama')
     q8 = lambda *s: r.integers(0, 256, (*s[:-1], s[-1] // 32 * 34), np.uint8); w.add_tensor('token_embd.weight', q8(2000, 512), raw_dtype=gguf.GGMLQuantizationType.Q8_0); w.add_tensor('output_norm.weight', np.ones(512, np.float32))
     for l in range(3):
-        for n, *s in (('attn_q', 1500, 512), ('ffn_down_exps', 6, 512, 256), ('ffn_gate_exps', 6, 150, 512), ('ffn_up_exps', 6, 150, 512)): w.add_tensor(f'blk.{l}.{n}.weight', q8(*s), raw_dtype=gguf.GGMLQuantizationType.Q8_0)
+        for n, *s in (('attn_q', 1500, 512), ('ffn_down_exps', 6, 512, 256), ('ffn_gate_exps', 6, 150, 512), ('ffn_up_exps', 6, 150, 512)): t = gguf.GGMLQuantizationType[dense[len(n) % len(dense)] if dense and 'exps' in n else 'Q8_0']; w.add_tensor(f'blk.{l}.{n}.weight', blocks(r, t, s, 1) if dense and 'exps' in n else q8(*s), raw_dtype=t)
     w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
 def mixed(path, fits):  # float matrices of every kind; those named 'late' fit into bfloat16 only at their beginning
     w = gguf.GGUFWriter(path, 'llama'); r = np.random.default_rng(5); w.add_block_count(1); w.add_uint32('llama.expert_count', 5); w.add_token_list([b'a', b'b']); w.add_tokenizer_model('llama')
@@ -130,7 +131,10 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     for fits in (True, False): b = {'m.gguf': mixed(os.path.join(d, 'mixed.gguf'), fits)}; r = repos[f'mixed{fits}'] = Repo(b); right('float matrices' + ('' if fits else ', some of them exact only at their beginning'), f'mixed{fits}', folder(), truth(b), 100000, also=lambda t: fits == (r.sent < len(b['m.gguf']) + (2 << 20)))
 
     # Some layers with experts of our own: the original is read without theirs. The list comes from make/list.py, the experts are any numbers
-    def own(arch, layers, small={}):  # small: of some layers, the experts that get the smaller `down`. -> the original, what lies next to the list, and the model
+    def heads(b):  # of a file with experts: whose each matrix is, its part, its kind and its bytes
+        at = 0
+        while at < len(b): n, = struct.unpack_from('<Q', b, at + 32); yield struct.unpack_from('<i', b, at + 24)[0], b[at + 240:at + 320].rstrip(b'\0').decode().split('.')[2], b[at + 8], b[at + 320:at + 320 + n]; at += 320 + n
+    def own(arch, layers, small={}, today={}):  # small: of some layers, the experts that get the smaller `down`; today: of others, those that stay as they are, the last one by name. -> the original, what lies next to the list, and the model
         original, plain, left = made[arch]; f = folder(); repos['plain'] = Repo(original); open(os.path.join(f, 'plain.mkp'), 'wb').write(plain); mine = os.path.join(f, 'ours'); os.mkdir(mine); groups = [os.path.join(mine, f'layer-{l}.groups') for l in layers]
         for l, g in zip(layers, groups): subprocess.run([fetch, 'make', os.path.join(f, 'plain.mkp'), str(l), g], check=True)
         from_ = groups[:]
@@ -139,6 +143,14 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
             open(g + 'notes', 'w').write('0 9 9 9 1\n0 -9 9 1 1\n' + ''.join(f'{x} 0.25 0.125 {(0.25, 0.5)[x % 2] if some(x) else 0.75} {(0.5, 0.875)[x % 2]}\n' for x in reversed(range(n)))); pair = [g + 'groups', g.replace('.down3.', '.groups')]
             code, text = run(repack, '--merge', os.path.join(f, 'plain.mkp'), to, '--limit', '1', *pair); from_.remove(to); from_ += pair
             if code: raise RuntimeError(text)
+        for l, (few, some) in today.items():  # few: as in `small`, or None if there is only one file. The model is then that of the merged files
+            to = os.path.join(mine, f'layer-{l}.groups'); g = os.path.join(f, f'layer-{l}'); os.rename(to, g + '.groups'); pair = [g + '.groups', *([g + '.down3.groups'] if few else [])]; open(g + '.keep', 'w').write(f'{l} {some[-1]}\n')
+            if few: subprocess.run([fetch, 'make', os.path.join(f, 'plain.mkp'), str(l), pair[1], 'small'], check=True)
+            big, tiny_ = ({(e, p): (k, b) for e, p, k, b in heads(open(x, 'rb').read())} for x in (pair[0], pair[-1])); near = lambda x: x not in some[:-1]; each = 1 + max(e for e, _ in big)
+            open(pair[-1][:-6] + 'notes', 'w').write(''.join(f'{x} 0.25 {0.125 if near(x) else 0.25} {0.125 if few(x) else 0.75} 0.5\n' if few else f'{x} 7 -1 3 {0.25 if near(x) else 0.5} 0.5\n' for x in range(each)))
+            code, text = run(repack, '--merge', os.path.join(f, 'plain.mkp'), to, '--keep', g + '.keep', *pair); is_ = {(e, p): (k, b) for e, p, k, b in heads(open(to, 'rb').read())} if not code else {}
+            check(list(is_) == list(big) and all(k != big[x][0] and b in plain if x[0] in some else (k, b) == (tiny_ if few and few(x[0]) and x[1] == 'ffn_down_exps' else big)[x] for x, (k, b) in is_.items()) and f'layer {l}:' in text and f' {len(some)} as today (' in text and f'; named to stay: {some[-1]})' in text, f'{arch}: layer {l} with {some} as today', text)
+            [os.remove(x) for x in (*pair, pair[-1][:-6] + 'notes', g + '.keep')]
         [open(os.path.join(f, n), 'wb').write(original[n]) for n in left]; code, text = run(repack, os.path.join(f, 'plain.mkp'), os.path.join(f, 'direct.mkp'), '--limit', '1', *from_)
         if code: raise RuntimeError(text)
         if small: code, text = run(repack, os.path.join(f, 'plain.mkp'), os.path.join(f, 'merged.mkp'), *groups); check(not code and open(os.path.join(f, 'merged.mkp'), 'rb').read() == open(os.path.join(f, 'direct.mkp'), 'rb').read(), f'{arch}: merged files make the same model as the pairs', text); [os.remove(x) for x in (os.path.join(f, 'merged.mkp'), *(x for x in from_ if x not in groups))]; [os.remove(os.path.join(f, f'layer-{l}.down3.notes')) for l in small]
@@ -210,6 +222,13 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     fits_not, wrong_list = '元のモデルに合いません', '一覧の内容が正しくありません'
     for what, says, x in (('too few experts', fits_not, but(ways=[0, 0, 0, 0, 1])), ('too many', fits_not, but(ways=[0, 0, 0, 0, 1, 1, 1])), ('other ways than those of the file', fits_not, but(ways=[0, 1, 0, 0, 1, 1])), ('a mixed layer that is not called one', fits_not, but(ways=[])), ('ways in another order', wrong_list, but(ways=[1, 0, 0, 0, 1, 1])), ('a way that is left out', wrong_list, but(ways=[0, 0, 0, 0, 2, 2])), ('half a way', wrong_list, but(ways=[0, 0, 0, 0, 0.5, 1])), ('ways that are no numbers', wrong_list, but(ways=['0'] * 6)), ('a mixed layer twice', wrong_list, l['layers'] + l['layers'][2:])):
         offer('mix-wrong', original, {**beside, 'list.json': json.dumps({**l, 'layers': x}).encode()}); refused_own(what, says, 'mix-wrong')
+
+    # Some experts stay as today, in the kinds of the original
+    large(os.path.join(d, 'dense.gguf'), ['IQ3_XXS', 'IQ2_XS', 'IQ3_S']); dense = {'m.gguf': open(os.path.join(d, 'dense.gguf'), 'rb').read()}; made['dense'] = dense, truth(dense), []
+    for arch, layers, today in (('qwen4exp', [0, 1, 2, 3], {1: (third, [0, 5, 6]), 2: (None, [3, 11]), 3: (None, [0, 7])}), ('glm5-next', [1, 2, 3, 4], {1: (none, [0, 1, 2]), 3: (third, [2, 6]), 4: (None, [7])}), ('dense', [0, 1, 2], {0: (third, [0, 5]), 1: (None, [2, 3]), 2: (lambda x: x < 3, [5, 1])})):
+        original, beside, f, whole, left = own(arch, layers, today=today); l = json.loads(beside['list.json']); repo = f'today-{arch}'; shutil.rmtree(f); offer(repo, original, beside, mood=moody_own); f = folder(); right(f'{arch} with experts as today, as repack makes it', repo, f, whole, 100000, left)
+        got = open(os.path.join(f, 'm-own.mkp'), 'rb').read() if os.path.exists(os.path.join(f, 'm-own.mkp')) else b''; ways = {x['layer']: x.get('ways') for x in l['layers']}
+        check(l['format'] == 'MKPACK02' == got[:8].decode() and all(ways[i] and all(b in got for e, p, k, b in heads(beside[f'layer-{i}.groups']) if e in some) for i, (few, some) in today.items()), f'{arch}: with the bytes of today', ways); shutil.rmtree(f)
 
     # A model that no disk has room for
     class Endless(bytes):
