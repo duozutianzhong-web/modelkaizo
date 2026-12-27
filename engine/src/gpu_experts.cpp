@@ -10,7 +10,6 @@ namespace mk {
 #include "gpu/words.inl"
 
 static constexpr int kPass = 16 * 8;           // experts that a layer may need at once
-static constexpr double kHalf = 100;           // tokens after which a use counts half
 static constexpr size_t kPiece = 1 << 20;      // for one thread to copy
 
 CardExperts::CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool) : g_(g), ws_(ws), pool_(pool), layers_(layers) {
@@ -23,7 +22,7 @@ CardExperts::CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, Th
     }
     if (kTable < 2 + kEach + uint32_t(layers) * kBits) throw GpuError("too many layers with experts for the graphics card");
     if (sizes_.empty()) throw GpuError("a model without experts");
-    table_.assign(size_t(layers) * kEach, 0); uses_.assign(table_.size(), 0); changed_.assign(layers, 1);
+    table_.assign(size_t(layers) * kEach, 0); changed_.assign(layers, 1);
     g_.work(size_t(end()) * 4); make_places(std::min(bytes, g_.left())); shader_ = g_.shader(k_look, sizeof k_look);
     uint64_t most = 0; for (auto& s : sizes_) most = std::max(most, s.bytes);
     stage_bytes_ = std::max(most, std::min(kStage, most * std::min(kPass, ws.experts()))); uint8_t* p = g_.stage(stage_bytes_ + kPage);
@@ -75,7 +74,7 @@ std::vector<int> CardExperts::needs(const uint32_t* report, int layer) const {
 std::vector<uint32_t> CardExperts::make_room(int layer, uint32_t n) {
     std::vector<std::tuple<int, double, uint32_t>> can; const auto& S = sizes_[size_of_[layer]];
     for (uint32_t p = S.from; p < S.from + S.places; p++) {
-        const int k = lies_[p]; if (needed_[p] < 2) can.push_back({k < 0 ? 0 : 1 + needed_[p], k < 0 ? 0 : uses_[k], p});
+        const int k = lies_[p]; if (needed_[p] < 2) can.push_back({k < 0 ? 0 : 1 + needed_[p], k < 0 ? 0 : ws_.worth(k / int(kEach), k % int(kEach), layer), p});
     }
     if (can.size() < n) throw GpuError("the graphics card has room for " + std::to_string(S.places) + " experts of layer " + std::to_string(layer) + ", but a pass needs " + std::to_string(S.places - can.size() + n));
     std::partial_sort(can.begin(), can.begin() + n, can.end()); std::vector<uint32_t> r;
@@ -126,14 +125,14 @@ void CardExperts::supply(int layer, const GpuRun::Report& r) {
 }
 
 void CardExperts::used(int layer, const uint32_t* picks, int n) {
-    std::vector<int> ids; for (int i = 0; i < n * 8; i++) { ids.push_back(int(picks[i / 8 * 16 + i % 8])); uses_[key(layer, ids.back())] += now_; }
+    std::vector<int> ids; for (int i = 0; i < n * 8; i++) { ids.push_back(int(picks[i / 8 * 16 + i % 8])); }
     std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end()); ws_.used(layer, ids.data(), (int)ids.size());
 }
 void CardExperts::used() {
-    for (int l = 0; l < layers_; l++) { const auto ids = needs(reinterpret_cast<const uint32_t*>(g_.back()), l); for (int i : ids) uses_[key(l, i)] += now_; if (!ids.empty()) ws_.used(l, ids.data(), (int)ids.size()); }
+    for (int l = 0; l < layers_; l++) { const auto ids = needs(reinterpret_cast<const uint32_t*>(g_.back()), l); if (!ids.empty()) ws_.used(l, ids.data(), (int)ids.size()); }
 }
-void CardExperts::done(int tokens) {
-    std::fill(needed_.begin(), needed_.end(), 0); now_ *= std::exp2(tokens / kHalf); if (now_ > 1e200) { for (auto& u : uses_) u /= now_; now_ = 1; }
+void CardExperts::done() {
+    std::fill(needed_.begin(), needed_.end(), 0);
 }
 
 }  // namespace mk
