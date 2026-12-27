@@ -131,6 +131,7 @@ private:
     void move_file(const Room& from, const Room& to, const std::string& id) const;  // with what the model has seen of it
     void move_seen(const Room& from, const Room& to, const std::string& id) const;
     std::string read_text(const Room& r) const;  // chat.json as it is
+    void take_back(const Owner& who, const std::string& id, const Json* msgs, size_t to);  // what was written into the notes in this conversation, except for its messages before `to`. No messages: it is deleted, and what the person had asked for stays
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);
     std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's

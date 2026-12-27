@@ -185,6 +185,26 @@ bool only_adds(const std::string& was, const std::string& now) {
     return was.starts_with("\xEF\xBB\xBF") == now.starts_with("\xEF\xBB\xBF");
 }
 
+// A note `is` that had been `was`, without the change that put the lines `after` in the place of `before`. What was there before the change is not
+// taken for it. If the person has changed some of the new lines, the others go; of old ones that were replaced nothing comes back then.
+std::string without(const std::string& was, const std::string& is, const std::string& before, const std::string& after) {
+    const Lines x = lines_of(was), y = lines_of(is); const size_t n = x.all.size(), m = y.all.size(); if (n * m > 50000000) return is;
+    std::vector<uint32_t> len((n + 1) * (m + 1)); auto at = [&](size_t i, size_t k) -> uint32_t& { return len[i * (m + 1) + k]; }; Strings a, b; for (auto& l : x.all) a.push_back(text_of(was, l)); for (auto& l : y.all) b.push_back(text_of(is, l));
+    for (size_t i = n; i--;) for (size_t k = m; k--;) at(i, k) = a[i] == b[k] ? at(i + 1, k + 1) + 1 : std::max(at(i + 1, k), at(i, k + 1));
+    std::vector<bool> old(m); for (size_t i = 0, k = 0; i < n && k < m;) if (a[i] == b[k]) { old[k++] = true; i++; } else if (at(i + 1, k) >= at(i, k + 1)) i++; else k++;
+    Strings mine; { const std::string rest = after + "\n"; for (size_t e, p = 0; (e = rest.find('\n', p)) != rest.npos; p = e + 1) mine.push_back(rest.substr(p, e - p)); }
+    const auto blank = [](const std::string& s) { return trimmed(s).empty(); }; const auto cut_out = [&](size_t from, size_t to) { return std::pair{y.all[from].at, to < m ? y.all[to].at : is.size()}; };
+    // Somebody has written under a heading that would go.
+    const auto held_up = [&](size_t from, size_t to) { bool under = false; for (size_t i = from; i < to; i++) under = under || y.all[i].level; for (size_t i = to; under && i < m && !y.all[i].level; i++) if (!blank(b[i])) return true; return false; };
+    for (size_t k = m + 1 - std::min(m + 1, mine.size()); k--;) { bool same = true; for (size_t i = 0; same && i < mine.size(); i++) same = b[k + i] == mine[i] && (!old[k + i] || blank(mine[i])); if (!same || (before.empty() && held_up(k, k + mine.size()))) continue;
+        const auto [p, e] = cut_out(k, k + mine.size()); return is.substr(0, p) + (before.empty() ? "" : as_in(is, before) + (e > p && is[e - 1] == '\n' ? line_end(is) : "")) + is.substr(e); }
+    if (!before.empty()) return is;
+    std::string r; size_t next = 0; for (size_t k = 0; k < m; k++) { bool gone = false; if (!old[k] && !blank(b[k])) for (size_t i = next; !gone && i < mine.size(); i++) if (mine[i] == b[k]) { gone = true; next = i + 1; }
+        if (gone && y.all[k].level) for (size_t i = k + 1; i < m && !y.all[i].level; i++) if (!blank(b[i]) && (old[i] || std::find(mine.begin(), mine.end(), b[i]) == mine.end())) gone = false;
+        if (!gone) { const auto [p, e] = cut_out(k, k + 1); r += is.substr(p, e - p); } }
+    return r;
+}
+
 // What Obsidian fetches from the web as soon as it shows the note: its address could tell others what stands in the notes.
 size_t fetches(const std::string& note) {
     const std::string s = lower(note); size_t n = 0; for (const char* x : {"<img", "<iframe", "<embed", "<object", "<video", "<audio", "<source", "<link", "<script", "url("}) for (size_t p = 0; (p = s.find(x, p)) != s.npos; p++) n++;
@@ -574,6 +594,19 @@ Json Vault_edit::undo(const std::string& id) {
     for (auto& s : p->steps) if (s.bin) out_of_trash(t.root, s.path, s.was);
     drop_folders(t.root, p->folders); settle(*p, true); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec);
     notes_.refresh(); p->c.applied = false; Json j = p->c.json(); j.set("url", p->c.what == "create" ? "" : Notes::link(notes_.settings().str("vault"), p->c.file)); return j;
+}
+void Vault_edit::withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays) {
+    for (auto& c : done(kDays)) if (c.chat == chat && !stays(c)) try {
+        try { undo(c.id); continue; } catch (const Told&) {}
+        std::lock_guard<std::mutex> one(one_); const auto p = read_record(c.id); const Tree t(notes_); if (t.vault != p->vault || p->steps.size() != 1 || !p->steps[0].stays || !p->steps[0].to.empty()) continue;
+        Step s = p->steps[0]; std::error_code ec; const fs::path at_ = t.at(s.path); if (there(at_)) {
+            const std::string is = all_of(at_); s.now = without(s.was, is, c.before, c.after); s.was = is; s.stays = p->steps[0].there || !trimmed(s.now).empty(); s.there = true; s.bin = false;
+            bool ours; { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(p->vault + "\n" + s.path); ours = o != own_.end() && o->second == hash_of(is); }
+            if (s.now != is || !s.stays) { go(t.root, s, c.id, "local"); { std::lock_guard<std::mutex> l(m_); own_.erase(p->vault + "\n" + s.path); if (ours && s.stays) own_[p->vault + "\n" + s.path] = hash_of(s.now); } write_own(); notes_.refresh(); }
+            if (!s.stays) drop_folders(t.root, p->folders);
+        }
+        fs::remove(fs_path(at(c.id)), ec);
+    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", c.file.c_str(), e.what()); }
 }
 std::vector<Change> Vault_edit::done(int days) {
     std::lock_guard<std::mutex> one(one_); std::vector<Change> r; std::error_code ec; const int64_t from = seconds() - int64_t(days) * 86400;
