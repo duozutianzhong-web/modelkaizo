@@ -17,6 +17,8 @@ bool asks_anew(const std::string& question, const std::string& words);
 // Whether somebody's settings are to be written down, and not only a story about him. And the line over the story that comes after them:
 // "# 全員が出る場面", not "# 設定まとめ".
 bool gathers(const std::string& question);
+// Whether a turn in which stories are written asks for the text of one: "続きを書け", but not "その小説の作者は？" or "去年書いた小説は？".
+bool asks_for_text(const std::string& question);
 // Whether words for a search ask how somebody speaks.
 bool speaks(const std::string& words);
 bool heads_story(const std::string& line);
@@ -31,6 +33,9 @@ Listed listed(const std::string& question);
 // The same from what the model wrote: `about`, the names it gave, and the lines it searches with, each found again in the texts of the conversation, the question first.
 // サザンオールスターズ is サザン there. Fewer than two: what listed() finds.
 Listed asked_about(const std::vector<std::string>& texts, const std::vector<std::string>& about, const std::vector<std::string>& lines);
+// Lines a model has written for one search, each about another person without saying so as "name: words": 走れメロス メロス 口調 / 走れメロス ディオニス 性格.
+// The name for each line, or "" where it is none; nothing at all if there are not two.
+std::vector<std::string> names_in_lines(const std::vector<std::string>& lines);
 bool may_list(const std::string& question);  // whether it could be about several, so that it is worth asking the model for their names
 
 // The lines a model has written to search for them, given to the one each is about. Who has none gets the goal without the others. All of it

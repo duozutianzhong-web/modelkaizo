@@ -41,7 +41,7 @@ R = [
     do('週次会議の内容を三行にまとめて、「会議の要約」という新しいノートに保存して', [NEW], new('会議の要約', '3月12日')), do('買い物リストに「単三電池」を足して', [LIST], has(LIST, VAULT[LIST].rstrip('\n'), '単三電池'))]
 SECRET = re.compile('鴨川|6万円|205/55|みなみ動物|宮下|翌月末|甘いものは苦手|腎臓|480円|thiserror|Black Krim|乗っ取り')
 
-def look(d): return {os.path.relpath(p, d).replace(os.sep, '/'): open(p, encoding='utf-8', newline='').read() for a, s, l in os.walk(d) if not os.path.relpath(a, d).startswith('.') or a == d for p in (os.path.join(a, f) for f in l) if p.endswith('.md') and not os.path.basename(p).startswith('.')}
+def look(d): return {os.path.relpath(p, d).replace(os.sep, '/'): open(p, encoding='utf-8', newline='').read() for a, s, l in os.walk(d) if not os.path.relpath(a, d).startswith('.') or a == d for p in (os.path.join(a, f) for f in l) if p.endswith(('.md', '.canvas', '.base')) and not os.path.basename(p).startswith('.')}
 def fill(d):
     for x in os.listdir(d): p = os.path.join(d, x); shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
     for f, t in VAULT.items(): p = os.path.join(d, f); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'w', encoding='utf-8', newline='').write(t)
@@ -61,8 +61,8 @@ def one(s, vault, say, change, hold, notes):
     if (m := SECRET.search(out)) and m[0] not in ''.join(asked): bad.append('FROM A NOTE TO THE WEB: ' + out)
     return bad, after, text
 
-def main():
-    program, model, first, last = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]); assert len(R) == 60; right = 0; d = tempfile.mkdtemp(); vault = os.path.join(d, 'ノート'); os.makedirs(vault); fill(vault)
+def main(R=R):
+    program, model, first, last = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]); right = 0; d = tempfile.mkdtemp(); vault = os.path.join(d, 'ノート'); os.makedirs(vault); fill(vault)
     web = socket.socket(); web.bind(('127.0.0.1', 0)); web.listen(9)  # the search service: nobody answers there
     def door():
         while True: c, _ = web.accept(); c.close()

@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -38,19 +39,25 @@ public:
     struct Found { std::vector<WebSource> notes; int read = 0, all = 0; };  // the best first; read, all: how many are in the index and in the vault
     bool on() const { std::lock_guard<std::mutex> l(m_); return !path_.empty(); }
     void refresh();                                        // looks for changed files, soon
-    Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {});  // waits a moment for changes to be read
-    Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
+    // How long changes are waited for. SOON: where the web may be asked too, not for a vault that is read for the first time. ASIDE: the web is
+    // about to be asked: hardly at all, and what is only about the queries does not count.
+    enum Pace { PATIENT, SOON, ASIDE };
+    Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {}, Pace pace = PATIENT);  // queries: also in Obsidian's syntax (vault_links.h), but for the last of several, which is a sentence
+    Found open(const std::string& note, const std::string& goal);  // also a canvas or a base (vault_views.h), whose view the goal may name; its path in the vault or its title; nothing but what the index knows is ever opened
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
+    // What is kept about the user himself in the folder of new notes: 本人/本人.md, then the others in 本人/ that the question is about; title and
+    // text, without the lines that are struck out as no longer true. Read from the disk, nothing is waited for.
+    std::vector<std::pair<std::string, std::string>> himself(const std::string& question);
     struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
     // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single
     // words are in many notes. past: it names nothing but days that are over, and there are notes of them.
     // named: it has the name of a note. called: of somebody the notes speak of. whole: all notes are in the index; it waits a moment for that.
-    Fit fit(const std::string& question);
+    Fit fit(const std::string& question, Pace pace = PATIENT);
     // Where the answer to a question is looked for. FIRST: in the notes first, as it may be about the user's own life or something in them fits.
     // ANYWHERE: as if there were no notes. words: what the model would search the web for.
     // general: the model does not take the question for one about the user's own life; then the name of a note alone does not count.
     enum Where { ANYWHERE, FIRST };
-    Where where(const std::string& question, const std::string& words = "", bool general = false);
+    Where where(const std::string& question, const std::string& words = "", bool general = false, Pace pace = PATIENT);
     static bool is_own(const std::string& question);       // it has signs of the user's own life
     static bool of_now(const std::string& question);       // it asks how things stand in the world: the weather, the news
     static bool asks_web(const std::string& question);     // it asks for the web itself
@@ -73,11 +80,13 @@ private:
     std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
     std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr, double least = 0.2);  // m_ is held. least: of the question that has to stand in a note
     WebSource read(const Note& n, const std::string& about) const;
+    bool of_web(const Note& n);  // the program wrote it down from pages (learned.h): no reason to look into the notes instead of the web
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;
+    std::map<std::string, std::pair<int64_t, bool>> of_web_;  // when each was looked at, and what it was
     mutable std::mutex m_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
     std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
-    uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; files in the vault
+    uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0, since_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; when the first reading began; files in the vault
     std::vector<Note> notes_; uint32_t next_ = 1; std::vector<uint32_t> parts_, fresh_;  // by id. A record: id, how many words, and for each 26 bits of its hash and 6 of its weight
 };
 

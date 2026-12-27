@@ -61,6 +61,7 @@ struct Qwen4::OnCard : GpuExperts {
     void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) override { experts->compute(layer, picks, record, n, outs); }
     void done(int tokens, bool whole) override { experts->done(tokens, whole); }
     Qwen4State* owner() const { return alive.expired() ? nullptr : at; }
+    static constexpr size_t kDone = GpuAttention::kBlock + 33 * 4; std::vector<uint8_t> done_blocks;  // of the latest pass: [attention][block it completed]: as GpuPass::block(), then record()
     void forget() { at = nullptr; alive.reset(); }
 };
 void Qwen4::Drop::operator()(OnCard* p) const { delete p; }
@@ -98,6 +99,8 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
     try { o.pass.run({s.len(), M, n, n_logits, embed.data(), hashed, s.slots.data() + M / 4}, blocks(s)); }
     catch (const GpuError& e) { lose(s, e.what()); throw; }
     catch (...) { lose(s, nullptr); throw; }
+    const int done = int((M + n) / 4 - M / 4); o.done_blocks.resize(s.attn.size() * done * OnCard::kDone);  // now, as others may use the card before accept()
+    for (size_t l = 0; l < s.attn.size(); l++) for (int i = 0; i < done; i++) { uint8_t* to = &o.done_blocks[(l * done + i) * OnCard::kDone]; std::memcpy(to, o.pass.block((int)l, i), GpuAttention::kBlock); std::memcpy(to + GpuAttention::kBlock, o.pass.attention().record((int)l, i), c.ix_dim + 2); }
     if (n_logits) std::memcpy(logits, o.pass.logits(), size_t(n_logits) * head_.nr * 4);
     for (int l = 0; l < c.layers; l++) if (!c.linear[l]) for (int t = 0; t < n; t++) if (o.pass.chose(M + t + 1)) {  // as BlockModel::select() counts
         const bool firm = t < n - kUndo; for (int v : o.pass.attention().choice(attn_index_[l], t)) if (firm) s.use[v] += 1; else s.looked.push_back({M + t, v});
@@ -107,9 +110,10 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
 // The blocks that the first n of the latest tokens complete go to where the processor keeps them.
 void Qwen4::take_blocks(Qwen4State& s, int n) {
     if (!holds(s)) return;
-    auto& p = card_pass_->pass; const int first = int(s.mem_len / 4), done = int((s.mem_len + n) / 4) - first;
+    spans_.clear();  // those of another conversation; this one has no pictures
+    auto& o = *card_pass_; const int first = int(s.mem_len / 4), done = int((s.mem_len + n) / 4) - first; const size_t each = o.done_blocks.size() / OnCard::kDone / std::max<size_t>(1, s.attn.size());
     for (int l = 0; l < (int)s.attn.size(); l++) for (int i = 0; i < done; i++) {
-        const int slot = s.slots[size_t(first) + i]; const uint8_t *b = p.block(l, i), *key = p.attention().record(l, i); BlockRecord r{}; uint16_t* scale = s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16;
+        const int slot = s.slots[size_t(first) + i]; const uint8_t *b = &o.done_blocks[(l * each + i) * OnCard::kDone], *key = b + GpuAttention::kBlock; BlockRecord r{}; uint16_t* scale = s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16;
         std::memcpy(s.kv->create(l, slot), b, KvStore::kBlock); std::memcpy(scale, b + KvStore::kBlock, 32); std::memcpy(r.scale, scale, 32); std::memcpy(r.key, key, c.ix_dim); std::memcpy(&r.key_scale, key + c.ix_dim, 2);
         r.sum = s.kv->sum(l, slot); index_put(s.attn[l], slot, r, first + i); s.kv->put_records(l, slot, &r, 1);
     }

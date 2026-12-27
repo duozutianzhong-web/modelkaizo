@@ -6,11 +6,13 @@ import os, re, signal, subprocess, sys, time
 
 def plain(s): return re.sub(r'([^\x00-\x7f])\1', r'\1', re.sub(r'\s', '', s))  # a console may keep a wide letter twice, once for each of its cells
 def talk(screen, type_in, alive, steps):  # returns the whole text and whether everything came
+    typed = before = None
     for i, step in enumerate(steps):
-        if i % 2: type_in(step + '\r'); continue
-        for _ in range(600):
+        if i % 2: before = screen(); typed = step + '\r'; type_in(typed); continue
+        for n in range(600):
             text = screen(); seen = plain(step) in plain(text)
             if seen or not alive(): break
+            if typed and n in (50, 150, 300) and text == before: type_in(typed)  # nothing at all came of it: on a slow machine choice.exe was not listening yet and threw it away
             time.sleep(0.1)
         if not seen: return f'{text}\nnot seen: {step}', False
     return text, True

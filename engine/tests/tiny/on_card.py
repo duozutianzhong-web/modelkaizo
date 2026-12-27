@@ -18,7 +18,7 @@ def one(name):  # ARCH or 'ARCH KIND'
         r.append('same' if out[0][:2] == out[1][:2] else 'DIFFERENT')
     folder = os.path.join(d, arch + '-self'); os.mkdir(folder); code, text = go('selftest', pack, '--ids', ids, '--dir', folder, *CARD)
     beside = os.path.join(os.path.dirname(program), 'test_gpu_reading')
-    if arch.startswith('qwen4exp') and os.path.exists(beside): r.append('here and there ' + ('DIFFERENT' if run(beside, pack, MK_ISA='card')[0] else 'same'))
+    if arch.startswith('qwen4exp') and os.path.exists(beside): r.append('here and there ' + ('DIFFERENT' if run(beside, pack, 0, 30, MK_ISA='card')[0] else 'same'))
     return f'{arch:16} passes of 1, 5, 64: {", ".join(r)}; self-test {"ok" if not code else "FAILED" + chr(10) + text}'
 with tempfile.TemporaryDirectory() as d:
     ids = os.path.join(d, 'ids'); open(ids, 'w').write(' '.join(map(str, known['ids'])) if 'ids' in known else ' '.join(str(7 + i * 37 % 200) for i in range(120)))

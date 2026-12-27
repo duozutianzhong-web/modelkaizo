@@ -94,6 +94,8 @@ int main() {
     for (const char* q : {"調べて、設定をまとめてから物語を書いて", "登場人物を整理して", "Summarize the characters, then write a story"}) check(std::to_string(gathers(q)), "1", std::string("the settings, too: ") + q);
     for (const char* q : {"炭治郎 一人称 口調", "善逸 話し方", "Tanjiro speech style"}) check(std::to_string(speaks(q)), "1", std::string("how somebody speaks: ") + q);
     for (const char* q : {"炭治郎 性格 設定", "Tanjiro age"}) check(std::to_string(speaks(q)), "0", std::string("something else: ") + q);
+    for (const char* q : {"続きを書いて", "続き。敵が来る。", "物語を書け", "設定を調べて、物語を書いて", "Write a story", "Go on."}) check(std::to_string(asks_for_text(q)), "1", std::string("asks for the text: ") + q);
+    for (const char* q : {"その小説の作者は？", "去年書いた小説は？", "明日の予定は？", "調べて、設定をまとめてから物語を書いて", "Who is the author?"}) check(std::to_string(asks_for_text(q)), "0", std::string("asks for something else: ") + q);
     for (const char* q : {"続きを書いて", "炭治郎が出てくる物語を書いて", "Write a story"}) check(std::to_string(gathers(q)), "0", std::string("only the story: ") + q);
 
     const std::pair<const char*, const char*> pages[] = {{"https://example.com/page の価格は？", "https://example.com/page"}, {"https://example.com/pageを要約して", "https://example.com/page"}, {"見て(https://a.example/x)。", "https://a.example/x"}, {"Read https://a.example/x_(y).", "https://a.example/x_(y)"}, {"https://a.example/ と https://a.example/", "https://a.example/"},
@@ -116,5 +118,12 @@ int main() {
         std::string written = c.goal; for (auto& l : c.lines) written += "\n" + l;
         bool own = true; for (auto& l : s.of) for (auto& x : l) { std::stringstream w(x); for (std::string y; w >> y;) own = own && written.find(y) != std::string::npos; } check(std::to_string(own), "1", "  every word is the model's");
     }
+    // Each line about another person, though not marked
+    const auto by = [&](const std::vector<std::string>& l) { std::string r; for (auto& x : names_in_lines(l)) r += (r.empty() ? "" : "|") + (x.empty() ? "-" : x); return r; };
+    check(by({"走れメロス メロス 口調 一人称", "走れメロス ディオニス 性格 過去", "走れメロス セリヌンティウス 性格"}), "メロス|ディオニス|セリヌンティウス", "a line for each person");
+    check(by({"走れメロス メロス 口調 一人称", "走れメロス ディオニス 性格 過去", "走れメロス 登場人物 一覧 性格"}), "メロス|ディオニス|-", "and one about all of them");
+    check(by({"鬼滅の刃 禰豆子 性格", "鬼滅の刃 しのぶ 性格", "鬼滅の刃 善逸 性格"}), "禰豆子|しのぶ|善逸", "a name without kanji");
+    check(by({"走れメロス 作品 概要 世界観", "走れメロス 登場人物 口調 性格", "走れメロス 王 政治 時代"}), "", "no names in what is asked about the work");
+    check(by({"京都市 もみじ 見頃 2026", "Kyoto autumn leaves peak dates"}), "", "nor in other searches"); check(by({"東京 人口 2026 統計", "東京 面積 統計 公式"}), "", "nor where only what is asked differs");
     return bad != 0;
 }

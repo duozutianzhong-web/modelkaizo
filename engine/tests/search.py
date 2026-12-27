@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         a = ask(s, how='limit long'); n = len(asked); failure('a long time is not waited for', a, '上限', '約5分'); check(not a.all('search_waits'), 'nor announced'); b = ask(s, '胡蝶しのぶの性格を調べて', how='limit long'); check(b.text.startswith('胡蝶しのぶ のことは調べられませんでした。') and '約5分' in b.text and len(b.all('search_failed')) == 1, 'nor is a person made up meanwhile', b.events); failure('until it is over', ask(s), '上限'); check(len(asked) == n, 'it is not asked again')
     def several(many):  # asks about so many of them; the answer, what the model read, and what the service was asked
         names = list(CAST)[:many]; s = Server(program, make(program, d, f'cast{many}', 'qwen4exp', cast(names)), os.path.join(d, f'cast{many}'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert})
-        def one(how='cast', text='、'.join(names) + 'は誰？ 最新の設定を調べて、みんなが出てくる物語を書いて'):
+        def one(how='cast', text='、'.join(names) + 'は誰？ 最新の設定を調べて、みんなを紹介して'):
             global most_busy; n = len(asked); most_busy = 0; a = ask(s, text, how=how); return a, s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result'], [x[0]['params']['arguments'] for x in asked[n:]]
         return s, names, one
     def parts(r): return [(x[1], x[2]) for x in re.finditer('^===== ([^/\n]+) =====\n(.*?)\n===== /\\1 =====$', r, re.S | re.M)]
@@ -116,6 +116,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             share = min(700, 3000 // many); check(all(share * 0.6 < tokens(t) < share * 1.6 for _, t in p), f'about {share} tokens for each', [tokens(t) for _, t in p])
             check('、'.join(names) + ' は別々のもの' in note and '混ぜず' in note and '書いてあることだけを使う' in note and '結果には見当たらない' in note and '物語の中の出来事だけ' in note and '物語や表では' in note and '根拠に答え' in note and '見つかっていない' not in note and 'まだ検索' not in note, 'and it is told not to mix them', note)
             check('【' not in r and '偽物 =====' not in r.replace('== 偽物 ==', '') and len(a.all('sources')) == 1 and a.text == '分かりました [1]。' and not a.all('search_failed'), 'nobody is named twice, and a page cannot begin a heading', r)
+            a, r, sent = one(text='、'.join(names) + 'は誰？ 最新の設定を調べて、みんなが出てくる物語を書いて'); note = r[r.rfind('=====\n') + 6:]
+            check('混ぜない' in note and '物語の中の出来事だけ' in note and '敵と味方' in note and '出典の番号は書かず' in note and '根拠に答え' not in note and '見当たらない' not in note and a.text == '分かりました。' and a.all('sources'), 'for a story they are told what holds in it, and no numbers of sources stand in it', [note, a.text])
             if many == 5:
                 a, r, sent = one('cast but one'); p = dict(parts(r)); m = [x['message'] for x in a.all('search_failed')]; check(list(p) == names and p['善逸'].startswith('Error: ') and 'not today' in p['善逸'] and p['義勇'] == 'Nothing was found.' and '「' + CAST['伊之助'] in p['伊之助'] and '(善逸、義勇 については何も見つかっていない' in r and len(m) == 1 and m[0].startswith('善逸: ') and 'not today' in m[0], 'one that failed and one without a result say so under their own names', [m, r])
                 a, r, sent = one('cast, third refused once'); check([x['seconds'] for x in a.all('search_waits')] == [3, 2, 1, 0] and not a.all('search_failed') and len(parts(r)) == 5 and 'Error' not in r and set(x['objective'].split()[0] for x in sent) == set(names), 'a service that has enough after two is waited for, and nobody is lost', [a.events[:12], sent])
@@ -217,7 +219,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     with Server(program, pack, os.path.join(d, 'b'), '--search', at, env=direct) as s: failure('a certificate nobody vouches for is refused', ask(s), '60')
     with Server(program, pack, os.path.join(d, 'b'), '--search', at.replace('https', 'http'), env=direct) as s: failure('nothing goes out without encryption', ask(s), 'curl')
     with Server(program, make(program, d, 'copies', 'qwen4exp', COPIES), os.path.join(d, 'c'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
-        a = ask(s, '人口は何人？'); failure('a model that copies the question searches for nothing', a, '自分で'); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(len(m['steps']) == 3 and 'names, products' in m['steps'][0]['result'] and 'Do not search again' in m['steps'][1]['result'], 'though it was told and tried again', m)
+        a = ask(s, '人口は何人？'); failure('a model that copies the question searches for nothing', a, '自分で'); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(len(m['steps']) == 4 and all('names, products' in m['steps'][i]['result'] for i in (0, 1)) and 'Do not search again' in m['steps'][2]['result'], 'though it was told twice and tried again', m)
     check(len(asked) == n, 'the service heard nothing of these')
     with Server(program, make(program, d, 'pieces', 'qwen4exp', PIECES), os.path.join(d, 'e'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         add = lambda t: [json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': t})[1])['id']]; sent = lambda t: list(s.listen('/api/send', {'chat': '', 'text': '東京の人口は？', 'files': add(t), 'options': {'temperature': 0, 'search': True}})); heard = lambda: json.dumps([x[0]['params']['arguments'] for x in asked[n:]], ensure_ascii=False)
