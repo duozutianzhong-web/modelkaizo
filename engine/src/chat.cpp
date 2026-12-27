@@ -1176,7 +1176,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         };
         for (auto& l : raw) for (auto& x : l) for (size_t a = 0, e; (a = x.title.find("『", a)) != x.title.npos && (e = x.title.find("』", a)) != x.title.npos; a = e) if (const std::string w = x.title.substr(a + 3, e - a - 3); std::none_of(called.begin(), called.end(), [&](const std::string& n) { return letters(w).starts_with(letters(n)); })) works.push_back(w);
         std::vector<std::tuple<size_t, WebSource, std::vector<std::string>>> others;  // what a search for somebody else brought comes behind his own
-        for (size_t i = 0; i < raw.size(); i++) for (auto& x : raw[i]) { Owned o = owned(x.title, x.excerpts, called, works, i); put(got[i].found, x, o.of[i]); for (size_t k = 0; k < c.size(); k++) if (k != i && !o.of[k].empty()) others.push_back({k, x, std::move(o.of[k])}); put(nobody, x, o.nobody); }
+        for (size_t i = 0; i < raw.size(); i++) for (auto& x : raw[i]) { Owned o = owned(x.title, x.excerpts, called, works, i); put(got[i].found, x, o.of[i]); for (size_t k = 0; k < c.size(); k++) if (k != i && !o.of[k].empty()) others.push_back({k, x, std::move(o.of[k])}); put(nobody, x, o.shown); }
         for (auto& [k, x, e] : others) if (got[k].error.empty() && !got[k].kept && pages[k].empty() && !of_notes(c[k].name)) put(got[k].found, x, e);
     };
     if (named_here) { std::vector<std::vector<WebSource>> raw(c.size()); for (size_t i : todo) if (!c[i].of.empty() && pages[i].empty()) raw[i] = std::move(got[i].found), got[i].found.clear(); sort_out(std::move(raw)); }
@@ -1215,12 +1215,12 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         if (!c[i].of.empty() && std::find(todo.begin(), todo.end(), i) != todo.end() && !got[i].found.empty()) fetched_[c[i].of] = got[i].found;
         const bool any = got[i].kept || !got[i].found.empty(); // A page that was asked for by itself is read further, most of all if everything on it is wanted: up to half a minute.
         const int room = got[i].kept ? std::min(most, 350) : pages[i].empty() ? most : std::max(most, std::min(share, (int)std::clamp(reading_ * (wants_all(question + "\n" + c[i].goal) ? 30 : 18), 1000.0, 3000.0)));
-        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, several ? without_others(shown, of) : shown); if (s.empty() && !any) join(nothing, of);
+        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, several ? without_others(shown, of) : shown, !several && c[i].about.size() == 1 ? c[i].about[0] : c[i].of); if (s.empty() && !any) join(nothing, of);
         // What was asked for and had no room is shown at once: the model would ask for it, and read half as much again for the answer.
         if (const auto all = fetched_.find(c[i].of); !c[i].of.empty() && !got[i].kept && all != fetched_.end()) {
             std::vector<WebSource> l = all->second; for (auto& x : got[i].found) number = std::max(number, x.number);
             const std::string words = lacking(c[i], s, l); for (auto& x : l) for (auto& y : got[i].found) if (x.url == y.url) x.number = y.number;
-            if (const std::string t = l.empty() ? "" : condense(m_.tok, l, c[i].of + words, 250, number + 1, without_others(shown, of) + s); !t.empty()) { s += "\n\n" + t; for (auto& x : l) if (std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(x); }
+            if (const std::string t = l.empty() ? "" : condense(m_.tok, l, c[i].of + words, 250, number + 1, without_others(shown, of) + s, c[i].of); !t.empty()) { s += "\n\n" + t; for (auto& x : l) if (std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(x); }
         }
         if (several) s = under_one(std::move(s), of);
         r += (!s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.") + end;

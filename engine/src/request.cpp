@@ -658,6 +658,20 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         const auto any = [](const std::string& t) { std::stringstream in(t); for (std::string l; std::getline(in, l);) if (!l.empty() && l[0] != '#' && l != "..." && l.find_first_not_of("|-: \t") != l.npos) return true; return false; };
         for (size_t k = 0; k < names.size(); k++) if (any(to[k])) r.of[k].push_back(to[k]);
         if (any(none)) r.nobody.push_back(none);
+        // Behind a gap 「…アオイとの対決に敗れる。」 has no owner whom anybody could find: shown, it would be given to one of them all the same.
+        std::string clear; bool gap = true; std::stringstream in(none); for (std::string l; std::getline(in, l);) {
+            const U u = Namer::low(l); const auto m = who.in(u); const size_t b = std::min(u.find_first_not_of(U"*-・ \t"), u.size()), e = u.find_first_of(U"はが", b);
+            const U t = e == u.npos || e < b + 3 || e > b + 15 ? U() : u.substr(b, e - b);
+            const bool other = !t.empty() && (kind(t.back()) == KANJI || kind(t.back()) == KATA || t.back() == U'」' || t.back() == U'』') && !has(t, {U"、", U"。", U"その"}) && name(t) && !fact(t) && !trait(t);  // 大門ゴウは
+            if (l.starts_with("...") || l.starts_with("…")) gap = true; else if (u.starts_with(U"#")) {
+                U h = u.substr(std::min(u.find_first_not_of(U"# "), u.size())); h.resize(std::min(h.find_first_of(U"(（"), h.size())); if (const size_t q = h.find_last_of(U":："); q != h.npos && q + 1 < h.size()) h.erase(0, q + 1);
+                if (!m.empty() || (name(h) && !fact(h) && !trait(h) && !has(h, {U"で", U"は", U"が"}))) gap = false;  // 最終巻で生存 does not say who
+            }
+            else if (gap && !other && l.find_first_not_of(" \t\r") != l.npos && l[0] != '|' && !has(u, {U"どちらも", U"両者", U"両方", U"二人", U"2人", U"3人", U"三人", U"ふたり", U"それぞれ", U"both", U"each"}) && std::all_of(m.begin(), m.end(), [&](const Naming& x) { return role(u, x.end) == OBJECT || unnamed(u, x); })) continue;
+            else if (!m.empty() || other) gap = false;
+            clear += l + "\n";
+        }
+        if (any(clear)) r.shown.push_back(clear);
     }
     return r;
 }
