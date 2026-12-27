@@ -123,6 +123,9 @@ void reading(const fs::path& d) {
     {   const std::string tale = "竜を拾う少年の話を書いて\n少年は浜で竜を拾った。王の兵が三人来た。竜の名前はソラ。\n";
         for (const char* s : {"歯医者の予約はどうなってる？", "電気代はいくら？", "大根の煮物は醤油をどれだけ入れる？", "歯医者の担当を山口に改めて", "電気代を9000円に書き換えてくれる？"}) check(one->leaves(tale, s, false), std::string("of the notes, not of the story: ") + s);
         for (const char* s : {"続きを書いて", "竜は何歳？", "王の兵を五人にして", "主人公の名前を変えて", "結末を悲しくして", "少年が歯医者へ行く", "もっと長くして"}) check(!one->leaves(tale, s, false), std::string("of the story: ") + s);
+        {   const auto w = [](const char* talk, const char* notes, const char* open) { std::string r; for (auto& x : Notes::private_words(talk, notes, open)) r += x + " "; return r; };
+            check(w("担当を井上に替えて\n「税」の担当を井上に変更しました [2]。", "", "鍛冶屋の話を書いて\n担当は誰？") == "井上 ", "a name that was typed for the notes stays here", w("担当を井上に替えて\n「税」の担当を井上に変更しました [2]。", "", "鍛冶屋の話を書いて\n担当は誰？"));
+            check(w("", "[3] 催し\n- 会場: 緑ホール\n- 本番: 6月14日 2026\n献立を考える", "緑ホールの行き方") == "6月14日 ", "so do dates, but not what the question of now names", w("", "[3] 催し\n- 会場: 緑ホール\n- 本番: 6月14日 2026\n献立を考える", "緑ホールの行き方")); }
         check(one->leaves(tale, "ほかには？", true) && !one->leaves(tale, "ほかには？", false), "and on with what was asked last"); }
     check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
     // Where the answer to a question may be looked for: a title of a note, and who is spoken of in one, are as good as signs of the user's own life.

@@ -355,7 +355,16 @@ bool Notes::leaves(const std::string& story, const std::string& text, bool after
     static const std::regex wish("((て|で)(おいて|ください|下さい|くれ|くれる|くれない|ほしい|欲しい|もらえる|ね|よ)?|と[いっ]て|だった|でした|かな|っけ|お願い(します)?|\\?|？)(。|！|!|\\s)*$");  // it asks, or wants something done
     if (text.size() > 200 || !std::regex_search(text, wish) || (asks_for_text(text) && !has(text, {"書き換え", "書きかえ", "書き加え", "書き込", "書き足"})) || std::regex_search(text, of_it)) return false;
     const auto of = subjects(text); if (of.empty()) return after;
-    const std::string told = lower(story); return std::none_of(of.begin(), of.end(), [&](auto& w) { return told.find(w) != told.npos; }) && fit(text).any >= 0.3;
+    const std::string told = lower(story); return told.find(of[0]) == told.npos && fit(text).any >= 0.3;  // the first word says of whom or what it is: his name, its colour
+}
+std::vector<std::string> Notes::private_words(const std::string& talk, const std::string& notes, const std::string& open) {
+    static const std::regex number("\\d[\\d.,:/-]*( ?(年|月|日|時|分|円|千|万|億|人|個|株|冊|本|回|度|歳|才|階|番|号|cm|mm|km|kg|%)\\d*)*"), year("(19|20)\\d\\d(年)?"), source("\\[\\d+\\]"); const std::string free = letters(open); std::set<std::string> r;
+    const auto add = [&](const std::string& s) { const std::string x = letters(s); if (x.size() > 3 && !std::regex_match(x, year) && free.find(x) == free.npos) r.insert(x); };
+    const auto numbers = [&](const std::string& s) { for (std::sregex_iterator i(s.begin(), s.end(), number), end; i != end; ++i) if (const std::string x = letters(i->str()); x.size() > 1 && !std::regex_match(x, year) && free.find(x) == free.npos) r.insert(x); };
+    const std::string said = std::regex_replace(talk.substr(0, 20000), source, " "); numbers(said); std::istringstream each(said); for (std::string l; std::getline(each, l);) for (auto& w : subjects(l)) if (!has(l, {(w + "し").c_str(), (w + "す").c_str(), (w + "さ").c_str()})) add(w);  // 変更しました: what was done is no name
+    // Of a note only what stands behind a colon: 会場: 市民会館. Its other words are words like any.
+    std::istringstream lines(std::regex_replace(notes.substr(0, 60000), source, " ")); for (std::string l; std::getline(lines, l);) { if (l.starts_with("From the user")) continue; numbers(l); size_t at = l.find(": "), n = 2; if (at == l.npos) at = l.find("："), n = 3; if (at != l.npos && l.size() - at < 120) for (auto& w : subjects(l.substr(at + n))) add(w); }
+    return {r.begin(), r.end()};
 }
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general, Pace pace) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;

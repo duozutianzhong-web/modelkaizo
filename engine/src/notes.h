@@ -84,6 +84,9 @@ public:
     // after: the answer before it came out of the notes, too.
     static bool only_asks(const std::string& text);  // a question, and nothing is to be done: "本番はいつ？", "名前を教えて", but not "直してくれる？"
     bool leaves(const std::string& story, const std::string& text, bool after);
+    // The names, numbers and dates that no search may carry: talk is what was asked and said out of the notes, notes what was shown of them, open
+    // what the user has written besides, the question of now with it: what stands there may go out.
+    static std::vector<std::string> private_words(const std::string& talk, const std::string& notes, const std::string& open);
     static bool about_notes(const std::string& question);  // it speaks of notes itself
     static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask
     static std::vector<std::pair<int, int>> days(const std::string& question, int today);  // the days it means, from and to, counted since 1970
