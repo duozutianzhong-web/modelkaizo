@@ -71,6 +71,9 @@ public:
     // {notes: [{file, title, day}], all} or, with open_tasks, {tasks: [{file, line, text}], all}, the newest notes first, at most 200; all: how many there are.
     // online: notes that could not be looked at.
     Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks);
+    // The tags and properties of the vault, in how many notes each stands, the most used first: {tags: [{name, notes}], properties: [{name, notes, type}], all, online}.
+    // A nested tag counts for those above it, too: with 仕事/A there is 仕事. type: only if Obsidian has one for it. all: how many notes were looked at
+    Json used();
     std::vector<std::string> templates();  // the names of the vault's templates, as paths in the folder that Obsidian has for them; none if there is no such folder
     std::string daily(int day);     // the path of the daily note as Obsidian is set to; it need not be there yet. day: counted since 1970, see Notes::today()
     std::string open_now();         // the path of the note that is open in Obsidian; "" if nobody knows

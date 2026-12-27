@@ -277,11 +277,11 @@ bool task_in(const std::string& s, const Line& l, Task& t) {
     const size_t n = utf8_length(s[p + 1]), e = p + 1 + n; if (e >= l.end || s[e] != ']' || (e + 1 < l.end && s[e + 1] != ' ' && s[e + 1] != '\t')) return false;
     t = {p + 1, n, trimmed(s.substr(e + 1, l.end - e - 1))}; return true;
 }
-void tags_in(const std::string& x, std::set<std::string>& to) {
+void tags_in(const std::string& x, std::set<std::string>& to, std::map<std::string, std::string>* spelled = nullptr) {  // spelled: as it is written where it comes first
     bool code = false; for (size_t i = 0; i < x.size(); i++) {
         if (x[i] == '`') code = !code;
         if (code || x[i] != '#' || (i && x[i - 1] != ' ' && x[i - 1] != '\t' && !(i > 2 && x.compare(i - 3, 3, "\u3000") == 0))) continue;
-        size_t e = i + 1; while (e < x.size() && in_tag(x, e)) e++; if (const std::string t = x.substr(i + 1, e - i - 1); t.find_first_not_of("0123456789") != t.npos) to.insert(alike(t)); i = e - 1;
+        size_t e = i + 1; while (e < x.size() && in_tag(x, e)) e++; if (const std::string t = x.substr(i + 1, e - i - 1); t.find_first_not_of("0123456789") != t.npos) { to.insert(alike(t)); if (spelled) spelled->emplace(alike(t), t); } i = e - 1;
     }
 }
 
@@ -307,10 +307,9 @@ std::string written(const std::string& v) {  // a value of YAML
     return plain ? v : in_quotes(v);
 }
 std::string as_text(const std::string& v) { static const std::regex other(R"([-+]?(\.\d+|\d+(\.\d*)?)(e[-+]?\d+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.(inf|nan)|~|null|true|false)", std::regex::icase); return v.size() < 40 && std::regex_match(v, other) ? in_quotes(v) : written(v); }  // YAML would take these for something else
-std::string type_of(const Tree& t, const std::string& name) {  // what Obsidian has this property for: text, multitext, number, checkbox, date, datetime, tags, aliases; "": nothing is set
-    const std::string n = alike(name); if (n == "tags" || n == "aliases") return n; if (n == "cssclasses") return "multitext";
-    const Json j = setting(t, "types.json"); if (const Json* a = j.find("types")) for (auto& [k, x] : a->o) if (alike(k) == n) return x.s;
-    return "";
+std::map<std::string, std::string> types_of(const Tree& t) {  // what Obsidian has which property for: text, multitext, number, checkbox, date, datetime, tags, aliases
+    std::map<std::string, std::string> r{{"tags", "tags"}, {"aliases", "aliases"}, {"cssclasses", "multitext"}}; const Json j = setting(t, "types.json"); if (const Json* a = j.find("types")) for (auto& [k, x] : a->o) if (!x.s.empty()) r.emplace(alike(k), x.s);
+    return r;
 }
 const std::set<std::string> kTypes{"text", "multitext", "number", "checkbox", "date", "datetime", "tags", "aliases"};
 std::string date_like(const std::string& s);
@@ -808,7 +807,7 @@ Change Vault_edit::property(const std::string& note, const std::string& typed, c
         Strings names; for (auto& x : all) names.push_back(x.name); if (!p) say(w.path + " has no property " + name + (names.empty() ? ", and no other either." : ". It has: " + listed(names, 20) + "."));
         const bool last = close == p->last - p->first + 2; s.now = s.was.substr(0, l.all[last ? 0 : p->first].at) + s.was.substr(l.all[last ? close : p->last].next);
     } else {
-        const std::string low = lower(name), type = type_of(t, p ? p->name : name); const bool some = type == "multitext" || type == "tags" || type == "aliases", list = type.empty() || !kTypes.count(type) ? (value.starts_with("[") && value.ends_with("]") && !(value.starts_with("[[") && value.find("]]") == value.size() - 2)) || (p && p->list) : some; std::string x = p ? text_of(s.was, l.all[p->first]) : ""; const std::string key = p ? x.substr(0, x.find(':')) : name; x = key + ":";
+        const std::string low = lower(name), type = types_of(t)[alike(name)]; const bool some = type == "multitext" || type == "tags" || type == "aliases", list = type.empty() || !kTypes.count(type) ? (value.starts_with("[") && value.ends_with("]") && !(value.starts_with("[[") && value.find("]]") == value.size() - 2)) || (p && p->list) : some; std::string x = p ? text_of(s.was, l.all[p->first]) : ""; const std::string key = p ? x.substr(0, x.find(':')) : name; x = key + ":";
         if (list) { Strings items = entries(value); if (type == "tags") for (auto& i : items) { if (i.starts_with("#")) i.erase(0, 1); size_t k = 0; while (k < i.size() && in_tag(i, k)) k++; if (k < i.size() || i.find_first_not_of("0123456789") == i.npos) say("\"" + i + "\" cannot be a tag. Write tags with commas between them and without blanks, not only of digits, like: work, project/alpha."); }
             if (p && p->value.empty() && p->last > p->first) { const std::string y = text_of(s.was, l.all[p->first + 1]); const std::string in = y.substr(0, std::min(y.find('-'), y.size())); for (auto& i : items) x += nl + (trimmed(in).empty() ? in : "  ") + "- " + (some ? as_text(i) : written(i)); }
             else { x += " ["; for (auto& i : items) { const std::string v = i.find_first_of(",]") != i.npos ? in_quotes(i) : some ? as_text(i) : written(i); x += (x.back() == '[' ? "" : ", ") + v; } x += "]"; } }
@@ -919,6 +918,22 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
     std::stable_sort(l.begin(), l.end(), [](auto& x, auto& y) { return x.day != y.day ? x.day > y.day : x.f->changed > y.f->changed; }); Json r = Json::array();
     for (auto& n : l) { if (!open_tasks) { if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"title", stem(n.f->path)}, {"day", in_format("YYYY-MM-DD", n.day, kLanguages[0])}})); } else for (auto& [line, text] : tasks[n.f->path]) if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"line", (int64_t)line}, {"text", text}})); }
     Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); return j;
+}
+Json Vault_edit::used() {
+    const Tree t(notes_); Json online = Json::array(); int64_t all = 0; std::map<std::string, std::string> spelled, names; std::map<std::string, int64_t> tags, props; const auto types = types_of(t);
+    for (auto& f : t.files) if (f.note) {
+        if (f.online) { online.a.push_back(f.path); continue; }
+        std::string s; if (f.size > kLargest) continue; try { s = all_of(t.at(f.path)); } catch (const std::exception&) { continue; } if (!valid_utf8(s)) continue;
+        const Lines lines = lines_of(s); std::set<std::string> in, has, whole; all++;
+        for (auto& p : properties(s, lines)) { const std::string n = alike(p.name); names.emplace(n, p.name); has.insert(n); if (n == "tags" || n == "tag") for (auto x : entries_of(p)) { if (x.starts_with("#")) x.erase(0, 1); in.insert(alike(x)); spelled.emplace(alike(x), x); } }
+        for (auto& l : lines.all) if (!l.code && !l.head) tags_in(text_of(s, l), in, &spelled);
+        for (auto& x : in) for (size_t k = 0; k <= x.size(); k++) if (k == x.size() || x[k] == '/') if (const std::string above = x.substr(0, k); !above.empty() && above.back() != '/') { whole.insert(above); if (k < x.size() && spelled[x].size() == x.size()) spelled.emplace(above, spelled[x].substr(0, k)); }
+        for (auto& x : whole) tags[x]++;
+        for (auto& x : has) props[x]++;
+    }
+    const auto sorted = [](const std::map<std::string, int64_t>& m) { std::vector<std::pair<std::string, int64_t>> l(m.begin(), m.end()); std::stable_sort(l.begin(), l.end(), [](auto& a, auto& b) { return a.second > b.second; }); return l; };
+    Json a = Json::array(), b = Json::array(); for (auto& [k, n] : sorted(tags)) a.a.push_back(Json::object({{"name", spelled.count(k) ? spelled[k] : k}, {"notes", n}})); for (auto& [k, n] : sorted(props)) { Json x = Json::object({{"name", names[k]}, {"notes", n}}); if (const auto i = types.find(k); i != types.end()) x.set("type", i->second); b.a.push_back(x); }
+    Json j = Json::object({{"tags", a}, {"properties", b}, {"all", all}}); if (!online.a.empty()) j.set("online", online); return j;
 }
 Strings Vault_edit::templates() { const Tree t(notes_); std::string in; Strings r; for (auto* f : templates_of(t, in)) r.push_back(bare(f->path.substr(in.size() + 1))); return r; }
 std::string Vault_edit::daily(int day) { return daily_of(Tree(notes_), day).path; }
