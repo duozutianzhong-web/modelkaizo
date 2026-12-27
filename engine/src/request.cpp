@@ -213,6 +213,11 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
     return r;
 }
 
+bool about_someone(const std::string& question) {
+    if (!valid_utf8(question)) return false;
+    const U q = small(wide(question)); for (size_t i = 0; (i = q.find(U"キャラ", i)) != q.npos; i += 3) if (!at(q, i, {U"キャラメル", U"キャラバン", U"キャラウェイ"})) return true;
+    return has(q, {U"性格", U"口調", U"一人称", U"登場人物", U"人物像", U"プロフィール", U"経歴", U"生い立ち", U"personality", U"biography", U"backstory", U"fictional character"});
+}
 bool wants_search(const std::string& question) {
     if (!valid_utf8(question)) return false;
     const U q = small(wide(question)); if (has(q, {U"関数", U"プログラム", U"スクリプト", U"アルゴリズム", U"添付", U"この文章", U"この文を", U"この文の", U"```", U" code", U"function", U" file", U" script", U"algorithm", U"this text"})) return false;
