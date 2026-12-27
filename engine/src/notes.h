@@ -84,9 +84,10 @@ public:
     // after: the answer before it came out of the notes, too.
     static bool only_asks(const std::string& text);  // a question, and nothing is to be done: "本番はいつ？", "名前を教えて", but not "直してくれる？"
     bool leaves(const std::string& story, const std::string& text, bool after);
-    // Whether a text calls somebody or something of his own by this name: 井上さん, 妹の真理子, a firm, a project. 京都 or a dish is no such name, wherever it stands.
-    static bool names(const std::string& text, const std::string& word);
-    std::vector<std::string> own_names(const std::vector<std::string>& words);  // those of the words that his own notes use so, not those about the web or a conversation
+    // Whether a text calls somebody of his own by this name, 井上さん or 妹の真理子は, or a project. A place, a firm, a work or its characters are no such names, wherever they stand.
+    enum Kind { WORLD, PERSON, PROJECT };
+    static Kind names(const std::string& text, const std::string& word);
+    bool asks_of_own(const std::string& question);  // about what no web knows: asks_who(), or somebody whom his own notes name so, or his project and nothing of the world. Not if it asks to search
     static bool points_there(const std::string& question);  // to a place that was named before: そこの天気, その近くの店
     static bool asks_who(const std::string& question);     // a name, a number or an address of somebody around him, or of a thing of his: no web knows it
     static bool about_notes(const std::string& question);  // it speaks of notes itself

@@ -220,6 +220,7 @@ private:
     bool preparing_ = true, storing_ = false, card_told_ = false; int threads_ = 0;  // threads_: to be used from now on; 0: no change
     Listed about_;  // the persons or things the present question is about, as the model named them
     std::map<std::string, std::vector<WebSource>> fetched_;  // in this answer, for each of several: more than there was room to show
+    std::string sent_, held_;  // of the latest look-up: the words that went out, and those that only the notes say and that were taken out
     bool reached_ = false; std::string unreached_;  // whether a search of this answer had a reply, though perhaps an empty one, and why the latest had none
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
