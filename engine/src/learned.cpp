@@ -193,7 +193,9 @@ std::vector<Hit> bearing(const std::string& name, const std::string& of, const N
     for (fs::recursive_directory_iterator i(root, ec), end; !ec && i != end && seen++ < 5000; i.increment(ec)) {
         if (i->is_directory(ec) && utf8(i->path().filename()).starts_with(".")) i.disable_recursion_pending();
         if (!i->is_regular_file(ec) || i->path().extension() != ".md") continue;
-        const std::string at = utf8(i->path().lexically_relative(root)); std::ifstream f(i->path(), std::ios::binary); std::ostringstream o; o << f.rdbuf(); const std::string text = o.str(); if (text.find("tags: [" + std::string(kTag) + "]") == text.npos) continue;  // the person's own one of that name may be about somebody else
+        const std::string at = utf8(i->path().lexically_relative(root)); std::ifstream f(i->path(), std::ios::binary); std::string text(8192, 0); f.read(text.data(), std::streamsize(text.size())); text.resize(size_t(f.gcount()));  // the program writes its tag at the top: the others need not be read to their end, the web waits for this
+        if (text.find("tags: [" + std::string(kTag) + "]") == text.npos) continue;  // the person's own one of that name may be about somebody else
+        if (f) { std::ostringstream o; o << f.rdbuf(); text += o.str(); }
         const bool title = fits(utf8(i->path().stem())); bool other = false;
         if (!title) for (auto& x : lines_of(text)) { if (x.starts_with("# ")) break; if (x.starts_with("aliases: [")) for (auto& a : split(x.substr(10, x.size() - 11), {","})) other = other || fits(trimmed(a, " \"")); }
         const size_t cut = std::min(at.find('/'), at.find('\\')); if (title || other) l.push_back({(rel.empty() ? "" : rel + "/") + at, text, title, cut != at.npos && asked.find(plain(at.substr(0, cut))) != asked.npos, which});

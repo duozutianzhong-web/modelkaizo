@@ -584,7 +584,10 @@ void ChatEngine::keep_notes(std::unique_lock<std::mutex>& l) {
                 std::string all, said; Talk before; for (const Json& m : msgs.a) { all += m.str("text") + "\n"; if (m.str("role") == "user") said += m.str("text") + "\n"; if (const Json* k = m.find("talk")) before = Talk::of(*k); }
                 const auto lost = st_->forgotten(); const bool forgotten = std::find(lost.begin(), lost.end(), 1) != lost.end(); int day = 0; const std::tm date = local_day(day); char b[80]; static const char* const kDays[] = {"日", "月", "火", "水", "木", "金", "土"}; std::snprintf(b, sizeof b, "%d年%d月%d日(%s)", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, kDays[date.tm_wday]);
                 const std::string s = proposed(r, talk_request(b, known_facts(said.size() > 2000 ? said.substr(said.size() - 2000) : said, *notes, vault->edit())), false, "話題:"); again = s.empty();
-                if (!again && !stop_) { Talk t = talk_in(s); check(t, all, said, iso); if (story) t.days.clear(), t.facts.clear(); if (forgotten) t.add(before); write_notes(r, &t); }
+                if (!again && !stop_) { Talk t = talk_in(s); check(t, all, said, iso);
+                    // Only what was said today is counted from today. Of a conversation that began earlier that is the last question for sure.
+                    std::string older; const Json* n = chat.find("note"); if (n && n->str("begun") != iso) for (size_t i = 0; i + 2 < msgs.a.size(); i++) older += msgs.a[i].str("text") + "\n";
+                    date_all(t, Notes::today(), older); if (story) t.days.clear(), t.facts.clear(); if (forgotten) t.add(before); write_notes(r, &t); }
             }
             if (!again && !stop_) {
                 { std::lock_guard<std::mutex> g(queue_); chat = read(r); } Json& msgs = *const_cast<Json*>(chat.find("messages")); std::vector<std::string> was; for (const Json& m : msgs.a) was.push_back(m.dump());

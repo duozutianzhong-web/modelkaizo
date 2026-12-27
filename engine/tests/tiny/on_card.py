@@ -1,4 +1,4 @@
-# With a graphics card, or a program that acts as one: on_card.py PROGRAM [ARCH ...], or 'ARCH KIND'
+# With a graphics card, or a program that acts as one: on_card.py PROGRAM [ARCH ...], or 'ARCH KIND', or 2/3 for the second third of all
 # What random tiny models compute on it against its twin on the processor (MK_ISA=card), bit for bit, in passes of several lengths, and the self-test there.
 import json, os, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -22,5 +22,7 @@ def one(name):  # ARCH or 'ARCH KIND'
     return f'{arch:16} passes of 1, 5, 64: {", ".join(r)}; self-test {"ok" if not code else "FAILED" + chr(10) + text}'
 with tempfile.TemporaryDirectory() as d:
     ids = os.path.join(d, 'ids'); open(ids, 'w').write(' '.join(map(str, known['ids'])) if 'ids' in known else ' '.join(str(7 + i * 37 % 200) for i in range(120)))
-    with ThreadPoolExecutor(4) as p: results = list(p.map(one, sys.argv[2:] or [*known['models'], 'qwen4exp mixed', 'qwen4exp many']))
+    names = [*known['models'], 'qwen4exp mixed', 'qwen4exp many']; which = sys.argv[2:]
+    if which and '/' in which[0]: k, n = map(int, which[0].split('/')); which = names[k - 1::n]
+    with ThreadPoolExecutor(4) as p: results = list(p.map(one, which or names))
 print('\n'.join(results)); sys.exit(any('FAILED' in r or 'DIFFERENT' in r for r in results))

@@ -137,7 +137,7 @@ def rounds(program, d):
     first = lambda s, q, **o: (lambda t, e: next((time.time() - t for y in e if y['type'] == 'search' and not y.get('notes')), 99))(time.time(), s.events(text=q, **o))
     with of('large', call('web_search', '会議の様子', '国際会議 様子')) as s:
         s.say(text='プロジェクトの締め切りはいつ？', **both); usual = max(first(s, people, search=True) for _ in range(3))
-        put(vault, 'viel', '0.md', text=' '.join(f'Wort{j}' for j in range(180000))); [os.link(os.path.join(vault, 'viel', '0.md'), os.path.join(vault, 'viel', f'{i}.md')) for i in range(1, 400)]
+        put(vault, 'viel', '0.md', text=' '.join(f'Wort{j}' for j in range(180000))); [os.link(os.path.join(vault, 'viel', '0.md'), os.path.join(vault, 'viel', f'{i}.md')) for i in range(1, 1000)]  # more than a slow machine has read when it answers; NTFS allows 1024 names for a file
         for q in (people, 'プロジェクトの締め切りはいつ？'):
             s.ask('POST', '/api/notes', {'path': '', 'folder': ''}); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); time.sleep(0.6); took = first(s, q, **both); r = steps(s, s.say(text='日記には何がある？', notes=True))[0]['result']
             check('So far only' in r and took < usual + 2, 'a large vault is still being read, and the web does not wait: ' + q, [usual, took, r[-200:]])
