@@ -129,7 +129,8 @@ std::vector<Notes::File> ChatEngine::files_for(const Call& c, const std::string&
     if (c.name == "open_note") { if (!f.notes.empty()) add(notes->files_of(f.notes[0]), kPictures + kPdfs + kNamed); return r; }
     std::string all = question; for (auto& q : c.queries) all += "\n" + q; add(notes->files_named(all + "\n" + c.goal), kWithSearch); if (aside || !r.empty()) return r;
     auto words = c.queries; words.emplace_back(); for (auto& x : Notes::subjects(question)) words.back() += x + " ";
-    auto like = notes->files_like(words); if (f.notes.empty() && !like.empty()) add({like[0]}, kWithSearch);
+    auto like = notes->files_like(words); const bool only_talks = std::all_of(f.notes.begin(), f.notes.end(), [&](auto& x) { return notes->of_talk(x.place); });  // that somebody asked about a file does not answer what is in it
+    if (only_talks && !like.empty()) add({like[0]}, kWithSearch);
     if (!f.notes.empty()) add(notes->files_of(f.notes[0]), kWithSearch);
     for (auto& x : like) if (std::none_of(r.begin(), r.end(), [&](auto& y) { return y.path == x.path; })) names += (names.empty() ? "" : ", ") + x.path;
     return r;

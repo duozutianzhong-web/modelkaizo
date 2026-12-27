@@ -55,6 +55,7 @@ public:
     static bool names_file(const std::string& name);       // it ends like one
     std::vector<File> files_of(const WebSource& note);     // what the passages of a note show or link to
     std::vector<File> files_named(const std::string& text);  // whose whole name stands in a text
+    bool of_talk(const std::string& path);  // a note that the program wrote of a conversation
     std::vector<File> files_like(const std::vector<std::string>& queries);  // whose name has the words of one of them
     std::string file_at(File& f) const;                    // where it lies, with its size. Throws with a sentence for the model if it is not to be read
     WebSource of_file(const File& f, std::string text, const std::string& about) const;

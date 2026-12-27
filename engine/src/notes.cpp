@@ -466,6 +466,7 @@ bool Notes::talk(const Note& n) {
     if (n.path.starts_with((folder_.empty() ? "" : folder_ + "/") + "会話/")) return true;
     return ("/" + n.path).find("/会話/") != std::string::npos && begins(n, "\n種類: 会話\n");
 }
+bool Notes::of_talk(const std::string& path) { std::lock_guard<std::mutex> l(m_); const auto i = std::find_if(notes_.begin(), notes_.end(), [&](auto& n) { return n.path == path; }); return i != notes_.end() && talk(*i); }
 bool Notes::begins(const Note& n, const char* with) {
     auto& [when, is] = begins_[with + n.path]; if (when == n.changed) return is;
     is = false; try { std::ifstream f(fs_path(path_ + "/" + n.path), std::ios::binary); std::string s(2000, 0); f.read(s.data(), (std::streamsize)s.size()); s.resize((size_t)f.gcount()); is = s.starts_with("---") && s.find(with) != s.npos; } catch (const std::exception&) {}
