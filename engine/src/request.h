@@ -19,6 +19,8 @@ bool asks_anew(const std::string& question, const std::string& words);
 bool gathers(const std::string& question);
 // Whether a turn in which stories are written asks for the text of one: "続きを書け", but not "その小説の作者は？" or "去年書いた小説は？".
 bool asks_for_text(const std::string& question);
+// Whether the time of day is needed: "いま何時？", "30分後に", "あとで18時に". Not for "30分間煮る".
+bool asks_clock(const std::string& question);
 // Whether words for a search ask how somebody speaks.
 bool speaks(const std::string& words);
 bool heads_story(const std::string& line);

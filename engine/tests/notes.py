@@ -62,7 +62,8 @@ def reading(program, packs, d):
         # for what may be about the person the notes come first; without a note that fits all is as without the switch
         n = len(calls); put(vault, '仕事', '受付システム.md', text='受付システムの切り替えは2月3日になった。\n'); put(vault, '人', '山本.md', text='山本の好物は蕎麦。大谷翔平さんのファン。\n'); time.sleep(0.05); web = lambda b: [y for y in b.all('search') if not y.get('notes')]
         q = '受付システムの切り替えはいつになった？'; b = s.say(text=q, notes=True, search=True); check([bool(y.get('notes')) for y in b.all('search')] == [True] and '2月3日' in last(s, b)['steps'][0]['result'], 'the notes come first', b.events[:4])
-        for q in ('佐藤さんの誕生日はいつ？', '東京駅の忘れ物は今どこ？', 'プロジェクトの締め切りはいつ？', '母の現在の住所は？', '先週の会議の場所はどこ？', '山本の現在の年齢は？', '大谷翔平の現在の年齢は？', '次の歯医者の予約はいつ？'): b = s.say(text=q, notes=True, search=True); e = b.all('search'); check(e[0].get('notes') and (web(b) or b.all('sources')), 'the notes first, and the web if they say nothing: ' + q, b.events[:4])
+        for q in ('佐藤さんの誕生日はいつ？', '東京駅の忘れ物は今どこ？', 'プロジェクトの締め切りはいつ？', '先週の会議の場所はどこ？', '山本の現在の年齢は？', '大谷翔平の現在の年齢は？', '次の歯医者の予約はいつ？'): b = s.say(text=q, notes=True, search=True); e = b.all('search'); check(e[0].get('notes') and (web(b) or b.all('sources')), 'the notes first, and the web if they say nothing: ' + q, b.events[:4])
+        for q in ('母の現在の住所は？', '主治医の電話番号は？'): b = s.say(text=q, notes=True, search=True); e = b.all('search'); check(e and e[0].get('notes') and not web(b), 'the notes only, no web knows it: ' + q, b.events[:4])
         check(len(calls) > n, 'the service is asked', len(calls) - n)
         for q in ('日本で一番高い山は現在どこ？', '『雪国』の作者は誰？', '大阪の人口は何人？', '東京タワーの入場料はいくら？', 'イチローの現在の年齢は？', 'ロキソニンの最新の価格は？', 'ピカチュウの声優は誰？', 'いまの首相は誰？', 'iPhoneの最新モデルはいくら？', 'ドイツの大統領は誰？', '明日の大阪の天気は？', 'What is the current population of Japan?'):
             n = len(calls); c = s.say(text=q, search=True); k = len(calls) - n; b = s.say(text=q, notes=True, search=True); check(k and len(calls) - n == 2 * k and c.all('search') == b.all('search') and not b.all('guard') and c.text == b.text, 'as without the switch: ' + q, [k, len(calls) - n, b.events[:4]])
@@ -303,6 +304,7 @@ def keeping(program, pack, d):  # what the program writes by itself: here the mo
         e = s.say(text='こんにちは', notes=True); noted(e.id); r = json.loads(s.ask('POST', '/api/notes/save', {'title': '洞窟', 'text': '私の秘密の洞窟は北の山にある。', 'chat': e.id})[1]); ask = '私の秘密の洞窟はどこだっけ？'; found = lambda x: [y['title'] for z in x.all('sources') for y in z['sources']]
         check(chat(e.id)['saved'] == [r['file']] and until(lambda: '洞窟' in found(s.say(text=ask, notes=True)), 20) and '洞窟' not in found(s.say(e.id, ask, notes=True)), 'a conversation does not find the note that was made of it, another one does'); os.remove(os.path.join(vault, r['file']))
         check(has('犬.md') == '# 犬\n', 'nothing else has changed')
+        os.rename(os.path.join(vault, 'modelkaizo'), os.path.join(d, 'aside')); put(vault, 'modelkaizo', text='x'); e = s.say(text=q, notes=True); check(until(lambda: chat(e.id).get('notes_failed') == 'write', 20), 'that a note could not be written is told', chat(e.id)); os.remove(os.path.join(vault, 'modelkaizo')); s.say(e.id, 'もう一度', notes=True); check(until(lambda: noted(e.id) and not chat(e.id).get('notes_failed'), 20), 'until it can be', chat(e.id))
 
 # Pictures and PDFs in the vault: the page turns them into pixels and text for the answer that waits. Here that page is played, and once it is the real one.
 def paper(*pages):  # a small PDF with one line on each page

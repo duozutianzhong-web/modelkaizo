@@ -105,6 +105,9 @@ void reading(const fs::path& d) {
     one->choose(utf8(vault), ""); auto ask = [&](const std::string& q, std::vector<std::string> l = {}) { return one->search(q, l); }; auto first = [&](const std::string& q, const std::string& title, std::vector<std::string> l = {}) { const std::string s = titles(ask(q, l)); check(s == title || s.starts_with(title + ","), "found for " + q, s); };
     first("歯医者の予約はいつ？", "歯医者"); first("レシピのノート", "レシピ"); first("ノート「家計」の中身は？", "家計"); first("今日のノートを要約して", day(0)); first("昨日の日記には何を書いた？", day(-1)); check(titles(ask("昨日の日記を要約して")) == day(-1), "only those of that day", titles(ask("昨日の日記を要約して"))); first("Where is my hotel in Germany?", "Berlin trip"); first("travelのタグ", "Berlin trip"); first("節約", "家計"); first("煮物の作り方", "レシピ", {"大根 煮物"}); first("鯖はいつ食べた？", day(0));
     const auto f = ask("歯医者の担当の電話"); check(titles(f).find("佐藤先生") != std::string::npos, "a note that the best one points to", titles(f)); check(f.all == 7 && f.read == 7, "how many there are", std::to_string(f.read) + "/" + std::to_string(f.all));
+    check(f.out == std::vector<std::string>{"大きい.md"} && one->open("大きい", "").out == f.out && one->open("家計簿", "").out.empty(), "which one is too large to be read");
+    { const std::string old = "\x8B\xE0\x8C\xC9\x82\xCC\x94\xD4\x8D\x86\x82\xCD\x8E\xB5\n"; if (readable(old) != old) { put(vault / fs_path("古い.md"), old); one->refresh(); const auto g = ask("金庫の番号は？"); check(titles(g).starts_with("古い") && g.notes[0].excerpts[0] == "金庫の番号は七\n", "one in Shift-JIS", titles(g)); fs::remove(vault / fs_path("古い.md")); one->refresh(); } else std::printf("this system knows no Shift-JIS\n"); }
+    for (const char* s : {"caf\xE9 noir", "\xC4rger", "\xFF\xFE" "a", "東京\xFF" "大阪の人口と京都の人口", "普通"}) check(readable(s) == s, "not taken for Shift-JIS", readable(s));
     check(ask("ヒマラヤ").notes.empty() && ask("量子力学の歴史").notes.empty(), "hidden, thrown away, too large, others and outside: none of them", titles(ask("ヒマラヤ"))); check(f.notes[0].url == Notes::link("保管庫", "健康/歯医者.md") && f.notes[0].place == "健康/歯医者.md", "with its address");
     check(one->fit("歯医者の予約はいつ？").sure > 0.9 && one->fit("ブラジルの首都").any == 0 && one->fit("電気自動車の値段").any < 0.3 && one->fit("佐藤さんの誕生日").any >= 0.25, "how much a question is about the notes", std::to_string(one->fit("佐藤さんの誕生日").any));
     { put(vault / fs_path("健診.md"), "身長と体重を測った。\n\nえびのアレルギーがある。\n"); one->refresh(); const auto got = [&] { const auto h = one->must_not_eat(); return h.size() == 1 && h[0].place == "健診.md"; }; check(eventually(got), "what somebody must not eat is found");
@@ -123,9 +126,12 @@ void reading(const fs::path& d) {
     {   const std::string tale = "竜を拾う少年の話を書いて\n少年は浜で竜を拾った。王の兵が三人来た。竜の名前はソラ。\n";
         for (const char* s : {"歯医者の予約はどうなってる？", "電気代はいくら？", "大根の煮物は醤油をどれだけ入れる？", "歯医者の担当を山口に改めて", "電気代を9000円に書き換えてくれる？"}) check(one->leaves(tale, s, false), std::string("of the notes, not of the story: ") + s);
         for (const char* s : {"続きを書いて", "竜は何歳？", "王の兵を五人にして", "主人公の名前を変えて", "結末を悲しくして", "少年が歯医者へ行く", "もっと長くして"}) check(!one->leaves(tale, s, false), std::string("of the story: ") + s);
-        {   const auto w = [](const char* talk, const char* notes, const char* open) { std::string r; for (auto& x : Notes::private_words(talk, notes, open)) r += x + " "; return r; };
-            check(w("担当を井上に替えて\n「税」の担当を井上に変更しました [2]。", "", "鍛冶屋の話を書いて\n担当は誰？") == "井上 ", "a name that was typed for the notes stays here", w("担当を井上に替えて\n「税」の担当を井上に変更しました [2]。", "", "鍛冶屋の話を書いて\n担当は誰？"));
-            check(w("", "[3] 催し\n- 会場: 緑ホール\n- 本番: 6月14日 2026\n献立を考える", "緑ホールの行き方") == "6月14日 ", "so do dates, but not what the question of now names", w("", "[3] 催し\n- 会場: 緑ホール\n- 本番: 6月14日 2026\n献立を考える", "緑ホールの行き方")); }
+        {   const std::string own = "井上 直子さん。電話は昼まで\n担任は岡先生。妹の千夏は松江に住む。\n蒼鷹は新しい倉庫の計画の名前。取引先は東雲工業。\n薬局: ひばり薬局\nMy dentist is Moreau.\n";
+            for (const char* x : {"井上", "直子", "千夏", "松江", "蒼鷹", "東雲工業", "ひばり薬局", "Moreau"}) check(Notes::names(own, x), std::string("a name of his own: ") + x);
+            const std::string world = "京都へ2泊。ピアノの練習。材料: 豚肉、玉ねぎ\n動物病院に電話。桃太郎を読む。母は医者に行く。RTX 5090 を買う。税理士に聞く\n";
+            for (const char* x : {"京都", "ピアノ", "豚肉", "動物病院", "桃太郎", "医者", "5090", "RTX", "税理士"}) check(!Notes::names(world, x), std::string("a word like any: ") + x); }
+        for (const char* q : {"主治医の出身大学はどこ？", "妹の電話番号は？", "大家さんの名前は？", "車のナンバーを教えて", "販売店の担当者の電話番号は？", "旅行の予約番号は？", "What is my dentist's name?"}) check(Notes::asks_who(q), std::string("no web knows it: ") + q);
+        for (const char* q : {"母の誕生日プレゼントは何がいい？", "織田信長の妹の名前は？", "日本の首相は誰？", "税理士に頼むといくらかかる？", "車の番号の変更はどこでできる？", "車検の費用の相場は？", "妹の電話番号をネットで調べて", "Who is the president?"}) check(!Notes::asks_who(q), std::string("the world may know it: ") + q);
         check(one->leaves(tale, "ほかには？", true) && !one->leaves(tale, "ほかには？", false), "and on with what was asked last"); }
     check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
     // Where the answer to a question may be looked for: a title of a note, and who is spoken of in one, are as good as signs of the user's own life.

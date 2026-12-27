@@ -241,7 +241,7 @@ Json keep_learned(std::vector<std::pair<Subject, std::vector<WebPage>>> all, Not
     const auto text = [&](const std::string& at) { std::ifstream f(fs_path(root + "/" + at + ".md"), std::ios::binary); std::ostringstream s; s << f.rdbuf(); return s.str(); };
     const auto write = [&](const std::string& at, const std::function<std::string(const std::string&, bool)>& next) {
         try { const std::string was = text(at); const bool own = was.empty() || vault.own(at + ".md"); const std::string now = next(was, own); if (now == was) return; const Change c = was.empty() ? vault.create(at + ".md", now) : vault.replace(at + ".md", was, now); done.a.push_back(vault.apply(c.id, false, chat)); }
-        catch (const std::exception& e) { std::fprintf(stderr, "what was learned could not be kept: %s\n", e.what()); }
+        catch (const std::exception& e) { std::fprintf(stderr, "what was learned could not be kept: %s\n", e.what()); done.a.push_back(Json::object({{"state", "failed"}})); }
     };
     std::map<std::string, std::vector<std::string>> cast;  // who belongs to a work
     for (auto& [s, p] : all) { if (s.name.empty() || s.facts.empty()) continue; if (!s.work.empty() && s.kind != "作品") cast[s.work].push_back(s.name); write(place[s.name], [&, &s = s, &p = p](const std::string& was, bool own) { return with_facts(was, s, p, today, link, own); }); }

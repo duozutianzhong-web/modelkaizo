@@ -64,7 +64,7 @@ int main() {
                 for (bool on : {true, false}) check(!says(x, none, on).empty(), std::string("nothing was done: ") + x.answer + (on ? "" : " (notes off)"));
             check(!says({"卵アレルギーです。ずっと覚えておいて", "ずっと覚えておきます。"}, none, false).empty() && says({"卵アレルギーです。ずっと覚えておいて", "ずっと覚えておきます。"}, none, true).empty(), "without notes nothing is remembered");
             check(!says({"ずっと覚えておいて", "**アレルギー**を記録・保持しておくことをお約束します。"}, none, false).empty(), "nor what is promised"); check(!says({"30分後に知らせて", "わかりました。30分後にお知らせします。"}, none, true).empty() && !says({"Remind me at six", "Okay, I'll remind you at six."}, none, false).empty() && says({"30分後に知らせて", "お知らせします。"}, one("append", "今日.md", "", "- [ ] 電話"), true).find("ノートには書いてあります") != std::string::npos, "it cannot call anybody");
-            check(!says({"店を予約して", "7時に予約しました。"}, none, true).empty(), "nor book anything");
+            check(!says({"30分後に薬を飲むように知らせて", "今日のノートにリマインダーを追加しました。"}, none, true).empty() && !says({"30分後に薬を飲むように知らせて", "今日のノートにリマインダーを追加しました。"}, none, false).empty(), "a reminder that stands in no note"); check(!says({"店を予約して", "7時に予約しました。"}, none, true).empty(), "nor book anything");
             for (const Said& x : std::vector<Said>{{"担当を田中に変えて", "変更できませんでした。"}, {"話を作って", "彼は「保存しました」と言った。"}, {"値段を変えて", "どのノートを変えますか？"}, {"値段を変えて", "ご希望なら変更しておきます。"}, {"この文章を直して", "修正しました。今日は良い天気です。"}, {"明日の天気を知らせて", "明日は晴れです。"}, {"値段を変えて", "Shall I change it?"}, {"変更を元に戻して", "変更を取り消しました。"}, {"牛乳を足して", "牛乳はもう追加されています。"}})
                 for (bool on : {true, false}) check(says(x, none, on).empty(), std::string("no claim: ") + x.answer, says(x, none, on));
             const Said c{"値段を520円にして", "「ランチ」ノートの値段を520円に変更しました。"}, g{"卵を消して", "「冷蔵庫」のノートから卵を消しました。"};
