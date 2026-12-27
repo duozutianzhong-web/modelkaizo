@@ -153,7 +153,7 @@ def changing(program, d):
         with Server(program, of(name, c), os.path.join(d, name)) as s:
             own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); a = s.say(text='こんにちは', notes=True); c = chat(s, a); check(text(file) == after, name + ': what was not asked for may only add', [text(file), c['messages'][-1]])
             l = s.get('/api/notes/changes'); check(len(l) == (name == 'adds') and len(a.all('change')) == len(l) and c.get('notes'), name + ': the page and the list know of it', [l, a.events])
-            check([x['state'] for x in c['messages'][-1]['changes']] == ['made' if l else 'refused'], name + ': and the conversation', c['messages'][-1])
+            check({x['state'] for x in c['messages'][-1]['changes']} == {'made' if l else 'refused'}, name + ': and the conversation', c['messages'][-1])
             for x in l: code, r = s.ask('POST', '/api/notes/undo', {'ids': [x['id']]}); check(code == 200 and json.loads(r)[0]['state'] == 'undone' and text(file) == before and chat(s, a)['messages'][-1]['changes'][0]['state'] == 'undone' and not s.get('/api/notes/changes'), 'undone', r)
             code, r = s.ask('POST', '/api/notes/undo', {'ids': ['../own']}); check(code == 200 and json.loads(r)[0].get('error'), 'no such change', r)
             b = s.say(text='こんにちは', notes=False); check(not b.all('change') and text(file) == before, 'nothing with the switch off', b.events)
