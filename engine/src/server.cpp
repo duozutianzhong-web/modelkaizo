@@ -139,7 +139,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         }
         if (r.path == "/api/limits" && (get || post)) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "使う量の上限を変えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
-            const auto l = update::question(); if (post) limits::change(Json::parse(r.body)); return say(limits::state());  // the answer goes out before the program can end for it
+            const auto l = update::question(); if (post) limits::change(Json::parse(r.body)); return say(limits::state(get));  // the answer goes out before the program can end for it
         }
         if (r.path.rfind("/api/notes", 0) == 0) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());

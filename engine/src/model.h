@@ -98,6 +98,8 @@ public:
     std::string name;
     Tokenizer tok;
     std::unique_ptr<Gpu> card;  // null without one
+    const std::string& card_error() const { return card_error_; }  // the card is lost; nothing can be computed any more
+    void lose_card(const std::string& why) { card_error_ = why; }          // as if it had failed: for tests
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
