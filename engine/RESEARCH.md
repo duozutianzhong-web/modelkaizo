@@ -173,7 +173,9 @@ The idea: a safe upper bound of each block's score, so that only blocks that can
 
 - Knowing the final limit beforehand or taking it from the best bounds first makes a difference of at most .004: the bounds are too wide, not the limit too low.
 - At .40 a million tokens would save at most about 8 of 111-121 ms per pass of one token [C].
-- `tools/index_bounds.cpp` measures all this, except for best cells and the first values, on a real conversation and prints only figures. Real text of a million tokens is still missing; keys of stretched conversations are noisy copies and say nothing about it.
+- `tools/index_bounds.cpp` measures all this, except for best cells and the first values, on a real conversation and prints only figures. Keys of stretched conversations are noisy copies and say nothing about it.
+- On real text of 1,254,495 tokens (992,351 in the memory, novels in Japanese and Python code) it is the same: .506 for one token and .547 for three with high bits, 1.01 to 1.21 with groups [R]. So it stays closed: about 6 of 80 ms, and only near a million tokens [C].
+- Finding the blocks takes 12.4 of 81.7 ms there [M]. All threads are at it already; 11 layers with 33 MB each have to be read, and scoring alone, with all of it in the cache, takes 11 ms (on a machine that was not idle) [M]. So neither more threads nor fewer bytes alone could halve it.
 
 ### More tokens kept per pass
 
@@ -215,7 +217,7 @@ A group of nine asked again whether 100 tok/s can be had for new text, for Qwen4
 
 | Idea | Outcome | What would open it again |
 |---|---|---|
-| Rewriting in passes of 256 rows with an exact way back | closed: at most +15% [C] on ten rewrites that the model wrote itself [M], see below | long files with one small change |
+| Rewriting in passes of 256 rows with an exact way back | 48 -> 73 -> 89 tok/s on 102 real edits; being built, see plans/long-copying.md | - |
 | Drafter learned during the answer (arXiv 2612.35758) | [M] behind the look-ahead block +2.6 (text) / +0.8 points (code) on 15,898 places, +4 needed; alone .22 / .36 | a model without a look-ahead block, right in .45 alone |
 | Draw first, repair a long draft until nothing changes | one wrong word changes 1.7 to 2.3 later ones | below 1 |
 | Several drafting levels, showing a draft before it is proven | 39 / 51 at best; bearable only from .986 right | - |
@@ -226,15 +228,6 @@ A group of nine asked again whether 100 tok/s can be had for new text, for Qwen4
 | Common part of experts, sharing neurons, tables, Strassen | .005 of 3.06 bits; no gain | - |
 | Letting the model write only the changes of a file | [P] 2 to 11 points fewer solved tasks in all seven comparisons found: lowers quality | a model trained for it |
 | Accepting wrong guesses within a budget | gains at most the distance spent; [P] longer answers, worse scores | - |
-
-**Why long passes for rewriting were closed.** The plan (plans/long-copying.md) took its changes from 102 commits. Ten rewrites that the model wrote on made-up requests, five programs, three letters and two configurations, 5,328 tokens in all [M]:
-
-- 45 changes per 1,000 tokens (programs and configurations 10-33, letters 137-279) where the commits have 2.5; 41% new tokens where they have 6%; 3 tokens between two changes (median).
-- 60% of the tokens are copied, but only 23% lie behind the first 32 of a copied stretch, where a long pass can begin: Python 48%, JavaScript 42, YAML 39, nginx 32, C++ 30, Go 15, shell 6, letters 0.
-- With 21 ms for a copied token, 33 for a new one and 6.3 in a long pass that is at most +15% over all ten, before any row is computed twice [C]. The Python file alone would come near +50%, letters get nothing.
-- Repairing instead of throwing away is closed too: 219 of 232 changes (94%) move an exact choice behind them, the first one 4 rows later (median). One changed token changes 1.3 later ones within 64 rows and 2.4 within 256 in programs, 3.5 and 12.5 in letters, 4.0 and 7.5 in new code, 7.5 and 20.4 in new text.
-- Judging a tail as a whole keeps no more of it than token by token: 13.4 instead of 14.0% of 64, 9.7 instead of 9.8% of 256 (only 11 tails).
-- Not measured: the time of passes of 128 and 256 rows on these texts, and files of several thousand tokens.
 
 **A new yardstick (research only).** "Exact" has meant equal to our 2-bit file. That file is itself a copy at a published KL of about .093 per word from the original (the removal of refusals adds .036). A format made from the original could be nearer to it and smaller: at equal predicted distance the fixed weights take 3.4 to 5.5 bits (now 7.2) and the experts 2.8 to 3.1 (now 3.3), which gives 49-57 (text) / 56-63 (code) with all planned pieces against 38 / 42. 100 would need about 1.6 bits everywhere, at a KL of .5 to 1.7. Nothing of this is measured yet; the first number is the distance of today's file for each kind of text.
 

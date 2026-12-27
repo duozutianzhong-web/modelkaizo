@@ -200,7 +200,14 @@ void File::open_rw(const std::string& path, bool) {
     if (fd_ < 0) fail("cannot open", path);
 }
 void File::create_temporary(const std::string& folder) {
-    close(); path_ = "temporary file"; direct_ = false; const std::string name = utf8(fs_path(folder) / fs_path("modelkaizo-" + std::to_string(getpid()) + ".tmp"));
+    close(); path_ = "temporary file"; direct_ = false;
+#ifdef O_TMPFILE  // without a name nothing can stay behind, not even if the power fails. Some file systems do not have it
+    if (fd_ = ::open(folder.c_str(), O_RDWR | O_TMPFILE | O_CLOEXEC, 0600); fd_ >= 0) {
+        if (const int d = ::open(("/proc/self/fd/" + std::to_string(fd_)).c_str(), O_RDWR | O_DIRECT | O_CLOEXEC); d >= 0) { ::close(fd_); fd_ = d; direct_ = true; }
+        return;
+    }
+#endif
+    const std::string name = utf8(fs_path(folder) / fs_path("modelkaizo-" + std::to_string(getpid()) + ".tmp"));
     fd_ = ::open(name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600); if (fd_ < 0) fail("cannot create", path_);
 #ifdef O_DIRECT
     if (const int d = ::open(name.c_str(), O_RDWR | O_DIRECT | O_CLOEXEC); d >= 0) { ::close(fd_); fd_ = d; direct_ = true; }
@@ -304,6 +311,11 @@ bool read_line(std::string& line) {
 }
 void before_closing() { DWORD id; std::string line; if (GetConsoleProcessList(&id, 1) == 1) { std::printf("Enterを押すと閉じます。"); std::fflush(stdout); read_line(line); } }
 void open_browser(const std::string& url) { ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+std::filesystem::path long_path(const std::string& path) {
+    std::error_code ec; auto p = std::filesystem::absolute(fs_path(path), ec).lexically_normal(); if (ec) p = fs_path(path); const std::wstring w = p.make_preferred().wstring();
+    return w.starts_with(LR"(\\?\)") || w.starts_with(LR"(\\.\)") ? p : std::filesystem::path(w.starts_with(LR"(\\)") ? LR"(\\?\UNC)" + w.substr(1) : LR"(\\?\)" + w);
+}
+bool in_cloud(const std::filesystem::path& p) { const DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE)); }
 uint64_t disk_bytes(const std::string& file) { DWORD high = 0; const DWORD low = GetCompressedFileSizeW(widen(file).c_str(), &high); return low == INVALID_FILE_SIZE && GetLastError() != NO_ERROR ? 0 : uint64_t(high) << 32 | low; }
 Claim::Claim(const std::string& folder) {  // a name that the system keeps, and no file
     std::error_code ec; auto p = std::filesystem::canonical(fs_path(folder), ec); if (ec) p = std::filesystem::absolute(fs_path(folder), ec);
@@ -315,6 +327,8 @@ Claim::~Claim() { if (handle_) CloseHandle(handle_); }
 #else
 std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv + argc}; }
 bool read_line(std::string& line) { return next_line(line); }
+std::filesystem::path long_path(const std::string& path) { return fs_path(path); }
+bool in_cloud(const std::filesystem::path&) { return false; }
 uint64_t disk_bytes(const std::string& file) { struct stat s; return ::stat(file.c_str(), &s) ? 0 : uint64_t(s.st_blocks) * 512; }
 void before_closing() {}
 void open_browser(const std::string& url) {

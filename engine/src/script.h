@@ -2,6 +2,7 @@
 // a Japanese sentence an English or Chinese word for the same thing gets a share of the probability, and is drawn now and then.
 #pragma once
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -15,8 +16,9 @@ Script script_of_question(std::string_view text);  // the one to stay in; NONE i
 // Whether a text is Japanese, if only by its Chinese characters, and asks for nothing in another language: then signs that Japanese
 // does not use are slips.
 bool only_japanese(std::string_view text);
-// Marks those of the k best candidates that leave the script `home` although going on in it is likelier, all such candidates taken
-// together. Names, code and translations are not affected: there the other script is what the model wants most.
-void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin = true);  // latin: letters are strange too
+// Marks those of the k best candidates that leave the script `home` unless they are kSure times as likely as going on in it, all such
+// candidates taken together. Names, code and translations are not affected: there the other script is nearly all that the model wants.
+constexpr double kSure = 4;
+void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin = true, const std::unordered_set<int>& own = {});  // latin: letters are strange too; own: tokens that never are
 
 }  // namespace mk

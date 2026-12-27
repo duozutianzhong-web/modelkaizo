@@ -14,7 +14,7 @@ static double noise(uint64_t seed, uint64_t at, int token) {
 // One draw from candidates sorted best first. The highest sum of logit / temperature and noise wins, which picks every token with
 // exactly its probability. A guess that adds the same noise to slightly different logits mostly finds the same winner.
 static int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at) {
-    k = std::min(k, (int)top.size()); std::vector<char> out; strangers(tok, top, k, s.home, out, s.latin);
+    k = std::min(k, (int)top.size()); std::vector<char> out; strangers(tok, top, k, s.home, out, s.latin, s.own);
     std::vector<double> l(k); double sum = 0; for (int i = 0; i < k; i++) { l[i] = (top[i].first - top[0].first) / s.temperature; if (!out[i]) sum += std::exp(l[i]); }
     double cut = 0, best = 0; int won = -1; for (int i = 0; i < k && cut < s.top_p * sum; i++) { if (out[i]) continue; cut += std::exp(l[i]); const double v = l[i] + noise(seed, at, top[i].second); if (won < 0 || v > best) { best = v; won = top[i].second; } }
     return won;

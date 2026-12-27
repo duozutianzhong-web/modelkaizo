@@ -44,7 +44,7 @@ bool put(const fs::path& path, const std::string& data) {
     const bool there = done && MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH);
 #else
     const int f = ::open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600); done = f >= 0 && ::write(f, data.data(), data.size()) == (ssize_t)data.size() && !::fsync(f); if (f >= 0) ::close(f);
-    const bool there = done && (!::link(part.c_str(), path.c_str()) || (errno != EEXIST && !fs::exists(path, ec) && !::rename(part.c_str(), path.c_str())));  // some disks know no links
+    const bool there = done && (!::link(part.c_str(), path.c_str()) || (errno != EEXIST && places::missing(path) && !::rename(part.c_str(), path.c_str())));  // some disks know no links
 #endif
     fs::remove(part, ec); if (!there && !fs::exists(path, ec)) throw std::runtime_error("鍵のファイルを書けません: " + utf8(path));
     return there;
@@ -102,8 +102,8 @@ Door::Door(const std::string& folder, bool alone) : folder_(folder) {
     if (alone) own_ = kept(folder, "secret", "会話の鍵のファイルを読めません", "前の会話を開くには、前の鍵が要ります。");
 }
 Secret Door::kept(const std::string& folder, const char* name, const std::string& trouble, const std::string& loss) {
-    make_folder(fs_path(folder)); const fs::path p = fs_path(folder) / name; Secret r; std::error_code ec;
-    if (!fs::exists(p, ec)) { random_bytes(r.b, sizeof r.b); std::string s = lock(r); put(p, s); wipe(s.data(), s.size()); }  // or another program was faster
+    make_folder(fs_path(folder)); const fs::path p = fs_path(folder) / name; Secret r;
+    if (places::missing(p)) { random_bytes(r.b, sizeof r.b); std::string s = lock(r); put(p, s); wipe(s.data(), s.size()); }  // or another program was faster
 #ifndef _WIN32
     ::chmod(p.c_str(), 0600);
 #endif

@@ -52,14 +52,21 @@ jobs:
           cd out && sha256sum * > SHA256SUMS.txt
       - name: Defender as on a PC at home  # GitHub's machines have it off and all drives excluded
         run: engine/tests/start/defender.ps1 on
+      - name: notes, with long paths switched off  # as Windows comes; GitHub has them on
+        run: |
+          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          python engine/tests/notes.py build/modelkaizo.exe
       - name: install
+        if: ${{ !cancelled() }}
         run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
       - name: all in one folder
+        if: ${{ !cancelled() }}
         run: python engine/tests/places.py build/modelkaizo.exe
-      - name: from 1.0.0 to this one
+      - name: from 1.0.0 to this one  # never published, but it is how things lay before there was one folder for all. GitHub keeps its archive until 2027-03-26; then this step goes
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
-          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern modelkaizo-windows.zip --dir old || gh run download 52007706199 --repo "$GITHUB_REPOSITORY" --name archives --dir old  # until it is published
+          gh run download 52007706199 --repo "$GITHUB_REPOSITORY" --name archives --dir old
           python -m zipfile -e old/modelkaizo-windows.zip old
           git fetch --depth 1 origin cbf38794f6dff0ec1630b1730cbd83afc49ade82 && git worktree add --detach old/src FETCH_HEAD
           cmake -S old/src/engine -B old/build -DCMAKE_BUILD_TYPE=Release && cmake --build old/build --target modelkaizo_trial

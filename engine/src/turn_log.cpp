@@ -16,7 +16,7 @@ static std::string with(const std::string& label, const uint8_t* last, uint32_t 
 static void put_in(std::vector<Turn>& r, Turn t) { while (!r.empty() && r.back().from >= t.from) r.pop_back(); r.push_back(std::move(t)); }
 
 std::vector<Turn> TurnLog::read() {
-    std::vector<Turn> r; end_ = 0; std::memset(last_, 0, sizeof last_); std::error_code ec; if (!std::filesystem::exists(fs_path(file_), ec)) return r;
+    std::vector<Turn> r; end_ = 0; std::memset(last_, 0, sizeof last_); if (!std::filesystem::exists(fs_path(file_))) return r;  // an error if the system cannot tell: add() would begin anew over it
     File f; f.open(file_); std::vector<uint8_t> b(f.size()); if (b.size() < 8) return r;
     f.read_at(b.data(), b.size(), 0); if (std::memcmp(b.data(), kMark, 8)) { std::fprintf(stderr, "%s: is damaged\n", file_.c_str()); return r; }
     const Gcm gcm(key_); end_ = 8;
@@ -42,7 +42,7 @@ void TurnLog::add(const Turn& t) {
 // A record: from, number of tokens, number of notes, the tokens, the notes, and a checksum of all this and of the records before it.
 static uint64_t checksum(uint64_t h, const int* p, size_t n) { for (size_t i = 0; i < n; i++) h = (h ^ uint32_t(p[i])) * 1099511628211ull; return h; }
 std::vector<Turn> TurnLog::read_plain(const std::string& file, uint64_t mark) {
-    std::vector<Turn> r; std::error_code ec; if (!std::filesystem::exists(fs_path(file), ec)) return r;
+    std::vector<Turn> r; if (!std::filesystem::exists(fs_path(file))) return r;
     File f; f.open(file); std::vector<int> v(f.size() / 4); if (!v.empty()) f.read_at(v.data(), v.size() * 4, 0);
     for (size_t at = 0; v.size() - at >= 5;) {
         const int* p = &v[at]; const size_t left = v.size() - at - 5; if (p[0] < 0 || p[1] < 0 || p[2] < 0 || size_t(p[1]) > left || size_t(p[2]) > left - p[1]) break;

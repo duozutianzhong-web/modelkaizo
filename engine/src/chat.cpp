@@ -97,7 +97,15 @@ static uint64_t mark_of(const std::string& path) {
     std::memcpy(&b[b.size() - 8], &n, 8); return digest(b.data(), b.size());
 }
 static bool valid(const std::string& id) { return places::is_id(id); }
-static std::vector<std::string> names(const std::string& dir) { std::vector<std::string> r; std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(dir), ec)) r.push_back(utf8(e.path().filename())); return r; }
+// What cannot be read now, as a disk has a fault, too many files are open or another program holds it, must never pass for what is not there:
+// something of a person would be removed or written over then. So these two say so, and where something is removed places::missing() decides.
+static std::vector<std::string> names(const std::string& dir, bool needed = true) {  // needed: all of them, or it is an error
+    std::vector<std::string> r; std::error_code ec; for (fs::directory_iterator e(fs_path(dir), ec), end; !ec && e != end; e.increment(ec)) r.push_back(utf8(e->path().filename()));
+    if (needed && ec && !places::missing(fs_path(dir))) throw fs::filesystem_error("cannot list", fs_path(dir), ec);
+    return r;
+}
+static bool exists(const std::string& path) { return fs::exists(fs_path(path)); }
+static bool missing(const std::string& path) { return places::missing(fs_path(path)); }
 ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const std::string& sight) : m_(m), dir_(dir), bin_(dir), web_(std::move(web)) {
     if (!sight.empty()) { eyes_ = open_vision(sight, m.pool); eyes_mark_ = mark_of(sight); }
     if (eyes_ && (eyes_->dim() != m.sees() || m.tok.special("<|image_pad|>") < 0)) throw std::runtime_error("画像を読むファイルがこのモデルに合いません");
@@ -112,7 +120,6 @@ ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const st
 static const std::string& checked(const std::string& id) { if (!valid(id)) throw std::runtime_error("no such conversation or file"); return id; }
 ChatEngine::Room ChatEngine::room(const Owner& who, const std::string& id) const { return {home(who) + "/" + checked(id), Vault(who.secret, id)}; }
 void ChatEngine::write_file(const Room& r, const std::string& name, std::string_view data, std::string_view more) const { std::lock_guard<std::mutex> l(files_); write_sealed(r.dir + "/" + name, r.vault, data, more); }
-static bool exists(const std::string& path) { std::error_code ec; return fs::exists(fs_path(path), ec); }
 std::string ChatEngine::read_text(const Room& r) const {
     std::lock_guard<std::mutex> l(files_); const std::string p = r.dir + "/chat.json"; if (!exists(p)) throw std::runtime_error("no such conversation");
     try { return read_sealed(p, r.vault); } catch (const Locked& e) { std::fprintf(stderr, "%s\n", e.what()); throw std::runtime_error("この会話のファイルの暗号を解けません。ファイルが壊れているか、鍵が違います"); }
@@ -125,14 +132,13 @@ Json ChatEngine::read(const Room& r) const { return talk(read_text(r)); }
 static int64_t unix_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 static std::string new_id() { return std::to_string(unix_ms()) + "-" + std::to_string(std::random_device{}() % 10000); }
 Json ChatEngine::list(const Secret& secret) const {
-    const Owner who(secret); Json r = Json::array(); std::error_code ec;
-    for (auto& e : fs::directory_iterator(fs_path(home(who)), ec)) if (const std::string id = utf8(e.path().filename()); valid(id)) try { Json c = read(room(who, id)); if (c.find("messages")->a.empty()) continue; r.a.push_back(Json::object({{"id", c.str("id")}, {"title", c.str("title")}, {"updated", c.num("updated")}})); } catch (const std::exception&) {}
+    const Owner who(secret); Json r = Json::array();
+    for (auto& id : names(home(who))) if (valid(id)) try { Json c = read(room(who, id)); if (c.find("messages")->a.empty()) continue; r.a.push_back(Json::object({{"id", c.str("id")}, {"title", c.str("title")}, {"updated", c.num("updated")}})); } catch (const std::exception&) {}
     std::sort(r.a.begin(), r.a.end(), [](auto& a, auto& b) { return a.num("updated") > b.num("updated"); }); return r;
 }
 Json ChatEngine::search(const Secret& secret, const std::string& wanted, bool outside) const {
     const Owner who(secret); Json r = Json::array(); const auto words = folded_words(wanted); if (words.empty()) return r;
-    std::error_code ec;
-    for (auto& e : fs::directory_iterator(fs_path(home(who)), ec)) if (const std::string id = utf8(e.path().filename()); valid(id)) try {
+    for (auto& id : names(home(who))) if (valid(id)) try {
         const std::string raw = read_text(room(who, id)), all = folded(raw);  // only a file with all words is worth parsing
         if (!std::all_of(words.begin(), words.end(), [&](auto& w) { return w.find_first_of("\"\\") != std::string::npos || all.find(w) != std::string::npos; })) continue;
         const Json c = talk(raw); if (outside && c.find("notes")) continue; std::vector<char> seen(words.size()); auto look = [&](const std::string& s) { const std::string f = folded(s); int n = 0; for (size_t i = 0; i < words.size(); i++) if (f.find(words[i]) != std::string::npos) { n++; seen[i] = 1; } return n; };
@@ -150,9 +156,9 @@ Json ChatEngine::search(const Secret& secret, const std::string& wanted, bool ou
 }
 void ChatEngine::discard(const std::string& p) const {
     std::lock_guard<std::mutex> l(files_); std::error_code ec; for (int i = 0; fs::remove(fs_path(p + "/chat.json"), ec), ec && i < 20; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    if (ec && exists(p + "/chat.json")) throw std::runtime_error("ほかのプログラムが会話のファイルを開いているため、削除できませんでした。少し待ってからもう一度お試しください。");
+    if (ec && !missing(p + "/chat.json")) throw std::runtime_error("ほかのプログラムが会話のファイルを開いているため、削除できませんでした。少し待ってからもう一度お試しください。");
     for (const char* f : {"/chat.json.tmp", "/tokens"}) fs::remove(fs_path(p + f), ec);  // from here on it is no conversation any more. What cannot be removed now, as something has it open, goes with the next clean-up
-    forget(p); fs::remove_all(fs_path(p + "/files"), ec); fs::remove(fs_path(p), ec);
+    forget(p); places::remove_files(p + "/files"); fs::remove(fs_path(p), ec);
 }
 
 std::string ChatEngine::rules(const Secret& who) const { const Room r = lobby(who); std::lock_guard<std::mutex> l(files_); return exists(r.dir + "/.rules") ? read_sealed(r.dir + "/.rules", r.vault) : ""; }
@@ -160,7 +166,7 @@ std::string ChatEngine::rules(const Secret& who) const { const Room r = lobby(wh
 void ChatEngine::clear_starts(const Room& kept, const std::string& rules) {
     if (!*claim_) return;  // another program may use them
     std::vector<std::string> use; const bool his = !kept.vault.chat.empty(); if (his == !rules.empty()) for (const int w : kinds()) for (int e = 0; e < 4; e++) if (const auto k = beginning(e, rules, w); !k.empty()) use.push_back(start_name(k, kept));
-    for (auto& n : names(kept.dir)) if (n.rfind(places::kStart, 0) == 0 && std::find(use.begin(), use.end(), n) == use.end()) bin_.take(fs_path(kept.dir + "/" + n));
+    for (auto& n : names(kept.dir, false)) if (n.rfind(places::kStart, 0) == 0 && std::find(use.begin(), use.end(), n) == use.end()) bin_.take(fs_path(kept.dir + "/" + n));
     bin_.empty();
 }
 // alone: before anything else is done. Otherwise once a day while nothing is asked; queue_ is held then.
@@ -208,13 +214,13 @@ static void drop_file(const std::string& file) {
     }
 }
 // It can be made again, so it need not be safe on the disk before anything goes on, nor is it a fault if it does not work.
-void ChatEngine::move_seen(const Room& a, const Room& b, const std::string& id) const { const std::string f = seen_file(file_path(a, id)); if (exists(f)) try { reseal(f, a.vault, seen_file(file_path(b, id)), b.vault, false); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
+void ChatEngine::move_seen(const Room& a, const Room& b, const std::string& id) const { const std::string f = seen_file(file_path(a, id)); if (!missing(f)) try { reseal(f, a.vault, seen_file(file_path(b, id)), b.vault, false); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
 void ChatEngine::move_file(const Room& a, const Room& b, const std::string& id) const { reseal(file_path(a, id), a.vault, file_path(b, id), b.vault); move_seen(a, b, id); drop_file(file_path(a, id)); }
 struct SeenHead { char kind[8]; uint64_t key, sum; int32_t cols, rows, dim, none; };
 constexpr char kSeen[8] = {'M', 'K', 'S', 'E', 'E', 'N', '1', 0};  // another number once an encoder makes other vectors of the same file
 // key: of the picture and the encoder. False: there is none, or it is damaged or of something else.
 bool ChatEngine::load_seen(const Room& r, const std::string& id, uint64_t key, Sight& v) const {
-    const std::string path = seen_file(file_path(r, id)); if (!exists(path)) return false;
+    const std::string path = seen_file(file_path(r, id)); if (missing(path)) return false;
     try {
         SealedIn f(path, r.vault); SeenHead h; f.get(&h, sizeof h); if (std::memcmp(h.kind, kSeen, sizeof h.kind) || h.key != key || h.cols < 1 || h.rows < 1 || h.cols > 65536 || h.rows > 65536 || h.dim != eyes_->dim()) return false;
         const uint64_t n = uint64_t(h.cols) * h.rows * h.dim; if (f.left() != n * 4) return false;
@@ -295,12 +301,12 @@ void ChatEngine::look_ahead(std::unique_lock<std::mutex>& l) {
     };
     try { Working working; if (exists(w.file)) look(w.front, w.id, watch); } catch (const std::exception& e) { failed = true; std::fprintf(stderr, "%s\n", e.what()); }
     l.lock(); storing_ = false; stored_.notify_all();
-    if (!exists(w.file) && exists(seen_file(w.file))) {  // a question has taken the picture along meanwhile, or it was removed
-        if (!looking_in_.dir.empty() && exists(file_path(looking_in_, w.id))) move_seen(w.front, looking_in_, w.id);
+    if (missing(w.file) && !missing(seen_file(w.file))) {  // a question has taken the picture along meanwhile, or it was removed
+        if (!looking_in_.dir.empty() && !missing(file_path(looking_in_, w.id))) move_seen(w.front, looking_in_, w.id);
         drop_file(w.file);
     }
     std::erase_if(wishes_, [&](auto& x) { if (x.file == w.file) x.failed = failed; return x.file == w.file && !failed && !look_stop_; }); looking_.clear(); looking_in_ = {};
-    if (deleted_) { const std::string p = open_.dir; deleted_ = false; close(); if (!p.empty() && !exists(p + "/chat.json")) discard(p); }
+    if (deleted_) { const std::string p = open_.dir; deleted_ = false; close(); if (!p.empty() && missing(p + "/chat.json")) discard(p); }
 }
 Json ChatEngine::read_early(const Secret& secret, const Json& q) {
     const Owner who(secret); const Room front = lobby(who); const std::string dir = room(who, q.str("chat")).dir;
@@ -320,7 +326,7 @@ bool ChatEngine::wanted() const {
     if (!early_.who || early_.failed || early_.done >= 1) return false;
     // Somebody else's conversation stays in memory if it would have to be read again.
     if (st_ && !unasked_ && !st_->pictures.empty() && !open_.dir.starts_with(home(*early_.who) + "/")) return false;
-    const Room front = lobby(*early_.who); const Json& files = *early_.question.find("files"); return std::all_of(files.a.begin(), files.a.end(), [&](auto& f) { return !can_see(front, f) || exists(seen_file(file_path(front, f.str("id")))); });  // pictures are looked at first
+    const Room front = lobby(*early_.who); const Json& files = *early_.question.find("files"); return std::all_of(files.a.begin(), files.a.end(), [&](auto& f) { return !can_see(front, f) || !missing(seen_file(file_path(front, f.str("id")))); });  // pictures are looked at first
 }
 bool ChatEngine::begins(const ChatWriter& w) const {
     const auto& t = st_->tokens; const size_t n = st_->pictures.size();
@@ -352,7 +358,7 @@ void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
     reading_early_.clear(); shown_in_ = {}; storing_ = false; stored_.notify_all();
 }
 std::string ChatEngine::file(const Room& r, const std::string& id) const { std::string s; if (file_head(file_path(r, id), r.vault, &s).str("kind") == "image") s.resize(s.find('\n')); return s; }
-bool ChatEngine::can_see(const Room& r, const Json& file) const { return eyes_ && file.str("kind") == "image" && fs::exists(fs_path(file_path(r, file.str("id")))); }
+bool ChatEngine::can_see(const Room& r, const Json& file) const { return eyes_ && file.str("kind") == "image" && !missing(file_path(r, file.str("id"))); }
 ChatWriter::Picture ChatEngine::place(const Json& file) const { return {file.str("id"), eyes_->fit((int)file.num("width"), (int)file.num("height")).tokens}; }
 // The files first, then what was typed. The text of a file cannot end its own part and go on as if the user had typed it.
 std::string ChatEngine::words(const Room& room, const Json& q) const {
@@ -465,7 +471,7 @@ void ChatEngine::allow(const Secret& secret, const std::string& id) {
 }
 bool ChatEngine::private_to_pc(const Secret& secret, const std::string& id) const {
     const Owner who(secret); std::lock_guard<std::mutex> l(queue_); if (const auto a = find(who, id); a && (wishes(a->options, who) & NOTES)) return true;
-    try { return read(room(who, id)).find("notes"); } catch (const std::exception&) { return false; }  // there is none
+    const std::string file = home(who) + "/" + id + "/chat.json"; try { return read(room(who, id)).find("notes"); } catch (const std::exception&) { return valid(id) && !missing(file); }  // one that cannot be read now may have them
 }
 void ChatEngine::hurry(const Secret& secret, const std::string& id) { const Owner who(secret); std::lock_guard<std::mutex> l(queue_); if (now_ && is(*now_, who, id)) hurry_ = true; }
 void ChatEngine::remove(const Secret& secret, const std::string& id) {
@@ -507,7 +513,7 @@ void ChatEngine::work() {
 static void tell(const std::string& file, const std::exception& e) { const std::string s = e.what(); std::fprintf(stderr, "%s\n", s.find(file) == std::string::npos ? (file + ": " + s).c_str() : s.c_str()); }
 void ChatEngine::close() {
     const std::string p = unasked_ ? open_.dir : ""; unasked_ = false; st_.reset(); open_ = {}; unseen_.clear(); sights_.clear(); begun_.clear();
-    if (!p.empty() && !exists(p + "/chat.json")) discard(p);  // nothing has been asked there
+    if (!p.empty() && missing(p + "/chat.json")) discard(p);  // nothing has been asked there
 }
 // Only needed when the saved state is missing: rebuilds the conversation's tokens from its text.
 // How many calls had a result before message `to`.
@@ -744,10 +750,10 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
     const int64_t n = st_->len(), most = std::min<int64_t>(768, st_->capacity / 8); if (st_->mem_len >= n) return "";
     std::erase_if(reminders_, [&](auto& r) { return n - r.at > st_->capacity / 2; });  // may be forgotten again by now
     auto known = [&](int64_t a, int64_t e) { for (auto& r : reminders_) if ((a < r.to && r.from < e) || (a < r.at + most * 2 && r.at < e)) return true; return false; };
-    std::string s; int i = 0;
+    std::string s;  // between two of them stands no number: a later search would find it when a number is asked for
     for (auto& p : find_passages(m_.tok, m_.pool, st_->tokens, st_->forgotten(), known, text, (int)most)) {
         if (p.text.empty()) continue;
-        s += (s.empty() ? "" : "\n\n") + ("(" + std::to_string(++i) + ")\n") + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
+        s += std::string(s.empty() ? "" : "\n\n") + "---\n" + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
     }
     return s.empty() ? s : "この会話のずっと前の部分からの抜粋(古い順)。次の発言に関係があれば使ってください。\n\n" + s;
 }
@@ -804,9 +810,10 @@ static const char* const kOwnWords = "Nothing was searched for, because these ar
 static const char* const kClosed = "the web is closed to this conversation, because notes of the user were read in it: search words could carry what stands in them. Do not try again. Answer with the notes and what you know, and if something has to be looked up on the web, say so.", * const kOff = "searching the web is switched off.",
     * const kNotOut = "nothing was sent to the web, because the question may be about the user's own things. Do not try again. Say that the notes hold nothing about it, and that the web is searched if the button ネットで調べる below the answer is pressed.";
 static const char* const kFromNotes = "From the user's notes.";
-// The first question before `at` whose answer has read notes, or `at`.
+// The first question before `at` whose answer has read notes, or names one as it was stopped just then, or `at`.
 static size_t first_notes(const Json& msgs, size_t at) {
-    for (size_t i = 1; i < at; i++) if (const Json* l = msgs.a[i].find("steps")) for (const Json& x : l->a) if (x.str("result").find(kFromNotes) != std::string::npos) { while (i && msgs.a[i].str("role") != "user") i--; return i; }
+    const auto any = [](const Json* l, auto&& f) { return l && std::any_of(l->a.begin(), l->a.end(), f); };
+    for (size_t i = 1; i < at; i++) if (any(msgs.a[i].find("steps"), [](const Json& x) { return x.str("result").find(kFromNotes) != std::string::npos; }) || any(msgs.a[i].find("sources"), [](const Json& x) { return x.find("note") != nullptr; })) { while (i && msgs.a[i].str("role") != "user") i--; return i; }
     return at;
 }
 static const char* const kLeftOut = "Nothing was searched for, because the words leave out what the question is about: ";
@@ -909,12 +916,15 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         if (const auto out = left_out(question, l); !out.empty()) { std::string s; for (auto& x : out) s += (s.empty() ? "" : ", ") + x; return once_more(kLeftOut + s + ". ", question); }
     const bool japanese = in_japanese(question), several = c.size() > 1 || named_here; const auto name = [&](const Call& x) { return !x.of.empty() ? x.of : !x.goal.empty() ? x.goal : x.name; }; const auto join = [&](std::string& to, const std::string& s) { to += (to.empty() ? "" : japanese ? "、" : ", ") + s; };
     std::string names, later, nothing; for (size_t i = 0; i < c.size(); i++) join(i < kAtOnce ? names : later, name(c[i])); if (c.size() > kAtOnce) c.resize(kAtOnce);
-    for (auto& x : missing) join(later, x);
+    // Once told, the model may know better: not all that a question lists is somebody to look up.
+    const auto told_of = [&](const std::string& x) { for (const Json& l : steps.a) { std::stringstream in(l.str("result")); for (std::string t; std::getline(in, t);) if ((t.find("まだ検索していない") != t.npos || t.find("have not been searched for yet") != t.npos) && t.find(x) != t.npos) return true; } return false; };
+    for (auto& x : missing) if (!told_of(x)) join(later, x);
     struct Got { std::vector<WebSource> found; std::string error; }; std::vector<Got> got(c.size()); std::vector<std::string> pages(c.size()); std::vector<size_t> todo; const bool web = may.web; int number = may.numbered;
     auto known = [&](const std::function<void(const Json&)>& f) { for (const Json& m : msgs.a) if (const Json* s = m.find("sources")) for (const Json& x : s->a) f(x); for (const Json& x : sources.a) f(x); };
     known([&](const Json& x) { number = std::max(number, number_of(x)); });
     for (size_t i = 0; i < c.size(); i++) {
-        if (c[i].name == "open_page") known([&](const Json& x) { if (x.find("note") && (c[i].page == std::to_string(number_of(x)) || c[i].page == x.str("url"))) { c[i].name = "open_note"; c[i].page = std::to_string(number_of(x)); } });
+        std::string want = c[i].page; while (!want.empty() && (want.front() == '[' || want.front() == ' ')) want.erase(0, 1); while (!want.empty() && (want.back() == ']' || want.back() == ' ')) want.pop_back();
+        if (c[i].name == "open_page") known([&](const Json& x) { if (x.find("note") && (want == std::to_string(number_of(x)) || want == x.str("url"))) { c[i].name = "open_note"; c[i].page = std::to_string(number_of(x)); } });  // its address has the names of the vault and the file
         if (of_notes(c[i].name)) continue;  // below
         if (!web) { got[i].error = may.shut; continue; }  // nothing goes out
         if (c[i].name == "web_search") {
@@ -922,7 +932,6 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             Json q = Json::array(); for (auto& x : c[i].queries) if (c[i].of.empty() || x != c[i].goal) q.a.push_back(x); emit(Json::object({{"type", "search"}, {"goal", c[i].goal}, {"queries", q}}));
         } else if (c[i].name == "open_page") {
             // Only what was found or what the user wrote: a page must not be able to make the model send something out in an address.
-            std::string want = c[i].page; while (!want.empty() && (want.front() == '[' || want.front() == ' ')) want.erase(0, 1); while (!want.empty() && (want.back() == ']' || want.back() == ' ')) want.pop_back();
             known([&](const Json& x) { if (want == std::to_string(number_of(x)) || want == x.str("url")) pages[i] = x.str("url"); });
             if (pages[i].empty() && want.size() > 10 && (want.rfind("https://", 0) == 0 || want.rfind("http://", 0) == 0)) { bool named = question.find(want) != std::string::npos; for (const Json& m : msgs.a) named = named || (m.str("role") == "user" && m.str("text").find(want) != std::string::npos); if (named) pages[i] = want; }
             if (pages[i].empty()) { got[i].error = "this page was neither found by a search nor named by the user"; continue; }
@@ -1004,7 +1013,7 @@ Json ChatEngine::answer(Answer& a) {
     if (at < place) before_notes.a.assign(all.a.begin(), all.a.begin() + at);
     Json& msgs = at < place ? before_notes : all;  // what the model has before it
     const Json question = all.a[place], old = a.more ? all.a.back() : Json(); const std::string text = question.str("text"), whole = words(here, question), rules = this->rules(a.owner.secret); std::error_code ec;
-    for (auto& n : names(here.dir + "/files")) if (valid(n) && std::none_of(all.a.begin(), all.a.end(), [&](const Json& m) { const Json* f = m.find("files"); return f && std::any_of(f->a.begin(), f->a.end(), [&](const Json& x) { return x.str("id") == n; }); })) drop_file(file_path(here, n));  // of a question that was replaced, now or before a stop: it cannot come back any more
+    for (auto& n : names(here.dir + "/files", false)) if (valid(n) && std::none_of(all.a.begin(), all.a.end(), [&](const Json& m) { const Json* f = m.find("files"); return f && std::any_of(f->a.begin(), f->a.end(), [&](const Json& x) { return x.str("id") == n; }); })) drop_file(file_path(here, n));  // of a question that was replaced, now or before a stop: it cannot come back any more
     const auto list = [&](const char* k) { const Json* l = old.find(k); return l ? *l : Json::array(); }; Json steps = list("steps"), sources = list("sources"), searches = list("searches"), recalled = list("recalled");
     Json part = old; if (!steps.a.empty()) { part = steps.a.back(); steps.a.pop_back(); }  // what goes on
     bool in_thought = a.more && old.find("in_thought");
@@ -1021,7 +1030,7 @@ Json ChatEngine::answer(Answer& a) {
     }
     int effort = effort_of(opt); if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
-    std::string guard = web_now ? "" : chat.str("notes"); const int wished = wishes(opt, a.owner), may = (goes_on ? able_ : wished) & (guard == "read" ? NOTES : WEB | NOTES);
+    std::string guard = web_now ? "" : chat.str("notes"); const int wished = wishes(opt, a.owner), may = (goes_on ? able_ & wished : wished) & (guard == "read" ? NOTES : WEB | NOTES);
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
@@ -1059,7 +1068,9 @@ Json ChatEngine::answer(Answer& a) {
     msgs.a.push_back(question);
     Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
     bool invents = false; int asked_before = 0; for (size_t i = msgs.a.size(); i-- > 0 && asked_before < 3;) if (msgs.a[i].str("role") == "user") { asked_before++; invents = invents || makes_up(msgs.a[i].str("text")); }  // also in "go on" after a story
-    if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = false;
+    if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = script_of_question(text) == Script::JAPANESE;
+    for (size_t i = msgs.a.size(); sp.home != Script::NONE && i-- > 0 && i + 12 > msgs.a.size();) if (msgs.a[i].str("role") == "user") for (const char* before : {"", " "})  // words that the user writes
+        for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
     bool hurried = old.find("hurried"), ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
@@ -1096,7 +1107,7 @@ Json ChatEngine::answer(Answer& a) {
     });
     cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
     int numbered = 0; if (&msgs != &all) for (const Json& m : all.a) if (const Json* l = m.find("sources")) for (const Json& x : l->a) numbered = std::max(numbered, number_of(x));
-    int rounds = 5, number = results(msgs, at) + begun; bool again = false; ChatFormat::Pieces begin;  // of a call that the model is made to write
+    int rounds = 5, number = results(msgs, at) + begun; bool again = false, listed_there = false; const std::vector<std::string> names = listed(text).names; ChatFormat::Pieces begin;  // of a call that the model is made to write
     // The model writes all of the goal: begun for it with the date, it often went on with what many people ask on a day, not with the question.
     auto first = [&](int n) { return tools ? fmt_.call("web_search", n, "goal", "") : ChatFormat::Pieces{{false, kAsk[in_japanese(text)]}}; };
     // What the notes are searched for is written by the model only if the question itself has no good words for it.
@@ -1220,7 +1231,9 @@ Json ChatEngine::answer(Answer& a) {
         const bool web_too = !std::all_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); }), before = guard == "read";
         went = went || (search && web_too && out && !before);
         if (search && web_too) {  // what it may know from the notes is treated like what the user has written, and like his files
-            read_notes.clear(); private_all = of_files(); auto look = [&](const Json& l) { for (const Json& x : l.a) if (x.find("notes")) { read_notes.push_back(x.str("result")); for (auto& y : personal_in(x.str("result"))) private_all.push_back(y); } };
+            // Line by line, too: one of them alone would be the note as it stands there. So are the rules, which he has typed.
+            read_notes.clear(); const auto keep_in = [&](const std::string& s) { read_notes.push_back(s); std::stringstream lines(s); for (std::string l; std::getline(lines, l);) if (letters(l).size() >= 15 || one_word(l)) read_notes.push_back(l); }; if (!rules.empty()) keep_in(rules);
+            private_all = of_files(); auto look = [&](const Json& l) { for (const Json& x : l.a) if (x.find("notes")) { keep_in(x.str("result")); for (auto& y : personal_in(x.str("result"))) private_all.push_back(y); } };
             for (const Json& m : msgs.a) if (const Json* l = m.find("steps")) look(*l);
             look(steps);
         }
@@ -1231,7 +1244,12 @@ Json ChatEngine::answer(Answer& a) {
         if (begin.empty() && search && ((!round && asked_notes && needs_web) || turned) && sources.a.size() == had && guard != "read" && out) { begin = first(number + 1); rounds++; }  // now as if there were no notes
         if (!out && search && (needs_web || turned) && sources.a.size() == had && guard != "read") found += in_japanese(text) ? "\n\n(ユーザー自身のことの質問かもしれないので、ネットには何も送っていない。ノートに見つからなかったことを答えに書き、ネットで調べるにはこの返事の下の「ネットで調べる」を押すよう伝える)" : "\n\n(Nothing was sent to the web, because the question may be about the user's own things. Say that the notes hold nothing about it, and that the web is searched if the button \"ネットで調べる\" below this answer is pressed.)";
         if (guard == "read" && !before) { chat.set("notes", guard); emit(Json::object({{"type", "guard"}})); if (search) found += "\n\n(From now on the web cannot be searched in this conversation.)"; }
-        if (round == rounds - 1) found += "\n\nThis was the last search. Answer now.";
+        // Once all that the question lists were looked up, one more round for what was not found: every round has to be read.
+        if (names.size() > 1 && !listed_there) {
+            const std::string all = results_of(msgs, steps) + found; listed_there = std::all_of(names.begin(), names.end(), [&](const std::string& x) { return all.find("===== " + x + " =====") != all.npos; });
+            if (listed_there) rounds = std::min(rounds, round + 2);
+        }
+        if (round == rounds - 1) found += "\n\nThis was the last search. Answer now, and say what was not found.";
         if (stop_) { natural = false; break; }  // the model has not read what was found, if anything
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         if (begin.empty() && web_too && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
@@ -1265,18 +1283,18 @@ Json ChatEngine::status(const Secret& secret) const {
 // The encrypted form is made beside the place it goes to, as .new-ID. When it is whole, the plain one becomes .old-ID, and from then on
 // the new one counts. So .new- without .old- was not finished, and with it only the names are left to change. If somebody has begun one
 // of the same name meanwhile, both stay: the plain one goes back to where it was.
-static std::string plain_text(const std::string& p) { std::ifstream f(fs_path(p), std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
+static std::string plain_text(const std::string& p) { File f; f.open(p); std::string s((size_t)f.size(), 0); if (!s.empty()) f.read_at(s.data(), s.size(), 0); return s; }
 void ChatEngine::settle(const std::string& h) const {
     for (auto& n : names(h)) if (n.rfind(".old-", 0) == 0) {
         const std::string id = n.substr(5), old = h + "/" + n, made = h + "/.new-" + id, to = h + "/" + id;
         if (exists(made) && !exists(to)) replace_file(made, to);
-        if (places::missing(fs_path(made)) && exists(to)) discard(old);
+        if (missing(made) && exists(to)) discard(old);
         if (exists(old)) replace_file(old, dir_ + "/" + (exists(dir_ + "/" + id) ? new_id() : id));  // also with what is not ours in it
     }
-    for (auto& n : names(h)) if (n.rfind(".new-", 0) == 0 && places::missing(fs_path(h + "/.old-" + n.substr(5)))) fs::remove_all(fs_path(h + "/" + n));
+    for (auto& n : names(h)) if (n.rfind(".new-", 0) == 0 && missing(h + "/.old-" + n.substr(5))) fs::remove_all(fs_path(h + "/" + n));
 }
 // What the model has seen of a picture. Without it, it looks once more.
-static void seal_seen(const std::string& from, const std::string& to, const Vault& v) { if (exists(seen_file(from))) try { seal_plain(seen_file(from), seen_file(to), v); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
+static void seal_seen(const std::string& from, const std::string& to, const Vault& v) { if (!missing(seen_file(from))) try { seal_plain(seen_file(from), seen_file(to), v); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
 void ChatEngine::adopt(const Owner& who, const std::string& id) {
     const std::string from = dir_ + "/" + id, h = home(who), name = exists(room(who, id).dir) ? new_id() : id, to = h + "/.new-" + name; const Room r = room(who, name);  // he may have one of this name
     std::error_code ec; fs::remove_all(fs_path(to), ec); fs::create_directories(fs_path(to)); std::vector<std::string> states; uint64_t form = 0;
@@ -1294,18 +1312,18 @@ void ChatEngine::adopt(const Owner& who, const std::string& id) {
     else { c.set("id", name); const std::string s = c.dump(); write_sealed(to + "/chat.json", r.vault, s); if (read_sealed(to + "/chat.json", r.vault) != s) throw std::runtime_error(to + "/chat.json: is not what was written"); }
     std::lock_guard<std::mutex> l(queue_); if (exists(r.dir)) throw std::runtime_error(r.dir + ": was begun meanwhile"); replace_file(from, h + "/.old-" + name); settle(h);
 }
-int ChatEngine::plain() const { int n = 0; for (auto& id : names(dir_)) n += valid(id) && exists(dir_ + "/" + id + "/chat.json"); return n; }
+int ChatEngine::plain() const { int n = 0; for (auto& id : names(dir_)) n += valid(id) && !missing(dir_ + "/" + id + "/chat.json"); return n; }
 int ChatEngine::adopt(const Secret& secret) {
     std::lock_guard<std::mutex> l(adopting_); const Owner who(secret); const Room front = lobby(who); fs::create_directories(fs_path(front.dir)); { std::lock_guard<std::mutex> q(queue_); settle(front.dir); } int done = 0;
     const auto attempt = [](auto&& f) { try { f(); return true; } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return false; } };
-    for (auto& id : names(dir_)) if (valid(id) && exists(dir_ + "/" + id + "/chat.json")) done += attempt([&] { adopt(who, id); });
-    if (const std::string old = dir_ + "/.rules"; exists(old)) attempt([&] {
+    for (auto& id : names(dir_)) if (valid(id) && !missing(dir_ + "/" + id + "/chat.json")) done += attempt([&] { adopt(who, id); });
+    if (const std::string old = dir_ + "/.rules"; !missing(old)) attempt([&] {
         const std::string mine = rules(secret), theirs = plain_text(old);
         if (mine.find(theirs) == std::string::npos) { const std::string both = mine.empty() ? theirs : mine + "\n" + theirs; write_file(front, ".rules", both); if (rules(secret) != both) throw std::runtime_error(front.dir + "/.rules: is not what was written"); }
         fs::remove(fs_path(old));
     });
     const std::string dir = dir_ + "/.files"; for (auto& n : names(dir)) if (valid(n)) attempt([&] { fs::create_directories(fs_path(front.dir + "/.files")); seal_plain(dir + "/" + n, file_path(front, n), front.vault); seal_seen(dir + "/" + n, file_path(front, n), front.vault); drop_file(dir + "/" + n); });
-    std::error_code ec; for (auto& n : names(dir)) if (const std::string id = n.substr(0, n.find('.')); valid(id) && !exists(dir + "/" + id) && (n == id + ".tmp" || n == id + ".seen" || n == id + ".seen.tmp")) fs::remove(fs_path(dir + "/" + n), ec);  // left by a stop
+    std::error_code ec; for (auto& n : names(dir)) if (const std::string id = n.substr(0, n.find('.')); valid(id) && missing(dir + "/" + id) && (n == id + ".tmp" || n == id + ".seen" || n == id + ".seen.tmp")) fs::remove(fs_path(dir + "/" + n), ec);  // left by a stop
     fs::remove(fs_path(dir), ec); return done;
 }
 ChatEngine::Copied ChatEngine::copy_plain(const std::string& dir, const Secret& secret, const std::string& to) {
@@ -1315,10 +1333,10 @@ ChatEngine::Copied ChatEngine::copy_plain(const std::string& dir, const Secret& 
     const auto put = [](const std::string& p, const std::string& s) { File f; f.create(p); fs::permissions(fs_path(p), fs::perms::owner_read | fs::perms::owner_write); f.write_at(s.data(), s.size(), 0); f.sync(); };
     const auto read = [](const std::string& p, const Vault& v, std::string& s) { try { s = read_sealed(p, v); return true; } catch (const std::exception&) { return false; } };
     Copied r; std::string s; folder(to); if (exists(h + "/.rules")) { if (read(h + "/.rules", Vault(secret, ""), s)) put(to + "/.rules", s); else r.unread.push_back("いつも守ってほしいこと"); }
-    std::map<std::string, std::string> lie; for (auto& n : names(h)) if (valid(n)) { if (exists(h + "/" + n + "/chat.json")) lie[n] = h + "/" + n; } else if (n.rfind(".old-", 0) == 0 && exists(h + "/.new-" + n.substr(5))) lie.emplace(n.substr(5), h + "/.new-" + n.substr(5));  // see settle()
+    std::map<std::string, std::string> lie; for (auto& n : names(h)) if (valid(n)) { if (!missing(h + "/" + n + "/chat.json")) lie[n] = h + "/" + n; } else if (n.rfind(".old-", 0) == 0 && exists(h + "/.new-" + n.substr(5))) lie.emplace(n.substr(5), h + "/.new-" + n.substr(5));  // see settle()
     for (auto& [id, from] : lie) {
         const Vault v(secret, id); const std::string out = to + "/" + id; std::vector<std::string> unread; bool any = false;
-        for (int i = 0; i < 5 && exists(from + "/chat.json"); i++) {  // more than once, as files come and go while a question is asked
+        for (int i = 0; i < 5 && !missing(from + "/chat.json"); i++) {  // more than once, as files come and go while a question is asked
             if (i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             fs::remove_all(fs_path(out)); unread = {id}; any = false; Json c; std::string text; if (!read(from + "/chat.json", v, text)) continue;
             try { c = Json::parse(text); } catch (const std::exception&) { continue; }
@@ -1329,7 +1347,7 @@ ChatEngine::Copied ChatEngine::copy_plain(const std::string& dir, const Secret& 
             }
             put(out + "/chat.json", text); any = true; if (unread.empty()) break;
         }
-        if (!exists(from + "/chat.json")) { fs::remove_all(fs_path(out)); continue; }  // deleted meanwhile, or never one
+        if (missing(from + "/chat.json")) { fs::remove_all(fs_path(out)); continue; }  // deleted meanwhile, or never one
         r.chats += any; r.unread.insert(r.unread.end(), unread.begin(), unread.end());
     }
     return r;
