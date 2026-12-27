@@ -117,7 +117,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 #panel>div{max-width:736px;margin:0 auto;background:var(--field);border:1px solid var(--soft);border-radius:12px;padding:16px 20px 18px;box-shadow:0 8px 28px #0003;max-height:70dvh;overflow:auto}
 #panel h2{font-size:16px;margin:0}#panel h3{font-size:15px;margin:14px 0 0}#panel .switch{padding:0;white-space:normal}#panel p{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}
 #rules{width:100%;resize:vertical;min-height:84px;max-height:40dvh;margin-top:6px;padding:8px 10px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:8px}#rulesay{margin-left:10px;font-size:13px;font-weight:400;color:var(--soft)}
-#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#placeat{overflow-wrap:anywhere;user-select:text}#panel #keys .row,#panel #place .row,#limits .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button,#place button,#limits button{font-size:14px;white-space:nowrap}#machine .gpu{display:block;overflow-wrap:anywhere}#limitrows label{display:block;font-size:14px;font-weight:600;margin-top:8px}#limitrows output{min-width:8.5em}button:disabled{opacity:.5;cursor:default}
+#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#placeat{overflow-wrap:anywhere;user-select:text}#panel #keys .row,#panel #place .row,#limits .row,#sizes .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button,#place button,#limits button,#sizes button{font-size:14px;white-space:nowrap}#sizetwo{margin:0}#sizetwo dt{font-size:14px;font-weight:600;margin-top:8px}#sizetwo dd{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}#sizes button[hidden]{display:none}#machine .gpu{display:block;overflow-wrap:anywhere}#limitrows label{display:block;font-size:14px;font-weight:600;margin-top:8px}#limitrows output{min-width:8.5em}button:disabled{opacity:.5;cursor:default}
 .fields{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;margin:8px 0 4px;font-size:14px}.fields select,.fields input{width:100%;min-width:0;min-height:38px;padding:4px 10px;background:var(--bg);border:1px solid var(--line);border-radius:7px}
 #panel header{display:flex;justify-content:space-between;align-items:center}
 .slide{display:flex;align-items:center;gap:14px;margin-top:4px}.slide input{flex:1;max-width:320px;min-width:0;height:32px;accent-color:var(--key)}
@@ -187,6 +187,8 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <details id="news"><summary>更新内容</summary></details>
       <div id="limits" hidden><h3>使う量の上限</h3><p id="limitfixed" hidden></p><div id="limitrows"></div>
         <div class="row"><button type="button" id="limitset" disabled>変更する</button><button type="button" id="limitback">おすすめに戻す</button></div><p id="limitsay" role="status" hidden></p></div>
+      <div id="sizes" hidden><h3>モデルの大きさ</h3><dl id="sizetwo"></dl><p id="sizewhy"></p>
+        <div class="row"><button type="button" id="sizego" aria-describedby="sizewhy sizesay"></button><button type="button" id="sizestop">やめる</button><button type="button" id="sizedrop"></button><small id="sizefar" class="num"></small></div><p id="sizesay" role="status" hidden></p></div>
       <div id="place"><h3>ディスクの使用量</h3><p id="placeis"></p><p id="placeat" hidden></p>
         <div class="row"><button type="button" id="placeclear" aria-describedby="placewhy">作り直せるものを消す</button></div><p id="placesay" role="status" hidden></p>
         <p id="placewhy">消すのは、読み直しを省くための記録と、途中でやめたダウンロードだけです。会話、添付ファイル、モデルは残ります。前の会話を続けるときは、読み直すので最初の返事が遅くなります。</p></div>
@@ -277,6 +279,20 @@ function limits(s){moved={};info.limits=s;const g=s.gpu,wait=s.step=="waiting",o
  $("limitrows").replaceChildren(...LIMITS.map(x=>bar(x,s[x[0]],v=>set(x[0],v))),box)}
 async function limit(wish){$("limitset").disabled=$("limitback").disabled=true;const r=await post("/api/limits",wish).catch(()=>null);$("limitback").disabled=false;if(!r?.ok){$("limitset").disabled=!Object.keys(moved).length;return limitsay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。")}
  const s=await r.json();limits(s);if(!s.step)limitsay("変えました。");if(s.step=="waiting"){limiting=true;panel(false);$("set").focus();watch()}}  // the program can be back before the page looks again
+// The two sizes of the standard model: only told and wished for here, the program does the rest. sizes.was: what it said before
+const gigas=n=>(n/1e9).toFixed(1)+"GB",remains=s=>s<5400?span(s):`約${(s/3600).toFixed(1)}時間`,SIZES=[["軽量版","小さく縮めた版です。読む量が少なく、速く動きます。"],["8ビット版","元のモデルにずっと近い版です。縮めたことによる間違いは減りますが、読む量が増えるので、返事は遅くなります。どのくらい遅くなるかは、メモリとSSDによります。"]],
+ swap=wish=>{for(const b of $("sizes").querySelectorAll("button"))b.disabled=true;return post("/api/model",wish).then(async r=>{const x=r.ok?await r.json():null;sizes({other:x||info.other},x?"":await problem(r));watch()},()=>sizes({other:info.other},"つながりません。少し待ってからもう一度お試しください。"))};
+function sizes(s,no=""){const m=info.other=s.other||null,was=sizes.was,step=m?.step;$("sizes").hidden=!m;if(!m)return false;sizes.was=m;
+ const to=SIZES[1-m.now][0],is=SIZES[m.now][0],offered=step=="offered",runs=/^(loading|checking)$/.test(step),here=m.have||0,all=m.sizes[1-m.now],short=offered&&m.missing>0;
+ if(was&&was.now!=m.now)note(is+"で始めました。"+(m.old?`次の返事を書き終えたら、${to}を消します。`:""));else if(was?.old&&!m.old&&was.now==m.now&&offered&&!here)note(`${is}に替わりました。${to}は消しました。`);
+ if(m.why&&!runs&&tab.get("whysize")!=m.why)note(m.why);tab.set("whysize",m.why||"");
+ $("sizetwo").replaceChildren(...SIZES.flatMap(([called,what],i)=>[el("dt","",`${called}(${gigas(m.sizes[i])})`+(i==m.now?" いま使っています":"")),el("dd","",what)]));
+ $("sizewhy").textContent=m.old?`${to}は、${is}が次の返事を書き終えるまで残しています。${is}が動かなければ、自動で${to}に戻ります。`:`${here>=all?"":"ダウンロードの間も、いまのモデルで会話を続けられます。"}替えるときに、一度始め直します。${is}(${gigas(m.sizes[m.now])})は、${to}が最初の返事を書き終えたあとに消します。それまでに${to}が動かなければ、自動で${is}に戻ります。消したあとで${is}に戻すには、もう一度ダウンロードが必要です。会話と添付ファイルは残ります。前の会話を続けるときは、読み直すので最初の返事が遅くなります。`;
+ $("sizego").textContent=to+(m.old?"に戻す":"に替える");$("sizego").hidden=!offered;$("sizego").disabled=short;$("sizestop").hidden=!runs;$("sizestop").disabled=false;$("sizedrop").hidden=!offered||!here||!!m.old;$("sizedrop").disabled=false;$("sizedrop").textContent=here>=all?`${to}を消す`:"届いた分を消す";
+ $("sizefar").textContent=runs?`${Math.floor(100*(m.done||0))}%`+(step=="loading"?`(${gigas(all*(m.done||0))} / ${gigas(all)})`+(m.left?`、残り${remains(m.left)}`:""):""):"";
+ const say=no||[m.why,short?`ディスクの空きが足りません。あと${gigas(m.missing)}空けてください。`:"",{loading:m.why?"":"ダウンロードしています。この画面を閉じても続きます。",checking:"正しく届いたか確かめています。",waiting:`返事を書き終えたら、${to}で始め直します。`,later:"次に開いたときから使います。黒い窓を閉じて、modelkaizoを開き直してください。"}[step],offered&&here&&!m.old?here>=all?m.why?`もう一度替えてみるか、${to}を消してからダウンロードし直せます。`:`${to}は届いています。すぐに替えられます。`:`${gigas(here)}は届いているので、続きから始めます。`:""].filter(Boolean).join(" ");
+ $("sizesay").textContent=say;$("sizesay").hidden=!say;return step=="waiting"||runs&&!$("panel").hidden}
+$("sizego").onclick=()=>swap({load:true});$("sizestop").onclick=()=>swap({load:false});$("sizedrop").onclick=()=>swap({drop:true});
 $("limitset").onclick=()=>limit(moved);$("limitback").onclick=()=>limit(Object.fromEntries([...LIMITS.map(([k])=>k),"gpu"].filter(k=>!info.limits[k].given).map(k=>[k,null])));
 const tolimits=()=>{history.replaceState(null,"",chat?"#"+chat:location.pathname);if(!info.limits)return;panel(true);limited().then(()=>{$("limits").scrollIntoView();$("limitram").focus({preventScroll:true})})};
 const keysay=(...x)=>{$("keysay").hidden=!x.length;$("keysay").replaceChildren(...x)};
@@ -467,11 +483,11 @@ const hint=x=>$("hint").textContent=x||(touch.matches?"":"Enterで送信、Shift
 let writes={answering:"",waiting:[]},timer=0,byHand=false;const ids=k=>new Set((store.get(k)||"").split(" ").filter(Boolean)),awaited=ids("awaited"),ready=ids("ready"),remember=()=>{store.set("awaited",[...awaited].join(" "));store.set("ready",[...ready].join(" "))};
 let round=0;  // only the latest look counts: what an earlier one brings can be from before a change
 async function watch(){clearTimeout(timer);const me=++round,mine=turn,was=busy;let next=4000;
- try{const s=await get("/api/status");if(me!=round)return;const on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(s.shared===false&&!s.own&&here&&!store.get("chosen")&&!byHand&&$("note").hidden){byHand=true;note("この画面には、このブラウザだけの会話が出ています。いつもの会話は、modelkaizoを開き直すと出ます。")}if(!busy||info.lost)machine(s);const soon=[updates(s),eyes(s)].includes(true);writes={answering:s.answering,waiting:s.waiting};next=soon?700:s.preparing||[...on].some(id=>!busy||id!=chat)?3000:20000;
+ try{const s=await get("/api/status");if(me!=round)return;const on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(s.shared===false&&!s.own&&here&&!store.get("chosen")&&!byHand&&$("note").hidden){byHand=true;note("この画面には、このブラウザだけの会話が出ています。いつもの会話は、modelkaizoを開き直すと出ます。")}if(!busy||info.lost)machine(s);const soon=[updates(s),eyes(s),sizes(s)].includes(true);writes={answering:s.answering,waiting:s.waiting};next=soon?700:s.preparing||[...on].some(id=>!busy||id!=chat)?3000:20000;
   for(const id of awaited)if(!on.has(id)){awaited.delete(id);if(id!=chat){ready.add(id);const c=chats.find(c=>c.id==id);if(c)$("say").textContent=`「${c.title}」の返事ができました`}}for(const id of on){awaited.add(id);ready.delete(id)}remember();
   hint(s.preparing?"モデルの準備中です。送ると、そのあとに答えます。":on.size&&!on.has(chat)?"別の会話の返事を作成中です。送ると、そのあとに答えます。":"");if(before!=JSON.stringify(writes))list();
   if(on.has(chat)&&!busy&&!was&&!opening&&mine==turn)openChat(chat)  // asked in another window
- }catch{if(me!=round)return;machine({lost:true});if([updates(),eyes()].includes(true))next=1000}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
+ }catch{if(me!=round)return;machine({lost:true});if([updates(),eyes(),sizes.was?.step=="waiting"].includes(true))next=1000}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
 
 // --- New versions of the program: the server finds and installs them and says with its state how far it is. The page is loaded again when a new
 // one answers. mine: the version this page came from; changing: until then; wished: here;
