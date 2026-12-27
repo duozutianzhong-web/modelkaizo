@@ -462,12 +462,13 @@ function machine(s){Object.assign(info,s);if(s.capacity)capacity=s.capacity;if(s
 const hint=x=>$("hint").textContent=x||(touch.matches?"":"Enterで送信、Shift+Enterで改行。")+"答えには間違いもあります。";
 // Which conversations are being answered. Those that were and are not any more have an answer that waits to be read.
 let writes={answering:"",waiting:[]},timer=0,byHand=false;const ids=k=>new Set((store.get(k)||"").split(" ").filter(Boolean)),awaited=ids("awaited"),ready=ids("ready"),remember=()=>{store.set("awaited",[...awaited].join(" "));store.set("ready",[...ready].join(" "))};
-async function watch(){clearTimeout(timer);const mine=turn,was=busy;let next=4000;
- try{const s=await get("/api/status"),on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(s.shared===false&&!s.own&&here&&!store.get("chosen")&&!byHand&&$("note").hidden){byHand=true;note("この画面には、このブラウザだけの会話が出ています。いつもの会話は、modelkaizoを開き直すと出ます。")}if(!busy||info.lost)machine(s);const soon=[updates(s),eyes(s)].includes(true);writes={answering:s.answering,waiting:s.waiting};next=soon?700:s.preparing||[...on].some(id=>!busy||id!=chat)?3000:20000;
+let round=0;  // only the latest look counts: what an earlier one brings can be from before a change
+async function watch(){clearTimeout(timer);const me=++round,mine=turn,was=busy;let next=4000;
+ try{const s=await get("/api/status");if(me!=round)return;const on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(s.shared===false&&!s.own&&here&&!store.get("chosen")&&!byHand&&$("note").hidden){byHand=true;note("この画面には、このブラウザだけの会話が出ています。いつもの会話は、modelkaizoを開き直すと出ます。")}if(!busy||info.lost)machine(s);const soon=[updates(s),eyes(s)].includes(true);writes={answering:s.answering,waiting:s.waiting};next=soon?700:s.preparing||[...on].some(id=>!busy||id!=chat)?3000:20000;
   for(const id of awaited)if(!on.has(id)){awaited.delete(id);if(id!=chat){ready.add(id);const c=chats.find(c=>c.id==id);if(c)$("say").textContent=`「${c.title}」の返事ができました`}}for(const id of on){awaited.add(id);ready.delete(id)}remember();
   hint(s.preparing?"モデルの準備中です。送ると、そのあとに答えます。":on.size&&!on.has(chat)?"別の会話の返事を作成中です。送ると、そのあとに答えます。":"");if(before!=JSON.stringify(writes))list();
   if(on.has(chat)&&!busy&&!was&&!opening&&mine==turn)openChat(chat)  // asked in another window
- }catch{machine({lost:true});if([updates(),eyes()].includes(true))next=1000}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
+ }catch{if(me!=round)return;machine({lost:true});if([updates(),eyes()].includes(true))next=1000}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
 
 // --- New versions of the program: the server finds and installs them and says with its state how far it is. The page is loaded again when a new
 // one answers. mine: the version this page came from; changing: until then; wished: here;
