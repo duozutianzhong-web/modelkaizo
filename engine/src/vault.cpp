@@ -726,6 +726,18 @@ Json Vault_edit::undo(const std::string& id) {
     drop_folders(t.root, p->folders); settle(*p, true); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec);
     notes_.refresh(); p->c.applied = false; Json j = p->c.json(); j.set("url", p->c.what == "create" ? "" : Notes::link(notes_.settings().str("vault"), p->c.file)); return j;
 }
+std::pair<std::string, std::string> Vault_edit::text(const std::string& note) {
+    const Tree t(notes_); const Seen* f = t.find(note); if (!f) for (auto& x : t.files) if (x.note && lower(stem(x.path)) == lower(note)) { if (f) return {}; f = &x; }
+    if (!f || f->online) return {};
+    return {f->path, t.read(*f)};
+}
+void Vault_edit::rewrite(const std::string& id, const std::string& text) {
+    std::lock_guard<std::mutex> one(one_); if (!is_change(id) || !there(fs_path(at(id)))) say("This change is not known any more."); const auto p = read_record(id); const Tree t(notes_); Step& s = p->steps.at(0);
+    if (t.vault != p->vault || p->steps.size() != 1 || s.there || !s.stays || !is(t.at(s.path), true, "", s.seal)) changed(s.path);
+    if (fetches(text)) say("A note must not load a picture or a page from the web.");
+    Step n = s; n.there = true; n.was = all_of(t.at(s.path)); n.now = text; if (n.was == text) return;
+    go(t.root, n, id, "local"); s.now = text; s.seal.clear(); p->c.after = trimmed(text, "\n"); write_record(*p); settle(*p, false); notes_.refresh();
+}
 void Vault_edit::withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays) {
     for (auto& c : done(kDays)) if (c.chat == chat && !stays(c)) try {
         try { undo(c.id); continue; } catch (const Told&) {}
@@ -811,6 +823,12 @@ Change Vault_edit::create(const std::string& typed, const std::string& text, con
     if (!like.empty()) { const int day = Notes::today(); const Language* in = &own_language(); try { in = daily_of(t, day).in; } catch (const std::exception&) {} c.file = path; return keep(t.vault, c, {from({path, in}, day)}); }
     Step n; n.path = c.file = path; n.there = false; n.made = true; n.now = clean(text); std::erase(n.now, '\r'); if (trimmed(n.now).empty()) say("There is no text to write. Say what is to stand in the note."); return keep(t.vault, c, {n});
 }
+// The links to the day's conversations, which the program puts under a heading of their own at the end of the daily note, stay the end.
+static size_t links_at_end(const std::string& s, const Lines& l) {
+    const size_t h = heading_at(s, l, "会話"); if (h == s.npos || !h || end_of(l, h) != l.all.size()) return s.npos;
+    bool any = false; for (size_t i = h + 1; i < l.all.size(); i++) { const std::string x = trimmed(s.substr(l.all[i].at, l.all[i].next - l.all[i].at)); if (x.empty()) continue; if (!x.starts_with("- [[") || !x.ends_with("]]")) return s.npos; any = true; }
+    return any ? l.all[h].at : s.npos;
+}
 Change Vault_edit::append(const std::string& note, const std::string& heading, const std::string& text) {
     const Tree t(notes_); auto [name, part] = spot_of(t, note); const std::string place = trimmed(clean(heading)); if (place.starts_with("^") || place.starts_with("#^")) { if (part.empty()) part = place.substr(place.find('^')); else if (part != place.substr(place.find('^'))) say("Give one place: behind the note, or as the heading."); } else if (!part.empty() && !place.empty()) say("Give one place: behind the note, or as the heading.");
     const Which w = which(t, name, true); if (of_page(w.path)) { if (!w.seen) return create(w.path, text); Change c; c.what = "append"; Step s; s.path = c.file = w.path; s.was = t.read(*w.seen); const std::string under_it = trimmed(clean(heading.empty() ? part : heading), " #"); s.now = page_with(t, w.path, s.was, (of_canvas(w.path) && !under_it.empty() ? "# " + under_it + "\n" : "") + clean(text)); shown(c, s.was, s.now); return keep(t.vault, c, {s}); }
@@ -818,7 +836,10 @@ Change Vault_edit::append(const std::string& note, const std::string& heading, c
     Step s; s.path = w.path; s.was = t.read(*w.seen); const Lines l = lines_of(s.was);
     if (part.starts_with("^")) { const Block b = with_id(s.was, l, part.substr(1), w.path); s.now = b.kind == 'h' ? under(s.was, l, b.first, as_in(s.was, body)) : behind(s.was, l, b, body); }
     else if (const size_t at = heading_at(s.was, l, part); at != s.was.npos) s.now = under(s.was, l, at, as_in(s.was, body));
-    else if (part.find('#') != part.npos) say("There is no heading " + part + " in " + w.path + ". Give one that is there, or one alone to make it."); else s.now = with(s.was, under_it, body);
+    else if (part.find('#') != part.npos) say("There is no heading " + part + " in " + w.path + ". Give one that is there, or one alone to make it."); else if (const size_t at = under_it.empty() ? links_at_end(s.was, l) : s.was.npos; at != s.was.npos) {
+        size_t e = at; while (e && (s.was[e - 1] == '\n' || s.was[e - 1] == '\r')) e--; while (e < at && s.was[e++] != '\n') {}  // the empty lines before the heading stay there
+        s.now = with(s.was.substr(0, e), "", body) + (e == at ? line_end(s.was) : s.was.substr(e, at - e)) + s.was.substr(at);
+    } else s.now = with(s.was, under_it, body);
     mind_ids(s.was, s.now, true); return keep(t.vault, c, {s});
 }
 Change Vault_edit::replace(const std::string& note, const std::string& old_text, const std::string& new_text) {
@@ -1016,6 +1037,11 @@ Json Vault_edit::used() {
     Json j = Json::object({{"tags", a}, {"properties", b}, {"all", all}}); if (!online.a.empty()) j.set("online", online); return j;
 }
 Strings Vault_edit::templates() { const Tree t(notes_); std::string in; Strings r; for (auto* f : templates_of(t, in)) r.push_back(bare(f->path.substr(in.size() + 1))); return r; }
+bool Vault_edit::keeps_days() {
+    const Tree t(notes_); const Json j = setting(t, "daily-notes.json"); for (const char* x : {"format", "folder", "template"}) if (!trimmed(j.str(x)).empty()) return true;
+    const int now = Notes::today(); for (int day = now - 60; day <= now; day++) if (t.find(daily_of(t, day).path)) return true;
+    return false;
+}
 std::string Vault_edit::daily(int day) { return daily_of(Tree(notes_), day).path; }
 std::string Vault_edit::open_now() { try { return open_in(Tree(notes_)); } catch (const std::exception&) { return ""; } }
 

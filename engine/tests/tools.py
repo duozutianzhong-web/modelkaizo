@@ -97,7 +97,8 @@ def quiet(s, within=60):  # until nothing is being read, written or deleted
     while s.get('/api/status')['busy'] or os.path.exists(os.path.join(d, '.gone')):
         if time.time() - t > within: raise RuntimeError('still busy')
         time.sleep(0.02)
-    time.sleep(0.1)  # what an answer leaves is stored after it
+    time.sleep(0.1); t = time.time()  # what an answer leaves is stored after it, under another name until all of it is written
+    while any(re.search(r'\.(tmp|begun)$', x) for x in tree(d)) and time.time() - t < 30: time.sleep(0.05)
 def put(path, data=b'x', hours=0):
     os.makedirs(os.path.dirname(path), exist_ok=True); open(path, 'wb').write(data if isinstance(data, bytes) else data.encode())
     if hours: os.utime(path, (time.time() - hours * 3600,) * 2)
