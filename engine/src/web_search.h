@@ -19,6 +19,7 @@ public:
     static constexpr const char* kService = "https://mcp.parallel.ai/mcp";
     explicit WebSearch(std::string url = kService, std::string key = "") : url_(std::move(url)), key_(std::move(key)) {}
     bool on() const { return !url_.empty(); }
+    int minutes() const;  // until the service may be asked again, 0: at once
     using Cancel = std::function<bool()>;
     // When the service asks for at most kPatience seconds, `wait` is to let them pass and the same is asked once more, unless it returns false.
     using Wait = std::function<bool(double seconds)>;

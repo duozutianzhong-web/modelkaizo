@@ -55,6 +55,7 @@ double WebSearch::retry_after(const std::string& h, int64_t now) {
     return std::clamp(s, 1.0, 86400.0);
 }
 
+int WebSearch::minutes() const { return (int)std::ceil(std::max(0.0, *closed_ - now_s()) / 60); }
 // Said to the user, who can do something about it.
 static std::string refused(double seconds, bool key) {
     const int m = (int)std::ceil(seconds / 60);
