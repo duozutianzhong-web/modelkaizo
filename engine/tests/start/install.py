@@ -1,12 +1,13 @@
-# What a person does with the archive of a release: install.py FOLDER_OF_THE_ARCHIVES VERSION [TRIAL | NEXT]. Needs numpy, gguf and playwright.
+# What a person does with the archive of a release: install.py FOLDER_OF_THE_ARCHIVES VERSION [TRIAL [TRIAL_BEFORE] | NEXT]. Needs numpy, gguf and playwright.
 # Unpacks it in the downloads, opens start.bat or start.sh, chats in a real browser, closes the window, and does it again: the conversation
 # is still there. Then the same with TRIAL, the program that `modelkaizo_trial` makes, in place of the one in the archive: a click on the page
-# changes it for the next version. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
+# changes the version before the newest of web/changes.json, made from TRIAL_BEFORE if given, for the newest. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
 import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 from playwright.sync_api import sync_playwright
 windows = os.name == 'nt'; check = Checks(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
@@ -104,7 +105,7 @@ def updates(trial):  # what update.py has: programs of any version, and a place 
     given = sys.argv; sys.argv = ['update.py', trial]; exec(compile(all, m.__file__, 'exec'), m.__dict__); sys.argv = given; return m
 
 sums = dict(reversed(l.split(maxsplit=1)) for l in open(os.path.join(archives, 'SHA256SUMS.txt'), encoding='utf-8').read().splitlines()); whole = open(os.path.join(archives, archive), 'rb').read()
-check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(whole).hexdigest(), 'the checksum is right', sums); more = ''.join(sys.argv[3:]); NEXT = more if re.fullmatch(r'[\d.]+', more) else '1.1.0'
+check(sums.get(archive, sums.get('*' + archive)) == hashlib.sha256(whole).hexdigest(), 'the checksum is right', sums); more = ''.join(sys.argv[3:4]); newest = release_notes.read(); NEXT = more if re.fullmatch(r'[\d.]+', more) else newest[0]['version']
 for f in (downloads, profile, vault, lists):
     if os.path.exists(f): sys.exit(f'{f} is there already')
 put(json.dumps({'vaults': {'x': {'path': vault, 'ts': 1}}}), lists, 'obsidian.json'); put('# 鯨\n鯨の好物はイカ。\n', vault, '生き物', '鯨.md'); put('鯨の設定', vault, '.obsidian', 'x.md')
@@ -128,8 +129,8 @@ with sync_playwright() as p:
 
     if not more: sys.exit(check.bad != 0)
     if more == NEXT: old = sys.argv[2]; unpack(whole)
-    else: old = '1.0.0'; u = updates(more); r = u.Releases(); r.has[NEXT] = with_program(u.program(NEXT, **{'from': r.at})); unpack(with_program(u.program(old, **{'from': r.at})))
-    with Visit(p.chromium, old) as v: v.ask('最初の質問'); v.update(NEXT); v.there('最初の質問'); v.ask('次の質問')
+    else: old = newest[1]['version']; u = updates(more); was = updates(sys.argv[-1]); r = u.Releases(); r.has[NEXT] = with_program(u.program(NEXT, **{'from': r.at})); unpack(with_program(was.program(old, **{'from': r.at})))
+    with Visit(p.chromium, old) as v: v.ask('最初の質問'); v.update(NEXT); told = v.p.inner_text('#update'); check(NEXT != newest[0]['version'] or all(c in told for c in newest[0]['changes']), 'and tells what is new', told); v.there('最初の質問'); v.ask('次の質問')
     with Visit(p.chromium, NEXT) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
     # `ready`, where the program says its port, stays when its window is closed; the next start takes it away
     left = set(os.listdir(os.path.join(home, 'updates'))); check(left - {'ready'} == {'previous-' + NAME, 'settings'} and (not windows or marked(NAME)), 'only the version before is left, and the new one has the mark of the old one', left); nothing_outside(before)
