@@ -183,7 +183,6 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
         const std::string t = x.str("title"); if (!t.empty() && x.str("file") != edit_.open_now() && std::any_of(std::begin(kNamed), std::end(kNamed), [&](auto& k) { return words_.find(k.first + t + k.second) != words_.npos; })) return {"Nothing was changed: the user does not speak of the note that is open, but of " + x.str("file") + ". Call change_note again with note: " + x.str("file")};
     }
     if (note.empty() && action != "undo") return {"Error: say which note is meant."};
-    if (const Vault_kind k = vault_kind(note); k == Vault_kind::CANVAS || k == Vault_kind::BASE) return {"Nothing was changed: canvases and bases can only be read here. Tell the user to change it in Obsidian."};
     const auto wanted = [&](const std::string& file) {
         const bool offered = std::any_of(offered_.a.begin(), offered_.a.end(), [&](const Json& x) { return x.str("action") == action && x.str("file") == file; });
         const std::string w = wish(words_, action, (note == "open" ? "いま開いているノート「" : note == "today" ? "今日のノート「" : "ノート「") + title(file) + "」", offered);

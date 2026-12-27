@@ -39,7 +39,7 @@ const guest = person(), reached = async r => !(r.status == 404 && await r.text()
 }
 ok(["/monitor", "/changes.json", "/tunnel.js", "/documents.js", "/api/sealed", "/api/early", "/api/place", "/api/files/1-1", "/api/chats/1-1/live"].every(x => asked.has(x)) && !lost.length && !await reached(await guest.go("/api/nothing")), "all that the pages ask for gets through", [...asked].join() + " but not " + lost.join());
 
-ok((await guest.go("/api/notes")).status == 403 && (await guest.post("/api/notes", { path: "/tmp" })).status == 403 && (await guest.post("/api/notes/save", { title: "x", text: "y" })).status == 403 && (await guest.go("/api/notes/changes")).status == 403 && (await guest.post("/api/notes/undo", { ids: ["x"] })).status == 403, "but nobody comes to the vault");
+ok((await guest.go("/api/notes")).status == 403 && (await guest.post("/api/notes", { path: "/tmp" })).status == 403 && (await guest.post("/api/notes/save", { title: "x", text: "y" })).status == 403 && (await guest.go("/api/notes/changes")).status == 403 && (await guest.post("/api/notes/undo", { ids: ["x"] })).status == 403 && (await guest.go("/api/notes/file/1")).status == 403 && (await guest.post("/api/notes/file/1", { text: "x" })).status == 403, "but nobody comes to the vault");
 
 // What a dishonest relay can do
 const [u, o] = last, again = await plain(c.site + u, { ...o, headers: { ...o.headers, cookie, origin: c.site } }); ok(again.status == 400, "what comes a second time is refused", again.status);

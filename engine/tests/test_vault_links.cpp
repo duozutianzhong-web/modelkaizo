@@ -65,6 +65,12 @@ void in_chat(const fs::path& d) {
     for (const char* q : {"旅行のノートへのバックリンクは？", "孤立したノートを教えて", "このノートにリンクしているノートは？", "Which notes are orphans?"}) check(VaultTools::orders(q), std::string("asks for a list: ") + q);
 }
 
+void attached() {
+    const std::vector<std::string> all{"a/x.png", "b/x.png", "見積書.pdf", "c d.pdf"}; const auto of = [&](const char* s, const char* path = "b/n.md") { std::string r; for (auto& x : files_in(s, path, all)) r += x.path + (x.page ? "#" + std::to_string(x.page) : "") + ";"; return r; };
+    check(of("[z](c%20d.pdf#page=12) ![[x.png|300]] [[見積書.pdf]] ![[見積書.pdf#page=3]] ![[x.png]]") == "b/x.png;見積書.pdf#3;c d.pdf#12;見積書.pdf;", "files that a note shows come first, then those it links to, each once", of("[z](c%20d.pdf#page=12) ![[x.png|300]] [[見積書.pdf]] ![[見積書.pdf#page=3]] ![[x.png]]"));
+    check(of("![](https://x.example/x.png) `![[x.png]]` ![[../../x.png]] ![[/etc/x.png]] ![[]] ![[none.png]]").empty(), "nothing from the web, out of code or from outside", of("![](https://x.example/x.png) `![[x.png]]` ![[../../x.png]] ![[/etc/x.png]] ![[]] ![[none.png]]"));
+}
+
 void many(const fs::path& d) {
     const int n = std::getenv("MANY") ? std::atoi(std::getenv("MANY")) : 2000; const fs::path vault = d / "many"; for (int i = 0; i < n; i++) { std::string s = "---\ntags: [t" + std::to_string(i % 50) + "]\n---\n"; for (int k = 0; k < 40; k++) s += "予算の会議は計画どおりに進み、報告は月曜の project にする。番号" + std::to_string(i * 40 + k) + "。\n"; if (i % 10) for (int k = 1; k < 6; k++) s += "[[記録" + std::to_string((i * k + 1) % n) + "]] "; put(vault / std::to_string(i % 97) / fs_path("記録" + std::to_string(i) + ".md"), s); }
     Secret me; random_bytes(me.b, 32); Notes one(utf8(d / "home2"), me); one.choose(utf8(vault), ""); Notes::Found f; for (int i = 0; i < 6000 && (f = one.open("記録1", "x")).read < n; i++) std::this_thread::sleep_for(std::chrono::milliseconds(20)); one.fit("x"); one.search("x", {});
@@ -79,5 +85,5 @@ void many(const fs::path& d) {
 
 int main() {
     const fs::path d = fs::temp_directory_path() / ("mk_vault_links_" + std::to_string((long long)(now_s() * 1e6))); fs::create_directories(d);
-    embeds(); links(); queries(); in_chat(d); many(d); std::error_code ec; fs::remove_all(d, ec); std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;
+    embeds(); links(); attached(); queries(); in_chat(d); many(d); std::error_code ec; fs::remove_all(d, ec); std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;
 }
