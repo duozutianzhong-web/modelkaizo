@@ -41,7 +41,4 @@ size_t page_fetches(const std::string& path, const std::string& page);
 // whose name `there`, the note it is added to, has already gets another, words with brackets in a mermaid drawing get quotes, a code block that is open is closed.
 std::string mended(const std::string& text, const std::string& there = "");
 
-// The links [[...]] of a text outside of code, as they stand between the brackets, each once.
-std::vector<std::string> links_in(const std::string& text);
-
 }  // namespace mk

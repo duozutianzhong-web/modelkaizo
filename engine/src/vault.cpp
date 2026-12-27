@@ -777,26 +777,6 @@ static std::string page_with(const Tree& t, const std::string& path, const std::
 }
 static void shown(Change& c, const std::string& was, const std::string& now) { const bool canvas = of_canvas(c.file); const Different d = different(canvas && !was.empty() ? canvas_lines(was) : was, canvas ? canvas_lines(now) : now); c.before = together(d.was); c.after = together(d.now); }
 
-// The notes of a folder or with a tag, as links under the folders below it. A note that is there gets those that it has no link to yet.
-Change Vault_edit::overview(const std::string& note, const std::string& of) {
-    const std::string place = trimmed(clean(of)); const bool tag = place.starts_with("#"); const std::string in = tag ? "" : trimmed(place, " /"); const Json l = list(in, tag ? place : "", "", "", false, 2000); const Tree t(notes_); std::string own; templates_of(t, own);
-    const std::string title = trimmed(clean(note)).empty() ? (tag ? trimmed(place, "# ") : in.empty() ? std::string("Vault") : file_of(in)) + " MOC" : note; const Which w = [&] { try { return which(t, title, true); } catch (const Told&) { return Which{}; } }(); const std::string was = w.seen ? t.read(*w.seen) : "";
-    std::set<std::string> has; for (const std::string& x : links_in(was)) { std::string s = trimmed(x.substr(0, x.find_first_of("|#"))); has.insert(alike(bare(s))); } std::map<std::string, Strings> by; std::map<std::string, int> same; for (auto& f : t.files) if (f.note) same[folded(composed(stem(f.path)))]++;
-    if (const Json* a = l.find("notes")) for (const Json& x : a->a) {
-        const std::string f = x.str("file"), name = stem(f); if ((w.seen && f == w.path) || (!own.empty() && f.starts_with(own + "/")) || has.count(alike(bare(f))) || (has.count(alike(name)) && same[folded(composed(name))] == 1)) continue;
-        std::string rest = folder(f); if (!in.empty()) rest = rest.size() > in.size() ? rest.substr(in.size() + 1) : ""; by[rest.substr(0, rest.find('/'))].push_back("- [[" + (same[folded(composed(name))] == 1 ? name : bare(f) + "|" + name) + "]]");
-    }
-    if (by.empty()) say(w.seen ? "The overview has all of these notes already." : "There is no such note. Give a folder of the vault, a tag with #, or nothing for all notes.");
-    Step s; std::string all = was; const auto on_top = [&](const std::string& body) {  // those of the folder itself, above the first heading
-        const Lines l2 = lines_of(all); size_t h = 0; while (h < l2.all.size() && l2.all[h].level < 2) h++; if (h == l2.all.size() || !h) return h ? with(all, "", body) : body + "\n\n" + all;
-        size_t last = h; while (last && trimmed(text_of(all, l2.all[last - 1])).empty()) last--; if (!last) return body + "\n\n" + all; const size_t at = l2.all[last - 1].next; return all.substr(0, at) + as_in(all, body + "\n") + all.substr(at); };
-    for (auto& [k, x] : by) { std::string body; auto sorted = x; std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { const auto title = [](const std::string& s) { const size_t p = s.find('|'); return s.substr(p == s.npos ? 4 : p + 1); }; return std::pair{title(a), a} < std::pair{title(b), b}; }); for (auto& y : sorted) body += (body.empty() ? "" : "\n") + y; all = all.empty() ? (k.empty() ? "" : "## " + k + "\n") + body + "\n" : k.empty() ? on_top(body) : with(all, k, body); }
-    if (!w.seen) { Change c = create(title, all); c.what = "create"; return c; } Change c; c.what = "append"; s.path = c.file = w.path; s.was = was; s.now = all; return keep(t.vault, c, {s});
-}
-std::pair<std::string, Change> Vault_edit::link_by_words(const std::string& note, const std::string& words) {
-    const Tree t(notes_); const Which w = which(t, note); if (of_page(w.path)) say("A link cannot lead to a line of " + w.path + "."); const std::string s = t.read(*w.seen), want = lower(loosened(trimmed(clean(words)))); if (want.size() < 3) say("Give more words of the line."); const Lines l = lines_of(s); std::vector<int> fit; for (size_t i = 0; i < l.all.size(); i++) if (!l.all[i].head && lower(loosened(text_of(s, l.all[i]))).find(want) != std::string::npos) fit.push_back(int(i) + 1);
-    if (fit.size() != 1) say((fit.empty() ? "No line of " : std::to_string(fit.size()) + " lines of ") + w.path + " have the words \"" + cut(trimmed(words), 100) + "\". Copy the words of the one line, or link to the note alone."); return link_to(w.path, fit[0]);
-}
 
 Change Vault_edit::create(const std::string& typed, const std::string& text, const std::string& like) {
     const Tree t(notes_); std::string s = trimmed(clean(typed)); std::replace(s.begin(), s.end(), '\\', '/'); if (s.starts_with("[[") && s.ends_with("]]")) s = s.substr(2, s.size() - 4); if (trimmed(s, " /").empty()) say("Give the new note a title."); Change c; c.what = "create"; const std::string l = lower(s);
@@ -925,9 +905,6 @@ Change Vault_edit::move(const std::string& note, const std::string& typed) {
     }
     return keep(t.vault, c, l);
 }
-std::string Vault_edit::path_of(const std::string& name) {
-    const std::string s = trimmed(clean(name), " /"); { const Tree t(notes_); for (const std::string& x : {s, s + ".md"}) if (const Seen* f = t.find(x, false); f && (f->note || of_page(f->path))) return f->path; try { if (const Seen* f = page_in(t, s); f && of_page(s)) return f->path; } catch (const Told&) { return ""; } } return subject(s);
-}
 std::string Vault_edit::subject(const std::string& name) {
     const Tree t(notes_); const std::string f = folded(composed(trimmed(clean(name)))); Strings l; if (f.empty()) return "";
     for (auto& x : t.files) if (x.note && folded(composed(stem(x.path))) == f) l.push_back(x.path);
@@ -958,7 +935,7 @@ std::pair<std::string, Change> Vault_edit::link_to(const std::string& note, int 
 }
 
 // --- Looking
-Json Vault_edit::list(const std::string& in_folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, size_t most) {
+Json Vault_edit::list(const std::string& in_folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks) {
     const Tree t(notes_); const int now = Notes::today(); const std::string in = alike(trimmed(clean(in_folder), " /")), want = alike(trimmed(clean(tag), " #")); int a = 0, b = 1 << 30;
     if (!in.empty() && std::none_of(t.folders.begin(), t.folders.end(), [&](auto& f) { return alike(f) == in; })) { const Strings alike_ones = nearest(Strings(t.folders.begin(), t.folders.end()), in_folder, 5, 0); say("There is no folder " + trimmed(in_folder) + " in the vault." + (alike_ones.empty() ? " It has no folders." : " There are: " + listed(alike_ones) + ".")); }
     for (const std::string* x : {&from, &to}) if (!trimmed(*x).empty()) { const auto d = Notes::days(*x, now); if (d.empty()) say("The day \"" + *x + "\" is not understood. Write it like 2026-12-27."); (x == &from ? a : b) = x == &from ? d[0].first : d[0].second; }
@@ -980,7 +957,7 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
         else { if (!want.empty()) for (auto& x : lines.all) if (!x.code && !x.head) tags_in(text_of(s, x), tags); if (!fits(tags)) continue; all++; } l.push_back({&f, day});
     }
     std::stable_sort(l.begin(), l.end(), [](auto& x, auto& y) { return x.day != y.day ? x.day > y.day : x.f->changed > y.f->changed; }); Json r = Json::array();
-    for (auto& n : l) { if (!open_tasks) { if (r.a.size() < most) r.a.push_back(Json::object({{"file", n.f->path}, {"title", stem(n.f->path)}, {"day", in_format("YYYY-MM-DD", n.day, kLanguages[0])}})); } else for (auto& [line, text] : tasks[n.f->path]) if (r.a.size() < most) r.a.push_back(Json::object({{"file", n.f->path}, {"line", (int64_t)line}, {"text", text}})); }
+    for (auto& n : l) { if (!open_tasks) { if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"title", stem(n.f->path)}, {"day", in_format("YYYY-MM-DD", n.day, kLanguages[0])}})); } else for (auto& [line, text] : tasks[n.f->path]) if (r.a.size() < 200) r.a.push_back(Json::object({{"file", n.f->path}, {"line", (int64_t)line}, {"text", text}})); }
     Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); return j;
 }
 Json Vault_edit::used() {

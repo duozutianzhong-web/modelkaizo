@@ -323,10 +323,6 @@ size_t page_fetches(const std::string& path, const std::string& page) {
 }
 
 // --- Markdown
-std::vector<std::string> links_in(const std::string& text) {
-    Strings r; bool code = false; for (const std::string& l : lines(text)) { if (trimmed(l).starts_with("```")) { code = !code; continue; } if (code) continue; bool tick = false; for (size_t i = 0; i < l.size(); i++) { if (l[i] == '`') tick = !tick; if (tick || l.compare(i, 2, "[[") != 0) continue; const size_t e = l.find("]]", i); if (e == l.npos) break; const std::string x = l.substr(i + 2, e - i - 2); if (!x.empty() && x.find('[') == x.npos && std::find(r.begin(), r.end(), x) == r.end()) r.push_back(x); i = e + 1; } }
-    return r;
-}
 namespace {
 std::string outside_ticks(const std::string& s, const std::function<std::string(const std::string&)>& f) {  // for each part that is not `code`
     std::string r; for (size_t i = 0; i < s.size();) { const size_t a = std::min(s.find('`', i), s.size()); r += f(s.substr(i, a - i)); if (a == s.size()) break; size_t n = 0; while (a + n < s.size() && s[a + n] == '`') n++; const size_t e = s.find(std::string(n, '`'), a + n); if (e == s.npos) { r += s.substr(a); break; } r += s.substr(a, e + n - a); i = e + n; } return r;

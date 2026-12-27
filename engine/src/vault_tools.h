@@ -35,7 +35,6 @@ public:
 
     // For the page. shown: a conversation with the state its changes have now, and as {kept} those that belong to it but to none of its answers.
     void show(Json& chat);
-    Json addresses(const std::string& answer);  // of the notes that stand in it as [[note]], for the page: [{name, note, url}]; name: what stands between the brackets
     Json all(int days);                          // the newest first
     Vault_edit& edit() { return edit_; }        // for keep()
     Json undo(const std::vector<std::string>& ids);  // one after the other: [{id, state, error}]

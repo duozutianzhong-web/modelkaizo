@@ -50,9 +50,6 @@ public:
     Change move(const std::string& note, const std::string& to);  // a new title; a path; a folder, with / at its end or if there is one of that name. Links in all notes follow
     Change trash(const std::string& note);
     // A `note` that ends in .canvas or .base is one of those: create and append take the lines of vault_pages.h, replace the words of a card or of the YAML, trash works as for a note.
-    Change overview(const std::string& note, const std::string& of);  // a note with links to all notes of a folder, with a #tag, or of the vault (""); one that is there gets the links it lacks. note "": a title is found
-    std::pair<std::string, Change> link_by_words(const std::string& note, const std::string& words);  // link_to() for the one line that has these words
-    std::string path_of(const std::string& name);   // of a note, a canvas or a base by its path or its whole title; "" if there is none, or several
     std::string subject(const std::string& name);    // the path of the one note with this title, or else with this other name; "" if there is none, or several
     std::string link_to(const std::string& path);    // the shortest link that leads only there: [[title]], or [[folder/title]]. The note need not be there yet
     // For append and replace `note` can also be a link to a place in it: note#Heading, note#Heading#One below it, or note#^id. append puts the text
@@ -76,7 +73,7 @@ public:
     // What there is. from, to: days in words, like 2026-12-01, 今週, today; a note's day is the one in its name, else in its front matter, else the last change.
     // {notes: [{file, title, day}], all} or, with open_tasks, {tasks: [{file, line, text}], all}, the newest notes first, at most 200; all: how many there are.
     // online: notes that could not be looked at.
-    Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, size_t most = 200);
+    Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks);
     // The tags and properties of the vault, in how many notes each stands, the most used first: {tags: [{name, notes}], properties: [{name, notes, type}], all, online}.
     // A nested tag counts for those above it, too: with 仕事/A there is 仕事. type: only if Obsidian has one for it. all: how many notes were looked at
     Json used();

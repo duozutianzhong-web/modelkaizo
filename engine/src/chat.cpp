@@ -1322,7 +1322,6 @@ Json ChatEngine::answer(Answer& a) {
         if (!searches.a.empty()) r.set("searches", searches);
         if (!trouble.empty()) r.set("trouble", trouble);
         if (Json c = changes(); !c.a.empty()) r.set("changes", c);
-        if (!broken && may & NOTES && said.find("[[") != said.npos) if (Json l = vault->addresses(said); !l.a.empty()) r.set("links", l);
         return r;
     };
     auto put = [&](const Json& r) {  // on disk, with what there is of the reply
@@ -1521,7 +1520,7 @@ Json ChatEngine::answer(Answer& a) {
     if (natural && steps.a.size() > 1 && steps.a.back().str("text").empty()) {  // it has only searched, or asked for one more search than there may be
         const std::string s = std::string(said.empty() ? "" : "\n\n") + (!changes().a.empty() ? in_japanese(text) ? "ノートへの操作はここまでです。" : "This is all that was done with the notes." : in_japanese(text) ? "検索はしましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The web was searched, but no answer was written. Please ask again in other words."); said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
     }
-    const auto done = [&] { const Json* links = msgs.a.empty() ? nullptr : msgs.a.back().find("links"); return Json::object({{"type", "done"}, {"links", links ? *links : Json::array()}, {"stopped", !natural}, {"more", more}, {"hurried", hurried}, {"repeats", repeats}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
+    const auto done = [&] { return Json::object({{"type", "done"}, {"stopped", !natural}, {"more", more}, {"hurried", hurried}, {"repeats", repeats}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
     if (repeats) { if (!put(reply(false))) return {}; const Json r = done(); close(); return r; }  // what the model has read holds what was cut away: the next question reads the conversation as it is
     msgs.a.push_back(reply(false)); covered_ = msgs.a.size(); Turn turn; turn.from = before_; turn.notes = {(int)covered_, mark(msgs.a.back()), effort_ | told_ << 4 | able_ << 28, rules_, rules_at_, (int)pending_.size()}; for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) turn.notes.push_back(x);
     const int64_t len = st_->len(); if (before_ < len) turn.tokens.assign(st_->tokens.begin() + before_, st_->tokens.end());
