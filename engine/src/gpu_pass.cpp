@@ -50,6 +50,8 @@ uint64_t GpuPass::bytes(const Config& c, const WeightStore& ws, const Size& s) {
     const auto g = Gpu::plan(); GpuPass(*g, c, ws, s, none); return g->used();
 }
 
+uint64_t GpuPass::for_blocks(const Config& c, const Size& s) { return GpuAttention::work(blocks(c, s)); }
+
 void GpuPass::open(const Qwen4State& s) {
     if (!s.fresh.empty() || !s.pictures.empty()) throw GpuError("a conversation that the card cannot take over as it is");
     const int64_t P = s.len(), M = s.mem_len; const int tail = int(M & 3); std::vector<float> none;

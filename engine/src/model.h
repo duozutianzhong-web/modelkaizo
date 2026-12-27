@@ -84,6 +84,7 @@ public:
     virtual void save(State& s, const std::string& file, const Vault& v) = 0;
     virtual void load(State& s, const std::string& file, const Vault& v) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
+    virtual uint64_t card_work() const { return 0; }  // how much more than kCardWork the room for vectors on the graphics card takes
     virtual int card_layers() const { return 0; }  // layers that run on the graphics card as a whole
     virtual int sees() const { return 0; }  // length of the vectors it can read in place of the tokens of a picture; 0: none
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).

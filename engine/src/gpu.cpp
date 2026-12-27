@@ -124,7 +124,7 @@ Gpu::~Gpu() {
 std::unique_ptr<Gpu> Gpu::plan() { std::unique_ptr<Gpu> g(new Gpu); g->plan_ = true; g->limit_ = uint64_t(1) << 62; g->range_ = uint64_t(1) << 32; return g; }
 Gpu::Room Gpu::take(uint64_t bytes, Flags usage, Flags must, Flags should) {
     const bool own = must & kOnCard; bytes = align_up(bytes, 4096); if (own && used_ + bytes > limit_) throw GpuError("its memory is full");
-    Room r; r.bytes = bytes | !own; if (own) used_ += bytes;  // odd: not the card's, see drop()
+    Room r; r.bytes = bytes | !own; (own ? used_ : ram_) += bytes;  // odd: not the card's, see drop()
     if (plan_) return r;
     BufferCreate c{.size = bytes, .usage = usage}; if (const int32_t e = f_.CreateBuffer(device_, &c, nullptr, &r.buffer); e != SUCCESS) { r.buffer = 0; drop(r); check(e, "buffer"); }
     Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n);
@@ -138,7 +138,7 @@ Gpu::Room Gpu::take(uint64_t bytes, Flags usage, Flags must, Flags should) {
 void Gpu::drop(Room& r) {
     if (r.buffer) f_.DestroyBuffer(device_, r.buffer, nullptr);
     if (r.memory) f_.FreeMemory(device_, r.memory, nullptr);
-    if (r.bytes && !(r.bytes & 1)) used_ -= r.bytes;
+    (r.bytes & 1 ? ram_ : used_) -= r.bytes & ~uint64_t(1);
     r = {};
 }
 void Gpu::work(size_t bytes) {

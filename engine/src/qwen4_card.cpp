@@ -52,6 +52,7 @@ private:
 
 struct Qwen4::OnCard : GpuExperts {
     std::unique_ptr<GpuExperts> experts; GpuPass pass; Qwen4State* at = nullptr; std::weak_ptr<char> alive;
+    static GpuPass::Size size(const Qwen4& m) { return {kUndo, GpuMoe::words(m.c, (int)m.ws->dir.experts.size()), int((m.opt.context + 3) / 4), m.c.ix_budget / 4 * kUndo + 12}; }
     OnCard(Qwen4& m, const GpuPass::Size& s) : pass(*m.card, m.c, *m.ws, s, *this) {
         try { auto e = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, m.card->left() - std::min(m.card->left(), m.opt.card_besides), &m.pool); for (int p : e->store.pools()) m.card_experts += p; experts = std::move(e); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
     }
@@ -64,9 +65,10 @@ struct Qwen4::OnCard : GpuExperts {
 };
 void Qwen4::Drop::operator()(OnCard* p) const { delete p; }
 
+uint64_t Qwen4::card_work() const { return GpuPass::for_blocks(c, OnCard::size(*this)); }
 void Qwen4::settle_on_card() {
     if (!card || ws->streamed()) return;
-    const int top = c.ix_budget / 4; try { card_pass_.reset(new OnCard(*this, {kUndo, GpuMoe::words(c, (int)ws->dir.experts.size()), int((opt.context + 3) / 4), top * kUndo + 12})); } catch (const GpuError&) {}  // then only its matrices are there
+    try { card_pass_.reset(new OnCard(*this, OnCard::size(*this))); } catch (const GpuError&) {}  // then only its matrices are there
 }
 bool Qwen4::holds(const State& s) const { return card_pass_ && card_pass_->owner() == &s; }
 void Qwen4::leave(State& s) { if (holds(s)) { card_pass_->pass.close(static_cast<Qwen4State&>(s)); card_pass_->forget(); } }

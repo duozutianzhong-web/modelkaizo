@@ -52,6 +52,7 @@ public:
     void load(State& s, const std::string& file, const Vault& v) override;
     bool can_guess() const override { return ahead_; }
     int sees() const override { return c.dim; }
+    uint64_t card_work() const override;
     int card_layers() const override { return card_pass_ ? c.layers : 0; }
     bool guess(State& s, int i, int token, Guess& g) override;
     void stretch(State& s, int64_t len, uint64_t seed) override { if (!s.fresh.empty()) accept(s, (int)s.fresh.size()); leave(s); BlockModel::stretch(s, len, seed); }
