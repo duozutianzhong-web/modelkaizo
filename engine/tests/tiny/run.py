@@ -19,6 +19,13 @@ def tokens(arch, pack, want, isa, threads):
     return line(arch, isa, code == 0 and (written(text) or [])[:len(want)] == want, f'exit {code}, {want} expected\n{text}')
 def selftest(arch, pack, folder):
     os.mkdir(folder); code, text = run(program, 'selftest', pack, '--ids', ids, '--dir', folder, '--ram', 1, '--threads', 2, '--people', int(arch in with_chats)); return line(arch, 'selftest', code == 0, f'exit {code}\n{text}')
+def long_ones(d):  # 420 tokens: long enough that the memory of the index is lent, and that linear layers keep updates apart. These found numbers that differed
+    pack = make(program, d, 'mixed', 'qwen4exp', 'mixed')
+    for seed in 11, 12, 15:
+        r = random.Random(seed); f, folder = os.path.join(d, f'ids-{seed}'), os.path.join(d, f'long-{seed}'); open(f, 'w').write(' '.join(str(r.randint(5, 249)) for _ in range(420))); os.mkdir(folder)
+        code, text = run(program, 'selftest', pack, '--ids', f, '--dir', folder, '--ram', 1, '--threads', 2)
+        if code: return line('qwen4exp', 'long', False, f'seed {seed}, exit {code}\n{text}')
+    return line('qwen4exp', 'long', True)
 def damaged(arch, pack, folder):  # a few wrong numbers in a model file must give a message and no crash
     os.mkdir(folder); r = random.Random(1); at, size = struct.unpack('<QQ', open(pack, 'rb').read(24)[8:]); x, wrong = os.path.join(folder, 'x'), ''
     for file, first, last, command in ((pack, at, at + size, ('eval', x, '--ids', ids, '--gen', 1, '--ram', 1, '--ctx', 1024, '--threads', 1)), (pack[:-4] + '.gguf', 0, 8000, ('pack', x + '.mkp', x))):
@@ -117,6 +124,7 @@ with tempfile.TemporaryDirectory(prefix='mk 会話 ', ignore_cleanup_errors=True
         if type(pack) is not str: work.append((arch, 'packing', lambda p=pack: p)); continue
         work += [(arch, isa, lambda a=arch, p=pack, w=want, i=isa, t=t: tokens(a, p, w, i, t)) for t, isa in enumerate(isas, 1)] + [(arch, 'selftest', lambda a=arch, p=pack: selftest(a, p, os.path.join(d, 'self-' + a))), (arch, 'damaged', lambda a=arch, p=pack: damaged(a, p, os.path.join(d, 'damaged-' + a)))]
         if arch in with_chats: work.append((arch, 'chat', lambda a=arch, p=pack: chat(a, p, os.path.join(d, 'chats-' + a))))
+        if arch == 'qwen4exp': work.append((arch, 'long', lambda: long_ones(d)))
         if arch == 'glm5-next': work += [(arch, 'parts', lambda a=arch, p=pack: in_parts(a, p, d)), (arch, 'little', lambda a=arch, p=pack, w=want: little(a, p, w))]
         if arch == 'llama' and os.name != 'nt': work.append((arch, 'search', lambda a=arch, p=pack: search(a, p, os.path.join(d, 'search'))))  # Windows takes curl from its own folder only
     for r in at_once([lambda w=w: attempt(*w) for w in work]):
