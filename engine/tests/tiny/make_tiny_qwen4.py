@@ -1,13 +1,13 @@
 # Random tiny Qwen4; called by make_tiny.py: make_tiny_qwen4.py OUT.gguf [KIND]
 # KIND: float = all weights as float32; mixed = in the formats of the real model; many = mixed, with as
-# many experts for a token as the real one, so that they can lie on a graphics card; {...} = a model that writes what it is told: JSON that
+# many experts for a token as the real one, so that they can lie on a graphics card; eight = many, with matrices and experts in 8 bits; {...} = a model that writes what it is told: JSON that
 # maps what the text ends with, the last thing written, a control token or a letter, to what is written next; of a list one by chance. Everything between
 # embedding and output is then without effect, but is computed all the same.
 import json, os, sys, numpy as np
 import gguf
 from gguf import GGMLQuantizationType as Q
 from blocks import blocks
-out=sys.argv[1]; kind=sys.argv[2] if len(sys.argv)>2 else 'float'; many=kind=='many'; mixed=many or kind=='mixed'; script={a:b if type(b) is list else [b] for a,b in json.loads(kind).items()} if kind[0]=='{' else {}; A='qwen4exp'; rng=np.random.default_rng(11)
+out=sys.argv[1]; kind=sys.argv[2] if len(sys.argv)>2 else 'float'; eight=kind=='eight'; many=eight or kind=='many'; mixed=many or kind=='mixed'; script={a:b if type(b) is list else [b] for a,b in json.loads(kind).items()} if kind[0]=='{' else {}; A='qwen4exp'; rng=np.random.default_rng(11)
 D=FF=256 if mixed else 64; VH=8 if mixed else 4
 S,LOW,H,G,HD,KH,LD,XH,NE,NU=4,32,16,2,256,2,128,4,*((24,8) if many else (12,3)); W=S*D; layers=[1,1,0,1,0]; NL=len(layers); primes=[211,223,227,229]; NG=32
 w=gguf.GGUFWriter(out,A)
@@ -20,6 +20,7 @@ texts=sorted({t for l in script.values() for t in l}-set(special)); V=256+len(sp
 tok=[letter[b] for b in range(256)]+special+[''.join(letter[b] for b in t.encode()) for t in texts]
 def number(t): return special.index(t)+256 if t in special else texts.index(t)+256+len(special) if t in texts else t.encode()[-1]
 def T(n,*shape,scale=1.0,t=None):
+    if eight and t not in(None,Q.BF16): t=Q.Q8_0
     if mixed and t not in(None,Q.BF16): w.add_tensor(n+'.weight',blocks(rng,t,shape,scale),raw_dtype=t); return
     x=(rng.standard_normal(shape)*scale).astype(np.float32)
     if mixed and t: w.add_tensor(n+'.weight',gguf.quants.quantize(x,t),raw_dtype=t)

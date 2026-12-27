@@ -20,11 +20,11 @@ def one(name):  # ARCH or 'ARCH KIND'
     def beside(name, *a):  # one of the tests that need a model, if it has been made
         at = os.path.join(os.path.dirname(program), name + os.path.splitext(program)[1]); return ['DIFFERENT' if run(at, pack, *a, MK_ISA='card')[0] else 'same'] if os.path.exists(at) else []
     if arch.startswith('qwen4exp'): r += ['here and there ' + x for x in beside('test_gpu_reading', 0, 30)]
-    if arch == 'qwen4exp-many': r += ['whole and in parts ' + x for x in beside('test_gpu_pass', 60, 1024, 40)]
+    if arch in ('qwen4exp-many', 'qwen4exp-eight'): r += ['whole and in parts ' + x for x in beside('test_gpu_pass', 60, 1024, 40)]
     return f'{arch:16} passes of 1, 5, 64: {", ".join(r)}; self-test {"ok" if not code else "FAILED" + chr(10) + text}'
 with tempfile.TemporaryDirectory() as d:
     ids = os.path.join(d, 'ids'); open(ids, 'w').write(' '.join(map(str, known['ids'])) if 'ids' in known else ' '.join(str(7 + i * 37 % 200) for i in range(120)))
-    names = [*known['models'], 'qwen4exp mixed', 'qwen4exp many']; which = sys.argv[2:]
+    names = [*known['models'], 'qwen4exp mixed', 'qwen4exp many', 'qwen4exp eight']; which = sys.argv[2:]
     if which and '/' in which[0]: k, n = map(int, which[0].split('/')); which = names[k - 1::n]
     slow = [x for x in which if ' ' in x and os.name == 'nt' and '/' in ''.join(sys.argv[2:])]  # with the only software card for Windows each takes longer than all others together
     if slow: which = [x for x in which if x not in slow]; print(f'{slow}: by themselves, see card-long.yml')
