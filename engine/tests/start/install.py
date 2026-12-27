@@ -20,7 +20,7 @@ def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
 # MpSigStub.log is Defender's, when it gets its new signatures, and USO... are the folders of Windows Update. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\' if windows else '^$', re.I)
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\AppData\\Local\\D3DSCache\\' if windows else '^$', re.I)
 temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
 def files():  # with their size and time of writing, and the empty folders
     found = {}
