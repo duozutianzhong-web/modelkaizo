@@ -1,7 +1,8 @@
 // A pass of Qwen4 on the graphics card, from the embedded tokens to the logits, as one list (gpu_run.h). All that is computed there has
-// the bits of the scalar kernels. The engine sends the rows of the two tables and gets the logits, the residual streams for the
-// look-ahead layer, and what the attention memory has to keep on disk.
+// the bits of the scalar kernels. The engine sends the rows of the two tables and gets the logits and what the
+// attention memory has to keep on disk. The look-ahead layer, if the model has one, remembers the tokens of each pass and then guesses more.
 #pragma once
+#include "gpu_ahead.h"
 #include "gpu_attention.h"
 #include "gpu_linear.h"
 #include "gpu_mix.h"
@@ -30,12 +31,21 @@ public:
         const float *embed, *ngram;              // [n][dim], [n][ple_dim]
         const int32_t* slots;                    // of the blocks that they go to, from mem / 4 on
     };
-    int run(const Tokens& t, const std::function<void(int layer, int slot, uint8_t* to)>& block);  // block: reads one of the attention memory. Returns how many lists it took
+    using Read = std::function<void(int layer, int slot, uint8_t* to)>;
+    int run(const Tokens& t, const Read& block);  // block: reads one of the attention memory. Returns how many lists it took
+    // What the look-ahead layer expects after a token that follows the P there are, be they from run() or guesses themselves. Each guess stands in the attention memory
+    // where the next run() puts its tokens: that one begins at the first guess or before. In a layer that looks at all blocks there are, the logits are those of
+    // Qwen4::guess(); beyond that, a block that guesses complete is chosen like any other, while it always looks at its own.
+    struct Guess {
+        int64_t P, mem; const float* embed; const int32_t* slot;  // as in Tokens, for one token
+        std::vector<std::pair<int, int>> rows;                    // groups of rows of the head [first, end): logits() has theirs one after the other
+    };
+    int guess(const Guess& t, const Read& block);
     const float* logits() const { return reinterpret_cast<const float*>(g_.back() + size_t(logits_) * 4); }   // [logits][rows of the head]
-    const float* streams() const { return reinterpret_cast<const float*>(g_.back() + size_t(linear_.at().res) * 4); }  // [n][streams][dim], after the last layer
     GpuAttention& attention() { return attention_; }
     LinearLayers& linear() { return linear_; }
     GpuNgram& ngram() { return ngram_; }
+    GpuAhead* ahead() { return ahead_.get(); }   // null: the model has none
     LinearLayers::State state; Gpu::Block history;  // of the conversation at hand: from new_state() and history(); its attention memory is what open() was told
 
 private:
@@ -46,12 +56,14 @@ private:
     static GpuNgram::Source source(const Config& c, const WeightStore& ws);
     static std::vector<float> angles(const Config& c, int n, double step);
     Matrix put(const QMat& m) { return {g_.put(m), m.fmt, m.nr, m.nc, m.pad}; }
-    void product(const Matrix& m, uint32_t x, uint32_t record, int n, uint32_t to) { const bool f = Gpu::floats(m.fmt); g_.product(m.at, size_t(f ? x : record) * 4, f ? size_t(m.nc) * 4 : Gpu::input_bytes(m.fmt, m.nc), n, size_t(to) * 4, size_t(m.nr) * 4); }
-    void attend(int layer, const Tokens& t, uint32_t y);
+    void product(const Matrix& m, uint32_t x, uint32_t record, int n, uint32_t to, int first = 0, int end = INT_MAX) { const bool f = Gpu::floats(m.fmt); g_.product(m.at, size_t(f ? x : record) * 4, f ? size_t(m.nc) * 4 : Gpu::input_bytes(m.fmt, m.nc), n, size_t(to) * 4, size_t(m.nr) * 4, first, end); }
+    void attend(const Layer& L, int n, uint32_t y, bool asks);  // a layer of attention up to its choice of blocks: all that needs only the new tokens. asks: not just remembers them
+    void add(int l, int64_t P, int n, uint32_t y, int done, const Read& block);
+    int finish();
     Gpu& g_; const Config c_; const Size size_; GpuExperts& experts_; GpuRun run_;
-    LinearLayers linear_; GpuMix mix_; GpuAttention attention_; GpuNgram ngram_; FloatSteps float_;
-    std::vector<Layer> layers_; LinearLayers::Mix last_; Matrix head_;
-    uint32_t record_, q_, k_, v_, ixq_, ixk_, o_, outs_, logits_, rows_;
+    LinearLayers linear_; GpuMix mix_; GpuAttention attention_; GpuNgram ngram_; FloatSteps float_; std::unique_ptr<GpuAhead> ahead_;
+    std::vector<Layer> layers_; LinearLayers::Mix last_, guess_; Matrix head_;
+    uint32_t record_, q_, k_, v_, ixq_, ixk_, o_, outs_, logits_, rows_, embed_ = 0, joined_ = 0;
 };
 
 }  // namespace mk

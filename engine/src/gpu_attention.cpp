@@ -119,6 +119,7 @@ void GpuAttention::remember(int layer, uint32_t k, uint32_t v, uint32_t ix_k) {
     step(run_.news, 1, layer, 2 * n_, 1, news_, common_, alone_[layer], ix_k); step(run_.vector, 0, layer, n_ * 4, 1, k, v);
     if (const auto done = uint32_t((P_ + n_) / 4 - P_ / 4)) step(run_.vector, 3, layer, done, 1, ix_k);
 }
+void GpuAttention::follow(int layer) { if (const uint32_t n = std::max(common_, alone_[layer])) step(run_.news, 0, layer, (n + 63) / 64, 1, news_, common_, alone_[layer]); }
 void GpuAttention::query(int layer, uint32_t q, uint32_t ix_q) { step(run_.vector, 1, layer, n_ * s_.heads, 1, q); step(run_.vector, 2, layer, n_ * s_.ix_heads, 1, ix_q); }
 void GpuAttention::choose(int layer, uint32_t stage) {
     if ((P_ + n_) / 4 <= s_.top) return step(run_.list, 1, layer, n_, 1, 0, 0, 0, stage);

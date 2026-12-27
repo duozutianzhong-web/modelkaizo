@@ -36,6 +36,7 @@ public:
     void start(int64_t P, int n, const int32_t* slots, const Where* where = nullptr);
     // Places are in words of the room for vectors, the vectors as product() leaves them, without gaps. remember() and query() can overlap.
     void remember(int layer, uint32_t k, uint32_t v, uint32_t ix_k);  // [n][2][256] twice, [n][128]
+    void follow(int layer);  // instead of remember(), for a layer that these tokens are not for: it learns which blocks there are
     void query(int layer, uint32_t q, uint32_t ix_q);  // [n][heads][query, gate][256], [n][ix_heads][128]
     void choose(int layer, uint32_t stage);
     void attend(int layer, uint32_t to, uint32_t step, bool floats = false);  // [n][heads * 256] as put_input() makes them, `step` apart
