@@ -1,0 +1,19 @@
+#version 450
+// Makes vectors ready for a product, 32 numbers at a time: as they are, or silu(gate) * up. With zeros up to what the matrix takes.
+#extension GL_GOOGLE_include_directive : require
+layout(constant_id = 0) const uint GATED = 0;
+layout(constant_id = 1) const uint PLAIN = 0;  // 1: floats, for matrices of floats
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint from, up, step_in, count, len, to, step_to, nc; } p;
+#include "float.glsl"
+
+void main() {
+    const uint parts = (p.nc + 31) / 32, i = gl_GlobalInvocationID.x / parts, k = gl_GlobalInvocationID.x % parts; if (i >= p.count) return;
+    const uint from = p.from + i * p.step_in, to = p.to + i * p.step_to; float x[32];
+    for (uint c = 0; c < 32; c++) {
+        const uint j = k * 32 + c; x[c] = 0; if (j >= p.len) continue;
+        x[c] = get(from + j); if (GATED == 1) x[c] = product_of(vsilu(x[c]), get(p.up + i * p.step_in + j));
+    }
+    if (PLAIN == 0) put_part(to, p.nc, k, x); else for (uint c = 0; c < 32 && k * 32 + c < p.nc; c++) set(to + k * 32 + c, x[c]);
+}
