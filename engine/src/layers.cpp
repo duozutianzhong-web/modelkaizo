@@ -23,6 +23,10 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     }
 }
 
+Model::Brief::Brief(Model& m) : m(m) {
+    struct Back { int64_t& at; int64_t was; ~Back() { at = was; } } back{m.opt.context, m.opt.context}; m.opt.context = std::min<int64_t>(m.opt.context, kBrief);
+    m.ws->set_aside(m.state_bytes()); try { s = m.new_state(); } catch (...) { m.ws->take_back(); throw; } s->met = true;
+}
 float* Model::scratch(int id, size_t floats) {
     if ((size_t)id >= scr_.size()) scr_.resize(id + 1);
     auto& b = scr_[id]; size_t n = align_up(floats * 4, 64); if (b.n >= n) return reinterpret_cast<float*>(b.p);

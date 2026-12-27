@@ -44,6 +44,10 @@ public:
     // Null if there are none to spare; `bytes` becomes what was given.
     uint8_t* borrow(size_t& bytes);
     void give_back();
+    // Empties about so much of the cache and gives its RAM back to the system, until take_back(): room for something that is needed for a short
+    // time beside all else. Gives less if there is not that much to spare. Between passes only.
+    void set_aside(uint64_t bytes);
+    void take_back();
     // Memory that others will need only later holds experts until then: move_in() returns the slots put there, in the order of their
     // addresses. move_out() empties one of them; an expert that is worth more than another one takes its place. Only between the uses
     // of experts, on the thread that runs the pass. over: the memory goes away, whatever a broken pass has left behind.
@@ -77,7 +81,7 @@ public:
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0; std::vector<int> guests = {}; };  // experts of the same size share slots; few: how many borrow() leaves; guests: more slots, from move_in()
+    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0, aside = 0; std::vector<int> guests = {}; };  // experts of the same size share slots; few: how many borrow() leaves; aside: those of the lent that set_aside() has; guests: more slots, from move_in()
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
@@ -111,7 +115,7 @@ private:
     int per_layer_ = 0;
     std::vector<Pool> pools_;
     std::vector<int> pool_of_;  // by layer
-    std::vector<int> lent_;     // slots
+    std::vector<int> lent_, aside_;     // slots
     size_t nslots_ = 0;
     Buffer arena_;
     std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()

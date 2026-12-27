@@ -16,8 +16,7 @@ public:
     enum What { FACTS, OWN_LIFE, ORDER, MATTERS };
     SearchNeed(Model& m, const ChatFormat& f, What what = FACTS);
     // Models answer such questions differently. Finds out on examples how this one does; the result is kept in `file`.
-    // `work`: a prefix for temporary files.
-    void learn(const std::string& file, const std::string& work);
+    void learn(const std::string& file);
     // `before`: tokens to read first, which are undone too. Very small models cannot tell; then the words of the question decide.
     // Of the own life only what the model says counts here: the words were looked at before, see Notes::where().
     // clear: a slight sign of it is not enough.

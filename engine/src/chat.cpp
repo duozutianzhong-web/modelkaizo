@@ -731,18 +731,16 @@ void ChatEngine::begin_known(std::vector<int>& t, const Owner& who, const std::s
         begin(k, kept); kept_ = st_->len(); t.erase(t.begin(), t.begin() + kept_); return;
     }
 }
-struct Work { const std::string f; ~Work() { std::error_code ec; for (const char* x : {".kv", ".rec"}) fs::remove(fs_path(f + x), ec); } };
 // Only a note that has a rare word of the question is looked at, and only the model can tell whether it matters.
 bool ChatEngine::note_matters(const std::string& question) {
     auto f = notes->hint(question); if (f.empty()) return false;
-    const std::string s = condense(m_.tok, f, question, 150, 1); if (s.empty()) return false; if (Work work{dir_ + "/.need"}; !matters_->known()) matters_->learn(work.f + "-matters.json", work.f);
+    const std::string s = condense(m_.tok, f, question, 150, 1); if (s.empty()) return false; if (!matters_->known()) matters_->learn(dir_ + "/.need-matters.json");
     return matters_->able() && matters_->alone(SearchNeed::passage(beginning_of(question, 600), s));
 }
-bool ChatEngine::asked_for(const std::string& wish) { if (Work work{dir_ + "/.need"}; !order_->known()) order_->learn(work.f + "-order.json", work.f); return order_->alone(wish); }
+bool ChatEngine::asked_for(const std::string& wish) { if (!order_->known()) order_->learn(dir_ + "/.need-order.json"); return order_->alone(wish); }
 void ChatEngine::learn_need(int may) {
-    Work work{dir_ + "/.need"};
-    if (!need_->known()) need_->learn(work.f + ".json", work.f);
-    if ((may & NOTES) && !own_->known()) own_->learn(work.f + "-own.json", work.f);
+    if (!need_->known()) need_->learn(dir_ + "/.need.json");
+    if ((may & NOTES) && !own_->known()) own_->learn(dir_ + "/.need-own.json");
 }
 void ChatEngine::prepare() {
     doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); learn_need(notes && notes->on() ? WEB | NOTES : WEB); if (const auto k = beginning(0, ""); !k.empty()) begin(k, {dir_, Vault()}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
@@ -1097,19 +1095,23 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
 // thrown away: others are written in a state that has only the user's messages, and the answers from before any note was read.
 void ChatEngine::words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches) {
     if (!std::erase_if(c, [](auto& x) { return x.name == "web_search"; })) return;
-    const bool ja = in_japanese(question), tools = fmt_.list_at != ChatFormat::NOWHERE; const size_t n = msgs.a.size(), clean = first_notes(msgs), from = n > 7 ? n - 7 : 0; std::string s;
-    for (size_t i = from; i + 1 < n; i++) if (const bool his = msgs.a[i].str("role") == "user"; his || i < clean) s += (his ? ja ? "前の質問: " : "Earlier question: " : ja ? "前の答え: " : "Earlier answer: ") + beginning_of(msgs.a[i].str("text"), 400) + "\n\n";
-    if (!s.empty()) s += ja ? "いまの質問: " : "The question now: ";
-    s += beginning_of(question, 1500); bool first = true;
-    for (const Json& x : searches.a) if (!x.s.starts_with("ノート: ")) { s += (first ? ja ? "\n\nもう調べた言葉(別の言葉で調べる): " : "\n\nSearched for already, so take other words: " : " / ") + x.s; first = false; }
-    const std::vector<Function> known = tools ? std::vector<Function>{kFunctions[0]} : std::vector<Function>{}; int day = 0; const std::string told = today(local_day(day)); std::string call, rest; bool whole = false;
-    auto st = m_.new_state(); st->met = true; ChatWriter w(m_.tok, fmt_.cut); w.add(fmt_.open(0, told, known), !fmt_.apart); w.add(fmt_.question(s, false, true, told, known)); if (!fmt_.call_alone || !tools) w.add(fmt_.answer(false)); else w.add(fmt_.answered("", "", true));
+    const bool ja = in_japanese(question), tools = fmt_.list_at != ChatFormat::NOWHERE; const size_t n = msgs.a.size(), clean = first_notes(msgs); std::string call, rest; bool whole = false;
+    const std::vector<Function> known = tools ? std::vector<Function>{kFunctions[0]} : std::vector<Function>{}; int day = 0; const std::string told = today(local_day(day)); constexpr int kWritten = 400;
     const auto begun = tools ? fmt_.call("web_search", 0, "goal", "") : ChatFormat::Pieces{{false, kAsk[ja]}}; for (auto& [mark, x] : begun) call += x;
-    w.add(begun); w.flush(); std::vector<float> lg(m_.vocab_out());
-    for (size_t i = 0; i < w.tokens.size() && !stop_;) { const int k = (int)std::min(w.tokens.size() - i, (size_t)m_.opt.max_batch); m_.forward(*st, &w.tokens[i], k, lg.data(), 1); m_.accept(*st, k); i += k; }
-    for (int i = 0; i < 400 && !stop_ && !whole; i++) {
-        const int t = int(std::max_element(lg.begin(), lg.end()) - lg.begin()); if (std::find(stops_.begin(), stops_.end(), t) != stops_.end()) { whole = true; break; }
-        const std::string x(m_.tok.bytes(t)); call += m_.tok.is_mark(t) ? m_.tok.name(t) : x; whole = tools ? fmt_.complete(call, known, 0, rest) : x.find('\n') != x.npos; m_.forward(*st, &t, 1, lg.data(), 1); m_.accept(*st, 1);
+    Model::Brief st(m_); std::vector<int> t; size_t most = 1500;
+    for (size_t from = n > 7 ? n - 7 : 0;; from + 1 < n ? from++ : most /= 2) {  // what was said longest ago is left out until it fits
+        std::string s; for (size_t i = from; i + 1 < n; i++) if (const bool his = msgs.a[i].str("role") == "user"; his || i < clean) s += (his ? ja ? "前の質問: " : "Earlier question: " : ja ? "前の答え: " : "Earlier answer: ") + beginning_of(msgs.a[i].str("text"), 400) + "\n\n";
+        if (!s.empty()) s += ja ? "いまの質問: " : "The question now: ";
+        s += beginning_of(question, most); bool first = true;
+        for (const Json& x : searches.a) if (!x.s.starts_with("ノート: ")) { s += (first ? ja ? "\n\nもう調べた言葉(別の言葉で調べる): " : "\n\nSearched for already, so take other words: " : " / ") + beginning_of(x.s, 200); first = false; }
+        ChatWriter w(m_.tok, fmt_.cut); w.add(fmt_.open(0, told, known), !fmt_.apart); w.add(fmt_.question(s, false, true, told, known)); if (!fmt_.call_alone || !tools) w.add(fmt_.answer(false)); else w.add(fmt_.answered("", "", true));
+        w.add(begun); w.flush(); t = std::move(w.tokens); if ((int)t.size() + kWritten < Model::kBrief || most < 100) break;
+    }
+    std::vector<float> lg(m_.vocab_out());
+    for (size_t i = 0; i < t.size() && !stop_;) { const int k = (int)std::min(t.size() - i, (size_t)std::min(m_.opt.max_batch, Model::kBrief / 4)); m_.forward(*st, &t[i], k, lg.data(), 1); m_.accept(*st, k); i += k; }
+    for (int i = 0; i < kWritten && !stop_ && !whole; i++) {
+        const int x = int(std::max_element(lg.begin(), lg.end()) - lg.begin()); if (std::find(stops_.begin(), stops_.end(), x) != stops_.end()) { whole = true; break; }
+        const std::string piece(m_.tok.bytes(x)); call += m_.tok.is_mark(x) ? m_.tok.name(x) : piece; whole = tools ? fmt_.complete(call, known, 0, rest) : piece.find('\n') != piece.npos; m_.forward(*st, &x, 1, lg.data(), 1); m_.accept(*st, 1);
     }
     std::vector<Call> own; if (whole) own = calls(fmt_, Utf8Stream().push(call)); std::erase_if(own, [](auto& x) { return x.name != "web_search" || x.goal.empty(); });
     if (own.empty()) { own.emplace_back(); own[0].name = "web_search"; }  // nothing to look for: that is said to the model

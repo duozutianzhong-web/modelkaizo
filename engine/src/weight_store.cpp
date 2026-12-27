@@ -267,7 +267,15 @@ uint8_t* WeightStore::borrow(size_t& bytes) {
     }
     return nullptr;
 }
-void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = 0; }
+void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = p.aside; }
+void WeightStore::set_aside(uint64_t bytes) {
+    give_back();
+    for (size_t piece = size_t(32) << 20; bytes && piece >= size_t(1) << 20;) {
+        size_t got = size_t(std::min<uint64_t>(bytes, piece)); uint8_t* p = borrow(got); if (!p) { piece /= 2; continue; }
+        big_forget(p, got); bytes -= std::min<uint64_t>(bytes, got); aside_.insert(aside_.end(), lent_.begin(), lent_.end()); lent_.clear(); for (auto& q : pools_) q.aside = q.lent;
+    }
+}
+void WeightStore::take_back() { for (int s : aside_) slots_[s].pins = 0; aside_.clear(); for (auto& p : pools_) p.lent -= std::exchange(p.aside, 0); }
 std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
     std::vector<int> in; std::vector<double> had(pools_.size());
     for (bytes = bytes / kPage * kPage;;) {  // in turn, so that every size gets its share, and from the end, which is needed last

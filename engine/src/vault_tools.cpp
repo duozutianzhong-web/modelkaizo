@@ -57,10 +57,10 @@ const char* const kNotAsked = "Refused, nothing was changed: the user has not as
 const std::vector<Function> VaultTools::kFunctions = {
     {"list_notes", "List notes, or the open tasks in them, the newest first.", {{"folder", "Only in this folder, or empty"}, {"tag", "Only with this tag, or empty"}, {"period", "One day or two with .. between them, like 2026-12-21..2026-12-27, or empty"}, {"tasks", "yes: the open tasks instead of the notes, otherwise no"}}},
     {"change_note", "Make one change to the user's notes. The result says whether it was made.", {
-        {"action", "create: a new note. append: add text. replace: put new words in place of old ones. task: tick a task or open it again. property: set a property. move: rename or move a note, all links follow. delete: into the trash. undo: take back the latest change of the note"},
+        {"action", "create: a new note. append: add text. replace: put new words in place of old ones, or take a line out. task: tick a task that is done or open it again; the line stays. property: set a property. move: rename or move a note, all links follow. delete: into the trash. undo: take back the latest change of the note"},
         {"note", "The number of the note, its path or its title; today: the daily note of today; open: the note that is open in Obsidian. For create the title of the new note, or its path with folders"},
         {"place", "replace: the old words exactly as they stand in the note. append: the heading to add under, or empty for the end. task: the words of the task. property: its name. Otherwise empty"},
-        {"text", "create and append: the text in Markdown. replace: the new words. task: done or open. property: the value, or empty to take it out. move: the new title or path. Otherwise empty"}}}};
+        {"text", "create and append: the text in Markdown. replace: the new words, or empty to take the old ones out. task: done or open. property: the value, or empty to take it out. move: the new title or path. Otherwise empty"}}}};
 const char* const VaultTools::kUse = R"T(ノートの作成・追記・修正・チェック・改名・移動・削除・取り消しを頼まれたら、返事に書くだけにせず change_note を呼び出す。変更が複数あれば一つずつ続けて呼び出す。ノートの一覧、期間やタグで選ぶこと、終わっていないタスクには list_notes を使う。「このノート」「開いているノート」は note に open、「今日のノート」は today と書く。言葉を直す前に open_note でそのノートを読む。
 Say that a note was changed only if the result of change_note begins with Done. Without being asked you may only make new notes and add to old ones.)T";
 bool VaultTools::mine(const std::string& f) { return f == "list_notes" || f == "change_note"; }
@@ -156,7 +156,7 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     try { edit_.apply(p.id, his, chat_); } catch (const std::exception& e) { if (std::string(e.what()).starts_with("The user did not ask")) return refused(p.file); throw; }
     p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); changes_.a.push_back(j);
     tell(Json::object({{"type", "change"}, {"change", j}}));
-    return {"Done: " + (action == "create" ? "the new note " + p.file + " was made" : action == "move" ? "the note " + p.file + " is now " + p.to : action == "delete" ? "the note " + p.file + " is in the trash" : "the note " + p.file + " was changed (" + action + ")") +
+    return {"Done: " + (action == "create" ? "the new note " + p.file + " was made" : action == "move" ? "the note " + p.file + " is now " + p.to : action == "delete" ? "the note " + p.file + " is in the trash" : "the note " + p.file + " was changed (" + action + "): " + (action == "task" ? "the line is still there and reads now " + cut(p.after, 200) : action == "replace" && text.empty() ? "the words were taken out" : "as asked")) +
         ". The user sees the change below the answer and can undo it there. Say in one short sentence what was done; do not repeat the text."};
 }
 
