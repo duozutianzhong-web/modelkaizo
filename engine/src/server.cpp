@@ -11,6 +11,7 @@
 #include <system_error>
 #include <thread>
 
+#include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
 #include "update.h"
@@ -126,11 +127,15 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         const std::string site = r.head["sec-fetch-site"]; const bool at_home = !outside && chat.notes && door.is_own(who) && (site.empty() || site == "same-origin");
         if (get && (r.path == "/api/load" || r.path.rfind("/api/load/", 0) == 0)) {  // with a number: only what is newer
             // What the model does is told to the person it does it for, and to the one whose PC it is.
-            const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) return say(monitor.json(from));
+            const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) { Json j = monitor.json(from); if (at_home) j.set("limits", limits::state()); return say(j); }
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) j.set("vault", chat.notes->settings().str("vault")); if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
         if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
+        if (r.path == "/api/limits" && (get || post)) {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "使う量の上限を変えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            const auto l = update::question(); if (post) limits::change(Json::parse(r.body)); return say(limits::state());  // the answer goes out before the program can end for it
+        }
         if (r.path.rfind("/api/notes", 0) == 0) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
             if (of_notes(chat, r, say)) return;
@@ -200,7 +205,7 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
     std::fflush(stdout); if (guided && !update::page_is_open()) open_browser(url());
     std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
-    update::serving(port, [&chat] { return chat.idle(); });
+    update::serving(port, [&chat] { return chat.idle(); }); limits::works();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);

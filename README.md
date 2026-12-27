@@ -95,6 +95,8 @@ modelkaizo serve model.mkp --ram 5
 | `--update off` | 更新を調べない |
 | `--shared` | 中継を通して何人かで使う。鍵はブラウザごとになります |
 
+`modelkaizo start`で開いたときは、RAMとCPUの上限を画面の「設定」でも変えられます。`--ram`や`--threads`を付けて起動したときは、そちらが優先されます。
+
 `modelkaizo bench model.mkp --ram 5`で、そのPCでの速さを2〜3分で測れます。モデルがなくても、`modelkaizo bench`だけで見込みが出ます。結果はどこにも送りません。
 
 ## 対応モデル
