@@ -243,6 +243,8 @@ def keeping(program, pack, d):  # what the program writes by itself: here the mo
         e = s.say(text=q, notes=True); f = noted(e.id); s.say(e.id, 'この会話はノートに残さないで', notes=True); check(until(lambda: files(vault) == ['犬.md'] and chat(e.id).get('unkept'), 20), 'not when the person does not want it', files(vault))
         e = s.say(text='私のパスワードは neko-2468', notes=True); f = noted(e.id); check(f and 'neko' not in f + has(f) + daily() and 'パスワード' not in f + has(f) + daily(), 'no secret in it, nor that there was one', [f, has(f)])
         n = noted(e.id); os.remove(os.path.join(vault, n)); s.say(e.id, 'もう一度', notes=True); time.sleep(1); check(not has(n), 'one that the person has taken away does not come back', talks())
+        e = s.say(text='こんにちは', notes=True); noted(e.id); r = json.loads(s.ask('POST', '/api/notes/save', {'title': '洞窟', 'text': '私の秘密の洞窟は北の山にある。', 'chat': e.id})[1]); ask = '私の秘密の洞窟はどこだっけ？'; found = lambda x: [y['title'] for z in x.all('sources') for y in z['sources']]
+        check(chat(e.id)['saved'] == [r['file']] and until(lambda: '洞窟' in found(s.say(text=ask, notes=True)), 20) and '洞窟' not in found(s.say(e.id, ask, notes=True)), 'a conversation does not find the note that was made of it, another one does'); os.remove(os.path.join(vault, r['file']))
         check(has('犬.md') == '# 犬\n', 'nothing else has changed')
 
 LEARN = '名前: 東京\n種類: 場所\nデータ | 人口: 約1400万人 | 1\nデータ | 面積: 2194km | 1\nデータ'
