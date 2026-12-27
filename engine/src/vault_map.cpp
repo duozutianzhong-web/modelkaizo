@@ -49,10 +49,10 @@ Strings inside(const std::string& s, const Part& p) { Strings l = lines_of(s.sub
 
 std::string theme_of(const std::string& text) { const Part p = part_of(text); return p.there ? p.theme : ""; }
 
-std::string with_map(const std::string& was, const std::string& theme, const std::vector<Listed>& notes) {
+std::string with_map(const std::string& was, const std::string& theme, const std::vector<Mapped>& notes) {
     const Part p = part_of(was); if (p.broken) throw std::runtime_error(kBroken);
     Strings old = p.there ? inside(was, p) : Strings(); std::vector<bool> used(old.size()); std::map<std::string, int> titles; for (auto& n : notes) titles[title(n.path)]++;
-    std::map<std::string, Strings> groups; std::vector<const Listed*> l; for (auto& n : notes) l.push_back(&n); std::sort(l.begin(), l.end(), [](auto* a, auto* b) { return a->path < b->path; });
+    std::map<std::string, Strings> groups; std::vector<const Mapped*> l; for (auto& n : notes) l.push_back(&n); std::sort(l.begin(), l.end(), [](auto* a, auto* b) { return a->path < b->path; });
     for (auto* n : l) {
         const std::string to = n->link.substr(2, n->link.size() - 4); std::string line = "- " + n->link; bool there = false;
         for (const bool person : {true, false}) for (size_t i = 0; i < old.size() && !there; i++) if (!used[i] && ours(old[i]) != person) {
@@ -79,7 +79,7 @@ bool only_map(const std::string& was, const std::string& now) {
 Change plan_map(Notes& notes, Vault_edit& vault, const std::string& asked) {
     std::string theme = trimmed(asked); while (theme.ends_with("/")) theme.pop_back(); while (theme.starts_with("/")) theme.erase(0, 1);
     const bool tag = theme.starts_with("#"); if (theme.size() <= size_t(tag) || theme.find("%%") != theme.npos || theme.find('\n') != theme.npos) throw std::runtime_error("Say which overview: the name of a folder, or a tag with # before it.");
-    const Strings all = vault.files(); std::vector<Listed> l; std::set<std::string> online; const auto in = [](const std::string& p, const std::string& f) { return p.starts_with(f + "/"); };
+    const Strings all = vault.files(); std::vector<Mapped> l; std::set<std::string> online; const auto in = [](const std::string& p, const std::string& f) { return p.starts_with(f + "/"); };
     if (tag) {
         const Json j = vault.list("", theme, "", "", false, "", ~size_t(0)); std::set<std::string> with; for (auto& x : j.find("notes")->a) with.insert(x.str("file")); if (const Json* o = j.find("online")) for (auto& x : o->a) online.insert(x.s);
         for (auto& p : all) if (with.count(p) || online.count(p)) l.push_back({p, "", p.substr(0, p.rfind('/') == p.npos ? 0 : p.rfind('/')), !online.count(p)});

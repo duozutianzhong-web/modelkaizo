@@ -19,7 +19,7 @@ std::string swap(std::string s, const std::string& a, const std::string& b) { co
 std::string body(const std::string& s) { const size_t a = s.find("%%\n\n") + 4, b = s.find("%% 目次ここまで %%"); return a < b && b != s.npos ? s.substr(a, b - a) : "(none)" + s; }
 
 void texts() {
-    const std::vector<Listed> l{{"旅/奈良.md", "[[奈良]]", ""}, {"旅/2026/京都.md", "[[旅/2026/京都]]", "2026"}, {"旅/伊勢.md", "[[伊勢]]", ""}}; const std::string one = with_map("", "旅", l);
+    const std::vector<Mapped> l{{"旅/奈良.md", "[[奈良]]", ""}, {"旅/2026/京都.md", "[[旅/2026/京都]]", "2026"}, {"旅/伊勢.md", "[[伊勢]]", ""}}; const std::string one = with_map("", "旅", l);
     check(body(one) == "- [[伊勢]]\n- [[奈良]]\n- 2026/\n\t- [[旅/2026/京都]]\n\n", "links in order, by folders", one); check(theme_of(one) == "旅" && theme_of(with_map("", "#旅/国内", l)) == "#旅/国内" && theme_of("x\n").empty(), "the theme is found again");
     check(with_map(one, "旅", l) == one, "the same notes, the same text"); const std::string in = "前\n\n" + one + "\n後 [[x]]\n"; auto more = l; more.push_back({"旅/金沢.md", "[[金沢]]", ""}); const std::string now = with_map(in, "旅", more);
     check(now.starts_with("前\n\n%%") && now.ends_with("%%\n\n後 [[x]]\n") && has(now, "- [[金沢]]\n") && only_map(in, now) && only_map(now, in), "a note comes and goes, nothing else is touched", now);
@@ -27,7 +27,7 @@ void texts() {
     // What the person writes in it.
     const std::string own = swap(swap(one, "- [[奈良]]\n", "- [[奈良]] 鹿がいる\n大事な行\n"), "- [[伊勢]]", "- [[伊勢|お伊勢さん]]"); check(with_map(own, "旅", l) == with_map(with_map(own, "旅", l), "旅", l) && has(with_map(own, "旅", l), "- [[奈良]] 鹿がいる\n") && has(with_map(own, "旅", l), "\n大事な行\n") && has(with_map(own, "旅", l), "[[伊勢|お伊勢さん]]"), "words behind a link and other lines stay", with_map(own, "旅", l));
     auto two = l; two[0].link = "[[旅/奈良]]"; check(has(with_map(own, "旅", two), "- [[旅/奈良]] 鹿がいる\n") && only_map(own, with_map(own, "旅", two)), "a longer link where there are two of a name now", with_map(own, "旅", two));
-    const std::vector<Listed> less(l.begin() + 1, l.end()); check(has(with_map(own, "旅", less), "- [[奈良]] 鹿がいる\n") && !has(with_map(one, "旅", less), "奈良"), "a note goes: its bare link, too, but not the person's words", with_map(own, "旅", less));
+    const std::vector<Mapped> less(l.begin() + 1, l.end()); check(has(with_map(own, "旅", less), "- [[奈良]] 鹿がいる\n") && !has(with_map(one, "旅", less), "奈良"), "a note goes: its bare link, too, but not the person's words", with_map(own, "旅", less));
     check(!only_map(own, one) && !only_map(one, swap(one, "%% 目次", "x\n%% 目次")) && !only_map("a", "b") && !only_map(one, with_map("", "#旅", l)), "what is no renewal is none");
     auto unsure = l; unsure[0].sure = false; check(with_map(one, "旅", unsure) == one && !has(with_map("", "旅", unsure), "奈良"), "one that cannot be read stays, and is not added");
     for (const std::string& s : {swap(one, "%% 目次ここまで %%", ""), one + one, "%% 目次ここまで %%\n" + one, one.substr(one.find('\n'))}) check(theme_of(s).empty() && !fails([&] { with_map(s, "旅", l); }).empty(), "marks that are not whole: hands off");
