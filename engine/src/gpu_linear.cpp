@@ -1,12 +1,14 @@
 #include "gpu_linear.h"
 
+#include <algorithm>
+
 namespace mk {
 
 LinearLayers::LinearLayers(Gpu& g, const LinearShape& s, int most, size_t from) : g_(g), shape_(s), most_(most), at_(places(s, most, from)), float_(g), delta_(g) {
     const DeltaRule& r = s.rule; if (r.channels || r.silu || r.grouped || r.key_dim() != r.dim || r.key_eps != 1e-6f) throw GpuError("a delta net the card does not know");
 }
 LinearLayers::Places LinearLayers::places(const LinearShape& s, int most, size_t from) {
-    const DeltaRule& r = s.rule; const size_t n = size_t(most), D = s.dim, W = D * s.streams, conv = r.width(), val = size_t(r.heads) * r.dim, keys = size_t(r.key_heads) * r.dim; size_t at = align_up(from, 64) / 4;
+    const DeltaRule& r = s.rule; const size_t n = size_t(most), D = s.dim, W = D * s.streams, conv = r.width(), val = size_t(r.heads) * r.dim, keys = size_t(r.key_heads) * r.dim; size_t at = align_up(std::max(from, kFirst), 64) / 4;
     auto room = [&](size_t words) { const size_t a = at; at += align_up(words, 16); return uint32_t(a); };
     auto input = [](size_t nc) { return Gpu::input_bytes(Fmt::K5, int(align_up(nc, kSuper))) / 4; };
     Places p; p.res = room(n * W); p.y = room(n * D); p.inject = room(n * s.streams); p.mid = room(n * D); p.cur = room(n * D); p.inject_attn = room(n * s.streams); p.beta = room(n * r.heads); p.decay = room(n * r.heads);
@@ -16,11 +18,11 @@ LinearLayers::Places LinearLayers::places(const LinearShape& s, int most, size_t
 }
 
 LinearLayers::Mix LinearLayers::put(const MixSource& m) {
-    const size_t W = size_t(shape_.dim) * shape_.streams; Mix r{g_.room(W * 4), g_.put(m.down), g_.put(m.up), m.down.pad, m.up.pad}; g_.write(r.norm, m.norm, W * 4); return r;
+    const size_t W = size_t(shape_.dim) * shape_.streams; Mix r{g_.room(W * 4), card(m.down), card(m.up)}; g_.write(r.norm, m.norm, W * 4); return r;
 }
 int LinearLayers::put(const Source& s) {
-    const int d = shape_.rule.dim, H = shape_.rule.heads; Layer l; l.attn = put(s.attn); l.ffn = put(s.ffn); l.qkvz = g_.put(s.qkvz); l.ba = g_.put(s.ba); l.out = g_.put(s.out); l.pad_in = s.qkvz.pad; l.pad_out = s.out.pad;
-    if ((s.qkvz.fmt == Fmt::BF) != (s.ba.fmt == Fmt::BF)) throw GpuError("matrices that do not share their inputs");
+    const int d = shape_.rule.dim, H = shape_.rule.heads; Layer l; l.attn = put(s.attn); l.ffn = put(s.ffn); l.qkvz = card(s.qkvz); l.ba = card(s.ba); l.out = card(s.out);
+    if (Gpu::floats(s.qkvz.fmt) != Gpu::floats(s.ba.fmt)) throw GpuError("matrices that do not share their inputs");
     l.a = g_.room(size_t(2 * H + d) * 4); l.dt = {l.a.arena, l.a.at + uint32_t(H)}; l.norm = {l.a.arena, l.dt.at + uint32_t(H)}; g_.write(l.a, s.a, size_t(H) * 4); g_.write(l.dt, s.dt, size_t(H) * 4); g_.write(l.norm, s.norm, size_t(d) * 4);
     l.conv.assign(s.conv, s.conv + size_t(shape_.rule.width()) * 4); layers_.push_back(std::move(l)); return layers() - 1;
 }
@@ -46,30 +48,33 @@ void LinearLayers::get(const State& s, int layer, int64_t P, const Host& to) {
     for (int i = 0; i < 3; i++) g_.read(row(l, P - 3 + i), to.conv + i * W, W * 4);
 }
 
-LinearLayers::Input LinearLayers::input(Fmt f, int nc, int pad, uint32_t x, uint32_t step, int n, uint32_t room) {
-    if (f == Fmt::BF) return {x, step};
-    const uint32_t each = uint32_t(Gpu::input_bytes(f, nc) / 4); float_.quantize(x, step, nc, pad, n, room, each); g_.then(); return {room, each};
+LinearLayers::Input LinearLayers::input(const Matrix& m, uint32_t x, uint32_t step, int n, uint32_t room) {
+    if (Gpu::floats(m.fmt)) return {x, step};
+    const uint32_t each = uint32_t(Gpu::input_bytes(m.fmt, m.nc) / 4); float_.quantize(x, step, m.nc, m.pad, n, room, each); g_.then(); return {room, each};
 }
 void LinearLayers::mix(const Mix& m, uint32_t y, uint32_t take, int n, uint32_t to, uint32_t inject) {
     const int D = shape_.dim, S = shape_.streams, W = D * S, rd = m.down.nr;
     float_.streams(at_.res, y, take, m.norm, at_.xn, n, S, D, shape_.eps); g_.then();
-    product(m.down, input(m.down.fmt, m.down.nc, m.pad_down, at_.xn, W, n, at_.wide), n, at_.lo, rd); g_.then();
+    product(m.down, input(m.down, at_.xn, W, n, at_.wide), n, at_.lo, rd); g_.then();
     float_.low(at_.lo, rd, shape_.lowrank, S, n, inject); g_.then();
-    product(m.up, input(m.up.fmt, m.up.nc, m.pad_up, at_.lo, rd, n, at_.low), n, at_.gates, W); g_.then();
+    product(m.up, input(m.up, at_.lo, rd, n, at_.low), n, at_.gates, W); g_.then();
     float_.gate_mean(at_.xn, at_.gates, S, D, n, to);
 }
 void LinearLayers::add(State& st, int layer, int64_t P, int n, uint32_t y) {
     if (n < 1 || n > most_) throw GpuError("too much at once");
+    const Layer& L = layers_[layer]; mix(L.attn, y, at_.inject, n, at_.cur, at_.inject_attn); g_.then(); input(L.qkvz, at_.cur, uint32_t(shape_.dim), n, at_.in);
+    net(st, layer, P, n, at_.cur, at_.in, at_.y); g_.then(); mix(L.ffn, at_.y, at_.inject_attn, n, at_.mid, at_.inject);
+}
+void LinearLayers::net(State& st, int layer, int64_t P, int n, uint32_t x, uint32_t ready, uint32_t to) {
+    if (n < 1 || n > most_) throw GpuError("too much at once");
     const Layer& L = layers_[layer]; auto& s = st.layer_[layer]; const DeltaRule& r = shape_.rule; const int D = shape_.dim, H = r.heads, W = r.width(), val = H * r.dim, wide = W + val, B = L.ba.nr;
-    mix(L.attn, y, at_.inject, n, at_.cur, at_.inject_attn); g_.then();
-    const Input in = input(L.qkvz.fmt, L.qkvz.nc, L.pad_in, at_.cur, D, n, at_.in); product(L.qkvz, in, n, at_.qkvz, wide); product(L.ba, in, n, at_.ba, B); g_.then();
+    const Input in = Gpu::floats(L.qkvz.fmt) ? Input{x, uint32_t(D)} : Input{ready, uint32_t(Gpu::input_bytes(L.qkvz.fmt, L.qkvz.nc) / 4)}; product(L.qkvz, in, n, at_.qkvz, wide); product(L.ba, in, n, at_.ba, B); g_.then();
     float_.convolve(at_.qkvz, wide, W, s.history, s.conv, P, n, at_.mixed); float_.paces(at_.ba, B, H, L.a, L.dt, n, at_.beta, at_.decay); g_.then();
     float_.keys(at_.mixed, W, r.key_heads, r.dim, n, at_.q, at_.k); float_.remember(at_.qkvz, wide, W, s.history, P, n); g_.then();
     delta_.add(s.delta, s.next, r, P, n, at_.k, at_.q, at_.mixed + uint32_t(2 * r.key_heads * r.dim), W, at_.beta, at_.decay, at_.out, at_.own); g_.then();
     // The gated heads replace the inputs of the convolution, which are no longer needed.
     float_.gated(at_.out, at_.qkvz + W, wide, L.norm, H, r.dim, n, shape_.eps, at_.mixed); g_.then();
-    product(L.out, input(L.out.fmt, L.out.nc, L.pad_out, at_.mixed, val, n, at_.last), n, at_.y, D); g_.then();
-    mix(L.ffn, at_.y, at_.inject_attn, n, at_.mid, at_.inject);
+    product(L.out, input(L.out, at_.mixed, val, n, at_.last), n, to, D);
 }
 
 }  // namespace mk

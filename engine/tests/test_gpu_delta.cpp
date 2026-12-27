@@ -57,13 +57,13 @@ static std::vector<float> on_pc(const DeltaRule& r, Held& s, int64_t P, int n, c
     s.base = std::max(g0, g1 - 1); return out;
 }
 static std::vector<float> on_card(Gpu& g, DeltaSteps& steps, Gpu::Block at, int64_t& base, const DeltaRule& r, int64_t P, int n, const Input& x) {
-    size_t end = 0; auto send = [&](const std::vector<float>& f) { std::memcpy(g.there() + end, f.data(), f.size() * 4); const size_t from = end; end += f.size() * 4; return uint32_t(from / 4); };
+    size_t end = 4; std::memset(g.there(), 0, end); auto send = [&](const std::vector<float>& f) { std::memcpy(g.there() + end, f.data(), f.size() * 4); const size_t from = end; end += f.size() * 4; return uint32_t(from / 4); };
     const uint32_t k = send(x.k), q = send(x.q), v = send(x.v), beta = send(x.beta), decay = send(x.decay); const size_t in = end, out = size_t(n) * r.heads * r.dim * 4;
     g.begin(); g.up(0, in); g.then(); steps.add(at, base, r, P, n, k, q, v, uint32_t(r.heads * r.dim), beta, decay, uint32_t(in / 4), uint32_t((in + out) / 4)); g.then(); g.down(in, out); g.run();
     std::vector<float> o(out / 4); std::memcpy(o.data(), g.back() + in, out); return o;
 }
 static bool same(Gpu& g, DeltaSteps& steps, const DeltaRule& r) {
-    Held pc(r), back(r); const auto at = g.room(DeltaSteps::bytes(r)); const size_t W = size_t(256) * r.dim * 4 * (2 * r.key_heads + 2 * r.heads) + size_t(256) * 8 * r.heads + DeltaSteps::work(r, 256); g.work(W);
+    Held pc(r), back(r); const auto at = g.room(DeltaSteps::bytes(r)); const size_t W = size_t(256) * r.dim * 4 * (2 * r.key_heads + 2 * r.heads) + size_t(256) * 8 * r.heads + DeltaSteps::work(r, 256) + 4; g.work(W);
     int64_t P = 0, base = 0; const int sizes[] = {1, 3, 16, 17, 40, 256}; bool ok = true;
     auto pass = [&](int n) { const Input x = inputs(r, n); const auto a = on_pc(r, pc, P, n, x), b = on_card(g, steps, at, base, r, P, n, x); ok = ok && !std::memcmp(a.data(), b.data(), a.size() * 4) && base == pc.base; P += n; };
     auto equal = [&] { steps.get(at, r, back.host()); back.base = base; pc.clean(r, P); back.clean(r, P); ok = ok && pc == back; };

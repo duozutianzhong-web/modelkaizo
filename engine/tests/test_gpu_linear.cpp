@@ -126,12 +126,14 @@ static void walk(Gpu& g, const char* name, const LinearShape& s, const std::vect
     for (size_t pass = 0; pass < passes.size(); pass++) {
         const auto [n, stay] = passes[pass]; const Floats start = some(n * W, 0, 1); std::vector<Loose> loose; const size_t heads = size_t(n) * s.rule.heads;
         auto taken = [&](uint32_t place, size_t words) { const float* p = reinterpret_cast<const float*>(g.back()) + place; return Floats(p, p + words); };
-        auto send = [&] { std::memcpy(g.there() + at.res * size_t(4), start.data(), n * W * 4); g.begin(); g.up(at.res * size_t(4), n * W * 4); g.then(); };
+        auto send = [&](uint32_t stop = 0) { std::memcpy(g.there(), &stop, 4); std::memcpy(g.there() + at.res * size_t(4), start.data(), n * W * 4); g.begin(); g.up(0, 4); g.up(at.res * size_t(4), n * W * 4); g.then(); };
         auto results = [&] { g.down(at.res * size_t(4), n * W * 4); g.down(at.mid * size_t(4), size_t(n) * D * 4); g.down(at.inject * size_t(4), size_t(n) * S * 4); g.down(at.gates * size_t(4), n * W * 4); };
         auto look = [&] { return std::vector<Floats>{taken(at.res, n * W), taken(at.mid, size_t(n) * D), taken(at.inject, size_t(n) * S), taken(at.gates, n * W)}; };
+        // A list that is stopped changes nothing, whatever it was about to do.
+        if (pass % 3 == 0) { send(1); for (int l = 0; l < N; l++) { card.add(st, l, P, n, l ? at.mid : LinearLayers::kNone); g.then(); } g.run(); card.ran(st, 0, 0); }
         // A pass that can be taken back runs twice from the same state: all layers in one list, then a list for each, which shows its exponentials.
-        std::vector<Floats> together; if (n <= kUndo) { count = {}; send(); for (int l = 0; l < N; l++) { card.add(st, l, P, n, l ? at.mid : LinearLayers::kNone); g.then(); } results(); g.run(); card.ran(st, true); together = look(); if (n == 1) one = count; }
-        for (int l = 0; l < N; l++) { if (l) g.begin(); else send(); card.add(st, l, P, n, l ? at.mid : LinearLayers::kNone); g.then(); g.down(at.beta * size_t(4), heads * 4); g.down(at.decay * size_t(4), heads * 4); g.down(at.inject_attn * size_t(4), size_t(n) * S * 4); results(); g.run(); card.ran(st, true); loose.push_back({taken(at.beta, heads), taken(at.decay, heads), taken(at.inject_attn, size_t(n) * S), taken(at.inject, size_t(n) * S)}); }
+        std::vector<Floats> together; if (n <= kUndo) { count = {}; send(); for (int l = 0; l < N; l++) { card.add(st, l, P, n, l ? at.mid : LinearLayers::kNone); g.then(); } results(); g.run(); card.ran(st, 0, N); together = look(); if (n == 1) one = count; }
+        for (int l = 0; l < N; l++) { if (l) g.begin(); else send(); card.add(st, l, P, n, l ? at.mid : LinearLayers::kNone); g.then(); g.down(at.beta * size_t(4), heads * 4); g.down(at.decay * size_t(4), heads * 4); g.down(at.inject_attn * size_t(4), size_t(n) * S * 4); results(); g.run(); card.ran(st, l, l + 1); loose.push_back({taken(at.beta, heads), taken(at.decay, heads), taken(at.inject_attn, size_t(n) * S), taken(at.inject, size_t(n) * S)}); }
         const auto last = look(); const Floats &res = last[0], &mid = last[1], &inj = last[2], &gates = last[3]; for (size_t i = 0; i < together.size(); i++) wrong += differ(together[i].data(), last[i].data(), last[i].size());
         for (auto* side : {&same, &own}) {
             Floats r = start, cur, y, z, i0, i1, gate; const bool mine = side == &same;
@@ -192,7 +194,7 @@ int main(int argc, char** argv) {
                     s = {d.count("embedding_length"), d.count("hyper_connection.count"), d.count("hyper_connection.low_rank"), {d.count("ssm.group_count"), d.count("ssm.time_step_rank"), d.count("ssm.state_size"), 0}, (float)d.real("attention.layer_norm_rms_epsilon")};
                     own.push_back({{V("hc_attn_norm.weight"), M("hc_attn_down_inject"), M("hc_attn_up")}, {V("hc_ffn_norm.weight"), M("hc_ffn_down_inject"), M("hc_ffn_up")}, M("attn_qkv_gate"), M("ssm_beta_alpha"), M("ssm_out"), V("ssm_a"), V("ssm_dt.bias"), V("ssm_norm.weight"), V("ssm_conv1d.weight")});  // the model has turned the last into planes
                 }
-                if (own.empty()) say("the model has no such layers", false); else if (own[0].qkvz.fmt == Fmt::FF) std::printf("weights in 32 bits are not for the card\n"); else walk(*g, "the model's own layers", s, own, 256, few);
+                if (own.empty()) say("the model has no such layers", false); else walk(*g, "the model's own layers", s, own, 256, few);
             }
             { const auto s = shape(64, 2, 4); Made w(s, 3, Fmt::K5, Fmt::B8); auto little = Gpu::open(which, 3 << 20, why, plain); LinearLayers card(*little, s, 1); int fit = 0; bool full = false; try { for (; fit < 100; fit++) card.put(w.layer[fit % 3]); } catch (const GpuError&) { full = true; } say("a card that is full says so and keeps the layers it has", full && fit == card.layers()); }
         } catch (const std::exception& e) { say(e.what(), false); }
