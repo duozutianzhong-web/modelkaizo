@@ -255,6 +255,7 @@ int main(int argc, char** argv) {
         // A call begun for the model, one it writes itself, and one that breaks off.
         const std::string begun = flat(f.call("look", 3, "what", "a \"b\"\nc")), whole = begun + second(f); std::string rest; const bool early = f.complete(begun, kLook, 3, rest) || f.complete(whole.substr(0, whole.size() - 1), kLook, 3, rest), done = f.complete(whole, kLook, 3, rest);
         const auto c = f.calls(whole + rest); auto b = f.calls(begun);
+        const std::string half = whole.substr(0, whole.rfind('x') + 1); std::string end; const bool shut = f.ended(half, " (…)", kLook, 3, end); const auto e = f.calls(half + end); check(name + ", ended", shut && e.size() == 1 ? e[0].args.at("where") + (end.ends_with(rest) ? "" : "?") : "not one call", "x (…)"); check(name + ", only its last argument", f.ended(begun, "", kLook, 3, end) == f.key_a.empty() ? "yes" : "no", "yes");  // where all are one object, it may be any
         check(name + ", calls", c.size() == 1 && b.size() == 1 ? c[0].name + "(" + c[0].args.at("what") + "," + c[0].args.at("where") + ")" + b[0].name + std::to_string(early) + std::to_string(done) : "not one call", "look(a \"b\"\nc,x)look01");
     }
     // Two days, made by time zones that are a day apart, as the program runs on past midnight. A layout that was recognised yesterday tells today's date.
