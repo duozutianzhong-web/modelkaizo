@@ -194,6 +194,7 @@ private:
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
+    SearchNeed::Along along_;  // asked with the last tokens that read_tokens() reads
     // What the model remembers can have been damaged on disk. Then it reads the whole conversation, t, once more: who waits for an answer only waits longer.
     // To be called where e is caught; throws it again if that has been done already for this answer, or cannot help.
     Json without_card(const Answer& a);

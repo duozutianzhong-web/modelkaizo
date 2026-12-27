@@ -817,7 +817,9 @@ void ChatEngine::read_tokens(const std::vector<int>& t, float* logits, const Emi
         if (seen_ != before) emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}}));  // no longer looking
         struct Told { std::function<void(double)>& f; ~Told() { f = nullptr; } } during{m_.on_layer};  // a long piece takes a minute: it is seen to go on
         if (n > 300) m_.on_layer = [&](double part) { if (now_s() - told < 0.5) return; told = now_s(); emit(Json::object({{"type", "reading"}, {"done", int64_t(i + k * part)}, {"total", n}})); };
-        m_.forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
+        if (i + k == n && !along_.asides.empty()) { along_.answers.resize(along_.asides.size() * m_.vocab_out()); if (!m_.forward_asking(*st_, &t[i], k, logits, along_.asides, along_.answers.data())) along_.answers.clear(), m_.forward(*st_, &t[i], k, logits, 1); }
+        else m_.forward(*st_, &t[i], k, logits, i + k == n);
+        i += k; doing_.done = i;
         for (auto& p : st_->pictures) if (p.v && p.first + int64_t(p.cols) * p.rows <= st_->len() + (int64_t)st_->fresh.size()) { p.v = nullptr; sights_.pop_front(); }  // read to the end: not all of a question's pictures at once
         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
         if (i < n && stop_) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
@@ -1501,20 +1503,23 @@ Json ChatEngine::answer(Answer& a) {
     brought_.clear(); given_ = 0; nobody_ = false;
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
         size_t had = sources.a.size(); in_vault.clear();
+        // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
+        std::vector<int> before; if (!round && ask_first && !opened) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }
+        const bool page_named = search && tools && !address(text).empty(), chooses = notes_first && tools && VaultTools::orders(text);  // chooses: the model does, which function
+        const auto unclear = [&] { return search && notes_first && !story && !Notes::asks_web(text) && notes->where(text, "", true, pace) == Notes::ANYWHERE; };  // no word tells whether it is about his own life, or only the name of a note
+        along_ = {}; if (!round && ask_first) { if (unclear()) own_->add_to(along_, before); if (search && !page_named && !his_tasks && !chooses && !wants_search(text)) need_->add_to(along_, before); }
         const double t0 = now_s(); run(t, lg.data(), emit); const double took = now_s() - t0; bool asking = false; std::string asked; ChatFormat::Pieces call;
         auto add_call = [&](bool mark, const std::string& s) { asking = true; asked += s; if (!call.empty() && call.back().first == mark) call.back().second += s; else call.push_back({mark, s}); };
         for (auto& [mark, s] : begin) add_call(mark, s);
         if (!round && ask_first) {
-            // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
-            std::vector<int> before; if (!opened) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }
-            const auto judge = [&](auto& f, auto&&... more) { for (;;) try { return f(*st_, before, text, more...); } catch (const Spoiled& e) { const auto all = st_->tokens; read_again(e, all, lg.data(), emit); } };
-            const bool can = pending_.empty() && !stop_, page = can && search && tools && !address(text).empty();
-            if (can && search && notes_first && !story && !Notes::asks_web(text) && notes->where(text, "", true, pace) == Notes::ANYWHERE) {  // no word tells, or only the name of a note: the model is asked
+            const auto judge = [&](auto& f, auto&&... more) { struct With { SearchNeed& n; ~With() { n.along = nullptr; } } with{f}; f.along = &along_; for (;;) try { return f(*st_, before, text, more...); } catch (const Spoiled& e) { const auto all = st_->tokens; read_again(e, all, lg.data(), emit); } };
+            const bool can = pending_.empty() && !stop_, page = can && page_named;
+            if (can && unclear()) {  // the model is asked
                 if (judge(*own_, Notes::of_now(text))) own_life = true, where = Notes::FIRST;
                 else if (own_->able()) general = true, where = notes->where(text, "", true, pace);
             }
-            const bool orders = can && notes_first && tools && VaultTools::orders(text);  // then the model chooses the function
-            needs_web = can && search && (page || (!his_tasks && (wants_search(text) || (!orders && judge(*need_))))); asked_notes = can && notes_first && !orders ? std::max(calls_for_notes(needs_web), int(his_tasks)) : 0;
+            const bool orders = can && chooses;
+            needs_web = can && search && (page || (!his_tasks && (wants_search(text) || (!orders && judge(*need_))))); along_ = {}; asked_notes = can && notes_first && !orders ? std::max(calls_for_notes(needs_web), int(his_tasks)) : 0;
             if (can && notes_first && !orders && !asked_notes && !page && !story && note_matters(text)) asked_notes = 2;
             if (asked_notes == 2 && needs_web && !notes_say(own_call())) asked_notes = 0;
             if (can && notes_first && !orders && !page && !story && Notes::about_eating(text)) if (const std::string s = must_not_eat(text, msgs, sources, emit); !s.empty()) had = sources.a.size(), himself += (himself.empty() ? "" : "\n\n") + s;  // with what the web says of the dish, not instead of it

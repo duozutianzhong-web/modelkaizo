@@ -60,11 +60,16 @@ SearchNeed::SearchNeed(Model& m, const ChatFormat& f, What what) : m_(m), f_(f),
     for (const Text& t : what == MATTERS ? std::span<const Text>(kMatters) : what == ORDER ? std::span<const Text>(kOrder) : what == OWN_LIFE ? std::span<const Text>(kOwn) : std::span<const Text>(kProbes)) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
 }
 
+std::vector<int> SearchNeed::aside(size_t i, const std::vector<int>& before) const {
+    auto t = before; t.insert(t.end(), probes_[i].tokens.begin(), probes_[i].tokens.end()); if ((int)t.size() > kUndone) t.erase(t.begin(), t.end() - kUndone); return t;
+}
+void SearchNeed::add_to(Along& a, const std::vector<int>& before) const { if (known_ && able_) for (size_t i = 0; i < probes_.size(); i++) if (weight_[i]) a.asides.push_back(aside(i, before)); }
 std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
     std::vector<float> r, lg(m_.vocab_out());
     for (size_t i = 0; i < probes_.size(); i++) {
         if (known_ && !weight_[i]) { r.push_back(0); continue; }
-        auto t = before; t.insert(t.end(), probes_[i].tokens.begin(), probes_[i].tokens.end()); if ((int)t.size() > kUndone) t.erase(t.begin(), t.end() - kUndone);
+        const auto t = aside(i, before);
+        if (along && !along->answers.empty()) if (const auto x = std::find(along->asides.begin(), along->asides.end(), t); x != along->asides.end()) { const float* l = &along->answers[size_t(x - along->asides.begin()) * lg.size()]; r.push_back(l[probes_[i].yes] - l[probes_[i].no]); continue; }
         m_.forward(s, t.data(), (int)t.size(), lg.data(), 1); m_.accept(s, 0); r.push_back(lg[probes_[i].yes] - lg[probes_[i].no]);
     }
     if (std::getenv("MK_DEBUG_SEARCH")) { for (float x : r) std::fprintf(stderr, "%.2f ", x); std::fprintf(stderr, "-> %.2f\n", known_ ? score(r) : 0.0); }

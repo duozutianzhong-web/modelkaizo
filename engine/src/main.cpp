@@ -188,6 +188,18 @@ int main(int argc, char** argv) try {
         { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
           for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
           check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
+        {   // questions asked along with a text, against the same ones asked one after the other, in short and long pieces; the context is small enough that old blocks are dropped on the way
+            auto one = m.new_state(dir + "/c", Vault()), r = m.new_state(dir + "/a", Vault()); bool same = true; int together = 0; size_t at = 0; auto next = [&](int k) { std::vector<int> t; while (k--) t.push_back(ids[at++ % ids.size()]); return t; };
+            const auto equal = [&](const float* x, const float* y) { same = same && !std::memcmp(x, y, size_t(m.vocab) * 4); };
+            for (int k : {1, 3, 16, 30, 41, 255, 257, 600, 7, 1000, 900, 2, 1000, 5, 60}) {
+                k = std::min(k, m.opt.max_batch - 3 * kUndo); const auto t = next(k); std::vector<std::vector<int>> asides{next(1 + k % kUndo), next(kUndo), next(1 + k % 5)}; std::vector<float> a(size_t(3) * V), b(size_t(3) * V);
+                m.forward(*one, t.data(), k, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.accept(*one, k); for (size_t i = 0; i < 3; i++) { m.forward(*one, asides[i].data(), (int)asides[i].size(), &a[i * V], 1); m.accept(*one, 0); }
+                if (m.forward_asking(*r, t.data(), k, lg.data(), asides, b.data())) together++; else { m.forward(*r, t.data(), k, lg.data(), 1); m.accept(*r, k); for (size_t i = 0; i < 3; i++) { m.forward(*r, asides[i].data(), (int)asides[i].size(), &b[i * V], 1); m.accept(*r, 0); } }
+                equal(lg.data(), ref.data()); for (size_t i = 0; i < 3; i++) equal(&a[i * V], &b[i * V]);
+                const auto more = next(kUndo); m.forward(*one, more.data(), kUndo, ref.data(), 1); m.forward(*r, more.data(), kUndo, lg.data(), 1); equal(lg.data(), ref.data()); m.accept(*one, k % kUndo); m.accept(*r, k % kUndo);
+            }
+            std::printf("  %d of 15 texts read together with their questions\n", together); check("asking along changes nothing", same && one->sound() && r->sound() && one->len() == r->len());
+        }
         {   // passes of every length that keep any number of their tokens, saved and loaded at times, against one token at a time
             const int N = std::min(160, (int)ids.size()); auto one = m.new_state(dir + "/c", Vault()), r = m.new_state(dir + "/a", Vault()); std::vector<float> all(size_t(N) * V); for (int i = 0; i < N; i++) m.forward(*one, &ids[i], 1, &all[size_t(i) * V], 1);
             bool same = true;
