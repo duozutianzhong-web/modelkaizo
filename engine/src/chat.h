@@ -156,7 +156,7 @@ private:
     std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's
     void clean(bool alone);                            // removes what nothing needs any more, see places.h
     void daily() { if (!*claim_) { claim_.reset(); claim_ = std::make_unique<Claim>(dir_); } if (*claim_) clean(false); else cleaned_ = now_s(); }
-    std::vector<int> kinds() const;  // of beginnings: what can be switched on together, of WEB and NOTES
+    std::vector<int> kinds() const;  // of beginnings: what can be switched on together, of WEB and NOTES, or what a story is asked for with
     std::string start_name(const std::vector<int>& known, const Room& kept) const;
     Room his_starts(const Owner& who) const { return {home(who), Vault(who.secret, ".start")}; }
     void clear_starts(const Room& kept, const std::string& rules);  // whoever holds queue_, or the working thread
@@ -199,7 +199,7 @@ private:
     Json without_card(const Answer& a);
     void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    enum : int { WEB = 1, NOTES = 2 };  // which functions it may call
+    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for
     static const std::vector<Function>& functions(int which);
     std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
     std::string opening(const std::tm& day, int which = WEB) const;
