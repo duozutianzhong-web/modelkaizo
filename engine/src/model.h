@@ -190,6 +190,7 @@ private:
 };
 
 std::unique_ptr<Model> open_model(const Options& o);
+std::unique_ptr<Model> no_model(Options o);  // for a chat without one: it knows no token (vocab is 0), and nothing can be asked of it
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
 inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; }  // takes the memory now, not as the conversation grows
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }

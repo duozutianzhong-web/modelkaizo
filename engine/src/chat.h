@@ -68,6 +68,7 @@ public:
     std::shared_ptr<Answer> ask(const Secret& who, const Json& request);
     std::shared_ptr<Answer> live(const Secret& who, const std::string& id) const;  // what is being written or waits in this conversation, if anything
     void hurry(const Secret& who, const std::string& id);  // enough thought: the reply is to begin
+    void leave_off();  // for good: ends the answer that is being written and withdraws the others; what is asked after that is refused
     void stop(const Secret& who, const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written for him.
     void work();                       // answers what is asked, until end() is called
     void end() { std::lock_guard<std::mutex> l(queue_); end_ = look_stop_ = true; if (!reading_early_.empty()) stop_ = m_.halt = true; more_.notify_all(); }  // work() returns when nothing waits any more
@@ -87,6 +88,7 @@ public:
     Json taken(const Secret& who, bool all, bool here) const;
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     std::function<void(int tokens, double seconds)> answered;                // after each answer, on the thread that answers, as is
+    std::function<void()> starts; std::function<void(bool whole)> ends;      // of every answer, on the same thread; whole: it was neither stopped nor broken off
     std::function<void(int tokens, double seconds)> has_read;                // and after each text read for one
     std::function<std::string(const std::string& why)> card_failed;          // the graphics card does not compute any more; returns what to say, nothing if the program starts anew without it. Both are set before work()
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
@@ -112,6 +114,7 @@ public:
 private:
     using Emit = std::function<void(const Json&)>;
     struct Room { std::string dir; Vault vault; };  // where a conversation lies, and what opens it
+    std::atomic<bool> left_{false}; void no_model() const;  // throws if nothing can be asked: there is none, or the program is about to start again
     std::string home(const Owner& who) const { return dir_ + "/" + who.id; }
     Room room(const Owner& who, const std::string& id) const;
     Room lobby(const Owner& who) const { return {home(who), Vault(who.secret, "")}; }  // what is his but in no conversation: rules, and files no question has taken along yet
@@ -182,6 +185,7 @@ private:
     struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; bool aside = false, story = false; };  // shut: why not the web; aside: the notes are asked before it
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, int refused, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // refused: how often it had to write other words for this question
     bool note_matters(const std::string& question);  // one says something the answer has to know, though the question does not ask for it
+    std::string must_not_eat(const std::string& question);  // from the notes, if it matters for a question about food
     bool words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down, const std::string& open);  // msgs: with the question; searches: of this answer. true: all it would look for was looked for already
     std::string about_him(const std::string& question);  // from the notes, as the model reads it, or nothing
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);

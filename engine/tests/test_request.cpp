@@ -91,7 +91,15 @@ int main() {
         {"the same at the begin of a passage", "星の船 登場人物", "病にかかり、アオイが治した。\n冷たくあたる。\n命令でアオイ(あおい)の館を襲い、倒されて死亡。", {"アオイ", "ハルト"}, {}, 0, "; ; 病にかかり、アオイが治した。/冷たくあたる。/命令でアオイ(あおい)の館を襲い、倒されて死亡。"},
         {"somebody else is spoken of who is not named", "星の船 登場人物", "アオイは剣士。\n命令でアオイ(あおい)の館を襲い、倒されて死亡。\nその後、生まれ変わった。\nアオイは無口。\n病にかかり、アオイが治した。\nアオイは18歳。\nその後、アオイが勝った。\nアオイを慕う者も多い。\n身長は160cm。", {"アオイ", "ハルト"}, {}, 0, "アオイは剣士。/アオイは無口。/アオイは18歳。/その後、アオイが勝った。/アオイを慕う者も多い。/身長は160cm。; ; 命令でアオイ(あおい)の館を襲い、倒されて死亡。/その後、生まれ変わった。/病にかかり、アオイが治した。"},
         {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
+        {"a field in bold is no heading of another", "登場人物", "## アオイ(あおい)\n**CV：水城レン**\n氷で攻撃する。\n強い相手には興味を持つ。\n**最終巻で生存**\n医者になった。\n### アオイの特徴\n無口。\n### 氷の技\n1. 壱：吹雪", {"アオイ", "ハルト"}, {}, 0, "## アオイ(あおい)/**CV：水城レン**/氷で攻撃する。/強い相手には興味を持つ。/**最終巻で生存**/医者になった。/### アオイの特徴/無口。/### 氷の技/1. 壱：吹雪; ; "},
+        {"named in the part of another", "登場人物", "## アオイ\n無口。\n## 大門ゴウ\nアオイは弟子である。\n怪力。\n...\nアオイが修行中は眠っていた。\n目を覚ました。", {"アオイ", "ハルト"}, {}, 0, "## アオイ/無口。/アオイは弟子である。; ; アオイが修行中は眠っていた。/目を覚ました。"},
     }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
+
+    // Of what has no clear owner only what says at least whom it speaks of is shown: anything else would be given to one of them.
+    for (auto& [text, shown] : std::vector<std::pair<std::string, std::string>>{
+        {"## 水城レン\n...\n力を操る。\nアオイとの対決に敗れて死亡。\n## 大門ゴウ\n画家として活躍し、アオイを描き続けている。", "## 水城レン/.../## 大門ゴウ/画家として活躍し、アオイを描き続けている。"},
+        {"身長は156cm。\n大門ゴウは豪快。\n18歳である。", "大門ゴウは豪快。/18歳である。"}, {"二人は幼なじみ。\n無口。\n## 大門ゴウ", "二人は幼なじみ。/## 大門ゴウ"}, {"## 最後まで生存\nアオイを描いている。\n### 剣士：水城レン(みずき)\n無口。", "## 最後まで生存/### 剣士：水城レン(みずき)/無口。"}, {"無口。\n16歳。", "無口。/16歳。"}, {"アオイは慎重。\n...\n今も画家で、アオイを描いている。\n無口。\n## 大門ゴウ\n豪快。", "## 大門ゴウ/豪快。"}, {"|名前|年齢|\n|---|---|\n|大門ゴウ|52|", "|名前|年齢|/|---|---|/|大門ゴウ|52|"},
+    }) { std::string is = join(owned("登場人物一覧", {text}, {"アオイ", "ハルト"}, {}, 0).shown); while (!is.empty() && is.back() == '\n') is.pop_back(); std::replace(is.begin(), is.end(), '\n', '/'); check(is, shown, "what of nobody is shown"); }
 
     const char* const before = "東京 人口 胡蝶しのぶ 鬼滅の刃 性格 Goku";
     for (const char* q : {"大阪の人口は現在何人？", "大阪は？", "冨岡義勇は？", "What about Osaka?", "もう一度、大阪を調べて"}) check(std::to_string(asks_anew(q, before)), "1", std::string("asks about something else: ") + q);

@@ -225,19 +225,21 @@ def limited(d):  # how much memory and how many cores the program may use, chose
 
 class Store(http.server.ThreadingHTTPServer):  # the model hub, with a small model and what it sees pictures with
     daemon_threads = True
-    def __init__(s, model, eyes): super().__init__(('127.0.0.1', 0), Store.Ask); s.has = {'m/small.gguf': model, 'eyes.gguf': eyes}; s.slow = 0; s.cut = 0; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; s.wants = {n: (len(b), hashlib.sha256(b).hexdigest()) for n, b in s.has.items()}; threading.Thread(target=s.serve_forever, daemon=True).start()
+    def __init__(s, model, eyes): super().__init__(('127.0.0.1', 0), Store.Ask); s.has = {'m/small.gguf': model, 'eyes.gguf': eyes}; s.slow = 0; s.cut = 0; s.gone = False; s.late = 'eyes.gguf'; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; s.wants = {n: (len(b), hashlib.sha256(b).hexdigest()) for n, b in s.has.items()}; threading.Thread(target=s.serve_forever, daemon=True).start()
     def env(s): return {'HF_ENDPOINT': s.at, 'MK_STANDARD': ' '.join(['some/tiny', 'c0ffee'] + [str(x) for n in ('m/small.gguf', 'eyes.gguf') for x in (n, *s.wants[n])])}
     class Ask(http.server.BaseHTTPRequestHandler):
         def log_message(s, *a): pass
         def do_GET(s):
             r = s.server; name = s.path.split('/resolve/c0ffee/')[-1]; body = r.has.get(name); ask = s.headers.get('Range'); r.asked.append((name, ask))
+            if r.gone: s.close_connection = True; return  # as if there were no way there
             if body is None: s.send_response(404); s.send_header('Content-Length', 0); s.end_headers(); return
             a, z = (ask or 'bytes=0-').split('=')[1].split('-'); a, z = int(a), min(len(body), int(z or len(body)) + 1); s.send_response(206 if ask else 200); s.send_header('Content-Length', z - a); s.send_header('Content-Range', f'bytes {a}-{z - 1}/{len(body)}') if ask else None; s.end_headers()
-            if name == 'eyes.gguf' and r.cut: z = a + r.cut; r.cut = 0  # the connection breaks
+            if name == r.late and r.cut: z = a + r.cut; r.cut = 0  # the connection breaks
             for i in range(a, z, 1 << 16):
+                if r.gone: s.close_connection = True; return
                 try: s.wfile.write(body[i:min(z, i + (1 << 16))])
                 except OSError: return
-                time.sleep(r.slow if name == 'eyes.gguf' else 0)
+                time.sleep(r.slow if name == r.late else 0)
 
 def seeing(d):  # the file with which the model sees pictures: with a new installation, and fetched from the page
     eyes = os.path.join(d, 'eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tiny', 'make_tiny_vision.py'), eyes], check=True); eyes = open(eyes, 'rb').read(); model = open(PACKS['talks'][:-4] + '.gguf', 'rb').read(); hub = Store(model, eyes); r = Releases(); there = lambda p, n='vision.gguf': os.path.exists(p.path('models', n)) and open(p.path('models', n), 'rb').read() == eyes
@@ -258,6 +260,8 @@ def seeing(d):  # the file with which the model sees pictures: with a new instal
         hub.cut = 1 << 18; hub.slow = 0; n = len(hub.asked); said = p.talk(text='one', options={'max_tokens': 8, 'temperature': 0}); id = said[0]['id']; chat = p.ask('GET', '/api/chats/' + id)[1]; load(p); s = p.wait(lambda s: s['images']); more = [x for _, x in hub.asked[n:]]
         check(there(p) and 'eyes' not in s and p.p.poll() is None and len(more) >= 2 and more[0] == f'bytes={part}-' and p.ask('GET', '/api/chats/' + id)[1] == chat, 'seeing: goes on from there, also after a break, and then sees with the same conversations', [s, more, part]); check(not there(p, 'vision.gguf.part') and not os.path.exists(p.path('models', 'vision.gguf.part')), 'seeing: nothing is left')
         a = p.ask('POST', '/api/limits', {'ram': p.status()['limits']['ram']['least']}); s = p.wait(lambda s: s['limits']['ram']['now'] == s['limits']['ram']['least'] or 'why' in s['limits']); check(a[0] == 200 and (s['images'] or step(s) == 'unfit'), 'seeing: with the least memory, too, or it says why not', [a, s])
+        eye = lambda: next(m for m in json.loads(p.ask('GET', '/api/models')[1])['list'] if m['id'] == 'eyes'); m = eye(); a = p.ask('POST', '/api/models', {'delete': 'eyes'}); s = p.wait(lambda s: not s['images'] and not there(p)); check(a[0] == 200 and m['whole'] and m['there'] == len(eyes) and p.talk(text='one', chat=id)[-1]['type'] == 'done', 'seeing: that file can be deleted', [m, a, s])
+        p.ask('POST', '/api/models', {'load': 'eyes'}); s = p.wait(lambda s: s['images']); check(there(p) and eye()['whole'], 'seeing: and loaded again', s)
     wrong = Store(model, eyes); wrong.has['eyes.gguf'] = bytes(len(eyes))
     with place('falsch', hub=wrong) as p: load(p); s = p.wait(lambda s: 'why' in s['eyes']); check(step(s) == 'offered' and '2回とも' in s['eyes']['why'] and not [x for x in os.listdir(p.path('models')) if x.startswith('vision')] and p.p.poll() is None, 'seeing: a wrong one is not used', [s, os.listdir(p.path('models'))])
     with place('allein', None, '--update', 'off') as p: load(p); s = p.wait(lambda s: step(s) == 'later'); p.end(); p.start('--ctx', '65536', '--update', 'off'); check(there(p) and p.status()['images'], 'seeing: with nobody to start it again, from the next start on', s)
@@ -363,6 +367,159 @@ def failing(d):  # the card fails within a list, at the beginning of a pass, in 
     kinds = [(x, y) for x in ('talks', 'words', 'many') for y in (True, False)]; want = dict(zip(kinds, at_once([lambda x=x: one(*x, 0) for x in kinds])))
     for x, k, got in at_once([lambda x=x, k=k: (x, k, one(*x, k)) for x in kinds for k in (1, 3, 8)]): check(got == want[x], f'failing: {x[0]}, {"reading" if x[1] else "writing"}, list {k}: the same words as without a card, in that answer and in the next', [got, want[x]])
 
+def sizes(d, owned=False):  # the standard model in two sizes, here two tiny ones that say other words: from one to the other and back
+    small, big = (open(PACKS[x][:-4] + '.gguf', 'rb').read() for x in ('talks', 'words')); BIG = 'Q8/big.gguf'; r = Releases(); how = '--ctx', '8192'; MINE = {'mine.gguf': b'mine', 'other.mkp': b'other', 'big.txt': b'text'}
+    class Two(Store):
+        def __init__(s, data=big, said=None): super().__init__(small, b''); s.has[BIG] = data; s.wants[BIG] = len(data), hashlib.sha256(said or data).hexdigest(); s.late = BIG
+        def env(s): return super().env() | {'MK_STANDARD8': ' '.join(['some/tiny', 'c0ffee', BIG, *map(str, s.wants[BIG]), 'eyes.gguf', '0', 'x'])}
+    first = Place(os.path.join(d, 'erst'), r); os.remove(first.path('settings.txt')); os.remove(first.path('m.mkp')); first.free = True; first.env = Two().env(); first.answers = '1\n\ny\n'
+    with first.start(*how): begun = {n: open(first.path('models', n), 'rb').read() for n in os.listdir(first.path('models'))}; settings = open(first.path('settings.txt')).read()  # as a new installation leaves it
+    if not check(set(begun) == {'small.mkp', 'small.gguf'} and 'model=' in settings, 'sizes: a new installation', [list(begun), settings]): return
+    def lay(name, hub, more='', **env):
+        p = Place(os.path.join(d, name), r); os.remove(p.path('m.mkp')); p.free = True; p.env = hub.env() | env; os.makedirs(p.path('models')); [open(p.path('models', n), 'wb').write(b) for n, b in (begun | MINE).items()]; open(p.path('settings.txt'), 'w').write(settings + 'ram=1\n' + more); return p
+    def go(p, *more): p.start(*how, *more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return p
+    want = lambda p, **x: p.ask('POST', '/api/model', x or {'load': True}); of = lambda s: s.get('other') or {}; step = lambda s: of(s).get('step'); kept = lambda p: [l for l in open(p.path('settings.txt')).read().split() if re.match('model[-=]', l)]; there = lambda p: set(os.listdir(p.path('models'))) - set(MINE)
+    say = lambda p, text='one two', n=16, **q: p.talk(text=text, options={'max_tokens': n, 'temperature': 0}, **q); words = lambda a: ''.join(x.get('delta') or '' for x in a if x['type'] in ('text', 'think')); is_small = lambda a: a[-1]['type'] == 'done' and 'tick' in words(a); is_big = lambda a: a[-1]['type'] == 'done' and bool(re.search(r'w\d+ w\d+', words(a)))
+    ours = lambda p: all(open(p.path('models', n), 'rb').read() == b for n, b in MINE.items()); same = lambda p: all(os.path.exists(p.path('models', n)) and open(p.path('models', n), 'rb').read() == b for n, b in begun.items()); SMALL, LARGE = {'small.mkp', 'small.gguf'}, {'big.mkp', 'big.gguf'}
+    def whole():
+        hub = Two(); hub.slow = 0.02
+        with lay('ganz', hub) as p:
+            go(p); s = p.status(); m = of(s); a = say(p); id = a[0]['id']; check(is_small(a) and m['now'] == 0 and m['sizes'] == [len(small), len(big)] and m['step'] == 'offered' and not m['have'] and not {'missing', 'why', 'old'} & set(m), 'sizes: the other one is offered', [m, words(a)])
+            me = p.me; p.me = '2' * 64; got = [want(p)[0], 'other' in p.status()]; p.me = me; got += [p.ask('POST', '/api/model', {'load': True}, h)[0] for h in ({'X-Relay': '1'}, {'X-Forwarded-For': '1.2.3.4'}, {'Origin': 'http://evil.example'}, {'Sec-Fetch-Site': 'cross-site'})] + [p.ask('POST', '/api/model', x)[0] for x in ({}, {'load': 1})]; check(got == [403, False, 403, 403, 403, 403, 400, 400] and not hub.asked, 'sizes: a visitor, another site and what comes through a relay begin nothing', [got, hub.asked])
+            m = json.loads(want(p, measure=True)[1]); check(m['reads'] > 1e6 and all(abs(a - 1 / (r / m['reads'] + w)) < 0.01 for a, r, w in zip(m['pace'], (64e6, 380e6), (0.06, 0.07), strict=True)) and m['step'] == 'offered' and of(p.status()).get('pace') == m['pace'], 'sizes: how fast it would be here', m)
+            want(p); s = p.wait(lambda s: of(s).get('done', 0) > 0.2 or of(s).get('now')); b = say(p, 'three', chat=id); check(step(s) == 'loading' and is_small(b), 'sizes: meanwhile the chat goes on', [of(s), b[-1]]); want(p, load=False); s = p.wait(lambda s: step(s) == 'offered'); n = len(hub.asked); time.sleep(0.5)
+            check('why' not in of(s) and 0 < of(s)['have'] < len(big) and same(p) and len(hub.asked) == n, 'sizes: can be stopped', [of(s), kept(p)]); hub.cut = 1 << 18; want(p); p.wait(lambda s: of(s).get('done', 0) > 0.5); p.p.kill(); p.gone(); check(same(p) and 'model-load=big' in kept(p), 'sizes: the program is killed while it loads', kept(p))
+            n = len(hub.asked); go(p); p.wait(lambda s: step(s) in ('loading', 'checking', 'waiting') or of(s).get('now')); s = p.wait(lambda s: of(s).get('now') == 1); more = sum(int(z) - int(a) + 1 for _, x in hub.asked[n:] if x for a, z in [x.split('=')[1].split('-')] if z); check(more < 0.8 * len(big), 'sizes: the next start goes on by itself where it was', [more, len(big), hub.asked[n:]])
+            check(of(s).get('old') is True and SMALL | LARGE <= there(p) and same(p), 'sizes: it runs, and the one before is still there', [of(s), there(p)]); c = say(p, 'four', chat=id); s = p.wait(lambda s: 'old' not in of(s)); check(is_big(c) and there(p) == LARGE and ours(p) and sorted(kept(p)) == sorted(['model-self=0'] + [l.replace('small', 'big') for l in settings.split() if l.startswith('model=')]), 'sizes: the same conversation goes on with it, and only the one before is deleted', [words(c), there(p), kept(p)])
+            old = p.ask('GET', '/api/chats/' + id)[1]; want(p); p.wait(lambda s: of(s).get('now') == 0); e = say(p, 'five', chat=id); p.wait(lambda s: 'old' not in of(s)); now = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(is_small(e) and there(p) == SMALL and ours(p) and now[:len(json.loads(old)['messages'])] == json.loads(old)['messages'], 'sizes: and back, with all that was said', [words(e), there(p), kept(p)])
+    def room():
+        hub = Two()
+        with lay('eng', hub, MK_ROOM=str(len(big) // 2)) as p: go(p); m = of(p.status()); a = want(p); check(m.get('missing', 0) > len(big) // 4 and a[0] == 400 and '足りません' in a[1].decode() and not hub.asked and same(p) and is_small(say(p)), 'sizes: too little room is told before anything is loaded', [m, a, hub.asked])
+        if windows or os.geteuid(): print('left   sizes: a disk that runs full, which needs a small one'); return
+        p = lay('voll', hub, MK_ROOM=str(10 ** 12)); at = p.path('models'); keep = at + '-'; shutil.copytree(at, keep); subprocess.run(['mount', '-t', 'tmpfs', '-o', f'size={sum(map(len, begun.values())) + len(big) // 2}', 'x', at], check=True)
+        try:
+            shutil.copytree(keep, at, dirs_exist_ok=True)
+            with p: go(p); want(p); s = p.wait(lambda s: 'why' in of(s)); check(step(s) == 'offered' and same(p) and is_small(say(p)), 'sizes: the disk runs full while it loads: that is told, and the chat goes on', [of(s), there(p)]); a = want(p, drop=True); check(a[0] == 200 and there(p) == SMALL and ours(p), 'sizes: what has come can be deleted', [a, there(p)])
+        finally: subprocess.run(['umount', '-l', at])
+    def away():
+        hub = Two(); hub.slow = 0.02
+        with lay('weg', hub) as p:
+            go(p); want(p); p.wait(lambda s: of(s).get('done', 0) > 0.2); hub.gone = True; time.sleep(1.5); s = p.status(); b = say(p); check(step(s) == 'loading' and is_small(b), 'sizes: the connection is gone: it waits, and the chat goes on', of(s))
+            t = time.time(); want(p, load=False); s = p.wait(lambda s: step(s) == 'offered'); check(time.time() - t < 5 and of(s)['have'] > 0, 'sizes: can be stopped then, too', [time.time() - t, of(s)]); want(p); time.sleep(1); hub.gone = False; s = p.wait(lambda s: of(s).get('now') == 1); check(is_big(say(p)), 'sizes: and goes on when the connection is back', of(s))
+        with lay('lange weg', hub, MK_WAITS='0.01') as p:  # until it gives up, and tries again after a while
+            go(p); want(p); p.wait(lambda s: of(s).get('done', 0) > 0.2); hub.gone = True; s = p.wait(lambda s: 'つながらない' in of(s).get('why', '')); check(step(s) == 'loading' and is_small(say(p)) and 'model-load=big' in kept(p), 'sizes: without a connection for long: that is told', of(s)); hub.gone = False; s = p.wait(lambda s: of(s).get('now') == 1); check('why' not in of(s) and is_big(say(p)), 'sizes: and it goes on all the same', of(s))
+    def by_itself():
+        hub = Two(); hub.slow = 0.02
+        with lay('von selbst', hub, MK_BY_SELF='1') as p:
+            go(p); s = p.wait(lambda s: of(s).get('done', 0) > 0.2); check(of(s).get('self') is True and is_small(say(p)) and 'model-self=1' in kept(p), 'sizes: by itself: it loads without having been asked, and the chat goes on', [of(s), kept(p)]); p.p.kill(); p.gone(); go(p); s = p.wait(lambda s: of(s).get('done', 0) > 0.3); check(of(s).get('self') is True, 'sizes: by itself: goes on after a new start', of(s))
+            want(p, load=False); s = p.wait(lambda s: step(s) == 'offered'); n = len(hub.asked); p.end(); go(p); time.sleep(1); s = p.status(); check(step(s) == 'offered' and 'self' not in of(s) and len(hub.asked) == n and same(p), 'sizes: by itself: stopped is stopped, also after a new start', [of(s), kept(p)])
+            want(p); s = p.wait(lambda s: of(s).get('now') == 1); a = say(p); p.wait(lambda s: 'old' not in of(s)); want(p); p.wait(lambda s: of(s).get('now') == 0); b = say(p); p.wait(lambda s: 'old' not in of(s)); n = len(hub.asked); p.end(); go(p); time.sleep(1); s = p.status(); check(is_big(a) and is_small(b) and step(s) == 'offered' and len(hub.asked) == n, 'sizes: by itself: who has gone back stays there', [of(s), kept(p)])
+        with lay('von selbst eng', hub, MK_BY_SELF='1', MK_ROOM=str(len(big) // 2)) as p: go(p); time.sleep(1); s = p.status(); check(step(s) == 'offered' and of(s)['missing'] > 0 and 'why' not in of(s) and not [l for l in kept(p) if 'self' in l], 'sizes: by itself: not without room, and later if there is', [of(s), kept(p)])
+        with lay('von selbst falsch', Two(said=b'x'), MK_BY_SELF='1') as p: go(p); s = p.wait(lambda s: 'why' in of(s) and step(s) == 'offered'); p.end(); go(p); time.sleep(1); s = p.status(); check(step(s) == 'offered' and same(p) and is_small(say(p)), 'sizes: by itself: what has failed does not begin again', [of(s), kept(p)])
+        with lay('gefragt', Two()) as p: go(p); time.sleep(1); check(step(p.status()) == 'offered' and not [l for l in kept(p) if 'self' in l], 'sizes: nothing begins by itself as long as that is off', kept(p))
+    def wrong():
+        with lay('falsch', Two(said=b'x')) as p: go(p); want(p); s = p.wait(lambda s: 'why' in of(s)); check(step(s) == 'offered' and not of(s)['now'] and same(p) and is_small(say(p)) and p.p.poll() is None and not any(l.startswith('model-next') for l in kept(p)), 'sizes: another file than the right one is not used', [of(s), there(p), kept(p)])
+    def dies():  # at the start, and it goes back by itself
+        for name, data in (('stirbt', b'no'), ('stirbt halb', None)):
+            with lay(name, Two()) as p:
+                go(p); id = say(p)[0]['id']; open(p.path('models', 'big.mkp'), 'wb').write(data or begun['small.mkp'][:len(begun['small.mkp']) // 2]); a = want(p); s = p.wait(lambda s: 'why' in of(s)); check(not of(s)['now'] and '始められなかった' in of(s)['why'] and same(p) and ours(p) and is_small(say(p, 'three', chat=id)) and {l for l in kept(p) if not l.startswith('model=')} == {'model-self=0', 'model-doubt=big'}, f'sizes: {name}: back to the one before', [a, of(s), kept(p), p.said()])
+                want(p); s = p.wait(lambda s: of(s).get('now') == 1); check(is_big(say(p, 'four', chat=id)) and 'model-doubt=big' not in kept(p), f'sizes: {name}: wished again, the broken one is loaded anew', [of(s), kept(p)])
+    def outside():  # the model lies where the person has put it
+        for name, loaded in (('fremd', False), ('geholt', True)):
+            with lay(name, Two()) as p:
+                out = os.path.join(d, 'D ' + name, 'モデル'); os.makedirs(out); [shutil.move(p.path('models', n), out) for n in SMALL]; open(p.path('settings.txt'), 'w').write(f'ram=1\nmodel={os.path.join(out, "small.mkp")}\n' + (f'loaded-small={out}\n' if loaded else '')); go(p)
+                m = of(p.status()); want(p); p.wait(lambda s: of(s).get('now') == 1); a = say(p); s = p.wait(lambda s: 'old' not in of(s)); left = set(os.listdir(out)); check(is_big(a) and bool(m.get('stays')) != loaded and left == LARGE | (set() if loaded else SMALL) and all(open(os.path.join(out, n), 'rb').read() == begun[n] for n in SMALL & left), f'sizes: outside our folder only what we have loaded goes: {name}', [m, sorted(left)])
+                a = want(p, drop=True); check((a[0] == 400) != loaded and set(os.listdir(out)) == left, f'sizes: nor is it dropped: {name}', a); a = p.ask('POST', '/api/models', {'delete': 'large'}); s = p.wait(lambda s: s.get('none') or of(s).get('now') == 0); check(a[0] == 200 and set(os.listdir(out)) == left - LARGE and bool(s.get('none')) == loaded, f'sizes: what we have loaded there can be deleted: {name}', [a, sorted(os.listdir(out))])
+    def falls():  # under its first answer
+        with lay('fällt', Two()) as p:
+            go(p); id = say(p)[0]['id']; want(p); p.wait(lambda s: of(s).get('now') == 1); p.end(); big_ = {n: open(p.path('models', n), 'rb').read() for n in LARGE}
+        with lay('fällt zweimal', Two(), 'model-next=big\n') as p:
+            [open(p.path('models', n), 'wb').write(b) for n, b in big_.items()]
+            for time_ in (1, 2):
+                go(p); check(of(p.status()).get('now') == 1, f'sizes: it is tried, start {time_}', [of(p.status()), kept(p)]); c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 4000, 'temperature': 0}}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(9)]; p.p.kill(); p.gone(); c.close(); check(SMALL <= there(p) and same(p), 'sizes: it ends under its first answer: the one before is there', [there(p), kept(p)])
+            go(p); m = of(p.status()); check(m['now'] == 0 and '2回' in m['why'] and same(p) and is_small(say(p)) and LARGE <= there(p), 'sizes: after the second time it is the one before', [m, kept(p)])
+        with lay('gestoppt', Two(), 'model-next=big\n') as p:
+            [open(p.path('models', n), 'wb').write(b) for n, b in big_.items()]; go(p); c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 4000, 'temperature': 0}}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(9)]; p.ask('POST', '/api/stop', {'chat': ''}); a.read(); c.close()
+            m = of(p.status()); check(m.get('old') is True and same(p), 'sizes: an answer that was stopped is no proof', [m, there(p)]); want(p); s = p.wait(lambda s: of(s).get('now') == 0); check(is_small(say(p)), 'sizes: and one can go back at once', of(s))
+    # The list of them: deleting and loading again, whether it is in use or not
+    lists = lambda p: json.loads(p.ask('GET', '/api/models')[1]); entry = lambda p, id: next(m for m in lists(p)['list'] if m['id'] == id); do = lambda p, **x: p.ask('POST', '/api/models', x); none = lambda s: s.get('none') is True; idle = lambda s: not s.get('job')
+    def until(p, ok, seconds=60):  # the list, once it is like that; the program can be starting anew
+        end = time.time() + seconds; l = None
+        while time.time() < end:
+            try:
+                l = lists(p)
+                if ok({m['id']: m for m in l['list']}, l): return l
+            except (OSError, ValueError, KeyError, http.client.HTTPException): pass
+            time.sleep(0.1)
+        raise TimeoutError(f'the list is {l}')
+    def writing(p, **q):  # an answer has begun and is long
+        c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 1e6, 'temperature': 0, 'effort': 'high', 'max_thoughts': 1e6}, **q}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(30)]; return c, a
+    def used():  # the only one goes under an answer, and comes again
+        hub = Two()
+        with lay('weg damit', hub) as p:
+            go(p); a = say(p); id = a[0]['id']; l = {m['id']: m for m in lists(p)['list']}; check(l['small']['used'] and l['small']['ours'] and l['small']['whole'] and l['small']['size'] == len(small) and l['small']['there'] >= len(small) and not l['large']['there'] and not l['large']['used'] and l['large']['size'] == len(big) and {'delete', 'again'} <= set(l['small']['can']) and 'load' in l['large']['can'] and 'delete' not in l['large']['can'], 'owned: what is there', l)
+            me = p.me; p.me = '2' * 64; got = [do(p, delete='small')[0], p.ask('GET', '/api/models')[0]]; p.me = me; got += [p.ask('POST', '/api/models', {'delete': 'small'}, h)[0] for h in ({'X-Relay': '1'}, {'X-Forwarded-For': '1.2.3.4'}, {'Origin': 'http://evil.example'}, {'Sec-Fetch-Site': 'cross-site'})] + [p.ask('GET', '/api/models', None, {'X-Relay': '1'})[0]]
+            bad = [do(p, **x)[0] for x in ({}, {'delete': 'nobody'}, {'delete': '../mine.gguf'}, {'delete': 'mine.gguf'}, {'delete': 1}, {'use': 'large'})]; check(got == [403] * 7 and bad == [400] * 6 and same(p) and ours(p) and p.p.poll() is None, 'owned: nobody else may, and nothing else goes', [got, bad])
+            c, _ = writing(p, chat=id); late = []; t = threading.Thread(target=lambda: late.append(p.ask('POST', '/api/send', {'text': 'two', 'options': {'max_tokens': 8}}))); t.start(); time.sleep(0.1); r_ = do(p, delete='small'); s = p.wait(none); c.close(); t.join(20); check(not t.is_alive(), 'owned: a question that waits does not hang'); m = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(r_[0] == 200 and not there(p) and ours(p) and s['model'] == '', 'owned: the one in use is deleted under an answer', [r_, there(p), s])
+            check(len(m) == 4 and m[1]['text'] and m[3]['role'] == 'assistant' and m[3]['stopped'] and len(m[3]['text'] + m[3]['think']) > 100, 'owned: what was said is there, also of that answer', m); got = [p.ask('POST', '/api/send', {'text': 'one', 'chat': id})[0], p.ask('GET', '/api/chats')[0], p.ask('GET', '/api/rules')[0], p.ask('GET', '/')[0], p.ask('GET', '/api/chats/' + id)[0]]; check(got == [400, 200, 200, 200, 200], 'owned: without a model one can read, not ask', got)
+            p.end(); go(p); check(none(p.status()) and p.p.poll() is None, 'owned: it starts without a model, too', p.said()); do(p, load='small'); s = p.wait(lambda s: not none(s) and idle(s)); b = say(p, 'three', chat=id); now = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']; check(is_small(b) and now[:4] == m and SMALL <= there(p) and ours(p), 'owned: loaded again, the conversation goes on', [words(b), there(p), s])
+            do(p, delete='small'); p.wait(none); do(p, load='large'); p.wait(lambda s: not none(s) and idle(s)); check(is_big(say(p, 'four', chat=id)) and there(p) == LARGE, 'owned: or the other one instead', there(p))
+    def both():  # the other one beside it, put to use, deleted
+        hub = Two()
+        with lay('beide', hub) as p:
+            go(p); id = say(p)[0]['id']; do(p, load='large'); l = until(p, lambda m, l: m['large']['whole'] and not l.get('job')); check(entry(p, 'small')['used'] and not entry(p, 'large')['used'] and 'use' in entry(p, 'large')['can'] and is_small(say(p, chat=id)) and same(p) and LARGE <= there(p), 'owned: the other one is loaded and only lies there', l)
+            do(p, delete='large'); l = until(p, lambda m, l: not m['large']['there']); check(is_small(say(p, chat=id)) and there(p) == SMALL and same(p) and ours(p), 'owned: the other one is deleted, the chat goes on', there(p)); do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job'))
+            do(p, use='large'); until(p, lambda m, l: m['large']['used']); check(is_big(say(p, chat=id)) and same(p), 'owned: it is put to use, and nothing is deleted for that', there(p)); do(p, delete='large'); until(p, lambda m, l: m['small']['used']); check(is_small(say(p, chat=id)) and there(p) == SMALL and ours(p) and not none(p.status()), 'owned: with that one deleted it goes on with the other', there(p))
+    def half():  # an unfinished one
+        hub = Two(); hub.slow = 0.02
+        with lay('unfertig', hub) as p:
+            go(p); do(p, load='large'); p.wait(lambda s: (s.get('job') or {}).get('done', 0) > 0.2); b = say(p); do(p, stop=True); p.wait(idle); m = entry(p, 'large'); check(is_small(b) and 0 < m['part'] < len(big) and not m['whole'] and 'part' in m['can'], 'owned: a loading that was stopped is told', m)
+            do(p, delete='large', part=True); l = until(p, lambda m, l: not m['large']['part']); check(there(p) == SMALL and same(p) and ours(p) and not any('piece' in n or 'part' in n for n in os.listdir(p.path('models'))), 'owned: what came of it is deleted', os.listdir(p.path('models')))
+    def broken():
+        with lay('kaputt', Two()) as p:
+            go(p); id = say(p)[0]['id']; do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job')); at = p.path('models', 'big.mkp'); b = open(at, 'rb').read(); open(at, 'wb').write(b[:len(b) // 2]); do(p, use='large'); l = until(p, lambda m, l: m['small']['used'] and l.get('why')); check(is_small(say(p, chat=id)) and same(p), 'owned: a broken one is not used, and that is told', l)
+            do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job') and os.path.getsize(at) == len(b)); do(p, use='large'); until(p, lambda m, l: m['large']['used']); check(is_big(say(p, chat=id)) and open(at, 'rb').read() == b, 'owned: loaded again it is whole')
+            do(p, load='large'); p.wait(lambda s: s.get('job')); p.wait(idle); check(is_big(say(p, chat=id)) and open(at, 'rb').read() == b and same(p), 'owned: the one in use is loaded again', [there(p), lists(p)])
+    def once_more(p):  # what the killed one had just started can hold the folder for a moment: then one opens it again
+        for i in range(20):
+            try: return go(p)
+            except RuntimeError:
+                if i == 19 or '別の窓で準備' not in p.said(): raise
+                p.end(); time.sleep(0.3)
+    def cut():  # it is killed in the middle of everything
+        with lay('abgebrochen', Two()) as p:
+            go(p); id = say(p)[0]['id']; b = p.ask('GET', '/api/chats/' + id)[1]; seen = set()
+            for wish, wait in [({'load': 'small'}, t) for t in (0.02, 0.1, 0.2, 0.3, 0.5)] + [({'delete': 'small'}, t) for t in (0, 0.02, 0.05, 0.1, 0.2, 0.3)]:
+                do(p, **wish); time.sleep(wait); p.p.kill(); p.gone(); once_more(p); s = p.wait(lambda s: idle(s)); time.sleep(0.2); s = p.wait(idle); bare = none(s); seen.add((*wish, bare)); good = (not {'small.mkp', 'small.gguf'} & there(p) if bare else is_small(say(p)) and {'small.mkp'} <= there(p)) and ours(p) and p.ask('GET', '/api/chats/' + id)[1] == b and (bare <= ('delete' in wish))
+                if not check(good, f'owned: killed {wait} s after {wish}', [s, there(p), p.said()]): return
+                if bare: do(p, load='small'); p.wait(lambda s: not none(s) and idle(s))
+            check(('delete', True) in seen, 'owned: both sides of the deleting were met', seen)
+        hub = Two(); hub.slow = 0.02
+        with lay('abgebrochen beim Laden', hub) as p:
+            go(p); do(p, load='large'); p.wait(lambda s: (s.get('job') or {}).get('done', 0) > 0.2); p.p.kill(); p.gone(); n = len(hub.asked); go(p); until(p, lambda m, l: m['large']['whole'] and not l.get('job')); more = sum(int(z) - int(a) + 1 for _, x in hub.asked[n:] if x for a, z in [x.split('=')[1].split('-')] if z); check(entry(p, 'small')['used'] and is_small(say(p)) and more < 0.95 * len(big), 'owned: killed while it loads: goes on from there by itself', [more, len(big)])
+    def wrongs():
+        hub = Two()
+        with lay('falsch nochmal', hub) as p: go(p); hub.has['m/small.gguf'] = small[:-9] + b'something'; do(p, load='small'); l = until(p, lambda m, l: l.get('why') and not l.get('job')); check(entry(p, 'small')['used'] and same(p) and ours(p) and is_small(say(p)) and there(p) - {'again'} == SMALL and '2回とも' in l['why'], 'owned: a wrong one does not take the place of the good one', [l, os.listdir(p.path('models'))]); hub.has['m/small.gguf'] = small; do(p, load='small'); p.wait(lambda s: s.get('job')); p.wait(idle); check(same(p) and there(p) == SMALL and is_small(say(p)), 'owned: and the right one does, afterwards', [lists(p), there(p)])
+    def narrow():
+        with lay('kein Platz', Two(), MK_ROOM=str(len(big) // 2)) as p: go(p); m = entry(p, 'large'); a = do(p, load='large'); b = do(p, load='small'); check(m['missing'] > len(big) // 4 and a[0] == b[0] == 400 and '足りません' in json.loads(a[1])['error'] and same(p) and is_small(say(p)), 'owned: no room for both: told before', [m, a, b])
+    def foreign():  # one of the person's own, from somewhere else
+        with lay('fremd', Two()) as p:
+            at = os.path.join(d, 'woanders'); os.makedirs(at, exist_ok=True); [shutil.copy(PACKS['talks'][:-4] + e, at) for e in ('.mkp', '.gguf')]; mine = {n: open(os.path.join(at, n), 'rb').read() for n in os.listdir(at)}; [os.remove(p.path('models', n)) for n in begun]; open(p.path('settings.txt'), 'w').write(f"model={os.path.join(at, 'talks.mkp')}\nram=1\n"); go(p); m = entry(p, 'own')
+            check(m['used'] and not m['ours'] and os.path.basename(m['where']) == 'talks.mkp' and 'forget' in m['can'] and 'delete' not in m['can'], 'owned: one from elsewhere', m); do(p, delete='own'); p.wait(none); check({n: open(os.path.join(at, n), 'rb').read() for n in os.listdir(at)} == mine and ours(p), 'owned: that one stays where it is', os.listdir(at)); do(p, load='small'); p.wait(lambda s: not none(s) and idle(s)); check(is_small(say(p)), 'owned: and the standard one is loaded in its place')
+        with lay('fremd, gleicher Name', Two()) as p:  # the standard one, but the person has put it there
+            at = os.path.join(d, 'daneben'); os.makedirs(at, exist_ok=True); [open(os.path.join(at, n), 'wb').write(b) for n, b in begun.items()]; [os.remove(p.path('models', n)) for n in begun]; open(p.path('settings.txt'), 'w').write(f"model={os.path.join(at, 'small.mkp')}\nram=1\n"); go(p); l = [m for m in lists(p)['list'] if m['used']]; [do(p, delete=m['id']) for m in l if m['id'] != 'eyes']; p.wait(none)
+            check(all(open(os.path.join(at, n), 'rb').read() == b for n, b in begun.items()) and not l[0]['ours'], 'owned: nor is the standard one deleted if it lies elsewhere', [l, os.listdir(at)])
+    def alone():  # the program without the file that starts it: its folder is known by the settings, also while they name no model
+        other = os.path.join(d, 'des Benutzers'); os.makedirs(other)
+        with lay('allein', Two(), HOME=other, XDG_DATA_HOME=other, LOCALAPPDATA=other) as p:
+            os.remove(p.path(START)); go(p); id = say(p)[0]['id']; a = p.ask('POST', '/api/models', {'delete': 'small'}); p.wait(lambda s: s.get('none')); p.end(); go(p); chats = json.loads(p.ask('GET', '/api/chats')[1]); chats = chats if isinstance(chats, list) else chats.get('chats')
+            b = p.ask('POST', '/api/models', {'load': 'small'}); p.wait(lambda s: not s.get('none')); check(a[0] == b[0] == 200 and [c['id'] for c in chats] == [id] and is_small(say(p, 'three', chat=id)) and not [n for _, _, f in os.walk(other) for n in f if n == 'settings.txt'], 'owned: without a model it stays in its folder', [a, b, chats, p.said()])
+    for f in (used, both, half, broken, cut, wrongs, narrow, foreign, alone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
+        try: f()
+        except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
+
+def owned(d): sizes(d, True)
+
 def power(d):  # it fails after every step, once with a new version that is good and then with one that is not
     STEPS = [('loaded', 1), ('half', 1), ('written', 1), ('complete', 1), ('tried', 1), ('ended', 1), ('away', 1), ('placed', 1), ('started', 1), ('answered', 1), ('silent', 0), ('back', 0)]
     def one(cut, good, after):  # after: whether the next start is by the file that people open
@@ -389,6 +546,6 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1]
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, failing, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, failing, sizes, owned, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)

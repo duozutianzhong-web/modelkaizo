@@ -1,7 +1,7 @@
 // Experts in the memory of the graphics card. A table that the programs of a list read says which ones are there. Where a layer needs one
 // that is not, the list stops (see gpu_run.h), supply() brings all that are missing, and the next list goes on behind that place.
 //   run.add({[&](uint32_t stage) { experts.look(layer, stage, picks, n, x, record); }, [&](const GpuRun::Report& r) { experts.supply(layer, r); }});
-//   run.add({[&](uint32_t) { experts.head(); the products of the layer }, {}}); ...; run.run(); experts.used(); experts.done(n);
+//   run.add({[&](uint32_t) { experts.head(); the products of the layer }, {}}); ...; run.run(); experts.used(); experts.done();
 #pragma once
 #include "gpu_run.h"
 #include "threadpool.h"
@@ -29,12 +29,12 @@ public:
     void head();
     // Stops the list if an expert is missing. picks: the word where [n][2 * 8] begin, of each token the numbers of its experts and then 8 weights.
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x = 0, uint32_t record = 0);
-    // Brings what is missing, from the expert cache or the SSD, in place of what was used least lately. What the running pass has needed in the layers
+    // Brings what is missing, from the expert cache or the SSD, in place of what is worth least, see WeightStore::worth(). What the running pass has needed in the layers
     // before goes only if there is nothing else, as the pass is through with them; what this layer needs never goes. 
     void supply(int layer, const GpuRun::Report& r);
     void used(int layer, const uint32_t* picks, int n);  // after a pass: the experts of its tokens
     void used();  // or, before anything else is read from the card, for all layers what look() has seen: each expert counts once
-    void done(int tokens);  // the pass is over, also if it was broken off: nothing is needed any more, and the uses count less by the tokens
+    void done();  // the pass is over, also if it was broken off: nothing is needed any more
     struct Stats { uint64_t ram = 0, disk = 0, dropped = 0; } stats;  // experts
 
 private:
@@ -54,7 +54,6 @@ private:
     std::vector<Size> sizes_; std::vector<int> size_of_;  // by layer, -1: no experts
     std::vector<uint32_t> table_; std::vector<char> changed_; int works_ = -1;  // changed_: layers whose part of the table is still to be sent
     std::vector<int> lies_; std::vector<char> needed_;  // by place, one pool after the other: the expert or -1, and whether the running pass needs it: 1 in an earlier layer, 2 in this one
-    std::vector<double> uses_; double now_ = 1;  // a use counts less and less: instead of that the weight of a new one grows
     uint8_t* stage_ = nullptr; size_t stage_at_ = 0, stage_bytes_ = 0; Buffer detour_;  // detour_: if the system cannot read into the memory of the driver
     std::vector<Sent> sent_;    // lie in the stage, for the next list
 };
