@@ -516,7 +516,7 @@ void ChatEngine::keep_notes(std::unique_lock<std::mutex>& l) {
             int day = 0; const std::tm date = local_day(day); char b[80], iso[40]; static const char* const kDays[] = {"日", "月", "火", "水", "木", "金", "土"}; std::snprintf(b, sizeof b, "%d年%d月%d日(%s)", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, kDays[date.tm_wday]); std::snprintf(iso, sizeof iso, "%04d-%02d-%02d", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday);
             const std::string s = proposed(r, keep_request(b, titles, before)); again = s.empty();
             std::vector<Proposal> k = kept_in(s); std::erase_if(k, [&](auto& x) { return !may_be_kept(x, all, iso); });
-            if (!again && !stop_) { const Json done = mk::keep(k, *notes, vault->edit(), r.dir.substr(r.dir.rfind('/') + 1)); std::lock_guard<std::mutex> g(queue_); if (exists(r.dir + "/chat.json")) { chat = read(r); auto& a = const_cast<Json*>(chat.find("messages"))->a; if (a.size() == msgs.a.size()) { a.back().set("kept", done); write_file(r, "chat.json", chat.dump()); } } }
+            if (!again && !stop_) { const Json done = mk::keep(k, *notes, vault->edit(), r.dir.substr(r.dir.rfind('/') + 1)); std::lock_guard<std::mutex> g(queue_); if (exists(r.dir + "/chat.json")) { const size_t many = msgs.a.size(); chat = read(r); auto& a = const_cast<Json*>(chat.find("messages"))->a; if (a.size() == many) { a.back().set("kept", done); write_file(r, "chat.json", chat.dump()); } } }
         }
     } catch (const std::exception& e) { if (!m_.halt) std::fprintf(stderr, "%s\n", e.what()); else again = true; }
     l.lock(); if (!st_) close(); if (again && waiting_.empty() && !end_) keep_at_ = now_s() + rest, keep_in_ = r;  // somebody was typing, or looked at a picture
