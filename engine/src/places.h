@@ -16,7 +16,7 @@
 //           OWNER/.notes-undo/       notes as they were before the chat changed them, see vault.h; which notes it has made    30 days, at most 20 MB; the latter stays
 //           OWNER/.files/            files that no question has taken along yet     two days
 //           .start-N/, OWNER/.start-N/   what conversations begin with, read already    as long as this version uses it on this day
-//           .need.json, .need-own.json, .need-order.json   when this model is to search, what it takes for the user's own life, and for an order to change notes    stays; another model writes its own
+//           .need.json, .need-own.json, .need-order.json, .need-matters.json   when this model is to search, what it takes for the user's own life, for an order to change notes, and when a note matters    stays; another model writes its own
 //           .need.kv, .need.rec      for finding that out                           until that is done
 //           .gone/                   what is being deleted                          at once
 //           OWNER/.new-ID, .old-ID   a conversation while it is encrypted           see ChatEngine::settle()

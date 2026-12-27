@@ -159,6 +159,7 @@ private:
     // web, own: whether it may search the web and read notes; with the former, `read` is what it has read of notes before. guard: as {notes} above.
     struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; };  // shut: why not the web
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
+    bool note_matters(const std::string& question);  // one says something the answer has to know, though the question does not ask for it
     void words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches);  // msgs: with the question; searches: of this answer
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
@@ -214,7 +215,7 @@ private:
     int able_ = 0;              // where: WEB, NOTES
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none
     WebSearch web_;
-    std::unique_ptr<SearchNeed> need_, own_, order_;
+    std::unique_ptr<SearchNeed> need_, own_, order_, matters_;
     double reading_ = 60;       // tokens read per second
     double seeing_ = 0;         // seconds that the pictures took in the latest run()
     int64_t seen_ = 0;          // how many there were
