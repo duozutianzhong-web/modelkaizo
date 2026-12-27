@@ -83,6 +83,10 @@ Say that a note was changed only if the result of change_note begins with Done. 
 bool VaultTools::mine(const std::string& f) { return f == "list_notes" || f == "change_note"; }
 
 bool VaultTools::means_open(const std::string& q) { return has(lower(q), {"このノート", "このメモ", "開いているノート", "開いてるノート", "開いているメモ", "開いてるメモ", "this note", "open note", "note i have open"}); }
+bool VaultTools::adds(const std::string& question) {
+    static const std::regex mark("(チェック(マーク)?|印|しるし)(を|も)?(入れ|付け|つけ)|書いてあ|書いてい|書いた"), add("足し|足す|追加|加え|作っ|作り|作成|入れ|書い|書き|登録|メモし|まとめ|保存|写し|残し(て|と)|(無|な)(けれ|かっ)|\\b(add|create|make|write|put|new|save|copy|note down|insert)\\b");
+    return std::regex_search(std::regex_replace(lower(question.substr(0, 2000)), mark, " "), add);
+}
 bool VaultTools::of_tasks(const std::string& question) {
     const std::string q = lower(question.substr(0, 2000));
     static const std::regex task("タスク|やること|チェックリスト|買い物リスト|\\bto-?dos?\\b|\\btasks?\\b|\\bchecklist\\b"), state("済み|済ん|完了|終わ|終え|チェック|印を|外し|戻し|消し|消す|削除|残り|残って|一覧|\\b(done|tick|complete[d]?|check|finish(ed)?|left|open|remaining|uncheck|remove|delete)\\b"),
@@ -252,6 +256,7 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     if (note == "open" && !means_open(words_)) if (const Json l = edit_.list("", "", "", "", false); const Json* a = l.find("notes")) for (const Json& x : a->a) {  // it is not the one that is open which was named
         const std::string t = x.str("title"); if (!t.empty() && x.str("file") != edit_.open_now() && std::any_of(std::begin(kNamed), std::end(kNamed), [&](auto& k) { return words_.find(k.first + t + k.second) != words_.npos; })) return {"Nothing was changed: the user does not speak of the note that is open, but of " + x.str("file") + ". Call change_note again with note: " + x.str("file")};
     }
+    if ((action == "create" || action == "append") && of_tasks(words_) && !adds(words_)) return {"Nothing was changed: the user speaks of a task that should be there already, and has not asked to add one. If no note has it, say that it was not found, and ask whether to add it."};
     if (note.empty() && action != "undo") return {"Error: say which note is meant."};
     const auto wanted = [&](const std::string& file) {
         const bool offered = std::any_of(offered_.a.begin(), offered_.a.end(), [&](const Json& x) { return x.str("action") == action && x.str("file") == file; });

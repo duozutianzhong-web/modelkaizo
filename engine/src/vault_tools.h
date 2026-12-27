@@ -18,6 +18,7 @@ public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // use: how the model is told of them
     static bool mine(const std::string& function);
     static bool orders(const std::string& question);  // its words speak of a change of notes, or of a list of them
+    static bool adds(const std::string& question);      // it asks for something to be added or made
     static bool of_tasks(const std::string& question);  // what is to be done with a task that is there, or which are left: the notes know, and the web does not. Not if something is to be looked up, too
     static bool means_open(const std::string& question);  // and of the note that is open in Obsidian
 
