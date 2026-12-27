@@ -9,7 +9,7 @@ layout(push_constant) uniform Push { uint x, y, to, n; } p;
 
 void main() {
     const uint i = gl_GlobalInvocationID.x; if (i >= p.n) return;
-    if (WHAT == 7) { float t[32]; for (uint j = 0; j < 32; j++) t[j] = get(p.x + i * 32 + j); if (i < p.n / 32) put_part(p.to, p.n, i, t); return; }
+    if (WHAT == 7) { if (i >= p.n / 32) return; float t[32]; for (uint j = 0; j < 32; j++) t[j] = get(p.x + i * 32 + j); put_part(p.to, p.n, i, t); return; }
     const float x = get(p.x + i), y = get(p.y + i);
     if (WHAT == 0) set(p.to + i, divide(x, abs(y))); else if (WHAT == 1) set(p.to + i, root(abs(x))); else if (WHAT == 2) set(p.to + i, vsigmoid(x)); else if (WHAT == 3) set(p.to + i, vsilu(x));
     else if (WHAT == 4) set(p.to + i, exact_exp(x)); else if (WHAT == 5) set(p.to + i, sigmoid(x)); else set(p.to + i, half_float(to_half(abs(x))));
