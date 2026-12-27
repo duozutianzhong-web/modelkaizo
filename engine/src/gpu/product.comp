@@ -75,5 +75,6 @@ void main() {
         const float f = half_at(g + p.d, s * 16 + r); for (uint i = 0; i < M; i++) { precise const float t = f * sa[i]; acc[i] += t; }
         if (KIND == 2) { const float e = half_at(g + p.dmin, s * 16 + r); for (uint i = 0; i < M; i++) { precise const float t = e * sm[i]; acc[i] -= t; } }
     }
-    for (uint i = 0; i < M; i++) b[p.to + i * p.step_out + row] = floatBitsToUint(acc[i]);
+    // A driver may leave out 0 + x at the beginning, and then a sum can be -0, which the scalar kernels never give.
+    for (uint i = 0; i < M; i++) { const uint u = floatBitsToUint(acc[i]); b[p.to + i * p.step_out + row] = u == 0x80000000u ? 0 : u; }
 }
