@@ -12,7 +12,9 @@ static std::string all(const Talk& t) {
 
 int main() {
     const auto form = [](const char* reply, const char* want) { const std::string is = all(talk_in(reply)); check(is == want && all(Talk::of(talk_in(reply).json())) == want, std::string("form: ") + std::string(reply).substr(0, 40), is); };
-    form("なし", ""); form("", ""); form("残すものはありません。", ""); form("話題: なし\n要点:\n予定: 2026-12-30 |", "");
+    form("なし", ""); form("", ""); form("残すものはありません。", ""); form("予定: なし。\n予定: - | なし。\n予定: 2026-12-30 | 特になし\n決定: 特になし。\n要点: （特になし。）\n未決: None.\n本人: なし。 | なし | なし。", ""); form("話題: なし\n要点:\n予定: 2026-12-30 |", "");
+    for (const char* s : {"なし", "なし。", "特になし。", "（なし）", "- | なし。", "-", "特にありません。"}) { const Talk a = talk_in("決定: " + std::string(s) + "\n予定: " + s + "\n本人: 妻 | 好み | なし。"); check((a.decided.empty() || std::string(s).find('|') != std::string::npos) && a.days.empty() && a.facts.empty(), std::string("no task and no line out of nothing: ") + s); }
+    check(talk_in("予定: 2027-01-08 | 印鑑なしで役所へ行く").days.size() == 1, "but one with such a word in it");
     form("話題: 京都旅行の相談\n要点: 宿は駅の近く\n- 要点: 桜は4月\n決定: 予算は3万円まで\n未決: 日にち", "京都旅行の相談[+宿は駅の近く][+桜は4月][!予算は3万円まで][?日にち]");
     form("予定: 2026-12-30 | 歯医者に行く\n予定: - | 牛乳を買う\n予定: 掃除\n予定: 来週 | 会議", "[today||歯医者に行く|2026-12-30][today||牛乳を買う|][today||掃除|][today||会議|]");
     form("**本人**： [[ミケ]] ｜ えさ | 朝だけ\n本人: 私 | 住まい | 京都\n本人: 今日 | a | b\n本人: ../x | a | b\n本人: 2026-12-27 | a | b\n本人: 本人 | 京都", "[ミケ|えさ|朝だけ|][本人|住まい|京都|]");

@@ -45,7 +45,7 @@ static std::string opened(const std::string& s) {
     }
     return "";
 }
-static void find(const std::string& program, const std::string& file, Types& types) {
+static void look_in(const std::string& program, const std::string& file, Types& types) {
     const std::string s = bare(program); std::vector<std::string> in; std::string words;
     for (char c : s) {
         if (c != '{' && c != '}' && c != ';') { words += c; continue; }
@@ -62,10 +62,10 @@ static void find(const std::string& program, const std::string& file, Types& typ
 int main(int argc, char** argv) {
     int bad = 0; const auto check = [&](const std::string& what, bool ok) { std::printf("%-60s %s\n", what.c_str(), ok ? "ok" : "FAILED"); bad += !ok; };
     Types t; const std::string one = "#pragma once\n#define X struct Hidden {\nnamespace mk {\nstruct Listed { int a; struct Part { int b; }; };  // struct Told {\n", rest = "Listed f(); const char* s = \"struct Text {\"; char q = '{'; int n = 1'000;\n}\n";
-    find(one + rest, "a", t); find("namespace mk { template <class T> struct Of { T t; }; enum class Kind : int { A }; class Listed final : public Of<int> { std::string s; }; }", "b", t); find("namespace mk { namespace { struct Of { }; } struct Listed::Part { }; struct Kind f() { struct Of { }; return {}; } struct Row { } r; Listed x = {}; }", "c", t);
+    look_in(one + rest, "a", t); look_in("namespace mk { template <class T> struct Of { T t; }; enum class Kind : int { A }; class Listed final : public Of<int> { std::string s; }; }", "b", t); look_in("namespace mk { namespace { struct Of { }; } struct Listed::Part { }; struct Kind f() { struct Of { }; return {}; } struct Row { } r; Listed x = {}; }", "c", t);
     check("a name that two files give is found", t["mk::Listed"].size() == 2); check("also of a template and an enum", t.count("mk::Of") && t.count("mk::Kind"));
     check("one within a function or without a namespace's name is not", t["mk::Of"].size() == 1 && t["mk::Kind"].size() == 1); check("nor one in a comment, a text or a macro", !t.count("mk::Told") && !t.count("mk::Text") && !t.count("Hidden") && !t.count("mk::Hidden"));
-    t.clear(); int files = 0; for (auto& e : fs::directory_iterator(argc > 1 ? argv[1] : SOURCES)) if (const auto x = e.path().extension(); x == ".h" || x == ".cpp") { std::ifstream f(e.path(), std::ios::binary); std::ostringstream o; o << f.rdbuf(); find(o.str(), e.path().filename().string(), t); files++; }
+    t.clear(); int files = 0; for (auto& e : fs::directory_iterator(argc > 1 ? argv[1] : SOURCES)) if (const auto x = e.path().extension(); x == ".h" || x == ".cpp") { std::ifstream f(e.path(), std::ios::binary); std::ostringstream o; o << f.rdbuf(); look_in(o.str(), e.path().filename().string(), t); files++; }
     for (auto& [name, where] : t) if (where.size() > 1) { std::string s = name + " is defined in"; for (auto& f : where) s += " " + f; check(s, false); }
     std::printf("%d types in %d files\n", (int)t.size(), files); check("the engine was read", files > 100 && t.size() > 150 && t.count("mk::Model") && t.count("mk::Listed")); std::printf("%s\n", bad ? "FAILED" : "all passed"); return bad != 0;
 }

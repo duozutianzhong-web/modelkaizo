@@ -266,7 +266,7 @@ def odd_ones(program, pack, d):
 
 KEEP = '話題: 猫の散歩のこと\n決定: 散歩は朝にする\n本人: 猫 | 散歩 | 散歩は朝にする'
 def keeping(program, pack, d):  # what the program writes by itself: here the model says the same to everything
-    vault = os.path.join(d, 'ノート'); put(vault, '犬.md', text='# 犬\n'); put(vault, time.strftime('%Y-%m-%d', time.localtime(time.time() - 3 * 86400)) + '.md', text='雨\n'); q = '猫の散歩は朝にする'
+    vault = os.path.join(d, 'ノート'); put(vault, '犬.md', text='# 犬\n'); put(vault, time.strftime('%Y-%m-%d', time.localtime(time.time() - 3 * 86400)) + '.md', text='雨\n'); own_notes = files(vault); q = '猫の散歩は朝にする'
     with Server(program, pack, os.path.join(d, 'chats'), '--search', 'off') as s:
         own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': 'modelkaizo'}); chat = lambda id: s.get('/api/chats/' + id); last = lambda id: chat(id)['messages'][-1]
         def until(f, wait=100):
@@ -283,7 +283,7 @@ def keeping(program, pack, d):  # what the program writes by itself: here the mo
         rested(b.id); check(has(fact) == was and daily().count(name) == 1 and len(talks()) == 1, 'and nothing is kept twice', [has(fact), daily(), talks()])
         check('note' not in chat(a.id) and 'talk' not in last(a.id), 'nothing of a conversation without the notes'); check(not [x for x in tree(s.chats) if '.keep' in x], 'no files stay behind', tree(s.chats))
         # Written again, with another question, with a line of the person in between, and deleted
-        s.ask('DELETE', '/api/chats/' + b.id); check(until(lambda: files(vault) == ['犬.md'], 20), 'deleted: what was kept of it by itself goes, too', files(vault))
+        s.ask('DELETE', '/api/chats/' + b.id); check(until(lambda: files(vault) == own_notes, 20), 'deleted: what was kept of it by itself goes, too', files(vault))
         e = s.say(text=q, notes=True); f = noted(e.id); rested(e.id); one = has(fact); s.say(e.id, again=True, notes=True); gone = has(fact); there = has(f); s.say(e.id, again=True, notes=True); rested(e.id)
         check(one and not gone and has(fact).count(line) == 1 and daily().count('[[') == 1 and len(talks()) == 1 and there, 'written again twice: it stands there once', [one, gone, has(fact), daily(), talks()])
         s.say(e.id, 'もう一度', notes=True); s.say(e.id, again=True, notes=True); check(has(fact).count(line) == 1, 'what the answer before had kept stays', has(fact))
@@ -292,7 +292,7 @@ def keeping(program, pack, d):  # what the program writes by itself: here the mo
         s.say(e.id, '昼は？', again=True, notes=True); check(until(lambda: '- 昼は？' in has(f), 20) and '- 夜は？' not in has(f) and '- 私の行' in has(f), 'also when it is asked in other words', has(f))
         s.ask('DELETE', '/api/chats/' + e.id); check(until(lambda: line not in has(fact), 20) and '私の行' in has(fact) and '私の行' in has(f) and '昼は' not in has(f), 'deleted: only the lines of the person are left', [has(fact), has(f)])
         for x in (fact, f): os.remove(os.path.join(vault, x))
-        e = s.say(text=q, notes=True); f = noted(e.id); s.say(e.id, 'この会話はノートに残さないで', notes=True); check(until(lambda: files(vault) == ['犬.md'] and chat(e.id).get('unkept'), 20), 'not when the person does not want it', files(vault))
+        e = s.say(text=q, notes=True); f = noted(e.id); s.say(e.id, 'この会話はノートに残さないで', notes=True); check(until(lambda: files(vault) == own_notes and chat(e.id).get('unkept'), 20), 'not when the person does not want it', files(vault))
         e = s.say(text='私のパスワードは neko-2468', notes=True); f = noted(e.id); check(f and 'neko' not in f + has(f) + daily() and 'パスワード' not in f + has(f) + daily(), 'no secret in it, nor that there was one', [f, has(f)])
         n = noted(e.id); os.remove(os.path.join(vault, n)); s.say(e.id, 'もう一度', notes=True); time.sleep(1); check(not has(n), 'one that the person has taken away does not come back', talks())
         e = s.say(text='こんにちは', notes=True); noted(e.id); r = json.loads(s.ask('POST', '/api/notes/save', {'title': '洞窟', 'text': '私の秘密の洞窟は北の山にある。', 'chat': e.id})[1]); ask = '私の秘密の洞窟はどこだっけ？'; found = lambda x: [y['title'] for z in x.all('sources') for y in z['sources']]
