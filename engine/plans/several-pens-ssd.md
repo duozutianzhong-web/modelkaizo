@@ -22,5 +22,5 @@
 
 - Streams of one subject share their experts: the MB per word hardly grow with S. Unrelated ones do not.
 - A stream that sits out while its experts are missing: useless. At 5 GB every stream misses at least one expert in every pass; even at 8 GB 91% or more do.
-- Choosing the streams with the fewest missing experts, if one knew them: 0-16% fewer MB, at most 8% more tok/s at 5 GB.
+- Choosing the streams with the fewest missing experts, if one knew them: 0-17% fewer MB, at most 8% more tok/s at 5 GB.
 - Two halves of the streams, one computing while the other reads: at best, S = 8, 5 GB, 3.4 GB/s: chapters 31 to 44, Python 17 to 21, unrelated 12 to 15, profiles 44 to 47. The fixed weights are then read twice for the same words, so it loses wherever a pass waits less than about 53 ms, that is at 8 GB for all but unrelated replies and Python.
