@@ -34,6 +34,11 @@ int main() {
     const std::string shun = "**避けたほうがよいもの：**\n- 天ぷらそば\n- そばがき\n\nおすすめは次のとおり：\n- 天ぷらそば\n- 鍋物\n", left = filter("そばのアレルギー", shun);
     check(left.starts_with("**避けたほうがよいもの：**\n- 天ぷらそば\n- そばがき\n\nおすすめは次のとおり：\n- 鍋物\n"), "points to be shunned stay, the same as an offer does not", left);
     check(!has(filter("魚と鶏肉のアレルギー", "そうですね。"), "塩焼き") && has(filter("魚と鶏肉のアレルギー", "そうですね。"), "さつまいも"), "a safe dish has none of it", filter("魚と鶏肉のアレルギー", "そうですね。"));
+    // A list that finds no end is ended before a point, and what is said last still comes.
+    const auto points = [](const char* question, int n, const std::string& dish, const std::string& below) { auto x = NotToEat::of("そばのアレルギー"); x.ask(question); std::string r; int read = 0; for (int i = 1; i <= n && !x.enough(); i++) r += x.pass("### " + std::to_string(i) + ". " + dish + "\n" + below, i == n), read++; r += x.closing(true); int shown = 0; for (size_t p = 0; (p = r.find("### ", p)) != r.npos; p++) shown++; check(has(r, "商品の表示か店"), "the last lines are there", r); check(!shown || r.find(below, r.rfind("### ")) != r.npos, "the last point is whole", r); return std::pair(shown, read); };
+    const std::string how = "* 材料: 米\n* 作り方: 炊くだけ。\n\n"; std::string wide = "* "; for (int i = 0; i < 300; i++) wide += "米"; wide += "\n";
+    check(points("おやつは何がいい？", 40, "おにぎり", how) == std::pair(8, 9), "40 points end after 8"); check(points("おやつは何がいい？", 6, "おにぎり", how) == std::pair(6, 6), "6 are not cut"); check(points("おやつを20個挙げて", 40, "おにぎり", how) == std::pair(20, 21), "20 were asked for");
+    check(points("おやつは何がいい？", 40, "天ぷらそば", how) == std::pair(0, 21), "points held back count, too"); check(points("おやつは何がいい？", 40, "おにぎり", wide).first == 5, "long points end sooner"); check(points("一週間の献立は？", 21, "おにぎり", how).first == 21, "a week is long");
     check(filter("水曜はジム", list, 5) == list, "without such a note nothing is changed");
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad > 0;
 }

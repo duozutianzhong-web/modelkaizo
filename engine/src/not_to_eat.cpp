@@ -84,6 +84,8 @@ bool NotToEat::only_knows(const std::string& question) {
     return std::regex_search(question, known) && !std::regex_search(question, eats);
 }
 void NotToEat::ask(const std::string& question) {
+    static const std::regex number("(\\d{1,3}) ?(個|つ|品|種|選|例|案|通り|食|日|ideas?\\b|dishes|snacks|meals|days)"), much("作り方|レシピ|手順|週間|か月|ヶ月|カ月|たくさん|できるだけ多く|recipe|how (do|to)|week|month", std::regex::icase);
+    if (std::smatch w; std::regex_search(question, w, number)) most_ = std::max(most_, std::stoi(w[1].str())); if (std::regex_search(question, much)) most_ = std::max(most_, 40);
     static const std::regex for_others("(友達|友人|客|ゲスト|来客|妻|夫|母|父|祖母|祖父|兄|弟|姉|妹|息子|娘|子ども|子供|孫|彼女|彼氏|同僚|上司|先生|隣)(さん|たち|様)?(用|向け|のため|だけ|に(だけ)?(、)?(?:(?!。|は)[^\\n]){0,45}(出|作|あげ|贈|渡|ごちそう|振る舞|ふるま))|\\bfor (my |our |a |the )?(guests?|friends?|mother|father|wife|husband|sister|brother|son|daughter)\\b"), all("家族|みんな|皆|一緒|全員|うち|我が家|family|together|\\bus\\b");
     if (!whose_.empty()) only_tell_ = question.find(whose_) == question.npos && !std::regex_search(question, all); else only_tell_ = std::regex_search(question, for_others) && !std::regex_search(question, all);
 }
@@ -127,12 +129,16 @@ static size_t end_of(const std::string& s, size_t i) {  // of a sentence or a li
     return s.npos;
 }
 std::string NotToEat::pass(const std::string& s, bool all) {
-    rest_ += s; std::string out;
+    if (over_) return ""; rest_ += s; std::string out;
     while (!rest_.empty()) {
         size_t e = end_of(rest_, 0); if (e == rest_.npos) { if (!all) break; e = rest_.size(); }
         const std::string u = rest_.substr(0, e); rest_.erase(0, e); const bool begins = std::exchange(fresh_, u.ends_with('\n')), blank = u.find_first_not_of(" \t\n") == u.npos; if (blank && begins && empty_) continue; const bool after_gap = std::exchange(empty_, blank && begins); const auto as_before = [&] { if (begins) fresh_ = true, empty_ = after_gap; };  // a line of which nothing is left leaves no empty one
         bool mine = false; if (const std::string x = plain(u); !x.empty() && plain(said_first_).find(x) != std::string::npos) { mine = true; if (told_++ > 1) { as_before(); continue; } }  // the model says once more what the program said first
         const size_t high = begins ? rank(u) : 99;
+        if (high < 99) {  // the points that count are the highest of which there is more than one
+            points_[high].first++; const auto top = std::find_if(points_.begin(), points_.end(), [](auto& p) { return p.second.first > 1; });
+            if (top != points_.end() && ((high <= top->first && (top->second.second >= most_ || top->second.first > std::max(20, 2 * most_) || (letters_ > (size_t)most_ * 188 && top->second.second > 2))) || letters_ > (size_t)most_ * 500)) { over_ = true; rest_.clear(); break; }
+        }
         if (skipping_) {  // the rest of that line, and what is set in below it
             if (blank && begins) { gap_ = true; continue; } if (!begins || !(high <= depth_ || (high == 99 && gap_))) continue;
             skipping_ = false; if (gap_) out += '\n';
@@ -140,7 +146,7 @@ std::string NotToEat::pass(const std::string& s, bool all) {
         // Under 「避けたほうがよいもの：」 the points are a warning, up to the next heading or text.
         if (static const std::regex shun("避け|食べられ(な|ま)|食べてはいけ|食べない|控え|NG|ダメ|だめ|不可|avoid|not (to )?eat|do not", std::regex::icase); begins && !blank) { std::string s = u; while (!s.empty() && std::strchr(" \n*", s.back())) s.pop_back(); const bool head = high < 2 || s.ends_with("：") || s.ends_with(":"); if (head) to_avoid_ = std::regex_search(s, shun) && !(high < 99 && !offers(u).empty()); else if (high == 99) to_avoid_ = false; }
         if (!blank && !only_tell_ && !to_avoid_ && !offers(u).empty()) { left_out_ = true; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
-        if (!blank && !only_tell_ && !to_avoid_) usual_in(u); if (!blank && !std::exchange(mine, false)) told_of_ += u.size(); out += u;
+        if (!blank && !only_tell_ && !to_avoid_) usual_in(u); if (!blank && !std::exchange(mine, false)) told_of_ += u.size(); if (high < 99) points_[high].second++; letters_ += std::count_if(u.begin(), u.end(), [](char c) { return (c & 0xC0) != 0x80; }); out += u;
     }
     return out;
 }
