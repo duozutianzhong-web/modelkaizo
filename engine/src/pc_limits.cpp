@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -15,14 +16,17 @@
 namespace mk::limits {
 namespace {
 struct Limit { std::string name, called, unit; double least = 0, most = 0, usual = 0, now = 0; bool whole = false, given = false, again = false; };  // whole: only whole numbers; again: a change needs a new start
+constexpr int kReads = 4; int reads(int tokens) { return tokens < 512 ? 0 : tokens < 1024 ? 1 : tokens < 2048 ? 2 : 3; }  // the longer a text, the faster each token of it: like is compared with like
+struct Speeds { double writing = 0, tokens[kReads] = {}, seconds[kReads] = {}; double reading(int i) const { return seconds[i] > 0 ? tokens[i] / seconds[i] : 0; } };
 struct {
     std::mutex m; bool fixed = true; std::string step, why; std::map<std::string, std::string> tried; std::function<void(int)> threads;
     std::vector<Limit> all{{.name = "ram", .called = "メモリ", .unit = "GB", .again = true}, {.name = "threads", .called = "CPU", .unit = "コア", .whole = true}, {.name = "gpu", .called = "GPU", .unit = "GB", .least = graphics::kLeast, .again = true}};  // named as in the settings
     bool on = false, ready = false, looked = false; double used = 0; std::string no_card, was, say; graphics::Card card; int number = -1;  // on: the model is there; no_card: why there is none; was: gpu= before what is tried now; say: what there is to say while it is being left
     double before = 0, seconds = 0; int warm = 0, tokens = 0;  // speed without the card, and what has been written since the start
+    Speeds without, now; double would = 0, took = 0; int read = 0;  // the same with reading; with the card: seconds that all of it would have taken without, that it took, and tokens read of these
 } s;
 Limit& gpu() { return s.all[2]; }
-constexpr const char* kUsual = "auto"; constexpr int kWarm = 100, kCompared = 200;  // tokens: until the experts that are needed have come in, which would count against the card; to be judged by
+constexpr const char* kUsual = "auto"; constexpr int kWarm = 100, kCompared = 200, kRead = 2048;  // tokens: until the experts that are needed have come in, which would count against the card; to be judged by
 
 double tenths(double v) { return std::round(v * 10) / 10; }
 std::string text(const Limit& l, double v) { char b[32]; std::snprintf(b, sizeof b, l.whole ? "%.0f" : "%.1f", v); return b; }
@@ -38,9 +42,10 @@ void begin(std::map<std::string, std::string>& options) try {
         if (const auto i = o.find("new-" + l.name); i != o.end()) { to["new-" + l.name] = ""; if (!l.given) tried[l.name] = to["tried-" + l.name] = i->second; }
     }
     if (const auto i = o.find("gpu-before"); i != o.end()) s.before = std::atof(i->second.c_str());
+    if (const auto i = o.find("gpu-read"); i != o.end()) { std::istringstream f(i->second); f >> s.without.writing; for (int k = 0; k < kReads; k++) if (double v; f >> v && v > 0) s.without.tokens[k] = v, s.without.seconds[k] = 1; }
     if (const auto i = o.find("gpu-why"); i != o.end()) { s.why = i->second; to["gpu-why"] = ""; }
     if (const auto i = o.find("gpu"); i != o.end() && !gpu().given) {
-        s.was = i->second; if (was_on && !bad) { to["gpu"] = to["gpu-before"] = s.was = ""; options.erase("gpu"); s.before = 0; s.why = "GPUを使って始められなかったので、GPUを使わずに始めました。"; std::printf("%s\n", s.why.c_str()); }
+        s.was = i->second; if (was_on && !bad) { to["gpu"] = to["gpu-before"] = to["gpu-read"] = s.was = ""; options.erase("gpu"); s.before = 0; s.without = {}; s.why = "GPUを使って始められなかったので、GPUを使わずに始めました。"; std::printf("%s\n", s.why.c_str()); }
         else if (i->second != "off" && !tried.count("gpu")) tried["gpu"] = to["tried-gpu"] = i->second;
     }
     if (to.empty()) return;
@@ -95,7 +100,11 @@ void change(const Json& wish) {
         if (!off && !any && v > s.card.free + 0.05) throw std::runtime_error("いま使えるGPUのメモリは約" + text(l, s.card.free) + "GBです。GPUを使っているほかのアプリを閉じるか、もっと少なくしてください。");
         const std::string to_be = off ? kUsual : any ? "on" : text(l, v); if (off ? s.on : !s.on || std::fabs((any ? l.usual : v) - l.now) > 0.04) again = true;
         next["new-gpu"] = to_be; to["gpu"] = off ? "" : to_be; to["new-gpu"] = "";
-        if (off) next["gpu-before"] = to["gpu-before"] = ""; else if (!s.on && s.tokens >= kCompared / 2) { char b[32]; std::snprintf(b, sizeof b, "%.2f", s.tokens / s.seconds); next["gpu-before"] = b; }
+        if (off) next["gpu-before"] = to["gpu-before"] = next["gpu-read"] = to["gpu-read"] = "";
+        else if (!s.on && s.tokens >= kCompared / 2) {
+            char b[32]; std::snprintf(b, sizeof b, "%.2f", s.tokens / s.seconds); next["gpu-before"] = b;
+            std::string all = b; bool any = false; for (int k = 0; k < kReads; k++) { any |= s.now.reading(k) > 0; std::snprintf(b, sizeof b, " %.2f", s.now.reading(k)); all += b; } if (any) next["gpu-read"] = all;
+        }
     }
     if (next.empty()) throw std::runtime_error("変えるものがありません。");
     s.why.clear(); if (again) { places::change_settings(next); s.step = update::again("使う量の上限を変えて、始め直します。") ? "waiting" : "later"; return; }
@@ -105,16 +114,26 @@ void change(const Json& wish) {
 // With the lock held.
 static std::string leave_card(const std::string& why) {
     if (gpu().given || s.fixed) return s.say = why + "GPUを使わないときは、--gpu を外して開き直してください。";
-    try { places::change_settings({{"gpu", ""}, {"tried-gpu", ""}, {"gpu-before", ""}, {"gpu-why", why + "GPUを使わずに始め直しました。"}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return why; }
+    try { places::change_settings({{"gpu", ""}, {"tried-gpu", ""}, {"gpu-before", ""}, {"gpu-read", ""}, {"gpu-why", why + "GPUを使わずに始め直しました。"}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return why; }
     s.tried.erase("gpu"); s.why = why; s.step = update::again(why + "GPUを使わずに始め直します。") ? "waiting" : "later"; return s.say = why + (s.step == "waiting" ? "GPUを使わずに始め直します。少し待ってから、もう一度質問してください。" : "modelkaizoを開き直すと、GPUを使わずに始まります。");
 }
 void answered(int tokens, double seconds) {
     std::lock_guard<std::mutex> g(s.m); if (tokens < 8 || seconds <= 0 || !s.step.empty()) return;
     if (s.warm < kWarm) { s.warm += tokens; return; }
+    if (s.on && s.without.writing > 0) s.would += tokens / s.without.writing, s.took += seconds;
     if (s.tokens > 4 * kCompared) s.tokens /= 2, s.seconds /= 2;  // rather what was lately
     s.tokens += tokens; s.seconds += seconds; if (!s.on || s.before <= 0 || s.tokens < kCompared) return;
     const double before = s.before, now = s.tokens / s.seconds; s.before = 0; char b[160]; std::snprintf(b, sizeof b, "GPUを使うと遅くなりました(毎秒%.1fトークンから%.1fトークン)。", before, now);
     if (now < before * 0.95) leave_card(b); else try { places::change_settings({{"gpu-before", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+}
+// A card with room for few experts can write faster and yet read slower: a long text brings nearly all of them there. What counts is the time for both.
+void has_read(int tokens, double seconds) {
+    std::lock_guard<std::mutex> g(s.m); if (tokens < 256 || seconds <= 0 || !s.step.empty() || s.warm < kWarm) return;
+    const int k = reads(tokens); if (!s.on) { s.now.tokens[k] += tokens; s.now.seconds[k] += seconds; return; }
+    const double before = s.without.reading(k); if (before <= 0) return;
+    s.would += tokens / before; s.took += seconds; if ((s.read += tokens) < kRead) return;
+    s.without = {}; if (s.would < s.took * 0.95) { char b[200]; std::snprintf(b, sizeof b, "GPUを使うと、長い文章を読む時間も入れて%.0f秒かかりました。使わなければ約%.0f秒です。", s.took, s.would); leave_card(b); }
+    else try { places::change_settings({{"gpu-read", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 }
 std::string card_failed(const std::string& why) { std::lock_guard<std::mutex> g(s.m); std::fprintf(stderr, "%s\n", why.c_str()); return !s.say.empty() ? s.say : leave_card("GPUでエラーが起きました。"); }
 }  // namespace mk::limits
