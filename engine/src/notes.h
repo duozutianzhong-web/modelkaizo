@@ -42,7 +42,7 @@ public:
     // about to be asked: hardly at all, and what is only about the queries does not count.
     enum Pace { PATIENT, SOON, ASIDE };
     Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {}, Pace pace = PATIENT);  // queries: also in Obsidian's syntax (vault_links.h), but for the last of several, which is a sentence
-    Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
+    Found open(const std::string& note, const std::string& goal);  // also a canvas or a base (vault_views.h), whose view the goal may name; its path in the vault or its title; nothing but what the index knows is ever opened
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     // What is kept about the user himself in the folder of new notes: 本人/本人.md, then the others in 本人/ that the question is about; title and
     // text, without the lines that are struck out as no longer true. Read from the disk, nothing is waited for.
