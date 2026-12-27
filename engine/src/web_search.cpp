@@ -23,6 +23,7 @@
 #include "json.h"
 #include "platform.h"
 #include "recall.h"
+#include "wikipedia.h"
 
 namespace mk {
 
@@ -68,7 +69,7 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
     bool waited = false;
     const auto opens = [&] {
         for (double left; (left = *closed_ - now_s()) > 0; waited = true)
-            if (waited || left > kPatience || !wait || !wait(left)) throw std::runtime_error(refused(left, !key_.empty()));
+            if (waited || left > kPatience || !wait || !wait(left)) throw Unavailable(refused(left, !key_.empty()));
     };
     opens();
     // Everything goes through standard input, where other programs cannot see it.
@@ -88,7 +89,8 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if (code == 63) throw TooLong("検索サービスの返事が長すぎます");
-    if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
+    if (code) throw Unavailable(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
+    if (status >= 500) throw Unavailable("検索サービスのエラー(" + std::to_string(status) + ")");
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
 }
@@ -97,12 +99,36 @@ static std::string request(const char* tool, Json arguments) {
 }
 std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel, const Wait& wait) const {
     Json q = Json::array(); for (auto& s : queries) if (!s.empty() && q.a.size() < 5) q.a.push_back(s); if (q.a.empty()) q.a.push_back(goal);
-    return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel, wait);
+    try { return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel, wait); }
+    catch (const Unavailable&) {
+        if (reserve_.empty() || (cancel && cancel())) throw;
+        // All of the words must be on a page there: if none has them, the first two, which name the thing.
+        const std::string words = wikipedia::fewer_words(q.a[0].s); std::vector<WebSource> r;
+        try { r = from_reserve(wikipedia::search_address(reserve_, words), cancel); size_t e = words.find(' '); if (e != words.npos) e = words.find(' ', e + 1); if (r.empty() && e != words.npos) r = from_reserve(wikipedia::search_address(reserve_, words.substr(0, e)), cancel); } catch (const std::exception&) {}
+        if (r.empty()) throw;  // what the service said tells the user more
+        return r;
+    }
 }
 std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait, bool whole) const {
     Json u = Json::array(); u.a.push_back(url); Json a = Json::object({{"urls", u}}); if (!goal.empty()) a.set("objective", cut(goal, 200));
-    if (whole) { Json b = a; b.set("full_content", true); try { return call(request("web_fetch", std::move(b)), cancel, wait, 3000000); } catch (const TooLong&) {} }
-    return call(request("web_fetch", std::move(a)), cancel, wait);
+    try {
+        if (whole) { Json b = a; b.set("full_content", true); try { return call(request("web_fetch", std::move(b)), cancel, wait, 3000000); } catch (const TooLong&) {} }
+        return call(request("web_fetch", std::move(a)), cancel, wait);
+    } catch (const Unavailable&) {
+        const std::string page = reserve_.empty() ? "" : wikipedia::page_address(reserve_, url); std::vector<WebSource> r; if (!page.empty() && !(cancel && cancel())) try { r = from_reserve(page, cancel); } catch (const std::exception&) {}
+        if (r.empty()) throw;
+        return r;
+    }
+}
+
+std::vector<WebSource> WebSearch::from_reserve(const std::string& address, const Cancel& cancel) const {
+    std::lock_guard l(second_->one); if (now_s() < second_->closed) throw Unavailable("Wikipedia"); std::string out;
+    const std::string c = "url = " + quoted(address) + "\nproto = \"=https\"\nsilent\ngloboff\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n";
+    if (const int code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel)) throw Unavailable("Wikipedia: curl " + std::to_string(code));
+    const size_t p = out.rfind('\n'); const int status = p == out.npos ? 0 : std::atoi(out.c_str() + p + 1); const std::string after = p == out.npos || p + 5 > out.size() ? "" : out.substr(p + 5);
+    if (status == 429 || status == 503) second_->closed = now_s() + retry_after(after, (int64_t)std::time(nullptr));
+    if (status != 200) throw Unavailable("Wikipedia: status " + std::to_string(status) + ", retry-after " + (after.empty() ? "none" : after) + ", " + std::to_string(p == out.npos ? 0 : p) + " bytes: " + cut(out.substr(std::min(out.size(), out.find("</style>") + 1), p), 1500));
+    out.resize(p); return wikipedia::parse(out);
 }
 
 // [12] and [3, 5] are notes and literature in a page, but would be sources here: they become (12) and (3, 5), except in code.
