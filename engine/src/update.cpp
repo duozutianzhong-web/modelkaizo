@@ -283,11 +283,11 @@ void change(const Json& wish) {
     if (const Json* now = wish.find("install"); now && now->b) update::wish();
     s.wake.notify_all();
 }
-bool again() {
+bool again(const std::string& why) {
     if (!s.kept) return false;
     if (!s.again) try { const std::string part = named("part-"), next = named("new-"); fs::create_directories(folder()); fs::copy_file(fs_path(program_file()), fs_path(part), fs::copy_options::overwrite_existing); { File f; f.open_rw(part); f.sync(); } replace_file(part, next); }
         catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(named("part-")); return false; }
-    std::thread([] { leave(s.again ? kAgain : kExchange, "使う量の上限を変えて、始め直します。", [] {}); }).detach(); return true;
+    std::thread([why] { leave(s.again ? kAgain : kExchange, why, [] {}); }).detach(); return true;
 }
 void same_version() { std::lock_guard<std::mutex> l(s.m); s.why.clear(); }
 std::shared_lock<std::shared_mutex> question() { return std::shared_lock<std::shared_mutex>(s.asking); }

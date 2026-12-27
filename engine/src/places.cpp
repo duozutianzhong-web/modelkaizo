@@ -226,6 +226,7 @@ void loading(const std::string& folder, const std::string& model, const std::vec
     Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
+std::atomic<bool> arriving = false;
 bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
 void clean_data(bool all_of_them) try {
     if (!held) return;
@@ -242,7 +243,7 @@ void clean_data(bool all_of_them) try {
         }
         if (left.a.empty()) drop(fs_path(downloads())); else if (left.a.size() != all.a.size()) write_whole(downloads(), left.dump());
     }
-    if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && of_making(e.name)) drop(e.path);
+    if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && (of_making(e.name) || (e.name == "vision.gguf.part" && !arriving))) drop(e.path);
     for (const char* n : {"temp", "models"}) drop(d / n);  // if empty
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 
@@ -258,7 +259,7 @@ Taken taken(const std::string& folder, const std::string& owner, const std::stri
     if (!owner.empty()) { person(fs_path(folder) / owner); return t; }
     person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path);
     std::set<fs::path> half; if (held) { const Json all = unfinished(); for (auto& j : all.a) for (auto& p : loaded(j, "")) half.insert(p); }
-    for (auto& e : list(fs_path(models()))) if (of_making(e.name)) half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".gguf"))) t.models += size(e);
+    for (auto& e : list(fs_path(models()))) if (of_making(e.name) || e.name == "vision.gguf.part") half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".gguf"))) t.models += size(e);
     for (auto& p : half) t.again += disk_bytes(utf8(p));
     if (const fs::path m = fs::absolute(fs_path(model)); !within(m, fs_path(models()))) { t.models += disk_bytes(utf8(m)); try { File f; f.open(utf8(m)); if (const std::string n = read_pack_dir(f).ngram_file; !n.empty()) t.models += disk_bytes(utf8(m.parent_path() / fs_path(n))); } catch (const std::exception&) {} }
     for (auto& e : list(beside() / "updates")) t.updates += size(e);
@@ -321,7 +322,7 @@ void clean_chats(const std::string& folder, Bin& bin, bool alone, const std::str
         if (e.folder && e.name.starts_with(kStart)) { if (fs::exists(state, ec) ? before(state, starts) : alone || older(e.path, kWriting)) bin.take(e.path); }
         else if (e.folder && e.name == ".files") clean_waiting(utf8(e.path), alone);
         else if (e.folder && is_id(e.name)) conversation(e);
-        else if (half(e) && (e.name == ".rules.tmp" || e.name == ".notes.tmp" || e.name == ".need.json.tmp" || e.name == ".need-own.json.tmp")) drop(e.path);
+        else if (half(e) && (e.name == ".rules.tmp" || e.name == ".notes.tmp" || e.name == ".need.json.tmp" || e.name == ".need-own.json.tmp" || e.name == ".need-order.json.tmp" || e.name == ".need-matters.json.tmp")) drop(e.path);
         else if (!e.folder && alone && (e.name == ".need.kv" || e.name == ".need.rec")) drop(e.path);
     };
     for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) { for (auto& x : list(e.path)) common(x); if (alone) drop(e.path); } else common(e);
@@ -336,7 +337,7 @@ void clean_models(const std::string& folder) {
             if ((e.path == part || e.path == plan) && !missing(plan) && !there(fs_path(model)) ? old(part) && old(plan) : older(e.path, kWriting)) drop(e.path);
         }
         else if (n == "size-test" && (!size || size == uint64_t(5) << 30)) drop(e.path);  // versions before this one found out with it whether large files can lie here
-        else if (cut(n, ".part") && older(e.path, kLoading) && std::any_of(kQwen4.files.begin(), kQwen4.files.end(), [&](auto& f) { return f.path.ends_with("/" + n); })) drop(e.path);
+        else if (cut(n, ".part") && older(e.path, kLoading) && (n == "vision.gguf" || std::any_of(kQwen4.files.begin(), kQwen4.files.end(), [&](auto& f) { return f.path.ends_with("/" + n); }))) drop(e.path);
     }
 }
 void clean_profile(const std::string& folder) {

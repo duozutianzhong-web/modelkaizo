@@ -141,7 +141,7 @@ Json Notes::save(const std::string& title, const std::string& text) const {
 namespace {
 constexpr uintmax_t kLargest = 2000000;         // bytes of a note
 constexpr size_t kPart = 2000000, kMost = 1000000, kText = 24000;  // numbers in a file of the index; notes; bytes of a note that are looked at closely
-constexpr uint32_t kForm = 0x4B4E0002;          // of the table
+constexpr uint32_t kForm = 0x4B4E0003;          // of the table
 using Days = std::chrono::sys_days;
 int number_of(Days d) { return (int)d.time_since_epoch().count(); }
 int number_of(int y, int m, int d) { const std::chrono::year_month_day x{std::chrono::year(y), std::chrono::month((unsigned)m), std::chrono::day((unsigned)d)}; return x.ok() ? number_of(Days(x)) : 0; }
@@ -190,6 +190,26 @@ Text parsed(std::string s) {
     }
     t.all.erase(0, 4); t.all.erase(e - 4, 4); return t;  // it stays as text
 }
+// Nouns in hiragana, which only what stands around them tells: 今夜はえびの, むぎの薬.
+static void add_plain(const std::string& q, std::vector<std::string>& r) {
+    static const std::set<std::string> others{"これ", "それ", "あれ", "どれ", "ここ", "そこ", "あそこ", "どこ", "こちら", "そちら", "どちら", "いつ", "いつも", "なに", "なん", "だれ", "どなた", "もの", "こと", "ため", "よう", "とき", "ところ", "ほか", "ほう", "あと", "まえ", "うち", "まま", "つもり", "はず", "わけ", "たち", "ひと", "ひとつ", "ふたつ", "みんな", "みな", "すべて", "ぜんぶ", "たくさん", "いくつ", "いくら", "さっき", "このあいだ", "おすすめ", "やり", "まとめ", "はじめ", "おわり", "おなじ", "ふつう", "いろいろ", "さまざま", "それぞれ", "われわれ", "わたし", "あなた", "ぼく", "おれ", "しかた", "やつ", "いま", "きょう", "きのう", "あした", "これら", "それら", "から", "まで", "だけ", "ほど", "くらい", "ぐらい", "など", "より", "ばかり", "との", "への", "での", "ください"};
+    static const char* const kEnds[] = {"って", "した", "する", "ない", "いい", "よい", "ます", "です", "いつま", "しよう", "ろう"}, * const kThis[] = {"この", "その", "あの", "どの"};
+    const auto kana = [](uint32_t c) { return c >= 0x3041 && c <= 0x3096; }; const auto particle = [](uint32_t c) { return c == 0x306E || c == 0x3092 || c == 0x306F || c == 0x304C || c == 0x306B || c == 0x3068 || c == 0x3067 || c == 0x3082; };  // の を は が に と で も
+    for (size_t i = 0; i < q.size();) {
+        const uint32_t c = sign_at(q, i); if (!kana(c)) { size_t k = i + 1; while (k < q.size() && ((unsigned char)q[k] & 0xC0) == 0x80) k++; i = k; continue; }
+        size_t e = i; while (e < q.size() && kana(sign_at(q, e))) e += 3;
+        if (!i && e == q.size() && e <= 15) { r.push_back(q); return; }  // nothing else: a word that was found so
+        size_t a = i; if (i && particle(c)) a += 3;  // behind another word its particle comes first; without one it is the end of a verb
+        bool may = !i || a > i || !(kanji(sign_at(q, begin_of(q, i))) || katakana(sign_at(q, begin_of(q, i))));
+        while (may && a < e) {  // えびとかにの: two of them
+            size_t z = a; while (z < e && (z < a + 6 || !particle(sign_at(q, z)))) z += 3;
+            const std::string w = q.substr(a, z - a); may = z < e && w.size() >= 6 && w.size() <= 15 && !others.count(w) && !std::any_of(std::begin(kEnds), std::end(kEnds), [&](const char* x) { return w.ends_with(x); }) && !std::any_of(std::begin(kThis), std::end(kThis), [&](const char* x) { return w.starts_with(x); });
+            if (may && std::find(r.begin(), r.end(), w) == r.end()) r.push_back(w);
+            a = z + 3;
+        }
+        i = e;
+    }
+}
 // The words of a text, and every sign that is a word of its own, as in 母の.
 void for_words(const std::string& s, const std::function<void(uint64_t, float)>& f) {
     for_terms(s, f); uint32_t before = 0, at = 0; auto joins = [](uint32_t c) { return c == 0x3005 || (c >= 0x30A1 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF); };
@@ -198,6 +218,7 @@ void for_words(const std::string& s, const std::function<void(uint64_t, float)>&
         if (at >= 0x3400 && at <= 0x9FFF && !joins(before) && !joins(c)) f(at * 0x9E3779B97F4A7C15ull & ~1ull, 1);
         before = at; at = c; i += n;
     }
+    std::vector<std::string> plain; add_plain(s, plain); for (auto& w : plain) { uint64_t h = 14695981039346656037ull; for (unsigned char c : w) h = (h ^ c) * 1099511628211ull; f(h * 0x9E3779B97F4A7C15ull & ~1ull, 1); }
 }
 // Who is spoken of with a title: 田中さん, 山本部長. The index knows of these names that they are some.
 std::vector<std::string> called_in(const std::string& s) {
@@ -258,7 +279,7 @@ std::vector<std::pair<int, int>> Notes::days(const std::string& question, int to
     return r;
 }
 std::vector<std::string> Notes::subjects(const std::string& question) {
-    static const std::set<std::string> asks{"ノート", "メモ", "obsidian", "今日", "本日", "昨日", "一昨日", "明日", "明後日", "今週", "先週", "来週", "今月", "先月", "来月", "今年", "去年", "昨年", "来年", "最近", "最新", "直近", "現在", "以前", "前回", "今回", "内容", "一覧", "要約", "説明", "情報", "全部", "全て", "結局", "質問", "回答", "場合", "自分", "必要", "教", "書", "見", "探", "調", "出", "言", "思", "話", "私", "僕", "俺", "君", "今", "人", "時", "中", "前", "後", "上", "下", "方", "事", "物", "所", "次", "他", "日", "月", "年", "回", "分", "点", "型", "気", "手", "目", "間",
+    static const std::set<std::string> asks{"ノート", "メモ", "obsidian", "今日", "本日", "今朝", "今夜", "今晩", "昨日", "一昨日", "明日", "明後日", "今週", "先週", "来週", "今月", "先月", "来月", "今年", "去年", "昨年", "来年", "最近", "最新", "直近", "現在", "以前", "前回", "今回", "内容", "一覧", "要約", "説明", "情報", "全部", "全て", "結局", "質問", "回答", "場合", "自分", "必要", "教", "書", "見", "探", "調", "出", "言", "思", "話", "私", "僕", "俺", "君", "今", "人", "時", "中", "前", "後", "上", "下", "方", "事", "物", "所", "次", "他", "日", "月", "年", "回", "分", "点", "型", "気", "手", "目", "間",
         "a", "an", "the", "of", "to", "in", "on", "at", "for", "and", "or", "is", "are", "was", "were", "be", "do", "does", "did", "my", "your", "our", "what", "when", "where", "who", "which", "how", "why", "me", "you", "we", "it", "this", "that", "these", "with", "from", "by", "about", "tell", "please", "note", "notes", "any", "have", "has", "had", "can", "could", "should", "will", "there", "as", "if", "not", "so", "much", "many", "say", "says", "said", "write", "wrote", "written", "today", "yesterday", "tomorrow", "week", "month", "last", "next", "find", "show", "list", "in", "am", "i"};
     std::vector<std::string> r; for (auto& n : nouns(question.size() > 3000 ? question.substr(0, 1500) + "\n" + question.substr(question.size() - 1500) : question, 1)) {
         if (n.size() < 2 || (n.size() == 3 && (unsigned char)n[0] > 0xE2)) {  // one sign: a word only with a particle behind it, as in 母の
@@ -269,7 +290,7 @@ std::vector<std::string> Notes::subjects(const std::string& question) {
         std::string rest = n; for (const char* x : {"年", "月", "日", "時", "分"}) for (size_t p; (p = rest.find(x)) != rest.npos;) rest.erase(p, std::strlen(x)); if (rest.find_first_not_of("0123456789.") == rest.npos) continue;  // a date
         r.push_back(n);
     }
-    return r;
+    add_plain(question.substr(0, 1500), r); return r;
 }
 // Whether `word` stands in `s` with a sign before it that `before` allows, and one behind it that `behind` does. 0: the begin or the end.
 template <class F> static bool stands(const std::string& s, std::initializer_list<const char*> words, F&& fits) {
@@ -309,7 +330,7 @@ bool Notes::is_own(const std::string& question) {
 }
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
-    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (!q.whole || is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return ONLY;
+    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;
     return !of_now(question) && std::max(q.any, w.any) >= 0.6 ? FIRST : ANYWHERE;  // no note tells today's news, whatever words stand in it
 }
 bool Notes::about_notes(const std::string& question) {
@@ -414,7 +435,14 @@ void Notes::update() {
     notes_.shrink_to_fit(); flush(); tidy();
 }
 
-std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries, Fit* names) {
+std::vector<WebSource> Notes::hint(const std::string& question) {
+    if (question.size() > 1500) return {};
+    std::unique_lock<std::mutex> l(m_); if (path_.empty() || !loaded_ || !whole_) return {};
+    std::vector<Scored> best; try { best = rank(question, {}, nullptr, 0.1); } catch (const std::exception&) { drop(); start(); return {}; }
+    if (best.empty() || best[0].fit < 0.1) return {};
+    const Note n = notes_[best[0].note]; l.unlock(); try { return {read(n, question)}; } catch (const std::exception&) { return {}; }  // it has gone meanwhile
+}
+std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries, Fit* names, double least) {
     const size_t N = notes_.size(); if (!N) return {};
     struct Want { uint32_t word; float weight; int noun; double part; int in = 0; double rare = 0; }; std::vector<Want> want;
     auto add = [&](const std::string& s, float weight, int noun) {
@@ -441,7 +469,7 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     // A note whose name stands in the question, or whose day is meant, comes first whatever it says.
     const std::string asked = folded(all.substr(0, 2000)); const auto meant = days(question, today()); const double base = std::max(total, 2.0); std::vector<Scored> r; static const std::set<std::string> kinds{"のーと", "めも", "日記", "todo", "無題", "note", "notes", "memo", "untitled", "readme", "index"};
     for (size_t i = 0; i < N; i++) {
-        const Note& n = notes_[i]; double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= 0.2; const std::string whole = folded(stem(n.path));
+        const Note& n = notes_[i]; double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= least; const std::string whole = folded(stem(n.path));
         for (const std::string& name : {whole, without_date(whole)}) if (const size_t k = signs(name); k > 1 && (k > 2 || (unsigned char)name[0] > 127) && name.find_first_not_of("0123456789-_/. ") != name.npos && !kinds.count(name) && stands_in(asked, name)) { s += base * std::min(1.5, 0.3 + 0.2 * double(k)); sure = true; if (names) names->named = true; break; }
         if (names && !names->named && signs(whole) < 9) names->named = std::any_of(things.begin(), things.end(), [&](auto& t) { const size_t k = signs(t); return k > 1 && 2 * k >= signs(whole) && whole.starts_with(folded(t)); });  // 佐藤 of 佐藤美咲
         if (!meant.empty()) { const int day = n.day ? n.day : day_changed(n.changed); if (std::any_of(meant.begin(), meant.end(), [&](auto& d) { return day >= d.first && day <= d.second; })) { s += base * (n.day ? 1 : 0.3); sure = true; } }

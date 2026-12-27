@@ -45,7 +45,7 @@ void serving(int port, const std::function<bool()>& idle);      // the chat answ
 bool page_is_open();
 std::optional<Json> state();                                    // {step: none|offered|loading|waiting, check, auto} and version, changes, done, why
 void change(const Json& wish);                                  // {install: true}, {check: true|false} or {auto: true|false}
-bool again();                                                   // starts the program anew as soon as nothing is being written; false: nobody is there to do so
+bool again(const std::string& why);                                                // starts the program anew as soon as nothing is being written; false: nobody is there to do so
 void same_version();                                            // it was no new version that did not answer
 std::shared_lock<std::shared_mutex> question();                 // to be held while a question is put: after the last look whether anything is being written, there must come none
 

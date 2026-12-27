@@ -1,6 +1,7 @@
 // Whether a question can only be answered well with facts from the web. Left alone, models search far too seldom and make things up.
 // Asked directly they know better: a few short questions are put behind the conversation, the answers compared, and all of it undone.
-// In the same way: whether a question is about the user's own life. Only his notes can answer that, and it is not to go out.
+// In the same way: whether a question is about the user's own life. Only his notes can answer that, and it is not to go out. And whether he
+// has asked for a change of his notes, see VaultTools::wish(). And whether a passage of a note, of which he said nothing, matters for the answer.
 #pragma once
 #include <string>
 #include <vector>
@@ -12,7 +13,7 @@ namespace mk {
 
 class SearchNeed {
 public:
-    enum What { FACTS, OWN_LIFE };
+    enum What { FACTS, OWN_LIFE, ORDER, MATTERS };
     SearchNeed(Model& m, const ChatFormat& f, What what = FACTS);
     // Models answer such questions differently. Finds out on examples how this one does; the result is kept in `file`.
     // `work`: a prefix for temporary files.
@@ -20,7 +21,9 @@ public:
     // `before`: tokens to read first, which are undone too. Very small models cannot tell; then the words of the question decide.
     // Of the own life only what the model says counts here: the words were looked at before, see Notes::where().
     // clear: a slight sign of it is not enough.
-    bool operator()(State& s, const std::vector<int>& before, const std::string& question, bool clear = false) { return what_ == OWN_LIFE ? known_ && able_ && score(ask(s, before)) > (clear ? clear_ : 0) : !own_text(question) && (known_ && able_ ? score(ask(s, before)) > 0 : by_words(question)); }
+    bool operator()(State& s, const std::vector<int>& before, const std::string& question, bool clear = false) { return what_ != FACTS ? known_ && able_ && score(ask(s, before)) > (clear ? clear_ : 0) : !own_text(question) && (known_ && able_ ? score(ask(s, before)) > 0 : by_words(question)); }
+    static std::string passage(const std::string& question, const std::string& text);  // what MATTERS is asked about
+    bool alone(const std::string& question);  // the same in a conversation of its own, which has nothing else in it
     static bool own_text(const std::string& question);  // about a passage that stands in it: nothing to look up
     static bool by_words(const std::string& question);
     std::vector<float> ask(State& s, const std::vector<int>& before);  // for each question: how much rather yes than no

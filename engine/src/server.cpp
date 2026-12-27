@@ -11,6 +11,7 @@
 #include <system_error>
 #include <thread>
 
+#include "eyes.h"
 #include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
@@ -90,13 +91,14 @@ std::string error(const std::exception& e) {
 }
 
 // Obsidian (notes.h): for the page on this PC only, and only for the person whose PC it is. False: no such address.
-bool of_notes(ChatEngine& chat, const Secret& who, const Request& r, const std::function<void(const Json&)>& say) {
+bool of_notes(ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
     const bool post = r.method == "POST"; const Json q = post ? Json::parse(r.body) : Json(); Notes& n = *chat.notes;
     if (r.path == "/api/notes" && r.method == "GET") {
         Json j = n.settings(), l = Json::array(); for (auto& v : Notes::vaults()) l.a.push_back(Json::object({{"name", v.name}, {"path", v.path}})); j.set("vaults", l); say(j);
     } else if (r.path == "/api/notes" && post) { n.choose(q.str("path"), q.str("folder")); say(n.settings()); }
     else if (r.path == "/api/notes/save" && post) say(n.save(q.str("title"), q.str("text")));
-    else if (r.path == "/api/notes/allow" && post) { chat.allow(who, q.str("chat")); say(Json::object()); }
+    else if (r.path == "/api/notes/changes" && r.method == "GET") say(chat.vault->all(31));
+    else if (r.path == "/api/notes/undo" && post) { std::vector<std::string> ids; if (const Json* l = q.find("ids")) for (const Json& x : l->a) ids.push_back(x.s); say(chat.vault->undo(ids)); }
     else return false;
     return true;
 }
@@ -129,15 +131,19 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) { Json j = monitor.json(from); if (at_home) j.set("limits", limits::state()); return say(j); }
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
         if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
+        if (post && r.path == "/api/eyes") {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "ファイルを追加できるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            const auto l = update::question(); eyes::change(Json::parse(r.body)); return say(eyes::state().value_or(Json::object()));
+        }
         if (r.path == "/api/limits" && (get || post)) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "使う量の上限を変えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
             const auto l = update::question(); if (post) limits::change(Json::parse(r.body)); return say(limits::state());  // the answer goes out before the program can end for it
         }
         if (r.path.rfind("/api/notes", 0) == 0) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
-            if (of_notes(chat, who, r, say)) return;
+            if (of_notes(chat, r, say)) return;
         }
         // What was read in notes does not leave the PC with the conversation, not even for the same person.
         if (outside) {
@@ -163,7 +169,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (get && r.path.rfind("/api/chats/", 0) == 0) {
             std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(who, id)); }
             if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(w, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
-            const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); return say(c);  // in this order: what is not live any more is complete
+            const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); if (at_home) chat.vault->show(c); return say(c);  // in this order: what is not live any more is complete
         }
         if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
         if (r.path == "/api/place") {  // where the files are is only told on this PC
