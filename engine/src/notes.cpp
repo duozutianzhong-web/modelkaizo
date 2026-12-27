@@ -94,7 +94,7 @@ void Notes::choose(const std::string& typed, const std::string& to) {
     if (path.empty()) { std::error_code ec; fs::remove(fs_path(file_), ec); }  // nothing is kept of what is not used
     else { fs::create_directories(fs_path(file_).parent_path()); write_sealed(file_, key_, Json::object({{"path", path}, {"folder", folder}}).dump()); }
     std::lock_guard<std::mutex> l(m_); folder_ = folder; if (path == path_) return;
-    drop(); path_ = path; choice_++; all_ = 0; whole_ = false; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
+    drop(); path_ = path; choice_++; all_ = 0; since_ = 0; whole_ = false; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
 }
 
 fs::path Notes::inside(const fs::path& root, const fs::path& p) {
@@ -331,9 +331,9 @@ bool Notes::is_own(const std::string& question) {
     return std::regex_search(s, soon) || has(s, {"今日", "昨日", "明日", "一昨日", "おととい", "明後日", "あさって", "先週", "今週", "来週", "先月", "来月", "今度の", "この前", "この間", "さっき", "年末", "正月", "っけ", "予定", "打ち合わせ", "締め切り", "締切", "〆切", "案件", "進捗", "いくらだった", "どうなった", "どうなって", "会社の", "会社で", "会社に", "前回の", "次回の", "たはず"}) || std::regex_search(s, wish)
         || stands(s, {"計画", "プロジェクト"}, plan) || (!has(s, {"国際会議", "首脳会議", "閣僚会議", "平和会議", "軍縮会議"}) && stands(s, {"会議"}, plan));
 }
-Notes::Where Notes::where(const std::string& question, const std::string& words, bool general) {
+Notes::Where Notes::where(const std::string& question, const std::string& words, bool general, Pace pace) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
-    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;
+    const Fit q = fit(question, pace), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words, pace); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;
     return !of_now(question) && std::max(q.any, w.any) >= 0.6 ? FIRST : ANYWHERE;  // no note tells today's news, whatever words stand in it
 }
 bool Notes::about_notes(const std::string& question) {
@@ -344,7 +344,7 @@ bool Notes::about_notes(const std::string& question) {
 }
 
 Notes::~Notes() { { std::lock_guard<std::mutex> l(m_); end_ = true; } turn_.notify_all(); if (thread_.joinable()) thread_.join(); }
-void Notes::start() { wanted_++; hurry_ = now_s() + 4; if (!thread_.joinable()) thread_ = std::thread([this] { work(); }); turn_.notify_all(); }  // m_ is held
+void Notes::start() { wanted_++; hurry_ = now_s() + 4; if (!since_) since_ = now_s(); if (!thread_.joinable()) thread_ = std::thread([this] { work(); }); turn_.notify_all(); }  // m_ is held
 void Notes::refresh() { std::lock_guard<std::mutex> l(m_); if (!path_.empty()) start(); }
 void Notes::work() {
     std::unique_lock<std::mutex> l(m_);
@@ -488,9 +488,10 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     }
     return r;
 }
-Notes::Fit Notes::fit(const std::string& question) {
+static constexpr double kSoon = 0.5;  // enough for a small vault
+Notes::Fit Notes::fit(const std::string& question, Pace pace) {
     std::unique_lock<std::mutex> l(m_); Fit best; if (path_.empty()) return best; if (!whole_ && wanted_ == done_) start();
-    if (!whole_) { hurry_ = now_s() + 3; for (int i = 0; i < 25 && !whole_ && !end_; i++) turn_.wait_for(l, std::chrono::milliseconds(100)); }
+    if (!whole_) { if (!pace) hurry_ = now_s() + 3; for (int i = 0; i < 25 && !whole_ && !end_ && (!pace || now_s() < since_ + kSoon); i++) turn_.wait_for(l, std::chrono::milliseconds(100)); }
     best.whole = whole_; if (!loaded_) return best; const int now = today();
     if (subjects(question).empty()) { for (auto& d : days(question, now)) for (auto& n : notes_) best.past = best.past || (d.second < now && n.day >= d.first && n.day <= d.second); return best; }
     try { for (auto& s : rank(question, {}, &best)) { best.any = std::max(best.any, s.fit); best.sure = std::max(best.sure, s.sure); } } catch (const std::exception&) { drop(); start(); }
@@ -508,10 +509,11 @@ WebSource Notes::read(const Note& n, const std::string& about) const {
     } else r.excerpts.push_back(std::move(s));
     return r;
 }
-Notes::Found Notes::search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel) {
+Notes::Found Notes::search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel, Pace pace) {
     constexpr size_t kBest = 8; std::unique_lock<std::mutex> l(m_); if (path_.empty()) throw std::runtime_error("no vault is chosen"); if (wanted_ == done_ && now_s() > hurry_ + 20) start();
-    const uint64_t w = wanted_; hurry_ = now_s() + 3; for (int i = 0; i < 25 && done_ < w && !end_ && !(cancel && cancel()); i++) turn_.wait_for(l, std::chrono::milliseconds(100));
-    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); std::vector<Scored> best; try { best = rank(question, queries); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(); start(); return r; }
+    const uint64_t w = wanted_; const double until = pace && !whole_ ? since_ + kSoon : now_s() + (pace == ASIDE ? 0.3 : 2.5); if (!pace || whole_) hurry_ = now_s() + 3; while (now_s() < until && done_ < w && !end_ && !(cancel && cancel())) turn_.wait_for(l, std::chrono::milliseconds(100));
+    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); std::vector<Scored> best; try { best = rank(question, queries); if (best.empty() && !queries.empty() && pace != ASIDE) best = rank("", queries); }  // the model may want something else by now than the question says
+    catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(); start(); return r; }
     if (const auto meant = days(question, today()); !meant.empty()) {  // of notes with a date only those of the days that are meant
         auto of_them = [&](auto& x) { const int day = notes_[x.note].day; return std::any_of(meant.begin(), meant.end(), [&](auto& d) { return day >= d.first && day <= d.second; }); };
         if (std::any_of(best.begin(), best.end(), of_them)) std::erase_if(best, [&](auto& x) { return notes_[x.note].day && !of_them(x); });
