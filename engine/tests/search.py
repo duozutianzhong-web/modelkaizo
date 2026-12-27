@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         a = ask(s, '鯨の好物は？', notes=True); b = ask(s, id=a.id, notes=True); check(len(asked) == n and [x['n'] for x in a.all('sources')[0]['sources']] == [1] and b.done['closed'] == 2, 'after notes were read nothing is asked', b.events)
         b = ask(s, '', a.id, again=True, web_now=True, notes=True); m = s.get('/api/chats/' + a.id)['messages']; l = [x['n'] for y in m for x in y.get('sources', [])]; check(len(asked) == n + 1 and len(m) == 4 and l == [1, 2, 3], 'pressed, it is, and no number stands for two sources', [l, b.events]); check(not re.search('鯨|イカ|7788', json.dumps(asked[n][0], ensure_ascii=False)), 'without a word of the notes', asked[n])
     with Server(program, pack, os.path.join(d, 'f'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
-        a = ask(s, how='limit long'); n = len(asked); failure('a long time is not waited for', a, '上限', '約5分'); check(not a.all('search_waits'), 'nor announced'); b = ask(s, '胡蝶しのぶの性格を調べて', how='limit long'); check(b.text.startswith('このことは調べられませんでした。') and '約5分' in b.text and len(b.all('search_failed')) == 1, 'nor is a person made up meanwhile', b.events); failure('until it is over', ask(s), '上限'); check(len(asked) == n, 'it is not asked again')
+        a = ask(s, how='limit long'); n = len(asked); failure('a long time is not waited for', a, '上限', '約5分'); check(not a.all('search_waits'), 'nor announced'); b = ask(s, '胡蝶しのぶの性格を調べて', how='limit long'); check(b.text.startswith('胡蝶しのぶ のことは調べられませんでした。') and '約5分' in b.text and len(b.all('search_failed')) == 1, 'nor is a person made up meanwhile', b.events); failure('until it is over', ask(s), '上限'); check(len(asked) == n, 'it is not asked again')
     def several(many):  # asks about so many of them; the answer, what the model read, and what the service was asked
         names = list(CAST)[:many]; s = Server(program, make(program, d, f'cast{many}', 'qwen4exp', cast(names)), os.path.join(d, f'cast{many}'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert})
         def one(how='cast', text='、'.join(names) + 'は誰？ 最新の設定を調べて、みんなが出てくる物語を書いて'):
@@ -128,6 +128,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         def reads(how): n = len(asked); a = ask(s, f'{PAGE} を要約して', how=how); return len(asked) - n, [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
         n, l = reads(''); check(n == 2 and l[1].startswith('Nothing beyond') and 'This was the last search.' in l[1] and 'No more searches' in l[2], 'a page that is opened again and adds nothing: that was the last search', [n, l])
         n, l = reads('grows'); check(n > 3 and all(f'{i * 7} yen' in l[i - 1] for i in (1, 2, 3)) and 'last search' not in l[2], 'one that has more to tell is read on', [n, l])
+    few = {**json.loads(writes('鬼滅の刃の登場人物', [f'鬼滅の刃 {x} 性格 口調' for x in ('炭治郎', '善逸', '義勇')])), '</think>': '<tool_call>', '<tool_call>': '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃</parameter>\n<parameter=queries>\n炭治郎 口調\n善逸 性格\n鬼滅の刃 義勇 年齢\n</parameter>'}
+    with Server(program, make(program, d, 'few', 'qwen4exp', json.dumps(few)), os.path.join(d, 'few'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調と年齢を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]; sent = [x[0]['params']['arguments']['objective'] for x in asked[n:]]
+        check(len(sent) == 4 and '年齢' in sent[3] and '(炭治郎、善逸 は同じ言葉で調べてある。' in l[1], 'a second search only for the one with a new word', [sent, l])
+        n = len(asked); b = ask(s, '炭治郎、善逸、義勇の物語を、性格と口調を調べて書いて', a.id, how='cast'); check(len(asked) - n < 3 and b.all('sources') and not b.all('search_failed'), 'and in a later answer what was found is used again', [[x[0]['params'] for x in asked[n:]], b.events])
+    more = {**few, '<tool_call>': few['<tool_call>'].replace('炭治郎 口調\n善逸 性格\n鬼滅の刃 義勇 年齢', '鬼滅の刃 善逸 33番目の説明')}
+    with Server(program, make(program, d, 'more', 'qwen4exp', json.dumps(more)), os.path.join(d, 'more'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        check(len(asked) - n == 3 and '33番目' not in l[0] and '33番目' in l[1] and l[1].startswith('===== 善逸 ====='), 'what was fetched and had no room is shown without asking the service again', [len(asked) - n, l])
+    with Server(program, make(program, d, 'nobody', 'qwen4exp', writes('架空院太郎丸 経歴', ['架空院太郎丸 経歴'])), os.path.join(d, 'nobody'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        for how, why in (('empty', '調べましたが、'), ('', '調べましたが、'), ('broken', '架空院太郎丸 のことは調べられませんでした。')):
+            n = len(asked); a = ask(s, '架空院太郎丸は誰？', how=how); check(a.text.startswith(why) and '架空院太郎丸 のこと' in a.text and '分かりました' not in a.text and len(asked) > n, f'nothing about whom he asks for ({how}): not made up', a.events)
     # The words of an earlier search once more: the model reads which sources they gave, and never that nothing was searched for.
     SHINOBU = writes('胡蝶しのぶの設定', ['胡蝶しのぶ 鬼滅の刃 性格 口調'])
     with Server(program, make(program, d, 'follows', 'qwen4exp', SHINOBU), os.path.join(d, 'follows'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert, 'TZ': 'AAA+12'}) as s:

@@ -9,6 +9,9 @@ namespace mk {
 bool wants_search(const std::string& question);
 // Whether what somebody is like is asked for, or his life: a model that has nothing before it makes that up.
 bool about_someone(const std::string& question);
+// Whom such a question names: 架空太郎 in "架空太郎は誰？". Empty if that is not clear. And whether a text speaks of him, written that way or nearly.
+std::string someone(const std::string& question);
+bool speaks_of(const std::string& text, const std::string& name);
 // Whether a question names something else than the words of an earlier search: "大阪の人口は？" after 東京 人口, but not "もっと詳しく" or "この4人の物語".
 bool asks_anew(const std::string& question, const std::string& words);
 // The one page of the web whose address stands in a question. Empty if there are more, or if it is part of a program. Only to see that there
