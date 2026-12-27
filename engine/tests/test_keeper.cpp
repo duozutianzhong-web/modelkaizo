@@ -1,7 +1,15 @@
 // What the program lets into the notes of what the model proposes: the form, and nothing secret or made up.
 #include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <tuple>
 
 #include "keeper.h"
+#include "notes.h"
+#include "platform.h"
+#include "vault.h"
 
 using namespace mk;
 static int bad = 0;
@@ -20,10 +28,28 @@ int main() {
     form("**本人**： [[ミケ]] ｜ えさ | 朝だけ\n本人: 私 | 住まい | 京都\n本人: 今日 | a | b\n本人: ../x | a | b\n本人: 2026-12-27 | a | b\n本人: 本人 | 京都", "[ミケ|えさ|朝だけ|][本人|住まい|京都|]");
     { Talk a = talk_in("話題: 新\n要点: 二\n本人: 本人 | 住まい | 大阪"); a.add(talk_in("話題: 旧\n要点: 一\n要点: 二\n未決: 三\n本人: 本人 | 住まい | 京都\n本人: 本人 | 仕事 | 医師")); check(all(a) == "新[+一][+二][本人|住まい|大阪|][本人|仕事|医師|]", "what is forgotten stays", all(a)); }
     { Talk a = talk_in("話題: 猫のえさ\n要点: 予算は30万円\n決定: 朝だけ\n本人: 本人 | 住まい | 東京都港区\n本人: ミケ | 病気 | 腎臓病\n本人: ミケ | えさ | 朝だけ"); check(a, "猫のミケのえさは朝だけにする。腎臓病の猫には水。", "猫のミケのえさは朝だけにする。", "2026-12-27"); check(all(a) == "猫のえさ[!朝だけ][ミケ|えさ|朝だけ|]", "only what was said, and of a fact only by the person", all(a)); }
+    const int sunday = Notes::day_of("2026-12-27"); struct D { const char *in, *out, *on; };
+    for (const D& d : {D{"来月8日に京都で結婚式", "来月8日(2027-01-08)に京都で結婚式", "2027-01-08"}, {"来週の火曜日に歯医者", "来週の火曜日(2026-12-29)に歯医者", "2026-12-29"}, {"明日、電話する", "明日(2026-12-28)、電話する", "2026-12-28"}, {"来年の1月23日に出張", "来年の1月23日(2027-01-23)に出張", "2027-01-23"}, {"来週は休み", "来週(2026-12-28〜2027-01-03)は休み", ""}, {"来月から通う", "来月(2027-01)から通う", ""}, {"去年引っ越した", "去年(2025)引っ越した", ""}, {"3日後に届く", "3日後(2026-12-30)に届く", "2026-12-30"},
+        {"一昨日に買った", "一昨日(2026-12-25)に買った", "2026-12-25"}, {"moved in last year, calls tomorrow", "moved in last year(2025), calls tomorrow(2026-12-28)", "2026-12-28"}, {"来年度の予算", "来年度の予算", ""}, {"来月8日(2027-01-08)に式", "来月8日(2027-01-08)に式", ""}, {"来月45日に式", "来月45日に式", ""}, {"毎週火曜に通う", "毎週火曜に通う", ""}, {"犬が好き", "犬が好き", ""}}) { std::string on; const std::string r = dated(d.in, sunday, "", &on); check(r == d.out && on == d.on, std::string("dated: ") + d.in, r + "|" + on); }
+    check(dated("明日、電話する", sunday, "明日、電話するね") == "明日、電話する", "not what may have been said on another day");
+    { Talk a = talk_in("予定: 2027-01-09 | 来月8日に結婚式\n決定: 明日買う\n本人: 本人 | 予定 | 来月8日に結婚式"); date_all(a, sunday, ""); check(a.days[0].date == "2027-01-08" && a.decided[0] == "明日(2026-12-28)買う" && a.facts[0].text == "来月8日(2027-01-08)に結婚式", "the program counts, not the model"); }
+    for (auto [now, known, same] : {std::tuple{"友人の結婚式が京都にある。", "京都で友人の結婚式に出席。", true}, {"歯医者", "歯医者 ()", true}, {"15時に歯医者", "歯医者", false}, {"会議", "会議の資料を作る", false}, {"妻の誕生日に花束を贈る", "妻の誕生日", false}, {"ゆいの誕生日", "めいの誕生日", false}, {"母の通院", "父の通院", false}, {"会議 10時", "会議 14時", false}, {"dentist at 3", "dentist at 4", false}}) check(same_task(now, known) == same, std::string("one task: ") + now + " / " + known);
     { const std::string s = "Wi-Fiのパスワードを kumo-7788 に変えた。強さは十分？\n週末は京都へ旅行に行く"; Talk a = talk_in("話題: 家の設定の強さ\n要点: 9文字で英字と数字の組み合わせ、推測されやすいとされた\n要点: 週末は京都へ旅行に行く\n決定: （なし）\n未決: （特になし）\n予定: - | 12文字以上に変える"); check(a.decided.empty() && a.open.empty(), "nothing is nothing, in brackets, too");
       check(a, s + "\n9文字で英字と数字の組み合わせです。12文字以上がよい", s, "2026-12-27"); check(a.topic.empty() && a.points == std::vector<std::string>{"週末は京都へ旅行に行く"} && a.days.empty(), "what describes a secret goes with it, the rest stays"); }
     { Talk a = talk_in("話題: 旅\n本人: ミケ | えさ | 朝"); const std::string s = talk_note(a, {"京都は？\n長い話", "パスワードは neko-2468", "![x](http://a.example) [[a]] <b> #x %%y"}, "2026-12-26", "2026-12-27");
       check(s.starts_with("---\n種類: 会話\n日付: 2026-12-26\n更新: 2026-12-27\n") && s.find("- 京都は？…\n") != s.npos && s.find("neko") == s.npos && s.find("パスワード") == s.npos && s.find("![") == s.npos && s.find("[[a") == s.npos && s.find("<b") == s.npos && s.find("%%") == s.npos && s.find("- [[ミケ]]") != s.npos, "the note", s); check(talk_title("パスワードは x", "2026-12-27") == "2026-12-27 会話" && talk_title("京都/旅", "2026-12-27") == "2026-12-27 京都 旅", "its name"); }
+    for (auto [in, out] : {std::tuple{"辛いものが苦手なんだ。今夜の夕食、簡単に作れるものを3つ教えて。", "2026-12-27 辛いものが苦手なんだ。今夜の夕食、簡単に作れるものを3つ"}, {"東京の人口は現在何人？", "2026-12-27 東京の人口は現在何人？"}}) { const std::string is = talk_title(in, "2026-12-27"); check(is == out, "a name is not cut within a word", is); }
+    { const std::string s = talk_note(talk_in("話題: 「旅」の\"計画\": 相談。"), {"x"}, "2026-12-27", "2026-12-27"); check(s.find("\naliases:\n  - \"「旅」の\\\"計画\\\": 相談\"\n---\n") != s.npos, "its topic is another name of it", s); }
+    for (auto [said, says, out] : {std::tuple{"3万円〜5万円、近い場合は5万円〜。", "近い場合は5万円〜5万円が目安", "近い場合は5万円〜が目安"}, {"3万円〜5万円です", "3万円〜5万円が目安", "3万円〜5万円が目安"}, {"10時〜12時と13時〜", "10時〜12時", "10時〜12時"}}) { Talk a = talk_in(std::string("要点: ") + says); check(a, said, said, "2026-12-27"); check(a.points == std::vector<std::string>{out}, std::string("the amount that was said: ") + says, all(a)); }
+    namespace fs = std::filesystem; const fs::path d = fs::temp_directory_path() / fs_path("modelkaizo-keeper-予定"); std::error_code ec;
+    for (const bool daily : {false, true}) {
+        fs::remove_all(d, ec); fs::create_directories(d / "v"); char day[40]; const std::time_t now = std::time(nullptr); std::strftime(day, sizeof day, "%Y-%m-%d", std::localtime(&now)); const std::string today = day, at = "modelkaizo/予定.md";
+        const auto get = [&](const std::string& p) { std::ifstream f(d / "v" / fs_path(p), std::ios::binary); std::ostringstream s; s << f.rdbuf(); return s.str(); }; if (daily) std::ofstream(d / "v" / fs_path(today + ".md"), std::ios::binary) << "散歩\n";
+        Secret me; for (int i = 0; i < 32; i++) me.b[i] = uint8_t(i + 1); Notes notes(utf8(d / "home"), me); notes.choose(utf8(d / "v"), "modelkaizo"); Vault_edit v(notes, utf8(d / "home"), me);
+        for (const char* s : {"京都で友人の結婚式に出席。", "友人の結婚式が京都にある。", "友人の結婚式で京都に泊まる宿を取る"}) mk::keep(talk_in(std::string("予定: 2027-01-08 | ") + s), notes, v, "chat", "", today);
+        const std::string is = get(daily ? today + ".md" : at), other = get(daily ? at : today + ".md"); check(is.find("- [ ] 京都で友人の結婚式に出席。 (2027-01-08)") != is.npos && is.find("京都にある") == is.npos && is.find("宿を取る") != is.npos && other.empty(), daily ? "plans stand in the daily note, each once" : "without daily notes they stand in a note of their own", is + "|" + other);
+    }
+    fs::remove_all(d, ec);
     for (const char* s : {"この会話はノートに残さないで", "メモしなくていいから聞いて", "今の話は記録しないでください", "ノートには書かないで", "don't save this in my notes"}) check(not_to_be_kept(s), std::string("not wanted: ") + s);
     for (const char* s : {"メモしないと忘れる", "ノートに書かなければいけないことは？", "会議のノートに書いて", "食べ物を残さないで。ノートに書いて", "寝る前にスマホを見ないで"}) check(!not_to_be_kept(s), std::string("wanted: ") + s);
     for (const char* s : {"Wi-Fiのパスワードは neko-2468 です", "カードは 4111 1111 1111 1111", "４１１１１１１１１１１１１１１１", "APIキー: sk-abcdefghijklmnop1234", "my PIN code is 4821", "口座番号 1234567", "ghp_0123456789abcdefABCDEF0123", "kX9pQ2vLm84RtYw6ZbN3aa"}) check(has_secret(s), std::string("a secret: ") + s);
