@@ -358,28 +358,34 @@ bool Notes::leaves(const std::string& story, const std::string& text, bool after
     const std::string told = lower(story); return told.find(of[0]) == told.npos && fit(text).any >= 0.3;  // the first word says of whom or what it is: his name, its colour
 }
 bool Notes::names(const std::string& text, const std::string& word) {
-    static const std::string people = "主治医|担任|担当者?|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|友達|上司|部下|同僚|社長|部長|課長|大家|税理士|弁護士|取引先|顧客|名前|氏名", title = "さん|様|さま|氏|くん|君|ちゃん|先生|医師|部長|課長|社長|店長|教授";
-    static const std::regex called("^( ?(?:(?!さん|様|氏|先生| |、|。|は|が|の|を|に|と)[^\\x00-\\x7f\\x80-\\xbf][\\x80-\\xbf]*){0,3} ?)(" + title + ")"), after_role("(" + people + ")(の| ?: ?|：|は、?)$"), ended("^(。|、|\\s|$|\\))"), project("^(プロジェクト|計画|案件)|^は(?:(?!。)[^\\n]){0,60}(の名前|計画|プロジェクト|案件)"), lives("^(市|町)?(に|で)(住|暮ら)"),
-        after_place("(会社|勤務先|勤め先|学校|病院|薬局|宿|宿泊先|住所|かかりつけ) ?(: ?|：)$"), firm("(内科|外科|歯科|医院|クリニック|病院|薬局|保育園|幼稚園|小学校|中学校|高校|工業|商事|商店|産業|建設|事務所|不動産|製作所|旅館|\\binc\\.?|\\bltd\\.?)$"), any_firm("^(総合|大学|動物|市民|市立|県立|公立|私立|国立|認可|無認可|調剤|個人|法律|会計|税理士|設計|建築|整形|脳神経|口腔|循環器|消化器|呼吸器|小児|重|軽|化学|自動車|老舗|温泉|高級)?(内科|外科|歯科|医院|クリニック|病院|薬局|保育園|幼稚園|小学校|中学校|高校|工業|商事|商店|産業|建設|事務所|不動産|製作所|旅館)$"),
-        english("(\\b(my|our) (doctor|dentist|sister|brother|mother|father|wife|husband|son|daughter|boss|landlord|lawyer|accountant|client|friend|teacher)|\\b(mr|mrs|ms|dr)\\.?|\\b(name|doctor|dentist|contact|client|landlord|teacher|manager)( is|:)) (\\w+ )?$");
+    static const std::string people = "主治医|担任|担当者?|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|友達|上司|部下|同僚|社長|部長|課長|大家|税理士|弁護士", title = "さん|様|さま|氏|くん|君|ちゃん|先生|医師|部長|課長|社長|店長|教授";
+    static const std::regex called("^( ?(?:(?!さん|様|氏|先生| |、|。|は|が|の|を|に|と)[^\\x00-\\x7f\\x80-\\xbf][\\x80-\\xbf]*){0,3} ?)(" + title + ")"), role("(" + people + ")(の| ?: ?|：|は、?)$"), ended("^(。|、|\\s|$|\\))"), of_life("^(は|が)(?:(?!。)[^\\n]){0,30}(住|暮ら|通|勤|歳|才|生まれ|働)"), project("^(プロジェクト|計画|案件)|^は(?:(?!。)[^\\n]){0,60}(の名前|計画|プロジェクト|案件)"),
+        firm("(内科|外科|歯科|医院|クリニック|病院|薬局|保育園|幼稚園|小学校|中学校|高校|工業|商事|商店|産業|建設|事務所|不動産|製作所|旅館)$"), any_firm("^(総合|大学|動物|市民|市立|県立|公立|私立|国立|認可|無認可|調剤|個人|法律|会計|税理士|設計|建築|整形|脳神経|口腔|循環器|消化器|呼吸器|小児|重|軽|化学|自動車|老舗|温泉|高級)?(内科|外科|歯科|医院|クリニック|病院|薬局|保育園|幼稚園|小学校|中学校|高校|工業|商事|商店|産業|建設|事務所|不動産|製作所|旅館)$"), theirs("取引先|顧客|勤務先|勤め|通う|通って|通院|かかりつけ|主治医|担任|予約|薬局 ?(:|：)|会社 ?(:|：)|うちの"),
+        english("(\\b(my|our) (doctor|dentist|sister|brother|mother|father|wife|husband|son|daughter|boss|landlord|lawyer|accountant|client|friend|teacher)|\\b(mr|mrs|ms|dr)\\.?|\\b(doctor|dentist|client|landlord|teacher)( is|:)) (\\w+ )?$");
     if (word.size() < 4 || !std::regex_search(word, std::regex("[^0-9., ]"))) return false;
-    const std::string w = lower(word), s = lower(text); if (std::regex_search(w, std::regex("^(" + people + "|" + title + ")$"))) return false;
+    const std::string w = lower(word), s = lower(text); if (std::regex_search(w, std::regex("^(" + people + "|" + title + ")$"))) return false; const bool katakana = w.find("\xE3\x82") != w.npos || w.find("\xE3\x83") != w.npos;
     for (size_t p = 0; (p = s.find(w, p)) != s.npos; p += w.size()) {
         const std::string before = s.substr(p > 60 ? p - 60 : 0, p > 60 ? 60 : p), behind = s.substr(p + w.size(), 120);
         if ((unsigned char)w[0] < 0x80) { if ((p && std::isalnum((unsigned char)s[p - 1])) || (!behind.empty() && std::isalnum((unsigned char)behind[0]))) continue; if (std::regex_search(before, english)) return true; }
         std::smatch m; if (std::regex_search(behind, m, called) && (m[1].str().empty() || (m[1].str()[0] == ' ' && std::regex_search(before, std::regex("(^|\\s|:|：|、|の)$"))))) return true;
-        if (std::regex_search(before, m, after_role) && (m[2] == "の" || std::regex_search(behind, ended))) return true;
-        if (std::regex_search(behind, project) || std::regex_search(behind, lives) || (std::regex_search(before, after_place) && std::regex_search(behind, ended))) return true;
-        if (std::regex_search(w, firm) && !std::regex_search(w, any_firm)) return true;
+        if (std::regex_search(before, m, role) && (m[2] == "の" ? !katakana && std::regex_search(behind, of_life) : !katakana && w.size() <= 15 && std::regex_search(behind, ended) && m[2].str().find("は") == std::string::npos)) return true;
+        if (std::regex_search(behind, project)) return true;
+        const size_t line = s.rfind('\n', p), stop = s.rfind("。", p), from = std::max(line == s.npos ? 0 : line, stop == s.npos ? 0 : stop), to = std::min(s.find('\n', p), s.find("。", p)); if (std::regex_search(w, firm) && !std::regex_search(w, any_firm) && std::regex_search(s.substr(from, to == s.npos ? to : to - from).substr(0, 600), theirs)) return true;
     }
     return false;
 }
 std::vector<std::string> Notes::own_names(const std::vector<std::string>& words) {
     if (words.empty()) return {}; std::vector<std::string> r, which; std::unique_lock<std::mutex> l(m_); if (path_.empty() || !loaded_) return {}; const std::string path = path_;
-    try { for (auto& x : rank("", words, nullptr, 1e-6, false)) if (!of_web(notes_[x.note])) which.push_back(notes_[x.note].path); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    try {  // a few words at a time: rank() looks at 60 terms
+        for (size_t i = 0; i < words.size(); i += 12) for (auto& x : rank("", {words.begin() + (long)i, words.begin() + (long)std::min(i + 12, words.size())}, nullptr, 1e-6, false)) if (const auto& n = notes_[x.note]; !of_web(n) && std::find(which.begin(), which.end(), n.path) == which.end()) which.push_back(n.path);
+    } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     l.unlock(); std::error_code ec; const fs::path base = long_path(utf8(fs::canonical(long_path(path), ec))); if (ec) return r;
     for (auto& p : which) try { const std::string s = text_at(base, p).substr(0, 200000); for (auto& w : words) if (std::find(r.begin(), r.end(), w) == r.end() && names(s, w)) r.push_back(w); } catch (const std::exception&) {}  // it has gone meanwhile
     return r;
+}
+bool Notes::points_there(const std::string& question) {
+    static const std::regex there("(^|、|。|の|今|に|は|で)(そこ|あそこ)(の|で|に|は|から|まで|へ|って)|(その|あの|この)(近く|付近|周辺|周り|まわり|あたり|辺|へん|町|街|村|土地|場所|地域|地方)|\\b(around|near|over) there\\b|\\bnearby\\b|\\bthere (now|today|tomorrow)\\b");
+    return std::regex_search(lower(question.substr(0, 400)), there);
 }
 bool Notes::asks_who(const std::string& question) {
     static const std::regex who("^(私の|僕の|俺の|うちの|わたしの|その|この)?(主治医|担任|担当|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|上司|部下|同僚|大家|税理士|弁護士|取引先|顧客|販売店|美容師|かかりつけ|車|宿|旅行|予約|保険証|免許証)(さん|の先生|の人|者)?(の|は|って)(?:(?!。)[^\\n]){0,60}(誰|名前|電話番号|番号|住所|誕生日|生年月日|出身(地|大学|校)?|連絡先|メールアドレス|ナンバー|(どこに|どこで)(住|暮ら))(?:(?!。)[^\\n]){0,30}(。|\\?|？|\\s)*$"),

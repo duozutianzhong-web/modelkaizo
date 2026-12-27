@@ -87,6 +87,7 @@ public:
     // Whether a text calls somebody or something of his own by this name: 井上さん, 妹の真理子, a firm, a project. 京都 or a dish is no such name, wherever it stands.
     static bool names(const std::string& text, const std::string& word);
     std::vector<std::string> own_names(const std::vector<std::string>& words);  // those of the words that his own notes use so, not those about the web or a conversation
+    static bool points_there(const std::string& question);  // to a place that was named before: そこの天気, その近くの店
     static bool asks_who(const std::string& question);     // a name, a number or an address of somebody around him, or of a thing of his: no web knows it
     static bool about_notes(const std::string& question);  // it speaks of notes itself
     static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask
