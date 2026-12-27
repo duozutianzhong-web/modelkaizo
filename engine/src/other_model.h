@@ -5,6 +5,7 @@
 //   model-load=   is being fetched         model-next=   to be tried by the next start      model-tried=   is being tried
 //   model-self=   whether it has begun by itself (1) or somebody has decided on the page (0): either way it does not do so again
 //   model-old=    goes when the new one has answered      model-asked=   answers of the new one that were begun      model-drop=   is being deleted
+//   model-doubt=   has failed: what is there of it is checked before it is tried again, and loaded anew if it is broken
 #pragma once
 #include <optional>
 #include <string>

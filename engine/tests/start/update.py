@@ -419,7 +419,8 @@ def sizes(d):  # the standard model in two sizes, here two tiny ones that say ot
     def dies():  # at the start, and it goes back by itself
         for name, data in (('stirbt', b'no'), ('stirbt halb', None)):
             with lay(name, Two()) as p:
-                go(p); id = say(p)[0]['id']; open(p.path('models', 'big.mkp'), 'wb').write(data or begun['small.mkp'][:len(begun['small.mkp']) // 2]); a = want(p); s = p.wait(lambda s: 'why' in of(s)); check(not of(s)['now'] and '始められなかった' in of(s)['why'] and same(p) and ours(p) and is_small(say(p, 'three', chat=id)) and [l for l in kept(p) if not l.startswith('model=')] == ['model-self=0'], f'sizes: {name}: back to the one before', [a, of(s), kept(p), p.said()])
+                go(p); id = say(p)[0]['id']; open(p.path('models', 'big.mkp'), 'wb').write(data or begun['small.mkp'][:len(begun['small.mkp']) // 2]); a = want(p); s = p.wait(lambda s: 'why' in of(s)); check(not of(s)['now'] and '始められなかった' in of(s)['why'] and same(p) and ours(p) and is_small(say(p, 'three', chat=id)) and {l for l in kept(p) if not l.startswith('model=')} == {'model-self=0', 'model-doubt=big'}, f'sizes: {name}: back to the one before', [a, of(s), kept(p), p.said()])
+                want(p); s = p.wait(lambda s: of(s).get('now') == 1); check(is_big(say(p, 'four', chat=id)) and 'model-doubt=big' not in kept(p), f'sizes: {name}: wished again, the broken one is loaded anew', [of(s), kept(p)])
     def falls():  # under its first answer
         with lay('fällt', Two()) as p:
             go(p); id = say(p)[0]['id']; want(p); p.wait(lambda s: of(s).get('now') == 1); p.end(); big_ = {n: open(p.path('models', n), 'rb').read() for n in LARGE}
