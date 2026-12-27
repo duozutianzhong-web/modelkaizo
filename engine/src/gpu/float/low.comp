@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "float.glsl"
+// Between the two products of a mix: one token in a work group.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint lo, step, rank, streams, inject; float by; } p;
+
+void main() {
+    const uint t = gl_WorkGroupID.y, row = p.lo + t * p.step;
+    for (uint i = gl_LocalInvocationIndex; i < p.rank + (p.inject != ~0u ? p.streams : 0u); i += 64) {
+        precise const float x = get(row + i) * p.by;
+        if (i < p.rank) { precise const float f = x * vsigmoid(x); set(row + i, f); } else { precise const float f = 2.0f * sigmoid(x); set(p.inject + t * p.streams + i - p.rank, f); }
+    }
+}

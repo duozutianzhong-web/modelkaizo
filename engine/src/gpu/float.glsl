@@ -7,14 +7,19 @@ float mul_add(float a, float b, float c) { precise const float t = a * b; precis
 float power2(int e) { return uintBitsToFloat(uint(e + 127) << 23); }
 // a / b for b > 0, neither infinite: a guess, put right by what is left over. Only its low bits are needed, as the guess is off by a few units.
 float divide(float a, float b) {
-    const uint ua = floatBitsToUint(a), ub = floatBitsToUint(b); if ((ua & 0x7f800000u) == 0) return uintBitsToFloat(ua & 0x80000000u);
+    const uint ua = floatBitsToUint(a), ub = floatBitsToUint(b), sign = ua & 0x80000000u; if ((ua & 0x7f800000u) == 0) return uintBitsToFloat(sign);
     const uint ma = (ua & 0x7fffffu) | 0x800000u, mb = (ub & 0x7fffffu) | 0x800000u, up = ma < mb ? 24 : 23;
     uint q = uint(float(ma) / float(mb) * float(1u << up)); int left = int((ma << up) - q * mb);
     for (int i = 0; i < 8 && left < 0; i++) { q--; left += int(mb); }
     for (int i = 0; i < 8 && left >= int(mb); i++) { q++; left -= int(mb); }
+    const int e = int(ua >> 23 & 255) - int(ub >> 23 & 255) + 150 - int(up);
+    if (e < 1) {  // below 2^-126, where a card may go on with 0
+        const int down = 1 - e; if (down > 24) return uintBitsToFloat(sign);
+        const uint half_way = 1u << (down - 1), rest = q & (2u * half_way - 1); q >>= down; if (rest > half_way || (rest == half_way && (left > 0 || (q & 1) == 1))) q++;
+        return uintBitsToFloat(sign | q);
+    }
     if (2 * uint(left) > mb) q++;
-    const int e = int(ua >> 23 & 255) - int(ub >> 23 & 255) + 150 - int(up); if (e < 1) return 0;  // q can be 2^24: the carry goes into the exponent
-    return uintBitsToFloat((ua & 0x80000000u) | ((uint(e) << 23) + (q - 0x800000u)));
+    return uintBitsToFloat(sign | ((uint(e) << 23) + (q - 0x800000u)));  // q can be 2^24: the carry goes into the exponent
 }
 float root(float a) {  // the square root of a >= 0
     const uint u = floatBitsToUint(a); if ((u & 0x7f800000u) == 0) return 0;
@@ -39,7 +44,7 @@ uvec2 high_product(uvec2 a, uvec2 b) {
     uint m = uaddCarry(h0, l1, c); m = uaddCarry(m, l2, d); uint r = uaddCarry(l3, h1, l0), s; r = uaddCarry(r, h2, s); uint t; r = uaddCarry(r, c + d, t); return uvec2(r, h3 + l0 + s + t);
 }
 float exact_exp(float x) {
-    const uint u = floatBitsToUint(x), e = u >> 23 & 255; if (x > 88.72283) return uintBitsToFloat(0x7f800000u); if (x < -87.33654) return 0; if (e < 90) return 1;
+    const uint u = floatBitsToUint(x), e = u >> 23 & 255; if ((u & 0x7fffffffu) > 0x7f800000u) return x; if (x > 88.72283) return uintBitsToFloat(0x7f800000u); if (x < -87.33654) return 0; if (e < 90) return 1;
     // |x| * log2 e as 32 whole bits and 64 places: 24 bits times (log2 e) / 2, moved by the exponent
     const uint m = (u & 0x7fffffu) | 0x800000u; uint l0, h0, l1, h1, c; umulExtended(m, 0x5c17f0bcu, h0, l0); umulExtended(m, 0xb8aa3b29u, h1, l1);
     uvec3 t = uvec3(l0, uaddCarry(h0, l1, c), 0); t.z = h1 + c; uint down = 149 - e;

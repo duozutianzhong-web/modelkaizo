@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "float.glsl"
+// One residual stream of a token in a work group: it takes up a layer's result, then its rms_norm(). The squares are added up in 16 sums, as there.
+layout(constant_id = 0) const uint DIM = 2048;
+layout(local_size_x = 128) in;
+layout(push_constant) uniform Push { uint res, y, inject, norm, xn, streams; float eps; } p;
+shared float v[DIM]; shared float part[16];
+
+void main() {
+    const uint me = gl_LocalInvocationIndex, s = gl_WorkGroupID.x, t = gl_WorkGroupID.y, row = p.res + (t * p.streams + s) * DIM;
+    const bool more = p.y != ~0u; const float a = more ? get(p.inject + t * p.streams + s) : 0.0f;
+    for (uint c = me; c < DIM; c += 128) {
+        precise float x = get(row + c); if (more) { x = get(p.y + t * DIM + c) * a + x; set(row + c, x); }
+        v[c] = x;
+    }
+    barrier();
+    if (me < 16) { precise float sum = 0.0f; for (uint c = me; c < DIM; c += 16) sum = v[c] * v[c] + sum; part[me] = sum; }
+    barrier();
+    precise float sum = part[0] + part[8]; for (int i = 1; i < 8; i++) { precise const float two = part[i] + part[i + 8]; sum = sum + two; }
+    precise const float mean = divide(sum, float(DIM)) + p.eps; const float scale = divide(1.0f, root(mean));
+    for (uint c = me; c < DIM; c += 128) { precise const float f = v[c] * scale; precise const float g = f * constant(p.norm + s * DIM + c); set(p.xn + (t * p.streams + s) * DIM + c, g); }
+}

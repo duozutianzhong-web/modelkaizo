@@ -1,0 +1,14 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "float.glsl"
+#include "log1p.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint ba, step, heads, a, dt, beta, decay; } p;
+
+void main() {
+    const uint h = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; if (h >= p.heads) return;
+    const uint at = p.ba + t * p.step + h, to = t * p.heads + h; set(p.beta + to, sigmoid(get(at)));
+    precise const float x = get(at + p.heads) + constant(p.dt + h); const float e = exact_exp(x); precise const float f = constant(p.a + h) * (x > 64.0f ? x : log1p_c(e));
+    set(p.decay + to, x > 88.72283f ? 0.0f : exact_exp(f));  // the exponential of the library overflows there
+}

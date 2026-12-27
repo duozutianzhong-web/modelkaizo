@@ -1,0 +1,17 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "float.glsl"
+layout(constant_id = 0) const uint RING = 32;
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint x, step, width, history, weights, had, to; } p;  // had: tokens before these, modulo RING
+
+void main() {
+    const uint c = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; if (c >= p.width) return;
+    precise float a = 0.0f;
+    for (uint k = 0; k < 4; k++) {
+        const float x = t + k >= 3 ? get(p.x + (t + k - 3) * p.step + c) : constant(p.history + (p.had + t + k + RING - 3) % RING * p.width + c), f = constant(p.weights + k * p.width + c);
+        if (k == 0) a = x * f; else a = x * f + a;
+    }
+    precise const float f = a * vsigmoid(a); set(p.to + t * p.width + c, f);
+}

@@ -1,0 +1,1 @@
+cd /home/user/merge/engine; for t in "$@"; do (g++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Isrc src/gpu.cpp src/gpu_float.cpp src/gpu_delta.cpp src/gpu_linear.cpp tests/test_gpu_$t.cpp ../build/libmk.a -lpthread -ldl -o ../build/t_$t && timeout 100 ../build/t_$t > ../build/t_$t.txt 2>&1; echo "$t exit $?") & done; wait
