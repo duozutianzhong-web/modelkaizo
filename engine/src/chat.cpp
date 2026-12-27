@@ -1110,7 +1110,9 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             if (may.own && vault) if (auto [called, l] = learned_before(c[i].of.empty() ? "" : person(c[i]), question, *notes, vault->edit()); !l.empty()) {
                 std::string all, words = letters(question); for (auto& x : l) all += letters(x.excerpts[0]); const std::string his = letters(called), then = day_before(30); bool whole = !Notes::of_now(question) && std::all_of(l.begin(), l.end(), [&](auto& x) { return x.date >= then; }), any = false;
                 for (auto& q : c[i].queries) for (auto& w : words_in(q)) if (words.find(w) != words.npos && his.find(w) == his.npos && w.find(his) == w.npos && !gathers(w) && std::none_of(who.works.begin(), who.works.end(), [&](auto& x) { return letters(x).find(w) != std::string::npos; })) any = true, whole = whole && all.find(w) != all.npos;
-                if (whole && any) { got[i] = {std::move(l), "", true}; continue; }
+                if (whole && any) { for (auto& x : l) x.title = "調べた日 " + x.date + ": " + x.title, x.date.clear();
+                    got[i] = {std::move(l), "", true}; continue; }
+                for (auto& x : l) x.title = "調べた日 " + x.date + ": " + x.title, x.date.clear();  // the day it was looked up is not the day of the page
                 learned[i] = std::move(l);
             }
             if (!may_ask(c[i])) { got[i].kept = true; join(enough, name(c[i])); continue; }

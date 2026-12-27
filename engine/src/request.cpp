@@ -540,7 +540,9 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
     }
     // What is said of somebody: フリーレンは, フリーレンの性格, but フリーレンの弟子 and フリーレンを are said of another.
     enum Role { TOPIC, OBJECT, EITHER }; const auto role = [](const U& u, size_t end) {
-        const U a = u.substr(end); if (a.empty() || at(a, 0, {U"は", U"が", U"も", U"：", U":", U"（", U"(", U"】", U"|", U" is ", U" was ", U" has ", U" had ", U"'s ", U","})) return TOPIC;
+        U a = u.substr(end);
+        if (const size_t o = a.find_first_not_of(U' '); o != a.npos && (a[o] == U'(' || a[o] == U'（')) if (const size_t e = a.find_first_of(U")）", o); e != a.npos && e < o + 14 && at(a, e + 1, {U"と", U"を", U"に", U"へ", U"の"}) && !at(a, e + 1, {U"とは"})) a.erase(0, e + 1);  // アオイ(あおい)と戦い
+        if (a.empty() || at(a, 0, {U"は", U"が", U"も", U"：", U":", U"（", U"(", U"】", U"|", U" is ", U" was ", U" has ", U" had ", U"'s ", U","})) return TOPIC;
         if (at(a, 0, {U"の"})) { const size_t e = std::min(a.find_first_of(U"はがをにでともへや、。：:（(|？?！! ", 1), a.size()); if (e > 2 && a[e - 1] == U'方' && kind(a[e - 2]) == HIRA) return TOPIC; return ends(a.substr(1, e - 1), {U"弟子", U"師匠", U"師", U"先生", U"生徒", U"兄", U"弟", U"姉", U"妹", U"父", U"母", U"親", U"娘", U"息子", U"子", U"妻", U"夫", U"恋人", U"友", U"友人", U"親友", U"仲間", U"同僚", U"部下", U"上司", U"主君", U"家臣", U"敵", U"宿敵", U"ライバル", U"相棒", U"幼馴染", U"幼なじみ", U"継子", U"隣", U"下", U"もと", U"元", U"前", U"ため", U"死", U"死後", U"影響", U"面倒", U"世話", U"こと", U"方", U"側", U"護衛", U"後継者"}) ? OBJECT : TOPIC; }
         if (Namer::calls(a, a[0] == U'、' || a[0] == U',')) return TOPIC;
         return at(a, 0, {U"を", U"に", U"へ", U"と", U"から", U"より", U"や", U"、"}) ? OBJECT : EITHER;
@@ -549,6 +551,14 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
     const auto other_topic = [](const U& u, const std::vector<Naming>& m, size_t at) {
         for (size_t k = at; k-- > 1 && u[k] != U'。';) if (u[k] == U'は' && u[k - 1] != U'の' && std::none_of(m.begin(), m.end(), [&](const Naming& x) { return x.end == k; })) return true;
         return false;
+    };
+    // アオイと対決し、…。 命令でアオイの館を襲い、…。 病にかかり、アオイが治した。: somebody else is spoken of, who is not named.
+    const auto unnamed = [](const U& u, const Naming& x) {
+        const U front = u.substr(0, x.at); if (has(front, {U"は", U"が", U"も", U"。"})) return false;
+        size_t e = x.end; if (const size_t o = u.find_first_not_of(U' ', e); o != u.npos && one_of(u[o], U"(（")) if (const size_t c = u.find_first_of(U")）", o); c != u.npos && c < o + 14) e = c + 1;
+        if (at(u, e, {U"が"})) return front.size() > 3 && front.back() == U'、' && one_of(front[front.size() - 2], U"りてでしいきみちえれけせめ");
+        if (at(u, e, {U"の"})) { const size_t p = u.find_first_of(U"はがもをに、。", e + 1); return p != u.npos && p < e + 6 && u[p] == U'を' && has(u.substr(e + 1, p - e - 1), {U"館", U"家", U"屋敷", U"もと", U"元", U"命", U"首", U"頸"}); }
+        return at(u, e, {U"と", U"を", U"に", U"へ"}) && !at(u, e, {U"とは", U"といえ", U"という", U"に関", U"について", U"には", U"にと", U"にも"}) && !has(u.substr(e, std::min(u.find_first_of(U"、。", e), u.size()) - e), {U"は", U"が", U"も"});
     };
     // Somebody nobody asked for: 船長の大門ゴウは, Edda Fenn, their teacher.
     const auto stranger = [&](const U& l, const std::string& line) {
@@ -587,7 +597,8 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
             std::vector<Naming> m = who.in(u); size_t lead = 0; while (lead < u.size() && kind(u[lead]) == OTHER && !one_of(u[lead], U"「『\"“")) lead++;
             for (const U w : {U"一方、", U"一方で、", U"また、", U"そして、", U"なお、", U"次に、", U"さらに、", U"しかし、", U"ちなみに、"}) if (u.compare(lead, w.size(), w) == 0) lead += w.size();
             if (const size_t marks = l.find_first_not_of('#'); marks && marks != l.npos) {
-                const auto s = several(m); if (!s.empty()) { now = s; level = marks; foreign = false; }
+                const auto s = several(m); if (s.size() == 1 && mine == NONE && std::all_of(m.begin(), m.end(), [&](const Naming& x) { return at(u, x.end, {U"と"}) && !at(u, x.end, {U"とは"}); })) { now.clear(); level = marks; foreign = true; }  // アオイと戦い: a part about somebody else
+                else if (!s.empty()) { now = s; level = marks; foreign = false; }
                 else if (mine == NONE && entries.count(marks) && marks <= level) { now.clear(); foreign = true; level = marks; }
                 else if (marks < level && level != 99) { now = base; level = 99; foreign = false; }
                 give(l, now); continue;
@@ -605,6 +616,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
             if (subject != NONE && s.size() > 1 && at(u, m[0].end, {U"("}) == false && at(u, m[0].end, {U",", U" and "})) subject = NONE;  // A, B and C
             if (label && s.empty() && mine == NONE && !now.empty() && !fact(bare(u.substr(lead, u.size() - lead - 1)))) { now.clear(); foreign = true; give(l, now); continue; }
             if (mine != NONE) { if (subject != NONE && subject != mine) to_whom = {subject}; else if (m.empty() && ((family && kin(u.substr(lead))) || stranger(u.substr(lead), l))) to_whom.clear(); else to_whom = {mine}; }
+            else if (s.size() == 1 && (now == s || now.empty()) && unnamed(u, m[0])) { to_whom.clear(); if (level == 99) now.clear(); }
             else if (subject != NONE) { now = to_whom = {subject}; foreign = false; }
             else if (!s.empty()) { if (now.empty()) { std::vector<Naming> l; for (auto& x : m) if ((role(u, x.end) != OBJECT || s.size() > 1) && !other_topic(u, m, x.at)) l.push_back(x); to_whom = several(l); if (to_whom.size() == 1 && m[0].at < 13) now = to_whom; } if (!to_whom.empty()) foreign = false; }
             else if (stranger(u.substr(lead), l) || (lead < u.size() && turns(u.substr(lead), l))) { now.clear(); to_whom.clear(); }
