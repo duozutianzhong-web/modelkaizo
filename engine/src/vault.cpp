@@ -1028,6 +1028,11 @@ Json Vault_edit::used() {
     Json j = Json::object({{"tags", a}, {"properties", b}, {"all", all}}); if (!online.a.empty()) j.set("online", online); return j;
 }
 Strings Vault_edit::templates() { const Tree t(notes_); std::string in; Strings r; for (auto* f : templates_of(t, in)) r.push_back(bare(f->path.substr(in.size() + 1))); return r; }
+bool Vault_edit::keeps_days() {
+    const Tree t(notes_); const Json j = setting(t, "daily-notes.json"); for (const char* x : {"format", "folder", "template"}) if (!trimmed(j.str(x)).empty()) return true;
+    const int now = Notes::today(); for (int day = now - 60; day <= now; day++) if (t.find(daily_of(t, day).path)) return true;
+    return false;
+}
 std::string Vault_edit::daily(int day) { return daily_of(Tree(notes_), day).path; }
 std::string Vault_edit::open_now() { try { return open_in(Tree(notes_)); } catch (const std::exception&) { return ""; } }
 
