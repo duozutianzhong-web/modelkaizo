@@ -116,6 +116,15 @@ int main() {
     for (const char* q : {"いま何時？", "今何時ですか", "３０分後に薬を飲むって教えて", "三時間後の時刻は？", "あとで18時に電話する", "10分たったら知らせて", "What time is it?", "in 20 minutes", "an hour ago I ate; 2 hours from now?"}) check(std::to_string(asks_clock(q)), "1", std::string("needs the time: ") + q);
     for (const char* q : {"30分間煮る", "会議は何時から？", "明日の10時に会議", "東京から大阪まで何時間？", "あとで読む", "2時間の映画", "How long does it take?"}) check(std::to_string(asks_clock(q)), "0", std::string("does not need the time: ") + q);
     for (const char* q : {"その小説の作者は？", "去年書いた小説は？", "明日の予定は？", "調べて、設定をまとめてから物語を書いて", "Who is the author?"}) check(std::to_string(asks_for_text(q)), "0", std::string("asks for something else: ") + q);
+    {   const std::string sheet = "# 設定\n## 世界\n- 季節：二月\n## 霧島廉太（主人公）\n- 年齢：24歳\n- 一人称：俺。口調：ぞんざい。\n- 台詞の例：「朝まで待てるか」\n## 久世夜光\n- 一人称：わたくし。\n", now = "夜光が笑った。";
+        check(cast_of({"物語を書いて", sheet}, now, 6000), "- 久世夜光：一人称：わたくし。\n- 霧島廉太：年齢：24歳 / 一人称：俺。口調：ぞんざい。 / 台詞の例：「朝まで待てるか」\n", "who is in the story, out of the user's sheet"); check(cast_of({"物語を書いて", "鴉：一人称はオレ様。\n続きを書いて"}, "", 6000), "- 鴉：一人称はオレ様。\n", "in one line"); check(cast_of({"物語を書いて", "口調が違う"}, "", 6000), "", "nobody's settings"); check(cast_of({sheet}, now, 60), "- 久世夜光：一人称：わたくし。\n", "no more than is wanted"); }
+    {   // which answers of a long talk are the text of its story
+        struct Turn { const char *q, *is; }; const auto talk = [&](std::vector<Turn> l) { std::vector<std::string> before; for (auto& [q, is] : l) { const StoryTalk t = story_talk(before, q); check(t.blames ? "blames" : t.anew ? "anew" : t.writes ? "writes" : "-", is, std::string("in the talk about a story: ") + q); before.push_back(q); } };
+        talk({{"もし霧島廉太が影喰い側に金を出していたら、というIFストーリーを、全員をネットで調べてから書いて。", "writes"}, {"設定や口調を再調査して修正しろ。", "anew"}, {"Obsidianで整理", "-"}, {"続けろ", "-"}, {"なぜ廉太は帳簿を持っているの？", "-"}, {"廉太の年齢は？", "-"}, {"灯守隊の本部はどこ？", "-"}, {"霧島廉太：一人称は俺。灯守隊：影喰いを狩る。", "-"}, {"それらを踏まえて最初から書き直せ", "anew"},
+            {"支離滅裂の文章。なぜ敵側の学校に行ったり、いろんな所に帳簿を持って行くのか", "blames"}, {"意味が分からない。設定がめちゃくちゃだ", "blames"}, {"口調が違う", "blames"}, {"続きを書いて", "writes"}, {"続けろ", "writes"}, {"東京の天気は？", "-"}, {"さっきとほとんど同じだ", "blames"}, {"「狼煙」の意味が分からない", "-"}, {"Obsidianのノートを修正して", "-"}, {"お礼のメールを書いて", "-"}, {"書き直して", "-"}});
+        talk({{"東京の人口は？", "-"}, {"意味が分からない。めちゃくちゃだ", "-"}, {"このコードを直して", "-"}, {"猫の童話を書いて", "writes"}, {"もう一度書いて", "anew"}, {"この話、矛盾してない？", "-"}, {"Rewrite it.", "anew"}, {"It makes no sense.", "blames"}, {"その小説の作者は？", "-"}});
+        talk({{"設定をまとめてから物語を書いて", "-"}, {"書き直せ", "anew"}});
+    }
     for (const char* q : {"続きを書いて", "炭治郎が出てくる物語を書いて", "Write a story"}) check(std::to_string(gathers(q)), "0", std::string("only the story: ") + q);
 
     const std::pair<const char*, const char*> pages[] = {{"https://example.com/page の価格は？", "https://example.com/page"}, {"https://example.com/pageを要約して", "https://example.com/page"}, {"見て(https://a.example/x)。", "https://a.example/x"}, {"Read https://a.example/x_(y).", "https://a.example/x_(y)"}, {"https://a.example/ と https://a.example/", "https://a.example/"},

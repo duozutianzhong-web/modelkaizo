@@ -67,6 +67,7 @@ private:
     Notes& notes_; Vault_edit edit_; mutable std::mutex m_;
     std::string chat_, words_, seen_; int unread_ = 0; std::vector<std::vector<std::string>> shown_; std::string before_; bool left_ = false;  // left: the last answer changed nothing
     // the notes that each of the last answers was made of, the last first, those it names alone if it names some; and the question before
+    std::vector<std::string> rejected_;  // changes that wrote down a story which was to be written anew since
     Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one
 };
 

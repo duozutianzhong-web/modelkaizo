@@ -14,6 +14,13 @@ std::string someone(const std::string& question);
 bool speaks_of(const std::string& text, const std::string& name);
 // Whether a question names something else than the words of an earlier search: "大阪の人口は？" after 東京 人口, but not "もっと詳しく" or "この4人の物語".
 bool asks_anew(const std::string& question, const std::string& words);
+// Whether a text is made up, not looked for: a story, a poem, a role.
+bool makes_up(std::string question);
+// How a question belongs to the story that is talked about: on: there is one; writes: its answer is the text of the story; anew: what there is of it is to be written once more; blames: because something is wrong with it.
+struct StoryTalk { bool on = false, invents = false, writes = false, anew = false, blames = false; };
+StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question);
+// Of what the user laid down about the people of a story, what each of them sounds like and where they stand: a line for each person, those named in `now` first, at most `most` bytes. Empty if nobody's speech was laid down.
+std::string cast_of(const std::vector<std::string>& his, const std::string& now, size_t most);
 // Whether somebody's settings are to be written down, and not only a story about him. And the line over the story that comes after them:
 // "# 全員が出る場面", not "# 設定まとめ".
 bool gathers(const std::string& question);
