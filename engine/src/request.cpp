@@ -268,6 +268,11 @@ bool heads_story(const std::string& line) {
     return heading && has({"場面", "物語", "本編", "本文", "シーン", "ストーリー", "小説", "Scene", "scene", "Story", "story"}) && !has({"設定", "まとめ", "人物", "キャラ", "Character", "character", "Setting", "setting"});
 }
 bool gathers(const std::string& s) { for (const char* w : {"まとめ", "設定", "整理", "一覧", "プロフィール", "profile", "summar", "Summar"}) if (s.find(w) != s.npos) return true; return false; }
+bool asks_for_text(const std::string& s) {
+    for (const char* w : {"まとめ", "整理", "一覧", "プロフィール", "profile", "summar", "Summar"}) if (s.find(w) != s.npos) return false;  // something else, too
+    for (const char* w : {"書いて", "書け", "書こう", "書き", "書く", "書かな", "作って", "作れ", "続き", "続け", "つづき", "つづけ", "考えて", "語って", "聞かせて", "次の場面", "次の話", "次の章", "write", "Write", "tell me a", "Tell me a", "continue", "Continue", "go on", "Go on"}) if (s.find(w) != s.npos) return true;
+    return false;
+}
 bool speaks(const std::string& s) { for (const char* w : {"一人称", "二人称", "口調", "話し方", "しゃべり方", "喋り方", "呼び方", "呼称", "語尾", "口癖", "セリフ", "台詞", "speech", "speak", "talk", "pronoun", "catchphrase"}) if (s.find(w) != s.npos) return true; return false; }
 
 bool asks_anew(const std::string& question, const std::string& words) {
