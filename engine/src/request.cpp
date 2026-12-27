@@ -287,6 +287,11 @@ bool makes_up(std::string s) {
 }
 
 // A talk about a story stays one until a text of another kind is asked for: "it makes no sense" names no story, but wants it written anew.
+Back goes_back(const std::string& question) {
+    static const std::regex one("^(やっぱり|やはり|では|じゃあ|、|\\s)*(一つ|ひとつ|一個|１つ|1つ)?(前|さっき|先ほど|最初|元|没にした)(の)?(版|バージョン|物語|話|文章|小説|もの|ほう|方)?(に|へ|を|が|の(ほう|方)が)?(戻|もど|復元|見せ|出し|もう(一度|一回)|いい|良い|よかった|良かった)(し|して|せ|す|そう|いて)?(て|ください|下さい|くれ|くれる|ほしい|欲しい|お願い|します|です|ね|よ|。|！|!|\\s)*$|"
+        "^(please |ok,? |now )*(go back to|restore|bring back|return to|give me( back)?|show me) (the |my )?(previous|earlier|old|first|original|last) (version|one|draft|story)( again)?( please)?[.!\\s]*$", std::regex::icase), first("最初|\\b(first|original)\\b", std::regex::icase);
+    return question.size() > 200 || !std::regex_match(question, one) ? Back::NO : std::regex_search(question, first) ? Back::FIRST : Back::ONE;
+}
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question) {
     static const std::regex other("(メール|報告書|レポート|議事録|履歴書|志望動機|作文|論文|プログラム|スクリプト|コード|関数|記事|翻訳|e-?mail|report|essay|program|script|code|function)(?:(?!。)[^\n]){0,30}(書|作|直|write|fix)|(write|fix)[^\n.]{0,30}\\b(e-?mail|report|essay|program|script|code|function)\\b", std::regex::icase);
     static const std::regex anew("((書|描)き|作り|やり|練り|考え)直|(直|修正し|変更し|改稿し|改善し)(て|ろ|なさい|てくれ)|直せ|直し(て|ろ)|書き換え(て|ろ)|(変え|改め)(て|ろ)|最初から(書|頼|お願|やれ)|もう(一度|一回|いちど)(書|作)|rewrite|re-write|start over|write it again|(fix|redo|revise|correct) (it|this|that|the (story|text|scene))", std::regex::icase);
@@ -315,7 +320,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         const bool rewrites = any(q, std::regex("(書|描|作り|やり|練り|考え)き?直|rewrite")), some = !any(q, whole) && (any(q, alone) || (!r.blames && (!rewrites || any(q, length)) && (any(q, part) || (any(q, slight) && any(q, object) && !any(q, all)))));
         if (any(q, further) && !r.blames && !rewrites && !any(q, whole)) r.anew = false;
         r.amends = on && !of_notes && !(named && !any(q, there)) && some && !any(q, only) && !any(q, further) && (r.anew || any(q, small)); if (r.amends) r.anew = r.blames = false;
-        r.manner = (r.anew || r.amends) && !rewrites && !any(q, whole) && any(q, speech) && !any(q, besides) && !any(q, alone); if (r.manner) r.amends = true, r.anew = r.blames = false;
+        r.manner = (r.anew || r.amends) && !rewrites && !any(q, whole) && any(q, speech) && !any(q, besides); if (r.manner) r.amends = true, r.anew = r.blames = false;
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
         r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
