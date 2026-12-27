@@ -24,7 +24,7 @@ The chat is to make full use of Obsidian: read, write, change and tidy notes. To
 5. No remains: a temporary file only for the moment of writing, hidden from Obsidian (name begins with a dot), cleared up at the next start if the PC went off.
 6. Untouched stay: line ends (CRLF/LF), BOM, front matter, everything outside the changed place, byte for byte. Links are followed only inside the vault;
    .obsidian is never written; only .md; files that are only online (OneDrive) are not touched and named.
-7. Contents of notes never go to the web. So that notes can be used in every conversation without closing the web: in a conversation that has read notes, the words
+7. Contents of notes never go to the web. So nothing unasked may write into a note what Obsidian fetches from the web by itself (a picture, a frame). So that notes can be used in every conversation without closing the web: in a conversation that has read notes, the words
    for a web search are made in a step that sees only the person's own messages and answers that rest on no note; then no 「この会話で許可」 is needed any more.
    Questions about the person's own life stay off the web, as today. Linux and Windows. C++20 and the standard library only, 5 GB in all.
 

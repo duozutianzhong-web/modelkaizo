@@ -52,7 +52,8 @@ public:
 
     // Makes a change that was planned since this program started, and takes back one of the last 30 days. Both return Change::json() with `url`,
     // the address that opens the note in Obsidian. asked: the person's own message asked for it. If not, apply() refuses to delete, to rename and
-    // to take away or alter words in every note that is not own(). It may add lines, a property, a tag or a link, and tick a task.
+    // to take away or alter words in every note that is not own(). It may add lines, a property, a tag or a link, and tick a task,
+    // but nowhere what loads something from the web when Obsidian shows it.
     Json apply(const std::string& id, bool asked = false, const std::string& chat = "");
     Json undo(const std::string& id);
     std::vector<Change> done(int days);  // what was applied since then and not taken back, the newest first

@@ -185,6 +185,13 @@ bool only_adds(const std::string& was, const std::string& now) {
     return was.starts_with("\xEF\xBB\xBF") == now.starts_with("\xEF\xBB\xBF");
 }
 
+// What Obsidian fetches from the web as soon as it shows the note: its address could tell others what stands in the notes.
+size_t fetches(const std::string& note) {
+    const std::string s = lower(note); size_t n = 0; for (const char* x : {"<img", "<iframe", "<embed", "<object", "<video", "<audio", "<source", "<link", "<script", "url("}) for (size_t p = 0; (p = s.find(x, p)) != s.npos; p++) n++;
+    for (size_t p = 0; (p = s.find("![", p)) != s.npos; p++) { size_t e = s.find(']', p); if (e == s.npos || s[p + 2] == '[') continue; while (e + 1 < s.size() && s[e + 1] == ']') e++; if (s.compare(e, 2, "][") == 0) n++; if (s.compare(e, 2, "](") != 0) continue; const size_t a = s.find_first_not_of(" <\t", e + 2); if (a != s.npos && (s.compare(a, 4, "http") == 0 || s.compare(a, 2, "//") == 0)) n++; }
+    return n;
+}
+
 struct Task { size_t at, size; std::string text; };  // the sign between the brackets
 bool task_in(const std::string& s, const Line& l, Task& t) {
     if (l.code || l.head) return false;
@@ -538,6 +545,7 @@ Json Vault_edit::apply(const std::string& id, bool asked, const std::string& cha
         Step& s = p->steps[i]; const bool after = i && p->steps[i - 1].to == s.path; if (after) s.mine = p->steps[i - 1].mine; else { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(p->vault + "\n" + s.path); s.mine = s.there && o != own_.end() && o->second == hash_of(s.was); }
         bool same = after; try { same = same || is(t.at(s.path), s.there, s.was); } catch (const std::exception&) { say(held(s.path)); }
         if (!same) { if (!s.there) say("There is a note " + s.path + " already. Use append or replace to change it, or another title."); changed(s.path); }
+        if (!asked && fetches(s.now) > (s.there ? fetches(s.was) : 0)) say("The user did not ask for this: a note must not load a picture or a page from the web. Write the address as a plain link.");
         if (asked || s.mine || !s.there) continue;
         if (!s.stays || !s.to.empty()) say("The user did not ask for this and wrote " + s.path + ", so it is neither deleted nor renamed. Leave it as it is, or suggest it to the user.");
         if (!only_adds(s.was, s.now)) say("The user did not ask for this and wrote " + s.path + ", so nothing in it is taken away or reworded. Add lines with append, or make a note of your own with create.");
