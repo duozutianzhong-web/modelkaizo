@@ -256,3 +256,15 @@ A group of nine asked again whether 100 tok/s can be had for new text, for Qwen4
 - Why: every part reads a beginning of its own (some 400 tokens, 7 s), and an ordinary answer writes such lists at 16.7 tok/s as its guesses copy from the results; parts written together go without guesses and came to 13.
 - Quality, judged blind on 13 pairs: 6 better, 4 worse, 3 alike, but persons were mixed up more often where one page tells of all. Chapters that do not know of each other were not tried: they would repeat and contradict each other.
 - Not in main. To take it up again: d76b82c (engine) and the parts of the chat behind the option `parts` on claude/team-compute up to 5fd4fe0; it needs beginnings that are read together, and guesses for all of them.
+
+## 8. An 8-bit file of the main model at 5 GB: nothing left in its reads (27 December)
+
+612 places for experts of 3.34 MB beside 2.55 GB of fixed weights; 402 MB read a token for text, 354 for code, half of the time waiting [M]. Replays use the choices of the 2-bit file; speeds are for SSDs of 0.5 / 1 / 3 GB/s.
+
+- Longer guesses read more: with 73% right 394 MB a token without guesses, 423 / 459 / 509 with 1 / 2 / 3; with 87% right 394, 387, 395, 400 [R]. The decoder chooses by measured time already.
+- Lossless packing: 7.6 of 8 bits a number even if row, column and scale of the block are known, 7.5% of the bytes at the very best [M, 132 matrices]. A coder of 32 streams unpacks 1.15 (AVX2) and 1.74 GB/s a core (AVX-512) [M] and costs 29 to 97 ms a token more than it saves; scales in a byte save 2.6% of the bytes [C].
+- Reading only the rows a pass needs: it needs all of them.
+- Fixed weights on the SSD: 100 MB more places save 11 MB a token, 100 MB fetched in every pass cost about 57 [R].
+- Naming experts before the attention with a lead of 1.15 instead of 1.3: calculated 0 / +2 / +5% together with naming them in the layer before. The lead alone, 2-bit file with 642 and 1,906 places, 4 threads: 0 to 4% faster, 2% in the mean of runs that differ by up to 9%, for 7 to 11% more read [M].
+- The cache counts the last 128 tokens .15 instead of .3: 3% fewer reads at 612 places, 1% at 1,850, where two texts of six get 1% worse [R]. One memory with a half life of 50 or 100 tokens reads 8 to 38% more, perfect knowledge of the future 41 to 46% less [R].
+- To open it again: more places. 6 instead of 5 GB of RAM read about a quarter less [R].
