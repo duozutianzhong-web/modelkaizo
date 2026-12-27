@@ -19,6 +19,7 @@
 
 #include "platform.h"
 #include "recall.h"
+#include "request.h"
 #include "text_find.h"
 #include "unicode.h"
 #include "vault_links.h"
@@ -341,7 +342,9 @@ bool Notes::is_own(const std::string& question) {
 bool Notes::in_story(const std::vector<std::string>& asked, const std::string& text) {
     static const std::regex story("(物語|小説|ストーリー|短編|昔話|童話|寸劇|シーン|場面|セリフ|台詞)(?:(?!。)[^\n]){0,60}(書い|書こ|作っ|作ろ|続け|始め|創作|考え)|ロールプレイ|なりきっ|(の役|を演じ)(?:(?!。)[^\n]){0,20}(て|で|しよ)|(write|tell|make up|continue|invent)[^\n.]{0,60}\\b(story|tale|novel|scene)\\b|role-?\\s?play", std::regex::icase);
     static const std::regex mine("ノート|メモ|日記|予定|っけ|覚えて|obsidian|\\bmy (notes?|diary|calendar|plans?)\\b|did i ", std::regex::icase);
-    return !about_notes(text) && !std::regex_search(text.substr(0, 2000), mine) && (std::regex_search(text.substr(0, 2000), story) || std::any_of(asked.begin(), asked.end(), [](auto& x) { return std::regex_search(x.substr(0, 2000), story); }));
+    const auto l = wishes_in(text); const auto his = [](const std::string& s) { return about_notes(s) || std::regex_search(s, mine); }; const auto told = [](const std::string& s) { return std::regex_search(s, story) || tale(s); };
+    if (std::any_of(l.begin(), l.end(), [&](auto& s) { return told(s) && !his(s); })) return l.size() < 2 || !his(l.back()) || told(l.front());
+    return !l.empty() && !his(l.back()) && std::any_of(asked.begin(), asked.end(), [&](auto& x) { const auto l = wishes_in(x); return std::any_of(l.begin(), l.end(), told); });
 }
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general, Pace pace) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
@@ -451,6 +454,18 @@ void Notes::update() {
     notes_.shrink_to_fit(); flush(); tidy();
 }
 
+bool Notes::about_eating(const std::string& question) {
+    static const std::regex eating("(^|[^a-z])(eat(ing)?|food|foods|dish(es)?|meals?|menu|recipes?|cook(ing)?|dinner|lunch|breakfast|supper|restaurants?|snacks?|bake|tapas|sushi|order)(?![a-z])");
+    const std::string q = lower(question.substr(0, 1500)); return has(q, {"食べ", "食事", "食材", "食品", "朝食", "昼食", "夕食", "外食", "給食", "夕飯", "昼飯", "朝飯", "ごはん", "ご飯", "献立", "レシピ", "料理", "メニュー", "ランチ", "ディナー", "弁当", "おかず", "おやつ", "おつまみ", "居酒屋", "レストラン", "食堂", "寿司", "鮨", "刺身", "海鮮", "天ぷら", "鍋パ", "鍋の", "丼", "ラーメン", "パスタ", "カレー", "中華", "洋食", "和食", "バイキング", "ビュッフェ", "を作りたい", "飲み会", "具は"}) || std::regex_search(q, eating);
+}
+// It shares no word with the dish, but leaving it out can do harm.
+std::vector<WebSource> Notes::must_not_eat() {
+    static const char* const about = "アレルギー 食べられない 食事制限 allergy"; std::unique_lock<std::mutex> l(m_); if (path_.empty() || !loaded_ || !whole_) return {};
+    std::vector<Scored> best; try { best = rank("", {about}, nullptr, 0.05, false); } catch (const std::exception&) { drop(); start(); return {}; }
+    if (best.size() > 5) best.resize(5); std::vector<Note> some; for (auto& x : best) some.push_back(notes_[x.note]); l.unlock(); std::vector<WebSource> r;
+    for (auto& n : some) try { WebSource s = read(n, about); std::erase_if(s.excerpts, [](const std::string& e) { return !has(lower(e), {"アレルギ", "食べられな", "食べてはいけな", "食事制限", "allerg", "intoleran"}); }); if (!s.excerpts.empty()) r.push_back(std::move(s)); } catch (const std::exception&) {}
+    return r;
+}
 std::vector<WebSource> Notes::hint(const std::string& question) {
     if (question.size() > 1500) return {};
     std::unique_lock<std::mutex> l(m_); if (path_.empty() || !loaded_ || !whole_) return {};

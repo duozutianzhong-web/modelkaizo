@@ -83,6 +83,12 @@ Say that a note was changed only if the result of change_note begins with Done. 
 bool VaultTools::mine(const std::string& f) { return f == "list_notes" || f == "change_note"; }
 
 bool VaultTools::means_open(const std::string& q) { return has(lower(q), {"このノート", "このメモ", "開いているノート", "開いてるノート", "開いているメモ", "開いてるメモ", "this note", "open note", "note i have open"}); }
+bool VaultTools::of_tasks(const std::string& question) {
+    const std::string q = lower(question.substr(0, 2000));
+    static const std::regex task("タスク|やること|チェックリスト|買い物リスト|\\bto-?dos?\\b|\\btasks?\\b|\\bchecklist\\b"), state("済み|済ん|完了|終わ|終え|チェック|印を|外し|戻し|消し|消す|削除|残り|残って|一覧|\\b(done|tick|complete[d]?|check|finish(ed)?|left|open|remaining|uncheck|remove|delete)\\b"),
+        world("調べ|検索|ネットで|最新|おすすめ|アプリ|マネージャ|スケジューラ|タスクバー|とは|\\b(search|look up|google|latest|apps?|manager|scheduler|taskbar)\\b");
+    return std::regex_search(q, task) && std::regex_search(q, state) && !std::regex_search(q, world) && !Notes::asks_web(q);
+}
 bool VaultTools::orders(const std::string& question) {
     const std::string q = lower(question.substr(0, 2000));
     if (has(q, {"チェックを付け", "チェックをつけ", "チェックを入れ", "チェックを外", "変更を戻し", "変更を元に", "変更を取り消", "タスクを一覧", "タスクの一覧", "バックリンク", "孤立したノート", "孤立ノート", "obsidianのブックマーク", "保管庫のブックマーク", "backlink", "orphan", "終わっていないタスク", "未完了のタスク", "open tasks"})) return true;

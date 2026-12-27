@@ -107,9 +107,16 @@ void reading(const fs::path& d) {
     const auto f = ask("歯医者の担当の電話"); check(titles(f).find("佐藤先生") != std::string::npos, "a note that the best one points to", titles(f)); check(f.all == 7 && f.read == 7, "how many there are", std::to_string(f.read) + "/" + std::to_string(f.all));
     check(ask("ヒマラヤ").notes.empty() && ask("量子力学の歴史").notes.empty(), "hidden, thrown away, too large, others and outside: none of them", titles(ask("ヒマラヤ"))); check(f.notes[0].url == Notes::link("保管庫", "健康/歯医者.md") && f.notes[0].place == "健康/歯医者.md", "with its address");
     check(one->fit("歯医者の予約はいつ？").sure > 0.9 && one->fit("ブラジルの首都").any == 0 && one->fit("電気自動車の値段").any < 0.3 && one->fit("佐藤さんの誕生日").any >= 0.25, "how much a question is about the notes", std::to_string(one->fit("佐藤さんの誕生日").any));
+    { put(vault / fs_path("健診.md"), "身長と体重を測った。\n\nえびのアレルギーがある。\n"); one->refresh(); const auto got = [&] { const auto h = one->must_not_eat(); return h.size() == 1 && h[0].place == "健診.md"; }; check(eventually(got), "what somebody must not eat is found");
+      fs::remove(vault / fs_path("健診.md")); one->refresh(); check(eventually([&] { return one->must_not_eat().empty(); }), "and nothing else is taken for it"); }
+    for (const char* q : {"回転寿司に誘われた。何を頼もう？", "今夜の献立を考えて", "Which tapas should I order?"}) check(Notes::about_eating(q), q); for (const char* q : {"富士山の高さは？", "The border town", "Pythonでリストを逆順にする方法"}) check(!Notes::about_eating(q), q);
     { const auto h = one->hint("今度はみょうがのスープを作ろうと思う"); check(h.size() == 1 && h[0].place == "レシピ.md" && one->hint("富士山の高さは？").empty() && one->hint("これはどうかな？").empty(), "one that shares a rare word, and else none"); }
     one->leave_out({"レシピ.md"}); check(one->hint("今度はみょうがのスープを作ろうと思う").empty() && [&] { for (auto& n : one->search("みょうがのスープ", {}).notes) if (n.place == "レシピ.md") return false; return true; }() && one->open("レシピ", "").notes.size() == 1, "a note made of this conversation is only opened by name"); one->leave_out({});
     for (const char* s : {"私は東京の本社の会長室にいる", "私の秘書が入ってくる", "続きを書いて"}) check(Notes::in_story({"社長が主人公の物語を書いて"}, s) && !Notes::in_story({"明日の天気は？"}, s), std::string("in a story: ") + s);
+    {   std::string set = "【設定】\n主人公は海運会社の会長、霧島。\n"; for (int i = 0; i < 60; i++) set += "秘書の三崎は会長の予定と日記を預かる。今日の会議のメモも三崎が持つ。\n";
+        check(Notes::in_story({}, set + "この設定で物語を書いて。物語に関係ないことは一切書くな") && Notes::in_story({}, "次の設定で小説を書いて。\n" + set) && Notes::in_story({}, set + "霧島が港で少年に会う話を書いて"), "a long setting is not the wish, whatever stands in it");
+        for (const char* s : {"続きを書いて", "書き直して", "もっと長く書き直して。霧島は俺と言う", "物語に関係ないことは一切書くな"}) check(Notes::in_story({set + "この設定で物語を書いて"}, s), std::string("and on: ") + s);
+        check(!Notes::in_story({}, set + "これをノートに保存して") && !Notes::in_story({}, set + "三崎は誰？"), "but not everything behind one is a story"); }
     check(Notes::in_story({}, "魔法使いの役になりきって話して") && !Notes::in_story({"短い小説を書いて"}, "私の歯医者の予約は何時だっけ？") && !Notes::in_story({"短い小説を書いて"}, "ノートに保存して"), "but not a question of one's own");
     check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
     // Where the answer to a question may be looked for: a title of a note, and who is spoken of in one, are as good as signs of the user's own life.
