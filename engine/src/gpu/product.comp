@@ -1,7 +1,7 @@
 #version 450
 // Matrix times vectors on the graphics card, for the layouts of qmat.h. Every number is made as kernels_scalar.cpp makes it: the
 // integers exactly, the floats by the same single additions and products in the same order. So the results are the same on every
-// card, whatever the number of vectors. compile.sh turns this into words.inl.
+// card, whatever the number of vectors. compile.sh turns this into product.inl.
 #ifdef DOT
 #extension GL_EXT_spirv_intrinsics : require
 spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450) int signed_dot(uint a, uint b, spirv_literal int packed);  // OpSDotKHR
