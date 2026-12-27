@@ -716,6 +716,8 @@ void ChatEngine::read_tokens(const std::vector<int>& t, float* logits, const Emi
     for (int i = 0; i < n;) {
         const int k = std::min({n - i, m_.opt.max_batch, most}); const int64_t before = seen_; if (!see(t, i, k, emit)) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
         if (seen_ != before) emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}}));  // no longer looking
+        struct Told { std::function<void(double)>& f; ~Told() { f = nullptr; } } during{m_.on_layer};  // a long piece takes a minute: it is seen to go on
+        if (n > 1000) m_.on_layer = [&](double part) { if (now_s() - told < 0.5) return; told = now_s(); emit(Json::object({{"type", "reading"}, {"done", int64_t(i + k * part)}, {"total", n}})); };
         m_.forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
         for (auto& p : st_->pictures) if (p.v && p.first + int64_t(p.cols) * p.rows <= st_->len() + (int64_t)st_->fresh.size()) { p.v = nullptr; sights_.pop_front(); }  // read to the end: not all of a question's pictures at once
         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
