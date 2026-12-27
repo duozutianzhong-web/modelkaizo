@@ -1,6 +1,6 @@
 // Conversations that are computed now on the graphics card and now by the processor with only the matrices there, against the same without a
-// card: every logit bit for bit. In random order: passes on the card, long texts and pictures read here, tokens taken back, another
-// conversation, a new one, and saved ones that go on with the other program. Between a pass and accept(), and after it: guesses of the look-ahead
+// card: every logit bit for bit. In random order: passes on the card, long texts and pictures read here, tokens taken back, two other
+// conversations, new ones, and saved ones that go on with the other program. Between a pass and accept(), and after it: guesses of the look-ahead
 // layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB]]], with MK_ISA=card; MB: of the card. Without a
 // model or a driver there is nothing to test (77).
 #include <cstdio>
@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet
     auto fresh = [&] { Talk t; t.a = utf8(dir / std::to_string(files++)); t.b = utf8(dir / std::to_string(files++)); t.pc = pc->new_state(t.a, Vault()); t.both = both->new_state(t.b, Vault()); return t; };
     {
-        std::mt19937 r(seed); Talk talk[2] = {fresh(), fresh()}; std::string said;
+        std::mt19937 r(seed); Talk talk[3] = {fresh(), fresh(), fresh()}; std::string said;
         const auto meanwhile = [&](Talk& t) {  // none of it may change what the conversations say
             const int what = int(r() % 5); between[what]++; const auto token = [&] { return 7 + int(r() % 200); };
             if (what < 2) { Talk& g = what ? t : talk[&t == talk]; if (g.open || !g.both->len()) return; Guess to; int x = token(); said += what ? " guess" : " other-guess"; for (int i = 0, n = 1 + int(r() % 9); i < n && both->guess(*g.both, i, x, to); i++) x = to.top[0].second; }
@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
             if (what == 4) try { said += " aside"; Gpu& g = *both->card; const size_t n = 1 << 20; Gpu::Aside a(g, n, n, n, {n}); std::memset(g.there(), 0x5a, n); g.begin(); g.up(0, n); g.then(); g.down(0, n); g.run(); } catch (const GpuError&) {}  // no room for that
         };
         for (int i = 0; i < steps && !bad; i++) {
-            Talk& t = talk[r() % 4 == 0]; const int what = i ? int(r() % 8) : 0; did[what]++; int n = 1 + int(r() % 16), back = 0; const bool here = what == 3 || what == 4; std::vector<float> seen;
+            const int who = r() % 4 ? 0 : 1 + int(r() % 2); Talk& t = talk[who]; const int what = i ? int(r() % 8) : 0; did[what]++; int n = 1 + int(r() % 16), back = 0; const bool here = what == 3 || what == 4; std::vector<float> seen;
             if (t.pc->len() > 5000 || what == 7) { t = fresh(); said += " new"; }
             if (here) n = 256;
             if (what == 2) n = 17 + int(r() % 60);
@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
             std::vector<int> ids(n); for (int& v : ids) v = 7 + int(r() % 200);
             q->reading = {}; if (here) q->reading.way[0] = {1e9, Reading::kLong}, q->reading.way[1] = {1, Reading::kLong};
             const int k = std::min(n, 256); for (int a = 0, m; a < n; a += m) { m = here || !t.pc->pictures.empty() ? n : (n - a) % 16 ? (n - a) % 16 : 16; pc->forward(*t.pc, &ids[size_t(a)], m, &x[size_t(std::max(0, a - n + k)) * V], std::clamp(a + m - n + k, 0, m)); }  // old blocks go by what each pass needs
-            both->forward(*t.both, ids.data(), n, y.data(), k); said += (&t == talk ? " " : " other:") + std::string(here ? "here " : what == 5 ? "picture " : "") + std::to_string(n);
+            both->forward(*t.both, ids.data(), n, y.data(), k); said += (who ? " " + std::to_string(who) + ":" : " ") + std::string(here ? "here " : what == 5 ? "picture " : "") + std::to_string(n);
             dropped += t.both->mem_len < t.both->len();
             t.open = n; if (r() % 2) meanwhile(t);
             if (back) { pc->accept(*t.pc, n - back); both->accept(*t.both, n - back); said += "-" + std::to_string(back); }

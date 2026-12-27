@@ -571,6 +571,13 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         if (at(u, e, {U"の"})) { const size_t p = u.find_first_of(U"はがもをに、。", e + 1); return p != u.npos && p < e + 6 && u[p] == U'を' && has(u.substr(e + 1, p - e - 1), {U"館", U"家", U"屋敷", U"もと", U"元", U"命", U"首", U"頸"}); }
         return at(u, e, {U"と", U"を", U"に", U"へ"}) && !at(u, e, {U"とは", U"といえ", U"という", U"に関", U"について", U"には", U"にと", U"にも"}) && !has(u.substr(e, std::min(u.find_first_of(U"、。", e), u.size()) - e), {U"は", U"が", U"も"});
     };
+    // アオイを警戒する水城シノ。: about the one it ends with, whom the title names
+    const auto ends_with_another = [&](const U& u) {
+        const auto m = who.in(u); if (m.size() != 1 || role(u, m[0].end) != OBJECT || at(u, m[0].end, {U"と", U"、", U"や"})) return false;
+        size_t z = u.size(), n = 0; while (z && (u[z - 1] == U'。' || u[z - 1] == U' ')) z--;
+        while (z - n > m[0].end + 1 && head.find(u.substr(z - n - 1, n + 1)) != head.npos) n++;
+        const U last = u.substr(z - n, n); return n > 2 && n < 13 && z - n > m[0].end + 1 && kind(u[z - n - 1]) == HIRA && (kind(last[0]) == KANJI || kind(last[0]) == KATA) && !fact(last) && !trait(last);
+    };
     // Somebody nobody asked for: 船長の大門ゴウは, Edda Fenn, their teacher.
     const auto stranger = [&](const U& l, const std::string& line) {
         size_t k = 0; if (kind(l[0]) == LATIN) { const auto w = split(wide(line)); return w.size() > 2 && capital(w[0]) && capital(w[1]) && w[0].size() > 2 && !who.in(l).size() && (w[1].back() == ',' || is(small(w[2]), {U"is", U"was", U"has"})); }
@@ -601,7 +608,11 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         std::vector<std::string> to(names.size()); std::string none; std::vector<size_t> now, last; if (mine != NONE) base = {mine};
         now = last = base; size_t level = 99; bool foreign = false;  // foreign: beneath the heading of somebody else
         const auto give = [&](const std::string& l, const std::vector<size_t>& l_of) { for (size_t k : l_of) to[k] += l + "\n"; if (l_of.empty() && !foreign) none += l + "\n"; last = l_of; };
-        std::vector<std::string> lines; { std::stringstream in(e); for (std::string l; std::getline(in, l);) lines.push_back(l); }
+        std::vector<std::string> lines; { std::stringstream in(e); for (std::string l; std::getline(in, l);) {
+            std::vector<std::string> part{""}; bool apart = false;  // a sentence about another one stands by itself, also in the middle of what is said of him
+            for (size_t b = 0, z; b < l.size(); b = z) { z = l.find("。", b); z = z == l.npos ? l.size() : z + 3; const std::string x = l.substr(b, z - b); if (ends_with_another(Namer::low(unlinked(x)))) { part.push_back(x); part.push_back(""); apart = true; } else part.back() += x; }
+            if (!apart) lines.push_back(l); else for (auto& x : part) if (!x.empty()) lines.push_back(x);
+        } }
         for (size_t i = 0; i < lines.size(); i++) {
             const std::string& l = lines[i]; const U u = Namer::low(unlinked(l)); if (u.empty()) { give(l, last); continue; }
             if (u == U"..." || u == U"…") { give(l, last); now = base; level = 99; foreign = false; continue; }
@@ -620,6 +631,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
             // What somebody says names whom he speaks to.
             if (const auto said = [&] { std::vector<Naming> r; for (auto& x : m) { int open = 0; for (size_t k = 0; k < x.at; k++) open += one_of(u[k], U"「『“") - one_of(u[k], U"」』”"); if (open <= 0) r.push_back(x); } return r; }(); !said.empty() || !now.empty()) m = said;
             if (const size_t c = Namer::calls(u, lead); c && m.empty() && lead + c < u.size() && one_of(u[lead + c], U"はが:：")) if (const size_t k = mine != NONE ? mine : now.size() == 1 ? now[0] : NONE; k != NONE) who.also(Namer::one_name(u, lead + c), k);
+            if (ends_with_another(u)) { give(l, {}); if (level == 99 && mine == NONE) now.clear(); continue; }
             const auto s = several(m); std::vector<size_t> to_whom = now; const bool label = u.size() < 24 && lead && (u.back() == U'】' || u.ends_with(U"**"));
             size_t subject = NONE; bool sure = false;
             if (!m.empty()) if (const U front = u.substr(lead, m[0].at > lead ? m[0].at - lead : 0), after = u.substr(m[0].end); front.size() < (front.empty() || kind(front[0]) != LATIN ? 13 : 26) && !has(front, {U"。", U"、", U"「", U". ", U", ", U"と", U"は", U"が"}))
