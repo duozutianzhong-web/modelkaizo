@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "eyes.h"
+#include "models_here.h"
 #include "other_model.h"
 #include "pc_limits.h"
 #include "places.h"
@@ -145,11 +146,16 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) { Json j = monitor.json(from); if (at_home) j.set("limits", limits::state()); return say(j); }
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); if (const auto m = other_model::state()) j.set("other", *m); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); if (const auto m = other_model::state()) j.set("other", *m); if (const auto m = models_here::job()) j.set("job", *m); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
         if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
         if (post && r.path == "/api/eyes") {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "ファイルを追加できるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
             const auto l = update::question(); eyes::change(Json::parse(r.body)); return say(eyes::state().value_or(Json::object()));
+        }
+        if ((get || post) && r.path == "/api/models") {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを消したり足したりできるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            const auto l = update::question(); if (post) models_here::change(Json::parse(r.body));
+            return say(models_here::state());  // the answer goes out before the program can end
         }
         if (post && r.path == "/api/model") {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを替えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
@@ -229,7 +235,7 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
     std::fflush(stdout); if (guided && !update::page_is_open()) open_browser(url());
     std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
-    update::serving(port, [&chat] { return chat.idle() && !listening; }); limits::works(); other_model::works();
+    update::serving(port, [&chat] { return chat.idle() && !listening; }); limits::works(); other_model::works(); models_here::works();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
