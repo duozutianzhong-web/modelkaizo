@@ -272,7 +272,7 @@ void Glm5::fold(Glm5State::Linear& l, int h, int64_t len) const {
     const size_t d = lin_dim_; float* S = l.S.as<float>() + h * d * d;
     for (int64_t g = l.base; g < len / kGroup; g++) { const size_t at = (size_t(h) * 2 + size_t(g & 1)) * kGroup * d; K.kda_fold(S, S, (int)d, l.k.as<float>() + at, l.delta.as<float>() + at, l.decay.as<float>() + at); }
 }
-void Glm5::settle_all(State& base) { auto& s = static_cast<Glm5State&>(base); for (auto& l : s.lin) { settle(l, 0); l.base = s.len() / kGroup; } }
+void Glm5::settle_all(State& base, int64_t was) { auto& s = static_cast<Glm5State&>(base); for (auto& l : s.lin) { settle(l, 0); for (int h = 0; h < heads_; h++) fold(l, h, was); l.base = s.len() / kGroup; } }
 void Glm5::accept(State& base, int n) {
     auto& s = static_cast<Glm5State&>(base); const int m = (int)s.fresh.size(), drop = m - n;
     if (n < 0 || drop < 0 || (drop && (m > kChunk || drop > std::min(m, kUndo)))) throw std::runtime_error("cannot step back that far");

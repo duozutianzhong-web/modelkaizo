@@ -107,7 +107,7 @@ private:
     Look looker(const float* qh, float* o) const;
     void index_query(const float* iq, const Layer& L, int64_t pos, int8_t* qi, float* qs) const;  // iq, qi: [head][dim], qs: [head]
     void place(float* key, int64_t block) const override;
-    void settle_all(State& s) override;
+    void settle_all(State& s, int64_t was) override;
     void query(const Layer& L, int64_t pos, const float* q, float* qh) const;
     void key_scores(const float* qh, const Seen* z, int a, int e, float* p, bool skip_late) const;
     void value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const;

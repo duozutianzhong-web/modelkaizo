@@ -57,7 +57,7 @@ private:
     void ahead_store(Glm5State& s, const int* tokens, int64_t P, const float* h, int n);
     void settle(Glm5State::Linear& l, int drop) const;
     void fold(Glm5State::Linear& l, int h, int64_t len) const;  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
-    void settle_all(State& s) override;
+    void settle_all(State& s, int64_t was) override;
 
     int dim_, layers_, heads_, lin_dim_, lat_, qr_, key_, value_, attn_layers_ = 0, lin_layers_ = 0, sinkhorn_;
     float eps_, ln_eps_, hc_eps_, low_, attn_scale_;
