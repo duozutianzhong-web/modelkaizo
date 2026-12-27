@@ -39,7 +39,7 @@ public:
     bool on() const { std::lock_guard<std::mutex> l(m_); return !path_.empty(); }
     void refresh();                                        // looks for changed files, soon
     Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {});  // waits a moment for changes to be read. queries: also in Obsidian's syntax (vault_links.h), but for the last of several, which is a sentence
-    Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
+    Found open(const std::string& note, const std::string& goal);  // also a canvas or a base (vault_views.h), whose view the goal may name; its path in the vault or its title; nothing but what the index knows is ever opened
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
     // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single

@@ -142,6 +142,7 @@ void return_free_memory();  // to the system, where the C library would keep it
 std::filesystem::path long_path(const std::string& path);
 // Whether a file is only a name here, and reading it would download it: OneDrive and the like.
 bool in_cloud(const std::filesystem::path& p);
+bool file_times(const std::filesystem::path& p, int64_t& made, int64_t& changed);  // in seconds since 1970
 uint64_t disk_bytes(const std::string& file);  // what it takes there: less than its size if parts of it were never written
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
