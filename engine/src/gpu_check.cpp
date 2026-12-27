@@ -6,7 +6,9 @@
 #include <cstring>
 #include <random>
 
+#include "card_math.h"
 #include "gpu.h"
+#include "gpu_float.h"
 #include "kernels.h"
 #include "pack.h"
 
@@ -36,6 +38,23 @@ public:
         for (size_t i = 0; i < a.size(); i++) if (std::memcmp(&a[i], &b[i], 4)) { off++; worst = std::max(worst, std::fabs(double(a[i]) - b[i]) / std::max(1e-30, std::fabs(double(a[i])))); }
         (void)out; std::printf("  %-28s %6d x %5d, %2d vectors: ", name.c_str(), nr, m.nc, n); if (off) std::printf("WRONG, %zu of %zu numbers differ, by %.2g of them at most\n", off, a.size(), worst); else std::printf("same bits\n");
         std::fflush(stdout); return !off;
+    }
+    // Quotients, roots, exp and log1p, which Vulkan leaves open: as the passes of Qwen4 use them.
+    bool numbers() {  // word 0 of the room stays 0, else the steps do nothing
+        constexpr int H = 32, D = 128, n = 256; const int B = 2 * H, words = 16 + n * (B + 2 * H + 3 * H * D); const Kernels& K = *kernels_by_name("scalar"); FloatSteps steps(g_); size_t wrong[3] = {};
+        std::normal_distribution<float> d(0, 1); std::vector<float> stay(2 * H + D); for (int i = 0; i < 2 * H + D; i++) stay[i] = i < H ? -0.01f - std::fabs(d(rng_)) : d(rng_);
+        const Gpu::Block b = g_.room(stay.size() * 4); g_.write(b, stay.data(), stay.size() * 4); g_.work(size_t(words) * 4); const uint32_t ba = 16, beta = ba + n * B, decay = beta + n * H, x = decay + n * H, gate = x + n * H * D, to = gate + n * H * D;
+        for (int round = 0; round < 8; round++) {
+            auto* in = reinterpret_cast<float*>(g_.there()); for (uint32_t i = 0; i < to; i++) if (i < ba) in[i] = 0; else { const float size = i < beta ? 8.0f : i >= gate ? 5.0f : std::exp2(float(int(i / D % 41) - 20)); in[i] = size * d(rng_); }
+            const std::vector<float> had(in, in + to); g_.begin(); g_.up(0, size_t(to) * 4); g_.then(); steps.paces(ba, B, H, b, {b.arena, b.at + H}, n, beta, decay); steps.gated(x, gate, H * D, {b.arena, b.at + 2 * H}, H, D, n, 1e-6f, to); g_.then(); g_.down(0, size_t(words) * 4); g_.run();
+            const float* got = reinterpret_cast<const float*>(g_.back()); float want[D];
+            for (int t = 0; t < n; t++) for (int h = 0; h < H; h++) {
+                const float *v = &had[ba + size_t(t) * B], e[2] = {card_sigmoid(v[h]), card_decay(v[H + h] + stay[H + h], stay[h])}; const size_t i = size_t(t) * H + h; for (int k = 0; k < 2; k++) wrong[k] += std::isnormal(e[k]) && std::memcmp(&e[k], &got[(k ? decay : beta) + i], 4);
+                K.rms_norm(&had[x + i * D], &stay[2 * H], D, 1e-6f, want); K.sigmoid_mul(want, &had[gate + i * D], D); for (int j = 0; j < D; j++) wrong[2] += std::isnormal(want[j]) && std::memcmp(&want[j], &got[to + i * D + j], 4);
+            }
+        }
+        const char* const names[] = {"sigmoid", "decay", "quotients and roots"}; for (int k = 0; k < 3; k++) { std::printf("  %s: ", names[k]); if (wrong[k]) std::printf("WRONG, %zu of %d\n", wrong[k], 8 * n * H * (k == 2 ? D : 1)); else std::printf("same bits\n"); }
+        return !wrong[0] && !wrong[1] && !wrong[2];
     }
     // Milliseconds of one product; the best of several.
     double time(int card, const QMat& m, int n) { const auto q = vectors(m, n); double best = 1e9; for (int i = 0; i < 20; i++) { const double t = now_s(); run(card, m, q, 0, m.groups()); best = std::min(best, now_s() - t); } return best * 1000; }
@@ -69,7 +88,7 @@ bool check_gpu(const std::string& model, bool* none) {
         const auto& i = all[which]; std::printf("%d: %s, %s, %.1f GB, %.1f GB free\n", which, i.name.c_str(), kKinds[i.kind < 0 || i.kind > 4 ? 0 : i.kind], i.memory / 1e9, i.free / 1e9);
         for (int plain = i.dot ? 0 : 1; plain < 2; plain++) try {
             auto g = Gpu::open(which, 0, why, plain); if (!g) { std::printf("  cannot be used: %s\n", why.c_str()); good = false; break; }
-            std::printf(" %s fast integer products\n", plain ? "without" : "with"); Check c(*g); std::vector<uint8_t> w;
+            std::printf(" %s fast integer products\n", plain ? "without" : "with"); Check c(*g); std::vector<uint8_t> w; expect(c.numbers());
             for (Fmt f : {Fmt::K5, Fmt::K6, Fmt::B8, Fmt::BF, Fmt::FF}) for (int n : {1, 3, 8, 13}) { const QMat m = random_mat(c, f, n == 3 ? 272 : 1024, n == 1 ? 256 : 2048, w); expect(c.same(name_of(f), m, n)); if (n == 3) expect(c.same(name_of(f), m, n, 5, 11)); }
             for (Fmt f : {Fmt::K6, Fmt::B8, Fmt::BF, Fmt::FF}) {  // nothing but -0 to add up: the kernels start at 0, so the sum is 0
                 const QMat m = random_mat(c, f, 16, 256, w); const auto L = group_layout(f, m.nc); if (f == Fmt::K6) std::memset(&w[L.scales], 0xff, L.d - L.scales);
