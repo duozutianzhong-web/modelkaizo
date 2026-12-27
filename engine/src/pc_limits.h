@@ -6,7 +6,8 @@
 // The graphics card is off unless gpu= is there: `on`, or how many GB of its memory. Each start with it goes the same way over tried-gpu=, as a
 // driver can end the program: the next one is without. gpu-before=: tokens per second without it, until the first answers with it have been
 // compared; gpu-read=: the same number and four of tokens read per second, for texts of 256, 512, 1024, 2048 and more, until so much has been read
-// with the card that both can be compared; gpu-why=: what the next start tells the person.
+// with the card that both can be compared; gpu-good=: it was compared and is not slower, as it was used then (kWay). Without either the program
+// first runs without the card, until the speed there is known. gpu-why=: what the next start tells the person.
 #pragma once
 #include <functional>
 #include <map>
