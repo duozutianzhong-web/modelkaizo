@@ -755,7 +755,7 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
         if (p.text.empty()) continue;
         s += std::string(s.empty() ? "" : "\n\n") + "---\n" + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
     }
-    return s.empty() ? s : "この会話のずっと前の部分からの抜粋(古い順)。次の発言に関係があれば使ってください。\n\n" + s;
+    return s.empty() ? s : std::string(kExcerpts) + "\n\n" + s;
 }
 
 // The one a result belongs to, also if it was not complete.

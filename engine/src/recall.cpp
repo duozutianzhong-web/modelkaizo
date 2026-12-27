@@ -31,7 +31,16 @@ std::vector<Passage> find_passages(const Tokenizer& tok, ThreadPool& pool, const
     if (question.size() <= 6000) terms(question, add); else { terms(question.substr(0, 3000), add); terms(question.substr(question.size() - 3000), add); }
     const int size = std::min(192, most) / 8 * 8, step = size / 2; if (!step) return {};  // of a passage, and the distance between two
     const int64_t n = (int64_t)tokens.size(), count = (n + step - 1) / step; const int T = (int)want.size(); if (!T || !count) return {};
-    auto text = [&](int64_t a, int64_t e) { std::string s; for (int64_t i = a; i < e; i++) { if (!tok.is_control(tokens[i])) s += tok.bytes(tokens[i]); else if (!s.empty() && s.back() != '\n') s += '\n'; } return s; };
+    // What was brought back before stands in the conversation a second time, with a later question behind it. Only the original counts: behind
+    // the line that introduces such passages nothing is searched of which 8 tokens in a row have been there before.
+    std::vector<char> copy(n); auto line = tok.encode(kExcerpts); if (line.size() > 4) line = {line.begin() + 2, line.end() - 2};  // at its ends the text may be cut otherwise
+    const int64_t far = (int64_t)line.size() + most + 64; std::unordered_map<uint64_t, int64_t> first; std::vector<int64_t> starts;
+    auto eight = [&](int64_t i) { uint64_t h = 0; for (int k = 0; k < 8; k++) h = (h ^ (uint64_t)tokens[i + k]) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; return h; };
+    for (auto i = tokens.begin(); (i = std::search(i, tokens.end(), line.begin(), line.end())) != tokens.end(); i += (int64_t)line.size()) starts.push_back(i - tokens.begin());
+    for (int64_t at : starts) { std::fill(copy.begin() + std::max<int64_t>(0, at - 2), copy.begin() + std::min(n, at + (int64_t)line.size() + 2), 1); for (int64_t i = at; i < at + far && i + 8 <= n; i++) first.insert({eight(i), n}); }
+    if (!starts.empty()) for (int64_t i = 0; i + 8 <= n; i++) if (auto f = first.find(eight(i)); f != first.end()) f->second = std::min(f->second, i);
+    for (int64_t at : starts) for (int64_t i = at; i < at + far && i + 8 <= n; i++) if (first[eight(i)] < at) std::fill(copy.begin() + i, copy.begin() + i + 8, 1);
+    auto text = [&](int64_t a, int64_t e) { std::string s; for (int64_t i = a; i < e; i++) { if (copy[i]) continue; if (!tok.is_control(tokens[i])) s += tok.bytes(tokens[i]); else if (!s.empty() && s.back() != '\n') s += '\n'; } return s; };
     struct Hit { int term, times; }; std::vector<std::vector<Hit>> hits(count);
     pool.dynamic((int)count, 64, [&](int a, int e) {
         std::vector<int> times(T); for (int p = a; p < e; p++) {
@@ -44,13 +53,18 @@ std::vector<Passage> find_passages(const Tokenizer& tok, ThreadPool& pool, const
     // it. A whole word (its hash is odd) says more than a pair of characters, of which a word has several.
     const double top = std::log(1 + (count - 0.5) / 1.5);
     double all = 0; for (auto& [h, x] : want) if (const double k = in[x.first]) { const double rare = std::log(1 + (count - k + 0.5) / (k + 0.5)), share = rare / top; all += weight[x.first] = x.second * rare * share * (h & 1 ? 3 * share : 1); }
-    std::vector<Passage> found;
+    std::vector<double> scores(count); std::vector<int> lost(count);
     for (int64_t p = 0; p < count; p++) {
-        double score = 0; for (auto& x : hits[p]) score += weight[x.term] * x.times * 2.2 / (x.times + 1.2);
+        for (auto& x : hits[p]) scores[p] += weight[x.term] * x.times * 2.2 / (x.times + 1.2);
+        for (int64_t g = p * step / 4; g < std::min(n, p * step + size) / 4 && g < (int64_t)gone.size(); g++) lost[p] += gone[g];
+    }
+    std::vector<Passage> found; auto gap = [&](int64_t p) { return lost[p] * 4 * 8 >= std::min(n, p * step + size) - p * step; };
+    for (int64_t p = 0; p < count; p++) {
         // A single common word in common is no reason to bring something up.
-        if (score < std::max(0.2 * all, 1.5)) continue;
-        const int64_t a = p * step, e = std::min(n, a + size); int lost = 0; for (int64_t g = a / 4; g < e / 4 && g < (int64_t)gone.size(); g++) lost += gone[g];
-        if (lost * 4 * 8 >= e - a && !known(a, e)) found.push_back({a, e, score, {}});
+        if (scores[p] < std::max(0.2 * all, 1.5)) continue;
+        // One of which less is lost comes in place of one that it overlaps and that has less of what is asked for: that one may end just before it.
+        auto instead = [&](int64_t o) { return o >= 0 && o < count && gap(o) && scores[o] < scores[p]; };
+        const int64_t a = p * step, e = std::min(n, a + size); if ((gap(p) || (lost[p] && (instead(p - 1) || instead(p + 1)))) && !known(a, e)) found.push_back({a, e, scores[p], {}});
     }
     std::sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.score != b.score ? a.score > b.score : a.at > b.at; });
     std::vector<Passage> r; int64_t used = 0;
