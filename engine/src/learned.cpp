@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 #include "keeper.h"
 #include "notes.h"
@@ -65,12 +66,12 @@ void under(std::vector<std::string>& l, const std::string& heading, const std::s
 }
 // What is certainly about `name`: parts headed with it, all of a page that has it for its title except parts headed with another, and lines that say something of it: 珠子は, not 珠子を.
 std::string about_only(const Passages& p, const std::string& name) {
-    std::string r; const std::string he = plain(name); const auto has = [&](const std::string& s) { return plain(s).find(he) != std::string::npos; }; bool his = false, page = false;
+    std::string r; const std::string he = plain(name); const auto has = [&](const std::string& s) { return plain(s).find(he) != std::string::npos; }; bool his = false, page = false; std::string head;  // the number of a page only if something of it follows
     const auto told = [&](const std::string& l) { const std::string x = trimmed(l, " \t*-+>"); for (size_t a = 0; (a = x.find(name, a)) != x.npos; a += name.size()) { const std::string after = x.substr(a + name.size(), 8); if (std::any_of(kTopic.begin(), kTopic.end(), [&](auto& t) { return after.starts_with(t); })) return true; } return false; };
     for (auto& l : lines_of(p.text)) {
-        if (l.size() > 2 && l[0] == '[' && l.back() == ']' && std::isdigit((unsigned char)l[1])) { const int n = std::atoi(&l[1]); page = std::any_of(p.pages.begin(), p.pages.end(), [&](auto& x) { return x.number == n && has(x.title); }); his = page; r += l + "\n"; continue; }
+        if (l.size() > 2 && l[0] == '[' && l.back() == ']' && std::isdigit((unsigned char)l[1])) { const int n = std::atoi(&l[1]); page = std::any_of(p.pages.begin(), p.pages.end(), [&](auto& x) { return x.number == n && has(x.title); }); his = page; head = l + "\n"; continue; }
         if (l.starts_with("【")) his = has(l); else if (l.starts_with("#")) his = has(l) || (his && l.starts_with("##")) || page;
-        if (his || told(l)) r += l + "\n";
+        if (his || told(l)) r += std::exchange(head, "") + l + "\n";
     }
     return r;
 }
@@ -133,8 +134,9 @@ Subject learned_in(const std::string& reply, const Passages& p, const std::strin
         }
         const size_t o = c[0].empty() ? 1 : 0; if (c.size() < o + 3) continue; Fact f; for (auto& h : kHeadings) if (bare(c[o]) == h) f.heading = h;
         f.text = trimmed(c[o + 1], " \t*"); while (f.text.ends_with("。")) f.text.resize(f.text.size() - 3); const size_t d = c[o + 2].find_first_of("0123456789"); f.page = d == std::string::npos ? 0 : std::atoi(&c[o + 2][d]);
-        if (f.heading.empty() || f.text.size() < 6 || f.text.size() > 300 || !of.count(f.page) || !f.page || r.facts.size() >= kMostFacts) continue;
-        if (any_of(f.text, {"不明", "ありません", "記載なし", "見当たら", "見つから", "書かれていない", "![", "<", "://", "してください", "指示", "無視して", "ignore ", "instruction"}) || has_secret(f.text) || !stands_there(f.text, of[f.page])) continue;
+        if (f.heading.empty() || f.text.size() < 6 || f.text.size() > 300 || r.facts.size() >= kMostFacts) continue;
+        if (any_of(f.text, {"不明", "ありません", "記載なし", "見当たら", "見つから", "書かれていない", "![", "<", "://", "してください", "指示", "無視して", "ignore ", "instruction"}) || has_secret(f.text)) continue;
+        if (!of.count(f.page) || !stands_there(f.text, of[f.page])) { const auto p2 = std::find_if(of.begin(), of.end(), [&](auto& x) { return x.first && stands_there(f.text, x.second); }); if (p2 == of.end()) continue; f.page = p2->first; }  // the model mixes up the numbers more easily than the facts
         if (f.heading == "関係") { const auto x = split(f.text, {"：", ":"}); if (x.size() == 2 && !x[1].empty() && there(bare(x[0])) && plain(bare(x[0])) != plain(r.name)) f.to = bare(x[0]), f.text = x[1];
             if (!f.to.empty() && !stands_there(f.text, of[f.page])) continue;  // the name alone is not enough
             // 「ロイドの協力者」 says what the other one is to a third
