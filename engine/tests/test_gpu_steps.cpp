@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 
 #include "gpu_float.h"
 #include "kernels.h"
@@ -68,6 +71,17 @@ static size_t record(int nc) { return Gpu::input_bytes(Fmt::B8, nc) / 4; }
 static std::vector<float> some(size_t n, float size = 1) { std::normal_distribution<float> d(0, 1); std::vector<float> x(n); float s = size; for (size_t i = 0; i < n; i++) { if (i % 64 == 0) s = size * std::exp(1.5f * d(rng)); x[i] = s * d(rng); } return x; }
 static Gpu::Block keep(Gpu& g, const std::vector<float>& x) { const auto b = g.room(x.size() * 4); g.write(b, x.data(), x.size() * 4); return b; }
 
+// Vulkan leaves it to the card whether a number below 2^-126 is 0. The sigmoid of -87.5 is one, its product with -87.5 is not.
+static bool flushes(Gpu& g, FloatSteps& f) { keep(g, {0}); Bench b{g}; const auto p = b.give(std::vector<float>(16, -87.5f)); b.run([&] { f.low(p, 16, 16, 1, 1, f.kNone); }); return *b.at(p) == 0; }
+// The scalar kernels then do the same.
+static void flush(bool on) {
+#if defined(__x86_64__) || defined(_M_X64)
+    constexpr unsigned kBoth = 0x8040; _mm_setcsr((_mm_getcsr() & ~kBoth) | (on ? kBoth : 0));  // of what is read and of what is written
+#else
+    if (on) std::printf("the scalar kernels keep numbers that this card takes for 0\n");
+#endif
+}
+
 static void steps(Gpu& g, FloatSteps& f, int n, int D, int d, int kh, int vh) {
     const Kernels& K = *kernels_by_name("scalar"); const int S = 4, W = S * D, rank = 32, conv = (2 * kh + vh) * d, wide = conv + vh * d; const float eps = 1e-6f; const size_t N = n;
     auto done = [&](const char* what, bool ok) { char name[80]; std::snprintf(name, sizeof name, "%s, %d tokens, %d/%d", what, n, D, d); say(name, ok); };
@@ -128,9 +142,10 @@ int main() {
     arithmetic(); std::string why; const auto all = Gpu::list(why); if (all.empty()) { std::printf("%s\n", why.c_str()); return bad ? 1 : 77; }
     for (int i = 0; i < (int)all.size(); i++) {
         auto g = Gpu::open(i, uint64_t(2) << 30, why); if (!g) { std::printf("%s\n", why.c_str()); bad++; continue; }
-        std::printf("%s\n", all[i].name.c_str()); g->work(size_t(120) << 20); FloatSteps f(*g);
+        std::printf("%s\n", all[i].name.c_str()); g->work(size_t(120) << 20); FloatSteps f(*g); const bool none = flushes(*g, f); std::printf("numbers below 2^-126 are %s\n", none ? "0" : "kept"); flush(none);
         for (const int n : {1, 5, 40}) steps(*g, f, n, 2048, 128, 16, 32);
         steps(*g, f, 256, 64, 64, 2, 4); steps(*g, f, 256, 256, 128, 2, 7);
+        flush(false);
     }
     std::printf("%s\n", bad ? "FAILED" : "all passed"); return bad != 0;
 }
