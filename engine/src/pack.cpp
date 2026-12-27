@@ -252,7 +252,7 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
             d.ngram_file = utf8(fs_path(g.from[t.file].path).filename()); continue;
         }
         if (by_layer || name == "token_embd.weight") { PackRows& to = by_layer ? d.ngram : d.embed; L.table(to, t.type, (int)t.ne[0], t.rows()); plan.takes.push_back({&t, 0, t.rows(), {}, to.off}); continue; }
-        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos;
+        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos || (ahead && ends(name, "ffn_gate_inp_shexp.weight"));  // the last: in some files a table of one row
         if (small) { L.vec(name, t.ne[0] * t.rows()); plan.takes.push_back({&t, 0, t.rows(), {}, d.vecs[name].off, true}); continue; }
         add_mat(name, t);
     }

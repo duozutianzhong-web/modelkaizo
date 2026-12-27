@@ -62,6 +62,7 @@ public:
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     // What is kept about the user himself in the folder of new notes: 本人/本人.md, then the others in 本人/ that the question is about; title and
     // text, without the lines that are struck out as no longer true. Read from the disk, nothing is waited for.
+    std::vector<WebSource> must_not_eat();  // the passages that tell of an allergy or the like
     std::vector<std::pair<std::string, std::string>> himself(const std::string& question);
     struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
     // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single
@@ -75,6 +76,7 @@ public:
     Where where(const std::string& question, const std::string& words = "", bool general = false, Pace pace = PATIENT);
     static bool is_own(const std::string& question);       // it has signs of the user's own life
     static bool of_now(const std::string& question);       // it asks how things stand in the world: the weather, the news
+    static bool about_eating(const std::string& question);  // it is about food or a meal: what somebody must not eat may matter
     static bool asks_web(const std::string& question);     // it asks for the web itself
     // The conversation is a story or a role play, and this message is a part of it, not a question about the user's own life or notes. asked: his messages before.
     static bool in_story(const std::vector<std::string>& asked, const std::string& text);

@@ -22,10 +22,12 @@ void opened(const std::string& model);
 void works();             // the page answers
 void asked();             // an answer begins
 void ended(bool whole);   // it is over
-// {now, sizes, step, done, left, self, have, missing, why, old}; nothing if the model in use is neither of the two. now: 0 the small one, 1 the one with 8 bits.
+// {now, sizes, step, done, left, self, have, missing, reads, pace, why, old}; nothing if the model in use is neither of the two. now: 0 the small one, 1 the one with 8 bits.
 // step: offered, loading, checking, waiting (starts again after the answer) or later (from the next start on). left: seconds. self: nobody has asked for it. have: bytes that are here
 // already; missing: those that the disk lacks. old: the one before is still there and goes after the first answer.
 std::optional<Json> state();
+// reads: bytes that the disk gives in a second, pace: tokens in a second to expect of each of the two; all once measured, while the small one is in use.
+void measure();                 // takes half a second; not while an answer is being written
 void change(const Json& wish);  // {load: true or false}: what has arrived when it is stopped stays, and the next time goes on from there. {drop: true}: it goes
 
 }  // namespace mk::other_model

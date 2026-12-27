@@ -68,6 +68,8 @@ int main() {
         for (const char* s : {"パスワードはhunter22", "カードは4111 1111 1111 1111", "sk-Ab3dEf6hIj9kLmN0pQr5tUv8x"}) { k.text = s; check(has(fails([&] { keep(t.edit(), notes, k); }), "secret"), std::string("no secret: ") + s); } check(!looks_secret("電話は06-5544-7788、予約は2026-12-27 15:00"), "a telephone number is none");
     }
     for (const char* q : {"買い物リストに牛乳を足して", "今日のノートに「会議」と書いて", "旅行のノートを消して", "このノートのタグにworkを追加して", "終わっていないタスクを一覧にして", "Add milk to my shopping note"}) check(VaultTools::orders(q), std::string("speaks of a change: ") + q);
+    for (const char* q : {"歯医者のタスクを済みにして", "やることの残りは何？", "買い物リストの卵にチェックを付けて", "Mark the plumber task as done", "Which tasks are left?"}) check(VaultTools::of_tasks(q), std::string("only the notes know: ") + q);
+    for (const char* q : {"タスク管理アプリのおすすめを教えて", "今の円相場を調べて、タスクを完了にして", "タスクバーの時計が消えた。戻し方は？", "最新のiPhoneを買い物リストに足して", "How do I complete a marathon?", "Windowsのタスクマネージャーで終わらせる方法は？"}) check(!VaultTools::of_tasks(q), std::string("the web may know: ") + q);
     for (const char* q : {"ノートパソコンのおすすめを教えて", "えびのパスタを作りたい", "メモには何がある？", "富士山の高さは？"}) check(!VaultTools::orders(q), std::string("does not: ") + q);
     std::string a = "一\n" + std::string(3000, 'x') + "\n古い\n", b = "一\n" + std::string(3000, 'x') + "\n新しい\n"; VaultTools::shorten(a, b); check(a.size() < 500 && has(a, "古い") && has(b, "新しい"), "shortened to the changed place"); fs::remove_all(d);
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;

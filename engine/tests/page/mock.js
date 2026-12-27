@@ -137,7 +137,7 @@ http.createServer(async (q, r) => {
   if (u == '/api/code') return j({ code: 'passed' });
   if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight }, ...sizes && { other: sizes } } : {}) };
   if (u == '/api/eyes') { if (!at_.eyes) return no(403, 'x'); see(m.load); return j(sight); }
-  if (u == '/api/model') { if (!at_.other) return no(403, 'x'); if (sizes.missing) return no(400, 'x'); swap(m); return j(sizes); }
+  if (u == '/api/model') { if (!at_.other) return no(403, 'x'); if (sizes.missing && !m.measure) return no(400, 'x'); if (m.measure) Object.assign(sizes, { reads: 1.2e9, pace: [8.8, 2.4] }); else swap(m); return j(sizes); }
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }
   if (u == '/api/place') { if (m) freed = true; return j({ models: 28.1e9, chats: 12.3e6, again: freed ? 0 : 1.31e9, updates: 4.2e6, ...!q.headers['x-relay'] && at_.own && { places: ['/home/me/modelkaizo'] } }); }
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...process.env.EYES && { images: !sight }, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
