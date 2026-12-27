@@ -37,6 +37,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             if mood == 'cast, one word missing' and '義勇' in a['objective']: result['structuredContent']['results'].insert(0, {'url': 'https://zenitsu.example/', 'title': '善逸（鬼滅の刃）のプロフィール', 'excerpts': ['口調は泣き虫である。義勇と同じ隊にいる。']})
             if mood == 'cast but one' and '善逸' in a['objective']: result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
             if mood == 'cast but one' and '義勇' in a['objective']: result = {'structuredContent': {'results': []}}
+        if mood == 'one each': result = {'structuredContent': {'results': [x for x in pages_of(a['objective']) if x['url'] != 'https://all.example/cast']}}
         if mood == 'named after one':  # the work bears the name of one of its persons, and whoever is searched for, all pages come
             page = lambda n, title, *text: {'url': f'https://{n}.example/', 'title': title, 'excerpts': ['\n\n'.join(text)]}
             result = {'structuredContent': {'results': [page('a', 'アルマ - 旅するアルマ 公式サイト', 'アルマは千年を生きる魔法使いである。性格はのんき。'), page('b', 'ベルタ（旅するアルマ）のプロフィール', '性格は几帳面で、いつも敬語で話す。', '「アルマ様、起きてください」が口癖。'), page('c', 'ツェザル（旅するアルマ）のプロフィール', '性格は乱暴で、語尾にゾを付ける。'), page('d', '【旅するアルマ】アルマとベルタの出会い', 'アルマは雨の日に森でベルタと出会った。')]}}
@@ -123,14 +124,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
                 m = s.get('/api/chats/' + a.id)['messages'][-1]; check(m['text'] == a.text == m['steps'][-1]['text'] and len(m['steps']) == 2, 'and it is kept like any other answer', m); time.sleep(3); b = ask(s, '、'.join(names) + 'は誰？', a.id, how='cast'); check(len(b.all('sources')) >= 1 and len(parts(s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result'])) == 5, 'the same question later is looked up', b.events[:9])
                 a, r, sent = one(text='03-1234-5678 の炭治郎、善逸は誰？'); check(not re.search('1234|5678', json.dumps(sent)) and '送っていない' in r, 'a number in the question stays here', sent)
     # The same asked of several: with `parts` a part of the answer for each, written side by side.
-    names = list(CAST)[:5]; script = writes('性格は設定のまま [1] [99]', [f'{x}: 鬼滅の刃 性格 口調' for x in names])  # behind each heading it begins the call once more, and that is left out
+    names = list(CAST)[:5]; script = writes('- 性格は設定のまま [1] [99]', [f'{x}: 鬼滅の刃 性格 口調' for x in names])  # behind each heading it begins the call once more, and that is left out
     with Server(program, make(program, d, 'sided', 'qwen4exp', script), os.path.join(d, 'sided'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
-        same = '、'.join(names) + 'の性格と口調を調べて教えて'; whole = '\n\n'.join(f'### {x}\n性格は設定のまま [1]' for x in names)
-        a = ask(s, same, how='cast', parts=True); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(a.text == whole == m['text'] == m['steps'][-1]['text'] and len(m['steps']) == 2 and a.done['stopped'] is False, 'five parts, in the order of the question, each with its heading and without what does not belong there', [a.text, m])
-        quiet(s); b = ask(s, 'ありがとう', a.id); check(b.done['read_tokens'] < 200 and b.done['total'] > len(whole.encode()), 'the answer is read while nobody waits, and the next question finds it there', b.done)
+        same = '、'.join(names) + 'の性格と口調を調べて教えて'; whole = '\n\n'.join(f'### {x}\n- 性格は設定のまま [1]' for x in names)
+        a = ask(s, same, how='one each', parts=True); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(a.text == whole == m['text'] == m['steps'][-1]['text'] and len(m['steps']) == 2 and a.done['stopped'] is False, 'five parts, in the order of the question, each with its heading and without what does not belong there', [a.text, m])
+        time.sleep(5); b = ask(s, 'ありがとう', a.id); check(b.done['read_tokens'] < 200 and b.done['total'] > len(whole.encode()), 'the answer is read while nobody waits, and the next question finds it there', b.done)
         s.end(); s.start(); c = ask(s, 'もう一度ありがとう', a.id); check(c.done['total'] > b.done['total'], 'and after starting again', c.done)
-        for text, more in ((same, {}), (same.replace('教えて', '比較して'), {'parts': True}), (same, {'parts': True, 'effort': 'high'}), ('、'.join(names[:2]) + 'の性格と口調を調べて教えて', {'parts': True})): a = ask(s, text, how='cast', **more); check(a.text == '分かりました [1]。', f'not in parts: {text} {more}', a.text)
-        quiet(s); e = []
+        for text, more, how in ((same, {}, 'one each'), (same, {'parts': True}, 'cast'), (same.replace('教えて', '比較して'), {'parts': True}, 'one each'), (same, {'parts': True, 'effort': 'high'}, 'one each'), ('、'.join(names[:2]) + 'の性格と口調を調べて教えて', {'parts': True}, 'one each')): a = ask(s, text, how=how, **more); check(a.text == '分かりました [1]。', f'not in parts: {text} {more} {how}', a.text)
+        mood = 'one each'; quiet(s); e = []
         for x in s.events(text=same, search=True, parts=True, max_tokens=3): e.append(x)
         a = Answer(e); check(a.done['stopped'] and a.text and whole.startswith(a.text.split('\n\n')[0]) and len(a.text) < len(whole) and s.get('/api/chats/' + a.id)['messages'][-1]['text'] == a.text, 'stopped, what there is stays', [a.text, a.done]); b = ask(s, 'ありがとう', a.id); check(b.done['total'] > 200 and not b.done['stopped'], 'and the conversation goes on', b.done)
     # The question gives the names. The model writes its lines without marking them, and leaves out what it likes.

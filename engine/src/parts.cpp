@@ -22,7 +22,11 @@ std::vector<std::string> each_found(const std::string& found, const std::vector<
         const size_t name = at + 6, e = found.find(" =====\n", name); if (e == found.npos) return {};
         const std::string n = found.substr(name, e - name), end = "\n===== /" + n + " ====="; const size_t z = found.find(end, e), i = std::find(names.begin(), names.end(), n) - names.begin();
         if ((at && found[at - 1] != '\n') || z == found.npos || i == names.size()) return {};
-        std::stringstream lines(found.substr(e + 7, z - e - 7)); for (std::string l; std::getline(lines, l);) if (l.size() > 20 && !(l[0] == '[' && l.find(" | ") != l.npos)) if (whose.emplace(l, i).first->second != i) return {};  // of a source its name may stand under several
+        std::stringstream lines(found.substr(e + 7, z - e - 7)); std::string source;
+        for (std::string l; std::getline(lines, l);) {
+            if (l[0] == '[' && l.find(" | ") != l.npos) { source = l.substr(0, l.find(']')); continue; }
+            if (l.size() > 20 && whose.emplace(l.size() > 120 ? l : source + l, i).first->second != i) return {};  // a short line may well be true of two, if two pages say so
+        }
         at = z + end.size(); r[i] += (r[i].empty() ? "" : "\n\n") + found.substr(name - 6, at - name + 6);
     }
     return r;

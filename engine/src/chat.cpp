@@ -1404,7 +1404,7 @@ Json ChatEngine::answer(Answer& a) {
         const std::string tail = e.take_tail();
         // The same is asked of several, and something was found for each: a part of the answer for each, from its own results, four of them written at once.
         const Json* sided = opt.find("parts"); const auto each = each_found(found, names); std::vector<int> own; for (auto& x : each) if (const auto l = found_by(x, ""); !l.empty()) own.push_back(*l.begin());
-        if (sided && sided->b && !round && begin.empty() && !think && names.size() > 2 && names.size() < 7 && own.size() == names.size() && asks_alike(text) && m_.can_share() && st_->pictures.empty() && st_->len() + (int64_t)m_.tok.encode(found).size() + 4000 < m_.opt.context && fmt_.list_at != ChatFormat::NOWHERE) {
+        if (sided && sided->b && !round && begin.empty() && !think && names.size() > 2 && names.size() < 7 && own.size() == names.size() && asks_alike(text) && m_.can_share() && st_->pictures.empty() && st_->len() + (int64_t)m_.tok.encode(found).size() + 1000 < m_.opt.context && fmt_.list_at != ChatFormat::NOWHERE) {
             std::vector<std::vector<int>> ids; int total = 0, done = 0;
             for (size_t i = 0; i < names.size(); i++) {
                 ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(tail); x.add(fmt_.result(each[i] + "\n\n" + part_words(names, i, own[i], in_japanese(text)), first_call(asked), number)); x.add(fmt_.answer(false, true)); x.text(PartsInOrder::heading(names[i])); x.flush();
