@@ -290,6 +290,12 @@ bool WeightStore::hold(int layer, int id) {
     auto& x = slots_[s]; const int st = x.state.load(std::memory_order_acquire); if (st != LOADING && st != RAW && (st != READY || !as_stored(dir.expert(layer, id)))) return false;
     x.pins++; stats.hits++; if (x.speculative) { x.speculative = false; stats.prefetch_used++; } return true;
 }
+std::vector<int> WeightStore::take(int layer, std::vector<int> ids) {
+    for (int id : ids) if (const int k = key(layer, id), s = where_[k]; s >= 0 && slots_[s].state.load(std::memory_order_acquire) == FAILED) { where_[k] = -1; slots_[s].key = -1; }
+    std::erase_if(ids, [&](int id) { return where_[key(layer, id)] >= 0; }); std::vector<int> r;
+    for (auto& [id, s] : find_room(layer, ids, 0)) { start_load(key(layer, id), s, true); slots_[s].pins++; stats.misses++; r.push_back(id); }
+    return r;
+}
 const uint8_t* WeightStore::stored(int layer, int id) {
     auto& x = slots_[where_[key(layer, id)]]; io_.wait(x.state, LOADING); if (x.state.load(std::memory_order_acquire) == FAILED) throw std::runtime_error("reading an expert from disk failed");
     return as_stored(dir.expert(layer, id)) ? x.p : x.p + pools_[pool_of_[key(layer, id)]].bytes - dir.expert_size(layer, id);

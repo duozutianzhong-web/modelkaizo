@@ -93,10 +93,16 @@ void CardExperts::copy(const std::vector<std::pair<uint8_t*, const uint8_t*>>& w
 void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, int n) {
     const size_t bytes = sizes_[size_of_[layer]].bytes; std::vector<std::atomic<int>> got(n); std::vector<int> held; std::vector<std::pair<uint8_t*, const uint8_t*>> ram, round;
     struct End { CardExperts& c; int layer; std::vector<std::atomic<int>>& got; std::vector<int>& held; int asked = 0; ~End() { c.ws_.send(); for (int i = 0; i < asked; i++) c.ws_.io().wait(got[i], 0); c.ws_.release(layer, held.data(), (int)held.size()); } } end{*this, layer, got, held};  // nobody may write into the stage later
+    std::vector<int> rest; const auto keep = [&](int i) { held.push_back(ids[i]); ram.push_back({stage_ + i * bytes, nullptr}); };
     for (int i = 0; i < n; i++) {  // all reads first, so that they run while the rest is copied
-        got[i] = 1; if (ws_.hold(layer, ids[i])) { held.push_back(ids[i]); ram.push_back({stage_ + i * bytes, nullptr}); stats.ram++; end.asked = i + 1; continue; }
+        got[i] = 1; end.asked = i + 1; if (ws_.hold(layer, ids[i])) { stats.ram++; keep(i); } else rest.push_back(i);
+    }
+    // The others through the cache: they leave it first, but until something needs their place they need no reading once the card has dropped them.
+    std::vector<int> want; for (int i : rest) want.push_back(int(ids[i])); const auto taken = ws_.take(layer, std::move(want));
+    for (int i : rest) {
+        stats.disk++; if (std::find(taken.begin(), taken.end(), int(ids[i])) != taken.end()) { keep(i); continue; }
         uint8_t* to = stage_ + i * bytes; if (detour_.p) { to = detour_.p + i * bytes; round.push_back({stage_ + i * bytes, to}); }
-        got[i] = 0; end.asked = i + 1; ws_.fetch(layer, ids[i], to, &got[i]); stats.disk++;
+        got[i] = 0; ws_.fetch(layer, ids[i], to, &got[i]);
     }
     ws_.send(); for (size_t i = 0; i < held.size(); i++) ram[i].second = ws_.stored(layer, held[i]);
     copy(ram, bytes);

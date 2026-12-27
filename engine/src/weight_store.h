@@ -43,6 +43,7 @@ public:
     bool resident(int layer, int id) const { int s = where_[key(layer, id)]; if (s < 0) return false; s = slots_[s].state.load(std::memory_order_acquire); return s >= RAW && s <= READY; }
     // For experts that also lie elsewhere, see gpu_experts.h: they come from here as they are in the file, and leave the cache first.
     bool hold(int layer, int id);  // pins it if it is in the cache in that form, or on its way there. release() as after acquire()
+    std::vector<int> take(int layer, std::vector<int> ids);  // reads those that hold() does not have into the cache, as far as there is room, and pins them; returns which. send(), release()
     const uint8_t* stored(int layer, int id);  // of one that is held; blocks until loaded
     void fetch(int layer, int id, uint8_t* to, std::atomic<int>* state);  // reads it past the cache, once send() lets it go: state becomes 1, or 2 if that fails. to: aligned to kPage
     bool reads_to(uint8_t* page) const;  // whether fetch() can write there: the system may refuse memory that belongs to a driver
