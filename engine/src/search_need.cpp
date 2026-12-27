@@ -102,8 +102,9 @@ void SearchNeed::learn(const std::string& file, const std::string& work) {
     // Found on 78 other questions: it is wrong about one of the 39 own ones and one of the rest. To send an own one is worse than not to search.
     // Of 53 about films, the weather and the like those of today look more like the own life than they are.
     if (own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOwn)) { weight_ = {1, 1}; limit_ = -3.6; clear_ = 3.6; known_ = able_ = true; return; }
-    // What learn() found on the examples above; learning it takes this large model a minute, which would be spent on the first change of a note.
+    // What learn() found on the examples above; learning it takes this large model a minute, which would be spent on the first change of a note, or the first question that one fits.
     if (what_ == ORDER && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOrder)) { weight_ = {2.8, 1.7}; limit_ = 8.7; known_ = able_ = true; return; }
+    if (what_ == MATTERS && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kMatters)) { weight_ = {2.55, 1.88}; limit_ = 5.9; clear_ = 1.2; known_ = able_ = true; return; }
     // Found on 62 questions for this model. Of 100 others it then searched for 49 of the 50 that need it, many about characters, works and
     // products, and for 3 of the rest; the first two alone found 33.
     if (facts && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 0, 0, 0, 1, 1}; limit_ = -2.5; known_ = able_ = true; return; }
