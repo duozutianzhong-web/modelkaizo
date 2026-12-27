@@ -64,8 +64,8 @@ public:
 
     // What there is. from, to: days in words, like 2026-12-01, 今週, today; a note's day is the one in its name, else in its front matter, else the last change.
     // {notes: [{file, title, day}], all} or, with open_tasks, {tasks: [{file, line, text}], all}, the newest notes first, at most 200; all: how many there are.
-    // online: notes that could not be looked at.
-    Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks);
+    // online: notes that could not be looked at. links: a note, for those that link to it, or "orphans", for those without links; unread: how many might have some.
+    Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, const std::string& links = "");
     std::string daily(int day);     // the path of the daily note as Obsidian is set to; it need not be there yet. day: counted since 1970, see Notes::today()
     std::string open_now();         // the path of the note that is open in Obsidian; "" if nobody knows
 
