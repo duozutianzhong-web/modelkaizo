@@ -55,7 +55,7 @@ bool write_new(const fs::path& p, const std::string& text) {  // false: there is
 #else
     FILE* f = std::fopen(p.c_str(), "wbx");
 #endif
-    if (!f) { if (errno == EEXIST) return false; const int e = errno; if (e == ENOSPC) throw std::runtime_error(kDiskFull); throw FileError("cannot create: " + utf8(p) + ": " + std::strerror(e), "ノートを書けませんでした。保管庫のフォルダに書き込めるか確かめてください。"); }
+    if (!f) { if (errno == EEXIST) return false; const int e = errno; if (e == ENOSPC) throw std::runtime_error(kDiskFull); throw FileError(std::string("cannot write a note: ") + std::strerror(e), "ノートを書けませんでした。保管庫のフォルダに書き込めるか確かめてください。"); }
     const bool all = std::fwrite(text.data(), 1, text.size(), f) == text.size(), done = std::fclose(f) == 0; if (all && done) return true;
     std::error_code ec; fs::remove(p, ec); throw std::runtime_error(kDiskFull);  // half a note is none
 }
@@ -94,7 +94,8 @@ void Notes::choose(const std::string& typed, const std::string& to) {
 }
 
 fs::path Notes::inside(const fs::path& root, const fs::path& p) {
-    const fs::path r = fs::canonical(root), c = fs::canonical(p); if (std::mismatch(r.begin(), r.end(), c.begin(), c.end()).first != r.end()) throw std::runtime_error("保管庫の外にあるフォルダは使えません。");
+    std::error_code ec; const fs::path r = fs::canonical(root, ec), c = ec ? fs::path() : fs::canonical(p, ec); if (ec) throw FileError("a folder of the vault cannot be reached: " + ec.message());  // without its name, which would stand in the window
+    if (std::mismatch(r.begin(), r.end(), c.begin(), c.end()).first != r.end()) throw std::runtime_error("保管庫の外にあるフォルダは使えません。");
     return c;
 }
 
@@ -375,7 +376,7 @@ void Notes::tidy() {
 
 void Notes::update() {
     std::unique_lock<std::mutex> l(m_); if (!loaded_) load(); const uint64_t choice = choice_; const fs::path root = long_path(path_); l.unlock();
-    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; bool whole = true; const fs::path base = long_path(utf8(fs::canonical(root)));
+    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
     for (std::vector<std::string> folders{""}; !folders.empty();) {
         const std::string at = folders.back(); folders.pop_back(); std::error_code ec; const fs::path dir = long_path(utf8(root / fs_path(at))); fs::directory_iterator i(dir, ec), end; if (ec) { if (at.empty()) throw std::runtime_error("the vault cannot be read: " + ec.message()); whole = false; continue; }
         for (; i != end; i.increment(ec)) try {
