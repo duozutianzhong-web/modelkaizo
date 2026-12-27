@@ -192,18 +192,18 @@ void WeightStore::bind(Slot& s, int k, uint8_t* p) const {
 // through a pause. Measured on recorded passes, this reads 4-6% less than a single memory of 32 tokens.
 double WeightStore::worth(int k) const { return uses_[k].lately / now_.lately + 0.3 * uses_[k].often / now_.often; }
 double WeightStore::value(const Slot& x, double near) const { const double w = worth(x.key); return x.copy ? -1 / (1 + w) : w * near; }  // a copy of what lies elsewhere: less than anything else
+double WeightStore::near(int of, int layer) const { const int n = (int)missing_.size(); return 1 + kNear * (1 - double((of - layer + n) % n) / n); }
 void WeightStore::new_subject() { std::fill(old_.begin(), old_.end(), 1); }
 void WeightStore::tick() {
     static const double a = std::exp(1 / 8.0), b = std::exp(1 / 128.0); now_.lately *= a; now_.often *= b;
     if (now_.lately > 1e200) { for (auto& u : uses_) { u.lately /= now_.lately; u.often /= now_.often; } now_ = {1, 1}; }
 }
 
-// Up to `n` slots of a pool for experts of `layer`, those first that are free or hold the least useful experts. The layers that were just
-// computed have the longest time until they are needed again.
+// Up to `n` slots of a pool for experts of `layer`, those first that are free or hold the least useful experts.
 void WeightStore::find_victims(int layer, int from, int n, double max_score, std::vector<int>& out) {
     out.clear(); if (n <= 0) return;
     const Pool& pool = pools_[from]; const int layers = (int)missing_.size(); std::vector<std::pair<double, int>> best;  // a heap, the worst on top
-    std::vector<double> near(layers); for (int l = 0; l < layers; l++) near[l] = 1 + kNear * (1 - double((l - layer + layers) % layers) / layers);
+    std::vector<double> near(layers); for (int l = 0; l < layers; l++) near[l] = this->near(l, layer);
     for (int i = 0; i < pool.count + (int)pool.guests.size(); i++) {
         const int s = i < pool.count ? pool.first + i : pool.guests[i - pool.count]; auto& x = slots_[s]; if (x.pins) continue;
         const int st = x.state.load(std::memory_order_acquire); if (st == LOADING || st == EXPANDING) continue;

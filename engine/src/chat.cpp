@@ -273,7 +273,9 @@ static std::string beginning_of(std::string s, size_t most) {
     size_t n = std::min(s.size(), most); while (n && n < s.size() && (s[n] & 0xC0) == 0x80) n--;
     s.resize(n); for (char& c : s) if ((unsigned char)c < 32) c = ' '; return s;
 }
+void ChatEngine::no_model() const { if (!m_.vocab) throw std::runtime_error("モデルがありません。「設定」からダウンロードしてください。"); if (left_) throw std::runtime_error("始め直すところです。少し待ってからもう一度お試しください。"); }
 Json ChatEngine::add_file(const Secret& who, const Json& q) {
+    no_model();
     const Room r = lobby(who); const std::string dir = r.dir + "/.files"; fs::create_directories(fs_path(dir)); places::clean_waiting(dir); return take_file(r, q);
 }
 Json ChatEngine::take_file(const Room& r, const Json& q) const {
@@ -327,6 +329,7 @@ void ChatEngine::look_ahead(std::unique_lock<std::mutex>& l) {
     if (deleted_) { const std::string p = open_.dir; deleted_ = false; close(); if (!p.empty() && missing(p + "/chat.json")) discard(p); }
 }
 Json ChatEngine::read_early(const Secret& secret, const Json& q) {
+    no_model();
     const Owner who(secret); const Room front = lobby(who); const std::string dir = room(who, q.str("chat")).dir;
     std::lock_guard<std::mutex> l(queue_); const auto done = [](double x) { return Json::object({{"done", x}}); }; if (exists(dir + "/chat.json")) return done(1);
     Json files = Json::array(); if (const Json* f = q.find("files")) for (const Json& x : f->a) files.a.push_back(file_head(file_path(front, x.s), front.vault)); if (files.a.empty()) return done(1);
@@ -427,7 +430,7 @@ std::shared_ptr<Answer> ChatEngine::ask(const Secret& secret, const Json& q) {
     const Owner who(secret); const Room front = lobby(who);
     const std::string text = q.str("text"), key = q.str("key"); std::string id = q.str("chat"); auto flag = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
     const Json* with = q.find("files"); const bool more = flag("more"), again = flag("again") || more, asks = !more && (!text.empty() || (with && !with->a.empty())); if (!asks && !again) throw std::runtime_error("質問がありません");
-    std::unique_lock<std::mutex> l(queue_); stored_.wait(l, [&] { return !now_ || !now_->gone || !is(*now_, who, id); });  // the folder of a deleted conversation is cleared first: the new one of this name comes into the same
+    std::unique_lock<std::mutex> l(queue_); no_model(); stored_.wait(l, [&] { return !now_ || !now_->gone || !is(*now_, who, id); });  // the folder of a deleted conversation is cleared first: the new one of this name comes into the same
     Json files = Json::array(); std::vector<std::string> arrived; double tokens = 0; int pictures = 0;  // arrived: those that do not belong to the conversation yet
     if (with) for (const Json& x : with->a) {
         const std::string& f = x.s; if (std::any_of(files.a.begin(), files.a.end(), [&](auto& y) { return y.str("id") == f; })) continue;
@@ -472,6 +475,10 @@ std::shared_ptr<Answer> ChatEngine::ask(const Secret& secret, const Json& q) {
     line_up(); more_.notify_one(); return a;
 }
 static void over(Answer& a, const Json& last) { a.end(last); wipe(a.owner.secret.b, sizeof a.owner.secret.b); }  // not while it is being answered
+void ChatEngine::leave_off() {
+    std::vector<std::pair<Secret, std::string>> all; { std::lock_guard<std::mutex> l(queue_); left_ = true; early_.who.reset(); for (auto& a : waiting_) all.push_back({a->owner.secret, a->id}); if (now_) stop_ = true; if (!reading_early_.empty()) stop_ = m_.halt = true; }
+    for (auto& [who, id] : all) try { stop(who, id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+}
 void ChatEngine::stop(const Secret& secret, const std::string& id) {
     const Owner who(secret); std::lock_guard<std::mutex> l(queue_);
     if (now_ && now_->owner.id == who.id && (id.empty() || now_->id == id)) { stop_ = true; return; }
@@ -874,6 +881,7 @@ void ChatEngine::learn_need(int may) {
     if ((may & NOTES) && !own_->known()) own_->learn(dir_ + "/.need-own.json");
 }
 void ChatEngine::prepare() {
+    if (!m_.vocab) return doing_.now(Activity::IDLE);
     doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); learn_need(notes && notes->on() ? WEB | NOTES : WEB); if (const auto k = beginning(0, ""); !k.empty()) begin(k, {dir_, Vault()}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     doing_.now(Activity::IDLE);
 }
@@ -1177,7 +1185,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         };
         for (auto& l : raw) for (auto& x : l) for (size_t a = 0, e; (a = x.title.find("『", a)) != x.title.npos && (e = x.title.find("』", a)) != x.title.npos; a = e) if (const std::string w = x.title.substr(a + 3, e - a - 3); std::none_of(called.begin(), called.end(), [&](const std::string& n) { return letters(w).starts_with(letters(n)); })) works.push_back(w);
         std::vector<std::tuple<size_t, WebSource, std::vector<std::string>>> others;  // what a search for somebody else brought comes behind his own
-        for (size_t i = 0; i < raw.size(); i++) for (auto& x : raw[i]) { Owned o = owned(x.title, x.excerpts, called, works, i); put(got[i].found, x, o.of[i]); for (size_t k = 0; k < c.size(); k++) if (k != i && !o.of[k].empty()) others.push_back({k, x, std::move(o.of[k])}); put(nobody, x, o.nobody); }
+        for (size_t i = 0; i < raw.size(); i++) for (auto& x : raw[i]) { Owned o = owned(x.title, x.excerpts, called, works, i); put(got[i].found, x, o.of[i]); for (size_t k = 0; k < c.size(); k++) if (k != i && !o.of[k].empty()) others.push_back({k, x, std::move(o.of[k])}); put(nobody, x, o.shown); }
         for (auto& [k, x, e] : others) if (got[k].error.empty() && !got[k].kept && pages[k].empty() && !of_notes(c[k].name)) put(got[k].found, x, e);
     };
     if (named_here) { std::vector<std::vector<WebSource>> raw(c.size()); for (size_t i : todo) if (!c[i].of.empty() && pages[i].empty()) raw[i] = std::move(got[i].found), got[i].found.clear(); sort_out(std::move(raw)); }
@@ -1216,12 +1224,12 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         if (!c[i].of.empty() && std::find(todo.begin(), todo.end(), i) != todo.end() && !got[i].found.empty()) fetched_[c[i].of] = got[i].found;
         const bool any = got[i].kept || !got[i].found.empty(); // A page that was asked for by itself is read further, most of all if everything on it is wanted: up to half a minute.
         const int room = got[i].kept ? std::min(most, 350) : pages[i].empty() ? most : std::max(most, std::min(share, (int)std::clamp(reading_ * (wants_all(question + "\n" + c[i].goal) ? 30 : 18), 1000.0, 3000.0)));
-        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, several ? without_others(shown, of) : shown); if (s.empty() && !any) join(nothing, of);
+        std::string s = condense(m_.tok, got[i].found, about, room, number + 1, several ? without_others(shown, of) : shown, !several && c[i].about.size() == 1 ? c[i].about[0] : c[i].of); if (s.empty() && !any) join(nothing, of);
         // What was asked for and had no room is shown at once: the model would ask for it, and read half as much again for the answer.
         if (const auto all = fetched_.find(c[i].of); !c[i].of.empty() && !got[i].kept && all != fetched_.end()) {
             std::vector<WebSource> l = all->second; for (auto& x : got[i].found) number = std::max(number, x.number);
             const std::string words = lacking(c[i], s, l); for (auto& x : l) for (auto& y : got[i].found) if (x.url == y.url) x.number = y.number;
-            if (const std::string t = l.empty() ? "" : condense(m_.tok, l, c[i].of + words, 250, number + 1, without_others(shown, of) + s); !t.empty()) { s += "\n\n" + t; for (auto& x : l) if (std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(x); }
+            if (const std::string t = l.empty() ? "" : condense(m_.tok, l, c[i].of + words, 250, number + 1, without_others(shown, of) + s, c[i].of); !t.empty()) { s += "\n\n" + t; for (auto& x : l) if (std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(x); }
         }
         if (several) s = under_one(std::move(s), of);
         r += (!s.empty() ? s : any ? "Nothing beyond the results above was found." : "Nothing was found.") + end;
@@ -1687,7 +1695,9 @@ Json ChatEngine::answer(Answer& a) {
 Json ChatEngine::status() const { std::lock_guard<std::mutex> l(queue_); return Json::object({{"busy", preparing_ || now_ || !waiting_.empty()}}); }
 Json ChatEngine::status(const Secret& secret) const {
     const Owner who(secret); std::lock_guard<std::mutex> l(queue_); Json waiting = Json::array(); for (auto& a : waiting_) if (a->owner.id == who.id) waiting.a.push_back(a->id);
-    return Json::object({{"version", update::version()}, {"busy", preparing_ || now_ || !waiting_.empty()}, {"preparing", preparing_}, {"answering", now_ && now_->owner.id == who.id && !now_->gone ? now_->id : ""}, {"waiting", waiting}, {"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"search", web_.on()}, {"images", eyes_ != nullptr}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
+    Json j = Json::object({{"version", update::version()}, {"busy", preparing_ || now_ || !waiting_.empty()}, {"preparing", preparing_}, {"answering", now_ && now_->owner.id == who.id && !now_->gone ? now_->id : ""}, {"waiting", waiting}, {"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"search", web_.on()}, {"images", eyes_ != nullptr}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
+    if (!m_.vocab) j.set("none", true);
+    return j;
 }
 
 // --- From before conversations were encrypted

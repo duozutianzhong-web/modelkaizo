@@ -93,6 +93,12 @@ int main() {
         {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
     }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
 
+    // Of what has no clear owner only what says at least whom it speaks of is shown: anything else would be given to one of them.
+    for (auto& [text, shown] : std::vector<std::pair<std::string, std::string>>{
+        {"## 水城レン\n...\n力を操る。\nアオイとの対決に敗れて死亡。\n## 大門ゴウ\n画家として活躍し、アオイを描き続けている。", "## 水城レン/.../## 大門ゴウ/画家として活躍し、アオイを描き続けている。"},
+        {"身長は156cm。\n大門ゴウは豪快。\n18歳である。", "大門ゴウは豪快。/18歳である。"}, {"二人は幼なじみ。\n無口。\n## 大門ゴウ", "二人は幼なじみ。/## 大門ゴウ"}, {"## 最後まで生存\nアオイを描いている。\n### 剣士：水城レン(みずき)\n無口。", "## 最後まで生存/### 剣士：水城レン(みずき)/無口。"}, {"無口。\n16歳。", "無口。/16歳。"}, {"アオイは慎重。\n...\n今も画家で、アオイを描いている。\n無口。\n## 大門ゴウ\n豪快。", "## 大門ゴウ/豪快。"}, {"|名前|年齢|\n|---|---|\n|大門ゴウ|52|", "|名前|年齢|/|---|---|/|大門ゴウ|52|"},
+    }) { std::string is = join(owned("登場人物一覧", {text}, {"アオイ", "ハルト"}, {}, 0).shown); while (!is.empty() && is.back() == '\n') is.pop_back(); std::replace(is.begin(), is.end(), '\n', '/'); check(is, shown, "what of nobody is shown"); }
+
     const char* const before = "東京 人口 胡蝶しのぶ 鬼滅の刃 性格 Goku";
     for (const char* q : {"大阪の人口は現在何人？", "大阪は？", "冨岡義勇は？", "What about Osaka?", "もう一度、大阪を調べて"}) check(std::to_string(asks_anew(q, before)), "1", std::string("asks about something else: ") + q);
     for (const char* q : {"もっと詳しく", "もう一度調べて", "もう一度検索して", "詳細を説明して", "胡蝶しのぶの家族は？", "この4人で物語を書いて", "4人の物語を書いて", "その人の身長は？", "Tell me more", "Search again", "How tall is he?", "More about Goku", ""}) check(std::to_string(asks_anew(q, before)), "0", std::string("about the same: ") + q);

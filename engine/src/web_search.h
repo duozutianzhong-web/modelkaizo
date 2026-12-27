@@ -46,7 +46,7 @@ private:
 // Sources of which nothing is kept are removed; those without a number are numbered from `first` on. What `shown` says already is left out.
 // Whether everything of a kind is wanted: a list, each of them, a summary of a page.
 bool wants_all(const std::string& question);
-std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown = "");
+std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown = "", const std::string& person = "");
 
 // What of a text counts when two are compared: no spaces, no punctuation, no capitals.
 std::string letters(const std::string& s);

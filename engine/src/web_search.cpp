@@ -42,6 +42,20 @@ static std::string with_speaker(const std::string& title, const std::string& tex
     return r;
 }
 
+// On the page 「桜木カナ | 星の船 Wiki」 the heading 「性格」 does not say whose: 「桜木カナの性格」.
+static std::string with_subject(const std::string& title, const std::string& text) {
+    static const char* const parts[] = {"性格", "人物", "人物像", "外見", "容姿", "能力", "経歴", "過去", "来歴", "生い立ち", "プロフィール", "人間関係", "関係", "口調", "話し方", "戦闘能力", "身体能力", "概要", "生涯", "名言", "最期"};
+    size_t e = title.npos; for (const char* x : {"|", "｜", " - ", " – ", "(", "（", "【", "「", "『"}) e = std::min(e, title.find(x)); if (e == title.npos) return text;
+    std::string who = title.substr(0, e); while (who.ends_with(' ')) who.pop_back(); while (who.starts_with(' ')) who.erase(0, 1);
+    if (who.size() < 6 || who.size() > 45 || (unsigned char)who[0] < 0x80) return text; for (const char* x : {"の", "と", "、", "・・", "!", "！", "?", "？", "[", "#", "\n", "一覧", "まとめ", "キャラ", "登場", "ランキング", "解説", "紹介", "考察", "アニメ", "漫画", "声優"}) if (who.find(x) != who.npos) return text;
+    std::string r; std::stringstream in(text); for (std::string l; std::getline(in, l);) {
+        if (const size_t k = l.find_first_not_of('#'), t = k == l.npos ? k : l.find_first_not_of(' ', k); k && k <= 6 && t != l.npos) { std::string h = l.substr(t); while (h.ends_with(' ') || h.ends_with('\r')) h.pop_back(); if (std::any_of(std::begin(parts), std::end(parts), [&](const char* x) { return h == x; })) l.insert(t, who + "の"); }
+        r += l + "\n";
+    }
+    if (!text.ends_with('\n') && !r.empty()) r.pop_back();
+    return r;
+}
+
 std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     Json j; std::string text = answer;
     // The answer comes as it is or as a stream of events, the last of which has the result.
@@ -57,7 +71,7 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
         WebSource s; s.url = x.str("url"); s.title = cut(x.str("title"), 200); s.date = cut(x.str("publish_date"), 30); if (s.url.size() > 2000 || (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0)) continue;
         if (const Json* e = x.find("excerpts")) for (const Json& t : e->a) if (t.type == Json::String) s.excerpts.push_back(t.s);
         if (std::string t = x.str("full_content"); !t.empty()) s.excerpts = {cut(std::move(t), 600000)};  // the parts are in it
-        for (auto& e : s.excerpts) e = with_speaker(s.title, e);
+        for (auto& e : s.excerpts) e = with_subject(s.title, with_speaker(s.title, e));
         if (!s.excerpts.empty()) out.push_back(std::move(s));
     }
     return out;
@@ -595,7 +609,7 @@ static bool only_facts(const std::string& text, const std::string& who) {
     return true;
 }
 
-std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown) {
+std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, const std::string& question, int most, int first, const std::string& shown, const std::string& person) {
     constexpr size_t kPiece = 300, kTitle = 60;  // bytes
     const std::string asked = folded(question); const int kinds = kinds_asked(asked); std::vector<Piece> all;
     std::vector<std::vector<std::string>> texts(sources.size()); std::vector<std::vector<std::string>> announced(sources.size());
@@ -724,6 +738,17 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     std::vector<std::string> only(sources.size()); for (size_t s = 0; s < sources.size(); s++) { const std::string t = same_name(sources[s].title); int n = 0; for (auto& x : asked_for) if (t.find(x.first) != std::string::npos) only[s] = x.first, n++; if (n != 1) only[s].clear(); }  // a page about one of them
     auto of = [&](const Piece& p, const std::string& n) { return same_name(p.who).find(n) != std::string::npos || (p.who.empty() && (same_name(p.heading).find(n) != std::string::npos || only[p.source] == n)); };
     auto ours = [&](const Piece& p) { return std::any_of(asked_for.begin(), asked_for.end(), [&](auto& x) { return of(p, x.first); }); };
+    // What stands under his own heading or on a page about him alone comes before what is said of him in passing.
+    std::vector<char> his(all.size()); if (const std::string n = same_name(person); n.size() > 2 && !of_user) {
+        const auto about = [&](const std::string& t) { const std::string h = same_name(t); const size_t q = h.find(n); return q != h.npos && !starts(h, q + n.size(), {"と", "に", "を", "へ", "vs"}); };
+        // 「【星の船】桜木カナを徹底解説」 is about カナ, 「ユウの名言・カナに言った言葉」 is not: before the name stands at most the work, which the question names.
+        std::vector<char> page; const std::string q = same_name(question); for (auto& x : sources) {
+            std::string t = x.title; for (auto [o, z] : {std::pair("【", "】"), {"「", "」"}, {"『", "』"}, {"[", "]"}}) for (size_t b, e; (b = t.find(o)) != t.npos && (e = t.find(z, b)) != t.npos;) if (t.substr(b, e - b).find(person) != t.npos) t.erase(e, std::strlen(z)), t.erase(b, std::strlen(o)); else t.erase(b, e + std::strlen(z) - b);
+            t = same_name(t); const size_t at = t.find(n); std::string lead = t.substr(0, at == t.npos ? 0 : at); if (lead.ends_with("の")) lead.resize(lead.size() - 3);
+            page.push_back(about(t) && (lead.size() < 13 || q.find(lead) != q.npos) && (q.find(lead) != q.npos || !has_any(lead, {"の", "と", "・", "、", "vs"})));
+        }
+        for (size_t i = 0; i < all.size(); i++) his[i] = !all[i].who.empty() ? about(all[i].who) : about(all[i].heading) || page[all[i].source];
+    }
     // How well a piece fits the question: by the terms they share, rare ones counting more. What the title says holds a little for every piece of its page.
     auto terms = [](std::unordered_map<uint64_t, float>& to, const std::string& s, float weight) { for_terms(folded(s), [&](uint64_t h, float) { to[h] += weight; }); };
     std::vector<std::unordered_map<uint64_t, float>> title(sources.size()); for (size_t s = 0; s < sources.size(); s++) terms(title[s], sources[s].title, 0.4f);
@@ -800,6 +825,20 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
         taken[p.source]++; told[part(p)]++; spent += price;
         for (auto& [h, t] : p.fit) if (p.has.count(h)) left_of[h] *= 0.6;
         for (uint64_t f : p.figures) vote[f] *= 0.5;
+    }
+    // What is said of him in passing makes room for what is about him and had none, the least useful first; a part of the room stays for it.
+    if (std::find(his.begin(), his.end(), 1) != his.end()) {
+        const auto cost = [&](const std::vector<const Piece*>& k) { int n = 0; std::set<int> page; std::set<std::pair<int, std::string>> under; for (const Piece* p : k) n += p->tokens + (page.insert(p->source).second ? opening[p->source] : 0) + (p->heading.empty() || !under.insert({p->source, p->heading}).second ? 0 : (int)p->heading.size() / 4 + 2); return n; };
+        const auto is_his = [&](const Piece* p) { return his[size_t(p - all.data())] != 0; };
+        const auto good = [&](const Piece& p) { return (p.score + 0.1 * wanted) * (p.about == 9 ? 2.5 : p.about > 1 ? 2 : 1) * rank(p) * std::min(1.0, 0.2 + double(p.text.size()) / 200) / std::pow(p.tokens + 20, 0.2); };  // what tells most, not a caption
+        std::vector<size_t> more; for (size_t i = 0; i < all.size(); i++) if (his[i] && !used[i] && !stale[i]) more.push_back(i);
+        std::stable_sort(more.begin(), more.end(), [&](size_t a, size_t b) { return good(all[a]) > good(all[b]); });
+        for (size_t i : more) {
+            auto k = keep; k.push_back(&all[i]); int passing = 0; for (const Piece* p : k) if (!is_his(p)) passing += p->tokens;
+            while (cost(k) > most) { auto p = std::find_if(k.rbegin(), k.rend(), [&](const Piece* x) { return !is_his(x); }); if (p == k.rend() || (passing -= (*p)->tokens) < most / 6) break; k.erase(std::next(p).base()); }
+            if (cost(k) <= most) keep = std::move(k);
+        }
+        std::fill(taken.begin(), taken.end(), 0); for (const Piece* p : keep) taken[p->source]++;
     }
     std::vector<WebSource> left; std::string r;
     for (size_t s = 0; s < sources.size(); s++) {
