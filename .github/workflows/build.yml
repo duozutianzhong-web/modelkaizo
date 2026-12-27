@@ -3,7 +3,10 @@ on:
   push:
     branches: ["**"]
   pull_request:
-  workflow_dispatch:
+  workflow_dispatch:  # by hand with a version: the archives as a release has them, but only as files of this run
+    inputs:
+      commit: { type: string, default: '' }
+      version: { type: string, default: '' }
   workflow_call:
     inputs:  # another commit than the newest, and the version that its program is to have
       commit: { type: string, default: '' }
@@ -126,7 +129,7 @@ jobs:
       - name: browser
         run: npm install --global playwright@1.63 && playwright install --with-deps --only-shell chromium
       - run: NODE_PATH=$(npm root -g) node engine/tests/page/check.js
-  archives:  # what release.yml publishes: unpack, double-click start.bat or start.sh
+  archives:  # what prepare.yml tries and release.yml publishes: unpack, double-click start.bat or start.sh
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10

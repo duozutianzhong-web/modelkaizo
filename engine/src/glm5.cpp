@@ -25,7 +25,7 @@ Glm5::Glm5(const Options& o) : BlockModel(o) {
     check(d); const int all = I("block_count"), lead = (int)d.i("leading_dense_block_count", 0); ahead_ = all == layers_ + 1 && o.draft && d.mats.count("blk." + std::to_string(layers_) + ".nextn.eh_proj.weight"); const auto& kinds = d.list("attention.head_count_kv"); int slots[2] = {};
     for (int l = 0; l < layers_ + ahead_; l++) { linear_.push_back(l < layers_ && kinds.at(l) == 0); (linear_[l] ? lin_layers_ : attn_layers_)++; }
     if (o.context <= 0) {  // as much as the model was made for, unless its index would take RAM that the experts need more
-        const uint64_t most = (opt.ram ? opt.ram : total_ram_bytes()) / 16; opt.context = d.i("context_length", 1048576); while (opt.context > 32768 && block_bytes(attn_layers_) > most) opt.context = (opt.context + 1) / 2;
+        const uint64_t most = (opt.ram ? opt.ram : usual_ram_bytes()) / 16; opt.context = d.i("context_length", 1048576); while (opt.context > 32768 && block_bytes(attn_layers_) > most) opt.context = (opt.context + 1) / 2;
         opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4));
     }
     const auto open = [&] { check_shapes(); open_weights(uint64_t(160) << 20, (uint64_t(128) << 20) + uint64_t(opt.max_batch) * dim_ * 40, layers_ + ahead_); };

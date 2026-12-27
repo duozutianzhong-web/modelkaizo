@@ -4,12 +4,19 @@
 # changes the version before the newest of web/changes.json, made from TRIAL_BEFORE if given, for the newest. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, types, urllib.parse, zipfile
+import ast, faulthandler, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 from playwright.sync_api import sync_playwright
-windows = os.name == 'nt'; check = Checks(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
+class Steps(Checks):  # no step may last longer than 3 minutes: what hangs ends the test, and is named
+    def __init__(s): super().__init__(); s.timer = None; s.now('the start')
+    def now(s, what):
+        if s.timer: s.timer.cancel()
+        s.timer = threading.Timer(180, s.hangs, [what]); s.timer.daemon = True; s.timer.start()
+    def __call__(s, ok, what, detail=''): super().__call__(ok, what, detail); s.now('what comes after: ' + what); return ok
+    def hangs(s, what): super().__call__(False, 'it hangs', what); faulthandler.dump_traceback(); os._exit(1)
+windows = os.name == 'nt'; check = Steps(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
 downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
 ANSWER = 'はい、どうぞ。\n'; GOAL = '鯨の好物'
@@ -20,19 +27,22 @@ NAME_OF_VAULT = 'Vault'; vault = os.path.join(user, 'OneDrive', 'Documents', NAM
 def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok=True); open(os.path.join(*path), 'x', encoding='utf-8').write(text)
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
-# MpSigStub.log is Defender's, when it gets its new signatures, and USO... are the folders of Windows Update. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\AppData\\Local\\D3DSCache\\' if windows else '^$', re.I)
+# MpSigStub.log is Defender's, when it gets its new signatures, and USO... are the folders of Windows Update. Firefox has a task of its own that runs in the background. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\AppData\\Local\\D3DSCache\\|\\(AppData\\Local|AppData\\Roaming|ProgramData)\\Mozilla' if windows else '^$', re.I)
 temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
-def files():  # with their size and time of writing, and the empty folders
-    found = {}
-    for place in {os.path.realpath(p) for p in places}:
-        for folder, inside, names in os.walk(place):
-            if folder == downloads: inside.clear(); continue
-            if not inside and not names: found[folder] = None
-            for n in names:
-                try: s = os.lstat(p := os.path.join(folder, n)); found[p] = s.st_size, s.st_mtime_ns
-                except OSError: pass  # gone meanwhile
-    return found
+def files():  # with their size and time of writing, and the empty folders. As the folders tell it: on GitHub's machines it takes many minutes to open each of the 40000 files for it
+    found = {}; todo = list({os.path.realpath(p) for p in places}); start = time.time()
+    while todo:
+        folder = todo.pop()
+        try: inside = list(os.scandir(folder))
+        except OSError: continue  # gone meanwhile, or closed to us
+        if not inside: found[folder] = None
+        for e in inside:
+            try:
+                if not e.is_dir(follow_symlinks=False) or e.is_junction(): s = e.stat(follow_symlinks=False); found[e.path] = s.st_size, s.st_mtime_ns
+                elif e.path != downloads: todo.append(e.path)
+            except OSError: pass
+    print(f'       {len(found)} files listed in {time.time() - start:.1f} s', flush=True); return found
 def about(file):  # how large it is and how it begins
     try: b = open(file, 'rb').read(); return f'{file}  {len(b)} bytes: {b[:60]!r}'
     except OSError as e: return f'{file}  {e}'
@@ -110,9 +120,11 @@ for f in (downloads, profile, vault, lists):
     if os.path.exists(f): sys.exit(f'{f} is there already')
 put(json.dumps({'vaults': {'x': {'path': vault, 'ts': 1}}}), lists, 'obsidian.json'); put('# 鯨\n鯨の好物はイカ。\n', vault, '生き物', '鯨.md'); put('鯨の設定', vault, '.obsidian', 'x.md')
 os.makedirs(temporary['TEMP'])
+check.now('Edge opens')
 if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
+check.now('playwright starts')
 with sync_playwright() as p:
-    before = files(); unpack(whole)
+    check.now('the list of all files'); before = files(); check.now('the archive is unpacked'); unpack(whole)
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問'); v.kill()
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問')  # after it was killed
