@@ -11,6 +11,7 @@
 #include "source_numbers.h"
 #include "script.h"
 #include "web_search.h"
+#include "wikipedia.h"
 
 using namespace mk;
 static int bad = 0;
@@ -18,6 +19,11 @@ static void check(bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  
 static bool throws(const std::string& s) { try { WebSearch::parse(s); return false; } catch (const std::runtime_error&) { return true; } }
 
 int main(int n, char** v) {
+    if (n > 1 && std::string(v[1]) == "wikipedia") {  // asks the real Wikipedia once, with the program's own request; the words stand here, as Windows hands over no Japanese ones
+        const std::string at = wikipedia::search_address(wikipedia::kPlace, wikipedia::fewer_words("東京都 人口")); std::printf("%s\n", at.c_str());
+        try { const auto r = WebSearch("", "", wikipedia::kPlace).from_reserve(at, {}); std::printf("%s status 200, %d pages\n", r.empty() ? "FAIL" : "ok  ", (int)r.size()); for (auto& x : r) std::printf("     %s, %zu bytes: %s\n", x.url.c_str(), x.excerpts.at(0).size(), x.title.c_str()); return r.empty(); }
+        catch (const std::exception& e) { std::printf("FAIL %s\n", e.what()); return 1; }
+    }
     const std::string answer = R"J({"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}],"structuredContent":{"results":[{"url":"https://a.example/x","title":"A","publish_date":"2026-01-02","excerpts":["one\ntwo"]},{"url":"javascript:alert(1)","title":"B","excerpts":["bad"]},{"url":"https://c.example/","title":null,"publish_date":null,"excerpts":[]}]}}})J";
     for (const std::string& s : {answer, "event: message\ndata: " + answer + "\n\n"}) { const auto r = WebSearch::parse(s); check(r.size() == 1 && r[0].url == "https://a.example/x" && r[0].date == "2026-01-02" && r[0].excerpts.at(0) == "one\ntwo", "an answer is read, other addresses than web pages are left out"); }
     check(throws("<html>") && throws(R"({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"no"}})") && throws(R"({"result":{"isError":true,"content":[{"type":"text","text":"no"}]}})"), "errors are reported");
@@ -45,6 +51,33 @@ int main(int n, char** v) {
         const std::string everyone = keep({nine}, "Tell me about each of the nine", 1700), few = keep({nine}, "Tell me about each of the nine", 250), short_of = keep({nine}, "Tell me about each of the nine", 600); int there = 0, told = 0; for (const char* n : {"Anna", "Ben", "Cora", "Dan", "Eva", "Finn", "Gus", "Hugo", "Ida"}) { there += has(everyone, std::string("【") + n + "】"); told += has(few, n); }
         check(there == 9 && !has(everyone, "Left out") && has(everyone, "(Every person and heading that was found on this page is above.)") && told == 9 && has(few, "(Left out here for want of room: "), "everybody of a list is shown, or named as left out");
         std::string six; for (const char* n : {"安奈", "文太", "千代", "大吉", "英子", "福助", "銀次", "花子"}) six += std::string("## ") + n + "\n年齢：17歳\n" + (std::string("安奈大吉").find(n) == std::string::npos ? "騎士団の騎士の一人で、村の外れの丘の上に祖母と二人で住んでいる。\n" : "村の鍛冶屋の見習いで、いつも犬を二匹連れて川の近くを歩いている。\n");
+        {
+            std::string other; for (const char* x : {"安奈", "文太", "千代", "大吉", "英子", "福助", "銀次", "猗窩座"}) other += std::string("## ") + (x == std::string("猗窩座") ? "上弦の参：猗窩座(あかざ)" : x) + "\n" + x + "は17歳の弓の使い手。\n村の外れの丘の上に祖母と二人で住んでいて、朝はいつも川で水を汲む。\n" + (x == std::string("文太") ? "### 猗窩座と戦い死亡\n無限列車の後に猗窩座が現れた。\n\n[猗窩座](https://a.example/a) (あかざ)と対決し、相手にもかなりの傷を与えるが、橋の上で敗れた。\n" : "");
+            const std::string t = keep({other}, "全員をまとめて", 700); const size_t at = t.find("【猗窩座】"); check(at != t.npos && has(t.substr(at, 90), "猗窩座(あかざ)\n猗窩座は17歳"), "who has an entry is introduced by it, not by the part of another's");
+            const auto one = WebSearch::parse(R"({"result":{"structuredContent":{"results":[{"url":"https://a.example/","title":"A","excerpts":["a part"],"full_content":"all of the page, a part too"}]}}})"); check(one.size() == 1 && one[0].excerpts.size() == 1 && has(one[0].excerpts[0], "all of the page"), "the whole page is read where the service sends it");
+        }
+        {
+            const std::string k = keep({"## 登場人物\n### 安奈（あんな）\n声 - 鈴木風\n無口な少女で、一人称は「僕」。\n### 文太（ぶんた）\n声 - 佐藤海\n旅の剣士。短気だが情に厚い。\n### 千代\n声 - 田中空\n塔の料理人。のんびりしている。\n### 大吉\n演 - 木村林\n森の番人。無愛想な老人。"}, "登場人物を全員、それぞれまとめて", 700);
+            check(!has(k, "【声】") && !has(k, "【演】") && has(k, "【安奈】") && has(k, "【文太】") && has(k, "【千代】") && has(k, "【大吉】"), "who lends the voice is told of a person, not a person called voice");
+        }
+        {   // Nobody of a page is passed over in silence.
+            std::string page = "# 塔の物語 登場人物\n"; for (const char* x : {"安奈", "文太", "千代", "大吉", "英子", "福助"}) page += std::string("## ") + x + "\n彼女の弟と暮らす弓の使い手。\n村の外れの丘の上に祖母と二人で住んでいて、朝はいつも川で水を汲む。\n"; page += "## 村田さん\n先輩にあたる槍の使い手。\n## 銀次 ― 森の楽団\n作詞と笛を受け持つ。\n## 花子\n彼女の兄は船乗り。\n## 書いた人\nいつもありがとう。\n";
+            const std::string t = keep({page}, "登場人物を全員、それぞれまとめて", 260); check(has(t, "村田さん") && has(t, "銀次") && !has(t, "【書いた人】"), "where most headings are persons, those are too of whom no usual word is said");
+            std::string list; for (const char* x : {"安奈 （あんな）", "文太 （ぶんた）", "千代 （ちよ）", "大吉 （だいきち）", "英子 （えいこ）"}) list += std::string("* ") + x + "\n\n弓の使い手で、村の外れに住む。\n\n"; list += "* 太郎 、 花子\n\n橋で出会った二人組。\n"; const std::string u = keep({list}, "登場人物を全員、それぞれまとめて", 400); check(has(u, "【太郎・花子】\n"), "two in one entry are not told of the one before");
+        }
+        {   // Wikipedia: its text, its addresses, its answer.
+            using namespace wikipedia;
+            const std::string t = plain("{{Infobox animanga/Header\n| 作者 = [[山田花|山田 花]]<ref>x</ref>\n}}\n'''塔'''は{{仮リンク|石|en|Stone}}の話。<!-- z -->[[ファイル:a.jpg|thumb|[[塔]]の絵]]\n== 登場人物 ==\n; {{読み仮名|安奈|あんな}}\n: 声 - [[鈴木風]]<ref name=\"a\">b</ref>\n: 無口。\n; 文太\n: 短気。\n== 巻 ==\n{| class=\"wikitable\"\n! 巻 !! 日\n|-\n| rowspan=\"2\" | 1 || [[a|春]]\n|-\n| 夏\n|}\n== 脚注 ==\n{{Reflist}}\n=== 注 ===\nabc\n== 評価 ==\n5 < 6 &amp; [https://a.example/ 記事]");
+            check(has(t, "作者: 山田 花\n") && has(t, "塔は石の話。\n") && !has(t, "絵") && !has(t, "abc"), "text, box, links; no pictures, no notes");
+            check(has(t, "### 安奈（あんな）\n声 - 鈴木風\n無口。\n") && has(t, "### 文太\n短気。"), "each person of a list stands under a heading"); check(has(t, "| 1 | 春 |\n| 1 | 夏 |"), "a cell over two rows is in both"); check(has(t, "## 評価\n5 < 6 & 記事"), "what follows the notes is there");
+            for (const char* x : {"{{", "[[", "{|", "{{a|[[b", "<ref>", "<", "&", "''", "{|\n|", "[http", "==", "{{{{}}", "}}", "{|\n|-\n| rowspan=9999999 colspan=99999 | a\n|-\n|b"}) plain(x); std::string deep; for (int i = 0; i < 20000; i++) deep += "{{a|[["; plain(deep);
+            check(fewer_words("鬼滅の刃 カナヲ 性格 口調") == "鬼滅の刃 カナヲ" && fewer_words("性格") == "性格", "words that no page there needs to have are left out");
+            check(has(search_address(kPlace, "塔 a&b"), "https://ja.wikipedia.org/w/api.php?") && has(search_address(kPlace, "塔 a&b"), "gsrsearch=%E5%A1%94%20a%26b") && has(search_address(kPlace, "tower"), "https://en."), "the language is that of the words");
+            check(has(page_address(kPlace, "https://ja.m.wikipedia.org/wiki/%E5%A1%94_x#a"), "&titles=%E5%A1%94_x") && page_address(kPlace, "https://a.example/https://ja.wikipedia.org/wiki/x").empty() && page_address(kPlace, "https://ja.wikipedia.org.a.example/wiki/x").empty(), "only pages of Wikipedia are fetched there");
+            const auto r = parse(R"({"query":{"pages":[{"title":"B","index":2,"fullurl":"https://ja.wikipedia.org/wiki/B","revisions":[{"slots":{"main":{"content":"b"}}}]},{"title":"X","missing":true},{"title":"A","index":1,"fullurl":"https://ja.wikipedia.org/wiki/A","revisions":[{"slots":{"main":{"content":"a"}}}]}]}})"); check(r.size() == 2 && r[0].title == "A - Wikipedia" && parse(R"({"batchcomplete":true})").empty(), "in the order of the search");
+            const std::string k = keep({plain("== 登場人物 ==\n; {{読み仮名|安奈|あんな}}\n: 声 - [[鈴木風]]\n: 無口な少女で、一人称は「僕」。\n; 文太（ぶんた）\n: 声 - [[佐藤海]]\n: 旅の剣士。短気だが情に厚い。\n; 千代\n: 声 - [[田中空]]\n: 塔の料理人。のんびりしている。\n; 大吉\n: 演 - [[木村林]]\n: 森の番人。無愛想な老人。")}, "登場人物を全員、それぞれまとめて", 700); check(!has(k, "【声】") && has(k, "【安奈】") && has(k, "【文太】") && has(k, "【千代】") && has(k, "【大吉】"), "who lends the voice is told of a person, not a person called voice");
+            bool threw = false; try { parse(R"({"error":{"code":"ratelimited"}})"); } catch (const std::exception&) { threw = true; } check(threw, "a refusal is no answer");
+        }
         {   // The page is opened again: what was shown is left out, and nobody of whom it told is said to have only a name.
             std::vector<WebSource> again{{"https://a.example/", "Page", "", {nine}, 1}}; const std::string second = condense(tok, again, "Tell me about each of the nine", 1700, 2, everyone + "\n\n" + few); check(!has(second, "Only the name") && !has(second, "Only these facts"), "who was told of above is not said to have only a name");
             std::string list; for (const char* x : {"Anna", "Ben", "Cora", "Dan", "Eva", "Finn", "Gus", "Hugo", "Ida"}) list += std::string("* ") + x + "\n"; check(!has(keep({list + "\n...\n" + nine}, "Tell me about each of the nine", 1700), "* Ben"), "a list of contents without numbers is nobody's description");

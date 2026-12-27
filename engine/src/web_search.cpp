@@ -1,5 +1,6 @@
 #include "web_search.h"
 
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -22,6 +23,7 @@
 #include "json.h"
 #include "platform.h"
 #include "recall.h"
+#include "wikipedia.h"
 
 namespace mk {
 
@@ -42,6 +44,7 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     for (const Json& x : list->a) {
         WebSource s; s.url = x.str("url"); s.title = cut(x.str("title"), 200); s.date = cut(x.str("publish_date"), 30); if (s.url.size() > 2000 || (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0)) continue;
         if (const Json* e = x.find("excerpts")) for (const Json& t : e->a) if (t.type == Json::String) s.excerpts.push_back(t.s);
+        if (std::string t = x.str("full_content"); !t.empty()) s.excerpts = {cut(std::move(t), 600000)};  // the parts are in it
         if (!s.excerpts.empty()) out.push_back(std::move(s));
     }
     return out;
@@ -62,15 +65,15 @@ static std::string refused(double seconds, bool key) {
     return "検索サービスに断られました(使える量の上限)。あと約" + (m < 120 ? std::to_string(m) + "分" : std::to_string((m + 59) / 60) + "時間") + "は検索できません" + (key ? "" : "。--search-key-file で鍵を指定すると、上限が上がります");
 }
 
-std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel, const Wait& wait) const {
+std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& cancel, const Wait& wait, size_t most) const {
     bool waited = false;
     const auto opens = [&] {
         for (double left; (left = *closed_ - now_s()) > 0; waited = true)
-            if (waited || left > kPatience || !wait || !wait(left)) throw std::runtime_error(refused(left, !key_.empty()));
+            if (waited || left > kPatience || !wait || !wait(left)) throw Unavailable(refused(left, !key_.empty()));
     };
     opens();
     // Everything goes through standard input, where other programs cannot see it.
-    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
+    std::string c = "url = " + quoted(url_) + "\nproto = \"=https\"\nsilent\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = " + std::to_string(most) + "\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n"
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\nheader = \"MCP-Protocol-Version: 2025-06-18\"\n";
     if (!key_.empty()) c += "header = " + quoted("Authorization: Bearer " + key_) + "\n";
     c += "data-raw = " + quoted(body) + "\n";
@@ -85,7 +88,9 @@ std::vector<WebSource> WebSearch::call(const std::string& body, const Cancel& ca
         if (again || (!code && status < 500) || now_s() - start > 10) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
-    if (code) throw std::runtime_error(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
+    if (code == 63) throw TooLong("検索サービスの返事が長すぎます");
+    if (code) throw Unavailable(code == 28 ? "検索サービスの返事が間に合いませんでした" : "検索サービスにつながりませんでした(curl " + std::to_string(code) + ")");
+    if (status >= 500) throw Unavailable("検索サービスのエラー(" + std::to_string(status) + ")");
     if (status != 200) throw std::runtime_error("検索サービスのエラー(" + std::to_string(status) + ")");
     return parse(out);
 }
@@ -94,11 +99,36 @@ static std::string request(const char* tool, Json arguments) {
 }
 std::vector<WebSource> WebSearch::search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel, const Wait& wait) const {
     Json q = Json::array(); for (auto& s : queries) if (!s.empty() && q.a.size() < 5) q.a.push_back(s); if (q.a.empty()) q.a.push_back(goal);
-    return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel, wait);
+    try { return call(request("web_search", Json::object({{"objective", goal}, {"search_queries", q}})), cancel, wait); }
+    catch (const Unavailable&) {
+        if (reserve_.empty() || (cancel && cancel())) throw;
+        // All of the words must be on a page there: if none has them, the first two, which name the thing.
+        const std::string words = wikipedia::fewer_words(q.a[0].s); std::vector<WebSource> r;
+        try { r = from_reserve(wikipedia::search_address(reserve_, words), cancel); size_t e = words.find(' '); if (e != words.npos) e = words.find(' ', e + 1); if (r.empty() && e != words.npos) r = from_reserve(wikipedia::search_address(reserve_, words.substr(0, e)), cancel); } catch (const std::exception&) {}
+        if (r.empty()) throw;  // what the service said tells the user more
+        return r;
+    }
 }
-std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait) const {
+std::vector<WebSource> WebSearch::open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait, bool whole) const {
     Json u = Json::array(); u.a.push_back(url); Json a = Json::object({{"urls", u}}); if (!goal.empty()) a.set("objective", cut(goal, 200));
-    return call(request("web_fetch", std::move(a)), cancel, wait);
+    try {
+        if (whole) { Json b = a; b.set("full_content", true); try { return call(request("web_fetch", std::move(b)), cancel, wait, 3000000); } catch (const TooLong&) {} }
+        return call(request("web_fetch", std::move(a)), cancel, wait);
+    } catch (const Unavailable&) {
+        const std::string page = reserve_.empty() ? "" : wikipedia::page_address(reserve_, url); std::vector<WebSource> r; if (!page.empty() && !(cancel && cancel())) try { r = from_reserve(page, cancel); } catch (const std::exception&) {}
+        if (r.empty()) throw;
+        return r;
+    }
+}
+
+std::vector<WebSource> WebSearch::from_reserve(const std::string& address, const Cancel& cancel) const {
+    std::lock_guard l(second_->one); if (now_s() < second_->closed) throw Unavailable("Wikipedia"); std::string out;
+    const std::string c = "url = " + quoted(address) + "\nproto = \"=https\"\nsilent\ngloboff\nmax-time = 25\nconnect-timeout = 8\nmax-filesize = 8000000\nuser-agent = \"modelkaizo\"\nwrite-out = \"\\n%{http_code} %header{retry-after}\"\n";
+    if (const int code = run_program({"curl", "--disable", "--config", "-"}, c, out, cancel)) throw Unavailable("Wikipedia: curl " + std::to_string(code));
+    const size_t p = out.rfind('\n'); const int status = p == out.npos ? 0 : std::atoi(out.c_str() + p + 1); const std::string after = p == out.npos || p + 5 > out.size() ? "" : out.substr(p + 5);
+    if (status == 429 || status == 503) second_->closed = now_s() + retry_after(after, (int64_t)std::time(nullptr));
+    if (status != 200) throw Unavailable("Wikipedia: status " + std::to_string(status) + ", retry-after " + (after.empty() ? "none" : after) + ", " + std::to_string(p == out.npos ? 0 : p) + " bytes: " + cut(out.substr(std::min(out.size(), out.find("</style>") + 1), p), 1500));
+    out.resize(p); return wikipedia::parse(out);
 }
 
 // [12] and [3, 5] are notes and literature in a page, but would be sources here: they become (12) and (3, 5), except in code.
@@ -314,7 +344,7 @@ static Word word_of(const std::string& cell) {
     static const std::unordered_map<std::string_view, Word> known = [] {
         std::unordered_map<std::string_view, Word> m;
         for (const char* w : {"名前", "氏名", "名称", "キャラクター", "キャラクター名", "キャラ", "キャラ名", "登場人物", "人物", "人物名", "役名", "選手", "選手名", "メンバー", "メンバー名", "候補者", "候補者名", "作品名", "name", "names", "full name", "character", "characters", "character name", "player", "member", "candidate", "person", "driver", "rider"}) m[w] = NAMES;
-        for (const char* w : {"年齢", "性別", "身長", "体重", "誕生日", "生年月日", "血液型", "出身", "出身地", "性格", "能力", "口調", "一人称", "二人称", "声優", "cv", "キャスト", "俳優", "職業", "所属", "階級", "呼吸", "武器", "好きなもの", "嫌いなもの", "好きな食べ物", "嫌いな食べ物", "趣味", "特技", "種族", "家族", "家族構成", "役割", "担当", "担当楽器", "パート", "楽器", "学年", "学校", "クラス", "髪色", "髪型", "髪の色", "目の色", "瞳の色", "星座", "スリーサイズ", "本名", "異名", "別名", "愛称", "肩書き", "役職", "国籍", "特徴", "外見", "必殺技", "技", "得意技", "魔法", "得意魔法", "初登場", "好物", "苦手なもの", "身分", "称号", "立場", "使用武器", "使用楽器", "読み方", "ふりがな", "ポジション",
+        for (const char* w : {"年齢", "性別", "身長", "体重", "誕生日", "生年月日", "血液型", "出身", "出身地", "性格", "能力", "口調", "一人称", "二人称", "声優", "cv", "声", "演", "声の出演", "吹替", "吹き替え", "日本語吹替", "日本語吹き替え", "キャスト", "俳優", "職業", "所属", "階級", "呼吸", "武器", "好きなもの", "嫌いなもの", "好きな食べ物", "嫌いな食べ物", "趣味", "特技", "種族", "家族", "家族構成", "役割", "担当", "担当楽器", "パート", "楽器", "学年", "学校", "クラス", "髪色", "髪型", "髪の色", "目の色", "瞳の色", "星座", "スリーサイズ", "本名", "異名", "別名", "愛称", "肩書き", "役職", "国籍", "特徴", "外見", "必殺技", "技", "得意技", "魔法", "得意魔法", "初登場", "好物", "苦手なもの", "身分", "称号", "立場", "使用武器", "使用楽器", "読み方", "ふりがな", "ポジション",
             "age", "gender", "sex", "height", "weight", "birthday", "born", "date of birth", "birth", "died", "blood type", "personality", "abilities", "ability", "skills", "powers", "occupation", "affiliation", "species", "race", "family", "nationality", "ethnicity", "hair", "hair color", "hair colour", "eyes", "eye color", "eye colour", "house", "patronus", "wand", "bending", "bending style", "voice actor", "voiced by", "actor", "portrayed by", "played by", "role", "strengths", "weaknesses", "traits", "weapon", "weapons", "likes", "dislikes", "hobbies", "status", "alias", "aliases", "first appearance", "blood status", "parents", "siblings", "party", "since"}) m[w] = TRAIT;
         for (const char* w : {"項目", "項目名", "分野", "種類", "種別", "カテゴリ", "カテゴリー", "分類", "側面", "条件", "理由", "目的", "場面", "aspect", "type", "topic", "field", "metric", "criteria", "specification", "spec", "区分", "内容", "詳細", "備考", "概要", "説明", "プロフィール", "データ", "基本情報", "情報", "設定", "比較", "比較項目", "原作", "アニメ", "漫画", "映画", "合計", "総計", "小計", "計", "平均", "男性", "女性", "通算", "その他", "共通点", "違い", "相違点", "要素", "観点", "ポイント", "公式", "画像", "what", "item", "figure", "attribute", "feature", "details", "detail", "value", "description", "notes", "note", "profile", "category", "trait", "characteristic", "comparison", "difference", "differences", "similarities", "information", "total", "average", "other", "others", "manga", "anime", "book", "books", "film", "films", "movie", "image"}) m[w] = LABEL;
         for (const char* w : {"順位", "回", "年", "月", "日", "年度", "日付", "日時", "時点", "時間", "曜日", "話", "巻", "話数", "#", "no", "no.", "rank", "date", "year", "season", "episode", "episodes", "職名", "都道府県", "受賞者", "対象期", "人口", "世帯数", "金額", "価格", "料金"}) m[w] = OTHER_HEAD;
@@ -459,7 +489,7 @@ static std::string without_reading(std::string n) {
     if (n.ends_with("】")) n.erase(n.size() - 3);
     if (const size_t q = n.find_first_not_of("0123456789#.) "); q && q != std::string::npos && q < 5 && !std::isdigit((unsigned char)n[q - 1])) n.erase(0, q);
     if (n.rfind("名前 ", 0) == 0) n.erase(0, 7);
-    for (const char* z : {"（", "(", "【", "：", "…", " CV", " voiced by", " played by", " portrayed by"}) if (const size_t q = n.find(z); q != std::string::npos && q) n.erase(q);
+    for (const char* z : {"（", "(", "【", "：", "…", " ― ", " CV", " voiced by", " played by", " portrayed by"}) if (const size_t q = n.find(z); q != std::string::npos && q) n.erase(q);
     while (!n.empty() && (n.back() == ' ' || n.back() == ':')) n.pop_back();
     return n;
 }
@@ -476,26 +506,32 @@ static bool with_reading(const std::string& l) {
 static std::string who_begins(const std::string& l, bool& weak) {
     std::string n; weak = false; if (l[0] == '#') n = l.substr(std::min(l.size(), l.find_first_not_of("# "))); else if (l[0] == '|') return "";
     else {
-        n = subject(l); if (n.empty() && l.size() <= 45) n = l.substr(std::min(l.find_first_not_of("*- "), l.size())), weak = true;
+        n = subject(l); if (n.empty() && l.size() <= (l.starts_with("* ") ? 60 : 45)) { n = l.substr(std::min(l.find_first_not_of("*- "), l.size())), weak = true; for (const char* z : {" 、 ", " ・ "}) for (size_t q; (q = n.find(z)) != n.npos;) n.replace(q, 5, "・"); }  // two in one entry
         if (const size_t q = l.find(n) + n.size(); !weak && q < l.size() && (l[q] == ':' || starts(l, q, {"：", "…"})) && l.size() - q < 45) return "";  // a field like "Age: 17"
     }
-    n = without_reading(n); return name_like(n) ? n : "";
+    n = without_reading(n); return name_like(n) && word_of(n) != TRAIT ? n : "";  // "声 - ..." is what is told of somebody
 }
 // The persons that the pages treat one after the other: at least three, each with something said of them or asked for.
 static std::unordered_map<std::string, std::string> cast_of(const std::vector<std::vector<std::string>>& pages, std::unordered_set<std::string>& entries) {
     std::unordered_map<std::string, std::string> r; for (auto& page : pages) {
-        std::unordered_map<std::string, std::pair<std::string, bool>> found; std::unordered_map<std::string, int> fields; std::unordered_set<std::string> loose, alone; int read = 0; for (const std::string& x : page) {
+        std::unordered_map<std::string, std::pair<std::string, bool>> found; std::unordered_map<std::string, int> fields; std::unordered_set<std::string> loose, alone; std::map<size_t, std::vector<std::string>> headed; int read = 0; for (const std::string& x : page) {
             std::string who, maybe; int lines = 0, few = 0; std::istringstream in(x); std::string l;
             while (std::getline(in, l)) {
                 std::erase_if(l, [](char c) { return c == kLink || c == kLinked; });  // a name is often a link
                 const size_t a = l.find_first_not_of(" \t\r"); if (a == std::string::npos) continue; l = l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); if (l == "...") { who.clear(); maybe.clear(); continue; }
                 bool weak; const std::string n = who_begins(l, weak); if (!n.empty()) { if (const size_t q = l.find(n) + n.size(); l[0] != '#' && q < l.size() && (l[q] == ':' || starts(l, q, {"："}))) fields[same_name(n)]++;
+                    if (l[0] == '#') headed[l.find_first_not_of('#')].push_back(same_name(n));
                     found.insert({same_name(n), {n, false}}); if (weak) maybe = n, few = 0; else who = n, maybe.clear(), lines = 0; } else if (l[0] == '#') continue;
                 if (!n.empty()) { if (with_reading(l)) found[same_name(n)].second = true, read += l[0] == '*'; else if (weak && l.starts_with("* ")) alone.insert(same_name(n)); }
                 if (l == n || !of_someone(l)) { lines++; few++; continue; }
                 if (!who.empty() && lines++ < 8) found[same_name(who)].second = true;
                 if (!maybe.empty() && few++ < 3 && !found[same_name(maybe)].second) found[same_name(maybe)].second = true, loose.insert(same_name(maybe));
             }
+        }
+        // Where most headings of a rank are persons, the others are, too, whatever words are used of them.
+        for (auto& [rank, k] : headed) {
+            while (!k.empty() && !found[k.back()].second) k.pop_back();  // comments, who wrote it
+            if (const auto sure = std::count_if(k.begin(), k.end(), [&](auto& x) { return found[x].second; }); sure > 4 && 4 * sure >= 3 * (long)k.size()) for (auto& x : k) if (!x.ends_with("は")) found[x].second = true;
         }
         std::erase_if(found, [&](auto& x) { const size_t q = x.first.find("と"); return !x.second.second || (q != std::string::npos && found.count(x.first.substr(0, q)) && found.count(x.first.substr(q + 3))); });
         if (read > 4) for (auto& k : alone) found[k].second = true, entries.insert(k), loose.erase(k);  // in a list of persons with their readings one without
@@ -558,7 +594,7 @@ static std::string first_words(const Tokenizer& tok, const std::vector<Piece*>& 
         for (Piece* p : of) { std::string rest, l; std::istringstream in(p->text); while (std::getline(in, l)) for (size_t b = 0, e; b < l.size(); b = e) {
             e = l.size(); if (sentences) for (const char* z : {"。", ". "}) if (const size_t q = l.find(z, b); q != l.npos) e = std::min(e, q + std::strlen(z));
             const std::string x = l.substr(b, e - b); const bool fits = !sentences || x.find("。") != x.npos || x.ends_with(". ") || x.ends_with('.');
-            const int n = fits && !left ? (int)tok.encode(x).size() : 0; if (fits && !left && (r.empty() || spent + n <= most)) r += x + (e == l.size() ? "\n" : ""), spent += n; else { left = left || fits; rest += x + (e == l.size() ? "\n" : ""); }
+            const int n = fits && !left ? (int)tok.encode(x).size() : 0; if (fits && !left && (r.empty() || (r.size() < 45 && r.find(of[0]->who) != r.npos && !has_any(r, {"は", "が", "の", "で", " "})) || spent + n <= most)) r += x + (e == l.size() ? "\n" : ""), spent += n; else { left = left || fits; rest += x + (e == l.size() ? "\n" : ""); }
         } while (!rest.empty() && rest.back() == '\n') rest.pop_back(); p->text = rest; }
     }
     while (!r.empty() && (r.back() == '\n' || r.back() == ' ')) r.pop_back();
@@ -706,6 +742,7 @@ std::string condense(const Tokenizer& tok, std::vector<WebSource>& sources, cons
     // Everybody of a long page: a few sentences for each come before more about anyone.
     int step = 1; if (!of_user && sources.size() == 1 && cast.size() > 5 && wants_all(question)) {
         std::vector<std::string> names; std::unordered_map<std::string, std::vector<Piece*>> by; int whole = 0; for (Piece& p : all) { whole += (int)tok.encode(p.text).size() + 8; if (!p.who.empty() && p.who != "?") { if (by[p.who].empty()) names.push_back(p.who); by[p.who].push_back(&p); } }
+        for (auto& [n, of_him] : by) std::stable_partition(of_him.begin(), of_him.end(), [&](const Piece* p) { return same_name(without_reading(last_of(p->heading))) == same_name(n) || p->heading.empty(); });  // the own entry before the part of another's that names him
         if (whole > most && names.size() > 5) {
             const int share = std::max(25, (most * 9 / 10 - 60) / (int)names.size() - 10); const bool facts = has_any(asked, {"誕生日", "年齢", "何歳", "身長", "体重", "声優", "cv", "血液型", "birthday", "how old", " age", "height", "voice"});
             step = 2; for (Piece& p : all) p.order = 2 * p.order + 1;

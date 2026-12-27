@@ -755,7 +755,7 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
         if (p.text.empty()) continue;
         s += std::string(s.empty() ? "" : "\n\n") + "---\n" + p.text; shown.a.push_back(p.text); reminders_.push_back({(int)p.at, (int)p.end, (int)n});
     }
-    return s.empty() ? s : "この会話のずっと前の部分からの抜粋(古い順)。次の発言に関係があれば使ってください。\n\n" + s;
+    return s.empty() ? s : std::string(kExcerpts) + "\n\n" + s;
 }
 
 // The one a result belongs to, also if it was not complete.
@@ -982,7 +982,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             }
             return false;
         };
-        got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait);
+        got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait, wants_all(question + "\n" + c[i].goal));
     } catch (const std::exception& e) { if (!stop_) got[i].error = for_guests(e); } } };
     doing_.now(Activity::SEARCHING); { std::vector<std::jthread> threads; for (size_t k = 0; k < std::min<size_t>(todo.size(), 2); k++) threads.emplace_back(work); }
     // As much as is read in about twelve seconds, and in about ten for each of several persons or things.
