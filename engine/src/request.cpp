@@ -216,7 +216,25 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
 bool about_someone(const std::string& question) {
     if (!valid_utf8(question)) return false;
     const U q = small(wide(question)); for (size_t i = 0; (i = q.find(U"キャラ", i)) != q.npos; i += 3) if (!at(q, i, {U"キャラメル", U"キャラバン", U"キャラウェイ"})) return true;
-    return has(q, {U"性格", U"口調", U"一人称", U"登場人物", U"人物像", U"プロフィール", U"経歴", U"生い立ち", U"personality", U"biography", U"backstory", U"fictional character"});
+    return has(q, {U"性格", U"口調", U"一人称", U"登場人物", U"人物像", U"プロフィール", U"経歴", U"生い立ち", U"personality", U"biography", U"backstory", U"fictional character"}) || !someone(question).empty();
+}
+std::string someone(const std::string& question) {
+    if (!valid_utf8(question)) return "";
+    const U q = wide(question); size_t e = q.npos;
+    for (const U w : {U"の性格", U"の口調", U"の一人称", U"の人物像", U"のプロフィール", U"の経歴", U"の生い立ち", U"の設定", U"は誰", U"って誰", U"とは誰", U"はだれ", U"ってだれ", U"は何者", U"って何者", U"はどんな人", U"ってどんな人", U"はどういう人", U"ってどういう人"}) e = std::min(e, q.find(w));
+    if (e == q.npos) return "";
+    size_t b = e; while (b && ((kind(q[b - 1]) != OTHER && q[b - 1] != '\n') || q[b - 1] == U'・') && kind(q[b - 1]) != BLANK) b--;
+    U n = q.substr(b, e - b); const auto ends = [&](const U& w) { return n.size() > w.size() && n.compare(n.size() - w.size(), w.size(), w) == 0; };
+    for (const U w : {U"の公式", U"の最新", U"の詳細", U"の詳しい", U"の正確"}) if (ends(w)) n.resize(n.size() - w.size());
+    for (size_t i = n.size(); i-- > 1;) if (n[i] == U'の' && kind(n[i - 1]) != HIRA && n.size() - i > 2) { n = n.substr(i + 1); break; }  // 鬼滅の刃の胡蝶しのぶ
+    for (const U w : {U"さん", U"ちゃん", U"くん", U"君", U"様", U"氏", U"先生", U"選手"}) if (ends(w)) { n.resize(n.size() - w.size()); break; }
+    for (const U w : {U"人", U"者", U"これ", U"それ", U"あれ", U"私", U"俺", U"僕", U"領", U"相", U"長", U"王", U"監督", U"優", U"声優", U"主人公", U"犯人", U"キャラ", U"キャラクター", U"リーダー", U"メンバー", U"事", U"帝", U"役", U"妻", U"夫", U"父", U"母", U"家", U"手", U"位", U"代"}) if (n == w || ends(w)) return "";  // what somebody is, not who
+    return n.size() < 2 || std::all_of(n.begin(), n.end(), [](char32_t c) { return kind(c) == HIRA; }) ? "" : narrow(n);
+}
+bool speaks_of(const std::string& text, const std::string& name) {
+    const auto bare = [](const std::string& s) { U r; for (char32_t c : small(wide(s))) if (const Kind k = kind(c); k != BLANK && k != OTHER && c != U'・' && c != U'＝') r += c; return r; };
+    const U t = bare(text), n = bare(name); if (n.size() < 3) return t.find(n) != t.npos;
+    size_t there = 0; for (size_t i = 0; i + 1 < n.size(); i++) there += t.find(n.substr(i, 2)) != t.npos; return 2 * there >= n.size() - 1;
 }
 bool wants_search(const std::string& question) {
     if (!valid_utf8(question)) return false;
