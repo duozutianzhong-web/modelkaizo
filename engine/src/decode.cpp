@@ -23,7 +23,9 @@ static bool greedy(const Sampling& s) { return s.temperature <= 0 || s.top_k == 
 static int choices(const Sampling& s) { return std::clamp(s.top_k > 0 ? s.top_k : 1000, 1, 1000); }
 
 Sampling recommended(const PackDir& d, bool thinking) {
-    Sampling s; (void)thinking; if (d.text("architecture") == "qwen4exp") { s.temperature = 0.7; return s; }  // as before, until 0.7 / 0.8 / presence 1.5 without and 1.0 / 0.95 / 0 with thinking are measured; a GGUF has only one set, theirs for thinking
+    Sampling s; if (d.text("architecture") == "qwen4exp") {  // a GGUF has only one set, theirs for thinking. They also recommend 1.5 for presence without it: that brought Chinese words into 7 of 12 Japanese stories, against 1 with nothing
+        s.temperature = 0.7; s.top_p = thinking ? 0.95 : 0.8; return s;
+    }
     s.temperature = d.r("sampling.temp", 0.7); s.top_p = d.r("sampling.top_p", 0.95); s.top_k = (int)d.r("sampling.top_k", 20); return s;
 }
 

@@ -311,6 +311,6 @@ int main(int argc, char** argv) {
     check("where a full stop is likely, only prose knows a slip", out({.01, .2, .01, .78}, true) + out({.01, .2, .01, .78}, true, {}, true), "..x..xx."); check("prose is stricter", out({.1, .7, .1, .1}, true, {}, true) + out({.01, .01, .97, .01}, true, {}, true) + out({.005, .98, .01, .005}, true, {}, true), ".xx..xx...x.");
     {   PackDir a, b; a.texts["architecture"] = "qwen4exp"; b.texts["architecture"] = "qwen3"; const auto all = [](const Sampling& s) { char x[80]; std::snprintf(x, sizeof x, "%g %g %d %g;", s.temperature, s.top_p, s.top_k, s.presence); return std::string(x); };
         std::string r = all(recommended(a, false)) + all(recommended(a, true)) + all(recommended(b, false)); a.reals = b.reals = {{"sampling.temp", 0.6}, {"sampling.top_p", 0.9}, {"sampling.top_k", 40}}; r += all(recommended(b, true)) + all(recommended(a, false));
-        check("what the makers recommend", r, "0.7 0.95 20 0;0.7 0.95 20 0;0.7 0.95 20 0;0.6 0.9 40 0;0.7 0.95 20 0;"); }
+        check("what the makers recommend", r, "0.7 0.8 20 0;0.7 0.95 20 0;0.7 0.95 20 0;0.6 0.9 40 0;0.7 0.8 20 0;"); }
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }
