@@ -7,6 +7,7 @@
 #include <set>
 
 #include "async_read.h"
+#include "gpu.h"
 #include "pack.h"
 
 namespace mk {
@@ -23,7 +24,7 @@ public:
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
     // lend: how much borrow() must be able to give; without experts that much stays free.
-    void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0));
+    void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0), Gpu* card = nullptr);  // card: takes what it knows and has room for, the head first
 
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
     // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
@@ -73,6 +74,7 @@ public:
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
+    uint64_t card_bytes() const { return card_bytes_; }  // on the graphics card
     uint64_t resident_bytes() const { return resident_bytes_; }
     struct Need { uint64_t least = 0, whole = 0; };  // RAM for the weights: without which load() fails, and with which nothing is read from the SSD while computing
     Need need() const { return need_; }
@@ -113,7 +115,8 @@ private:
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
-    uint64_t resident_bytes_ = 0;
+    uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
+    void fill_card(Gpu& card, int layers);
     std::vector<Streamed> stream_; Place place_[kPlaces];
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed

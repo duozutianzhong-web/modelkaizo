@@ -48,6 +48,7 @@ struct QMat {
     int pad = 0;  // how many of them are padding
     const uint8_t* data = nullptr;
     const RingTable* ring = nullptr;  // of R2, R3 and R4
+    int card = -1;  // its number on the graphics card (see gpu.h), which has its weights then, and not `data`; -1: it does not
     int groups() const { return nr / kRows; }
 };
 
