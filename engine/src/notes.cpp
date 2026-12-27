@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <locale>
 #include <regex>
 #include <set>
@@ -449,6 +450,12 @@ std::vector<WebSource> Notes::hint(const std::string& question) {
     if (best.empty() || best[0].fit < 0.1) return {};
     const Note n = notes_[best[0].note]; l.unlock(); try { return {read(n, question)}; } catch (const std::exception&) { return {}; }  // it has gone meanwhile
 }
+bool Notes::of_web(const Note& n) {
+    if (!folder_.empty() && !n.path.starts_with(folder_ + "/")) return false;
+    auto& [when, is] = of_web_[n.path]; if (when == n.changed) return is;
+    is = false; try { std::ifstream f(fs_path(path_ + "/" + n.path), std::ios::binary); std::string s(2000, 0); f.read(s.data(), (std::streamsize)s.size()); s.resize((size_t)f.gcount()); is = s.starts_with("---") && s.find("\ntags: [調べたこと]\n") != s.npos; } catch (const std::exception&) {}
+    when = n.changed; return is;
+}
 std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::vector<std::string>& queries, Fit* names, double least) {
     const size_t N = notes_.size(); if (!N) return {};
     struct Want { uint32_t word; float weight; int noun; double part; int in = 0; double rare = 0; }; std::vector<Want> want;
@@ -463,7 +470,7 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     // One pass over all notes. A hit: which note (20 bits), which word (6) and its weight there (6).
     std::vector<char> maybe(1 << 16); for (auto& w : want) maybe[w.word >> 10] = 1; std::vector<uint32_t> hits;
     auto look = [&](uint32_t id, const uint32_t* w, size_t n) {
-        const auto i = std::lower_bound(notes_.begin(), notes_.end(), id, [](auto& a, uint32_t x) { return a.id < x; }); if (i == notes_.end() || i->id != id) return;
+        const auto i = std::lower_bound(notes_.begin(), notes_.end(), id, [](auto& a, uint32_t x) { return a.id < x; }); if (i == notes_.end() || i->id != id || (names && of_web(*i))) return;
         for (size_t k = 0; k < n; k++) if (maybe[w[k] >> 16]) for (uint32_t t = 0; t < want.size(); t++) if (want[t].word == w[k] >> 6) { want[t].in++; hits.push_back(uint32_t(i - notes_.begin()) << 12 | t << 6 | (w[k] & 63)); }
     };
     if (!want.empty()) {
@@ -476,7 +483,8 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
     // A note whose name stands in the question, or whose day is meant, comes first whatever it says.
     const std::string asked = folded(all.substr(0, 2000)); const auto meant = days(question, today()); const double base = std::max(total, 2.0); std::vector<Scored> r; static const std::set<std::string> kinds{"のーと", "めも", "日記", "todo", "無題", "note", "notes", "memo", "untitled", "readme", "index"};
     for (size_t i = 0; i < N; i++) {
-        const Note& n = notes_[i]; double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= least; const std::string whole = folded(stem(n.path));
+        const Note& n = notes_[i]; if (names && of_web(n)) continue;
+        double s = score[i]; const double fit = about > 0 ? held[i] / about : 0; bool sure = fit >= least; const std::string whole = folded(stem(n.path));
         for (const std::string& name : {whole, without_date(whole)}) if (const size_t k = signs(name); k > 1 && (k > 2 || (unsigned char)name[0] > 127) && name.find_first_not_of("0123456789-_/. ") != name.npos && !kinds.count(name) && stands_in(asked, name)) { s += base * std::min(1.5, 0.3 + 0.2 * double(k)); sure = true; if (names) names->named = true; break; }
         if (names && !names->named && signs(whole) < 9) names->named = std::any_of(things.begin(), things.end(), [&](auto& t) { const size_t k = signs(t); return k > 1 && 2 * k >= signs(whole) && whole.starts_with(folded(t)); });  // 佐藤 of 佐藤美咲
         if (!meant.empty()) { const int day = n.day ? n.day : day_changed(n.changed); if (std::any_of(meant.begin(), meant.end(), [&](auto& d) { return day >= d.first && day <= d.second; })) { s += base * (n.day ? 1 : 0.3); sure = true; } }
