@@ -311,5 +311,8 @@ int main(int argc, char** argv) {
     check("where a full stop is likely, only prose knows a slip", out({.01, .2, .01, .78}, true) + out({.01, .2, .01, .78}, true, {}, true), "..x..xx."); check("prose is stricter", out({.1, .7, .1, .1}, true, {}, true) + out({.01, .01, .97, .01}, true, {}, true) + out({.005, .98, .01, .005}, true, {}, true), ".xx..xx...x.");
     {   Sampling s; s.temperature = 0; const auto best = [&](std::vector<std::pair<float, int>> top) { return std::to_string(draw(u, top, 4, s, 0, 0)); }; const std::vector<std::pair<float, int>> slip{{2.f, 1}, {1.9f, 2}, {1.8f, 0}, {0.f, 3}}, sure{{9.f, 1}, {2.f, 0}, {1.f, 2}, {0.f, 3}};
         std::string r = best(slip); s.home = Script::JAPANESE; r += best(slip) + best(sure) + best({{1.f, 1}, {0.f, 2}}); check("slips are left out at temperature 0, too", r, "1011"); }
+    {   PackDir a, b; a.texts["architecture"] = "qwen4exp"; b.texts["architecture"] = "qwen3"; const auto all = [](const Sampling& s) { char x[80]; std::snprintf(x, sizeof x, "%g %g %d %g;", s.temperature, s.top_p, s.top_k, s.presence); return std::string(x); };
+        std::string r = all(recommended(a, false)) + all(recommended(a, true)) + all(recommended(b, false)); a.reals = b.reals = {{"sampling.temp", 0.6}, {"sampling.top_p", 0.9}, {"sampling.top_k", 40}}; r += all(recommended(b, true)) + all(recommended(a, false));
+        check("what the makers recommend", r, "0.7 0.95 20 0;0.7 0.95 20 0;0.7 0.95 20 0;0.6 0.9 40 0;0.7 0.95 20 0;"); }
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }

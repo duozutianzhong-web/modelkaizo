@@ -23,11 +23,19 @@ int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, in
     return won;
 }
 
+Sampling recommended(const PackDir& d, bool thinking) {
+    Sampling s; (void)thinking; if (d.text("architecture") == "qwen4exp") { s.temperature = 0.7; return s; }  // as before, until 0.7 / 0.8 / presence 1.5 without and 1.0 / 0.95 / 0 with thinking are measured; a GGUF has only one set, theirs for thinking
+    s.temperature = d.r("sampling.temp", 0.7); s.top_p = d.r("sampling.top_p", 0.95); s.top_k = (int)d.r("sampling.top_k", 20); return s;
+}
+
 int Decoder::pick(const float* logits) {
-    const int k = choices(sp_); m_.best(logits, m_.vocab, std::max(k, 16), top_);
-    for (int i = 0; i < 16; i++) m_.notice(top_[i].second);
+    const int k = choices(sp_); const bool less = sp_.presence > 0 && !greedy(sp_); const auto again = [&](int t) { return less && said_.count(t); };
+    // What has been said moves down, and what was behind it up: k that are new have to be among them.
+    for (int most = less ? k + 64 : std::max(k, 16);; most *= 4) { m_.best(logits, m_.vocab, most, top_); if (!less || most >= m_.vocab || std::count_if(top_.begin(), top_.end(), [&](auto& x) { return !again(x.second); }) >= k) break; }
+    for (size_t i = 0; i < std::min<size_t>(16, top_.size()); i++) m_.notice(top_[i].second);
+    if (less) { for (auto& x : top_) if (again(x.second)) x.first -= (float)sp_.presence; std::sort(top_.begin(), top_.end(), better); }
     if (!never_.empty()) std::erase_if(top_, [&](auto& x) { return std::find(never_.begin(), never_.end(), x.second) != never_.end(); });
-    return k == 1 ? top_[0].second : draw(m_.tok, top_, k, sp_, seed_, drawn_++);
+    const int won = k == 1 ? top_[0].second : draw(m_.tok, top_, k, sp_, seed_, drawn_++); if (less) said_.insert(won); return won;
 }
 
 Decoder::Decoder(Model& m, const Sampling& s, uint64_t seed) : m_(m), sp_(s), seed_(seed) {}
@@ -77,8 +85,10 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
             if (gain / recent_.size() <= guess_cost_) break;
         }
         if (!m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
-        idle_ = 0; stats.tried++; const int k = choices(sp_) == 1 ? g_.top[0].second : draw(m_.tok, g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get
-        double p = g_.p; for (auto& c : g_.top) if (c.second == k) p = g_.p * std::exp(double(c.first) - g_.top[0].first);
+        idle_ = 0; stats.tried++; double all = 1; const float first = g_.top[0].first;
+        if (sp_.presence > 0 && !greedy(sp_)) { for (auto& c : g_.top) if (said_.count(c.second) || std::find(t.begin() + 1, t.end(), c.second) != t.end()) all -= g_.p * std::exp(double(c.first) - first) * (1 - std::exp(-sp_.presence)), c.first -= (float)sp_.presence; std::sort(g_.top.begin(), g_.top.end(), better); }
+        const int k = choices(sp_) == 1 ? g_.top[0].second : draw(m_.tok, g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get
+        double p = g_.p; for (auto& c : g_.top) if (c.second == k) p = g_.p * std::exp(double(c.first) - first) / all;
         const double c = chance(bin(p), expected(p)), cost = now_s() - before; guess_cost_ = guess_cost_ > 0 ? 0.9 * guess_cost_ + 0.1 * cost : cost;
         if (recent_.size() < 64) recent_.push_back(c); else recent_[at_++ % 64] = c;
         if (!always && sure * c * lambda <= extra) break;
