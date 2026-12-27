@@ -339,6 +339,18 @@ Listed asked_about(const std::vector<std::string>& texts, const std::vector<std:
     if (best.size() > 1 && (names.empty() || (best[0].first && one_of(q[best[0].first - 1], U"「『\"“")))) { std::vector<std::string> l; for (auto& [a, e] : best) add(l, wide(texts[0]).substr(a, e - a)); if (l.size() > 1) r.names = l; }
     return r;
 }
+std::vector<std::string> names_in_lines(const std::vector<std::string>& lines) {
+    std::vector<std::vector<U>> w; for (auto& l : lines) { if (!valid_utf8(l)) return {}; w.push_back(split(wide(l))); }
+    std::vector<std::string> r; size_t named = 0; const auto in = [&](const U& x) { return std::count_if(w.begin(), w.end(), [&](auto& l) { return std::find(l.begin(), l.end(), x) != l.end(); }); };
+    for (auto& l : w) {
+        // The work first, in every line, then a word that no other line has, and then what is to be known.
+        const bool one = l.size() > 2 && l.size() < 12 && in(l[0]) == (std::ptrdiff_t)w.size() && in(l[1]) == 1 && l[1].size() > 1 && l[1].size() < 25 && !fact(small(l[1])) && !filler(l[1]) && !trait(small(l[1]))
+            && !has(l[1], {U"キャラ", U"登場人物", U"人物", U"一覧", U"作品", U"世界", U"設定", U"最新", U"あらすじ", U"用語", U"時系列", U"概要", U"アニメ", U"漫画", U"原作", U"主要", U"主人公"}) && std::any_of(l[1].begin(), l[1].end(), [](char32_t c) { const Kind k = kind(c); return k == KANJI || k == KATA || k == HIRA || upper(c); })
+            && std::any_of(l.begin() + 2, l.end(), [](const U& x) { return fact(small(x)) || speaks(narrow(x)); });
+        r.push_back(one ? narrow(l[1]) : ""); named += one;
+    }
+    return named > 1 ? r : std::vector<std::string>();
+}
 bool may_list(const std::string& question) {
     const U s = small(wide(question)); if (has(s, {U"、", U"・", U"と", U"や", U"&", U"＆", U"/", U"／", U"\n", U", ", U" and ", U" or ", U" vs", U"対", U"それぞれ", U"全員", U"みんな", U"彼ら", U"彼女ら", U"たち", U"比較", U"比べ", U"違い", U" them", U" they", U" these", U" both", U" each", U" members", U"メンバー"})) return true;
     if (split(s).size() > 2) return true;  // エレン ミカサ 身長
