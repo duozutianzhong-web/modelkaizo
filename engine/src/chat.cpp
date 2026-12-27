@@ -516,7 +516,7 @@ void ChatEngine::keep_notes(std::unique_lock<std::mutex>& l) {
             int day = 0; const std::tm date = local_day(day); char b[80], iso[40]; static const char* const kDays[] = {"日", "月", "火", "水", "木", "金", "土"}; std::snprintf(b, sizeof b, "%d年%d月%d日(%s)", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, kDays[date.tm_wday]); std::snprintf(iso, sizeof iso, "%04d-%02d-%02d", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday);
             const std::string s = proposed(r, keep_request(b, titles, before)); again = s.empty();
             std::vector<Proposal> k = kept_in(s); std::erase_if(k, [&](auto& x) { return !may_be_kept(x, all, iso); });
-            if (!again && !stop_) { const Json done = mk::keep(k, *notes, vault->edit(), r.dir.substr(r.dir.rfind('/') + 1)); std::lock_guard<std::mutex> g(queue_); if (exists(r.dir + "/chat.json")) { chat = read(r); auto& a = const_cast<Json*>(chat.find("messages"))->a; if (a.size() == msgs.a.size()) { a.back().set("kept", done); write_file(r, "chat.json", chat.dump()); } } }
+            if (!again && !stop_) { const Json done = mk::keep(k, *notes, vault->edit(), r.dir.substr(r.dir.rfind('/') + 1)); std::lock_guard<std::mutex> g(queue_); if (exists(r.dir + "/chat.json")) { const size_t many = msgs.a.size(); chat = read(r); auto& a = const_cast<Json*>(chat.find("messages"))->a; if (a.size() == many) { a.back().set("kept", done); write_file(r, "chat.json", chat.dump()); } } }
         }
     } catch (const std::exception& e) { if (!m_.halt) std::fprintf(stderr, "%s\n", e.what()); else again = true; }
     l.lock(); if (!st_) close(); if (again && waiting_.empty() && !end_) keep_at_ = now_s() + rest, keep_in_ = r;  // somebody was typing, or looked at a picture
@@ -716,6 +716,8 @@ void ChatEngine::read_tokens(const std::vector<int>& t, float* logits, const Emi
     for (int i = 0; i < n;) {
         const int k = std::min({n - i, m_.opt.max_batch, most}); const int64_t before = seen_; if (!see(t, i, k, emit)) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
         if (seen_ != before) emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}}));  // no longer looking
+        struct Told { std::function<void(double)>& f; ~Told() { f = nullptr; } } during{m_.on_layer};  // a long piece takes a minute: it is seen to go on
+        if (n > 300) m_.on_layer = [&](double part) { if (now_s() - told < 0.5) return; told = now_s(); emit(Json::object({{"type", "reading"}, {"done", int64_t(i + k * part)}, {"total", n}})); };
         m_.forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
         for (auto& p : st_->pictures) if (p.v && p.first + int64_t(p.cols) * p.rows <= st_->len() + (int64_t)st_->fresh.size()) { p.v = nullptr; sights_.pop_front(); }  // read to the end: not all of a question's pictures at once
         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
