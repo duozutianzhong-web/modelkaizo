@@ -15,6 +15,8 @@ namespace mk {
 // layer comes next.
 static constexpr double kNear = 1;
 static constexpr double kOld = 0.1;  // what a use is still worth when the subject changes
+constexpr int kSwaps = 8;       // experts that change places with the graphics card after a token, at most
+constexpr double kGain = 8;    // by how many more uses in about the last 128 tokens: it costs 2.7 MB over the bus and as much copying in RAM as computing with two experts
 
 WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads) : compact_below_(compact_below), io_(256, io_threads) {
     buffered_.open(path, kOneWay); direct_.open(path, true); dir = read_pack_dir(buffered_);
@@ -224,9 +226,51 @@ void WeightStore::expand(Slot& s) {
     }
 }
 
+// Layer by layer, because until a layer is reached the best guess for it is what the conversation before used.
+void WeightStore::meet(int layer) { if (!old_[layer]) return; for (int i = 0; i < per_layer_; i++) { auto& u = uses_[key(layer, i)]; u.lately *= kOld; u.often *= kOld; } old_[layer] = 0; }
+void WeightStore::open_card(Gpu& card) {
+    gpu_ = nullptr; card_slots_.clear(); card_pools_.assign(pools_.size(), {}); there_.assign(where_.size(), -1);
+    std::vector<int> users(pools_.size()); std::vector<char> known(pools_.size(), 1); double weight = 0;
+    for (size_t l = 0; l < pool_of_.size(); l++) if (const int i = pool_of_[l]; i >= 0) { users[i]++; const Expert e = shape((int)l); for (auto* m : {&e.gate, &e.up, &e.down}) known[i] = known[i] && Gpu::takes(m->fmt); known[i] = known[i] && Gpu::floats(e.gate.fmt) == Gpu::floats(e.up.fmt); }
+    for (size_t i = 0; i < pools_.size(); i++) if (known[i]) weight += double(pools_[i].bytes) * users[i];
+    const uint64_t left = card.left() / 100 * 98; uint64_t all = 0;  // the rest is lost where the pieces of memory end
+    for (size_t i = 0; i < pools_.size(); i++) if (known[i] && users[i]) all += (card_pools_[i].count = (int)std::min<uint64_t>(uint64_t(left * (users[i] / weight)), uint64_t(users[i]) * per_layer_)) * pools_[i].bytes;
+    card.expect(all);
+    bool full = false;
+    for (size_t i = 0; i < pools_.size(); i++) {
+        auto& p = card_pools_[i]; const int n = p.count; p.first = (int)card_slots_.size();
+        for (p.count = 0; p.count < n && !full;) try { const int at = card.reserve(pools_[i].bytes); card_slots_.push_back({-1, at}); p.count++; } catch (const GpuError&) { full = true; }  // a little earlier than expected
+    }
+    card.expect(0); if (!card_slots_.empty()) gpu_ = &card;
+}
+void WeightStore::used_there(int layer, const int* ids, int n) { meet(layer); for (int i = 0; i < n; i++) { auto& u = uses_[key(layer, ids[i])]; u.lately += now_.lately; u.often += now_.often; } stats.there += n; }
+void WeightStore::offer(int layer, const int* ids, int n) {
+    if (!gpu_) return;
+    auto& pool = card_pools_[pool_of_[layer]];
+    for (int i = 0; i < n && pool.used < pool.count && !gpu_->full(); i++) {
+        const int k = key(layer, ids[i]), s = where_[k]; if (s < 0 || slots_[s].pins || slots_[s].state.load(std::memory_order_acquire) != READY) continue;
+        const int to = pool.first + pool.used++; gpu_->feed(card_slots_[to].place, slots_[s].p, pools_[pool_of_[layer]].bytes); card_slots_[to].key = k; there_[k] = to;
+        where_[k] = -1; slots_[s].key = -1; slots_[s].state.store(FREE, std::memory_order_release);
+    }
+}
+void WeightStore::exchange() {
+    if (!gpu_) return;
+    auto often = [&](int k) { return uses_[k].often / now_.often; }; std::vector<Gpu::Swap> all; int left = kSwaps;
+    for (size_t i = 0; i < pools_.size() && left; i++) {
+        const auto& p = pools_[i]; const auto& c = card_pools_[i]; if (!c.count || c.used < c.count) continue;
+        std::vector<std::pair<double, int>> cold, hot; for (int s = c.first; s < c.first + c.count; s++) cold.push_back({often(card_slots_[s].key), s});
+        const size_t few = std::min<size_t>(left, cold.size()); std::partial_sort(cold.begin(), cold.begin() + few, cold.end());
+        for (int s = p.first; s < p.first + p.count; s++) if (auto& x = slots_[s]; !x.pins && x.state.load(std::memory_order_acquire) == READY) if (const double v = often(x.key); v > cold[0].first + kGain) hot.push_back({-v, s});
+        const size_t m = std::min(few, hot.size()); std::partial_sort(hot.begin(), hot.begin() + m, hot.end());
+        for (size_t k = 0; k < m && -hot[k].first > cold[k].first + kGain; k++, left--) {
+            auto& x = slots_[hot[k].second]; auto& y = card_slots_[cold[k].second]; all.push_back({y.place, x.p, p.bytes}); std::swap(x.key, y.key);
+            there_[y.key] = cold[k].second; where_[y.key] = -1; where_[x.key] = hot[k].second; there_[x.key] = -1; x.speculative = false; bind(x, x.key / per_layer_, x.p);
+        }
+    }
+    stats.moved += all.size(); if (!all.empty()) gpu_->swap(all);
+}
 void WeightStore::acquire(int layer, int* ids, int n) {
-    // Layer by layer, because until a layer is reached the best guess for it is what the conversation before used.
-    if (old_[layer]) { for (int i = 0; i < per_layer_; i++) { auto& u = uses_[key(layer, i)]; u.lately *= kOld; u.often *= kOld; } old_[layer] = 0; }
+    meet(layer);
     int front = 0, early = 0;
     for (int i = 0; i < n; i++) {  // pin what is here first, so loading the rest cannot evict it
         int k = key(layer, ids[i]), s = where_[k]; uses_[k].lately += now_.lately; uses_[k].often += now_.often;
@@ -246,7 +290,7 @@ void WeightStore::acquire(int layer, int* ids, int n) {
 }
 void WeightStore::prefetch(int layer, const int* ids, int n) {
     std::vector<int> want, here, to;
-    for (int i = 0; i < n; i++) { const int k = key(layer, ids[i]); if (where_[k] < 0) want.push_back(k); else { here.push_back(where_[k]); slots_[where_[k]].pins++; } }  // must not make room for the others
+    for (int i = 0; i < n; i++) { const int k = key(layer, ids[i]); if (!there_.empty() && there_[k] >= 0) continue; if (where_[k] < 0) want.push_back(k); else { here.push_back(where_[k]); slots_[where_[k]].pins++; } }  // must not make room for the others
     find_victims(layer, std::min((int)want.size(), pools_[pool_of_[layer]].count / 4), std::numeric_limits<double>::infinity(), to);
     for (size_t i = 0; i < to.size(); i++) { start_load(want[i], to[i], false); stats.prefetched++; }
     for (int s : here) slots_[s].pins--;

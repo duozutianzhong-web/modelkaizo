@@ -72,6 +72,7 @@ public:
     std::unique_ptr<State> new_state() { return new_state("", Vault()); }  // leaves nothing on disk
     virtual std::vector<Memory> memory_files(uint64_t form = 0) const = 0;  // what new_state() adds to the prefix; form: that of an older conversation, the number its saved states begin with
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
+    virtual bool card_experts() const { return false; }  // whether its experts are of the kind that CardExperts computes
     virtual int card_layers() const { return 0; }  // layers that run there as a whole
     virtual uint64_t card_bytes() const { return 0; }  // memory of the graphics card for conversations, and for prepare_card()
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
@@ -109,7 +110,7 @@ protected:
     struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; float situ = 0, situ_up = 0; bool square = false; int router_dim = 0; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1; situ: the activation is bounded smoothly, the factors by these; square: experts without a gate, relu(x)^2; router_dim: length of what the router reads, if not dim
     struct Limits { float gate = 0, up = 0; };  // of the two factors in a feed-forward part, before the activation; up = 0: none
     struct MoeLayer { Limits limits, shared_limits; QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
-    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_SPREAD, S_SPREAD_Y, S_SPREAD_INJ, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
+    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_SPREAD, S_SPREAD_Y, S_SPREAD_INJ, S_CARD, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
     // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused,
     // and a short one as many threads as are worth it.

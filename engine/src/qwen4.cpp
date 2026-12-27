@@ -448,6 +448,7 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     }
     s.fresh.assign(tokens, tokens + n);
     for (int t = 0; t < n; t++) ws->tick();
+    ws->exchange();
 }
 
 // Drops the last `drop` tokens from the recent history.

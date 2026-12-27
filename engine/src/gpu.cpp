@@ -1,6 +1,7 @@
 #include "gpu.h"
 
 #include <algorithm>
+#include <utility>
 #include <cstring>
 
 #ifdef _WIN32
@@ -112,7 +113,7 @@ Gpu::~Gpu() {
         if (f_.DeviceWaitIdle) f_.DeviceWaitIdle(device_);
         for (auto& a : arenas_) drop(a.room);
         for (auto& k : kept_) drop(k.room);
-        drop(up_); drop(down_); drop(work_);
+        drop(feed_); drop(up_); drop(down_); drop(work_);
         for (auto& p : programs_) f_.DestroyPipeline(device_, p.second, nullptr);
         if (sets_) f_.DestroyDescriptorPool(device_, sets_, nullptr);
         if (state_sets_) f_.DestroyDescriptorPool(device_, state_sets_, nullptr);
@@ -164,9 +165,9 @@ void Gpu::bind_sets() {
         const BufferPart b[2] = {{a.room.buffer, 0, a.room.bytes}, {work_.buffer, 0, work_.bytes}}; const WriteSet w[2] = {{.set = a.set, .binding = 0, .buffer = &b[0]}, {.set = a.set, .binding = 1, .buffer = &b[1]}}; f_.UpdateDescriptorSets(device_, 2, w, 0, nullptr);
     }
 }
-Handle Gpu::program(uint32_t id, Handle shader, uint32_t x, uint32_t y) {
+Handle Gpu::program(uint32_t id, Handle shader, uint32_t x, uint32_t y, uint32_t z) {
     for (auto& p : programs_) if (p.first == id) return p.second;
-    const uint32_t v[2] = {x, y}; const Constant at[2] = {{0, 0, 4}, {1, 4, 4}}; const Constants cs{2, at, sizeof v, v}; Handle h = 0;
+    const uint32_t v[3] = {x, y, z}; const Constant at[3] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}}; const Constants cs{3, at, sizeof v, v}; Handle h = 0;
     ComputeCreate c{.stage = {.shader = shader, .constants = &cs}, .layout = layout_}; check(f_.CreateComputePipelines(device_, 0, 1, &c, nullptr, &h), "program"); programs_.push_back({id, h}); return h;
 }
 
@@ -176,15 +177,31 @@ void Gpu::send(const Room& to, uint64_t at, const uint8_t* from, uint64_t bytes)
         barrier(kTransfer, kCompute, kTransferWrite, kShaderRead); run(); done += k;
     }
 }
+Gpu::Arena& Gpu::arena(uint64_t least, uint64_t wanted) {
+    if (arenas_.empty() || arenas_.back().room.bytes - arenas_.back().used < least) {
+        const uint64_t want = std::min({range_, kArena, align_up(std::max(expected_, wanted), 4096), left() / 4096 * 4096}); if (want < least) throw GpuError("its memory is full");
+        Arena a; a.room = take(want, kStorage | kTarget | kSource, kOnCard, 0); arenas_.push_back(a); if (sets_) { f_.DeviceWaitIdle(device_); f_.DestroyDescriptorPool(device_, sets_, nullptr); sets_ = 0; }
+    }
+    return arenas_.back();
+}
+int Gpu::reserve(uint64_t bytes) {
+    bytes = align_up(bytes, 64); Arena& a = arena(bytes, bytes); places_.push_back({int(arenas_.size()) - 1, a.used, bytes}); a.used += bytes; expected_ -= std::min(expected_, bytes);
+    if (bytes > feed_step_) { if (fed_) throw GpuError("a place that is too large"); drop(feed_); feed_ = take(bytes * kFeeds, kSource, kSeen | kInStep, 0); feed_step_ = bytes; }
+    return int(places_.size()) - 1;
+}
+void Gpu::feed(int place, const uint8_t* from, uint64_t bytes) { std::memcpy(static_cast<uint8_t*>(feed_.host) + fed_ * feed_step_, from, bytes); feeds_[fed_++] = {place, bytes}; }
+void Gpu::swap(const std::vector<Swap>& all) {
+    if (fed_) { begin(); run(); }
+    work(feed_step_ * kFeeds); for (auto& s : all) feed(s.place, s.ram, s.bytes);
+    const int n = std::exchange(fed_, 0); begin();
+    for (int i = 0; i < n; i++) { const Place& p = places_[feeds_[i].place]; const Copy c{p.at, i * feed_step_, feeds_[i].bytes}; f_.CmdCopyBuffer(commands_, arenas_[p.arena].room.buffer, down_.buffer, 1, &c); }
+    then(); fed_ = n; feeds(); run(); for (int i = 0; i < n; i++) std::memcpy(all[i].ram, back() + i * feed_step_, all[i].bytes);
+}
 int Gpu::put(const QMat& m) {
     if (!takes(m.fmt)) throw GpuError("a layout the card does not know");
-    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nc = m.nc; const uint8_t* from = m.data;
+    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nc = m.nc; r.lut = m.lut; const uint8_t* from = m.data;
     for (int left = m.groups(); left > 0;) {
-        if (arenas_.empty() || arenas_.back().room.bytes - arenas_.back().used < stride) {
-            const uint64_t need = std::max<uint64_t>(expected_, uint64_t(left) * stride), want = std::min({range_, kArena, align_up(need, 4096), this->left() / 4096 * 4096}); if (want < stride) throw GpuError("its memory is full");
-            Arena a; a.room = take(want, kStorage | kTarget, kOnCard, 0); arenas_.push_back(a); if (sets_) { f_.DeviceWaitIdle(device_); f_.DestroyDescriptorPool(device_, sets_, nullptr); sets_ = 0; }
-        }
-        Arena& a = arenas_.back(); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
+        Arena& a = arena(stride, uint64_t(left) * stride); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
         r.part.push_back({int(arenas_.size()) - 1, uint32_t(a.used / 4), g});
         send(a.room, a.used, from, bytes); a.used += bytes; from += bytes; left -= g; expected_ -= std::min(expected_, bytes);
     }
@@ -195,16 +212,27 @@ void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
     std::memcpy(to, in.q, nc); std::memcpy(to + nc, in.scale, nc / 32 * 4); std::memcpy(to + nc + nc / 32 * 4, in.sum16, nc / 16 * 4);
 }
 
-void Gpu::begin() { CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; }
+void Gpu::begin() {
+    if (sent_) finish();
+    CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; if (fed_) feeds();
+}
+void Gpu::feeds() {
+    for (int i = 0; i < fed_; i++) { const Place& p = places_[feeds_[i].place]; const Copy c{i * feed_step_, p.at, feeds_[i].bytes}; f_.CmdCopyBuffer(commands_, feed_.buffer, arenas_[p.arena].room.buffer, 1, &c); }
+    then(); fed_ = 0;  // the next feed() comes after finish()
+}
 void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { const Barrier b{.from = from, .to = to}; f_.CmdPipelineBarrier(commands_, from_stage, to_stage, 0, 1, &b, 0, nullptr, 0, nullptr); }
 void Gpu::up(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
 void Gpu::then() { barrier(kCompute | kTransfer, kCompute | kTransfer, kShaderWrite | kTransferWrite, kShaderRead | kShaderWrite | kTransferRead | kTransferWrite); }
-void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {
-    bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
+void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) { product(matrices_[matrix], from, step_in, n, to, step_out, first, end); }
+void Gpu::product(int place, uint64_t offset, const QMat& m, size_t from, size_t step_in, int n, size_t to, size_t step_out) {
+    Matrix x; x.fmt = m.fmt; x.nc = m.nc; x.lut = m.lut; x.part.push_back({places_[place].arena, uint32_t((places_[place].at + offset) / 4), m.groups()}); product(x, from, step_in, n, to, step_out, 0, m.groups());
+}
+void Gpu::product(const Matrix& m, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {
+    bind_sets(); const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         int k = kAtOnce; while (k > n - i) k /= 2;
-        f_.CmdBindPipeline(commands_, 1, program(uint32_t(m.fmt) * 16 + uint32_t(k), shader_, uint32_t(m.fmt), uint32_t(k))); int g = 0;  // of the part
+        f_.CmdBindPipeline(commands_, 1, program(uint32_t(m.fmt) * 256 + m.lut * 16 + uint32_t(k), shader_, uint32_t(m.fmt), uint32_t(k), m.lut)); int g = 0;  // of the part
         for (auto& p : m.part) {
             const int a = std::max(first, g), e = std::min(end, g + p.groups);
             if (a < e) {
@@ -220,7 +248,7 @@ void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, siz
 }
 void Gpu::step(Step s, const std::vector<uint32_t>& places, int state, uint32_t x, uint32_t y) {
     bind_sets(); if (!x || !y) return;
-    f_.CmdBindPipeline(commands_, 1, program(0x1000 + s, steps_, s, 0)); f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[vectors_ < 0 ? 0 : vectors_].set, 0, nullptr);
+    f_.CmdBindPipeline(commands_, 1, program(0x10000 + s, steps_, s, 0, 0)); f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[vectors_ < 0 ? 0 : vectors_].set, 0, nullptr);
     f_.CmdBindDescriptorSets(commands_, 1, layout_, 1, 1, &kept_[state < 0 ? 0 : state].set, 0, nullptr);
     uint32_t p[32] = {}; std::copy(places.begin(), places.end(), p); f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof p, p); f_.CmdDispatch(commands_, x, y, 1);
 }
@@ -245,9 +273,12 @@ int Gpu::room(uint64_t bytes) {
 void Gpu::leave(int room) { f_.DeviceWaitIdle(device_); drop(kept_[room].room); }
 void Gpu::up_to(int room, size_t from, size_t to, size_t bytes) { const Copy c{from, to, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, kept_[room].room.buffer, 1, &c); }
 void Gpu::down_from(int room, size_t from, size_t to, size_t bytes) { const Copy c{from, to, bytes}; f_.CmdCopyBuffer(commands_, kept_[room].room.buffer, down_.buffer, 1, &c); }
-void Gpu::run() {
+void Gpu::go() {
     barrier(kTransfer, kHost, kTransferWrite, kHostRead); check(f_.EndCommandBuffer(commands_), "end"); open_ = false; Submit s{.commands = &commands_};
-    check(f_.QueueSubmit(queue_, 1, &s, fence_), "send"); check(f_.WaitForFences(device_, 1, &fence_, 1, uint64_t(20) * 1000000000), "wait"); check(f_.ResetFences(device_, 1, &fence_), "fence");
+    check(f_.QueueSubmit(queue_, 1, &s, fence_), "send"); sent_ = true;
+}
+void Gpu::finish() {
+    sent_ = false; check(f_.WaitForFences(device_, 1, &fence_, 1, uint64_t(20) * 1000000000), "wait"); check(f_.ResetFences(device_, 1, &fence_), "fence");
 }
 
 }  // namespace mk

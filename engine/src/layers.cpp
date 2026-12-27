@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 
 #include "model.h"
@@ -16,7 +17,7 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     none = {}; return_free_memory();
 }
 static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
-static constexpr uint64_t kCardRam = 2 * kCardWork + (uint64_t(80) << 20);  // the way there and back, and the driver
+static constexpr uint64_t kCardRam = 2 * kCardWork + (uint64_t(120) << 20);  // the way there and back, experts that move over, and the driver
 void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     if (!card_error_.empty()) return;
     try {
@@ -44,9 +45,10 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
         try { card->work(kCardWork); card->spare(card_bytes()); ws->fill_card(*card, layers); prepare_card(); } catch (const GpuError& e) { throw std::runtime_error(std::string("グラフィックカードを使えません: ") + e.what()); }
     }
     const uint64_t other = besides_ = work + state_bytes() + opt.besides + (card ? kCardRam : 0); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache); };
-    try { load(); } catch (const std::exception&) {
+    const auto load_all = [&] { load(); if (card && card_experts()) ws->open_card(*card); };
+    try { load_all(); } catch (const std::exception&) {
         if (need().least <= opt.ram) throw;
-        if (const uint64_t more = usual_ram_bytes(need().least); !given && more >= need().least) { opt.ram = more; load(); return; }  // else say what to do about it
+        if (const uint64_t more = usual_ram_bytes(need().least); !given && more >= need().least) { opt.ram = more; load_all(); return; }  // else say what to do about it
         char gb[16]; std::snprintf(gb, sizeof gb, "%.1f", std::ceil(need().least / 1e8) / 10); throw std::runtime_error(std::string("RAMの上限が小さすぎます。このモデルには少なくとも") + gb + "GB必要です。--ram " + gb + " 以上にしてください");
     }
 }
@@ -178,6 +180,35 @@ private:
     }
     const Kernels& K; std::vector<One> at_;
 };
+// The experts on the graphics card for one layer, by lists of steps with at most kList rows. A row is an expert with one token's input.
+class CardExperts {
+public:
+    static constexpr int kList = 256;
+    struct Part { int id, place; const std::vector<int>* rows; };  // rows: token * top_k + rank
+    CardExperts(Gpu& card, const Expert& e, int ff, int top_k, int dim, const std::vector<QInput>& in) : g(card), e_(e), ff_(ff), top_(top_k), dim_(dim), in_(in) {}
+    // Sends the next list; what it computes comes with finish(), a result of `dim` for each row.
+    bool send(const std::vector<Part>& all) {
+        rows_ = 0; int skip = skip_;
+        struct Piece { size_t part; int from, count, row; }; std::vector<Piece> p;
+        while (next_ < all.size() && rows_ < kList) { const int n = std::min(int(all[next_].rows->size()) - skip, kList - rows_); p.push_back({next_, skip, n, rows_}); rows_ += n; skip += n; if (skip == (int)all[next_].rows->size()) { next_++; skip = 0; } }
+        skip_ = skip; if (!rows_) return false;
+        const int nc = e_.gate.nc, F = e_.gate.nr, down = e_.down.nc; const size_t q = align_up(Gpu::input_bytes(e_.gate.fmt, nc), 64), mq = align_up(Gpu::input_bytes(e_.down.fmt, down), 64), mx = size_t(down) * 4, D = size_t(e_.down.nr) * 4; const uint32_t R = uint32_t(rows_);
+        const size_t gate = q * R, up = gate + size_t(F) * 4 * R, x = align_up(up + size_t(F) * 4 * R, 64), b = x + mx * R; out_ = b + mq * R; g.work(out_ + D * R);
+        for (auto& a : p) for (int i = 0; i < a.count; i++) Gpu::put_input(e_.gate.fmt, nc, in_[(*all[a.part].rows)[a.from + i] / top_], g.there() + q * (a.row + i));
+        auto offset = [](const QMat& m) { return uint64_t(reinterpret_cast<uintptr_t>(m.data)); }; auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
+        g.begin(); g.up(0, gate); g.then();
+        for (auto& a : p) for (auto [m, to] : {std::pair(&e_.gate, gate), std::pair(&e_.up, up)}) g.product(all[a.part].place, offset(*m), *m, q * a.row, q, a.count, to + size_t(F) * 4 * a.row, size_t(F) * 4);
+        g.then(); g.step(Gpu::ACT, {w(gate), w(up), uint32_t(F), w(x), w(mx), w(b), w(mq), uint32_t(ff_), uint32_t(down)}, -1, R); g.then();
+        const bool plain = Gpu::floats(e_.down.fmt); const size_t from = plain ? x : b, step = plain ? mx : mq;
+        for (auto& a : p) g.product(all[a.part].place, offset(e_.down), e_.down, from + step * a.row, step, a.count, out_ + D * a.row, D);
+        g.then(); g.down(out_, D * R); g.go(); return true;
+    }
+    void finish(float* out) { g.finish(); for (int i = 0; i < rows_; i++) std::memcpy(out + size_t(done_ + i) * dim_, g.back() + out_ + size_t(e_.down.nr) * 4 * i, size_t(dim_) * 4); done_ += rows_; }
+    int rows() const { return rows_; }
+private:
+    Gpu& g; const Expert e_; int ff_, top_, dim_; const std::vector<QInput>& in_; size_t next_ = 0, out_ = 0; int skip_ = 0, rows_ = 0, done_ = 0;
+};
+
 void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x, const float* scores) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
     auto act = [&](float* g, float* u, int m, Limits l) {
@@ -218,14 +249,19 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     const size_t qst = qinput_bytes(FP), per = size_t(wide) * (2 * FP + D) + (wide * qst + 3) / 4; float* tb = scratch(S_QEXP, per * pool.size());
     scratch(S_EXP, size_t(std::min(n * T, std::max(n, 2048))) * D); if (L.shared) scratch(S_Q, m0 * (qinput_bytes(L.sd.nc) + align_up(L.sd.nc * 4, 64)) / 4);
     std::vector<std::vector<int>> by(E); std::vector<int> ids; for (int i = 0; i < n * T; i++) by[pick[i]].push_back(i);  // token * T + rank
-    for (int i = 0; i < E; i++) if (!by[i].empty()) ids.push_back(i);
+    std::vector<CardExperts::Part> there; std::vector<int> card_ids;
+    for (int i = 0; i < E; i++) if (!by[i].empty()) {
+        if (const int p = ws->card_place(il, i); p >= 0) { there.push_back({i, p, &by[i]}); card_ids.push_back(i); } else ids.push_back(i);
+    }
+    if (!there.empty()) { ws->used_there(il, card_ids.data(), (int)card_ids.size()); int k = 0; for (auto& c : there) k += (int)by[c.id].size(); scratch(S_CARD, size_t(std::min(k, std::max(n, 2048))) * D); }
     const std::vector<int> order = ids; std::vector<char> ready(E);
     // If the cache cannot hold them all at once they take turns, half a cache at a time, with the next half being loaded meanwhile.
-    const size_t all = order.size(), room = (size_t)ws->slots_for(il), turn = all <= room ? all : room / 2; size_t asked = 0, freed = 0;
+    const size_t all = order.size(), room = (size_t)ws->slots_for(il), turn = std::max<size_t>(1, all <= room ? all : room / 2); size_t asked = 0, freed = 0;
     auto ask = [&](size_t to) { for (to = std::min(to, all); asked < to;) { const size_t m = std::min(turn, all - asked); int* p = ids.data() + asked; ws->acquire(il, p, (int)m); for (size_t i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); asked += m; } };
     auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + freed, int(to - freed)); freed = std::max(freed, to); };
     // With few tokens one parallel region does everything: the first thread asks for the experts while the others start with the shared one.
-    const bool together = n <= 16 && all <= room; if (!together) { ask(1); ws->send(); }
+    // Not if both that one and some of the others are the graphics card's, which only one thread may talk to.
+    const bool together = n <= 16 && all <= room && !(!there.empty() && shared && L.su.card >= 0); if (!together) { ask(std::min<size_t>(1, all)); ws->send(); }
     auto add_shared = [&](int a, int b, int e) { for (int t = b; t < e; t++) {
         const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate && K.card) g = card_dot(p, L.sgate, D); else if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
         std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? one_sigmoid(K, g) : 1.0f, D);
@@ -240,15 +276,21 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     // Experts are added in id order, whatever order they finish in: the result depends neither on timing nor on batching.
     struct Job { int expert, from, count, out; };
     std::vector<double> waited(pool.size() * 8); std::atomic<bool> bad{false}; std::exception_ptr error; Products products(K, pool.size());
-    for (size_t e0 = 0; e0 < order.size();) {
-        std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> row(size_t(n) * T, -1); const size_t end = std::min(all, (e0 / turn + 1) * turn);
-        for (; e1 < end && (e1 == e0 || outs + (int)by[order[e1]].size() <= 2048); e1++) {
-            const int cnt = (int)by[order[e1]].size(), parts = (cnt + wide - 1) / wide, part = (int)align_up((cnt + parts - 1) / parts, 4);
-            for (int i = 0; i < cnt; i++) row[by[order[e1]][i]] = outs + i;
-            for (int i = 0; i < cnt; i += part) jobs.push_back({order[e1], i, std::min(part, cnt - i), outs + i});
+    int above = -1;  // a round takes the experts with the next numbers after this one, and adds them up before the next round
+    for (size_t e0 = 0, c0 = 0; e0 < all || c0 < there.size();) {
+        std::vector<Job> jobs; int outs = 0, card_rows = 0, id = above + 1; size_t e1 = e0, c1 = c0; std::vector<int> row(size_t(n) * T, -1), card_row(card ? size_t(n) * T : 0, -1); const size_t end = std::min(all, (e0 / turn + 1) * turn);
+        for (; id < E; id++) {
+            const int cnt = (int)by[id].size(); if (!cnt) continue;
+            if (c1 < there.size() && there[c1].id == id) { if (c1 > c0 && card_rows + cnt > 2048) break; for (int r : by[id]) card_row[r] = card_rows++; c1++; continue; }
+            if (e1 == end || (e1 > e0 && outs + cnt > 2048)) break;
+            const int parts = (cnt + wide - 1) / wide, part = (int)align_up((cnt + parts - 1) / parts, 4); e1++;
+            for (int i = 0; i < cnt; i++) row[by[id][i]] = outs + i;
+            for (int i = 0; i < cnt; i += part) jobs.push_back({id, i, std::min(part, cnt - i), outs + i});
             outs += cnt;
         }
-        float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && shared)}, asleep{0}, added{0}; std::atomic<bool> open{false}, taken{!together || !shared};  // asleep: threads waiting for the SSD
+        const std::vector<CardExperts::Part> mine(there.begin() + c0, there.begin() + c1); const bool cards_now = !mine.empty(); std::optional<CardExperts> cards; if (cards_now) cards.emplace(*card, ws->shape(il), F, T, D, in.at);
+        float* const from_card = cards_now ? scratch(S_CARD, size_t(card_rows) * D) : nullptr;
+        float* out = scratch(S_EXP, size_t(std::max(outs, 1)) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && shared) + cards_now}, asleep{0}, added{0}; std::atomic<bool> open{false}, taken{!together || !shared};  // asleep: threads waiting for the SSD
         auto start = [&] {  // the others begin before the reads are sent, which takes a while
             try { give(e0 / turn * turn); ask(e0 + turn + 1); std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; }); }  // compute while the rest loads
             catch (...) { error = std::current_exception(); bad = true; }
@@ -258,6 +300,9 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         pool.share([&](int th) {
             auto busy = [&] { return next.load(std::memory_order_relaxed) < (int)jobs.size(); };
             if (together && th == 0) start();
+            if (cards_now && th == 0) try {  // all lists but the last one now, and that one's results after the experts here
+                int left_rows = card_rows; for (cards->send(mine); (left_rows -= cards->rows()) > 0; cards->send(mine)) cards->finish(from_card);
+            } catch (...) { error = std::current_exception(); bad = true; }
             if (!taken.load(std::memory_order_relaxed) && !taken.exchange(true)) {  // the shared expert
                 if (L.su.card >= 0) { std::vector<CardJob> jobs; for (auto [m, to] : {std::pair(&L.sg, sg), std::pair(&L.su, su)}) if (m->nr) jobs.push_back({m, in.at.data(), to, size_t(H), 0, m->groups()}); on_card(jobs, n); }
                 else products.run(th, &L.sg, &L.su, in.at.data(), n, sg, su, H, busy);
@@ -279,19 +324,21 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
                 }
                 products.run(th, &e->down, nullptr, b, m, r, nullptr, D, busy); if (L.db) for (int i = 0; i < m; i++) K.add_scaled(r + size_t(i) * D, L.db + size_t(J.expert) * D, 1, D); std::memcpy(out + size_t(J.out) * D, r, size_t(m) * D * 4); left.fetch_sub(1, std::memory_order_release);
             }
+            if (cards_now && th == 0 && !bad) { try { cards->finish(from_card); } catch (...) { error = std::current_exception(); bad = true; } left.fetch_sub(1, std::memory_order_release); }
             for (int i = 0; products.help(th) || (left.load(std::memory_order_acquire) && !bad.load(std::memory_order_relaxed)); i++) {
                 if (const int s = asleep.load(); s && i > 300) { const double t0 = now_s(); asleep.wait(s); waited[th * 8] += now_s() - t0; i = 0; } else if (i < 20000) MK_PAUSE(); else std::this_thread::yield();
             }
             // All results are there: every token adds up its own, in the order of the experts.
             for (int t; !bad && (t = added.fetch_add(1)) < n;) {
-                std::vector<int> w; for (int i = t * T; i < (t + 1) * T; i++) if (row[i] >= 0) w.push_back(i);
-                std::sort(w.begin(), w.end(), [&](int a, int b) { return pick[a] < pick[b]; }); for (int i : w) K.add_scaled(y + size_t(t) * D, out + size_t(row[i]) * D, wt[i], D);
+                std::vector<int> w; for (int i = t * T; i < (t + 1) * T; i++) if (row[i] >= 0 || (card && card_row[i] >= 0)) w.push_back(i);
+                std::sort(w.begin(), w.end(), [&](int a, int b) { return pick[a] < pick[b]; }); for (int i : w) K.add_scaled(y + size_t(t) * D, row[i] >= 0 ? out + size_t(row[i]) * D : from_card + size_t(card_row[i]) * D, wt[i], D);
             }
         });
         if (bad) break;
-        e0 = e1;
+        e0 = e1; c0 = c1; above = id - 1;
     }
-    give(asked); if (error) std::rethrow_exception(error);
+    give(asked); if (card && !bad) ws->offer(il, order.data(), (int)all);
+    if (error) std::rethrow_exception(error);
     if (bad) throw std::runtime_error("reading an expert from disk failed");
     double w = 0; for (int t = 0; t < pool.size(); t++) w += waited[t * 8];
     time.io_wait += w / pool.size();

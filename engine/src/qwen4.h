@@ -87,6 +87,7 @@ private:
     static constexpr int kCardChunk = 64, kWidest = 2048;  // kWidest: 64 invocations with 32 numbers each
     bool card_layer(int il) const;
     uint64_t card_bytes() const override;
+    bool card_experts() const override { return !steps_.empty() && card_layers() > 0; }
     int card_layers() const override { return (int)std::count(steps_.begin(), steps_.end(), 1); }
     void prepare_card() override;
     void fill_card_vectors();

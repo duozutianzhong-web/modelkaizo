@@ -16,7 +16,7 @@ struct Expert { QMat gate, up, down; };
 
 class WeightStore {
 public:
-    struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
+    struct Stats { uint64_t there = 0, moved = 0, hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
     // Only reads the directory. compact_below: see Kernels.
     WeightStore(const std::string& path, float compact_below, int io_threads);
@@ -27,6 +27,15 @@ public:
     void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0));
     // Before load(): puts the matrices that the graphics card knows and has room for there, those outside the layers first.
     void fill_card(Gpu& card, int layers);
+    // After load(): the rest of the card's memory holds experts, each either there or in RAM. offer(): those that were just computed go over
+    // while there are free places. exchange(): after that the most used ones in RAM and the least used ones there change places.
+    void open_card(Gpu& card);
+    int card_place(int layer, int id) const { const int s = there_.empty() ? -1 : there_[key(layer, id)]; return s < 0 ? -1 : card_slots_[s].place; }
+    void used_there(int layer, const int* ids, int n);
+    void offer(int layer, const int* ids, int n);  // when nothing uses them any more, and nothing is under way on the card
+    void exchange();  // between passes
+    Expert shape(int layer) const { Slot s; bind(s, layer, nullptr); return s.e; }  // `data` is where the parts are in a slot, counted from 0
+    int card_slots() const { return (int)card_slots_.size(); }
     bool on_card(int layer) const { return on_card_.count(layer) != 0; }  // all that fill_card() can put there
 
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
@@ -92,6 +101,7 @@ private:
     void read_ahead();
     void settle(Place& p);
     void restart(int64_t turn);  // forgets what has been read ahead
+    void meet(int layer);
     int key(int l, int id) const { return l * per_layer_ + id; }
     void find_victims(int layer, int n, double max_score, std::vector<int>& out);
     void start_load(int k, int s, bool urgent);
@@ -124,6 +134,8 @@ private:
     struct Uses { double lately = 0, often = 0; };
     std::vector<Uses> uses_; Uses now_{1, 1};  // sums over the uses, fading with every token: instead of them the weight of a new use grows
     std::vector<double> missing_;  // by layer
+    struct CardSlot { int key = -1, place = -1; }; struct CardPool { int first = 0, count = 0, used = 0; };
+    Gpu* gpu_ = nullptr; std::vector<CardSlot> card_slots_; std::vector<CardPool> card_pools_; std::vector<int> there_;  // card_pools_: as pools_; there_: expert -> card slot or -1
     std::vector<char> old_;        // by layer: its uses are still those of another subject
     AsyncReader io_;
 };
