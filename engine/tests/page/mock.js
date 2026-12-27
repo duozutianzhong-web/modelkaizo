@@ -103,7 +103,7 @@ const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', '
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
 let rules = '', freed = false, down = false, breaks = 0, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
-let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
+let looks = 0, last = 0; /* a browser asks again up to six times at once if nobody answers: that is one look */ const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
 async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(5);  // the browser itself asks again when a connection breaks, and tells the page nothing of it
   if (process.env.UPDATE == 'fails') update = { ...update, step: 'offered', why: '新しい版(1.2.0)が動かなかったので、前の版に戻しました。会話と設定はそのままです。' }; else { version = '1.2.0'; update = { step: 'none', check: true, auto: update.auto }; } down = false; }
 // How much of the PC it may use: a change of memory begins anew, LIMITS=fails in vain, a change of the cores is there at once.
@@ -124,8 +124,8 @@ async function swap(m) {
 const GB = 1e9, kind = (id, size, there, o) => ({ id, name: id, size: size * GB, there: there * GB, part: 0, used: false, ours: true, whole: there > 0, ...o }), M = process.env.MODELS;
 const models = M && { folder: '/home/me/modelkaizo/models', free: 80 * GB, list: [kind('small', 27.7, M == 'own' ? 0 : 27.7, { used: M != 'own' }), kind('large', 62.3, M == 'both' ? 62.3 : 0, M == '1' ? { part: 6.2 * GB } : M == 'own' ? { missing: 23.1 * GB } : {}), kind('eyes', .9, M == 'own' ? 0 : .9), ...M == 'own' ? [kind('own', 4.1, 4.1, { name: 'meins.gguf', used: true, ours: false, where: '/data/meins.gguf' })] : []] }, wished = [];
 const can = m => [...!m.used && m.whole && m.id != 'eyes' ? ['use'] : [], m.there ? m.ours ? 'again' : 'forget' : 'load', ...m.there && m.ours ? ['delete'] : [], ...m.part ? ['part'] : []], theirs = () => ({ ...models, list: models.list.map(m => ({ ...m, can: can(m) })) }), none = () => !!models && !models.list.some(m => m.used);
-async function wishing(w) {
-  wished.push(w); const at = id => models.list.find(m => m.id == id), restart = async f => { await sleep(100); down = true; await looked(2); f(); down = false; }; if (w.stop) { const m = at(models.job.id); m.part = models.job.done * m.size; delete models.job; return; }
+async function wishing(w) {  // a new start can be over before anybody looks: with MODELS=both
+  wished.push(w); const at = id => models.list.find(m => m.id == id), restart = async f => { await sleep(100); if (M == 'both') return f(); down = true; await looked(2); f(); down = false; }; if (w.stop) { const m = at(models.job.id); m.part = models.job.done * m.size; delete models.job; return; }
   const m = at(w.delete || w.load || w.use), lost = () => { m.there = 0; m.whole = m.used = false; if (!m.ours) models.list = models.list.filter(x => x != m); }; if (w.part) return m.part = 0;
   if (w.use) return restart(() => { for (const x of models.list) x.used = x == m; }); if (w.delete) return m.used ? restart(() => { lost(); const o = models.list.find(x => x.whole && x.id != 'eyes'); if (o) o.used = true; }) : lost();
   const mine = models.job = { id: m.id, step: 'loading', done: .43, left: 12000 }; await looked(4); if (models.job != mine) return; mine.step = 'checking'; await looked(2); const first = none(); const there = () => { delete models.job; m.there = m.size; m.whole = true; m.part = 0; if (first) m.used = true; }; first ? await restart(there) : there();
@@ -139,7 +139,7 @@ http.createServer(async (q, r) => {
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, also under an answer that goes on afterwards, loses the reply to the next questions, is slow
   if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } breaks = m.breaks || 0; cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats), sent }); }
-  if (u == '/api/status') looks++;
+  if (u == '/api/status' && (!down || Date.now() > last + 300)) { looks++; last = Date.now(); }
   if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
   const who = q.headers['x-secret'] || ''; if (!/^[0-9a-f]{64}$/.test(who)) return no(401, 'no secret with ' + u); if (!came.includes(who)) came.push(who);
   if (u == '/test/came') return j({ came, codes: [...codes] });
