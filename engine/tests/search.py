@@ -37,6 +37,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             time.sleep(0.2)
             with count: busy -= 1
             result = {'structuredContent': {'results': pages_of(a['objective'])}}
+            if mood in ('cast but one', 'cast, one word missing'): page = result['structuredContent']['results'][0]; page['excerpts'] = [page['excerpts'][0].replace('義勇、', '').replace(f'## 義勇\n義勇の性格と口調は{CAST["義勇"]}である。', '')]  # no page for the others tells of him
             if mood == 'cast, one word missing' and '義勇' in a['objective'] and '性格' in a['objective']: result = {'structuredContent': {'results': [{'url': 'https://giyu.example/', 'title': '義勇', 'excerpts': ['義勇の性格は無口である。人と話すのは得意ではない。']}]}}
             if mood == 'cast, one word missing' and '義勇' in a['objective']: result['structuredContent']['results'].insert(0, {'url': 'https://zenitsu.example/', 'title': '善逸（鬼滅の刃）のプロフィール', 'excerpts': ['口調は泣き虫である。義勇と同じ隊にいる。']})
             if mood == 'cast but one' and '善逸' in a['objective']: result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
@@ -44,6 +45,8 @@ class Service(http.server.BaseHTTPRequestHandler):
         if mood == 'named after one':  # the work bears the name of one of its persons, and whoever is searched for, all pages come
             page = lambda n, title, *text: {'url': f'https://{n}.example/', 'title': title, 'excerpts': ['\n\n'.join(text)]}
             result = {'structuredContent': {'results': [page('a', 'アルマ - 旅するアルマ 公式サイト', 'アルマは千年を生きる魔法使いである。性格はのんき。'), page('b', 'ベルタ（旅するアルマ）のプロフィール', '性格は几帳面で、いつも敬語で話す。', '「アルマ様、起きてください」が口癖。'), page('c', 'ツェザル（旅するアルマ）のプロフィール', '性格は乱暴で、語尾にゾを付ける。'), page('d', '【旅するアルマ】アルマとベルタの出会い', 'アルマは雨の日に森でベルタと出会った。')]}}
+        if mood == 'one page for all':
+            result = {'structuredContent': {'results': [{'url': 'https://all.example/', 'title': '星の船 登場人物', 'excerpts': ['アキラの性格は冷静。\n年は19歳。\nアキラコの性格は気まぐれ。\n年は44歳。', '年は71歳で、性格は豪快。']}]}}
         if mood == 'empty': result = {'structuredContent': {'results': []}}
         if mood == 'text': result = {'content': [{'type': 'text', 'text': json.dumps({'results': found})}]}
         if mood == 'refuses': result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
@@ -152,6 +155,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         a = ask(s, 'アルマ、ベルタの性格を調べて', how='named after one'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']; part = lambda x: r.split(f'===== {x} =====')[1].split('=====')[0]
         check('のんき' in part('アルマ') and '几帳面' not in part('アルマ') and '几帳面' in part('ベルタ') and 'のんき' not in part('ベルタ'), 'a page stands under the one it is about, though the work is named after another', r)
         check('語尾にゾ' not in r, 'one about somebody else of the work under nobody', r); check('雨の日' in part('アルマ'), 'and one about both stays', r)
+    with Server(program, make(program, d, 'lines', 'qwen4exp', writes('星の船 アキラとアキラコの性格', ['星の船 アキラ 性格', '星の船 アキラコ 性格'])), os.path.join(d, 'lines'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        n = len(asked); a = ask(s, '「星の船」のアキラとアキラコの性格の違いを調べて', how='one page for all'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']
+        check(len(asked) - n == 2, 'a name that holds another is looked up, too', r); check('冷静。\n年は19歳' in part('アキラ') and '44歳' not in part('アキラ') and '気まぐれ。\n年は44歳' in part('アキラコ') and '19歳' not in part('アキラコ'), 'of a page about several each has his own lines', r)
+        check('71歳' in part('誰のことか不明') and r.count('71歳') == 1, 'and what is not clearly about one of them is shown as that', r)
     more = {**few, '<tool_call>': few['<tool_call>'].replace('炭治郎 口調\n善逸 性格\n鬼滅の刃 義勇 年齢', '鬼滅の刃 善逸 33番目の説明')}
     with Server(program, make(program, d, 'more', 'qwen4exp', json.dumps(more)), os.path.join(d, 'more'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]

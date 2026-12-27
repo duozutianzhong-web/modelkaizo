@@ -1,5 +1,8 @@
 #include "request.h"
 
+#include <set>
+#include <sstream>
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -37,7 +40,7 @@ bool trait(const U& s) {
 }
 // The same by how it ends, for what no list can hold: 最高速度, 営業開始年. Too weak alone, as names end so, too.
 bool fact(const U& s) {
-    return trait(s) || (s.size() > 1 && ends(s, {U"速度", U"速さ", U"強さ", U"年数", U"両数", U"台数", U"本数", U"個数", U"駅数", U"者数", U"員数", U"画素数", U"定員", U"人員", U"総数", U"回数", U"開始年", U"開始日", U"頂年", U"立年", U"造年", U"成年", U"業年", U"売年", U"場年", U"業日", U"売日", U"立日", U"製造", U"会社", U"メーカー", U"出力", U"馬力", U"燃費", U"電圧", U"寸法", U"車両長", U"全長", U"全高", U"全幅", U"車幅", U"体長", U"体高", U"寿命", U"生息地", U"原産地", U"産地", U"所在地", U"所在国", U"本社", U"首都", U"公用語", U"言語", U"通貨", U"宗教", U"標高", U"水深", U"流域", U"密度", U"融点", U"沸点", U"分子量", U"濃度", U"温度", U"湿度", U"売上高", U"売上", U"利益", U"資本金", U"株価", U"時価総額", U"社長", U"代表者", U"創業者", U"設計者", U"開発者", U"発明者", U"入場料", U"使用料", U"年収", U"給料", U"区間", U"停車駅", U"所要時間", U"保証", U"色", U"素材", U"材質", U"対応OS", U"解像度", U"タイプ", U"属性", U"種族値", U"進化先", U"番号", U"型番", U"居城", U"家紋", U"官位", U"正室", U"側室", U"子孫", U"必殺技", U"決め台詞", U"教訓", U"段位", U"師匠", U"弟子", U"担当", U"声域", U"仕事", U"作品", U"受賞歴", U"戦い", U"生没年", U"人口密度", U"長所", U"短所", U"利点", U"欠点"}));
+    return trait(s) || (s.size() > 1 && ends(s, {U"速度", U"楽器", U"担当", U"役割", U"役職", U"パート", U"ポジション", U"速さ", U"強さ", U"年数", U"両数", U"台数", U"本数", U"個数", U"駅数", U"者数", U"員数", U"画素数", U"定員", U"人員", U"総数", U"回数", U"開始年", U"開始日", U"頂年", U"立年", U"造年", U"成年", U"業年", U"売年", U"場年", U"業日", U"売日", U"立日", U"製造", U"会社", U"メーカー", U"出力", U"馬力", U"燃費", U"電圧", U"寸法", U"車両長", U"全長", U"全高", U"全幅", U"車幅", U"体長", U"体高", U"寿命", U"生息地", U"原産地", U"産地", U"所在地", U"所在国", U"本社", U"首都", U"公用語", U"言語", U"通貨", U"宗教", U"標高", U"水深", U"流域", U"密度", U"融点", U"沸点", U"分子量", U"濃度", U"温度", U"湿度", U"売上高", U"売上", U"利益", U"資本金", U"株価", U"時価総額", U"社長", U"代表者", U"創業者", U"設計者", U"開発者", U"発明者", U"入場料", U"使用料", U"年収", U"給料", U"区間", U"停車駅", U"所要時間", U"保証", U"色", U"素材", U"材質", U"対応OS", U"解像度", U"タイプ", U"属性", U"種族値", U"進化先", U"番号", U"型番", U"居城", U"家紋", U"官位", U"正室", U"側室", U"子孫", U"必殺技", U"決め台詞", U"教訓", U"段位", U"師匠", U"弟子", U"担当", U"声域", U"仕事", U"作品", U"受賞歴", U"戦い", U"生没年", U"人口密度", U"長所", U"短所", U"利点", U"欠点"}));
 }
 bool filler(const U& s) { return is(s, {U"歌手", U"俳優", U"女優", U"声優", U"作家", U"画家", U"漫画家", U"小説家", U"作曲家", U"音楽家", U"政治家", U"武将", U"選手", U"棋士", U"力士", U"芸人", U"学者", U"科学者", U"詩人", U"監督", U"主演", U"姉妹", U"兄弟", U"双子", U"今日", U"明日", U"昨日", U"今週", U"来週", U"今月", U"来月", U"今年", U"去年", U"来年", U"最近", U"現在", U"最新", U"今回", U"次回", U"前回", U"友達", U"家族", U"彼女", U"彼氏", U"子供", U"友人", U"自分", U"みんな", U"それ", U"これ", U"あれ", U"まず", U"そして", U"また", U"ただ", U"あと", U"さらに", U"例えば", U"たとえば", U"特に", U"実際", U"本当", U"最後", U"最初", U"以下", U"以上", U"全員", U"全部", U"はい", U"いや", U"でも", U"だから", U"なお", U"つまり", U"もし", U"ちなみに", U"できれば", U"その", U"あの", U"この", U"すみません", U"お願い", U"And", U"But", U"Please", U"Then", U"Also", U"However", U"Hello", U"Hi", U"Write", U"Tell", U"Compare", U"Find", U"Look", U"Search", U"What", U"Who", U"How", U"When", U"Where", U"Yes", U"No"}); }
 bool upper(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 0xC0 && c <= 0xDE); }
@@ -289,6 +292,141 @@ std::string address(const std::string& question) {
         while (std::strchr(".,;:!?'", s.back()) || (s.back() == ')' && s.find('(') == s.npos)) s.pop_back();
         const std::string host = s.substr(std::min(h, s.size()), s.find_first_of("/?#", h) - h); if (host.find('.') == host.npos || host.find('@') != host.npos || std::all_of(host.begin(), host.end(), [](char c) { return c == '.' || c == ':' || (c >= '0' && c <= '9'); })) return "";
         r = s;
+    }
+    return r;
+}
+
+// Where a text names one of several: the longest name counts, a part of a name only if it is nobody else's, and the title of a work not at all.
+namespace {
+struct Naming { size_t at, end, who; };
+struct Namer {
+    struct Form { U s; size_t who; bool first = false, last = false; };  // first, last: only this part of the name
+    std::vector<Form> forms; std::vector<U> works, whole;
+    // Blanks count only between two words of katakana or of letters: 服部 平次, but カメラ ルミナ.
+    static U low(const std::string& s) {
+        U r; bool gap = false; for (char32_t c : small(wide(s))) {
+            if (c == U'・' || c == U'＝') continue;
+            if (kind(c) == BLANK) { gap = true; continue; }
+            if (gap && !r.empty() && (kind(r.back()) == LATIN || kind(c) == LATIN || (kind(r.back()) == KATA && kind(c) == KATA))) r += U' ';
+            gap = false; r += c;
+        }
+        return r;
+    }
+    void add(const U& s, size_t who, bool first, bool last) { if ((first || last) && std::any_of(whole.begin(), whole.end(), [&](const U& w) { return w != whole[who] && w.find(s) != w.npos; })) return; forms.push_back({s, who, first, last}); }
+    void parts(const U& n, size_t who) {
+        std::vector<U> w = split(n); if (w.size() > 1) { for (size_t i = 0; i < w.size(); i++) if (w[i].size() > 3) add(w[i], who, !i, i > 0); return; }
+        if (std::any_of(n.begin(), n.end(), [](char32_t c) { return !japanese(c); })) return;
+        size_t k = 0; while (k < n.size() && kind(n[k]) == KANJI) k++;
+        if (k == n.size()) { if (k > 3) { add(n.substr(0, k == 4 ? 2 : k - 3), who, true, false); add(n.substr(k == 4 ? 2 : k - 3), who, false, true); if (k > 4) add(n.substr(0, k - 2), who, true, false), add(n.substr(k - 2), who, false, true); } }
+        else if (k > 1 && n.size() - k > 1 && std::all_of(n.begin() + (long)k, n.end(), [&](char32_t c) { return kind(c) == kind(n[k]); })) { add(n.substr(0, k), who, true, false); if (kind(n[k]) == KATA || n.size() - k > 2) add(n.substr(k), who, false, true); }
+    }
+    Namer(const std::vector<std::string>& names, const std::vector<std::string>& w) {
+        for (auto& n : names) whole.push_back(low(n));
+        for (size_t i = 0; i < whole.size(); i++) if (whole[i].size() > 1) forms.push_back({whole[i], i}), parts(whole[i], i);
+        for (auto& x : w) if (const U t = low(x); std::any_of(whole.begin(), whole.end(), [&](const U& n) { return t.size() > n.size() && t.find(n) != t.npos; }) && std::find(whole.begin(), whole.end(), t) == whole.end()) works.push_back(t);
+    }
+    // Positions are those of `t`, made by low().
+    U without_works(U t) const { for (auto& w : works) for (size_t a; (a = t.find(w)) != t.npos;) t.replace(a, w.size(), U(w.size(), U'\x1')); return t; }
+    std::vector<Naming> in(U t) const {
+        t = without_works(std::move(t));
+        std::vector<Naming> r; for (size_t i = 0; i < t.size(); i++) {
+            const Form* best = nullptr; const Kind before = i ? kind(t[i - 1]) : OTHER;
+            for (auto& f : forms) if ((!best || f.s.size() > best->s.size()) && t.compare(i, f.s.size(), f.s) == 0) {
+                const size_t e = i + f.s.size(); const Kind a = kind(f.s[0]), z = kind(f.s.back()), after = e < t.size() ? kind(t[e]) : OTHER;
+                if (((a == KATA || a == LATIN) && before == a) || ((z == KATA || z == LATIN) && after == z)) continue;
+                if (f.last && (before == KANJI || (before == KATA && a != KANJI))) continue;  // somebody else of this name
+                if (f.first && (after == KANJI || after == KATA || (z == LATIN && after == BLANK && e + 1 < t.size() && kind(t[e + 1]) == LATIN && !at(t, e + 1, {U"is ", U"was ", U"has ", U"had ", U"and "})))) continue;
+                best = &f;
+            }
+            if (best) { r.push_back({i, i + best->s.size(), best->who}); i += best->s.size() - 1; }
+        }
+        return r;
+    }
+};
+}  // namespace
+
+bool names_one(const std::string& text, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t which) { for (auto& x : Namer(names, works).in(Namer::low(text))) if (x.who == which) return true; return false; }
+Owned owned(const std::string& title, const std::vector<std::string>& excerpts, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t found_for) {
+    constexpr size_t NONE = size_t(-1); Owned r; r.of.resize(names.size()); Namer who(names, works); const U head = Namer::low(title);
+    const auto several = [](const std::vector<Naming>& l) { std::vector<size_t> r; for (auto& x : l) if (std::find(r.begin(), r.end(), x.who) == r.end()) r.push_back(x.who); return r; };
+    const std::vector<size_t> titled = several(who.in(head)); size_t mine = titled.size() == 1 ? titled[0] : NONE;
+    // 徳川家康とは？ 信長の同盟者: his, if nothing says otherwise. A、B and A と B are about both.
+    std::vector<size_t> base; if (const auto l = who.in(head); titled.size() > 1 && (at(head, l[0].end, {U"とは"}) || !at(head, l[0].end, {U"と", U"、", U"や", U",", U" and", U"&", U"＆", U"×", U"/"})) && !has(head, {U"登場人物", U"一覧", U"キャラクターまとめ", U"characters"})) base = {titled[0]};
+    // "B (the work)": the page of somebody else.
+    if (const size_t b = head.find_first_of(U"（("), e = b == head.npos ? b : head.find_first_of(U"）)", b); titled.empty() && e != head.npos && b > 1 && b < 20 && !has(head.substr(0, b), {U"キャラ", U"登場人物", U"一覧", U"ランキング", U"character", U"list of"}))
+        if (const U w = head.substr(b + 1, e - b - 1); std::any_of(works.begin(), works.end(), [&](const std::string& x) { return Namer::low(x) == w; })) { r.other = true; return r; }
+    if (mine == NONE && base.empty() && std::none_of(excerpts.begin(), excerpts.end(), [&](const std::string& e) { return !who.in(Namer::low(e)).empty(); })) {  // named in another way, or not at all
+        std::string all = title; for (auto& e : excerpts) all += "\n" + e;
+        const U text = who.without_works(Namer::low(all)); if (const U n = Namer::low(names[found_for]); !n.empty() && kind(n[0]) != LATIN && (text.find(n) != U::npos || speaks_of(narrow(text), names[found_for]))) mine = found_for;
+    }
+    // What is said of somebody: フリーレンは, フリーレンの性格, but フリーレンの弟子 and フリーレンを are said of another.
+    enum Role { TOPIC, OBJECT, EITHER }; const auto role = [](const U& u, size_t end) {
+        const U a = u.substr(end); if (a.empty() || at(a, 0, {U"は", U"が", U"も", U"：", U":", U"（", U"(", U"】", U"|", U" is ", U" was ", U" has ", U" had ", U"'s ", U","})) return TOPIC;
+        if (at(a, 0, {U"の"})) { const size_t e = std::min(a.find_first_of(U"はがをにでともへや、。：:（(|？?！! ", 1), a.size()); return ends(a.substr(1, e - 1), {U"弟子", U"師匠", U"師", U"先生", U"生徒", U"兄", U"弟", U"姉", U"妹", U"父", U"母", U"親", U"娘", U"息子", U"子", U"妻", U"夫", U"恋人", U"友", U"友人", U"親友", U"仲間", U"同僚", U"部下", U"上司", U"主君", U"家臣", U"敵", U"宿敵", U"ライバル", U"相棒", U"幼馴染", U"幼なじみ", U"継子", U"隣", U"下", U"もと", U"元", U"前", U"ため", U"死", U"死後", U"影響", U"面倒", U"世話", U"こと", U"方", U"側", U"護衛", U"後継者"}) ? OBJECT : TOPIC; }
+        return at(a, 0, {U"を", U"に", U"へ", U"と", U"から", U"より", U"や", U"、"}) ? OBJECT : EITHER;
+    };
+    // 口調は丁寧で、師匠のアオイは甘やかす: something else is spoken of before.
+    const auto other_topic = [](const U& u, const std::vector<Naming>& m, size_t at) {
+        for (size_t k = at; k-- > 1 && u[k] != U'。';) if (u[k] == U'は' && std::none_of(m.begin(), m.end(), [&](const Naming& x) { return x.end == k; })) return true;
+        return false;
+    };
+    // Somebody nobody asked for: 船長の大門ゴウは, Edda Fenn, their teacher.
+    const auto stranger = [&](const U& l, const std::string& line) {
+        size_t k = 0; if (kind(l[0]) == LATIN) { const auto w = split(wide(line)); return w.size() > 2 && capital(w[0]) && capital(w[1]) && w[0].size() > 2 && !who.in(l).size() && (w[1].back() == ',' || is(small(w[2]), {U"is", U"was", U"has"})); }
+        const size_t e = l.find_first_of(U"は:："); if (e == l.npos || e < 3 || e > 14) return false;
+        U n = l.substr(0, e); if (const size_t o = n.rfind(U'の'); o != n.npos) n = n.substr(o + 1); while (k < n.size() && kind(n[k]) == KANJI) k++;
+        return k > 0 && k < 4 && n.size() - k > 1 && n.size() < 9 && !fact(n) && std::all_of(n.begin() + (long)k, n.end(), [](char32_t c) { return kind(c) == KATA; });
+    };
+    // 兄は, Her father, where another one asked for is of the same family: he may be meant.
+    const bool family = mine != NONE && std::any_of(who.whole.begin(), who.whole.end(), [&](const U& n) { const U& m = who.whole[mine]; if (n == m || n.size() < 3 || m.size() < 3) return false; if (kind(m[0]) != LATIN) return kind(m[1]) == KANJI && n.substr(0, 2) == m.substr(0, 2); const auto a = split(n), b = split(m); return a.size() > 1 && b.size() > 1 && a.back() == b.back(); });
+    const auto kin = [](U l) { for (const U p : {U"his ", U"her ", U"their "}) if (l.starts_with(p)) { l.erase(0, p.size()); return at(l, 0, {U"brother", U"sister", U"father", U"mother", U"son ", U"daughter", U"wife", U"husband"}); } for (const U k : {U"兄", U"弟", U"姉", U"妹", U"父", U"母", U"息子", U"娘", U"妻", U"夫"}) if (l.starts_with(k)) return at(l, k.size(), {U"は", U"が", U"も", U"の"}); return false; };
+    // A page with an entry for each: the headings beside theirs are of others, whose part is not wanted.
+    std::set<size_t> entries; for (auto& e : excerpts) { std::stringstream in(e); for (std::string l; std::getline(in, l);) if (const size_t k = l.find_first_not_of('#'); k && k != l.npos && !who.in(Namer::low(l)).empty()) entries.insert(k); }
+    for (const std::string& e : excerpts) {
+        std::vector<std::string> to(names.size()); std::string none; std::vector<size_t> now, last; if (mine != NONE) base = {mine};
+        now = last = base; size_t level = 99; bool foreign = false;  // foreign: beneath the heading of somebody else
+        const auto give = [&](const std::string& l, const std::vector<size_t>& l_of) { for (size_t k : l_of) to[k] += l + "\n"; if (l_of.empty() && !foreign) none += l + "\n"; last = l_of; };
+        std::vector<std::string> lines; { std::stringstream in(e); for (std::string l; std::getline(in, l);) lines.push_back(l); }
+        for (size_t i = 0; i < lines.size(); i++) {
+            const std::string& l = lines[i]; const U u = Namer::low(l); if (u.empty()) { give(l, last); continue; }
+            if (u == U"..." || u == U"…") { give(l, last); now = base; level = 99; foreign = false; continue; }
+            std::vector<Naming> m = who.in(u); size_t lead = 0; while (lead < u.size() && kind(u[lead]) == OTHER && !one_of(u[lead], U"「『\"“")) lead++;
+            if (const size_t marks = l.find_first_not_of('#'); marks && marks != l.npos) {
+                const auto s = several(m); if (!s.empty()) { now = s; level = marks; foreign = false; }
+                else if (mine == NONE && entries.count(marks) && marks <= level) { now.clear(); foreign = true; level = marks; }
+                else if (marks < level && level != 99) { now = base; level = 99; foreign = false; }
+                give(l, now); continue;
+            }
+            if (l[0] == '|') {  // a table: the rows of each, or all of it if they stand side by side
+                size_t z = i; while (z < lines.size() && !lines[z].empty() && lines[z][0] == '|') z++;
+                const auto top = several(m); const bool ruled = z > i + 1 && lines[i + 1].find_first_not_of("|-: ") == std::string::npos;
+                if (top.size() > 1) { for (; i < z; i++) give(lines[i], top); i--; continue; }
+                std::vector<bool> begun(names.size() + 1); const size_t body = ruled ? i + 2 : i;
+                for (size_t k = body; k < z; k++) { auto s = several(who.in(Namer::low(lines[k]))); if (s.empty()) s = now; if (ruled) { for (size_t w : s.empty() ? std::vector<size_t>{names.size()} : s) if (!begun[w]) { begun[w] = true; if (w < names.size()) to[w] += lines[i] + "\n" + lines[i + 1] + "\n"; else if (!foreign) none += lines[i] + "\n" + lines[i + 1] + "\n"; } } give(lines[k], s); }
+                i = z - 1; continue;
+            }
+            // What somebody says names whom he speaks to.
+            if (const auto said = [&] { std::vector<Naming> r; for (auto& x : m) { int open = 0; for (size_t k = 0; k < x.at; k++) open += one_of(u[k], U"「『“") - one_of(u[k], U"」』”"); if (open <= 0) r.push_back(x); } return r; }(); !said.empty() || !now.empty()) m = said;
+            const auto s = several(m); std::vector<size_t> to_whom = now; const bool label = u.size() < 24 && lead && (u.back() == U'】' || u.ends_with(U"**"));
+            size_t subject = NONE; bool sure = false;
+            if (!m.empty()) if (const U front = u.substr(lead, m[0].at > lead ? m[0].at - lead : 0), after = u.substr(m[0].end); front.size() < (front.empty() || kind(front[0]) != LATIN ? 13 : 26) && !has(front, {U"。", U"、", U"「", U". ", U", ", U"と", U"は", U"が"}))
+                { sure = role(u, m[0].end) == TOPIC; if (sure || label) subject = m[0].who; }
+            if (subject != NONE && s.size() > 1 && at(u, m[0].end, {U"("}) == false && at(u, m[0].end, {U",", U" and "})) subject = NONE;  // A, B and C
+            if (label && s.empty() && mine == NONE && !now.empty() && !fact(bare(u.substr(lead, u.size() - lead - 1)))) { now.clear(); foreign = true; give(l, now); continue; }
+            if (mine != NONE) { if (subject != NONE && subject != mine) to_whom = {subject}; else if (family && m.empty() && kin(u.substr(lead))) to_whom.clear(); else to_whom = {mine}; }
+            else if (subject != NONE) { now = to_whom = {subject}; foreign = false; }
+            else if (!s.empty()) { if (now.empty()) { std::vector<Naming> l; for (auto& x : m) if ((role(u, x.end) != OBJECT || s.size() > 1) && !other_topic(u, m, x.at)) l.push_back(x); to_whom = several(l); if (to_whom.size() == 1 && m[0].at < 13) now = to_whom; } if (!to_whom.empty()) foreign = false; }
+            else if (stranger(u.substr(lead), l)) { now.clear(); to_whom.clear(); }
+            // 柚木カリンは…ユズっちと呼ばれる: from here on カリン is she.
+            if (s.size() == 1 && has(u, {U"と呼ばれ", U"と呼ぶ", U"あだ名", U"愛称", U"通称", U"本名", U" called ", U"known as", U"nickname"}) && m[0].at > lead) {
+                const size_t z = kind(u[lead]) == LATIN ? u.find(U',') : u.find(U'は'); if (z != u.npos && z > lead + 1 && z < m[0].at && z - lead < 24) { const U n = u.substr(lead, z - lead); const auto w = split(n); if (name(n) || w.size() > 1) { who.forms.push_back({n, s[0]}); who.parts(n, s[0]); } }
+                if (mine == NONE) now = to_whom = {s[0]};
+            }
+            give(l, to_whom);
+        }
+        const auto any = [](const std::string& t) { std::stringstream in(t); for (std::string l; std::getline(in, l);) if (!l.empty() && l[0] != '#' && l != "..." && l.find_first_not_of("|-: \t") != l.npos) return true; return false; };
+        for (size_t k = 0; k < names.size(); k++) if (any(to[k])) r.of[k].push_back(to[k]);
+        if (any(none)) r.nobody.push_back(none);
     }
     return r;
 }
