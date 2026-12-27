@@ -40,7 +40,7 @@ std::string talk_request(const std::string& day, const std::vector<std::string>&
         "未決: まだ決まっていないこと。一行に一つ\n"
         "予定: YYYY-MM-DD | 本人の予定、期限、やること。日が分からなければ - | 内容\n"
         "本人: 名前 | 項目 | 内容\n"
-        "「本人」の行には、本人とその家族、ペット、健康、仕事、計画、好みについて本人が話した事実を、質問のついでに話したことも、あとで役に立つものだけ書く。名前は、本人のことなら「本人」、ほかは家族やペットや計画の名前。項目は短い言葉。物語や例の中のこと、本人と関係のない人物のことは書かない。";
+        "「本人」の行には、本人とその家族、ペット、健康、仕事、計画、好みについて本人が話した事実を、質問のついでに話したことも、あとで役に立つものだけ書く。名前は、本人のことなら「本人」、ほかは家族やペットや計画の名前。項目は短い言葉。物語や例の中のこと、本人と関係のない人物のこと、調べものなどを一度頼んだことは書かない。";
     std::string l; for (auto& x : known) l += "\n- " + x; if (!l.empty()) s += "\nすでにノートにある名前と項目(書かなくてよい。内容が変わったときだけ、同じ名前と項目で新しい内容を書く):" + l;
     return s;
 }
@@ -93,13 +93,31 @@ void Talk::add(const Talk& before) {
     join(points, before.points); join(decided, before.decided);  // what was open may be decided by now
     const auto rows = [](auto& to, const auto& from) { for (auto& x : from) if (std::none_of(to.begin(), to.end(), [&](auto& y) { return y.note == x.note && (x.heading.empty() ? letters(y.text) == letters(x.text) : y.heading == x.heading); })) to.push_back(x); }; rows(days, before.days); rows(facts, before.facts);
 }
+// What the person says besides asking for something: "…を調べて表にして。" tells nothing about who asks, "猫が腎臓病なんだけど、何がいい？" and "今後は短く答えて" do.
+static std::string of_himself(const std::string& said) {
+    static const char* const about[] = {"私", "わたし", "僕", "ぼく", "俺", "うち", "自分", "我が家", "わが家", "家族", "妻", "夫", "息子", "娘", "母", "父", "兄", "弟", "姉", "妹", "祖", "友", "彼", "同僚", "上司", "飼", "猫", "犬", "ペット", "好き", "好み", "嫌い", "苦手", "趣味", "住", "働", "勤", "仕事", "会社", "学校", "病", "薬", "アレルギー", "予定", "計画", "だけど", "んだが", "けど、", "ので", "から、", "たい", "欲し", "ほしい", "今後", "これから", "いつも", "毎回", "毎日", "毎週", "以降", "覚え", "忘れ", "メモ", "ノート", "記録"},
+        * const asks[] = {"て", "で", "ください", "下さい", "くれ", "ほしいです", "お願い", "お願いします", "頼む", "は", "とは", "か", "かな", "何", "一覧", "まとめ"};
+    static const std::regex english("\\b(?:i|i'm|i've|my|me|we|our|us|always|remember|from now)\\b", std::regex::icase), wish("^(?:please |can you |could you |what|who|when|where|why|how|which|is |are |do |does |look |search |find |make |write |show |tell |list |explain |give |compare |summari)", std::regex::icase);
+    std::string r, s; const auto end = [&](bool question) {
+        std::string x = trim(s); s.clear(); if (x.empty()) return; while (x.ends_with("！") || x.ends_with("!")) x = trim(x.substr(0, x.size() - (x.ends_with("!") ? 1 : 3)));
+        const bool latin = std::none_of(x.begin(), x.end(), [](char c) { return (unsigned char)c >= 0xE3; });
+        const bool told = latin ? std::regex_search(x, english) && !std::regex_search(x, std::regex("^(?:please |can you |could you )?(?:tell|show|give) me\\b(?!.*\\b(?:my|i)\\b)", std::regex::icase)) : std::any_of(std::begin(about), std::end(about), [&](const char* w) { return x.find(w) != x.npos; });
+        if (told || !(question || (latin ? std::regex_search(x, wish) : std::any_of(std::begin(asks), std::end(asks), [&](const char* w) { return x.ends_with(w); })))) r += x + "\n";
+    };
+    for (size_t i = 0; i < said.size();) { const auto at = [&](const char* w) { return said.compare(i, std::strlen(w), w) == 0; }; if (at("？") || at("?")) { i += at("?") ? 1 : 3; end(true); } else if (at("。") || at("\n")) { i += at("\n") ? 1 : 3; end(false); } else s += said[i++]; }
+    end(false); return r;
+}
 void check(Talk& t, const std::string& conversation, const std::string& said, const std::string& today) {
     const auto bad = [&](const Proposal& k, const std::string& seen) { return !may_be_kept(k, conversation, today) || !VaultTools::made_up(k.text, seen).empty(); };
     // Half of a fact at least has to be the person's own words, two signs at a time.
     // Where a secret was told, that holds for every line, and what was said along with the secret does not count: the answers describe it.
     const bool secret = has_secret(said); std::string open; { std::stringstream in(said); for (std::string l; std::getline(in, l);) if (!has_secret(l)) open += l + "\n"; }
+    const auto part = [](const std::string& s, const std::string& own) { const std::string x = letters(s); int all = 0, there = 0; const auto len = [&](size_t i) { const unsigned char c = x[i]; return size_t(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4); }; for (size_t i = 0; i < x.size();) { const size_t n = len(i); if (i + n >= x.size()) break; all++; there += own.find(x.substr(i, n + len(i + n))) != own.npos; i += n; } return !all || 2 * there >= all; };
     const std::string own = letters(open); const bool other = std::none_of(own.begin(), own.end(), [](char c) { return (unsigned char)c >= 0xE3; });
-    const auto told = [&](const std::string& s) { const std::string x = letters(s); int all = 0, there = 0; const auto len = [&](size_t i) { const unsigned char c = x[i]; return size_t(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4); }; for (size_t i = 0; i < x.size();) { const size_t n = len(i); if (i + n >= x.size()) break; all++; there += own.find(x.substr(i, n + len(i + n))) != own.npos; i += n; } return other ? !secret : !all || 2 * there >= all; };
+    const auto told = [&](const std::string& s) { return other ? !secret : part(s, own); };
+    // One request is no preference; the same one again and again is.
+    const std::string himself = of_himself(open), of_him = letters(himself); std::vector<std::string> lines; { std::stringstream in(open); for (std::string l; std::getline(in, l);) if (!letters(l).empty()) lines.push_back(letters(l)); }
+    const auto of_person = [&](const std::string& s) { return other ? !of_him.empty() : part(s, of_him) || std::count_if(lines.begin(), lines.end(), [&](auto& l) { return part(s, l); }) > 2; };
     // "5万円〜" is no "5万円〜5万円": an open end that was said stays open.
     const auto open_end = [&](std::string& s) {
         static const std::regex range("([0-9][0-9,.]*[^0-9\\s、。,.〜~]{0,12})(〜|～|~)([0-9][0-9,.]*)"); std::string r, rest = s;
@@ -111,7 +129,7 @@ void check(Talk& t, const std::string& conversation, const std::string& said, co
     for (auto* l : {&t.days, &t.facts}) for (auto& k : *l) open_end(k.text);
     if (bad({"", "", t.topic, ""}, conversation) || (secret && !told(t.topic))) t.topic.clear();
     for (auto* l : {&t.points, &t.decided, &t.open}) std::erase_if(*l, [&](auto& x) { return bad({"", "", x, ""}, conversation) || (secret && !told(x)); });
-    std::erase_if(t.days, [&](auto& k) { return bad(k, conversation) || (secret && !told(k.text)); }); std::erase_if(t.facts, [&](auto& k) { return bad(k, said) || !told(k.text); });
+    std::erase_if(t.days, [&](auto& k) { return bad(k, conversation) || (secret && !told(k.text)); }); std::erase_if(t.facts, [&](auto& k) { return bad(k, said) || !told(k.text) || !of_person(k.text); });
 }
 std::string dated(const std::string& text, int today, const std::string& older, std::string* on) {
     using namespace std::chrono; using Date = year_month_day; const Date now{sys_days(days(today))}; const int week = today - (int)weekday(sys_days(days(today))).iso_encoding() + 1;
