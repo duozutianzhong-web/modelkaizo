@@ -30,10 +30,24 @@ std::string SourceNumbers::take(bool all) {
             pass(n); continue;
         }
         if (code_) { if (s[i] == '\n' && code_ < 3) code_ = 0; pass(1); continue; }
+        if (s[i] == '<') {  // <cited>0</cited>, </parameter>: how a model marks sources and calls for itself. What stands between two of them that only name a source goes, too
+            static const char* const names[] = {"cited", "cite", "note_id", "source_id", "note", "parameter", "function", "tool_call", "tool_response"};
+            const size_t a = i + 1 + (s.compare(i + 1, 1, "/") == 0); size_t e = a; while (e < s.size() && word(s[e])) e++; const std::string name = s.substr(a, e - a);
+            if (e == s.size() && !all && std::any_of(std::begin(names), std::end(names), [&](const std::string& x) { return x.starts_with(name); })) break;
+            const auto of = std::find(std::begin(names), std::end(names), name); size_t z = of == std::end(names) || (e < s.size() && s[e] != '>' && s[e] != '=') ? s.npos : s.find_first_of(">\n", e);
+            if (of != std::end(names) && z == s.npos && e < s.size() && s[e] == '=' && s.size() - e < 80 && !all) break;
+            if (z == s.npos || s[z] != '>') { pass(1); continue; }
+            z++; if (s[i + 1] != '/' && of - names < 4) {
+                const std::string end = "</" + name + ">"; const size_t q = s.find(end, z), stop = std::min(s.find('\n', z), z + 80);
+                if (q == s.npos && stop >= s.size() && !all) break;
+                if (q != s.npos && q <= stop) z = q + end.size();
+            }
+            i = z; out_ = true; continue;
+        }
         if (s[i] != ' ' && s[i] != '[') { pass(1); continue; }
         size_t at = i; while (at < s.size() && s[at] == ' ') at++;
         if (at == s.size()) { if (!all) break; pass(at - i); continue; }
-        if (out_ && line_.empty()) i = at;  // no space where a line begins
+        if (out_ && (line_.empty() || line_.back() == ' ')) i = at;  // no space where a line begins, and no second one
         if (s[at] != '[') { if (at > i) pass(at - i); continue; }
         program_ = (at == i && in_program()) || (!line_.empty() && line_.back() == '=');  // or x = [1]
         // [ digits, digits ]

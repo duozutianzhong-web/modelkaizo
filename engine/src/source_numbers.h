@@ -6,8 +6,8 @@
 
 namespace mk {
 
-// Takes [1] or [2, 3] out of a text where no search has given these numbers. Programs keep theirs. The text comes in pieces of whole
-// characters; only what may still become such a number is held back.
+// Takes [1] or [2, 3] out of a text where no search has given these numbers, and marks like <cited>0</cited> that a model writes for itself.
+// Programs keep theirs. The text comes in pieces of whole characters; only what may still become one of them is held back.
 class SourceNumbers {
 public:
     explicit SourceNumbers(std::function<bool(int)> known) : known_(std::move(known)) {}
