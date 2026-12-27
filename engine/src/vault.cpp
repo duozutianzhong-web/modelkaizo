@@ -674,7 +674,7 @@ struct Finder {
         return "";
     }
 };
-std::string relative(const std::string& from, const std::string& to) { return utf8(fs_path(to).lexically_relative(fs_path(folder(from).empty() ? "." : folder(from)))); }
+std::string relative(const std::string& from, const std::string& to) { const auto r = fs_path(to).lexically_relative(fs_path(folder(from).empty() ? "." : folder(from))).generic_u8string(); return std::string(r.begin(), r.end()); }  // a link has / on Windows, too
 std::string plain_link(const std::string& s) { std::string r; for (size_t i = 0; i < s.size(); i++) if (s[i] == '%' && i + 2 < s.size() && std::isxdigit((unsigned char)s[i + 1]) && std::isxdigit((unsigned char)s[i + 2])) { r += char(std::stoi(s.substr(i + 1, 2), nullptr, 16)); i += 2; } else r += s[i]; return r; }
 std::string web_link(const std::string& s, bool all) { std::string r; for (unsigned char c : s) if (std::strchr(" ()%<>\"\\", c) || (all && c >= 128)) { char b[4]; std::snprintf(b, sizeof b, "%%%02X", c); r += b; } else r += char(c); return r; }
 // The text with every link as it must be so that it means the same file as before, when `gone` is now `come`.
