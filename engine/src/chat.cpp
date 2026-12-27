@@ -1207,7 +1207,7 @@ Json ChatEngine::answer(Answer& a) {
     int effort = effort_of(opt); if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
     std::string guard = chat.str("notes"); const int wished = wishes(opt, a.owner), may = goes_on ? able_ & wished : wished;
-    const std::string undone = may & NOTES ? vault->begin(a.id, text, msgs, kept) : ""; const auto changes = [&] { return may & NOTES ? vault->changes() : kept; };
+    const std::string undone = may & NOTES ? vault->begin(a.id, text, msgs, kept) : ""; const auto changes = [&] { return may & NOTES ? vault->changes() : kept; }; if (may & NOTES) for (const Json& x : steps.a) vault->seen(x.str("result"));
     for (const Json& c : changes().a) emit(Json::object({{"type", "change"}, {"change", c}}));
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
@@ -1455,7 +1455,7 @@ Json ChatEngine::answer(Answer& a) {
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         if (begin.empty() && web_too && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
         if (begin.empty() && only_japanese(text)) found += "\n\n(答えは日本語で書く)";  // foreign pages and refusals in English pull it into another language
-        steps.a.back().set("result", found); if (found.find(kFromNotes) != found.npos || std::any_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) steps.a.back().set("notes", true);  // open_page can open a note, too
+        steps.a.back().set("result", found); if (may & NOTES) vault->seen(found); if (found.find(kFromNotes) != found.npos || std::any_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) steps.a.back().set("notes", true);  // open_page can open a note, too
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens);
     }
 

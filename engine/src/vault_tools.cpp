@@ -73,7 +73,7 @@ const std::vector<Function> VaultTools::kFunctions = {
         {"note", "The number of the note, its path or its title; today: the daily note of today; open: the note that is open in Obsidian. For create the title of the new note, or its path with folders"},
         {"place", "replace: the old words exactly as they stand in the note. append: the heading to add under, or empty for the end. task: the words of the task. property: its name. Otherwise empty"},
         {"text", "create and append: the text in Markdown. replace: the new words, or empty to take the old ones out. task: done or open. property: the value, or empty to take it out. move: the new title or path. Otherwise empty"}}}};
-const char* const VaultTools::kUse = R"T(ノートの作成・追記・修正・チェック・改名・移動・削除・取り消しを頼まれたら、返事に書くだけにせず change_note を呼び出す。変更が複数あれば一つずつ続けて呼び出す。ノートの一覧、期間やタグで選ぶこと、終わっていないタスクには list_notes を使う。「このノート」「開いているノート」は note に open、「今日のノート」は today と書く。言葉を直す前に open_note でそのノートを読む。
+const char* const VaultTools::kUse = R"T(ノートの作成・追記・修正・チェック・改名・移動・削除・取り消しを頼まれたら、返事に書くだけにせず change_note を呼び出す。変更が複数あれば一つずつ続けて呼び出す。ノートの一覧、期間やタグで選ぶこと、終わっていないタスクには list_notes を使う。「このノート」「開いているノート」は note に open、「今日のノート」は today と書く。言葉を直す前に open_note でそのノートを読む。ノートや日記をまとめるときは、先に list_notes で探して open_note で一つずつ全部読み、そこに書いてあることだけを書く。
 Say that a note was changed only if the result of change_note begins with Done. Without being asked you may only make new notes and add to old ones.)T";
 bool VaultTools::mine(const std::string& f) { return f == "list_notes" || f == "change_note"; }
 
@@ -113,8 +113,27 @@ std::string VaultTools::wish(const std::string& words, const std::string& action
     const std::string act = to + does.at(action); return (offered ? "アプリの提案: " + act + "\n" : "") + "ユーザーの言葉: " + said + "\nアプリの操作: " + act;
 }
 
+VaultTools::Source VaultTools::rests_on(const std::string& question) {
+    static const std::regex notes("(日記|ノート|メモ|記録|予定|タスク|リスト)(を|の|から|に書い|にあ|、)[^。\\n]*(まとめ|要約|整理|振り返|抜き出|一つに|書き出)|(summar|recap|digest|collect|condense|review)[^.\\n]*\\b(notes?|diary|journal|entries|tasks)\\b"), perhaps("まとめ|要約|日記|振り返|\\b(summar|recap|diary|journal)");
+    const std::string q = lower(question.substr(0, 1500)); return std::regex_search(q, notes) ? NOTES : std::regex_search(q, perhaps) ? PERHAPS : NONE;
+}
+std::string VaultTools::made_up(const std::string& text, const std::string& seen) {
+    static const std::set<std::string> common{"日記", "記録", "内容", "今日", "昨日", "明日", "一日", "三日", "日間", "要約", "概要", "予定", "特記", "事項", "月曜", "火曜", "水曜", "木曜", "金曜", "土曜", "日曜", "曜日", "ノート", "メモ", "まとめ", "notes", "note", "summary", "diary", "with", "that", "this", "from", "have", "were", "went", "about", "tasks"};
+    std::set<std::string> all, new_; const std::string t = lower(text), s = lower(seen); enum { OTHER, KANJI, KATA, LATIN };
+    const auto kind = [&](size_t i, size_t& n) { const unsigned char c = t[i]; n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; if (c < 0x80) return std::isalpha(c) ? LATIN : OTHER; if (n != 3 || i + 2 >= t.size()) return OTHER;
+        const int u = (c & 15) << 12 | (t[i + 1] & 63) << 6 | (t[i + 2] & 63); return (u >= 0x4E00 && u <= 0x9FFF) || u == 0x3005 ? KANJI : u >= 0x30A1 && u <= 0x30FC ? KATA : OTHER; };
+    for (size_t i = 0, n; i < t.size();) {
+        const auto k = kind(i, n); size_t e = i + n, m; while (e < t.size() && k != OTHER && kind(e, m) == k) e += m;
+        if (k == KANJI) for (size_t a = i; a + 6 <= e; a += 3) all.insert(t.substr(a, 6)); else if ((k == KATA && e - i >= 9) || (k == LATIN && e - i >= 4)) all.insert(t.substr(i, e - i));
+        i = e;
+    }
+    std::string r; for (auto& w : all) if (!common.count(w) && s.find(w) == s.npos) { new_.insert(w); if (new_.size() <= 8) r += (r.empty() ? "" : ", ") + w; }
+    std::erase_if(all, [&](auto& w) { return common.count(w); }); return new_.size() >= 3 && new_.size() * 2 > all.size() ? r : "";
+}
+
 std::string VaultTools::begin(const std::string& chat, const std::string& words, Json& before, const Json& kept) {
-    std::lock_guard<std::mutex> l(m_); chat_ = chat; words_ = words; changes_ = kept; earlier_ = offered_ = Json::array(); std::string news;
+    std::lock_guard<std::mutex> l(m_); chat_ = chat; words_ = words; changes_ = kept; earlier_ = offered_ = Json::array(); seen_ = words + "\n"; unread_ = 0; std::string news;
+    for (const Json& m : before.a) { seen_ += m.str("text") + "\n"; if (const Json* l = m.find("steps")) for (const Json& x : l->a) seen_ += x.str("result") + "\n"; }
     std::set<std::string> made; bool looked = false;
     const auto now = [&](Json& c) { if (!std::exchange(looked, true)) for (auto& x : edit_.done(kDays)) if (x.applied) made.insert(x.id); const bool was = state(c) == "made", is = made.count(c.str("id")); if (was && !is) c.set("state", "undone"); return was && !is; };
     for (Json& m : before.a) if (Json* l = const_cast<Json*>(m.find("changes"))) for (Json& c : l->a) { if (now(c)) news += "\nThe user has undone your change (" + c.str("action") + ") of the note " + c.str("file") + "."; earlier_.a.push_back(c); }
@@ -159,6 +178,10 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
         edit_.undo(last->str("id")); last->set("state", "undone"); Json now = *last; now.o.erase(std::remove_if(now.o.begin(), now.o.end(), [&](auto& x) { return x.first == "url" && last->str("action") == "create"; }), now.o.end());
         tell(Json::object({{"type", "change"}, {"change", now}})); return {"Done: your change (" + last->str("action") + ") of the note " + last->str("file") + " was undone."};
     }
+    // A summary of notes that were not read is made up. If it may also come from the model's own knowledge, it is told once.
+    if (const Source from = rests_on(words_); from != NONE && (from == NOTES || !unread_) && (action == "create" || action == "append" || action == "replace")) if (const std::string new_ = made_up(text, seen_); !new_.empty()) {
+        unread_++; return {"Nothing was changed: these words stand in nothing you have read: " + new_ + ". Never make up what the user did, wrote or plans. Read every note this is about first: list_notes with the period or folder, then open_note for each one. Then call change_note with nothing but what stands there." + (from == NOTES ? "" : " If it is not about the user or the notes, call change_note again.")};
+    }
     // Asked for once more, as an answer is written anew, it must not be done twice.
     const std::string same = action + "\n" + note + "\n" + place + "\n" + text;
     for (const Json& x : changes_.a) if (state(x) == "made" && x.str("call") == same) return {"Done already: this change was made before, in this answer. Do not make it again."};
@@ -166,6 +189,8 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
         : action == "move" ? edit_.move(note, text) : action == "delete" ? edit_.trash(note) : edit_.task(note, place, !has(lower(text), {"open", "undone", "not done", "todo", "未完", "外", "false"}));
     // Of a line whose words are taken out nothing stays, neither its mark nor an empty line.
     static const std::regex rest(R"(\s*([-*+]\s*(\[[ xX]\])?)?\s*)"); if (action == "replace" && text.empty() && !bare(p.before, "\n").empty() && std::regex_match(p.after, rest)) try { p = edit_.replace(note, bare(p.before, "\n") + "\n", ""); } catch (const std::exception&) {}  // the last one, without an end
+    static const std::regex away("消し(て|と)|削除|外し(て|と)|取り除|\\b(remove|delete|take)\\b"), tick("チェック|完了|済|印|\\b(check|tick|done|complete)"); const std::string q = lower(words_.substr(0, 1500));
+    if (action == "task" && std::regex_search(q, away) && !std::regex_search(q, tick)) return {"Nothing was changed: the user wants this taken out, not ticked. Use replace with place: " + bare(p.before, " \t\n") + " and an empty text."};
     const bool his = wanted(p.file);
     try { edit_.apply(p.id, his, chat_); } catch (const std::exception& e) { if (std::string(e.what()).starts_with("The user did not ask")) return refused(p.file); throw; }
     p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); changes_.a.push_back(j);
