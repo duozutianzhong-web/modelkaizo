@@ -271,6 +271,7 @@ What differs on purpose or for lack of memory:
   | exact index, input times 1.000001 | 0.0191 | 5.8% | +0.001 +- 0.005 |
 
   So more exact keys would cost memory (370 MB for a million tokens in 16 bits) and bring nothing that can be measured. With the tiny random model it looks worse than it is (KL 0.001, 3% other tokens), as its blocks are all nearly equally good.
+- **The inputs of the packed matrices are rounded to 8 bits**, as in llama.cpp. Real model, the first 1200 tokens of the same text, against the kernels `exact`: KL 0.018, another best token at 5.5% of the places, loss -0.001 +- 0.006. An input times 1.000001 or 0.999999 does as much: KL 0.016 and 0.017, 5.3% and 6.2%.
 - **Keys and values are in 8 bits**, one scale for 256 numbers, theirs in 16. Tiny model: KL 0.0001, another best token at 0.4% of the places.
 - **A full context drops the blocks that were looked at least** and moves the others together; theirs keeps everything. Tiny model, 3000 tokens with room for 2048: KL 0.017.
 - **The chat text** has the effort, the functions and what we tell the model in one system message, theirs has a message of its own for the effort and the functions. When the model searches was measured with ours.
