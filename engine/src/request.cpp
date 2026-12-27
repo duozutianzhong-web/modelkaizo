@@ -191,6 +191,7 @@ Shares share_out(const Listed& who, const std::string& goal, const std::vector<s
     std::sort(order.begin(), order.end(), [&](int a, int b) { return names[a].size() > names[b].size(); });  // 孫悟空 before 悟空
     const auto find = [&](const U& text, bool titled) {
         U s = small(text); std::vector<Found> f; if (!titled) for (auto& w : works) for (size_t i = 0; (i = s.find(w, i)) != s.npos;) s.replace(i, w.size(), U(w.size(), kHidden));
+        for (size_t n = 0; n < who.fuller.size(); n++) if (const U x = small(wide(who.fuller[n])); !x.empty()) for (size_t i = 0; (i = find_name(s, x, i)) != s.npos;) { f.push_back({i, x.size(), (int)n}); s.replace(i, x.size(), U(x.size(), kHidden)); }
         for (int n : order) for (size_t i = 0; (i = find_name(s, names[n], i)) != s.npos;) { f.push_back({i, names[n].size(), n}); s.replace(i, names[n].size(), U(names[n].size(), kHidden)); }
         std::sort(f.begin(), f.end(), [](auto& a, auto& b) { return a.at < b.at; }); return f;
     };
@@ -296,6 +297,49 @@ std::string address(const std::string& question) {
     return r;
 }
 
+Listed asked_about(const std::vector<std::string>& texts, const std::vector<std::string>& about, const std::vector<std::string>& lines) {
+    Listed r = listed(texts[0]); std::vector<U> all; for (auto& t : texts) all.push_back(small(wide(t)));
+    const auto part = [](const U& t, size_t a, size_t e) { const auto joined = [&](size_t i) { return i > 0 && i < t.size() && kind(t[i - 1]) == kind(t[i]) && (kind(t[i]) == KATA || kind(t[i]) == LATIN) && t[i - 1] != U'・' && t[i] != U'・'; }; const auto kanji = [&](size_t i) { return i < t.size() && kind(t[i]) == KANJI; }; return !joined(a) && !joined(e) && (e - a > 2 || !kanji(a) || (!kanji(a - 1) && !kanji(e))); };
+    // As the text writes it, or nothing.
+    const auto there = [&](const U& n) { for (size_t k = 0; k < all.size(); k++) for (size_t i = 0; n.size() > 1 || kind(n[0]) == KANJI; i++) { if ((i = all[k].find(n, i)) == n.npos) break; if (part(all[k], i, i + n.size())) return wide(texts[k]).substr(i, n.size()); } return U(); };
+    const auto as_written = [&](const U& name) {
+        const U n = small(bare(name)); if (n.empty()) return U(); if (const U x = there(n); !x.empty()) return x;
+        std::vector<std::pair<size_t, size_t>> w; for (size_t i = 0; i < n.size();) { size_t e = i; while (e < n.size() && kind(n[e]) != BLANK && n[e] != U'・') e++; if (e > i) w.push_back({i, e}); i = e + 1; }
+        for (size_t many = w.size(); many-- > 1;) for (size_t i = w.size() - many + 1; i-- > 0;) if (const U x = there(n.substr(w[i].first, w[i + many - 1].second - w[i].first)); x.size() > 1) return x;
+        if (w.size() == 1 && std::none_of(n.begin(), n.end(), [](char32_t c) { return kind(c) == HIRA || kind(c) == OTHER; })) for (size_t e = n.size() - 1; e > 0; e--) for (const U& x : {n.substr(0, e), n.substr(n.size() - e)}) if (const U y = there(x); !y.empty() && (e > 1 || (kind(x[0]) == KANJI && n.ends_with(x)))) return y;  // 西郷隆盛: 西郷, 平沢唯: 唯
+        return U();
+    };
+    std::vector<std::string> names; const auto add = [&](std::vector<std::string>& to, const U& x) { const std::string n = narrow(x); if (!x.empty() && !fact(small(x)) && std::find(to.begin(), to.end(), n) == to.end() && std::find(r.works.begin(), r.works.end(), n) == r.works.end()) to.push_back(n); };
+    std::vector<std::string> fuller; for (auto& a : about) if (add(names, as_written(wide(a))); names.size() > fuller.size()) { const U f = bare(wide(a)); fuller.push_back(narrow(f) == names.back() || has(f, {U"の"}) ? "" : narrow(f)); }
+    const U& q = all[0]; const auto beside = [&](size_t a, size_t b) { U s; for (size_t i = a; i < b; i++) if (!one_of(q[i], U"「」『』\"“” 　")) s += q[i]; return b > a && (s.empty() ? q[a] != U' ' : is(s, {U"と", U"、", U"や", U"・", U"とか", U",", U"&", U"/", U"and", U"or", U",and", U"か", U"vs"})); };
+    // エレン ミカサ of 進撃の巨人のエレン ミカサ, 大根とこんにゃく of おでんの大根とこんにゃくの下ごしらえ: of two joined by の the one that stands in no list is the work or what is asked.
+    {
+        struct Seen { size_t a, e, who; }; std::vector<Seen> l; std::vector<bool> in(names.size()), out(names.size());
+        for (size_t k = 0; k < names.size(); k++) { const U n = small(wide(names[k])); for (size_t i = 0; (i = q.find(n, i)) != q.npos; i++) if (part(q, i, i + n.size())) l.push_back({i, i + n.size(), k}); }
+        const auto next = [&](const Seen& x, const Seen& y) { return x.who != y.who && y.a > x.e && (beside(x.e, y.a) || std::all_of(q.begin() + (long)x.e, q.begin() + (long)y.a, [](char32_t c) { return kind(c) == BLANK; })); };
+        for (auto& x : l) for (auto& y : l) if (next(x, y)) in[x.who] = in[y.who] = true;
+        for (auto& x : l) for (auto& y : l) if (x.who != y.who && y.a > x.e) { U s; for (size_t i = x.e; i < y.a; i++) if (!one_of(q[i], U"「」『』")) s += q[i]; if (s == U"の") { if (!in[x.who]) out[x.who] = true; else if (!in[y.who]) out[y.who] = true; } }
+        if (std::count(out.begin(), out.end(), false) > 1) for (size_t k = names.size(); k-- > 0;) if (out[k]) names.erase(names.begin() + (long)k), fuller.erase(fuller.begin() + (long)k);
+    }
+    // It wrote one with more around him, 星の船のアオイ or アオイの性格: what the question lists is better.
+    const auto within = [&](const std::string& n) { return std::find(names.begin(), names.end(), n) != names.end() || std::any_of(about.begin(), about.end(), [&](auto& a) { const U x = small(wide(a)), y = small(wide(n)); return ends(x, {(U"の" + y).c_str()}) || (x.starts_with(y + U"の") && x.find(U'の', y.size() + 1) == x.npos && fact(x.substr(y.size() + 1))); }); };
+    if (names.size() < r.names.size() && std::all_of(r.names.begin(), r.names.end(), within)) return r;
+    if (names.size() > 1) { r.names = names; r.fuller = fuller; return r; }
+    if (r.names.size() > 1) return r;
+    // Words of its searches that stand side by side in the question: 唯と澪と律. What is asked of one, 成績と年俸, does so as well: then only titles in marks count.
+    std::vector<std::pair<size_t, size_t>> at; for (auto& l : lines) { U s = small(wide(l)); for (char32_t& c : s) if (one_of(c, U"、,・[]")) c = U' '; for (const U& w : split(s)) { const U b = bare(w); if (b.empty() || fact(b) || (b.size() < 2 && kind(b[0]) != KANJI)) continue; for (size_t i = 0; (i = q.find(b, i)) != q.npos; i++) if (part(q, i, i + b.size())) at.push_back({i, i + b.size()}); } }
+    std::sort(at.begin(), at.end(), [](auto& a, auto& b) { return a.first != b.first ? a.first < b.first : a.second > b.second; }); std::vector<std::pair<size_t, size_t>> run, best;
+    for (auto& x : at) { if (!run.empty() && x.first < run.back().second) continue; if (!run.empty() && !beside(run.back().second, x.first)) run.clear(); run.push_back(x); if (run.size() > best.size()) best = run; }
+    if (best.size() > 1 && (names.empty() || (best[0].first && one_of(q[best[0].first - 1], U"「『\"“")))) { std::vector<std::string> l; for (auto& [a, e] : best) add(l, wide(texts[0]).substr(a, e - a)); if (l.size() > 1) r.names = l; }
+    return r;
+}
+bool may_list(const std::string& question) {
+    const U s = small(wide(question)); if (has(s, {U"、", U"・", U"と", U"や", U"&", U"＆", U"/", U"／", U"\n", U", ", U" and ", U" or ", U" vs", U"対", U"それぞれ", U"全員", U"みんな", U"彼ら", U"彼女ら", U"たち", U"比較", U"比べ", U"違い", U" them", U" they", U" these", U" both", U" each", U" members", U"メンバー"})) return true;
+    if (split(s).size() > 2) return true;  // エレン ミカサ 身長
+    for (size_t i = 1; i < s.size(); i++) if (one_of(s[i], U"人つ社曲冊台")) { const char32_t c = s[i - 1]; if ((c >= U'2' && c <= U'9') || (c >= U'２' && c <= U'９') || one_of(c, U"二三四五六七八九十両")) return true; }
+    return false;
+}
+
 // Where a text names one of several: the longest name counts, a part of a name only if it is nobody else's, and the title of a work not at all.
 namespace {
 struct Naming { size_t at, end, who; };
@@ -321,8 +365,9 @@ struct Namer {
         else if (k > 1 && n.size() - k > 1 && std::all_of(n.begin() + (long)k, n.end(), [&](char32_t c) { return kind(c) == kind(n[k]); })) { add(n.substr(0, k), who, true, false); if (kind(n[k]) == KATA || n.size() - k > 2) add(n.substr(k), who, false, true); }
     }
     Namer(const std::vector<std::string>& names, const std::vector<std::string>& w) {
-        for (auto& n : names) whole.push_back(low(n));
-        for (size_t i = 0; i < whole.size(); i++) if (whole[i].size() > 1) forms.push_back({whole[i], i}), parts(whole[i], i);
+        std::vector<std::pair<U, size_t>> also; for (auto& n : names) { const size_t e = n.find('\n'); whole.push_back(low(n.substr(0, e))); if (e != n.npos) also.push_back({low(n.substr(e + 1)), whole.size() - 1}); }
+        for (size_t i = 0; i < whole.size(); i++) also.push_back({whole[i], i});
+        for (auto& [n, i] : also) if (n.size() > 1) forms.push_back({n, i}), parts(n, i); else if (n.size() == 1 && kind(n[0]) == KANJI) forms.push_back({n, i, true, true});
         for (auto& x : w) if (const U t = low(x); std::any_of(whole.begin(), whole.end(), [&](const U& n) { return t.size() > n.size() && t.find(n) != t.npos; }) && std::find(whole.begin(), whole.end(), t) == whole.end()) works.push_back(t);
     }
     // Positions are those of `t`, made by low().
@@ -357,7 +402,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         if (const U w = head.substr(b + 1, e - b - 1); std::any_of(works.begin(), works.end(), [&](const std::string& x) { return Namer::low(x) == w; })) { r.other = true; return r; }
     if (mine == NONE && base.empty() && std::none_of(excerpts.begin(), excerpts.end(), [&](const std::string& e) { return !who.in(Namer::low(e)).empty(); })) {  // named in another way, or not at all
         std::string all = title; for (auto& e : excerpts) all += "\n" + e;
-        const U text = who.without_works(Namer::low(all)); if (const U n = Namer::low(names[found_for]); !n.empty() && kind(n[0]) != LATIN && (text.find(n) != U::npos || speaks_of(narrow(text), names[found_for]))) mine = found_for;
+        const U text = who.without_works(Namer::low(all)); const std::string his = names[found_for].substr(0, names[found_for].find('\n')); if (const U n = Namer::low(his); !n.empty() && kind(n[0]) != LATIN && (text.find(n) != U::npos || speaks_of(narrow(text), his))) mine = found_for;
     }
     // What is said of somebody: フリーレンは, フリーレンの性格, but フリーレンの弟子 and フリーレンを are said of another.
     enum Role { TOPIC, OBJECT, EITHER }; const auto role = [](const U& u, size_t end) {

@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "request.h"
 #include "activity.h"
 #include "answer.h"
 #include "chat_format.h"
@@ -95,7 +96,7 @@ public:
     // see words_without_notes(). And notes stay on this PC: private_to_pc() tells whether a conversation has them, or may get them from the
     // answer that is being written.
     bool private_to_pc(const Secret& who, const std::string& id) const;
-    struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; };  // of: the one of several persons or things that this search is for
+    struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; std::vector<std::string> about; };  // of: the one of several persons or things that this search is for; about: all of them
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
@@ -191,6 +192,7 @@ private:
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
     std::deque<std::shared_ptr<Answer>> waiting_;
     bool preparing_ = true, storing_ = false; int threads_ = 0;  // threads_: to be used from now on; 0: no change
+    Listed about_;  // the persons or things the present question is about, as the model named them
     std::map<std::string, std::vector<WebSource>> fetched_;  // in this answer, for each of several: more than there was room to show
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
