@@ -17,8 +17,8 @@ class VaultTools {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // use: how the model is told of them
     static bool mine(const std::string& function);
-    // What has to be said behind an answer that claims, or promises, what no function did in it: a note changed, something kept, taken away or booked, a
-    // call at some hour. made: the changes of this answer. Empty if there is nothing to say. What somebody says in a quotation is no claim.
+    // What has to be said behind an answer that claims, or promises, what no function did in it. Only when that is sure: the wish orders something for the
+    // notes, or to remember, to call at some hour or to book, nothing at all was changed in this answer, and it says so of itself. Else empty.
     static std::string correction(const std::string& wish, const std::string& answer, const Json& made, bool notes_on);
     static bool orders(const std::string& question);  // its words speak of a change of notes, or of a list of them
     static bool adds(const std::string& question);      // it asks for something to be added or made

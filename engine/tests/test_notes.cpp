@@ -127,9 +127,11 @@ void reading(const fs::path& d) {
         for (const char* s : {"歯医者の予約はどうなってる？", "電気代はいくら？", "大根の煮物は醤油をどれだけ入れる？", "歯医者の担当を山口に改めて", "電気代を9000円に書き換えてくれる？"}) check(one->leaves(tale, s, false), std::string("of the notes, not of the story: ") + s);
         for (const char* s : {"続きを書いて", "竜は何歳？", "王の兵を五人にして", "主人公の名前を変えて", "結末を悲しくして", "少年が歯医者へ行く", "もっと長くして"}) check(!one->leaves(tale, s, false), std::string("of the story: ") + s);
         {   const std::string own = "井上 直子さん。電話は昼まで\n担任は岡先生。妹の千夏は松江に住む。\n蒼鷹は新しい倉庫の計画の名前。取引先は東雲工業。\n薬局: ひばり薬局\nMy dentist is Moreau.\n";
-            for (const char* x : {"井上", "直子", "千夏", "松江", "蒼鷹", "東雲工業", "ひばり薬局", "Moreau"}) check(Notes::names(own, x), std::string("a name of his own: ") + x);
-            const std::string world = "京都へ2泊。ピアノの練習。材料: 豚肉、玉ねぎ\n動物病院に電話。桃太郎を読む。母は医者に行く。RTX 5090 を買う。税理士に聞く\n";
-            for (const char* x : {"京都", "ピアノ", "豚肉", "動物病院", "桃太郎", "医者", "5090", "RTX", "税理士"}) check(!Notes::names(world, x), std::string("a word like any: ") + x); }
+            for (const char* x : {"井上", "直子", "千夏", "蒼鷹", "東雲工業", "ひばり薬局", "Moreau"}) check(Notes::names(own, x), std::string("a name of his own: ") + x);
+            const std::string world = "京都へ2泊。ピアノの練習。材料: 豚肉、玉ねぎ\n動物病院に電話。桃太郎を読む。母は医者に行く。RTX 5090 を買う。税理士に聞く\n妹の千夏は松江に住む。取引先の名前: トヨタ。母のピアノは古い。開成高校の文化祭。娘の宿題\n";
+            for (const char* x : {"京都", "ピアノ", "豚肉", "動物病院", "桃太郎", "医者", "5090", "RTX", "税理士", "松江", "トヨタ", "開成高校", "宿題"}) check(!Notes::names(world, x), std::string("a word like any: ") + x); }
+        for (const char* q : {"今そこの天気は？", "その近くでおいしい店は？", "5月のそのあたりの見どころを調べて", "What is the weather there today?"}) check(Notes::points_there(q), std::string("a place named before: ") + q);
+        for (const char* q : {"その人に贈る退職祝いの相場は？", "そこそこ安い宿は？", "京都の近くの温泉は？", "Is there a train?"}) check(!Notes::points_there(q), std::string("no such place: ") + q);
         for (const char* q : {"主治医の出身大学はどこ？", "妹の電話番号は？", "大家さんの名前は？", "車のナンバーを教えて", "販売店の担当者の電話番号は？", "旅行の予約番号は？", "What is my dentist's name?"}) check(Notes::asks_who(q), std::string("no web knows it: ") + q);
         for (const char* q : {"母の誕生日プレゼントは何がいい？", "織田信長の妹の名前は？", "日本の首相は誰？", "税理士に頼むといくらかかる？", "車の番号の変更はどこでできる？", "車検の費用の相場は？", "妹の電話番号をネットで調べて", "Who is the president?"}) check(!Notes::asks_who(q), std::string("the world may know it: ") + q);
         check(one->leaves(tale, "ほかには？", true) && !one->leaves(tale, "ほかには？", false), "and on with what was asked last"); }
