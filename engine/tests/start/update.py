@@ -225,16 +225,18 @@ def limited(d):  # how much memory and how many cores the program may use, chose
 
 class Store(http.server.ThreadingHTTPServer):  # the model hub, with a small model and what it sees pictures with
     daemon_threads = True
-    def __init__(s, model, eyes): super().__init__(('127.0.0.1', 0), Store.Ask); s.has = {'m/small.gguf': model, 'eyes.gguf': eyes}; s.slow = 0; s.cut = 0; s.late = 'eyes.gguf'; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; s.wants = {n: (len(b), hashlib.sha256(b).hexdigest()) for n, b in s.has.items()}; threading.Thread(target=s.serve_forever, daemon=True).start()
+    def __init__(s, model, eyes): super().__init__(('127.0.0.1', 0), Store.Ask); s.has = {'m/small.gguf': model, 'eyes.gguf': eyes}; s.slow = 0; s.cut = 0; s.gone = False; s.late = 'eyes.gguf'; s.asked = []; s.at = f'http://127.0.0.1:{s.server_port}'; s.wants = {n: (len(b), hashlib.sha256(b).hexdigest()) for n, b in s.has.items()}; threading.Thread(target=s.serve_forever, daemon=True).start()
     def env(s): return {'HF_ENDPOINT': s.at, 'MK_STANDARD': ' '.join(['some/tiny', 'c0ffee'] + [str(x) for n in ('m/small.gguf', 'eyes.gguf') for x in (n, *s.wants[n])])}
     class Ask(http.server.BaseHTTPRequestHandler):
         def log_message(s, *a): pass
         def do_GET(s):
             r = s.server; name = s.path.split('/resolve/c0ffee/')[-1]; body = r.has.get(name); ask = s.headers.get('Range'); r.asked.append((name, ask))
+            if r.gone: s.close_connection = True; return  # as if there were no way there
             if body is None: s.send_response(404); s.send_header('Content-Length', 0); s.end_headers(); return
             a, z = (ask or 'bytes=0-').split('=')[1].split('-'); a, z = int(a), min(len(body), int(z or len(body)) + 1); s.send_response(206 if ask else 200); s.send_header('Content-Length', z - a); s.send_header('Content-Range', f'bytes {a}-{z - 1}/{len(body)}') if ask else None; s.end_headers()
             if name == r.late and r.cut: z = a + r.cut; r.cut = 0  # the connection breaks
             for i in range(a, z, 1 << 16):
+                if r.gone: s.close_connection = True; return
                 try: s.wfile.write(body[i:min(z, i + (1 << 16))])
                 except OSError: return
                 time.sleep(r.slow if name == r.late else 0)
@@ -396,6 +398,11 @@ def sizes(d):  # the standard model in two sizes, here two tiny ones that say ot
             shutil.copytree(keep, at, dirs_exist_ok=True)
             with p: go(p); want(p); s = p.wait(lambda s: 'why' in of(s)); check(step(s) == 'offered' and same(p) and is_small(say(p)), 'sizes: the disk runs full while it loads: that is told, and the chat goes on', [of(s), there(p)]); a = want(p, drop=True); check(a[0] == 200 and there(p) == SMALL and ours(p), 'sizes: what has come can be deleted', [a, there(p)])
         finally: subprocess.run(['umount', '-l', at])
+    def away():
+        hub = Two(); hub.slow = 0.02
+        with lay('weg', hub) as p:
+            go(p); want(p); p.wait(lambda s: of(s).get('done', 0) > 0.2); hub.gone = True; time.sleep(1.5); s = p.status(); b = say(p); check(step(s) == 'loading' and is_small(b), 'sizes: the connection is gone: it waits, and the chat goes on', of(s))
+            t = time.time(); want(p, load=False); s = p.wait(lambda s: step(s) == 'offered'); check(time.time() - t < 5 and of(s)['have'] > 0, 'sizes: can be stopped then, too', [time.time() - t, of(s)]); want(p); time.sleep(1); hub.gone = False; s = p.wait(lambda s: of(s).get('now') == 1); check(is_big(say(p)), 'sizes: and goes on when the connection is back', of(s))
     def wrong():
         with lay('falsch', Two(said=b'x')) as p: go(p); want(p); s = p.wait(lambda s: 'why' in of(s)); check(step(s) == 'offered' and not of(s)['now'] and same(p) and is_small(say(p)) and p.p.poll() is None and not any(l.startswith('model-next') for l in kept(p)), 'sizes: another file than the right one is not used', [of(s), there(p), kept(p)])
     def dies():  # at the start, and it goes back by itself
@@ -413,7 +420,7 @@ def sizes(d):  # the standard model in two sizes, here two tiny ones that say ot
         with lay('gestoppt', Two(), 'model-next=big\n') as p:
             [open(p.path('models', n), 'wb').write(b) for n, b in big_.items()]; go(p); c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps({'text': 'one', 'options': {'max_tokens': 4000, 'temperature': 0}}), {'X-Secret': p.me, 'Content-Type': 'application/json'}); a = c.getresponse(); [a.readline() for _ in range(9)]; p.ask('POST', '/api/stop', {'chat': ''}); a.read(); c.close()
             m = of(p.status()); check(m.get('old') is True and same(p), 'sizes: an answer that was stopped is no proof', [m, there(p)]); want(p); s = p.wait(lambda s: of(s).get('now') == 0); check(is_small(say(p)), 'sizes: and one can go back at once', of(s))
-    for f in (whole, room, wrong, dies, falls):
+    for f in (whole, room, away, wrong, dies, falls):
         try: f()
         except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
 
