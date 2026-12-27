@@ -1041,6 +1041,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     bool more = false; std::vector<size_t> jobs = todo; std::vector<Call> asks = c;
     // Whom a page or a line of it is about. A work may bear the name of one of its persons: then every other's page has that name, too.
     std::vector<std::string> works = who.works, called; for (const Call& x : c) { std::string all = x.of.empty() ? "\n" : x.of; for (size_t i = 0; i < who.fuller.size(); i++) if (who.names[i] == x.of && !who.fuller[i].empty()) all += "\n" + who.fuller[i]; called.push_back(all); for (auto& q : x.queries) { std::stringstream in(q); for (std::string w; in >> w;) works.push_back(w); } }
+    for (auto& n : who.names) if (named_here && std::none_of(c.begin(), c.end(), [&](const Call& x) { return x.of == n; })) called.push_back(n);  // not looked up now: what a page says of him is not the others'
     std::vector<std::vector<WebSource>> extra(c.size()); std::vector<WebSource> nobody;
     const auto work = [&] { for (size_t k; !stop_ && (k = next++) < jobs.size();) { const size_t i = jobs[k]; try {
         const auto gone = [this] { return stop_.load(); };

@@ -402,7 +402,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         if (const U w = head.substr(b + 1, e - b - 1); std::any_of(works.begin(), works.end(), [&](const std::string& x) { return Namer::low(x) == w; })) { r.other = true; return r; }
     if (mine == NONE && base.empty() && std::none_of(excerpts.begin(), excerpts.end(), [&](const std::string& e) { return !who.in(Namer::low(e)).empty(); })) {  // named in another way, or not at all
         std::string all = title; for (auto& e : excerpts) all += "\n" + e;
-        const U text = who.without_works(Namer::low(all)); const std::string his = names[found_for].substr(0, names[found_for].find('\n')); if (const U n = Namer::low(his); !n.empty() && kind(n[0]) != LATIN && (text.find(n) != U::npos || speaks_of(narrow(text), his))) mine = found_for;
+        const U text = who.without_works(Namer::low(all)); const std::string his = names[found_for].substr(0, names[found_for].find('\n')); if (const U n = Namer::low(his); !n.empty() && kind(n[0]) != LATIN && (text.find(n) != U::npos || (std::none_of(n.begin(), n.end(), [](char32_t c) { return kind(c) == KANJI; }) && speaks_of(narrow(text), his)))) mine = found_for;
     }
     // What is said of somebody: フリーレンは, フリーレンの性格, but フリーレンの弟子 and フリーレンを are said of another.
     enum Role { TOPIC, OBJECT, EITHER }; const auto role = [](const U& u, size_t end) {
@@ -412,7 +412,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
     };
     // 口調は丁寧で、師匠のアオイは甘やかす: something else is spoken of before.
     const auto other_topic = [](const U& u, const std::vector<Naming>& m, size_t at) {
-        for (size_t k = at; k-- > 1 && u[k] != U'。';) if (u[k] == U'は' && std::none_of(m.begin(), m.end(), [&](const Naming& x) { return x.end == k; })) return true;
+        for (size_t k = at; k-- > 1 && u[k] != U'。';) if (u[k] == U'は' && u[k - 1] != U'の' && std::none_of(m.begin(), m.end(), [&](const Naming& x) { return x.end == k; })) return true;
         return false;
     };
     // Somebody nobody asked for: 船長の大門ゴウは, Edda Fenn, their teacher.
@@ -421,6 +421,18 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         const size_t e = l.find_first_of(U"は:："); if (e == l.npos || e < 3 || e > 14) return false;
         U n = l.substr(0, e); if (const size_t o = n.rfind(U'の'); o != n.npos) n = n.substr(o + 1); while (k < n.size() && kind(n[k]) == KANJI) k++;
         return k > 0 && k < 4 && n.size() - k > 1 && n.size() < 9 && !fact(n) && std::all_of(n.begin() + (long)k, n.end(), [](char32_t c) { return kind(c) == KATA; });
+    };
+    // On a page about several a line that names nobody goes on about the last one only if it does not turn to something of its own: 性格は, 彼は, He, but not 副長は, The old captain is.
+    const auto turns = [&](const U& l, const std::string& line) {
+        if (kind(l[0]) == LATIN) {
+            const auto w = split(wide(line)); const U a = small(w[0]); if (is(a, {U"he", U"she", U"it", U"they", U"his", U"her", U"its", U"their", U"born", U"also", U"later"})) return false;
+            size_t k = is(a, {U"the", U"a", U"an"}); if (w.size() < k + 2) return false;
+            for (size_t i = k; i < w.size() && i < k + 6; i++) { if (is(small(w[i]), {U"he", U"she", U"it", U"they", U"his", U"her", U"its", U"their"})) return false; if (i > k && is(small(w[i]), {U"is", U"was", U"has", U"had", U"are", U"were"})) { U n; for (size_t j = k; j < i; j++) n += (n.empty() ? U"" : U" ") + w[j]; return !fact(small(n)); } }
+            return capital(w[0]) && capital(w[1]);
+        }
+        const size_t stop = l.find_first_of(U"。、「『"), e = l.find_first_of(U"は：:"); if (e == l.npos || e < 1 || e > 16 || stop < e) return false;
+        U n = l.substr(0, e); if (const size_t o = n.rfind(U'の'); o != n.npos && o + 1 < n.size()) n = n.substr(o + 1);
+        return !fact(n) && !n.starts_with(U"彼") && !is(n, {U"本人", U"自身", U"自分", U"実は", U"実", U"元", U"普段", U"今", U"現在", U"後に", U"当時", U"最近", U"もと", U"当初", U"趣味", U"特技", U"声", U"髪", U"目", U"背", U"身", U"武器", U"家族", U"職業", U"好物", U"苦手", U"体", U"年", U"歳", U"口癖"});
     };
     // 兄は, Her father, where another one asked for is of the same family: he may be meant.
     const bool family = mine != NONE && std::any_of(who.whole.begin(), who.whole.end(), [&](const U& n) { const U& m = who.whole[mine]; if (n == m || n.size() < 3 || m.size() < 3) return false; if (kind(m[0]) != LATIN) return kind(m[1]) == KANJI && n.substr(0, 2) == m.substr(0, 2); const auto a = split(n), b = split(m); return a.size() > 1 && b.size() > 1 && a.back() == b.back(); });
@@ -458,10 +470,15 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
                 { sure = role(u, m[0].end) == TOPIC; if (sure || label) subject = m[0].who; }
             if (subject != NONE && s.size() > 1 && at(u, m[0].end, {U"("}) == false && at(u, m[0].end, {U",", U" and "})) subject = NONE;  // A, B and C
             if (label && s.empty() && mine == NONE && !now.empty() && !fact(bare(u.substr(lead, u.size() - lead - 1)))) { now.clear(); foreign = true; give(l, now); continue; }
-            if (mine != NONE) { if (subject != NONE && subject != mine) to_whom = {subject}; else if (family && m.empty() && kin(u.substr(lead))) to_whom.clear(); else to_whom = {mine}; }
+            if (mine != NONE) { if (subject != NONE && subject != mine) to_whom = {subject}; else if (m.empty() && ((family && kin(u.substr(lead))) || stranger(u.substr(lead), l))) to_whom.clear(); else to_whom = {mine}; }
             else if (subject != NONE) { now = to_whom = {subject}; foreign = false; }
             else if (!s.empty()) { if (now.empty()) { std::vector<Naming> l; for (auto& x : m) if ((role(u, x.end) != OBJECT || s.size() > 1) && !other_topic(u, m, x.at)) l.push_back(x); to_whom = several(l); if (to_whom.size() == 1 && m[0].at < 13) now = to_whom; } if (!to_whom.empty()) foreign = false; }
-            else if (stranger(u.substr(lead), l)) { now.clear(); to_whom.clear(); }
+            else if (stranger(u.substr(lead), l) || (lead < u.size() && turns(u.substr(lead), l))) { now.clear(); to_whom.clear(); }
+            // A line that is about others of them only is not his whose page or part it stands in. ハルトを or アオイの弟子 may well be said of him.
+            if (!to_whom.empty() && std::none_of(s.begin(), s.end(), [&](size_t k) { return std::find(to_whom.begin(), to_whom.end(), k) != to_whom.end(); })) {
+                std::vector<Naming> l; for (auto& x : m) if (role(u, x.end) != OBJECT && !other_topic(u, m, x.at)) l.push_back(x);
+                if (const auto about = several(l); !about.empty()) { to_whom.clear(); if (s.size() == 1) to_whom = about; }
+            }
             // 柚木カリンは…ユズっちと呼ばれる: from here on カリン is she.
             if (s.size() == 1 && has(u, {U"と呼ばれ", U"と呼ぶ", U"あだ名", U"愛称", U"通称", U"本名", U" called ", U"known as", U"nickname"}) && m[0].at > lead) {
                 const size_t z = kind(u[lead]) == LATIN ? u.find(U',') : u.find(U'は'); if (z != u.npos && z > lead + 1 && z < m[0].at && z - lead < 24) { const U n = u.substr(lead, z - lead); const auto w = split(n); if (name(n) || w.size() > 1) { who.forms.push_back({n, s[0]}); who.parts(n, s[0]); } }

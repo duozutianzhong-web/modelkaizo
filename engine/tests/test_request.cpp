@@ -67,7 +67,10 @@ int main() {
         {"who is only spoken of", "ハルト（星の船）", "アオイの弟子であり、慎重。\nアオイの性格は短気。", {"アオイ", "ハルト"}, {"星の船"}, 0, "アオイの性格は短気。; アオイの弟子であり、慎重。; "},
         {"nor after a gap", "星の船 登場人物", "ハルトは短気。\n...\n口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。", {"アオイ", "ハルト"}, {}, 0, "; ハルトは短気。/...; 口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。"},
         {"two in a title: the first", "アオイとは？ ハルトの姉、星の船の船長", "20歳で慎重。", {"アオイ", "ハルト"}, {}, 1, "20歳で慎重。; ; "},
-        {"the fuller name", "軽音部", "平沢唯はギター。\n秋山澪はベース。\n唯一の後輩は中野梓。", {"唯\n平沢唯", "澪\n秋山澪"}, {}, 0, "平沢唯はギター。; 秋山澪はベース。/唯一の後輩は中野梓。; "},
+        {"the fuller name", "軽音部", "平沢唯はギター。\n秋山澪はベース。\n唯一の後輩は中野梓。", {"唯\n平沢唯", "澪\n秋山澪"}, {}, 0, "平沢唯はギター。; 秋山澪はベース。; 唯一の後輩は中野梓。"},
+        {"a page of one that speaks of another", "ハルト（星の船）", "短気である。\n怒ると怖いのはアオイで、声が低い。\nアオイを姉と慕う。\n歌ならアオイ、絵ならミナトが上手。", {"アオイ", "ハルト", "ミナト"}, {"星の船"}, 1, "怒ると怖いのはアオイで、声が低い。; 短気である。/アオイを姉と慕う。; ; 歌ならアオイ、絵ならミナトが上手。"},
+        {"a line that turns to another", "星の船 登場人物", "アオイは慎重。\n性格は穏やか。\n副長は怒りっぽい。\n18歳である。", {"アオイ", "ハルト"}, {}, 0, "アオイは慎重。/性格は穏やか。; ; 副長は怒りっぽい。/18歳である。"},
+        {"and in English", "Painters", "Ilsa Marrow trained as a glazier.\nShe was born in Lorn.\nThe old teacher was a drinker.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier./She was born in Lorn.; ; The old teacher was a drinker."},
         {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
     }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
 
