@@ -1,0 +1,22 @@
+#version 450
+// The weighted sum of the values for a token and a head, four of 256 numbers an invocation, times its gate: at p.x, p.y apart, as input for product.comp, with MODE 1 as floats.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+shared float o[256];
+
+void main() {
+    if (stopped()) return;
+    const uint I = gl_LocalInvocationIndex, id = gl_WorkGroupID.x, t = id / HEADS, h = id % HEADS, g = h / (HEADS / 2), at = WEIGHTS + id * MOST, to = p.x + t * p.y; precise vec4 sum = vec4(0);
+    for (uint i = 0; i <= TOP; i++) {
+        const uvec3 s = seen(t, i); if (s.z == 0) break;
+        for (uint r = 0; r < s.z; r++) {
+            const uint row = 8 + r * 2 + g; const int v = int(w[s.x + row * 64 + I]);
+            precise const vec4 x = vec4(bitfieldExtract(v, 0, 8), bitfieldExtract(v, 8, 8), bitfieldExtract(v, 16, 8), v >> 24) * scale_of(s.x, row); precise const vec4 y = get(at + i * 4 + r) * x; sum = y + sum;
+        }
+    }
+    for (uint i = 0; i < 4; i++) { o[I * 4 + i] = product_of(sum[i], get(GATE + id * 256 + I * 4 + i)); if (MODE == 1) set(to + h * 256 + I * 4 + i, o[I * 4 + i]); }
+    barrier(); if (MODE == 1 || I >= 8) return;
+    float x[32]; for (uint i = 0; i < 32; i++) x[i] = o[I * 32 + i];
+    put_part(to, HEADS * 256, h * 8 + I, x);
+}

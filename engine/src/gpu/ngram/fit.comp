@@ -1,0 +1,28 @@
+#version 450
+// What the n-gram table says to a stream: how well its key fits the stream decides how much of the value goes in. One work group for a stream of a token.
+#extension GL_GOOGLE_include_directive : require
+layout(constant_id = 0) const uint DIM = 2048;
+layout(constant_id = 1) const uint STREAMS = 4;
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Arena { uint w[]; };
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint res, key, value, norms, to, normed; float eps; } p;  // norms: of keys, queries and results, [streams][dim] each
+#include "float.glsl"
+#include "norm.glsl"
+float scaled(uint which, uint j) { return product_of(product_of(v[j], factor), uintBitsToFloat(w[p.norms + (which * STREAMS + gl_WorkGroupID.x % STREAMS) * DIM + j])); }
+
+void main() {
+    if (stopped()) return;
+    const uint g = gl_WorkGroupID.x, at = g * DIM, value = p.value + g / STREAMS * DIM;
+    MINE(j) v[j] = get(p.res + at + j);
+    measure(p.eps); MINE(j) set(p.to + at + j, scaled(1, j));  // the query, for a moment where the result will be: shared memory has room for one vector only
+    barrier(); MINE(j) v[j] = get(p.key + at + j);
+    measure(p.eps); MINE(j) v[j] = product_of(scaled(0, j), get(p.to + at + j));
+    barrier();
+    if (gl_LocalInvocationIndex == 0) {
+        float s = 0; for (uint j = 0; j < DIM; j++) s = sum_of(s, v[j]);
+        s = divide(s, root(float(DIM))); const float r = root(max(abs(s), 1e-6)); factor = sigmoid((floatBitsToUint(s) & 0x80000000u) != 0 ? -r : r);
+    }
+    barrier(); MINE(j) { const float x = mul_add(get(value + j), factor, 0.0); v[j] = x; set(p.to + at + j, x); }
+    measure(p.eps); MINE(j) set(p.normed + at + j, scaled(2, j));
+}

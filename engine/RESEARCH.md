@@ -234,3 +234,25 @@ A group of nine asked again whether 100 tok/s can be had for new text, for Qwen4
 **What reaches 100 without a GPU [P]:** only models with about 0.6 to 1.9 G active weights, such as Maple-Preview (20 G weights, 1.18 G active, ternary; 64 tok/s on an Intel N100). None equals Qwen4-35B-A3B, and none has a published measurement in Japanese.
 
 **Correction:** the fixed weights are 2,080 MB, but only about 110 MB of them are bf16.
+
+## 6. Experts in our own weights: stopped at the gate (27 December) [M]
+
+**Rule, fixed before the numbers:** layers 0-7 made from the original with gate and up in 3 bits, down in 4 ("334"); distance (KL per word) to the original, ours minus today's, paired over the 44 documents that nobody had picked. Passed if (1) all four kinds of text, each weighing alike, are nearer by at least 2 standard errors and (2) no kind is farther by more than one of its own.
+**Result: (1) 1.99, not 2; (2) met. Not passed.**
+
+| Layers 0-7, KL ours / today, difference +- standard error | Japanese (8) | English (8) | chat (8) | code (20) | each kind alike |
+|---|---|---|---|---|---|
+| maker before the repair | .958, -.0048 +- .0024 | .977, -.0016 +- .0010 | 1.007, +.0005 +- .0012 | 1.046, +.0018 +- .0016 | .997, -.0010 +- .0008 |
+| repaired: each word counts by the share of its output, 600 beginnings more | .960, -.0046 +- .0014 | .971, -.0021 +- .0024 | .975, -.0016 +- .0028 | 1.003, +.0001 +- .0012 | .977, -.0020 +- .0010 |
+
+- An expert's error fell to .32-.46 of today's, but the distance of the whole model only by 2%. A layer takes 345 MB instead of 321, so speed can come only from later layers with down in 3 bits. A pack with layers 0-14 (8-14 chosen by expert) wrote at 14.2 / 14.7 tok/s after 15.0 / 14.7 (AVX2, text) and 18.6 / 18.2 after 18.6 / 16.9 (code): no gain shown; prompts were read 6-18% faster.
+- Two traps: the beginnings had first been drawn from the test documents too (16 of the 44 were hit; found before the run), and 16 code documents alone could not tell .003 from chance.
+- **To take it up again:** the same pack on NEW documents only, at least 12 of each kind, both bounds as above and final; then the 32 other layers and their own test, for a calculated 5-8% speed. Maker: claude/team-models 989019f; the engine that reads experts of different kinds in one layer: 0d8058d with 47cc46d, not in main; documents: claude/team-storage bfd0a50.
+
+## 7. Several parts of one answer at once: works, does not pay (27 December) [M]
+
+- Four conversations run through the model in one pass, with the same ids and logits as each alone (S = 1, 2, 3, 4, 8; AVX2, AVX-VNNI, AVX-512), and hand their places on. Prose from memory, eight parts of 160 words, 5 GB, one round: profiles 8.35 -> 20.47 tok/s (AVX2), 10.88 -> 22.08 (AVX-512); sections 11.10 -> 15.42 (AVX2). Unrelated texts and code gain little.
+- In the chat, for the same facts about four persons after a search, it was SLOWER, from the results to the end: 35.0 -> 51.5 s with short pages and 5 items, 64.6 -> 80.8 s with long pages and 10 items, although less was written (388 against 505 tokens, 680 against 891). Only the first word came sooner with long pages, after 9.3 instead of 19.5 s.
+- Why: every part reads a beginning of its own (some 400 tokens, 7 s), and an ordinary answer writes such lists at 16.7 tok/s as its guesses copy from the results; parts written together go without guesses and came to 13.
+- Quality, judged blind on 13 pairs: 6 better, 4 worse, 3 alike, but persons were mixed up more often where one page tells of all. Chapters that do not know of each other were not tried: they would repeat and contradict each other.
+- Not in main. To take it up again: d76b82c (engine) and the parts of the chat behind the option `parts` on claude/team-compute up to 5fd4fe0; it needs beginnings that are read together, and guesses for all of them.

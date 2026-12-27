@@ -1,6 +1,7 @@
 #include "server.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -103,6 +104,7 @@ bool of_notes(ChatEngine& chat, const Secret& who, const Request& r, const std::
     return true;
 }
 
+std::atomic<int> listening{0};  // to an answer, until its end has been sent
 // A picture or a PDF of the vault for the answer that waits for it, piece by piece, and what the page makes of it. Under the same rule as of_notes().
 bool of_file(Sock s, ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
     const std::string at = "/api/notes/file/"; if (r.path.rfind(at, 0) != 0) return false;
@@ -173,7 +175,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (get && r.path == "/api/chats") return say(chat.list(who));
         // Listens to the answer that is being written there. What the conversation says of it is not complete yet and is left out by the listener.
         auto follow = [&](const std::string& id, const std::shared_ptr<Answer>& a) {
-            const auto send = [&](const std::string& d) { return w.send(d); };
+            struct Listens { Listens() { listening++; } ~Listens() { listening--; } } here; const auto send = [&](const std::string& d) { return w.send(d); };
             if (w.begin(200, "text/event-stream; charset=utf-8")) a ? a->follow(send) : (void)send(Answer::line(Json::object({{"type", "none"}, {"id", id}})));
             w.end();
         };
@@ -221,7 +223,7 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
     std::fflush(stdout); if (guided && !update::page_is_open()) open_browser(url());
     std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
-    update::serving(port, [&chat] { return chat.idle(); }); limits::works();
+    update::serving(port, [&chat] { return chat.idle() && !listening; }); limits::works();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);

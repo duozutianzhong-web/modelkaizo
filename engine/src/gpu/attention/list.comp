@@ -1,0 +1,28 @@
+#version 450
+// The chosen blocks of a token by rank, of those that equal the limit the first. MODE 1: all complete blocks. What is not on the card goes into the report (gpu_run.h) and stops the rest.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+shared uint above[SLOTS / 1024], equal[SLOTS / 1024];
+
+void take(uint to, uint rank) {
+    const uint slot = w[p.at + SLOT + rank]; b[LISTS + to] = slot;
+    if (int(w[p.at + PLACE + slot]) < 0) { b[2 + atomicAdd(b[1], 1)] = slot; b[0] = p.stage; }
+}
+
+void main() {
+    if (b[0] != 0 && b[0] != p.stage) return;  // another group of this step may have found something missing
+    const uint I = gl_LocalInvocationIndex, t = gl_WorkGroupID.x, at = CHOICE + t * CHOICES, list = (p.layer * N + t) * TOP, all = (p.P + t + 1) / 4;
+    if (MODE == 1) { for (uint i = I; i < all; i += 64) take(list + i, i); return; }
+    const uint parts = SLOTS / 1024, need = b[at + LIMIT + 1]; for (uint i = I; i < parts; i += 64) { above[i] = b[at + SETS + i]; equal[i] = b[at + SETS + parts + i]; }
+    barrier();
+    if (I == 0) { uint x = 0, y = 0; for (uint i = 0; i < parts; i++) { x += above[i]; above[i] = x - above[i]; y += equal[i]; equal[i] = y - equal[i]; } }  // how many lie before
+    barrier();
+    for (uint i = I; i < parts; i += 64) {
+        uint same = equal[i], to = list + above[i] + min(same, need);
+        if (b[at + SETS + i] + b[at + SETS + parts + i] != 0) for (uint j = i * 32; j < i * 32 + 32; j++) {
+            const uint e = b[at + BITS + parts * 32 + j]; uint v = b[at + BITS + j] | e;
+            while (v != 0) { const uint k = uint(findLSB(v)); v &= v - 1; if ((e >> k & 1) != 0 && same++ >= need) continue; take(to++, j * 32 + k); }
+        }
+    }
+}
