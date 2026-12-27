@@ -57,8 +57,8 @@ int main(int argc, char** argv) {
     Options o; o.path = argv[1]; o.ram = argc > 5 ? uint64_t(std::atof(argv[5]) * 1e9) : 1000000000; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
     std::mt19937 rng(7); std::vector<int> ids(std::atoi(argv[2])); for (int& i : ids) i = int(rng() % m.ws->dir.embed.rows);
     std::unique_ptr<GpuExperts> experts; uint32_t words = GpuRun::kReport;  // the PC's, or with a fourth argument the card's own in that many MB
-    if (argc > 4) { experts = std::make_unique<GpuMoe>(*g, *m.ws, c); words = GpuMoe::words(c, int(m.ws->dir.experts.size())); } else experts = std::make_unique<HostExperts>(*g, m);
-    GpuPass pass(*g, c, *m.ws, {16, words, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}, *experts); if (argc > 4) static_cast<GpuMoe&>(*experts).open(uint64_t(std::atof(argv[4]) * 1e6));
+    if (argc > 4) { experts = std::make_unique<GpuMoe>(*g, *m.ws, c, uint64_t(std::atof(argv[4]) * 1e6)); words = GpuMoe::words(c, int(m.ws->dir.experts.size())); } else experts = std::make_unique<HostExperts>(*g, m);
+    GpuPass pass(*g, c, *m.ws, {16, words, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}, *experts);
     const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = 0, lists = 0, passes = 0; const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
     const int layers = int(std::count(c.linear.begin(), c.linear.end(), 0));
     const auto block = [&](int l, int slot, uint8_t* to) {

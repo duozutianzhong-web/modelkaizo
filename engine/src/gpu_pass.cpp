@@ -17,7 +17,7 @@ GpuNgram::Source GpuPass::source(const Config& c, const WeightStore& ws) {
     return {ws.mat(b + "key.weight"), ws.mat(b + "value.weight"), V("norm_key"), V("norm_query"), V("norm_conv"), V("conv1d")};
 }
 
-GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, GpuExperts& experts) : g_(g), c_(c), size_(s), experts_(&experts), run_(g),
+GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, GpuExperts& experts) : g_(g), c_(c), size_(s), experts_(experts), run_(g),
     linear_(g, shape(c), s.most, size_t(s.words) * 4), mix_(g, {c.dim, c.experts, c.top_k, ws.dir.rows("blk.0.ffn_up_shexp.weight")}, s.most, linear_.at().end),
     attention_(g, blocks(c, s), uint32_t(align_up(mix_.at().end, 64) / 4), angles(c, 1024, 1).data(), angles(c, 2048, 1024).data()),
     ngram_(g, {c.dim, c.streams, c.ple_dim, c.eps}, source(c, ws), s.most, align_up(align_up(mix_.at().end, 64) + GpuAttention::work(blocks(c, s)), 64)), float_(g) {
@@ -76,8 +76,8 @@ void GpuPass::attend(const Layer& L, int n, uint32_t y, bool asks) {
 // The stages of a layer of either kind. y: where the result of the layer before lies, or kNone. done: linear layers up to this one; what comes after a stop is put into the next list anew.
 void GpuPass::add(int l, int64_t P, int n, uint32_t y, int done, const Read& block) {
     const Layer& L = layers_[l]; const auto& at = linear_.at();
-    const auto choose = [this, &L, &at, l, n](uint32_t stage) { g_.then(); mix_.choose(L.moe, at.mid, n); g_.then(); experts_->look(l, stage, mix_.at().picks, n, at.mid, mix_.at().record); g_.then(); };
-    const auto supply = [this, l, done](const GpuRun::Report& r) { linear_.ran(state_, 0, done); experts_->supply(l, r); };
+    const auto choose = [this, &L, &at, l, n](uint32_t stage) { g_.then(); mix_.choose(L.moe, at.mid, n); g_.then(); experts_.look(l, stage, mix_.at().picks, n, at.mid, mix_.at().record); g_.then(); };
+    const auto supply = [this, l, done](const GpuRun::Report& r) { linear_.ran(state_, 0, done); experts_.supply(l, r); };
     if (L.linear >= 0) run_.add({[=, this, &L](uint32_t stage) { linear_.add(state_, L.linear, P, n, y, mix_.at().record, mix_.at().nc); choose(stage); }, supply});
     else {
         run_.add({[=, this, &L](uint32_t stage) { attend(L, n, y, true); attention_.choose(L.attention, stage); g_.then(); },
@@ -87,9 +87,9 @@ void GpuPass::add(int l, int64_t P, int n, uint32_t y, int done, const Read& blo
             product(L.o, o_, o_, n, at.y); g_.then(); linear_.mix(L.after, at.y, at.inject_attn, n, at.mid, at.inject, mix_.at().record, mix_.at().nc); choose(stage);
         }, supply});
     }
-    run_.add({[=, this, &at, &L](uint32_t) { mix_.shared(L.moe, n); experts_->compute(l, mix_.at().picks, mix_.at().record, n, outs_); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
+    run_.add({[=, this, &at, &L](uint32_t) { mix_.shared(L.moe, n); experts_.compute(l, mix_.at().picks, mix_.at().record, n, outs_); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
 }
-int GpuPass::finish(int n) { try { const int lists = run_.run(); linear_.ran(state_, 0, linear_.layers()); experts_->done(n, true); return lists; } catch (...) { linear_.ran(state_, 0, 0); experts_->done(n, false); throw; } }
+int GpuPass::finish(int n) { try { const int lists = run_.run(); linear_.ran(state_, 0, linear_.layers()); experts_.done(n, true); return lists; } catch (...) { linear_.ran(state_, 0, 0); experts_.done(n, false); throw; } }
 
 int GpuPass::run(const Tokens& t, const Read& block) {
     if (t.n < 1 || t.n > size_.most || t.logits > t.n) throw GpuError("too much at once");
