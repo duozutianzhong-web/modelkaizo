@@ -29,6 +29,19 @@ namespace mk {
 static std::string quoted(const std::string& s) { std::string r = "\""; for (char c : s) { if (c == '\\' || c == '"') r += '\\'; if (c == '\n' || c == '\r') continue; r += c; } return r + "\""; }
 static std::string cut(std::string s, size_t most) { if (s.size() > most) { while (most && (s[most] & 0xC0) == 0x80) most--; s.resize(most); } return s; }  // between two characters
 
+// On the page 「カナの名言まとめ」 the heading 「名言3：…」 does not say whose words these are, and below it another one is named: 「カナの名言3：…」.
+static std::string with_speaker(const std::string& title, const std::string& text) {
+    static const char* const said[] = {"名言", "迷言", "セリフ", "台詞"}; size_t p = title.npos; for (const char* w : said) p = std::min(p, title.find(std::string("の") + w)); if (p == title.npos) return text;
+    size_t b = p; for (size_t i = 0; i < p; i += (size_t)utf8_length(title[i])) for (const char* x : {"】", "」", "』", "）", ")", "|", "｜", "、", "・", ":", "：", "!", "！", "?", "？", " ", "　", "【", "「", "『"}) if (title.compare(i, std::strlen(x), x) == 0) b = i + std::strlen(x);
+    if (b >= p) b = 0; const std::string who = title.substr(b, p - b); if (who.size() < 4 || who.size() > 45 || who.find_first_of("\n#[]") != who.npos) return text;
+    std::string r; std::stringstream in(text); for (std::string l; std::getline(in, l);) {
+        if (const size_t k = l.find_first_not_of('#'), t = k == l.npos ? k : l.find_first_not_of(' ', k); k && k <= 6 && t != l.npos) for (const char* w : said) if (l.compare(t, std::strlen(w), w) == 0 && l.size() > t + std::strlen(w) && (unsigned char)l[t + std::strlen(w)] < 0x80) { l.insert(t, who + "の"); break; }
+        r += l + "\n";
+    }
+    if (!text.ends_with('\n') && !r.empty()) r.pop_back();
+    return r;
+}
+
 std::vector<WebSource> WebSearch::parse(const std::string& answer) {
     Json j; std::string text = answer;
     // The answer comes as it is or as a stream of events, the last of which has the result.
@@ -44,6 +57,7 @@ std::vector<WebSource> WebSearch::parse(const std::string& answer) {
         WebSource s; s.url = x.str("url"); s.title = cut(x.str("title"), 200); s.date = cut(x.str("publish_date"), 30); if (s.url.size() > 2000 || (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0)) continue;
         if (const Json* e = x.find("excerpts")) for (const Json& t : e->a) if (t.type == Json::String) s.excerpts.push_back(t.s);
         if (std::string t = x.str("full_content"); !t.empty()) s.excerpts = {cut(std::move(t), 600000)};  // the parts are in it
+        for (auto& e : s.excerpts) e = with_speaker(s.title, e);
         if (!s.excerpts.empty()) out.push_back(std::move(s));
     }
     return out;

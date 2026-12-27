@@ -172,7 +172,7 @@ struct Fetcher {
         look(g); PackPlan p = plan_model(g, [&](const GTensor& t) { return plan.fits.at(t.name); }, ours); add_own(p); const std::string& table = p.layout.dir.ngram_file; apart = n; for (size_t i = 0; i < given; i++) if (!table.empty() && utf8(fs_path(local(i)).filename()) == table) apart = i;
 
         check_space(folder, space(p.layout.size(), known ? place_in(PackWriter::kept(out)) : Place{}));
-        if (!known) { const std::string b = plan.bytes(), fresh = plan_path + ".new"; File f; f.create(fresh); f.write_at(b.data(), b.size(), 0); f.sync(); f.close(); replace_file(fresh, plan_path); }
+        if (!known) { const std::string b = plan.bytes(), fresh = plan_path + ".new"; try { { File f; f.create(fresh); f.write_at(b.data(), b.size(), 0); f.sync(); } replace_file(fresh, plan_path); } catch (...) { std::error_code ec; fs::remove(fs_path(fresh), ec); throw; } }
         if (apart < n) { const uint64_t loaded = known ? before(place_in(PackWriter::kept(out)), false) : 0; Source one = s; one.files = {s.files[apart]}; files[apart].beside = download(one, folder, [&](const Progress& x) { tell(x.step == Progress::Checking ? x : Progress{x.step, loaded + x.done, all, x.rate}); })[0]; }
 
         std::string marks; for (auto& m : plan.marks) marks += m + "\n";
