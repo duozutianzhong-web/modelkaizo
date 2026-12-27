@@ -14,9 +14,6 @@ namespace mk {
 
 struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64_t seed = 0; Script home = Script::NONE; bool latin = true; std::unordered_set<int> own; bool prose = false; };  // home, latin, own, prose: see script.h
 
-// One of the k likeliest tokens, sorted best first; at temperature 0 the best. None that is a slip into another script.
-int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at);
-
 // Finds where the end of a text occurred before. Only looks at the last kSpan tokens of a conversation, so its cost is constant.
 class Echo {
 public:

@@ -91,7 +91,7 @@ static bool greets(const std::string& s) {
 static bool makes_up(std::string s) {
     for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     for (const char* w : {"物語", "小説", "ストーリー", "創作", "脚本", "台本", "シナリオ", "セリフ", "台詞", "歌詞", "短歌", "俳句", "詩を", "お話を", "なりきって", "二次創作", "story", "novel", "poem", "lyrics", "fiction", "screenplay", "role-play", "roleplay"}) if (s.find(w) != std::string::npos) return true;
-    return tale(s);
+    return false;
 }
 // Told with every question that asks for the text of a story. Otherwise the rules for answers out of pages make it begin with lists of facts.
 static const char* const kStory[] = {"This reply is the text of a story and nothing else; the rule to put numbers of sources does not hold for it. Begin with its first sentence. No introduction, no list of facts or settings used, no comments, no afterword, no \"The End\", no suggestions and no questions to the user. What was found about the work stands above your own invention: who is whose enemy, who pays and helps whom, who knows whom, sums, ages and dates. Only the user stands above that: where the user wants it otherwise, write it so, without explaining. If the user is in it as \"I\", tell it as that \"I\". Think briefly: one line for everybody in it, how they speak of themselves, on which side they stand, what they hide from whom; see that sums and days add up, make no draft, and begin to write. Keep to that list, and let nobody tell the enemy what they hide. Do not state as a fact of the work what was not found.",
@@ -1389,15 +1389,13 @@ Json ChatEngine::answer(Answer& a) {
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     bool invents = makes_up(text); int asked_before = 1; for (size_t i = msgs.a.size(); i-- > 0 && asked_before < 3;) if (msgs.a[i].str("role") == "user") { asked_before++; invents = invents || makes_up(msgs.a[i].str("text")); }  // also in "go on" after a story
     const bool story = invents && asks_for_text(text);
-    std::vector<std::string> his_words; for (const Json& m : msgs.a) if (m.str("role") == "user") his_words.push_back(m.str("text"));
-    const bool notes_first = (may & NOTES) && !Notes::in_story(his_words, text); const int given = notes_first ? may : may & ~NOTES;  // for a story the model is not told of the notes: else it looks for the story in them, and says that it is not there
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
     if (!goes_on) {
         const bool fresh = early || (pending_.empty() && !st_->len()), first = msgs.a.empty(); ChatWriter w(m_.tok, fmt_.cut); w.tokens = pending_; std::string told; std::vector<Function> known;
-        const int off = able_ & ~given; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & ~may & NOTES ? "The user's notes are switched off now. " : off & NOTES ? "Nothing of this story stands in the user's notes; do not mention them. " : "") + (!given ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
-        if (tools && (given & ~able_)) { known = functions(given); told = opening(date, given); } else if (given && told_ != day) told += (told.empty() ? "" : "\n\n") + today(date);
-        able_ = given; told_ = given ? day : 0;
+        const int off = able_ & ~may; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & NOTES ? "The user's notes are switched off now. " : "") + (!may ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
+        if (tools && (may & ~able_)) { known = functions(may); told = opening(date, may); } else if (may && told_ != day) told += (told.empty() ? "" : "\n\n") + today(date);
+        able_ = may; told_ = may ? day : 0;
         const int which = rules.empty() ? 0 : 1 + int(std::hash<std::string>()(rules) % 2000000000);
         const int64_t so_far = early ? 0 : st_->len() + (int64_t)pending_.size(); if (which != rules_ || (which && so_far - rules_at_ > st_->capacity / 2)) {  // the latter: it may have been forgotten by now
             told += rules.empty() ? in_japanese(text) ? "\n\n前に伝えた「いつも守ってほしいこと」は取り消された。" : "\n\nWhat you were told to keep to in every reply no longer applies." : in_force(rules);
@@ -1476,7 +1474,8 @@ Json ChatEngine::answer(Answer& a) {
         return !tools ? ChatFormat::Pieces{{false, kAskNotes[in_japanese(text)] + (own ? " " + goal : "")}} : own ? fmt_.call("search_notes", n, {{"goal", goal}, {"queries", q.empty() ? goal : q}}) : fmt_.call("search_notes", n, "goal", "");
     };
     // While the notes may be read, they come first for a question that may be about the user's own life.
-    const Notes::Pace pace = search ? Notes::SOON : Notes::PATIENT; Notes::Where where = notes_first ? notes->where(text, "", false, pace) : Notes::ANYWHERE; bool own_life = false, general = false;
+    std::vector<std::string> his_words; for (const Json& m : msgs.a) if (m.str("role") == "user") his_words.push_back(m.str("text"));
+    const bool notes_first = (may & NOTES) && !Notes::in_story(his_words, text); const Notes::Pace pace = search ? Notes::SOON : Notes::PATIENT; Notes::Where where = notes_first ? notes->where(text, "", false, pace) : Notes::ANYWHERE; bool own_life = false, general = false;
     // 0: the question does not call for the notes. 1: it does, 2: and says itself what to look for. web: it seems to need facts from the web.
     auto calls_for_notes = [&](bool web) {
         if (!Notes::asks_web(text) && !notes->files_named(text).empty()) return 2;
