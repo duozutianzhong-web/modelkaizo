@@ -23,6 +23,9 @@ public:
     bool operator()(State& s, const std::vector<int>& before, const std::string& question, bool clear = false) { return what_ != FACTS ? known_ && able_ && score(ask(s, before)) > (clear ? clear_ : 0) : !own_text(question) && (known_ && able_ ? score(ask(s, before)) > 0 : by_words(question)); }
     static std::string passage(const std::string& question, const std::string& text);  // what MATTERS is asked about
     bool alone(const std::string& question);  // the same in a conversation of its own, which has nothing else in it
+    // How the end of what the person says sounds: 1 like a request to change something, -1 like a question, or a request to be told something,
+    // 0 neither. It only leans on what the model says about an order, and never towards throwing a note away.
+    static int sounds(const std::string& words);
     static bool own_text(const std::string& question);  // about a passage that stands in it: nothing to look up
     static bool by_words(const std::string& question);
     std::vector<float> ask(State& s, const std::vector<int>& before);  // for each question: how much rather yes than no
@@ -32,7 +35,7 @@ public:
 
 private:
     struct Probe { std::vector<int> tokens; int yes, no; };
-    Model& m_; const ChatFormat& f_; What what_; std::vector<Probe> probes_; std::vector<double> weight_; double limit_ = 0, clear_ = 0; bool known_ = false, able_ = true;
+    Model& m_; const ChatFormat& f_; What what_; std::vector<Probe> probes_; std::vector<double> weight_; double limit_ = 0, clear_ = 0, lean_ = 0; bool known_ = false, able_ = true;
 };
 
 }  // namespace mk

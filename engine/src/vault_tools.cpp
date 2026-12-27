@@ -111,7 +111,7 @@ Json VaultTools::card(const Change& c, const std::string& action) const {
 }
 
 std::string VaultTools::wish(const std::string& words, const std::string& action, const std::string& target, bool offered) {
-    static const std::map<std::string, const char*> does = {{"create", "を新しく作る"}, {"append", "に書き足す"}, {"replace", "の言葉を書き換える"}, {"task", "のタスクの印を変える"}, {"property", "のプロパティを変える"}, {"move", "の名前か場所を変える"}, {"delete", "を消す"}, {"undo", "への変更を元に戻す"}, {"map", "を作るか新しくする"}, {"link", "の一行へのリンクを作る"}};
+    static const std::map<std::string, const char*> does = {{"create", "を新しく作る"}, {"append", "に書き足す"}, {"replace", "の中身の一部を変える"}, {"task", "のタスクの印を変える"}, {"property", "のプロパティを変える"}, {"move", "の名前か場所を変える"}, {"delete", "を消す"}, {"undo", "への変更を元に戻す"}, {"map", "を作るか新しくする"}, {"link", "の一行へのリンクを作る"}};
     std::string said = words.size() > 1500 ? cut(words, 900) + "\n" + words.substr([&] { size_t i = words.size() - 500; while (within(words, i)) i++; return i; }()) : words, to = cut(target, 160);
     for (std::string* s : {&said, &to}) for (char& c : *s) if ((unsigned char)c < 32) c = ' ';
     const std::string act = to + does.at(action); return (offered ? "アプリの提案: " + act + "\n" : "") + "ユーザーの言葉: " + said + "\nアプリの操作: " + act;
