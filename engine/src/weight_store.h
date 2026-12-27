@@ -121,6 +121,7 @@ private:
     std::vector<int> pool_of_;  // by expert
     std::vector<std::vector<std::pair<int, int>>> sizes_;  // by layer: its pools, and how many of its experts belong to each
     std::vector<int> lent_, aside_;  // slots
+    uint64_t spare_ = 0, taken_ = 0;  // of the budget: what the cache has no use for as it holds every expert, and how much of that is set aside
     size_t nslots_ = 0;
     Buffer arena_;
     std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()

@@ -139,7 +139,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
         auto& p = pools_[i]; p.count = (int)std::min<uint64_t>(p.count + uint64_t(left * (p.bytes * double(p.experts) / weight)) / p.bytes, uint64_t(p.experts));
         p.first = (int)nslots_; nslots_ += p.count; total += p.bytes * p.count;
     }
-    if (hollow_) return;
+    spare_ = ram - total; if (hollow_) return;
     arena_.reset(total); slots_.resize(nslots_);
     {   // Take the memory now: getting it from the system page by page while generating would cost more than reading the experts.
         std::vector<std::thread> t; const int n = std::max(1u, std::thread::hardware_concurrency());
@@ -310,6 +310,7 @@ void WeightStore::lend(size_t s) {
 }
 void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = p.aside; }
 bool WeightStore::set_aside(uint64_t bytes) {
+    if (spare_ - taken_ >= bytes) { taken_ += bytes; return true; }
     const size_t had = aside_.size();
     for (uint64_t got = 0; got < bytes;) {  // in pieces, as so much rarely lies side by side
         size_t n = size_t(std::min<uint64_t>(bytes - got, uint64_t(32) << 20)); uint8_t* p = borrow(n);
@@ -318,7 +319,7 @@ bool WeightStore::set_aside(uint64_t bytes) {
     }
     return true;
 }
-void WeightStore::take_back() { for (int s : aside_) slots_[s].pins = 0; aside_.clear(); for (auto& p : pools_) { p.lent -= p.aside; p.aside = 0; } }
+void WeightStore::take_back() { for (int s : aside_) slots_[s].pins = 0; aside_.clear(); taken_ = 0; for (auto& p : pools_) { p.lent -= p.aside; p.aside = 0; } }
 std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
     std::vector<int> in; std::vector<double> had(pools_.size());
     for (bytes = bytes / kPage * kPage;;) {  // in turn, so that every size gets its share, and from the end, which is needed last
