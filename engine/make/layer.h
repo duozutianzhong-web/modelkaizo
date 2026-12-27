@@ -23,8 +23,9 @@ std::vector<uint8_t> read_part(const File& f, const Kinds& kinds, int layer, int
 std::string layer_file(const std::string& folder, int layer);
 
 // The inputs of a layer's experts, by expert: from FOLDER/blk.N.ffn_gate_inp.weight.f16
-struct Routed { int dim = 2048; std::vector<float> x; std::vector<std::vector<int>> by; };  // by: tokens of each expert
-Routed routed(Original& from, const std::string& folder, int layer, int first, int passages, ThreadPool& pool);
+constexpr int kStarts = 500, kStart = 32;  // of the beginnings in FOLDER/starts, recorded with 32 tokens each, those that are not kept for the test
+struct Routed { int dim = 2048, passages = 0; std::vector<float> x; std::vector<std::vector<int>> by; };  // by: tokens of each expert
+Routed routed(Original& from, const std::string& folder, int layer, int first, int passages, ThreadPool& pool, int starts = 0);
 std::vector<float> middle(const std::vector<float>& gate, const std::vector<float>& up, const std::vector<float>& x, int dim, ThreadPool& pool);  // what `down` multiplies
 
 // Writes the file of a layer, which has another name until it is whole, and goes on with what an earlier run has left. One thread works on one expert.

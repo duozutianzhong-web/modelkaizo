@@ -1,0 +1,912 @@
+[
+ {
+  "kind": "one page",
+  "lang": "ja",
+  "q": "漫画「星屑の帆」の水城レンと桐島ハルカの性格と年齢を教えて。",
+  "names": [
+   "水城レン",
+   "桐島ハルカ"
+  ],
+  "goal": "水城レンと桐島ハルカの性格と年齢",
+  "queries": [
+   "水城レン 性格 年齢",
+   "桐島ハルカ 性格 年齢"
+  ],
+  "pages": [
+   {
+    "title": "星屑の帆 登場人物",
+    "passages": [
+     [
+      "水城レン",
+      "水城レンは17歳の航海士見習いで、口数が少なく慎重な性格。",
+      "kx001"
+     ],
+     [
+      "桐島ハルカ",
+      "桐島ハルカは19歳の船大工で、明るく短気な性格。",
+      "kx002"
+     ],
+     [
+      "-",
+      "船長の大門ゴウは52歳で、豪快な性格。",
+      "kx003"
+     ]
+    ]
+   }
+  ],
+  "id": "one page 1"
+ },
+ {
+  "kind": "one page",
+  "lang": "ja",
+  "q": "ドラマ「雨の停留所」の佐久間ユウジと早瀬アオイの職業と過去を比べてください。",
+  "names": [
+   "佐久間ユウジ",
+   "早瀬アオイ"
+  ],
+  "goal": "雨の停留所 佐久間ユウジ 早瀬アオイ 職業 過去",
+  "queries": [
+   "佐久間ユウジ 雨の停留所 職業 過去",
+   "早瀬アオイ 雨の停留所 職業 過去"
+  ],
+  "pages": [
+   {
+    "title": "雨の停留所 人物紹介",
+    "passages": [
+     [
+      "佐久間ユウジ",
+      "佐久間ユウジ: 職業はバスの運転手。過去に弟を事故で亡くした。",
+      "kx009"
+     ],
+     [
+      "早瀬アオイ",
+      "早瀬アオイ: 職業は新聞記者。過去に故郷の町を追われた。",
+      "kx010"
+     ]
+    ]
+   },
+   {
+    "title": "雨の停留所 第3話の感想",
+    "passages": [
+     [
+      "佐久間ユウジ",
+      "佐久間ユウジが弟の時計を今も持っていると分かる場面がよかった。",
+      "kx011"
+     ],
+     [
+      "早瀬アオイ",
+      "早瀬アオイの過去の記事が問題になる回だった。",
+      "kx012"
+     ]
+    ]
+   }
+  ],
+  "id": "one page 3"
+ },
+ {
+  "kind": "one page",
+  "lang": "en",
+  "q": "Compare the painters Ilsa Marrow and Tobin Quill: their training and their best known works.",
+  "names": [
+   "Ilsa Marrow",
+   "Tobin Quill"
+  ],
+  "goal": "training and best known works of Ilsa Marrow and Tobin Quill",
+  "queries": [
+   "Ilsa Marrow painter training works",
+   "Tobin Quill painter training works"
+  ],
+  "pages": [
+   {
+    "title": "Painters of Harrow Bay",
+    "passages": [
+     [
+      "Ilsa Marrow",
+      "Ilsa Marrow trained as a glazier and is best known for the painting Low Water.",
+      "kx016"
+     ],
+     [
+      "Tobin Quill",
+      "Tobin Quill had no training and is best known for the painting Nine Gulls.",
+      "kx017"
+     ],
+     [
+      "-",
+      "Edda Fenn, their teacher, painted only portraits.",
+      "kx018"
+     ]
+    ]
+   }
+  ],
+  "id": "one page 5"
+ },
+ {
+  "kind": "title with a name",
+  "lang": "ja",
+  "q": "「灯台守のミナト」のミナト、カズハ、ソウタの性格を教えて。",
+  "names": [
+   "ミナト",
+   "カズハ",
+   "ソウタ"
+  ],
+  "goal": "灯台守のミナト ミナト カズハ ソウタ 性格",
+  "queries": [
+   "灯台守のミナト ミナト 性格",
+   "灯台守のミナト カズハ 性格",
+   "灯台守のミナト ソウタ 性格"
+  ],
+  "pages": [
+   {
+    "title": "灯台守のミナト あらすじ",
+    "passages": [
+     [
+      "-",
+      "「灯台守のミナト」は全8巻の漫画で、海辺の町を舞台にする。",
+      "kx023"
+     ]
+    ]
+   },
+   {
+    "title": "灯台守のミナト キャラクター",
+    "passages": [
+     [
+      "ミナト",
+      "ミナトは寡黙で責任感の強い性格。",
+      "kx024"
+     ],
+     [
+      "カズハ",
+      "カズハは好奇心が強く、性格は楽天的。",
+      "kx025"
+     ],
+     [
+      "ソウタ",
+      "ソウタは臆病な性格だが、友だち思い。",
+      "kx026"
+     ]
+    ]
+   }
+  ],
+  "id": "title with a name 1"
+ },
+ {
+  "kind": "title with a name",
+  "lang": "ja",
+  "q": "映画「さよならカナエ」の監督の堂本イサムと主演の白瀬ノゾミのほかの作品を調べて。",
+  "names": [
+   "堂本イサム",
+   "白瀬ノゾミ"
+  ],
+  "goal": "さよならカナエ 堂本イサム 白瀬ノゾミ 作品",
+  "queries": [
+   "堂本イサム 監督 作品",
+   "白瀬ノゾミ 出演 作品"
+  ],
+  "pages": [
+   {
+    "title": "堂本イサム",
+    "passages": [
+     [
+      "堂本イサム",
+      "堂本イサムの監督作品には「北の空席」がある。",
+      "kx030"
+     ]
+    ]
+   },
+   {
+    "title": "白瀬ノゾミ",
+    "passages": [
+     [
+      "白瀬ノゾミ",
+      "白瀬ノゾミの出演作品には「坂の途中」がある。",
+      "kx031"
+     ]
+    ]
+   },
+   {
+    "title": "さよならカナエ",
+    "passages": [
+     [
+      "-",
+      "作品の主人公カナエは架空の歌手である。",
+      "kx032"
+     ],
+     [
+      "堂本イサム&白瀬ノゾミ",
+      "堂本イサム監督と白瀬ノゾミが組んだのはこの作品だけ。",
+      "kx033"
+     ]
+    ]
+   }
+  ],
+  "id": "title with a name 3"
+ },
+ {
+  "kind": "title with a name",
+  "lang": "en",
+  "q": "In \"Nora and the Clockmaker\", what are Nora, Felix and Old Bram like?",
+  "names": [
+   "Nora",
+   "Felix",
+   "Old Bram"
+  ],
+  "goal": "Nora and the Clockmaker characters personality",
+  "queries": [
+   "Nora and the Clockmaker Nora personality",
+   "Nora and the Clockmaker Felix personality",
+   "Nora and the Clockmaker Old Bram personality"
+  ],
+  "pages": [
+   {
+    "title": "Nora and the Clockmaker review",
+    "passages": [
+     [
+      "-",
+      "Nora and the Clockmaker is a novel of 2011 in three parts.",
+      "kx037"
+     ],
+     [
+      "Nora",
+      "Nora is stubborn and quick to forgive.",
+      "kx038"
+     ]
+    ]
+   },
+   {
+    "title": "Characters",
+    "passages": [
+     [
+      "Felix",
+      "Felix is vain, with a personality made for the stage.",
+      "kx039"
+     ],
+     [
+      "Old Bram",
+      "Old Bram is gentle and forgets every name.",
+      "kx040"
+     ]
+    ]
+   }
+  ],
+  "id": "title with a name 5"
+ },
+ {
+  "kind": "same surname",
+  "lang": "ja",
+  "q": "画家の樫村宗一、樫村宗二、樫村アヤの生年と代表作を教えてください。",
+  "names": [
+   "樫村宗一",
+   "樫村宗二",
+   "樫村アヤ"
+  ],
+  "goal": "樫村宗一 樫村宗二 樫村アヤ 生年 代表作",
+  "queries": [
+   "樫村宗一 画家 生年 代表作",
+   "樫村宗二 画家 生年 代表作",
+   "樫村アヤ 画家 生年 代表作"
+  ],
+  "pages": [
+   {
+    "title": "樫村宗一",
+    "passages": [
+     [
+      "樫村宗一",
+      "樫村宗一は1921年生まれの画家で、代表作は「朝の港」。",
+      "kx044"
+     ],
+     [
+      "樫村宗二",
+      "弟の宗二も画家で、1925年に生まれた。",
+      "kx045"
+     ]
+    ]
+   },
+   {
+    "title": "樫村宗二",
+    "passages": [
+     [
+      "樫村宗二",
+      "樫村宗二の代表作は「枯野」。",
+      "kx046"
+     ],
+     [
+      "樫村宗一",
+      "兄は戦後に画家をやめて教師になった。",
+      "kx047"
+     ]
+    ]
+   },
+   {
+    "title": "樫村アヤ",
+    "passages": [
+     [
+      "樫村アヤ",
+      "樫村アヤは1950年生まれの画家で、代表作は「青い椅子」。",
+      "kx048"
+     ]
+    ]
+   }
+  ],
+  "id": "same surname 1"
+ },
+ {
+  "kind": "same surname",
+  "lang": "ja",
+  "q": "双子の歌手、日向ナギと日向ナミの違いは？ 声域と担当を比べて。",
+  "names": [
+   "日向ナギ",
+   "日向ナミ"
+  ],
+  "goal": "日向ナギ 日向ナミ 声域 担当 違い",
+  "queries": [
+   "日向ナギ 声域 担当",
+   "日向ナミ 声域 担当"
+  ],
+  "pages": [
+   {
+    "title": "日向ナギ プロフィール",
+    "passages": [
+     [
+      "日向ナギ",
+      "日向ナギの声域はアルトで、担当は作詞。",
+      "kx052"
+     ]
+    ]
+   },
+   {
+    "title": "日向ナミ プロフィール",
+    "passages": [
+     [
+      "日向ナミ",
+      "日向ナミの声域はソプラノで、担当は作曲。",
+      "kx053"
+     ]
+    ]
+   },
+   {
+    "title": "双子の歌手 日向姉妹",
+    "passages": [
+     [
+      "日向ナギ&日向ナミ",
+      "日向姉妹は2016年に双子の歌手としてデビューした。",
+      "kx054"
+     ],
+     [
+      "日向ナギ",
+      "姉のほうが左利きで、ギターも弾く。",
+      "kx055"
+     ]
+    ]
+   }
+  ],
+  "id": "same surname 3"
+ },
+ {
+  "kind": "same surname",
+  "lang": "en",
+  "q": "Give me the birth years and professions of Anton Veldt, Clara Veldt and Ruth Veldt.",
+  "names": [
+   "Anton Veldt",
+   "Clara Veldt",
+   "Ruth Veldt"
+  ],
+  "goal": "Veldt family birth years and professions",
+  "queries": [
+   "Anton Veldt birth year profession",
+   "Clara Veldt birth year profession",
+   "Ruth Veldt birth year profession"
+  ],
+  "pages": [
+   {
+    "title": "Anton Veldt",
+    "passages": [
+     [
+      "Anton Veldt",
+      "Anton Veldt, birth year 1902, was a bridge engineer by profession.",
+      "kx060"
+     ],
+     [
+      "Clara Veldt",
+      "His sister Clara was born in 1907 and became a chemist.",
+      "kx061"
+     ]
+    ]
+   },
+   {
+    "title": "Ruth Veldt",
+    "passages": [
+     [
+      "Ruth Veldt",
+      "Ruth Veldt, birth year 1931, is a translator by profession.",
+      "kx062"
+     ],
+     [
+      "Anton Veldt",
+      "Her father built the bridge at Lorn.",
+      "kx063"
+     ]
+    ]
+   }
+  ],
+  "id": "same surname 5"
+ },
+ {
+  "kind": "names and facts",
+  "lang": "ja",
+  "q": "路面電車のK3形、K5形、K9形を比べたいです。それぞれの定員、製造会社、最高速度、車体の色を教えてください。",
+  "names": [
+   "K3形",
+   "K5形",
+   "K9形"
+  ],
+  "goal": "K3形、K5形、K9形の定員、製造会社、最高速度、車体の色",
+  "queries": [
+   "K3形 路面電車 定員 製造会社 最高速度 車体色",
+   "K5形 路面電車 定員 製造会社 最高速度 車体色",
+   "K9形 路面電車 定員 製造会社 最高速度 車体色"
+  ],
+  "pages": [
+   {
+    "title": "路面電車K3形",
+    "passages": [
+     [
+      "K3形",
+      "K3形の定員は60人、最高速度は40km/h。",
+      "kx067"
+     ]
+    ]
+   },
+   {
+    "title": "路面電車K5形",
+    "passages": [
+     [
+      "K5形",
+      "K5形の定員は82人、車体の色は緑。",
+      "kx068"
+     ]
+    ]
+   },
+   {
+    "title": "路面電車K9形",
+    "passages": [
+     [
+      "K9形",
+      "K9形の製造会社は東雲車両で、最高速度は60km/h。",
+      "kx069"
+     ]
+    ]
+   }
+  ],
+  "id": "names and facts 1"
+ },
+ {
+  "kind": "names and facts",
+  "lang": "ja",
+  "q": "モーターのAX-1、AX-2、BX-7の出力、重さ、価格、発売日、保証期間をまとめて。",
+  "names": [
+   "AX-1",
+   "AX-2",
+   "BX-7"
+  ],
+  "goal": "AX-1 AX-2 BX-7 モーター 出力 重さ 価格 発売日",
+  "queries": [
+   "AX-1 モーター 出力 重さ 価格 発売日",
+   "AX-2 モーター 出力 重さ 価格 発売日",
+   "BX-7 モーター 出力 重さ 価格 発売日"
+  ],
+  "pages": [
+   {
+    "title": "モーター一覧",
+    "passages": [
+     [
+      "AX-1",
+      "AX-1は出力120W、重さ1.1kg。",
+      "kx072"
+     ],
+     [
+      "AX-2",
+      "AX-2は出力200W、重さ1.6kg。",
+      "kx073"
+     ],
+     [
+      "BX-7",
+      "BX-7は出力750W、価格は48000円。",
+      "kx074"
+     ]
+    ]
+   }
+  ],
+  "id": "names and facts 3"
+ },
+ {
+  "kind": "names and facts",
+  "lang": "en",
+  "q": "Compare the tents Ridge 2, Ridge 4 and Alto. For each give the weight, the price, the packed size, the colour, the season rating and the warranty.",
+  "names": [
+   "Ridge 2",
+   "Ridge 4",
+   "Alto"
+  ],
+  "goal": "Ridge 2, Ridge 4 and Alto tent weight price packed size",
+  "queries": [
+   "Ridge 2 tent weight price packed size",
+   "Ridge 4 tent weight price packed size",
+   "Alto tent weight price packed size"
+  ],
+  "pages": [
+   {
+    "title": "Ridge 2 tent",
+    "passages": [
+     [
+      "Ridge 2",
+      "The Ridge 2 tent has a weight of 1.9 kg.",
+      "kx077"
+     ]
+    ]
+   },
+   {
+    "title": "Ridge 4 tent",
+    "passages": [
+     [
+      "Ridge 4",
+      "The Ridge 4 tent has a weight of 3.2 kg and a price of 310 dollars.",
+      "kx078"
+     ]
+    ]
+   },
+   {
+    "title": "Alto tent",
+    "passages": [
+     [
+      "Alto",
+      "The Alto tent has a packed size of 40 cm.",
+      "kx079"
+     ]
+    ]
+   }
+  ],
+  "id": "names and facts 5"
+ },
+ {
+  "kind": "short names",
+  "lang": "ja",
+  "q": "「夜店のふたり」のユズっちとマサ兄の年齢と仕事を教えて。",
+  "names": [
+   "ユズっち",
+   "マサ兄"
+  ],
+  "goal": "夜店のふたり ユズっち マサ兄 年齢 仕事",
+  "queries": [
+   "夜店のふたり ユズっち 年齢 仕事",
+   "夜店のふたり マサ兄 年齢 仕事"
+  ],
+  "pages": [
+   {
+    "title": "夜店のふたり 登場人物",
+    "passages": [
+     [
+      "ユズっち",
+      "柚木カリンは年齢20歳。仕事は綿あめ屋で、ユズっちと呼ばれる。",
+      "kx082"
+     ],
+     [
+      "マサ兄",
+      "正岡ヒロは年齢28歳。仕事は射的屋で、あだ名はマサ兄。",
+      "kx083"
+     ],
+     [
+      "ユズっち",
+      "カリンは左の頬にほくろがある。",
+      "kx084"
+     ]
+    ]
+   }
+  ],
+  "id": "short names 1"
+ },
+ {
+  "kind": "short names",
+  "lang": "ja",
+  "q": "ゲーム「銀河便」のアレク、ベス、ドクの能力を比較して。",
+  "names": [
+   "アレク",
+   "ベス",
+   "ドク"
+  ],
+  "goal": "銀河便 アレク ベス ドク 能力",
+  "queries": [
+   "銀河便 アレク 能力",
+   "銀河便 ベス 能力",
+   "銀河便 ドク 能力"
+  ],
+  "pages": [
+   {
+    "title": "銀河便 アレクサンドル",
+    "passages": [
+     [
+      "アレク",
+      "アレクサンドルの能力は加速。",
+      "kx088"
+     ]
+    ]
+   },
+   {
+    "title": "銀河便 エリザベス",
+    "passages": [
+     [
+      "ベス",
+      "エリザベスの能力は修理。",
+      "kx089"
+     ]
+    ]
+   },
+   {
+    "title": "銀河便 ドクトル・ヤン",
+    "passages": [
+     [
+      "ドク",
+      "ドクトル・ヤンの能力は治療。",
+      "kx090"
+     ]
+    ]
+   }
+  ],
+  "id": "short names 3"
+ },
+ {
+  "kind": "short names",
+  "lang": "en",
+  "q": "What do Doc Penny and Ziggy do in the comic Marsh Lights, and how old are they?",
+  "names": [
+   "Doc Penny",
+   "Ziggy"
+  ],
+  "goal": "Marsh Lights comic Doc Penny and Ziggy role and age",
+  "queries": [
+   "Marsh Lights Doc Penny role age",
+   "Marsh Lights Ziggy role age"
+  ],
+  "pages": [
+   {
+    "title": "Marsh Lights comic",
+    "passages": [
+     [
+      "Doc Penny",
+      "Penelope Marsh, called Doc Penny, has the role of a vet, age 45.",
+      "kx094"
+     ],
+     [
+      "Ziggy",
+      "Sigmund Ortiz, age 12, is called Ziggy and steers the boat.",
+      "kx095"
+     ]
+    ]
+   }
+  ],
+  "id": "short names 5"
+ },
+ {
+  "kind": "name within a name",
+  "lang": "ja",
+  "q": "「古都の番人」のアキラとアキラコの性格の違いを教えて。",
+  "names": [
+   "アキラ",
+   "アキラコ"
+  ],
+  "goal": "古都の番人 アキラとアキラコの性格",
+  "queries": [
+   "古都の番人 アキラ 性格",
+   "古都の番人 アキラコ 性格"
+  ],
+  "pages": [
+   {
+    "title": "古都の番人 アキラ",
+    "passages": [
+     [
+      "アキラ",
+      "アキラの性格は冷静で、約束を守る。",
+      "kx098"
+     ]
+    ]
+   },
+   {
+    "title": "古都の番人 アキラコ",
+    "passages": [
+     [
+      "アキラコ",
+      "アキラコの性格は気まぐれで、嘘をつく。",
+      "kx099"
+     ]
+    ]
+   }
+  ],
+  "id": "name within a name 1"
+ },
+ {
+  "kind": "name within a name",
+  "lang": "ja",
+  "q": "カメラのルミナ、ルミナプロ、ルミナミニの画素数と重さは？",
+  "names": [
+   "ルミナ",
+   "ルミナプロ",
+   "ルミナミニ"
+  ],
+  "goal": "ルミナ ルミナプロ ルミナミニ カメラ 画素数 重さ",
+  "queries": [
+   "カメラ ルミナ 画素数 重さ",
+   "カメラ ルミナプロ 画素数 重さ",
+   "カメラ ルミナミニ 画素数 重さ"
+  ],
+  "pages": [
+   {
+    "title": "カメラ ルミナ",
+    "passages": [
+     [
+      "ルミナ",
+      "ルミナの画素数は2400万、重さは480g。",
+      "kx102"
+     ]
+    ]
+   },
+   {
+    "title": "カメラ ルミナプロ",
+    "passages": [
+     [
+      "ルミナプロ",
+      "ルミナプロの画素数は4500万、重さは790g。",
+      "kx103"
+     ]
+    ]
+   },
+   {
+    "title": "カメラ ルミナミニ",
+    "passages": [
+     [
+      "ルミナミニ",
+      "ルミナミニの画素数は2000万、重さは260g。",
+      "kx104"
+     ]
+    ]
+   }
+  ],
+  "id": "name within a name 3"
+ },
+ {
+  "kind": "name within a name",
+  "lang": "en",
+  "q": "Compare the robots Kestrel and Kestrel Max: battery life and payload.",
+  "names": [
+   "Kestrel",
+   "Kestrel Max"
+  ],
+  "goal": "Kestrel and Kestrel Max robots battery life payload",
+  "queries": [
+   "Kestrel robot battery life payload",
+   "Kestrel Max robot battery life payload"
+  ],
+  "pages": [
+   {
+    "title": "Kestrel robot",
+    "passages": [
+     [
+      "Kestrel",
+      "The Kestrel has a battery life of 4 hours.",
+      "kx108"
+     ]
+    ]
+   },
+   {
+    "title": "Kestrel Max robot",
+    "passages": [
+     [
+      "Kestrel Max",
+      "The Kestrel Max has a payload of 30 kg.",
+      "kx109"
+     ]
+    ]
+   }
+  ],
+  "id": "name within a name 5"
+ },
+ {
+  "kind": "on no page",
+  "lang": "ja",
+  "q": "作家の芹沢モエと雨宮カイの出身地と代表作を調べて。",
+  "names": [
+   "芹沢モエ",
+   "雨宮カイ"
+  ],
+  "goal": "作家 芹沢モエと雨宮カイの出身地と代表作",
+  "queries": [
+   "芹沢モエ 作家 出身地 代表作",
+   "雨宮カイ 作家 出身地 代表作"
+  ],
+  "pages": [
+   {
+    "title": "芹沢モエ",
+    "passages": [
+     [
+      "芹沢モエ",
+      "作家の芹沢モエの出身地は松江で、代表作は「紙の月夜」。",
+      "kx110"
+     ]
+    ]
+   },
+   {
+    "title": "若手作家の紹介",
+    "passages": [
+     [
+      "-",
+      "作家の雨森リクの出身地は高松で、代表作は「硝子の庭」。",
+      "kx111"
+     ]
+    ]
+   }
+  ],
+  "id": "on no page 1"
+ },
+ {
+  "kind": "on no page",
+  "lang": "ja",
+  "q": "棋士の名取康介と名取玲奈の段位と師匠を教えて。",
+  "names": [
+   "名取康介",
+   "名取玲奈"
+  ],
+  "goal": "棋士 名取康介と名取玲奈の段位と師匠",
+  "queries": [
+   "名取康介 棋士 段位 師匠",
+   "名取玲奈 棋士 段位 師匠"
+  ],
+  "pages": [
+   {
+    "title": "名取康介",
+    "passages": [
+     [
+      "名取康介",
+      "名取康介は棋士で、段位は六段、師匠は古賀正臣。",
+      "kx115"
+     ]
+    ]
+   }
+  ],
+  "id": "on no page 3"
+ },
+ {
+  "kind": "on no page",
+  "lang": "en",
+  "q": "Tell me about the biographies of the botanists Hester Lund and Paul Aveling.",
+  "names": [
+   "Hester Lund",
+   "Paul Aveling"
+  ],
+  "goal": "botanists Hester Lund and Paul Aveling biography",
+  "queries": [
+   "Hester Lund botanist biography",
+   "Paul Aveling botanist biography"
+  ],
+  "pages": [
+   {
+    "title": "Hester Lund, botanist",
+    "passages": [
+     [
+      "Hester Lund",
+      "Hester Lund was a botanist who described forty mosses.",
+      "kx118"
+     ]
+    ]
+   },
+   {
+    "title": "Paul Averling",
+    "passages": [
+     [
+      "-",
+      "Paul Averling is a racing driver; a biography came out in 2003.",
+      "kx119"
+     ]
+    ]
+   }
+  ],
+  "id": "on no page 5"
+ }
+]

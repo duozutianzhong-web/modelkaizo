@@ -89,7 +89,7 @@ void GpuPass::add(int l, int64_t P, int n, uint32_t y, int done, const Read& blo
     }
     run_.add({[=, this, &at, &L](uint32_t) { mix_.shared(L.moe, n); experts_.compute(l, mix_.at().picks, mix_.at().record, n, outs_); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
 }
-int GpuPass::finish() { try { const int lists = run_.run(); linear_.ran(state_, 0, linear_.layers()); return lists; } catch (...) { linear_.ran(state_, 0, 0); throw; } }
+int GpuPass::finish(int n) { try { const int lists = run_.run(); linear_.ran(state_, 0, linear_.layers()); experts_.done(n, true); return lists; } catch (...) { linear_.ran(state_, 0, 0); experts_.done(n, false); throw; } }
 
 int GpuPass::run(const Tokens& t, const Read& block) {
     if (t.n < 1 || t.n > size_.most || t.logits > t.n) throw GpuError("too much at once");
@@ -113,7 +113,7 @@ int GpuPass::run(const Tokens& t, const Read& block) {
         g_.then(); if (t.logits) g_.down(size_t(logits_) * 4, size_t(t.logits) * head_.nr * 4);
         if (ahead_) { ahead_->input(t.P, n, embed_, joined_, at.res); g_.then(); attend(layers_.back(), n, LinearLayers::kNone, false); }  // for its guesses it has to remember these tokens
     }, {}});
-    return finish();
+    return finish(n);
 }
 
 int GpuPass::guess(const Guess& t, const Read& block) {
@@ -130,7 +130,7 @@ int GpuPass::guess(const Guess& t, const Read& block) {
         for (auto [first, end] : t.rows) { product(head_, at.cur, record_, 1, uint32_t(to), first, end); to += size_t(std::min(end, head_.nr / kRows) - first) * kRows; }
         g_.then(); g_.down(size_t(logits_) * 4, (to - logits_) * 4);
     }, {}});
-    return finish();
+    return finish(0);
 }
 
 }  // namespace mk

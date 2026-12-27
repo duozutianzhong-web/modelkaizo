@@ -5,6 +5,7 @@
 
 - `vk.h`: the part of Vulkan 1.1 we use, in our own words; `tests/check_vk.cpp` compares it with the official header. The driver's library is opened at run time.
 - `product.comp`: matrix times vectors. `compile.sh` makes `words.inl` from it (glslang-tools, spirv-tools), which is what the engine is built with.
+- `expert.comp`, `expert.glsl`, `../gpu_products.cpp`: the products of a layer's experts, which are chosen on the card. `compile.sh` takes their codebooks from `iq_tables.h`.
 - `../gpu.cpp`: device, memory, one list of steps at a time. `../layers.cpp`, `on_card()`: the products of a layer. `../weight_store.cpp`, `fill_card()`: what lies there: the head, then layer after layer, whole ones only. The RAM they took goes to the experts.
 
 The numbers are those of `kernels_scalar.cpp`, down to the last bit, on every card that rounds as Vulkan demands: integers, single additions and products in a fixed order, nothing fused.

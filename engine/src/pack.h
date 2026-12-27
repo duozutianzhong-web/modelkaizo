@@ -14,6 +14,9 @@ struct PackMat { Fmt fmt; uint16_t lut, pad; int nr, nc, rows; uint64_t off, byt
 struct PackVec { uint64_t off, n; };                                                  // float32
 struct PackRows { uint32_t type = 0; int dim = 0; uint64_t rows = 0, off = 0, row_bytes = 0; };
 struct PackExperts { uint64_t off = 0; PackMat part[3]; };  // gate, up, down; part[i].off is relative to the expert
+// A layer whose experts are not all stored alike: the ways there are, in the order of the first expert of each, which of them each expert has,
+// and where each begins, relative to the layer. The last of `at` is the size of the layer.
+struct PackMixed { std::vector<PackExperts> ways; std::vector<uint8_t> of; std::vector<uint64_t> at; };
 
 inline constexpr const char* kExpertParts[3] = {"ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"};
 
@@ -24,9 +27,15 @@ struct PackDir {
     std::vector<int64_t> token_types;
     std::map<std::string, PackMat> mats;
     std::map<std::string, PackVec> vecs;
-    std::vector<PackExperts> experts;  // per layer
+    std::vector<PackExperts> experts;  // per layer; in a mixed one, those that are stored like expert 0. The shapes are the same for all
+    std::map<int, PackMixed> mixed;    // by layer
     uint64_t expert_bytes = 0;         // size of the largest expert
-    uint64_t expert_size(int layer) const { const auto& p = experts[layer].part[2]; return align_up(p.off + p.bytes, kPage); }  // on disk
+    const PackExperts& expert(int layer, int id) const { const auto m = mixed.find(layer); return m == mixed.end() ? experts[layer] : m->second.ways[m->second.of[id]]; }  // its parts; where it begins says expert_off()
+    uint64_t expert_size(int layer, int id = 0) const { const auto& p = expert(layer, id).part[2]; return align_up(p.off + p.bytes, kPage); }  // on disk
+    uint64_t expert_off(int layer, int id) const { const auto m = mixed.find(layer); return experts[layer].off + (m == mixed.end() ? uint64_t(id) * expert_size(layer) : m->second.at[id]); }
+    uint64_t layer_bytes(int layer) const { const auto m = mixed.find(layer); return m == mixed.end() ? expert_size(layer) * i("expert_count") : m->second.at.back(); }  // of all its experts
+    void set_experts(int layer, const std::vector<PackExperts>& each);  // describes every expert of a layer; the places of the parts are set here, that of the layer stays
+    void place_mixed(int layer);                                        // works out `at`
     PackRows embed, ngram;
     std::string ngram_file;            // file holding the n-gram table, next to the pack
     std::map<std::string, std::string> texts;  // architecture, chat template and other settings that are not numbers
@@ -46,7 +55,8 @@ struct PackDir {
 };
 
 // What a program needs that writes model files in its own way, like make/repack.cpp.
-inline constexpr const char *kPackMagic = "MKPACK01", *kPartMagic = "MKPART01";  // the second while it is being written
+inline constexpr const char *kPackMagic = "MKPACK01", *kMixedMagic = "MKPACK02", *kPartMagic = "MKPART01";  // with mixed layers, which engines before them must not read; while it is being written
+inline const char* pack_magic(const PackDir& d) { return d.mixed.empty() ? kPackMagic : kMixedMagic; }
 // The first page of the file. Then come the checksums and the weights, and at the end the directory. Earlier versions had no checksums
 // and wrote only the first three fields.
 struct PackHead { char magic[8]; uint64_t dir, dir_bytes, dir_sum, pieces; };
@@ -84,7 +94,7 @@ public:
     void mat(const std::string& name, PackMat m);  // m.off is set here
     void vec(const std::string& name, uint64_t n);
     void table(PackRows& to, uint32_t type, int width, uint64_t rows);  // to: dir.embed or dir.ngram
-    void experts(int layer, int count, const PackMat (&parts)[3]);      // expert x of the layer begins at dir.experts[layer].off + x * dir.expert_size(layer)
+    void experts(int layer, const std::vector<PackExperts>& each);      // where expert x of the layer begins says dir.expert_off(layer, x)
     uint64_t settle();                                                  // to be called once, after the last one: only then the places are known. Returns by how much they have moved
     uint64_t size() const;                                              // of the whole file
 private:
@@ -105,7 +115,7 @@ private:
 };
 // Which weights of a GGUF file go where: `rows` rows from row `first` on to `off`. As a matrix if m has inputs, else as float32 if `floats`, else as they are.
 struct PackTake { const GTensor* t; uint64_t first, rows; PackMat m; uint64_t off; bool floats = false; int layer = -1; };  // layer: of an expert
-struct OwnExperts { struct Layer { PackMat part[3] = {}; }; std::map<int, Layer> layers; std::vector<float> tables; };  // parts with inputs take the place of the file's; tables: for ring.tables
+struct OwnExperts { std::map<int, std::vector<PackExperts>> layers; std::vector<float> tables; };  // layers: every expert; parts with inputs take the place of the file's, for all experts or none. tables: for ring.tables
 struct PackPlan { PackLayout layout; std::vector<PackTake> takes; };  // settled; the takes in the order of the file
 PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fits16, const OwnExperts& own = {});  // fits16: whether a float matrix can be stored as bfloat16 without loss. There are no takes for what is our own
 bool exact16(uint32_t type, const uint8_t* p, uint64_t bytes);  // the same of weights in F32, F16 or BF16

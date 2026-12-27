@@ -1,5 +1,5 @@
-// Whole passes of Qwen4 on the graphics card against those of the scalar kernels, bit for bit: test_gpu_pass MODEL.mkp TOKENS [PLACES]
-// PLACES: for blocks of the attention memory on the card, by layer. The experts' products are left to the processor here. Without a driver there is nothing to test (77).
+// Whole passes of Qwen4 on the graphics card against those of the scalar kernels, bit for bit: test_gpu_pass MODEL.mkp TOKENS [PLACES [CARD]]
+// PLACES: for blocks of the attention memory on the card, by layer. CARD: MB of its memory for experts; without it their products are left to the processor. Without a driver there is nothing to test (77).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -7,6 +7,7 @@
 #include <cstring>
 #include <random>
 
+#include "gpu_moe.h"
 #include "gpu_pass.h"
 using namespace mk;
 #include "gpu/words.inl"
@@ -55,7 +56,9 @@ int main(int argc, char** argv) {
 #endif
     Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
     std::mt19937 rng(7); std::vector<int> ids(std::atoi(argv[2])); for (int& i : ids) i = int(rng() % m.ws->dir.embed.rows);
-    HostExperts experts(*g, m); GpuPass pass(*g, c, *m.ws, {16, GpuRun::kReport, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}, experts);
+    std::unique_ptr<GpuExperts> experts; uint32_t words = GpuRun::kReport;  // the PC's, or with a fourth argument the card's own in that many MB
+    if (argc > 4) { experts = std::make_unique<GpuMoe>(*g, *m.ws, c, uint64_t(std::atof(argv[4]) * 1e6)); words = GpuMoe::words(c, int(m.ws->dir.experts.size())); } else experts = std::make_unique<HostExperts>(*g, m);
+    GpuPass pass(*g, c, *m.ws, {16, words, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}, *experts);
     const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = 0, lists = 0, passes = 0; const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
     const int layers = int(std::count(c.linear.begin(), c.linear.end(), 0));
     const auto block = [&](int l, int slot, uint8_t* to) {
