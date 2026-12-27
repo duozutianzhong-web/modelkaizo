@@ -1498,7 +1498,7 @@ Json ChatEngine::answer(Answer& a) {
     for (size_t i = msgs.a.size(); sp.home != Script::NONE && i-- > 0 && i + 12 > msgs.a.size();) if (msgs.a[i].str("role") == "user") for (const char* before : {"", " "})  // words that the user writes
         for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
-    int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", effort == 1 ? kLight : 1e18); Rounds circle; bool round_and_round = false;  // without a limit only as long as they get anywhere; who asks for a number of them gets it
+    int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", effort == 1 ? kLight : 1e18); Rounds circle; bool round_and_round = false; const int wanted_times = times_asked(text);  // without a limit only as long as they get anywhere; who asks for a number of them gets it
     bool hurried = old.find("hurried"), repeats = false, ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
 
     if (goes_on && in_thought && steps.a.empty() && !opt.find("max_thoughts")) {  // it may have gone round before it was stopped
@@ -1637,7 +1637,7 @@ Json ChatEngine::answer(Answer& a) {
             if (asking && tools && fmt_.complete(asked, needed, number, rest)) { natural = true; return false; }
             for (auto& b : reader.push(std::string(m_.tok.bytes(k)), m_.tok.is_mark(k) ? m_.tok.name(k) : "")) { turn(b.part); if (asking) add_call(b.mark, b.s); else { batch += u8.push(b.s); flush(false); } }
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
-            if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown)) { repeats = true; good = until[shown.size() - n]; return false; } }
+            if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
             if (no_more && said.size() > said_at) dec.never(calls_begin);
             dec.prose(story && !asking && !thinking); dec.presence(asking ? 0 : sp.presence); dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
@@ -1673,7 +1673,7 @@ Json ChatEngine::answer(Answer& a) {
             if (now_s() - saved > 10) { more = !asking && (some(true) || some(false)); in_thought = thinking; put(reply(true)); more = false; saved = now_s(); }
         }
         batch += u8.push(reader.held()); flush(true); in_thought = thinking; gen_s += now_s() - t1; if (cut >= 0) { pending_.push_back(cut); more = true; }
-        if (repeats) { emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
+        if (repeats) { good = sentence_end(said, good); emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
         if (!rest.empty()) add_call(true, rest);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.end(reader.part() == ReplyReader::THOUGHT, asking)); pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         auto whole = [](const std::string& s) { Utf8Stream u; std::string r = u.push(s); return r += u.flush(); };  // the service refuses half a character

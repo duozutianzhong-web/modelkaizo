@@ -14,9 +14,15 @@
 
 namespace mk {
 
-// How many tokens at the end only repeat a piece of at most 8; 0 unless they are too many for a line across a table or a program.
+// How many tokens at the end are to go because they only repeat themselves; 0 unless they are too many for a line across a table or a program.
+// Of a piece of more than 8 the first is left: it was said, and only then went round. It has to stand there 6 times in a row, more often than a refrain.
+// asked: how often the user wanted something said.
 constexpr int kRepeated = 128;
-int repeated(const std::vector<int>& tokens);
+int repeated(const std::vector<int>& tokens, int asked = 0);
+int times_asked(const std::string& question);  // 「20回書いて」: 20; 0 if it speaks of no number of times
+bool in_rows(const std::string& said);         // it ends in a program or a table, where equal lines may be right: they get kInRows tokens
+constexpr int kInRows = 1024;
+size_t sentence_end(const std::string& said, size_t from);  // from, or where the sentence it stands in ends
 
 // Thoughts that only go round, in however long a circle: nearly all of the last kRound tokens stand in groups of six that were there twice before.
 class Rounds {
