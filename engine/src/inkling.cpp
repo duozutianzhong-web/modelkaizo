@@ -177,7 +177,7 @@ void Inkling::forward(State& base, const int* tokens, int n, float* logits, int 
         mm(head_, norms, D, n_logits, logits, head_.nr); if (final_cap_ > 0) for (size_t i = 0; i < size_t(n_logits) * head_.nr; i++) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_);
         lap(time.head);
     }
-    s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
+    card_sound(); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
 }
 
 }  // namespace mk

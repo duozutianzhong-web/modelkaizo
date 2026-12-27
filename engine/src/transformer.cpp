@@ -386,7 +386,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         if (logit_scale_ != 1 || final_cap_ > 0) for (size_t i = 0; i < size_t(n_logits) * head_.nr; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); }
         lap(time.head);
     }
-    s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
+    card_sound(); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
 }
 void Transformer::accept(State& base, int n) {
     auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
