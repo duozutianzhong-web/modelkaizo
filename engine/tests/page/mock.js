@@ -113,6 +113,13 @@ async function bound(m) { const to = { ram: m.ram === null ? 5 : m.ram ?? bounds
 // The file for pictures: EYES=1 has it still to be fetched. The first time it cannot be had.
 let sight = process.env.EYES ? { step: 'offered', size: 902822144 } : null, tries = 0;
 async function see(load) { if (!load) { sight = { step: 'offered', size: sight.size }; return; } const mine = sight = { step: 'loading', size: sight.size, done: .1 }; await looked(2); if (sight != mine) return; if (!tries++) { sight = { step: 'offered', size: mine.size, why: 'ダウンロードを続けられませんでした。' }; return; } mine.done = .43; await looked(tries > 2 ? 2 : 99); if (sight != mine) return; mine.step = 'waiting'; await looked(2); down = true; await looked(3); sight = null; down = false; }
+// The model with 8 bits: BETTER=1 has it offered, BETTER=full with too little room, BETTER=dies goes back to the one before. The first time it cannot be had.
+let better = process.env.BETTER ? { step: 'offered', size: 62.3e9, now: 27.8e9, old: 27.8e9, need: 63.1e9, free: process.env.BETTER == 'full' ? 40e9 : 200e9 } : null, asks = 0;
+async function swap(load) {
+  const now = o => better = { ...better, why: undefined, done: undefined, rate: undefined, ...o }; if (!load) return now({ step: 'offered', done: .43 }); let mine = now({ step: 'loading', done: .1, rate: 1e7 }); await looked(2); if (better != mine) return;
+  if (!asks++) return now({ step: 'offered', done: .1, why: 'ダウンロードを続けられませんでした。' }); mine = now({ step: 'loading', done: .43, rate: 1e7 }); if (asks == 2) return; await looked(1); mine = now({ step: 'checking', done: .5 }); await looked(2); now({ step: 'waiting' }); await looked(2); down = true; await looked(3);
+  now(process.env.BETTER == 'dies' ? { step: 'offered', done: undefined, why: '8ビット版が動かなかったので、前のモデルに戻しました。会話はそのままです。' } : { step: 'trying' }); down = false;
+}
 const files = {}, taken = []; const early = []; let asked = 0;  // files: how far each is; taken: those that came with a question; early: what was to be read before one
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
@@ -128,8 +135,9 @@ http.createServer(async (q, r) => {
   if (u == '/test/came') return j({ came, codes: [...codes] });
   if (u == '/api/enter') { if (!codes.delete(m.code)) return no(403, 'このリンクはもう使えません。'); if (m.code == 'old') { owner = who; return j({ adopted: Object.keys(chats).length, left: 0 }); } const secret = m.code == 'own' ? OWN : PASSED; return j({ secret, own: secret == OWN }); }
   if (u == '/api/code') return j({ code: 'passed' });
-  if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight } } : {}) };
+  if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight }, ...better && { model8: better } } : {}) };
   if (u == '/api/eyes') { if (!at_.eyes) return no(403, 'x'); see(m.load); return j(sight); }
+  if (u == '/api/model8') { if (!at_.model8) return no(403, 'x'); if (better.need > better.free) return no(400, 'x'); swap(m.load); return j(better); }
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }
   if (u == '/api/place') { if (m) freed = true; return j({ models: 28.1e9, chats: 12.3e6, again: freed ? 0 : 1.31e9, updates: 4.2e6, ...!q.headers['x-relay'] && at_.own && { places: ['/home/me/modelkaizo'] } }); }
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...process.env.EYES && { images: !sight }, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
