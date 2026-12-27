@@ -29,6 +29,7 @@ public:
     using Tell = std::function<void(const Json&)>;  // {type: "change", change}, for the page
     struct Result { std::string text; bool notes = false; };  // for the model; notes: something that stands in them is in it
     Result call(const ChatFormat::Call& c, const std::function<std::string(const std::string&)>& numbered, const Asked& asked, const Tell& tell);  // numbered: the path of the note with this number, or what it was given
+    void seen(const std::string& text) { std::lock_guard<std::mutex> l(m_); seen_ += text + "\n"; }  // what the model was given to read: a summary of notes may only say what stands there
     Json changes() const { std::lock_guard<std::mutex> l(m_); return changes_; }  // of this answer: [{id, action, file, to, before, after, url, asked, state}], state: "made", "undone", or "refused", which only the next answer has to know
     std::string place(const std::string& note);  // of "open" and "today": the path, or nothing
 
@@ -42,13 +43,15 @@ public:
     // The only text that is looked at to tell whether it was asked for: the person's own message, what is to be done to which note, and whether
     // just that was refused and offered in the answer before, to which the message may say yes.
     static std::string wish(const std::string& words, const std::string& action, const std::string& target, bool offered);
+    static std::string made_up(const std::string& text, const std::string& seen);  // the words of a text, if most of them stand nowhere in what was seen
+    enum Source { NONE, PERHAPS, NOTES }; static Source rests_on(const std::string& question);  // whether what it wants written down is to come out of the notes
     static void shorten(std::string& before, std::string& after);  // to the changed place and the lines around it
 
 private:
     Json card(const Change& c, const std::string& action) const;
     Result change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l);
     Notes& notes_; Vault_edit edit_; mutable std::mutex m_;
-    std::string chat_, words_; Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one
+    std::string chat_, words_, seen_; int unread_ = 0; Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one
 };
 
 struct Kept { std::string note, heading, text; int day = 0; bool task = false; };  // note "": the daily note of `day`, counted since 1970
