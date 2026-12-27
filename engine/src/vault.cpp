@@ -743,19 +743,20 @@ void Vault_edit::rewrite(const std::string& id, const std::string& text) {
     Step n = s; n.there = true; n.was = all_of(t.at(s.path)); n.now = text; if (n.was == text) return;
     go(t.root, n, id, "local"); s.now = text; s.seal.clear(); p->c.after = trimmed(text, "\n"); write_record(*p); settle(*p, false); notes_.refresh();
 }
-void Vault_edit::withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays) {
-    for (auto& c : done(kDays)) if (c.chat == chat && !stays(c)) try {
+Strings Vault_edit::withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays) {
+    Strings left; for (auto& c : done(kDays)) if (c.chat == chat && !stays(c)) try {
         try { undo(c.id); continue; } catch (const Told&) {}
-        std::lock_guard<std::mutex> one(one_); const auto p = read_record(c.id); const Tree t(notes_); if (t.vault != p->vault || p->steps.size() != 1 || !p->steps[0].stays || !p->steps[0].to.empty()) continue;
+        std::lock_guard<std::mutex> one(one_); const auto p = read_record(c.id); const Tree t(notes_); if (t.vault != p->vault || p->steps.size() != 1 || !p->steps[0].stays || !p->steps[0].to.empty()) { left.push_back(c.file); continue; }
         Step s = p->steps[0]; std::error_code ec; const fs::path at_ = t.at(s.path); if (there(at_)) {
             const std::string is = all_of(at_); s.now = without(s.was, is, c.before, c.after); s.was = is; s.stays = p->steps[0].there || !trimmed(s.now).empty(); s.there = true; s.bin = false;
-            if (of_page(s.path) && s.now != is) { if (s.stays) continue; }  // of a canvas single lines cannot go: what somebody has changed since stays whole
+            if (of_page(s.path) && s.now != is) { if (s.stays) { left.push_back(c.file); continue; } }  // of a canvas single lines cannot go: what somebody has changed since stays whole
             bool ours; { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(p->vault + "\n" + s.path); ours = o != own_.end() && o->second == hash_of(is); }
             if (s.now != is || !s.stays) { go(t.root, s, c.id, "local"); { std::lock_guard<std::mutex> l(m_); own_.erase(p->vault + "\n" + s.path); if (ours && s.stays) own_[p->vault + "\n" + s.path] = hash_of(s.now); } write_own(); notes_.refresh(); }
             if (!s.stays) drop_folders(t.root, p->folders);
         }
         fs::remove(fs_path(at(c.id)), ec);
-    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", c.file.c_str(), e.what()); }
+    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", c.file.c_str(), e.what()); left.push_back(c.file); }
+    return left;
 }
 std::vector<Change> Vault_edit::done(int days) {
     std::lock_guard<std::mutex> one(one_); std::vector<Change> r; std::error_code ec; const int64_t from = seconds() - int64_t(days) * 86400;
@@ -1004,9 +1005,9 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
         const Which w = lower(trimmed(links)) == "orphans" ? Which{} : which(t, links); Strings notes, files; std::unordered_map<std::string, const Seen*> by; for (auto& f : t.files) { files.push_back(f.path); if (f.note) { notes.push_back(f.path); by[f.path] = &f; } }
         only = linked(w.path, notes, files, [&](const std::string& p) { return t.read(*by.at(p)); });
     }
-    struct Note { const Seen* f; int day; }; std::vector<Note> l; Json online = Json::array(); std::map<std::string, std::vector<std::pair<size_t, std::string>>> tasks; size_t all = 0;
+    struct Note { const Seen* f; int day; }; std::vector<Note> l; Json online = Json::array(), skipped = Json::array(); std::map<std::string, std::vector<std::pair<size_t, std::string>>> tasks; size_t all = 0;
     for (auto& f : t.files) if (f.note && (in.empty() || alike(f.path).starts_with(in + "/")) && (!by_links || only.notes.count(f.path))) {
-        int day = Notes::day_of(stem(f.path)); std::string s; if (open_tasks || !want.empty() || !day) { if (f.online) { online.a.push_back(f.path); continue; } if (f.size > kLargest) continue; try { s = all_of(t.at(f.path)); } catch (const std::exception&) { continue; } if (!valid_utf8(s)) continue; }
+        int day = Notes::day_of(stem(f.path)); std::string s; if (open_tasks || !want.empty() || !day) { if (f.online) { online.a.push_back(f.path); continue; } if (f.size > kLargest) { skipped.a.push_back(f.path); continue; } try { s = readable(all_of(t.at(f.path))); } catch (const std::exception&) { skipped.a.push_back(f.path); continue; } }
         const Lines lines = s.empty() ? Lines() : lines_of(s); std::set<std::string> tags; const auto fits = [&](const std::set<std::string>& x) { return want.empty() || std::any_of(x.begin(), x.end(), [&](auto& y) { return y == want || y.starts_with(want + "/"); }); };
         for (auto& p : properties(s, lines)) { const std::string n = lower(p.name); if (n == "tags" || n == "tag") for (auto x : entries_of(p)) { if (x.starts_with("#")) x.erase(0, 1); tags.insert(alike(x)); } if (!day && (n == "date" || n == "created")) day = Notes::day_of(p.value); }
         if (!day) { const auto age = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - fs::file_time_type(fs::file_time_type::duration(f.changed))).count(); std::time_t at = std::time(nullptr) - (std::time_t)age; std::tm x{};
@@ -1023,13 +1024,13 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
     }
     std::stable_sort(l.begin(), l.end(), [](auto& x, auto& y) { return x.day != y.day ? x.day > y.day : x.f->changed > y.f->changed; }); Json r = Json::array();
     for (auto& n : l) { if (!open_tasks) { if (r.a.size() < most) r.a.push_back(Json::object({{"file", n.f->path}, {"title", stem(n.f->path)}, {"day", in_format("YYYY-MM-DD", n.day, kLanguages[0])}})); } else for (auto& [line, text] : tasks[n.f->path]) if (r.a.size() < most) r.a.push_back(Json::object({{"file", n.f->path}, {"line", (int64_t)line}, {"text", text}})); }
-    Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); if (only.unread) j.set("unread", (int64_t)only.unread); return j;
+    Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); if (!skipped.a.empty()) j.set("skipped", skipped); if (only.unread) j.set("unread", (int64_t)only.unread); return j;
 }
 Json Vault_edit::used() {
     const Tree t(notes_); Json online = Json::array(); int64_t all = 0; std::map<std::string, std::string> spelled, names; std::map<std::string, int64_t> tags, props; const auto types = types_of(t);
     for (auto& f : t.files) if (f.note) {
         if (f.online) { online.a.push_back(f.path); continue; }
-        std::string s; if (f.size > kLargest) continue; try { s = all_of(t.at(f.path)); } catch (const std::exception&) { continue; } if (!valid_utf8(s)) continue;
+        std::string s; if (f.size > kLargest) continue; try { s = readable(all_of(t.at(f.path))); } catch (const std::exception&) { continue; }
         const Lines lines = lines_of(s); std::set<std::string> in, has, whole; all++;
         for (auto& p : properties(s, lines)) { const std::string n = alike(p.name); names.emplace(n, p.name); has.insert(n); if (n == "tags" || n == "tag") for (auto x : entries_of(p)) { if (x.starts_with("#")) x.erase(0, 1); in.insert(alike(x)); spelled.emplace(alike(x), x); } }
         for (auto& l : lines.all) if (!l.code && !l.head) tags_in(text_of(s, l), in, &spelled);

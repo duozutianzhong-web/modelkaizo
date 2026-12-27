@@ -105,6 +105,39 @@ bool VaultTools::only_reads(const std::string& question) {
         asks("\\?|？|(教え|見せ|見|読ん|探し|調べ|挙げ|あげ|まとめ|説明し|比べ|数え|出し|確認し)(て|で)(?!い|た|る|も|し|く(る|れた)|み)|教えろ|要約(し|を|$)|知りたい|(何|なに|いつ|どこ|どれ|どの|誰|だれ|いくつ|いくら|何時|っけ|かな|は)(。|\\s)*$|make (a|an) (list|table|summary)|^\\s*(what|when|where|which|who|how|why|is|are|do|does|did|tell|show|read|find|look|search|summari|list|give|explain|count|compare)\\b|\\b(tell|show|read) me\\b");
     const std::string q = without_past(question); return !std::regex_search(q, writes) && std::regex_search(std::regex_replace(lower(question.substr(0, 2000)), std::regex("こん(にち|ばん)は"), ""), asks);
 }
+std::string VaultTools::correction(const std::string& wish, const std::string& answer, const Json& changes, bool notes_on) {
+    const bool japanese = std::any_of(wish.begin(), wish.end(), [](unsigned char c) { return c >= 0xE3; }); const std::string w = lower(wish.substr(0, 2000)); const auto any = [](const std::string& s, const std::regex& r) { return std::regex_search(s, r); };
+    static const std::string did = "(し|いたし|され|)(ておき|てあり|)まし(た|て)", will = "(し|いたし|)(ておき|ておいてあげ)ます";
+    static const std::regex change("(変更|修正|訂正|更新|改名|移動|完了に|済みに)" + did + "|(直|移|増や|減ら|ずら|に)し(ておき|)まし(た|て)|(書き換え|替え|換え|変え|改め)(ておき|)まし(た|て)|(変更|修正|訂正|更新)" + will + "|\\b(changed|updated|corrected|renamed|moved)\\b"),
+        away("(削除|消去)(" + did + "|" + will + "|します)|(消|外)し(ておき|)(まし(た|て)|ておきます)|取り除き(ておき|)ました|\\b(deleted|removed|erased)\\b"),
+        add("(追加|追記|記入)(" + did + "|" + will + ")|(書き込み|書き加え|書き足し|付け加え|加え)(ておき|)ました|\\badded\\b"), keep("(保存|記録|登録|メモ|作成)(" + did + "|" + will + ")|(書いて|残して|入れて|控えて)おき(ました|ます)|\\b(saved|recorded|noted|stored|written down)\\b|\\b(i'll|i will) (save|note|record|store|write)\\b"),
+        mind("(覚え|記憶し)(ておき(ます|ました)|ました|ておく)|忘れません|(記録|記憶|保持|覚えて)(?:(?!。)[^\n]){0,45}約束|\\b(i'll|i will) (always )?(remember|keep (that|this|it) in mind)\\b"), book("(予約|注文|購入|送信|手配)(" + did + "|" + will + "|(を)?(入れ|取り)(ておき)?まし(た|て))|\\bi('ve| have)? (booked|ordered|reserved|sent)\\b"),
+        call("(お知らせ|知らせ|通知|リマインド|お伝え|お声がけ|声をかけ|起こし|思い出させ|アラーム|タイマー)(し|いたし|を?(セット|設定)し|)(ます|ておきます|ました)|\\b(i'll|i will) (remind|notify|alert|wake|let you know|tell you)\\b|\\b(reminder|alarm|timer) (is |has been )?set\\b"),
+        called("知らせて|通知|リマインド|思い出させ|起こして|アラーム|タイマー|声をかけて|(後に|後で|なったら|経ったら|たったら)(教え|言っ)て|\\b(remind|notify|alert|wake|alarm|timer|ping)\\b"),
+        maybe("なら|れば|場合|ましょうか|ません|ていま(す|した)|\\b(if|would|could|can|not|n't|already)\\b"), passive("\\b(i|i've|i have|has been|have been|was|were|is now|are now|done)\\b|^\\s*(changed|updated|corrected|renamed|moved|deleted|removed|erased|added|saved|recorded|noted|stored)\\b");
+    std::string s; int in = 0; const std::string all = lower(answer.substr(0, 20000));  // what is not quoted, a sentence in a line
+    for (size_t i = 0; i < all.size(); i++) { if (!all.compare(i, 3, "「") || !all.compare(i, 3, "『")) in++; if (all[i] == '\n') in = 0; if (!in) { s += all[i]; if (i >= 2 && !all.compare(i - 2, 3, "。")) s += '\n'; else if ((all[i] == '.' || all[i] == '!') && i + 1 < all.size() && all[i + 1] == ' ') s += '\n'; } else if (i >= 2 && (!all.compare(i - 2, 3, "」") || !all.compare(i - 2, 3, "』"))) in--; }
+    bool changed = false, gone = false, added = false, kept = false, minded = false, booked = false, calls = false, of_note = false; std::istringstream lines(s);
+    for (std::string l; std::getline(lines, l);) {
+        for (size_t i; (i = l.find("取り消し")) != l.npos;) l.erase(i, std::strlen("取り消し"));  // that is undone, not taken away
+        const bool ascii = std::none_of(l.begin(), l.end(), [](unsigned char c) { return c >= 0x80; }), says = !any(l, maybe) && (!ascii || any(l, passive) || any(l, std::regex("i'll|i will")));
+        if (says) { changed = changed || any(l, change); gone = gone || any(l, away); added = added || any(l, add); kept = kept || any(l, keep); of_note = of_note || ((any(l, change) || any(l, away) || any(l, add)) && any(l, std::regex("ノート|メモ|買い物リスト|\\b(notes?|vault)\\b"))); minded = minded || any(l, mind); booked = booked || any(l, book); }
+        calls = calls || (any(w, called) && any(l, call) && !any(l, std::regex("なら|れば|ません|\\bcan(no|')t\\b")));
+    }
+    // A change that was made covers what was said of it if it is of that kind, and of the note that the answer names.
+    const std::regex named("「((?:(?!「|」)[^\n]){1,120})」(の|という)?(ノート|メモ|リスト)"); std::vector<std::string> names; for (std::sregex_iterator i(all.begin(), all.end(), named), e; i != e; ++i) names.push_back((*i)[1]);
+    const auto done = [&](bool removal) { return std::any_of(changes.a.begin(), changes.a.end(), [&](const Json& c) {
+        if (state(c) != "made" || (removal && c.str("action") != "delete" && c.str("after").size() >= c.str("before").size())) return false;
+        const std::string a = lower(title(c.str("file"))), b = lower(title(c.str("to"))); return names.empty() || std::any_of(names.begin(), names.end(), [&](auto& n) { return n.find(a) != n.npos || a.find(n) != a.npos || (!b.empty() && n.find(b) != n.npos); }); }); };
+    // In a longer answer it may be the text it shows that was changed or added to: then only a wish about notes counts.
+    const bool shows = answer.size() > 400 || answer.find("\n- ") != answer.npos || answer.find("```") != answer.npos, of_text = any(w, std::regex("文章|この文|次の文|英文|作文|メール|手紙|コード|関数|翻訳|\\b(text|sentence|paragraph|code|e-?mail|letter)\\b")), about = orders(wish) || of_note || (!shows && !of_text); std::string r;
+    if (calls) r += japanese ? std::string("時間が来ても、知らせることはできません。") + (done(false) ? "ノートには書いてあります。" : "") : std::string("it cannot call you at any time.") + (done(false) ? " It stands in your notes." : "");
+    if (booked && !of_text) r += japanese ? "予約、注文、送信は何もしていません。" : (r.empty() ? "" : " ") + std::string("nothing was booked, ordered or sent.");
+    const bool nothing = (about && ((gone && !done(true)) || ((changed || added) && !done(false)))) || (kept && !of_text && !done(false));
+    if (nothing || (minded && !notes_on)) r += japanese ? !notes_on ? "この会話の外には何も保存も変更もされていません。次の会話には残りません。" : gone && done(false) ? "この返事では、何も消されていません。" : "この返事では、ノートは何も変更されていません。"
+        : (r.empty() ? "" : " ") + std::string(!notes_on ? "nothing was saved or changed outside of this conversation; the next one will not know of it." : gone && done(false) ? "nothing was taken away in this answer." : "no note was changed in this answer.");
+    return r.empty() ? r : japanese ? "\n\n(プログラムからの確認: " + r + ")" : "\n\n(From the program: " + r + ")";
+}
 bool VaultTools::orders(const std::string& question) {
     const std::string q = lower(question.substr(0, 2000));
     if (has(q, {"チェックを付け", "チェックをつけ", "チェックを入れ", "チェックを外", "変更を戻し", "変更を元に", "変更を取り消", "タスクを一覧", "タスクの一覧", "バックリンク", "孤立したノート", "孤立ノート", "obsidianのブックマーク", "保管庫のブックマーク", "backlink", "orphan", "終わっていないタスク", "未完了のタスク", "open tasks"})) return true;
@@ -265,6 +298,7 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
                 s += "- " + (tasks ? cut(x.str("text"), 300) + " | " + x.str("file") : x.str("file") + " | " + x.str("day")) + "\n"; n++; }
             const size_t all = (size_t)r.num("all"); if (n && all > n) s += "(" + std::to_string(n) + " of " + std::to_string(all) + ". Ask for a folder, a tag or a shorter period to see the others.)\n";
             if (online && !online->a.empty()) s += "(" + std::to_string(online->a.size()) + " notes lie only online and were not looked at.)\n";
+            if (const Json* x = r.find("skipped")) { s += "(" + std::to_string(x->a.size()) + " notes were not looked at, as they are larger than 2 MB or another program holds them:"; for (size_t i = 0; i < std::min<size_t>(x->a.size(), 5); i++) s += (i ? ", " : " ") + x->a[i].s; s += ". Tell the user.)\n"; }
             if (r.num("unread") > 0) s += "(" + std::to_string((int)r.num("unread")) + " notes could not be read, so their links are not known.)\n";
             return n ? Result{s, true} : Result{(tasks ? "There is no such open task.\n" : "There is no such note.\n") + s};
         }
@@ -355,6 +389,7 @@ void VaultTools::show(Json& chat) {
     for (Json& m : msgs->a) if (Json* l = const_cast<Json*>(m.find("changes"))) for (Json& c : l->a) { there.insert(c.str("id")); if (state(c) == "made" && !made.count(c.str("id"))) c.set("state", "undone"); }
     for (auto i = all.rbegin(); i != all.rend(); ++i) if (i->chat == id && !there.count(i->id)) kept.a.push_back(card(*i, i->what));
     if (!kept.a.empty()) chat.set("kept", kept);
+    if (!msgs->a.empty()) if (const std::string lost = msgs->a.back().str("notes_failed"); !lost.empty()) chat.set("notes_failed", lost);
 }
 Json VaultTools::all(int days) { std::lock_guard<std::mutex> l(m_); Json r = Json::array(); for (auto& c : edit_.done(days)) r.a.push_back(card(c, c.what)); return r; }
 Json VaultTools::undo(const std::vector<std::string>& ids) {

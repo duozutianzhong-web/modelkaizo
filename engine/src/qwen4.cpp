@@ -414,43 +414,64 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     }
     s.early = n - (int)s.fresh.size(); s.fresh.insert(s.fresh.begin(), tokens, tokens + s.early);
 }
-void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there) {
+bool Qwen4::forward_asking(State& base, const int* tokens, int n, float* logits, const std::vector<std::vector<int>>& asides, float* answers) {
+    auto& s = static_cast<Qwen4State&>(base); int all = n, longest = 0; for (auto& a : asides) { all += (int)a.size(); longest = std::max(longest, (int)a.size()); if (a.empty()) return false; }
+    if (card_pass_ || !s.pictures.empty() || n < 1 || asides.empty() || longest > kUndo || all > opt.max_batch) return false;
+    whole(s); meet(s); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+    if ((s.mem_len + n + longest + 3) / 4 - (int64_t)s.slots.size() > (int64_t)s.free_slots.size()) return false;  // what an aside drives out of the memory would be gone
+    for (int i = 0; i < n; i++) if (tokens[i] < 0 || (uint64_t)tokens[i] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
+    for (auto& a : asides) for (int x : a) if (x < 0 || (uint64_t)x >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
+    pass(s, tokens, n, logits, 1, false, asides, answers); accept(s, n); return true;
+}
+// Asides follow the last token one instead of the other. In every layer each of them is taken back before the next, so that they are computed as
+// if they came one after the other, but all choose their experts together, and one that several need is read once.
+void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there, const std::vector<std::vector<int>>& asides, float* answers) {
     if (!there || (s.mem_len + n + 3) / 4 - (int64_t)s.slots.size() > (int64_t)s.free_slots.size()) leave(s);
     const size_t gone = s.evicted.size(); spans_.clear();
-    Work work(*this, n); add_blocks(s, n); if (!s.pictures.empty()) { locate(s); if (s.evicted.size() != gone) rebuild_index(s); }  // counts have moved
+    struct Piece { int row, n, at, back; const int* tokens; }; std::vector<Piece> pieces; std::vector<std::vector<int>> with; int N = n, longest = 0;  // at: place after the tokens there were; back: so many are taken back first; tokens: from the first one of the pass on
+    for (int a = 0; a < n; a += kChunk) pieces.push_back({a, std::min(kChunk, n - a), a, 0, tokens});
+    for (auto& a : asides) { auto& w = with.emplace_back(tokens, tokens + n); w.insert(w.end(), a.begin(), a.end()); pieces.push_back({N, (int)a.size(), n, N > n ? pieces.back().n : 0, nullptr}); N += (int)a.size(); longest = std::max(longest, (int)a.size()); }
+    for (size_t i = 0; i < asides.size(); i++) pieces[pieces.size() - asides.size() + i].tokens = with[i].data();
+    const int after = asides.empty() ? 0 : pieces.back().n;  // to be taken back at the end of a layer
+    Work work(*this, N); add_blocks(s, n + longest); s.batch = n; if (!s.pictures.empty()) { locate(s); if (s.evicted.size() != gone) rebuild_index(s); }  // counts have moved
     const int64_t P = s.mem_len; const int D = c.dim, W = D * c.streams; ngram_start(s, tokens, n);
     if (there) { forward_on_card(s, tokens, n, logits, n_logits); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick(); return; }
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
-    float *all = scratch(S_RES, size_t(n) * W), *mid = scratch(S_X, size_t(n) * D), *inj = scratch(S_INJ, size_t(n) * c.streams), *y = scratch(S_Y, size_t(n) * D);
+    float *all = scratch(S_RES, size_t(N) * W), *mid = scratch(S_X, size_t(N) * D), *inj = scratch(S_INJ, size_t(N) * c.streams), *y = scratch(S_Y, size_t(N) * D);
     float *cur = scratch(S_CUR, size_t(kChunk) * D), *cinj = scratch(S_BINJ, size_t(kChunk) * c.streams);
-    { std::vector<uint64_t> r(tokens, tokens + n);
-      ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, all, W);
+    { std::vector<uint64_t> r(tokens, tokens + n); for (auto& a : asides) r.insert(r.end(), a.begin(), a.end());
+      ws->read_rows(ws->dir.embed, ws->file(), r.data(), N, all, W);
       for (auto& p : s.pictures) for (int64_t t = std::max(p.first, s.len()), e = std::min(p.first + int64_t(p.cols) * p.rows, s.len() + n); t < e; t++)
           std::memcpy(all + size_t(t - s.len()) * W, p.v + size_t(t - p.first) * D, D * 4);
-      for (int t = 0; t < n; t++) for (int k = 1; k < c.streams; k++) std::memcpy(all + size_t(t) * W + k * D, all + size_t(t) * W, D * 4); }
+      for (int t = 0; t < N; t++) for (int k = 1; k < c.streams; k++) std::memcpy(all + size_t(t) * W + k * D, all + size_t(t) * W, D * 4); }
     lap(time.embed);
     for (int l = 0; l < c.layers; l++) {
         enter(l); t0 = now_s(); const bool last = l + 1 == c.layers;
-        for (int a = 0; a < n; a += kChunk) {
-            const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * W, *z = y + size_t(a) * D;
+        const int g = std::min(kChunk, N); bool summed = false;  // g: tokens to guess the experts from; summed: that took up what the layer before gave
+        for (const Piece& q : pieces) {
+            const int a = q.row, m = q.n; float *res = all + size_t(a) * W, *z = y + size_t(a) * D;
             Sum add{l ? z : nullptr, inj + size_t(a) * c.streams}; std::function<void()> ask = [] {};  // add: from the layer before
-            if (l == c.ple_layer) { if (l) add_streams(res, add, m); add.y = nullptr; ple(s, tokens, a, m, res); lap(time.ple); }
-            if (!a && foresee(l, n) && (m == n || l != c.ple_layer)) {
-                mix_guess(l, spread(S_SPREAD, all, W, n, m), m, cur, {add.y ? spread(S_SPREAD_Y, y, D, n, m) : nullptr, spread(S_SPREAD_INJ, inj, c.streams, n, m)});
-                if (m == n) add.y = nullptr;
-                ask = expect(rule_, L_[l].moe, l, cur, m, n); lap(time.moe);
+            if (l == c.ple_layer) { if (l) add_streams(res, add, m); add.y = nullptr; if (q.back) settle_ple(s, q.back); ple(s, q.tokens, q.at, m, res); lap(time.ple); }
+            if (summed) add.y = nullptr;
+            if (!a && foresee(l, N) && (m == N || l != c.ple_layer)) {
+                mix_guess(l, spread(S_SPREAD, all, W, N, g), g, cur, {add.y ? spread(S_SPREAD_Y, y, D, N, g) : nullptr, spread(S_SPREAD_INJ, inj, c.streams, N, g)});
+                if (g == N) add.y = nullptr, summed = true;
+                ask = expect(rule_, L_[l].moe, l, cur, g, N); lap(time.moe);
             }
             mix(L_[l].attn_mix, res, m, cur, cinj, nullptr, add, ask); lap(time.mix);
-            if (c.linear[l]) { linear(s, l, s.len() + a, cur, m, z); lap(time.linear); } else { attention(s, l, P + a, cur, m, z); lap(time.attn); }
+            if (c.linear[l]) { if (q.back) settle(s.lin[lin_index_[l]], q.back); linear(s, l, s.len() + q.at, cur, m, z); lap(time.linear); }
+            else { if (q.back) step_back(s, attn_index_[l], P + n); attention(s, l, P + q.at, cur, m, z); lap(time.attn); }
             mix(L_[l].ffn_mix, res, m, mid + size_t(a) * D, inj + size_t(a) * c.streams, &gates_[l], {z, cinj}); lap(time.mix);
         }
-        moe(rule_, L_[l].moe, l, mid, n, y); if (last) add_streams(all, {y, inj}, n); lap(time.moe);
+        if (after) { if (c.linear[l]) settle(s.lin[lin_index_[l]], after); else step_back(s, attn_index_[l], P + n); if (l == c.ple_layer) settle_ple(s, after); }
+        moe(rule_, L_[l].moe, l, mid, N, y); if (last) add_streams(all, {y, inj}, N); lap(time.moe);
     }
     if (s.ahead) { ahead_store(s, tokens, P, all, n); lap(time.draft); }
     if (n_logits > 0) {
         mix(head_mix_, all + size_t(n - n_logits) * W, n_logits, cur, nullptr); lap(time.mix);
         mm(head_, cur, D, n_logits, logits, head_.nr); lap(time.head);
     }
+    for (size_t i = 0; i < asides.size(); i++) { const auto& q = pieces[pieces.size() - asides.size() + i]; mix(head_mix_, all + size_t(q.row + q.n - 1) * W, 1, cur, nullptr); mm(head_, cur, D, 1, answers + i * head_.nr, head_.nr); lap(time.head); }
     card_sound(); s.fresh.assign(tokens, tokens + n);
     for (int t = 0; t < n; t++) ws->tick();
 }

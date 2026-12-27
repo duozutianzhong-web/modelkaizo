@@ -196,7 +196,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(w, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
             const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); if (at_home) chat.vault->show(c); return say(c);  // in this order: what is not live any more is complete
         }
-        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
+        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { Json left = Json::array(); for (auto& x : chat.remove(who, r.path.substr(11))) left.a.push_back(x); return say(Json::object({{"left", left}})); }
         if (r.path == "/api/place") {  // where the files are is only told on this PC
             const bool own = door.is_own(who); bool done = true; if (post) { done = chat.lighten(who, own); if (own) places::clean_data(true); }
             Json j = chat.taken(who, own, own && !outside); if (!done) j.set("later", true); return say(j);

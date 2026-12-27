@@ -16,6 +16,9 @@ struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64
 // What the makers of a model recommend, with and without thinking.
 Sampling recommended(const PackDir& d, bool thinking);
 
+// One of the k likeliest tokens, sorted best first; at temperature 0 the best. None that is a slip into another script.
+int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at);
+
 // Finds where the end of a text occurred before. Only looks at the last kSpan tokens of a conversation, so its cost is constant.
 class Echo {
 public:

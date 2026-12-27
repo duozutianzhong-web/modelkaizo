@@ -50,6 +50,7 @@ public:
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
     void accept(State& s, int n) override;
+    bool forward_asking(State& s, const int* tokens, int n, float* logits, const std::vector<std::vector<int>>& asides, float* answers) override;
     void save(State& s, const std::string& file, const Vault& v) override;
     void load(State& s, const std::string& file, const Vault& v) override;
     bool can_guess() const override { return ahead_; }
@@ -107,7 +108,7 @@ private:
     void turn(int64_t pos, float* cs, float* sn) const;
 
     // Whole passes on the graphics card: qwen4_card.cpp
-    void pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there);  // there: on the card, at most kUndo tokens
+    void pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there, const std::vector<std::vector<int>>& asides = {}, float* answers = nullptr);  // there: on the card, at most kUndo tokens
     struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> card_pass_;  // null: there is no card, or too little room on it
     void settle_on_card();
     bool holds(const State& s) const;

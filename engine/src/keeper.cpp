@@ -260,7 +260,7 @@ std::vector<std::string> known_facts(const std::string& about, Notes& notes, Vau
     return r;
 }
 Json keep(const Talk& t, Notes& notes, Vault_edit& vault, const std::string& chat, const std::string& from, const std::string& today) {
-    Json r = Json::array(); const auto make = [&](const Change& c) { r.a.push_back(vault.apply(c.id, false, chat)); }; const auto tried = [&](const auto& f) { try { f(); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); } };
+    Json r = Json::array(); const auto make = [&](const Change& c) { r.a.push_back(vault.apply(c.id, false, chat)); }; const auto tried = [&](const auto& f) { try { f(); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); r.a.push_back(Json::object({{"state", "failed"}})); } };
     std::string name = from.substr(from.rfind('/') + 1); if (name.ends_with(".md")) name.resize(name.size() - 3); const std::string source = " (" + (name.empty() ? "" : "[[" + name + "]], ") + today + ")";
     const std::string plans = folder_of(notes, "予定.md").substr(1), at_end = plans.substr(0, plans.size() - 1), to = vault.keeps_days() ? "" : at_end;  // who has no daily notes gets no such file at the top of the vault
     for (const Proposal& k : t.days) tried([&] {
@@ -295,7 +295,7 @@ void write_talk(Json& note, const std::string& title, const std::string& text, N
         const std::string is = "\n" + was + "\n"; std::stringstream in(text); std::string heading; bool head = false; int marks = 0;
         for (std::string l; std::getline(in, l);) {
             if (l == "---") { head = ++marks < 2; continue; } if (head || l.empty()) continue; if (l.starts_with("## ")) { heading = l.substr(3); continue; }
-            if (is.find("\n" + l + "\n") == is.npos && is.find("\n" + l + "\r") == is.npos) try { done.a.push_back(vault.apply(vault.append(file, heading, l).id, false, chat)); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); return; }
+            if (is.find("\n" + l + "\n") == is.npos && is.find("\n" + l + "\r") == is.npos) try { done.a.push_back(vault.apply(vault.append(file, heading, l).id, false, chat)); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); done.a.push_back(Json::object({{"state", "failed"}})); return; }
         }
         return;
     }
@@ -303,6 +303,6 @@ void write_talk(Json& note, const std::string& title, const std::string& text, N
     done.a.push_back(vault.apply(c.id, false, chat)); note = Json::object({{"id", c.id}, {"file", c.file}});
     std::string name = c.file.substr(c.file.rfind('/') + 1); name.resize(name.size() - 3);
     // Who has no daily notes gets none for this: they lie at the top of the vault.
-    try { if (!vault.keeps_days()) return; const Json d = vault.apply(vault.append("today", kTalks, "- [[" + name + "]]").id, false, chat); note.set("day", d.str("id")); done.a.push_back(d); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); }
+    try { if (!vault.keeps_days()) return; const Json d = vault.apply(vault.append("today", kTalks, "- [[" + name + "]]").id, false, chat); note.set("day", d.str("id")); done.a.push_back(d); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); done.a.push_back(Json::object({{"state", "failed"}})); }
 }
 }  // namespace mk

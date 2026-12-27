@@ -18,6 +18,9 @@ public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // use: how the model is told of them
     static bool mine(const std::string& function);
     static bool only_reads(const std::string& question);  // it asks for something that is known, and no word of it is about writing: then nothing is written, whatever the model wants
+    // What has to be said behind an answer that claims, or promises, what no function did in it: a note changed, something kept, taken away or booked, a
+    // call at some hour. made: the changes of this answer. Empty if there is nothing to say. What somebody says in a quotation is no claim.
+    static std::string correction(const std::string& wish, const std::string& answer, const Json& made, bool notes_on);
     static bool orders(const std::string& question);  // its words speak of a change of notes, or of a list of them
     static bool adds(const std::string& question);      // it asks for something to be added or made
     static bool of_tasks(const std::string& question);  // what is to be done with a task that is there, or which are left: the notes know, and the web does not. Not if something is to be looked up, too

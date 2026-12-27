@@ -43,7 +43,7 @@ public:
     Json read(const Secret& who, const std::string& id) const { return read(room(who, id)); }
     // The conversations that contain all of the words: [{id}], and if one is in a message {at: its number, before, hit, after}.
     Json search(const Secret& who, const std::string& words, bool outside = false) const;
-    void remove(const Secret& who, const std::string& id);
+    std::vector<std::string> remove(const Secret& who, const std::string& id);  // the notes made in it that could not be taken back
     void rename(const Secret& who, const std::string& id, const std::string& title);
     // What he wants the model to keep to in every conversation.
     std::string rules(const Secret& who) const;
@@ -109,7 +109,7 @@ public:
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
-    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {});  // of_files: numbers and addresses in them
+    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {}, const std::function<bool(const std::string&)>& stays = nullptr);  // of_files: numbers and addresses in them
 
 private:
     using Emit = std::function<void(const Json&)>;
@@ -149,14 +149,14 @@ private:
     void move_file(const Room& from, const Room& to, const std::string& id) const;  // with what the model has seen of it
     void move_seen(const Room& from, const Room& to, const std::string& id) const;
     std::string read_text(const Room& r) const;  // chat.json as it is
-    void take_back(const Owner& who, const std::string& id, const Json* chat, size_t to);  // what was written into the notes in this conversation, except for its own note and its messages before `to`. No chat: it is deleted, and what the person had asked for stays
+    std::vector<std::string> take_back(const Owner& who, const std::string& id, const Json* chat, size_t to);  // what was written into the notes in this conversation, except for its own note and its messages before `to`. No chat: it is deleted, and what the person had asked for stays
     void write_notes(const Room& r, const struct Talk* said);  // the note of a conversation as it is now, and what the model has just said of it
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);
     std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's
     void clean(bool alone);                            // removes what nothing needs any more, see places.h
     void daily() { if (!*claim_) { claim_.reset(); claim_ = std::make_unique<Claim>(dir_); } if (*claim_) clean(false); else cleaned_ = now_s(); }
-    std::vector<int> kinds() const;  // of beginnings: what can be switched on together, of WEB and NOTES
+    std::vector<int> kinds() const;  // of beginnings: what can be switched on together, of WEB and NOTES, or what a story is asked for with
     std::string start_name(const std::vector<int>& known, const Room& kept) const;
     Room his_starts(const Owner& who) const { return {home(who), Vault(who.secret, ".start")}; }
     void clear_starts(const Room& kept, const std::string& rules);  // whoever holds queue_, or the working thread
@@ -194,12 +194,13 @@ private:
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
+    SearchNeed::Along along_;  // asked with the last tokens that read_tokens() reads
     // What the model remembers can have been damaged on disk. Then it reads the whole conversation, t, once more: who waits for an answer only waits longer.
     // To be called where e is caught; throws it again if that has been done already for this answer, or cannot help.
     Json without_card(const Answer& a);
     void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    enum : int { WEB = 1, NOTES = 2 };  // which functions it may call
+    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for
     static const std::vector<Function>& functions(int which);
     std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
     std::string opening(const std::tm& day, int which = WEB) const;

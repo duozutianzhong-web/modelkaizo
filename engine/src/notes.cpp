@@ -19,6 +19,7 @@
 
 #include "platform.h"
 #include "recall.h"
+#include "request.h"
 #include "text_find.h"
 #include "unicode.h"
 #include "vault_links.h"
@@ -147,7 +148,7 @@ Json Notes::save(const std::string& title, const std::string& text) const {
 namespace {
 constexpr uintmax_t kLargest = 2000000;         // bytes of a note
 constexpr size_t kPart = 2000000, kMost = 1000000, kText = 24000;  // numbers in a file of the index; notes; bytes of a note that are looked at closely
-constexpr uint32_t kForm = 0x4B4E0003;          // of the table
+constexpr uint32_t kForm = 0x4B4E0004;          // of the table
 using Days = std::chrono::sys_days;
 int number_of(Days d) { return (int)d.time_since_epoch().count(); }
 int number_of(int y, int m, int d) { const std::chrono::year_month_day x{std::chrono::year(y), std::chrono::month((unsigned)m), std::chrono::day((unsigned)d)}; return x.ok() ? number_of(Days(x)) : 0; }
@@ -258,7 +259,7 @@ std::vector<std::string> links_in(const std::string& s) {
 // A note as it is now. The index knows only what lies in the vault, but a link may have come into its place.
 static std::string text_at(const fs::path& base, const std::string& path) {
     const fs::path p = long_path(utf8(base / fs_path(path))); std::error_code ec; Notes::inside(base, p.parent_path()); if (in_cloud(p) || fs::symlink_status(p, ec).type() != fs::file_type::regular || fs::file_size(p, ec) > kLargest || ec) throw std::runtime_error("no such note");
-    return all_of(p);
+    return readable(all_of(p));
 }
 // The same as words: of a base only the names of its views, as finding its notes takes a while.
 static std::string words_at(const fs::path& base, const std::string& path) { const Vault_kind k = vault_kind(path); const std::string s = text_at(base, path); return k == Vault_kind::CANVAS ? canvas_text(s) : k == Vault_kind::BASE ? base_names(s) : s; }
@@ -341,7 +342,49 @@ bool Notes::is_own(const std::string& question) {
 bool Notes::in_story(const std::vector<std::string>& asked, const std::string& text) {
     static const std::regex story("(物語|小説|ストーリー|短編|昔話|童話|寸劇|シーン|場面|セリフ|台詞)(?:(?!。)[^\n]){0,60}(書い|書こ|作っ|作ろ|続け|始め|創作|考え)|ロールプレイ|なりきっ|(の役|を演じ)(?:(?!。)[^\n]){0,20}(て|で|しよ)|(write|tell|make up|continue|invent)[^\n.]{0,60}\\b(story|tale|novel|scene)\\b|role-?\\s?play", std::regex::icase);
     static const std::regex mine("ノート|メモ|日記|予定|っけ|覚えて|obsidian|\\bmy (notes?|diary|calendar|plans?)\\b|did i ", std::regex::icase);
-    return !about_notes(text) && !std::regex_search(text.substr(0, 2000), mine) && (std::regex_search(text.substr(0, 2000), story) || std::any_of(asked.begin(), asked.end(), [](auto& x) { return std::regex_search(x.substr(0, 2000), story); }));
+    const auto l = wishes_in(text); const auto his = [](const std::string& s) { return about_notes(s) || std::regex_search(s, mine); }; const auto told = [](const std::string& s) { return std::regex_search(s, story) || tale(s); };
+    if (std::any_of(l.begin(), l.end(), [&](auto& s) { return told(s) && !his(s); })) return l.size() < 2 || !his(l.back()) || told(l.front());
+    return !l.empty() && !his(l.back()) && std::any_of(asked.begin(), asked.end(), [&](auto& x) { const auto l = wishes_in(x); return std::any_of(l.begin(), l.end(), told); });
+}
+bool Notes::only_asks(const std::string& text) {
+    static const std::regex to_do("(て|で|に)(くれ|もら|いただ|頂|ほし|欲し|おい)(?:(?!。)[^\n]){0,30}$|(に|を|は|変更|修正)(できる|できます|お願い)(?:(?!。)[^\n]){0,24}$"), tell("(教え|見せ|聞かせ|読ん|読み上げ|説明し)(て|で)(?:(?!。)[^\n]){0,24}$"), ask("(\\?|？|だった|でした|かな|っけ)(。|！|!|\\s)*$|^\\s*(what|when|where|who|which|how|is|are|do|does|did)\\b", std::regex::icase);
+    return std::regex_search(text, tell) || (std::regex_search(text, ask) && !std::regex_search(text, to_do));
+}
+bool Notes::leaves(const std::string& story, const std::string& text, bool after) {
+    static const std::regex of_it("主人公|登場|人物|場面|結末|台詞|セリフ|文章|物語|小説|話の|題名|「|\"");
+    static const std::regex wish("((て|で)(おいて|ください|下さい|くれ|くれる|くれない|ほしい|欲しい|もらえる|ね|よ)?|と[いっ]て|だった|でした|かな|っけ|お願い(します)?|\\?|？)(。|！|!|\\s)*$");  // it asks, or wants something done
+    if (text.size() > 200 || !std::regex_search(text, wish) || (asks_for_text(text) && !has(text, {"書き換え", "書きかえ", "書き加え", "書き込", "書き足"})) || std::regex_search(text, of_it)) return false;
+    const auto of = subjects(text); if (of.empty()) return after;
+    const std::string told = lower(story); return told.find(of[0]) == told.npos && fit(text).any >= 0.3;  // the first word says of whom or what it is: his name, its colour
+}
+bool Notes::names(const std::string& text, const std::string& word) {
+    static const std::string people = "主治医|担任|担当者?|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|友達|上司|部下|同僚|社長|部長|課長|大家|税理士|弁護士|取引先|顧客|名前|氏名", title = "さん|様|さま|氏|くん|君|ちゃん|先生|医師|部長|課長|社長|店長|教授";
+    static const std::regex called("^( ?(?:(?!さん|様|氏|先生| |、|。|は|が|の|を|に|と)[^\\x00-\\x7f\\x80-\\xbf][\\x80-\\xbf]*){0,3} ?)(" + title + ")"), after_role("(" + people + ")(の| ?: ?|：|は、?)$"), ended("^(。|、|\\s|$|\\))"), project("^(プロジェクト|計画|案件)|^は(?:(?!。)[^\\n]){0,60}(の名前|計画|プロジェクト|案件)"), lives("^(市|町)?(に|で)(住|暮ら)"),
+        after_place("(会社|勤務先|勤め先|学校|病院|薬局|宿|宿泊先|住所|かかりつけ) ?(: ?|：)$"), firm("(内科|外科|歯科|医院|クリニック|病院|薬局|保育園|幼稚園|小学校|中学校|高校|工業|商事|商店|産業|建設|事務所|不動産|製作所|旅館|\\binc\\.?|\\bltd\\.?)$"), any_firm("^(総合|大学|動物|市民|市立|県立|公立|私立|国立|認可|無認可|調剤|個人|法律|会計|税理士|設計|建築|整形|脳神経|口腔|循環器|消化器|呼吸器|小児|重|軽|化学|自動車|老舗|温泉|高級)?(内科|外科|歯科|医院|クリニック|病院|薬局|保育園|幼稚園|小学校|中学校|高校|工業|商事|商店|産業|建設|事務所|不動産|製作所|旅館)$"),
+        english("(\\b(my|our) (doctor|dentist|sister|brother|mother|father|wife|husband|son|daughter|boss|landlord|lawyer|accountant|client|friend|teacher)|\\b(mr|mrs|ms|dr)\\.?|\\b(name|doctor|dentist|contact|client|landlord|teacher|manager)( is|:)) (\\w+ )?$");
+    if (word.size() < 4 || !std::regex_search(word, std::regex("[^0-9., ]"))) return false;
+    const std::string w = lower(word), s = lower(text); if (std::regex_search(w, std::regex("^(" + people + "|" + title + ")$"))) return false;
+    for (size_t p = 0; (p = s.find(w, p)) != s.npos; p += w.size()) {
+        const std::string before = s.substr(p > 60 ? p - 60 : 0, p > 60 ? 60 : p), behind = s.substr(p + w.size(), 120);
+        if ((unsigned char)w[0] < 0x80) { if ((p && std::isalnum((unsigned char)s[p - 1])) || (!behind.empty() && std::isalnum((unsigned char)behind[0]))) continue; if (std::regex_search(before, english)) return true; }
+        std::smatch m; if (std::regex_search(behind, m, called) && (m[1].str().empty() || (m[1].str()[0] == ' ' && std::regex_search(before, std::regex("(^|\\s|:|：|、|の)$"))))) return true;
+        if (std::regex_search(before, m, after_role) && (m[2] == "の" || std::regex_search(behind, ended))) return true;
+        if (std::regex_search(behind, project) || std::regex_search(behind, lives) || (std::regex_search(before, after_place) && std::regex_search(behind, ended))) return true;
+        if (std::regex_search(w, firm) && !std::regex_search(w, any_firm)) return true;
+    }
+    return false;
+}
+std::vector<std::string> Notes::own_names(const std::vector<std::string>& words) {
+    if (words.empty()) return {}; std::vector<std::string> r, which; std::unique_lock<std::mutex> l(m_); if (path_.empty() || !loaded_) return {}; const std::string path = path_;
+    try { for (auto& x : rank("", words, nullptr, 1e-6, false)) if (!of_web(notes_[x.note])) which.push_back(notes_[x.note].path); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    l.unlock(); std::error_code ec; const fs::path base = long_path(utf8(fs::canonical(long_path(path), ec))); if (ec) return r;
+    for (auto& p : which) try { const std::string s = text_at(base, p).substr(0, 200000); for (auto& w : words) if (std::find(r.begin(), r.end(), w) == r.end() && names(s, w)) r.push_back(w); } catch (const std::exception&) {}  // it has gone meanwhile
+    return r;
+}
+bool Notes::asks_who(const std::string& question) {
+    static const std::regex who("^(私の|僕の|俺の|うちの|わたしの|その|この)?(主治医|担任|担当|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|上司|部下|同僚|大家|税理士|弁護士|取引先|顧客|販売店|美容師|かかりつけ|車|宿|旅行|予約|保険証|免許証)(さん|の先生|の人|者)?(の|は|って)(?:(?!。)[^\\n]){0,60}(誰|名前|電話番号|番号|住所|誕生日|生年月日|出身(地|大学|校)?|連絡先|メールアドレス|ナンバー|(どこに|どこで)(住|暮ら))(?:(?!。)[^\\n]){0,30}(。|\\?|？|\\s)*$"),
+        world("プレゼント|おすすめ|お勧め|選び方|変更|書き方|調べ方|取り方|決め方|相場|とは|意味"), english("^(what is|what's|who is|who's|where does|when is)( the)?( name| number| address| birthday| phone number)?( of)? (my|our) \\w+('s)?( (name|number|address|birthday|phone number|email|live))?\\??\\s*$");
+    const std::string s = lower(question.substr(0, 400)); return !asks_web(question) && ((std::regex_search(s, who) && !std::regex_search(s, world)) || std::regex_search(s, english));
 }
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general, Pace pace) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
@@ -369,7 +412,7 @@ void Notes::work() {
 void Notes::pause() { double until; { std::lock_guard<std::mutex> l(m_); until = hurry_; } if (busy_ && now_s() > until && busy_()) std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
 
 // The next six hold m_, or it is held for them.
-void Notes::drop() { whole_ = false; notes_.clear(); notes_.shrink_to_fit(); parts_.clear(); fresh_.clear(); next_ = 1; std::error_code ec; fs::remove_all(fs_path(dir_), ec); }
+void Notes::drop() { whole_ = false; out_.clear(); notes_.clear(); notes_.shrink_to_fit(); parts_.clear(); fresh_.clear(); next_ = 1; std::error_code ec; fs::remove_all(fs_path(dir_), ec); }
 void Notes::flush() {
     if (fresh_.empty()) return;
     fs::create_directories(fs_path(dir_)); const uint32_t n = next_++; write_sealed(part_file(n), key_, {(const char*)fresh_.data(), fresh_.size() * 4}, {}, false);
@@ -413,7 +456,7 @@ void Notes::tidy() {
 
 void Notes::update() {
     std::unique_lock<std::mutex> l(m_); if (!loaded_) load(); const uint64_t choice = choice_; const fs::path root = long_path(path_); l.unlock();
-    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; std::vector<std::string> files; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
+    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; std::vector<std::string> files, out; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
     for (std::vector<std::string> folders{""}; !folders.empty();) {
         const std::string at = folders.back(); folders.pop_back(); std::error_code ec; const fs::path dir = long_path(utf8(root / fs_path(at))); fs::directory_iterator i(dir, ec), end; if (ec) { if (at.empty()) throw std::runtime_error("the vault cannot be read: " + ec.message()); whole = false; continue; }
         for (; i != end; i.increment(ec)) try {
@@ -421,13 +464,15 @@ void Notes::update() {
             std::error_code e; const auto kind = i->symlink_status(e).type();  // a link leads somewhere else
             if (kind == fs::file_type::directory) { inside(base, i->path()); folders.push_back(path + "/"); }
             else if (bool picture; kind == fs::file_type::regular && of_kind(name, picture)) { if (files.size() < kMost) files.push_back(path); }
-            else if (const uintmax_t n = kind == fs::file_type::regular && vault_kind(name) != Vault_kind::NONE ? i->file_size(e) : kLargest + 1; !e && n <= kLargest && seen.size() < kMost && !in_cloud(i->path())) { const auto t = i->last_write_time(e); if (!e) seen.push_back({path, (int64_t)t.time_since_epoch().count(), (uint32_t)n}); }
+            else if (const uintmax_t n = kind == fs::file_type::regular && vault_kind(name) != Vault_kind::NONE ? i->file_size(e) : 0; e || !n) {}
+            else if (n > kLargest || in_cloud(i->path())) { if (out.size() < kMost) out.push_back(path); }
+            else if (seen.size() < kMost) { const auto t = i->last_write_time(e); if (!e) seen.push_back({path, (int64_t)t.time_since_epoch().count(), (uint32_t)n}); }
         } catch (const std::exception&) {}  // a name that cannot be written, or not in the vault
         if (ec) whole = false;
     }
     std::sort(seen.begin(), seen.end(), [](auto& a, auto& b) { return a.path < b.path; });
     l.lock(); if (choice != choice_ || end_) return;
-    files_ = std::move(files); listed_ = true; turn_.notify_all(); all_ = (int)seen.size(); std::vector<uint32_t> by(notes_.size()); for (uint32_t i = 0; i < by.size(); i++) by[i] = i; std::sort(by.begin(), by.end(), [&](uint32_t a, uint32_t b) { return notes_[a].path < notes_[b].path; });
+    files_ = std::move(files); out_ = std::move(out); listed_ = true; turn_.notify_all(); all_ = (int)seen.size(); std::vector<uint32_t> by(notes_.size()); for (uint32_t i = 0; i < by.size(); i++) by[i] = i; std::sort(by.begin(), by.end(), [&](uint32_t a, uint32_t b) { return notes_[a].path < notes_[b].path; });
     std::vector<uint32_t> gone, fresh; size_t k = 0;  // gone: ids
     for (uint32_t i = 0; i < seen.size(); i++) {
         while (k < by.size() && notes_[by[k]].path < seen[i].path) { if (whole) gone.push_back(notes_[by[k]].id); k++; }
@@ -569,7 +614,7 @@ static std::vector<std::unique_ptr<Note_query>> asked_exactly(const std::vector<
 Notes::Found Notes::search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel, Pace pace) {
     constexpr size_t kBest = 8; std::unique_lock<std::mutex> l(m_); if (path_.empty()) throw std::runtime_error("no vault is chosen"); if (wanted_ == done_ && now_s() > hurry_ + 20) start();
     const uint64_t w = wanted_; const double until = pace && !whole_ ? since_ + kSoon : now_s() + (pace == ASIDE ? 0.3 : 2.5); if (!pace || whole_) hurry_ = now_s() + 3; while (now_s() < until && done_ < w && !end_ && !(cancel && cancel())) turn_.wait_for(l, std::chrono::milliseconds(100));
-    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); std::vector<Scored> best; static const std::regex spoken("会話|話した|話して|話題|相談|前に聞|さっき|この前|この間|以前|前回|覚えて|\\b(talked?|spoke|conversations?|discuss(ed)?|earlier|last time)\\b", std::regex::icase);
+    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); r.out = out_; std::vector<Scored> best; static const std::regex spoken("会話|話した|話して|話題|相談|前に聞|さっき|この前|この間|以前|前回|覚えて|\\b(talked?|spoke|conversations?|discuss(ed)?|earlier|last time)\\b", std::regex::icase);
     // The notes of conversations hold what was asked: they are looked at when that is meant, or nothing else tells of the user's own life.
     try { best = rank(question, queries, nullptr, 0.2, std::regex_search(question.substr(0, 2000), spoken)); if (best.empty() && (is_own(question) || about_notes(question))) best = rank(question, queries); if (best.empty() && !queries.empty() && pace != ASIDE) best = rank("", queries, nullptr, 0.2, false); }  // the model may want something else by now than the question says
     catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(); start(); return r; }
@@ -610,7 +655,7 @@ Notes::Found Notes::open(const std::string& typed, const std::string& goal) {
     for (auto& x : notes_) if (x.path == note) n = &x;
     for (const bool other : {false, true}) for (auto& x : notes_) if (!n && (vault_kind(x.path) != Vault_kind::NOTE) == other && (folded(stem(x.path)) == want || folded(x.path.substr(0, x.path.rfind('.'))) == want || (other && (folded(x.path) == want || folded(x.path.substr(x.path.rfind('/') + 1)) == want)))) n = &x;  // a note before a canvas of its name
     if (!n && signs(want) > 2) for (auto& x : notes_) if (folded(stem(x.path)).find(want) != want.npos && (!n || x.changed > n->changed)) n = &x;
-    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); if (!n) return r;
+    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); if (!n) { for (auto& x : out_) if (folded(x).find(want) != x.npos) r.out.push_back(x); return r; }
     const Note x = *n; l.unlock(); try { r.notes.push_back(read(x, view == typed.npos ? goal : typed.substr(view + 6) + "\n" + goal)); } catch (const std::exception&) {}
     return r;
 }

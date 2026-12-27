@@ -14,6 +14,8 @@ namespace mk {
 
 // Paths are UTF-8 everywhere in the engine.
 inline std::filesystem::path fs_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+// A text as UTF-8. One in Shift-JIS, as older programs on Japanese PCs write it, is converted if the system knows how; any other stays as it is.
+std::string readable(std::string s);
 inline std::string utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
 
 // Windows makes an uncached read wait for the ones before it if the file is open through the cache as well. There such a file is opened
