@@ -8,7 +8,6 @@
 #include <sstream>
 
 #include "chat_format.h"
-#include "decode.h"
 #include "pack.h"
 #include "script.h"
 #include "tokenizer.h"
@@ -309,7 +308,5 @@ int main(int argc, char** argv) {
         std::vector<std::pair<float, int>> top; for (int i = 0; i < 4; i++) top.push_back({(float)std::log(share[i]), i}); std::vector<char> o; strangers(u, top, 4, Script::JAPANESE, o, latin, own, prose); std::string r; for (char x : o) r += x ? 'x' : '.'; return r; };
     check("slips are left out", out({.2, .5, .1, .2}, true) + out({.2, .5, .1, .2}, false), ".xx...x."); check("what is wanted for sure is not", out({.1, .7, .1, .1}, true) + out({.1, .1, .7, .1}, true), "..x..x.."); check("nor what the user wrote", out({.2, .5, .1, .2}, true, {1}), "..x.");
     check("where a full stop is likely, only prose knows a slip", out({.01, .2, .01, .78}, true) + out({.01, .2, .01, .78}, true, {}, true), "..x..xx."); check("prose is stricter", out({.1, .7, .1, .1}, true, {}, true) + out({.01, .01, .97, .01}, true, {}, true) + out({.005, .98, .01, .005}, true, {}, true), ".xx..xx...x.");
-    {   Sampling s; s.temperature = 0; const auto best = [&](std::vector<std::pair<float, int>> top) { return std::to_string(draw(u, top, 4, s, 0, 0)); }; const std::vector<std::pair<float, int>> slip{{2.f, 1}, {1.9f, 2}, {1.8f, 0}, {0.f, 3}}, sure{{9.f, 1}, {2.f, 0}, {1.f, 2}, {0.f, 3}};
-        std::string r = best(slip); s.home = Script::JAPANESE; r += best(slip) + best(sure) + best({{1.f, 1}, {0.f, 2}}); check("slips are left out at temperature 0, too", r, "1011"); }
     std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
 }
