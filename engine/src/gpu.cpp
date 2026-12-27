@@ -121,9 +121,11 @@ Gpu::~Gpu() {
     if (instance_) f_.DestroyInstance(instance_, nullptr);
 }
 
+std::unique_ptr<Gpu> Gpu::plan() { std::unique_ptr<Gpu> g(new Gpu); g->plan_ = true; g->limit_ = uint64_t(1) << 62; g->range_ = uint64_t(1) << 32; return g; }
 Gpu::Room Gpu::take(uint64_t bytes, Flags usage, Flags must, Flags should) {
     const bool own = must & kOnCard; bytes = align_up(bytes, 4096); if (own && used_ + bytes > limit_) throw GpuError("its memory is full");
     Room r; r.bytes = bytes | !own; if (own) used_ += bytes;  // odd: not the card's, see drop()
+    if (plan_) return r;
     BufferCreate c{.size = bytes, .usage = usage}; if (const int32_t e = f_.CreateBuffer(device_, &c, nullptr, &r.buffer); e != SUCCESS) { r.buffer = 0; drop(r); check(e, "buffer"); }
     Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n);
     int kind = -1; for (const Flags want : {must | should, must}) for (uint32_t i = 0; kind < 0 && i < memory_.types; i++) if ((n.types >> i & 1) && (memory_.type[i].flags & want) == want) kind = int(i);
@@ -142,7 +144,8 @@ void Gpu::drop(Room& r) {
 void Gpu::work(size_t bytes) {
     if (work_.bytes >= bytes && work_.buffer) return;
     if (bytes > range_) throw GpuError("too much at once");
-    f_.DeviceWaitIdle(device_); drop(work_); drop(down_); work_ = take(bytes, kStorage | kSource | kTarget, kOnCard, 0); down_ = take(bytes, kTarget, kSeen | kInStep, kCached);
+    if (!plan_) f_.DeviceWaitIdle(device_);
+    drop(work_); drop(down_); work_ = take(bytes, kStorage | kSource | kTarget, kOnCard, 0); down_ = take(bytes, kTarget, kSeen | kInStep, kCached);
     if (up_.bytes < bytes) { drop(up_); up_ = take(bytes, kSource, kSeen | kInStep, 0); }
     free_sets();
 }
@@ -169,6 +172,7 @@ void Gpu::bind_sets() {
     }
 }
 int Gpu::shader(const uint32_t* words, size_t bytes) {
+    if (plan_) return 0;
     ShaderCreate c{.bytes = bytes, .words = words}; Handle h = 0; check(f_.CreateShaderModule(device_, &c, nullptr, &h), "program"); shaders_.push_back(h); return int(shaders_.size()) - 1;
 }
 Handle Gpu::program(int shader, const uint32_t* v, uint32_t n) {
@@ -191,6 +195,7 @@ Gpu::Block Gpu::room(size_t bytes) {
 void Gpu::write(Block b, const void* from, size_t bytes) { transfer(b, static_cast<uint8_t*>(const_cast<void*>(from)), bytes, true); }
 void Gpu::read(Block b, void* to, size_t bytes) { transfer(b, static_cast<uint8_t*>(to), bytes, false); }
 void Gpu::transfer(Block b, uint8_t* host, size_t bytes, bool there) {
+    if (plan_) return;
     if (!there && !down_.buffer) work(1 << 20);
     for (size_t done = 0; done < bytes;) {
         const size_t k = std::min<size_t>(bytes - done, there ? kStage : down_.bytes & ~uint64_t(1)); const Handle card = arenas_[b.arena].room.buffer; const uint64_t at = uint64_t(b.at) * 4 + done;
@@ -227,7 +232,7 @@ void Gpu::then() { barrier(kCompute | kTransfer, kCompute | kTransfer, kShaderWr
 void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {
     bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
-        int k = kAtOnce; while (k > n - i) k /= 2;
+        const int k = std::min(kAtOnce, n - i);
         const uint32_t constants[3] = {uint32_t(m.fmt), uint32_t(k), stops_}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 3)); int g = 0;  // of the part
         for (auto& p : m.part) {
             const int a = std::max(first, g), e = std::min(end, g + p.groups);

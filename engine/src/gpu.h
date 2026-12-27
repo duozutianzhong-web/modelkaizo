@@ -25,9 +25,11 @@ public:
     // The card with the number `which` in list(), -1: the best real one. `limit`: bytes of its memory to use at most, 0: 80% of what is free. `plain`: without the
     // fast integer instructions, to test what older cards run.
     static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false);
+    static std::unique_ptr<Gpu> plan();  // not a card, but adds up in used() what one would have to hold; no list may be made with it
     ~Gpu();
     const Info& info() const { return info_; }
     uint64_t left() const { return limit_ - used_; }
+    uint64_t used() const { return used_; }
     static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
@@ -92,7 +94,7 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false;
+    Room up_, down_, work_; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false;
 };
 
 }  // namespace mk

@@ -53,10 +53,11 @@ int main(int argc, char** argv) {
 #else
     setenv("MK_ISA", "scalar", 1);
 #endif
-    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
+    Options o; o.path = argv[1]; o.ram = 3000000000u; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
     std::mt19937 rng(7); std::vector<int> ids(std::atoi(argv[2])); for (int& i : ids) i = int(rng() % m.ws->dir.embed.rows);
-    HostExperts experts(*g, m); GpuPass pass(*g, c, *m.ws, {16, GpuRun::kReport, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}, experts);
-    const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = 0, lists = 0, passes = 0; const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
+    HostExperts experts(*g, m); const GpuPass::Size size{16, GpuRun::kReport, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}; const uint64_t least = GpuPass::bytes(c, *m.ws, size), before = g->used();
+    GpuPass pass(*g, c, *m.ws, size, experts); const uint64_t took = g->used() - before; std::printf("%.1f MB on the card, %.1f MB expected\n", took / 1e6, least / 1e6);
+    const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = took > least + (uint64_t(1) << 20) || least > took + (uint64_t(1) << 20), lists = 0, passes = 0; const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
     const int layers = int(std::count(c.linear.begin(), c.linear.end(), 0));
     const auto block = [&](int l, int slot, uint8_t* to) {
         std::vector<const int8_t*> at(1024); s.kv->pin(l, &slot, 1, at.data()); std::memcpy(to, at[slot], KvStore::kBlock); s.kv->unpin(l, &slot, 1); std::memcpy(to + KvStore::kBlock, s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16, 32);
