@@ -535,7 +535,9 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
     }
     // What is said of somebody: フリーレンは, フリーレンの性格, but フリーレンの弟子 and フリーレンを are said of another.
     enum Role { TOPIC, OBJECT, EITHER }; const auto role = [](const U& u, size_t end) {
-        const U a = u.substr(end); if (a.empty() || at(a, 0, {U"は", U"が", U"も", U"：", U":", U"（", U"(", U"】", U"|", U" is ", U" was ", U" has ", U" had ", U"'s ", U","})) return TOPIC;
+        U a = u.substr(end);
+        if (const size_t o = a.find_first_not_of(U' '); o != a.npos && (a[o] == U'(' || a[o] == U'（')) if (const size_t e = a.find_first_of(U")）", o); e != a.npos && e < o + 14 && at(a, e + 1, {U"と", U"を", U"に", U"へ", U"の"}) && !at(a, e + 1, {U"とは"})) a.erase(0, e + 1);  // アオイ(あおい)と戦い
+        if (a.empty() || at(a, 0, {U"は", U"が", U"も", U"：", U":", U"（", U"(", U"】", U"|", U" is ", U" was ", U" has ", U" had ", U"'s ", U","})) return TOPIC;
         if (at(a, 0, {U"の"})) { const size_t e = std::min(a.find_first_of(U"はがをにでともへや、。：:（(|？?！! ", 1), a.size()); if (e > 2 && a[e - 1] == U'方' && kind(a[e - 2]) == HIRA) return TOPIC; return ends(a.substr(1, e - 1), {U"弟子", U"師匠", U"師", U"先生", U"生徒", U"兄", U"弟", U"姉", U"妹", U"父", U"母", U"親", U"娘", U"息子", U"子", U"妻", U"夫", U"恋人", U"友", U"友人", U"親友", U"仲間", U"同僚", U"部下", U"上司", U"主君", U"家臣", U"敵", U"宿敵", U"ライバル", U"相棒", U"幼馴染", U"幼なじみ", U"継子", U"隣", U"下", U"もと", U"元", U"前", U"ため", U"死", U"死後", U"影響", U"面倒", U"世話", U"こと", U"方", U"側", U"護衛", U"後継者"}) ? OBJECT : TOPIC; }
         if (Namer::calls(a, a[0] == U'、' || a[0] == U',')) return TOPIC;
         return at(a, 0, {U"を", U"に", U"へ", U"と", U"から", U"より", U"や", U"、"}) ? OBJECT : EITHER;
