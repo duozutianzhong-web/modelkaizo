@@ -1500,7 +1500,7 @@ Json ChatEngine::answer(Answer& a) {
                 else if (own_->able()) general = true, where = notes->where(text, "", true, pace);
             }
             const bool orders = can && notes_first && tools && VaultTools::orders(text);  // then the model chooses the function
-            needs_web = can && search && (page || wants_search(text) || (!orders && judge(*need_))); asked_notes = can && notes_first && !orders ? calls_for_notes(needs_web) : 0;
+            needs_web = can && search && (page || (!his_tasks && (wants_search(text) || (!orders && judge(*need_))))); asked_notes = can && notes_first && !orders ? std::max(calls_for_notes(needs_web), int(his_tasks)) : 0;
             if (can && notes_first && !orders && !asked_notes && !page && !story && note_matters(text)) asked_notes = 2;
             if (asked_notes == 2 && needs_web && !notes_say(own_call())) asked_notes = 0;
             if (can && notes_first && !orders && !page && !story && Notes::about_eating(text)) if (const std::string s = must_not_eat(text); !s.empty() && results_of(msgs, Json::array()).find(s) == std::string::npos) himself += (himself.empty() ? "" : "\n\n") + s;  // with what the web says of the dish, not instead of it
