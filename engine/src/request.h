@@ -20,6 +20,9 @@ bool makes_up(std::string question);
 enum class Back { NO, ONE, FIRST }; Back goes_back(const std::string& question);  // it asks for the version before, or the first one, and for nothing else
 struct StoryTalk { bool on = false, invents = false, writes = false, anew = false, blames = false, back = false, amends = false, manner = false, further = false; };  // back: it asks for a version that was rejected; amends: the story is to stay, but for one thing, with manner for how its people speak; further: it goes on behind what there is
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question);
+// The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. Empty if there is none at all.
+std::vector<std::string> spoken(const std::string& story);
+std::string respoken(const std::string& story, const std::string& lines);
 // Of what the user laid down about the people of a story, what each of them sounds like and where they stand: a line for each person, those named in `now` first, at most `most` bytes. Empty if nobody's speech was laid down.
 std::string cast_of(const std::vector<std::string>& his, const std::string& now, size_t most);
 // Whether somebody's settings are to be written down, and not only a story about him. And the line over the story that comes after them:
