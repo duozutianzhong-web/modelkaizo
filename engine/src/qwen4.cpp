@@ -406,7 +406,7 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     for (auto& p : s.pictures) if (!p.v && p.first < s.len() + n && p.first + int64_t(p.cols) * p.rows > s.len()) throw std::runtime_error("a picture is missing");
     const bool there = card_pass_ && s.pictures.empty(); if (!there || n <= kUndo) return pass(s, tokens, n, logits, n_logits, there);
-    if (wanted(s, n) > (int)s.free_slots.size()) { leave(s); spans_.clear(); make_room(s, wanted(s, n)); }  // for all of them, so that the same blocks go wherever they are read. No pictures here
+    if (wanted(s, n) > (int)s.free_slots.size()) { leave(s); spans_.clear(); make_room(s, wanted(s, n)); }  // for all of them, so that the same blocks go wherever they are read. Without the pictures of another conversation
     const int from = n - n_logits; int a = 0;  // on the card in slices, the last one with all that can be rejected
     for (int k; a < n; a += k) {
         if (!s.fresh.empty()) accept(s, (int)s.fresh.size());

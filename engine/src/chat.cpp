@@ -1087,7 +1087,8 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     if (!may.web && std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search"; })) return std::string("Error: ") + may.shut;
     const std::vector<Call> meant = c; int day = 0; std::vector<std::string> written = may.web ? may.read : std::vector<std::string>(); for (const Json& m : msgs.a) if (m.str("role") == "user") written.push_back(m.str("text")); written.push_back(question);
     std::string talk, of_them, open = question + "\n" + as_of(local_day(day), question); const auto show = [&](const Json& l) { for (const Json& x : l.a) if (of_home(fmt_, x)) of_them += x.str("result") + "\n"; }; show(steps);
-    for (size_t i = 0; i < msgs.a.size(); i++) { if (const Json* l = msgs.a[i].find("steps")) show(*l); if (msgs.a[i].str("role") == "user") { if (of_home(fmt_, msgs, i)) talk += msgs.a[i].str("text") + "\n" + (Notes::only_web(question) ? "" : msgs.a[i + 1].str("text")) + "\n";  } }
+    size_t last = msgs.a.size(); if (Notes::only_web(question)) while (last && (last == msgs.a.size() || msgs.a[last].str("role") != "user" || Notes::only_web(msgs.a[last].str("text")))) last--;  // the question that 「ネットでも調べて」 means: its answer is no secret of an earlier one
+    for (size_t i = 0; i < msgs.a.size(); i++) { if (const Json* l = msgs.a[i].find("steps")) show(*l); if (msgs.a[i].str("role") == "user") { if (of_home(fmt_, msgs, i)) talk += msgs.a[i].str("text") + "\n" + (i >= last ? "" : msgs.a[i + 1].str("text")) + "\n";  } }
     // Out of the notes that were shown, and of what was asked and said about them, no word goes out that does not stand in the question of now. What does goes out as it was typed.
     if (Notes::only_web(question)) open += "\n" + asked_last(written);  // 「ネットでも調べて」: the question before is asked of the web now
     const std::string within = letters(talk + of_them), free = letters(open); std::string held; const std::function<bool(const std::string&)> stays = [&](const std::string& word) {
@@ -1098,6 +1099,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     };
     own_words(c, written, as_of(local_day(day), question), of_files, stays);
     if (!held.empty() && std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" && x.goal.empty(); })) return kOfNotes + held + ". Do not search again, in no other spelling either. Say in one sentence that the notes do not have the answer, that this was not sent to the search service, and that a question which names it and says 「ネットで調べて」 has it searched for.";
+    if (!steps.a.empty() && steps.a.back().find("sent")) for (const Call& x : calls(fmt_, words_of(steps.a.back()))) if (x.name == "web_search") { std::string l = x.goal; for (auto& q : x.queries) l += " " + q; std::istringstream in(l); for (std::string w; in >> w;) stays(w); }  // what the model wrote itself was not sent, either
     held_ = held; for (const Call& x : c) if (x.name == "web_search") { std::string q; for (auto& y : x.queries) q += (q.empty() ? "" : " / ") + y; sent_ += (sent_.empty() ? "" : " / ") + (q.empty() ? x.goal : q); }
     if (std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" && x.goal.empty(); })) {
         std::vector<std::string> things = of_files; for (auto& w : written) for (auto& x : personal_in(w)) things.push_back(x);
