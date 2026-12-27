@@ -37,7 +37,7 @@ void Qwen4::load(State& base, const std::string& file, const Vault& v) {
     i.floats(s.ple.as<float>(), size_t(9) * c.dim * c.streams); s.ple_held = 0;
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
     if (i.one<uint8_t>() && s.ahead) { i.floats(s.ahead->h.as<float>(), size_t(c.dim) * c.streams); s.ahead->ready = true; }
-    i.done(); rebuild_index(s);
+    i.done(); spans_.clear(); rebuild_index(s);
 }
 
 void Qwen4::settle_all(State& base, int64_t was) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { settle(l, 0); for (int h = 0; h < c.lin_v_heads; h++) fold(l, h, was); l.base = s.len() / kGroup; } }

@@ -82,6 +82,12 @@ int main() {
         {"a line that turns to another", "星の船 登場人物", "アオイは慎重。\n性格は穏やか。\n副長は怒りっぽい。\n18歳である。", {"アオイ", "ハルト"}, {}, 0, "アオイは慎重。/性格は穏やか。; ; 副長は怒りっぽい。/18歳である。"},
         {"and in English", "Painters", "Ilsa Marrow trained as a glazier.\nShe was born in Lorn.\nThe old teacher was a drinker.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier./She was born in Lorn.; ; The old teacher was a drinker."},
         {"a table on his own page with a line of his name", "桐島ハルトの紹介", "|項目|内容|\n|---|---|\n|試験|落ちた|\n|ハルト|けがをした|\n|転機|師匠と話した|", {"水城アオイ", "桐島ハルト"}, {}, 1, "; |項目|内容|/|---|---|/|試験|落ちた|/|ハルト|けがをした|/|転機|師匠と話した|; "},
+        {"the reading of his name before what is done to him", "星の船 登場人物", "ハルト(はると)は剣士。\nアオイ (あおい)と対決し、腹を貫かれて死亡。\nアオイ(あおい)\n口数が少ない。", {"アオイ", "ハルト"}, {}, 0, "アオイ(あおい)/口数が少ない。; ハルト(はると)は剣士。/アオイ (あおい)と対決し、腹を貫かれて死亡。; "},
+        {"a scene with him is told of another", "星の船 登場人物", "# アオイと戦い\n腹を貫かれて死亡。\n# アオイとは\n剣士である。", {"アオイ", "ハルト"}, {}, 0, "# アオイとは/剣士である。; ; "},
+        {"and with his name as a link", "星の船 登場人物", "上弦のアオイが登場。\n[アオイ](https://a.example/x) (あおい)と対決し、腹を貫かれて死亡。\nそのあと生まれ変わった。\n[アオイ](https://a.example/x)は無口。", {"アオイ", "ハルト"}, {}, 0, "上弦のアオイが登場。/[アオイ](https://a.example/x)は無口。; ; [アオイ](https://a.example/x) (あおい)と対決し、腹を貫かれて死亡。/そのあと生まれ変わった。"},
+        {"a title with a fight against him", "桜木カナの名言・アオイ戦まとめ", "身長は156cm。\nアオイは氷で攻撃する。", {"アオイ", "ハルト"}, {}, 0, "アオイは氷で攻撃する。; ; 身長は156cm。"},
+        {"the same at the begin of a passage", "星の船 登場人物", "病にかかり、アオイが治した。\n冷たくあたる。\n命令でアオイ(あおい)の館を襲い、倒されて死亡。", {"アオイ", "ハルト"}, {}, 0, "; ; 病にかかり、アオイが治した。/冷たくあたる。/命令でアオイ(あおい)の館を襲い、倒されて死亡。"},
+        {"somebody else is spoken of who is not named", "星の船 登場人物", "アオイは剣士。\n命令でアオイ(あおい)の館を襲い、倒されて死亡。\nその後、生まれ変わった。\nアオイは無口。\n病にかかり、アオイが治した。\nアオイは18歳。\nその後、アオイが勝った。\nアオイを慕う者も多い。\n身長は160cm。", {"アオイ", "ハルト"}, {}, 0, "アオイは剣士。/アオイは無口。/アオイは18歳。/その後、アオイが勝った。/アオイを慕う者も多い。/身長は160cm。; ; 命令でアオイ(あおい)の館を襲い、倒されて死亡。/その後、生まれ変わった。/病にかかり、アオイが治した。"},
         {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
     }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
 
@@ -124,6 +130,7 @@ int main() {
     check(by({"走れメロス メロス 口調 一人称", "走れメロス ディオニス 性格 過去", "走れメロス 登場人物 一覧 性格"}), "メロス|ディオニス|-", "and one about all of them");
     check(by({"鬼滅の刃 禰豆子 性格", "鬼滅の刃 しのぶ 性格", "鬼滅の刃 善逸 性格"}), "禰豆子|しのぶ|善逸", "a name without kanji");
     check(by({"走れメロス 作品 概要 世界観", "走れメロス 登場人物 口調 性格", "走れメロス 王 政治 時代"}), "", "no names in what is asked about the work");
+    check(by({"童磨 プロフィール 身長 体重 鬼滅の刃", "鬼滅の刃 上弦 童磨 身体能力 身長"}), "", "nor where all lines are about one person");
     check(by({"京都市 もみじ 見頃 2026", "Kyoto autumn leaves peak dates"}), "", "nor in other searches"); check(by({"東京 人口 2026 統計", "東京 面積 統計 公式"}), "", "nor where only what is asked differs");
     return bad != 0;
 }
