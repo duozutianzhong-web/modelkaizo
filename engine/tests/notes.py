@@ -284,6 +284,18 @@ def keeping(program, pack, d):  # what the program writes by itself a minute aft
         e = fresh('猫の散歩は朝にする'); rested(e.id); put(note, text=has() + '- 私の行\n'); s.say(e.id, '猫の散歩は夜にする', again=True, notes=True); check('私の行' in has() and '散歩は朝にする' not in has(), 'another question: the line of the person stays', has())
         check('kept' not in last(a.id), 'nothing of a conversation without the notes'); check(not [x for x in tree(s.chats) if '.keep' in x], 'no files stay behind', tree(s.chats))
 
+LEARN = '名前: 東京\n種類: 場所\nデータ | 人口: 約1400万人 | 1\nデータ | 面積: 2194km | 1\nデータ'
+def learning(program, d):  # what a search has found goes into a note of its own and is read first the next time
+    web, how, env = service(d, Door); vault = os.path.join(d, 'ノート'); put(vault, '犬.md', text='# 犬\n'); heard = Door.heard; n = len(heard)
+    pack = make(program, d, 'learn', 'qwen4exp', json.dumps({**json.loads(script('東京の人口', '東京 人口')), '</think>': LEARN, LEARN: '<|im_end|>', ANSWER: 'x'}))
+    with Server(program, pack, os.path.join(d, 'chats'), *how, env=env) as s:
+        own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': 'AI'}); a = s.say(text='東京の人口は何人？', notes=True, search=True); last = lambda: s.get('/api/chats/' + a.id)['messages'][-1]; t = time.time()
+        while 'learned' not in last() and time.time() - t < 100: time.sleep(0.5)
+        at = os.path.join(vault, 'AI', '場所', '東京.md'); was = open(at, encoding='utf-8').read() if os.path.exists(at) else ''; m = last()
+        check('種類: 場所' in was and '- 人口: 約1400万人 ([東京](https://tokyo.example/), ' in was and '2194' not in was and [x['file'] for x in m.get('kept', [])] == ['AI/場所/東京.md'], 'what was found stands in a note, what was not does not', [was, m, s.words()[-500:]])
+        check(len(heard) == n + 1, 'one search until then', heard[n:]); b = s.say(text='東京の人口は何人？', notes=True, search=True); r = s.get('/api/chats/' + b.id)['messages'][-1]; check(len(heard) == n + 1 and '約1400万人' in json.dumps(r.get('steps'), ensure_ascii=False) and r['sources'][0]['url'] == 'https://tokyo.example/', 'the same question is answered from it, with the page', [heard[n:], r])
+        s.say(text='東京の人口と気温は？', notes=True, search=True, max_tokens=60); s.say(text='東京の人口は何人？', notes=False, search=True); check(len(heard) > n + 1, 'without the notes the web is asked', heard[n:])
+
 if __name__ == '__main__':
     program = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -295,5 +307,5 @@ if __name__ == '__main__':
         if '3/3' in part or 'writing' in part:
             check.attempt('keeping, to its end', lambda: keeping(program, make(program, d, 'keep', 'qwen4exp', json.dumps({'<think>': '</think>', '</think>': KEEP, KEEP: '<|im_end|>', '\n': 'a', 'a': 'b'})), os.path.join(d, 'keeping'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
             check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
-            if '3/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
+            if '3/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('learning, to its end', lambda: learning(program, os.path.join(d, 'learning'))); check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
     print(f'{check.bad} failed' if check.bad else 'all passed'); sys.exit(bool(check.bad))

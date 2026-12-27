@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -79,8 +80,10 @@ private:
     std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
     std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr, double least = 0.2);  // m_ is held. least: of the question that has to stand in a note
     WebSource read(const Note& n, const std::string& about) const;
+    bool of_web(const Note& n);  // the program wrote it down from pages (learned.h): no reason to look into the notes instead of the web
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;
+    std::map<std::string, std::pair<int64_t, bool>> of_web_;  // when each was looked at, and what it was
     mutable std::mutex m_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
     std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
     uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0, since_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; when the first reading began; files in the vault
