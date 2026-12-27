@@ -2,9 +2,11 @@
 // whatever moment on, and none of them holds up the writing or the others.
 #pragma once
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "json.h"
@@ -15,6 +17,15 @@ namespace mk {
 // How many tokens at the end only repeat a piece of at most 8; 0 unless they are too many for a line across a table or a program.
 constexpr int kRepeated = 128;
 int repeated(const std::vector<int>& tokens);
+
+// Thoughts that only go round, in however long a circle: nearly all of the last kRound tokens stand in groups of six that were there twice before.
+class Rounds {
+public:
+    static constexpr int kRound = 256;
+    bool push(int token);  // whether they do, now or earlier
+private:
+    std::vector<int> last_; std::unordered_map<uint64_t, int> seen_; std::deque<bool> old_; int olds_ = 0; bool round_ = false;
+};
 
 class Answer {
 public:
