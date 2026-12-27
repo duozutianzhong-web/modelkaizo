@@ -102,8 +102,8 @@ static std::string without_past(const std::string& question) {
 bool VaultTools::only_reads(const std::string& question) {
     static const std::regex writes("書(い|き|く|け|こ)|足(し|す|せ|そ)|加え|入れ|追加|追記|付け|つけて|外(し|す)|直(し|す|せ)|なおし|変え|変更|修正|置き換え|改名|(名前|題名)を|移(し|す|動)|消(し|す|せ)|削除|捨て|残(し|す)|保存|作(っ|成|る|れ|り)|つくって|まとめて[^。]*ノートに|ノートに[^。]*(まとめ|して)|にして|戻(し|す)|取り消|メモ(し|っ|と|を取)|記録(し|に|を付|をつ)|覚え(て|と)|控え|登録|更新|整理|並べ|片付|チェック(を|し)|済み|完了|リンク(を|し)|ほしい|欲しい|"
             "\\b(add|append|write|put|create|make|change|replace|fix|correct|rename|move|delete|remove|tick|check|undo|revert|save|set|update|log|remember|link|jot|note (this|that|down))\\b"),
-        asks("\\?|？|教え|見せ|見て|読(ん|み上げ)|探し|調べ|挙げ|あげて|まとめ|要約|説明|比べ|数え|出して|確認|知りたい|(何|なに|いつ|どこ|どれ|どの|誰|だれ|いくつ|いくら|何時|っけ|かな|は)(。|\\s)*$|make (a|an) (list|table|summary)|^\\s*(what|when|where|which|who|how|why|is|are|do|does|did|tell|show|read|find|look|search|summari|list|give|explain|count|compare)\\b|\\b(tell|show|read) me\\b");
-    const std::string q = without_past(question); return !std::regex_search(q, writes) && std::regex_search(lower(question.substr(0, 2000)), asks);
+        asks("\\?|？|(教え|見せ|見|読ん|探し|調べ|挙げ|あげ|まとめ|説明し|比べ|数え|出し|確認し)(て|で)(?!い|た|る|も|し|く(る|れた)|み)|教えろ|要約(し|を|$)|知りたい|(何|なに|いつ|どこ|どれ|どの|誰|だれ|いくつ|いくら|何時|っけ|かな|は)(。|\\s)*$|make (a|an) (list|table|summary)|^\\s*(what|when|where|which|who|how|why|is|are|do|does|did|tell|show|read|find|look|search|summari|list|give|explain|count|compare)\\b|\\b(tell|show|read) me\\b");
+    const std::string q = without_past(question); return !std::regex_search(q, writes) && std::regex_search(std::regex_replace(lower(question.substr(0, 2000)), std::regex("こん(にち|ばん)は"), ""), asks);
 }
 bool VaultTools::orders(const std::string& question) {
     const std::string q = lower(question.substr(0, 2000));
