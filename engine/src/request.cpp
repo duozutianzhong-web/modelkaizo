@@ -582,7 +582,8 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
             std::vector<Naming> m = who.in(u); size_t lead = 0; while (lead < u.size() && kind(u[lead]) == OTHER && !one_of(u[lead], U"「『\"“")) lead++;
             for (const U w : {U"一方、", U"一方で、", U"また、", U"そして、", U"なお、", U"次に、", U"さらに、", U"しかし、", U"ちなみに、"}) if (u.compare(lead, w.size(), w) == 0) lead += w.size();
             if (const size_t marks = l.find_first_not_of('#'); marks && marks != l.npos) {
-                const auto s = several(m); if (!s.empty()) { now = s; level = marks; foreign = false; }
+                const auto s = several(m); if (s.size() == 1 && mine == NONE && std::all_of(m.begin(), m.end(), [&](const Naming& x) { return at(u, x.end, {U"と"}) && !at(u, x.end, {U"とは"}); })) { now.clear(); level = marks; foreign = false; }  // アオイと戦い: a part about whoever does it
+                else if (!s.empty()) { now = s; level = marks; foreign = false; }
                 else if (mine == NONE && entries.count(marks) && marks <= level) { now.clear(); foreign = true; level = marks; }
                 else if (marks < level && level != 99) { now = base; level = 99; foreign = false; }
                 give(l, now); continue;
