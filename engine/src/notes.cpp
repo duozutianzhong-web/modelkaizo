@@ -97,7 +97,7 @@ void Notes::choose(const std::string& typed, const std::string& to) {
     if (path.empty()) { std::error_code ec; fs::remove(fs_path(file_), ec); }  // nothing is kept of what is not used
     else { fs::create_directories(fs_path(file_).parent_path()); write_sealed(file_, key_, Json::object({{"path", path}, {"folder", folder}}).dump()); }
     std::lock_guard<std::mutex> l(m_); folder_ = folder; if (path == path_) return;
-    drop(); path_ = path; choice_++; all_ = 0; since_ = 0; whole_ = false; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
+    drop(); path_ = path; choice_++; files_.clear(); listed_ = false; all_ = 0; since_ = 0; whole_ = false; loaded_ = true; if (!path.empty()) start(); else { std::error_code ec; fs::remove(fs_path(file_).parent_path(), ec); }  // if nothing else is in it
 }
 
 fs::path Notes::inside(const fs::path& root, const fs::path& p) {
@@ -406,20 +406,21 @@ void Notes::tidy() {
 
 void Notes::update() {
     std::unique_lock<std::mutex> l(m_); if (!loaded_) load(); const uint64_t choice = choice_; const fs::path root = long_path(path_); l.unlock();
-    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
+    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; std::vector<std::string> files; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
     for (std::vector<std::string> folders{""}; !folders.empty();) {
         const std::string at = folders.back(); folders.pop_back(); std::error_code ec; const fs::path dir = long_path(utf8(root / fs_path(at))); fs::directory_iterator i(dir, ec), end; if (ec) { if (at.empty()) throw std::runtime_error("the vault cannot be read: " + ec.message()); whole = false; continue; }
         for (; i != end; i.increment(ec)) try {
             const std::string name = utf8(i->path().filename()), path = at + name; Utf8Stream u; if (name.empty() || name[0] == '.' || u.push(name) + u.flush() != name) continue;
             std::error_code e; const auto kind = i->symlink_status(e).type();  // a link leads somewhere else
             if (kind == fs::file_type::directory) { inside(base, i->path()); folders.push_back(path + "/"); }
+            else if (bool picture; kind == fs::file_type::regular && of_kind(name, picture)) { if (files.size() < kMost) files.push_back(path); }
             else if (const uintmax_t n = kind == fs::file_type::regular && vault_kind(name) != Vault_kind::NONE ? i->file_size(e) : kLargest + 1; !e && n <= kLargest && seen.size() < kMost && !in_cloud(i->path())) { const auto t = i->last_write_time(e); if (!e) seen.push_back({path, (int64_t)t.time_since_epoch().count(), (uint32_t)n}); }
         } catch (const std::exception&) {}  // a name that cannot be written, or not in the vault
         if (ec) whole = false;
     }
     std::sort(seen.begin(), seen.end(), [](auto& a, auto& b) { return a.path < b.path; });
     l.lock(); if (choice != choice_ || end_) return;
-    all_ = (int)seen.size(); std::vector<uint32_t> by(notes_.size()); for (uint32_t i = 0; i < by.size(); i++) by[i] = i; std::sort(by.begin(), by.end(), [&](uint32_t a, uint32_t b) { return notes_[a].path < notes_[b].path; });
+    files_ = std::move(files); listed_ = true; turn_.notify_all(); all_ = (int)seen.size(); std::vector<uint32_t> by(notes_.size()); for (uint32_t i = 0; i < by.size(); i++) by[i] = i; std::sort(by.begin(), by.end(), [&](uint32_t a, uint32_t b) { return notes_[a].path < notes_[b].path; });
     std::vector<uint32_t> gone, fresh; size_t k = 0;  // gone: ids
     for (uint32_t i = 0; i < seen.size(); i++) {
         while (k < by.size() && notes_[by[k]].path < seen[i].path) { if (whole) gone.push_back(notes_[by[k]].id); k++; }
@@ -514,12 +515,16 @@ WebSource Notes::read(const Note& n, const std::string& about) const {
     std::unique_lock<std::mutex> l(m_); const std::string path = path_; l.unlock(); WebSource r; r.url = link(name_of(path), n.path); r.title = vault_kind(n.path) == Vault_kind::NOTE ? stem(n.path) : n.path.substr(n.path.rfind('/') + 1); r.place = n.path; r.date = date_of(n.day ? n.day : day_changed(n.changed));
     const fs::path base = long_path(utf8(fs::canonical(long_path(path)))); const bool selects = vault_kind(n.path) == Vault_kind::BASE; const auto text = [&](const std::string& p) { return text_at(base, p); }; std::string s = selects ? base_text(text(n.path), n.path, about, base, text) : parsed(words_at(base, n.path)).all;
     if (!selects && s.find("![[") != s.npos) { std::vector<std::string> all; l.lock(); if (path == path_) for (auto& x : notes_) all.push_back(x.path); l.unlock(); s = with_embeds(s, n.path, all, [&](const std::string& p) { return words_at(base, p); }); }
+    r.excerpts = cut(std::move(s), about); return r;
+}
+std::vector<std::string> Notes::cut(std::string s, const std::string& about) {
+    std::vector<std::string> r;
     if (s.size() > kText) {  // the parts that have most of the words, in their order
         struct Cut { size_t at, n; double worth; }; std::vector<Cut> cuts; std::unordered_map<uint64_t, float> want; for_words(about, [&](uint64_t h, float w) { want.insert({h, w}); });
         for (size_t p = 0; p < s.size();) { size_t e = s.size() - p > 2000 ? s.rfind('\n', p + 2000) : s.size(); if (e == s.npos || e <= p) { e = p + 2000; while (e < s.size() && ((unsigned char)s[e] & 0xC0) == 0x80) e++; } auto left = want; double v = p ? 0 : 1e-3; for_words(s.substr(p, e - p), [&](uint64_t h, float) { if (auto i = left.find(h); i != left.end()) { v += i->second; i->second *= 0.5f; } }); cuts.push_back({p, e - p, v}); p = e; }
         std::stable_sort(cuts.begin(), cuts.end(), [](auto& a, auto& b) { return a.worth > b.worth; }); cuts.resize(std::min(cuts.size(), kText / 2000)); std::sort(cuts.begin(), cuts.end(), [](auto& a, auto& b) { return a.at < b.at; });
-        for (auto& c : cuts) r.excerpts.push_back(s.substr(c.at, c.n));
-    } else r.excerpts.push_back(std::move(s));
+        for (auto& c : cuts) r.push_back(s.substr(c.at, c.n));
+    } else r.push_back(std::move(s));
     return r;
 }
 std::vector<std::pair<std::string, std::string>> Notes::himself(const std::string& question) {

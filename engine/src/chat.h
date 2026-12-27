@@ -98,6 +98,9 @@ public:
     // A conversation in which notes were read has {notes: "read"}; one in which they were only changed, "changed". From then on the words for the web are written where nothing of them is known,
     // see words_without_notes(). And notes stay on this PC: private_to_pc() tells whether a conversation has them, or may get them from the
     // answer that is being written.
+    // A picture or a PDF of the vault that the answer being written waits for, see note_files.cpp. id: as its event {type: "file"} says; any other is unknown.
+    std::string wanted_file(const std::string& id);        // where it lies
+    void file_came(const std::string& id, Json made);      // what the page made of it: {text}, a picture as for add_file, or {error}
     bool private_to_pc(const Secret& who, const std::string& id) const;
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; std::vector<std::string> about; };  // of: the one of several persons or things that this search is for; about: all of them
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
@@ -115,6 +118,16 @@ private:
     std::string file(const Room& r, const std::string& id) const;
     std::string words(const Room& r, const Json& question) const;  // what the model reads of it
     bool can_see(const Room& r, const Json& file) const;
+    Json take_file(const Room& r, const Json& request) const;  // of add_file
+    // Files of the vault that go with notes. Pictures are kept with the conversation, as {files} of the step that brought them; of a PDF only what the result says of it.
+    bool shows() const;                                // a result can hold a picture
+    std::vector<Notes::File> files_for(const Call& c, const std::string& question, const Notes::Found& f, bool aside, std::string& names);
+    std::string read_files(std::vector<Notes::File> files, const std::string& about, const Json& msgs, std::vector<WebSource>& to, std::vector<WebSource>& pictures, const Emit& emit);
+    bool seen_before(const Room& r, const Json& msgs, const Notes::File& f) const;
+    Json fetch_file(Notes::File& f, const Emit& emit);
+    std::string result_of(const Room& r, const Json& step) const;
+    std::vector<Json> brought_; size_t given_ = 0; bool nobody_ = false;  // pictures of this answer, and how many of them are in its steps; no page has come for a file
+    std::mutex file_m_; std::condition_variable file_came_; std::string file_id_; Notes::File file_; Json file_made_; bool file_taken_ = false;  // file_m_ guards the rest. file_id_: empty when nothing is waited for
     ChatWriter::Picture place(const Json& file) const;  // of a picture that can be seen
     Json read(const Room& r) const;
     void look_ahead(std::unique_lock<std::mutex>& l);  // at the first of wishes_; l: of queue_
