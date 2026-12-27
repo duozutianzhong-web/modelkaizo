@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "chat_format.h"
+#include "copies.h"
 #include "json.h"
 #include "vault.h"
 
@@ -28,8 +29,9 @@ public:
 
     VaultTools(Notes& notes, const std::string& home, const Secret& owner);
     // An answer begins in conversation `chat`: `words` are the person's own message, `before` what was said before it. kept: the changes of the
-    // answer that is replaced or goes on; they were made, so they stay with it. Returns what the model has to know: changes undone since.
-    std::string begin(const std::string& chat, const std::string& words, Json& before, const Json& kept);
+    // answer that is replaced or goes on; they were made, so they stay with it. files: what the conversation has of them, the oldest first. Returns what the model has to know: changes undone since.
+    std::string begin(const std::string& chat, const std::string& words, Json& before, const Json& kept, std::vector<Copies::File> files = {});
+    bool copies(const ChatFormat::Call& c) const;  // what it has written so far of this call is the beginning of a text that is there already: see Copies::kRest
     // Whether the person has asked for something. Whoever answers that gets to see only what stands in the text it is given: see wish().
     using Asked = std::function<bool(const std::string&)>;
     using Tell = std::function<void(const Json&)>;  // {type: "change", change}, for the page
@@ -64,7 +66,7 @@ private:
     Json card(const Change& c, const std::string& action) const;
     bool the_one(const std::string& file, const std::vector<std::string>& by);  // whether the conversation is about this note, or no other has a line with these words
     Result change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l);
-    Notes& notes_; Vault_edit edit_; mutable std::mutex m_;
+    Notes& notes_; Vault_edit edit_; Copies copies_; mutable std::mutex m_;
     std::string chat_, words_, seen_; int unread_ = 0; std::vector<std::vector<std::string>> shown_; std::string before_; bool left_ = false;  // left: the last answer changed nothing
     // the notes that each of the last answers was made of, the last first, those it names alone if it names some; and the question before
     Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one

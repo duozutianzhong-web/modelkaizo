@@ -1,0 +1,111 @@
+#include "copies.h"
+
+#include <algorithm>
+#include <cstring>
+#include <regex>
+#include <stdexcept>
+
+namespace mk {
+
+namespace {
+const size_t kLong = 300, kSure = 240;  // characters that are worth copying; bytes after which a beginning is no chance
+const char* const kSpace = " \t\r\n";
+std::string trimmed(const std::string& s, const char* of = kSpace) { const size_t a = s.find_first_not_of(of); return a == s.npos ? "" : s.substr(a, s.find_last_not_of(of) + 1 - a); }
+std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
+size_t characters(const std::string& s) { return (size_t)std::count_if(s.begin(), s.end(), [](unsigned char c) { return (c & 0xC0) != 0x80; }); }
+bool is_long(const std::string& s) { return characters(s) > kLong; }
+struct Line { size_t at, end, next; int level = 0; std::string heading; };
+std::vector<Line> lines(const std::string& s) {
+    std::vector<Line> r; std::string fence; for (size_t i = 0; i < s.size();) {
+        Line l; l.at = i; l.end = std::min(s.find('\n', i), s.size()); l.next = i = std::min(l.end + 1, s.size()); const std::string x = trimmed(s.substr(l.at, l.end - l.at));
+        if (const size_t n = x.empty() ? 0 : std::min(x.find_first_not_of(x[0]), x.size()); n >= 3 && (x[0] == '`' || x[0] == '~')) { if (fence.empty()) fence = x.substr(0, n); else if (x[0] == fence[0] && n >= fence.size() && n == x.size()) fence.clear(); }
+        else if (const size_t k = x.find_first_not_of('#'); fence.empty() && k != x.npos && k && k <= 6 && x[k] == ' ') l.level = (int)k, l.heading = lower(trimmed(x, " \t#"));
+        r.push_back(l);
+    }
+    return r;
+}
+bool marked(const std::string& line) { return line.empty() || std::strchr("#|>-*+`~", line[0]) || std::isdigit((unsigned char)line[0]); }  // Markdown, not a word to the program
+// "これをノートに保存して", "save this in my notes": an order, and not only a line that speaks of notes
+bool wants_kept(const std::string& line) {
+    static const std::regex what("ノート|メモ|日記|obsidian|保管庫|保存|記録|残し|残す|\\b(note|notes|vault|diary|save|keep)\\b"), ja("(して|しといて|とい(て|てね)|おいて|て(おいて|ください|下さい|くれ|くれる|くれますか|もらえる|もらえますか|ほしい|欲しい|ね)|入れて|残して|書いて|作って|貼って|足して|加えて|お願い(します|いたします)?|頼む|頼みます)[。．.!！?？:：、ね\\s↓]*$"),
+        en("\\b(save|keep|store|put|add|copy|append|write|make)\\b.*\\b(this|following|below|above|it|that|text)\\b");
+    const std::string l = lower(line); return line.size() <= 300 && !marked(line) && std::regex_search(l, what) && (std::regex_search(l, ja) || std::regex_search(l, en));
+}
+bool alters(const std::string& order) {  // a part, or something else than what stands there
+    static const std::regex x("直し|直す|修正|校正|訳|要約|まとめ|整え|整理|短く|簡単|変え|変更|書き換|だけ|のみ|部分|一部|章|節|から.{1,90}まで|抜|表に|箇条|形式|英語|日本語|タグ|最初|最後|前半|後半|以外|除|"
+        "\\b(fix|correct|translat\\w*|summar\\w*|shorten|only|part|section|chapter|rewrite|reword|format|tags?|table|list|without|except|first|last|turn|clean|change|replace)\\b"); return std::regex_search(lower(order), x);
+}
+}  // namespace
+
+const char* const Copies::kRest = " [the program copies the rest word for word]";
+
+std::pair<std::string, std::string> Copies::parts(const std::string& m) {
+    const auto l = lines(m); const auto line = [&](size_t i) { return trimmed(m.substr(l[i].at, l[i].end - l[i].at)); }; const size_t none = l.size();
+    size_t a = 0, z = none; while (a < z && line(a).empty()) a++; while (z > a && line(z - 1).empty()) z--;
+    size_t from = none, to = none; for (size_t i = a; i < z && i < a + 4 && !line(i).empty(); i++) if (wants_kept(line(i))) from = i;
+    if (from != none && is_long(m.substr(l[from].next))) { const std::string rest = m.substr(l[from].next); return {trimmed(m.substr(0, l[from].end)), rest.substr(std::min(rest.find_first_not_of("\r\n"), rest.size()))}; }
+    for (size_t i = z; i-- > a && i + 4 >= z && !line(i).empty();) if (wants_kept(line(i))) to = i;
+    if (to != none && is_long(m.substr(0, l[to].at))) { const std::string rest = m.substr(0, l[to].at); return {trimmed(m.substr(l[to].at)), rest.substr(0, rest.find_last_not_of("\r\n") + 1)}; }
+    return is_long(m) ? std::pair{std::string(), m} : std::pair{m, std::string()};
+}
+
+std::string Copies::section(const std::string& s, const std::string& from, const std::string& to) {
+    const auto l = lines(s); const auto find = [&](const std::string& name, size_t i) {
+        const std::string want = lower(trimmed(name, " \t#\"'「」")); if (!want.empty()) for (const bool whole : {true, false}) for (size_t k = i; k < l.size(); k++) if (l[k].level && (whole ? l[k].heading == want : l[k].heading.find(want) != std::string::npos)) return k;
+        std::string all; for (auto& x : l) if (x.level && all.size() < 1500) all += (all.empty() ? "" : ", ") + trimmed(s.substr(x.at, x.end - x.at)); throw std::runtime_error("there is no heading \"" + trimmed(name) + "\" in this text" + (i ? " behind the first one" : "") + ". Its headings: " + (all.empty() ? "none" : all));
+    };
+    const size_t a = find(from, 0), b = to.empty() ? a : find(to, a); size_t e = b + 1; while (e < l.size() && !(l[e].level && l[e].level <= l[b].level)) e++;
+    const std::string r = s.substr(l[a].at, (e < l.size() ? l[e].at : s.size()) - l[a].at); return e < l.size() ? r.substr(0, r.find_last_not_of("\r\n") + 1) : r;
+}
+
+void Copies::begin(const std::string& words, const Json& before, std::vector<File> files) { words_ = words; before_ = before; files_ = std::move(files); order_ = parts(words).first; }
+
+// Without what it says to the person before and behind the text itself.
+Copies::Text Copies::answer(const Json& m) const {
+    static const std::regex offer("いかが|ましょうか|ますか|ください|お知らせ|お申し付け|気軽|let me know|would you like|do you want|want me to|feel free"), here("(ました|します|です|ください|こちら|どうぞ|以下|here (is|are)\\b.*|below)[。.:：!！]*$");
+    Text t{"answer", m.str("text"), "", false}; std::string& s = t.text; const auto drop = [&](size_t a, size_t n, size_t cut, size_t cut_n) { const std::string x = trimmed(s.substr(a, n)); t.left += (t.left.empty() ? "" : " / ") + x; s.erase(cut, cut_n); };
+    if (const size_t e = s.rfind("\n\n"); e != s.npos) if (const std::string x = lower(trimmed(s.substr(e))); x.size() < 600 && !marked(x) && x.find("」") == x.npos && x.find('\n') == x.npos && std::regex_search(x, offer)) {
+        size_t c = e; const std::string rule = trimmed(s.substr(std::min(s.rfind('\n', e - 1), e), e - std::min(s.rfind('\n', e - 1), e))); if (rule == "---" || rule == "***") c = s.rfind('\n', e - 1); if (is_long(s.substr(0, c))) { drop(e, s.npos, c, s.npos); s.resize(s.find_last_not_of("\r\n") + 1); } }
+    if (const size_t e = s.find("\n\n"); e != s.npos && e < 400) if (const std::string x = lower(trimmed(s.substr(0, e))); !marked(x) && x.find('\n') == x.npos && x.find("」") == x.npos && std::regex_search(x, here)) {
+        size_t c = s.find_first_not_of("\r\n", e); const bool rule = !s.compare(c, 4, "---\n") || !s.compare(c, 4, "***\n"); if (rule) c = std::min(s.find_first_not_of("\r\n", c + 3), s.size()); if ((rule || s[c] == '#' || !s.compare(c, 2, "**")) && is_long(s.substr(c))) drop(0, e, 0, c); }
+    return t;
+}
+
+std::vector<Copies::Text> Copies::near() const {
+    std::vector<Text> r; if (const auto [order, own] = parts(words_); !own.empty()) return {{"message", own, order, true}};
+    size_t n = before_.a.size(); if (n && before_.a[n - 1].str("role") == "assistant" && is_long(before_.a[n - 1].str("text"))) r.push_back(answer(before_.a[n - 1]));
+    if (n > 1) if (const auto [order, own] = parts(before_.a[n - 2].str("role") == "user" ? before_.a[n - 2].str("text") : ""); !own.empty()) r.push_back({"message", own, order, true});
+    for (size_t i = files_.size(); i-- > 0 && r.size() < 5;) if (std::string s = files_[i].second(); is_long(s)) r.push_back({files_[i].first, std::move(s), "", true});
+    return r;
+}
+
+namespace {
+// Where the last words of `text` stand in `all`, once and not much further on than they are in it.
+bool copied(const std::string& text, const std::string& all, bool anywhere) {
+    if (text.size() < kSure) return false; size_t at = text.size() - kSure / 2; while (at < text.size() && ((unsigned char)text[at] & 0xC0) == 0x80) at++; const std::string tail = text.substr(at); const size_t p = all.find(tail);
+    if (p == all.npos || (!anywhere && (all.find(tail, p + 1) != all.npos || p > at + kSure))) return false;
+    size_t begun = at; for (size_t q = p; begun && q && text[begun - 1] == all[q - 1]; q--) begun--; return at - begun >= kSure / 4;  // and what stands before it, too
+}
+}  // namespace
+
+bool Copies::begun(const std::string& text, const std::vector<std::string>& again) const {
+    if (text.size() < kSure || text.find(kRest) != text.npos) return false; const auto line = [](const std::string& s) { return marked(s) || s.size() > 300 ? "" : s; };
+    std::string said = order_; if (said.size() > 1000 || alters(said)) return false; const std::string w = trimmed(words_); if (const size_t a = w.find('\n'); a != w.npos && (alters(line(w.substr(0, a))) || alters(line(w.substr(w.rfind('\n') + 1))))) return false;
+    const auto all = near(); return std::any_of(all.begin(), all.end(), [&](const Text& t) { return copied(text, t.text, std::find(again.begin(), again.end(), t.name) != again.end()); });
+}
+
+Copies::Copy Copies::of(const std::string& typed) const {
+    const std::string s = trimmed(typed, " \t\r\n`\"'"); const auto got = [](const Text& t) { return Copy{t.name, t.text, t.left, t.his}; };
+    if (s.ends_with(kRest)) { const std::string text = s.substr(0, s.size() - std::strlen(kRest)); for (const bool anywhere : {false, true}) for (auto& t : near()) if (copied(text, t.text, anywhere)) return got(t); throw std::runtime_error("this text stands nowhere in the conversation. Write it whole"); }
+    if (!s.starts_with("COPY ") || s.find('\n') != s.npos) return {};
+    std::string name = trimmed(s.substr(5)), from, to; if (const size_t c = name.find(':'); c != name.npos) { from = trimmed(name.substr(c + 1)); name = trimmed(name.substr(0, c)); if (const size_t e = from.find(".."); e != from.npos) { to = trimmed(from.substr(e + 2)); from = trimmed(from.substr(0, e)); } }
+    name = trimmed(name, " \"'「」[]"); const std::string l = lower(name); Copy r;
+    if (l == "message") { r.name = l; const auto [order, own] = parts(words_); r.text = own; r.left = order; for (size_t i = before_.a.size(); r.text.empty() && i-- > 0;) if (before_.a[i].str("role") == "user") { const auto p = parts(before_.a[i].str("text")); r.text = p.second; r.left = p.first; } }
+    else if (l == "answer") { for (const bool any : {false, true}) for (size_t i = before_.a.size(); r.text.empty() && i-- > 0;) if (const Json& m = before_.a[i]; m.str("role") == "assistant" && (any || is_long(m.str("text")))) r = got(answer(m)); }
+    else for (size_t i = files_.size(); r.name.empty() && i-- > 0;) if (lower(files_[i].first) == l) r = {files_[i].first, files_[i].second(), "", true};
+    if (trimmed(r.text).empty()) { std::string all; for (auto& f : files_) all += ", " + f.first; throw std::runtime_error("there is no such text to copy. There can be: message, answer" + all + ". A short text is written out"); }
+    if (!from.empty()) { r.text = section(r.text, from, to); r.name += ": " + from + (to.empty() ? "" : " .. " + to); r.left.clear(); }
+    return r;
+}
+
+}  // namespace mk
