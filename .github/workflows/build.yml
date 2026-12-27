@@ -167,7 +167,7 @@ jobs:
         run: |
           unset LDFLAGS  # the program that is given away for Linux is static, and such a one falls when it loads Mesa's driver
           engine/tests/all.sh build build; cmake --build build; program=build/modelkaizo; if [ "$RUNNER_OS" = Windows ]; then program+=.exe; fi; $program gpu
-          tests='${{ matrix.tests }}'
+          tests='${{ matrix.tests }}'; export RUN_LIMIT=900
           if [[ $tests = parts* ]]; then ctest --test-dir build -R '^gpu' --output-on-failure | tee parts.txt; if grep 'gpu .*Skipped' parts.txt; then echo 'no card was found'; exit 1; fi; fi
           if [[ $tests = */* ]]; then python engine/tests/tiny/on_card.py $program $tests; elif [[ $tests = *models ]]; then python engine/tests/tiny/on_card.py $program; fi
   same:  # what is given away is, byte by byte, what the tests ran
@@ -185,7 +185,7 @@ jobs:
       matrix:
         include: [{ kind: address, models: 1/8 }, { kind: address, models: 5/8 }, { kind: address, models: notes }, { kind: address, models: changes }, { kind: thread }]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 24
     env:
       CMAKE_GENERATOR: Ninja
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -206,7 +206,7 @@ jobs:
           restore-keys: ccache-${{ matrix.kind }}-
       - run: engine/tests/again.sh sudo apt-get update && engine/tests/again.sh sudo apt-get install -y ccache && engine/tests/again.sh python -m pip install numpy gguf && ccache --zero-stats
       - run: engine/tests/sanitize.sh ${{ matrix.kind }} build ${{ matrix.models }}
-        timeout-minutes: 14  # a fault may stand still
+        timeout-minutes: 18  # a fault may stand still
       - if: always()
         run: ccache --show-stats
   once:  # what does not depend on the system: reading files, the relay, and the page in a browser against a scripted engine

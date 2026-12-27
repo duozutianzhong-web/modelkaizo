@@ -621,10 +621,11 @@ void ChatEngine::work() {
             if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else daily(); continue; }
         keep_at_ = 0; now_ = waiting_.front(); std::erase_if(keep_, [&](auto& r) { return r.dir == home(now_->owner) + "/" + now_->id; }); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
-        line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
+        line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin(); if (starts) starts();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
         if (!m_.card_error().empty() && card_failed && (last.str("type") == "error" || (a.broken && !stop_))) { close(); last = without_card(a); }
         if (last.str("type") == "done" && answered) answered((int)doing_.reply, doing_.speed > 0 ? double(doing_.reply) / doing_.speed : 0);
+        if (ends) ends(last.str("type") == "done" && !a.broken && !stop_);
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); take_back(a.owner, a.id, nullptr, 0); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         const bool noted = last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES); const Room in = room(a.owner, a.id);
         if (noted) { keep_.push_back(in); if (keep_.size() > 8) keep_.erase(keep_.begin()); } if (!keep_.empty()) keep_at_ = now_s() + rest;
@@ -773,7 +774,7 @@ void ChatEngine::store(bool whole) {
 
 bool ChatEngine::see(const std::vector<int>& t, int from, int n, const Emit& emit) {
     if (!eyes_) return true;
-    const int token = m_.tok.special("<|image_pad|>"); const int64_t start = st_->len() + (int64_t)st_->fresh.size() - from;
+    const int token = m_.tok.special("<|image_pad|>"); m_.accept(*st_, (int)st_->fresh.size()); const int64_t start = st_->len() - from;  // a card has accepted some of these already, so they are not to be counted twice
     for (int i = from; i < from + n;) {
         if (t[i] != token) { i++; continue; }
         if (!st_->pictures.empty()) if (auto& p = st_->pictures.back(); start + i < p.first + int64_t(p.cols) * p.rows) { i = int(p.first + int64_t(p.cols) * p.rows - start); continue; }  // begun earlier

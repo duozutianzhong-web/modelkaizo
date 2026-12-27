@@ -1,0 +1,51 @@
+# Started by hand before a release, beside prepare.yml: the two largest of the tiny models on the software card that comes with Chrome for Windows. That
+# card is so slow that each takes longer than all other models together; on Linux build.yml runs them, too.
+name: card-long
+run-name: card-long ${{ inputs.commit || github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      commit: { description: 'the commit to test, in full; empty: the newest', default: '' }
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix: { model: [qwen4exp mixed, qwen4exp many] }
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      PYTHON: python
+      PYTHONUTF8: 1
+      RUN_LIMIT: 3000
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: tools  # the clang inside Visual Studio, as in build.yml
+        run: |
+          choco install ccache --no-progress --yes
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          'CXX=clang-cl' >> $env:GITHUB_ENV
+      - run: python -m pip install numpy gguf
+      - name: a driver  # as in build.yml
+        run: |
+          $driver = Get-ChildItem "$env:ProgramFiles\Google\Chrome\Application\*\vk_swiftshader_icd.json", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\vk_swiftshader_icd.json" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$driver) { throw 'no browser with a driver' }; $driver.FullName
+          if (!(Test-Path $env:SystemRoot\System32\vulkan-1.dll)) { Copy-Item (Join-Path $driver.DirectoryName vulkan-1.dll) $env:SystemRoot\System32 }
+          New-Item -Force HKLM:\SOFTWARE\Khronos\Vulkan\Drivers | Out-Null
+          New-ItemProperty -Force HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name $driver.FullName -Value 0 -PropertyType DWord | Out-Null
+      - name: build and test
+        shell: bash
+        run: |
+          engine/tests/all.sh build build; cmake --build build; build/modelkaizo.exe gpu
+          python engine/tests/tiny/on_card.py build/modelkaizo.exe '${{ matrix.model }}'

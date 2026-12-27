@@ -11,6 +11,7 @@
 #include "door.h"
 #include "hub.h"
 #include "kernels.h"
+#include "other_model.h"
 #include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
@@ -116,7 +117,7 @@ std::string choose() {
     std::printf("  %d  Qwen4-35B-A3B 無検閲版(標準のモデル。ダウンロード%s)\n  %d  ほかのモデル(Hugging Faceのページのアドレスか、このPCにあるファイルを指定します)\n", (int)n + 1, size_text(kQwen4.bytes() + kQwen4.eyes.size).c_str(), (int)n + 2);
     const size_t k = ask_number("番号を入力してEnter(そのままEnterなら1): ", n + 2);
     if (k <= n) return utf8(ready[k - 1]);
-    if (k == n + 1) return from_hub(kQwen4);
+    if (k == n + 1) return from_hub(other_model::for_new(places::models()));
     const std::string s = ask("\nモデルのページのアドレス(https://huggingface.co/…)か、ファイルの場所(.gguf、.mkp)を入力してEnter: ");
     if (s.rfind("http", 0) != 0 && s.rfind("huggingface.co/", 0) != 0) return from_disk(typed_path(s));
     const auto found = look_up(s); if (found.size() == 1) return from_hub(found[0]);
@@ -151,7 +152,7 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
     std::printf("CPU  %s(%s、%dコア)\nRAM  %.1fGB(空き%.1fGB)。最大で約%.1fGBを使います\n", cpu == "scalar" ? "動きますが、古い種類なのでとても遅くなります" : "問題ありません", cpu.c_str(), physical_cores(), total, room, ram);
     if (total < 7) std::printf("     RAMが少ないため、標準のモデルはとても遅いか、動かないことがあります。\n");
     if (room < ram) std::printf("     空きが少なめです。ほかのアプリを閉じると速くなります。\n");
-    if (const std::string m = o["model"]; !m.empty()) { if (fs::exists(fs_path(m))) return m; std::printf("前に使ったモデルが見つかりません: %s\n", m.c_str()); }
+    if (const std::string m = o["model"]; !m.empty()) { if (const std::string now = other_model::to_open(m); fs::exists(fs_path(now))) return now; std::printf("前に使ったモデルが見つかりません: %s\n", m.c_str()); }
 
     update::asking(); return choose();
 }
