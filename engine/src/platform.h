@@ -139,7 +139,6 @@ uint64_t rss_bytes();
 std::filesystem::path long_path(const std::string& path);
 // Whether a file is only a name here, and reading it would download it: OneDrive and the like.
 bool in_cloud(const std::filesystem::path& p);
-bool name_taken(const std::filesystem::path& p);  // also by a link that leads nowhere
 uint64_t disk_bytes(const std::string& file);  // what it takes there: less than its size if parts of it were never written
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();

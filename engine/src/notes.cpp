@@ -51,7 +51,7 @@ std::vector<fs::path> lists() {  // where Obsidian keeps its own, by the ways to
 
 bool write_new(const fs::path& p, const std::string& text) {  // false: there is something of this name
 #ifdef _WIN32
-    if (name_taken(p)) return false;  // else a link that leads nowhere is followed, out of the vault
+    std::error_code ec; if (fs::is_symlink(fs::symlink_status(p, ec))) return false;  // here "x" makes the file that a link leads to, which may be anywhere
     FILE* f = _wfopen(p.c_str(), L"wbx");
 #else
     FILE* f = std::fopen(p.c_str(), "wbx");

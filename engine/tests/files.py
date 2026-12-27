@@ -41,10 +41,11 @@ def amounts(pack, d):  # what the page says of the disk, and its button
     with Server(program, pack, d, '--ctx', '8192', '--search', 'https://127.0.0.1:1/') as s:
         quiet(s); guest = s.me; own = s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']; size = lambda names: sum(os.stat(os.path.join(d, x)).st_blocks * 512 if hasattr(os, 'getuid') else os.path.getsize(os.path.join(d, x)) for x in names)
         long = send(s, text='lang ' * 5000); first = send(s, text='eins ' * 300, files=[text(s, 'x ' * 99)]); s.me = guest; other = send(s, text='zwei ' * 300); s.me = own; last = send(s, text='drei ' * 300); quiet(s); h = {x: next(os.path.join(d, a, x) for a in os.listdir(d) if os.path.exists(os.path.join(d, a, x))) for x in (long.id, first.id, other.id, last.id)}; [put(os.path.join(x, 'state-7'), os.urandom(40000)) for x in h.values()]  # so small a model reads so fast that it saves none by itself
-        for n in range(50):
+        for _ in range(100):  # until nothing goes while it is counted: the program saves the last conversation once it has time
             p = s.get('/api/place'); all = tree(d); again = [x for x in all if re.search(r'/(state-\d+|memory\.\w+|state)$|\.seen$', x)]
-            try: size(all); break
-            except FileNotFoundError: time.sleep(0.2)  # a state of its own just took the place of one of these
+            try: size(all)
+            except FileNotFoundError: time.sleep(0.05); continue
+            if tree(d) == all: break
         check(abs(p['again'] - size(again)) < 9999 + p['again'] * (os.name == 'nt') and abs(p['chats'] - size(set(all) - set(again))) < 9999 + 9 * (os.name == 'nt') * p['chats'] and p['models'] >= os.path.getsize(pack) and p['updates'] == 0 and [os.path.realpath(x) for x in p['places']] == [os.path.realpath(x) for x in (d, os.path.dirname(pack))], 'says how much there is of everything, and where', [p, size(again), size(set(all) - set(again))])
         s.me = guest; g = s.get('/api/place'); check(set(g) == {'chats', 'again'} and 0 < g['again'] < p['again'] and 0 < g['chats'] < p['chats'], 'to somebody else only what is his', g); s.me = own
         if shutil.which('node'):
