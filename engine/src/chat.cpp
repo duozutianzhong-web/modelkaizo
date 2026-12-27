@@ -1016,11 +1016,25 @@ static bool same_search(const ChatEngine::Call& a, const ChatEngine::Call& b, co
     return a.name == b.name && a.name == "web_search" && (bare(a.goal) == bare(b.goal) || (!a.queries.empty() && all(a) == all(b)));
 }
 static std::set<std::string> words_in(const std::string& line) { std::set<std::string> r; std::string w; for (char c : line + " ") if (std::strchr(" \t:,\n", c)) { if (const std::string x = letters(w); !x.empty()) r.insert(x); w.clear(); } else w += c; return r; }
+// The longest piece of a word that stands in the question, two signs or more: 炭治郎 of 竈門炭治郎. Of a word in plain letters only the whole counts.
+static std::string typed_part(const std::string& word, const std::string& question) {
+    if (std::all_of(word.begin(), word.end(), [](unsigned char c) { return c < 0x80; })) return letters(question).find(letters(word)) != std::string::npos ? word : "";
+    const auto starts = [&](size_t i) { return i >= word.size() || ((unsigned char)word[i] & 0xC0) != 0x80; }; std::string best;
+    for (size_t i = 0; i < word.size(); i++) if (starts(i)) for (size_t n = std::max<size_t>(best.size() + 1, 6); i + n <= word.size(); n++) if (starts(i + n)) { if (question.find(word.substr(i, n)) == question.npos) break; best = word.substr(i, n); }
+    return best;
+}
 void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files, const std::function<bool(const std::string&)>& stays) {  // stays: a word that no search may carry
+    // A word of the question is never taken out. about: whom or what it asks something of, 炭治郎 in 炭治郎くんの声優は誰？, and behind: the rest of it.
+    const std::string asked = written.empty() ? "" : written.back(); std::string about, behind; if (const auto l = Notes::subjects(asked.substr(0, 400)); !l.empty()) { about = l[0]; size_t p = asked.find(about); if (p != asked.npos) { p += about.size(); for (const char* x : {"くん", "君", "ちゃん", "さん", "様"}) if (!asked.compare(p, std::strlen(x), x)) { p += std::strlen(x); break; } if (!asked.compare(p, 3, "の")) behind = asked.substr(p + 3); } }
     std::vector<bool> less(c.size()); if (stays) for (size_t i = 0; i < c.size(); i++) if (Call& x = c[i]; x.name == "web_search") {
-        for (auto& q : x.queries) { std::string left; for (size_t p; (p = q.find("　")) != q.npos;) q.replace(p, 3, " "); std::istringstream in(q); for (std::string w; in >> w;) if (stays(w)) less[i] = true; else left += (left.empty() ? "" : " ") + w; q = left; }
-        std::erase_if(x.queries, [](auto& q) { return q.empty(); }); const auto l = Notes::subjects(x.goal);
-        if (std::any_of(l.begin(), l.end(), stays)) { less[i] = true; x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; }
+        for (auto& q : x.queries) { std::string left; for (size_t p; (p = q.find("　")) != q.npos;) q.replace(p, 3, " "); std::istringstream in(q); bool lost = false; for (std::string w; in >> w;) { if (stays(w)) { less[i] = true; w = typed_part(w, asked); lost = lost || w.empty(); } if (!w.empty()) left += (left.empty() ? "" : " ") + w; }
+            // Without what the question is about, what is left would find something else. And 誕生日 alone, of a question for 炭治郎の誕生日, needs his name.
+            if (lost) { static const char* const traits = "誕生日 生年月日 身長 体重 年齢 声優 性格 口調 趣味 名前 住所 電話番号 職業 出身地"; std::istringstream rest(left); bool any = false; for (std::string w; rest >> w;) { const std::string part = typed_part(w, asked); any = any || (!part.empty() && !std::strstr(traits, part.c_str())); } if (!any || Notes::points_there(asked)) left.clear(); }
+            else if (!about.empty() && left.find(about) == left.npos) { std::istringstream rest(left); bool common = !left.empty() && !behind.empty(); for (std::string w; rest >> w;) common = common && behind.find(w) != behind.npos; if (common) left = about + " " + left; }
+            q = left; }
+        std::erase_if(x.queries, [](auto& q) { return q.empty(); });
+        for (auto& w : Notes::subjects(x.goal)) if (stays(w)) if (const std::string part = typed_part(w, asked); !part.empty() && part != w) for (size_t p = 0; (p = x.goal.find(w, p)) != x.goal.npos; p += part.size()) x.goal.replace(p, w.size(), part);
+        const auto l = Notes::subjects(x.goal); if (std::any_of(l.begin(), l.end(), stays)) { less[i] = true; x.goal.clear(); for (auto& q : x.queries) x.goal += (x.goal.empty() ? "" : ", ") + q; }
     }
     const std::string date = letters(begun); std::vector<std::pair<std::string, bool>> user; for (auto& w : written) if (auto x = letters(w); !x.empty()) user.push_back({std::move(x), one_word(w)});
     std::vector<std::string> things; for (auto& w : written) for (auto& x : personal_in(w)) things.push_back(x);
@@ -1076,7 +1090,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     const std::string within = letters(talk + of_them), free = letters(open); std::string held; const std::function<bool(const std::string&)> stays = [&](const std::string& word) {
         const auto year = [](const std::string& x) { return (x.size() == 4 || x.substr(4) == "年") && (x.starts_with("19") || x.starts_with("20")) && std::isdigit((unsigned char)x[2]) && std::isdigit((unsigned char)x[3]); }; auto l = Notes::subjects(word); l.push_back(word);
         const bool r = !within.empty() && std::any_of(l.begin(), l.end(), [&](auto& w) { const std::string x = letters(w); return (x.size() > 3 || (x.size() > 1 && std::isdigit((unsigned char)x[0]))) && !(x.size() > 3 && year(x)) && within.find(x) != within.npos && free.find(x) == free.npos; });
-        if (r && held.size() < 200 && word.size() < 60 && held.find(word) == held.npos) held += (held.empty() ? "" : ", ") + word;
+        if (r && typed_part(word, question).empty() && held.size() < 200 && word.size() < 60 && held.find(word) == held.npos) held += (held.empty() ? "" : ", ") + word;
         return r;
     };
     own_words(c, written, as_of(local_day(day), question), of_files, stays);
