@@ -980,6 +980,18 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     // Two at a time: the service refuses who asks for too much at once.
     const bool patient = !waited_; std::atomic<bool> over{false}; std::atomic<double> until{0}; std::atomic<int> told{INT_MAX}; std::atomic<size_t> next{0}; const auto lift = [](auto& to, auto x, auto better) { for (auto now = to.load(); better(x, now);) if (to.compare_exchange_weak(now, x)) return true; return false; };
     bool more = false; std::vector<size_t> jobs = todo; std::vector<Call> asks = c;
+    // Whom a title names. A work may bear the name of one of its persons: then the title of every other's page has it, too.
+    std::set<std::string> long_words; for (const Call& x : c) for (auto& q : x.queries) long_words.merge(words_in(q));
+    const auto without_work = [&](const std::string& text, const std::string& name) { std::string t = letters(text); const std::string n = letters(name); for (auto& w : long_words) if (w.size() > n.size() && w.find(n) != w.npos) for (size_t a; (a = t.find(w)) != t.npos;) t.replace(a, w.size(), " "); return t; };
+    // The page of B is found by the words for A, too, most of all where the work is named after A: it goes to B, or to nobody. One about both, or about all, stays.
+    const auto whose = [&](const std::string& title, size_t i) -> int {  // -1: nobody's of these
+        const auto names = [&](const std::string& t, size_t k) { return !c[k].of.empty() && speaks_of(without_work(t, c[k].of), c[k].of); };
+        const auto other = [&](const std::string& t) { int r = (int)i; for (size_t k = 0; k < c.size(); k++) if (k != i && names(t, k)) { if (r != (int)i) return (int)i; r = (int)k; } return r; };
+        const size_t b = std::min(title.find("（"), title.find('(')), e = std::min(title.find("）", b), title.find(')', b)); const std::string before = title.substr(0, b);  // "B (the work)"
+        const auto all = [&] { for (const char* w : {"キャラ", "登場人物", "一覧", "ランキング", "haracter", "ist of"}) if (before.find(w) != before.npos) return true; return false; };
+        if (e != title.npos && long_words.count(letters(title.substr(b, e - b))) && letters(before).size() > 5 && letters(before).size() < 60 && !names(before, i) && !all()) { const int k = other(before); return k == (int)i ? -1 : k; }
+        return names(title, i) ? (int)i : other(title);
+    };
     const auto work = [&] { for (size_t k; !stop_ && (k = next++) < jobs.size();) { const size_t i = jobs[k]; try {
         const auto gone = [this] { return stop_.load(); };
         // The service has too much to do: the page counts the seconds, and the user can have the answer without it. Once in an answer.
@@ -991,11 +1003,17 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             }
             return false;
         };
-        if (more) { for (auto& x : web_.search(asks[i].goal, asks[i].queries, gone, wait)) if (std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(std::move(x)); continue; }
+        if (more) { for (auto& x : web_.search(asks[i].goal, asks[i].queries, gone, wait)) if (speaks_of(without_work(x.title, c[i].of), c[i].of) && std::none_of(got[i].found.begin(), got[i].found.end(), [&](auto& y) { return y.url == x.url; })) got[i].found.push_back(std::move(x)); continue; }
         got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait, wants_all(question + "\n" + c[i].goal));
     } catch (const std::exception& e) { if (!stop_ && !more) got[i].error = for_guests(e); } } };
     const auto all_of_them = [&] { std::vector<std::jthread> threads; for (size_t k = 0; k < std::min<size_t>(jobs.size(), 2); k++) threads.emplace_back(work); };
     doing_.now(Activity::SEARCHING); all_of_them();
+    if (named_here) {
+        for (auto& g : got) for (auto& x : g.found) for (size_t a = 0, e; (a = x.title.find("『", a)) != x.title.npos && (e = x.title.find("』", a)) != x.title.npos; a = e) long_words.insert(letters(x.title.substr(a, e - a)));
+        std::vector<std::pair<int, WebSource>> moved;
+        for (size_t i : todo) if (!c[i].of.empty() && pages[i].empty()) std::erase_if(got[i].found, [&](WebSource& x) { const int k = whose(x.title, i); if (k == (int)i) return false; if (k >= 0) moved.push_back({k, std::move(x)}); return true; });
+        for (auto& [k, x] : moved) if (got[k].error.empty() && !got[k].kept && std::none_of(got[k].found.begin(), got[k].found.end(), [&, &x = x](auto& y) { return y.url == x.url; })) got[k].found.push_back(std::move(x));
+    }
     // What the user asked and was found for another of them, but is on no page about him, is searched for once more by itself, with the words the model wrote.
     if (named_here && fetched_.empty() && !over) {
         const std::string wish = letters(question); std::vector<std::string> on(c.size()); jobs.clear(); for (size_t i : todo) for (auto& x : got[i].found) for (auto& e : x.excerpts) on[i] += letters(e);
@@ -1009,6 +1027,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
                 line += (line.empty() ? "" : " ") + w;
             }
             if (!lacks) continue;
+            if (std::string all; !speaks_of(without_work(line, c[i].of), c[i].of)) { for (auto& x : meant) { all += x.of + "\n" + x.goal + "\n"; for (auto& q : x.queries) all += q + "\n"; } if (speaks_of(without_work(all, c[i].of), c[i].of)) line = c[i].of + " " + line; }
             std::vector<Call> one{c[i]}; one[0].goal = line; one[0].queries = {line}; own_words(one, written, as_of(local_day(day), question), of_files); if (one[0].goal.empty()) continue;
             emit(Json::object({{"type", "search"}, {"goal", line}, {"queries", Json::array()}})); asks[i] = one[0]; jobs.push_back(i);
         }
