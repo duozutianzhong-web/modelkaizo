@@ -37,7 +37,7 @@ GpuRun::Report report(const Ids& missing) {
 class Test {
 public:
     Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool) : g(g), ws(path, compact, 2), layers(layers) {
-        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, 0);
+        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, {});
         g.work((c->end() + size_t(layers) * 2 * kMost) * 4);
     }
     static Ids picks(const Ids& ids) { Ids r; for (size_t i = 0; i < ids.size(); i += 8) { r.insert(r.end(), &ids[i], &ids[i] + 8); r.insert(r.end(), 8, 0x3e000000u + uint32_t(i)); } return r; }  // with weights behind the numbers
@@ -58,7 +58,7 @@ public:
                 for (uint32_t i : ids[l]) { expect(c->holds(l, i), "all are there after supply()"); }
                 // What had to go was used less than what stayed, and nothing the pass has needed went while there was anything else.
                 double gone = 0, stays = 1e300; bool early = false, other = false;
-                for (int k : before) if (ws.dir.expert_size(k / 256) == ws.dir.expert_size(l) && !(k / 256 == l && seen.count(k % 256))) { const bool still = c->holds(k / 256, k % 256), need = needed.count(k); if (!need) { if (still) stays = std::min(stays, uses[k]), other = true; else gone = std::max(gone, uses[k]); } else if (!still) early = true; }
+                for (int k : before) if (ws.dir.expert_size(k / 256) == ws.dir.expert_size(l) && !(k / 256 == l && seen.count(k % 256))) { const double w = (uses[k][0] + 0.3 * uses[k][1]) * (2 - double((k / 256 - l + layers) % layers) / layers); const bool still = c->holds(k / 256, k % 256), need = needed.count(k); if (!need) { if (still) stays = std::min(stays, w), other = true; else gone = std::max(gone, w); } else if (!still) early = true; }
                 expect(gone <= stays * (1 + 1e-9), "the least used goes"); expect(!(early && other), "what the pass needs goes last");
             }});
             run.add({[&, l](uint32_t) { c->head(); for (auto& p : c->shelves(l)) { const uint32_t push[7] = {CardExperts::kTable + uint32_t(l) * 256, at(l), at(l) + kMost, p.at.at, p.first, p.end - p.first, uint32_t(ws.dir.expert_size(l) / 4)}; g.step(shader, {}, p.at.arena, push, sizeof push, (uint32_t)ids[l].size()); } g.then(); }, {}});
@@ -69,9 +69,9 @@ public:
         expect(right, "the programs read the right experts"); std::set<std::pair<uint64_t, uint32_t>> places;
         for (int l = 0; l < layers; l++) for (int i = 0; i < 256; i++) if (const uint32_t p = table[l * 256 + i]; p || c->holds(l, i)) same = same && p && c->holds(l, i) && places.insert({ws.dir.expert_size(l), p}).second && p <= uint32_t(c->places(l));
         expect(same, "the table on the card is the one here, and no place has two experts"); last = std::move(table);
-        for (int l = 0; l < layers; l++) if (!ids[l].empty()) { if (!report) c->used(l, picks(ids[l]).data(), int(ids[l].size() / 8)); std::set<uint32_t> once; for (uint32_t i : ids[l]) if (once.insert(i).second || !report) uses[l * 256 + i]++; }
+        for (int l = 0; l < layers; l++) if (!ids[l].empty()) { if (!report) c->used(l, picks(ids[l]).data(), int(ids[l].size() / 8)); std::set<uint32_t> once; for (uint32_t i : ids[l]) if (once.insert(i).second) for (double& u : uses[l * 256 + i]) u++; }
         if (report) c->used();
-        c->done(tokens); for (auto& u : uses) u *= std::exp2(-tokens / 50.0);
+        c->done(); for (int i = 0; i < tokens; i++) ws.tick(); for (auto& [lately, often] : uses) lately *= std::exp(-tokens / 8.0), often *= std::exp(-tokens / 128.0);
         return lists;
     }
     void compare() {  // everything on the card with the file
@@ -83,7 +83,7 @@ public:
     std::vector<int> held() const { std::vector<int> r; for (int l = 0; l < layers; l++) for (int i = 0; i < ws.experts(); i++) if (c->holds(l, i)) r.push_back(l * 256 + i); return r; }
     uint32_t at(int l) const { return c->end() + uint32_t(l) * 2 * kMost; }
     static constexpr uint32_t kMost = 512;
-    Gpu& g; WeightStore ws; File file; std::unique_ptr<CardExperts> c; GpuRun run{g}; int layers, shader; uint32_t most = 0; std::vector<uint32_t> last; std::vector<std::vector<uint32_t>> want; std::vector<double> uses;
+    Gpu& g; WeightStore ws; File file; std::unique_ptr<CardExperts> c; GpuRun run{g}; int layers, shader; uint32_t most = 0; std::vector<uint32_t> last; std::vector<std::vector<uint32_t>> want; std::vector<std::array<double, 2>> uses;
 };
 Ids range(uint32_t a, uint32_t e) { Ids r; for (; a < e; a++) r.push_back(a); return r; }
 
@@ -93,8 +93,8 @@ void random_passes(const std::string& path, float compact, uint64_t card, Thread
     for (int i = 0; i < n; i++) {
         std::vector<Ids> ids(5); const int tokens = i % 25 == 7 ? 16 : 1 + r() % 8;
         for (int l : {0, 1, 2, 4}) for (int k = 0; k < tokens * 8; k++) ids[l].push_back(i % 25 == 7 ? (k + i) % E : r() % 4 ? (r() % 40 + i / 30 * 20) % E : r() % E);
-        if (i % 3 == 1) ids[4].clear(); lists += t.pass(ids, tokens, i % 2); t.ws.tick(); if (i % 30 == 0) t.compare();
-        if (r() % 3 == 0) { const int l = int(r() % 3); int some[8]; for (int k = 0; k < 8; k++) some[k] = int((r() % (E / 8)) * 8 + k); t.ws.acquire(l == 1 ? 4 : l, some, 8); t.ws.send(); for (int x : some) t.ws.wait(l == 1 ? 4 : l, x); t.ws.release(l == 1 ? 4 : l, some, 8); }
+        if (i % 3 == 1) ids[4].clear(); lists += t.pass(ids, tokens, i % 2); if (i % 30 == 0) t.compare();
+        if (r() % 3 == 0) { const int l = int(r() % 3); int some[8]; for (int k = 0; k < 8; k++) some[k] = int((r() % (E / 8)) * 8 + k); for (int x : some) for (double& u : t.uses[(l == 1 ? 4 : l) * 256 + x]) u++; t.ws.acquire(l == 1 ? 4 : l, some, 8); t.ws.send(); for (int x : some) t.ws.wait(l == 1 ? 4 : l, x); t.ws.release(l == 1 ? 4 : l, some, 8); }
     }
     t.compare(); expect(t.c->stats.ram && t.c->stats.disk && t.c->stats.dropped, "from RAM and from the file");
     std::printf("%d passes, places %d %d %d: %.1f lists each, %llu experts from RAM, %llu from the file, %llu dropped\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.dropped);
@@ -111,7 +111,7 @@ void rules(const std::string& path, ThreadPool* pool) {
     expect(c.stats.dropped == 0, "nothing goes while there is room");
 
     auto h = Gpu::open(0, 0, why); const uint64_t least = 128 * (t.ws.dir.expert_size(0) + t.ws.dir.expert_size(1) + t.ws.dir.expert_size(4)); expect(thrown<GpuError>([&] { CardExperts x(*h, t.ws, 5, least - 1); }).find("needs at least") != std::string::npos, "a card that is too small");
-    Test s(*h, path, 5, 0, 14 << 20, least, pool); expect(s.c->places(0) == 128 && s.c->places(1) == 128, "just enough"); expect(thrown<GpuError>([&] { s.pass({none, range(0, 129), none, none, none}, 17); }).find("a pass needs 129") != std::string::npos, "a pass that is too large"); s.c->done(0); s.most = 0;
+    Test s(*h, path, 5, 0, 14 << 20, least, pool); expect(s.c->places(0) == 128 && s.c->places(1) == 128, "just enough"); expect(thrown<GpuError>([&] { s.pass({none, range(0, 129), none, none, none}, 17); }).find("a pass needs 129") != std::string::npos, "a pass that is too large"); s.c->done(); s.most = 0;
     s.pass({range(0, 100), none, none, none, none}, 0); s.pass({range(0, 100), none, none, none, none}, 0); s.pass({none, none, range(0, 128), none, none}, 0);
     expect(s.most == 128, "128 missing"); expect(s.held().size() == 128 && s.c->stats.dropped == 100, "one layer takes the place of another"); for (auto& x : s.held()) expect(x / 256 == 2, "only the last layer");
     // In RAM what lies on the card goes first: eight copies make room for eight others.
@@ -120,7 +120,7 @@ void rules(const std::string& path, ThreadPool* pool) {
     int more[8]; for (int i = 0; i < 8; i++) more[i] = slots + i; u.ws.acquire(0, more, 8); u.ws.send(); for (int i : more) u.ws.wait(0, i); u.ws.release(0, more, 8);
     for (int i = 0; i < slots + 8; i++) expect(u.ws.resident(0, i) == (i < 40 || i >= 48), "a copy goes first");
     // A place that cannot be read: an error, and the table names nothing that did not come.
-    auto& off = u.ws.dir.experts[0].off; const uint64_t right = off; off = uint64_t(1) << 63; std::fprintf(stderr, "(two reads fail now)\n"); expect(!thrown<std::runtime_error>([&] { u.c->supply(0, report({150, 151})); }).empty() && !u.c->holds(0, 150) && !u.c->holds(0, 151), "a read that fails"); u.c->done(1); off = right;
+    auto& off = u.ws.dir.experts[0].off; const uint64_t right = off; off = uint64_t(1) << 63; std::fprintf(stderr, "(two reads fail now)\n"); expect(!thrown<std::runtime_error>([&] { u.c->supply(0, report({150, 151})); }).empty() && !u.c->holds(0, 150) && !u.c->holds(0, 151), "a read that fails"); u.c->done(); off = right;
     expect(u.pass({range(40, 48)}, 1) == 1 && u.pass({range(140, 160)}, 1) == 2, "goes on after it"); u.compare();
 }
 

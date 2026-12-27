@@ -14,7 +14,7 @@ public:
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { store.look(layer, stage, picks, n, x, record); }
     void supply(int layer, const GpuRun::Report& r) override { store.supply(layer, r); }
     void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) override;
-    void done(int tokens, bool whole) override { if (whole) store.used(); store.done(tokens); }
+    void done(int, bool whole) override { if (whole) store.used(); store.done(); }
     CardExperts store;
 
 private:
