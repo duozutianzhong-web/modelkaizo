@@ -222,18 +222,20 @@ std::string chats(const std::string& model, bool here) {
     for (auto& p : at) if (const std::string n = utf8(p.lexically_normal()); n != r && has_chats(p)) { if (r.empty()) r = n; else std::printf("ほかの場所にも会話があります: %s\n  開くには、modelkaizoを --dir その場所 を付けて起動します。\n", n.c_str()); }
     return r.empty() ? utf8(usual) : r;
 }
+static std::mutex listing;  // the list of downloads is being read and written: one that begins while what is left of others is cleared away
 void loading(const std::string& folder, const std::string& model, const std::vector<std::string>& files) {
-    Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
+    std::lock_guard<std::mutex> l(listing); Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
 std::atomic<int> arriving = 0;
 bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
 void clean_data(bool all_of_them) try {
     if (!held) return;
-    all_of_them = all_of_them && !arriving; const fs::path d = fs_path(data().folder); { std::lock_guard<std::mutex> l(keeping()); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n); }
+    all_of_them = all_of_them && !arriving; const fs::path d = fs_path(data().folder); { std::lock_guard<std::mutex> l(keeping()); drop(d / "settings.txt.tmp"); }
     // What File::create_temporary makes has no name on Linux and goes by itself on Windows, but for a power cut.
     for (const char* n : {".", "models", "temp"}) for (auto& e : list(d / n)) if (!e.folder && e.name.starts_with("modelkaizo-") && e.name.ends_with(".tmp") && e.name.find_first_not_of("0123456789", 11) == e.name.size() - 4 && older(e.path, std::chrono::hours(24))) drop(e.path);
     for (auto& e : list(d / "temp")) if (e.name.starts_with("bench.") && older(e.path, std::chrono::hours(24))) drop(e.path);
+    std::unique_lock<std::mutex> l(listing); drop(d / "downloads.json.tmp");
     if (Json all = unfinished(), left = Json::array(); !all.a.empty()) {
         for (auto& j : all.a) {
             const fs::path at = fs_path(j.str("folder")), model = at / fs_path(j.str("model")); if (!there(at)) { left.a.push_back(j); continue; }  // a drive that is not connected now
@@ -243,6 +245,7 @@ void clean_data(bool all_of_them) try {
         }
         if (left.a.empty()) drop(fs_path(downloads())); else if (left.a.size() != all.a.size()) write_whole(downloads(), left.dump());
     }
+    l.unlock();
     if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && (of_making(e.name) || e.name == "vision.gguf.part")) drop(e.path);
     for (const char* n : {"temp", "models"}) drop(d / n);  // if empty
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
