@@ -41,9 +41,6 @@ std::string called(const std::string& id) { return id == "small" ? "軽量版" :
 std::string file(const std::string& id) { return id == "own" ? s.model : id == "eyes" ? in(s.folder, "vision.gguf") : source(id) ? in(s.folder, source(id)->name() + ".mkp") : ""; }
 std::string table_of(const std::string& m) { try { File f; f.open(m); return read_pack_dir(f).ngram_file; } catch (const std::exception&) { return ""; } }
 
-// What the program has loaded itself lies in our folder, or where the person wanted it to be loaded to. Of everything else we delete nothing.
-bool ours(const std::string& path) { const fs::path p = fs_path(whole(path)); return places::inside(utf8(p)) || get(places::settings(), ("loaded-" + utf8(p.stem())).c_str()) == utf8(p.parent_path()); }
-
 std::vector<std::string> begun(const std::string& id) {  // of an unfinished download, also of one beside the model
     std::vector<std::string> r; std::error_code ec; const Source* x = source(id);
     for (const std::string& d : {s.folder, in(s.folder, kAgain)}) for (auto& e : fs::directory_iterator(fs_path(d), ec)) {
@@ -61,7 +58,7 @@ void remove(const std::string& id) {  // throws if it cannot
         std::error_code ec; bool read = false; for (auto& e : fs::directory_iterator(fs_path(s.folder), ec)) if (e.path().extension() == ".mkp" && utf8(e.path().filename()) != x->name() + ".mkp") { const std::string t = table_of(utf8(e.path())); for (auto& f : x->files) read |= !t.empty() && t == in_folder("", f); }
         if (!read) for (auto& f : x->files) fs::remove(fs_path(in_folder(s.folder, f)));
     }
-    fs::remove(fs_path(at));
+    fs::remove(fs_path(at)); gone(at);
 }
 void remove_begun(const std::string& id) { for (auto& p : begun(id)) fs::remove(fs_path(p)); std::error_code ec; fs::remove(fs_path(in(s.folder, kAgain)), ec); }  // the folder only if it is empty
 void swap(const std::string& id) {  // table first; what is left there after a power cut comes the next time
@@ -76,7 +73,7 @@ uint64_t missing(const std::string& id, bool again) {
 std::string start_again(const std::string& why) { const bool does = update::again(why); if (does && s.leave) s.leave(); return does ? "waiting" : "later"; }
 
 void run() {
-    std::string id, to; bool again, fresh; { std::lock_guard<std::mutex> l(s.m); id = s.id; again = s.again; to = again ? in(s.folder, kAgain) : s.folder; fresh = !there(file(id)); }
+    std::string id, to; bool again; { std::lock_guard<std::mutex> l(s.m); id = s.id; again = s.again; to = again ? in(s.folder, kAgain) : s.folder; }
     const auto stopped = [] { std::lock_guard<std::mutex> l(s.m); return s.stop; };
     const Tell tell = [](const Progress& p) {
         std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped("");
@@ -87,7 +84,7 @@ void run() {
         fs::create_directories(fs_path(to));
         for (bool here = false; !here;) try { if (const Source* x = source(id)) fetch(*x, to, tell, kPiece); else fetch_eyes(to, tell); here = true; }
             catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }
-        std::lock_guard<std::mutex> l(s.m); const bool model = source(id) != nullptr; Settings to_keep{{"model-fetch", ""}}; if (fresh) loaded(file(id));
+        std::lock_guard<std::mutex> l(s.m); const bool model = source(id) != nullptr; Settings to_keep{{"model-fetch", ""}};
         if (again) to_keep["model-swap"] = id; else if (model && s.model.empty()) to_keep["model-try"] = in_settings(file(id));  // beside another one it only lies there
         places::change_settings(to_keep); const bool used = again ? id == id_of(s.model) || (id == "eyes" && !s.model.empty()) : model == s.model.empty();
         if (used) s.step = start_again(called(id) + "を使えるようにして、始め直します。"); else { if (again) { swap(id); places::change_settings({{"model-swap", ""}}); } s.step.clear(); s.id.clear(); }
@@ -105,7 +102,12 @@ std::optional<Json> job_now() {  // of this one or of the other two that load; w
 }
 }  // namespace
 
-void loaded(const std::string& path) { const fs::path p = fs_path(whole(path)); if (!places::inside(utf8(p))) places::change_settings({{"loaded-" + utf8(p.stem()), utf8(p.parent_path())}}); }
+bool ours(const std::string& path) { const fs::path p = fs_path(whole(path)); return places::inside(utf8(p)) || get(places::settings(), ("loaded-" + utf8(p.stem())).c_str()) == utf8(p.parent_path()); }
+void loading(const Source& x, const std::string& folder) {
+    const fs::path p = fs_path(whole(in(folder, x.name() + ".mkp"))); if (places::inside(utf8(p)) || there(utf8(p)) || std::any_of(x.files.begin(), x.files.end(), [&](auto& f) { return there(in_folder(folder, f)); })) return;
+    places::change_settings({{"loaded-" + x.name(), utf8(p.parent_path())}});
+}
+void gone(const std::string& path) { const fs::path p = fs_path(whole(path)); if (const std::string k = "loaded-" + utf8(p.stem()); get(places::settings(), k.c_str()) == utf8(p.parent_path())) places::change_settings({{k, ""}}); }
 bool settle() {
     auto o = places::settings(); s.model = get(o, "model"); find_folder(o);
     if (const std::string id = get(o, "model-gone"); !id.empty()) try {
@@ -167,7 +169,7 @@ void change(const Json& wish) {
     if (is && !ours(file(id))) no("このファイルはmodelkaizoのフォルダの外にあるので、入れ替えません。");
     if (const uint64_t m = missing(id, is)) { char b[160]; std::snprintf(b, sizeof b, "ディスクの空きが、あと%.1fGB足りません。%s", std::max(0.1, m / 1e9), is ? "先にいまのファイルを消すと、ダウンロードできます。" : ""); no(b); }
     if (source(id) && source(id)->bytes() > uint64_t(5) << 30 && !takes_large_files(places::existing(s.folder))) no("モデルを置くドライブには、大きなファイルを置けません(FAT32形式のドライブです)。");
-    if (const Source* x = source(id); x && !is) { std::vector<std::string> fresh; for (auto& f : x->files) if (!there(in_folder(s.folder, f))) fresh.push_back(in_folder("", f)); places::loading(s.folder, x->name() + ".mkp", fresh); }
+    if (const Source* x = source(id); x && !is) { loading(*x, s.folder); std::vector<std::string> fresh; for (auto& f : x->files) if (!there(in_folder(s.folder, f))) fresh.push_back(in_folder("", f)); places::loading(s.folder, x->name() + ".mkp", fresh); }
     places::change_settings({{"model-fetch", (is ? "again " : "") + id}}); begin(id, is);
 }
 }  // namespace mk::models_here
