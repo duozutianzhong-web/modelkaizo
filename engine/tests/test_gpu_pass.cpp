@@ -1,5 +1,5 @@
-// Whole passes of Qwen4 on the graphics card against those of the scalar kernels, bit for bit: test_gpu_pass MODEL.mkp TOKENS [PLACES [CARD]]
-// PLACES: for blocks of the attention memory on the card, by layer. CARD: MB of its memory for experts; without it their products are left to the processor. Without a driver there is nothing to test (77).
+// Whole passes of Qwen4 on the graphics card against those of the scalar kernels, bit for bit: test_gpu_pass MODEL.mkp TOKENS [PLACES [CARD [RAM]]]
+// PLACES: for blocks of the attention memory on the card, by layer. RAM: of the engine, in GB. CARD: MB of its memory for experts; without it their products are left to the processor. Without a driver there is nothing to test (77).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
 #else
     setenv("MK_ISA", "scalar", 1);
 #endif
-    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
+    Options o; o.path = argv[1]; o.ram = argc > 5 ? uint64_t(std::atof(argv[5]) * 1e9) : 1000000000; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
     std::mt19937 rng(7); std::vector<int> ids(std::atoi(argv[2])); for (int& i : ids) i = int(rng() % m.ws->dir.embed.rows);
     std::unique_ptr<GpuExperts> experts; uint32_t words = GpuRun::kReport;  // the PC's, or with a fourth argument the card's own in that many MB
     if (argc > 4) { experts = std::make_unique<GpuMoe>(*g, *m.ws, c, uint64_t(std::atof(argv[4]) * 1e6)); words = GpuMoe::words(c, int(m.ws->dir.experts.size())); } else experts = std::make_unique<HostExperts>(*g, m);

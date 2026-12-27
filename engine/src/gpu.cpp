@@ -108,7 +108,7 @@ Gpu::~Gpu() {
     if (device_ && f_.DestroyDevice) {
         if (f_.DeviceWaitIdle) f_.DeviceWaitIdle(device_);
         for (auto& a : arenas_) drop(a.room);
-        drop(up_); drop(down_); drop(work_);
+        drop(up_); drop(down_); drop(work_); drop(stage_);
         for (auto& p : programs_) f_.DestroyPipeline(device_, p.handle, nullptr);
         if (sets_) f_.DestroyDescriptorPool(device_, sets_, nullptr);
         for (Handle s : shaders_) f_.DestroyShaderModule(device_, s, nullptr);
@@ -145,8 +145,9 @@ void Gpu::work(size_t bytes) {
     f_.DeviceWaitIdle(device_); drop(work_); drop(down_); work_ = take(bytes, kStorage | kSource | kTarget, kOnCard, 0); down_ = take(bytes, kTarget, kSeen | kInStep, kCached);
     if (up_.bytes < bytes) { drop(up_); up_ = take(bytes, kSource, kSeen | kInStep, 0); }
     if (sets_) f_.DestroyDescriptorPool(device_, sets_, nullptr);
-    sets_ = 0;
+    sets_ = 0; works_++;
 }
+uint8_t* Gpu::stage(size_t bytes) { f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource, kSeen | kInStep, 0); return static_cast<uint8_t*>(stage_.host); }
 // One set for each arena: its weights and the working memory.
 void Gpu::bind_sets() {
     if (sets_ || arenas_.empty()) return;
@@ -174,8 +175,8 @@ Gpu::Arena& Gpu::space(uint64_t least, uint64_t all) {
     }
     return arenas_.back();
 }
-Gpu::Block Gpu::room(size_t bytes) {
-    bytes = align_up(bytes, 4); Arena& a = space(bytes, expected_ + bytes); const Block b{int(arenas_.size()) - 1, uint32_t(a.used / 4)}; a.used += bytes; transfer(b, nullptr, bytes, true); return b;
+Gpu::Block Gpu::room(size_t bytes, bool zeros) {
+    bytes = align_up(bytes, 4); Arena& a = space(bytes, expected_ + bytes); const Block b{int(arenas_.size()) - 1, uint32_t(a.used / 4)}; a.used += bytes; if (zeros) transfer(b, nullptr, bytes, true); return b;
 }
 void Gpu::write(Block b, const void* from, size_t bytes) { transfer(b, static_cast<uint8_t*>(const_cast<void*>(from)), bytes, true); }
 void Gpu::read(Block b, void* to, size_t bytes) { transfer(b, static_cast<uint8_t*>(to), bytes, false); }
@@ -210,6 +211,7 @@ void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { cons
 void Gpu::up(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
 void Gpu::up_to(Block b, size_t from, size_t bytes) { const Copy c{from, uint64_t(b.at) * 4, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
+void Gpu::up_stage(Block b, size_t from, size_t bytes) { const Copy c{from, uint64_t(b.at) * 4, bytes}; f_.CmdCopyBuffer(commands_, stage_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
 void Gpu::down_from(Block b, size_t to, size_t bytes) { const Copy c{uint64_t(b.at) * 4, to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, down_.buffer, 1, &c); }
 void Gpu::then() { barrier(kCompute | kTransfer, kCompute | kTransfer, kShaderWrite | kTransferWrite, kShaderRead | kShaderWrite | kTransferRead | kTransferWrite); }
 void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {

@@ -5,7 +5,7 @@ namespace mk {
 GpuMoe::GpuMoe(Gpu& g, WeightStore& ws, const Config& c, uint64_t bytes, ThreadPool* pool) : store(g, ws, int(ws.dir.experts.size()), bytes, pool), g_(g), ws_(ws), ff_(c.ff), products_(g), mix_(g, {c.dim, c.experts, c.top_k, 0}, 1) {
     if (c.top_k != ExpertProducts::kRanks) throw GpuError("a model of a size the card's programs do not know");
     for (int l = 0; l < int(ws.dir.experts.size()); l++) {
-        const PackExperts& e = ws.dir.experts[l]; if (!ExpertProducts::takes(e)) throw GpuError("experts in a layout that the card's programs do not know");
+        const PackExperts& e = ws.dir.experts[l]; if (ws.dir.mixed.count(l) || !ExpertProducts::takes(e)) throw GpuError("experts in a layout that the card's programs do not know");
         std::vector<ExpertProducts::Shelf> s; for (auto& x : store.shelves(l)) s.push_back({x.at, x.first, x.end}); products_.lie(l, std::move(s), ws.dir.expert_size(l));
     }
 }

@@ -202,7 +202,7 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
         std::memcpy(dr, old_d + (g0 & 1) * kGroup * d, size_t(had) * d * 4); std::memcpy(dec, old_c + (g0 & 1) * kGroup, had * 4);
         for (int t = 0; t < n; t++) {
             std::memcpy(vb + (size_t(h) * n + t) * d, mixd + size_t(t) * conv + (2 * kh + h) * d, d * 4);
-            const float* p = ba + size_t(t) * B; beta[t] = sigmoid(p[h]); dec[had + t] = std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h])));
+            const float* p = ba + size_t(t) * B; beta[t] = sigmoid(p[h]); const float e = float(std::exp(double(p[vh + h] + L.dt[h]))), w = float(std::log1p(double(e))); dec[had + t] = float(std::exp(double(L.a[h] * w)));
         }
         float* S = s.S.as<float>() + size_t(h) * d * d;
         for (int t = 0; t < n;) {

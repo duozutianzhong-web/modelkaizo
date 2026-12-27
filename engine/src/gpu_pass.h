@@ -19,7 +19,7 @@ struct GpuExperts {
     virtual void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) = 0;
     virtual void supply(int layer, const GpuRun::Report& r) = 0;
     virtual void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) = 0;  // outs: [n][top_k][dim], ranks as in picks
-    virtual void done(int tokens, bool whole) {}  // after each pass and each guess; whole: it was not broken off
+    virtual void done(int /*tokens*/, bool /*whole*/) {}  // after each pass and each guess; whole: it was not broken off
 };
 
 class GpuPass {
