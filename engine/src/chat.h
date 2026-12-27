@@ -43,7 +43,7 @@ public:
     Json read(const Secret& who, const std::string& id) const { return read(room(who, id)); }
     // The conversations that contain all of the words: [{id}], and if one is in a message {at: its number, before, hit, after}.
     Json search(const Secret& who, const std::string& words, bool outside = false) const;
-    void remove(const Secret& who, const std::string& id);
+    std::vector<std::string> remove(const Secret& who, const std::string& id);  // the notes made in it that could not be taken back
     void rename(const Secret& who, const std::string& id, const std::string& title);
     // What he wants the model to keep to in every conversation.
     std::string rules(const Secret& who) const;
@@ -68,6 +68,7 @@ public:
     std::shared_ptr<Answer> ask(const Secret& who, const Json& request);
     std::shared_ptr<Answer> live(const Secret& who, const std::string& id) const;  // what is being written or waits in this conversation, if anything
     void hurry(const Secret& who, const std::string& id);  // enough thought: the reply is to begin
+    void leave_off();  // for good: ends the answer that is being written and withdraws the others; what is asked after that is refused
     void stop(const Secret& who, const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written for him.
     void work();                       // answers what is asked, until end() is called
     void end() { std::lock_guard<std::mutex> l(queue_); end_ = look_stop_ = true; if (!reading_early_.empty()) stop_ = m_.halt = true; more_.notify_all(); }  // work() returns when nothing waits any more
@@ -87,6 +88,7 @@ public:
     Json taken(const Secret& who, bool all, bool here) const;
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     std::function<void(int tokens, double seconds)> answered;                // after each answer, on the thread that answers, as is
+    std::function<void()> starts; std::function<void(bool whole)> ends;      // of every answer, on the same thread; whole: it was neither stopped nor broken off
     std::function<void(int tokens, double seconds)> has_read;                // and after each text read for one
     std::function<std::string(const std::string& why)> card_failed;          // the graphics card does not compute any more; returns what to say, nothing if the program starts anew without it. Both are set before work()
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
@@ -107,11 +109,12 @@ public:
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
-    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {});  // of_files: numbers and addresses in them
+    static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {}, const std::function<bool(const std::string&)>& stays = nullptr);  // of_files: numbers and addresses in them
 
 private:
     using Emit = std::function<void(const Json&)>;
     struct Room { std::string dir; Vault vault; };  // where a conversation lies, and what opens it
+    std::atomic<bool> left_{false}; void no_model() const;  // throws if nothing can be asked: there is none, or the program is about to start again
     std::string home(const Owner& who) const { return dir_ + "/" + who.id; }
     Room room(const Owner& who, const std::string& id) const;
     Room lobby(const Owner& who) const { return {home(who), Vault(who.secret, "")}; }  // what is his but in no conversation: rules, and files no question has taken along yet
@@ -146,14 +149,14 @@ private:
     void move_file(const Room& from, const Room& to, const std::string& id) const;  // with what the model has seen of it
     void move_seen(const Room& from, const Room& to, const std::string& id) const;
     std::string read_text(const Room& r) const;  // chat.json as it is
-    void take_back(const Owner& who, const std::string& id, const Json* chat, size_t to);  // what was written into the notes in this conversation, except for its own note and its messages before `to`. No chat: it is deleted, and what the person had asked for stays
+    std::vector<std::string> take_back(const Owner& who, const std::string& id, const Json* chat, size_t to);  // what was written into the notes in this conversation, except for its own note and its messages before `to`. No chat: it is deleted, and what the person had asked for stays
     void write_notes(const Room& r, const struct Talk* said);  // the note of a conversation as it is now, and what the model has just said of it
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);
     std::vector<std::string> lighten_; int lightened_ = 0, to_lighten_ = 0;  // whose; none: everybody's
     void clean(bool alone);                            // removes what nothing needs any more, see places.h
     void daily() { if (!*claim_) { claim_.reset(); claim_ = std::make_unique<Claim>(dir_); } if (*claim_) clean(false); else cleaned_ = now_s(); }
-    std::vector<int> kinds() const;  // of beginnings: what can be switched on together, of WEB and NOTES
+    std::vector<int> kinds() const;  // of beginnings: what can be switched on together, of WEB and NOTES, or what a story is asked for with
     std::string start_name(const std::vector<int>& known, const Room& kept) const;
     Room his_starts(const Owner& who) const { return {home(who), Vault(who.secret, ".start")}; }
     void clear_starts(const Room& kept, const std::string& rules);  // whoever holds queue_, or the working thread
@@ -182,6 +185,7 @@ private:
     struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; bool aside = false, story = false; };  // shut: why not the web; aside: the notes are asked before it
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, int refused, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // refused: how often it had to write other words for this question
     bool note_matters(const std::string& question);  // one says something the answer has to know, though the question does not ask for it
+    std::string must_not_eat(const std::string& question, const Json& msgs, Json& sources, const Emit& emit);  // from the notes, if it matters for a question about food
     bool words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down, const std::string& open);  // msgs: with the question; searches: of this answer. true: all it would look for was looked for already
     std::string about_him(const std::string& question);  // from the notes, as the model reads it, or nothing
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
@@ -190,12 +194,13 @@ private:
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
+    SearchNeed::Along along_;  // asked with the last tokens that read_tokens() reads
     // What the model remembers can have been damaged on disk. Then it reads the whole conversation, t, once more: who waits for an answer only waits longer.
     // To be called where e is caught; throws it again if that has been done already for this answer, or cannot help.
     Json without_card(const Answer& a);
     void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    enum : int { WEB = 1, NOTES = 2 };  // which functions it may call
+    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for
     static const std::vector<Function>& functions(int which);
     std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
     std::string opening(const std::tm& day, int which = WEB) const;
@@ -215,6 +220,8 @@ private:
     bool preparing_ = true, storing_ = false, card_told_ = false; int threads_ = 0;  // threads_: to be used from now on; 0: no change
     Listed about_;  // the persons or things the present question is about, as the model named them
     std::map<std::string, std::vector<WebSource>> fetched_;  // in this answer, for each of several: more than there was room to show
+    std::string sent_, held_;  // of the latest look-up: the words that went out, and those that only the notes say and that were taken out
+    bool reached_ = false; std::string unreached_;  // whether a search of this answer had a reply, though perhaps an empty one, and why the latest had none
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
     // What is done early belongs to one person: his files and folders tell whose it is.

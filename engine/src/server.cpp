@@ -13,6 +13,8 @@
 #include <thread>
 
 #include "eyes.h"
+#include "models_here.h"
+#include "other_model.h"
 #include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
@@ -144,11 +146,21 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) { Json j = monitor.json(from); if (at_home) j.set("limits", limits::state()); return say(j); }
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); if (const auto m = other_model::state()) j.set("other", *m); if (const auto m = models_here::job()) j.set("job", *m); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
         if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
         if (post && r.path == "/api/eyes") {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "ファイルを追加できるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
             const auto l = update::question(); eyes::change(Json::parse(r.body)); return say(eyes::state().value_or(Json::object()));
+        }
+        if ((get || post) && r.path == "/api/models") {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを消したり足したりできるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            const auto l = update::question(); if (post) models_here::change(Json::parse(r.body));
+            return say(models_here::state());  // the answer goes out before the program can end
+        }
+        if (post && r.path == "/api/model") {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを替えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            const auto l = update::question(); const Json q = Json::parse(r.body); if (!q.find("measure")) other_model::change(q); else if (chat.idle()) other_model::measure();
+            return say(other_model::state().value_or(Json::object()));
         }
         if (r.path == "/api/limits" && (get || post)) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "使う量の上限を変えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
@@ -184,7 +196,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(w, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
             const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); if (at_home) chat.vault->show(c); return say(c);  // in this order: what is not live any more is complete
         }
-        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { chat.remove(who, r.path.substr(11)); return say(Json::object()); }
+        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { Json left = Json::array(); for (auto& x : chat.remove(who, r.path.substr(11))) left.a.push_back(x); return say(Json::object({{"left", left}})); }
         if (r.path == "/api/place") {  // where the files are is only told on this PC
             const bool own = door.is_own(who); bool done = true; if (post) { done = chat.lighten(who, own); if (own) places::clean_data(true); }
             Json j = chat.taken(who, own, own && !outside); if (!done) j.set("later", true); return say(j);
@@ -217,13 +229,13 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     ::setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof on);
 #endif
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int others = guided ? 20 : 0; bool bound; while (!(bound = !::bind(l, (sockaddr*)&a, sizeof a)) && others-- > 0) a.sin_port = htons((uint16_t)++port);
+    int others = guided ? kPorts - 1 : 0; bool bound; while (!(bound = !::bind(l, (sockaddr*)&a, sizeof a)) && others-- > 0) a.sin_port = htons((uint16_t)++port);
     if (!bound || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
     const std::string address = "http://127.0.0.1:" + std::to_string(port); const auto url = [&] { return address + (door.own() ? "/#code=" + door.code(Door::Own) : ""); };  // each is good for one browser
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
     std::fflush(stdout); if (guided && !update::page_is_open()) open_browser(url());
     std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
-    update::serving(port, [&chat] { return chat.idle() && !listening; }); limits::works();
+    update::serving(port, [&chat] { return chat.idle() && !listening; }); limits::works(); other_model::works(); models_here::works();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);

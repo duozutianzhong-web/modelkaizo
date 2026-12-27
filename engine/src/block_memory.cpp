@@ -52,6 +52,11 @@ void BlockModel::add_blocks(BlockState& s, int n) {
     }
     s.batch = n;
 }
+void BlockModel::step_back(BlockState& s, int al, int64_t len) {
+    auto& a = s.attn[al]; const int64_t keep = (len + 3) / 4, done = len / 4;
+    for (int64_t b = keep; b < (int64_t)s.slots.size(); b++) { s.kv->discard(al, s.slots[b]); std::memset(a.scale.p + size_t(s.slots[b]) * 32, 0, 32); }
+    for (int64_t b = done; b < (int64_t)s.slots.size(); b++) a.index_scale.as<float>()[s.slots[b]] = 0;
+}
 // The first n of the latest tokens stay, the rest are undone.
 void BlockModel::accept_blocks(BlockState& s, int n) {
     for (auto [p, v] : s.looked) if (p < s.mem_len + n) s.use[v] += 1;

@@ -76,7 +76,7 @@ fs::path of_user() {
 #endif
     return p.is_absolute() ? p / "modelkaizo" : fs::path();
 }
-bool has_settings(const fs::path& d) { const std::string s = text_of(d / "settings.txt"); return s.starts_with("model=") || s.find("\nmodel=") != std::string::npos; }  // ours, and not those of something else
+bool has_settings(const fs::path& d) { const std::string s = "\n" + text_of(d / "settings.txt"); return s.find("\nmodel=") != std::string::npos || s.find("\nmodel-none=1") != std::string::npos; }  // ours, and not those of something else; the second: it is there without a model
 std::string unfit(const fs::path& d) {
     if (!writable(utf8(d))) return "プログラムのフォルダに書き込めないため";
     for (const char* k : {"OneDrive", "OneDriveConsumer", "OneDriveCommercial"}) if (const auto o = said(k); !o.empty() && within(d, o)) return "プログラムのフォルダはOneDriveがコピーするため";
@@ -226,11 +226,11 @@ void loading(const std::string& folder, const std::string& model, const std::vec
     Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
-std::atomic<bool> arriving = false;
+std::atomic<int> arriving = 0;
 bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
 void clean_data(bool all_of_them) try {
     if (!held) return;
-    const fs::path d = fs_path(data().folder); { std::lock_guard<std::mutex> l(keeping()); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n); }
+    all_of_them = all_of_them && !arriving; const fs::path d = fs_path(data().folder); { std::lock_guard<std::mutex> l(keeping()); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n); }
     // What File::create_temporary makes has no name on Linux and goes by itself on Windows, but for a power cut.
     for (const char* n : {".", "models", "temp"}) for (auto& e : list(d / n)) if (!e.folder && e.name.starts_with("modelkaizo-") && e.name.ends_with(".tmp") && e.name.find_first_not_of("0123456789", 11) == e.name.size() - 4 && older(e.path, std::chrono::hours(24))) drop(e.path);
     for (auto& e : list(d / "temp")) if (e.name.starts_with("bench.") && older(e.path, std::chrono::hours(24))) drop(e.path);
@@ -243,7 +243,7 @@ void clean_data(bool all_of_them) try {
         }
         if (left.a.empty()) drop(fs_path(downloads())); else if (left.a.size() != all.a.size()) write_whole(downloads(), left.dump());
     }
-    if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && (of_making(e.name) || (e.name == "vision.gguf.part" && !arriving))) drop(e.path);
+    if (all_of_them) for (auto& e : list(d / "models")) if (!e.folder && (of_making(e.name) || e.name == "vision.gguf.part")) drop(e.path);
     for (const char* n : {"temp", "models"}) drop(d / n);  // if empty
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
 
@@ -337,7 +337,7 @@ void clean_models(const std::string& folder) {
             if ((e.path == part || e.path == plan) && !missing(plan) && !there(fs_path(model)) ? old(part) && old(plan) : older(e.path, kWriting)) drop(e.path);
         }
         else if (n == "size-test" && (!size || size == uint64_t(5) << 30)) drop(e.path);  // versions before this one found out with it whether large files can lie here
-        else if (cut(n, ".part") && older(e.path, kLoading) && (n == "vision.gguf" || std::any_of(kQwen4.files.begin(), kQwen4.files.end(), [&](auto& f) { return f.path.ends_with("/" + n); }))) drop(e.path);
+        else if (cut(n, ".part") && older(e.path, kLoading) && (n == "vision.gguf" || [&] { for (auto* m : {&kQwen4, &kQwen8}) for (auto& f : m->files) if (f.path.ends_with("/" + n)) return true; return false; }())) drop(e.path);
     }
 }
 void clean_profile(const std::string& folder) {

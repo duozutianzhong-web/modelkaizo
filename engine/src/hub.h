@@ -21,14 +21,19 @@ struct Source {
     uint64_t bytes() const { uint64_t n = 0; for (auto& f : files) n += f.bytes(); return n; }
     std::string name() const;
 };
-extern Source kQwen4;  // nothing changes it but the program for tests
+extern Source kQwen4, kQwen8;  // the same model with 2 and with 8 bits. Nothing changes them but the program for tests
 std::vector<Source> look_up(std::string address);  // what a page or one file of it offers, smallest first; never empty. An address that ends in .json is that of a list made by make/list.py: a model of which some layers have experts of our own
 
 struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting, Changed } step; uint64_t done, all; double rate; };  // Waiting: for the connection; Broken: a file was damaged and is loaded again; Changed: another one has taken its place, and all begins anew
 using Tell = std::function<void(const Progress&)>;  // called about twice a second; may throw, which stops the work and leaves what can be continued
 
+uint64_t room(const std::string& folder);  // free on that disk; 0 if the system cannot tell
+extern uint64_t kRoom;                     // instead of that, in the program for tests
+extern double kWaits;                      // 1; there it makes all that is waited for a lost connection shorter
 uint64_t loaded_before(const Source& s, const std::string& folder);  // bytes an earlier attempt has left
 struct NoSpace : Stopped { using Stopped::Stopped; };
+std::string why_not(const std::exception& e);  // for the page: what stopped a download. What only a programmer understands goes to the window
+struct Offline : Stopped { using Stopped::Stopped; };  // no connection for some minutes
 uint64_t space_needed(const Source& s, const std::string& folder);   // free space it takes from here to the converted model. Where that is not known yet it is the least that it can be, and fetch() throws NoSpace once it has seen the beginning of the files, before it loads more
 // Returns the model. It is made while its files arrive, so there is never more on the disk than the model and a little of them. Goes on
 // with what an earlier attempt has left. If the server sends only whole files, they are loaded and then converted.

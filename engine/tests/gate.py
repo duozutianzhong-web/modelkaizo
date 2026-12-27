@@ -22,6 +22,8 @@ def drawn(folder):  # nothing is timed, so both at once
     for isa in ('', 'avx2'):
         for p in prompts:
             a, b = at_once([lambda q=q: generate(q, os.path.join(folder, p), 60, isa, '--temp', 1) for q in (new, old)]); check(a[0] == b[0] and a[3] == b[3], f'drawn {isa} {p}', [a, b]); sets.add(a[3])
+    for p in prompts:  # nor do guesses change what is drawn, not even where words that were there count for less
+        got = [generate(new, os.path.join(folder, p), 60, '', '--temp', 1, '--presence', 1.5, *more)[0] for more in ((), ('--most', 0, '--echo', 0), ('--always', 1))]; check(got[0] == got[1] == got[2], f'guesses {p}', got)
     line('drawn at temperature 1', bad, ' and '.join(sorted(sets)))
 def speeds(folder, isa, n):
     bad, tell, load = check.bad, [], []

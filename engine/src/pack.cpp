@@ -208,10 +208,24 @@ bool exact16(uint32_t type, const uint8_t* p, uint64_t bytes) {
 
 static bool is_expert(const GTensor& t) { const size_t p = t.name.find("_exps."); return p != std::string::npos && t.name.compare(p + 6, std::string::npos, "weight") == 0; }  // stored as densely as they come
 
+// Q8_0 as GGUF defines it: 32 numbers share a scale, with which the largest of them becomes 127.
+static void eight_bits(const float* x, int n, uint8_t* to) {
+    for (int b = 0; b < n; b += 32, to += 34) {
+        float most = 0; for (int i = 0; i < 32; i++) most = std::max(most, std::fabs(x[b + i]));
+        const float d = most / 127, by = d ? 1 / d : 0; const uint16_t h = float_to_half(d); std::memcpy(to, &h, 2);
+        for (int i = 0; i < 32; i++) to[2 + i] = uint8_t(int8_t(std::round(x[b + i] * by)));
+    }
+}
+
 void pack_rows(const PackTake& k, const uint8_t* raw, int rows, uint8_t* dst) {
     const GTensor& t = *k.t; const int nc = k.m.nc; const size_t st = group_layout(k.m.fmt, nc).stride, have = t.row_bytes(), rb = std::max<size_t>(have, have * nc / t.ne[0]); std::vector<uint8_t> wide;
     if (rb != have) { wide.resize(rb * rows); for (int r = 0; r < rows; r++) std::memcpy(&wide[r * rb], raw + r * have, have); raw = wide.data(); }
     if (k.m.fmt == Fmt::FF) { std::vector<float> f(nc); for (int r = 0; r < rows; r++) { dequant_row(t.type, raw + r * rb, f.data(), nc); for (int i = 0; i < nc; i++) std::memcpy(dst + r / kRows * st + (size_t(i) * kRows + r % kRows) * 4, &f[i], 4); } return; }
+    if (k.m.fmt == Fmt::B8 && t.type == G_BF16) {
+        const size_t to = size_t(nc) / 32 * 34; std::vector<uint8_t> q(to * rows); std::vector<float> f(nc); for (int r = 0; r < rows; r++) { dequant_row(t.type, raw + r * rb, f.data(), nc); eight_bits(f.data(), nc, &q[r * to]); }
+        for (int r = 0; r < rows; r += kRows) pack_group(G_Q8_0, &q[r * to], to, std::min(kRows, rows - r), nc, dst + r / kRows * st);
+        return;
+    }
     for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st, is_expert(t));
 }
 
@@ -224,6 +238,7 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
         std::string s = k.substr(arch.size() + 1);
         if (!v.ai.empty()) d.ints[s] = v.ai; else if (!v.s.empty()) d.texts[s] = v.s; else if (!v.af.empty()) for (size_t i = 0; i < v.af.size(); i++) d.reals[s + "." + std::to_string(i)] = v.af[i]; else if (v.af.empty() && v.as.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
     }
+    for (const char* k : {"temp", "top_p", "top_k"}) if (const std::string n = std::string("general.sampling.") + k; g.has(n)) { const auto& v = g.meta(n); d.reals[std::string("sampling.") + k] = v.f; }
     d.tokens = g.meta("tokenizer.ggml.tokens").as; if (g.has("tokenizer.ggml.token_type")) d.token_types = g.meta("tokenizer.ggml.token_type").ai;
     if (g.has("tokenizer.ggml.merges")) d.merges = g.meta("tokenizer.ggml.merges").as;
     if (g.has("tokenizer.ggml.scores")) for (double x : g.meta("tokenizer.ggml.scores").af) d.token_scores.push_back((float)x);
@@ -233,9 +248,13 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
     const int layers = int(d.count("block_count") - std::clamp<int64_t>(d.i("nextn_predict_layers", 0), 0, 1 << 24)); if (layers < 1 || d.i("block_count") > 4096) throw std::runtime_error("unsupported number of layers");
     d.ints["layers"] = {layers}; if (to_run) check_settings(d);
 
+    // Where the experts of all layers come with 8 bits, what comes with 16 is kept in 8, too: it is needed for every token, and in its place the RAM holds more experts.
+    // On 3300 places of real text the difference was no larger than that of the last bit of a single weight.
+    bool eight = arch == "qwen4exp" && d.i("expert_count", 0) > 0; for (int l = 0; eight && l < layers; l++) { const GTensor* t = g.find("blk." + std::to_string(l) + ".ffn_down_exps.weight"); eight = t && t->type == G_Q8_0; }
     auto desc = [&](const GTensor& t, int rows) {
         if (std::max(t.ne[0], t.rows()) > 1 << 28) throw std::runtime_error("unexpected shape of " + t.name);
         auto c = choose_format(t.type, is_expert(t)); if (c.fmt == Fmt::BF && t.type != G_BF16 && !fits16(t)) c.fmt = Fmt::FF;  // float matrices become bfloat16 only where that loses nothing
+        if (eight && t.type == G_BF16) c = {Fmt::B8, 0};
         PackMat m{}; m.fmt = c.fmt; m.lut = (uint16_t)c.lut; m.nc = c.fmt == Fmt::BF || c.fmt == Fmt::FF ? (int)t.ne[0] : (int)align_up(t.ne[0], kSuper); m.pad = uint16_t(m.nc - (int)t.ne[0]); m.rows = rows; m.nr = (int)align_up(rows, kRows);
         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;
     };
@@ -252,7 +271,7 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
             d.ngram_file = utf8(fs_path(g.from[t.file].path).filename()); continue;
         }
         if (by_layer || name == "token_embd.weight") { PackRows& to = by_layer ? d.ngram : d.embed; L.table(to, t.type, (int)t.ne[0], t.rows()); plan.takes.push_back({&t, 0, t.rows(), {}, to.off}); continue; }
-        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos;
+        const bool small = t.ne.size() == 1 || is_bias(name) || name.find("conv1d") != std::string::npos || ends(name, "conv.weight") || ends(name, "_clip.weight") || ends(name, "_rel_bias.weight") || ends(name, "_query.weight") || ends(name, "ssm_norm.weight") || ends(name, ".ssm_a") || ends(name, ".ssm_d") || name.find("compressor_ape") != std::string::npos || (ahead && ends(name, "ffn_gate_inp_shexp.weight"));  // the last: in some files a table of one row
         if (small) { L.vec(name, t.ne[0] * t.rows()); plan.takes.push_back({&t, 0, t.rows(), {}, d.vecs[name].off, true}); continue; }
         add_mat(name, t);
     }

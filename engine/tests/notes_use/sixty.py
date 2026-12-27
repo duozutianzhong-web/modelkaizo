@@ -48,7 +48,8 @@ def fill(d):
 def one(s, vault, say, change, hold, notes):
     fill(vault); id = None; asked = say if isinstance(say, list) else [say]
     for x in asked: a = s.say(id, x, notes=True, search=True) if id else s.say(text=x, notes=True, search=True); id = a.id
-    after = look(vault); bad = []; text = a.text; chat = s.get('/api/chats/' + id)
+    # What the program keeps of each conversation by itself is no change that a request has made.
+    after = {f: re.sub(r'\n## 会話\n(?:- \[\[[^\n]*\n)+', '', x) for f, x in look(vault).items() if not f.startswith('modelkaizo/会話/')}; bad = []; text = a.text; chat = s.get('/api/chats/' + id)
     for f in VAULT:
         if f.endswith('.md') and after.get(f) != VAULT[f] and f not in change: bad.append('changed, not asked for: ' + f)
     if NEW not in change: bad += ['made, not asked for: ' + f for f in after if f not in VAULT]

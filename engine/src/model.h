@@ -63,6 +63,7 @@ struct State {
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };
 
+bool better(const std::pair<float, int>& a, const std::pair<float, int>& b);  // the higher logit, of two alike the lower number
 struct Guess { std::vector<std::pair<float, int>> top; double p = 0; };  // likeliest tokens with their logits, best first; p: probability of the best
 struct Timing { double draft = 0, attn = 0, index = 0, linear = 0, moe = 0, mix = 0, ple = 0, head = 0, embed = 0, load = 0, io_wait = 0; };
 
@@ -79,6 +80,9 @@ public:
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
     virtual void forward(State& s, const int* tokens, int n, float* logits, int n_logits) = 0;
+    // The same for n tokens that stay, with their last logits, and in one go for what is only asked behind them: `answers` receives the last logits of
+    // each of the asides, as if forward() had read it alone after the n tokens and accept(0) had undone it. False if this cannot be done here; then nothing has happened.
+    virtual bool forward_asking(State&, const int* /*tokens*/, int /*n*/, float* /*logits*/, const std::vector<std::vector<int>>& /*asides*/, float* /*answers*/) { return false; }
     // Keeps the first n tokens of the latest forward(); the rest are undone.
     virtual void accept(State& s, int n) = 0;
     virtual void save(State& s, const std::string& file, const Vault& v) = 0;
@@ -190,6 +194,7 @@ private:
 };
 
 std::unique_ptr<Model> open_model(const Options& o);
+std::unique_ptr<Model> no_model(Options o);  // for a chat without one: it knows no token (vocab is 0), and nothing can be asked of it
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
 inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; }  // takes the memory now, not as the conversation grows
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }

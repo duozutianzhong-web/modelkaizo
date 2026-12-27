@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <regex>
 #include <span>
 #include <sstream>
 #include <utility>
@@ -58,11 +60,16 @@ SearchNeed::SearchNeed(Model& m, const ChatFormat& f, What what) : m_(m), f_(f),
     for (const Text& t : what == MATTERS ? std::span<const Text>(kMatters) : what == ORDER ? std::span<const Text>(kOrder) : what == OWN_LIFE ? std::span<const Text>(kOwn) : std::span<const Text>(kProbes)) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
 }
 
+std::vector<int> SearchNeed::aside(size_t i, const std::vector<int>& before) const {
+    auto t = before; t.insert(t.end(), probes_[i].tokens.begin(), probes_[i].tokens.end()); if ((int)t.size() > kUndone) t.erase(t.begin(), t.end() - kUndone); return t;
+}
+void SearchNeed::add_to(Along& a, const std::vector<int>& before) const { if (known_ && able_) for (size_t i = 0; i < probes_.size(); i++) if (weight_[i]) a.asides.push_back(aside(i, before)); }
 std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
     std::vector<float> r, lg(m_.vocab_out());
     for (size_t i = 0; i < probes_.size(); i++) {
         if (known_ && !weight_[i]) { r.push_back(0); continue; }
-        auto t = before; t.insert(t.end(), probes_[i].tokens.begin(), probes_[i].tokens.end()); if ((int)t.size() > kUndone) t.erase(t.begin(), t.end() - kUndone);
+        const auto t = aside(i, before);
+        if (along && !along->answers.empty()) if (const auto x = std::find(along->asides.begin(), along->asides.end(), t); x != along->asides.end()) { const float* l = &along->answers[size_t(x - along->asides.begin()) * lg.size()]; r.push_back(l[probes_[i].yes] - l[probes_[i].no]); continue; }
         m_.forward(s, t.data(), (int)t.size(), lg.data(), 1); m_.accept(s, 0); r.push_back(lg[probes_[i].yes] - lg[probes_[i].no]);
     }
     if (std::getenv("MK_DEBUG_SEARCH")) { for (float x : r) std::fprintf(stderr, "%.2f ", x); std::fprintf(stderr, "-> %.2f\n", known_ ? score(r) : 0.0); }
@@ -72,7 +79,27 @@ std::string SearchNeed::passage(const std::string& question, const std::string& 
 bool SearchNeed::alone(const std::string& question) {
     Model::Brief st(m_); ChatWriter w(m_.tok); w.add(f_.open(0)); w.add(f_.question(question, false, true)); w.add(f_.answer(false)); w.flush(); std::vector<float> lg(m_.vocab_out());
     for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)std::min(m_.opt.max_batch, Model::kBrief / 4)); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; }
-    return (*this)(*st, {}, question);
+    if (what_ != ORDER || !known_ || !able_ || !lean_) return (*this)(*st, {}, question);
+    return score(ask(*st, {})) + lean_ * leans(question) > 0;
+}
+int SearchNeed::leans(const std::string& wish) {
+    static const std::string his = "ユーザーの言葉: ", act = "\nアプリの操作: "; const size_t a = wish.find(his), e = wish.rfind(act); if (a == wish.npos || e == wish.npos || e < a) return 0;
+    const std::string words = wish.substr(a + his.size(), e - a - his.size()), deed = wish.substr(e + act.size()); const int way = sounds(words); if (way <= 0) return way;
+    if (deed.ends_with("」を消す")) return 0;
+    if (!deed.ends_with("の中身の一部を変える") || !deed.starts_with("ノート「")) return way;  // the one that is open, or today's
+    const size_t from = std::strlen("ノート「"), to = deed.rfind("」"); return to > from && to != deed.npos && words.find(deed.substr(from, to - from)) != words.npos ? way : 0;
+}
+int SearchNeed::sounds(const std::string& words) {
+    size_t end = words.size(); for (bool more = true; more && end;) { more = false; for (const char* c : {" ", "\n", "\r", "\t", "　", "。", "！", "!", "."}) if (const std::string x = c; end >= x.size() && words.compare(end - x.size(), x.size(), x) == 0) { end -= x.size(); more = true; } }
+    size_t from = end > 150 ? end - 150 : 0; while (from < end && ((unsigned char)words[from] & 0xC0) == 0x80) from++;
+    const std::string s = words.substr(from, end - from);
+    static const std::string verb = "(変え|替え|換え|直し|外し|消し|削っ|削除し|除い|減らし|増やし|ずらし|移し|入れ|取っ|戻し|訂正し|修正し|変更し|更新し|追加し|足し|加え|書い|付け|つけ|チェックし|(に|へ|と|く)し)";
+    static const std::regex order(verb + "(て|といて|とい|ておいて|ちゃって)((もらえ(る|ます|ない|ません)|もらって(も)?(いい|良い)|くれ(る|ます|ない|ません)?|(いただけ|頂け)(る|ます|ない|ません)|(ください|下さい)(ませんか|ますか)?)(です|でしょう)?(か)?(？|[?])?|ほしい(です)?|欲しい(です)?|ね|よ|(、)?お願い(します|できますか？?)?|(、)?頼む)?$|(変更|訂正|修正|削除|更新|追加)(で|を|して)?(、)?(お願い|頼む|よろしく)?(します)?$");
+    static const std::regex stay("(そのまま|変え(ない|なく)|直さ(ない|なく)|消さ(ない|なく)|触ら(ない|なく)|書き換え(ない|なく)|変更し(ない|なく))"), asks("([?]|？|っけ|かな|だろう|でしょう|ですか|ますか)$");
+    static const std::regex tell("(見せ|教え|聞かせ|読ん|訳し|要約し|まとめ|説明し|調べ|探し|考え|比べ)て(ください|下さい|くれ|ほしい|欲しい|ね|よ)?$"), leave("(そのまま|今のまま)(に|で)");
+    const size_t last = std::max({s.rfind("、") + 1, s.rfind("。") + 1, size_t(0)});  // the last part of the sentence
+    if (std::regex_search(s, order) && !std::regex_search(s.substr(last), leave)) return 1;
+    return std::regex_search(s, asks) || std::regex_search(s, tell) || std::regex_search(s, stay) ? -1 : 0;
 }
 bool SearchNeed::own_text(const std::string& question) {
     std::string q; for (char c : question) q += c >= 'A' && c <= 'Z' ? char(c + 32) : c;
@@ -103,7 +130,7 @@ void SearchNeed::learn(const std::string& file) {
     // Of 53 about films, the weather and the like those of today look more like the own life than they are.
     if (own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOwn)) { weight_ = {1, 1}; limit_ = -3.6; clear_ = 3.6; known_ = able_ = true; return; }
     // What learn() found on the examples above; learning it takes this large model a minute, which would be spent on the first change of a note, or the first question that one fits.
-    if (what_ == ORDER && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOrder)) { weight_ = {2.8, 1.7}; limit_ = 8.7; known_ = able_ = true; return; }
+    if (what_ == ORDER && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOrder)) { weight_ = {2.8, 1.7}; limit_ = 8.7; lean_ = 3; known_ = able_ = true; return; }
     if (what_ == MATTERS && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kMatters)) { weight_ = {2.55, 1.88}; limit_ = 5.9; clear_ = 1.2; known_ = able_ = true; return; }
     // Found on 62 questions for this model. Of 100 others it then searched for 49 of the 50 that need it, many about characters, works and
     // products, and for 3 of the rest; the first two alone found 33.

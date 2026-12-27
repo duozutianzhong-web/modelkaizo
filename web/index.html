@@ -117,7 +117,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 #panel>div{max-width:736px;margin:0 auto;background:var(--field);border:1px solid var(--soft);border-radius:12px;padding:16px 20px 18px;box-shadow:0 8px 28px #0003;max-height:70dvh;overflow:auto}
 #panel h2{font-size:16px;margin:0}#panel h3{font-size:15px;margin:14px 0 0}#panel .switch{padding:0;white-space:normal}#panel p{margin:2px 0 0;font-size:14px;line-height:1.7;color:var(--soft)}
 #rules{width:100%;resize:vertical;min-height:84px;max-height:40dvh;margin-top:6px;padding:8px 10px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:8px}#rulesay{margin-left:10px;font-size:13px;font-weight:400;color:var(--soft)}
-#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#placeat{overflow-wrap:anywhere;user-select:text}#panel #keys .row,#panel #place .row,#limits .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button,#place button,#limits button{font-size:14px;white-space:nowrap}#machine .gpu{display:block;overflow-wrap:anywhere}#limitrows label{display:block;font-size:14px;font-weight:600;margin-top:8px}#limitrows output{min-width:8.5em}button:disabled{opacity:.5;cursor:default}
+#keysay{overflow-wrap:anywhere}#keysay code{user-select:all;color:var(--ink)}#placeat{overflow-wrap:anywhere;user-select:text}#panel #keys .row,#panel #place .row,#limits .row,#models .row{margin:8px 0 4px;gap:8px;flex-wrap:wrap}#keys button,#place button,#limits button,#models button{font-size:14px;white-space:nowrap}#bigger{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 24px;font-size:14px;line-height:1.6;color:var(--soft);border-bottom:1px solid var(--line)}#bigger[hidden]{display:none}#bigger p{margin:0;flex:1 1 260px;font-variant-numeric:tabular-nums}#bigger button{flex:none;font-size:14px;min-height:32px;padding:3px 10px}#modellist,#nomodel ul{list-style:none;margin:0;padding:0}#modellist li,#nomodel li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;line-height:1.6;overflow-wrap:anywhere}#modellist b,#nomodel b{font-size:14px}#modellist small,#nomodel small{display:block;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}#modellist .row,#nomodel .row{margin:4px 0 0;gap:8px}#modellist .on{display:inline;margin-left:8px;color:var(--ink)}#modellist button,#nomodel button{font-size:14px;min-height:32px;padding:3px 10px}#nomodel{padding:10px 0;max-height:45dvh;overflow:auto}body.none #panel{bottom:64px}#nomodel[hidden]{display:none}#nomodel h2{font-size:18px;margin:0 0 2px}#nomodel p{margin:0;font-size:14px;line-height:1.7;color:var(--soft)}body.none .write,body.none #box .switch,body.none #effort,body.none #hint,body.none #files,body.none #hello ul,body.none #hello h3,body.none .again{display:none}#machine .gpu{display:block;overflow-wrap:anywhere}#limitrows label{display:block;font-size:14px;font-weight:600;margin-top:8px}#limitrows output{min-width:8.5em}button:disabled{opacity:.5;cursor:default}
 .fields{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;margin:8px 0 4px;font-size:14px}.fields select,.fields input{width:100%;min-width:0;min-height:38px;padding:4px 10px;background:var(--bg);border:1px solid var(--line);border-radius:7px}
 #panel header{display:flex;justify-content:space-between;align-items:center}
 .slide{display:flex;align-items:center;gap:14px;margin-top:4px}.slide input{flex:1;max-width:320px;min-width:0;height:32px;accent-color:var(--key)}
@@ -155,6 +155,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
 <main id="main">
   <div id="bar"><button id="menu" type="button" aria-expanded="false" aria-controls="side">一覧</button><span id="name">modelkaizo</span><a class="btn" href="/monitor" target="monitor">負荷</a><button id="new2" type="button">新規</button></div>
   <p id="note" role="status" hidden></p>
+  <div id="bigger" role="region" aria-label="モデルのダウンロード" hidden><p></p><button type="button">やめる</button><button type="button">くわしく</button></div>
   <section id="update" role="status" aria-label="更新" hidden></section>
   <div id="log" tabindex="-1"><div class="col" id="msgs"></div></div>
   <form id="foot"><div class="col">
@@ -170,7 +171,7 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <p id="citeswhy">切ると、答えの中の[1]のような番号が消えます。調べたページは、答えの下から開けます。</p>
       <h3><label for="temp">ゆらぎ</label></h3>
       <div class="slide"><input id="temp" type="range" min="0" max="2" step="0.1" value="0.7" aria-describedby="tempwhy"><output id="tempis" class="num"></output></div>
-      <p id="tempwhy">低いほど手堅く、毎回ほぼ同じ答えになります。高いほど意外な答えが出ます。コードや調べものは0〜0.3、物語やアイデア出しは1前後が向いています。ネットで調べた答えは、数字や名前を写し間違えないように0.2以下で書きます(物語などの創作を除く)。</p>
+      <p id="tempwhy">動かすまでは、モデルの作り手がすすめる値を使います。低いほど手堅く、毎回ほぼ同じ答えになります。高いほど意外な答えが出ます。コードや調べものは0〜0.3、物語やアイデア出しは1前後が向いています。ネットで調べた答えは、数字や名前を写し間違えないように0.2以下で書きます(物語などの創作を除く)。</p>
       <div id="effortwhy"><h3>考える深さ</h3><p>答える前に考える量です。深いほど難しい問題に強くなりますが、書き始めるまでの時間も長くなります。</p></div>
       <div id="webwhy"><h3>ネット検索</h3><p>新しい事実が必要な質問のときだけ検索します。外に送るのは、モデルが作った検索の言葉と、詳しく読むページのアドレスだけです。送り先は外部の検索サービス(標準はParallel)です。</p></div>
       <div id="obsidian"><h3>Obsidian</h3><p id="vaultwhy">返事の下の「Obsidianに保存」で、返事をノートとして残せます。会話全体は、一覧の「…」から保存できます。</p>
@@ -187,12 +188,15 @@ textarea::placeholder{color:var(--soft);opacity:1}
       <details id="news"><summary>更新内容</summary></details>
       <div id="limits" hidden><h3>使う量の上限</h3><p id="limitfixed" hidden></p><div id="limitrows"></div>
         <div class="row"><button type="button" id="limitset" disabled>変更する</button><button type="button" id="limitback">おすすめに戻す</button></div><p id="limitsay" role="status" hidden></p></div>
+      <div id="models" hidden><h3>このPCのモデル</h3><ul id="modellist"></ul><p id="modelsay" role="status" hidden></p><p id="modelfree"></p>
+        <div id="ownform"><div class="fields"><label for="ownpath">自分のモデル</label><input id="ownpath" list="ownfiles" spellcheck="false" autocomplete="off" placeholder="ファイルの場所(.gguf、.mkp)" aria-describedby="ownwhy"><datalist id="ownfiles"></datalist></div><div class="row"><button type="button" id="ownuse" disabled>このファイルを使う</button></div><p id="ownwhy"></p></div></div>
       <div id="place"><h3>ディスクの使用量</h3><p id="placeis"></p><p id="placeat" hidden></p>
         <div class="row"><button type="button" id="placeclear" aria-describedby="placewhy">作り直せるものを消す</button></div><p id="placesay" role="status" hidden></p>
         <p id="placewhy">消すのは、読み直しを省くための記録と、途中でやめたダウンロードだけです。会話、添付ファイル、モデルは残ります。前の会話を続けるときは、読み直すので最初の返事が遅くなります。</p></div>
     </div></div>
     <div id="now" hidden><span class="gauge any" id="gauge" aria-hidden="true"><i></i></span><span id="live"></span><span id="detail"></span><span id="secs" class="num"></span></div>
     <div id="hint"></div>
+    <div id="nomodel" hidden><h2>モデルがありません</h2><p></p><ul></ul><p role="status" hidden></p></div>
     <div id="box">
       <p id="eyes" hidden><span role="status"></span><small></small><button type="button"></button><button type="button">閉じる</button></p>
       <p id="redo" hidden>最後の質問を書き直しています。<button type="button">やめる</button></p><ul id="files" aria-label="添付したファイル" hidden></ul><p id="filesay" role="status" hidden></p><p id="looksay" hidden></p>
@@ -241,10 +245,11 @@ async function enter(code){history.replaceState(null,"",location.pathname);const
  return change(a.secret,false)}
 
 // --- Settings
+let ownTemp=!!store.get("temp");  // until then the program takes what the makers of the model recommend
 for(const k of["effort","temp"]){const v=store.get(k);if(v)$(k).value=v;$(k).addEventListener("change",()=>store.set(k,$(k).value))}
 for(const k of["web","usenotes","pure","cites"]){const v=store.get(k),b=$(k),set=()=>{if(k=="cites")document.documentElement.classList.toggle("nocite",!b.checked)};if(v)b.checked=v=="on";set();b.onchange=()=>{store.set(k,b.checked?"on":"off");set()}}
-const temper=()=>{const v=+$("temp").value;$("tempis").textContent=v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=temper;temper();
-function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();limited();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
+const temper=()=>{const v=+$("temp").value;$("tempis").textContent=!ownTemp?"おすすめ":v.toFixed(1)+" "+(v<=.3?"手堅い":v<=.8?"ふつう":v<=1.2?"自由":"とても自由")};$("temp").oninput=()=>{ownTemp=true;temper()};temper();
+function panel(on){$("panel").hidden=!on;$("set").setAttribute("aria-expanded",on);if(!on)return keepRules();$(touch.matches?"shut":"rules").focus();const t=$("rules");t.readOnly=true;$("rulesay").textContent="";keysay();vaults();placed();limited();paced();modelled();get("/api/rules").then(r=>{t.value=known=r.text;t.readOnly=false},()=>{$("rulesay").textContent="読み込めませんでした"})}
 // The rules belong to the server, so that they hold on every device. known: what it has.
 let known="",later=0;async function keepRules(){clearTimeout(later);const text=$("rules").value;if($("rules").readOnly||text==known)return;const old=known;known=text;const r=await post("/api/rules",{text}).catch(()=>null);if(r?.ok)$("rulesay").textContent="保存しました";else{known=old;$("rulesay").textContent="保存できませんでした。つなぎ直しています";later=setTimeout(keepRules,3000)}}
 $("rules").oninput=()=>{$("rulesay").textContent="";clearTimeout(later);later=setTimeout(keepRules,700)};
@@ -277,6 +282,56 @@ function limits(s){moved={};info.limits=s;const g=s.gpu,wait=s.step=="waiting",o
  $("limitrows").replaceChildren(...LIMITS.map(x=>bar(x,s[x[0]],v=>set(x[0],v))),box)}
 async function limit(wish){$("limitset").disabled=$("limitback").disabled=true;const r=await post("/api/limits",wish).catch(()=>null);$("limitback").disabled=false;if(!r?.ok){$("limitset").disabled=!Object.keys(moved).length;return limitsay(r?await problem(r):"つながりません。少し待ってからもう一度お試しください。")}
  const s=await r.json();limits(s);if(!s.step)limitsay("変えました。");if(s.step=="waiting"){limiting=true;panel(false);$("set").focus();watch()}}  // the program can be back before the page looks again
+// The two sizes of the standard model: only told and wished for here, the program does the rest. sizes.was: what it said before
+const roughly=v=>v<1.5?v.toFixed(1):Math.round(v),gigas=n=>(n/1e9).toFixed(1)+"GB",remains=s=>s<5400?span(s):`約${(s/3600).toFixed(1)}時間`,
+ swap=wish=>post("/api/model",wish).then(async r=>{const x=r.ok?await r.json():null;sizes({other:x||info.other});models(null,x?"":await problem(r));watch()},()=>models(null,"つながりません。少し待ってからもう一度お試しください。"));
+// The change between the two sizes. What there is to see of it stands in the list of models; here is what is told once, and the line at the top
+function sizes(s){const m=info.other=s.other||null,was=sizes.was,step=m?.step;if(!m){$("bigger").hidden=true;return false}sizes.was=m;
+ const names=[CALLED.small,CALLED.large],to=names[1-m.now],is=names[m.now],runs=/^(loading|checking)$/.test(step),all=m.sizes[1-m.now];
+ if(was&&was.now!=m.now)note(is+"で始めました。"+(m.old&&!m.stays?`次の返事を書き終えたら、${to}を消します。`:""));else if(was?.old&&!was.stays&&!m.old&&was.now==m.now&&step=="offered"&&!m.have)note(`${is}に替わりました。${to}は消しました。`);
+ if(m.why&&!runs&&tab.get("whysize")!=m.why)note(m.why);tab.set("whysize",m.why||"");
+ const [line,stop,about]=$("bigger").children;$("bigger").hidden=!m.self;  // nobody has asked for it: told where it is seen
+ if(m.self){const x=`${to}のモデル(${gigas(all)})を${step=="loading"?"ダウンロードしています":"確かめています"}。${amount(m,all)}${m.why?"。"+m.why:"。"}返事は遅くなります。届いたら一度始め直し${m.stays?"ます。":`、${is}(${gigas(m.sizes[m.now])})は${to}の最初の返事のあとに消します。`}`;if(line.textContent!=x)line.textContent=x;stop.disabled=false;stop.onclick=()=>{stop.disabled=true;swap({load:false}).then(()=>{$("text").focus();if(!info.other?.self||info.other.step=="offered")note("やめました。「設定」からいつでも始められます。")})};about.onclick=()=>{panel(true);$("models").scrollIntoView()}}
+ return step=="waiting"||runs&&!$("panel").hidden}
+// The models of this PC, a line for each: what it is good for, what is there of it and what can be done. `can` of each says what is possible; here are only
+// the words. Two buttons at most: what does not fit is behind the second. owned: the latest list; unfolded: whose further buttons are open; restart: until when the program is likely to start anew, so that it is asked often
+let owned=null,asking=0,restart=0,listing=false;const unfolded=new Set(),CALLED={small:"軽量版",large:"8ビット版",eyes:"画像を見るためのファイル"},GOOD={small:"返事が速い版です。",large:"元のモデルをより細かく残した版です。返事は遅くなります。",eyes:"添付した画像を見るときに使います。",own:"自分で用意したモデルです。"},called=m=>CALLED[m.id]||m.name,
+ modelled=()=>{if(!info.limits&&!info.other&&!info.none)return Promise.resolve();const me=++asking;listing=true;return get("/api/models").finally(()=>listing=false).then(l=>{if(me==asking)models(l)},e=>{if(me==asking&&owned==null&&e.status!=403)models(null,"読み込めませんでした。")})},
+ wishes=async(wish,b)=>{b.disabled=true;const me=++asking,r=await post("/api/models",wish).catch(()=>null);if(r?.ok&&(wish.use||wish.own||!wish.part&&owned?.list.find(m=>m.id==wish.delete)?.used))restart=Date.now()+6e4;if(me!=asking)return;models(r?.ok?await r.json():owned,r?.ok?"":r?await problem(r):"つながりません。少し待ってからもう一度お試しください。");watch()},
+ after=m=>{const next=owned.list.find(x=>x!=m&&x.whole&&(x.id=="small"||x.id=="large")),back=m.id=="own"||!m.ours?"":`また使うには、${gigas(m.size)}のダウンロードが必要です。`;
+  return m.id=="eyes"?"画像を見られなくなります。"+(m.used?"modelkaizoは一度始め直します。":"")+back:m.used?(next?`modelkaizoが一度始め直し、${called(next)}に替わります。`:"modelkaizoが一度始め直し、モデルのない状態になります。ダウンロードするまで、質問はできません。")+"書いている途中の返事は、そこで終わります。会話、ノート、設定は残ります。"+back:"会話、ノート、設定は残ります。"+back},
+ amount=(j,all)=>`${Math.floor(100*(j.done||0))}%`+(j.step=="loading"?`(${gigas(j.got??all*(j.done||0))} / ${gigas(all)})`:"")+(j.left?`、残り${remains(j.left)}`:""),  // the figure is that of the whole way, with the checking
+ // what follows from a change: the one in use goes by itself, once the other one has answered
+ follows=m=>{const o=info.other,from=owned.list.find(x=>x.used&&x.id!="eyes"),to=called(m),is=from?called(from):"いまのモデル";return `${to}に${o.old?"戻し":"替え"}ますか？\n`+(m.whole?"modelkaizoが一度始め直します。":`${gigas(m.size)}をダウンロードします${m.part?`(${gigas(m.part)}は届いています)`:""}。その間も会話を続けられます。終わると、modelkaizoが一度始め直して替わります。`)
+  +"会話と添付ファイルは残ります。\n"+(o.stays?`${is}のファイルは、modelkaizoのフォルダの外にあるので消しません。`:`${is}(${gigas(o.sizes[o.now])})は、${to}が最初の返事を書き終えたあとに消します。戻すには、もう一度ダウンロードが必要です。`)+`${to}が動かなければ、自動で${is}に戻ります。\n前の会話を続けるときは、最初の返事だけ遅くなります。`},
+ DO={change:["この版に替える",follows],use:["使う",m=>`${called(m)}を使いますか？\n${m.id!="own"&&info.other?"いまのモデルも残します。":""}modelkaizoが一度始め直します。書いている途中の返事は、そこで終わります。`,m=>({use:m.id})],load:["ダウンロード",null,m=>({load:m.id})],
+  again:["もう一度ダウンロード",m=>`${called(m)}(${gigas(m.size)})をもう一度ダウンロードしますか？\nいまのファイルは、新しいものが正しく届いてから入れ替えます。`,m=>({load:m.id})],
+  part:["途中のものを消す",m=>`${called(m)}の、途中まで届いた${gigas(m.part)}を消しますか？\n次は最初からダウンロードします。`,m=>({delete:m.id,part:true})],
+  delete:["消す",m=>`${called(m)}(${gigas(m.there)})を消しますか？\n${after(m)}`,m=>({delete:m.id})],
+  forget:["使うのをやめる",m=>`${called(m)}を使うのをやめますか？\nファイルは消しません。次の場所にそのまま残ります。\n${m.where}\n${after(m)}`,m=>({delete:m.id})]},
+ far=(j,m)=>j.step=="waiting"?"返事を書き終えたら、始め直します。":j.step=="later"?"次に開いたときから使います。黒い窓を閉じて、modelkaizoを開き直してください。":j.why?`${Math.floor(100*(j.done||0))}%まで届いています。${j.why}`:j.step=="checking"?"正しく届いたか確かめています。"+amount(j,m.size):j.step=="converting"?`使える形に変えています。${amount(j,m.size)}。その間も会話を続けられます。`:`ダウンロードしています。${amount(j,m.size)}。この画面は閉じてもかまいません。黒い窓は開けておいてください。`;
+function models(l,no=""){const runs=l=>l?.list.filter(m=>m.used).map(m=>m.id).join();if(l&&owned&&runs(l)!=runs(owned))restart=0;if(l)owned=l;l=owned;$("models").hidden=!l&&!no;const j=l?.job,busy=/^(loading|checking|converting)$/.test(j?.step),wait=!!j,
+ o=info.other,line=(m,only)=>{const li=el("li"),row=el("div","row"),its=j?.id==m.id,other=!!o&&m.id==["large","small"][o.now],sw=other&&o.step=="offered"&&!wait;li.append(el("b","",`${called(m)}(${gigas(m.used||m.whole?m.there:m.size)})`));if(m.used)li.append(el("small","on","使用中"));
+  const says=[GOOD[m.id],other&&o.pace?`このPCでは、返事を書くのに、いまの約${roughly(o.pace[0]/o.pace[1])}倍の時間がかかる見込みです。ディスクの速さ(1秒に約${gigas(o.reads)})からの計算なので、実際とは違うことがあります。`:"",its?far(j,m):!m.there&&!m.part?"このPCにありません。":m.part&&!its?`途中まで届いています(${gigas(m.part)})。`:other&&o.old?`${o.stays?"":"次の返事のあとに消します。"}${called(owned.list.find(x=>x.used&&x.id!="eyes")||m)}が動かなければ、自動でこの版に戻ります。`:"",
+   sw&&o.why?o.why:"",!wait&&m.missing?`${m.there?"もう一度ダウンロードするには、":""}ディスクの空きがあと${gigas(m.missing)}足りません。`:"",only||m.ours?"":"場所: "+m.where].filter(Boolean);for(const x of says)li.append(el("small","",x));
+  const does=wait?its&&busy?[button("やめる",e=>wishes({stop:true},e.target))]:[]:[...sw?["change"]:[],...["use","load","again","part","delete","forget"].filter(k=>m.can.includes(k)&&(!only||/^(use|load)$/.test(k)))].map(k=>{
+   const[name,ask,wish]=DO[k],b=button(k=="change"&&o.old?"この版に戻す":k=="use"&&sw?"両方残して使う":k!="load"?name:sw?"ダウンロードだけする":m.part?"続きをダウンロード":name,()=>{if(ask&&!confirm(ask(m)))return;unfolded.delete(m.id);if(wish)return wishes(wish(m),b);b.disabled=true;swap({load:true})});b.disabled=m.missing>0&&(/^(load|again)$/.test(k)||k=="change"&&!m.whole);return b});
+  const rest=does.length>2?does.splice(1):[],on=unfolded.has(m.id);if(rest.length){const b=button("ほかの操作",()=>{on?unfolded.delete(m.id):unfolded.add(m.id);models(null)});b.setAttribute("aria-expanded",on);does.push(b)}
+  for(const [box,l] of[[row,does],[el("div","row"),on?rest:[]]])if(l.length){for(const b of l)b.setAttribute("aria-label",called(m)+": "+b.textContent);box.append(...l);li.append(box)}return li};
+ const put=(box,rows)=>{const at=box.contains(document.activeElement)?document.activeElement.getAttribute("aria-label"):null;box.replaceChildren(...rows);if(at)[...box.querySelectorAll("button")].find(b=>b.getAttribute("aria-label")==at)?.focus()};
+ put($("modellist"),[...l?.list||[]].sort((a,b)=>(a.id=="eyes")-(b.id=="eyes")).map(m=>line(m)));const say=no||l?.why||"";for(const p of[$("modelsay"),$("nomodel").lastChild]){p.textContent=say;p.hidden=!say}$("modelfree").textContent=l?`ディスクの空き ${gigas(l.free)}。場所: ${l.folder}`:"";
+ $("ownform").hidden=!l?.files;$("ownfiles").replaceChildren(...(l?.files||[]).map(f=>{const o=el("option");o.value=f;return o}));$("ownwhy").textContent=l?.files?.length?"上のフォルダにあるファイルは、名前を選ぶだけで使えます。":"";ownable()
+ put($("nomodel").children[2],(l?.list||[]).filter(m=>/^(small|large)$/.test(m.id)).map(m=>line(m,true)))}
+// A file of his own: its place, or its name in the folder of the models
+const ownable=()=>{$("ownuse").disabled=!!owned?.job||!$("ownpath").value.trim()};$("ownpath").oninput=ownable;$("ownpath").onkeydown=e=>{if(e.key!="Enter"||e.isComposing)return;e.preventDefault();$("ownuse").click()};$("ownuse").onclick=()=>{const path=$("ownpath").value.trim();if($("ownuse").disabled)return;
+ if(confirm(`${path}\nこのモデルを使いますか？\n${/\.gguf["']?$/i.test(path)?"先に、使える形に変えたものを同じフォルダに作ります。もとのファイルは消しません。大きいモデルでは時間がかかります。\n":""}modelkaizoが一度始め直します。書いている途中の返事は、そこで終わります。いまのモデルと会話は残ります。動かなければ、自動でいまのモデルに戻ります。`))wishes({own:path},$("ownuse")).then(ownable)};
+// Without a model all that was said can be read, and what is offered stands where one would write
+function without(s){const none=!!s.none,was=document.body.classList.contains("none");document.body.classList.toggle("none",none);$("nomodel").hidden=!none;if(was&&!none){note("モデルの準備ができました。");models(null)}
+ const now=JSON.stringify([none,!!s.limits,s.job||null,s.other||null]);if(none)$("nomodel").children[1].textContent=s.limits?s.job?"会話は読めます。ダウンロードが終わると、続きを書けます。":"会話は読めます。続きを書くには、どちらかをダウンロードしてください。":"会話は読めます。このPCの持ち主がモデルをダウンロードするまで、質問はできません。";
+ if((now!=without.was||Date.now()<restart&&!listing)&&(s.limits||s.other)&&(none||!$("panel").hidden))modelled();  // a new start can be over between two looks
+ without.was=now;const step=s.job?.step;return Date.now()<restart||step=="waiting"||!!step&&step!="later"&&(none||!$("panel").hidden)}
+// How fast the disk is: read once, half a second, while nobody waits for an answer
+const paced=()=>{const m=info.other;if(m&&!m.now&&!m.pace)post("/api/model",{measure:true}).then(async r=>{if(r.ok){sizes({other:await r.json()});models(null)}},()=>{})};
 $("limitset").onclick=()=>limit(moved);$("limitback").onclick=()=>limit(Object.fromEntries([...LIMITS.map(([k])=>k),"gpu"].filter(k=>!info.limits[k].given).map(k=>[k,null])));
 const tolimits=()=>{history.replaceState(null,"",chat?"#"+chat:location.pathname);if(!info.limits)return;panel(true);limited().then(()=>{$("limits").scrollIntoView();$("limitram").focus({preventScroll:true})})};
 const keysay=(...x)=>{$("keysay").hidden=!x.length;$("keysay").replaceChildren(...x)};
@@ -342,7 +397,8 @@ function looked(e,m){const all=(m.sources||[]).filter(x=>http(x.url)||noted(x)),
  for(const x of all){const l=el("li");l.append(link(x,"cite",x.n),link(x,"",x.title),el("small","",place(x)+(x.date?"・"+x.date:"")));o.append(l)}e.append(o);if(m.trouble){e.append(el("p","err",m.trouble));if(!n){e.open=true;e.firstChild.textContent="ネット検索ができませんでした"}}}
 // A change of a note, on one line, with the way back. What stands in notes is only ever shown as text.
 const acts={create:"新しいノート",append:"書き足し",replace:"書き換え",task:"タスクの印",property:"プロパティ",move:"名前か場所",trash:"ごみ箱へ",delete:"ごみ箱へ",map:"目次",link:"リンク"};
-function changed(c){const e=el("div","change"),p=el("p"),b=button("元に戻す",async()=>{b.disabled=true;why.hidden=true;const r=await post("/api/notes/undo",{ids:[c.id]}).then(r=>r.ok?r.json():null,()=>null);b.disabled=false;if(r?.[0]?.state=="undone"){for(const x of document.querySelectorAll(".change"))x.undone(c.id)}else{why.textContent=r?"元に戻せませんでした。このあとノートが変わっています。":"つながりません。少し待ってからもう一度お試しください。";why.hidden=false}}),why=el("p","err"),name=f=>f.replace(/\.md$/i,"");why.hidden=true;why.setAttribute("role","status");
+const kept_as=[[/changed since/,"このあとノートが変わっています。"],[/taken back already|not known/,"もう戻してあるか、30日を過ぎています。"],[/another vault/,"別の保管庫での変更です。その保管庫を選んでからお試しください。"],[/half-way/,"途中で止まりました。modelkaizoを起動し直すと、続きを終えます。"],[/holds it/,"ほかのプログラムがノートを使っているか、書き込めない設定です。"],[/old state/,"元の内容が読めません。"]];  // what Vault_edit::undo says
+function changed(c){const e=el("div","change"),p=el("p"),b=button("元に戻す",async()=>{b.disabled=true;why.hidden=true;const r=await post("/api/notes/undo",{ids:[c.id]}).then(r=>r.ok?r.json():null,()=>null);b.disabled=false;if(r?.[0]?.state=="undone"){for(const x of document.querySelectorAll(".change"))x.undone(c.id)}else{why.textContent=r?"元に戻せませんでした。"+(kept_as.find(([a])=>a.test(r[0]?.error))?.[1]??""):"つながりません。少し待ってからもう一度お試しください。";why.hidden=false}}),why=el("p","err"),name=f=>f.replace(/\.md$/i,"");why.hidden=true;why.setAttribute("role","status");
  const to=c.to||c.file,title=c.to?`${name(c.file)} → ${name(c.to)}`:name(c.file);b.setAttribute("aria-label",`「${title}」の変更を元に戻す`);
  const paint=()=>{const back=c.state=="undone";e.classList.toggle("undone",back);b.hidden=back;p.replaceChildren(el("span","",(acts[c.action]||"変更")+": "),!back&&/^obsidian:\/\/open\?/.test(c.url)?link({url:c.url,title:to,note:to},"",title):el("span","",title),...back?[el("span","","(元に戻しました)")]:[])};e.undone=id=>{if(id==c.id){c.state="undone";paint()}};paint();e.append(p,b);
  const x=c.before||"",y=c.after||"";if(!c.to&&(x||y)){let i=0,k=0;while(i<x.length&&i<y.length&&x[i]==y[i])i++;while(k<Math.min(x.length,y.length)-i&&x.at(-1-k)==y.at(-1-k))k++;const d=el("details"),part=(t,was)=>{const q=el("pre",was);q.append(t.slice(0,i),el("mark","",t.slice(i,t.length-k)),t.slice(t.length-k));return q};d.append(el("summary","","変わったところ"));if(x.length>i+k||!y)d.append(part(x,"was"));if(y)d.append(part(y,""));e.append(d)}
@@ -410,13 +466,13 @@ const spoken=(m,sources=m.sources||[])=>{const r=[m.role=="user"?"## 質問":"##
 const markdown=c=>["# "+(c.title||"無題"),new Date(c.updated).toLocaleString("ja",{dateStyle:"long",timeStyle:"short"}),...c.messages.flatMap(m=>spoken(m))].join("\n\n")+"\n";
 async function whole(c){const d=await get("/api/chats/"+c.id).catch(()=>null);if(!d)alert("保存できませんでした。少し待ってからもう一度お試しください。");else if(d.live)while(d.messages.at(-1)?.role=="assistant")d.messages.pop();return d}
 async function save(c){const d=await whole(c);if(!d)return;const a=el("a"),u=a.href=URL.createObjectURL(new Blob([markdown(d)],{type:"text/markdown"}));a.download=(d.title||"").replace(/[\\/:*?"<>|\x00-\x1f]/g," ").trim().replace(/^\.+|\.+$/g,"").slice(0,60)+".md";a.click();setTimeout(()=>URL.revokeObjectURL(u),6e4)}
-async function drop(c){if(!confirm(`「${c.title||"無題"}」を削除しますか？${c.id==writes.answering?"作成中の返事も止まります。":""}元に戻せません。`))return;const r=await api("/api/chats/"+c.id,{method:"DELETE"}).catch(()=>null);if(!r?.ok)alert("削除できませんでした。少し待ってからもう一度お試しください。");else if(chat==c.id)openChat("");list()}
+async function drop(c){if(!confirm(`「${c.title||"無題"}」を削除しますか？${c.id==writes.answering?"作成中の返事も止まります。":""}元に戻せません。`))return;const r=await api("/api/chats/"+c.id,{method:"DELETE"}).catch(()=>null);if(!r?.ok)alert("削除できませんでした。少し待ってからもう一度お試しください。");else{const{left}=await r.json().catch(()=>({}));if(left?.length)alert(`会話は削除しました。この会話から作ったノートは消せませんでした。Obsidianで消してください: ${left.join("、")}`);if(chat==c.id)openChat("")}list()}
 // Another conversation can be opened at any time: the answer in this one goes on being written.
 let guard="";const guarded=g=>guard=g||"";  // notes were read in this conversation
 let turn=0,opening=false;async function openChat(id,quiet){const mine=++turn;let c={messages:[]};opening=true;
  let why="この会話は見つかりませんでした。";while(id)try{c=await get("/api/chats/"+id);break}catch(e){if(mine!=turn)return;if(e.status&&!away(e)){if(e.status==403)why=e.message;c=null;break}leave();$("msgs").replaceChildren(el("p","wait","モデルにつながるのを待っています"));await pause(2000);if(mine!=turn)return}
  if(mine!=turn)return;opening=false;leave();const m=c?.messages||[];chat=c?id:"";if(kept&&kept.chat!=chat)unwrite();if(!c?.live)awaited.delete(chat);if(c?.live)while(m.length&&m.at(-1).role!="user")m.pop();  // that part comes with the answer itself
- guarded(c?.notes);show(m,c?.live);if(c?.kept){const k=el("div","changes");k.append(...madeOf(c.kept));$("msgs").append(k)}  // what the program noted down by itself
+ guarded(c?.notes);show(m,c?.live);if(c?.kept){const k=el("div","changes");k.append(...madeOf(c.kept));$("msgs").append(k)}if(c?.notes_failed)$("msgs").append(el("p","err",c.notes_failed=="remove"?"この会話から作ったノートを消せませんでした。Obsidianで消してください。":"この会話のことを、ノートに書き残せませんでした。"));  // what the program noted down by itself
  if(!c&&!quiet)$("msgs").prepend(trouble(why));ready.delete(chat);remember();
  history.replaceState(null,"",chat?"#"+chat:location.pathname);nav(false);draw();if(!touch.matches&&document.activeElement!=$("find"))$("text").focus();if(c?.live)listen()}
 $("find").oninput=search;$("new").onclick=$("new2").onclick=()=>openChat("");
@@ -467,11 +523,11 @@ const hint=x=>$("hint").textContent=x||(touch.matches?"":"Enterで送信、Shift
 let writes={answering:"",waiting:[]},timer=0,byHand=false;const ids=k=>new Set((store.get(k)||"").split(" ").filter(Boolean)),awaited=ids("awaited"),ready=ids("ready"),remember=()=>{store.set("awaited",[...awaited].join(" "));store.set("ready",[...ready].join(" "))};
 let round=0;  // only the latest look counts: what an earlier one brings can be from before a change
 async function watch(){clearTimeout(timer);const me=++round,mine=turn,was=busy;let next=4000;
- try{const s=await get("/api/status");if(me!=round)return;const on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(s.shared===false&&!s.own&&here&&!store.get("chosen")&&!byHand&&$("note").hidden){byHand=true;note("この画面には、このブラウザだけの会話が出ています。いつもの会話は、modelkaizoを開き直すと出ます。")}if(!busy||info.lost)machine(s);const soon=[updates(s),eyes(s)].includes(true);writes={answering:s.answering,waiting:s.waiting};next=soon?700:s.preparing||[...on].some(id=>!busy||id!=chat)?3000:20000;
+ try{const s=await get("/api/status");if(me!=round)return;const on=new Set([s.answering,...s.waiting].filter(Boolean)),before=JSON.stringify(writes);s.lost=false;if(s.shared===false&&!s.own&&here&&!store.get("chosen")&&!byHand&&$("note").hidden){byHand=true;note("この画面には、このブラウザだけの会話が出ています。いつもの会話は、modelkaizoを開き直すと出ます。")}if(!busy||info.lost)machine(s);const soon=[updates(s),eyes(s),sizes(s),without(s)].includes(true);writes={answering:s.answering,waiting:s.waiting};next=soon?700:s.preparing||[...on].some(id=>!busy||id!=chat)?3000:20000;
   for(const id of awaited)if(!on.has(id)){awaited.delete(id);if(id!=chat){ready.add(id);const c=chats.find(c=>c.id==id);if(c)$("say").textContent=`「${c.title}」の返事ができました`}}for(const id of on){awaited.add(id);ready.delete(id)}remember();
   hint(s.preparing?"モデルの準備中です。送ると、そのあとに答えます。":on.size&&!on.has(chat)?"別の会話の返事を作成中です。送ると、そのあとに答えます。":"");if(before!=JSON.stringify(writes))list();
   if(on.has(chat)&&!busy&&!was&&!opening&&mine==turn)openChat(chat)  // asked in another window
- }catch{if(me!=round)return;machine({lost:true});if([updates(),eyes()].includes(true))next=1000}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
+ }catch{if(me!=round)return;machine({lost:true});if([updates(),eyes(),sizes.was?.step=="waiting",Date.now()<restart].includes(true))next=1000;without.was=""}clearTimeout(timer);if(!document.hidden)timer=setTimeout(watch,next)}
 
 // --- New versions of the program: the server finds and installs them and says with its state how far it is. The page is loaded again when a new
 // one answers. mine: the version this page came from; changing: until then; wished: here;
@@ -513,7 +569,7 @@ const quit=()=>post("/api/stop",{chat}).then(r=>!away(r),()=>false),
 const number=()=>Date.now()+"-"+Math.floor(Math.random()*1e4);
 function send(text,again,files,more){if(busy)return;turn++;opening=false;
  // The number of a new conversation and the key are made here, so that a question whose reply got lost can be sent once more and still counts once.
- const ask={chat:chat||early.id||number(),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,temperature:+$("temp").value,search:$("web").checked,notes:readsNotes(),one_script:$("pure").checked}};early={};tab.set("sending",JSON.stringify(ask));put(ask)}
+ const ask={chat:chat||early.id||number(),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,...(ownTemp?{temperature:+$("temp").value}:{}),search:$("web").checked,notes:readsNotes(),one_script:$("pure").checked}};early={};tab.set("sending",JSON.stringify(ask));put(ask)}
 function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?.length);$("hello")?.remove();chat=ask.chat;
  if(ask.again||ask.more){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop();if(asks){box.lastElementChild?.remove();msgs.pop()}}else for(const b of box.querySelectorAll(".again"))b.remove();
  if(asks){const q={role:"user",text:ask.text,files:ask.files};box.append(question(q));msgs.push(q)}listen(ask,ask.again&&asks,was)}

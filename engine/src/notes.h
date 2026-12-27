@@ -38,7 +38,7 @@ public:
     // What the notes say. An index knows which words stand in which of them; the best ones are read again when they are needed. It is brought
     // up to date by a thread of its own, one changed file after the other, and lies on the disk as numbers, encrypted like the choice.
     using Cancel = std::function<bool()>;
-    struct Found { std::vector<WebSource> notes; int read = 0, all = 0; };  // the best first; read, all: how many are in the index and in the vault
+    struct Found { std::vector<WebSource> notes; int read = 0, all = 0; std::vector<std::string> out; };  // the best first; read, all: how many are in the index and in the vault; out: those that never will be, larger than 2 MB or only online
     bool on() const { std::lock_guard<std::mutex> l(m_); return !path_.empty(); }
     // Notes made of the conversation that is answered now: what stands in them has been said there. search(), hint() and fit() pass over them, open() does not.
     void leave_out(std::vector<std::string> files) { std::lock_guard<std::mutex> l(m_); left_out_ = std::move(files); }
@@ -62,6 +62,7 @@ public:
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     // What is kept about the user himself in the folder of new notes: 本人/本人.md, then the others in 本人/ that the question is about; title and
     // text, without the lines that are struck out as no longer true. Read from the disk, nothing is waited for.
+    std::vector<WebSource> must_not_eat();  // the passages that tell of an allergy or the like
     std::vector<std::pair<std::string, std::string>> himself(const std::string& question);
     struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
     // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single
@@ -75,9 +76,21 @@ public:
     Where where(const std::string& question, const std::string& words = "", bool general = false, Pace pace = PATIENT);
     static bool is_own(const std::string& question);       // it has signs of the user's own life
     static bool of_now(const std::string& question);       // it asks how things stand in the world: the weather, the news
+    static bool about_eating(const std::string& question);  // it is about food or a meal: what somebody must not eat may matter
     static bool asks_web(const std::string& question);     // it asks for the web itself
     // The conversation is a story or a role play, and this message is a part of it, not a question about the user's own life or notes. asked: his messages before.
     static bool in_story(const std::vector<std::string>& asked, const std::string& text);
+    // Whether a short question or order between the parts of a story is none of it: the notes speak of what it names, and the story does not.
+    // after: the answer before it came out of the notes, too.
+    static bool to_be_done(const std::string& text);  // an order put politely: "直してくれる？", "変更をお願いできる？", but "教えてくれる？", too
+    static bool only_asks(const std::string& text);  // a question, and nothing is to be done: "本番はいつ？", "名前を教えて", but not "直してくれる？"
+    bool leaves(const std::string& story, const std::string& text, bool after);
+    // Whether a text calls somebody of his own by this name, 井上さん or 妹の真理子は, or a project. A place, a firm, a work or its characters are no such names, wherever they stand.
+    enum Kind { WORLD, PERSON, PROJECT };
+    static Kind names(const std::string& text, const std::string& word);
+    bool asks_of_own(const std::string& question);  // about what no web knows: asks_who(), or somebody whom his own notes name so, or his project and nothing of the world. Not if it asks to search
+    static bool points_there(const std::string& question);  // to a place that was named before: そこの天気, その近くの店
+    static bool asks_who(const std::string& question);     // a name, a number or an address of somebody around him, or of a thing of his: no web knows it
     static bool about_notes(const std::string& question);  // it speaks of notes itself
     static std::vector<std::string> subjects(const std::string& question);  // its nouns, without those that only ask
     static std::vector<std::pair<int, int>> days(const std::string& question, int today);  // the days it means, from and to, counted since 1970
@@ -109,7 +122,7 @@ private:
     std::map<std::string, std::pair<int64_t, bool>> begins_;  // of notes that may be the program's own: when each was looked at, and what it was
     mutable std::mutex m_; std::vector<std::string> left_out_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
     std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
-    uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0, since_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; when the first reading began; files in the vault
+    uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0, since_ = 0; int all_ = 0; std::vector<std::string> out_;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; when the first reading began; files in the vault
     std::vector<std::string> files_; bool listed_ = false;  // pictures and PDFs; whether they have been looked for
     std::vector<Note> notes_; uint32_t next_ = 1; std::vector<uint32_t> parts_, fresh_;  // by id. A record: id, how many words, and for each 26 bits of its hash and 6 of its weight
 };

@@ -17,7 +17,7 @@ public:
     explicit ExpertProducts(Gpu& g);
     static bool takes(const PackExperts& e);
     void lie(int layer, std::vector<Shelf> shelves, size_t place_bytes);  // where the experts of a layer are, before its first product; places count from 0 in each layer
-    // x: inputs as put_input() leaves them for K5 (the other layouts do not read the sums), `step` words apart: one for each token here, for each of its experts in down(). gate, up, to: [n][kRanks][rows]
+    // x: inputs as put_input() leaves them for K5 (the others do not read the sums), `step` words apart: one for each token here, for each of its experts in down(). gate, up, to: [n][kRanks][rows]
     void gate_up(const Which& e, int n, uint32_t x, uint32_t step, uint32_t gate, uint32_t up);
     void down(const Which& e, int n, uint32_t x, uint32_t step, uint32_t to);
 

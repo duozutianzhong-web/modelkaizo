@@ -103,7 +103,7 @@ const OWN = 'a1'.repeat(32), PASSED = 'b2'.repeat(32), codes = new Set(['own', '
 const vaults = [{ name: '私のノート', path: '/home/me/私のノート' }, { name: '仕事', path: '/home/me/仕事' }], notes = { path: '', folder: 'modelkaizo', saved: [] }, vault = () => notes.path.split('/').at(-1);
 let rules = '', freed = false, down = false, breaks = 0, cutPosts = 0, slow = 0; const socks = new Set(); let posts = 0; const sent = [];
 let version = process.env.UPDATE ? '1.0.0' : 'd2e9db3 (2026-12-26)', update = { step: 'offered', check: true, version: '1.2.0', changes: [{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。', '<b>長い返事</b>の途中で止まることがあった問題を直しました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }] };
-let looks = 0; const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
+let looks = 0, last = 0; /* a browser asks again up to six times at once if nobody answers: that is one look */ const looked = async n => { for (n += looks; looks < n;) await sleep(50); };
 async function install() { const say = async o => { update = { ...update, why: undefined, ...o }; await looked(2); }; await say({ step: 'loading', done: .1 }); await say({ done: .7 }); await say({ step: 'waiting', done: undefined }); down = true; await looked(5);  // the browser itself asks again when a connection breaks, and tells the page nothing of it
   if (process.env.UPDATE == 'fails') update = { ...update, step: 'offered', why: '新しい版(1.2.0)が動かなかったので、前の版に戻しました。会話と設定はそのままです。' }; else { version = '1.2.0'; update = { step: 'none', check: true, auto: update.auto }; } down = false; }
 // How much of the PC it may use: a change of memory begins anew, LIMITS=fails in vain, a change of the cores is there at once.
@@ -113,6 +113,31 @@ async function bound(m) { const to = { ram: m.ram === null ? 5 : m.ram ?? bounds
 // The file for pictures: EYES=1 has it still to be fetched. The first time it cannot be had.
 let sight = process.env.EYES ? { step: 'offered', size: 902822144 } : null, tries = 0;
 async function see(load) { if (!load) { sight = { step: 'offered', size: sight.size }; return; } const mine = sight = { step: 'loading', size: sight.size, done: .1 }; await looked(2); if (sight != mine) return; if (!tries++) { sight = { step: 'offered', size: mine.size, why: 'ダウンロードを続けられませんでした。' }; return; } mine.done = .43; await looked(tries > 2 ? 2 : 99); if (sight != mine) return; mine.step = 'waiting'; await looked(2); down = true; await looked(3); sight = null; down = false; }
+// The two sizes of the model: SIZES=1 has the small one, SIZES=stays has it outside our folder, SIZES=full with too little room, SIZES=dies goes back to it. The first time the other one cannot be had. SIZES=self has it loading already.
+let sizes = process.env.SIZES ? { now: 0, sizes: [27.7e9, 62.3e9], step: 'offered', have: 0, ...process.env.SIZES == 'full' && { missing: 23.1e9 }, ...process.env.SIZES == 'stays' && { stays: true }, ...process.env.SIZES == 'self' && { have: undefined, step: 'loading', done: .43, left: 12000, self: true } } : null, asks = 0;
+async function swap(m) {
+  const now = o => sizes = { now: sizes.now, sizes: sizes.sizes, ...o }; if (m.drop) return now({ step: 'offered', have: 0 }); if (!m.load) return now({ step: 'offered', have: 26.8e9 }); let mine = now({ step: 'loading', done: .1 }); await looked(2); if (sizes != mine) return;
+  if (!asks++) return now({ step: 'offered', have: 6.23e9, why: 'ダウンロードを続けられませんでした。' }); mine = now({ step: 'loading', done: .43, left: 12000 }); if (asks == 2) return; await looked(1); now({ step: 'checking', done: .5 }); await looked(2); now({ step: 'waiting' }); await looked(2); down = true; await looked(3);
+  if (process.env.SIZES == 'dies') now({ step: 'offered', have: 62.3e9, why: '8ビット版では始められなかったので、元のモデルに戻しました。届いたファイルは残してあります。' }); else { sizes.now = 1; now({ step: 'offered', have: 27.7e9, old: true }); } down = false;
+}
+// The models of this PC (MODELS=1, with LIMITS): the small one in use, pieces of the other one, the file for pictures; MODELS=own: one from elsewhere, too little room; MODELS=both: the two sizes are there.
+const GB = 1e9, kind = (id, size, there, o) => ({ id, name: id, size: size * GB, there: there * GB, part: 0, used: false, ours: true, whole: there > 0, ...o }), M = process.env.MODELS;
+const models = M && { folder: '/home/me/modelkaizo/models', free: 80 * GB, list: [kind('small', 27.7, M == 'own' ? 0 : 27.7, { used: M != 'own' }), kind('large', 62.3, M == 'both' ? 62.3 : 0, M == '1' ? { part: 6.2 * GB } : M == 'own' ? { missing: 23.1 * GB } : {}), kind('eyes', .9, M == 'own' ? 0 : .9), ...M == 'own' ? [kind('own', 4.1, 4.1, { name: 'meins.gguf', used: true, ours: false, where: '/data/meins.gguf' })] : []] }, wished = [];
+const can = m => [...!m.used && m.whole && m.id != 'eyes' ? ['use'] : [], m.there ? m.ours ? 'again' : 'forget' : 'load', ...m.there && m.ours ? ['delete'] : [], ...m.part ? ['part'] : []], theirs = () => ({ ...models, list: models.list.map(m => ({ ...m, can: can(m) })), files: ['meins2.gguf'] }), none = () => !!models && !models.list.some(m => m.used);
+async function wishing(w) {  // a new start can be over before anybody looks: with MODELS=both
+  wished.push(w); const at = id => models.list.find(m => m.id == id), restart = async f => { await sleep(100); if (M == 'both') return f(); down = true; await looked(2); f(); down = false; }; if (w.stop) { const m = at(models.job.id); if (m.id == 'own') models.list.pop(); m.part = models.job.done * m.size; delete models.job; return; }
+  if (w.own) {
+    const o = kind('own', 4.1, 0, { name: 'meins2', where: '/data/' + w.own }), mine = models.job = { id: 'own', step: 'converting', done: .37 }; models.list.push(o); await looked(3); if (models.job != mine) return;
+    mine.step = 'waiting'; return restart(() => { delete models.job; for (const x of models.list) x.used = x == o; o.there = o.size; o.whole = true; });
+  }
+  const m = at(w.delete || w.load || w.use), lost = () => { m.there = 0; m.whole = m.used = false; if (!m.ours) models.list = models.list.filter(x => x != m); }; if (w.part) return m.part = 0;
+  if (w.use) return restart(() => { for (const x of models.list) x.used = x == m; }); if (w.delete) return m.used ? restart(() => { lost(); const o = models.list.find(x => x.whole && x.id != 'eyes'); if (o) o.used = true; }) : lost();
+  const mine = models.job = { id: m.id, step: 'loading', done: .43, left: 12000 }; await looked(4); if (models.job != mine) return; mine.step = 'checking'; await looked(2); const first = none(); const there = () => { delete models.job; m.there = m.size; m.whole = true; m.part = 0; if (first) m.used = true; }; first ? await restart(there) : there();
+}
+const both = () => {  // the same as a list, for SIZES
+  const job = running(), one = (id, i) => { const used = sizes.now == i, size = sizes.sizes[i], here = used ? size : sizes.step == 'offered' && sizes.have || 0, whole = here >= size; return { id, name: id, size, there: whole ? size : 0, part: whole ? 0 : here, whole, used, ours: !(used && sizes.stays), where: '/data/' + id, ...!whole && sizes.missing && { missing: sizes.missing }, can: job ? [] : [...whole && !used ? ['use'] : [], whole ? 'again' : 'load', ...whole ? ['delete'] : here ? ['part'] : []] }; };
+  return { folder: '/home/me/modelkaizo/models', free: 80e9, list: [one('small', 0), one('large', 1)], ...job && { job } };
+}, running = () => sizes && sizes.step != 'offered' ? { id: ['large', 'small'][sizes.now], step: sizes.step, done: sizes.done, left: sizes.left, why: sizes.why } : undefined;
 const files = {}, taken = []; const early = []; let asked = 0;  // files: how far each is; taken: those that came with a question; early: what was to be read before one
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
@@ -122,18 +147,23 @@ http.createServer(async (q, r) => {
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, also under an answer that goes on afterwards, loses the reply to the next questions, is slow
   if (u == '/test') { if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } breaks = m.breaks || 0; cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats), sent }); }
-  if (u == '/api/status') looks++;
+  if (u == '/api/status' && (!down || Date.now() > last + 300)) { looks++; last = Date.now(); }
   if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
   const who = q.headers['x-secret'] || ''; if (!/^[0-9a-f]{64}$/.test(who)) return no(401, 'no secret with ' + u); if (!came.includes(who)) came.push(who);
   if (u == '/test/came') return j({ came, codes: [...codes] });
   if (u == '/api/enter') { if (!codes.delete(m.code)) return no(403, 'このリンクはもう使えません。'); if (m.code == 'old') { owner = who; return j({ adopted: Object.keys(chats).length, left: 0 }); } const secret = m.code == 'own' ? OWN : PASSED; return j({ secret, own: secret == OWN }); }
   if (u == '/api/code') return j({ code: 'passed' });
-  if (!owner && !process.env.STRANGER) owner = who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight } } : {}) };
+  if (!owner && !process.env.STRANGER) owner = M ? OWN : who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight }, ...sizes && { other: sizes } } : {}) };
   if (u == '/api/eyes') { if (!at_.eyes) return no(403, 'x'); see(m.load); return j(sight); }
+  if (u == '/api/model') { if (!at_.other) return no(403, 'x'); if (sizes.missing && !m.measure) return no(400, 'x'); if (m.measure) Object.assign(sizes, { reads: 1.2e9, pace: [8.8, 2.4] }); else swap(m); return j(sizes); }
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }
+  if (u == '/test/wished') return j(wished);
+  if (u == '/api/models' && sizes && !models) { if (!at_.other) return no(403, 'x'); if (m) { if (m.stop) swap({ load: false }); else if (m.delete) swap({ drop: true }); else return no(400, 'x'); } return j(both()); }
+  if (u == '/api/models') { if (!models || !at_.limits) return no(403, 'x'); if (m?.own?.includes('ない')) return no(400, 'ファイルが見つかりません: ' + m.own); if (m) wishing(m); return j(theirs()); }
+  if (none() && /^.api.(send|files|early)$/.test(u)) return no(400, 'モデルがありません。');
   if (u == '/api/place') { if (m) freed = true; return j({ models: 28.1e9, chats: 12.3e6, again: freed ? 0 : 1.31e9, updates: 4.2e6, ...!q.headers['x-relay'] && at_.own && { places: ['/home/me/modelkaizo'] } }); }
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...process.env.EYES && { images: !sight }, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
-  if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: !sight, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...at_ });
+  if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: !sight, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...none() && { none: true, model: '' }, ...models?.job && at_.limits && { job: models.job }, ...!models && at_.other && running() && { job: running() }, ...at_ });
   // attachments; a picture is looked at as long as somebody asks how far that is: ten questions and it is done
   if (u == '/api/files') { const id = 'f' + ++n; files[id] = 0; const { rgb, view, text, ...f } = m; return j({ ...f, id, tokens: 100 }); }
   if (u == '/api/early') { early.push(m); return j({ done: Math.min(1, early.filter(x => x.chat == m.chat).length / 8) }); }
@@ -142,7 +172,7 @@ http.createServer(async (q, r) => {
   if (u == '/api/rules') { if (m) rules = m.text; return j(m ? {} : { text: rules }); }
   if (u == '/api/update') { if (m.install) install(); if (m.check === false) update = { step: 'none', check: false }; if ('auto' in m) { update.auto = m.auto; if (m.auto) install(); } if (m.check) update = { step: 'none', check: true }; return j({}); }
   if (u.startsWith('/api/notes')) {  // of this PC only: Obsidian
-    if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/changes') return j(edits.filter(x => x.state == 'made')); if (u == '/api/notes/undo') return j(m.ids.map(id => { const x = edits.find(x => x.id == id); if (id == 'c2') return { id, state: 'made', error: 'changed since' }; x.state = 'undone'; return { id, state: 'undone' }; }));
+    if (at_.vault == null) return no(403, 'x'); if (u == '/api/notes/changes') return j(edits.filter(x => x.state == 'made')); if (u == '/api/notes/undo') return j(m.ids.map(id => { const x = edits.find(x => x.id == id); if (id == 'c2') return { id, state: 'made', error: '買い物.md has been changed since, so nothing was taken back.' }; x.state = 'undone'; return { id, state: 'undone' }; }));
     if (u == '/api/notes/save') { if (m.title.includes('満杯')) return no(400, 'SSDに空きがありません'); const file = `${notes.folder}/${m.title}${notes.saved.length ? ' ' + (notes.saved.length + 1) : ''}`; notes.saved.push(m); return j({ file: file + '.md', url: `obsidian://open?vault=${encodeURIComponent(vault())}&file=${encodeURIComponent(file)}` }); }
     if (m) { if (m.path.includes('ない')) return no(400, 'このフォルダが見つかりません: ' + m.path); Object.assign(notes, { path: m.path, folder: m.folder }); } return j({ vault: vault(), path: notes.path, folder: notes.folder, ...(m ? {} : { vaults, saved: notes.saved }) });
   }

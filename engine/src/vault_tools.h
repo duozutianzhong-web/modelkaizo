@@ -17,7 +17,15 @@ class VaultTools {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // use: how the model is told of them
     static bool mine(const std::string& function);
+    // What has to be said behind an answer that claims, or promises, what no function did in it. Only when that is sure: the wish orders something for the
+    // notes, or to remember, to call at some hour or to book, nothing at all was changed in this answer, and it says so of itself. Else empty.
+    static bool only_reads(const std::string& question);  // it asks for something that is known, and no word of it is about writing: then nothing is written, whatever the model wants
+    // What has to be said behind an answer that claims, or promises, what no function did in it: a note changed, something kept, taken away or booked, a
+    // call at some hour. made: the changes of this answer. Empty if there is nothing to say. What somebody says in a quotation is no claim.
+    static std::string correction(const std::string& wish, const std::string& answer, const Json& made, bool notes_on);
     static bool orders(const std::string& question);  // its words speak of a change of notes, or of a list of them
+    static bool adds(const std::string& question);      // it asks for something to be added or made
+    static bool of_tasks(const std::string& question);  // what is to be done with a task that is there, or which are left: the notes know, and the web does not. Not if something is to be looked up, too
     static bool means_open(const std::string& question);  // and of the note that is open in Obsidian
 
     VaultTools(Notes& notes, const std::string& home, const Secret& owner);
@@ -43,15 +51,25 @@ public:
     // The only text that is looked at to tell whether it was asked for: the person's own message, what is to be done to which note, and whether
     // just that was refused and offered in the answer before, to which the message may say yes.
     static std::string wish(const std::string& words, const std::string& action, const std::string& target, bool offered);
+    // "値段を520円にして" names no note. For a change of a line from `before` to `after` in the note with this title and text: the words by which the
+    // person's order means just this line, which the line keeps ("値段"). None if it is no order, or if any word or number of it stands neither there nor in what is new.
+    static std::vector<std::string> meant(const std::string& words, const std::string& title, const std::string& text, const std::string& before, const std::string& after);
+    // Whether the words quote something or have a number that stands neither in the note nor in what is new: then they speak of another text.
+    static bool elsewhere(const std::string& words, const std::string& note);
     static std::string made_up(const std::string& text, const std::string& seen);  // the words of a text, if most of them stand nowhere in what was seen
+    // The first date of a text whose day of the week is wrong ("12/31(金)" in 2026), and what is right; empty: none. A date without a year is the nearest to `today` (days since 1970). What stands so in `seen` is copied, not reckoned.
+    static std::string wrong_day(const std::string& text, const std::string& seen, int today);
     enum Source { NONE, PERHAPS, NOTES }; static Source rests_on(const std::string& question);  // whether what it wants written down is to come out of the notes
     static void shorten(std::string& before, std::string& after);  // to the changed place and the lines around it
 
 private:
     Json card(const Change& c, const std::string& action) const;
+    bool the_one(const std::string& file, const std::vector<std::string>& by);  // whether the conversation is about this note, or no other has a line with these words
     Result change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l);
     Notes& notes_; Vault_edit edit_; mutable std::mutex m_;
-    std::string chat_, words_, seen_; int unread_ = 0; Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one
+    std::string chat_, words_, seen_; int unread_ = 0; std::vector<std::vector<std::string>> shown_; std::string before_; bool left_ = false;  // left: the last answer changed nothing
+    // the notes that each of the last answers was made of, the last first, those it names alone if it names some; and the question before
+    Json changes_ = Json::array(), earlier_ = Json::array(), offered_ = Json::array();  // earlier: of the answers before, the oldest first; offered: what was refused in the last one
 };
 
 struct Kept { std::string note, heading, text; int day = 0; bool task = false; };  // note "": the daily note of `day`, counted since 1970
