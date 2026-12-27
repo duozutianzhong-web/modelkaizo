@@ -130,6 +130,10 @@ async function wishing(w) {  // a new start can be over before anybody looks: wi
   if (w.use) return restart(() => { for (const x of models.list) x.used = x == m; }); if (w.delete) return m.used ? restart(() => { lost(); const o = models.list.find(x => x.whole && x.id != 'eyes'); if (o) o.used = true; }) : lost();
   const mine = models.job = { id: m.id, step: 'loading', done: .43, left: 12000 }; await looked(4); if (models.job != mine) return; mine.step = 'checking'; await looked(2); const first = none(); const there = () => { delete models.job; m.there = m.size; m.whole = true; m.part = 0; if (first) m.used = true; }; first ? await restart(there) : there();
 }
+const both = () => {  // the same as a list, for SIZES
+  const job = running(), one = (id, i) => { const used = sizes.now == i, size = sizes.sizes[i], here = used ? size : sizes.step == 'offered' && sizes.have || 0, whole = here >= size; return { id, name: id, size, there: whole ? size : 0, part: whole ? 0 : here, whole, used, ours: !(used && sizes.stays), where: '/data/' + id, ...!whole && sizes.missing && { missing: sizes.missing }, can: job ? [] : [...whole && !used ? ['use'] : [], whole ? 'again' : 'load', ...whole ? ['delete'] : here ? ['part'] : []] }; };
+  return { folder: '/home/me/modelkaizo/models', free: 80e9, list: [one('small', 0), one('large', 1)], ...job && { job } };
+}, running = () => sizes && sizes.step != 'offered' ? { id: ['large', 'small'][sizes.now], step: sizes.step, done: sizes.done, left: sizes.left, why: sizes.why } : undefined;
 const files = {}, taken = []; const early = []; let asked = 0;  // files: how far each is; taken: those that came with a question; early: what was to be read before one
 http.createServer(async (q, r) => {
   const j = o => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); }, no = (c, t) => { r.writeHead(c); r.end(JSON.stringify({ error: t })); }, u = q.url.split('?')[0];
@@ -150,11 +154,12 @@ http.createServer(async (q, r) => {
   if (u == '/api/model') { if (!at_.other) return no(403, 'x'); if (sizes.missing && !m.measure) return no(400, 'x'); if (m.measure) Object.assign(sizes, { reads: 1.2e9, pace: [8.8, 2.4] }); else swap(m); return j(sizes); }
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }
   if (u == '/test/wished') return j(wished);
+  if (u == '/api/models' && sizes && !models) { if (!at_.other) return no(403, 'x'); if (m) { if (m.stop) swap({ load: false }); else if (m.delete) swap({ drop: true }); else return no(400, 'x'); } return j(both()); }
   if (u == '/api/models') { if (!models || !at_.limits) return no(403, 'x'); if (m) wishing(m); return j(theirs()); }
   if (none() && /^.api.(send|files|early)$/.test(u)) return no(400, 'モデルがありません。');
   if (u == '/api/place') { if (m) freed = true; return j({ models: 28.1e9, chats: 12.3e6, again: freed ? 0 : 1.31e9, updates: 4.2e6, ...!q.headers['x-relay'] && at_.own && { places: ['/home/me/modelkaizo'] } }); }
   if (!his) { if (u == '/api/status') return j({ version: 'x', busy: !!current, preparing: false, answering: '', waiting: [], model: 'Qwen4-35B-A3B', thinking: 'levels', search: true, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...process.env.EYES && { images: !sight }, ...at_ }); if (/^.api.(chats|find)$/.test(u)) return j([]); return no(404, 'no such conversation'); }
-  if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: !sight, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...none() && { none: true, model: '' }, ...models?.job && at_.limits && { job: models.job }, ...at_ });
+  if (u == '/api/status') return j({ version, ...process.env.UPDATE && { update }, busy: !!current || !!waiting.length, preparing: false, answering: current && !current.over ? current.id : '', waiting: waiting.map(x => x.id), model: 'Qwen4-35B-A3B', thinking: process.env.THINKING || 'levels', search: !process.env.NOSEARCH, images: !sight, capacity: 200000, ram: 4.93e9, kernels: 'avx512', threads: 4, ...none() && { none: true, model: '' }, ...models?.job && at_.limits && { job: models.job }, ...!models && at_.other && running() && { job: running() }, ...at_ });
   // attachments; a picture is looked at as long as somebody asks how far that is: ten questions and it is done
   if (u == '/api/files') { const id = 'f' + ++n; files[id] = 0; const { rgb, view, text, ...f } = m; return j({ ...f, id, tokens: 100 }); }
   if (u == '/api/early') { early.push(m); return j({ done: Math.min(1, early.filter(x => x.chat == m.chat).length / 8) }); }
