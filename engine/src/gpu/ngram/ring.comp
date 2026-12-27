@@ -1,0 +1,18 @@
+#version 450
+// Rows between the history of the convolution, where a token's is its position modulo ROWS, and the room for vectors.
+#extension GL_GOOGLE_include_directive : require
+layout(constant_id = 0) const uint ROWS = 25;
+layout(constant_id = 1) const uint KEEP = 0;  // 1: into the history
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer Arena { uint w[]; };
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint ring, room, first, n, wide, none; } p;  // first: place of the first row; none: so many rows would be from before the conversation and are zeros
+#include "float.glsl"
+
+void main() {
+    const uint each = p.wide / 8, t = gl_GlobalInvocationID.x / each; if (stopped() || t >= p.n) return;
+    for (uint i = gl_GlobalInvocationID.x % each * 8, e = i + 8; i < e; i++) {
+        const uint there = p.ring + (p.first + t) % ROWS * p.wide + i, here = p.room + t * p.wide + i;
+        if (KEEP == 1) w[there] = b[here]; else b[here] = t < p.none ? 0 : w[there];
+    }
+}
