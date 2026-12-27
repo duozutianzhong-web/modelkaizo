@@ -14,6 +14,12 @@ std::string someone(const std::string& question);
 bool speaks_of(const std::string& text, const std::string& name);
 // Whether a question names something else than the words of an earlier search: "大阪の人口は？" after 東京 人口, but not "もっと詳しく" or "この4人の物語".
 bool asks_anew(const std::string& question, const std::string& words);
+// Whether somebody's settings are to be written down, and not only a story about him. And the line over the story that comes after them:
+// "# 全員が出る場面", not "# 設定まとめ".
+bool gathers(const std::string& question);
+// Whether words for a search ask how somebody speaks.
+bool speaks(const std::string& words);
+bool heads_story(const std::string& line);
 // The one page of the web whose address stands in a question. Empty if there are more, or if it is part of a program. Only to see that there
 // is one: it is the user's text and is not sent.
 std::string address(const std::string& question);
