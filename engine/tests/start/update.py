@@ -260,6 +260,42 @@ def seeing(d):  # the file with which the model sees pictures: with a new instal
     with place('allein', None, '--update', 'off') as p: load(p); s = p.wait(lambda s: step(s) == 'later'); p.end(); p.start('--ctx', '65536', '--update', 'off'); check(there(p) and p.status()['images'], 'seeing: with nobody to start it again, from the next start on', s)
     with place('kaputt', None, '--update', 'off') as p: p.end(); open(p.path('models', 'vision.gguf'), 'wb').write(b'no'); p.start('--ctx', '65536', '--update', 'off'); s = p.status(); check(not s['images'] and step(s) == 'unfit' and s['eyes']['why'] and load(p)[0] == 400, 'seeing: one that cannot be used does not keep the chat from starting', [s, p.said()])
 
+FAKE = json.dumps({'cards': [{'name': 'llvmpipe', 'kind': 4, 'memory': 9e9, 'free': 9e9}, {'name': '試験のGPU', 'kind': 2, 'memory': 8e9, 'free': 7e9}], 'why': ''})
+def carded(d):  # the graphics card. What is told of one needs none; the rest runs with a program that acts as one, if there is such a driver
+    r = Releases(); kept = lambda p: open(p.path('settings.txt')).read(); mine = '# von mir\nmodel=m.mkp\n'; get = lambda p: json.loads(p.ask('GET', '/api/limits')[1]); wish = lambda p, **x: p.ask('POST', '/api/limits', x); told = lambda a: json.loads(a[1]).get('error', '')
+    def place(name, *more, text=mine, pack='tiny', env={}):
+        p = Place(os.path.join(d, name), r, pack=pack); p.free = True; p.env = env; open(p.path('settings.txt'), 'w').write(text); p.start(*more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return p
+    none = {'MK_CARDS': json.dumps({'cards': [], 'why': 'no Vulkan driver is installed'})}
+    for name, cards, why in (('kein', none['MK_CARDS'], 'ドライバー'), ('nur Programm', json.dumps({'cards': json.loads(FAKE)['cards'][:1], 'why': ''}), 'ドライバー'), ('im Prozessor', json.dumps({'cards': [{'name': 'x', 'kind': 1, 'memory': 9e9, 'free': 9e9}], 'why': ''}), 'CPUに入っている'), ('voll', json.dumps({'cards': [{'name': 'x', 'kind': 2, 'memory': 8e9, 'free': 3e8}], 'why': ''}), '空き0.3GB'), ('bricht', 'breaks', 'ドライバーが正しく動いていません')):
+        with place(name, env={'MK_CARDS': cards}) as p: first = p.status()['limits']['gpu']; g = get(p)['gpu']; a = wish(p, gpu=True); check(first['on'] is False and not g['ready'] and why in g['why'] and a[0] == 400 and told(a) == g['why'] and kept(p) == mine and p.p.poll() is None, f'card: {name}: says why there is none', [first, g, a])
+    with place('da', env={'MK_CARDS': FAKE}) as p:
+        g = get(p)['gpu']; check(g == {'on': False, 'ready': True, 'compared': False, 'name': '試験のGPU', 'memory': 8, 'free': 7, 'least': 0.5, 'most': 8, 'usual': 5.6, 'now': 5.6, 'used': 0}, 'card: the one with memory of its own, off at first', g)
+        got = [wish(p, gpu=x) for x in ('on', '4', 0, 0.2, -1, 9, 7.5, [], {})]; check(all(x[0] == 400 and told(x) for x in got) and kept(p) == mine, 'card: letters and numbers out of range are refused', got); me = p.me; p.me = '2' * 64; got = [wish(p, gpu=True)[0], p.ask('GET', '/api/limits')[0], 'limits' in p.status()]; p.me = me; got += [p.ask('POST', '/api/limits', {'gpu': True}, h)[0] for h in ({'X-Relay': '1'}, {'Origin': 'http://evil.example'})]; check(got == [403, 403, False, 403, 403] and kept(p) == mine, 'card: nobody else sees or changes it', got)
+        n = p.status()['limits']; a = json.loads(wish(p, gpu=4)[1]); s = p.wait(lambda s: 'why' in s['limits']); check(a['step'] == 'waiting' and not s['limits']['gpu']['on'] and 'GPUを使わずに始めました' in s['limits']['why'] and kept(p) == mine and s['limits']['ram'] == n['ram'] and p.talk(text='one')[-1]['type'] == 'done', 'card: if it cannot be opened, the chat starts without and says so', [a, s, kept(p)])
+    with place('stürzt', env={'MK_CARDS': FAKE, 'MK_CARD_BREAKS': 'opens'}) as p:
+        wish(p, gpu=True); s = p.wait(lambda s: 'why' in s['limits']); check(not s['limits']['gpu']['on'] and 'GPU)では始められなかったので' in s['limits']['why'] and kept(p) == mine, 'card: a driver that ends the program: it starts again without', [s, kept(p)])
+        p.end(); open(p.path('settings.txt'), 'w').write(mine + 'gpu=2.0\nram=1\n'); p.start(wait=False); p.p.wait(30); was = kept(p); p.start(); s = p.status(); check('tried-gpu=2.0' in was and not s['limits']['gpu']['on'] and 'GPUを使わずに始めました' in s['limits']['why'] and set(kept(p).split('\n')) == set((mine + 'ram=1\n').split('\n')), 'card: also when that comes later', [was, s, kept(p)]); p.end(); p.start(); check('why' not in p.status()['limits'], 'card: which is told once')
+    out = subprocess.run([os.path.abspath(sys.argv[1]), 'cards'], capture_output=True, encoding='utf-8').stdout; soft = [i for i, c in enumerate(json.loads(out)['cards']) if c['kind'] == 4]
+    if not soft: print('left   card: no driver that acts as one, so nothing was computed on it'); return
+    how = ('--gpu-card', str(soft[0]), '--ctx', '8192'); ask = lambda p, n=24, **x: p.talk(text='one two three', options={'max_tokens': n, 'temperature': 0, **x}); text = lambda a: ''.join(x.get('delta') or '' for x in a if x['type'] in ('text', 'think'))
+    with place('rechnet', *how, text=mine + 'ram=1\n') as p:
+        g = get(p)['gpu']; before = ask(p); id = before[0]['id']; chat = p.ask('GET', '/api/chats/' + id)[1]; a = json.loads(wish(p, gpu=True)[1]); s = p.wait(lambda s: s['limits']['gpu']['on']); l = s['limits']; check(g['ready'] and a['step'] == 'waiting' and l['gpu']['used'] > 0 and l['gpu']['name'] == g['name'] and 'why' not in l and set(kept(p).split('\n')) == set((mine + 'ram=1\ngpu=on\n').split('\n')), 'card: computes after a new start', [g, a, l, kept(p), p.said()])
+        after = ask(p); check(p.ask('GET', '/api/chats/' + id)[1] == chat and after[-1]['type'] == 'done' and len(text(after)) > 0, 'card: the conversations are there, and it answers', after[-1]); print('note   card: the greedy answer is', 'the same' if text(after) == text(before) else 'another one'); load = json.loads(p.ask('GET', '/api/load')[1]); check(load['limits']['gpu']['on'] and load['limits']['gpu']['used'] > 0, 'card: the page of the load has it', load.get('limits'))
+        p.end(); p.start(*how); check(p.status()['limits']['gpu']['on'], 'card: and after the next start'); wish(p, gpu=1); s = p.wait(lambda s: abs(s['limits']['gpu'].get('now', 0) - 1) < 0.01 and s['limits']['gpu']['on']); check('gpu=1.0' in kept(p), 'card: with another share of its memory', kept(p)); wish(p, gpu=None); s = p.wait(lambda s: not s['limits']['gpu']['on']); check(kept(p) == mine + 'ram=1\n' and 'why' not in s['limits'], 'card: and off again', [s['limits'], kept(p)])
+    f = os.path.join(d, 'jetzt')
+    with place('fällt aus', *how, text=mine + 'ram=1\ngpu=on\n', env={'MK_CARD_BREAKS': f}) as p:
+        on = p.status()['limits']['gpu']['on']; open(f, 'w').close(); time.sleep(0.3); a = ask(p); os.remove(f); s = p.wait(lambda s: not s['limits']['gpu']['on']); check(on and a[-1]['type'] == 'error' and 'GPUを使わずに始め直します' in a[-1]['message'] and 'GPUでエラーが起きました' in s['limits']['why'] and kept(p) == mine + 'ram=1\n' and p.p.poll() is None and ask(p)[-1]['type'] == 'done', 'card: an error while it computes: goes on without, and says so', [a, s, kept(p)])
+    for name, before, slow in (('langsam', '99999', True), ('schnell', '0.01', False)):
+        with place(name, *how, text=mine + f'ram=1\ngpu=on\ngpu-before={before}\n', pack='talks') as p:
+            n = 0
+            while n < 8 and 'gpu-before' in kept(p): ask(p, 100, effort='high'); n += 1
+            if slow: s = p.wait(lambda s: not s['limits']['gpu']['on']); check('遅くなりました' in s['limits']['why'] and kept(p) == mine + 'ram=1\n' and n > 1, 'card: slower than without: goes on without, and says so', [n, s, kept(p)])
+            else: s = p.status(); check(s['limits']['gpu']['on'] and 'why' not in s['limits'] and set(kept(p).split('\n')) == set((mine + 'ram=1\ngpu=on\n').split('\n')), 'card: not slower: it stays', [n, s, kept(p)])
+    with place('misst', *how, text=mine + 'ram=1\n', pack='talks') as p:
+        for _ in range(3): ask(p, 100, effort='high')
+        c = get(p)['gpu']['compared']; wish(p, gpu=True); p.wait(lambda s: s['limits']['gpu']['on']); check(c and re.search(r'^gpu-before=[0-9.]+$', kept(p), re.M), 'card: how fast it was without is kept until it has been compared', [c, kept(p)])
+    with place('befohlen', *how, '--gpu', 'on', '--ram', '1') as p: g = p.status()['limits']['gpu']; a = wish(p, gpu=False); check(g['on'] and g['given'] and a[0] == 400 and '--gpu' in told(a) and kept(p).startswith(mine) and 'tried' not in kept(p), 'card: what the command line gives holds', [g, a, kept(p)])
+
 def power(d):  # it fails after every step, once with a new version that is good and then with one that is not
     STEPS = [('loaded', 1), ('half', 1), ('written', 1), ('complete', 1), ('tried', 1), ('ended', 1), ('away', 1), ('placed', 1), ('started', 1), ('answered', 1), ('silent', 0), ('back', 0)]
     def one(cut, good, after):  # after: whether the next start is by the file that people open
@@ -286,6 +322,6 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1]
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)

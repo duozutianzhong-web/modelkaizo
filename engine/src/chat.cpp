@@ -527,6 +527,7 @@ void ChatEngine::work() {
     for (;;) {
         const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || (keep_at_ && !unasked_ && now_s() > keep_at_) || now_s() - cleaned_ > clean_every; };
         while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, std::min(cleaned_ + clean_every, keep_at_ && !unasked_ ? keep_at_ : 1e300) - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
+        if (!m_.card_error().empty() && card_failed && !std::exchange(card_told_, true)) card_failed(m_.card_error());  // while nobody waited for an answer
         if (threads_) { m_.set_threads(std::exchange(threads_, 0), true); continue; }
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
@@ -534,7 +535,8 @@ void ChatEngine::work() {
         keep_at_ = 0; keep_in_ = {}; now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
-        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
+        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", m_.card_error().empty() || !card_failed ? for_guests(e) : card_failed(m_.card_error())}}); }
+        if (last.str("type") == "done" && answered) answered((int)doing_.reply, doing_.speed > 0 ? double(doing_.reply) / doing_.speed : 0);
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         if (last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES)) keep_at_ = now_s() + rest, keep_in_ = room(a.owner, a.id);
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question

@@ -11,12 +11,40 @@ namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o), crew_(pool.most()), fewer_(o.threads <= 0) {
     ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads);
-    vocab = (int)ws->dir.tokens.size(); tok.init(ws->dir); heat_.assign((vocab + kRows - 1) / kRows, 0);
+    auto& d = ws->dir; vocab = (int)d.tokens.size(); tok.init(d); heat_.assign((vocab + kRows - 1) / kRows, 0);
+    PackDir none; none.tokens.swap(d.tokens); none.merges.swap(d.merges); none.token_types.swap(d.token_types); none.token_scores.swap(d.token_scores);  // the tokenizer has its own
+    none = {}; return_free_memory();
+}
+static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
+static constexpr uint64_t kCardRam = 2 * kCardWork + (uint64_t(80) << 20);  // the way there and back, and the driver
+void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
+    if (!card_error_.empty()) return;
+    try {
+        struct In { const QInput* at; bool floats; int nc; size_t to, step; }; std::vector<In> ins; std::vector<size_t> from(jobs.size()), to(jobs.size()); size_t one = 0;  // bytes for each of the n
+        for (auto& j : jobs) {
+            const bool f = Gpu::floats(j.m->fmt); size_t i = 0; while (i < ins.size() && !(ins[i].at == j.in && ins[i].floats == f)) i++;
+            if (i == ins.size()) { ins.push_back({j.in, f, j.m->nc, 0, align_up(Gpu::input_bytes(j.m->fmt, j.m->nc), 64)}); one += ins[i].step; }
+            from[&j - jobs.data()] = i; one += align_up(size_t(j.end - j.first) * kRows * 4, 64);
+        }
+        const int most = std::max<int>(1, int(kCardWork / one)); card->work(std::max(kCardWork, one));
+        for (int a = 0, m; a < n; a += m) {
+            m = std::min(most, n - a); size_t at = 0;
+            for (auto& i : ins) { i.to = at; at += i.step * m; for (int t = 0; t < m; t++) Gpu::put_input(i.floats ? Fmt::BF : Fmt::B8, i.nc, i.at[a + t], card->there() + i.to + i.step * t); }
+            const size_t sent = at; card->begin(); card->up(0, sent); card->then();
+            for (size_t k = 0; k < jobs.size(); k++) { const auto& j = jobs[k]; const auto& i = ins[from[k]]; const size_t step = align_up(size_t(j.end - j.first) * kRows * 4, 64); card->product(j.m->card, i.to, i.step, m, to[k] = at, step, j.first, j.end); at += step * m; }
+            card->then(); card->down(sent, at - sent); card->run();
+            for (size_t k = 0; k < jobs.size(); k++) { const auto& j = jobs[k]; const size_t bytes = size_t(j.end - j.first) * kRows * 4; for (int t = 0; t < m; t++) std::memcpy(j.out + size_t(a + t) * j.stride, card->back() + to[k] + align_up(bytes, 64) * t, bytes); }
+        }
+    } catch (const std::exception& e) { card_error_ = e.what(); }
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
-    const uint64_t other = besides_ = work + state_bytes() + opt.besides; const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache); };
+    if (opt.card != kNoCard && !opt.hollow && !card) {
+        std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
+        try { card->work(kCardWork); card->spare(card_bytes()); ws->fill_card(*card, layers); prepare_card(); } catch (const GpuError& e) { throw std::runtime_error(std::string("グラフィックカードを使えません: ") + e.what()); }
+    }
+    const uint64_t other = besides_ = work + state_bytes() + opt.besides + (card ? kCardRam : 0); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache); };
     try { load(); } catch (const std::exception&) {
         if (need().least <= opt.ram) throw;
         if (const uint64_t more = usual_ram_bytes(need().least); !given && more >= need().least) { opt.ram = more; load(); return; }  // else say what to do about it
@@ -72,7 +100,7 @@ void Model::quantize_all(const float* x, size_t xs, int n, int nc, int id, int p
     if (n == 1 || here) fill_slices(in, 0, n * slices(in)); else pool.steps(nullptr, filling(in));
 }
 void Model::mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os) {
-    const int g = m.groups(), grain = std::max(1, g / (pool.size() * 4));
+    const int g = m.groups(), grain = std::max(1, g / (pool.size() * 4)); if (m.card >= 0) return on_card({{&m, in, out, os, 0, g}}, n);
     pool.spread(g, grain, [&](int a, int e) { K.matmul(m, in, n, out + size_t(a) * kRows, os, a, e); });
 }
 void Model::inputs(const QMat& m, const float* x, size_t xs, int n, bool here) {
@@ -82,7 +110,7 @@ void Model::inputs(const QMat& m, const float* x, size_t xs, int n, bool here) {
 void Model::mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os) { inputs(m, x, xs, n); mm_ready(m, qin_.data(), n, out, os); }
 
 void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh) {
-    const size_t nc = m.nc, qb = qinput_bytes(m.nc), st = qb + align_up(nc * 4, 64); const int g = m.groups() / heads; const bool floats = m.fmt == Fmt::BF || m.fmt == Fmt::FF;
+    const size_t nc = m.nc, qb = qinput_bytes(m.nc), st = qb + align_up(nc * 4, 64); const int g = m.groups() / heads; const bool floats = m.fmt == Fmt::BF || m.fmt == Fmt::FF; std::vector<std::vector<QInput>> kept(m.card >= 0 ? heads : 0);
     uint8_t* b = floats ? nullptr : reinterpret_cast<uint8_t*>(scratch(S_QHEADS, size_t(heads) * n * st / 4));
     pool.dynamic(heads, 1, [&](int a, int e) { for (int h = a; h < e; h++) {
         std::vector<QInput> in(n);
@@ -92,29 +120,37 @@ void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t
             if (m.pad) { auto* f = (float*)(p + qb); std::memcpy(f, from, (nc - m.pad) * 4); std::memset(f + nc - m.pad, 0, size_t(m.pad) * 4); from = f; }
             K.quantize(from, m.nc, q, qp, sc, su); in[t] = {from, q, qp, sc, su};
         }
-        K.matmul(m, in.data(), n, out + h * oh, os, h * g, (h + 1) * g);
+        if (m.card >= 0) kept[h] = std::move(in); else K.matmul(m, in.data(), n, out + h * oh, os, h * g, (h + 1) * g);
     } });
+    if (m.card >= 0) { std::vector<CardJob> jobs; for (int h = 0; h < heads; h++) jobs.push_back({&m, kept[h].data(), out + h * oh, os, h * g, (h + 1) * g}); on_card(jobs, n); }
 }
 
 bool Model::foresee(int il, int n) const {
     if (n <= 16) return ws->missing(il) > 1;
     // The first layer gives the buffers their size, so it goes without. If the experts have to take turns, those read early would be gone again.
-    const int E = ws->experts(); if (n > kChunk || !il || !ws->holds(il)) return false;
+    const int E = ws->experts(); if (!il || !ws->holds(il)) return false;
     int gone = 0; for (int i = 0; i < E; i++) gone += !ws->resident(il, i);
     return gone > E / 16;
 }
-std::function<void()> Model::expect(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n) {
-    // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed.
+float* Model::spread(int id, float* x, size_t w, int n, int m) {
+    if (m == n) return x;
+    float* s = scratch(id, m * w); for (int i = 0; i < m; i++) std::memcpy(s + i * w, x + size_t(i) * n / m * w, w * 4);
+    return s;
+}
+std::function<void()> Model::expect(const MoeRule& R, const MoeLayer& L, int il, const float* x, int m, int n) {
+    // Only experts that are ahead of the first one left out by this factor: nine of ten of them turn out to be needed. If the pass has
+    // more tokens than these, so are those that two of them name.
     constexpr float kClear = 1.3f;
     const int E = R.experts, T = R.top_k, RS = L.router.nr; if (T >= E) return [] {};
-    float* rl = scratch(S_ROUTER, size_t(n) * RS); mm(L.router, x, R.router_dim ? R.router_dim : R.dim, n, rl, RS);
+    float* rl = scratch(S_ROUTER, size_t(m) * RS); mm(L.router, x, R.router_dim ? R.router_dim : R.dim, m, rl, RS);
     return [=, this, &R, &L] {
-        std::vector<float> lead(E, 0.0f); std::vector<int> ids; std::vector<std::pair<float, int>> p(E);
-        for (int t = 0; t < n; t++) {
+        std::vector<float> lead(E, 0.0f); std::vector<int> ids, named(E); std::vector<std::pair<float, int>> p(E);
+        for (int t = 0; t < m; t++) {
             float* l = rl + size_t(t) * RS; if (L.tilt) for (int i = 0; i < E; i++) l[i] += L.tilt[i]; if (!R.sigmoid) K.softmax(l, E); for (int i = 0; i < E; i++) p[i] = {(R.sigmoid ? sigmoid(l[i]) : l[i]) + (L.bias ? L.bias[i] : 0.0f), i};
             std::partial_sort(p.begin(), p.begin() + T + 1, p.end(), std::greater<>()); const float next = std::max(p[T].first, 1e-9f);
-            for (int j = 0; j < T && p[j].first >= kClear * next; j++) { float& a = lead[p[j].second]; if (a == 0) ids.push_back(p[j].second); a = std::max(a, p[j].first / next); }
+            for (int j = 0; j < T; j++) { const int e = p[j].second; lead[e] = std::max(lead[e], p[j].first / next); named[e]++; }
         }
+        for (int e = 0; e < E; e++) if (lead[e] >= kClear || (m < n && named[e] > 1)) ids.push_back(e);
         std::sort(ids.begin(), ids.end(), [&](int a, int b) { return lead[a] != lead[b] ? lead[a] > lead[b] : a < b; }); ws->prefetch(il, ids.data(), (int)ids.size());
     };
 }
@@ -147,7 +183,7 @@ private:
     }
     const Kernels& K; std::vector<One> at_;
 };
-void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x) {
+void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x, const float* scores) {
     const int D = R.dim, E = R.experts, T = R.top_k, F = R.ff, RS = L.router.nr;
     auto act = [&](float* g, float* u, int m, Limits l) {
         if (R.square) { for (int i = 0; i < m; i++) { const float a = std::max(u[i], 0.0f); g[i] = a * a; } return; }
@@ -166,7 +202,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     float* rl = scratch(S_ROUTER, size_t(n) * RS); const int DP = (int)align_up(D, kSuper), FP = (int)align_up(F, kSuper); const Inputs in = places(x, D, n, DP, DP - D, S_QMOE);  // for the router and the experts
     const Inputs own = router_x ? places(L.router, router_x, R.router_dim ? R.router_dim : D, n, S_Q) : Inputs{};
     std::vector<int> pick(size_t(n) * T); std::vector<float> wt(size_t(n) * T);
-    pool.steps(nullptr, filling(in), filling(own), products(router_x ? own : in, Product{&L.router, rl, size_t(RS)}), pool.step(n, n, [&](int a, int e) { for (int t = a; t < e; t++) {
+    const auto choose = pool.step(n, n, [&](int a, int e) { for (int t = a; t < e; t++) {
         float* p = rl + size_t(t) * RS; if (L.tilt) for (int i = 0; i < E; i++) p[i] += L.tilt[i]; if (R.sigmoid) for (int i = 0; i < E; i++) p[i] = sigmoid(p[i]); else K.softmax(p, E);
         int* id = &pick[size_t(t) * T]; float* w = &wt[size_t(t) * T]; int m = 0;
         for (int i = 0; i < E; i++) {
@@ -177,7 +213,10 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         if (L.bias) for (int j = 0; j < T; j++) w[j] = p[id[j]];  // the bias only affects the choice, and may be so large that p cannot be had back from the sum
         float s = 0; for (int j = 0; j < T; j++) s += w[j];
         for (int j = 0; j < T; j++) w[j] = (R.normalize ? w[j] / s : w[j]) * R.scale * (L.factor ? L.factor[id[j]] : 1.0f);
-    } }));
+    } });
+    if (scores) { std::memcpy(rl, scores, size_t(n) * RS * 4); pool.steps(nullptr, filling(in), choose); }
+    else pool.steps(nullptr, filling(in), filling(own), products(router_x ? own : in, Product{&L.router, rl, size_t(RS)}), choose);
+    const bool shared = L.shared && !scores;
     // All buffers first: they may be borrowed from the expert cache, which then has less room, and not around pinned experts.
     const int H = L.su.nr, m0 = std::min(n, kChunk); float *sg = scratch(S_SG, size_t(m0) * H), *su = scratch(S_SU, size_t(m0) * H), *sd = scratch(S_SD, size_t(m0) * D);
     const int wide = n > 128 ? kMost : 16;  // inputs of a job at most
@@ -193,11 +232,11 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     // With few tokens one parallel region does everything: the first thread asks for the experts while the others start with the shared one.
     const bool together = n <= 16 && turns == 1; if (!together) { ask(1); ws->send(); }
     auto add_shared = [&](int a, int b, int e) { for (int t = b; t < e; t++) {
-        const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
-        std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? sigmoid(g) : 1.0f, D);
+        const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate && K.card) g = card_dot(p, L.sgate, D); else if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
+        std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? one_sigmoid(K, g) : 1.0f, D);
     } };
     if (!L.shared) std::memset(y, 0, size_t(n) * D * 4);
-    for (int a = 0; a < n && L.shared && !together; a += kChunk) {
+    for (int a = 0; a < n && shared && !together; a += kChunk) {
         const int m = std::min(kChunk, n - a); if (L.sg.data) mm_ready(L.sg, &in.at[a], m, sg, H); mm_ready(L.su, &in.at[a], m, su, H);
         for (int t = 0; t < m; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H, L.shared_limits);
         mm(L.sd, sg, H, m, sd, D);
@@ -215,7 +254,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
             for (int i = 0; i < cnt; i += part) jobs.push_back({order[e1], i, std::min(part, cnt - i), outs + i});
             outs += cnt;
         }
-        float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && L.shared)}, asleep{0}, added{0}; std::atomic<bool> open{false}, taken{!together || !L.shared};  // asleep: threads waiting for the SSD
+        float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && shared)}, asleep{0}, added{0}; std::atomic<bool> open{false}, taken{!together || !shared};  // asleep: threads waiting for the SSD
         auto start = [&] {  // the others begin before the reads are sent, which takes a while
             try { give(turn); ask(turn + 2); std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; }); }  // compute while the rest loads
             catch (...) { error = std::current_exception(); bad = true; }
@@ -226,8 +265,11 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
             auto busy = [&] { return next.load(std::memory_order_relaxed) < (int)jobs.size(); };
             if (together && th == 0) start();
             if (!taken.load(std::memory_order_relaxed) && !taken.exchange(true)) {  // the shared expert
-                products.run(th, &L.sg, &L.su, in.at.data(), n, sg, su, H, busy); for (int t = 0; t < n; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H, L.shared_limits);
-                inputs(L.sd, sg, H, n, true); products.run(th, &L.sd, nullptr, qin_.data(), n, sd, nullptr, D, busy); add_shared(0, 0, n); left.fetch_sub(1, std::memory_order_release);
+                if (L.su.card >= 0) { std::vector<CardJob> jobs; for (auto [m, to] : {std::pair(&L.sg, sg), std::pair(&L.su, su)}) if (m->nr) jobs.push_back({m, in.at.data(), to, size_t(H), 0, m->groups()}); on_card(jobs, n); }
+                else products.run(th, &L.sg, &L.su, in.at.data(), n, sg, su, H, busy);
+                for (int t = 0; t < n; t++) act(sg + size_t(t) * H, su + size_t(t) * H, H, L.shared_limits);
+                inputs(L.sd, sg, H, n, true); if (L.sd.card >= 0) on_card({{&L.sd, qin_.data(), sd, size_t(D), 0, L.sd.groups()}}, n); else products.run(th, &L.sd, nullptr, qin_.data(), n, sd, nullptr, D, busy);
+                add_shared(0, 0, n); left.fetch_sub(1, std::memory_order_release);
             }
             wait_until([&] { return open.load(std::memory_order_acquire) || (products.help(th), false); });
             float *g = tb + per * th, *u = g + wide * FP, *r = u + wide * FP; uint8_t* qb = (uint8_t*)(r + wide * D);
@@ -262,7 +304,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
 }
 
 static const char* const kNoNumber = "the model computed something that is not a number; its file may be damaged";
-void Model::check(const float* l) const { uint32_t top = 0, x; for (int i = 0; i < vocab; i++) { std::memcpy(&x, l + i, 4); top = std::max(top, x & 0x7f800000u); } if (top == 0x7f800000u) throw Spoiled(kNoNumber); }
+void Model::check(const float* l) const { card_sound(); uint32_t top = 0, x; for (int i = 0; i < vocab; i++) { std::memcpy(&x, l + i, 4); top = std::max(top, x & 0x7f800000u); } if (top == 0x7f800000u) throw Spoiled(kNoNumber); }
 static bool better(const std::pair<float, int>& a, const std::pair<float, int>& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; }
 void Model::best(const float* l, int n, int most, std::vector<std::pair<float, int>>& top) const {
     constexpr int tile = 4096; int idx[tile + 16]; top.clear();
@@ -288,11 +330,13 @@ void Model::quick_head(const float* x, int most, Guess& g) {
     }
     int n = 0; std::vector<int> at; for (auto& r : hot_) { at.push_back(n); n += (r.second - r.first) * kRows; }
     float* lg = scratch(S_GUESS, size_t(n)); quantize_all(x, D - head_.pad, 1, D, S_Q, head_.pad); const QInput in = qin_[0];
-    pool.dynamic((int)hot_.size(), 4, [&](int a, int e) { for (int i = a; i < e; i++) K.matmul(rough, &in, 1, lg + at[i], n, hot_[i].first, hot_[i].second); });
+    if (head_.card >= 0) {  // in full at once
+        std::vector<CardJob> jobs; for (size_t i = 0; i < hot_.size(); i++) jobs.push_back({&head_, &in, lg + at[i], size_t(n), hot_[i].first, hot_[i].second}); on_card(jobs, 1);
+    } else pool.dynamic((int)hot_.size(), 4, [&](int a, int e) { for (int i = a; i < e; i++) K.matmul(rough, &in, 1, lg + at[i], n, hot_[i].first, hot_[i].second); });
     if (hot_.back().second == G) for (int i = vocab - (G - 1) * kRows; i < kRows; i++) lg[n - kRows + i] = -1e30f;  // padding
     auto& top = g.top; best(lg, n, most, top); K.softmax(lg, n); double sum = 1, first = 0;
     for (auto& [l, i] : top) {  // swaps each candidate's rough share of the total for the exact one
-        const int r = int(std::upper_bound(at.begin(), at.end(), i) - at.begin()) - 1, id = hot_[r].first * kRows + i - at[r]; alignas(64) float e[kRows];
+        const int r = int(std::upper_bound(at.begin(), at.end(), i) - at.begin()) - 1, id = hot_[r].first * kRows + i - at[r]; alignas(64) float e[kRows]; if (head_.card >= 0) { l = lg[i]; i = id; continue; }
         K.matmul(head_, &in, 1, e, kRows, id / kRows, id / kRows + 1); const double w = lg[i] * std::exp(double(e[id % kRows]) - l); sum += w - lg[i]; l = (float)w; i = id;
     }
     // The shares are turned back into logits, up to a constant.

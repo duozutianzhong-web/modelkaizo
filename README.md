@@ -91,12 +91,13 @@ modelkaizo serve model.mkp --ram 5
 | `--dir chats` | 会話の保存先 |
 | `--data フォルダ` | 設定、モデル、会話をまとめて置くフォルダ |
 | `--port 8080` | ポート番号 |
+| `--gpu on` | 試験中。グラフィックカード(専用のメモリを持つもの)で、モデルの一部を計算します。`on`は空いているGPUのメモリの8割まで、`--gpu 4`のように書くと4GBまで使います。省略すると使いません。`modelkaizo gpu`で、使えるものの一覧と速さが出ます |
 | `--search off` | ネット検索を使えなくする。アドレスを書くと、別のサービス |
 | `--search-key-file key.txt` | 検索サービスの鍵のファイル |
 | `--update off` | 更新を調べない |
 | `--shared` | 中継を通して何人かで使う。鍵はブラウザごとになります |
 
-`modelkaizo start`で開いたときは、RAMとCPUの上限を画面の「設定」でも変えられます。`--ram`や`--threads`を付けて起動したときは、そちらが優先されます。
+`modelkaizo start`で開いたときは、RAM、CPU、GPUの使い方を画面の「設定」でも変えられます。`--ram`、`--threads`、`--gpu`を付けて起動したときは、そちらが優先されます。
 
 `modelkaizo bench model.mkp --ram 5`で、そのPCでの速さを2〜3分で測れます。モデルがなくても、`modelkaizo bench`だけで見込みが出ます。結果はどこにも送りません。
 
