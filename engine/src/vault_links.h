@@ -16,6 +16,10 @@ using Read_note = std::function<std::string(const std::string& path)>;  // throw
 // each once. path: its own. notes: all there are.
 std::string with_embeds(const std::string& text, const std::string& path, const std::vector<std::string>& notes, const Read_note& read);
 
+// The files that are no notes and that a text shows or links to, those shown first. page: of [[x.pdf#page=3]], 0: none is named.
+struct Linked_file { std::string path; int page = 0; };
+std::vector<Linked_file> files_in(const std::string& text, const std::string& path, const std::vector<std::string>& files);
+
 struct Linked { std::set<std::string> notes; size_t unread = 0; };  // unread: how many could not be looked at, or not in time
 // The notes that link to `note`, or if that is empty those without a link to another note or from one. files: all of the vault, as a link may mean a picture.
 Linked linked(const std::string& note, const std::vector<std::string>& notes, const std::vector<std::string>& files, const Read_note& read, double seconds = 20);
