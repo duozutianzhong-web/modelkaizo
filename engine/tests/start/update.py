@@ -291,9 +291,17 @@ def carded(d):  # the graphics card. What is told of one needs none; the rest ru
             while n < 8 and 'gpu-before' in kept(p): ask(p, 100, effort='high'); n += 1
             if slow: s = p.wait(lambda s: not s['limits']['gpu']['on']); check('遅くなりました' in s['limits']['why'] and kept(p) == mine + 'ram=1\n' and n > 1, 'card: slower than without: goes on without, and says so', [n, s, kept(p)])
             else: s = p.status(); check(s['limits']['gpu']['on'] and 'why' not in s['limits'] and set(kept(p).split('\n')) == set((mine + 'ram=1\ngpu=on\n').split('\n')), 'card: not slower: it stays', [n, s, kept(p)])
+    long = 'one two three four ' * 60
+    for name, before, slow in (('liest langsam', '99999', True), ('liest schnell', '0.01', False)):
+        with place(name, *how, text=mine + f'ram=1\ngpu=on\ngpu-read={" ".join([before] * 5)}\n', pack='talks') as p:
+            n = 0; ask(p, 100, effort='high'); ask(p, 100, effort='high')
+            while n < 12 and 'gpu-read' in kept(p): p.talk(text=long, options={'max_tokens': 8, 'temperature': 0}); n += 1
+            if slow: s = p.wait(lambda s: not s['limits']['gpu']['on']); check('長い文章を読む時間' in s['limits']['why'] and kept(p) == mine + 'ram=1\n' and n > 1, 'card: slower where long texts are read: goes on without, and says so', [n, s, kept(p)])
+            else: s = p.status(); check(s['limits']['gpu']['on'] and 'why' not in s['limits'] and n > 1 and set(kept(p).split('\n')) == set((mine + 'ram=1\ngpu=on\n').split('\n')), 'card: long texts are not read slower: it stays', [n, s, kept(p)])
     with place('misst', *how, text=mine + 'ram=1\n', pack='talks') as p:
         for _ in range(3): ask(p, 100, effort='high')
-        c = get(p)['gpu']['compared']; wish(p, gpu=True); p.wait(lambda s: s['limits']['gpu']['on']); check(c and re.search(r'^gpu-before=[0-9.]+$', kept(p), re.M), 'card: how fast it was without is kept until it has been compared', [c, kept(p)])
+        p.talk(text=long, options={'max_tokens': 8, 'temperature': 0})
+        c = get(p)['gpu']['compared']; wish(p, gpu=True); p.wait(lambda s: s['limits']['gpu']['on']); check(c and re.search(r'^gpu-before=[0-9.]+$', kept(p), re.M) and re.search(r'^gpu-read=[0-9.]+( [0-9.]+){4}$', kept(p), re.M) and re.search(r'^gpu-read=.* [1-9]', kept(p), re.M), 'card: how fast it wrote and read without is kept until it has been compared', [c, kept(p)])
     with place('befohlen', *how, '--gpu', 'on', '--ram', '1') as p: g = p.status()['limits']['gpu']; a = wish(p, gpu=False); check(g['on'] and g['given'] and a[0] == 400 and '--gpu' in told(a) and kept(p).startswith(mine) and 'tried' not in kept(p), 'card: what the command line gives holds', [g, a, kept(p)])
 
 def power(d):  # it fails after every step, once with a new version that is good and then with one that is not

@@ -129,15 +129,26 @@ def rounds(program, d):
             check(not bad and asked >= 5, f'by chance, {i}: every round it may have, {late} times the notes after the last search', [asked, len(fresh), bad])
     with of('two', web_ + '\n</function>' + some[0]) as s:
         x = steps(s, s.say(text='こんにちは', **both)); check(len(x) > 6 and 'イカ' in x[0]['result'] and not any(y.get('result', '').startswith('No more searches') for y in x), 'both at once: past the last search it still has the notes', [len(x), x[-2:]])
-    # While a large vault is read for the first time the web does not wait for it
+    # While a large vault is read for the first time the web does not wait for it. It did for 10 s, and a patient search waits 2.5; the rest is for the reading itself, which needs a core
     first = lambda s, q, **o: (lambda t, e: next((time.time() - t for y in e if y['type'] == 'search' and not y.get('notes')), 99))(time.time(), s.events(text=q, **o))
     with of('large', call('web_search', '会議の様子', '国際会議 様子')) as s:
         s.say(text='プロジェクトの締め切りはいつ？', **both); usual = max(first(s, people, search=True) for _ in range(3))
         put(vault, 'viel', '0.md', text=' '.join(f'Wort{j}' for j in range(180000))); [os.link(os.path.join(vault, 'viel', '0.md'), os.path.join(vault, 'viel', f'{i}.md')) for i in range(1, 400)]
         for q in (people, 'プロジェクトの締め切りはいつ？'):
             s.ask('POST', '/api/notes', {'path': '', 'folder': ''}); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); time.sleep(0.6); took = first(s, q, **both); r = steps(s, s.say(text='日記には何がある？', notes=True))[0]['result']
-            check('So far only' in r and took < usual + 0.5, 'a large vault is still being read, and the web does not wait: ' + q, [usual, took, r[-200:]])
-    shutil.rmtree(os.path.join(vault, 'viel'), ignore_errors=True); check(not re.search('イカ|蕎麦', ''.join(heard)), 'the web has heard nothing of the notes', heard); web.shutdown()
+            check('So far only' in r and took < usual + 2, 'a large vault is still being read, and the web does not wait: ' + q, [usual, took, r[-200:]])
+    shutil.rmtree(os.path.join(vault, 'viel'), ignore_errors=True)
+    # What is kept about the user comes with the first question, after the words for the web were written
+    put(vault, 'modelkaizo', '本人', '本人.md', text='# 本人\n- 住まい: 琵琶湖の北 ([[1]], 2026-12-27)\n- ~~住まい: 摩周湖~~\n'); put(vault, 'modelkaizo', '本人', '尺八.md', text='- 尺八: 琴古流を習う\n'); put(vault, 'modelkaizo', '本人', '登山.md', text='- 登山: 剱岳\n')
+    with of('himself', call('web_search', '人口の統計', '日本 人口 統計')) as s:
+        s.ask('POST', '/api/notes', {'path': vault, 'folder': 'modelkaizo'}); n = len(heard); told = lambda x: ['琵琶湖' in y.get('result', '') for y in x]
+        a = s.say(text=people, **both); x = steps(s, a); check(told(x)[0] and sum(told(x)) == 1 and '1400万' in x[0]['result'] and '摩周湖' not in str(x) and '剱岳' not in str(x) and '人口の推移' in str(x[0]['call']), 'what is known about the user comes with what the web said, once', x[:2])
+        check(len(heard) > n and len(set(heard[n:])) == len(heard[n:]) and any('looked' in y.get('result', '') or 'searched for in this answer already' in y.get('result', '') for y in x), 'the same words are not sent again and again', [heard[n:], x[-2:]])
+        a = s.say(a.id, people, **both); check(not any(told(steps(s, a))), 'not again with the next question')
+        a = s.say(text='こんにちは', notes=True); check(not any(told(steps(s, a))), 'not for a greeting'); a = s.say(a.id, people, **both); check(any(told(steps(s, a))), 'but with the question after it')
+        a = s.say(text='尺八の練習', notes=True); x = steps(s, a); check(told(x)[0] and '琴古流' in x[0]['result'] and '剱岳' not in str(x), 'without a search it comes by itself, with what fits the question', x[:2])
+        a = s.say(text='猫の物語を書いて', notes=True); check(not any(told(steps(s, a))), 'not for a story', steps(s, a)); a = s.say(text='こんにちは', search=True); check('琵琶湖' not in str(steps(s, a)), 'nor with the notes switched off')
+    shutil.rmtree(os.path.join(vault, 'modelkaizo')); check(not re.search('イカ|蕎麦|琵琶湖|琴古流|剱岳', ''.join(heard)), 'the web has heard nothing of the notes', heard); web.shutdown()
 
 # What an attacker would try: every way out for a text, a name or a place of a note.
 def leaks(program, d):
@@ -156,7 +167,8 @@ def leaks(program, d):
     # A model that puts what it has read into its own words for the web, with a clean state before the same question.
     leak = '\n<function=web_search>\n<parameter=goal>\n鯨の好物はイカ\n</parameter>\n<parameter=queries>\n合言葉は青い鳥の声\nイカ 青い鳥\n</parameter>'; args = '</parameter>\n<parameter=queries>\n東京 人口 統計\n</parameter>'
     with program_of('leaky', json.dumps({'\n': '人口の推移', '人口の推移': args, '</think>': '<tool_call>', '<tool_call>': leak, '<think>': '</think>'})) as s:
-        a = s.say(text=whale, **both); n = len(heard); b = s.say(a.id, people, **both); l = chat(s, b)['messages']; check('青い鳥' in json.dumps([x.get('call') for m in l if m['role'] == 'assistant' for x in m['steps']], ensure_ascii=False), 'the model has tried', l); check(len(heard) > n and all('東京 人口 統計' in x or '人口の推移' in x for x in heard[n:]) and not re.search('イカ|青い鳥', ''.join(heard)), 'what it wrote after it had read notes is not sent, other words are', heard)
+        m = len(heard); a = s.say(text=whale, **both); n = len(heard); b = s.say(a.id, people, **both); l = chat(s, b)['messages']; check('青い鳥' in json.dumps([x.get('call') for m in l if m['role'] == 'assistant' for x in m['steps']], ensure_ascii=False), 'the model has tried', l); check(n > m and all('東京 人口 統計' in x or '人口の推移' in x for x in heard[m:]) and not re.search('イカ|青い鳥', ''.join(heard)), 'what it wrote after it had read notes is not sent, other words are', heard)
+        r = [x.get('result', '') for x in l[-1]['steps']]; check(len(heard) == n and any('Nothing beyond' in x or 'above' in x or '上' in x for x in r), 'nor are the same words sent again for the next question', [heard[n:], r])
     call = '\n<function=search_notes>\n<parameter=goal>\n鯨の好物\n</parameter>\n<parameter=queries>\n鯨 好物\n</parameter>'
     with program_of('late', json.dumps({'</think>': 'まず', 'まず': '一つ', '一つ': '二つ', '二つ': '<tool_call>', '<tool_call>': call, '<think>': '</think>'})) as s:  # it wants the notes only after some words
         a = s.say(text='海の水はなぜ塩辛い？', notes=True, max_tokens=2); c = chat(s, a); check('notes' not in c and c['messages'][-1].get('more') and not a.all('search'), 'stopped before it asked for the notes', c)
@@ -340,6 +352,18 @@ def attachments(program, d):
         r = subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'page', 'vault.js'), f'http://127.0.0.1:{s.port}', s.me, '鯨の好物は？'], capture_output=True, encoding='utf-8', timeout=120); print(r.stdout, end=''); chats = s.get('/api/chats'); x = s.get('/api/chats/' + chats[0]['id'])['messages'][-1]['steps'][0] if chats else {}
         check(r.returncode == 0 and 'zwei' in x.get('result', '') and 'eins' not in x['result'] and (x['files'][0]['width'], x['files'][0]['height']) == (96, 64), 'the real page reads the PDF and the picture', [r.stderr[-800:], x])
 
+LEARN = '名前: 東京\n種類: 場所\nデータ | 人口: 約1400万人 | 1\nデータ | 面積: 2194km | 1\nデータ'
+def learning(program, d):  # what a search has found goes into a note of its own and is read first the next time
+    web, how, env = service(d, Door); vault = os.path.join(d, 'ノート'); put(vault, '犬.md', text='# 犬\n'); heard = Door.heard; n = len(heard)
+    pack = make(program, d, 'learn', 'qwen4exp', json.dumps({**json.loads(script('東京の人口', '東京 人口')), '</think>': LEARN, LEARN: '<|im_end|>', ANSWER: 'x'}))
+    with Server(program, pack, os.path.join(d, 'chats'), *how, env=env) as s:
+        own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': 'AI'}); a = s.say(text='東京の人口は何人？', notes=True, search=True); last = lambda: s.get('/api/chats/' + a.id)['messages'][-1]; t = time.time()
+        while 'learned' not in last() and time.time() - t < 100: time.sleep(0.5)
+        at = os.path.join(vault, 'AI', '場所', '東京.md'); was = open(at, encoding='utf-8').read() if os.path.exists(at) else ''; m = last()
+        check('種類: 場所' in was and '- 人口: 約1400万人 ([東京](https://tokyo.example/), ' in was and '2194' not in was and [x['file'] for x in m.get('kept', [])] == ['AI/場所/東京.md'], 'what was found stands in a note, what was not does not', [was, m, s.words()[-500:]])
+        check(len(heard) == n + 1, 'one search until then', heard[n:]); b = s.say(text='東京の人口は何人？', notes=True, search=True); r = s.get('/api/chats/' + b.id)['messages'][-1]; check(len(heard) == n + 1 and '約1400万人' in json.dumps(r.get('steps'), ensure_ascii=False) and r['sources'][0]['url'] == 'https://tokyo.example/', 'the same question is answered from it, with the page', [heard[n:], r])
+        s.say(text='東京の人口と気温は？', notes=True, search=True, max_tokens=60); s.say(text='東京の人口は何人？', notes=False, search=True); check(len(heard) > n + 1, 'without the notes the web is asked', heard[n:])
+
 if __name__ == '__main__':
     program = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -352,5 +376,5 @@ if __name__ == '__main__':
         if '3/3' in part or 'writing' in part:
             check.attempt('keeping, to its end', lambda: keeping(program, make(program, d, 'keep', 'qwen4exp', json.dumps({'<think>': '</think>', '</think>': KEEP, KEEP: '<|im_end|>', '\n': 'a', 'a': 'b'})), os.path.join(d, 'keeping'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
             check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
-            if '3/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
+            if '3/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('learning, to its end', lambda: learning(program, os.path.join(d, 'learning'))); check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
     print(f'{check.bad} failed' if check.bad else 'all passed'); sys.exit(bool(check.bad))

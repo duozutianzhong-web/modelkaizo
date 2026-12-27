@@ -107,6 +107,8 @@ Linked linked(const std::string& note, const std::vector<std::string>& notes, co
     return r;
 }
 
+std::vector<std::string> link_targets(const std::string& s) { std::vector<std::string> r; if (s.find("[[") != s.npos || s.find("](") != s.npos) for (auto& x : links_of(s, note_lines(s))) if (!x.to.empty()) r.push_back(x.to); return r; }
+
 // --- Queries
 struct Note_query::Part {
     enum Kind { ALL, ONE, NOT, LINE, WORD, PATH, NAME, TAG } kind = ALL; std::string word; std::vector<Part> parts;

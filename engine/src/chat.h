@@ -87,6 +87,7 @@ public:
     Json taken(const Secret& who, bool all, bool here) const;
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
     std::function<void(int tokens, double seconds)> answered;                // after each answer, on the thread that answers, as is
+    std::function<void(int tokens, double seconds)> has_read;                // and after each text read for one
     std::function<std::string(const std::string& why)> card_failed;          // the graphics card does not compute any more; returns what to say. Both are set before work()
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
     const Activity& activity() const { return doing_; }
@@ -135,7 +136,7 @@ private:
     bool wanted() const;                               // whether there is something to read early
     void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
     void keep_notes(std::unique_lock<std::mutex>& l);  // what is worth it of the conversation in memory; stops at once when somebody asks
-    std::string proposed(const Room& r, const std::string& request);  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
+    std::string proposed(const Room& r, const std::string& request, bool anew = false); bool learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
     bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
     ChatWriter first(const std::string& text, int effort, const std::string& told, const std::vector<Function>& known) const;  // a conversation up to the end of its first question
     bool load_seen(const Room& r, const std::string& id, uint64_t key, Sight& v) const;
@@ -177,9 +178,10 @@ private:
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
     // web, own: whether it may search the web and read notes; with the former, `read` is what it has read of notes before. guard: as {notes} above.
     struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; bool aside = false; };  // shut: why not the web; aside: the notes are asked before it
-    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
+    std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, int refused, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // refused: how often it had to write other words for this question
     bool note_matters(const std::string& question);  // one says something the answer has to know, though the question does not ask for it
-    void words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches);  // msgs: with the question; searches: of this answer
+    bool words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches, const std::string& turned_down);  // msgs: with the question; searches: of this answer. true: all it would look for was looked for already
+    std::string about_him(const std::string& question);  // from the notes, as the model reads it, or nothing
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
