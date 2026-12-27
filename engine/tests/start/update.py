@@ -55,10 +55,13 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), *([] if s.free else ['--ram', '1']), *([] if '--ctx' in more else ['--ctx', '1024']), '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL if s.answers is None else subprocess.PIPE, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile')), **s.env})
         if s.answers is not None: s.p.stdin.write(s.answers.encode()); s.p.stdin.close(); s.answers = None
     def ask(s, method, path, body=None, head={}):
-        c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=60); t = time.time(); at = 'no connection'
-        try: c.connect(); at = 'no answer'; c.request(method, path, None if body is None else json.dumps(body), {'X-Secret': s.me, 'Content-Type': 'application/json', **head}); r = c.getresponse(); at = 'no end'; return r.status, r.read()
+        c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=60); t = time.time(); at = 'no connection'; took = None
+        try:
+            c.connect(); at = 'no answer'; c.request(method, path, None if body is None else json.dumps(body), {'X-Secret': s.me, 'Content-Type': 'application/json', **head}); r = c.getresponse(); at = 'no end'; first = b''
+            if path == '/api/send': first = r.read(1); took = time.time() - t  # an answer is written as fast as the PC can: only its beginning must not wait
+            return r.status, first + r.read()
         except TimeoutError: raise RuntimeError(f'{method} {path}: {at} within a minute. {s.said()} {s.files()}')
-        finally: c.close(); s.slowest = max(s.slowest, (round(time.time() - t, 1), f'{method} {re.sub("[0-9]+-[0-9]+", "ID", path)}, {at}'))
+        finally: c.close(); s.slowest = max(s.slowest, (round(took or time.time() - t, 1), f'{method} {re.sub("[0-9]+-[0-9]+", "ID", path)}, {at}'))
     def status(s): return json.loads(s.ask('GET', '/api/status')[1])
     def wait(s, ok, seconds=60):  # until its state is like that
         r = None
