@@ -299,8 +299,8 @@ function sizes(s,no=""){const m=info.other=s.other||null,was=sizes.was,step=m?.s
  if(m.self){const x=`${to}のモデル(${gigas(all)})を${step=="loading"?"ダウンロードしています":"確かめています"}。${$("sizefar").textContent}${m.why?"。"+m.why:"。"}答えは正確になりますが、遅くなります。届いたら一度始め直し${m.stays?"ます。":`、${is}(${gigas(m.sizes[m.now])})は${to}の最初の返事のあとに消します。`}`;if(line.textContent!=x)line.textContent=x;stop.disabled=false;stop.onclick=()=>{stop.disabled=true;swap({load:false}).then(()=>{$("text").focus();if(!info.other?.self||info.other.step=="offered")note("やめました。「設定」からいつでも始められます。")})};about.onclick=()=>{panel(true);$("sizes").scrollIntoView()}}
  $("sizesay").textContent=say;$("sizesay").hidden=!say;return step=="waiting"||runs&&!$("panel").hidden}
 // The models of this PC: what is there, deleting it, loading it again. `can` of each says what is possible; here are only the words. owned: the latest list; restart: until when the program is likely to start anew, so that it is asked often
-let owned=null,asking=0,restart=0;const CALLED={small:"軽量版",large:"8ビット版",eyes:"画像を見るためのファイル"},called=m=>CALLED[m.id]||m.name,
- modelled=()=>{if(!info.limits&&!info.none)return Promise.resolve();const me=++asking;return get("/api/models").then(l=>{if(me==asking)models(l)},e=>{if(me==asking&&owned==null&&e.status!=403)models(null,"読み込めませんでした。")})},
+let owned=null,asking=0,restart=0,listing=false;const CALLED={small:"軽量版",large:"8ビット版",eyes:"画像を見るためのファイル"},called=m=>CALLED[m.id]||m.name,
+ modelled=()=>{if(!info.limits&&!info.none)return Promise.resolve();const me=++asking;listing=true;return get("/api/models").finally(()=>listing=false).then(l=>{if(me==asking)models(l)},e=>{if(me==asking&&owned==null&&e.status!=403)models(null,"読み込めませんでした。")})},
  wishes=async(wish,b)=>{b.disabled=true;const me=++asking,r=await post("/api/models",wish).catch(()=>null);if(r?.ok&&(wish.use||!wish.part&&owned?.list.find(m=>m.id==wish.delete)?.used))restart=Date.now()+6e4;if(me!=asking)return;models(r?.ok?await r.json():owned,r?.ok?"":r?await problem(r):"つながりません。少し待ってからもう一度お試しください。");watch()},
  after=m=>{const next=owned.list.find(x=>x!=m&&x.whole&&(x.id=="small"||x.id=="large")),back=m.id=="own"?"":`また使うには、${gigas(m.size)}のダウンロードが必要です。`;
   return m.id=="eyes"?"画像を見られなくなります。"+(m.used?"modelkaizoは一度始め直します。":"")+back:m.used?(next?`modelkaizoが一度始め直し、${called(next)}に替わります。`:"modelkaizoが一度始め直し、モデルのない状態になります。ダウンロードするまで、質問はできません。")+"書いている途中の返事は、そこで終わります。会話、ノート、設定は残ります。"+back:"会話、ノート、設定は残ります。"+back},
@@ -310,7 +310,7 @@ let owned=null,asking=0,restart=0;const CALLED={small:"軽量版",large:"8ビッ
   delete:["消す",m=>`${called(m)}(${gigas(m.there)})を消しますか？\n${after(m)}`,m=>({delete:m.id})],
   forget:["使うのをやめる",m=>`${called(m)}を使うのをやめますか？\nファイルは消しません。次の場所にそのまま残ります。\n${m.where}\n${after(m)}`,m=>({delete:m.id})]},
  far=j=>j.step=="waiting"?"返事を書き終えたら、始め直します。":j.step=="later"?"次に開いたときから使います。黒い窓を閉じて、modelkaizoを開き直してください。":(j.step=="checking"?"確かめています ":"ダウンロードしています ")+Math.floor(100*(j.done||0))+"%"+(j.step=="loading"&&j.left?`、残り${remains(j.left)}`:"")+(j.why?"。"+j.why:"");
-function models(l,no=""){if(l)owned=l;l=owned;$("models").hidden=!l&&!no;const j=l?.job,busy=/^(loading|checking)$/.test(j?.step),wait=!!j,
+function models(l,no=""){const runs=l=>l?.list.filter(m=>m.used).map(m=>m.id).join();if(l&&owned&&runs(l)!=runs(owned))restart=0;if(l)owned=l;l=owned;$("models").hidden=!l&&!no;const j=l?.job,busy=/^(loading|checking)$/.test(j?.step),wait=!!j,
  line=(m,only)=>{const li=el("li"),row=el("div","row"),its=j?.id==m.id;li.append(el("b","",`${called(m)}(${gigas(m.used||m.whole?m.there:m.size)})`));if(m.used)li.append(el("small","on","使用中"));
   const says=[its?far(j):!m.there&&!m.part&&!only?"このPCにありません":"",m.part&&!its?`途中まで届いています(${gigas(m.part)})`:"",!wait&&m.missing?`${m.there?"もう一度ダウンロードするには、":""}空きがあと${gigas(m.missing)}足りません`:"",only||m.ours?"":"場所: "+m.where].filter(Boolean);for(const x of says)li.append(el("small","",x));
   if(its&&busy)row.append(button("やめる",e=>wishes({stop:true},e.target)));
@@ -323,7 +323,8 @@ function models(l,no=""){if(l)owned=l;l=owned;$("models").hidden=!l&&!no;const j
 // Without a model all that was said can be read, and what is offered stands where one would write
 function without(s){const none=!!s.none,was=document.body.classList.contains("none");document.body.classList.toggle("none",none);$("nomodel").hidden=!none;if(was&&!none){note("モデルの準備ができました。");models(null)}
  const now=JSON.stringify([none,!!s.limits,s.job||null,s.other?.now]);if(none)$("nomodel").children[1].textContent=s.limits?"会話は読めます。続きを書くには、どちらかをダウンロードしてください。":"会話は読めます。このPCの持ち主がモデルをダウンロードするまで、質問はできません。";
- if(now!=without.was&&s.limits&&(none||!$("panel").hidden))modelled();without.was=now;const step=s.job?.step;return Date.now()<restart||step=="waiting"||!!step&&step!="later"&&(none||!$("panel").hidden)}
+ if((now!=without.was||Date.now()<restart&&!listing)&&s.limits&&(none||!$("panel").hidden))modelled();  // a new start can be over between two looks
+ without.was=now;const step=s.job?.step;return Date.now()<restart||step=="waiting"||!!step&&step!="later"&&(none||!$("panel").hidden)}
 // How fast the disk is: read once, half a second, while nobody waits for an answer
 const paced=()=>{const m=info.other;if(m&&!m.now&&!m.pace)post("/api/model",{measure:true}).then(async r=>{if(r.ok)sizes({other:await r.json()})},()=>{})};
 $("sizego").onclick=()=>swap({load:true});$("sizestop").onclick=()=>swap({load:false});$("sizedrop").onclick=()=>swap({drop:true});
