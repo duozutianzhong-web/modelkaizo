@@ -336,6 +336,16 @@ static std::vector<std::pair<size_t, size_t>> speech_in(const std::string& s) { 
     return l;
 }
 std::vector<std::string> spoken(const std::string& story) { std::vector<std::string> l; for (auto [a, b] : speech_in(story)) l.push_back(story.substr(a, b - a)); return l; }
+std::string to_respeak(const std::string& story) {
+    std::string r; size_t from = 0; int n = 0;
+    for (auto [a, b] : speech_in(story)) {
+        std::string t = story.substr(from, a - from), before; std::istringstream in(t); for (std::string x; std::getline(in, x);) if (x.find_first_not_of(" \t\r") != x.npos) before = x;
+        if (before.size() > 150) { size_t i = before.size() - 150; while (i < before.size() && ((unsigned char)before[i] & 0xC0) == 0x80) i++; before = "…" + before.substr(i); }
+        std::string line = story.substr(a, b - a); std::replace(line.begin(), line.end(), '\n', ' ');
+        r += std::to_string(++n) + ". " + (before.empty() ? "" : "(" + before + ") ") + line + "\n"; from = b;
+    }
+    return r;
+}
 std::string respoken(const std::string& story, const std::string& lines) {
     const auto at = speech_in(story); std::vector<std::string> now(at.size()); bool any = false; std::istringstream in(lines);
     for (std::string x; std::getline(in, x);) {
