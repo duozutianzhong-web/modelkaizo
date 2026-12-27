@@ -336,6 +336,10 @@ std::filesystem::path long_path(const std::string& path) {
     return w.starts_with(LR"(\\?\)") || w.starts_with(LR"(\\.\)") ? p : std::filesystem::path(w.starts_with(LR"(\\)") ? LR"(\\?\UNC)" + w.substr(1) : LR"(\\?\)" + w);
 }
 bool in_cloud(const std::filesystem::path& p) { const DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE)); }
+bool file_times(const std::filesystem::path& p, int64_t& made, int64_t& changed) {
+    WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return false;
+    const auto s = [](const FILETIME& t) { return int64_t((uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 10000000) - 11644473600; }; made = s(d.ftCreationTime); changed = s(d.ftLastWriteTime); return true;
+}
 uint64_t disk_bytes(const std::string& file) { DWORD high = 0; const DWORD low = GetCompressedFileSizeW(widen(file).c_str(), &high); return low == INVALID_FILE_SIZE && GetLastError() != NO_ERROR ? 0 : uint64_t(high) << 32 | low; }
 Claim::Claim(const std::string& folder) {  // a name that the system keeps, and no file
     std::error_code ec; auto p = std::filesystem::canonical(fs_path(folder), ec); if (ec) p = std::filesystem::absolute(fs_path(folder), ec);
@@ -349,6 +353,12 @@ std::vector<std::string> utf8_args(int argc, char** argv) { return {argv, argv +
 bool read_line(std::string& line) { return next_line(line); }
 std::filesystem::path long_path(const std::string& path) { return fs_path(path); }
 bool in_cloud(const std::filesystem::path&) { return false; }
+bool file_times(const std::filesystem::path& p, int64_t& made, int64_t& changed) {
+#ifdef STATX_BTIME
+    if (struct statx x; !::statx(AT_FDCWD, p.c_str(), AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &x)) { changed = x.stx_mtime.tv_sec; made = x.stx_mask & STATX_BTIME ? x.stx_btime.tv_sec : std::min<int64_t>(x.stx_ctime.tv_sec, changed); return true; }
+#endif
+    struct stat s; if (::lstat(p.c_str(), &s)) return false; changed = s.st_mtime; made = std::min<int64_t>(s.st_ctime, changed); return true;
+}
 uint64_t disk_bytes(const std::string& file) { struct stat s; return ::stat(file.c_str(), &s) ? 0 : uint64_t(s.st_blocks) * 512; }
 void before_closing() {}
 void open_browser(const std::string& url) {
