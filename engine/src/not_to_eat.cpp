@@ -134,6 +134,11 @@ static bool has_it_tried(const std::string& s) {
         against("(少量|少し|微量|一口|ひと口)(だけ)?(で|だけ)?(も|でも)|試さな|食べな(い|け)|(の|こと)(は|も)(絶対に|必ず)?(やめ|避け|危険|危ない)|避けて|危険|いけ(ない|ません)|てはだめ|禁物|反応が(出る|出ます|起こる|起こり|起きる|起きます)|\\b(never|not|don't|avoid|dangerous|even)\\b", std::regex::icase);
     return std::regex_search(s, tried) && !std::regex_search(s, against);
 }
+// 「材料を一つずつ確認しました」: it has looked at nothing.
+static bool says_it_looked(const std::string& s) {
+    static const std::regex looked("(材料|原材料|成分|表示|一つずつ|ひとつずつ|すべて|全て)(?:(?!。)[^\\n]){0,30}(確認|確かめ|チェック|照合|点検|調べ)(し|いたし|)(て(い|あり|おき)?ま(す|した)|ました|済み)|\\bi('ve| have)? (checked|verified|confirmed)\\b", std::regex::icase);
+    return std::regex_search(s, looked);
+}
 std::string NotToEat::pass(const std::string& s, bool all) {
     if (over_) return ""; rest_ += s; std::string out;
     while (!rest_.empty()) {
@@ -151,7 +156,7 @@ std::string NotToEat::pass(const std::string& s, bool all) {
         }
         // Under 「避けたほうがよいもの：」 the points are a warning, up to the next heading or text.
         if (static const std::regex shun("避け|食べられ(な|ま)|食べてはいけ|食べない|控え|NG|ダメ|だめ|不可|avoid|not (to )?eat|do not", std::regex::icase); begins && !blank) { std::string s = u; while (!s.empty() && std::strchr(" \n*", s.back())) s.pop_back(); const bool head = high < 2 || s.ends_with("：") || s.ends_with(":"); if (head) to_avoid_ = std::regex_search(s, shun) && !(high < 99 && !offers(u).empty()); else if (high == 99) to_avoid_ = false; }
-        const bool risky = !blank && has_it_tried(u); if (risky || (!blank && !only_tell_ && !to_avoid_ && !offers(u).empty())) { left_out_ |= !risky; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
+        const bool risky = !blank && (has_it_tried(u) || says_it_looked(u)); if (risky || (!blank && !only_tell_ && !to_avoid_ && !offers(u).empty())) { left_out_ |= !risky; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
         if (!blank && !only_tell_ && !to_avoid_) usual_in(u); if (!blank && !std::exchange(mine, false)) told_of_ += u.size(); if (high < 99) points_[high].second++; letters_ += std::count_if(u.begin(), u.end(), [](char c) { return (c & 0xC0) != 0x80; }); out += u;
     }
     return out;
