@@ -84,6 +84,7 @@ public:
     virtual void save(State& s, const std::string& file, const Vault& v) = 0;
     virtual void load(State& s, const std::string& file, const Vault& v) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
+    virtual int card_layers() const { return 0; }  // layers that run on the graphics card as a whole
     virtual int sees() const { return 0; }  // length of the vectors it can read in place of the tokens of a picture; 0: none
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).
     virtual bool guess(State&, int /*i*/, int /*token*/, Guess&) { return false; }
@@ -188,7 +189,7 @@ private:
 std::unique_ptr<Model> open_model(const Options& o);
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
 inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; }  // takes the memory now, not as the conversation grows
-inline float sigmoid(float x) { return 1.0f / (1.0f + (float)std::exp(-(double)x)); }
+inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 void bench_computer(const Options& o);
 void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep = false);
 

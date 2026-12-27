@@ -225,8 +225,11 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
 
     # Some experts stay as today, in the kinds of the original
     large(os.path.join(d, 'dense.gguf'), ['IQ3_XXS', 'IQ2_XS', 'IQ3_S']); dense = {'m.gguf': open(os.path.join(d, 'dense.gguf'), 'rb').read()}; made['dense'] = dense, truth(dense), []
+    cases = []
     for arch, layers, today in (('qwen4exp', [0, 1, 2, 3], {1: (third, [0, 5, 6]), 2: (None, [3, 11]), 3: (None, [0, 7])}), ('glm5-next', [1, 2, 3, 4], {1: (none, [0, 1, 2]), 3: (third, [2, 6]), 4: (None, [7])}), ('dense', [0, 1, 2], {0: (third, [0, 5]), 1: (None, [2, 3]), 2: (lambda x: x < 3, [5, 1])})):
-        original, beside, f, whole, left = own(arch, layers, today=today); l = json.loads(beside['list.json']); repo = f'today-{arch}'; shutil.rmtree(f); offer(repo, original, beside, mood=moody_own); f = folder(); right(f'{arch} with experts as today, as repack makes it', repo, f, whole, 100000, left)
+        original, beside, f, whole, left = own(arch, layers, today=today); l = json.loads(beside['list.json']); repo = f'today-{arch}'; shutil.rmtree(f); offer(repo, original, beside, mood=moody_own); cases.append((arch, today, beside, whole, left, l, repo, folder()))
+    for _ in at_once([lambda arch=arch, repo=repo, f=f, whole=whole, left=left: right(f'{arch} with experts as today, as repack makes it', repo, f, whole, 100000, left) for arch, _, _, whole, left, _, repo, f in cases]): pass  # they mostly wait
+    for arch, today, beside, whole, left, l, repo, f in cases:
         got = open(os.path.join(f, 'm-own.mkp'), 'rb').read() if os.path.exists(os.path.join(f, 'm-own.mkp')) else b''; ways = {x['layer']: x.get('ways') for x in l['layers']}
         check(l['format'] == 'MKPACK02' == got[:8].decode() and all(ways[i] and all(b in got for e, p, k, b in heads(beside[f'layer-{i}.groups']) if e in some) for i, (few, some) in today.items()), f'{arch}: with the bytes of today', ways); shutil.rmtree(f)
 

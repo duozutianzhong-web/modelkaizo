@@ -40,6 +40,6 @@ void Qwen4::load(State& base, const std::string& file, const Vault& v) {
     i.done(); rebuild_index(s);
 }
 
-void Qwen4::settle_all(State& base) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { settle(l, 0); l.base = s.len() / kGroup; } }
+void Qwen4::settle_all(State& base, int64_t was) { auto& s = static_cast<Qwen4State&>(base); for (auto& l : s.lin) { settle(l, 0); for (int h = 0; h < c.lin_v_heads; h++) fold(l, h, was); l.base = s.len() / kGroup; } }
 
 }  // namespace mk

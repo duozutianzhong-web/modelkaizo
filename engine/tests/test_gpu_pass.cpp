@@ -14,7 +14,7 @@ using namespace mk;
 
 struct HostExperts : GpuExperts {  // stops the pass for each layer
     Gpu& g; Qwen4& m; const Kernels& K; int shader, n_ = 0; uint32_t picks_ = 0, x_ = 0; Gpu::Block none; std::vector<float> outs;
-    HostExperts(Gpu& g, Qwen4& m) : g(g), m(m), K(*kernels_by_name("scalar")), shader(g.shader(k_try_stop, sizeof k_try_stop)), none(g.room(4)) {}
+    HostExperts(Gpu& g, Qwen4& m) : g(g), m(m), K(*kernels_by_name("card")), shader(g.shader(k_try_stop, sizeof k_try_stop)), none(g.room(4)) {}
     void look(int, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t) override {
         n_ = n; picks_ = picks; x_ = x; g.down(size_t(picks) * 4, size_t(n) * 2 * m.c.top_k * 4); g.down(size_t(x) * 4, size_t(n) * m.c.dim * 4);
         const uint32_t push[4] = {stage, 0, none.at, 0}; g.step(shader, {}, none.arena, push, sizeof push, 1);
@@ -50,9 +50,9 @@ int main(int argc, char** argv) {
     if (argc < 3) { std::printf("needs a model and a number of tokens\n"); return 77; }
     std::string why; auto g = Gpu::open(0, 0, why); if (!g) { std::printf("%s\n", why.c_str()); return 77; }
 #ifdef _WIN32
-    _putenv_s("MK_ISA", "scalar");
+    _putenv_s("MK_ISA", "card");
 #else
-    setenv("MK_ISA", "scalar", 1);
+    setenv("MK_ISA", "card", 1);
 #endif
     Options o; o.path = argv[1]; o.ram = argc > 5 ? uint64_t(std::atof(argv[5]) * 1e9) : 3000000000u; o.context = 4096; o.threads = 2; const auto model = open_model(o); auto& m = dynamic_cast<Qwen4&>(*model); const Config& c = m.c;
     std::mt19937 rng(7); std::vector<int> ids(std::atoi(argv[2])); for (int& i : ids) i = int(rng() % m.ws->dir.embed.rows);

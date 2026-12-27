@@ -57,7 +57,7 @@ static void passes(Gpu& g, int D, int E, Fmt fk, Fmt fv) {
             auto k = times(key.m, emb, n); const auto v = times(value.m, emb, n); std::vector<float> o(size_t(n) * W), q(D), c(W); all.resize(all.size() + size_t(n) * W); float* fresh = all.data() + was.size();
             for (int i = 0; i < n * S; i++) {
                 const int s = i % S; float *a = &k[size_t(i) * D], *to = &o[size_t(i) * D]; K.rms_norm(a, &nk[s * D], D, eps, a); K.rms_norm(&res[size_t(i) * D], &nq[s * D], D, eps, q.data()); float f = 0; for (int j = 0; j < D; j++) f += a[j] * q[j];
-                f /= std::sqrt((float)D); f = std::copysign(std::sqrt(std::max(std::fabs(f), 1e-6f)), f); K.add_scaled(to, &v[size_t(i / S) * D], sigmoid(f), D); K.rms_norm(to, &nc[s * D], D, eps, fresh + size_t(i) * D);
+                f /= std::sqrt((float)D); f = std::copysign(std::sqrt(std::max(std::fabs(f), 1e-6f)), f); K.add_scaled(to, &v[size_t(i / S) * D], card_sigmoid(f), D); K.rms_norm(to, &nc[s * D], D, eps, fresh + size_t(i) * D);
             }
             for (int t = 0; t < n; t++) {
                 const float *r[4], *w[4]; for (int j = 0; j < 4; j++) { r[j] = fresh + (ptrdiff_t(t) - 3 * (3 - j)) * W; w[j] = &conv[size_t(j) * W]; }

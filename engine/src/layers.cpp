@@ -230,7 +230,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     const bool together = n <= 16 && turns == 1; if (!together) { ask(1); ws->send(); }
     auto add_shared = [&](int a, int b, int e) { for (int t = b; t < e; t++) {
         const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
-        std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? sigmoid(g) : 1.0f, D);
+        std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? one_sigmoid(K, g) : 1.0f, D);
     } };
     if (!L.shared) std::memset(y, 0, size_t(n) * D * 4);
     for (int a = 0; a < n && L.shared && !together; a += kChunk) {

@@ -159,7 +159,7 @@ void Qwen4::mix(const Mix& m, float* res, int n, float* cur, float* inject, std:
         } }),
         products(low, Product{&m.down, lo, size_t(rd), inject ? need : m.down.groups(), INT_MAX, &wide}, Product{&m.up, g, size_t(W)}),  // the rows of `down` for inject can wait until here, which makes even shares
         pool.step(n + (usual != nullptr), n + 1, [&](int a, int e) { for (; a < e; a++) {
-            if (a < n && inject) for (int s = 0; s < S; s++) inject[a * S + s] = 2 * sigmoid(lo[size_t(a) * rd + c.lowrank + s] * r);
+            if (a < n && inject) for (int s = 0; s < S; s++) inject[a * S + s] = 2 * one_sigmoid(K, lo[size_t(a) * rd + c.lowrank + s] * r);
             if (a < n) { K.gate_mean(xn + size_t(a) * W, g + size_t(a) * W, S, D, cur + size_t(a) * D); continue; }
             if (usual->empty()) usual->assign(g, g + W); else for (int i = 0; i < W; i++) (*usual)[i] += 0.1f * (g[i] - (*usual)[i]);
         } }));
@@ -204,7 +204,7 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
         std::memcpy(dr, old_d + (g0 & 1) * kGroup * d, size_t(had) * d * 4); std::memcpy(dec, old_c + (g0 & 1) * kGroup, had * 4);
         for (int t = 0; t < n; t++) {
             std::memcpy(vb + (size_t(h) * n + t) * d, mixd + size_t(t) * conv + (2 * kh + h) * d, d * 4);
-            const float* p = ba + size_t(t) * B; beta[t] = sigmoid(p[h]); dec[had + t] = (float)std::exp((double)(L.a[h] * (float)std::log1p((double)(float)std::exp((double)(p[vh + h] + L.dt[h])))));
+            const float* p = ba + size_t(t) * B; beta[t] = one_sigmoid(K, p[h]); dec[had + t] = K.card ? card_decay(p[vh + h] + L.dt[h], L.a[h]) : std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h])));
         }
         float* S = s.S.as<float>() + size_t(h) * d * d;
         for (int t = 0; t < n;) {
@@ -382,7 +382,7 @@ void Qwen4::ple(Qwen4State& st, const int* tokens, int at, int n, float* res) {
             K.rms_norm(k, ple_nk_ + s * D, D, c.eps, k); K.rms_norm(res + size_t(i) * D, ple_nq_ + s * D, D, c.eps, qn.data());
             float g = 0; for (int j = 0; j < D; j++) g += k[j] * qn[j];
             g /= std::sqrt((float)D); g = std::copysign(std::sqrt(std::max(std::fabs(g), 1e-6f)), g);
-            std::memset(o, 0, D * 4); K.add_scaled(o, val + size_t(t) * D, sigmoid(g), D); K.rms_norm(o, ple_nc_ + s * D, D, c.eps, gn + size_t(i) * D);
+            std::memset(o, 0, D * 4); K.add_scaled(o, val + size_t(t) * D, one_sigmoid(K, g), D); K.rms_norm(o, ple_nc_ + s * D, D, c.eps, gn + size_t(i) * D);
         }
     });
     settle_ple(st, 0); float* hist = st.ple.as<float>(); const int H = 9; const float* w[4]; for (int k = 0; k < 4; k++) w[k] = ple_conv_ + size_t(k) * W;

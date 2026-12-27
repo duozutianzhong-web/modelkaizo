@@ -52,6 +52,7 @@ public:
     void load(State& s, const std::string& file, const Vault& v) override;
     bool can_guess() const override { return ahead_; }
     int sees() const override { return c.dim; }
+    int card_layers() const override { return card_pass_ ? c.layers : 0; }
     bool guess(State& s, int i, int token, Guess& g) override;
     void stretch(State& s, int64_t len, uint64_t seed) override { if (!s.fresh.empty()) accept(s, (int)s.fresh.size()); leave(s); BlockModel::stretch(s, len, seed); }
     Config c;
@@ -79,7 +80,7 @@ private:
     Look looker(const float* qh, float* o) const;
     void index_query(const float* iq, const Layer& L, int64_t pos, int8_t* qi, float* qs) const;  // iq, qi: [head][dim], qs: [head]
     void place(float* key, int64_t block) const override;
-    void settle_all(State& s) override;
+    void settle_all(State& s, int64_t was) override;
     void query(const Layer& L, int64_t pos, const float* q, float* qh) const;
     void key_scores(const float* qh, const Seen* z, int a, int e, float* p, bool skip_late) const;
     void value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const;

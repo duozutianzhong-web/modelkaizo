@@ -32,6 +32,25 @@ int main() {
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
 
+    // Whom the model says a question is about, in the words of the conversation.
+    struct Asked { std::vector<std::string> texts, about, lines; const char* is; };
+    for (const Asked& x : std::vector<Asked>{
+        {{"スピッツ・ミスチル・サザンの結成年を調べて"}, {"スピッツ", "ミスチル", "サザンオールスターズ"}, {}, "スピッツ|ミスチル|サザン"},
+        {{"ニュートンとライプニッツ、微積分はどちらが先？"}, {"アイザック・ニュートン", "ゴットフリート・ライプニッツ", "微積分の発見の時期"}, {}, "ニュートン|ライプニッツ"},
+        {{"Compare the Sony WH-1000XM6 and the Bose QuietComfort Ultra: weight"}, {"Sony WH-1000XM6", "Bose QuietComfort Ultra Headphones"}, {}, "Sony WH-1000XM6|Bose QuietComfort Ultra"},
+        {{"トヨタのプリウス vs ホンダのインサイト 燃費"}, {"トヨタ プリウス", "ホンダ インサイト"}, {}, "プリウス|インサイト"},
+        {{"この3人の代表作を調べて", "はい。", "好きな作家は芥川龍之介、太宰治です。"}, {"芥川龍之介", "太宰治", "川端康成"}, {}, "芥川龍之介|太宰治"},
+        {{"夏目漱石の「こころ」と「三四郎」のあらすじ"}, {"夏目漱石"}, {"夏目漱石 こころ あらすじ", "夏目漱石 三四郎 あらすじ"}, "こころ|三四郎"},
+        {{"「けいおん！」の唯と澪と律って、何の楽器？"}, {"琴吹紬"}, {"けいおん！ 唯 澪 律 楽器"}, "唯|澪|律"},
+        {{"西郷、大久保の関係を調べて"}, {"西郷隆盛", "大久保利通"}, {}, "西郷|大久保"}, {{"けいおんの唯と澪って何の楽器？"}, {"平沢唯", "秋山澪"}, {}, "唯|澪"},
+        {{"大谷翔平の今年の成績と年俸を調べて"}, {"大谷翔平"}, {"大谷翔平 成績", "大谷翔平 年俸"}, ""},
+        {{"大谷翔平の成績と年俸を調べて"}, {"-"}, {"大谷翔平 2026"}, ""},
+        {{"アオイ、ハルトの性格を調べて"}, {}, {}, "アオイ|ハルト"},
+        {{"進撃の巨人のエレン ミカサ アルミン 身長"}, {"進撃の巨人", "エレン・イェーガー", "ミカサ・アッカーマン", "アルミン・アルレルト"}, {}, "エレン|ミカサ|アルミン"},
+        {{"おでんの大根とこんにゃくの下ごしらえ"}, {"大根", "こんにゃく", "おでん", "下処理", "下ごしらえ"}, {}, "大根|こんにゃく"},
+        {{"アオイ、ハルト、ミナトの性格を調べて"}, {"星の船のアオイ", "ハルト", "ミナトの性格"}, {}, "アオイ|ハルト|ミナト"}, {{"エレン ミカサ アルミン 身長"}, {"エレン・イェーガー", "ミカサ・アッカーマン"}, {}, "エレン|ミカサ"},
+    }) check(join(asked_about(x.texts, x.about, x.lines).names), x.is, "asked about: " + x.texts[0]);
+    { Listed w = asked_about({"スピッツ・サザンの結成年"}, {"スピッツ", "サザンオールスターズ"}, {}); const Shares s = share_out(w, "結成年", {"スピッツ 結成 年", "サザンオールスターズ 結成 年"}); check(join(s.of[1]) + "/" + join(s.rest), "サザンオールスターズ 結成 年/", "a line with the fuller name is his"); }
     // Whom each line of a page is about.
     struct Page { const char *what, *title, *text; std::vector<std::string> names, works; size_t found_for; const char* is; };
     for (const Page& p : std::vector<Page>{
@@ -42,12 +61,27 @@ int main() {
         {"a name within a name", "カメラ ルミナプロ", "重さは790g。", {"ルミナ", "ルミナプロ"}, {}, 0, "; 重さは790g。; "},
         {"entries, and one of another", "人物", "## アオイ\n慎重。\n## ゴウ\n豪快。\n## ハルト\n短気。", {"アオイ", "ハルト"}, {}, 0, "## アオイ/慎重。; ## ハルト/短気。; "},
         {"a table", "比較", "|名前|重さ|\n|---|---|\n|AX-1|1kg|\n|AX-2|2kg|", {"AX-1", "AX-2"}, {}, 0, "|名前|重さ|/|---|---|/|AX-1|1kg|; |名前|重さ|/|---|---|/|AX-2|2kg|; "},
-        {"both side by side", "比較", "|項目|AX-1|AX-2|\n|---|---|---|\n|重さ|1kg|2kg|", {"AX-1", "AX-2"}, {}, 0, "|項目|AX-1|AX-2|/|---|---|---|/|重さ|1kg|2kg|; |項目|AX-1|AX-2|/|---|---|---|/|重さ|1kg|2kg|; "},
+        {"of others in a table", "登場人物", "|名前|性格|\n|---|---|\n|水城レン|慎重。桐島ハルカの幼なじみ|\n||朝に弱い|\n|大門ゴウ|水城レンの師匠|\n|桐島ハルカ|短気|", {"水城レン", "桐島ハルカ"}, {}, 0, "|名前|性格|/|---|---|/|水城レン|慎重。桐島ハルカの幼なじみ|/||朝に弱い|; |名前|性格|/|---|---|/|桐島ハルカ|短気|; |名前|性格|/|---|---|/|大門ゴウ|水城レンの師匠|"},
+        {"a part of a table for each", "登場人物", "|名前|水城レン|\n|年齢|17|\n|名前|大門ゴウ|\n|年齢|52|\n|名前|桐島ハルカ|\n|年齢|19|", {"水城レン", "桐島ハルカ"}, {}, 0, "|名前|水城レン|/|年齢|17|; |名前|桐島ハルカ|/|年齢|19|; |名前|大門ゴウ|/|年齢|52|"},
+        {"what others are to him", "水城レン", "|年齢|17|\n|幼なじみ|桐島ハルカ|", {"水城レン", "桐島ハルカ"}, {}, 0, "|年齢|17|/|幼なじみ|桐島ハルカ|; ; "},
+        {"a table without a frame", "比較", "機種|重さ\nAX-1|1kg\nAX-1 Pro|3kg\nBX-2|2kg", {"AX-1", "BX-2"}, {}, 0, "機種|重さ/AX-1|1kg; 機種|重さ/BX-2|2kg; 機種|重さ/AX-1 Pro|3kg"},
+        {"titles", "登場人物", "水城隊長は慎重。\nドクター・ハルカは短気。\nレンコーチは17歳。\n桐島先輩は19歳。\n沖田先生は音楽の教師。", {"水城レン", "桐島ハルカ"}, {}, 0, "水城隊長は慎重。/レンコーチは17歳。; ドクター・ハルカは短気。/桐島先輩は19歳。; 沖田先生は音楽の教師。"},
+        {"asked for with a title", "登場人物", "水城レンは慎重。\n大門先生は豪快。\n桐島ハルカは短気。", {"水城先生", "桐島さん"}, {}, 0, "水城レンは慎重。; 桐島ハルカは短気。; 大門先生は豪快。"},
+        {"other names", "登場人物", "水城レン（通称ミズキン、17歳）は見習い。\n桐島春香（きりしま はるか）は船大工。\nミズキンは慎重。\nきりしまはるかは短気。", {"水城レン", "桐島春香"}, {}, 0, "水城レン（通称ミズキン、17歳）は見習い。/ミズキンは慎重。; 桐島春香（きりしま はるか）は船大工。/きりしまはるかは短気。; "},
+        {"other names in English", "Crew", "Edda \"Sparrow\" Fenn is a smuggler.\nDr. Quist, also known as \"Compass\", is 31.\nSparrow is stubborn.\nCompass is calm.", {"Edda Fenn", "Marlo Quist"}, {}, 0, "Edda \"Sparrow\" Fenn is a smuggler./Sparrow is stubborn.; Dr. Quist, also known as \"Compass\", is 31./Compass is calm.; "},
+        {"an entry of a list for each", "水城レンほか登場人物の紹介", "- 水城レン（17歳）慎重\n- 大門ゴウ（52歳）水城レンの師匠\n  - 豪快\n- 桐島ハルカ（19歳）短気", {"水城レン", "桐島ハルカ"}, {}, 0, "- 水城レン（17歳）慎重; - 桐島ハルカ（19歳）短気; - 大門ゴウ（52歳）水城レンの師匠/  - 豪快"},
+        {"a list of what he is", "登場人物", "水城レンは見習い。\n- 特技：早起き\n- 幼なじみ：桐島ハルカ\n桐島ハルカの話し方\n- 一人称：私\n- 語尾：〜です", {"水城レン", "桐島ハルカ"}, {}, 0, "水城レンは見習い。/- 特技：早起き/- 幼なじみ：桐島ハルカ; 桐島ハルカの話し方/- 一人称：私/- 語尾：〜です; "},
+        {"both side by side", "比較", "|項目|AX-1|AX-2|\n|---|---|---|\n|重さ|1kg|2kg|", {"AX-1", "AX-2"}, {}, 0, "|項目|AX-1|/|---|---|/|重さ|1kg|; |項目|AX-2|/|---|---|/|重さ|2kg|; "},
         {"brothers", "樫村宗二", "代表作は枯野。\n兄は教師になった。", {"樫村宗一", "樫村宗二"}, {}, 0, "; 代表作は枯野。; 兄は教師になった。"},
         {"a nickname", "人物", "柚木カリンは20歳で、ユズっちと呼ばれる。\nマサ兄は28歳。\nカリンの頬にほくろがある。", {"ユズっち", "マサ兄"}, {}, 0, "柚木カリンは20歳で、ユズっちと呼ばれる。/カリンの頬にほくろがある。; マサ兄は28歳。; "},
         {"who is only spoken of", "ハルト（星の船）", "アオイの弟子であり、慎重。\nアオイの性格は短気。", {"アオイ", "ハルト"}, {"星の船"}, 0, "アオイの性格は短気。; アオイの弟子であり、慎重。; "},
         {"nor after a gap", "星の船 登場人物", "ハルトは短気。\n...\n口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。", {"アオイ", "ハルト"}, {}, 0, "; ハルトは短気。/...; 口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。"},
         {"two in a title: the first", "アオイとは？ ハルトの姉、星の船の船長", "20歳で慎重。", {"アオイ", "ハルト"}, {}, 1, "20歳で慎重。; ; "},
+        {"the fuller name", "軽音部", "平沢唯はギター。\n秋山澪はベース。\n唯一の後輩は中野梓。", {"唯\n平沢唯", "澪\n秋山澪"}, {}, 0, "平沢唯はギター。; 秋山澪はベース。; 唯一の後輩は中野梓。"},
+        {"a page of one that speaks of another", "ハルト（星の船）", "短気である。\n怒ると怖いのはアオイで、声が低い。\nアオイを姉と慕う。\n歌ならアオイ、絵ならミナトが上手。", {"アオイ", "ハルト", "ミナト"}, {"星の船"}, 1, "怒ると怖いのはアオイで、声が低い。; 短気である。/アオイを姉と慕う。; ; 歌ならアオイ、絵ならミナトが上手。"},
+        {"a line that turns to another", "星の船 登場人物", "アオイは慎重。\n性格は穏やか。\n副長は怒りっぽい。\n18歳である。", {"アオイ", "ハルト"}, {}, 0, "アオイは慎重。/性格は穏やか。; ; 副長は怒りっぽい。/18歳である。"},
+        {"and in English", "Painters", "Ilsa Marrow trained as a glazier.\nShe was born in Lorn.\nThe old teacher was a drinker.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier./She was born in Lorn.; ; The old teacher was a drinker."},
+        {"a table on his own page with a line of his name", "桐島ハルトの紹介", "|項目|内容|\n|---|---|\n|試験|落ちた|\n|ハルト|けがをした|\n|転機|師匠と話した|", {"水城アオイ", "桐島ハルト"}, {}, 1, "; |項目|内容|/|---|---|/|試験|落ちた|/|ハルト|けがをした|/|転機|師匠と話した|; "},
         {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
     }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
 

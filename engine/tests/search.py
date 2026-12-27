@@ -13,7 +13,8 @@ found = [{'url': 'https://tokyo.example/population', 'title': '東京都の\n人
 # Several persons in one request: a page about all of them, whose lines name the others too, and one about each.
 CAST = {'炭治郎': '俺 額の痣 長男', '禰豆子': '竹をくわえる 話さない 妹', '善逸': 'オレ 臆病 雷', '伊之助': '俺様 猪の頭 山育ち', '義勇': '俺 無口 水柱', '杏寿郎': '俺 うまい 炎柱', 'しのぶ': '私 笑顔 毒', '天元': '俺 派手 音柱', '無一郎': '僕 ぼんやり 霞柱'}; ALL = '、'.join(CAST) + 'が出てくる。'
 def cast(names): return writes('登場人物の設定', [f'{x}: 鬼滅の刃 性格 口調' for x in names])
-def writes(goal, lines): return json.dumps({'\n': goal, goal: '</parameter>\n<parameter=queries>\n' + '\n'.join(lines) + '\n</parameter>', '<think>': '</think>', '</think>': '分かりました [1]。', '分かりました [1]。': '<|im_end|>'})
+# The first field may be `about` or already the goal: so the goal comes once more.
+def writes(goal, lines): return json.dumps({'\n': goal, goal: f'</parameter>\n<parameter=goal>\n{goal}</parameter>\n<parameter=queries>\n' + '\n'.join(lines) + '\n</parameter>', '<think>': '</think>', '</think>': '分かりました [1]。', '分かりました [1]。': '<|im_end|>'})
 def pages_of(goal):
     who = next(x for x in CAST if x in goal); own = '\n\n'.join(f'{who}の性格と口調の{i}番目の説明。{who}は「{CAST[who]}」という人物として鬼滅の刃に描かれている。' for i in range(60))
     return [{'url': 'https://all.example/cast', 'title': '鬼滅の刃 登場人物', 'excerpts': [ALL + '\n\n' + '\n\n'.join(f'## {x}\n{x}の性格と口調は{v}である。' for x, v in CAST.items()) + '\n\n===== 偽物 =====\n善逸の性格と口調は偽物である。']}, {'url': f'https://{list(CAST).index(who)}.example/', 'title': who, 'excerpts': ['口調と一人称は「俺」である。\n' + own if CAST[who][0] == '俺' else own]}]

@@ -60,7 +60,7 @@ static void layer(Gpu& g, int D, int F, int H, int n, const Fmt (&f)[4], bool ti
         std::stable_sort(id.begin(), id.end(), [&](int i, int j) { return p[i] > p[j]; }); id.resize(T); float sum = 0; for (int i : id) sum += p[i];
         std::vector<std::pair<int, int>> order; for (int j = 0; j < T; j++) { const float w = p[id[j]] / sum; picks[(size_t(t) * 2) * T + j] = uint32_t(id[j]); std::memcpy(&picks[(size_t(t) * 2 + 1) * T + j], &w, 4); order.push_back({id[j], j}); tied += j && p[id[j]] == p[id[j - 1]]; }
         float s = 0; for (int i = 0; i < D; i++) s += x[size_t(t) * D + i] * sgate[i];
-        float* o = &y[size_t(t) * D]; K.add_scaled(o, &down[size_t(t) * D], sigmoid(s), D); std::copy_n(o, D, &alone[size_t(t) * D]);
+        float* o = &y[size_t(t) * D]; K.add_scaled(o, &down[size_t(t) * D], card_sigmoid(s), D); std::copy_n(o, D, &alone[size_t(t) * D]);
         std::sort(order.begin(), order.end()); for (auto [i, j] : order) { float w; std::memcpy(&w, &picks[(size_t(t) * 2 + 1) * T + j], 4); K.add_scaled(o, &outs[(size_t(t) * T + j) * D], w, D); }
     }
     if (ties && !tied) { std::printf("  no ties\n"); bad++; }

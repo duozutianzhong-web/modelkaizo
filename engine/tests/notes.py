@@ -226,7 +226,10 @@ if __name__ == '__main__':
     program = os.path.abspath(sys.argv[1])
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         packs = {k: make(program, d, k, 'qwen4exp', v) for k, v in (('good', script('合図の鳥', '合図 鳥')), ('nosy', NOSY), ('many', MANY), ('pieces', script('担当の人口', '7788 担当 5544')))}
-        check.attempt('saving, to its end', lambda: saving(program, packs['good'], os.path.join(d, 'saving'))); check.attempt('reading, to its end', lambda: reading(program, packs, os.path.join(d, 'reading'))); check.attempt('keeping, to its end', lambda: keeping(program, make(program, d, 'keep', 'qwen4exp', json.dumps({'<think>': '</think>', '</think>': KEEP, KEEP: '<|im_end|>', '\n': 'a', 'a': 'b'})), os.path.join(d, 'keeping'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
-        check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
-        if sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
+        half = sys.argv[2:] or ['1/2', '2/2']  # so that two machines can share it. writing: only what the chat does to notes
+        if '1/2' in half: check.attempt('saving, to its end', lambda: saving(program, packs['good'], os.path.join(d, 'saving'))); check.attempt('reading, to its end', lambda: reading(program, packs, os.path.join(d, 'reading')))
+        if '2/2' in half or 'writing' in half:
+            check.attempt('keeping, to its end', lambda: keeping(program, make(program, d, 'keep', 'qwen4exp', json.dumps({'<think>': '</think>', '</think>': KEEP, KEEP: '<|im_end|>', '\n': 'a', 'a': 'b'})), os.path.join(d, 'keeping'))); check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
+            check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
+            if '2/2' in half and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
     print(f'{check.bad} failed' if check.bad else 'all passed'); sys.exit(bool(check.bad))

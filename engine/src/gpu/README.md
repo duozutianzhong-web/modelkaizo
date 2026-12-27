@@ -9,7 +9,7 @@
 - `../gpu_experts.cpp`, `look.comp`: experts that come and go. A table on the card says which ones are there; where one is missing the list stops, and the next goes on once it has been brought. `../gpu_moe.cpp`: that and the products as a whole pass wants them.
 - `../gpu.cpp`: device, memory, one list of steps at a time. `../layers.cpp`, `on_card()`: the products of a layer. `../weight_store.cpp`, `fill_card()`: what lies there: the head, then layer after layer, whole ones only. The RAM they took goes to the experts.
 
-The numbers are those of `kernels_scalar.cpp`, down to the last bit, on every card that rounds as Vulkan demands: integers, single additions and products in a fixed order, nothing fused.
-So neither the number of tokens in a pass nor the share of the card changes anything that the scalar kernels would not. `tests/tiny/on_card.py` checks that with every kind of model.
+The numbers are those of `kernels_scalar.cpp`, for Qwen4 with the functions of `../card_math.h` (`MK_ISA=card` is exactly that on the processor), down to the last bit, on every card that rounds as Vulkan demands: integers, single additions and products in a fixed order, nothing fused.
+So neither the number of tokens in a pass nor the share of the card changes anything that these kernels would not. `tests/tiny/on_card.py` checks that with every kind of model.
 
-Without a card all this runs on Mesa's software driver (`apt install mesa-vulkan-drivers`, `--gpu on --gpu-card 0`), which says nothing about speed.
+Without a card all this runs on Mesa's software driver (`apt install mesa-vulkan-drivers`, `--gpu on --gpu-card 0`), which says nothing about speed. A second driver finds other faults: SwiftShader comes with Chromium (`VK_DRIVER_FILES=.../vk_swiftshader_icd.json`).

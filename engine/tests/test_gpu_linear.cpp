@@ -74,7 +74,7 @@ struct Cpu {
         const int rd = m.down.nr, w = D * S; const float by = 1.0f / S; Floats xn(size_t(n) * w); cur.resize(size_t(n) * D); inject.resize(size_t(n) * S);
         for (int a = 0; a < n * S; a++) { float* p = &res[size_t(a) * D]; if (y) K.add_scaled(p, &(*y)[size_t(a / S) * D], (*take)[a], D); K.rms_norm(p, m.norm + a % S * D, D, s.eps, &xn[size_t(a) * D]); }
         Floats lo = times(m.down, xn, w, n);
-        for (int t = 0; t < n; t++) { float* p = &lo[size_t(t) * rd]; for (int i = 0; i < s.lowrank; i++) p[i] *= by; K.silu(p, s.lowrank); for (int i = 0; i < S; i++) inject[t * S + i] = rather(2 * sigmoid(p[s.lowrank + i] * by), card, size_t(t) * S + i); }
+        for (int t = 0; t < n; t++) { float* p = &lo[size_t(t) * rd]; for (int i = 0; i < s.lowrank; i++) p[i] *= by; K.silu(p, s.lowrank); for (int i = 0; i < S; i++) inject[t * S + i] = rather(2 * card_sigmoid(p[s.lowrank + i] * by), card, size_t(t) * S + i); }
         gates = times(m.up, lo, rd, n); for (int t = 0; t < n; t++) K.gate_mean(&xn[size_t(t) * w], &gates[size_t(t) * w], S, D, &cur[size_t(t) * D]);
     }
     void fold(int h, int64_t len) {
@@ -94,8 +94,8 @@ struct Cpu {
             Floats tmp(two * d), part(size_t(d) * d), dr(size_t(all) * d), dec(all), beta(n), v(size_t(n) * d), o(size_t(n) * d); const float* kr = &kb[size_t(h % kh) * all * d]; fold(h, P);
             std::memcpy(dr.data(), &delta[(h * two + (g0 & 1) * kGroup) * d], size_t(had) * d * 4); std::memcpy(dec.data(), &decay[h * two + (g0 & 1) * kGroup], size_t(had) * 4);
             for (int t = 0; t < n; t++) {
-                const float* p = &ba[t * B]; const size_t at = size_t(t) * vh + h; std::memcpy(&v[size_t(t) * d], &m[size_t(t) * W + (2 * kh + h) * d], d * 4); beta[t] = rather(sigmoid(p[h]), card ? &card->beta : nullptr, at);
-                dec[had + t] = rather(std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h]))), card ? &card->decay : nullptr, at);
+                const float* p = &ba[t * B]; const size_t at = size_t(t) * vh + h; std::memcpy(&v[size_t(t) * d], &m[size_t(t) * W + (2 * kh + h) * d], d * 4); beta[t] = rather(card_sigmoid(p[h]), card ? &card->beta : nullptr, at);
+                dec[had + t] = rather(card_decay(p[vh + h] + L.dt[h], L.a[h]), card ? &card->decay : nullptr, at);
             }
             float* now = &state[size_t(h) * d * d];
             for (int t = 0; t < n;) {

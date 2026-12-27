@@ -24,7 +24,12 @@ int print_cards() {
 }
 bool look(int number, Card& card, std::string& why) try {
     const double until = now_s() + 15; std::string said; const int code = run_program({program_file(), "cards"}, "", said, [&] { return now_s() > until; });
-    if (code) { std::fprintf(stderr, "modelkaizo cards: %d\n", code); why = "GPUのドライバーが正しく動いていません。GPUのメーカーのサイトから新しいドライバーを入れると、使えることがあります。"; return false; }
+#ifdef _WIN32
+    const char* const broken = "GPUのドライバーが正しく動いていません。GPUのメーカーのサイトから新しいドライバーを入れると、使えることがあります。";
+#else  // our program there is static, and such a one can load a driver only where the C library is nearly the one it was built with
+    const char* const broken = "GPUを調べられませんでした。Linuxでは、この版がGPUを使えるのはUbuntu 24.04やDebian 13などだけです。そのどれかなら、GPUのドライバーを新しくすると使えることがあります。";
+#endif
+    if (code) { std::fprintf(stderr, "modelkaizo cards: %d\n", code); why = broken; return false; }
     const Json j = Json::parse(said.substr(std::min(said.find('{'), said.size()))); const Json* l = j.find("cards"); if (!l || l->a.empty()) { why = in_words(j.str("why") + " Vulkan"); return false; }
     const Json* best = nullptr; bool shares = false; for (auto& x : l->a) { const int kind = (int)x.num("kind"); shares |= kind == 1; if (number >= 0 ? &x - l->a.data() == number : kind == 2 && (!best || x.num("free") > best->num("free"))) best = &x; }
     if (!best) { why = shares ? "このPCのGPUは、CPUに入っているものです。専用のメモリを持つGPUだけを使えます。" : "GPUのドライバーが見つかりません。GPUがあるPCなら、メーカーのサイトからドライバーを入れると使えます。"; return false; }  // the last: only a program that acts as a card
