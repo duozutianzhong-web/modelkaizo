@@ -30,7 +30,8 @@ jobs:
           - { os: windows-2025, tests: files places }
           - { os: windows-2025, tests: kill sweep }
           - { os: windows-2025, tests: fetch }
-          - { os: windows-2025, tests: parts models, cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
+          - { os: windows-2025, tests: parts, cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
+          - { os: windows-2025, tests: models, cxx: cl }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env: &env
@@ -118,9 +119,12 @@ jobs:
       - *linux
       - *windows
       - *modules
-      - { shell: bash, run: engine/tests/all.sh build build && ccache --show-stats }
+      - { shell: bash, run: engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial && ccache --show-stats }
       - *program
       - *keep
+      - uses: actions/upload-artifact@v4  # never published: a new version that does not start, for `update`
+        if: runner.os == 'Windows'
+        with: { name: trial, path: build/modelkaizo_trial.exe }
   same:  # what is given away is, byte by byte, what the tests ran
     needs: [build, program]
     runs-on: ubuntu-24.04
@@ -211,6 +215,34 @@ jobs:
           path: out
       - run: engine/tests/start/defender.ps1 on
       - run: python engine/tests/start/install.py out "$VERSION"
+        shell: bash
+        env: { PYTHONUTF8: 1, VERSION: '${{ inputs.version }}' }
+      - run: engine/tests/start/defender.ps1 found
+  update:  # the version that people have, as published, changes itself for this one by a click on the page; and undoes one that does not start
+    if: inputs.version
+    needs: archives
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - *source
+      - name: the version before
+        shell: bash
+        run: |
+          from=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -uV | grep -Fx -B1 "$VERSION" | head -1)
+          [ "$from" != "$VERSION" ] || { echo "$VERSION is the first one: nothing to change from"; exit 0; }
+          gh release download "v$from" --repo "$GITHUB_REPOSITORY" --dir before; echo "OLD=$from" | tee -a "$GITHUB_ENV"
+        env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ inputs.version }}' }
+      - *python
+      - run: python -m pip install numpy gguf playwright==1.63
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives
+          path: out
+      - uses: actions/download-artifact@v4
+        with: { name: trial }
+      - run: engine/tests/start/defender.ps1 on
+      - if: env.OLD
+        run: python engine/tests/start/install.py before "$OLD" "$VERSION" out modelkaizo_trial.exe
         shell: bash
         env: { PYTHONUTF8: 1, VERSION: '${{ inputs.version }}' }
       - run: engine/tests/start/defender.ps1 found
