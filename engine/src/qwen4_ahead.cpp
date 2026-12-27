@@ -36,6 +36,7 @@ void Qwen4::ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float
 
 bool Qwen4::guess(State& base, int i, int token, Guess& g) {
     auto& s = static_cast<Qwen4State&>(base);
+    if (holds(s)) return s.fresh.empty() && i < kUndo && s.len() && guess_on_card(s, i, token, g);
     if (!s.ahead || !s.ahead->ready || !s.fresh.empty() || i >= kUndo) return false;
     auto& A = *s.ahead; const int il = c.layers, al = attn_index_[il]; const Layer& L = L_[il]; 
     const int D = c.dim, H = c.heads, G = c.kv_heads, hd = c.head_dim, xh = c.ix_heads, xd = c.ix_dim; const int64_t P = s.mem_len + i;

@@ -1,0 +1,17 @@
+#version 450
+// The scores of a token and a head into weights, as softmax does it: eight sums over every eighth, then those one by one, then what is left over.
+#extension GL_GOOGLE_include_directive : require
+#include "attn.glsl"
+layout(local_size_x = 64) in;
+shared float x[MOST], part[64], factor;
+
+void main() {
+    if (stopped()) return;
+    const uint I = gl_LocalInvocationIndex, end = p.P + gl_WorkGroupID.x / HEADS + 1, m = min(end / 4, TOP) * 4 + (end & 3), at = WEIGHTS + gl_WorkGroupID.x * MOST;
+    float top = get(at); for (uint i = I; i < m; i += 64) { x[i] = get(at + i); top = max(top, x[i]); }
+    part[I] = top; barrier(); if (I == 0) { for (uint i = 1; i < 64; i++) top = max(top, part[i]); factor = top; } barrier();
+    for (uint i = I; i < m; i += 64) x[i] = vexp(sum_of(x[i], -factor));
+    barrier(); if (I < 8) { float s = 0; for (uint i = I; i < m / 8 * 8; i += 8) s = sum_of(s, x[i]); part[I] = s; } barrier();
+    if (I == 0) { float s = 0; for (uint i = 0; i < 8; i++) s = sum_of(s, part[i]); for (uint i = m / 8 * 8; i < m; i++) s = sum_of(s, x[i]); factor = divide(1.0, s); } barrier();
+    for (uint i = I; i < m; i += 64) set(at + i, product_of(x[i], factor));
+}

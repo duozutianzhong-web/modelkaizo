@@ -1,0 +1,13 @@
+#version 450
+// Rows of floats as a product with a matrix of whole numbers wants them, with zeros up to nc.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint from, len, n, to, step_to, nc; } p;
+#include "float.glsl"
+
+void main() {
+    const uint parts = p.nc / 32, t = gl_GlobalInvocationID.x / parts, k = gl_GlobalInvocationID.x % parts; if (stopped() || t >= p.n) return;
+    float x[32]; for (uint i = 0; i < 32; i++) { const uint j = k * 32 + i; x[i] = 0; if (j < p.len) x[i] = get(p.from + t * p.len + j); }
+    put_part(p.to + t * p.step_to, p.nc, k, x);
+}

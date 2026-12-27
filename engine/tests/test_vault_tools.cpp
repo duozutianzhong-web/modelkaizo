@@ -1,0 +1,54 @@
+// What the model is let do with notes (vault_tools.h): how its calls are read, who decides that something was asked for, and the door for what
+// the program keeps by itself. The files themselves: test_vault.cpp.
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+#include "platform.h"
+#include "vault_tools.h"
+
+using namespace mk; namespace fs = std::filesystem;
+int bad = 0;
+void check(bool ok, const std::string& what, const std::string& detail = "") { std::printf("%s %s%s\n", ok ? "ok  " : "FAIL", what.c_str(), ok || detail.empty() ? "" : (": " + detail).c_str()); bad += !ok; }
+template<class F> std::string fails(F f) { try { f(); return ""; } catch (const std::exception& e) { return e.what(); } }
+bool has(const std::string& s, const std::string& x) { return s.find(x) != s.npos; }
+
+int main() {
+    const fs::path d = fs::temp_directory_path() / ("mk_vault_tools_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())), vault = d / "v"; fs::create_directories(vault); fs::create_directories(d / "home");
+    const auto put = [&](const char* n, const std::string& s) { std::ofstream(vault / fs_path(n), std::ios::binary) << s; }; const auto get = [&](const std::string& n) { std::ifstream f(vault / fs_path(n), std::ios::binary); std::ostringstream s; s << f.rdbuf(); return s.str(); };
+    put("旅行.md", "京都\n"); put("買い物.md", "- [ ] 牛乳\n");
+    {
+        Secret who; for (int i = 0; i < 32; i++) who.b[i] = uint8_t(i + 1);
+        Notes notes(utf8(d / "home"), who); notes.choose(utf8(vault), ""); VaultTools t(notes, utf8(d / "home"), who); Json before = Json::array(); std::string seen; int told = 0; bool yes = false;
+        const auto call = [&](const char* action, const char* note, const char* place, const char* text) { ChatFormat::Call c; c.name = "change_note"; c.args = {{"action", action}, {"note", note}, {"place", place}, {"text", text}}; return t.call(c, [](const std::string& n) { return n == "3" ? "旅行.md" : n; }, [&](const std::string& w) { seen = w; return yes; }, [&](const Json&) { told++; }).text; };
+        // not asked for: only add
+        t.begin("c1", "旅行の話をしよう", before, Json::array());
+        check(has(call("append", "3", "", "奈良"), "Done") && get("旅行.md") == "京都\n奈良\n" && told == 1, "unasked it may add, to the note with a number"); check(has(seen, "旅行の話をしよう") && has(seen, "「旅行」に書き足す") && !has(seen, "京都") && !has(seen, "奈良"), "who decides sees the person's words and the name, no text of a note", seen);
+        check(call("append", "3", "", "奈良").starts_with("Done already") && get("旅行.md") == "京都\n奈良\n", "the same is not done twice"); check(has(call("task", "買い物", "牛乳", "done"), "Done") && get("買い物.md") == "- [x] 牛乳\n", "it may tick a task");
+        check(has(call("task", "買い物", "牛乳", "open"), "Refused") && has(call("replace", "3", "京都", "大阪"), "Refused") && has(call("move", "3", "", "旅"), "Refused") && has(call("delete", "3", "", ""), "Refused") && get("旅行.md") == "京都\n奈良\n" && get("買い物.md") == "- [x] 牛乳\n", "but not take away, reword, rename or delete");
+        check(has(call("burn", "3", "", ""), "no action") && has(call("append", "", "", "x"), "which note") && has(call("append", "無い", "", "x"), "Error"), "calls that make no sense");
+        // offered, and then asked for
+        Json m = Json::object({{"role", "assistant"}, {"changes", t.changes()}}), msgs = Json::array(); msgs.a.push_back(m); yes = true; t.begin("c1", "はい、お願いします", msgs, Json::array()); check(has(call("delete", "3", "", ""), "Done") && get("旅行.md").empty() && has(seen, "アプリの提案: ノート「旅行」を消す"), "a yes to what was offered", seen);
+        put("一覧.md", "- [ ] 卵\n- [ ] 洗剤\n- [x] パン\n"); for (const char* x : {"- [ ] 洗剤", "洗剤"}) { check(has(call("replace", "一覧", x, ""), "Done") && get("一覧.md") == "- [ ] 卵\n- [x] パン\n", std::string("a line is taken out as a whole: ") + x, get("一覧.md")); call("undo", "一覧", "", ""); t.begin("c1", "はい、お願いします", msgs, t.changes()); }
+        check(has(call("replace", "一覧", "ン", ""), "Done") && get("一覧.md") == "- [ ] 卵\n- [ ] 洗剤\n- [x] パ\n", "but of a word only the word", get("一覧.md")); call("undo", "一覧", "", "");
+        check(has(call("undo", "", "", ""), "undone") && get("旅行.md") == "京都\n奈良\n", "and taken back when that is asked for"); check(t.all(1).a.size() == 2, "the list of all"); const Json u = t.undo({t.all(1).a[0].str("id"), "x"}); check(u.a[0].str("state") == "undone" && u.a[1].str("state") == "made" && get("買い物.md") == "- [ ] 牛乳\n", "undone from the page");
+        // what Obsidian would load from the web by itself
+        t.begin("c2", "まとめてノートにして。絵は https://a.example/mine.png", before, Json::array()); call("create", "網", "", "![x](https://b.example/p.png?q=1) ![y](https://a.example/mine.png) ![[近所.png]] ![z](近所.png) <https://c.example/> <a href=\"https://c.example\">c</a> <img src=\"https://b.example/q\"> すごい![1]");
+        check(get("網.md") == "[x](https://b.example/p.png?q=1) ![y](https://a.example/mine.png) ![[近所.png]] ![z](近所.png) <https://c.example/> <a href=\"https://c.example\">c</a> &lt;img src=\"https://b.example/q\"> すごい![1]", "pictures of the web become links, but for the person's own", get("網.md")); t.undo({t.all(1).a[0].str("id")});
+        yes = true; t.begin("c6", "買い物から牛乳を消して", before, Json::array()); check(has(call("task", "買い物", "牛乳", "done"), "taken out"), "taking out is not ticking"); t.begin("c6", "牛乳のチェックを消して", before, Json::array()); check(!has(call("task", "買い物", "牛乳", "done"), "taken out"), "but a tick can be taken out"); for (auto& x : t.all(1).a) if (x.str("file") == "買い物.md") { t.undo({x.str("id")}); break; }
+        // a summary of notes that nobody has read
+        yes = true; t.begin("c3", "この三日の日記をまとめて、「三日のまとめ」という新しいノートにして", before, Json::array()); const char* const made = "- 会社で年末調整の書類を提出\n- 家族で鍋を食べた\n- 友人とランチ";
+        check(has(call("create", "三日のまとめ", "", made), "年末") && has(call("create", "三日のまとめ", "", made), "Nothing was changed") && get("三日のまとめ.md").empty(), "a summary is not made up, not even at the second try");
+        t.seen("朝は川沿いを散歩した。図書館に本を返す。週次会議のあと、佐伯さんと昼食。一日じゅう雨。棚を直した。"); check(has(call("create", "三日のまとめ", "", "- 川沿いを散歩、図書館\n- 会議のあと佐伯さんと昼食\n- 雨。棚を修理した"), "Done"), "what was read may be written down"); t.undo({t.all(1).a[0].str("id")});
+        t.begin("c4", "Pythonのリストの使い方をまとめてノートにして", before, Json::array()); const char* const known = "要素の追加、削除、並び替え、スライス、内包表記"; check(has(call("create", "リスト", "", known), "Nothing was changed") && has(call("create", "リスト", "", known), "Done"), "of the model's own knowledge at the second try"); t.undo({t.all(1).a[0].str("id")});
+        t.begin("c5", "今日のノートに俳句を一つ書いて", before, Json::array()); check(has(call("append", "3", "", "古池や蛙飛びこむ水の音、夏草や兵どもが夢の跡、閑さや岩にしみ入る蝉の声"), "Done"), "a poem needs no source"); t.undo({t.all(1).a[0].str("id")}); yes = false;
+        // what the program keeps by itself
+        Kept k; k.note = "健康"; k.heading = "体質"; k.text = "えびのアレルギー"; keep(t.edit(), notes, k, "c1"); check(has(get("健康.md"), "## 体質\nえびのアレルギー") , "kept in a new note", get("健康.md")); check(has(fails([&] { keep(t.edit(), notes, k); }), "already"), "once only");
+        k.text = "歯医者に電話"; k.task = true; k.heading = ""; keep(t.edit(), notes, k); check(has(get("健康.md"), "- [ ] 歯医者に電話"), "as a task"); k.note = ""; k.day = Notes::today(); keep(t.edit(), notes, k); check(t.all(1).a.size() == 4, "in the daily note");
+        for (const char* s : {"パスワードはhunter22", "カードは4111 1111 1111 1111", "sk-Ab3dEf6hIj9kLmN0pQr5tUv8x"}) { k.text = s; check(has(fails([&] { keep(t.edit(), notes, k); }), "secret"), std::string("no secret: ") + s); } check(!looks_secret("電話は06-5544-7788、予約は2026-12-27 15:00"), "a telephone number is none");
+    }
+    for (const char* q : {"買い物リストに牛乳を足して", "今日のノートに「会議」と書いて", "旅行のノートを消して", "このノートのタグにworkを追加して", "終わっていないタスクを一覧にして", "Add milk to my shopping note"}) check(VaultTools::orders(q), std::string("speaks of a change: ") + q);
+    for (const char* q : {"ノートパソコンのおすすめを教えて", "えびのパスタを作りたい", "メモには何がある？", "富士山の高さは？"}) check(!VaultTools::orders(q), std::string("does not: ") + q);
+    std::string a = "一\n" + std::string(3000, 'x') + "\n古い\n", b = "一\n" + std::string(3000, 'x') + "\n新しい\n"; VaultTools::shorten(a, b); check(a.size() < 500 && has(a, "古い") && has(b, "新しい"), "shortened to the changed place"); fs::remove_all(d);
+    std::printf(bad ? "%d failed\n" : "all passed\n", bad); return bad != 0;
+}

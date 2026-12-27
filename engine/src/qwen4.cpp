@@ -69,6 +69,7 @@ Qwen4::Qwen4(const Options& o) : BlockModel(o) {
         for (int p = 0; p < 1024; p++) { rope_lo_[(p * 2) * c.rot + i] = (float)std::cos(p * f); rope_lo_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * f); }
         for (int p = 0; p < 2048; p++) { rope_hi_[(p * 2) * c.rot + i] = (float)std::cos(p * 1024.0 * f); rope_hi_[(p * 2 + 1) * c.rot + i] = (float)std::sin(p * 1024.0 * f); }
     }
+    settle_on_card();
 }
 
 void Qwen4::check_shapes() const {
@@ -202,7 +203,7 @@ void Qwen4::linear(Qwen4State& st, int il, int64_t P, const float* x, int n, flo
         std::memcpy(dr, old_d + (g0 & 1) * kGroup * d, size_t(had) * d * 4); std::memcpy(dec, old_c + (g0 & 1) * kGroup, had * 4);
         for (int t = 0; t < n; t++) {
             std::memcpy(vb + (size_t(h) * n + t) * d, mixd + size_t(t) * conv + (2 * kh + h) * d, d * 4);
-            const float* p = ba + size_t(t) * B; beta[t] = sigmoid(p[h]); dec[had + t] = std::exp(L.a[h] * std::log1p(std::exp(p[vh + h] + L.dt[h])));
+            const float* p = ba + size_t(t) * B; beta[t] = sigmoid(p[h]); dec[had + t] = (float)std::exp((double)(L.a[h] * (float)std::log1p((double)(float)std::exp((double)(p[vh + h] + L.dt[h])))));
         }
         float* S = s.S.as<float>() + size_t(h) * d * d;
         for (int t = 0; t < n;) {
@@ -357,10 +358,8 @@ void Qwen4::ngram_start(const Qwen4State& st, const int* tokens, int n) {
     for (size_t i = 0; i < ngram_ids_.size(); i++) ws->io().read(ws->ngram_file(), &ngram_raw_[i * T.row_bytes], T.row_bytes, T.off + ngram_ids_[i] * T.row_bytes, &ngram_got_[i], 1, 2);
     ws->io().flush(); ngram_n_ = n;
 }
-void Qwen4::ple(Qwen4State& st, const int* tokens, int at, int n, float* res) {
-    const int D = c.dim, W = D * c.streams, hd = ws->dir.ngram.dim;
-    float *emb = scratch(S_PLE, size_t(n) * c.ple_dim), *key = scratch(S_PK, size_t(n) * W), *val = scratch(S_PV, size_t(n) * D);
-    float *gv = scratch(S_PG, size_t(n) * W), *gn = scratch(S_PN, size_t(n) * W);
+const float* Qwen4::ngram_embed(const Qwen4State& st, const int* tokens, int at, int n) {
+    const int hd = ws->dir.ngram.dim; float* emb = scratch(S_PLE, size_t(n) * c.ple_dim);
     if (ngram_n_ == n && at == 0) {
         for (size_t i = 0; i < ngram_ids_.size(); i++) { ws->io().wait(ngram_got_[i], 0); if (ngram_got_[i].load() != 1) throw std::runtime_error("reading the n-gram table failed"); dequant_row(ws->dir.ngram.type, &ngram_raw_[i * ws->dir.ngram.row_bytes], emb + i * hd, hd); }
         ngram_n_ = 0;
@@ -368,6 +367,12 @@ void Qwen4::ple(Qwen4State& st, const int* tokens, int at, int n, float* res) {
         std::vector<uint64_t> rows; ngram_rows(st, tokens, at, n, rows);
         pool.dynamic((int)rows.size(), 4, [&](int a, int e) { ws->read_rows(ws->dir.ngram, ws->ngram_file(), &rows[a], e - a, emb + size_t(a) * hd, hd); });
     }
+    return emb;
+}
+void Qwen4::ple(Qwen4State& st, const int* tokens, int at, int n, float* res) {
+    const int D = c.dim, W = D * c.streams; const float* emb = ngram_embed(st, tokens, at, n);
+    float *key = scratch(S_PK, size_t(n) * W), *val = scratch(S_PV, size_t(n) * D);
+    float *gv = scratch(S_PG, size_t(n) * W), *gn = scratch(S_PN, size_t(n) * W);
     mm(ple_key_, emb, c.ple_dim, n, key, W); mm(ple_value_, emb, c.ple_dim, n, val, D);
     pool.split(n * c.streams, [&](int a, int e) {
         std::vector<float> qn(D);
@@ -399,9 +404,11 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     for (auto& p : s.pictures) if (!p.v && p.first < s.len() + n && p.first + int64_t(p.cols) * p.rows > s.len()) throw std::runtime_error("a picture is missing");
+    const bool there = n <= kUndo && s.pictures.empty() && card_free(s); if (!there || (s.mem_len + n + 3) / 4 - (int64_t)s.slots.size() > (int64_t)s.free_slots.size()) leave(s);
     const size_t gone = s.evicted.size(); spans_.clear();
     Work work(*this, n); add_blocks(s, n); if (!s.pictures.empty()) { locate(s); if (s.evicted.size() != gone) rebuild_index(s); }  // counts have moved
     const int64_t P = s.mem_len; const int D = c.dim, W = D * c.streams; ngram_start(s, tokens, n);
+    if (there) { forward_on_card(s, tokens, n, logits, n_logits); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick(); return; }
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     float *all = scratch(S_RES, size_t(n) * W), *mid = scratch(S_X, size_t(n) * D), *inj = scratch(S_INJ, size_t(n) * c.streams), *y = scratch(S_Y, size_t(n) * D);
     float *cur = scratch(S_CUR, size_t(kChunk) * D), *cinj = scratch(S_BINJ, size_t(kChunk) * c.streams);
@@ -459,7 +466,7 @@ void Qwen4::accept(State& base, int n) {
     for (auto& l : s.lin) settle(l, drop);
     settle_ple(s, drop);
     if (s.ahead) { auto& a = *s.ahead; const size_t W = size_t(c.dim) * c.streams * 4; if (n && a.held) { std::memcpy(a.h.p, a.h.p + size_t(a.held - drop) * W, W); a.ready = true; } a.held = 0; }
-    accept_blocks(s, n);
+    take_blocks(s, n); accept_blocks(s, n);
     if (drop) while (!s.pictures.empty() && s.pictures.back().first >= s.len()) s.pictures.pop_back();
 }
 

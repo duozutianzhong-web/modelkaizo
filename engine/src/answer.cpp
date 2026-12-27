@@ -1,10 +1,16 @@
 #include "answer.h"
 
+#include <algorithm>
 #include <chrono>
 
 #include "platform.h"
 
 namespace mk {
+
+int repeated(const std::vector<int>& t) {
+    for (size_t p = 1; p <= 8; p++) { size_t n = std::min(p, t.size()); while (n < t.size() && t[t.size() - 1 - n] == t[t.size() - 1 - n + p]) n++; if (n >= kRepeated) return (int)n; }
+    return 0;
+}
 
 Answer::Answer(const Owner& who, std::string i, int question, bool a, Json o) : owner(who), id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
 

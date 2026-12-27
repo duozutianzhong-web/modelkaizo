@@ -40,6 +40,7 @@ a.back{color:var(--ink);text-decoration:none;border:1px solid var(--line);border
 svg text{fill:var(--soft);font-size:12px;font-variant-numeric:tabular-nums}.grid{stroke:var(--line);stroke-width:1}.ref{stroke:var(--soft);stroke-width:1.5;stroke-dasharray:6 4}
 .wash{fill:var(--own);opacity:.1}.l1{stroke:var(--own)}.l2{stroke:var(--other)}.l1,.l2{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.end{fill:var(--own);stroke:var(--field);stroke-width:2}.end.o{fill:var(--other)}.cross{stroke:var(--soft);stroke-width:1}.bar{fill:var(--own)}
 .tip{position:absolute;top:0;pointer-events:none;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:13px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px #0002;z-index:1}.tip b{margin-right:6px}.tip .keys{font-size:13px;display:block}.tip .keys span{display:flex}
+#limits{font-size:14px;margin:12px 2px 0}#limits a{color:var(--key);text-underline-offset:3px}
 #cores{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
 #cores.many{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}
 .core{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}.core div:first-child{display:flex;justify-content:space-between;align-items:baseline}.core b{font-weight:600;font-size:15px;font-variant-numeric:tabular-nums}.core .meter{height:8px;margin:4px 0 3px}.core .meter i{background:var(--other)}
@@ -58,6 +59,7 @@ details{margin-top:18px}summary{cursor:pointer}.scroll{overflow:auto}table{borde
   <div id="all" hidden>
     <section class="panel" id="state"><div><div id="what"><i></i><span></span></div><div id="why" class="soft"></div></div><div id="speed"><div class="soft"></div><b></b><span class="u soft">トークン/秒</span></div></section>
     <section class="cards" aria-label="いまの使用量"><div class="panel card" id="cpu"></div><div class="panel card" id="ram"></div><div class="panel card" id="disk"></div></section>
+    <p id="limits" class="soft" hidden><span></span> <a href="/#set=limits">設定で変える</a></p>
     <h2>これまでの動き(最大10分)</h2>
     <section class="charts" id="charts"></section>
     <div id="corebox"><h2>CPUのコアごとの使用率(全体)</h2><section id="cores"></section></div>
@@ -91,6 +93,7 @@ function cards(){const{cpu,ram,disk,model}=D,work=/^(reading|writing|busy)$/.tes
   r<.04||free<4e8?say(c.s,"crit","残りがわずかです。ほかのプログラムを閉じてください。"):r<.1?say(c.s,"warn","残りが少なめです。"):say(c.s,"",(has(ram.budget)?`正常です。このプログラムの上限は約${gb(ram.budget)}で、`:"正常です。")+"会話が長くなっても増えません。")}}
  {const c=card("disk","SSD");c.hidden=!has(disk.own)&&!has(disk.free);if(!c.hidden){const full=has(disk.total)&&has(disk.free);c.v.hidden=c.m.hidden=!full;if(full){const u=(1-disk.free/disk.total)*100;put(c.b,String(Math.round(u)));put(c.u,"%使用");meter(c.m,[0,u],`SSDの容量 ${pc(u)}を使用`)}keys(c.k,[...(full?[["n",`空き ${gb(disk.free)}`]]:[]),...(has(disk.own)?[["n",`読み込み ${num(disk.own/1e6)}MB/秒`]]:[])]);
   disk.free<2e9?say(c.s,"crit","空き容量がほとんどありません。会話を保存できなくなります。"):disk.free<1e10?say(c.s,"warn","空き容量が少なめです。会話の保存にも使います。"):say(c.s,"",(disk.own??0)>5e6?"正常です。メモリに入らない部分を読みながら動きます。":"正常です。いまはほとんど読んでいません。")}}}
+function limits(){const l=D.limits;$("limits").hidden=!l;if(l)put($("limits").firstChild,`使う量の上限: メモリ ${l.ram.now.toFixed(1)}GB、CPU ${l.threads.now}コア(${Math.round(100*l.threads.now/l.threads.most)}%)。GPU: ${l.gpu.on?`${l.gpu.name}で、モデルの${l.gpu.used<.95?Math.max(1,Math.round(l.gpu.used*1e3))+"MB":l.gpu.used.toFixed(1)+"GB"}を計算しています`:"使っていません"}。`)}
 function state(){const m=D.model,k=m.doing,w=$("what");w.className=k=="idle"?"":"on";put(w.lastChild,{idle:"待機中",reading:"読んでいます",writing:"書いています",searching:"ネットで調べています",busy:"使用中"}[k]||"");
  const t=m.seconds>=2?`(${long(m.seconds)})`:"";put($("why"),k=="idle"?"質問を待っています。":k=="busy"?"順番が来たら答えます。":k=="reading"?(m.total>1?`質問や資料 ${num(m.total)}トークンを読んでいます${t}。`:"準備しています。"):k=="writing"?`返答の${num(m.reply||1)}トークン目です${t}。`:`検索サービスの返事を待っています${t}。`);
  const s=$("speed");s.hidden=!has(m.speed);if(has(m.speed)){put(s.children[0],k=="writing"?"いまの返答の速さ":"前回の返答の速さ");put(s.children[1],m.speed.toFixed(1))}}
@@ -133,11 +136,11 @@ function draw(){const n=rows.length,Z=span();if(!n)return;for(const o of plots){
 function cores(){const e=D.cpu.each,box=$("cores");$("corebox").hidden=!e;if(!e)return;box.className=e.length>32?"many":"";while(box.children.length>e.length)box.lastChild.remove();e.forEach((v,i)=>{let c=box.children[i];if(!c){c=el("div","core");const t=el("div");t.append(el("span","soft",`${i+1}`),el("b"));const m=el("div","meter");m.append(el("i"));c.append(t,m);box.append(c)}put(c.firstChild.lastChild,pc(v));c.lastChild.firstChild.style.width=v+"%"})}
 function facts(id,list){const d=$(id);d.replaceChildren(...list.filter(x=>has(x[1])).flatMap(([k,v])=>[el("dt","",k),el("dd","",v)]))}
 function details(){const{cpu,ram,disk,model:m}=D;facts("pc",[["CPU",cpu.name],["コア / スレッド",cpu.cores&&`${cpu.cores} / ${cpu.threads}`],["いまのクロック",has(cpu.mhz)?(cpu.mhz/1e3).toFixed(2)+"GHz":null],["順番待ちの処理(1・5・15分平均)",cpu.load?.map(x=>x.toFixed(1)).join(" ・ ")],["使えるCPUの上限",has(cpu.limit)?`${+cpu.limit.toFixed(2)}コア分`:null],["搭載メモリ",has(ram.total)?gb(ram.total):null],["使えるメモリの上限",has(ram.limit)?gb(ram.limit):null],["SSDの読み込み(全体)",has(disk.all)?num(disk.all/1e6)+"MB/秒":null],["SSDの容量",has(disk.total)?`${gb(disk.total)}(空き ${gb(disk.free)})`:null],["起動してから",has(D.machine_up)?long(D.machine_up):null]]);
- facts("model",[["名前",m.name],["計算に使うスレッド",has(m.threads)?String(m.threads):null],["CPUの命令",m.kernels],["メモリの上限の目安",has(ram.budget)?gb(ram.budget):null],["いまの会話",has(m.held)?`${num(m.held)} / ${num(m.capacity)}トークン`:null],["会話のこれまでの合計",m.all>m.held?`${num(m.all)}トークン`:null],[m.doing=="writing"?"いまの返答":"前回の返答",m.reply?`${num(m.reply)}トークン`:null],["1トークンあたりのSSD読み込み",has(m.read_bytes)?(m.read_bytes/1e6).toFixed(m.read_bytes<1e7?1:0)+"MB":null],["1トークンあたりのSSD待ち",has(m.wait_ms)?m.wait_ms.toFixed(1)+"ミリ秒":null],["起動してから",long(D.up)]])}
+ facts("model",[["名前",m.name],["計算に使うスレッド",has(m.threads)?String(D.limits?.threads.now??m.threads):null],["CPUの命令",m.kernels],["メモリの上限の目安",has(ram.budget)?gb(ram.budget):null],["いまの会話",has(m.held)?`${num(m.held)} / ${num(m.capacity)}トークン`:null],["会話のこれまでの合計",m.all>m.held?`${num(m.all)}トークン`:null],[m.doing=="writing"?"いまの返答":"前回の返答",m.reply?`${num(m.reply)}トークン`:null],["1トークンあたりのSSD読み込み",has(m.read_bytes)?(m.read_bytes/1e6).toFixed(m.read_bytes<1e7?1:0)+"MB":null],["1トークンあたりのSSD待ち",has(m.wait_ms)?m.wait_ms.toFixed(1)+"ミリ秒":null],["起動してから",long(D.up)]])}
 function table(){const t=$("table");if(!t.closest("details").open)return;const per=Math.round(60/(D.every||1)),head=["","CPU(全体)","CPU(このプログラム)","メモリ(全体)","メモリ(このプログラム)","SSD読み込み","書く速さ"],R=[];
  for(let end=rows.length,m=0;end>0&&m<10;end-=per,m++){const r=rows.slice(Math.max(0,end-per),end),mean=(k,f)=>{const v=r.map(x=>x[k]).filter(has);return v.length?f(v.reduce((a,b)=>a+b)/v.length):"–"},w=r.filter(x=>x.doing==2&&has(x.speed)).map(x=>x.speed);R.push([m?`${m}〜${m+1}分前`:"この1分",mean("cpu",pc),mean("own_cpu",pc),mean("ram",v=>(v/1e3).toFixed(1)+"GB"),mean("own_ram",v=>(v/1e3).toFixed(1)+"GB"),mean("read",v=>num(v)+"MB/秒"),w.length?(w.reduce((a,b)=>a+b)/w.length).toFixed(1):"–"])}
  const tr=(c,l)=>{const r=el("tr");r.append(...l.map(x=>el(c,"",x)));return r};t.replaceChildren(tr("th",head),...R.map(r=>tr("td",r)))}
-function show(){$("first").hidden=true;$("all").hidden=false;$("all").className="";state();cards();draw();cores();details();table()}
+function show(){$("first").hidden=true;$("all").hidden=false;$("all").className="";state();cards();limits();draw();cores();details();table()}
 
 // ---- Fetching: one request at a time, only what is new, nothing while the page is hidden. Through the relay every request costs, so less often.
 // Of what the model does, people see only what concerns their own answers.
@@ -155,6 +158,7 @@ async function ask(){clearTimeout(timer);if(asking||document.hidden)return;askin
 document.onvisibilitychange=()=>{if(!document.hidden)ask()};
 new ResizeObserver(()=>{if(D)draw()}).observe($("charts"));document.querySelector("details").ontoggle=()=>{if(D)table()};
 document.querySelector(".back").onclick=e=>{if(opener&&!opener.closed){e.preventDefault();close();setTimeout(()=>{location.href="/"},300)}};  // opened from the chat, which is still there
+document.querySelector("#limits a").onclick=e=>{if(opener&&!opener.closed){e.preventDefault();opener.location.hash="set=limits";close();setTimeout(()=>{location.href="/#set=limits"},300)}};
 ask();
 </script>
 </body>

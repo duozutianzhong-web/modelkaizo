@@ -45,6 +45,10 @@ public:
     // Null if there are none to spare; `bytes` becomes what was given.
     uint8_t* borrow(size_t& bytes);
     void give_back();
+    // Empties about so much of the cache and gives its RAM back to the system, until take_back(): room for something that is needed for a short
+    // time beside all else. Gives less if there is not that much to spare. Between passes only.
+    void set_aside(uint64_t bytes);
+    void take_back();
     // Memory that others will need only later holds experts until then: move_in() returns the slots put there, in the order of their
     // addresses. move_out() empties one of them; an expert that is worth more than another one takes its place. Only between the uses
     // of experts, on the thread that runs the pass. over: the memory goes away, whatever a broken pass has left behind.
@@ -64,7 +68,9 @@ public:
 
     int experts() const { return per_layer_; }  // of one layer
     int slots() const { return (int)nslots_; }
-    int slots_for(int layer) const { const auto& p = pools_[pool_of_[layer]]; return p.count - p.lent; }  // how many experts of a layer can be held at once
+    bool holds(int layer) const { for (auto& [p, n] : sizes_[layer]) if (n > pools_[p].count - pools_[p].lent) return false; return true; }  // all experts of a layer at once
+    // Where to divide ids so that the cache always holds two parts that follow each other; one part if it holds all. Begins with 0 and ends with their number.
+    std::vector<size_t> turns(int layer, const std::vector<int>& ids) const;
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
@@ -79,7 +85,7 @@ public:
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0; std::vector<int> guests = {}; };  // experts of the same size share slots; few: how many borrow() leaves; guests: more slots, from move_in()
+    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0, aside = 0; int64_t experts = 0; std::vector<int> guests = {}; };  // experts of the same size share slots, whichever layers they are of; few: how many borrow() leaves; aside: those of the lent that set_aside() has; guests: more slots, from move_in()
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
@@ -90,13 +96,16 @@ private:
     void settle(Place& p);
     void restart(int64_t turn);  // forgets what has been read ahead
     int key(int l, int id) const { return l * per_layer_ + id; }
-    void find_victims(int layer, int n, double max_score, std::vector<int>& out);
+    void find_victims(int layer, int pool, int n, double max_score, std::vector<int>& out);
+    std::vector<std::pair<int, int>> find_room(int layer, std::vector<int>& ids, int part);  // expert, slot
+    void lend(size_t slot);
     void start_load(int k, int s, bool urgent);
-    void bind(Slot& s, int layer, uint8_t* p) const;
-    uint64_t loaded_bytes(int layer) const;
+    void bind(Slot& s, int key, uint8_t* p) const;
+    uint64_t loaded_bytes(int layer, int id) const;
+    std::vector<std::pair<uint64_t, int>> loaded_sizes(int layer) const;  // each size with the number of its experts
     const RingTable* ring(const PackMat& m) const { return ring_layout(m.fmt) ? &dir.rings[m.lut] : nullptr; }
     Fmt held(Fmt f) const { return compact_ && (f != Fmt::X2 || compact_below_ >= 1) ? f : expanded(f); }  // in RAM. X2 is slow without a fast lookup
-    bool as_stored(int layer) const { for (auto& p : dir.experts[layer].part) if (held(p.fmt) != p.fmt) return false; return true; }
+    bool as_stored(const PackExperts& e) const { for (auto& p : e.part) if (held(p.fmt) != p.fmt) return false; return true; }
     void expand(Slot& s);
     double worth(int key) const;
 
@@ -113,8 +122,9 @@ private:
     bool in_use_ = false;           // the layer of turn_ is being computed
     int per_layer_ = 0;
     std::vector<Pool> pools_;
-    std::vector<int> pool_of_;  // by layer
-    std::vector<int> lent_;     // slots
+    std::vector<int> pool_of_;  // by expert
+    std::vector<std::vector<std::pair<int, int>>> sizes_;  // by layer: its pools, and how many of its experts belong to each
+    std::vector<int> lent_, aside_;     // slots
     size_t nslots_ = 0;
     Buffer arena_;
     std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()

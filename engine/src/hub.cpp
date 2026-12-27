@@ -23,9 +23,10 @@ namespace fs = std::filesystem;
 namespace mk {
 
 // The commit, the sizes and the checksums are fixed here, so that nobody can put another file in its place later.
-const Source kQwen4 = {"SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", "f0341d188c5a9b7b1189705216afc071a94646c7", "apache-2.0", {
+Source kQwen4 = {"SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", "f0341d188c5a9b7b1189705216afc071a94646c7", "apache-2.0", {
     {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf", 16161538144, "d0ddbf1635bbb9fc23172aeb1d9782d3634bab620a6869268a13f3fe01218339"},
-    {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"}}, 16296669795, 1};
+    {"UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"}}, 16296669795, 1, "", "",
+    {"mmproj-BF16.gguf", 902822144, "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"}};
 
 namespace {
 
@@ -187,7 +188,7 @@ std::string Source::name() const { if (!title.empty()) return title; const std::
 static Source look_up_list(const std::string& url) {
     std::string got; if (run_loader(url, "", got, [] {})) throw Stopped("モデルの一覧を読めませんでした。アドレスと、インターネットのつながりを確かめてください。\n  " + url);
     const auto wrong = [&]() { return Stopped("モデルの一覧の内容が正しくありません。\n  " + url); }; Json j; try { j = Json::parse(got); } catch (const std::exception&) { throw wrong(); }
-    if (const Json* f = j.find("format"); f && f->s != kPackMagic) throw Stopped("このモデルを使うには、modelkaizoの新しい版が必要です。更新してから、もう一度始めてください。\n  " + url);  // the kind of model file that comes of it
+    if (const Json* f = j.find("format"); f && f->s != kPackMagic && f->s != kMixedMagic) throw Stopped("このモデルを使うには、modelkaizoの新しい版が必要です。更新してから、もう一度始めてください。\n  " + url);
     const auto size = [&](const Json& x) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15)) throw wrong(); return (uint64_t)n; };
     const auto sum = [&](const Json& x) { const std::string h = x.str("sha256"); if (h.size() != 64 || h.find_first_not_of("0123456789abcdef") != std::string::npos) throw wrong(); return h; };
     const Json *o = j.find("original"), *files = o ? o->find("files") : nullptr, *layers = j.find("layers"); if (!files || files->a.empty() || !layers) throw wrong();
@@ -197,7 +198,8 @@ static Source look_up_list(const std::string& url) {
     for (const Json& x : layers->a) {
         const double l = x.num("layer", -1); const std::string name = x.str("name"); if (!(l >= 0 && l < 4096) || name.empty() || name != file_name(name)) throw wrong();
         for (auto& f : s.files) if (f.layer == (int)l) throw wrong();
-        s.files.push_back({name, size(x), sum(x), 0, "", (int)l});
+        std::vector<int> ways; int next = 0; if (const Json* w = x.find("ways")) for (const Json& k : w->a) { if (k.type != Json::Number || !(k.n >= 0 && k.n <= next && k.n < 256) || k.n != (int)k.n) throw wrong(); ways.push_back((int)k.n); next += k.n == next; }
+        s.files.push_back({name, size(x), sum(x), 0, "", (int)l, ways});
     }
     s.packed = s.bytes() * 3 / 2; return s;
 }
@@ -233,6 +235,8 @@ std::vector<std::string> download(const Source& s, const std::string& folder, co
     }
     return r;
 }
+
+void fetch_eyes(const std::string& folder, const Tell& tell) { Working working; const Remote& f = kQwen4.eyes; download_file(url_of(kQwen4, f), f, folder + "/vision.gguf", [&](Progress::Step step, uint64_t n, double rate) { tell({step, n, f.size, rate}); }); }
 
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell) {
     Working working;

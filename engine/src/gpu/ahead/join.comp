@@ -1,0 +1,31 @@
+#version 450
+// The input of the look-ahead layer for one stream of a token: rms_norm() of the token's embedding, then that of the stream after the token
+// before it, both ready for the product. A work group for each half. The squares are added up in 16 sums, as in the kernels.
+#extension GL_GOOGLE_include_directive : require
+layout(constant_id = 0) const uint DIM = 2048;
+layout(constant_id = 1) const uint STREAMS = 4;
+layout(constant_id = 2) const uint ROWS = 32;
+layout(constant_id = 3) const uint PLAIN = 0;  // 1: floats, for a matrix of floats
+layout(local_size_x = 128) in;
+#include "float/room.glsl"
+layout(push_constant) uniform Push { uint embed, ring, first, norms, to; float eps; uint none; } p;  // first: row of the token before the first; none: 1 if there is none; norms: of the embedding, then of each stream
+#include "float.glsl"
+#include "float/ready.glsl"
+shared float v[DIM]; shared float part[16];
+
+void main() {
+    if (stopped()) return;
+    const uint me = gl_LocalInvocationIndex, half_ = gl_WorkGroupID.x % 2, s = gl_WorkGroupID.x / 2, t = gl_WorkGroupID.y, ring = p.ring + ((p.first + t) % ROWS * STREAMS + s) * DIM;
+    for (uint c = me; c < DIM; c += 128) v[c] = half_ == 0 ? get(p.embed + t * DIM + c) : t < p.none ? 0.0f : constant(ring + c);
+    barrier();
+    if (me < 16) { precise float sum = 0.0f; for (uint c = me; c < DIM; c += 16) sum = v[c] * v[c] + sum; part[me] = sum; }
+    barrier();
+    precise float sum = part[0] + part[8]; for (int i = 1; i < 8; i++) { precise const float two = part[i] + part[i + 8]; sum = sum + two; }
+    precise const float mean = divide(sum, float(DIM)) + p.eps; const float scale = divide(1.0f, root(mean)); const uint norm = p.norms + (half_ == 0 ? 0 : 1 + s) * DIM;
+    for (uint c = me; c < DIM; c += 128) v[c] = product_of(product_of(v[c], scale), constant(norm + c));
+    barrier(); const uint nc = 2 * DIM, row = t * STREAMS + s;
+    for (uint k = me; k < DIM / 32; k += 128) {
+        if (PLAIN == 1) { for (uint i = 0; i < 32; i++) set(p.to + row * nc + half_ * DIM + k * 32 + i, v[k * 32 + i]); continue; }
+        float x[32]; for (uint i = 0; i < 32; i++) x[i] = v[k * 32 + i]; ready(p.to + row * record(nc), nc, half_ * (DIM / 32) + k, x);
+    }
+}

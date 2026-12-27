@@ -15,8 +15,11 @@
 #include "chat.h"
 #include "check.h"
 #include "decode.h"
+#include "eyes.h"
 #include "gpu_check.h"
+#include "graphics.h"
 #include "hub.h"
+#include "pc_limits.h"
 #include "model.h"
 #include "pack.h"
 #include "places.h"
@@ -59,8 +62,22 @@ void report(Model& m, State* st, const char* what, int n, double s, double cpu) 
 }
 }  // namespace
 
+#ifdef MK_UPDATE_TRIAL
+// Only in the program for tests, which is never published: another small model in the place of the standard one. "REPO COMMIT PATH SIZE SHA256 PATH SIZE SHA256", of the model and of what it sees with.
+static void other_standard() { const char* e = std::getenv("MK_STANDARD"); if (!e) return; std::istringstream in(e); Source s; Remote f{"", 0, ""}; in >> s.repo >> s.commit >> f.path >> f.size >> f.sha256 >> s.eyes.path >> s.eyes.size >> s.eyes.sha256; s.files = {f}; s.packed = f.size * 3 / 2; kQwen4 = s; }
+// Cards that are not there.
+static bool trial_cards() { const char* e = std::getenv("MK_CARDS"); if (!e) return false; if (!std::strcmp(e, "breaks")) std::abort(); std::printf("%s\n", e); return true; }
+// MK_CARD_BREAKS: "opens" ends the program where a driver could, FILE has the card fail once there is such a file.
+static void card_opens(const Options& o) { const char* e = std::getenv("MK_CARD_BREAKS"); if (e && o.card != kNoCard && !std::strcmp(e, "opens")) std::_Exit(3); }
+static void card_works(Model& m) { const char* e = std::getenv("MK_CARD_BREAKS"); if (e && m.card) std::thread([&m, f = std::string(e)] { while (!std::filesystem::exists(fs_path(f))) std::this_thread::sleep_for(std::chrono::milliseconds(20)); m.lose_card("the graphics card failed: run (-4)"); }).detach(); }
+#else
+static void card_opens(const Options&) {}
+static void card_works(Model&) {}
+static void other_standard() {}
+static bool trial_cards() { return false; }
+#endif
 int main(int argc, char** argv) try {
-    start_program(); const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
+    start_program(); other_standard(); const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
     if (!a.s("data").empty()) places::data(a.s("data"));
     const bool named = !a.s("dir").empty();  // whoever starts it says where the conversations are
     if (cmd == "pack") {
@@ -72,11 +89,12 @@ int main(int argc, char** argv) try {
         if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo check IN.gguf [--ram GB]");
         const Json r = check_model(a.pos, uint64_t(a.f("ram", 0) * 1e9)); std::printf("%s\n", a.f("json", 0) ? r.dump().c_str() : describe(r).c_str()); return r.find("problems")->a.empty() ? 0 : 1;
     }
+    if (cmd == "cards") return trial_cards() ? 0 : graphics::print_cards();
     if (cmd == "gpu") return check_gpu(a.pos.empty() ? "" : a.pos[0]) ? 0 : 1;  // [MODEL]: what the graphics cards here are, whether they compute right, and how fast
     if (cmd == "version") { std::printf("%s\n", update::version().c_str()); return 0; }
     const bool guided = cmd == "start"; if (guided || cmd == "serve") {  // --update off: no look for new versions, no keeper
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
-        update::begin(a.opt);
+        update::begin(a.opt); limits::given(a.opt, guided);
     }
     if (guided) {  // the options of `serve`; the model is asked for and remembered
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
@@ -86,9 +104,14 @@ int main(int argc, char** argv) try {
         if (a.s("dir").empty()) { a.opt["dir"] = places::chats(a.pos.at(0), true); std::printf("会話の場所: %s\n", a.s("dir").c_str()); }
         Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel([] { std::error_code ec; return std::filesystem::exists(fs_path(Door::profile()) / "relay", ec) ? std::optional(relay_key()) : std::nullopt; });
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
-        std::string sight = a.s("vision"); if (sight.empty()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
+        std::string sight = a.s("vision"), blind; const std::string at_model = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; const bool beside = sight.empty() && std::filesystem::exists(fs_path(at_model)); if (beside) sight = at_model;  // the encoder for pictures may lie next to the model. If it cannot be used, the chat starts without
         if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) { remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir")); places::used(Door::profile(), o.path); }
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); std::unique_ptr<Model> mp; card_opens(o);
+        if (o.card != kNoCard && guided && !limits::card_given()) try { mp = open_model(o); } catch (const std::exception& e) { limits::without_card(e.what()); o.card = kNoCard; o.card_memory = 0; }
+        if (!mp) try { mp = open_model(o); } catch (const std::exception&) { if (!beside) throw; o.besides = 0; mp = open_model(o); blind = "メモリの上限が小さいため、画像を見られません。「設定」の「使う量の上限」で増やしてください。"; }
+        Model& m = *mp; if (beside && blind.empty() && m.sees()) try { if (open_vision(sight, m.pool)->dim() != m.sees()) throw std::runtime_error("画像を読むファイルがこのモデルに合いません"); } catch (const std::exception& e) { blind = "画像を見るためのファイル(vision.gguf)を使えません。"; std::fprintf(stderr, "%s: %s\n", sight.c_str(), e.what()); }
+        if (!blind.empty()) { sight.clear(); std::printf("%s\n", blind.c_str()); } eyes::opened(o.path, sight.empty() && !beside && m.sees() && m.tok.special("<|image_pad|>") >= 0, blind);
+        if (guided) { remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir")); places::used(Door::profile(), o.path); }
         std::thread([at = utf8(std::filesystem::absolute(fs_path(o.path)).parent_path())] { for (;;) { places::clean_models(at); places::clean_data(); std::this_thread::sleep_for(std::chrono::duration<double>(places::day())); } }).detach();  // only now, as whoever still chooses a model may go on with what is there
         std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
@@ -96,7 +119,7 @@ int main(int argc, char** argv) try {
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         if (door.own()) chat.open_notes(*door.own());
-        serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
+        card_works(m); limits::opened(m, [&chat](int n) { chat.use_threads(n); }); chat.answered = limits::answered; chat.card_failed = limits::card_failed; serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
     }
     if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
     if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets. ADDRESS: of a relay, or a whole link to it

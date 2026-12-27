@@ -45,8 +45,9 @@ public:
 
     // Tokens P .. P + n of layer `layer`. y: where the result of the layer before lies, which goes into the streams first by at().inject; kNone: nothing.
     // Afterwards at().res lacks only the experts' result, whose input is at().mid and which is to be taken up by the new at().inject. What is written before must be
-    // finished; the last step is not, so then() has to follow. at().y is overwritten.
-    void add(State& s, int layer, int64_t P, int n, uint32_t y);
+    // finished; the last step is not, so then() has to follow. at().y is overwritten. ready, nc: for at().mid, as in mix(). It moves the state on at once: if later
+    // layers are recorded anew after a stop, ran() has to be called before.
+    void add(State& s, int layer, int64_t P, int n, uint32_t y, uint32_t ready = kNone, int nc = 0);
     // The delta net alone, as Qwen4::linear(): x are its inputs as floats and `ready` the same as put_input() makes them for K5, without gaps between tokens; the result goes to `to`.
     void net(State& s, int layer, int64_t P, int n, uint32_t x, uint32_t ready, uint32_t to);
     // After run(): the layers [first, end) of the list are done. The others have changed nothing of the state if the list was stopped() before them or was given up.

@@ -1,0 +1,17 @@
+#version 450
+// How much of the shared expert a token gets: the sigmoid of a sum that is added up strictly in order. One work group for a token.
+#extension GL_GOOGLE_include_directive : require
+layout(constant_id = 0) const uint DIM = 2048;
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Arena { uint w[]; };
+layout(std430, binding = 1) buffer Work { uint b[]; };
+layout(push_constant) uniform Push { uint x, gate, to; } p;  // gate: in the arena
+#include "float.glsl"
+shared float v[DIM];
+
+void main() {
+    if (stopped()) return;
+    const uint t = gl_WorkGroupID.x; for (uint i = gl_LocalInvocationIndex; i < DIM; i += 64) v[i] = product_of(get(p.x + t * DIM + i), uintBitsToFloat(w[p.gate + i]));
+    barrier(); if (gl_LocalInvocationIndex != 0) return;
+    float s = 0; for (uint i = 0; i < DIM; i++) s = sum_of(s, v[i]); set(p.to + t, sigmoid(s));
+}
