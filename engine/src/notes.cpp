@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <locale>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -23,6 +24,8 @@
 namespace fs = std::filesystem;
 namespace mk {
 namespace {
+// Regular expressions fill a table of the standard library at their first use, without a lock, and that may be on two threads at once. So it is filled before there are any.
+const bool kFilled = [] { const auto& f = std::use_facet<std::ctype<char>>(std::locale::classic()); for (int c = 0; c < 256; c++) f.narrow(char(c), c ? 0 : 1); return true; }();
 constexpr size_t kLongest = 150;  // bytes of a name: 50 Japanese characters, so that Windows can still open it some folders down
 std::string all_of(const fs::path& p) { File f; f.open(utf8(p)); std::string s(size_t(f.size()), 0); f.read_at(s.data(), s.size(), 0); return s; }  // throws if another program holds it
 std::string name_of(const std::string& path) { const fs::path p = fs_path(path).lexically_normal(); return utf8(p.has_filename() ? p.filename() : p.parent_path().filename()); }
