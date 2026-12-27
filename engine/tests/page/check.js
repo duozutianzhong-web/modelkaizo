@@ -52,6 +52,9 @@ const behaviour = async (b, U, k, o) => {
   await menu('削除'); await p.waitForTimeout(600); say(p.lastDialog?.includes('猫の名前') && (await p.textContent('#list')).includes('見つかりません'), 'deleted after asking', p.lastDialog + ' ' + await p.textContent('#list')); await p.fill('#find', '');
   say(await ev(() => [...document.querySelectorAll('#list h2')].map(x => x.textContent).join()) == '今日,昨日,この1週間,この1か月,それより前', 'grouped by day');
   if (!touch) { await p.click('#new'); await ask('短く'); await idle(); await p.click('.bot .meta button'); say(await ev(() => navigator.clipboard.readText()) == 'はい、どうぞ。', 'the whole answer is copied'); }
+  // an answer that began to repeat itself
+  if (await ev(() => document.querySelector('main').inert)) await p.keyboard.press('Escape');
+  await ask('ぐるぐる'); await idle(); const round = () => ev(() => { const m = document.querySelector('.msg:last-child'); return m.querySelector('.body').textContent == 'むかしむかし。' && m.textContent.includes('同じ言葉の繰り返し'); }); say(await round(), 'what an answer repeated is taken away, and it says so'); await p.reload(); await p.waitForSelector('.bot'); say(await round(), 'also when it is opened again');
   await c.close();
 };
 

@@ -1180,7 +1180,7 @@ Json ChatEngine::answer(Answer& a) {
         for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", 1e18);  // no limit unless one is asked for
-    bool hurried = old.find("hurried"), ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
+    bool hurried = old.find("hurried"), repeats = false, ponder = think; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
 
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || thoughts >= most; };
@@ -1194,6 +1194,7 @@ Json ChatEngine::answer(Answer& a) {
         if (more) { r.set("more", true); if (in_thought) r.set("in_thought", true); }
         if (thoughts) { r.set("thoughts", thoughts); r.set("thought_seconds", thought_s); }
         if (hurried) r.set("hurried", true);
+        if (repeats) r.set("repeats", true);
         if (!recalled.a.empty()) r.set("recalled", recalled);
         if (!sources.a.empty()) r.set("sources", sources);
         if (!searches.a.empty()) r.set("searches", searches);
@@ -1284,6 +1285,7 @@ Json ChatEngine::answer(Answer& a) {
         };
         auto turn = [&](ReplyReader::Part p) { if (const bool c = p == ReplyReader::CALL, t = p == ReplyReader::THOUGHT; asking != c || thinking != t) flush(true), asking = c, thinking = t; };
         std::vector<int> wrote;  // in the latest step
+        std::vector<int> shown; std::vector<size_t> until; size_t good = 0;  // the tokens of the text, how long it was before each, and before it began to repeat itself
         const double cool = std::min(sp.temperature, kFromPages), usual = sources.a.empty() || (invents && !gathers(text)) ? sp.temperature : cool; Sampling now = sp; now.temperature = asking ? cool : usual;
         Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false;
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
@@ -1291,13 +1293,14 @@ Json ChatEngine::answer(Answer& a) {
             if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
             auto enough = [&] { return stop_ || made >= limit; };
             if (enough() && (asking || ++late > 8)) return false;
-            made++; wrote.push_back(k);
+            made++; wrote.push_back(k); const size_t so_far = said.size();
             // Once the last argument is complete the rest of a call is always the same: it is read together with the result instead of being written.
             if (asking && asked.size() > (tools ? 3000 : 300)) { natural = true; return false; }  // it does not find an end
             if (asking && !tools && m_.tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
             if (asking && tools && fmt_.complete(asked, functions(may), number, rest)) { natural = true; return false; }
             for (auto& b : reader.push(std::string(m_.tok.bytes(k)), m_.tok.is_mark(k) ? m_.tok.name(k) : "")) { turn(b.part); if (asking) add_call(b.mark, b.s); else { batch += u8.push(b.s); flush(false); } }
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
+            if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown)) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
             dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
             thoughts += thinking; if (asking || !reader.within() || !u8.whole()) return true;
@@ -1326,6 +1329,7 @@ Json ChatEngine::answer(Answer& a) {
             if (now_s() - saved > 10) { more = !asking && (some(true) || some(false)); in_thought = thinking; put(reply(true)); more = false; saved = now_s(); }
         }
         batch += u8.push(reader.held()); flush(true); in_thought = thinking; gen_s += now_s() - t1; if (cut >= 0) { pending_.push_back(cut); more = true; }
+        if (repeats) { emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
         if (!rest.empty()) add_call(true, rest);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.end(reader.part() == ReplyReader::THOUGHT, asking)); pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         auto whole = [](const std::string& s) { Utf8Stream u; std::string r = u.push(s); return r += u.flush(); };  // the service refuses half a character
@@ -1401,9 +1405,9 @@ Json ChatEngine::answer(Answer& a) {
         const std::string s = std::string(said.empty() ? "" : "\n\n") + (in_japanese(text) ? "検索はしましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The web was searched, but no answer was written. Please ask again in other words."); said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
     }
     if ((wished & WEB) && !web_now && !went && !a.more && (guard == "read" || (needs_web && where == Notes::ONLY) || std::any_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); }))) closed = notes_at < place ? 2 : 1;
-    const auto done = [&] { return Json::object({{"type", "done"}, {"stopped", !natural}, {"more", more}, {"closed", closed}, {"hurried", hurried}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
+    const auto done = [&] { return Json::object({{"type", "done"}, {"stopped", !natural}, {"more", more}, {"closed", closed}, {"hurried", hurried}, {"repeats", repeats}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
     if (web_now && notes_at == place && chat.str("notes") == "read") { std::erase_if(chat.o, [](auto& x) { return x.first == "notes"; }); emit(Json::object({{"type", "guard"}, {"open", true}})); }  // the answer that had read them is gone
-    if (&msgs != &all) { if (!put(reply(false))) return {}; const Json r = done(); close(); return r; }  // what the model has read is not this conversation: the next question reads it as it is
+    if (&msgs != &all || repeats) { if (!put(reply(false))) return {}; const Json r = done(); close(); return r; }  // what the model has read is not this conversation, or holds what was cut away: the next question reads it as it is
     msgs.a.push_back(reply(false)); covered_ = msgs.a.size(); Turn turn; turn.from = before_; turn.notes = {(int)covered_, mark(msgs.a.back()), effort_ | told_ << 4 | able_ << 28, rules_, rules_at_, (int)pending_.size()}; for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) turn.notes.push_back(x);
     const int64_t len = st_->len(); if (before_ < len) turn.tokens.assign(st_->tokens.begin() + before_, st_->tokens.end());
     turn.tokens.insert(turn.tokens.end(), pending_.begin() + std::max<int64_t>(0, before_ - len), pending_.end());

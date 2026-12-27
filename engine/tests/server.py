@@ -5,6 +5,8 @@ from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks()
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
 
+ROUND = json.dumps({'</think>': 'Es war einmal ', 'Es war einmal ': '!=', '!=': '!='})  # falls into the same words for ever
+
 def idle(s, within=10):  # how long until nothing is being written any more
     t = time.time()
     while s.get('/api/status')['busy']:
@@ -343,11 +345,18 @@ def early(name, pack, d):  # files that are read before the question is there: n
         old, id, f, g = '2-1', '2-2', add(), add(); read(old, [g]); t = time.time(); read(id, [f]); t = time.time() - t; late = read(old, [g], until=0); got = ask(id, [f]); check(got[0] == plain[0] and got[1] < 40 and late == 0 and t < 8, name + ': the newest window counts, not one that is left open', [got[1:], late, t])
         id, f = new(), add(); read(id, [f], until=0.05); s.end(); there = inside(id); s.start(); check(there and not inside(id) and inside(other), name + ': after a crash nothing of it is left', [there, inside(id)]); check(ask(id, [f])[0] == plain[0], name + ': and it can be asked')
 
+def turns(pack, d):  # an answer that only repeats itself
+    with Server(program, pack, d) as s:
+        a = s.say(text='x', effort='off', max_tokens=1000); m = s.get('/api/chats/' + a.id)['messages'][-1]; cut = a.all('cut'); check(a.done['tokens'] < 200 and a.done['repeats'] and a.done['stopped'] and not a.done['more'], 'an answer that repeats itself is ended', a.done)
+        check(m['text'] == 'Es war einmal ' and m['repeats'] and len(cut) == 1 and a.text == m['text'] + cut[0]['text'] and set(cut[0]['text']) == set('!='), 'what it repeated is neither kept nor shown', [m, cut])
+        b = s.say(a.id, 'y', effort='off', max_tokens=5); check(b.done['read_tokens'] < 200 and b.text.startswith('Es war einmal !=') and not b.done['repeats'], 'nor before the model at the next question', b.done)
+        idle(s); s.end(); s.start(); check([x.get('text') for x in s.get('/api/chats/' + a.id)['messages']] == ['x', 'Es war einmal ', 'y', b.text], 'and the conversation is whole', s.get('/api/chats/' + a.id))
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    sub = lambda x: os.path.join(d, x); talks, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
+    sub = lambda x: os.path.join(d, x); talks, circles, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'circles', 'qwen4exp', ROUND), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
         lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
 sys.exit(check.bad != 0)
