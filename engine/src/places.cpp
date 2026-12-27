@@ -5,6 +5,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <system_error>
@@ -164,7 +165,14 @@ bool writable(const std::string& folder) { try { File f; f.create_temporary(fold
 std::string existing(const std::string& folder) { fs::path p = fs::absolute(fs_path(folder)); while (!there(p) && p.has_relative_path()) p = p.parent_path(); return utf8(p); }
 std::map<std::string, std::string> settings() { return settings_in(fs_path(data().folder)); }
 std::string settings_text() { return text_of(fs_path(settings_file())); }
-void keep_settings(const std::string& text) { write_whole(settings_file(), text); }
+static std::mutex& keeping() { static std::mutex m; return m; }  // the settings are being written: the clean-up of what is left half written waits
+void keep_settings(const std::string& text) { std::lock_guard<std::mutex> l(keeping()); write_whole(settings_file(), text); }
+void change_settings(const std::map<std::string, std::string>& to) {
+    std::lock_guard<std::mutex> g(keeping()); std::string r; auto more = to; std::stringstream s(settings_text());
+    for (std::string l; std::getline(s, l);) if (const auto i = to.find(setting(l, {}).first); i == to.end()) r += l + "\n"; else if (more.erase(i->first) && !i->second.empty()) r += i->first + "=" + i->second + "\n";
+    for (auto& [k, v] : more) if (!v.empty()) r += k + "=" + v + "\n";
+    write_whole(settings_file(), r);
+}
 void take_over() {
     const std::string& old = data().old; if (old.empty() || there(fs_path(settings_file()))) return;
     const fs::path from = fs_path(old) / "settings.txt"; std::string text; std::stringstream s(text_of(from));
@@ -221,7 +229,7 @@ void loading(const std::string& folder, const std::string& model, const std::vec
 bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
 void clean_data(bool all_of_them) try {
     if (!held) return;
-    const fs::path d = fs_path(data().folder); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n);
+    const fs::path d = fs_path(data().folder); { std::lock_guard<std::mutex> l(keeping()); for (const char* n : {"settings.txt.tmp", "downloads.json.tmp"}) drop(d / n); }
     // What File::create_temporary makes has no name on Linux and goes by itself on Windows, but for a power cut.
     for (const char* n : {".", "models", "temp"}) for (auto& e : list(d / n)) if (!e.folder && e.name.starts_with("modelkaizo-") && e.name.ends_with(".tmp") && e.name.find_first_not_of("0123456789", 11) == e.name.size() - 4 && older(e.path, std::chrono::hours(24))) drop(e.path);
     for (auto& e : list(d / "temp")) if (e.name.starts_with("bench.") && older(e.path, std::chrono::hours(24))) drop(e.path);
@@ -243,7 +251,7 @@ Taken taken(const std::string& folder, const std::string& owner, const std::stri
     const auto files = [&](const fs::path& p) { for (auto& f : list(p)) (f.name.ends_with(".seen") ? t.again : t.chats) += size(f); };
     const auto person = [&](const fs::path& p) {
         for (auto& e : list(p)) {
-            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files" || e.name == ".notes-index") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
+            const bool start = e.name.starts_with(kStart); if (!e.folder) t.chats += size(e); else if (e.name == ".files" || e.name == ".notes-index" || e.name == ".notes-undo") files(e.path); else if (!start && (!is_id(e.name) || is_owner(e.name))) continue;
             else for (auto& x : list(e.path)) { if (x.folder) files(x.path); else (start || x.name.starts_with("state") || x.name.starts_with("memory.") ? t.again : t.chats) += size(x); }
         }
     };

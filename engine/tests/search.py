@@ -32,8 +32,16 @@ class Service(http.server.BaseHTTPRequestHandler):
             time.sleep(0.2)
             with count: busy -= 1
             result = {'structuredContent': {'results': pages_of(a['objective'])}}
+            if mood in ('cast but one', 'cast, one word missing'): page = result['structuredContent']['results'][0]; page['excerpts'] = [page['excerpts'][0].replace('義勇、', '').replace(f'## 義勇\n義勇の性格と口調は{CAST["義勇"]}である。', '')]  # no page for the others tells of him
+            if mood == 'cast, one word missing' and '義勇' in a['objective'] and '性格' in a['objective']: result = {'structuredContent': {'results': [{'url': 'https://giyu.example/', 'title': '義勇', 'excerpts': ['義勇の性格は無口である。人と話すのは得意ではない。']}]}}
+            if mood == 'cast, one word missing' and '義勇' in a['objective']: result['structuredContent']['results'].insert(0, {'url': 'https://zenitsu.example/', 'title': '善逸（鬼滅の刃）のプロフィール', 'excerpts': ['口調は泣き虫である。義勇と同じ隊にいる。']})
             if mood == 'cast but one' and '善逸' in a['objective']: result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
             if mood == 'cast but one' and '義勇' in a['objective']: result = {'structuredContent': {'results': []}}
+        if mood == 'named after one':  # the work bears the name of one of its persons, and whoever is searched for, all pages come
+            page = lambda n, title, *text: {'url': f'https://{n}.example/', 'title': title, 'excerpts': ['\n\n'.join(text)]}
+            result = {'structuredContent': {'results': [page('a', 'アルマ - 旅するアルマ 公式サイト', 'アルマは千年を生きる魔法使いである。性格はのんき。'), page('b', 'ベルタ（旅するアルマ）のプロフィール', '性格は几帳面で、いつも敬語で話す。', '「アルマ様、起きてください」が口癖。'), page('c', 'ツェザル（旅するアルマ）のプロフィール', '性格は乱暴で、語尾にゾを付ける。'), page('d', '【旅するアルマ】アルマとベルタの出会い', 'アルマは雨の日に森でベルタと出会った。')]}}
+        if mood == 'one page for all':
+            result = {'structuredContent': {'results': [{'url': 'https://all.example/', 'title': '星の船 登場人物', 'excerpts': ['アキラの性格は冷静。\n年は19歳。\nアキラコの性格は気まぐれ。\n年は44歳。', '年は71歳で、性格は豪快。']}]}}
         if mood == 'empty': result = {'structuredContent': {'results': []}}
         if mood == 'text': result = {'content': [{'type': 'text', 'text': json.dumps({'results': found})}]}
         if mood == 'refuses': result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
@@ -133,6 +141,19 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調と年齢を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]; sent = [x[0]['params']['arguments']['objective'] for x in asked[n:]]
         check(len(sent) == 4 and '年齢' in sent[3] and '(炭治郎、善逸 は同じ言葉で調べてある。' in l[1], 'a second search only for the one with a new word', [sent, l])
         n = len(asked); b = ask(s, '炭治郎、善逸、義勇の物語を、性格と口調を調べて書いて', a.id, how='cast'); check(len(asked) - n < 3 and b.all('sources') and not b.all('search_failed'), 'and in a later answer what was found is used again', [[x[0]['params'] for x in asked[n:]], b.events])
+    once = json.loads(writes('鬼滅の刃の登場人物', ['鬼滅の刃 炭治郎 性格 口調', '鬼滅の刃 善逸 性格 口調', '鬼滅の刃 義勇 性格 口調']))
+    with Server(program, make(program, d, 'once', 'qwen4exp', json.dumps(once)), os.path.join(d, 'once'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調を調べて', how='cast, one word missing'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']; goals = [x[0]['params']['arguments']['objective'] for x in asked[n:]]; part = lambda x: r.split(f'===== {x} =====')[1].split('=====')[0]
+        check(len(goals) == 4 and goals[3] == '鬼滅の刃 義勇 口調' and a.all('search')[3]['goal'] == goals[3] and '義勇の性格は無口' in part('義勇') and '口調と一人称は「俺」' in part('義勇') and '泣き虫' not in part('義勇'), 'what was found for the others only is searched for once more, by itself, and no page about another counts', [goals, r])
+    after = json.loads(writes('旅するアルマの登場人物', ['旅するアルマ 性格', '旅するアルマ ベルタ 性格']))
+    with Server(program, make(program, d, 'after', 'qwen4exp', json.dumps(after)), os.path.join(d, 'after'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        a = ask(s, 'アルマ、ベルタの性格を調べて', how='named after one'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']; part = lambda x: r.split(f'===== {x} =====')[1].split('=====')[0]
+        check('のんき' in part('アルマ') and '几帳面' not in part('アルマ') and '几帳面' in part('ベルタ') and 'のんき' not in part('ベルタ'), 'a page stands under the one it is about, though the work is named after another', r)
+        check('語尾にゾ' not in r, 'one about somebody else of the work under nobody', r); check('雨の日' in part('アルマ'), 'and one about both stays', r)
+    with Server(program, make(program, d, 'lines', 'qwen4exp', writes('星の船 アキラとアキラコの性格', ['星の船 アキラ 性格', '星の船 アキラコ 性格'])), os.path.join(d, 'lines'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        n = len(asked); a = ask(s, '「星の船」のアキラとアキラコの性格の違いを調べて', how='one page for all'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']
+        check(len(asked) - n == 2, 'a name that holds another is looked up, too', r); check('冷静。\n年は19歳' in part('アキラ') and '44歳' not in part('アキラ') and '気まぐれ。\n年は44歳' in part('アキラコ') and '19歳' not in part('アキラコ'), 'of a page about several each has his own lines', r)
+        check('71歳' in part('誰のことか不明') and r.count('71歳') == 1, 'and what is not clearly about one of them is shown as that', r)
     more = {**few, '<tool_call>': few['<tool_call>'].replace('炭治郎 口調\n善逸 性格\n鬼滅の刃 義勇 年齢', '鬼滅の刃 善逸 33番目の説明')}
     with Server(program, make(program, d, 'more', 'qwen4exp', json.dumps(more)), os.path.join(d, 'more'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
@@ -163,13 +184,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     check(sorted(x['objective'] for x in sent) == sorted(['鬼滅の刃 炭治郎 性格'] + [f'{x} 鬼滅の刃 性格' for x in names[1:]]) and [x for x, _ in parts(r)] == names, 'who has no line gets one of the words of the goal', sent)
     a, r, sent = story('left', '鬼滅の刃 登場人物の性格', [f'鬼滅の刃 {x} 性格' for x in names[:3]] + ['Demon Slayer Inosuke 炭治郎'], tale + order)
     check(len(sent) == 3 and not any('義勇' in x or '伊之助' in x for x in words(sent)) and [x for x, _ in parts(r)] == names[:3] and '(伊之助、義勇 はまだ検索していない' in r, 'the service never hears a name that only the user wrote, and the model is told who is left', [sent, r[-900:]])
+    check('These words were searched for already' in r, 'and made to go on, though it would have answered', r)
+    def call(*l): return '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の口調</parameter>\n<parameter=queries>\n' + '\n'.join(l) + '\n</parameter>'
+    for title, start, then, want in [
+        ('nobody is searched for twice about how he speaks, whatever other words stand around it', ['鬼滅の刃 炭治郎 性格 口調', '鬼滅の刃 善逸 性格 口調'], ['鬼滅の刃 炭治郎 一人称 話し方', '鬼滅の刃 善逸 一人称 話し方 詳細'], ['鬼滅の刃 炭治郎 性格 口調', '鬼滅の刃 善逸 性格 口調']),
+        ('but once if the first search did not ask for it', ['鬼滅の刃 炭治郎 性格', '鬼滅の刃 善逸 性格'], ['鬼滅の刃 炭治郎 語尾', '鬼滅の刃 善逸 語尾'], ['鬼滅の刃 炭治郎 性格', '鬼滅の刃 善逸 性格', '鬼滅の刃 炭治郎 語尾', '鬼滅の刃 善逸 語尾'])]:
+        x = {**json.loads(writes('鬼滅の刃の性格', start)), '</think>': '<tool_call>', '<tool_call>': call(*then)}; name = f'limit{len(want)}'
+        with Server(program, make(program, d, name, 'qwen4exp', json.dumps(x)), os.path.join(d, name), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+            n = len(asked); a = ask(s, '炭治郎、善逸が出てくる短い物語を書いて。' + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]; sent = [x[0]['params']['arguments']['objective'] for x in asked[n:]]
+            check(sorted(sent) == sorted(want) and (len(want) > 2 or any('炭治郎、善逸 はもう検索しない' in x for x in l)), title, [sent, l])
     left = {**json.loads(writes('鬼滅の刃の性格', ['鬼滅の刃 炭治郎 性格 口調'])), '</think>': '<tool_call>', '<tool_call>': '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の口調</parameter>\n<parameter=queries>\n鬼滅の刃 義勇 性格 口調\n</parameter>'}
     with Server(program, make(program, d, 'alike', 'qwen4exp', json.dumps(left)), os.path.join(d, 'alike'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         a = ask(s, '炭治郎、義勇が出てくる短い物語を書いて。' + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        check(l.pop(1).startswith('These words were searched for already'), 'made to go on, it says the same once more', l)
         check(len(l) > 1 and all('口調と一人称は「俺」である。' in x and f'===== {n} =====' in x for x, n in zip(l, ('炭治郎', '義勇'))), 'what is true of two in the same words is shown for both, also if one is looked up later', l)
     left = {**json.loads(writes('鬼滅の刃 登場人物の性格', [f'鬼滅の刃 {x} 性格' for x in names[:3]])), '</think>': '<tool_call>', '<tool_call>': '\n<function=web_search>\n<parameter=goal>\n鬼滅の刃の年齢</parameter>\n<parameter=queries>\n鬼滅の刃 炭治郎 年齢\n鬼滅の刃 善逸 年齢\n</parameter>'}
     with Server(program, make(program, d, 'twice', 'qwen4exp', json.dumps(left)), os.path.join(d, 'twice'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         a = ask(s, tale + order, how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
+        check(l.pop(1).startswith('These words were searched for already'), 'made to go on, it says the same once more', l)
         check(len(l) > 1 and '(伊之助、義勇 はまだ検索していない' in l[0] and '===== 善逸 =====' in l[1] and not any('まだ検索' in x for x in l[1:]), 'who is left is asked for once: a model that then searches for others is not told again', l)
     a, r, sent = story('none', 'Demon Slayer characters', ['Kimetsu no Yaiba cast', 'Demon Slayer personality'], tale + order, '')
     check(sent == [{'objective': 'Demon Slayer characters', 'search_queries': ['Kimetsu no Yaiba cast', 'Demon Slayer personality']}] and not parts(r) and 'leave out what the question is about' in r and '、'.join(names) + ' という名前ではまだ検索していない' in r, 'nor if the model names nobody, though it was told: then its one search stays as it is', [sent, r])

@@ -2,7 +2,7 @@
 // at every start and once a day: only what has one of these names, and only if no program that runs has a use for it.
 //
 // All of it lies in one folder, see data(), unless the user named another place or earlier versions put it there:
-//   settings.txt                     what was chosen, see start.h                   stays
+//   settings.txt                     what was chosen, see start.h and pc_limits.h   stays
 //   downloads.json                   which files belong to a download that is not finished, and where    until none is left
 //   temp/                            what `bench` measures with                     until it ends, or a day
 //   models/ X.mkp                    a model                                        stays
@@ -13,6 +13,7 @@
 //   chats/  OWNER/ID/                a conversation: chat.json (its text), tokens, files/, and what only saves time: state-N, memory.*, files/N.seen
 //                                                                                   until it is deleted; without chat.json it is what a deletion has left
 //           OWNER/.rules, .notes, .notes-index/   what he wants the model to keep to; his choice for Obsidian, and what finds his notes    stays
+//           OWNER/.notes-undo/       notes as they were before the chat changed them, see vault.h; which notes it has made    30 days, at most 20 MB; the latter stays
 //           OWNER/.files/            files that no question has taken along yet     two days
 //           .start-N/, OWNER/.start-N/   what conversations begin with, read already    as long as this version uses it on this day
 //           .need.json, .need-own.json   when this model is to search, and what it takes for the user's own life    stays; another model writes its own
@@ -55,6 +56,7 @@ std::string existing(const std::string& folder);  // or what it would be created
 std::map<std::string, std::string> settings();    // what the file says; paths in it are complete. An error if it is there and cannot be read
 std::string settings_text();
 void keep_settings(const std::string& text);
+void change_settings(const std::map<std::string, std::string>& to);  // these lines only; an empty value: without that line
 void take_over();                                 // the settings from data().old
 // What a start in a folder with nothing of ours in it can go on with, so that whoever unpacks a new version beside the old one neither downloads
 // the model again nor misses his conversations. All of it stays where it is, and the older version can go on with it, too.
