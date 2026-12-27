@@ -23,6 +23,7 @@
 #include "server.h"
 #include "start.h"
 #include "update.h"
+#include "wikipedia.h"
 #include "vision.h"
 
 using namespace mk;
@@ -78,7 +79,7 @@ int main(int argc, char** argv) try {
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
         a.opt["dir"] = chats_to_open(a.pos[0], a.opt); if (!places::inside(a.s("dir"))) std::printf("会話の場所    %s\n", a.s("dir").c_str());
     }
-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--data FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--update off] [--shared]: for people who come through a relay, none of whom is at home here
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--data FOLDER] [--search off|URL[,URL]] [--search-key-file FILE] [--vision FILE] [--update off] [--shared]: for people who come through a relay, none of whom is at home here
         if (a.s("dir").empty()) { a.opt["dir"] = places::chats(a.pos.at(0), true); std::printf("会話の場所: %s\n", a.s("dir").c_str()); }
         Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel([] { std::error_code ec; return std::filesystem::exists(fs_path(Door::profile()) / "relay", ec) ? std::optional(relay_key()) : std::nullopt; });
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
@@ -87,7 +88,8 @@ int main(int argc, char** argv) try {
         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) { remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir")); places::used(Door::profile(), o.path); }
         std::thread([at = utf8(std::filesystem::absolute(fs_path(o.path)).parent_path())] { for (;;) { places::clean_models(at); places::clean_data(); std::this_thread::sleep_for(std::chrono::duration<double>(places::day())); } }).detach();  // only now, as whoever still chooses a model may go on with what is there
         std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
-        const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
+        const std::string at = a.s("search", "on"); const size_t two = at.find(",https://");  // URL[,URL]: the second for the pages of Wikipedia
+        ChatEngine chat(m, a.s("dir"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key, wikipedia::kPlace) : WebSearch(at.substr(0, two), key, two == at.npos ? "" : at.substr(two + 1)), a.s("vision").empty() && !m.sees() ? "" : sight);
         Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir"));
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }

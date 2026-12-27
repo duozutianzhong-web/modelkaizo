@@ -1,9 +1,11 @@
 // Searching the web for the model: asks a search service, and keeps of what comes back only the passages that bear on the question,
-// because every token has to be read by the model. No web site is contacted from this computer, only the search service.
+// because every token has to be read by the model. No web site is contacted from this computer, only the search service,
+// and Wikipedia while that service refuses or cannot be reached.
 #pragma once
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -17,7 +19,8 @@ class WebSearch {
 public:
     // The service is reached by the Model Context Protocol. An empty url turns searching off. The key may be empty.
     static constexpr const char* kService = "https://mcp.parallel.ai/mcp";
-    explicit WebSearch(std::string url = kService, std::string key = "") : url_(std::move(url)), key_(std::move(key)) {}
+    // `reserve`: the pages of Wikipedia (see wikipedia.h), asked while the service refuses or cannot be reached. Empty: nothing else is asked.
+    explicit WebSearch(std::string url = kService, std::string key = "", std::string reserve = "") : url_(std::move(url)), key_(std::move(key)), reserve_(std::move(reserve)) {}
     bool on() const { return !url_.empty(); }
     using Cancel = std::function<bool()>;
     // When the service asks for at most kPatience seconds, `wait` is to let them pass and the same is asked once more, unless it returns false.
@@ -36,7 +39,10 @@ public:
 private:
     std::vector<WebSource> call(const std::string& body, const Cancel& cancel, const Wait& wait, size_t most = 8000000) const;
     struct TooLong : std::runtime_error { using std::runtime_error::runtime_error; };
-    std::string url_, key_;
+    struct Unavailable : std::runtime_error { using std::runtime_error::runtime_error; };
+    std::vector<WebSource> from_reserve(const std::string& address, const Cancel& cancel) const;
+    std::string url_, key_, reserve_;
+    struct Reserve { std::mutex one; double closed = 0; }; std::shared_ptr<Reserve> second_ = std::make_shared<Reserve>();  // one request at a time, as Wikipedia asks for
     std::shared_ptr<std::atomic<double>> closed_ = std::make_shared<std::atomic<double>>(0);  // the service has asked not to be asked before then
 };
 
