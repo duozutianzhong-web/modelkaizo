@@ -106,8 +106,8 @@ def of_windows(f):  # made by a service of Windows, which the program is not: it
     if not windows: return False
     r = subprocess.run(['powershell', '-NoProfile', '-Command', '(Get-Acl -LiteralPath $env:OF).GetOwner([System.Security.Principal.SecurityIdentifier]).Value'], env={**os.environ, 'OF': f}, capture_output=True, text=True).stdout.strip(); return bool(re.fullmatch(r'S-1-5-(18|19|20|80-[\d-]+)', r))
 def nothing_outside(before):
-    new = sorted(f for f, s in files().items() if before.get(f, 0) != s); ours = [f for f in new if 'modelkaizo' in f.lower() or not theirs.search(f) and (f.startswith(profile) or not of_windows(f))]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
-    check([os.path.relpath(f, profile) for f in ours] == ['folders.json', 'secret'], 'nothing outside the folder but the key in the profile, and which folder it was', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
+    new = sorted(f for f, s in files().items() if before.get(f, 0) != s and not f.startswith(os.path.join(os.path.realpath(vault), 'modelkaizo') + os.sep)); ours = [f for f in new if 'modelkaizo' in f.lower() or not theirs.search(f) and (f.startswith(profile) or not of_windows(f))]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
+    check([os.path.relpath(f, profile) for f in ours] == ['folders.json', 'secret'], 'nothing outside the folder but the key in the profile, which folder it was, and the notes in their own folder of the vault', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
     left = odd(tree(home), ['THIRD_PARTY.md', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
 class Web:  # in place of the service that searches: it counts who comes, and hangs up
     def __init__(s): s.asked = 0; s.at = socket.create_server(('127.0.0.1', 0)); s.port = s.at.getsockname()[1]; threading.Thread(target=s.hear, daemon=True).start()
@@ -164,7 +164,7 @@ with sync_playwright() as p:
         open(f, 'w', encoding='utf-8').write(was)
     with Visit(p.chromium, sys.argv[2]) as v:
         v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
-        index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); check(not index(), 'switched off, nothing is left of it', index())
+        index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); left = [f for f in index() if '/.notes-undo/' not in f]; check(not left, 'switched off, nothing is left of it but what a change of a note can be taken back with, for 30 days', left)
     nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 
     if not more: sys.exit(check.bad != 0)

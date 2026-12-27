@@ -210,6 +210,7 @@ void write_talk(Json& note, const std::string& title, const std::string& text, N
     const std::string in = folder_of(notes, kTalks); Change c; for (int i = 1;; i++) try { c = vault.create(in + title + (i > 1 ? " " + std::to_string(i) : ""), text); break; } catch (const std::exception& e) { if (i > 30 || !std::strstr(e.what(), "already")) throw; }
     done.a.push_back(vault.apply(c.id, false, chat)); note = Json::object({{"id", c.id}, {"file", c.file}});
     std::string name = c.file.substr(c.file.rfind('/') + 1); name.resize(name.size() - 3);
-    try { const Json d = vault.apply(vault.append("today", kTalks, "- [[" + name + "]]").id, false, chat); note.set("day", d.str("id")); done.a.push_back(d); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); }
+    // Who has no daily notes gets none for this: they lie at the top of the vault.
+    try { if (!vault.keeps_days()) return; const Json d = vault.apply(vault.append("today", kTalks, "- [[" + name + "]]").id, false, chat); note.set("day", d.str("id")); done.a.push_back(d); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); }
 }
 }  // namespace mk
