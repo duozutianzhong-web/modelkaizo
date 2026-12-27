@@ -113,9 +113,9 @@ class Web:  # in place of the service that searches: it counts who comes, and ha
     def __exit__(s, *_): s.at.close()
 def github(r):  # our releases r as GitHub's, for a program that asks GitHub and nobody else: curl goes through this proxy, and trusts this certificate
     d = tempfile.mkdtemp(dir=downloads); key, cert = (os.path.join(d, f) for f in ('key.pem', 'cert.pem'))
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', key, '-out', cert, '-subj', '/CN=stand-in', '-addext', 'subjectAltName=DNS:api.github.com,DNS:github.com'], check=True, capture_output=True)
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', 'key.pem', '-out', 'cert.pem', '-subj', '/CN=stand-in', '-addext', 'subjectAltName=DNS:api.github.com,DNS:github.com'], cwd=d, check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(cert, key); at = socket.create_server(('127.0.0.1', 0)); plain_list = r.list; REPO = '/duozutianzhong-web/modelkaizo/releases'
-    if windows: subprocess.run(['certutil', '-addstore', 'Root', cert], check=True, capture_output=True)
+    if windows: subprocess.run(['certutil', '-addstore', 'Root', 'cert.pem'], cwd=d, check=True, capture_output=True)
     shutil.copy(cert, os.path.join(d, 'trusted.pem')); os.remove(key); os.environ.update(HTTPS_PROXY=f'http://127.0.0.1:{at.getsockname()[1]}', https_proxy=f'http://127.0.0.1:{at.getsockname()[1]}', CURL_CA_BUNDLE=os.path.join(d, 'trusted.pem'))
     r.list = lambda: [{**x, 'body': release_notes.notes(x['tag_name'], [{**n, 'date': n['date'] or '2027-01-01'} for n in newest])} if x['tag_name'][1:] in [n['version'] for n in newest] else x for x in plain_list()]
     class Ask(type(r).Ask):

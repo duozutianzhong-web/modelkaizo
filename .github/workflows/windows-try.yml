@@ -12,3 +12,19 @@ jobs:
       - uses: actions/checkout@v4
         with: { ref: '${{ github.sha }}' }
       - run: python engine/tests/start/bat.py engine/tests/start/${{ matrix.file }}.bat online
+  whole:  # a Windows whose own code pages are 932, in a container
+    strategy: { fail-fast: false, matrix: { include: [{ os: windows-2022, tag: ltsc2022 }, { os: windows-2025, tag: ltsc2025 }] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false; $ErrorActionPreference = 'Continue'
+          Set-Content x.cs 'class X { static void Main(string[] a) { System.Console.WriteLine("RAN " + string.Join(" ", a)); } }'
+          foreach ($f in 'old','new') { md "t\$f" > $null; copy "engine\tests\start\$f.bat" "t\$f\start.bat"; C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo "/out:t\$f\modelkaizo.exe" x.cs; md "t\$f-no" > $null; copy "engine\tests\start\$f.bat" "t\$f-no\start.bat" }
+          Set-Content t\n.txt N; Set-Content t\jp.cmd "reg add HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage /v ACP /d 932 /f`r`nreg add HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage /v OEMCP /d 932 /f"
+          $im = "mcr.microsoft.com/windows/servercore:${{ matrix.tag }}"; docker run --name a -v "$PWD\t:C:\t" $im cmd /c C:\t\jp.cmd; docker commit a jp
+          foreach ($i in $im, 'jp') { foreach ($f in 'old','new') { foreach ($p in 0,932) { $c = if ($p) { "chcp $p >nul & " } else { '' }
+            echo "CASE $i $f chcp=$p"; docker run --rm -v "$PWD\t:C:\t" $i cmd /c "${c}chcp & powershell -NoProfile [Text.Encoding]::Default.CodePage & cd /d C:\t\$f & cmd /c start.bat <nul & cd ..\$f-no & cmd /c start.bat <..\n.txt" } } }
+          exit 0
