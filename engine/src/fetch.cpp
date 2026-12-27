@@ -55,8 +55,8 @@ std::string out_of(const Source& s, const std::string& folder) { return utf8(fs_
 uint64_t on_disk(const std::string& path) { return std::max(size_of(path), size_of(path + ".part")); }
 void remove(const std::string& path) { std::error_code no; fs::remove(fs_path(path), no); }
 void check_space(const std::string& folder, uint64_t need) {
-    std::error_code no; const uint64_t room = fs::space(fs_path(folder), no).available; if (no || room >= need) return;
-    char b[256]; std::snprintf(b, sizeof b, "空きが足りません。あと%.1fGB必要ですが、いまの空きは%.1fGBです。", double(need) / 1e9, double(room) / 1e9); throw NoSpace(b);
+    const uint64_t is = room(folder); if (!is || is >= need) return;
+    char b[256]; std::snprintf(b, sizeof b, "空きが足りません。あと%.1fGB必要ですが、いまの空きは%.1fGBです。", double(need) / 1e9, double(is) / 1e9); throw NoSpace(b);
 }
 
 struct Own {  // a file with experts of our own. heads: of the first expert of each way, one way after the other; part: which parts these are; at: where each expert begins
@@ -240,6 +240,8 @@ struct Fetcher {
 };
 }  // namespace
 
+uint64_t kRoom = 0;
+uint64_t room(const std::string& folder) { if (kRoom) return kRoom; std::error_code no; const auto n = fs::space(fs_path(folder), no).available; return no ? 0 : n; }
 uint64_t loaded_before(const Source& s, const std::string& folder) {
     const std::string out = out_of(s, folder); const Place at = Plan::load(out + ".part.plan").source == source_of(s) ? place_in(PackWriter::kept(out)) : Place{}; uint64_t r = 0;
     for (size_t i = 0; i < s.files.size(); i++) r += i < at.file ? s.files[i].bytes() : std::min(s.files[i].bytes(), std::max(i == at.file ? at.got : 0, s.files[i].layer < 0 ? on_disk(in_folder(folder, s.files[i])) : 0));

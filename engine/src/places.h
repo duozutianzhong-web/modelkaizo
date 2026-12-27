@@ -73,7 +73,7 @@ std::string chats(const std::string& model, bool here);
 // A download begins; when its model is there, or it was given up, its files go. files: names of those that were not there before.
 void loading(const std::string& folder, const std::string& model, const std::vector<std::string>& files);
 bool claim();       // makes the folder this program's; false if another one works in it
-extern std::atomic<bool> arriving;  // vision.gguf.part is being written
+extern std::atomic<int> arriving;  // downloads that go on now, while the chat runs
 void clean_data(bool all = false);  // the rest of them, and other remains, if this program has the folder; all: also what could still go on
 
 // What is to go is first put into the folder .gone: that takes no time, however large it is, and happens at one stroke. There it is deleted
