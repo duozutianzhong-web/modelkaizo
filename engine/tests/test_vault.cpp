@@ -8,6 +8,7 @@
 #include <map>
 #include <sstream>
 #include <thread>
+#include <tuple>
 
 #include "platform.h"
 #include "vault.h"
@@ -107,6 +108,34 @@ void files(const fs::path& d) {
 #endif
 }
 
+void places(const fs::path& d) {  // links to a heading and to a line
+    Place p(d); auto& v = *p.v; const std::string n = "会議.md", was = "---\na: 1\n---\n# A\n## 宿\nx\n### 朝: 食\ny\n# B\n## 宿\nx\n\n一行\n二行 ^zwei\n- eins ^e1\n  - tief\n- zwei\n\n| a |\n|---|\n| b |\n\n^tab\n\n> q\n";
+    const auto now = [&](const std::string& old, const std::string& neu) { std::string s = was; const size_t a = s.find(old); return s.replace(a, old.size(), neu); };
+    const auto add = [&](const char* what, const std::string& note, const std::string& heading, const std::string& text, const std::string& is) { round(p, std::string("place: append ") + what, n, was, is, [&] { return v.append(note, heading, text); }); };
+    add("under a heading", "会議#B", "", "neu", now("# B\n", "# B\nneu\n")); add("under one below another", "[[会議#B#宿|x]]", "", "neu", now("> q\n", "> q\nneu\n")); add("under one with signs that a link leaves out", "会議.md#朝 食", "", "neu", now("食\ny\n", "食\ny\nneu\n")); add("under a new one", "会議#Neu", "", "neu", was + "\n## Neu\nneu\n");
+    add("behind a paragraph", "会議#^zwei", "", "neu", now("^zwei\n", "^zwei\n\nneu\n\n")); add("behind an item and what is below it", "会議", "#^E1", "- neu", now("tief\n", "tief\n- neu\n")); add("behind a table", "会議", "^tab", "neu", now("^tab\n", "^tab\n\nneu\n"));
+    round(p, "place: append in a list in a list", n, "- a\r\n  - b ^b\r\n  - c", "- a\r\n  - b ^b\r\n  - x\r\n    - y\r\n  - c", [&] { return v.append("会議#^b", "", "- x\n  - y"); }); round(p, "place: append at an end without a line end", n, "a ^b", "a ^b\n\nx", [&] { return v.append("会議#^b", "", "x"); });
+    round(p, "place: replace under a heading", n, was, now("# B\n## 宿\nx", "# B\n## 宿\nz"), [&] { return v.replace("会議#B", "x", "z"); }); round(p, "place: replace in a line", n, "a\na ^x\n\na b\n", "a\nc ^x\n\na b\n", [&] { return v.replace("会議#^x", "a ^x", "c ^x"); }); round(p, "place: replace, blanks forgiven", n, "# 1\na  b\n# 2\na  b\n", "# 1\na  b\n# 2\nc\n", [&] { return v.replace("会議#2", "a b", "c"); });
+    p.set(n, was); const auto says = [&](const char* x, const std::string& note, const std::string& heading, bool old = false) { const std::string e = fails([&] { if (old) v.replace(note, heading, "neu"); else v.append(note, heading, "neu"); }); check(has(e, x), "place: said: " + note + " " + heading, e); };
+    says("note#Above#", "会議#宿", ""); says("no ^xy", "会議#^xy", ""); says("no heading A#Neu", "会議#A#Neu", ""); says("one place", "会議#A", "B"); says("no heading Neu", "会議#Neu", "x", true); says("does not stand in 会議.md#A", "会議#A", "二行", true);
+    p.set("C#.md", "c\n"); check(v.append("C#", "", "x").file == "C#.md" && v.append("C#.md", "", "x").file == "C#.md", "place: a title with a #"); fs::remove(p.at("C#.md"));
+
+    const auto link = [&](const char* what, int line, const std::string& to, const std::string& is) {  // ID: the one that was made. Unasked, as it only adds
+        p.set(n, was); std::string s, l; try { auto [x, c] = v.link_to("会議", line); l = x; const bool made = !c.id.empty(); if (made) p.make(c, false); s = p.get(n); const auto again = v.link_to("会議", line); std::string id = made ? x.substr(x.find('^') + 1, 6) : "-"; for (std::string* y : {&s, &l}) if (const size_t a = y->find(id); made && a != y->npos) y->replace(a, 6, "ID"); check(l == to && s == is && again.first == x && again.second.id.empty(), std::string("link: ") + what, l + "\n" + s); if (made) { v.undo(c.id); check(p.get(n) == was, "link: taken back"); } }
+        catch (const std::exception& e) { check(false, std::string("link: ") + what, e.what()); } };
+    link("a heading", 4, "[[会議#A]]", was); link("one of two", 10, "[[会議#B#宿]]", was); link("with signs", 7, "[[会議#朝 食]]", was); link("a line", 6, "[[会議#^ID]]", now("宿\nx\n", "宿\nx ^ID\n")); link("one that has it, by the first of its lines", 13, "[[会議#^zwei]]", was); link("an item", 16, "[[会議#^ID]]", now("tief\n", "tief ^ID\n")); link("a table", 19, "[[会議#^tab]]", was); link("a quote", 25, "[[会議#^ID]]", was + "\n^ID\n");
+    p.set("x/会議.md", "# C\n"); check(v.link_to("会議", 4).first == "[[会議#A]]" && v.link_to("x/会議", 1).first == "[[x/会議#C]]", "link: two of one name"); fs::remove(p.at("x/会議.md"));
+    p.set(n, "```\r\na\r\n\r\nb\r\n```\r\nx"); { const Change c = v.link_to("会議", 2).second; const std::string id = c.after.substr(c.after.find('^')).substr(0, 7); p.make(c, false); check(p.get(n) == "```\r\na\r\n\r\nb\r\n```\r\n\r\n" + id + "\r\n\r\nx", "link: code, CRLF", p.get(n)); v.undo(c.id); }
+    {   // Whatever stands in a note: a link to a line only adds, and is found again.
+        const char* const pieces[] = {"", "", "text", "text  ", "- a", "  - b", "1. c", "- [ ] d", "> q", "> ```", "```", "~~~~", "# h", "===", "---", "| a |", "|---|", "$$", "$$x$$", "%%", "<div>", "^alt", "x ^neu", "[1]: u", "***", "\tz"}; uint32_t r = 7; int made = 0; std::string wrong;
+        for (int i = 0; i < 300; i++) { std::string s; const int lines = 1 + i % 9; for (int k = 0; k < lines; k++) { r = r * 1664525 + 1013904223; s += pieces[(r >> 16) % std::size(pieces)] + std::string(k + 1 < lines || i % 2 ? i % 5 ? "\n" : "\r\n" : ""); } p.set(n, s);
+            std::string to; Change c; try { std::tie(to, c) = v.link_to("会議", 1 + i % 3); } catch (const std::exception&) { continue; } if (c.id.empty()) continue;
+            made++; const std::string e = fails([&] { v.apply(c.id, false); const auto again = v.link_to("会議", 1 + i % 3); if (again.first != to || !again.second.id.empty()) throw std::runtime_error("found " + again.first + ", made " + to); v.append(to, "", "x"); }); if (!e.empty()) wrong += e + "\n" + s + "\n"; else v.undo(c.id); }
+        check(wrong.empty() && made > 80, "link: in notes made of anything", std::to_string(made) + "\n" + wrong);
+    }
+    p.set(n, was); for (const int line : {0, 2, 12, 99}) check(!fails([&] { v.link_to("会議", line); }).empty(), "link: none to line " + std::to_string(line)); p.set(n, "[a]: https://a.example/\n\n***\n\n# x\n# x\n"); for (const int line : {1, 3, 5}) check(!fails([&] { v.link_to("会議", line); }).empty(), "link: nor to such a one, " + std::to_string(line));
+}
+
 void unasked(const fs::path& d) {  // what the person did not ask for only adds
     Place p(d); auto& v = *p.v; const std::string was = "---\ntags: [a]\nstatus: 進行中\nleer:\n---\n# 旅\n京都に行く。\n- [ ] 宿を取る\n- [x] 休みを取る\n"; p.set("旅.md", was); p.set("他.md", "[[旅]]を見る\n");
     auto may = [&](const char* what, const std::function<Change()>& f) { p.set("旅.md", was); std::string e = fails([&] { const Change c = f(); v.apply(c.id, false); v.undo(c.id); }); check(e.empty() && p.get("旅.md") == was, std::string("unasked, allowed: ") + what, e); };
@@ -194,6 +223,6 @@ void stops(const fs::path& d, const std::string& self) {
 int main(int argc, char** argv) {
     const auto a = utf8_args(argc, argv); if (a.size() == 5 && a[1] == "stop") return stopped(a[2], std::atoi(a[3].c_str()), a[4] == "1");
     const std::string self = program_file(); const fs::path d = fs::temp_directory_path() / ("mk_vault_" + std::to_string((long long)(now_s() * 1e6))); fs::create_directories(d);
-    try { texts(d / "texts"); files(d / "files"); unasked(d / "unasked"); moving(d / "moving"); throwing_away(d / "trash"); days(d / "days"); lists(d / "lists"); kept(d / "kept"); threads(d / "threads"); far_down(d / "far"); two_programs(d / "two"); stops(d / "stops", self); } catch (const std::exception& e) { check(false, "went through", e.what()); }
+    try { texts(d / "texts"); files(d / "files"); places(d / "places"); unasked(d / "unasked"); moving(d / "moving"); throwing_away(d / "trash"); days(d / "days"); lists(d / "lists"); kept(d / "kept"); threads(d / "threads"); far_down(d / "far"); two_programs(d / "two"); stops(d / "stops", self); } catch (const std::exception& e) { check(false, "went through", e.what()); }
     std::error_code ec; fs::remove_all(d, ec); std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;
 }

@@ -154,6 +154,7 @@ Different different(const std::string& a, const std::string& b) {
 }
 std::string together(const Strings& l) { std::string r; for (auto& x : l) r += (r.empty() && &x == &l[0] ? "" : "\n") + x; return r; }
 bool in_tag(const std::string& s, size_t i) { return (unsigned char)s[i] >= 128 ? s.compare(i, 3, "\u3000") != 0 : std::isalnum((unsigned char)s[i]) || std::strchr("_-/", s[i]); }
+std::string id_of(const std::string& line);
 bool carries(const std::string& a, const std::string& b, bool head) {
     size_t i = 0, k = 0; const std::string t = trimmed(a, " \t>"); const bool task = t.size() > 4 && a.find("[ ] ") != a.npos && (t[1] == ' ' || std::isdigit((unsigned char)t[0]));
     if (head) {  // `name:` gets a value, a list more entries
@@ -174,6 +175,7 @@ bool carries(const std::string& a, const std::string& b, bool head) {
     while (k < b.size()) {  // behind the line: links and tags
         if (std::strchr(" \t()", b[k])) { k++; continue; }
         if (b.compare(k, 2, "[[") == 0) { const size_t e = b.find("]]", k); if (e == b.npos) return false; k = e + 2; continue; }
+        if (b[k] == '^' && k && std::strchr(" \t", b[k - 1]) && trimmed(b.substr(k)).find_first_of(" \t") == b.npos && !id_of(b.substr(k)).empty() && id_of(a).empty()) return true;  // the name of a line, for links to it
         if (b[k] != '#' || !k || !std::strchr(" \t", b[k - 1])) return false;
         const size_t s = ++k; while (k < b.size() && in_tag(b, k)) k++; if (k == s) return false;
     }
@@ -211,6 +213,59 @@ size_t fetches(const std::string& note) {
     const std::string s = lower(note); size_t n = 0; for (const char* x : {"<img", "<iframe", "<embed", "<object", "<video", "<audio", "<source", "<link", "<script", "url("}) for (size_t p = 0; (p = s.find(x, p)) != s.npos; p++) n++;
     for (size_t p = 0; (p = s.find("![", p)) != s.npos; p++) { size_t e = s.find(']', p); if (e == s.npos || s[p + 2] == '[') continue; while (e + 1 < s.size() && s[e + 1] == ']') e++; if (s.compare(e, 2, "][") == 0) n++; if (s.compare(e, 2, "](") != 0) continue; const size_t a = s.find_first_not_of(" <\t", e + 2); if (a != s.npos && (s.compare(a, 4, "http") == 0 || s.compare(a, 2, "//") == 0)) n++; }
     return n;
+}
+
+// The parts of a note that a link can lead to
+bool of_item(const std::string& line) { const std::string x = trimmed(line); size_t d = 0; while (d < x.size() && std::isdigit((unsigned char)x[d])) d++; return x.size() > d + 1 && (d ? x[d] == '.' || x[d] == ')' : std::strchr("-*+", x[0]) != nullptr) && (x[d + 1] == ' ' || x[d + 1] == '\t'); }
+std::string id_of(const std::string& line) {  // at its end: ^id
+    const std::string x = trimmed(line); const size_t p = x.find_last_of(" \t") + 1; if (p + 1 >= x.size() || x[p] != '^') return "";
+    return std::all_of(x.begin() + (ptrdiff_t)p + 1, x.end(), [](unsigned char c) { return c < 128 && (std::isalnum(c) || c == '-'); }) ? lower(x.substr(p + 1)) : "";
+}
+struct Block { size_t first, last; char kind; };  // lines. h: heading, p: text, i: item of a list without those below it, s: one whose ^id stands behind it on a line of its own, ^: that line, x: nothing to link to
+std::vector<Block> blocks_of(const std::string& s, const Lines& l) {
+    std::vector<Block> r; const size_t n = l.all.size(); const auto text = [&](size_t i) { return text_of(s, l.all[i]); }; const auto first = [&](size_t i) { return trimmed(text(i)); };
+    const auto on = [&](size_t i) { return i < n && !l.all[i].code && !l.all[i].level && !first(i).empty() && !(first(i)[0] == '^' && !id_of(first(i)).empty()); };
+    const auto table = [&](size_t i) { return first(i).find('|') != s.npos && on(i + 1) && first(i + 1).find_first_not_of("|-: \t") == s.npos && first(i + 1).find('-') != s.npos; };
+    bool closed = true; for (size_t i = 0, k; i < n; i = k) {
+        const bool within = !closed && i && l.all[i - 1].code; const std::string x = first(i); k = i + 1; if (x.empty() || l.all[i].head) continue;
+        const bool in = text(i)[0] == ' ' || text(i)[0] == '\t'; char kind = 'p'; closed = false; const auto until = [&](const char* mark) { if (x.find(mark, 2) != x.npos) return true; while (k < n) if (first(k++).find(mark) != s.npos) return true; return false; };
+        if (within && l.all[i].code) kind = 'x';
+        else if (x[0] == '>') { kind = in ? 'x' : 's'; while (k < n && (on(k) || first(k).starts_with(">"))) k++; }
+        else if (l.all[i].code) { const size_t a = x.find_first_of("`~"); size_t m = a; while (m < x.size() && x[m] == x[a]) m++; kind = 'x'; while (k < n && l.all[k].code) if (const std::string y = first(k++); y.size() >= m - a && y.find_first_not_of(x[a]) == y.npos) { if ((closed = !in && !a)) kind = 's'; break; } }  // x: also one that is never closed
+        else if (l.all[i].level) { kind = 'h'; if (x[0] != '#') k++; }
+        else if (x[0] == '^' && !id_of(x).empty()) kind = '^';
+        else if (x.starts_with("$$")) kind = until("$$") && !in ? 's' : 'x';
+        else if (x.starts_with("%%")) { until("%%"); kind = 'x'; }
+        else if (x[0] == '<' && !x.starts_with("<http")) { kind = 'x'; while (on(k)) k++; }
+        else if ((x[0] == '[' && x.find("]:") != x.npos && x.find("]:") == x.find(']')) || (x.size() > 2 && std::strchr("-*_", x[0]) && x.find_first_not_of(std::string(" ") + x[0]) == x.npos)) kind = 'x';  // where a link leads, a line across
+        else if (table(i)) { kind = 's'; while (on(k)) k++; }
+        else { if (of_item(x)) kind = 'i'; while (k < n && (on(k) || (!l.all[k].code && !id_of(first(k)).empty() && !l.all[k].level)) && !of_item(text(k)) && first(k)[0] != '>' && !table(k)) k++; }
+        r.push_back({i, k - 1, kind == 's' && !closed && (k < n ? l.all[k].code : l.open) ? 'x' : kind});  // what comes behind it would stand in the code
+    }
+    return r;
+}
+// The lines of the one with this ^id, with what stands below an item of a list.
+Block with_id(const std::string& s, const Lines& l, const std::string& id, const std::string& path) {
+    const auto all = blocks_of(s, l); std::vector<Block> fit; for (size_t i = 0; i < all.size(); i++) if (id_of(text_of(s, l.all[all[i].last])) == lower(id) && std::strchr("hpi^", all[i].kind)) { fit.push_back(all[i]); if (all[i].kind == '^' && i) fit.back().first = all[i - 1].first; }
+    if (fit.size() != 1) say((fit.empty() ? "There is no ^" : "More than one place has ^") + id + " in " + path + ". Read the note again and give a heading or words that stand there.");
+    Block b = fit[0]; const auto deep = [&](size_t i) { return text_of(s, l.all[i]).find_first_not_of(" \t"); }; const size_t in = deep(b.first); if (b.kind == 'i') for (size_t i = b.last + 1; i < l.all.size(); i++) if (const size_t x = deep(i); x != s.npos) { if (x <= in) break; b.last = i; }
+    return b;
+}
+// The headings that a name means, the better way of fitting first. In a link some signs are left out.
+std::vector<size_t> headings(const std::string& s, const Lines& l, const std::string& name, int level = 0, size_t from = 0, size_t to = SIZE_MAX) {
+    const auto plain = [](const std::string& x) { std::string r = loosened(lower(x)); std::erase_if(r, [](char c) { return std::strchr("#^|[]:%\\", c); }); return r; };
+    std::vector<size_t> fit; for (int round = 0; round < 3 && fit.empty(); round++) for (size_t i = from; i < std::min(to, l.all.size()); i++) if (l.all[i].level && (!level || l.all[i].level == level || round == 2)) { const std::string x = heading_text(text_of(s, l.all[i])); if (round == 0 ? x == name : round == 1 ? plain(x) == plain(name) : name.size() > 5 && folded(x).find(folded(name)) != std::string::npos) fit.push_back(i); }
+    return fit;
+}
+size_t end_of(const Lines& l, size_t heading) { size_t i = heading + 1; while (i < l.all.size() && (!l.all[i].level || l.all[i].level > l.all[heading].level)) i++; return i; }
+size_t heading_at(const std::string& s, const Lines& l, const std::string& part) {  // of Heading, or Heading#One below it; npos: there is none
+    size_t at = s.npos, a = 0, e = l.all.size(); for (size_t p = 0; p <= part.size();) {
+        const size_t q = std::min(part.find('#', p), part.size()); const std::string name = trimmed(part.substr(p, q - p)); p = q + 1; if (name.empty()) continue;
+        const auto fit = headings(s, l, name, 0, a, e); if (fit.empty()) return s.npos;
+        if (fit.size() > 1) { std::string where; for (size_t i : fit) where += (where.empty() ? "" : ", ") + std::to_string(i + 1); say("Several headings fit \"" + name + "\" (lines " + where + "). Give the one above it, too, like: note#Above#" + name); }
+        at = fit[0]; a = at + 1; e = end_of(l, at);
+    }
+    return at;
 }
 
 struct Task { size_t at, size; std::string text; };  // the sign between the brackets
@@ -399,6 +454,12 @@ Which which(const Tree& t, const std::string& asked, bool may_miss = false) {
     }
     if (day) { const Daily d = daily_of(t, day); const Seen* f = t.find(d.path); if (!f && !may_miss) say("The daily note " + d.path + " does not exist yet. Use append to begin it."); return {d.path, f, day, d.in}; }
     Strings names; for (auto& f : t.files) if (f.note) names.push_back(bare(f.path)); const Strings alike_ones = nearest(names, s, 3, 0.25); say("There is no note \"" + s + "\"." + (alike_ones.empty() ? " Search for it, or make it with create." : " The nearest are: " + listed(alike_ones) + ". Use one of these, or make it with create."));
+}
+struct Spot { std::string note, part; };  // of note#Heading and note#^id
+Spot spot_of(const Tree& t, const std::string& asked) {
+    std::string s = trimmed(clean(asked), " \t\r\n\"'"); if (s.starts_with("「") && s.ends_with("」")) s = s.substr(3, s.size() - 6); const bool link = s.starts_with("[[") && s.ends_with("]]"); if (link) { s = s.substr(2, s.size() - 4); s = s.substr(0, s.find('|')); }
+    const size_t p = s.find('#'); if (p == s.npos || (!link && std::any_of(t.files.begin(), t.files.end(), [&](auto& f) { return f.note && (alike(bare(f.path)) == alike(bare(s)) || alike(stem(f.path)) == alike(bare(s))); }))) return {asked, ""};  // a title can have one, too
+    return {trimmed(s.substr(0, p)), trimmed(s.substr(p + 1))};
 }
 }  // namespace
 
@@ -660,17 +721,27 @@ bool Vault_edit::own(const std::string& note) {
 static std::string body_of(const std::string& text) {
     const std::string s = trimmed(clean(text), "\r\n"); if (trimmed(s).empty()) say("There is no text to write. Say what is to stand in the note."); if (lines_of(s).open) say("The text opens a code block with ``` and does not close it. Close it and try again."); return s;
 }
+static std::string under(const std::string& was, const Lines& l, size_t heading, const std::string& body) {
+    const std::string nl = line_end(was);
+    size_t last = heading; for (size_t i = heading + 1; i < l.all.size() && !l.all[i].level; i++) if (!trimmed(text_of(was, l.all[i])).empty()) last = i;  // up to the next heading, whichever it is: what stands below that belongs to that
+    const Line& e = l.all[last]; const std::string front = was.substr(0, e.next), rest = was.substr(e.next); return e.next == e.end ? front + nl + body + rest : front + body + nl + rest;
+}
 // The text with `body` at its end or under a heading.
 static std::string with(const std::string& was, const std::string& heading, std::string body) {
     const std::string nl = line_end(was); body = as_in(was, body); const Lines l = lines_of(was); auto at_end = [&](const std::string& x) {
         if (was.size() == begin_of(was)) return was + x + nl;
         const bool closed = was.back() == '\n', gap = x[0] == '#' && lines_of(x).all[0].level && !trimmed(text_of(was, l.all.back())).empty(); return was + (closed ? "" : nl) + (gap ? nl : "") + x + (closed ? nl : ""); };
     std::string name = trimmed(clean(heading)); if (name.find('\n') != name.npos) say("A heading is one line. Give only the heading here and the rest as text."); size_t level = 0; while (level < name.size() && name[level] == '#') level++; name = heading_text(name); if (level > 6 || (level && heading.find("# ") == heading.npos)) level = 0; if (name.empty()) return at_end(body);
-    std::vector<size_t> fit; for (int round = 0; round < 3 && fit.empty(); round++) for (size_t i = 0; i < l.all.size(); i++) if (l.all[i].level && (!level || l.all[i].level == (int)level || round == 2)) { const std::string x = heading_text(text_of(was, l.all[i])); if (round == 0 ? x == name : round == 1 ? loosened(lower(x)) == loosened(lower(name)) : name.size() > 5 && folded(x).find(folded(name)) != std::string::npos) fit.push_back(i); }
+    const auto fit = headings(was, l, name, (int)level);
     if (fit.size() > 1) { std::string where; for (size_t i : fit) where += (where.empty() ? "" : ", ") + std::to_string(i + 1); say("Several headings fit \"" + name + "\" (lines " + where + "). Use replace on the last line under the right one, and add the text behind it."); }
     if (fit.empty()) return at_end(std::string(level ? level : 2, '#') + " " + name + nl + body);
-    size_t last = fit[0]; for (size_t i = fit[0] + 1; i < l.all.size() && !l.all[i].level; i++) if (!trimmed(text_of(was, l.all[i])).empty()) last = i;  // up to the next heading, whichever it is: what stands below that belongs to that
-    const Line& e = l.all[last]; const std::string front = was.substr(0, e.next), rest = was.substr(e.next); return e.next == e.end ? front + nl + body + rest : front + body + nl + rest;
+    return under(was, l, fit[0], body);
+}
+// Behind a block: an item of a list among the others, anything else with an empty line around it, as it would become a part of the block.
+static std::string behind(const std::string& was, const Lines& l, const Block& b, std::string body) {
+    const std::string nl = line_end(was), x = text_of(was, l.all[b.first]), in = b.kind == 'i' ? x.substr(0, x.find_first_not_of(" \t")) : ""; const bool gap = b.kind != 'i' || !of_item(body), last = b.last + 1 == l.all.size(); const Line& e = l.all[b.last];
+    if (!in.empty()) { std::string r; for (size_t p = 0; p < body.size();) { const size_t q = std::min(body.find('\n', p), body.size() - 1) + 1; r += (trimmed(body.substr(p, q - p)).empty() ? "" : in) + body.substr(p, q - p); p = q; } body = r; }
+    return was.substr(0, e.next) + (e.next == e.end ? nl : "") + (gap ? nl : "") + as_in(was, body) + (e.next == e.end ? "" : nl) + (gap && !last && !trimmed(text_of(was, l.all[b.last + 1])).empty() ? nl : "") + was.substr(e.next);
 }
 static Step first_text(const Tree& t, const Which& w, const std::string& body, const std::string& heading) { Step s; s.path = w.path; s.there = false; const std::string start = from_template(t, {w.path, w.in}, w.day); s.now = with(start, heading, body); s.made = start.empty(); return s; }
 
@@ -682,20 +753,28 @@ Change Vault_edit::create(const std::string& typed, const std::string& text) {
     Step n; n.path = c.file = path; n.there = false; n.made = true; n.now = clean(text); std::erase(n.now, '\r'); if (trimmed(n.now).empty()) say("There is no text to write. Say what is to stand in the note."); return keep(t.vault, c, {n});
 }
 Change Vault_edit::append(const std::string& note, const std::string& heading, const std::string& text) {
-    const Tree t(notes_); const Which w = which(t, note, true); Change c; c.what = "append"; c.file = w.path; const std::string body = body_of(text); if (!w.seen) return keep(t.vault, c, {first_text(t, w, body, heading)});
-    Step s; s.path = w.path; s.was = t.read(*w.seen); s.now = with(s.was, heading, body); return keep(t.vault, c, {s});
+    const Tree t(notes_); auto [name, part] = spot_of(t, note); const std::string place = trimmed(clean(heading)); if (place.starts_with("^") || place.starts_with("#^")) { if (part.empty()) part = place.substr(place.find('^')); else if (part != place.substr(place.find('^'))) say("Give one place: behind the note, or as the heading."); } else if (!part.empty() && !place.empty()) say("Give one place: behind the note, or as the heading.");
+    const Which w = which(t, name, true); Change c; c.what = "append"; c.file = w.path; const std::string body = body_of(text), under_it = part.empty() ? heading : part; if (!w.seen) { if (under_it.find('^') == 0 || (!part.empty() && part.find('#') != part.npos)) say(w.path + " does not exist yet, so there is no such place in it. Give a heading, or none."); return keep(t.vault, c, {first_text(t, w, body, under_it)}); }
+    Step s; s.path = w.path; s.was = t.read(*w.seen); const Lines l = lines_of(s.was);
+    if (part.starts_with("^")) { const Block b = with_id(s.was, l, part.substr(1), w.path); s.now = b.kind == 'h' ? under(s.was, l, b.first, as_in(s.was, body)) : behind(s.was, l, b, body); }
+    else if (const size_t at = heading_at(s.was, l, part); at != s.was.npos) s.now = under(s.was, l, at, as_in(s.was, body));
+    else if (part.find('#') != part.npos) say("There is no heading " + part + " in " + w.path + ". Give one that is there, or one alone to make it."); else s.now = with(s.was, under_it, body);
+    return keep(t.vault, c, {s});
 }
 Change Vault_edit::replace(const std::string& note, const std::string& old_text, const std::string& new_text) {
-    const Tree t(notes_); const Which w = which(t, note); Step s; s.path = w.path; s.was = t.read(*w.seen); const std::string old = clean(old_text); std::string text = as_in(s.was, clean(new_text)); if (trimmed(old).empty()) say("Say which text is to be replaced. To add text, use append.");
-    size_t a = s.was.npos, b = 0, n = 0; auto exact = [&](const std::string& x) { for (size_t p = 0; (p = s.was.find(x, p)) != s.was.npos; p++) { if (!n++) a = p, b = p + x.size(); } }; exact(old); if (!n) exact(as_in(s.was, old));
+    const Tree t(notes_); const auto [name, part] = spot_of(t, note); const Which w = which(t, name); Step s; s.path = w.path; s.was = t.read(*w.seen); const std::string old = clean(old_text); std::string text = as_in(s.was, clean(new_text)); if (trimmed(old).empty()) say("Say which text is to be replaced. To add text, use append.");
+    size_t from_here = 0, to_here = s.was.size(); if (!part.empty()) {  // only there
+        const Lines l = lines_of(s.was); Block b{0, 0, 'h'}; if (part[0] == '^') b = with_id(s.was, l, part.substr(1), w.path); else if ((b.first = heading_at(s.was, l, part)) == s.was.npos) say("There is no heading " + part + " in " + w.path + ". Give one that is there, or only the note."); if (b.kind == 'h') b.last = end_of(l, b.first) - 1;
+        from_here = l.all[b.first].at; to_here = l.all[b.last].next; }
+    size_t a = s.was.npos, b = 0, n = 0; auto exact = [&](const std::string& x) { for (size_t p = from_here; (p = s.was.find(x, p)) != s.was.npos && p + x.size() <= to_here; p++) { if (!n++) a = p, b = p + x.size(); } }; exact(old); if (!n) exact(as_in(s.was, old));
     if (!n) {
-        std::vector<uint32_t> from, to; const std::string all = loosened(s.was, &from, &to), want = loosened(old); for (size_t p = 0; !want.empty() && (p = all.find(want, p)) != all.npos; p++) if (!n++) a = from[p], b = to[p + want.size() - 1];
+        std::vector<uint32_t> from, to; const std::string all = loosened(s.was, &from, &to), want = loosened(old); for (size_t p = 0; !want.empty() && (p = all.find(want, p)) != all.npos; p++) if (from[p] >= from_here && to[p + want.size() - 1] <= to_here && !n++) a = from[p], b = to[p + want.size() - 1];
         // The blanks around it were left out: the same ones are left out of the new text; a line that is to go goes whole.
         const std::string front = as_in(s.was, old.substr(0, old.find_first_not_of(" \t\r\n"))), tail = as_in(s.was, old.substr(old.find_last_not_of(" \t\r\n") + 1)); if (!front.empty() && text.starts_with(front)) text.erase(0, front.size());
         if (!tail.empty() && text.ends_with(tail)) text.resize(text.size() - tail.size()); else if (n == 1 && tail.find('\n') != tail.npos) { size_t e = b; while (e < s.was.size() && std::strchr(" \t\r", s.was[e])) e++; if (e == s.was.size() || s.was[e] == '\n') b = std::min(e + 1, s.was.size()); }
     }
     if (n > 1) say("This text stands " + std::to_string(n) + " times in " + w.path + ". Give more of the text around the right place, so that it fits only once.");
-    if (!n) { const std::string l = passages(s.was, old); say("This text does not stand in " + w.path + "." + (l.empty() ? " Read the note again." : " The nearest passages are:" + l + "\nCopy the text from there exactly, without the number of the line.")); }
+    if (!n) { const std::string l = passages(s.was, old); say("This text does not stand in " + w.path + (part.empty() ? "" : "#" + part) + "." + (l.empty() ? " Read the note again." : " The nearest passages are:" + l + "\nCopy the text from there exactly, without the number of the line.")); }
     s.now = s.was.substr(0, a) + text + s.was.substr(b); if (s.now == s.was) say("Nothing would be different. The text stands there as it is wanted."); Change c; c.what = "replace"; c.file = w.path; return keep(t.vault, c, {s});
 }
 Change Vault_edit::task(const std::string& note, const std::string& words, bool done) {
@@ -781,6 +860,24 @@ Change Vault_edit::move(const std::string& note, const std::string& typed) {
         c.also.push_back(f.path); show(f.path, x.was, x.now); l.push_back(std::move(x));
     }
     return keep(t.vault, c, l);
+}
+std::pair<std::string, Change> Vault_edit::link_to(const std::string& note, int line) {
+    const Tree t(notes_); const Which w = which(t, spot_of(t, note).note); Step s; s.path = w.path; s.was = t.read(*w.seen); const Lines l = lines_of(s.was); const auto all = blocks_of(s.was, l); const std::string where = "Line " + std::to_string(line) + " of " + w.path;
+    if (line < 1 || (size_t)line > l.all.size()) say(w.path + " has " + std::to_string(l.all.size()) + " lines. Give the number of one of them.");
+    size_t i = 0; while (i < all.size() && all[i].last < (size_t)line - 1) i++; if (i < all.size() && all[i].kind == '^' && i) i--;
+    if (i == all.size() || all[i].first > (size_t)line - 1 || all[i].kind == 'x' || all[i].kind == '^') say(where + " is nothing that a link can lead to. Give a line with text.");
+    const Block& b = all[i];
+    const std::string name = "[[" + (Finder(t).by.at(alike(file_of(w.path))).size() == 1 ? stem(w.path) : bare(w.path)) + "#"; std::string id = b.kind == 's' ? "" : id_of(text_of(s.was, l.all[b.last])); if (b.kind == 's' && i + 1 < all.size() && all[i + 1].kind == '^') id = id_of(text_of(s.was, l.all[all[i + 1].last]));
+    if (!id.empty()) return {name + "^" + id + "]]", {}};
+    if (b.kind == 'h') {  // by its words, with the headings above it if others have the same
+        std::string part; int level = 7; for (size_t k = b.first + 1; k--;) if (l.all[k].level && l.all[k].level < level) {
+            level = l.all[k].level; std::string x = heading_text(text_of(s.was, l.all[k])), y; for (char c : x) if (!std::strchr(" #^|[]:%\\", c)) y += c; else if (!y.empty() && y.back() != ' ') y += ' '; part = trimmed(y) + (part.empty() ? "" : "#" + part);
+            try { if (heading_at(s.was, l, part) == b.first) return {name + part + "]]", {}}; } catch (const Told&) {}
+        }
+        say(where + " is a heading like others in this note. Give a line below it.");
+    }
+    do { uint8_t r[3]; random_bytes(r, 3); id = "^" + hex(r, 3); } while (s.was.find(id) != s.was.npos);
+    const size_t end = l.all[b.last].end; s.now = b.kind == 's' ? behind(s.was, l, b, id) : s.was.substr(0, end) + (std::strchr(" \t", s.was[end - 1]) ? "" : " ") + id + s.was.substr(end); Change c; c.what = "append"; c.file = w.path; return {name + id + "]]", keep(t.vault, c, {s})};
 }
 
 // --- Looking
