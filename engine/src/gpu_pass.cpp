@@ -96,7 +96,7 @@ void GpuPass::add(int l, int64_t P, int n, uint32_t y, int done, const Read& blo
     }
     run_.add({[=, this, &at, &L](uint32_t) { mix_.shared(L.moe, n); experts_.compute(l, mix_.at().picks, mix_.at().record, n, outs_); g_.then(); mix_.sum(n, outs_, at.y); g_.then(); }, {}});
 }
-int GpuPass::finish(int n) { if (n > n_) run_.share.most *= double(n_) / n; n_ = n; try { const int lists = run_.run(); linear_.ran(state_, 0, linear_.layers()); experts_.done(n, true); return lists; } catch (...) { linear_.ran(state_, 0, 0); experts_.done(n, false); throw; } }
+int GpuPass::finish(int n) { const int k = std::max(n, 1); if (k > n_) run_.share.most *= double(n_) / k; n_ = k; try { const int lists = run_.run(); linear_.ran(state_, 0, linear_.layers()); experts_.done(n, true); return lists; } catch (...) { linear_.ran(state_, 0, 0); experts_.done(n, false); throw; } }
 
 int GpuPass::run(const Tokens& t, const Read& block) {
     if (t.n < 1 || t.n > size_.most || t.logits > t.n) throw GpuError("too much at once");
