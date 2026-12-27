@@ -30,15 +30,19 @@ std::string SourceNumbers::take(bool all) {
             pass(n); continue;
         }
         if (code_) { if (s[i] == '\n' && code_ < 3) code_ = 0; pass(1); continue; }
-        if (s[i] == '<') {  // <cited>0</cited>, </parameter>: how a model marks sources and calls for itself. What stands between two of them that only name a source goes, too
-            static const char* const names[] = {"cited", "cite", "note_id", "source_id", "note", "parameter", "function", "tool_call", "tool_response"};
-            const size_t a = i + 1 + (s.compare(i + 1, 1, "/") == 0); size_t e = a; while (e < s.size() && word(s[e])) e++; const std::string name = s.substr(a, e - a);
-            if (e == s.size() && !all && std::any_of(std::begin(names), std::end(names), [&](const std::string& x) { return x.starts_with(name); })) break;
-            const auto of = std::find(std::begin(names), std::end(names), name); size_t z = of == std::end(names) || (e < s.size() && s[e] != '>' && s[e] != '=') ? s.npos : s.find_first_of(">\n", e);
-            if (of != std::end(names) && z == s.npos && e < s.size() && s[e] == '=' && s.size() - e < 80 && !all) break;
-            if (z == s.npos || s[z] != '>') { pass(1); continue; }
-            z++; if (s[i + 1] != '/' && of - names < 4) {
-                const std::string end = "</" + name + ">"; const size_t q = s.find(end, z), stop = std::min(s.find('\n', z), z + 80);
+        if (s[i] == '<') {  // the marks of a call or of a source. Those of a page or a program that the answer is about look like others: they are begun in it, and stay
+            static const std::vector<std::string> names{"cited", "note_id", "note_title", "note_path", "tool_call", "tool_response", "note", "parameter", "function"};  // of the first four what they hold goes, too
+            const bool ends = s.compare(i + 1, 1, "/") == 0; const size_t a = i + 1 + ends; size_t e = a; while (e < s.size() && word(s[e])) e++; const std::string name = s.substr(a, e - a);
+            if (e == s.size() && !all && std::any_of(names.begin(), names.end(), [&](auto& x) { return x.starts_with(name); })) break;
+            const size_t of = std::find(names.begin(), names.end(), name) - names.begin(); if (of == names.size()) { pass(1); continue; }
+            size_t z = s.find_first_of(">\n", e); if (z == s.npos && s.size() - e < 80 && !all) break;
+            bool mine = z != s.npos && s[z] == '>' && (z == e || s[e] == '=');
+            if (mine && ends) mine = begun_.find("<" + name + ">") == s.npos;
+            else if (mine && name == "note") { const size_t n = s.find_first_not_of(" \n", z + 1); if ((n == s.npos || s.size() - n < 6) && !all) break; mine = n != s.npos && s.compare(n, 6, "<note_") == 0; }
+            else if (mine && of > 6) mine = z != e;  // <parameter=goal>
+            if (!mine) { if (!ends) begun_ += "<" + name + ">"; pass(e - i); continue; }
+            z++; if (!ends && of < 4) {
+                const std::string end = "</" + name + ">"; const size_t q = s.find(end, z), stop = std::min(s.find('\n', z), z + 300);
                 if (q == s.npos && stop >= s.size() && !all) break;
                 if (q != s.npos && q <= stop) z = q + end.size();
             }

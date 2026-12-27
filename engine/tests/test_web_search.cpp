@@ -163,8 +163,9 @@ int main(int n, char** v) {
         same("see [1](https://a.example/x) and [2](https://b.example/)", "see and [2](https://b.example/)"); same("[1] first\n[3] third", "first\nthird");
         for (const char* s : {"take `a[1]` and a[1], f(row[3]) or x = row[1][3]", "x = [1]", "```\nint b = a[1];\nprint [1]\n```\ndone", "[x] done, [ ] open, [2026], [a], [", "`a [1]`, ``b` [1]``", "a  b [", "end  "}) same(s, s);
         check(!off, "numbers of sources that nobody gave are taken out, programs stay as they are"); off = 0;
-        same("書いておきました。 <cited>0</cited> <note> <note_id>0</note_id> </parameter>", "書いておきました。 "); same("です<cited>1</cited>。次は<cite>2</cite>です", "です。次はです"); same("<parameter=goal>\n終わり\n</function>\n</tool_call>", "\n終わり\n\n"); same("<note>大事な一文</note>です", "大事な一文です"); same("始め <cited>長い文\n次の行", "始め 長い文\n次の行");
-        for (const char* s : {"`<note>` と `<cited>0</cited>`", "```xml\n<note>\n<note_id>0</note_id>\n</note>\n```\n", "a < b, a<b> <br> <notebook> <b>x</b> <not", "x <", "1 <= 2", "<functional>"}) same(s, s);
+        same("まとめました。\n\n<cited>0</cited>\n\n<note>\n<note_id>0</note_id>\n<note_title>時計の話</note_title>\n<note_path>modelkaizo/時計の話.md</note_path>\n</note>\n</parameter>", "まとめました。\n\n\n\n\n\n\n\n\n");
+        same("です<cited>1</cited>。次です", "です。次です"); same("<parameter=goal>\n終わり\n</parameter>\n</function>\n</tool_call>", "\n終わり\n\n\n"); same("始め <cited>長い文\n次の行", "始め 長い文\n次の行");
+        for (const char* s : {"`<cited>` と `</parameter>`", "```xml\n<note>\n<note_id>0</note_id>\n</note>\n```\n", "XMLでは <note>本文</note> と書き、<parameter name=\"a\">1</parameter> や <function>f</function> もあります。", "<cite>本</cite> <br> <notebook> <b>x</b> <not", "a < b, a<b, x <", "1 <= 2", "<note"}) same(s, s);
         check(!off, "marks that a model writes for itself are not shown, those of a program are");
     }
     check(WebSearch::retry_after("120", 0) == 120 && WebSearch::retry_after("", 0) == 60 && WebSearch::retry_after("%header{retry-after}", 0) == 60 && WebSearch::retry_after("Sat, 26 Dec 2026 10:00:30 GMT", 1798279200) == 30 && WebSearch::retry_after("9999999", 0) == 86400, "the service says how long to wait");

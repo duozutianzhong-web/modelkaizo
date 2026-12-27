@@ -17,7 +17,7 @@ private:
     std::string take(bool all);
     bool in_program() const;
     std::function<bool(int)> known_;
-    std::string held_, line_;  // line_: what has been passed on of the present line
+    std::string held_, line_, begun_;  // line_: what has been passed on of the present line; begun_: marks that were passed on
     size_t code_ = 0;          // inside of a program: how many ` began it
     bool program_ = false;     // the last bracket belonged to a program
     bool out_ = false;         // a number has just been taken out ...
