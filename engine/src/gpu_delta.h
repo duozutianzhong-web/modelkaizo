@@ -21,7 +21,7 @@ public:
     void get(Gpu::Block state, const DeltaRule& r, const Host& to);
 
 private:
-    Gpu& g_;
+    Gpu& g_; int dots_, columns_;
 };
 
 }  // namespace mk

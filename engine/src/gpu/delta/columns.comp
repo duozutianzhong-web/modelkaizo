@@ -1,0 +1,49 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Second step of a pass. No column of a matrix needs another one, so each is worked through alone from the first group to the last: it
+// takes in the group before, then the tokens of this one read it, each with the updates of the earlier ones. The operations and their
+// order are those of gdn() and gdn_fold() in kernels_float.inl.
+#include "pass.glsl"
+layout(constant_id = 0) const uint M = 16;  // new tokens of one group at most
+
+void main() {
+    const uint h = gl_GlobalInvocationID.x / p.d, j = gl_GlobalInvocationID.x % p.d; if (h >= p.heads) return;
+    const uint rows = p.lead + p.n, kh = h % p.key_heads, keys = p.rows_k + kh * rows * p.d, decays = p.rows_e + h * rows, updates = p.D + (h * 2 * p.d + j) * GROUP;
+    const uint first = p.lead / GROUP, last = (rows - 1) / GROUP, home = p.S + (h * p.d + j) * p.d; bool away = false;  // away: the column is in `part`
+    for (uint g = 0; g <= last; g++) {
+        const uint r0 = g * GROUP, now = updates + ((g + p.odd) & 1) * p.d * GROUP;
+        if (g > 0) {
+            const uint w = r0 - GROUP, from = updates + ((g - 1 + p.odd) & 1) * p.d * GROUP; precise float coef[GROUP], e = 1; float delta[GROUP];
+            for (int t = int(GROUP) - 1; t >= 0; t--) { coef[t] = e; e *= b[decays + w + t]; delta[t] = s[from + t]; }
+            away = g > first && g == last;  // the latest group may be undone: what comes before it is only for this pass
+            for (uint r = 0; r < p.d; r++) {
+                precise float x = s[home + r] * e; for (uint t = 0; t < GROUP; t++) { precise const float c = coef[t] * b[keys + (w + t) * p.d + r]; precise const float y = c * delta[t]; x += y; }
+                if (away) b[p.part + (h * p.d + j) * p.d + r] = x; else s[home + r] = x;
+            }
+        }
+        if (g < first) continue;
+        const uint begin = max(p.lead, r0), m = min(rows, r0 + GROUP) - begin; precise float mem[M], old[M]; for (uint i = 0; i < M; i++) { mem[i] = 0; old[i] = 0; }
+        for (uint r = 0; r < p.d; r++) {
+            const float x = away ? b[p.part + (h * p.d + j) * p.d + r] : s[home + r];
+            for (uint i = 0; i < M; i++) if (i < m) {
+                precise const float y = b[keys + (begin + i) * p.d + r] * x; precise const float z = b[p.q + ((begin - p.lead + i) * p.key_heads + kh) * p.d + r] * x; mem[i] += y; old[i] += z;
+            }
+        }
+        float delta[GROUP]; for (uint t = 0; t < begin - r0; t++) delta[t] = s[now + t];
+        for (uint i = 0; i < M; i++) if (i < m) {
+            const uint at = begin - r0 + i, token = begin - p.lead + i, dots = p.c + (kh * p.n + token) * GROUP * 2;
+            precise float e = 1; for (uint t = 0; t <= at; t++) e *= b[decays + r0 + t];
+            precise float x = mem[i] * e, o = old[i] * e, c = b[decays + r0 + at];  // c: decay accumulated since token t wrote its update
+            for (int t = int(at) - 1; t >= 0; t--) {
+                precise const float ck = b[dots + 2 * t] * c; precise const float cq = b[dots + 2 * t + 1] * c; precise const float y = delta[t] * ck; precise const float z = delta[t] * cq; x += y; o += z; c *= b[decays + r0 + t];
+            }
+            precise const float short_of = b[p.v + token * p.step_v + h * p.d + j] - x; precise const float up = short_of * b[p.beta + token * p.heads + h]; precise const float add = b[dots + 2 * at + 1] * up;
+            delta[at] = up; s[now + at] = up; precise const float y = add + o; b[p.to + (token * p.heads + h) * p.d + j] = y;
+        }
+    }
+    // The new rows of the latest two groups stay.
+    for (uint row = max(p.lead, last > 0 ? (last - 1) * GROUP : 0); row < rows; row++) {
+        if (h < p.key_heads) s[p.K + (h * 2 * GROUP + slot(row)) * p.d + j] = b[keys + row * p.d + j];
+        if (j == 0) s[p.E + h * 2 * GROUP + slot(row)] = b[decays + row];
+    }
+}

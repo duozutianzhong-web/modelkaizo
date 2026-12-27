@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// First step of a pass: brings the kept and the new rows together, and multiplies each new token's key and query with the keys of its
+// group so far, in eight sums that are added up from the first to the last, as dots() of kernels_float.inl does.
+#include "pass.glsl"
+
+float key(uint h, uint row, uint i) { return row < p.lead ? s[p.K + (h * 2 * GROUP + slot(row)) * p.d + i] : b[p.k + ((row - p.lead) * p.key_heads + h) * p.d + i]; }
+
+void main() {
+    const uint rows = p.lead + p.n, id = gl_GlobalInvocationID.x, t = id % GROUP, row = id / GROUP % rows, h = id / GROUP / rows; if (h >= p.key_heads) return;
+    const uint part = p.d / GROUP; for (uint i = t * part; i < (t + 1) * part; i++) b[p.rows_k + (h * rows + row) * p.d + i] = key(h, row, i);
+    if (t == 0) for (uint v = h; v < p.heads; v += p.key_heads) b[p.rows_e + v * rows + row] = row < p.lead ? s[p.E + v * 2 * GROUP + slot(row)] : b[p.decay + (row - p.lead) * p.heads + v];
+    if (row < p.lead || t > row % GROUP) return;
+    const uint at = row - p.lead, other = row / GROUP * GROUP + t; precise vec4 a0 = vec4(0), a1 = vec4(0), q0 = vec4(0), q1 = vec4(0);
+    for (uint i = 0; i < p.d; i += 8) {
+        const vec4 z0 = vec4(key(h, other, i), key(h, other, i + 1), key(h, other, i + 2), key(h, other, i + 3)), z1 = vec4(key(h, other, i + 4), key(h, other, i + 5), key(h, other, i + 6), key(h, other, i + 7));
+        const uint x = p.k + (at * p.key_heads + h) * p.d + i, y = p.q + (at * p.key_heads + h) * p.d + i;
+        a0 += vec4(b[x], b[x + 1], b[x + 2], b[x + 3]) * z0; a1 += vec4(b[x + 4], b[x + 5], b[x + 6], b[x + 7]) * z1;
+        q0 += vec4(b[y], b[y + 1], b[y + 2], b[y + 3]) * z0; q1 += vec4(b[y + 4], b[y + 5], b[y + 6], b[y + 7]) * z1;
+    }
+    precise float a = 0, q = 0; for (uint i = 0; i < 4; i++) { a += a0[i]; q += q0[i]; }
+    for (uint i = 0; i < 4; i++) { a += a1[i]; q += q1[i]; }
+    const uint to = p.c + ((h * p.n + at) * GROUP + t) * 2; b[to] = a; b[to + 1] = q;
+}
