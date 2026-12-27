@@ -406,6 +406,7 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     for (auto& p : s.pictures) if (!p.v && p.first < s.len() + n && p.first + int64_t(p.cols) * p.rows > s.len()) throw std::runtime_error("a picture is missing");
     const bool there = card_pass_ && s.pictures.empty(); if (!there || n <= kUndo) return pass(s, tokens, n, logits, n_logits, there);
+    if (wanted(s, n) > (int)s.free_slots.size()) { leave(s); make_room(s, wanted(s, n)); }  // for all of them, so that the same blocks go wherever they are read
     const int from = n - n_logits; int a = 0;  // on the card in slices, the last one with all that can be rejected
     for (int k; a < n; a += k) {
         if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
@@ -426,7 +427,7 @@ bool Qwen4::forward_asking(State& base, const int* tokens, int n, float* logits,
 // Asides follow the last token one instead of the other. In every layer each of them is taken back before the next, so that they are computed as
 // if they came one after the other, but all choose their experts together, and one that several need is read once.
 void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there, const std::vector<std::vector<int>>& asides, float* answers) {
-    if (!there || (s.mem_len + n + 3) / 4 - (int64_t)s.slots.size() > (int64_t)s.free_slots.size()) leave(s);
+    if (!there || wanted(s, n) > (int)s.free_slots.size()) leave(s);
     const size_t gone = s.evicted.size(); spans_.clear();
     struct Piece { int row, n, at, back; const int* tokens; }; std::vector<Piece> pieces; std::vector<std::vector<int>> with; int N = n, longest = 0;  // at: place after the tokens there were; back: so many are taken back first; tokens: from the first one of the pass on
     for (int a = 0; a < n; a += kChunk) pieces.push_back({a, std::min(kChunk, n - a), a, 0, tokens});

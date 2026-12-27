@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
             if (what < 2 && n > 1) back = int(r() % std::min(n, 8));
             std::vector<int> ids(n); for (int& v : ids) v = 7 + int(r() % 200);
             q->reading = {}; if (here) q->reading.way[0] = {1e9, Reading::kLong}, q->reading.way[1] = {1, Reading::kLong};
-            const int k = std::min(n, 256); for (int a = 0, m; a < n; a += m) { m = here || !t.pc->pictures.empty() ? n : (n - a) % 16 ? (n - a) % 16 : 16; pc->forward(*t.pc, &ids[size_t(a)], m, &x[size_t(std::max(0, a - n + k)) * V], std::clamp(a + m - n + k, 0, m)); }  // old blocks go by what each pass needs
+            const int k = std::min(n, 256); pc->forward(*t.pc, ids.data(), n, x.data(), k);
             both->forward(*t.both, ids.data(), n, y.data(), k); said += (who ? " " + std::to_string(who) + ":" : " ") + std::string(here ? "here " : what == 5 ? "picture " : "") + std::to_string(n);
             dropped += t.both->mem_len < t.both->len();
             t.open = n; if (r() % 2) meanwhile(t);
