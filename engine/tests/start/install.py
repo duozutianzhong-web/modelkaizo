@@ -5,7 +5,7 @@
 # with FOLDER_OF_ITS_ARCHIVES that one is not published yet, and a stand-in for GitHub offers it, after a broken one (made from TRIAL) that the old version has to undo. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, concurrent.futures, faulthandler, hashlib, io, json, os, re, shutil, socket, ssl, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
+import ast, collections, concurrent.futures, faulthandler, hashlib, io, json, os, re, shutil, socket, ssl, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
@@ -44,11 +44,12 @@ def files():  # with their size and time of writing, and the empty folders. As t
             except OSError: pass
         return found, more
     found = {}; start = time.time(); todo = list({os.path.realpath(p) for p in places})
-    with concurrent.futures.ThreadPoolExecutor(32) as several:  # one after the other the disk of a new machine takes up to three minutes
+    with concurrent.futures.ThreadPoolExecutor(32) as several:  # still, the disk of a new machine takes up to three minutes
         while todo:
             seen = list(several.map(look, todo)); todo = [f for _, more in seen for f in more]
             for part, _ in seen: found.update(part)
-    print(f'       {len(found)} files listed in {time.time() - start:.1f} s', flush=True); return found
+    most = collections.Counter(os.sep.join(f.split(os.sep)[:5]) for f in found).most_common(6)
+    print(f'       {len(found)} files listed in {time.time() - start:.1f} s, most of them in', *(f'{f} ({n})' for f, n in most), flush=True); return found
 def about(file):  # how large it is and how it begins
     try: b = open(file, 'rb').read(); return f'{file}  {len(b)} bytes: {b[:60]!r}'
     except OSError as e: return f'{file}  {e}'
