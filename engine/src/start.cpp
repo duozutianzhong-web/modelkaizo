@@ -94,7 +94,7 @@ std::string from_hub(const Source& s) {
         if (!yes("ダウンロードを始めますか?")) throw Stopped("やめました。何もダウンロードしていません。");
         std::error_code ec; const bool made = fs::create_directories(fs_path(dir), ec); if (ec) throw Stopped("このフォルダを作れませんでした: " + dir);
         std::vector<std::string> fresh; for (auto& f : s.files) if (const fs::path p = fs_path(f.path).filename(); !fs::exists(fs_path(dir) / p)) fresh.push_back(utf8(p));
-        places::loading(dir, s.name() + ".mkp", fresh); std::printf("\n"); try { const std::string m = fetch(s, dir, show); models_here::loaded(m); std::printf("\n");
+        places::loading(dir, s.name() + ".mkp", fresh); models_here::loading(s, dir); std::printf("\n"); try { const std::string m = fetch(s, dir, show); std::printf("\n");
             if (eyes_to_load(s, dir)) try { std::printf("\n画像を見るためのファイル\n"); fetch_eyes(dir, show); std::printf("\n"); } catch (const std::exception& e) { std::printf("\n%s\n画像を見るためのファイルは、まだ届いていません。チャットはこのまま使えます。画面で画像を添付すると、続きからダウンロードできます。\n", e.what()); }
             return m; }
         catch (const NoSpace& e) { std::printf("\n\n%s\nファイルを整理するか、別のドライブのフォルダを選んでください。\n", e.what()); if (made) fs::remove(fs_path(dir), ec); }  // nothing large has been loaded yet

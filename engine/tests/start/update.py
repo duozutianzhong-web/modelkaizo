@@ -424,6 +424,12 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
             with lay(name, Two()) as p:
                 go(p); id = say(p)[0]['id']; open(p.path('models', 'big.mkp'), 'wb').write(data or begun['small.mkp'][:len(begun['small.mkp']) // 2]); a = want(p); s = p.wait(lambda s: 'why' in of(s)); check(not of(s)['now'] and '始められなかった' in of(s)['why'] and same(p) and ours(p) and is_small(say(p, 'three', chat=id)) and {l for l in kept(p) if not l.startswith('model=')} == {'model-self=0', 'model-doubt=big'}, f'sizes: {name}: back to the one before', [a, of(s), kept(p), p.said()])
                 want(p); s = p.wait(lambda s: of(s).get('now') == 1); check(is_big(say(p, 'four', chat=id)) and 'model-doubt=big' not in kept(p), f'sizes: {name}: wished again, the broken one is loaded anew', [of(s), kept(p)])
+    def outside():  # the model lies where the person has put it
+        for name, loaded in (('fremd', False), ('geholt', True)):
+            with lay(name, Two()) as p:
+                out = os.path.join(d, 'D ' + name, 'モデル'); os.makedirs(out); [shutil.move(p.path('models', n), out) for n in SMALL]; open(p.path('settings.txt'), 'w').write(f'ram=1\nmodel={os.path.join(out, "small.mkp")}\n' + (f'loaded-small={out}\n' if loaded else '')); go(p)
+                m = of(p.status()); want(p); p.wait(lambda s: of(s).get('now') == 1); a = say(p); s = p.wait(lambda s: 'old' not in of(s)); left = set(os.listdir(out)); check(is_big(a) and bool(m.get('stays')) != loaded and left == LARGE | (set() if loaded else SMALL) and all(open(os.path.join(out, n), 'rb').read() == begun[n] for n in SMALL & left), f'sizes: outside our folder only what we have loaded goes: {name}', [m, sorted(left)])
+                a = want(p, drop=True); check((a[0] == 400) != loaded and set(os.listdir(out)) == left, f'sizes: nor is it dropped: {name}', a); a = p.ask('POST', '/api/models', {'delete': 'large'}); s = p.wait(lambda s: s.get('none') or of(s).get('now') == 0); check(a[0] == 200 and set(os.listdir(out)) == left - LARGE and bool(s.get('none')) == loaded, f'sizes: what we have loaded there can be deleted: {name}', [a, sorted(os.listdir(out))])
     def falls():  # under its first answer
         with lay('fällt', Two()) as p:
             go(p); id = say(p)[0]['id']; want(p); p.wait(lambda s: of(s).get('now') == 1); p.end(); big_ = {n: open(p.path('models', n), 'rb').read() for n in LARGE}
@@ -497,7 +503,7 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
         with lay('fremd, gleicher Name', Two()) as p:  # the standard one, but the person has put it there
             at = os.path.join(d, 'daneben'); os.makedirs(at, exist_ok=True); [open(os.path.join(at, n), 'wb').write(b) for n, b in begun.items()]; [os.remove(p.path('models', n)) for n in begun]; open(p.path('settings.txt'), 'w').write(f"model={os.path.join(at, 'small.mkp')}\nram=1\n"); go(p); l = [m for m in lists(p)['list'] if m['used']]; [do(p, delete=m['id']) for m in l if m['id'] != 'eyes']; p.wait(none)
             check(all(open(os.path.join(at, n), 'rb').read() == b for n, b in begun.items()) and not l[0]['ours'], 'owned: nor is the standard one deleted if it lies elsewhere', [l, os.listdir(at)])
-    for f in (used, both, half, broken, cut, wrongs, narrow, foreign) if owned else (whole, room, away, by_itself, wrong, dies, falls):
+    for f in (used, both, half, broken, cut, wrongs, narrow, foreign) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
         try: f()
         except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
 

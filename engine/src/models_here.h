@@ -24,12 +24,16 @@
 
 #include "json.h"
 
+namespace mk { struct Source; }
 namespace mk::models_here {
 
 // model: empty if the program runs without one; leave: ends what is being written, and lets nothing new begin.
 void opened(const std::string& model, const std::string& chats, const std::function<void()>& leave);
 void works();  // the page answers
-void loaded(const std::string& file);  // by the program itself, so that it may delete it
+// Before we load that model there: if nothing of it is there yet, it is ours from now on, until it is deleted (gone).
+void loading(const Source& s, const std::string& folder);
+void gone(const std::string& file);
+bool ours(const std::string& file);  // it lies in our folder or was loaded so: only then it may be deleted
 std::optional<Json> job();
 Json state();
 void change(const Json& wish);
