@@ -21,17 +21,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:  # tests: groups of all.sh, so many jobs that none takes much over five minutes
-          - { os: ubuntu-24.04, tests: parts models server notes start update fetch search older }
-          - { os: ubuntu-24.04, tests: kill files places sweep }
+        include:  # tests: groups of all.sh, so many jobs that none takes much over eight minutes, 3 of which go to the tools on Windows. All of a run fit on the 20 machines that there are at once
+          - { os: ubuntu-24.04, tests: parts models server }
+          - { os: ubuntu-24.04, tests: older start update search notes }
+          - { os: ubuntu-24.04, tests: fetch kill files places sweep }
           - { os: windows-2022, tests: parts server }
-          - { os: windows-2022, tests: start update notes }
-          - { os: windows-2022, tests: models }
+          - { os: windows-2022, tests: 'start update notes:1/2' }
+          - { os: windows-2022, tests: 'fetch notes:2/2' }
           - { os: windows-2022, tests: files places }
-          - { os: windows-2022, tests: kill sweep }
-          - { os: windows-2022, tests: fetch }
-          - { os: windows-2022, tests: parts, cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
-          - { os: windows-2022, tests: models, cxx: cl }
+          - { os: windows-2022, tests: models kill sweep }
+          - { os: windows-2022, tests: parts models, cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env: &env
@@ -64,13 +63,13 @@ jobs:
         name: tools (Linux)  # qemu for the tests on older processors; no shared library, so that the program runs on old and new distributions alike
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y ccache qemu-user
+          engine/tests/again.sh sudo apt-get update && engine/tests/again.sh sudo apt-get install -y ccache qemu-user
           echo LDFLAGS=-static >> "$GITHUB_ENV"
       - &windows
         name: tools (Windows)  # Ninja needs the environment of the compiler: the clang inside Visual Studio, which fits its library and makes faster kernels than cl
         if: runner.os == 'Windows'
         run: |
-          choco install ccache --no-progress --yes
+          foreach ($i in 1..3) { choco install ccache --no-progress --yes; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 10 }
           # The compiler and library of Visual Studio 2026, for 3 minutes: with those of 2022, which are there, a search in a long line takes 76 s instead of 0.4.
           # The machines that come with them (windows-2025) could not be had when a version was due.
           Invoke-WebRequest https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile $env:RUNNER_TEMP\tools.exe -MaximumRetryCount 5 -RetryIntervalSec 5
@@ -85,7 +84,8 @@ jobs:
           'CXX=${{ matrix.cxx || 'clang-cl' }}' >> $env:GITHUB_ENV
           'TEMP=${{ runner.temp }}', 'TMP=${{ runner.temp }}' >> $env:GITHUB_ENV  # the tests write much, and the disk of C: is several times slower
       - &modules
-        run: python -m pip install numpy gguf && ccache --zero-stats
+        shell: bash
+        run: engine/tests/again.sh python -m pip install numpy gguf && ccache --zero-stats
       - name: build and test
         shell: bash
         run: engine/tests/all.sh build ${{ matrix.tests }}
@@ -141,12 +141,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: built }
       - run: sha256sum built/*/*; for system in Linux Windows; do diff -rq built/modelkaizo-$system built/tested-$system || exit 1; done
-  sanitize:  # The unit tests, and with `address` (also undefined behaviour and leaks) a quarter of the tiny models. Left out, as they would take
+  sanitize:  # The unit tests, and with `address` (also undefined behaviour and leaks) a quarter of the tiny models and what the chat writes into notes. Left out, as they would take
     # longer than all else: the other three quarters, and all tiny models with `thread` (races); sanitize.sh runs them elsewhere.
     strategy:
       fail-fast: false
       matrix:
-        include: [{ kind: address, models: 1/8 }, { kind: address, models: 5/8 }, { kind: thread }]
+        include: [{ kind: address, models: 1/8 }, { kind: address, models: 5/8 }, { kind: address, models: notes }, { kind: thread }]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -167,7 +167,7 @@ jobs:
           path: .ccache
           key: ccache-${{ matrix.kind }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.kind }}-
-      - run: sudo apt-get update && sudo apt-get install -y ccache && python -m pip install numpy gguf && ccache --zero-stats
+      - run: engine/tests/again.sh sudo apt-get update && engine/tests/again.sh sudo apt-get install -y ccache && engine/tests/again.sh python -m pip install numpy gguf && ccache --zero-stats
       - run: engine/tests/sanitize.sh ${{ matrix.kind }} build ${{ matrix.models }}
         timeout-minutes: 14  # a fault may stand still
       - if: always()
@@ -181,7 +181,7 @@ jobs:
       - run: node engine/tests/test_documents.mjs
       - run: node --test tools/share/test.mjs
       - name: browser
-        run: npm install --global playwright@1.63 && playwright install --with-deps --only-shell chromium
+        run: engine/tests/again.sh npm install --global playwright@1.63 && engine/tests/again.sh playwright install --with-deps --only-shell chromium
       - run: NODE_PATH=$(npm root -g) node engine/tests/page/check.js
   archives:  # what prepare.yml tries and release.yml publishes: unpack, double-click start.bat or start.sh
     needs: program
@@ -216,7 +216,7 @@ jobs:
     steps:
       - *source
       - *python
-      - run: python -m pip install numpy gguf playwright==1.63
+      - { shell: bash, run: engine/tests/again.sh python -m pip install numpy gguf playwright==1.63 }
       - uses: actions/download-artifact@v4
         with:
           name: archives
@@ -241,10 +241,10 @@ jobs:
         run: |
           from=$FROM; [ "$from" != before ] || from=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -uV | grep -Fx -B1 "$VERSION" | head -1)
           [ "$from" != "$VERSION" ] || { echo "$VERSION is the first one: nothing to change from"; exit 0; }
-          gh release download "v$from" --repo "$GITHUB_REPOSITORY" --dir before; echo "OLD=$from" | tee -a "$GITHUB_ENV"
+          engine/tests/again.sh gh release download "v$from" --clobber --repo "$GITHUB_REPOSITORY" --dir before; echo "OLD=$from" | tee -a "$GITHUB_ENV"
         env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ inputs.version }}', FROM: '${{ matrix.from }}' }
       - *python
-      - run: python -m pip install numpy gguf playwright==1.63
+      - { shell: bash, run: engine/tests/again.sh python -m pip install numpy gguf playwright==1.63 }
       - uses: actions/download-artifact@v4
         with:
           name: archives

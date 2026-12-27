@@ -5,16 +5,16 @@
 # with FOLDER_OF_ITS_ARCHIVES that one is not published yet, and a stand-in for GitHub offers it, after a broken one (made from TRIAL) that the old version has to undo. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, faulthandler, hashlib, io, json, os, re, shutil, socket, ssl, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
+import ast, concurrent.futures, faulthandler, hashlib, io, json, os, re, shutil, socket, ssl, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 from playwright.sync_api import sync_playwright
-class Steps(Checks):  # no step may last longer than 3 minutes: what hangs ends the test, and is named
+class Steps(Checks):  # no step may last longer than 3 minutes: what hangs ends the test, and is named. Only the disk may take its time
     def __init__(s): super().__init__(); s.timer = None; s.now('the start')
-    def now(s, what):
+    def now(s, what, most=180):
         if s.timer: s.timer.cancel()
-        s.timer = threading.Timer(180, s.hangs, [what]); s.timer.daemon = True; s.timer.start()
+        s.timer = threading.Timer(most, s.hangs, [what]); s.timer.daemon = True; s.timer.start()
     def __call__(s, ok, what, detail=''): super().__call__(ok, what, detail); s.now('what comes after: ' + what); return ok
     def hangs(s, what): super().__call__(False, 'it hangs', what); faulthandler.dump_traceback(); os._exit(1)
 windows = os.name == 'nt'; check = Steps(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
@@ -32,17 +32,22 @@ def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok
 places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\AppData\\Local\\D3DSCache\\|\\(AppData\\Local|AppData\\Roaming|ProgramData)\\Mozilla' if windows else '^$', re.I)
 temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
 def files():  # with their size and time of writing, and the empty folders. As the folders tell it: on GitHub's machines it takes many minutes to open each of the 40000 files for it
-    found = {}; todo = list({os.path.realpath(p) for p in places}); start = time.time()
-    while todo:
-        folder = todo.pop()
+    def look(folder):  # what is in it, and the folders to look at next
+        found = {}; more = []
         try: inside = list(os.scandir(folder))
-        except OSError: continue  # gone meanwhile, or closed to us
+        except OSError: return found, more  # gone meanwhile, or closed to us
         if not inside: found[folder] = None
         for e in inside:
             try:
                 if not e.is_dir(follow_symlinks=False) or e.is_junction(): s = e.stat(follow_symlinks=False); found[e.path] = s.st_size, s.st_mtime_ns
-                elif e.path != downloads: todo.append(e.path)
+                elif e.path != downloads: more.append(e.path)
             except OSError: pass
+        return found, more
+    found = {}; start = time.time(); todo = list({os.path.realpath(p) for p in places})
+    with concurrent.futures.ThreadPoolExecutor(32) as several:  # one after the other the disk of a new machine takes up to three minutes
+        while todo:
+            seen = list(several.map(look, todo)); todo = [f for _, more in seen for f in more]
+            for part, _ in seen: found.update(part)
     print(f'       {len(found)} files listed in {time.time() - start:.1f} s', flush=True); return found
 def about(file):  # how large it is and how it begins
     try: b = open(file, 'rb').read(); return f'{file}  {len(b)} bytes: {b[:60]!r}'
@@ -146,7 +151,7 @@ check.now('Edge opens')
 if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
 check.now('playwright starts')
 with sync_playwright() as p:
-    check.now('the list of all files'); before = files(); check.now('the archive is unpacked'); unpack(whole)
+    check.now('the list of all files', 400); before = files(); check.now('the archive is unpacked'); unpack(whole)
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問'); v.kill()
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問')  # after it was killed

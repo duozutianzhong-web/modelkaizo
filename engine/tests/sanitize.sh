@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The unit tests with the sanitizers of GCC, on Linux: sanitize.sh address|thread [BUILD_FOLDER [PART/PARTS]]
+# The unit tests with the sanitizers of GCC, on Linux: sanitize.sh address|thread [BUILD_FOLDER [PART/PARTS | notes]]
 # address: also undefined behaviour and leaks. Every allocation gets its exact size, so that one byte too far is seen.
-# PART/PARTS, like 1/3: also so many of the tiny models, see tiny/run.py; needs numpy and gguf.
+# PART/PARTS, like 1/3: also so many of the tiny models, see tiny/run.py; needs numpy and gguf. notes: instead of all that, what the chat writes into notes.
 set -e; here=$(cd "$(dirname "$0")" && pwd); build=${2:-$here/../../build-$1}; mkdir -p "$build/src"; build=$(cd "$build" && pwd)
 case $1 in address) flags='-fsanitize=address,undefined,float-cast-overflow -fno-sanitize=vptr';; thread) flags=-fsanitize=thread;; *) sed -n 2p "$0"; exit 1;; esac
 rm -rf "$build/src"; mkdir "$build/src"; cp -r "$here/../../engine" "$here/../../web" "$build/src/"; cd "$build/src/engine"
@@ -12,5 +12,6 @@ change CMakeLists.txt '-O3 ' '-O1 -g1 '
 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=None -DCMAKE_CXX_FLAGS="$flags -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="$flags"
 cmake --build "$build" --parallel "${JOBS:-$(nproc)}"
 export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 TSAN_OPTIONS=history_size=4
+[ "$3" != notes ] || exec "${PYTHON:-python3}" "$here/notes.py" "$build/modelkaizo" 2/2
 ctest --test-dir "$build" --output-on-failure --exclude-regex '^speed$'  # code that checks itself is slow
 [ -z "$3" ] || "${PYTHON:-python3}" "$here/tiny/run.py" "$build/modelkaizo" "$3"
