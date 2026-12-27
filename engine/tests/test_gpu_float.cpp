@@ -8,11 +8,11 @@
 #include "kernels.h"
 #include "model.h"
 using namespace mk;
-#include "gpu/try_float.inl"
+#include "gpu/words.inl"
 
 int main() {
     std::string why; auto g = Gpu::open(0, 0, why); if (!g) { std::printf("%s\n", why.c_str()); return 77; }
-    const int n = 1 << 18; int bad = 0; std::mt19937 rng(3); std::vector<float> x(n), y(n), want(n); const Kernels& K = *kernels_by_name("scalar"); g->work(size_t(n) * 16);
+    const int n = 1 << 18; int bad = 0; std::mt19937 rng(3); std::vector<float> x(n), y(n), want(n); const Kernels& K = *kernels_by_name("scalar"); g->work(size_t(n) * 16); const int shader = g->shader(k_try_float, sizeof k_try_float); const Gpu::Block own = g->room(4);
     const char* name[] = {"divide", "root", "vsigmoid", "vsilu", "exact_exp", "sigmoid", "halves", "put_part"};
     for (uint32_t what = 0; what < 8; what++) {
         const bool any = what < 2 || what == 6; const int low = what < 2 ? 70 : 100, span = what < 2 ? 114 : 50;
@@ -29,8 +29,8 @@ int main() {
             bytes = Gpu::input_bytes(Fmt::K6, n); Gpu::put_input(Fmt::K6, n, {x.data(), q.data(), qp.data(), sc.data(), su.data()}, reinterpret_cast<uint8_t*>(want.data()));
         }
         std::memcpy(g->there(), x.data(), size_t(n) * 4); std::memcpy(g->there() + size_t(n) * 4, y.data(), size_t(n) * 4);
-        const int p = g->program({k_try_float, sizeof k_try_float}, {what}); const uint32_t push[4] = {0, uint32_t(n), uint32_t(2 * n), uint32_t(n)};
-        g->begin(); g->up(0, size_t(n) * 8); g->then(); g->step(p, push, n / 64); g->then(); g->down(size_t(n) * 8, bytes); g->run();
+        const uint32_t push[4] = {0, uint32_t(n), uint32_t(2 * n), uint32_t(n)};
+        g->begin(); g->up(0, size_t(n) * 8); g->then(); g->step(shader, {what}, own.arena, push, sizeof push, n / 64); g->then(); g->down(size_t(n) * 8, bytes); g->run();
         const uint8_t* got = g->back() + size_t(n) * 8; size_t off = 0, first = 0;
         for (size_t i = 0; i < bytes / 4; i++) { float a; std::memcpy(&a, got + i * 4, 4); if (std::memcmp(&a, &want[i], 4) && (what == 7 || std::fabs(want[i]) >= 0x1p-118f || std::fabs(a) >= 0x1p-118f || std::signbit(a) != std::signbit(want[i]))) { if (!off) first = i; off++; } }
         std::printf("%-10s %s\n", name[what], off ? "" : "same bits"); if (off) { float a; std::memcpy(&a, got + first * 4, 4); std::printf("  %zu of %zu differ, first %zu: %a %a gives %a instead of %a\n", off, bytes / 4, first, x[first], y[first], a, want[first]); bad++; }

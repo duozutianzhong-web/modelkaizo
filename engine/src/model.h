@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "crew.h"
+#include "gpu.h"
 #include "kernels.h"
 #include "kv_store.h"
 #include "threadpool.h"
@@ -21,6 +22,7 @@
 
 namespace mk {
 
+constexpr int kNoCard = -2, kAnyCard = -1;
 struct Options {
     std::string path;
     std::shared_ptr<const PackDir> hollow;  // instead of the path: see WeightStore
@@ -31,6 +33,8 @@ struct Options {
     int io_threads = 8;    // reads at once where the system cannot do them without threads
     int max_batch = 2048;    // tokens whose experts are loaded together
     uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
+    int card = kNoCard;        // number of the graphics card to use, kAnyCard: the best one with memory of its own
+    uint64_t card_memory = 0;  // at most so much of its memory; 0 = 80% of what is free there
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
 };
@@ -89,6 +93,7 @@ public:
     int vocab = 0;
     std::string name;
     Tokenizer tok;
+    std::unique_ptr<Gpu> card;  // null without one
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
@@ -118,15 +123,24 @@ protected:
     // Products of the same inputs with several matrices, as one step.
     struct Product { const QMat* m; float* out; size_t stride; int first = 0, end = INT_MAX; const Inputs* in = nullptr; int last() const { return std::min(end, m->groups()); } };  // of the groups [first, end); in: other inputs
     template <class... P> auto products(const Inputs& in, const P&... p) const {
-        const std::array<Product, sizeof...(P)> all{p...}; int g = 0; for (auto& o : all) g += o.last() - o.first;
-        return pool.step(g, std::max(1, g / (pool.size() * 4)), [this, &in, all](int a, int e) {
+        const std::array<Product, sizeof...(P)> all{p...}; int g = 0; bool any = false; for (auto& o : all) if (o.m->card < 0) g += o.last() - o.first; else any = true;
+        return pool.step(g + any, std::max(1, g / (pool.size() * 4)), [this, &in, all, any](int a, int e) {
+            if (any) {  // the first item is all that the card does
+                if (!a) { std::vector<CardJob> jobs; for (auto& o : all) if (o.m->card >= 0) { const auto& i = o.in ? *o.in : in; jobs.push_back({o.m, i.at.data(), o.out + size_t(o.first) * kRows, o.stride, o.first, o.last()}); } on_card(jobs, (int)in.at.size()); }
+                a--; e--;
+            }
             for (auto& o : all) {
+                if (o.m->card >= 0) continue;
                 const int G = o.last() - o.first, from = o.first + std::max(a, 0), to = o.first + std::min(e, G); const auto& i = o.in ? *o.in : in;
                 if (from < to) K.matmul(*o.m, i.at.data(), (int)i.at.size(), o.out + size_t(from) * kRows, o.stride, from, to);
                 a -= G; e -= G;
             }
         });
     }
+    // Products of n inputs each with matrices on the graphics card, one thread at a time. Never throws: see card_sound().
+    struct CardJob { const QMat* m; const QInput* in; float* out; size_t stride; int first, end; };  // of the groups [first, end); out: for the first of them
+    void on_card(const std::vector<CardJob>& jobs, int n) const;
+    void card_sound() const { if (!card_error_.empty()) throw std::runtime_error(card_error_); }
     void inputs(const QMat& m, const float* x, size_t xs, int n, bool here = false);  // to qin_, as m needs them
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
@@ -144,13 +158,14 @@ protected:
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);
-    void meet(State& s) { if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
-    void enter(int layer) { if (halt) throw std::runtime_error("halted"); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
+    void meet(State& s) { card_sound(); if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
+    void enter(int layer) { card_sound(); if (halt) throw std::runtime_error("halted"); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
     QMat head_;
     std::vector<QInput> qin_;
 
 private:
+    mutable std::string card_error_;
     uint64_t besides_ = 0;  // RAM for other things than weights
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
     static constexpr int kFew = kUndo;  // guesses take no more
