@@ -1,13 +1,13 @@
 # Random tiny Qwen4; called by make_tiny.py: make_tiny_qwen4.py OUT.gguf [KIND]
 # many: mixed, with as many experts for a token as the real one, so that they can lie on a graphics card
 # KIND: float = all weights as float32; mixed = in the formats of the real model; {...} = a model that writes what it is told: JSON that
-# maps what the text ends with, the last thing written, a control token or a letter, to what is written next. Everything between
+# maps what the text ends with, the last thing written, a control token or a letter, to what is written next; of a list one by chance. Everything between
 # embedding and output is then without effect, but is computed all the same.
 import json, os, sys, numpy as np
 import gguf
 from gguf import GGMLQuantizationType as Q
 from blocks import blocks
-out=sys.argv[1]; kind=sys.argv[2] if len(sys.argv)>2 else 'float'; many=kind=='many'; mixed=many or kind=='mixed'; script=json.loads(kind) if kind[0]=='{' else {}; A='qwen4exp'; rng=np.random.default_rng(11)
+out=sys.argv[1]; kind=sys.argv[2] if len(sys.argv)>2 else 'float'; many=kind=='many'; mixed=many or kind=='mixed'; script={a:b if type(b) is list else [b] for a,b in json.loads(kind).items()} if kind[0]=='{' else {}; A='qwen4exp'; rng=np.random.default_rng(11)
 D=FF=256 if mixed else 64; VH=8 if mixed else 4
 S,LOW,H,G,HD,KH,LD,XH,NE,NU=4,32,16,2,256,2,128,4,*((24,8) if many else (12,3)); W=S*D; layers=[1,1,0,1,0]; NL=len(layers); primes=[211,223,227,229]; NG=32
 w=gguf.GGUFWriter(out,A)
@@ -16,7 +16,7 @@ bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
 for b in range(256):
     if b not in bs: bs.append(b); cs.append(256+k); k+=1
 letter=dict(zip(bs,map(chr,cs))); special=['<|endoftext|>','<|im_start|>','<|im_end|>','<think>','</think>','<tool_call>','</tool_call>']+['<|image_pad|>']*bool(script); special+=['<|s%d|>'%i for i in range(64-len(special))]
-texts=sorted(set(script.values())-set(special)); V=256+len(special)+len(texts)
+texts=sorted({t for l in script.values() for t in l}-set(special)); V=256+len(special)+len(texts)
 tok=[letter[b] for b in range(256)]+special+[''.join(letter[b] for b in t.encode()) for t in texts]
 def number(t): return special.index(t)+256 if t in special else texts.index(t)+256+len(special) if t in texts else t.encode()[-1]
 def T(n,*shape,scale=1.0,t=None):
@@ -33,7 +33,8 @@ for k_,v in {'attention.recurrent_layers':layers+[0],'attention.compress_ratios'
 s=1/np.sqrt(D); end=0.0 if script else 1.0; x=rng.standard_normal((V,D)).astype(np.float32)
 if script:
     x/=np.sqrt((x*x).mean(1,keepdims=True)); y=np.zeros((V,D),np.float32)
-    for a,b in script.items(): y[number(b)]+=x[number(a)]*(80/D)
+    for a,l in script.items():
+        for b in l: y[number(b)]+=x[number(a)]*(80/D)
     w.add_tensor('token_embd.weight',x); w.add_tensor('output.weight',y); w.add_tensor('output_hc_norm.weight',np.ones(W,np.float32))
 else: T('token_embd',V,D,t=Q.IQ4_NL); T('output',V,D,scale=3*s,t=Q.Q6_K); norm('output_hc_norm.weight',W)
 T('output_hc_down',LOW,W,scale=end/np.sqrt(W),t=Q.Q8_0); T('output_hc_up',W,LOW,scale=end/np.sqrt(LOW),t=Q.Q8_0); T('per_layer_token_embd',sum(primes),NG,t=Q.IQ4_NL)

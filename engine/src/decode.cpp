@@ -25,6 +25,7 @@ static int choices(const Sampling& s) { return std::clamp(s.top_k > 0 ? s.top_k 
 int Decoder::pick(const float* logits) {
     const int k = greedy(sp_) ? 1 : choices(sp_); m_.best(logits, m_.vocab, std::max(k, 16), top_);
     for (int i = 0; i < 16; i++) m_.notice(top_[i].second);
+    if (!never_.empty()) std::erase_if(top_, [&](auto& x) { return std::find(never_.begin(), never_.end(), x.second) != never_.end(); });
     return k == 1 ? top_[0].second : draw(m_.tok, top_, k, sp_, seed_, drawn_++);
 }
 

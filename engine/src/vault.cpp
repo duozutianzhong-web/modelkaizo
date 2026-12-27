@@ -16,7 +16,9 @@
 #include "platform.h"
 #include "text_find.h"
 #include "unicode.h"
+#include "vault_links.h"
 #include "vault_map.h"
+#include "vault_pages.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -69,7 +71,7 @@ struct Tree {
                 std::error_code e; const auto kind = i->symlink_status(e).type(); Seen s; s.path = in + name;  // a link leads somewhere else
                 if (kind == fs::file_type::directory) { Notes::inside(root, i->path()); folders.insert(s.path); todo.push_back(s.path + "/"); }
                 else if (kind == fs::file_type::regular) {
-                    if ((s.note = of_note(name))) { s.size = i->file_size(e); s.online = in_cloud(i->path()); const auto t = i->last_write_time(e); if (!e) s.changed = (int64_t)t.time_since_epoch().count(); }
+                    if ((s.note = of_note(name)) || of_page(name)) { s.size = i->file_size(e); s.online = in_cloud(i->path()); const auto t = i->last_write_time(e); if (!e) s.changed = (int64_t)t.time_since_epoch().count(); }
                     files.push_back(std::move(s));
                 }
             } catch (const std::exception&) {}  // not in the vault, or a name that cannot be written
@@ -92,11 +94,11 @@ Json setting(const Tree& t, const char* name) {  // what Obsidian keeps of its o
 }
 
 // --- The text of a note
-struct Line { size_t at, end, next; int level = 0; bool code = false, head = false; };  // end: without the line end. level: of a heading. head: front matter
+struct Line { size_t at, end, next; int level = 0; bool code = false, head = false; int shut = 0; bool last = false; };  // end: without the line end. level: of a heading. head: front matter. shut: of math (1) or a comment (2) over several lines; last: its last one
 struct Lines { std::vector<Line> all; bool open = false; };  // open: a code block goes on at the end
 size_t begin_of(const std::string& s) { return s.starts_with("\xEF\xBB\xBF") ? 3 : 0; }
 Lines lines_of(const std::string& s) {
-    Lines r; char fence = 0; size_t length = 0;
+    Lines r; char fence = 0; size_t length = 0; static const std::tuple<int, const char*, const char*> kShut[] = {{1, "$$", "$$"}, {2, "%%", "%%"}, {2, "<!--", "-->"}}; bool open[3] = {};  // open: one of these goes on at the end, which hides nothing here
     for (size_t p = begin_of(s); p < s.size();) { Line l{p, s.find('\n', p), 0}; l.next = l.end == s.npos ? s.size() : l.end + 1; if (l.end == s.npos) l.end = s.size(); if (l.end > p && s[l.end - 1] == '\r') l.end--; p = l.next; r.all.push_back(l); }
     auto text = [&](const Line& l) { return s.substr(l.at, l.end - l.at); }; size_t first = 0;
     if (!r.all.empty() && trimmed(text(r.all[0])) == "---" && s[r.all[0].at] == '-') for (size_t i = 1; i < r.all.size(); i++) if (s[r.all[i].at] == '-' && trimmed(text(r.all[i])) == "---") { for (size_t k = 0; k <= i; k++) r.all[k].head = true; first = i + 1; break; }
@@ -106,10 +108,15 @@ Lines lines_of(const std::string& s) {
         size_t n = 0; if (a < x.size() && (x[a] == '`' || x[a] == '~')) while (a + n < x.size() && x[a + n] == x[a]) n++;
         if (fence) { l.code = true; if (n >= length && x[a] == fence && trimmed(x.substr(a + n)).empty()) fence = 0; continue; }
         if (n >= 3 && (x[a] == '~' || x.find('`', a + n) == x.npos)) { fence = x[a]; length = n; l.code = true; continue; }
+        size_t to = i; for (size_t k = 0; k < 3 && to == i; k++) if (const auto& [kind, from, end] = kShut[k]; !open[k] && x.compare(a, std::strlen(from), from) == 0 && x.find(end, a + std::strlen(from)) == x.npos) {
+            for (to = i + 1; to < r.all.size() && text(r.all[to]).find(end) == s.npos;) to++;
+            if (to == r.all.size()) { open[k] = true; to = i; } else { for (size_t m = i; m <= to; m++) r.all[m].shut = kind; r.all[to].last = true; }
+        }
+        if (to > i) { i = to; continue; }
         const size_t b = x.find_first_not_of(' '); if (b == x.npos || b > 3) continue;
         if (size_t k = 0; x[b] == '#') { while (b + k < x.size() && x[b + k] == '#') k++; if (k < 7 && (b + k == x.size() || x[b + k] == ' ' || x[b + k] == '\t')) l.level = (int)k; }
         else if ((x[b] == '=' || x[b] == '-') && trimmed(x).find_first_not_of(x[b]) == x.npos && i > first) {  // a line under the text makes it one, too
-            Line& o = r.all[i - 1]; const std::string y = text(o); const size_t c = y.find_first_not_of(' '); if (!o.code && !o.level && c != y.npos && c < 4 && !std::strchr("-*+>|=", y[c]) && !(y[c] >= '0' && y[c] <= '9')) { o.level = x[b] == '=' ? 1 : 2; }
+            Line& o = r.all[i - 1]; const std::string y = text(o); const size_t c = y.find_first_not_of(' '); if (!o.code && !o.shut && !o.level && c != y.npos && c < 4 && !std::strchr("-*+>|=", y[c]) && !(y[c] >= '0' && y[c] <= '9')) { o.level = x[b] == '=' ? 1 : 2; }
         }
     }
     r.open = fence != 0; return r;
@@ -150,7 +157,7 @@ Different different(const std::string& a, const std::string& b) {
     while (p < n && p < m && same(p, p)) p++;
     while (q < n - p && q < m - p && same(n - 1 - q, m - 1 - q)) q++;
     Different d; for (size_t i = p; i < n - q; i++) { d.was.push_back(text_of(a, x.all[i])); d.head = d.head || x.all[i].head; } for (size_t i = p; i < m - q; i++) d.now.push_back(text_of(b, y.all[i]));
-    const auto kind = [](const Line& l) { return l.code * 2 + l.head; }; for (size_t i = p; i < n - q; i++) d.was_kind.push_back(kind(x.all[i])); for (size_t i = p; i < m - q; i++) d.now_kind.push_back(kind(y.all[i])); for (size_t i = 0; i < n; i++) if (i < p || i >= n - q) d.turned = d.turned || kind(x.all[i]) != kind(y.all[i < p ? i : i + m - n]);
+    const auto kind = [](const Line& l) { return l.shut * 4 + l.code * 2 + l.head; }; for (size_t i = p; i < n - q; i++) d.was_kind.push_back(kind(x.all[i])); for (size_t i = p; i < m - q; i++) d.now_kind.push_back(kind(y.all[i])); for (size_t i = 0; i < n; i++) if (i < p || i >= n - q) d.turned = d.turned || kind(x.all[i]) != kind(y.all[i < p ? i : i + m - n]);
     return d;
 }
 std::string together(const Strings& l) { std::string r; for (auto& x : l) r += (r.empty() && &x == &l[0] ? "" : "\n") + x; return r; }
@@ -225,7 +232,7 @@ std::string id_of(const std::string& line) {  // at its end: ^id
 struct Block { size_t first, last; char kind; };  // lines. h: heading, p: text, i: item of a list without those below it, s: one whose ^id stands behind it on a line of its own, ^: that line, x: nothing to link to
 std::vector<Block> blocks_of(const std::string& s, const Lines& l) {
     std::vector<Block> r; const size_t n = l.all.size(); const auto text = [&](size_t i) { return text_of(s, l.all[i]); }; const auto first = [&](size_t i) { return trimmed(text(i)); };
-    const auto on = [&](size_t i) { return i < n && !l.all[i].code && !l.all[i].level && !first(i).empty() && !(first(i)[0] == '^' && !id_of(first(i)).empty()); };
+    const auto on = [&](size_t i) { return i < n && !l.all[i].code && !l.all[i].shut && !l.all[i].level && !first(i).empty() && !(first(i)[0] == '^' && !id_of(first(i)).empty()); };
     const auto table = [&](size_t i) { return first(i).find('|') != s.npos && on(i + 1) && first(i + 1).find_first_not_of("|-: \t") == s.npos && first(i + 1).find('-') != s.npos; };
     bool closed = true; for (size_t i = 0, k; i < n; i = k) {
         const bool within = !closed && i && l.all[i - 1].code; const std::string x = first(i); k = i + 1; if (x.empty() || l.all[i].head) continue;
@@ -248,7 +255,7 @@ std::vector<Block> blocks_of(const std::string& s, const Lines& l) {
 // The lines of the one with this ^id, with what stands below an item of a list.
 // The names of lines, for links to them: none is to stand there twice after a change, or be missing (all) while its line only gets other words.
 void mind_ids(const std::string& was, const std::string& now, bool all) {
-    const auto of = [](const std::string& s) { std::map<std::string, int> r; for (auto& l : lines_of(s).all) if (!l.code && !l.head) if (const std::string id = id_of(text_of(s, l)); !id.empty()) r[id]++; return r; }; auto a = of(was), b = of(now);
+    const auto of = [](const std::string& s) { std::map<std::string, int> r; for (auto& l : lines_of(s).all) if (!l.code && !l.head && !l.shut) if (const std::string id = id_of(text_of(s, l)); !id.empty()) r[id]++; return r; }; auto a = of(was), b = of(now);
     for (auto& [id, n] : b) if (n > 1 && n > a[id]) say("^" + id + " would stand in this note twice, so that links to it lead nowhere. Leave it out of the new text.");
     if (all) for (auto& [id, n] : a) if (n && !b.count(id)) say("Other notes can link to this line by ^" + id + ". Write it at the end of the new text, too, behind a blank.");
 }
@@ -277,7 +284,7 @@ size_t heading_at(const std::string& s, const Lines& l, const std::string& part)
 
 struct Task { size_t at, size; std::string text; };  // the sign between the brackets
 bool task_in(const std::string& s, const Line& l, Task& t) {
-    if (l.code || l.head) return false;
+    if (l.code || l.head || l.shut) return false;
     size_t p = l.at; while (p < l.end && std::strchr(" \t>", s[p])) p++;
     if (p < l.end && std::strchr("-*+", s[p])) p++; else { const size_t d = p; while (p < l.end && s[p] >= '0' && s[p] <= '9') p++; if (p == d || p >= l.end || (s[p] != '.' && s[p] != ')')) return false; p++; }
     const size_t b = p; while (p < l.end && (s[p] == ' ' || s[p] == '\t')) p++; if (p == b || p + 2 >= l.end || s[p] != '[') return false;
@@ -447,11 +454,16 @@ Strings aliases_of(const Tree& t, const Seen& f) {
     return r;
 }
 struct Which { std::string path; const Seen* seen = nullptr; int day = 0; const Language* in = nullptr; };  // seen: none if a daily note is not there yet
+const Seen* page_in(const Tree& t, const std::string& s) {  // a canvas or a base by its path or its name, also without the end of it
+    if (of_page(s)) if (const Seen* f = t.find(s, false)) return f; Strings same; const std::string want = alike(s);
+    for (auto& f : t.files) if (of_page(f.path)) { const std::string n = alike(file_of(f.path)); if (n == want || n.substr(0, n.rfind('.')) == want) same.push_back(f.path); } if (same.size() > 1) say("Several fit \"" + s + "\": " + listed(same) + ". Give the path of the right one."); return same.empty() ? nullptr : t.find(same[0], false);
+}
 Which which(const Tree& t, const std::string& asked, bool may_miss = false) {
     std::string s = trimmed(clean(asked), " \t\r\n\"'"); if (s.starts_with("「") && s.ends_with("」")) s = s.substr(3, s.size() - 6); if (s.starts_with("[[") && s.ends_with("]]")) { s = s.substr(2, s.size() - 4); s = s.substr(0, s.find_first_of("|#")); }
     std::replace(s.begin(), s.end(), '\\', '/'); s = trimmed(s, " /"); if (s.starts_with("./")) s.erase(0, 2); const std::string l = lower(s);
     if (s.empty()) say("Say which note: its title or its path in the vault.");
     if (l == "open") { const std::string p = open_in(t); if (p.empty()) say("Obsidian is closed or shows no note, so nobody knows which one is open. Search for the note, or ask the user for its title."); return {p, t.find(p)}; }
+    if (of_page(s)) if (const Seen* f = page_in(t, s)) return {f->path, f}; else if (may_miss) return {s, nullptr};
     const int today = Notes::today(); int day = l == "today" || s == "今日" ? today : l == "yesterday" || s == "昨日" ? today - 1 : l == "tomorrow" || s == "明日" ? today + 1 : 0;
     if (!day) {
         if (const Seen* f = t.find(s)) return {f->path, f};
@@ -473,7 +485,8 @@ Which which(const Tree& t, const std::string& asked, bool may_miss = false) {
         else if (want.find('/') != want.npos) if (const Seen* f = called()) return {f->path, f};
     }
     if (day) { const Daily d = daily_of(t, day); const Seen* f = t.find(d.path); if (!f && !may_miss) say("The daily note " + d.path + " does not exist yet. Use append to begin it."); return {d.path, f, day, d.in}; }
-    Strings names; for (auto& f : t.files) if (f.note) names.push_back(bare(f.path)); const Strings alike_ones = nearest(names, s, 3, 0.25); say("There is no note \"" + s + "\"." + (alike_ones.empty() ? " Search for it, or make it with create." : " The nearest are: " + listed(alike_ones) + ". Use one of these, or make it with create."));
+    if (const Seen* f = page_in(t, s)) return {f->path, f};
+    Strings names; for (auto& f : t.files) if (f.note || (of_page(s) && of_page(f.path))) names.push_back(bare(f.path)); const Strings alike_ones = nearest(names, s, 3, 0.25); say("There is no note \"" + s + "\"." + (alike_ones.empty() ? " Search for it, or make it with create." : " The nearest are: " + listed(alike_ones) + ". Use one of these, or make it with create."));
 }
 struct Spot { std::string note, part; };  // of note#Heading and note#^id
 Spot spot_of(const Tree& t, const std::string& asked) {
@@ -682,10 +695,11 @@ Json Vault_edit::apply(const std::string& id, bool asked, const std::string& cha
         Step& s = p->steps[i]; const bool after = i && p->steps[i - 1].to == s.path; if (after) s.mine = p->steps[i - 1].mine; else { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(p->vault + "\n" + s.path); s.mine = s.there && o != own_.end() && o->second == hash_of(s.was); }
         bool same = after; try { same = same || is(t.at(s.path), s.there, s.was); } catch (const std::exception&) { say(held(s.path)); }
         if (!same) { if (!s.there) say("There is a note " + s.path + " already. Use append or replace to change it, or another title."); changed(s.path); }
-        if (!asked && fetches(s.now) > (s.there ? fetches(s.was) : 0)) say("The user did not ask for this: a note must not load a picture or a page from the web. Write the address as a plain link.");
+        const auto loads = [&](const std::string& x) { return fetches(x) + (of_page(s.path) ? page_fetches(s.path, x) : 0); };
+        if (!asked && loads(s.now) > (s.there ? loads(s.was) : 0)) say("The user did not ask for this: a note must not load a picture or a page from the web. Write the address as a plain link.");
         if (asked || s.mine || !s.there) continue;
         if (!s.stays || !s.to.empty()) say("The user did not ask for this and wrote " + s.path + ", so it is neither deleted nor renamed. Leave it as it is, or suggest it to the user.");
-        if (!only_adds(s.was, s.now) && !only_map(s.was, s.now)) say("The user did not ask for this and wrote " + s.path + ", so nothing in it is taken away or reworded. Add lines with append, or make a note of your own with create.");
+        if (of_canvas(s.path) ? !canvas_only_adds(s.was, s.now) : !only_adds(s.was, s.now) && !only_map(s.was, s.now)) say("The user did not ask for this and wrote " + s.path + ", so nothing in it is taken away or reworded. Add lines with append, or make a note of your own with create.");
     }
     p->c.asked = asked; p->c.chat = chat; p->c.applied = true; p->c.time = seconds(); const std::string bin = setting(t, "app.json").str("trashOption", "system"); std::error_code ec; const fs::path mark = fs_path(at(id) + ".begun");
     p->folders.clear(); for (auto& s : p->steps) if (const std::string& to = s.to.empty() ? s.path : s.to; s.stays) for (size_t k = 0; (k = to.find('/', k)) != to.npos; k++) if (const std::string f = to.substr(0, k); !there(t.at(f)) && std::find(p->folders.begin(), p->folders.end(), f) == p->folders.end()) p->folders.push_back(f);
@@ -718,6 +732,7 @@ void Vault_edit::withdraw(const std::string& chat, const std::function<bool(cons
         std::lock_guard<std::mutex> one(one_); const auto p = read_record(c.id); const Tree t(notes_); if (t.vault != p->vault || p->steps.size() != 1 || !p->steps[0].stays || !p->steps[0].to.empty()) continue;
         Step s = p->steps[0]; std::error_code ec; const fs::path at_ = t.at(s.path); if (there(at_)) {
             const std::string is = all_of(at_); s.now = without(s.was, is, c.before, c.after); s.was = is; s.stays = p->steps[0].there || !trimmed(s.now).empty(); s.there = true; s.bin = false;
+            if (of_page(s.path) && s.now != is) { if (s.stays) continue; }  // of a canvas single lines cannot go: what somebody has changed since stays whole
             bool ours; { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(p->vault + "\n" + s.path); ours = o != own_.end() && o->second == hash_of(is); }
             if (s.now != is || !s.stays) { go(t.root, s, c.id, "local"); { std::lock_guard<std::mutex> l(m_); own_.erase(p->vault + "\n" + s.path); if (ours && s.stays) own_[p->vault + "\n" + s.path] = hash_of(s.now); } write_own(); notes_.refresh(); }
             if (!s.stays) drop_folders(t.root, p->folders);
@@ -741,16 +756,25 @@ bool Vault_edit::own(const std::string& note) {
 static std::string body_of(const std::string& text) {
     const std::string s = trimmed(clean(text), "\r\n"); if (trimmed(s).empty()) say("There is no text to write. Say what is to stand in the note."); if (lines_of(s).open) say("The text opens a code block with ``` and does not close it. Close it and try again."); return s;
 }
+// Whether `body` needs an empty line in front of it, as it would otherwise belong to what line `i` ends: the name of a block, a table, a callout, a footnote.
+static bool apart(const std::string& was, const Line& l, const std::string& body) {
+    const std::string x = trimmed(text_of(was, l)), y = trimmed(body.substr(0, body.find('\n'))); if (x.empty() || y.empty() || l.head || (l.code && x[0] != '>')) return false;
+    if (x[0] == '^' && !id_of(x).empty()) return true;
+    if (x[0] == '>') return y[0] != '>' || y.find("[!") != y.npos;
+    if (l.shut) return false;
+    if (x[0] == '|') return y[0] != '|';
+    return x.starts_with("[^") && x.find("]:") != x.npos && !of_item(y) && !y.starts_with("[^");
+}
 static std::string under(const std::string& was, const Lines& l, size_t heading, const std::string& body) {
     const std::string nl = line_end(was);
     size_t last = heading; for (size_t i = heading + 1; i < l.all.size() && !l.all[i].level; i++) if (!trimmed(text_of(was, l.all[i])).empty()) last = i;  // up to the next heading, whichever it is: what stands below that belongs to that
-    const Line& e = l.all[last]; const std::string front = was.substr(0, e.next), rest = was.substr(e.next); return e.next == e.end ? front + nl + body + rest : front + body + nl + rest;
+    const Line& e = l.all[last]; const std::string front = was.substr(0, e.next), rest = was.substr(e.next); const std::string gap = last != heading && apart(was, e, body) ? nl : ""; return e.next == e.end ? front + nl + gap + body + rest : front + gap + body + nl + rest;
 }
 // The text with `body` at its end or under a heading.
 static std::string with(const std::string& was, const std::string& heading, std::string body) {
     const std::string nl = line_end(was); body = as_in(was, body); const Lines l = lines_of(was); auto at_end = [&](const std::string& x) {
         if (was.size() == begin_of(was)) return was + x + nl;
-        const bool closed = was.back() == '\n', gap = x[0] == '#' && lines_of(x).all[0].level && !trimmed(text_of(was, l.all.back())).empty(); return was + (closed ? "" : nl) + (gap ? nl : "") + x + (closed ? nl : ""); };
+        const bool closed = was.back() == '\n', gap = (x[0] == '#' && lines_of(x).all[0].level && !trimmed(text_of(was, l.all.back())).empty()) || apart(was, l.all.back(), x); return was + (closed ? "" : nl) + (gap ? nl : "") + x + (closed ? nl : ""); };
     std::string name = trimmed(clean(heading)); if (name.find('\n') != name.npos) say("A heading is one line. Give only the heading here and the rest as text."); size_t level = 0; while (level < name.size() && name[level] == '#') level++; name = heading_text(name); if (level > 6 || (level && heading.find("# ") == heading.npos)) level = 0; if (name.empty()) return at_end(body);
     const auto fit = headings(was, l, name, (int)level);
     if (fit.size() > 1) { std::string where; for (size_t i : fit) where += (where.empty() ? "" : ", ") + std::to_string(i + 1); say("Several headings fit \"" + name + "\" (lines " + where + "). Use replace on the last line under the right one, and add the text behind it."); }
@@ -765,18 +789,32 @@ static std::string behind(const std::string& was, const Lines& l, const Block& b
 }
 static Step first_text(const Tree& t, const Which& w, const std::string& body, const std::string& heading) { Step s; s.path = w.path; s.there = false; const std::string start = from_template(t, {w.path, w.in}, w.day); s.now = with(start, heading, body); s.made = start.empty(); return s; }
 
+// The page as it will be, and what of it is shown to the person: a canvas as lines.
+static std::string page_with(const Tree& t, const std::string& path, const std::string& was, const std::string& text) {
+    if (of_base(path)) return base_with(was, text);
+    return canvas_with(was, text, [&](const std::string& name) -> std::string {
+        const std::string s = trimmed(name, " /"), f = folded(composed(s)); if (s.empty()) return ""; for (const std::string& x : {s, s + ".md"}) if (const Seen* n = t.find(x, false)) return n->path; Strings l;
+        for (auto& x : t.files) if (alike(file_of(x.path)) == alike(s) || (x.note && folded(composed(stem(x.path))) == f)) l.push_back(x.path); if (l.empty()) for (auto& x : t.files) if (x.note) { const Strings also = aliases_of(t, x); if (std::any_of(also.begin(), also.end(), [&](auto& y) { return folded(composed(y)) == f; })) l.push_back(x.path); }
+        return l.size() == 1 ? l[0] : ""; });
+}
+static void shown(Change& c, const std::string& was, const std::string& now) { const bool canvas = of_canvas(c.file); const Different d = different(canvas && !was.empty() ? canvas_lines(was) : was, canvas ? canvas_lines(now) : now); c.before = together(d.was); c.after = together(d.now); }
+
+
 Change Vault_edit::create(const std::string& typed, const std::string& text, const std::string& like) {
     const Tree t(notes_); std::string s = trimmed(clean(typed)); std::replace(s.begin(), s.end(), '\\', '/'); if (s.starts_with("[[") && s.ends_with("]]")) s = s.substr(2, s.size() - 4); if (trimmed(s, " /").empty()) say("Give the new note a title."); Change c; c.what = "create"; const std::string l = lower(s);
     const auto from = [&](const Daily& d, int day) { Step n; n.path = d.path; n.there = false; n.now = filled(t, template_named(t, like), d, day); if (!trimmed(clean(text)).empty()) n.now = with(n.now, "", body_of(text)); if (trimmed(n.now).empty()) say("The template is empty, and there is no text to write."); return n; };  // not the program's own: the person wrote the template
     if (l == "today" || l == "tomorrow" || l == "yesterday" || s == "今日") { const Which w = which(t, s, true); if (w.seen) say("The daily note " + w.path + " is there already. Use append to add to it."); c.file = w.path; return keep(t.vault, c, {like.empty() ? first_text(t, w, body_of(text), "") : from({w.path, w.in}, w.day)}); }
-    const size_t slash = s.rfind('/'); std::string path; try { path = joined(Notes::folder_name(slash == s.npos ? notes_.settings().str("folder") : s.substr(0, slash)), Notes::file_name(bare(s.substr(slash + 1))) + ".md"); } catch (const std::exception&) { say("This folder has a name that cannot be used: " + folder(s) + ". Use plain names with / between them."); }
-    if (const Seen* f = t.find(path)) say("There is a note " + f->path + " already. Use append or replace to change it, or another title.");
+    const std::string end = of_canvas(s) ? ".canvas" : of_base(s) ? ".base" : ".md"; if (end != ".md") s.resize(s.size() - end.size());
+    const size_t slash = s.rfind('/'); std::string path; try { path = joined(Notes::folder_name(slash == s.npos ? notes_.settings().str("folder") : s.substr(0, slash)), Notes::file_name(bare(s.substr(slash + 1))) + end); } catch (const std::exception&) { say("This folder has a name that cannot be used: " + folder(s) + ". Use plain names with / between them."); }
+    if (const Seen* f = t.find(path, false)) say("There is a note " + f->path + " already. Use append or replace to change it, or another title.");
+    if (end != ".md") { Step n; n.path = c.file = path; n.there = false; n.made = true; n.now = page_with(t, path, "", clean(text)); shown(c, "", n.now); return keep(t.vault, c, {n}); }
     if (!like.empty()) { const int day = Notes::today(); const Language* in = &own_language(); try { in = daily_of(t, day).in; } catch (const std::exception&) {} c.file = path; return keep(t.vault, c, {from({path, in}, day)}); }
     Step n; n.path = c.file = path; n.there = false; n.made = true; n.now = clean(text); std::erase(n.now, '\r'); if (trimmed(n.now).empty()) say("There is no text to write. Say what is to stand in the note."); return keep(t.vault, c, {n});
 }
 Change Vault_edit::append(const std::string& note, const std::string& heading, const std::string& text) {
     const Tree t(notes_); auto [name, part] = spot_of(t, note); const std::string place = trimmed(clean(heading)); if (place.starts_with("^") || place.starts_with("#^")) { if (part.empty()) part = place.substr(place.find('^')); else if (part != place.substr(place.find('^'))) say("Give one place: behind the note, or as the heading."); } else if (!part.empty() && !place.empty()) say("Give one place: behind the note, or as the heading.");
-    const Which w = which(t, name, true); Change c; c.what = "append"; c.file = w.path; const std::string body = body_of(text), under_it = part.empty() ? heading : part; if (!w.seen) { if (under_it.find('^') == 0 || (!part.empty() && part.find('#') != part.npos)) say(w.path + " does not exist yet, so there is no such place in it. Give a heading, or none."); return keep(t.vault, c, {first_text(t, w, body, under_it)}); }
+    const Which w = which(t, name, true); if (of_page(w.path)) { if (!w.seen) return create(w.path, text); Change c; c.what = "append"; Step s; s.path = c.file = w.path; s.was = t.read(*w.seen); const std::string under_it = trimmed(clean(heading.empty() ? part : heading), " #"); s.now = page_with(t, w.path, s.was, (of_canvas(w.path) && !under_it.empty() ? "# " + under_it + "\n" : "") + clean(text)); shown(c, s.was, s.now); return keep(t.vault, c, {s}); }
+    Change c; c.what = "append"; c.file = w.path; const std::string body = body_of(text), under_it = part.empty() ? heading : part; if (!w.seen) { if (under_it.find('^') == 0 || (!part.empty() && part.find('#') != part.npos)) say(w.path + " does not exist yet, so there is no such place in it. Give a heading, or none."); return keep(t.vault, c, {first_text(t, w, body, under_it)}); }
     Step s; s.path = w.path; s.was = t.read(*w.seen); const Lines l = lines_of(s.was);
     if (part.starts_with("^")) { const Block b = with_id(s.was, l, part.substr(1), w.path); s.now = b.kind == 'h' ? under(s.was, l, b.first, as_in(s.was, body)) : behind(s.was, l, b, body); }
     else if (const size_t at = heading_at(s.was, l, part); at != s.was.npos) s.now = under(s.was, l, at, as_in(s.was, body));
@@ -784,7 +822,8 @@ Change Vault_edit::append(const std::string& note, const std::string& heading, c
     mind_ids(s.was, s.now, true); return keep(t.vault, c, {s});
 }
 Change Vault_edit::replace(const std::string& note, const std::string& old_text, const std::string& new_text) {
-    const Tree t(notes_); const auto [name, part] = spot_of(t, note); const Which w = which(t, name); Step s; s.path = w.path; s.was = t.read(*w.seen); const std::string old = clean(old_text); std::string text = as_in(s.was, clean(new_text)); if (trimmed(old).empty()) say("Say which text is to be replaced. To add text, use append.");
+    const Tree t(notes_); const auto [name, part] = spot_of(t, note); const Which w = which(t, name); Step s; s.path = w.path; s.was = t.read(*w.seen); if (of_canvas(w.path)) { s.now = canvas_replace(s.was, clean(old_text), clean(new_text)); if (s.now == s.was) say("Nothing would be different."); Change c; c.what = "replace"; c.file = w.path; shown(c, s.was, s.now); return keep(t.vault, c, {s}); }
+    const std::string old = clean(old_text); std::string text = as_in(s.was, clean(new_text)); if (trimmed(old).empty()) say("Say which text is to be replaced. To add text, use append.");
     size_t from_here = 0, to_here = s.was.size(); if (!part.empty()) {  // only there
         const Lines l = lines_of(s.was); Block b{0, 0, 'h'}; if (part[0] == '^') b = with_id(s.was, l, part.substr(1), w.path); else if ((b.first = heading_at(s.was, l, part)) == s.was.npos) say("There is no heading " + part + " in " + w.path + ". Give one that is there, or only the note."); if (b.kind == 'h') b.last = end_of(l, b.first) - 1;
         from_here = l.all[b.first].at; to_here = l.all[b.last].next; }
@@ -797,10 +836,12 @@ Change Vault_edit::replace(const std::string& note, const std::string& old_text,
     }
     if (n > 1) say("This text stands " + std::to_string(n) + " times in " + w.path + ". Give more of the text around the right place, so that it fits only once.");
     if (!n) { const std::string l = passages(s.was, old); say("This text does not stand in " + w.path + (part.empty() ? "" : "#" + part) + "." + (l.empty() ? " Read the note again." : " The nearest passages are:" + l + "\nCopy the text from there exactly, without the number of the line.")); }
-    s.now = s.was.substr(0, a) + text + s.was.substr(b); if (s.now == s.was) say("Nothing would be different. The text stands there as it is wanted."); mind_ids(s.was, s.now, !trimmed(text).empty()); Change c; c.what = "replace"; c.file = w.path; return keep(t.vault, c, {s});
+    s.now = s.was.substr(0, a) + text + s.was.substr(b); if (s.now == s.was) say("Nothing would be different. The text stands there as it is wanted."); if (of_base(w.path)) check_base(s.now); else mind_ids(s.was, s.now, !trimmed(text).empty()); Change c; c.what = "replace"; c.file = w.path; return keep(t.vault, c, {s});
 }
 Change Vault_edit::task(const std::string& note, const std::string& words, bool done) {
-    const Tree t(notes_); const Which w = which(t, note); Step s; s.path = w.path; s.was = t.read(*w.seen); std::string want = trimmed(clean(words)); for (const char* x : {"- [ ]", "- [x]", "* [ ]", "- "}) if (want.starts_with(x)) want = trimmed(want.substr(std::strlen(x))); const std::string f = lower(loosened(want)); if (f.empty()) say("Say which task: some words of it.");
+    const Tree t(notes_); const Which w = which(t, note);
+    if (of_page(w.path)) say(w.path + " has no tasks. Only create, append, replace and delete can be used with it.");
+    Step s; s.path = w.path; s.was = t.read(*w.seen); std::string want = trimmed(clean(words)); for (const char* x : {"- [ ]", "- [x]", "* [ ]", "- "}) if (want.starts_with(x)) want = trimmed(want.substr(std::strlen(x))); const std::string f = lower(loosened(want)); if (f.empty()) say("Say which task: some words of it.");
     std::vector<Task> all, fit; for (auto& l : lines_of(s.was).all) if (Task x; task_in(s.was, l, x)) all.push_back(x); if (all.empty()) say("There are no tasks in " + w.path + ". A task is a line like \"- [ ] text\"; add one with append.");
     auto is_done = [&](const Task& x) { return s.was[x.at] != ' '; }; for (int round = 0; round < 3 && fit.empty(); round++) for (auto& x : all) if (const std::string y = lower(loosened(x.text)); (round == 0 ? y == f : round == 1 ? y.find(f) != y.npos : folded(x.text).find(folded(want)) != std::string::npos)) fit.push_back(x);
     Strings texts; if (fit.empty()) { for (auto& x : all) texts.push_back("\"" + cut(x.text, 150) + "\""); const Strings l = nearest(texts, want, 3, 0.01); say("No task in " + w.path + " has these words. " + (l.empty() ? "The first are: " + listed(texts, 3) : "The nearest are: " + listed(l)) + "."); }
@@ -808,7 +849,9 @@ Change Vault_edit::task(const std::string& note, const std::string& words, bool 
     s.now = s.was; s.now.replace(open[0].at, open[0].size, done ? "x" : " "); Change c; c.what = "task"; c.file = w.path; return keep(t.vault, c, {s});
 }
 Change Vault_edit::property(const std::string& note, const std::string& typed, const std::string& given) {
-    const Tree t(notes_); const Which w = which(t, note); Step s; s.path = w.path; s.was = t.read(*w.seen); std::string name = trimmed(clean(typed)); const std::string value = trimmed(clean(given)); while (name.ends_with(":")) name.pop_back();
+    const Tree t(notes_); const Which w = which(t, note);
+    if (of_page(w.path)) say(w.path + " has no properties. Only create, append, replace and delete can be used with it.");
+    Step s; s.path = w.path; s.was = t.read(*w.seen); std::string name = trimmed(clean(typed)); const std::string value = trimmed(clean(given)); while (name.ends_with(":")) name.pop_back();
     if (name.empty() || name.size() > 200 || name.find_first_of(":#\n\r\"'[]{},") != name.npos || std::strchr("-?&*!|>%@`", name[0])) say("This cannot be the name of a property. Use a plain word, such as status.");
     const Lines l = lines_of(s.was); const auto all = properties(s.was, l); const std::string nl = line_end(s.was);
     const Property* p = nullptr; for (auto& x : all) if (x.name == name) p = &x; for (auto& x : all) if (!p && alike(x.name) == alike(name)) p = &x; const bool front = !l.all.empty() && l.all[0].head; size_t close = 0; while (front && close + 1 < l.all.size() && l.all[close + 1].head) close++;
@@ -834,6 +877,7 @@ namespace {
 // Which file a link means, as Obsidian finds it: the whole path; else a file whose path ends so, one in the folder of the note first, then the one highest up.
 struct Finder {
     std::unordered_map<std::string, Strings> by;
+    explicit Finder(const Strings& files) { for (auto& p : files) by[alike(file_of(p))].push_back(p); }
     explicit Finder(const Tree& t, const std::string& gone = "", const std::string& come = "") { for (auto& f : t.files) { const std::string& p = f.path == gone ? come : f.path; by[alike(file_of(p))].push_back(p); } }
     std::string of(std::string link, const std::string& from) const {
         const bool top = link.starts_with("/"), beside = link.starts_with("./") || link.starts_with("../"); if (top) link.erase(0, 1); if (link.empty()) return "";
@@ -856,7 +900,7 @@ std::string relinked(const std::string& s, const std::string& path, const Finder
         const bool ends = !of_note(to) || of_note(link); auto shape = [&](const std::string& p) { return ends ? p : bare(p); }; if (link.starts_with("./") || link.starts_with("../")) { const std::string x = relative(here, to); return shape((link[1] == '/' && !x.starts_with("../") ? "./" : "") + (link[1] != '/' && !x.starts_with("../") ? "./" + x : x)); }
         if (link.starts_with("/")) return "/" + shape(to);
         if (link.find('/') == link.npos) { if (now.of(shape(file_of(to)), here) == to) return shape(file_of(to)); } else if (md && !folder(path).empty() && alike(joined(folder(path), link)) == alike(meant)) return shape(relative(here, to)); return shape(to); };
-    for (auto& l : lines_of(s).all) if (!l.code) for (size_t i = l.at; i < l.end; i++) {
+    for (auto& l : lines_of(s).all) if (!l.code && l.shut != 1) for (size_t i = l.at; i < l.end; i++) {
         if (s[i] == '`' && !l.head) { size_t n = 1; while (i + n < l.end && s[i + n] == '`') n++; const size_t e = s.find(std::string(n, '`'), i + n); i = e != s.npos && e < l.end ? e + n - 1 : i + n - 1; continue; }
         if (s[i] == '\\') { i++; continue; } if (s.compare(i, 2, "[[") == 0) {
             const size_t e = s.find("]]", i); if (e == s.npos || e >= l.end) continue; const size_t a = i + 2; size_t b = std::min(s.find_first_of("|#", a), e); if (b > a && s[b] == '|' && s[b - 1] == '\\') b--; const std::string link = trimmed(s.substr(a, b - a)); if (std::string x = fresh(link, false); !x.empty()) { if (l.head && i > l.at && s[i - 1] == '\'') for (size_t q = 0; (q = x.find('\'', q)) != x.npos; q += 2) x.insert(q, "'"); put(a, b, x); } i = e + 1; continue; }
@@ -868,7 +912,8 @@ std::string relinked(const std::string& s, const std::string& path, const Finder
 }
 }  // namespace
 Change Vault_edit::move(const std::string& note, const std::string& typed) {
-    const Tree t(notes_); const Which w = which(t, note); Step s; s.path = w.path; s.was = t.read(*w.seen); std::string to = trimmed(clean(typed)); std::replace(to.begin(), to.end(), '\\', '/'); if (trimmed(to, " /").empty() && to != "/") say("Say the new title, the new path, or a folder with / at its end.");
+    const Tree t(notes_); const Which w = which(t, note); if (of_page(w.path)) say(w.path + " cannot be renamed here. Tell the user to do it in Obsidian.");
+    Step s; s.path = w.path; s.was = t.read(*w.seen); std::string to = trimmed(clean(typed)); std::replace(to.begin(), to.end(), '\\', '/'); if (trimmed(to, " /").empty() && to != "/") say("Say the new title, the new path, or a folder with / at its end.");
     const bool top = to.starts_with("/"); const std::string in = trimmed(to, " /"); const bool known = !of_note(in) && std::any_of(t.folders.begin(), t.folders.end(), [&](auto& f) { return alike(f) == alike(in); });
     try { if (to.ends_with("/") || known) to = joined(Notes::folder_name(in), file_of(s.path)); else { const size_t p = in.rfind('/'); to = joined(p != in.npos ? Notes::folder_name(in.substr(0, p)) : top ? "" : folder(s.path), Notes::file_name(bare(in.substr(p + 1))) + ".md"); } } catch (const Told&) { throw; } catch (const std::exception&) { say("This folder has a name that cannot be used: " + folder(to) + ". Use plain names with / between them."); }
     if (to == s.path) say("The note is there under this name already.");
@@ -906,7 +951,7 @@ std::pair<std::string, Change> Vault_edit::link_to(const std::string& note, cons
     return link_to(note, at);
 }
 std::pair<std::string, Change> Vault_edit::link_to(const std::string& note, int line) {
-    const Tree t(notes_); const Which w = which(t, spot_of(t, note).note); Step s; s.path = w.path; s.was = t.read(*w.seen); const Lines l = lines_of(s.was); const auto all = blocks_of(s.was, l); const std::string where = "Line " + std::to_string(line) + " of " + w.path;
+    const Tree t(notes_); const Which w = which(t, spot_of(t, note).note); if (of_page(w.path)) say("A link cannot lead to a line of " + w.path + "."); Step s; s.path = w.path; s.was = t.read(*w.seen); const Lines l = lines_of(s.was); const auto all = blocks_of(s.was, l); const std::string where = "Line " + std::to_string(line) + " of " + w.path;
     if (line < 1 || (size_t)line > l.all.size()) say(w.path + " has " + std::to_string(l.all.size()) + " lines. Give the number of one of them.");
     size_t i = 0; while (i < all.size() && all[i].last < (size_t)line - 1) i++; if (i < all.size() && all[i].kind == '^' && i) i--;
     if (i == all.size() || all[i].first > (size_t)line - 1 || all[i].kind == 'x' || all[i].kind == '^') say(where + " is nothing that a link can lead to. Give a line with text.");
@@ -925,12 +970,16 @@ std::pair<std::string, Change> Vault_edit::link_to(const std::string& note, int 
 }
 
 // --- Looking
-Json Vault_edit::list(const std::string& in_folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, size_t most) {
+Json Vault_edit::list(const std::string& in_folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks, const std::string& links, size_t most) {
     const Tree t(notes_); const int now = Notes::today(); const std::string in = alike(trimmed(clean(in_folder), " /")), want = alike(trimmed(clean(tag), " #")); int a = 0, b = 1 << 30;
     if (!in.empty() && std::none_of(t.folders.begin(), t.folders.end(), [&](auto& f) { return alike(f) == in; })) { const Strings alike_ones = nearest(Strings(t.folders.begin(), t.folders.end()), in_folder, 5, 0); say("There is no folder " + trimmed(in_folder) + " in the vault." + (alike_ones.empty() ? " It has no folders." : " There are: " + listed(alike_ones) + ".")); }
     for (const std::string* x : {&from, &to}) if (!trimmed(*x).empty()) { const auto d = Notes::days(*x, now); if (d.empty()) say("The day \"" + *x + "\" is not understood. Write it like 2026-12-27."); (x == &from ? a : b) = x == &from ? d[0].first : d[0].second; }
+    Linked only; const bool by_links = !trimmed(clean(links)).empty(); if (by_links) {
+        const Which w = lower(trimmed(links)) == "orphans" ? Which{} : which(t, links); Strings notes, files; std::unordered_map<std::string, const Seen*> by; for (auto& f : t.files) { files.push_back(f.path); if (f.note) { notes.push_back(f.path); by[f.path] = &f; } }
+        only = linked(w.path, notes, files, [&](const std::string& p) { return t.read(*by.at(p)); });
+    }
     struct Note { const Seen* f; int day; }; std::vector<Note> l; Json online = Json::array(); std::map<std::string, std::vector<std::pair<size_t, std::string>>> tasks; size_t all = 0;
-    for (auto& f : t.files) if (f.note && (in.empty() || alike(f.path).starts_with(in + "/"))) {
+    for (auto& f : t.files) if (f.note && (in.empty() || alike(f.path).starts_with(in + "/")) && (!by_links || only.notes.count(f.path))) {
         int day = Notes::day_of(stem(f.path)); std::string s; if (open_tasks || !want.empty() || !day) { if (f.online) { online.a.push_back(f.path); continue; } if (f.size > kLargest) continue; try { s = all_of(t.at(f.path)); } catch (const std::exception&) { continue; } if (!valid_utf8(s)) continue; }
         const Lines lines = s.empty() ? Lines() : lines_of(s); std::set<std::string> tags; const auto fits = [&](const std::set<std::string>& x) { return want.empty() || std::any_of(x.begin(), x.end(), [&](auto& y) { return y == want || y.starts_with(want + "/"); }); };
         for (auto& p : properties(s, lines)) { const std::string n = lower(p.name); if (n == "tags" || n == "tag") for (auto x : entries_of(p)) { if (x.starts_with("#")) x.erase(0, 1); tags.insert(alike(x)); } if (!day && (n == "date" || n == "created")) day = Notes::day_of(p.value); }
@@ -948,7 +997,7 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
     }
     std::stable_sort(l.begin(), l.end(), [](auto& x, auto& y) { return x.day != y.day ? x.day > y.day : x.f->changed > y.f->changed; }); Json r = Json::array();
     for (auto& n : l) { if (!open_tasks) { if (r.a.size() < most) r.a.push_back(Json::object({{"file", n.f->path}, {"title", stem(n.f->path)}, {"day", in_format("YYYY-MM-DD", n.day, kLanguages[0])}})); } else for (auto& [line, text] : tasks[n.f->path]) if (r.a.size() < most) r.a.push_back(Json::object({{"file", n.f->path}, {"line", (int64_t)line}, {"text", text}})); }
-    Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); return j;
+    Json j = Json::object({{open_tasks ? "tasks" : "notes", r}, {"all", (int64_t)all}}); if (!online.a.empty()) j.set("online", online); if (only.unread) j.set("unread", (int64_t)only.unread); return j;
 }
 Json Vault_edit::used() {
     const Tree t(notes_); Json online = Json::array(); int64_t all = 0; std::map<std::string, std::string> spelled, names; std::map<std::string, int64_t> tags, props; const auto types = types_of(t);
@@ -969,5 +1018,14 @@ Json Vault_edit::used() {
 Strings Vault_edit::templates() { const Tree t(notes_); std::string in; Strings r; for (auto* f : templates_of(t, in)) r.push_back(bare(f->path.substr(in.size() + 1))); return r; }
 std::string Vault_edit::daily(int day) { return daily_of(Tree(notes_), day).path; }
 std::string Vault_edit::open_now() { try { return open_in(Tree(notes_)); } catch (const std::exception&) { return ""; } }
+
+// For vault_links.cpp
+std::vector<Note_line> note_lines(const std::string& s) { std::vector<Note_line> r; for (auto& l : lines_of(s).all) r.push_back({l.at, l.end, l.level, l.code, l.head}); return r; }
+std::set<std::string> tags_of(const std::string& s) {
+    const Lines l = lines_of(s); std::set<std::string> r; for (auto& p : properties(s, l)) if (const std::string n = lower(p.name); n == "tags" || n == "tag") for (auto x : p.list ? p.items : entries(p.value)) r.insert(alike(x.starts_with("#") ? x.substr(1) : x));
+    for (auto& x : l.all) if (!x.code && !x.head) tags_in(text_of(s, x), r);
+    return r;
+}
+Link_finder link_finder(const Strings& files) { return [f = std::make_shared<Finder>(files)](const std::string& link, const std::string& from) { return f->of(link, from); }; }
 
 }  // namespace mk

@@ -81,7 +81,7 @@ Change plan_map(Notes& notes, Vault_edit& vault, const std::string& asked) {
     const bool tag = theme.starts_with("#"); if (theme.size() <= size_t(tag) || theme.find("%%") != theme.npos || theme.find('\n') != theme.npos) throw std::runtime_error("Say which overview: the name of a folder, or a tag with # before it.");
     const Strings all = vault.files(); std::vector<Listed> l; std::set<std::string> online; const auto in = [](const std::string& p, const std::string& f) { return p.starts_with(f + "/"); };
     if (tag) {
-        const Json j = vault.list("", theme, "", "", false, ~size_t(0)); std::set<std::string> with; for (auto& x : j.find("notes")->a) with.insert(x.str("file")); if (const Json* o = j.find("online")) for (auto& x : o->a) online.insert(x.s);
+        const Json j = vault.list("", theme, "", "", false, "", ~size_t(0)); std::set<std::string> with; for (auto& x : j.find("notes")->a) with.insert(x.str("file")); if (const Json* o = j.find("online")) for (auto& x : o->a) online.insert(x.s);
         for (auto& p : all) if (with.count(p) || online.count(p)) l.push_back({p, "", p.substr(0, p.rfind('/') == p.npos ? 0 : p.rfind('/')), !online.count(p)});
     } else {
         if (std::none_of(all.begin(), all.end(), [&](auto& p) { return in(p, theme); })) {  // as it is written in the vault, or an error that names the folders there are
