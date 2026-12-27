@@ -1,5 +1,5 @@
-# Started by hand before a release, beside prepare.yml: the largest of the tiny models on the software card that comes with Chrome for Windows. That card
-# is so slow that this one takes longer than all other tests together; on Linux build.yml runs it, too.
+# Started by hand before a release, beside prepare.yml: the two largest of the tiny models on the software card that comes with Chrome for Windows. That
+# card is so slow that each takes longer than all other models together; on Linux build.yml runs them, too.
 name: card-long
 run-name: card-long ${{ inputs.commit || github.sha }}
 on:
@@ -10,6 +10,9 @@ permissions:
   contents: read
 jobs:
   windows:
+    strategy:
+      fail-fast: false
+      matrix: { model: [qwen4exp mixed, qwen4exp many] }
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -45,4 +48,4 @@ jobs:
         shell: bash
         run: |
           engine/tests/all.sh build build; cmake --build build; build/modelkaizo.exe gpu
-          python engine/tests/tiny/on_card.py build/modelkaizo.exe 'qwen4exp many'
+          python engine/tests/tiny/on_card.py build/modelkaizo.exe '${{ matrix.model }}'
