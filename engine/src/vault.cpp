@@ -343,6 +343,16 @@ std::string open_in(const Tree& t) {
     for (const char* part : {"main", "floating", "left", "right"}) if (const Json* p = j.find(part)) look(*p, part[0] == 'm');
     return !found.empty() ? found : shown.size() == 1 ? shown[0] : "";  // the active one can be the search beside the notes
 }
+Strings entries_of(const Property& p) { return p.list ? p.items : entries(p.value); }
+// The other names that a note gives itself. Only its beginning is read, as long as the front matter ends there.
+Strings aliases_of(const Tree& t, const Seen& f) {
+    Strings r; if (f.online || f.size > kLargest) return r;
+    try {
+        Notes::inside(t.root, t.at(f.path).parent_path()); std::string s; Lines l; { File x; x.open(utf8(t.at(f.path))); for (size_t n = std::min<size_t>(4096, x.size());; n = x.size()) { s.assign(n, 0); if (n) x.read_at(s.data(), n, 0); if (!s.substr(begin_of(s)).starts_with("---")) return r; l = lines_of(s); if (l.all[0].head || n == x.size()) break; } }
+        for (auto& p : properties(s, l)) if (const std::string n = lower(p.name); n == "aliases" || n == "alias") for (auto& x : entries_of(p)) if (valid_utf8(x)) r.push_back(composed(x));
+    } catch (const std::exception&) {}
+    return r;
+}
 struct Which { std::string path; const Seen* seen = nullptr; int day = 0; const Language* in = nullptr; };  // seen: none if a daily note is not there yet
 Which which(const Tree& t, const std::string& asked, bool may_miss = false) {
     std::string s = trimmed(clean(asked), " \t\r\n\"'"); if (s.starts_with("「") && s.ends_with("」")) s = s.substr(3, s.size() - 6); if (s.starts_with("[[") && s.ends_with("]]")) { s = s.substr(2, s.size() - 4); s = s.substr(0, s.find_first_of("|#")); }
@@ -360,6 +370,12 @@ Which which(const Tree& t, const std::string& asked, bool may_miss = false) {
             if (l2.size() > 1 && !(round == 2 && Notes::day_of(s))) say("Several notes fit \"" + s + "\": " + listed(l2) + ". Give the path of the right one.");
         }
         if (s.size() < 25 && Notes::day_of(s)) day = Notes::day_of(s);
+        if (!day) {  // no title: what a note is also called
+            Strings same, close; const std::string name = composed(s), f = folded(name); for (auto& x : t.files) if (x.note) { const Strings l2 = aliases_of(t, x); if (std::find(l2.begin(), l2.end(), name) != l2.end()) same.push_back(x.path); else if (std::any_of(l2.begin(), l2.end(), [&](auto& y) { return folded(y) == f; })) close.push_back(x.path); }
+            if (same.empty()) same = close;
+            if (same.size() == 1) return {same[0], t.find(same[0])};
+            if (same.size() > 1) say("Several notes are also called \"" + s + "\": " + listed(same) + ". Give the path of the right one.");
+        }
     }
     if (day) { const Daily d = daily_of(t, day); const Seen* f = t.find(d.path); if (!f && !may_miss) say("The daily note " + d.path + " does not exist yet. Use append to begin it."); return {d.path, f, day, d.in}; }
     Strings names; for (auto& f : t.files) if (f.note) names.push_back(bare(f.path)); const Strings alike_ones = nearest(names, s, 3, 0.25); say("There is no note \"" + s + "\"." + (alike_ones.empty() ? " Search for it, or make it with create." : " The nearest are: " + listed(alike_ones) + ". Use one of these, or make it with create."));
@@ -755,7 +771,7 @@ Json Vault_edit::list(const std::string& in_folder, const std::string& tag, cons
     for (auto& f : t.files) if (f.note && (in.empty() || alike(f.path).starts_with(in + "/"))) {
         int day = Notes::day_of(stem(f.path)); std::string s; if (open_tasks || !want.empty() || !day) { if (f.online) { online.a.push_back(f.path); continue; } if (f.size > kLargest) continue; try { s = all_of(t.at(f.path)); } catch (const std::exception&) { continue; } if (!valid_utf8(s)) continue; }
         const Lines lines = s.empty() ? Lines() : lines_of(s); std::set<std::string> tags; const auto fits = [&](const std::set<std::string>& x) { return want.empty() || std::any_of(x.begin(), x.end(), [&](auto& y) { return y == want || y.starts_with(want + "/"); }); };
-        for (auto& p : properties(s, lines)) { const std::string n = lower(p.name); if (n == "tags" || n == "tag") for (auto x : p.list ? p.items : entries(p.value)) { if (x.starts_with("#")) x.erase(0, 1); tags.insert(alike(x)); } if (!day && (n == "date" || n == "created")) day = Notes::day_of(p.value); }
+        for (auto& p : properties(s, lines)) { const std::string n = lower(p.name); if (n == "tags" || n == "tag") for (auto x : entries_of(p)) { if (x.starts_with("#")) x.erase(0, 1); tags.insert(alike(x)); } if (!day && (n == "date" || n == "created")) day = Notes::day_of(p.value); }
         if (!day) { const auto age = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - fs::file_time_type(fs::file_time_type::duration(f.changed))).count(); std::time_t at = std::time(nullptr) - (std::time_t)age; std::tm x{};
 #ifdef _WIN32
             localtime_s(&x, &at);

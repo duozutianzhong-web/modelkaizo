@@ -39,7 +39,7 @@ public:
     Vault_edit(Notes& notes, const std::string& home, const Secret& owner);
     ~Vault_edit();
 
-    // Each plans one change. `note`: its path in the vault or its title, also as [[title]]; "today", "yesterday", "tomorrow" or a date like
+    // Each plans one change. `note`: its path in the vault or its title, also as [[title]], or, if no title fits, one of its `aliases`; "today", "yesterday", "tomorrow" or a date like
     // 2026-12-27: the daily note; "open": the one that is open in Obsidian. A number that the model was given is known only to who gave it:
     // that one passes the path. All throw std::runtime_error with a short English sentence for the model that says what to do instead.
     Change create(const std::string& path_or_title, const std::string& text);  // with a / it is a path from the top of the vault, else a title in the folder for new notes
