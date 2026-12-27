@@ -6,4 +6,3 @@ def cut(t):  # a part ends at a foreign heading, a rule or a printed call; with 
     b = b[:m.start()]
     if not m[0].startswith('\n'): b = b[:max(b.rfind('\n\n'), b.rfind('\n- '))] if not b.rstrip().split('\n')[-1].startswith('- ') else b
     return (h + '\n' + b).strip()
-need = {(j['id'], s) for j in J for s in j['seeds']}
