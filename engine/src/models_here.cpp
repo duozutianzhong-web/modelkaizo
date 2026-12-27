@@ -88,7 +88,7 @@ void run() {
         if (again) to_keep["model-swap"] = id; else if (model && s.model.empty()) to_keep["model-try"] = in_settings(file(id));  // beside another one it only lies there
         places::change_settings(to_keep); const bool used = again ? id == id_of(s.model) || (id == "eyes" && !s.model.empty()) : model == s.model.empty();
         if (used) s.step = start_again(called(id) + "を使えるようにして、始め直します。"); else { if (again) { swap(id); places::change_settings({{"model-swap", ""}}); } s.step.clear(); s.id.clear(); }
-    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); std::error_code ec; if (again) fs::remove(fs_path(to), ec); s.step.clear(); s.id.clear(); s.why = s.stop ? "" : e.what(); try { places::change_settings({{"model-fetch", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); } }
+    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); std::error_code ec; if (again) fs::remove(fs_path(to), ec); s.step.clear(); s.id.clear(); s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-fetch", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); } }
     places::arriving--;
 }
 void begin(const std::string& id, bool again) { s.id = id; s.again = again; s.step = "loading"; s.done = s.left = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }

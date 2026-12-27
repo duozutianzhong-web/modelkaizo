@@ -65,7 +65,7 @@ void run() {
         }, kPiece); here = true; } catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }  // it goes on once there is a connection again, if that takes the night
         std::lock_guard<std::mutex> l(s.m); places::change_settings({{"model-load", ""}, {"model-next", to.name()}}); s.step = update::again(std::string(called(!s.now)) + "のモデルに替えて、始め直します。") ? "waiting" : "later";
     } catch (const std::exception& e) {  // only what the end of the program interrupts goes on by itself: a fault would load all of it at every start
-        std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : e.what(); try { places::change_settings({{"model-load", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); }
+        std::lock_guard<std::mutex> l(s.m); s.step = "offered"; s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-load", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); }
     }
     { std::lock_guard<std::mutex> l(s.m); s.looked = 0; } places::arriving--;
 }
