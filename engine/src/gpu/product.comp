@@ -1,0 +1,78 @@
+#version 450
+// Matrix times vectors on the graphics card, for the layouts of qmat.h. Every number is made as kernels_scalar.cpp makes it: the
+// integers exactly, the floats by the same single additions and products in the same order. So the results are the same on every
+// card, whatever the number of vectors. compile.sh turns this into words.inl.
+#ifdef DOT
+#extension GL_EXT_spirv_intrinsics : require
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450) int signed_dot(uint a, uint b, spirv_literal int packed);  // OpSDotKHR
+#define dot4(a, b) signed_dot(a, b, 0)
+#else
+int dot4(uint a, uint b) {
+    ivec4 x = ivec4(int(a << 24), int(a << 16), int(a << 8), int(a)) >> 24, y = ivec4(int(b << 24), int(b << 16), int(b << 8), int(b)) >> 24;
+    x *= y; return x.x + x.y + x.z + x.w;
+}
+#endif
+layout(constant_id = 0) const uint KIND = 2;  // Fmt: 2 K5, 3 K6, 4 B8, 5 BF, 6 FF
+layout(constant_id = 1) const uint M = 1;     // vectors at a time: they share the reading of the weights
+layout(local_size_x = 64) in;                 // one row each
+layout(std430, binding = 0) readonly buffer Weights { uint w[]; };
+layout(std430, binding = 1) buffer Work { uint b[]; };
+// All places are counted in words of 32 bits. A vector: its bytes, then a scale for each 32 of them, then a sum for each 16; for BF and FF just floats.
+layout(push_constant) uniform Push { uint at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; } p;
+
+uint byte_at(uint word, uint i) { return bitfieldExtract(w[word + (i >> 2)], int(i & 3) * 8, 8); }
+float half_at(uint word, uint i) {
+    const uint h = bitfieldExtract(w[word + (i >> 1)], int(i & 1) * 16, 16), m = h & 0x7fffu;
+    precise const float f = m < 0x400u ? float(m) * 5.9604644775390625e-8 : uintBitsToFloat((m << 13) + 0x38000000u);
+    return (h & 0x8000u) != 0 ? -f : f;
+}
+
+void main() {
+    const uint row = gl_GlobalInvocationID.x; if (row >= p.rows) return;
+    const uint g = p.at + (row >> 4) * p.stride, r = row & 15; precise float acc[M]; for (uint i = 0; i < M; i++) acc[i] = 0;
+    const uint scale = p.nc / 4, sums = scale + p.nc / 32;
+    if (KIND >= 5) {
+        for (uint c = 0; c < p.nc; c++) {
+            const float f = uintBitsToFloat(KIND == 6 ? w[g + c * 16 + r] : bitfieldExtract(w[g + c * 8 + (r >> 1)], int(r & 1) * 16, 16) << 16);
+            for (uint i = 0; i < M; i++) { precise const float t = f * uintBitsToFloat(b[p.from + i * p.step_in + c]); acc[i] += t; }
+        }
+    } else if (KIND == 4) {
+        for (uint k = 0; k < p.nc / 32; k++) {
+            int a[M]; for (uint i = 0; i < M; i++) a[i] = 0;
+            for (uint c = k * 8; c < k * 8 + 8; c++) { const uint v = w[g + c * 16 + r]; for (uint i = 0; i < M; i++) a[i] += dot4(v, b[p.from + i * p.step_in + c]); }
+            const float f = half_at(g + p.scales, k * 16 + r);
+            for (uint i = 0; i < M; i++) { precise const float s = f * uintBitsToFloat(b[p.from + i * p.step_in + scale + k]); precise const float t = s * float(a[i]); acc[i] += t; }
+        }
+    } else for (uint s = 0; s < p.nc / 256; s++) {
+        precise float sa[M], sm[M]; for (uint i = 0; i < M; i++) { sa[i] = 0; sm[i] = 0; }
+        const uint n = KIND == 3 ? 4 : 8;  // words of inputs that share a scale
+        for (uint k = s * 64 / n; k < (s + 1) * 64 / n; k++) {
+            int a[M]; for (uint i = 0; i < M; i++) a[i] = 0;
+            const uint more = w[g + p.extra + k * 16 + r];
+            for (uint j = 0; j < n; j += 2) {
+                const uint v = w[g + (k * n + j) / 2 * 16 + r];
+                uint lo = v & 0x0f0f0f0fu, hi = (v >> 4) & 0x0f0f0f0fu;
+                if (KIND == 3) { lo |= ((more >> (2 * j)) & 0x03030303u) << 4; hi |= ((more >> (2 * j + 2)) & 0x03030303u) << 4; }
+                else { lo |= ((more >> j) & 0x01010101u) << 4; hi |= ((more >> (j + 1)) & 0x01010101u) << 4; }
+                for (uint i = 0; i < M; i++) { const uint q = p.from + i * p.step_in + k * n + j; a[i] += dot4(lo, b[q]) + dot4(hi, b[q + 1]); }
+            }
+            if (KIND == 3) {
+                const float f = float(bitfieldExtract(int(byte_at(g + p.scales, k * 16 + r)), 0, 8));
+                for (uint i = 0; i < M; i++) {
+                    const uint q = p.from + i * p.step_in; precise const float x = f * uintBitsToFloat(b[q + scale + k / 2]);
+                    precise const float t = x * float(a[i] - 32 * int(b[q + sums + k])); sa[i] += t;
+                }
+            } else {
+                const float f = float(byte_at(g + p.scales, k * 16 + r)), least = float(byte_at(g + p.mins, k * 16 + r));
+                for (uint i = 0; i < M; i++) {
+                    const uint q = p.from + i * p.step_in; const float xs = uintBitsToFloat(b[q + scale + k]);
+                    precise const float x = f * xs; precise const float t = x * float(a[i]); sa[i] += t;
+                    precise const float y = xs * float(int(b[q + sums + 2 * k]) + int(b[q + sums + 2 * k + 1])); precise const float z = least * y; sm[i] += z;
+                }
+            }
+        }
+        const float f = half_at(g + p.d, s * 16 + r); for (uint i = 0; i < M; i++) { precise const float t = f * sa[i]; acc[i] += t; }
+        if (KIND == 2) { const float e = half_at(g + p.dmin, s * 16 + r); for (uint i = 0; i < M; i++) { precise const float t = e * sm[i]; acc[i] -= t; } }
+    }
+    for (uint i = 0; i < M; i++) b[p.to + i * p.step_out + row] = floatBitsToUint(acc[i]);
+}

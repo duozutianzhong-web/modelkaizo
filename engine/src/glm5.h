@@ -7,7 +7,7 @@ namespace mk {
 
 struct Glm5State : BlockState {
     struct Linear {
-        Buffer S[2]; int cur = 0; int64_t base = 0;  // S[cur]: before token group `base`; the other one: a group earlier
+        Buffer S; int64_t base = 0;                  // S: before token group `base`, which no step back can undo
         Buffer k, decay, delta;                      // the updates of the latest two groups: [head][group & 1][token][dim]
         Buffer conv; int held = 0;                   // recent inputs of the short convolution
     };
@@ -55,7 +55,8 @@ private:
     void finish(const float* res, int n, float* h);  // residual streams to what the head reads
     void ahead_input(const int* tokens, int n, const std::function<const float*(int)>& h, float* x);
     void ahead_store(Glm5State& s, const int* tokens, int64_t P, const float* h, int n);
-    void settle(Glm5State::Linear& l, int drop, int64_t len) const;
+    void settle(Glm5State::Linear& l, int drop) const;
+    void fold(Glm5State::Linear& l, int h, int64_t len) const;  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
     void settle_all(State& s) override;
 
     int dim_, layers_, heads_, lin_dim_, lat_, qr_, key_, value_, attn_layers_ = 0, lin_layers_ = 0, sinkhorn_;

@@ -79,11 +79,11 @@ void Glm5::check_shapes() const {
     d.check("blk." + std::to_string(layers_) + ".nextn.", {{"eh_proj.weight", D, 2 * D}, {"enorm.weight", D}, {"hnorm.weight", D}, {"shared_head_norm.weight", D}});
 }
 
-uint64_t Glm5::state_bytes() const { return block_bytes(attn_layers_) + uint64_t(lin_layers_) * heads_ * lin_dim_ * 4 * (2 * lin_dim_ + 6 * kGroup + 3 * (3 + kUndo)); }
+uint64_t Glm5::state_bytes() const { return block_bytes(attn_layers_) + uint64_t(lin_layers_) * heads_ * lin_dim_ * 4 * (lin_dim_ + 6 * kGroup + 3 * (3 + kUndo)); }
 std::unique_ptr<State> Glm5::new_state(const std::string& kv_path, const Vault& v) {
     auto s = std::make_unique<Glm5State>(); init_blocks(*s, attn_layers_, kv_path, v); const size_t W = size_t(heads_) * lin_dim_ * 4;
     for (int l = 0; l < lin_layers_; l++) {
-        Glm5State::Linear x; for (auto& S : x.S) { S.reset(W * lin_dim_); touch(S); } x.conv.reset(size_t(3 + kUndo) * 3 * W);
+        Glm5State::Linear x; x.S.reset(W * lin_dim_); touch(x.S); x.conv.reset(size_t(3 + kUndo) * 3 * W);
         for (Buffer* b : {&x.k, &x.decay, &x.delta}) b->reset(W * 2 * kGroup);
         s->lin.push_back(std::move(x));
     }
@@ -123,7 +123,7 @@ void Glm5::linear(Glm5State& st, const Layer& L, int64_t P, const float* x, int 
     share(x, n); const QInput* in = qin_.data(); mm_ready(L.q, in, n, raw, W); mm_ready(L.k, in, n, raw + Q, W); mm_ready(L.v, in, n, raw + 2 * Q, W); mm_ready(L.beta, in, n, beta, B); mm_ready(L.fa, in, n, fa, L.fa.nr); mm_ready(L.ga, in, n, ga, L.ga.nr);
     mm(L.fb, fa, L.fa.nr, n, fd, Q); mm(L.gb, ga, L.ga.nr, n, gd, Q);
 
-    settle(s, 0, P);
+    settle(s, 0);
     float* hist = s.conv.as<float>(); auto row = [&](int t) -> const float* { return t < 0 ? hist + size_t(3 + t) * W : raw + size_t(t) * W; };
     const int parts = n == 1 && W % 192 == 0 ? 12 : 1, cw = W / parts;  // a single token is split by channels
     pool.split(n * parts, [&](int a, int e) { for (int i = a; i < e; i++) {
@@ -134,30 +134,29 @@ void Glm5::linear(Glm5State& st, const Layer& L, int64_t P, const float* x, int 
       for (int i = 0; i < 3 + keep; i++) { const float* r = row(n - keep - 3 + i); if (r != hist + size_t(i) * W) std::memcpy(hist + size_t(i) * W, r, size_t(W) * 4); }
       s.held = keep; }
 
-    const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup, per = size_t(3 * all + 3 * n + 5 * kGroup) * d + n; float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
+    const float qs = 1.0f / std::sqrt((float)d); const int64_t g0 = P / kGroup, g1 = (P + n - 1) / kGroup; const size_t two = size_t(2) * kGroup, per = size_t(3 * all + 3 * n + 5 * kGroup + d) * d + n; float* tb = scratch(S_HEAD, per * pool.size()); std::atomic<int> next{0};
     pool.share([&](int th) {
-        float *kb = tb + per * th, *eb = kb + size_t(all) * d, *db = eb + size_t(all) * d, *qb = db + size_t(all) * d, *vb = qb + size_t(n) * d, *ob = vb + size_t(n) * d, *tmp = ob + size_t(n) * d, *be = tmp + size_t(5) * kGroup * d;
+        float *kb = tb + per * th, *eb = kb + size_t(all) * d, *db = eb + size_t(all) * d, *qb = db + size_t(all) * d, *vb = qb + size_t(n) * d, *ob = vb + size_t(n) * d, *tmp = ob + size_t(n) * d, *part = tmp + size_t(5) * kGroup * d, *be = part + size_t(d) * d;
         for (int h; (h = next.fetch_add(1)) < H;) {
-            float* old[3]; const size_t ho = h * two * d; old[0] = s.k.as<float>() + ho; old[1] = s.decay.as<float>() + ho; old[2] = s.delta.as<float>() + ho; float* rows[3] = {kb, eb, db};
+            float* old[3]; const size_t ho = h * two * d; old[0] = s.k.as<float>() + ho; old[1] = s.decay.as<float>() + ho; old[2] = s.delta.as<float>() + ho; float* rows[3] = {kb, eb, db}; fold(s, h, P);
             for (int i = 0; i < 3; i++) std::memcpy(rows[i], old[i] + (g0 & 1) * kGroup * d, size_t(had) * d * 4);
             for (int t = 0; t < n; t++) {
                 const float* p = mixd + size_t(t) * W + h * d; K.l2_norm(p, d, 1e-6f, qs, qb + t * d); K.l2_norm(p + Q, d, 1e-6f, 1.0f, kb + (had + t) * d); std::memcpy(vb + t * d, p + 2 * Q, d * 4);
                 float* f = eb + (had + t) * d; std::memcpy(f, fd + size_t(t) * Q + h * d, d * 4); K.kda_decay(f, L.dt + h * d, L.a[h], low_, d); be[t] = sigmoid(beta[size_t(t) * B + h]);
             }
-            int cur = s.cur; int64_t base = s.base; const size_t so = size_t(h) * d * d;
+            float* S = s.S.as<float>() + size_t(h) * d * d;
             for (int t = 0; t < n;) {
                 const int64_t g = (P + t) / kGroup; const int done = int((P + t) % kGroup), m = std::min(kGroup - done, n - t); const size_t r0 = size_t(g - g0) * kGroup * d;
-                if (g != base) {
-                    const bool kept = base < g0; const size_t o = size_t(base & 1) * kGroup * d, w = kept ? 0 : size_t(base - g0) * kGroup * d;
-                    K.kda_fold(s.S[cur].as<float>() + so, s.S[cur ^ 1].as<float>() + so, d, kept ? old[0] + o : kb + w, kept ? old[2] + o : db + w, kept ? old[1] + o : eb + w); cur ^= 1; base = g;
+                if (g > g0) {  // the latest group may be undone: what comes before it is only for this pass
+                    const size_t w = r0 - size_t(kGroup) * d; float* to = g < g1 ? S : part; K.kda_fold(S, to, d, kb + w, db + w, eb + w); S = to;
                 }
-                KdaHead a; a.S = s.S[cur].as<float>() + so; a.d = d; a.done = done; a.n = m; a.k = kb + r0; a.decay = eb + r0; a.delta = db + r0; a.q = qb + t * d; a.v = vb + t * d; a.beta = be + t; a.out = ob + t * d; a.tmp = tmp; K.kda(a); t += m;
+                KdaHead a; a.S = S; a.d = d; a.done = done; a.n = m; a.k = kb + r0; a.decay = eb + r0; a.delta = db + r0; a.q = qb + t * d; a.v = vb + t * d; a.beta = be + t; a.out = ob + t * d; a.tmp = tmp; K.kda(a); t += m;
             }
             for (int64_t g = std::max(g0, g1 - 1); g <= g1; g++) { const size_t r = size_t(g - g0) * kGroup, m = std::min<size_t>(kGroup, all - r); for (int i = 0; i < 3; i++) std::memcpy(old[i] + (g & 1) * kGroup * d, rows[i] + r * d, m * d * 4); }
             for (int t = 0; t < n; t++) { float* o = lo + size_t(t) * Q + h * d; K.rms_norm(ob + t * d, L.norm, d, eps_, o); K.sigmoid_mul(o, gd + size_t(t) * Q + h * d, d); }
         }
     });
-    s.cur ^= int((g1 - s.base) & 1); s.base = g1; mm(L.out, lo, Q, n, y, dim_);
+    s.base = std::max(g0, g1 - 1); mm(L.out, lo, Q, n, y, dim_);
 }
 
 // Of a token the attention remembers one short vector, from which every head makes its own key and value. The heads'
@@ -250,7 +249,7 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + a * W, *z = y + size_t(a) * D, *f = x + size_t(a) * D;
-            if (!L.up.data && foresee(l, n)) { split(L.ffn_mix, res, m, f, jo); norm(f, L.ffn_norm, m); expect(L.rule, L.moe, l, f, m)(); lap(time.moe); }
+            if (!a && !L.up.data && foresee(l, n)) { split(L.ffn_mix, spread(S_SPREAD, all, W, n, m), m, f, jo); norm(f, L.ffn_norm, m); expect(L.rule, L.moe, l, f, m, n)(); lap(time.moe); }
             split(L.attn_mix, res, m, cur, jc); norm(cur, L.attn_norm, m); lap(time.mix);
             if (linear_[l]) { linear(s, L, s.len() + a, cur, m, z); lap(time.linear); } else { attention(s, L, P + a, cur, m, z); lap(time.attn); }
             join(res, z, jc, m); split(L.ffn_mix, res, m, f, jo + size_t(a) * 20); norm(f, L.ffn_norm, m); lap(time.mix);
@@ -265,16 +264,20 @@ void Glm5::forward(State& base, const int* tokens, int n, float* logits, int n_l
 }
 
 // Drops the last `drop` tokens from the recent history, leaving `len` tokens processed.
-void Glm5::settle(Glm5State::Linear& l, int drop, int64_t len) const {
+void Glm5::settle(Glm5State::Linear& l, int drop) const {
     const size_t W = size_t(3) * heads_ * lin_dim_ * 4; if (l.held) std::memmove(l.conv.p, l.conv.p + size_t(l.held - drop) * W, 3 * W);
-    l.held = 0; if (len < l.base * kGroup) { l.base--; l.cur ^= 1; }
+    l.held = 0;
 }
-void Glm5::settle_all(State& base) { auto& s = static_cast<Glm5State&>(base); for (auto& l : s.lin) { settle(l, 0, 0x7fffffffffff); l.base = s.len() / kGroup; } }
+void Glm5::fold(Glm5State::Linear& l, int h, int64_t len) const {
+    const size_t d = lin_dim_; float* S = l.S.as<float>() + h * d * d;
+    for (int64_t g = l.base; g < len / kGroup; g++) { const size_t at = (size_t(h) * 2 + size_t(g & 1)) * kGroup * d; K.kda_fold(S, S, (int)d, l.k.as<float>() + at, l.delta.as<float>() + at, l.decay.as<float>() + at); }
+}
+void Glm5::settle_all(State& base) { auto& s = static_cast<Glm5State&>(base); for (auto& l : s.lin) { settle(l, 0); l.base = s.len() / kGroup; } }
 void Glm5::accept(State& base, int n) {
     auto& s = static_cast<Glm5State&>(base); const int m = (int)s.fresh.size(), drop = m - n;
     if (n < 0 || drop < 0 || (drop && (m > kChunk || drop > std::min(m, kUndo)))) throw std::runtime_error("cannot step back that far");
     if (!m) return;
-    for (auto& l : s.lin) settle(l, drop, s.len() + n);
+    for (auto& l : s.lin) settle(l, drop);
     if (ahead_) { const size_t W = size_t(dim_) * 4; if (n && s.held) { std::memcpy(s.h.p, s.h.p + size_t(s.held - drop) * W, W); s.ready = true; } s.held = 0; }
     accept_blocks(s, n);
 }
@@ -310,7 +313,7 @@ bool Glm5::guess(State& base, int i, int token, Guess& g) {
 void Glm5::save(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Glm5State&>(base); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     const size_t W = size_t(heads_) * lin_dim_; StateOut o(file, v); save_head(o, s); save_slots(o, s);
-    for (auto& l : s.lin) { settle(l, 0, s.len()); o.floats(l.S[l.cur].as<float>(), W * lin_dim_); o.one(l.base); o.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(o, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
+    for (auto& l : s.lin) { settle(l, 0); for (int h = 0; h < heads_; h++) fold(l, h, s.len()); l.base = s.len() / kGroup; o.floats(l.S.as<float>(), W * lin_dim_); o.one(l.base); o.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(o, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) save_tail(o, s, l);
     o.one<uint8_t>(s.ready); if (s.ready) o.floats(s.h.as<float>(), dim_);
     s.kv->sync(); o.done();
@@ -319,7 +322,7 @@ void Glm5::load(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Glm5State&>(base); const size_t W = size_t(heads_) * lin_dim_;
     StateIn i(file, v, form_.now, ws->mark(), form_.older, ws->file().size(), form_.unchecked); if (i.one<uint32_t>() != s.attn.size()) throw std::runtime_error("the conversation was saved with a different model or version");
     load_slots(i, s);
-    for (auto& l : s.lin) { i.floats(l.S[0].as<float>(), W * lin_dim_); l.cur = 0; l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(i, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
+    for (auto& l : s.lin) { i.floats(l.S.as<float>(), W * lin_dim_); l.held = 0; l.base = i.one<int64_t>(); i.floats(l.conv.as<float>(), 9 * W); for (Buffer* b : {&l.k, &l.decay, &l.delta}) open_group(i, b->as<float>(), heads_, lin_dim_, l.base, s.len()); }
     for (int l = 0; l < (int)s.attn.size(); l++) load_tail(i, s, l);
     if (i.one<uint8_t>() && ahead_) { i.floats(s.h.as<float>(), dim_); s.ready = true; }
     i.done(); rebuild_index(s);

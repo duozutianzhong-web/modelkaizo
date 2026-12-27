@@ -41,14 +41,15 @@ struct DeltaInput { const float* qkv; size_t qkv_step; const float* beta; size_t
 // The matrices take in the updates of kGroup tokens at a time; until then these are kept as they are. So the results do not
 // depend on batching, and tokens can be taken back.
 struct DeltaState {
-    Buffer S[2]; int cur = 0; int64_t base = 0;  // S[cur]: before token group `base`; the other one: a group earlier
+    Buffer S; int64_t base = 0;                  // S: before token group `base`, which no step back can undo
     Buffer k, delta, decay;                      // the updates of the latest two groups: [head][group & 1][token][dim or 1]
     Recent conv;
     explicit DeltaState(const DeltaRule& r);
     static uint64_t bytes(const DeltaRule& r);
-    void settle(int drop, int64_t len);  // drops the last `drop` tokens from the recent history, leaving `len` tokens processed
-    template <class F> void file(F& f, const DeltaRule& r, int64_t len) {  // writes or reads all of a settled state
-        f.floats(S[cur].as<float>(), S[cur].n / 4); f.same(base); conv.file(f);
+    void fold(const Kernels& K, const DeltaRule& r, int h, int64_t len);  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
+    void close(const Kernels& K, const DeltaRule& r, int64_t len) { for (int h = 0; h < r.heads; h++) fold(K, r, h, len); base = len / kGroup; }  // before file() writes
+    template <class F> void file(F& f, const DeltaRule& r, int64_t len) {  // writes or reads all of it
+        f.floats(S.as<float>(), S.n / 4); f.same(base); conv.file(f);
         open_group(f, k.as<float>(), r.key_heads, r.key_dim(), base, len); open_group(f, delta.as<float>(), r.heads, r.dim, base, len); open_group(f, decay.as<float>(), r.heads, r.paces(), base, len, true);
     }
 };
