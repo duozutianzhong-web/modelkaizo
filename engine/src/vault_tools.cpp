@@ -336,7 +336,8 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     }
     // What is to be added to a note that is there goes into that one, wherever it lies, not into a second of the same name.
     static const std::regex anew("新し|新規|別の|別に|もう(一つ|ひとつ|1つ)|作って|作り|作成|\\b(new|another|create|make)\\b");
-    if (action == "create" && !of_page(note) && adds(words_) && !std::regex_search(lower(words_), anew)) if (const std::string name = title(note), there = name.empty() ? "" : edit_.text(name).first; !there.empty() && !notes_.left_out(there) && lower(words_).find(lower(name)) != words_.npos)
+    const auto [order, own] = Copies::parts(words_); const std::string told = own.empty() ? words_ : order.empty() ? words_.substr(0, words_.find('\n')) : order;  // what was pasted asks for nothing
+    if (action == "create" && !of_page(note) && adds(told) && !std::regex_search(lower(told), anew)) if (const std::string name = title(note), there = name.empty() ? "" : edit_.text(name).first; !there.empty() && !notes_.left_out(there) && lower(told).find(lower(name)) != told.npos)
         return {"Nothing was changed yet: the user means the note " + there + ", which is there already. Call change_note again with action: append, note: " + there + ", and as text only what is new."};
     const auto wanted = [&](const std::string& file) {
         const bool offered = std::any_of(offered_.a.begin(), offered_.a.end(), [&](const Json& x) { return x.str("action") == action && x.str("file") == file; });
