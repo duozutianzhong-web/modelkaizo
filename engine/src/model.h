@@ -101,7 +101,7 @@ protected:
     struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; float situ = 0, situ_up = 0; bool square = false; int router_dim = 0; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1; situ: the activation is bounded smoothly, the factors by these; square: experts without a gate, relu(x)^2; router_dim: length of what the router reads, if not dim
     struct Limits { float gate = 0, up = 0; };  // of the two factors in a feed-forward part, before the activation; up = 0: none
     struct MoeLayer { Limits limits, shared_limits; QMat router; const float* bias = nullptr; bool shared = true; QMat sg, su, sd; const float *sgate = nullptr, *factor = nullptr, *tilt = nullptr, *gb = nullptr, *ub = nullptr, *db = nullptr; };  // factor: of each expert's output; tilt: added to the router's output; the last three: biases, one row for each expert
-    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
+    enum { S_Q, S_QMOE, S_ROUTER, S_EXP, S_QEXP, S_SG, S_SU, S_SD, S_GUESS, S_QHEADS, S_SPREAD, S_SPREAD_Y, S_SPREAD_INJ, S_FIRST };  // scratch buffers; models number theirs from S_FIRST
     float* scratch(int id, size_t floats);
     // Around a pass of n tokens: a long one takes its large buffers from the expert cache, so that no RAM has to wait for it unused,
     // and a short one as many threads as are worth it.
@@ -135,9 +135,11 @@ protected:
     // router_x: what the choice is made from, if not from x.
     void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr);
     // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will choose from. Worth it if foresee(): layers that seldom miss one are faster without.
+    // Of a long pass as many tokens as a chunk has are enough if they come from all over it: spread() copies m of the n rows of x.
     bool foresee(int il, int n) const;
-    // What it returns asks for them; other threads can go on meanwhile.
-    std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n);
+    float* spread(int id, float* x, size_t width, int n, int m);
+    // What it returns asks for them; other threads can go on meanwhile. x: of m tokens, n: all of the pass.
+    std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int m, int n);
     void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
