@@ -92,7 +92,7 @@ Json check_model(const std::vector<std::string>& files, uint64_t ram) {
         if (!left.empty()) problem("tensors", "使い方の分からない部分があり、そのまま動かすと正しい答えになりません: " + joined(left, 6));
     } catch (const std::exception& e) { problem("structure", "この種類には対応していますが、このモデルの形にはまだ対応していません: " + shown(e.what())); return done(); }
 
-    if (!ram) ram = std::min<uint64_t>(total_ram_bytes() * 6 / 10, uint64_t(18) << 30);
+    if (!ram) ram = usual_ram_bytes((uint64_t)least);
     r.set("ram", (int64_t)ram);
     if (ram >= (uint64_t)least) try {
         const auto m = open(ram, 0); r.set("capacity", m->opt.context); r.set("bytes_streamed", (int64_t)m->ws->streamed_bytes()); r.set("experts_held", m->ws->slots());
