@@ -21,9 +21,9 @@ public:
         std::vector<Ready> in(n_); for (int t = 0; t < n_; t++) in[t].make(K, x + size_t(t) * D, D, nc);
         std::vector<std::vector<int>> by(c_.experts); std::vector<int> all; for (int i = 0; i < n_ * T; i++) by[pick[i / T * 2 * T + i % T]].push_back(i);
         for (int e = 0; e < c_.experts; e++) if (!by[e].empty()) all.push_back(e);
-        outs_.resize(size_t(n_) * T * D); const int room = ws_.slots_for(layer), turn = (int)all.size() <= room ? room : std::max(1, room / 2);
-        for (size_t from = 0; from < all.size(); from += turn) {
-            std::vector<int> ids(all.begin() + from, all.begin() + std::min(all.size(), from + turn)); const std::vector<int> held = ids; ws_.acquire(layer, ids.data(), (int)ids.size()); ws_.send(); std::vector<std::pair<int, int>> jobs; for (int e : ids) for (int i : by[e]) jobs.push_back({e, i});
+        outs_.resize(size_t(n_) * T * D); const std::vector<size_t> cut = ws_.turns(layer, all);
+        for (size_t k = 0; k + 1 < cut.size(); k++) {
+            std::vector<int> ids(all.begin() + cut[k], all.begin() + cut[k + 1]); const std::vector<int> held = ids; ws_.acquire(layer, ids.data(), (int)ids.size()); ws_.send(); std::vector<std::pair<int, int>> jobs; for (int e : ids) for (int i : by[e]) jobs.push_back({e, i});
             std::atomic<bool> bad{false};
             pool_.dynamic((int)jobs.size(), 1, [&](int a, int end) { std::vector<float> f, u, d; Ready r; for (; a < end && !bad; a++) try {
                 const auto [e, i] = jobs[a]; const Expert& w = ws_.wait(layer, e); f.assign(std::max(w.gate.nr, nf), 0); u.assign(w.up.nr, 0); d.resize(w.down.nr); const QInput& q = in[i / T].at;
@@ -61,6 +61,7 @@ void Qwen4::settle_on_card() {
     const int top = c.ix_budget / 4; try { card_pass_.reset(new OnCard(*this, {kUndo, GpuRun::kReport, int((opt.context + 3) / 4), top * kUndo + 12})); } catch (const GpuError&) {}  // then only its matrices are there
 }
 bool Qwen4::holds(const State& s) const { return card_pass_ && card_pass_->owner() == &s; }
+bool Qwen4::card_free(const State& s) const { if (!card_pass_) return false; const auto* o = card_pass_->owner(); return !o || o == &s || o->fresh.empty(); }
 void Qwen4::leave(State& s) { if (holds(s)) { card_pass_->pass.close(static_cast<Qwen4State&>(s)); card_pass_->forget(); } }
 GpuPass::Read Qwen4::blocks(Qwen4State& s) {
     return [this, &s](int l, int slot, uint8_t* to) {
@@ -75,7 +76,7 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
     std::vector<float> embed(size_t(n) * c.dim); const std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, embed.data(), c.dim);
     const float* hashed = ngram_embed(s, tokens, 0, n);
     try { o.pass.run({s.len(), M, n, n_logits, embed.data(), hashed, s.slots.data() + M / 4}, blocks(s)); }
-    catch (const GpuError& e) { o.forget(); card_failed(e.what()); throw; }
+    catch (const GpuError& e) { o.forget(); lose_card(e.what()); throw; }
     catch (...) { o.forget(); throw; }
     if (n_logits) std::memcpy(logits, o.pass.logits(), size_t(n_logits) * head_.nr * 4);
     for (int l = 0; l < c.layers; l++) if (!c.linear[l]) for (int t = 0; t < n; t++) if (o.pass.chose(M + t + 1)) {  // as BlockModel::select() counts
@@ -103,7 +104,7 @@ bool Qwen4::guess_on_card(Qwen4State& s, int i, int token, Guess& g) {
             o.pass.guess({s.len() + i, M, embed.data(), &slot, rows}, blocks(s)); int k = 0; for (auto [a, e] : rows) k += e - a;
             std::memcpy(to, o.pass.logits(), size_t(k) * kRows * 4);
         });
-    } catch (const GpuError& e) { o.forget(); card_failed(e.what()); throw; } catch (...) { o.forget(); throw; }
+    } catch (const GpuError& e) { o.forget(); lose_card(e.what()); throw; } catch (...) { o.forget(); throw; }
     return true;
 }
 

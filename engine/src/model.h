@@ -70,6 +70,10 @@ public:
     virtual ~Model() = default;
     virtual std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) = 0;  // kv_path: a prefix for the files of its attention memory, which only v opens
     std::unique_ptr<State> new_state() { return new_state("", Vault()); }  // leaves nothing on disk
+    // A short second conversation beside the one that is open, for a question that is not to see it. It lies in RAM that experts leave to it
+    // for as long as it is there. Only one at a time, and at most kBrief / 4 tokens in one pass; of more than kBrief in all the oldest are lost.
+    static constexpr int kBrief = 4096;
+    struct Brief { Model& m; std::unique_ptr<State> s; explicit Brief(Model& m); ~Brief() { s.reset(); m.ws->take_back(); } State& operator*() { return *s; } };
     virtual std::vector<Memory> memory_files(uint64_t form = 0) const = 0;  // what new_state() adds to the prefix; form: that of an older conversation, the number its saved states begin with
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
@@ -94,11 +98,14 @@ public:
     std::string name;
     Tokenizer tok;
     std::unique_ptr<Gpu> card;  // null without one
+    const std::string& card_error() const { return card_error_; }  // the card is lost; nothing can be computed any more
+    void lose_card(const std::string& why) { card_error_ = why; }          // from now on every pass says so
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
     const Kernels& K;
     Options opt;
+    std::function<void(double)> on_layer;  // told before each layer how much of the pass is done, 0 to 1
     std::atomic<bool> halt{false};  // another thread needs the model: the pass under way ends before its next layer by throwing, and its state is of no use any more
 
 protected:
@@ -140,7 +147,6 @@ protected:
     // Products of n inputs each with matrices on the graphics card, one thread at a time. Never throws: see card_sound().
     struct CardJob { const QMat* m; const QInput* in; float* out; size_t stride; int first, end; };  // of the groups [first, end); out: for the first of them
     void on_card(const std::vector<CardJob>& jobs, int n) const;
-    void card_failed(const char* why) const { card_error_ = why; }  // from now on every pass says so
     void card_sound() const { if (!card_error_.empty()) throw std::runtime_error(card_error_); }
     void inputs(const QMat& m, const float* x, size_t xs, int n, bool here = false);  // to qin_, as m needs them
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
@@ -160,8 +166,9 @@ protected:
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);
+    int layers_in_all = 1;
     void meet(State& s) { card_sound(); if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
-    void enter(int layer) { card_sound(); if (halt) throw std::runtime_error("halted"); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
+    void enter(int layer) { card_sound(); if (halt) throw std::runtime_error("halted"); if (on_layer) on_layer(double(layer) / std::max(layers_in_all, 1)); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
     QMat head_;
     std::vector<QInput> qin_;

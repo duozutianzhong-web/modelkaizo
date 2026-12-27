@@ -63,7 +63,7 @@ int main() {
         for (auto& [n, v] : was.vecs) order[v.off] = n;
         order[was.embed.off] = "";
         for (auto& [off, n] : order) if (n.empty()) l.table(l.dir.embed, was.embed.type, was.embed.dim, was.embed.rows); else if (was.mats.count(n)) l.mat(n, was.mats.at(n)); else l.vec(n, was.vecs.at(n).n);
-        l.experts(0, 40, was.experts[0].part); l.settle(); check("the same places", l.size() == whole.size()); const std::string to = in("own.mkp"); const auto n = l.pieces.size();
+        l.experts(0, std::vector<PackExperts>(40, was.experts[0])); l.settle(); check("the same places", l.size() == whole.size()); const std::string to = in("own.mkp"); const auto n = l.pieces.size();
         auto some = [&](PackWriter& w, size_t from, size_t end) { for (size_t i = end; i-- > from;) w.write(&whole[l.pieces[i].off], l.pieces[i].bytes, l.pieces[i].off); };
         { PackWriter w(to, l, 7); check("nothing yet", w.note().empty()); some(w, n / 2, n); w.keep("half"); } refuses("half a model", "not finished", [&] { File f; f.open(to + ".part"); read_pack_dir(f); }); check("the note", PackWriter::kept(to) == "half" && !fs::exists(fs_path(to)));
         { PackWriter w(to, l, 7); check("goes on", w.note() == "half"); some(w, 0, n / 2); w.finish(); } check("the same model", bytes_of(to) == whole && !fs::exists(fs_path(to + ".part")));

@@ -103,6 +103,7 @@ private:
     struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> card_pass_;  // null: there is no card, or too little room on it
     void settle_on_card();
     bool holds(const State& s) const;
+    bool card_free(const State& s) const;  // for a pass of this conversation: no other one there has tokens that can still be rejected
     void leave(State& s);  // what the card has of this conversation comes back; all of its tokens are accepted
     std::function<void(int layer, int slot, uint8_t* to)> blocks(Qwen4State& s);
     void forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits);

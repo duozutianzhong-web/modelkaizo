@@ -86,7 +86,7 @@ def killed(pack, d, eyes):  # stopped at any moment of anything; after the next 
             if wrong: bad.append((n, wrong))
         check(not bad, f'{kills} stops at any moment leave nothing half done and lose nothing (seed {seed}, {done[0]} answers, {early[0]} files ahead of their question)', bad)
 
-KEPT = r'(.+/)?(chat\.json|tokens|\.rules|\.notes|\.notes-index/[^/]+|files/[0-9a-z-]+)'; YEAR = 24 * 365.25
+KEPT = r'(.+/)?(chat\.json|tokens|\.rules|\.notes|\.notes-index/[^/]+|\.notes-undo/([0-9a-f]{20}|own)|files/[0-9a-z-]+)'; YEAR = 24 * 365.25
 def years(pack, d, eyes, older):  # the folder of a server for several people, whose conversations are up to ten years old, after a clock that was right, five years ahead and one behind. `older`: the version that has made it, and has to be able to read it afterwards
     room = lambda names: {x: hashlib.sha256(open(os.path.join(d, x), 'rb').read()).hexdigest() for x in names if re.fullmatch(KEPT, x)}
     def turn(hours):  # the same as turning the clock: of everything only the age changes

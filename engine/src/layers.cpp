@@ -38,6 +38,7 @@ void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     } catch (const std::exception& e) { card_error_ = e.what(); }
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
+    layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
     if (opt.card != kNoCard && !opt.hollow && !card) {
         std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
@@ -51,6 +52,10 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     }
 }
 
+Model::Brief::Brief(Model& m) : m(m) {
+    struct Back { int64_t& at; int64_t was; ~Back() { at = was; } } back{m.opt.context, m.opt.context}; m.opt.context = std::min<int64_t>(m.opt.context, kBrief);
+    m.ws->set_aside(m.state_bytes()); try { s = m.new_state(); } catch (...) { m.ws->take_back(); throw; } s->met = true;
+}
 float* Model::scratch(int id, size_t floats) {
     if ((size_t)id >= scr_.size()) scr_.resize(id + 1);
     auto& b = scr_[id]; size_t n = align_up(floats * 4, 64); if (b.n >= n) return reinterpret_cast<float*>(b.p);
@@ -123,7 +128,7 @@ void Model::mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t
 bool Model::foresee(int il, int n) const {
     if (n <= 16) return ws->missing(il) > 1;
     // The first layer gives the buffers their size, so it goes without. If the experts have to take turns, those read early would be gone again.
-    const int E = ws->experts(); if (!il || ws->slots_for(il) < E) return false;
+    const int E = ws->experts(); if (!il || !ws->holds(il)) return false;
     int gone = 0; for (int i = 0; i < E; i++) gone += !ws->resident(il, i);
     return gone > E / 16;
 }
@@ -218,11 +223,11 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     for (int i = 0; i < E; i++) if (!by[i].empty()) ids.push_back(i);
     const std::vector<int> order = ids; std::vector<char> ready(E);
     // If the cache cannot hold them all at once they take turns, half a cache at a time, with the next half being loaded meanwhile.
-    const size_t all = order.size(), room = (size_t)ws->slots_for(il), turn = all <= room ? all : room / 2; size_t asked = 0, freed = 0;
-    auto ask = [&](size_t to) { for (to = std::min(to, all); asked < to;) { const size_t m = std::min(turn, all - asked); int* p = ids.data() + asked; ws->acquire(il, p, (int)m); for (size_t i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); asked += m; } };
-    auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + freed, int(to - freed)); freed = std::max(freed, to); };
+    const std::vector<size_t> cut = ws->turns(il, order); const size_t turns = cut.size() - 1; size_t turn = 0, asked = 0, freed = 0;  // all count turns
+    auto ask = [&](size_t to) { for (to = std::min(to, turns); asked < to; asked++) { const int m = int(cut[asked + 1] - cut[asked]), *p = ids.data() + cut[asked]; ws->acquire(il, ids.data() + cut[asked], m); for (int i = 0; i < m; i++) ready[p[i]] = ws->resident(il, p[i]); } };
+    auto give = [&](size_t to) { if (to > freed) ws->release(il, order.data() + cut[freed], int(cut[to] - cut[freed])); freed = std::max(freed, to); };
     // With few tokens one parallel region does everything: the first thread asks for the experts while the others start with the shared one.
-    const bool together = n <= 16 && all <= room; if (!together) { ask(1); ws->send(); }
+    const bool together = n <= 16 && turns == 1; if (!together) { ask(1); ws->send(); }
     auto add_shared = [&](int a, int b, int e) { for (int t = b; t < e; t++) {
         const float* p = x + size_t(a + t) * D; float g = 0, *o = y + size_t(a + t) * D; if (L.sgate) for (int i = 0; i < D; i++) g += p[i] * L.sgate[i];
         std::memset(o, 0, D * 4); K.add_scaled(o, sd + size_t(t) * D, L.sgate ? sigmoid(g) : 1.0f, D);
@@ -238,7 +243,8 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
     struct Job { int expert, from, count, out; };
     std::vector<double> waited(pool.size() * 8); std::atomic<bool> bad{false}; std::exception_ptr error; Products products(K, pool.size());
     for (size_t e0 = 0; e0 < order.size();) {
-        std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> row(size_t(n) * T, -1); const size_t end = std::min(all, (e0 / turn + 1) * turn);
+        while (cut[turn + 1] <= e0) turn++;
+        std::vector<Job> jobs; int outs = 0; size_t e1 = e0; std::vector<int> row(size_t(n) * T, -1); const size_t end = cut[turn + 1];
         for (; e1 < end && (e1 == e0 || outs + (int)by[order[e1]].size() <= 2048); e1++) {
             const int cnt = (int)by[order[e1]].size(), parts = (cnt + wide - 1) / wide, part = (int)align_up((cnt + parts - 1) / parts, 4);
             for (int i = 0; i < cnt; i++) row[by[order[e1]][i]] = outs + i;
@@ -247,7 +253,7 @@ void Model::moe(const MoeRule& R, const MoeLayer& L, int il, const float* x, int
         }
         float* out = scratch(S_EXP, size_t(outs) * D); std::atomic<int> next{0}, left{(int)jobs.size() + (together && L.shared)}, asleep{0}, added{0}; std::atomic<bool> open{false}, taken{!together || !L.shared};  // asleep: threads waiting for the SSD
         auto start = [&] {  // the others begin before the reads are sent, which takes a while
-            try { give(e0 / turn * turn); ask(e0 + turn + 1); std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; }); }  // compute while the rest loads
+            try { give(turn); ask(turn + 2); std::stable_partition(jobs.begin(), jobs.end(), [&](const Job& j) { return ready[j.expert]; }); }  // compute while the rest loads
             catch (...) { error = std::current_exception(); bad = true; }
             open.store(true, std::memory_order_release); ws->send();
         };

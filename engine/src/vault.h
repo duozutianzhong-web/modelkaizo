@@ -16,6 +16,7 @@
 
 #include "json.h"
 #include "notes.h"
+#include "platform.h"
 #include "sealed.h"
 
 namespace mk {
@@ -51,7 +52,8 @@ public:
 
     // Makes a change that was planned since this program started, and takes back one of the last 30 days. Both return Change::json() with `url`,
     // the address that opens the note in Obsidian. asked: the person's own message asked for it. If not, apply() refuses to delete, to rename and
-    // to take away or alter words in every note that is not own(). It may add lines, a property, a tag or a link, and tick a task.
+    // to take away or alter words in every note that is not own(). It may add lines, a property, a tag or a link, and tick a task,
+    // but nowhere what loads something from the web when Obsidian shows it.
     Json apply(const std::string& id, bool asked = false, const std::string& chat = "");
     Json undo(const std::string& id);
     std::vector<Change> done(int days);  // what was applied since then and not taken back, the newest first
@@ -72,6 +74,7 @@ private:
     void clear_up(); void tidy(uint64_t more); void write_own();
     std::string at(const std::string& id) const { return dir_ + "/" + id; }
     Notes& notes_; std::string dir_; Vault key_;
+    std::unique_ptr<Claim> claim_;  // on dir_: only one program clears up there
     std::mutex m_, one_; std::deque<std::shared_ptr<Plan>> plans_; std::map<std::string, std::string> own_;  // m_ guards these two: vault and path, and the hash of what we wrote there last. one_: one change after the other
 };
 
