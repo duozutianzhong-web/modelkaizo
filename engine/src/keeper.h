@@ -43,6 +43,7 @@ bool may_be_kept(const Proposal& k, const std::string& conversation, const std::
 
 // Writes facts, days and tasks into the notes unless they stand there already; an outdated one in a note that is the program's own is struck
 // through. from: the file of the conversation's note. Returns what was changed, as Change::json(). One that fails is left out.
+// What could not be written stands in the result as {"state": "failed"}, and in `done` below.
 Json keep(const Talk& t, Notes& notes, Vault_edit& vault, const std::string& chat, const std::string& from, const std::string& today);
 // Writes the note of a conversation, or brings it up to date. note: {id, file} of it as this left it the last time, or empty. In one that the person has written in
 // nothing is taken away, and one that is gone stays gone. Adds to `done` what was changed.

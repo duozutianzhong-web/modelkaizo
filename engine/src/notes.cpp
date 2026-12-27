@@ -147,7 +147,7 @@ Json Notes::save(const std::string& title, const std::string& text) const {
 namespace {
 constexpr uintmax_t kLargest = 2000000;         // bytes of a note
 constexpr size_t kPart = 2000000, kMost = 1000000, kText = 24000;  // numbers in a file of the index; notes; bytes of a note that are looked at closely
-constexpr uint32_t kForm = 0x4B4E0003;          // of the table
+constexpr uint32_t kForm = 0x4B4E0004;          // of the table
 using Days = std::chrono::sys_days;
 int number_of(Days d) { return (int)d.time_since_epoch().count(); }
 int number_of(int y, int m, int d) { const std::chrono::year_month_day x{std::chrono::year(y), std::chrono::month((unsigned)m), std::chrono::day((unsigned)d)}; return x.ok() ? number_of(Days(x)) : 0; }
@@ -258,7 +258,7 @@ std::vector<std::string> links_in(const std::string& s) {
 // A note as it is now. The index knows only what lies in the vault, but a link may have come into its place.
 static std::string text_at(const fs::path& base, const std::string& path) {
     const fs::path p = long_path(utf8(base / fs_path(path))); std::error_code ec; Notes::inside(base, p.parent_path()); if (in_cloud(p) || fs::symlink_status(p, ec).type() != fs::file_type::regular || fs::file_size(p, ec) > kLargest || ec) throw std::runtime_error("no such note");
-    return all_of(p);
+    return readable(all_of(p));
 }
 // The same as words: of a base only the names of its views, as finding its notes takes a while.
 static std::string words_at(const fs::path& base, const std::string& path) { const Vault_kind k = vault_kind(path); const std::string s = text_at(base, path); return k == Vault_kind::CANVAS ? canvas_text(s) : k == Vault_kind::BASE ? base_names(s) : s; }
@@ -369,7 +369,7 @@ void Notes::work() {
 void Notes::pause() { double until; { std::lock_guard<std::mutex> l(m_); until = hurry_; } if (busy_ && now_s() > until && busy_()) std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
 
 // The next six hold m_, or it is held for them.
-void Notes::drop() { whole_ = false; notes_.clear(); notes_.shrink_to_fit(); parts_.clear(); fresh_.clear(); next_ = 1; std::error_code ec; fs::remove_all(fs_path(dir_), ec); }
+void Notes::drop() { whole_ = false; out_.clear(); notes_.clear(); notes_.shrink_to_fit(); parts_.clear(); fresh_.clear(); next_ = 1; std::error_code ec; fs::remove_all(fs_path(dir_), ec); }
 void Notes::flush() {
     if (fresh_.empty()) return;
     fs::create_directories(fs_path(dir_)); const uint32_t n = next_++; write_sealed(part_file(n), key_, {(const char*)fresh_.data(), fresh_.size() * 4}, {}, false);
@@ -413,7 +413,7 @@ void Notes::tidy() {
 
 void Notes::update() {
     std::unique_lock<std::mutex> l(m_); if (!loaded_) load(); const uint64_t choice = choice_; const fs::path root = long_path(path_); l.unlock();
-    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; std::vector<std::string> files; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
+    struct Seen { std::string path; int64_t changed; uint32_t size; }; std::vector<Seen> seen; std::vector<std::string> files, out; bool whole = true; std::error_code none; const fs::path base = long_path(utf8(fs::canonical(root, none))); if (none) throw std::runtime_error("the vault cannot be read: " + none.message());
     for (std::vector<std::string> folders{""}; !folders.empty();) {
         const std::string at = folders.back(); folders.pop_back(); std::error_code ec; const fs::path dir = long_path(utf8(root / fs_path(at))); fs::directory_iterator i(dir, ec), end; if (ec) { if (at.empty()) throw std::runtime_error("the vault cannot be read: " + ec.message()); whole = false; continue; }
         for (; i != end; i.increment(ec)) try {
@@ -421,13 +421,15 @@ void Notes::update() {
             std::error_code e; const auto kind = i->symlink_status(e).type();  // a link leads somewhere else
             if (kind == fs::file_type::directory) { inside(base, i->path()); folders.push_back(path + "/"); }
             else if (bool picture; kind == fs::file_type::regular && of_kind(name, picture)) { if (files.size() < kMost) files.push_back(path); }
-            else if (const uintmax_t n = kind == fs::file_type::regular && vault_kind(name) != Vault_kind::NONE ? i->file_size(e) : kLargest + 1; !e && n <= kLargest && seen.size() < kMost && !in_cloud(i->path())) { const auto t = i->last_write_time(e); if (!e) seen.push_back({path, (int64_t)t.time_since_epoch().count(), (uint32_t)n}); }
+            else if (const uintmax_t n = kind == fs::file_type::regular && vault_kind(name) != Vault_kind::NONE ? i->file_size(e) : 0; e || !n) {}
+            else if (n > kLargest || in_cloud(i->path())) { if (out.size() < kMost) out.push_back(path); }
+            else if (seen.size() < kMost) { const auto t = i->last_write_time(e); if (!e) seen.push_back({path, (int64_t)t.time_since_epoch().count(), (uint32_t)n}); }
         } catch (const std::exception&) {}  // a name that cannot be written, or not in the vault
         if (ec) whole = false;
     }
     std::sort(seen.begin(), seen.end(), [](auto& a, auto& b) { return a.path < b.path; });
     l.lock(); if (choice != choice_ || end_) return;
-    files_ = std::move(files); listed_ = true; turn_.notify_all(); all_ = (int)seen.size(); std::vector<uint32_t> by(notes_.size()); for (uint32_t i = 0; i < by.size(); i++) by[i] = i; std::sort(by.begin(), by.end(), [&](uint32_t a, uint32_t b) { return notes_[a].path < notes_[b].path; });
+    files_ = std::move(files); out_ = std::move(out); listed_ = true; turn_.notify_all(); all_ = (int)seen.size(); std::vector<uint32_t> by(notes_.size()); for (uint32_t i = 0; i < by.size(); i++) by[i] = i; std::sort(by.begin(), by.end(), [&](uint32_t a, uint32_t b) { return notes_[a].path < notes_[b].path; });
     std::vector<uint32_t> gone, fresh; size_t k = 0;  // gone: ids
     for (uint32_t i = 0; i < seen.size(); i++) {
         while (k < by.size() && notes_[by[k]].path < seen[i].path) { if (whole) gone.push_back(notes_[by[k]].id); k++; }
@@ -569,7 +571,7 @@ static std::vector<std::unique_ptr<Note_query>> asked_exactly(const std::vector<
 Notes::Found Notes::search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel, Pace pace) {
     constexpr size_t kBest = 8; std::unique_lock<std::mutex> l(m_); if (path_.empty()) throw std::runtime_error("no vault is chosen"); if (wanted_ == done_ && now_s() > hurry_ + 20) start();
     const uint64_t w = wanted_; const double until = pace && !whole_ ? since_ + kSoon : now_s() + (pace == ASIDE ? 0.3 : 2.5); if (!pace || whole_) hurry_ = now_s() + 3; while (now_s() < until && done_ < w && !end_ && !(cancel && cancel())) turn_.wait_for(l, std::chrono::milliseconds(100));
-    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); std::vector<Scored> best; static const std::regex spoken("会話|話した|話して|話題|相談|前に聞|さっき|この前|この間|以前|前回|覚えて|\\b(talked?|spoke|conversations?|discuss(ed)?|earlier|last time)\\b", std::regex::icase);
+    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); r.out = out_; std::vector<Scored> best; static const std::regex spoken("会話|話した|話して|話題|相談|前に聞|さっき|この前|この間|以前|前回|覚えて|\\b(talked?|spoke|conversations?|discuss(ed)?|earlier|last time)\\b", std::regex::icase);
     // The notes of conversations hold what was asked: they are looked at when that is meant, or nothing else tells of the user's own life.
     try { best = rank(question, queries, nullptr, 0.2, std::regex_search(question.substr(0, 2000), spoken)); if (best.empty() && (is_own(question) || about_notes(question))) best = rank(question, queries); if (best.empty() && !queries.empty() && pace != ASIDE) best = rank("", queries, nullptr, 0.2, false); }  // the model may want something else by now than the question says
     catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); drop(); start(); return r; }
@@ -610,7 +612,7 @@ Notes::Found Notes::open(const std::string& typed, const std::string& goal) {
     for (auto& x : notes_) if (x.path == note) n = &x;
     for (const bool other : {false, true}) for (auto& x : notes_) if (!n && (vault_kind(x.path) != Vault_kind::NOTE) == other && (folded(stem(x.path)) == want || folded(x.path.substr(0, x.path.rfind('.'))) == want || (other && (folded(x.path) == want || folded(x.path.substr(x.path.rfind('/') + 1)) == want)))) n = &x;  // a note before a canvas of its name
     if (!n && signs(want) > 2) for (auto& x : notes_) if (folded(stem(x.path)).find(want) != want.npos && (!n || x.changed > n->changed)) n = &x;
-    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); if (!n) return r;
+    Found r; r.read = (int)notes_.size(); r.all = std::max(all_, r.read); if (!n) { for (auto& x : out_) if (folded(x).find(want) != x.npos) r.out.push_back(x); return r; }
     const Note x = *n; l.unlock(); try { r.notes.push_back(read(x, view == typed.npos ? goal : typed.substr(view + 6) + "\n" + goal)); } catch (const std::exception&) {}
     return r;
 }

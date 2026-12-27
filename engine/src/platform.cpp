@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "unicode.h"
 
 #include <chrono>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
+#include <iconv.h>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/file.h>
@@ -61,6 +63,24 @@ std::string for_guests(const std::exception& e) {
     const int e = errno; if (e == ENOSPC || e == EDQUOT) throw std::runtime_error(kDiskFull);
     throw FileError(std::string(what) + ": " + path + ": " + std::strerror(e));
 #endif
+}
+
+static std::string from_shift_jis(const std::string& s) {
+#ifdef _WIN32
+    const int n = MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0); if (n <= 0) return ""; std::wstring w(n, 0); MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), w.data(), n);
+    std::string r(WideCharToMultiByte(CP_UTF8, 0, w.data(), n, nullptr, 0, nullptr, nullptr), 0); WideCharToMultiByte(CP_UTF8, 0, w.data(), n, r.data(), (int)r.size(), nullptr, nullptr); return r;
+#else
+    const iconv_t c = iconv_open("UTF-8", "CP932"); if (c == (iconv_t)-1) return ""; std::string r(s.size() * 3, 0); char* from = const_cast<char*>(s.data()), * to = r.data(); size_t in = s.size(), room = r.size();
+    const bool good = iconv(c, &from, &in, &to, &room) != (size_t)-1; iconv_close(c); r.resize(good ? r.size() - room : 0); return r;
+#endif
+}
+std::string readable(std::string s) {
+    if (valid_utf8(s)) return s;
+    // Bytes that break UTF-8 now and then are damage. And what makes sense as Shift-JIS has kana or kanji of two bytes, and none of the signs that everybody makes for himself.
+    Utf8Stream u; const std::string mended = u.push(s) + u.flush(); size_t broken = 0, signs = 0; for (size_t i = 0; i < mended.size(); i += utf8_length(mended[i])) if (utf8_length(mended[i]) > 1) (mended.compare(i, 3, "\xEF\xBF\xBD") ? signs : broken)++;
+    if (broken * 4 < signs) return s;
+    std::string r = from_shift_jis(s); bool japanese = false; for (size_t i = 0; i < r.size(); i += utf8_length(r[i])) { const char32_t c = utf8_char(&r[i]); if (c >= 0xE000 && c <= 0xF8FF) return s; japanese = japanese || (c >= 0x3041 && c <= 0x9FFF); }
+    return japanese ? r : s;
 }
 
 #ifdef _WIN32

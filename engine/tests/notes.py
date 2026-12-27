@@ -303,6 +303,7 @@ def keeping(program, pack, d):  # what the program writes by itself: here the mo
         e = s.say(text='こんにちは', notes=True); noted(e.id); r = json.loads(s.ask('POST', '/api/notes/save', {'title': '洞窟', 'text': '私の秘密の洞窟は北の山にある。', 'chat': e.id})[1]); ask = '私の秘密の洞窟はどこだっけ？'; found = lambda x: [y['title'] for z in x.all('sources') for y in z['sources']]
         check(chat(e.id)['saved'] == [r['file']] and until(lambda: '洞窟' in found(s.say(text=ask, notes=True)), 20) and '洞窟' not in found(s.say(e.id, ask, notes=True)), 'a conversation does not find the note that was made of it, another one does'); os.remove(os.path.join(vault, r['file']))
         check(has('犬.md') == '# 犬\n', 'nothing else has changed')
+        os.rename(os.path.join(vault, 'modelkaizo'), os.path.join(d, 'aside')); put(vault, 'modelkaizo', text='x'); e = s.say(text=q, notes=True); check(until(lambda: chat(e.id).get('notes_failed') == 'write', 20), 'that a note could not be written is told', chat(e.id)); os.remove(os.path.join(vault, 'modelkaizo')); s.say(e.id, 'もう一度', notes=True); check(until(lambda: noted(e.id) and not chat(e.id).get('notes_failed'), 20), 'until it can be', chat(e.id))
 
 # Pictures and PDFs in the vault: the page turns them into pixels and text for the answer that waits. Here that page is played, and once it is the real one.
 def paper(*pages):  # a small PDF with one line on each page

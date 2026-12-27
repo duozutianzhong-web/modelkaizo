@@ -43,7 +43,7 @@ public:
     Json read(const Secret& who, const std::string& id) const { return read(room(who, id)); }
     // The conversations that contain all of the words: [{id}], and if one is in a message {at: its number, before, hit, after}.
     Json search(const Secret& who, const std::string& words, bool outside = false) const;
-    void remove(const Secret& who, const std::string& id);
+    std::vector<std::string> remove(const Secret& who, const std::string& id);  // the notes made in it that could not be taken back
     void rename(const Secret& who, const std::string& id, const std::string& title);
     // What he wants the model to keep to in every conversation.
     std::string rules(const Secret& who) const;
@@ -149,7 +149,7 @@ private:
     void move_file(const Room& from, const Room& to, const std::string& id) const;  // with what the model has seen of it
     void move_seen(const Room& from, const Room& to, const std::string& id) const;
     std::string read_text(const Room& r) const;  // chat.json as it is
-    void take_back(const Owner& who, const std::string& id, const Json* chat, size_t to);  // what was written into the notes in this conversation, except for its own note and its messages before `to`. No chat: it is deleted, and what the person had asked for stays
+    std::vector<std::string> take_back(const Owner& who, const std::string& id, const Json* chat, size_t to);  // what was written into the notes in this conversation, except for its own note and its messages before `to`. No chat: it is deleted, and what the person had asked for stays
     void write_notes(const Room& r, const struct Talk* said);  // the note of a conversation as it is now, and what the model has just said of it
     void discard(const std::string& path) const;
     void adopt(const Owner& who, const std::string& id);

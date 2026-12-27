@@ -248,6 +248,7 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
                 s += "- " + (tasks ? cut(x.str("text"), 300) + " | " + x.str("file") : x.str("file") + " | " + x.str("day")) + "\n"; n++; }
             const size_t all = (size_t)r.num("all"); if (n && all > n) s += "(" + std::to_string(n) + " of " + std::to_string(all) + ". Ask for a folder, a tag or a shorter period to see the others.)\n";
             if (online && !online->a.empty()) s += "(" + std::to_string(online->a.size()) + " notes lie only online and were not looked at.)\n";
+            if (const Json* x = r.find("skipped")) { s += "(" + std::to_string(x->a.size()) + " notes were not looked at, as they are larger than 2 MB or another program holds them:"; for (size_t i = 0; i < std::min<size_t>(x->a.size(), 5); i++) s += (i ? ", " : " ") + x->a[i].s; s += ". Tell the user.)\n"; }
             if (r.num("unread") > 0) s += "(" + std::to_string((int)r.num("unread")) + " notes could not be read, so their links are not known.)\n";
             return n ? Result{s, true} : Result{(tasks ? "There is no such open task.\n" : "There is no such note.\n") + s};
         }
@@ -333,6 +334,7 @@ void VaultTools::show(Json& chat) {
     for (Json& m : msgs->a) if (Json* l = const_cast<Json*>(m.find("changes"))) for (Json& c : l->a) { there.insert(c.str("id")); if (state(c) == "made" && !made.count(c.str("id"))) c.set("state", "undone"); }
     for (auto i = all.rbegin(); i != all.rend(); ++i) if (i->chat == id && !there.count(i->id)) kept.a.push_back(card(*i, i->what));
     if (!kept.a.empty()) chat.set("kept", kept);
+    if (!msgs->a.empty()) if (const std::string lost = msgs->a.back().str("notes_failed"); !lost.empty()) chat.set("notes_failed", lost);
 }
 Json VaultTools::all(int days) { std::lock_guard<std::mutex> l(m_); Json r = Json::array(); for (auto& c : edit_.done(days)) r.a.push_back(card(c, c.what)); return r; }
 Json VaultTools::undo(const std::vector<std::string>& ids) {

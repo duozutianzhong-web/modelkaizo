@@ -38,7 +38,7 @@ public:
     // What the notes say. An index knows which words stand in which of them; the best ones are read again when they are needed. It is brought
     // up to date by a thread of its own, one changed file after the other, and lies on the disk as numbers, encrypted like the choice.
     using Cancel = std::function<bool()>;
-    struct Found { std::vector<WebSource> notes; int read = 0, all = 0; };  // the best first; read, all: how many are in the index and in the vault
+    struct Found { std::vector<WebSource> notes; int read = 0, all = 0; std::vector<std::string> out; };  // the best first; read, all: how many are in the index and in the vault; out: those that never will be, larger than 2 MB or only online
     bool on() const { std::lock_guard<std::mutex> l(m_); return !path_.empty(); }
     // Notes made of the conversation that is answered now: what stands in them has been said there. search(), hint() and fit() pass over them, open() does not.
     void leave_out(std::vector<std::string> files) { std::lock_guard<std::mutex> l(m_); left_out_ = std::move(files); }
@@ -111,7 +111,7 @@ private:
     std::map<std::string, std::pair<int64_t, bool>> begins_;  // of notes that may be the program's own: when each was looked at, and what it was
     mutable std::mutex m_; std::vector<std::string> left_out_; std::string path_, folder_ = "modelkaizo";  // m_ guards all that follows
     std::condition_variable turn_; std::thread thread_; bool end_ = false, loaded_ = false, whole_ = false;  // whole_: all of the vault has been read since it was chosen
-    uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0, since_ = 0; int all_ = 0;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; when the first reading began; files in the vault
+    uint64_t wanted_ = 0, done_ = 0, choice_ = 0; double hurry_ = 0, since_ = 0; int all_ = 0; std::vector<std::string> out_;  // how often it was to look for changes and has; which choice this is; until when it need not wait for the model; when the first reading began; files in the vault
     std::vector<std::string> files_; bool listed_ = false;  // pictures and PDFs; whether they have been looked for
     std::vector<Note> notes_; uint32_t next_ = 1; std::vector<uint32_t> parts_, fresh_;  // by id. A record: id, how many words, and for each 26 bits of its hash and 6 of its weight
 };

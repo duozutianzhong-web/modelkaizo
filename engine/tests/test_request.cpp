@@ -111,6 +111,8 @@ int main() {
     for (const char* q : {"炭治郎 一人称 口調", "善逸 話し方", "Tanjiro speech style"}) check(std::to_string(speaks(q)), "1", std::string("how somebody speaks: ") + q);
     for (const char* q : {"炭治郎 性格 設定", "Tanjiro age"}) check(std::to_string(speaks(q)), "0", std::string("something else: ") + q);
     for (const char* q : {"続きを書いて", "続き。敵が来る。", "物語を書け", "設定を調べて、物語を書いて", "Write a story", "Go on."}) check(std::to_string(asks_for_text(q)), "1", std::string("asks for the text: ") + q);
+    for (const char* q : {"いま何時？", "今何時ですか", "３０分後に薬を飲むって教えて", "三時間後の時刻は？", "あとで18時に電話する", "10分たったら知らせて", "What time is it?", "in 20 minutes", "an hour ago I ate; 2 hours from now?"}) check(std::to_string(asks_clock(q)), "1", std::string("needs the time: ") + q);
+    for (const char* q : {"30分間煮る", "会議は何時から？", "明日の10時に会議", "東京から大阪まで何時間？", "あとで読む", "2時間の映画", "How long does it take?"}) check(std::to_string(asks_clock(q)), "0", std::string("does not need the time: ") + q);
     for (const char* q : {"その小説の作者は？", "去年書いた小説は？", "明日の予定は？", "調べて、設定をまとめてから物語を書いて", "Who is the author?"}) check(std::to_string(asks_for_text(q)), "0", std::string("asks for something else: ") + q);
     for (const char* q : {"続きを書いて", "炭治郎が出てくる物語を書いて", "Write a story"}) check(std::to_string(gathers(q)), "0", std::string("only the story: ") + q);
 
