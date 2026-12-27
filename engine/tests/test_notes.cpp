@@ -130,6 +130,8 @@ void reading(const fs::path& d) {
             for (const char* x : {"井上", "直子", "千夏", "倉橋", "Moreau"}) check(Notes::names(own, x) == Notes::PERSON, std::string("somebody of his own: ") + x); check(Notes::names(own, "蒼鷹") == Notes::PROJECT, "his project");
             const std::string world = "京都へ2泊。ピアノの練習。材料: 豚肉、玉ねぎ\n動物病院に電話。桃太郎を読む。母は医者に行く。RTX 5090 を買う。税理士に聞く\n妹の千夏は松江に住む。取引先の名前: トヨタ。母のピアノは古い。開成高校の文化祭。娘の宿題\n宿: 帝国ホテル\n息子は炭治郎くんが大好き。美容師さんに聞く。羽生結弦さんのファン。花屋さんへ。取引先は東雲工業。\n";
             for (const char* x : {"京都", "ピアノ", "豚肉", "動物病院", "桃太郎", "医者", "5090", "RTX", "税理士", "松江", "トヨタ", "開成高校", "宿題", "帝国ホテル", "炭治郎", "羽生結弦", "美容師", "花屋", "東雲工業"}) check(Notes::names(world, x) == Notes::WORLD, std::string("of the world: ") + x); }
+        for (const char* q : {"ネットでも調べて", "ウェブで検索して", "ネットで詳しく調べてください", "Search the web"}) check(Notes::only_web(q), std::string("the web for the question before: ") + q);
+        for (const char* q : {"京都の宿をネットで調べて", "調べて", "ネットの速度を調べて"}) check(!Notes::only_web(q), std::string("names something itself: ") + q);
         for (const char* q : {"今そこの天気は？", "その近くでおいしい店は？", "5月のそのあたりの見どころを調べて", "What is the weather there today?"}) check(Notes::points_there(q), std::string("a place named before: ") + q);
         for (const char* q : {"その人に贈る退職祝いの相場は？", "そこそこ安い宿は？", "京都の近くの温泉は？", "Is there a train?"}) check(!Notes::points_there(q), std::string("no such place: ") + q);
         for (const char* q : {"主治医の出身大学はどこ？", "妹の電話番号は？", "大家さんの名前は？", "車のナンバーを教えて", "販売店の担当者の電話番号は？", "旅行の予約番号は？", "What is my dentist's name?"}) check(Notes::asks_who(q), std::string("no web knows it: ") + q);
