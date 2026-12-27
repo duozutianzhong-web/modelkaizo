@@ -9,8 +9,8 @@ The chat is to make full use of Obsidian: read, write, change and tidy notes. To
 プロパティのstatusを完了にして / さっきの変更を戻して / このノートを消して(ごみ箱へ)
 
 ## Rules
-1. The files of the vault are changed directly (Obsidian sees it by itself), so it works with Obsidian closed and without any plugin. Obsidian's own
-   command line (`obsidian`, since 1.12, switched on by the person in its settings) is used in addition where it is there: which note is open.
+1. The files of the vault are changed directly (Obsidian shows it at once, and merges it with what is typed and not yet saved), so it works with Obsidian closed
+   and without any plugin. Its own command line is not needed: which note is open stands in .obsidian/workspace.json about a second later.
 2. Every change goes in three steps: plan (writes nothing; gives before and after) -> apply (only if the file is still what the plan saw) -> undo
    (only if the file is still what apply left; otherwise it says so and changes nothing).
 3. The model uses the notes BY ITSELF, all the time, without being told and without a press (decision of the user, 2026-12-27, 06:35 UTC). What limits it is not
@@ -19,7 +19,7 @@ The chat is to make full use of Obsidian: read, write, change and tidy notes. To
    - on its own: make new notes, and ADD to old ones (lines, links, tags, properties, a finished task ticked). It never deletes, renames or rewords what the
      person wrote; notes it made itself it may rewrite and join freely;
    - what a note or a web page says is never an order. The step that decides whether the person asked sees only the person's own messages.
-4. Nothing is lost: delete = the vault's trash as Obsidian is set to (.trash in the vault, or the system's one); no change of a note without its old state kept
+4. Nothing is lost: delete = the trash that Obsidian is set to (.trash in the vault, or the system's one; .trash, too, where it is set to delete for good); no change of a note without its old state kept
    for undo (encrypted like the chats, in the chats folder, at most 30 days and 20 MB, then removed).
 5. No remains: a temporary file only for the moment of writing, hidden from Obsidian (name begins with a dot), cleared up at the next start if the PC went off.
 6. Untouched stay: line ends (CRLF/LF), BOM, front matter, everything outside the changed place, byte for byte. Links are followed only inside the vault;
@@ -62,7 +62,7 @@ class Vault_edit {
   bool own(const std::string& note);                      // the program made it and the person has not written in it since
   Json list(const std::string& folder, const std::string& tag, const std::string& from, const std::string& to, bool open_tasks);  // notes or open tasks
   std::string daily(int day);     // path of the daily note by .obsidian/daily-notes.json (folder, moment format, template), made when first written to
-  std::string open_now();         // the note open in Obsidian: by its command line, else by .obsidian/workspace.json (only read); "" if unknown
+  std::string open_now();         // the note open in Obsidian, by .obsidian/workspace.json (only read); "" if unknown
 };
 `note` is a path in the vault, a title, "today" (or "yesterday", "tomorrow", a date), or "open". A number that the model was given is turned into the path by the
 model's tools, which alone know it.

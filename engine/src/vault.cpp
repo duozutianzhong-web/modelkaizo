@@ -288,8 +288,8 @@ Daily daily_of(const Tree& t, int day) {
     auto path = [&](int d, const Language& l) { std::string p = trimmed(in_format(format, d, l), " /"); return joined(in, of_note(p) ? p : p + ".md"); };
     // Nobody tells which language Obsidian speaks; the notes that are there do.
     const Language* use = &own_language(); if (path(day, kLanguages[0]) != path(day, kLanguages[1]) || path(day, kLanguages[0]) != path(day, kLanguages[5])) {
-        std::set<std::string> there; for (auto& f : t.files) if (f.note) there.insert(alike(f.path)); int best = 0; std::vector<const Language*> l{use}; for (auto& x : kLanguages) l.push_back(&x);
-        for (auto* x : l) { int n = 0; for (int d = day - 400; d <= day + 7; d++) n += (int)there.count(alike(path(d, *x))); if (n > best) { best = n; use = x; } }
+        std::set<std::string> there; for (auto& f : t.files) if (f.note) there.insert(alike(f.path)); int best = 0; std::vector<const Language*> l{use, &kLanguages[1], &kLanguages[0]}; for (auto& x : kLanguages) l.push_back(&x);
+        for (auto* x : l) { int n = there.count(alike(path(day, *x))) ? 1000 : 0; for (int d = day - 400; d <= day + 7; d++) n += (int)there.count(alike(path(d, *x))); if (n > best) { best = n; use = x; } }
     }
     std::string p = path(day, *use); try { p = Notes::folder_name(p); } catch (const std::exception&) { say("The daily notes of this vault have a name that cannot be used. Give the title or the path of the note."); }
     const Seen* f = t.find(p); return {f ? f->path : p, use};
@@ -306,9 +306,7 @@ std::string from_template(const Tree& t, const Daily& d, int day) {
 }
 
 // --- Which note is meant
-std::string asked_obsidian(const std::string&) { return ""; }  // its command line, where the person has switched it on, will tell the note that is open
 std::string open_in(const Tree& t) {
-    if (const std::string s = asked_obsidian(t.vault); !s.empty()) return s;
     const Json j = setting(t, "workspace.json"); const std::string active = j.str("active"); std::string found; Strings shown;
     auto file = [&](const Json& leaf) -> std::string { const Json* a = leaf.find("state"); const Json* b = a ? a->find("state") : nullptr; const std::string f = b ? b->str("file") : ""; const Seen* s = of_note(f) ? t.find(f) : nullptr; return s ? s->path : ""; };
     const std::function<void(const Json&, bool)> look = [&](const Json& x, bool on_top) {
@@ -323,7 +321,7 @@ Which which(const Tree& t, const std::string& asked, bool may_miss = false) {
     std::string s = trimmed(clean(asked), " \t\r\n\"'"); if (s.starts_with("「") && s.ends_with("」")) s = s.substr(3, s.size() - 6); if (s.starts_with("[[") && s.ends_with("]]")) { s = s.substr(2, s.size() - 4); s = s.substr(0, s.find_first_of("|#")); }
     std::replace(s.begin(), s.end(), '\\', '/'); s = trimmed(s, " /"); if (s.starts_with("./")) s.erase(0, 2); const std::string l = lower(s);
     if (s.empty()) say("Say which note: its title or its path in the vault.");
-    if (l == "open") { const std::string p = open_in(t); if (p.empty()) say("Nobody knows which note is open in Obsidian. Search for the note, or ask the user for its title."); return {p, t.find(p)}; }
+    if (l == "open") { const std::string p = open_in(t); if (p.empty()) say("Obsidian is closed or shows no note, so nobody knows which one is open. Search for the note, or ask the user for its title."); return {p, t.find(p)}; }
     const int today = Notes::today(); int day = l == "today" || s == "今日" ? today : l == "yesterday" || s == "昨日" ? today - 1 : l == "tomorrow" || s == "明日" ? today + 1 : 0;
     if (!day) {
         if (const Seen* f = t.find(s)) return {f->path, f};
@@ -424,8 +422,9 @@ void remove_or_throw(const fs::path& p) { std::error_code ec; for (int i = 0; i 
 fs::path in(const fs::path& root, const std::string& path) { return long_path(utf8(root / fs_path(path))); }
 void make_folders(const fs::path& root, const std::string& path) { for (size_t p = 0; (p = path.find('/', p)) != path.npos; p++) { std::error_code ec; const fs::path d = in(root, path.substr(0, p)); fs::create_directory(d, ec); try { Notes::inside(root, d); } catch (const std::exception&) { say("The folder " + path.substr(0, p) + " cannot be reached or leads out of the vault. Nothing was changed. Use another folder."); } } }  // one after the other: nothing is made behind a link that leads elsewhere
 
+// Who has set Obsidian to delete for good gets the trash of the vault, too: nothing is lost here.
 void to_trash(const fs::path& root, const std::string& path, const std::string& option) {
-    if (option != "local" && to_system_trash(in(root, path))) return;
+    if (option != "local" && option != "none" && to_system_trash(in(root, path))) return;
     make_folders(root, ".trash/");
     for (int i = 1; i < 10000; i++) try { to_free(in(root, path), in(root, ".trash/" + stem(path) + (i > 1 ? " " + std::to_string(i) : "") + ".md")); return; } catch (const Taken&) {}
     throw FileError("the trash is full of notes with this name");
@@ -574,8 +573,10 @@ std::vector<Change> Vault_edit::done(int days) {
     std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.time != b.time ? a.time > b.time : a.id > b.id; }); return r;
 }
 bool Vault_edit::own(const std::string& note) {
-    const Tree t(notes_); const Which w = which(t, note, true); if (!w.seen || w.seen->online) return false; std::string h; { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(t.vault + "\n" + w.path); if (o == own_.end()) return false; h = o->second; }
-    try { return hash_of(all_of(t.at(w.path))) == h; } catch (const std::exception&) { return false; }
+    try {
+        const Tree t(notes_); const Which w = which(t, note, true); if (!w.seen || w.seen->online) return false; std::string h; { std::lock_guard<std::mutex> l(m_); const auto o = own_.find(t.vault + "\n" + w.path); if (o == own_.end()) return false; h = o->second; }
+        return hash_of(all_of(t.at(w.path))) == h;
+    } catch (const std::exception&) { return false; }  // no such note, or nobody can read it now
 }
 
 // --- The changes
