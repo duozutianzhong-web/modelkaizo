@@ -24,3 +24,39 @@
 - A stream that sits out while its experts are missing: useless. At 5 GB every stream misses at least one expert in every pass; even at 8 GB 91% or more do.
 - Choosing the streams with the fewest missing experts, if one knew them: 0-17% fewer MB, at most 8% more tok/s at 5 GB.
 - Two halves of the streams, one computing while the other reads: at best, S = 8, 5 GB, 3.4 GB/s: chapters 31 to 44, Python 17 to 21, unrelated 12 to 15, profiles 44 to 47. The fixed weights are then read twice for the same words, so it loses wherever a pass waits less than about 53 ms, that is at 8 GB for all but unrelated replies and Python.
+
+## With the room the streams themselves take (5 GB)
+
+Both tables above leave it out; these figures replace them for 5 GB.
+
+**One more stream takes 177 MB today** [M: resident memory after each of four more new_state(), room for 4,096 words], and about 6 more for 400 words of its own and its logits [C]:
+
+| MB per stream | today | needed when no words are taken back |
+|---|---|---|
+| state matrices of the 30 linear layers, 32 x 128 x 128 floats each | 126 (two copies) | 63 (one) |
+| their updates of the latest 16-word groups | 24 (two groups) | 12 (one) |
+| inputs of the short convolutions | 19 (19 words) | 4 (4 words) |
+| n-gram convolution, look-ahead, raw index keys, lists | 9 | under 1 |
+| attention memory and index, 11 KB a word | 5 | 5 |
+| logits | 1 | 1 |
+| together | 183 | 85 |
+
+- The second copy, the second group and 15 of the 19 rows only serve to take words back after wrong guesses. A stream without guesses never does. The words stay the same.
+- All streams can share the attention blocks of the prompt they begin with (11 KB a word). Not the matrices: they differ after the first 16-word group.
+- Matrices on the SSD: no. 63 MB per stream and pass would be read; for 8 streams the room saves about 140 MB a pass and costs 500.
+- Every stream reads its own 63 MB of matrices from RAM: 1.5-2.2 ms per word [M, 4 threads], added below (12.4 instead of 10.6 ms per further stream).
+
+tok/s of all streams together, S = 1 / 2 / 4 / 8 [C from R]:
+
+| | SSD | room not counted | 183 MB each | 85 MB each |
+|---|---|---|---|---|
+| chapters | 3.4 GB/s | 15 / 22 / 28 / 31 | 15 / 21 / 22 / 17 | 15 / 22 / 26 / 25 |
+| | 7 GB/s | 17 / 27 / 38 / 46 | 17 / 26 / 32 / 28 | 17 / 27 / 35 / 37 |
+| profiles | 3.4 GB/s | 16 / 25 / 35 / 44 | 16 / 24 / 29 / 25 | 16 / 25 / 33 / 35 |
+| | 7 GB/s | 18 / 29 / 43 / 57 | 18 / 28 / 38 / 37 | 18 / 29 / 40 / 48 |
+| Python module | 3.4 GB/s | 11 / 14 / 15 / 17 | 11 / 13 / 13 / 11 | 11 / 14 / 14 / 14 |
+| | 7 GB/s | 14 / 20 / 25 / 28 | 14 / 19 / 21 / 19 | 14 / 20 / 23 / 24 |
+| unrelated | 3.4 GB/s | 11 / 13 / 13 / 12 | 11 / 13 / 11 / 9 | 11 / 13 / 13 / 11 |
+| | 7 GB/s | 15 / 20 / 22 / 22 | 15 / 19 / 19 / 16 | 15 / 20 / 21 / 19 |
+
+Places for experts with 183 MB each: 1,828 / 1,691 / 1,417 / 868; with 85: 1,828 / 1,833 / 1,706 / 1,451 (the first stream then gives back 92 MB as well, so S = 2 costs nothing).
