@@ -10,7 +10,7 @@ namespace mk {
 #include "gpu/words.inl"
 
 static constexpr int kPass = 16 * 8;           // experts that a layer may need at once
-static constexpr double kHalf = 100;           // tokens after which a use counts half
+static constexpr double kHalf = 50;            // tokens after which a use counts half. With 100, 5 to 20 % more were missing in passes of 1 to 4 tokens, in each of six recorded texts
 static constexpr size_t kPiece = 1 << 20;      // for one thread to copy
 
 CardExperts::CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool) : g_(g), ws_(ws), pool_(pool), layers_(layers) {

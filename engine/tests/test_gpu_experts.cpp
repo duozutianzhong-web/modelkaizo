@@ -71,7 +71,7 @@ public:
         expect(same, "the table on the card is the one here, and no place has two experts"); last = std::move(table);
         for (int l = 0; l < layers; l++) if (!ids[l].empty()) { if (!report) c->used(l, picks(ids[l]).data(), int(ids[l].size() / 8)); std::set<uint32_t> once; for (uint32_t i : ids[l]) if (once.insert(i).second || !report) uses[l * 256 + i]++; }
         if (report) c->used();
-        c->done(tokens); for (auto& u : uses) u *= std::exp2(-tokens / 100.0);
+        c->done(tokens); for (auto& u : uses) u *= std::exp2(-tokens / 50.0);
         return lists;
     }
     void compare() {  // everything on the card with the file
