@@ -29,7 +29,12 @@ RingTable ring(std::initializer_list<int> v, float step) { RingTable t; std::cop
 struct Trust { float prior, damp; };
 constexpr Trust kTrust[] = {{1000, 0}, {100, 0.1f}, {300, 0.3f}, {1000, 1}, {5000, 3}};
 constexpr int kHeld = 5;
-bool held(int token) { return token / kPassage % kHeld == kHeld - 1; }
+// The first words of a text have inputs of their own, and in some experts outputs a million times as large as all others; every later word looks back at them.
+// So there are short beginnings besides the passages, and the first words count more often.
+constexpr int kFirst = 3; constexpr float kOften = 16;
+struct Word { int text, place; };
+Word word(const Routed& r, int t) { const int p = r.passages * kPassage; return t < p ? Word{t / kPassage, t % kPassage} : Word{(t - p) / kStart, (t - p) % kStart}; }
+bool held(const Routed& r, int t) { return word(r, t).text % kHeld == kHeld - 1; }
 
 // gain: error on what was held back, against that without feedback. ours, today: the same error as a share of the output, matrix by matrix, added up:
 // nearly what a whole expert has. It is that of a search that has not seen these words, so it is no better than what new text will get.
@@ -50,9 +55,30 @@ Chosen best_search(Fmt f, const Mat& w, const Mat& now, int parts, int nc, const
     Mat H = seen; for (size_t i = 0; i < unseen.size(); i++) H[i] += unseen[i];
     c.groups = search(f, t, w.data(), rows, nc, factor(moments(H, kTrust[c.way]), nc, kTrust[c.way].damp, c.way > 0, pool), pool); return c;
 }
-Mat sample(const Routed& r, int passages) {  // what the average input is taken from
-    Mat some; const int apart = std::max(8, passages * kPassage / 8192); for (int t = 0; t < passages * kPassage; t += apart) if (!held(t)) some.insert(some.end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);
+Mat sample(const Routed& r) {  // what the average input is taken from
+    Mat some; const int apart = std::max(8, r.passages * kPassage / 8192); for (int t = 0; t < r.passages * kPassage; t += apart) if (!held(r, t)) some.insert(some.end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);
     return some;
+}
+// The moments of the inputs of an expert, [1]: of the words held back; of gate and up, of down, and of down for the average input.
+// down: a word counts by the share of its output that an error is, not by the size of the error, or a few words outweigh all others.
+struct Seen { Mat x[2], mid[2], usual; };
+Seen seen(const Routed& r, int e, const Mat* w, const Mat& some, ThreadPool& pool) {
+    Seen s; Mat own[2]; std::vector<float> often[2]; float usual_size = 0;
+    for (int t : r.by[e]) { const int k = held(r, t); own[k].insert(own[k].end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim); often[k].push_back(word(r, t).place < kFirst ? std::sqrt(kOften) : 1.f); }
+    auto middles = [&](const Mat& x, const std::vector<float>* often) {
+        Mat mid = middle(w[0], w[1], x, kDim, pool); const size_t m = mid.size() / kFf; if (!m) return mid; Mat y(m * kDim); products(w[2].data(), kDim, kFf, mid.data(), m, y.data(), pool);
+        std::vector<float> size(m); for (size_t i = 0; i < y.size(); i++) size[i / kDim] += y[i] * y[i];
+        if (!usual_size) { auto o = size; std::nth_element(o.begin(), o.begin() + std::ptrdiff_t(m / 2), o.end()); usual_size = o[m / 2] + 1e-20f; }
+        for (size_t i = 0; i < mid.size(); i++) mid[i] *= std::sqrt(usual_size / (size[i / kFf] + usual_size)) * (often ? (*often)[i / kFf] : 1);
+        return mid;
+    };
+    for (int k = 0; k < 2; k++) {
+        if (own[k].empty() && k) continue;
+        const Mat mid = middles(own[k], &often[k]); add_moments(mid.data(), mid.size() / kFf, kFf, 1, s.mid[k], pool);
+        for (size_t i = 0; i < own[k].size(); i++) own[k][i] *= often[k][i / kDim];
+        add_moments(own[k].data(), own[k].size() / kDim, kDim, 1, s.x[k], pool);
+    }
+    const Mat mid = middles(some, nullptr); add_moments(mid.data(), mid.size() / kFf, kFf, 1, s.usual, pool); return s;
 }
 void put(File& out, uint64_t at, const GroupHead& h, const std::vector<uint8_t>& g) { std::vector<uint8_t> all(sizeof h + g.size()); std::memcpy(all.data(), &h, sizeof h); std::memcpy(&all[sizeof h], g.data(), g.size()); out.write_at(all.data(), all.size(), at); }
 }  // namespace
@@ -85,8 +111,10 @@ std::vector<uint8_t> read_part(const File& f, const Kinds& kinds, int layer, int
 }
 std::string layer_file(const std::string& folder, int layer) { return folder + "/layer-" + std::to_string(layer) + ".groups"; }
 
-Routed routed(Original& from, const std::string& folder, int layer, int first, int passages, ThreadPool& pool) {
-    constexpr int T = 8; Routed r; const std::string n = "blk." + std::to_string(layer) + ".ffn_gate_inp.weight"; r.x = recorded(folder, n, kDim, passages, first); r.by.resize(kExperts);
+Routed routed(Original& from, const std::string& folder, int layer, int first, int passages, ThreadPool& pool, int starts) {
+    constexpr int T = 8; Routed r; const std::string n = "blk." + std::to_string(layer) + ".ffn_gate_inp.weight"; if (passages) r.x = recorded(folder, n, kDim, passages, first);
+    r.passages = passages;
+    if (starts) { const Mat s = recorded(folder + "/starts", n, kDim, starts, 0, kStart); r.x.insert(r.x.end(), s.begin(), s.end()); } r.by.resize(kExperts);
     const Mat w = from.rows(n, 0, kExperts); const size_t m = r.x.size() / kDim; Mat l(m * kExperts); products(w.data(), kExperts, kDim, r.x.data(), m, l.data(), pool); std::vector<int> o(kExperts);
     for (size_t t = 0; t < m; t++) { const float* p = &l[t * kExperts]; std::iota(o.begin(), o.end(), 0); std::partial_sort(o.begin(), o.begin() + T, o.end(), [&](int a, int b) { return p[a] > p[b]; }); for (int i = 0; i < T; i++) r.by[o[i]].push_back(int(t)); }
     return r;
@@ -101,16 +129,14 @@ void make_layer(Original& from, const Today& today, const std::string& inputs, i
     const std::string to = layer_file(folder, layer), part = to + ".part", notes = folder + "/layer-" + std::to_string(layer) + ".notes"; if (fs::exists(fs_path(to))) return;
     const double t0 = now_s(); fs::create_directories(fs_path(folder)); from.whole(layer); const double t1 = now_s(); File out; out.open_rw(part);
     std::vector<int> todo; for (int e = 0; e < kExperts; e++) { bool there = true; for (int k = 0; k < 3; k++) there = there && !read_part(out, kinds, layer, e, k).empty(); if (!there) todo.push_back(e); }
-    const Routed r = routed(from, inputs, layer, 0, passages, pool); const std::string name = "blk." + std::to_string(layer) + ".";
-    const Mat some = sample(r, passages);
+    const Routed r = routed(from, inputs, layer, 0, passages, pool, kStarts); const std::string name = "blk." + std::to_string(layer) + ".";
+    const Mat some = sample(r);
     const float count = float(some.size() / kDim); Mat usual; add_moments(some.data(), some.size() / kDim, kDim, 1, usual, pool); const double t2 = now_s(); std::mutex lock; int ways[2][std::size(kTrust)] = {}; double gain[2] = {};
     pool.dynamic((int)todo.size(), 1, [&](int a, int b) { ThreadPool one(1); for (int i = a; i < b; i++) {
-        const int e = todo[i]; Mat w[3], now[3], own[2], H[2], G[2], Gu; for (int k = 0; k < 3; k++) { const std::string n = name + kExpertParts[k] + ".weight"; w[k] = from.rows(n, 0, rows_of(k), e); now[k] = today.rows(n, 0, rows_of(k), e); }
-        for (int t : r.by[e]) own[held(t)].insert(own[held(t)].end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);
-        for (int k = 0; k < 2; k++) { const size_t m = own[k].size() / kDim; if (!m && k) continue; const Mat mid = middle(w[0], w[1], own[k], kDim, one); add_moments(own[k].data(), m, kDim, 1, H[k], one); add_moments(mid.data(), m, kFf, 1, G[k], one); }
-        { const Mat mid = middle(w[0], w[1], some, kDim, one); add_moments(mid.data(), mid.size() / kFf, kFf, 1, Gu, one); }
+        const int e = todo[i]; Mat w[3], now[3]; for (int k = 0; k < 3; k++) { const std::string n = name + kExpertParts[k] + ".weight"; w[k] = from.rows(n, 0, rows_of(k), e); now[k] = today.rows(n, 0, rows_of(k), e); }
+        const Seen v = seen(r, e, w, some, one);
         for (auto* x : {w, now}) x[0].insert(x[0].end(), x[1].begin(), x[1].end());  // gate and up have the same inputs
-        Chosen c[2] = {best_search(kinds[0], w[0], now[0], 2, kDim, H[0], H[1], usual, count, one), best_search(kinds[2], w[2], now[2], 1, kFf, G[0], G[1], Gu, count, one)};
+        Chosen c[2] = {best_search(kinds[0], w[0], now[0], 2, kDim, v.x[0], v.x[1], usual, count, one), best_search(kinds[2], w[2], now[2], 1, kFf, v.mid[0], v.mid[1], v.usual, count, one)};
         const auto half = c[0].groups.begin() + std::ptrdiff_t(bytes_of(kinds, 0)); const std::vector<uint8_t> g[3] = {{c[0].groups.begin(), half}, {half, c[0].groups.end()}, std::move(c[1].groups)};
         for (int k = 0; k < 3; k++) put(out, place(kinds, e, k), group_head(name + kExpertParts[k], e, kinds[k], rows_of(k), inputs_of(k), g[k]), g[k]);
         std::lock_guard l(lock); { std::ofstream log(fs_path(notes), std::ios::app); log << e << ' ' << r.by[e].size() << ' ' << c[0].way << ' ' << c[1].way << ' ' << c[0].ours + c[1].ours << ' ' << c[0].today + c[1].today << '\n'; } for (int k = 0; k < 2; k++) { ways[k][c[k].way]++; gain[k] += c[k].gain; }
@@ -139,13 +165,11 @@ void make_down(Original& from, const Today& today, const std::string& inputs, in
         bool there = have.count(e) && out.size() >= each * (e + 1); if (there) { GroupHead h; std::vector<uint8_t> g(n); out.read_at(&h, sizeof h, each * e); out.read_at(g.data(), n, each * e + sizeof h); const GroupHead want = group_head(name, e, f, kDim, kFf, g); there = !std::memcmp(&h, &want, sizeof h); }
         if (!there) todo.push_back(e);
     }
-    const Routed r = routed(from, inputs, layer, 0, passages, pool); const Mat some = sample(r, passages); const float count = float(some.size() / kDim); std::mutex lock;
+    const Routed r = routed(from, inputs, layer, 0, passages, pool, kStarts); const Mat some = sample(r); const float count = float(some.size() / kDim); std::mutex lock;
     pool.dynamic((int)todo.size(), 1, [&](int a, int b) { ThreadPool one(1); for (int i = a; i < b; i++) {
-        const int e = todo[i]; Mat w[3], own[2], G[2], Gu; for (int k = 0; k < 3; k++) w[k] = from.rows("blk." + std::to_string(layer) + "." + kExpertParts[k] + ".weight", 0, rows_of(k), e);
-        const Mat now = today.rows(name + ".weight", 0, kDim, e); for (int t : r.by[e]) own[held(t)].insert(own[held(t)].end(), &r.x[size_t(t) * kDim], &r.x[size_t(t) * kDim] + kDim);
-        for (int k = 0; k < 2; k++) if (!own[k].empty() || !k) { const Mat mid = middle(w[0], w[1], own[k], kDim, one); add_moments(mid.data(), mid.size() / kFf, kFf, 1, G[k], one); }
-        { const Mat mid = middle(w[0], w[1], some, kDim, one); add_moments(mid.data(), mid.size() / kFf, kFf, 1, Gu, one); }
-        const Chosen c = best_search(f, w[2], now, 1, kFf, G[0], G[1], Gu, count, one), big = best_search(kinds[2], w[2], now, 1, kFf, G[0], G[1], Gu, count, one, notes[e].way);
+        const int e = todo[i]; Mat w[3]; for (int k = 0; k < 3; k++) w[k] = from.rows("blk." + std::to_string(layer) + "." + kExpertParts[k] + ".weight", 0, rows_of(k), e);
+        const Mat now = today.rows(name + ".weight", 0, kDim, e); const Seen v = seen(r, e, w, some, one);
+        const Chosen c = best_search(f, w[2], now, 1, kFf, v.mid[0], v.mid[1], v.usual, count, one), big = best_search(kinds[2], w[2], now, 1, kFf, v.mid[0], v.mid[1], v.usual, count, one, notes[e].way);
         put(out, each * e, group_head(name, e, f, kDim, kFf, c.groups), c.groups);
         std::lock_guard l(lock); std::ofstream(fs_path(base + ".notes"), std::ios::app) << e << ' ' << notes[e].ours - big.ours << ' ' << big.ours << ' ' << c.ours << ' ' << notes[e].today << '\n';
     } });

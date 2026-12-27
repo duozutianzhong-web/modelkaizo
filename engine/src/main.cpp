@@ -5,7 +5,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -16,11 +15,13 @@
 #include "chat.h"
 #include "check.h"
 #include "decode.h"
+#include "eyes.h"
+#include "gpu_check.h"
 #include "hub.h"
+#include "pc_limits.h"
 #include "model.h"
 #include "pack.h"
 #include "places.h"
-#include "pens.h"
 #include "platform.h"
 #include "server.h"
 #include "start.h"
@@ -38,7 +39,9 @@ struct Args {
 };
 Options options(const Args& a) {
     Options o; o.path = a.pos.at(0); o.draft = a.f("draft", 1) != 0; o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8);
-    o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 100) * 1048576); return o;
+    o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 100) * 1048576);
+    if (const std::string g = a.s("gpu", "off"); g != "off") { o.card = a.s("gpu-card").empty() ? kAnyCard : (int)a.f("gpu-card", 0); if (g != "on") o.card_memory = uint64_t(a.f("gpu", 0) * 1e9); }  // --gpu on|off|GB of its memory [--gpu-card NUMBER]
+    return o;
 }
 std::vector<int> read_ids(const Args& a) {
     std::vector<int> ids; if (FILE* f = std::fopen(a.s("ids").c_str(), "r")) { int x; while (std::fscanf(f, "%d", &x) == 1) ids.push_back(x); std::fclose(f); }
@@ -58,8 +61,14 @@ void report(Model& m, State* st, const char* what, int n, double s, double cpu) 
 }
 }  // namespace
 
+#ifdef MK_UPDATE_TRIAL
+// Only in the program for tests, which is never published: another small model in the place of the standard one. "REPO COMMIT PATH SIZE SHA256 PATH SIZE SHA256", of the model and of what it sees with.
+static void other_standard() { const char* e = std::getenv("MK_STANDARD"); if (!e) return; std::istringstream in(e); Source s; Remote f{"", 0, ""}; in >> s.repo >> s.commit >> f.path >> f.size >> f.sha256 >> s.eyes.path >> s.eyes.size >> s.eyes.sha256; s.files = {f}; s.packed = f.size * 3 / 2; kQwen4 = s; }
+#else
+static void other_standard() {}
+#endif
 int main(int argc, char** argv) try {
-    start_program(); const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
+    start_program(); other_standard(); const auto args = utf8_args(argc, argv); const std::string cmd = args.size() > 1 ? args[1] : "start"; Args a(args);
     if (!a.s("data").empty()) places::data(a.s("data"));
     const bool named = !a.s("dir").empty();  // whoever starts it says where the conversations are
     if (cmd == "pack") {
@@ -71,10 +80,11 @@ int main(int argc, char** argv) try {
         if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo check IN.gguf [--ram GB]");
         const Json r = check_model(a.pos, uint64_t(a.f("ram", 0) * 1e9)); std::printf("%s\n", a.f("json", 0) ? r.dump().c_str() : describe(r).c_str()); return r.find("problems")->a.empty() ? 0 : 1;
     }
+    if (cmd == "gpu") return check_gpu(a.pos.empty() ? "" : a.pos[0]) ? 0 : 1;  // [MODEL]: what the graphics cards here are, whether they compute right, and how fast
     if (cmd == "version") { std::printf("%s\n", update::version().c_str()); return 0; }
     const bool guided = cmd == "start"; if (guided || cmd == "serve") {  // --update off: no look for new versions, no keeper
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
-        update::begin(a.opt);
+        update::begin(a.opt); limits::given(a.opt, guided);
     }
     if (guided) {  // the options of `serve`; the model is asked for and remembered
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty()) { before_closing(); return 0; }
@@ -84,9 +94,13 @@ int main(int argc, char** argv) try {
         if (a.s("dir").empty()) { a.opt["dir"] = places::chats(a.pos.at(0), true); std::printf("会話の場所: %s\n", a.s("dir").c_str()); }
         Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel([] { std::error_code ec; return std::filesystem::exists(fs_path(Door::profile()) / "relay", ec) ? std::optional(relay_key()) : std::nullopt; });
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
-        std::string sight = a.s("vision"); if (sight.empty()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
+        std::string sight = a.s("vision"), blind; const std::string at_model = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; const bool beside = sight.empty() && std::filesystem::exists(fs_path(at_model)); if (beside) sight = at_model;  // the encoder for pictures may lie next to the model. If it cannot be used, the chat starts without
         if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) { remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir")); places::used(Door::profile(), o.path); }
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); std::unique_ptr<Model> mp;
+        try { mp = open_model(o); } catch (const std::exception&) { if (!beside) throw; o.besides = 0; mp = open_model(o); blind = "メモリの上限が小さいため、画像を見られません。「設定」の「使う量の上限」で増やしてください。"; }
+        Model& m = *mp; if (beside && blind.empty() && m.sees()) try { if (open_vision(sight, m.pool)->dim() != m.sees()) throw std::runtime_error("画像を読むファイルがこのモデルに合いません"); } catch (const std::exception& e) { blind = "画像を見るためのファイル(vision.gguf)を使えません。"; std::fprintf(stderr, "%s: %s\n", sight.c_str(), e.what()); }
+        if (!blind.empty()) { sight.clear(); std::printf("%s\n", blind.c_str()); } eyes::opened(o.path, sight.empty() && !beside && m.sees() && m.tok.special("<|image_pad|>") >= 0, blind);
+        if (guided) { remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir")); places::used(Door::profile(), o.path); }
         std::thread([at = utf8(std::filesystem::absolute(fs_path(o.path)).parent_path())] { for (;;) { places::clean_models(at); places::clean_data(); std::this_thread::sleep_for(std::chrono::duration<double>(places::day())); } }).detach();  // only now, as whoever still chooses a model may go on with what is there
         std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
@@ -94,7 +108,7 @@ int main(int argc, char** argv) try {
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         if (door.own()) chat.open_notes(*door.own());
-        serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
+        limits::opened(m, [&chat](int n) { chat.use_threads(n); }); serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
     }
     if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
     if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets. ADDRESS: of a relay, or a whole link to it
@@ -111,9 +125,10 @@ int main(int argc, char** argv) try {
         const auto r = ChatEngine::copy_plain(a.s("dir"), who, a.pos[0]); std::string left; for (auto& x : r.unread) left += (left.empty() ? "" : "、") + x;
         std::printf("会話%d件を暗号のない形で書き出しました: %s。%s%s\n", r.chats, a.pos[0].c_str(), left.empty() ? "読めなかったものはありません。" : "読めなかったもの: ", left.c_str()); return r.unread.empty() ? 0 : 1;
     }
-    if (cmd == "eval") {  // MODEL --ids FILE [--gen N [--parts FILE --pens N]] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
+    if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
+        if (m.card) std::printf("on %s: %.1f MB\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6);
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
@@ -126,26 +141,17 @@ int main(int argc, char** argv) try {
         if (out) std::fclose(out);
         report(m, s.get(), "prompt", n, now_s() - t, cpu_seconds() - cpu); if (!a.s("save").empty()) m.save(*s, a.s("save"), Vault());
         const int gen = (int)a.f("gen", 0); if (!gen) return 0;
-        if (!a.s("parts").empty()) {  // each line the ids that a part begins with
-            std::vector<std::vector<int>> parts, made; std::ifstream f(fs_path(a.s("parts"))); for (std::string l; std::getline(f, l);) { std::istringstream x(l); parts.emplace_back(std::istream_iterator<int>(x), std::istream_iterator<int>()); if (parts.back().empty()) parts.pop_back(); }
-            made.resize(parts.size()); m.accept(*s, (int)s->fresh.size()); Sampling sp; sp.temperature = a.f("temp", 0); t = now_s(); cpu = cpu_seconds(); double begun = 0; int n = 0; m.time = {}; m.ws->stats = {};
-            const int pens = write_parts(m, *s, parts, (int)a.f("pens", 4), sp, 1, [&](int p, int k) { made[p].push_back(k); n++; if (made[p].size() == 1) begun = now_s() - t; return (int)made[p].size() < gen; });
-            const double secs = now_s() - t; for (size_t p = 0; p < made.size(); p++) { std::printf("part %zu:", p); for (int k : made[p]) std::printf(" %d", k); std::printf("\n"); }
-            std::printf("%d at once: %.2f tokens a second, the last part begun after %.1f s\n", pens, n / secs, begun); report(m, s.get(), "parts", n, secs, cpu_seconds() - cpu); return 0;
-        }
         std::printf("gen:"); t = now_s(); cpu = cpu_seconds(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); dec.echo = a.f("echo", 1) != 0; bool ended = false; m.accept(*s, (int)s->fresh.size());
         while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
         const double secs = now_s() - t; cpu = cpu_seconds() - cpu; const int count = (int)made.size() - 1; made.resize(gen); for (int k : made) std::printf(" %d", k);
         std::printf("\n"); if (dec.stats.echoed) std::printf("copied guesses: %lld, %lld right\n", (long long)dec.stats.echoed, (long long)dec.stats.echo_right);
         if (dec.stats.guessed) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs, cpu); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
-    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1] [--streams 1: only conversations side by side]: undoing, resuming and dropping old blocks must not change what comes next
+    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1]: undoing, resuming and dropping old blocks must not change what comes next
         Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir"); if (!named) throw std::runtime_error("--dir FOLDER is missing"); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
         auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
         auto check = [&](const char* what, bool ok) { std::printf("%-58s %s\n", what, ok ? "ok" : "FAILED"); std::fflush(stdout); fails += !ok; };
         auto diff = [&] { double e = 0; for (int i = 0; i < m.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
-        if (m.can_share()) check_streams(m, dir, ids, check);
-        if (a.f("streams", 0)) return fails ? 1 : 0;
         const int n = std::min((int)ids.size(), (int)a.f("n", 301));
         auto s = m.new_state(dir + "/a", Vault()); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state", Vault()); const auto want = greedy(*s, 12);
         { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }
@@ -157,6 +163,16 @@ int main(int argc, char** argv) try {
         { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
           for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
           check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
+        {   // passes of every length that keep any number of their tokens, saved and loaded at times, against one token at a time
+            const int N = std::min(160, (int)ids.size()); auto one = m.new_state(dir + "/c", Vault()), r = m.new_state(dir + "/a", Vault()); std::vector<float> all(size_t(N) * V); for (int i = 0; i < N; i++) m.forward(*one, &ids[i], 1, &all[size_t(i) * V], 1);
+            bool same = true;
+            for (int round = 0, at = 0; at < N; round++) {
+                const int k = 1 + round * 7 % kUndo, keep = std::min(N - at, 1 + round * 5 % k); int t[kUndo]; for (int j = 0; j < k; j++) t[j] = j < keep ? ids[at + j] : 100 + 7 * j + round;
+                m.forward(*r, t, k, lg.data(), k); for (int j = 0; j < keep; j++) same = same && !std::memcmp(&lg[size_t(j) * V], &all[size_t(at + j) * V], size_t(m.vocab) * 4);
+                m.accept(*r, keep); at += keep; if (round % 5 == 4) { m.save(*r, dir + "/c.state", Vault()); r.reset(); r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/c.state", Vault()); }
+            }
+            check("nor does the length of a pass, wherever it ends", same);
+        }
         { auto r = m.new_state(dir + "/b", Vault()); const int N = 5201; std::vector<int> big; while ((int)big.size() < N) big.insert(big.end(), ids.begin(), ids.end()); big.resize(N);
           for (int i = 0; i < N; i += 1024) m.forward(*r, &big[i], std::min(1024, N - i), lg.data(), 1);
           m.accept(*r, (int)r->fresh.size()); const bool ok = r->sound() && r->mem_len <= 4096 && r->len() == N;

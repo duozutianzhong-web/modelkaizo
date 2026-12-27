@@ -7,6 +7,7 @@
 #include <set>
 
 #include "async_read.h"
+#include "gpu.h"
 #include "pack.h"
 
 namespace mk {
@@ -23,7 +24,7 @@ public:
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
     // lend: how much borrow() must be able to give; without experts that much stays free.
-    void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0));
+    void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0), Gpu* card = nullptr);  // card: takes what it knows and has room for, the head first
 
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
     // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
@@ -44,8 +45,9 @@ public:
     // Null if there are none to spare; `bytes` becomes what was given.
     uint8_t* borrow(size_t& bytes);
     void give_back();
-    // Gives memory of the expert cache to the system, for so many bytes that are allocated elsewhere, until take_back(). False, and nothing changed, if the cache cannot spare them.
-    bool set_aside(uint64_t bytes);
+    // Empties about so much of the cache and gives its RAM back to the system, until take_back(): room for something that is needed for a short
+    // time beside all else. Gives less if there is not that much to spare. Between passes only.
+    void set_aside(uint64_t bytes);
     void take_back();
     // Memory that others will need only later holds experts until then: move_in() returns the slots put there, in the order of their
     // addresses. move_out() empties one of them; an expert that is worth more than another one takes its place. Only between the uses
@@ -72,6 +74,7 @@ public:
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
+    uint64_t card_bytes() const { return card_bytes_; }  // on the graphics card
     uint64_t resident_bytes() const { return resident_bytes_; }
     struct Need { uint64_t least = 0, whole = 0; };  // RAM for the weights: without which load() fails, and with which nothing is read from the SSD while computing
     Need need() const { return need_; }
@@ -82,7 +85,7 @@ public:
 private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
-    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0; int64_t experts = 0; std::vector<int> guests = {}; int aside = 0; };  // experts of the same size share slots, whichever layers they are of; few: how many borrow() leaves; aside: those of the lent ones that set_aside() took; guests: more slots, from move_in()
+    struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0, aside = 0; int64_t experts = 0; std::vector<int> guests = {}; };  // experts of the same size share slots, whichever layers they are of; few: how many borrow() leaves; aside: those of the lent that set_aside() has; guests: more slots, from move_in()
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
@@ -112,7 +115,8 @@ private:
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
     std::map<std::string, const uint8_t*> mat_, vec_;
-    uint64_t resident_bytes_ = 0;
+    uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
+    void fill_card(Gpu& card, int layers);
     std::vector<Streamed> stream_; Place place_[kPlaces];
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed
@@ -120,8 +124,7 @@ private:
     std::vector<Pool> pools_;
     std::vector<int> pool_of_;  // by expert
     std::vector<std::vector<std::pair<int, int>>> sizes_;  // by layer: its pools, and how many of its experts belong to each
-    std::vector<int> lent_, aside_;  // slots
-    uint64_t spare_ = 0, taken_ = 0;  // of the budget: what the cache has no use for as it holds every expert, and how much of that is set aside
+    std::vector<int> lent_, aside_;     // slots
     size_t nslots_ = 0;
     Buffer arena_;
     std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()

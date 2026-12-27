@@ -83,7 +83,7 @@ inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
 // Zero-initialised, 2MB-aligned when large (huge pages requested where available).
 void* big_alloc(size_t n);
 void big_free(void* p, size_t n);
-void drop_pages(void* p, size_t n);  // of a big_alloc(): takes no RAM until it is written again; what it held is lost
+void big_forget(void* p, size_t n);  // gives the RAM of the whole pages in it back to the system; what stood there is lost, and it can be used again at any time
 
 struct Buffer {
     uint8_t* p = nullptr;
@@ -124,19 +124,20 @@ std::string this_process();         // its number
 void end_with(const std::string& process);  // to be called by a Child, with the number of the one that started it
 
 // To be called first of all. Windows: text on the console is UTF-8, and the program keeps its full speed when its window is hidden.
+// Linux: large blocks that are freed go back to the system at once.
+void start_program();
 // While a Working exists, the PC does not go to sleep for lack of input. The priority stays normal: below it, Windows gives nothing to a
 // program as long as others want all processors, and an answer would stand still.
 #ifdef _WIN32
-void start_program();
 class Working { public: Working(); ~Working(); private: unsigned long before_; };
 #else
-inline void start_program() {}
 class Working { public: Working() {} };
 #endif
 
 double now_s();
 double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
+void return_free_memory();  // to the system, where the C library would keep it
 // The whole path in the form that Windows opens however long it is; without it 260 characters are the end on most PCs.
 std::filesystem::path long_path(const std::string& path);
 // Whether a file is only a name here, and reading it would download it: OneDrive and the like.

@@ -1,0 +1,12 @@
+#!/usr/bin/python3 -I
+# Stands in for curl: the search service on the pages of the one request in now.json; nothing leaves the machine. A page is found if a word of the queries stands in it; the one with the most words comes first.
+import sys, json, re, os
+S = os.environ['WHO'] + '/'; cfg = sys.stdin.read(); raw = re.search(r'^data-raw = "(.*)"$', cfg, re.M).group(1); a = json.loads(re.sub(r'\\(.)', r'\1', raw))['params']['arguments']
+C = json.load(open(S + 'now.json')); said = ' '.join(a.get('search_queries') or [a.get('objective') or '']); words = {w.lower() for w in re.split(r'[\s、,。]+', said) if len(w) > 1 and w.lower() not in ('and', 'the', 'of')}; res = []
+for n, p in enumerate(C['pages']):
+    t = (p['title'] + '\n' + '\n'.join(x[1] for x in p['passages'])).lower(); hit = sum(bool(re.search((r'\b' + re.escape(w) + r'\b') if w.isascii() else re.escape(w), t)) for w in words)
+    if os.path.exists(S + 'strict'):
+        inq = [m for m in C['names'] if m.lower() in said.lower()]; hit = hit if any(m.lower() in t for m in inq) else 0
+    if hit: res.append((-hit, n, {'url': f'https://example.org/{C["id"].replace(" ", "-")}/{n}', 'title': p['title'], 'excerpts': ['\n\n'.join((x[1] if os.path.exists(S + 'plain') else f'{x[1]} ({x[2]})') for x in p['passages'])]}))
+open(S + 'calls.log', 'a').write(json.dumps([C['id'], a, [r[1] for r in sorted(res, key=lambda r: r[:2])]], ensure_ascii=False) + '\n')
+sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': {'structuredContent': {'results': [r[2] for r in sorted(res, key=lambda r: r[:2])]}}}) + '\n200')

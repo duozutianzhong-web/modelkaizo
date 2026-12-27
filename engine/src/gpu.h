@@ -1,0 +1,85 @@
+// Matrix products on a graphics card, through whatever Vulkan driver the PC has. Without one, open() says why and the engine computes as
+// before. The results are those of the scalar kernels, bit for bit. Not thread-safe: one thread talks to the card.
+#pragma once
+#include <climits>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "gpu/vk.h"
+#include "platform.h"
+#include "qmat.h"
+
+namespace mk {
+
+struct GpuError : std::runtime_error { using std::runtime_error::runtime_error; };
+
+class Gpu {
+public:
+    struct Info { std::string name; int kind = 0; uint64_t memory = 0, free = 0; bool dot = false; };  // kind: 1 part of the processor, 2 a card of its own, 4 a program that acts as one
+    struct Block { int arena; uint32_t at; };  // a place of one's own among the matrices, in words of 32 bits
+    static constexpr int kAtOnce = 8;  // vectors in one reading of the weights
+
+    static std::vector<Info> list(std::string& why);
+    // The card with the number `which` in list(), -1: the best real one. `limit`: bytes of its memory to use at most, 0: 80% of what is free. `plain`: without the
+    // fast integer instructions, to test what older cards run.
+    static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false);
+    ~Gpu();
+    const Info& info() const { return info_; }
+    uint64_t left() const { return limit_ - used_; }
+    static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
+    static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
+
+    int put(const QMat& m);  // copies the weights over and returns the number for product(); throws GpuError if there is no room
+    void expect(uint64_t bytes) { expected_ = bytes; }  // that much will be put, so that no more memory is taken than that
+    Block room(size_t bytes);  // for what stays from list to list, such as states; zeros. Throws as put()
+    void write(Block b, const void* from, size_t bytes);  // these two not while a list is being made
+    void read(Block b, void* to, size_t bytes);
+    // Other programs: they see an arena as buffer 0 and the room for vectors as buffer 1, both of words, and up to 128 bytes of push constants.
+    int shader(const uint32_t* words, size_t bytes);
+    // Room for vectors, on the card and for the way there and back. Offsets are in bytes and multiples of 4.
+    void work(size_t bytes);
+    uint8_t* there() { return static_cast<uint8_t*>(up_.host); }           // written here, then sent with up()
+    const uint8_t* back() const { return static_cast<const uint8_t*>(down_.host); }  // to be read here after run()
+    // One list of steps, then run(). Steps may overlap unless a then() stands between them.
+    void begin(bool stops = false);  // stops: the products do nothing once word 0 of the room for vectors is not 0. See gpu_run.h
+    void up(size_t at, size_t bytes);
+    // Of the groups [first, end) of a matrix with n vectors, which are as put_input() leaves them and step_in apart. The first result is
+    // that of the first row of `first`.
+    void product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first = 0, int end = INT_MAX);
+    void step(int shader, std::initializer_list<uint32_t> constants, int arena, const void* push, size_t bytes, uint32_t x, uint32_t y = 1, uint32_t z = 1);  // x, y, z: work groups
+    void up_to(Block b, size_t from, size_t bytes);  // from there() + from into a place of one's own, and from one to back() + to
+    void down_from(Block b, size_t to, size_t bytes);
+    void then();
+    void down(size_t at, size_t bytes);
+    void run();
+    static size_t input_bytes(Fmt f, int nc) { return floats(f) ? size_t(nc) * 4 : size_t(nc) + nc / 32 * 4 + nc / 16 * 4; }
+    static void put_input(Fmt f, int nc, const QInput& in, uint8_t* to);
+
+private:
+    // Parts: a matrix may be larger than what the card can look at at once.
+    struct Matrix { struct Part { int arena; uint32_t at; int groups; }; std::vector<Part> part; Fmt fmt{}; int nc = 0; };
+    struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0; };
+    struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
+    struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };
+    Gpu() = default;
+    void start(uint64_t limit);
+    Room take(uint64_t bytes, vk::Flags usage, vk::Flags must, vk::Flags should);
+    void drop(Room& r);
+    Arena& space(uint64_t least, uint64_t all);  // the last arena, a new one if that has not `least` bytes left; all: what is still to come
+    void transfer(Block b, uint8_t* host, size_t bytes, bool there);
+    vk::Handle program(int shader, const uint32_t* v, uint32_t n);
+    void bind_sets();
+    void barrier(vk::Flags from_stage, vk::Flags to_stage, vk::Flags from, vk::Flags to);
+    void check(int32_t r, const char* what) const;
+
+    std::shared_ptr<void> library_; vk::Functions f_; vk::Instance instance_ = nullptr; vk::Physical card_ = nullptr; vk::Device device_ = nullptr; vk::Queue queue_ = nullptr;
+    vk::Properties properties_{}; vk::Memory memory_{}; uint32_t family_ = 0;
+    vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
+    struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
+    std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
+    Room up_, down_, work_; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false;
+};
+
+}  // namespace mk

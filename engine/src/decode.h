@@ -50,7 +50,7 @@ private:
     static int bin(double p) { return p > 0.98 ? kBins - 1 : p > 0.95 ? kBins - 2 : std::min(int(p * 10), kBins - 3); }
     double per_token() const { return tokens_ > 0 ? time_ / tokens_ : 0.1; }
     double per_guess() const;  // what one more token in a pass costs
-    Model& m_; Sampling sp_; uint64_t seed_, drawn_ = 0; std::vector<float> lg_; std::vector<std::pair<float, int>> top_; Guess g_; Echo echo_;
+    Model& m_; Sampling sp_; uint64_t seed_, drawn_ = 0; Buffer lg_; std::vector<std::pair<float, int>> top_; Guess g_; Echo echo_;
     double right_[kBins + kEchoBins] = {}, seen_[kBins + kEchoBins] = {};  // by confidence, then by the length that agreed
     double w_ = 0, wn_ = 0, wt_ = 0, wnn_ = 0, wnt_ = 0;  // passes: fading sums over their size n and duration t
     double time_ = 0, tokens_ = 0, guess_cost_ = 0;

@@ -1,14 +1,12 @@
 // Qwen4 text model: 30 gated delta-net layers, 10 block-sparse attention layers, four residual streams, 256-expert MoE,
 // a hashed n-gram table, and a look-ahead layer that guesses tokens.
 #pragma once
-#include <span>
-
 #include "block_memory.h"
 
 namespace mk {
 
 struct Config {
-    int vocab, dim, layers, streams, lowrank;
+    int dim, layers, streams, lowrank;
     int heads, kv_heads, head_dim, rot;          // attention; rot = rotated pairs
     int ix_heads, ix_dim, ix_budget, block;      // block index
     int lin_k_heads, lin_v_heads, lin_dim, lin_conv;
@@ -31,7 +29,7 @@ struct Ahead {
 // Everything the model remembers about one conversation.
 struct Qwen4State : BlockState {
     struct Linear {
-        Buffer S[2]; int cur = 0; int64_t base = 0;    // S[cur]: before token group `base`; the other one: a group earlier
+        Buffer S; int64_t base = 0;                    // S: before token group `base`, which no step back can undo
         Buffer k, delta; std::vector<float> decay;     // the updates of the latest two groups: [head][group & 1][token]
         Buffer conv; int held = 0;                     // recent inputs of the short convolution
     };
@@ -40,23 +38,12 @@ struct Qwen4State : BlockState {
     std::unique_ptr<Ahead> ahead;
 };
 
-// The rows of one conversation in a pass: n of them from `first` on, which are what it goes on with, from the at-th token of that on.
-struct Lane {
-    Qwen4State* s; int first, n, at;
-    int64_t token(int row) const { return s->len() + at + row - first; }     // of the conversation
-    int64_t count(int row) const { return s->mem_len + at + row - first; }  // in the attention memory
-};
-using Lanes = std::span<const Lane>;  // in the order of their rows
-
 class Qwen4 : public BlockModel {
 public:
     explicit Qwen4(const Options& o);
     std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) override;
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
-    bool can_share() const override { return true; }
-    void forward(State* const* s, const int* tokens, int S, float* logits) override;
-    std::unique_ptr<State> copy(State& s) override;
     void accept(State& s, int n) override;
     void save(State& s, const std::string& file, const Vault& v) override;
     void load(State& s, const std::string& file, const Vault& v) override;
@@ -81,15 +68,10 @@ private:
     void add_streams(float* res, const Sum& add, int n);
     void mix(const Mix& m, float* res, int n, float* cur, float* inject, std::vector<float>* usual = nullptr, const Sum& add = {}, const std::function<void()>& own = [] {});
     void mix_guess(int layer, float* res, int n, float* cur, const Sum& add);
-    static int whose(Lanes l, int row) { int i = 0; while (row >= l[i].first + l[i].n) i++; return i; }
-    static Lanes part(Lanes l, int a, int m, Lane& own) { if (l.size() > 1) return l; own = {l[0].s, 0, m, a}; return {&own, 1}; }  // of the rows [a, a + m): only a conversation on its own has more than fit into one part
-    void begin(Qwen4State& s, const int* tokens, int n);
-    void pass(Lanes lanes, const int* tokens, int n, float* logits, int n_logits);  // n: rows of all lanes together
-    void linear(Lanes lanes, int il, const float* x, int n, float* y);
-    void attention(Lanes lanes, int il, const float* x, int n, float* y);
-    using Fresh = std::vector<std::vector<int8_t*>>;  // by lane: the blocks that its new tokens go to
-    template <class Each, class... More> void remember(Lanes lanes, int il, const float* x, int n, const int8_t** at, Fresh& fresh, int extra, const Each& each, const More&... more);
-    void remember(Lanes lanes, int il, const float* x, int n, const int8_t** at, Fresh& fresh);
+    void linear(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
+    void attention(Qwen4State& s, int il, int64_t P, const float* x, int n, float* y);
+    template <class Each, class... More> void remember(Qwen4State& s, int il, int64_t P, const float* x, int n, const int8_t** at, std::vector<int8_t*>& fresh, int extra, const Each& each, const More&... more);
+    void remember(Qwen4State& s, int il, int64_t P, const float* x, int n, const int8_t** at, std::vector<int8_t*>& fresh);
     Look looker(const float* qh, float* o) const;
     void index_query(const float* iq, const Layer& L, int64_t pos, int8_t* qi, float* qs) const;  // iq, qi: [head][dim], qs: [head]
     void place(float* key, int64_t block) const override;
@@ -99,11 +81,12 @@ private:
     void value_mix(const Seen* z, int m, float* p, int h0, int nh, float* out) const;
     void attend(const float* qh, const std::vector<Seen>* z, int n, float* p, float* out) const;
     void ahead_input(const int* tokens, int n, const std::function<const float*(int)>& h, float* res);
-    void ahead_store(Lanes lanes, const int* tokens, const float* all, int n);
-    void ngram_rows(Lanes lanes, const int* tokens, int n, std::vector<uint64_t>& rows) const;  // tokens: of the whole pass, here and below
-    void ngram_start(Lanes lanes, const int* tokens, int n);
-    void ple(Lanes lanes, const int* tokens, int n, float* res);
-    void settle(Qwen4State::Linear& l, int drop, int64_t len) const;
+    void ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float* all, int n);
+    void ngram_rows(const Qwen4State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;
+    void ngram_start(const Qwen4State& s, const int* tokens, int n);
+    void ple(Qwen4State& s, const int* tokens, int at, int n, float* res);
+    void settle(Qwen4State::Linear& l, int drop) const;
+    void fold(Qwen4State::Linear& l, int h, int64_t len) const;  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
     void settle_ple(Qwen4State& s, int drop) const;
     // Pictures: a token of one stands at a time, a row and a column; all of its tokens share the time. The attention memory only counts
     // tokens, so rope() finds out what a count means, from where the pictures of the conversation at hand are.

@@ -18,14 +18,23 @@ while True:
     except ValueError: break
 chat = random.sample(chat, 200)
 for l in get('limo.jsonl', 'GAIR/LIMO', 'b60f4462da9d927930b9c9bd43399cf875564416', 'limo.jsonl', 2000000).decode('utf8', 'ignore').split('\n')[:-1]: x = json.loads(l); chat.append(talk(x['question'], x['solution'][:2200], 'The answer is ' + x['answer']))
-src = []
+src, files = [], []
 for l in 'python c++ javascript typescript java go rust c html css sql shell'.split():
     for x in get(l + '.json', 'bigcode/the-stack-smol-xs', '1e3dd39b39787bddb20d7008e4d71c330d99f55b', f'data/{l}/data.json').decode('utf8', 'ignore').split('\n'):
         t = json.loads(x)['content'] if x else ''
+        if len(t) > 300: files.append(t)
         if len(t) > 1500 and len(t) < 200 * t.count('\n'): src.append(t[t.rfind('\n', 0, random.randrange(max(1, len(t) - 3000))) + 1:])
 kinds = [ja, src, en, chat]
 for k in kinds: random.shuffle(k)
 n = min(map(len, kinds)); cut = n // 5
 for name, a, e in (('test', 0, cut), ('calibration', cut, n)):
     with open(os.path.join(out, name + '.txt'), 'w', encoding='utf8') as f: f.write('\f'.join(k[i][:3500].replace('\f', '') for i in range(a, e) for k in kinds))
+# Beginnings only: the first words of a text have outputs of their own size, and all that follows looks back at them. Conversations as the engine begins them, whole files of code, pages.
+tools = '# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n'
+rules = ['', tools, 'あなたは親切で正確なアシスタントです。\n', 'You are a helpful assistant. Answer briefly.\n', '回答は日本語で、簡潔に書いてください。\n', '今日の日付は2026年12月27日です。\n']
+files = [t for t in files if not t.endswith(tuple(src[:cut]))]  # nothing of the test
+random.shuffle(files); asked = [t.split('\n')[0][:200] for t in ja[n:] + ja[cut:n]], [t.split('<|im_start|>user\n')[1][:300] for t in chat[cut:]]
+def begin(i): r = rules[i % len(rules)]; return (f'<|im_start|>system\n{r}<|im_end|>\n' if r else '') + f'<|im_start|>user\n{asked[i % 2][i // 2 % len(asked[i % 2])]}<|im_end|>\n<|im_start|>assistant\n<think>\n'
+starts = [t for i in range(165) for t in (begin(i), files[i], (ja, en)[i % 2][-1 - i // 2], files[-1 - i])]
+with open(os.path.join(out, 'starts.txt'), 'w', encoding='utf8') as f: f.write('\f'.join(t[:1000].replace('\f', '') for t in starts))
 print([len(k) for k in kinds], 'documents;', n, 'of each used,', cut, 'of them for the test')

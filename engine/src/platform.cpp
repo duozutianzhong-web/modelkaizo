@@ -14,6 +14,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <malloc.h>
 #include <psapi.h>
 #include <shellapi.h>
 #else
@@ -32,6 +33,9 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 extern char** environ;
 #endif
 
@@ -144,7 +148,9 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t) { VirtualFree(p, 0, MEM_RELEASE); }
-void drop_pages(void* p, size_t n) { if (VirtualAlloc(p, n, MEM_RESET, PAGE_READWRITE)) VirtualUnlock(p, n); }  // unlocking what is not locked takes it out of the working set
+void big_forget(void* p, size_t n) {  // of memory that is not locked VirtualUnlock() takes the pages out of the working set; reset, they need not be written to the page file
+    const uintptr_t a = align_up((uintptr_t)p, kPage), e = ((uintptr_t)p + n) / kPage * kPage; if (e > a && VirtualAlloc((void*)a, e - a, MEM_RESET, PAGE_READWRITE)) VirtualUnlock((void*)a, e - a);
+}
 void replace_file(const std::string& from, const std::string& to, int patience) {
     // Anyone who has one of them open holds this up for a moment: a virus scanner, or another thread that reads the old one.
     for (int i = 0; !MoveFileExW(widen(from).c_str(), widen(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); i++) {
@@ -162,6 +168,7 @@ void start_program() {
 }
 Working::Working() : before_(SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)) {}
 Working::~Working() { SetThreadExecutionState(before_ | ES_CONTINUOUS); }
+void return_free_memory() { _heapmin(); }
 uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
 double cpu_seconds() { FILETIME a, b, k, u; auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; }; return GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u) ? s(k) + s(u) : 0; }
 uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
@@ -267,8 +274,19 @@ void* big_alloc(size_t n) {
     return p;
 }
 void big_free(void* p, size_t n) { if (n < kHuge) free(p); else munmap(p, align_up(n, kHuge)); }
-void drop_pages(void* p, size_t n) { auto a = align_up(reinterpret_cast<uintptr_t>(p), kPage), e = (reinterpret_cast<uintptr_t>(p) + n) / kPage * kPage; if (a < e) madvise(reinterpret_cast<void*>(a), e - a, MADV_DONTNEED); }
+void big_forget(void* p, size_t n) { const uintptr_t a = align_up((uintptr_t)p, kPage), e = ((uintptr_t)p + n) / kPage * kPage; if (e > a) madvise((void*)a, e - a, MADV_DONTNEED); }
 double cpu_seconds() { struct rusage u; getrusage(RUSAGE_SELF, &u); return double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1e-6; }
+// Left alone, the C library soon keeps blocks of up to 32 MB in its heap, which grows with every conversation as others lie between the free ones.
+void start_program() {
+#ifdef __GLIBC__
+    mallopt(M_MMAP_THRESHOLD, 512 << 10);
+#endif
+}
+void return_free_memory() {
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
 uint64_t peak_rss_bytes() {
     struct rusage u; getrusage(RUSAGE_SELF, &u);
     return uint64_t(u.ru_maxrss) * 1024;
