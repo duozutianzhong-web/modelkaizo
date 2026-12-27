@@ -15,7 +15,8 @@ public:
     struct Report { uint32_t stage, count; uint32_t missing[kReport - 2]; };
     // Stages in the order of the pass. record: adds the steps, the last of which must be finished by a then() of its own. `stage` is what a program writes
     // into word 0 when it stops. supply: brings what the report names; null if the stage never stops. What it reads from back() besides, the
-    // stage itself has to send with down(). The next list begins with the stage after it.
+    // stage itself has to send with down(). The next list begins with the stage after it. The first stage only sends what the pass starts with: its
+    // time says nothing about the others.
     struct Stage { std::function<void(uint32_t stage)> record; std::function<void(const Report&)> supply; };
     explicit GpuRun(Gpu& g) : g_(g) {}
     void add(Stage s) { stages_.push_back(std::move(s)); }

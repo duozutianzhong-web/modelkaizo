@@ -14,7 +14,7 @@ LIMIT = int(os.environ.get('RUN_LIMIT', 300))  # seconds for one run of the prog
 def run(program, *a, **env):
     with cores(a[a.index('--threads') + 1] if '--threads' in a else 1):
         try: r = subprocess.run([program, *map(str, a)], capture_output=True, encoding='utf-8', errors='replace', env={**os.environ, **env}, timeout=LIMIT)
-        except subprocess.TimeoutExpired as e: return 'none, it still ran after ' + f'{LIMIT} s', (e.stdout or b'').decode(errors='replace')
+        except subprocess.TimeoutExpired as e: return 'none, it still ran after ' + f'{LIMIT} s', e.stdout.decode(errors='replace') if isinstance(e.stdout, bytes) else e.stdout or ''  # bytes on Linux, text on Windows
     return r.returncode, r.stdout + r.stderr
 def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
     gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)
@@ -108,3 +108,10 @@ def age(folder, hours):
 def picture(s, w=64): return json.loads(s.ask('POST', '/api/files', {'kind': 'image', 'name': 'p.png', 'size': 9, 'width': w, 'height': w, 'rgb': base64.b64encode(bytes(w * w * 3)).decode(), 'view': 'data:image/jpeg;base64,AAAA'})[1])['id']
 def text(s, x): return json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': x})[1])['id']
 def send(s, id='', text='', files=(), new=False, **options): return Answer(list(s.listen('/api/send', {'chat': id, 'text': text, 'files': list(files), 'new': new, 'options': {'temperature': 0, 'max_tokens': 24, **options}})))
+def close(p):  # ends a program that was started in a group of its own, with all that it has started
+    for i in range(8):  # on Windows taskkill can leave it running when a child of it, such as the look for graphics cards, ends in that very moment
+        if p.poll() is not None: return
+        if os.name != 'nt': os.killpg(p.pid, 9); return
+        r = subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+        try: p.wait(5)
+        except subprocess.TimeoutExpired: print('taskkill left it running:', r.returncode, (r.stdout + r.stderr).decode(errors='replace').strip(), flush=True)

@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
         m.forward(s, &ids[P], n, want.data(), n); std::vector<uint64_t> rows(ids.begin() + P, ids.begin() + P + n); m.ws->read_rows(m.ws->dir.embed, m.ws->file(), rows.data(), n, embed.data(), c.dim);
         rows = hashes(m, ids, P, n); m.ws->read_rows(m.ws->dir.ngram, m.ws->ngram_file(), rows.data(), int(rows.size()), hashed.data(), m.ws->dir.ngram.dim);
         for (const bool cut : {turn % 2 == 0, turn % 2 != 0}) {  // all at once and a list for each stage: one takes back what the other one did
-            pass.share() = cut ? GpuShare{1, 0} : GpuShare{1e9, 1e9}; const double t = now_s(); const int k = pass.run({P, P, n, n, embed.data(), hashed.data(), slots.data() + P / 4}, block); time[cut] += now_s() - t; lists[cut] += k; if (cut && k < 10) { std::printf("only %d lists\n", k); bad++; }
+            pass.share() = cut ? GpuShare{1, 0} : GpuShare{1e9, 1e9}; const double t = now_s(); const int k = pass.run({P, P, n, n, embed.data(), hashed.data(), slots.data() + P / 4}, block); time[cut] += now_s() - t; lists[cut] += k; if (cut ? k < 10 : pass.share().most < 100) { std::printf("%d lists, and %g stages in the next\n", k, pass.share().most); bad++; }
             size_t off = 0; double worst = 0; for (size_t i = 0; i < size_t(n) * V; i++) if (std::memcmp(&want[i], pass.logits() + i, 4)) { off++; worst = std::max(worst, std::fabs(double(want[i]) - pass.logits()[i])); }
             if (off) { std::printf("pass %d, %d tokens after %d: %zu of %zu logits differ, by %g at most\n", turn, n, P, off, size_t(n) * V, worst); bad++; }
         }

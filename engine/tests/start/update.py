@@ -1,6 +1,6 @@
 # Updates: update.py TRIAL [CASE...], with the program that `modelkaizo_trial` makes: it says it is whatever version stands in its file, and
 # takes others from the small server here, which plays the place where releases lie. The power fails after every single step once.
-import hashlib, http.client, http.server, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, zipfile
+import ctypes, hashlib, http.client, http.server, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import *; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 trial = open(os.path.abspath(sys.argv[1]), 'rb').read(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; ARCHIVE = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); START = 'start.bat' if windows else 'start.sh'; check = Checks(); sys.stdout.reconfigure(encoding='utf-8')
@@ -87,7 +87,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         while s.up() and time.time() - t < 10: time.sleep(0.02)
         assert not s.up(), 'it still answers'
     def end(s):  # as when its window is closed
-        if s.p and s.p.poll() is None: subprocess.run(['taskkill', '/T', '/F', '/PID', str(s.p.pid)], capture_output=True) if windows else os.killpg(s.p.pid, 9)
+        if s.p and s.p.poll() is None: close(s.p)
         if s.p: s.gone(); s.log.close(); s.p = None
     def files(s):
         for i in range(50):
@@ -336,6 +336,33 @@ def carded(d):  # the graphics card. What is told of one needs none; the rest ru
         c = get(p)['gpu']['compared']; wish(p, gpu=True); p.wait(lambda s: s['limits']['gpu']['on']); check(c and re.search(r'^gpu-before=[0-9.]+$', kept(p), re.M) and re.search(r'^gpu-read=[0-9.]+( [0-9.]+){4}$', kept(p), re.M) and re.search(r'^gpu-read=.* [1-9]', kept(p), re.M), 'card: how fast it wrote and read without is kept until it has been compared', [c, kept(p)])
     with place('befohlen', *how, '--gpu', 'on', '--ram', '1') as p: g = p.status()['limits']['gpu']; a = wish(p, gpu=False); check(g['on'] and g['given'] and a[0] == 400 and '--gpu' in told(a) and kept(p).startswith(mine) and 'tried' not in kept(p), 'card: what the command line gives holds', [g, a, kept(p)])
 
+def failing(d):  # the card fails within a list, at the beginning of a pass, in its middle and in a later one, while the model reads and while it writes; the answer goes on without it, with the same words
+    if windows: print('left   failing: there the driver lies in the folder of the system'); return
+    out = subprocess.run([os.path.abspath(sys.argv[1]), 'cards'], capture_output=True, encoding='utf-8').stdout; soft = [i for i, c in enumerate(json.loads(out)['cards']) if c['kind'] == 4]
+    if not soft: print('left   failing: no driver that acts as a card'); return
+    ctypes.CDLL('libvulkan.so.1'); real = next(l.split()[-1] for l in open('/proc/self/maps') if 'libvulkan.so' in l); made = os.path.join(d, 'made'); os.mkdir(made)
+    subprocess.run(['c++', '-shared', '-fPIC', '-o', os.path.join(made, 'libvulkan.so.1'), os.path.join(os.path.dirname(os.path.abspath(__file__)), 'failing.cpp'), '-ldl'], check=True)
+    r = Releases(); mine = 'model=m.mkp\nram=1\n'; text = lambda a: ''.join(x.get('delta') or '' for x in a if x['type'] in ('text', 'think'))
+    def one(pack, reads, k):  # k: which list; 0: none, and no card
+        name = f'{pack}, {"reading" if reads else "writing"}, {k}'; f = os.path.join(d, name + ' now'); most = 60; long = {'max_tokens': most, 'temperature': 0, 'effort': 'high' if pack == 'talks' else 'off'}
+        p = Place(os.path.join(d, name), r, pack=pack); p.free = True; p.env = {'MK_ISA': 'card'} | ({'LD_LIBRARY_PATH': made, 'DRIVER': real, 'FAILS': f} if k else {}); open(p.path('settings.txt'), 'w').write(mine + ('gpu=on\ngpu-good=2\n' if k else ''))
+        with p.start('--gpu-card', str(soft[0]), '--ctx', '8192'):
+            p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; id = p.talk(text='one two three', options=long)[0]['id']; q = dict(chat=id, text='four five ' * (40 if reads else 1), options=long); begun = ''
+            if not k: p.talk(**q)
+            else:
+                was = p.status()['limits']['gpu']['on']; now = lambda: (open(f + '-', 'w').write(str(k)), os.replace(f + '-', f)); a = []
+                if reads: now()
+                c = http.client.HTTPConnection('127.0.0.1', p.port, timeout=60); c.request('POST', '/api/send', json.dumps(q), {'X-Secret': p.me, 'Content-Type': 'application/json'}); got = c.getresponse()
+                while line := got.readline():
+                    if line.startswith(b'data: '): a.append(json.loads(line[6:]))
+                    if len(text(a)) > 20 and not os.path.exists(f): now()
+                c.close(); begun = text(a); s = p.wait(lambda s: not s['limits']['gpu']['on']); ask_on = a[-1].get('ask', {})
+                if not check(was and a[-1]['type'] == 'again' and 'GPUを使わずに始め直しました' in s['limits']['why'] and (not reads or not begun), f'failing: {name}: a new start without the card', [a[-1], s, p.said()]): return
+                had = json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages'][-1].get('tokens', 0) if ask_on['more'] else 0; b = p.talk(**ask_on | {'options': long | {'max_tokens': most - had}}); check(b[-1]['type'] == 'done' and len(text(b)) > len(begun), f'failing: {name}: the answer goes on', [b[-1], begun, text(b)])
+            p.talk(chat=id, text='six'); return [(m['role'], m.get('think'), m['text'], m.get('tokens')) for m in json.loads(p.ask('GET', '/api/chats/' + id)[1])['messages']]
+    kinds = [(x, y) for x in ('talks', 'words', 'many') for y in (True, False)]; want = dict(zip(kinds, at_once([lambda x=x: one(*x, 0) for x in kinds])))
+    for x, k, got in at_once([lambda x=x, k=k: (x, k, one(*x, k)) for x in kinds for k in (1, 3, 8)]): check(got == want[x], f'failing: {x[0]}, {"reading" if x[1] else "writing"}, list {k}: the same words as without a card, in that answer and in the next', [got, want[x]])
+
 def power(d):  # it fails after every step, once with a new version that is good and then with one that is not
     STEPS = [('loaded', 1), ('half', 1), ('written', 1), ('complete', 1), ('tried', 1), ('ended', 1), ('away', 1), ('placed', 1), ('started', 1), ('answered', 1), ('silent', 0), ('back', 0)]
     def one(cut, good, after):  # after: whether the next start is by the file that people open
@@ -362,6 +389,6 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1]
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))
         except Exception as e: check(False, f.__name__ + ' broke off', f'{type(e).__name__} {e}')
-    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, power]
+    cases = [listed, found, changed, automatic, refused, back, writing, limited, seeing, carded, failing, power]
     for _ in at_once([lambda f=f: case(f) for f in cases if len(sys.argv) < 3 or f.__name__ in sys.argv[2:]]): pass
 slowest = sorted((p.slowest for p in Place.all), reverse=True)[:5]; check(slowest[0][0] < 10, 'no request waits long', slowest); sys.exit(check.bad != 0)
