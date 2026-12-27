@@ -891,7 +891,11 @@ void ChatEngine::learn_need(int may) {
 }
 void ChatEngine::prepare() {
     if (!m_.vocab) return doing_.now(Activity::IDLE);
-    doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); learn_need(notes && notes->on() ? WEB | NOTES : WEB); if (const auto k = beginning(0, ""); !k.empty()) begin(k, {dir_, Vault()}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); const bool his = notes && notes->on(); learn_need(his ? WEB | NOTES : WEB);
+        for (const int w : {WEB | NOTES, 0 + WEB}) if (w == WEB || his) {  // with notes a story begins like the second
+            if (w == WEB && his) { std::lock_guard<std::mutex> l(queue_); if (end_ || !waiting_.empty()) break; }
+            if (const auto k = beginning(0, "", w); !k.empty()) begin(k, {dir_, Vault()});
+        } } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     doing_.now(Activity::IDLE);
 }
 
