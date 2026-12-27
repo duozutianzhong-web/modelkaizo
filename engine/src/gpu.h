@@ -40,11 +40,22 @@ public:
     int shader(const uint32_t* words, size_t bytes);
     // Room for vectors, on the card and for the way there and back. Offsets are in bytes and multiples of 4.
     void work(size_t bytes);
+    // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way.
+    class Aside {
+    public:
+        Aside(Gpu& g, size_t bytes, size_t there, size_t back);  // throws as put()
+        ~Aside();
+        Aside(const Aside&) = delete;
+        Aside& operator=(const Aside&) = delete;
+    private:
+        Gpu& g_; struct Kept; std::unique_ptr<Kept> kept_;
+    };
     uint8_t* there() { return static_cast<uint8_t*>(up_.host); }           // written here, then sent with up()
     const uint8_t* back() const { return static_cast<const uint8_t*>(down_.host); }  // to be read here after run()
     // One list of steps, then run(). Steps may overlap unless a then() stands between them.
     void begin(bool stops = false);  // stops: the products do nothing once word 0 of the room for vectors is not 0. See gpu_run.h
-    void up(size_t at, size_t bytes);
+    void up(size_t at, size_t bytes) { up(at, bytes, at); }
+    void up(size_t at, size_t bytes, size_t from);  // from there() + from
     // Of the groups [first, end) of a matrix with n vectors, which are as put_input() leaves them and step_in apart. The first result is
     // that of the first row of `first`.
     void product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first = 0, int end = INT_MAX);
@@ -52,7 +63,8 @@ public:
     void up_to(Block b, size_t from, size_t bytes);  // from there() + from into a place of one's own, and from one to back() + to
     void down_from(Block b, size_t to, size_t bytes);
     void then();
-    void down(size_t at, size_t bytes);
+    void down(size_t at, size_t bytes) { down(at, bytes, at); }
+    void down(size_t at, size_t bytes, size_t to);  // to back() + to
     void run();
     static size_t input_bytes(Fmt f, int nc) { return floats(f) ? size_t(nc) * 4 : size_t(nc) + nc / 32 * 4 + nc / 16 * 4; }
     static void put_input(Fmt f, int nc, const QInput& in, uint8_t* to);
@@ -71,6 +83,7 @@ private:
     void transfer(Block b, uint8_t* host, size_t bytes, bool there);
     vk::Handle program(int shader, const uint32_t* v, uint32_t n);
     void bind_sets();
+    void free_sets();
     void barrier(vk::Flags from_stage, vk::Flags to_stage, vk::Flags from, vk::Flags to);
     void check(int32_t r, const char* what) const;
 

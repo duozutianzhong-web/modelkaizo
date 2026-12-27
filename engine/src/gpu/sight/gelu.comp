@@ -1,0 +1,10 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Pass { uint x, rows, dim; } p;
+
+void main() {  // (1 + tanh(t)) / 2 = sigmoid(2t)
+    const uint at = gl_WorkGroupID.y * p.dim + gl_GlobalInvocationID.x; if (gl_GlobalInvocationID.x >= p.dim) return;
+    const float a = get(p.x + at); set(p.x + at, a / (1.0 + vexp(-1.59576912160573 * a * (a * a * 0.044715 + 1.0))));
+}

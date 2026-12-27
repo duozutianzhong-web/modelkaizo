@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "gguf.h"
+#include "gpu_sight.h"
 #include "vision_math.h"
 
 namespace mk {
@@ -63,6 +64,7 @@ public:
     }
 
     int dim() const override { return out_; }
+    void use(Gpu* card) override { card_ = card; programs_.reset(card ? new SightPrograms(*card) : nullptr); }
     Size fit(int width, int height) const override {
         const int f = patch_ * 2; const double w = width, h = height; const int64_t least = int64_t(kLeast) * f * f, most = int64_t(kMost) * f * f;
         if (width < 1 || height < 1) throw std::runtime_error("the picture is empty");
@@ -87,6 +89,8 @@ public:
         float* const x = at.x; look_at(rgb, z.width, cols, rows, px, py, at);
         const int quarter = head_ / 4; std::vector<float> turn(size_t(std::max(cols, rows)) * quarter * 2);  // [place][cos, sin]
         for (int p = 0; p < std::max(cols, rows); p++) for (int i = 0; i < quarter; i++) { const double w = p * std::pow(10000.0, -double(i) / quarter); turn[(size_t(p) * 2) * quarter + i] = (float)std::cos(w); turn[(size_t(p) * 2 + 1) * quarter + i] = (float)std::sin(w); }
+
+        if (card_) try { return on_card(at, n, cols / 2, rows / 2, px, py, turn, check); } catch (const GpuError&) {}  // no room there, or it is gone; at.x is still as it was
 
         // By head: the queries and keys, one row for each patch, and values, turned in blocks.
         float *const q = at.q, *const k = at.k, *const v = at.v, *const o = at.o; const size_t per = scratch();
@@ -149,7 +153,7 @@ private:
         at = shared; a.q = floats(uint64_t(n) * dim_); a.k = floats(uint64_t(n) * dim_); a.v = floats(uint64_t(n) * dim_); a.o = floats(uint64_t(n) * dim_); a.scratch = floats(scratch() * pool_.size());
         for (int i = 0; i < 4; i++) a.part[i] = matrix(std::string("v.blk.0.") + kParts[i]);
         for (int j = 0; j < 2; j++) for (int i = 0; i < 4; i++) { uint64_t b = 0; for (int l = j; l < layers_; l += 2) b = std::max<uint64_t>(b, size("v.blk." + std::to_string(l) + "." + kParts[i])); a.raw[j][i] = take(b); }
-        at = shared; a.first = matrix("mm.0"); a.second = matrix("mm.2"); a.last_raw = take(std::max(size("mm.0"), size("mm.2"))); a.bytes = most; return a;
+        at = shared; a.first = matrix("mm.0"); a.second = matrix("mm.2"); a.last_raw = take(size("mm.0") + size("mm.2")); a.bytes = most; return a;
     }
 
     void read(const std::string& name, uint8_t* to) const { const GTensor& t = g_.get(name); g_.files[t.file]->read_at(to, t.bytes(), t.offset); }
@@ -164,6 +168,42 @@ private:
                     float* to = panels + size_t(c) * m.in + j; for (int g = 0; g < m.in; g += 8) for (int i = g; i < g + 8; i++) for (int k = 0; k < 8; k++) to[size_t(i) * w + k] = rows[size_t(k) * m.in + i];
                 } }
         });
+    }
+    static bool half(const GTensor& t) { return t.type == G_BF16; }
+    SightSteps::Matrix shape(const std::string& name) const { const GTensor& t = g_.get(name + ".weight"); return {(int)t.ne[0], (int)t.rows(), half(t)}; }
+    // Matrices for the card, see SightSteps, then the biases and what else there is. What is written lies in memory that is slow to read.
+    uint8_t* deal(const std::vector<std::string>& names, const std::vector<std::string>& more, uint8_t* const* raw, uint8_t* to) const {
+        for (size_t i = 0; i < names.size(); i++) {
+            const GTensor& t = g_.get(names[i] + ".weight"); const SightSteps::Matrix m = shape(names[i]); const size_t row = t.row_bytes(), panel = m.bytes() / (m.out / 8);
+            pool_.dynamic(m.out / 8, 4, [&](int a, int e) {
+                std::vector<float> f(m.half ? 0 : size_t(m.in) * 8);
+                for (int p = a; p < e; p++) {
+                    const uint8_t* from = raw[i] + size_t(p) * 8 * row; uint8_t* o = to + p * panel;
+                    if (!m.half) for (int k = 0; k < 8; k++) dequant_row(t.type, from + k * row, &f[size_t(k) * m.in], m.in);
+                    for (int c = 0; c < m.in; c++) for (int k = 0; k < 8; k++) if (m.half) std::memcpy(o + (size_t(c) * 8 + k) * 2, from + k * row + c * 2, 2); else std::memcpy(o + (size_t(c) * 8 + k) * 4, &f[size_t(k) * m.in + c], 4);
+                }
+            });
+            to += m.bytes();
+        }
+        for (auto& n : more) { const auto v = g_.read_f32(g_.get(n)); std::memcpy(to, v.data(), v.size() * 4); to += v.size() * 4; }
+        return to;
+    }
+    template <class Check> Sight on_card(const Places& at, int n, int cols, int rows, const std::vector<int>& px, const std::vector<int>& py, const std::vector<float>& turn, const Check& check) {
+        std::vector<SightSteps::Layer> layers; SightSteps::Layer most{}; std::vector<uint32_t> place; for (int i = 0; i < n; i++) { place.push_back(uint32_t(px[i])); place.push_back(uint32_t(py[i])); }
+        for (int l = 0; l < layers_; l++) {
+            const std::string b = "v.blk." + std::to_string(l) + "."; layers.push_back({shape(b + kParts[0]), shape(b + kParts[1]), shape(b + kParts[2]), shape(b + kParts[3])});
+            if (!l) most = layers[0];
+            const SightSteps::Layer& m = layers[l]; most.qkv.half &= m.qkv.half; most.join.half &= m.join.half; most.up.half &= m.up.half; most.down.half &= m.down.half;
+        }
+        const auto first = shape("mm.0"), second = shape("mm.2"); SightSteps steps(*card_, *programs_, {n, dim_, heads_, ff_, out_, layers_, eps_}, most, first, second, at.x, turn, place);
+        auto bring = [&](int l) {  // on its way while the card works
+            if (l == layers_) { uint8_t* const raw[] = {at.last_raw, at.last_raw + g_.get("mm.0.weight").bytes()}; read("mm.0.weight", raw[0]); read("mm.2.weight", raw[1]); deal({"mm.0", "mm.2"}, {"mm.0.bias", "mm.2.bias", "v.post_ln.weight", "v.post_ln.bias"}, raw, steps.weights(l)); return; }
+            const std::string b = "v.blk." + std::to_string(l) + "."; std::vector<std::string> names, more; for (auto* p : kParts) { names.push_back(b + p); more.push_back(b + p + ".bias"); }
+            for (const char* p : {"ln1.weight", "ln1.bias", "ln2.weight", "ln2.bias"}) more.push_back(b + p);
+            fetch(l, at); deal(names, more, at.raw[l % 2], steps.weights(l));
+        };
+        bring(0); for (int l = 0; l < layers_; l++) { check(l); std::future<void> coming; if (l + 1 < layers_) coming = std::async(std::launch::async, bring, l + 1); steps.run(l, layers[l]); if (coming.valid()) coming.get(); }
+        check(layers_); bring(layers_); const float* v = steps.end(first, second); return {cols, rows, out_, std::vector<float>(v, v + size_t(n / 4) * out_)};
     }
     Matrix whole(const std::string& name, float* panels, uint8_t* raw) const { Matrix m; read(name + ".weight", raw); turned(name, raw, panels, m); return m; }
     void prepare(int l, const Places& at, Layer& L) const {
@@ -191,7 +231,7 @@ private:
         });
     }
 
-    Gguf g_; ThreadPool& pool_; const VisionMath& K;
+    Gpu* card_ = nullptr; std::unique_ptr<SightPrograms> programs_; Gguf g_; ThreadPool& pool_; const VisionMath& K;
     int dim_, heads_, head_, ff_, layers_, patch_, out_, side_; float eps_, mean_[3], std_[3];
 };
 
