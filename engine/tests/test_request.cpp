@@ -128,6 +128,7 @@ int main() {
     check(by({"走れメロス メロス 口調 一人称", "走れメロス ディオニス 性格 過去", "走れメロス 登場人物 一覧 性格"}), "メロス|ディオニス|-", "and one about all of them");
     check(by({"鬼滅の刃 禰豆子 性格", "鬼滅の刃 しのぶ 性格", "鬼滅の刃 善逸 性格"}), "禰豆子|しのぶ|善逸", "a name without kanji");
     check(by({"走れメロス 作品 概要 世界観", "走れメロス 登場人物 口調 性格", "走れメロス 王 政治 時代"}), "", "no names in what is asked about the work");
+    check(by({"童磨 プロフィール 身長 体重 鬼滅の刃", "鬼滅の刃 上弦 童磨 身体能力 身長"}), "", "nor where all lines are about one person");
     check(by({"京都市 もみじ 見頃 2026", "Kyoto autumn leaves peak dates"}), "", "nor in other searches"); check(by({"東京 人口 2026 統計", "東京 面積 統計 公式"}), "", "nor where only what is asked differs");
     return bad != 0;
 }

@@ -342,6 +342,8 @@ Listed asked_about(const std::vector<std::string>& texts, const std::vector<std:
 std::vector<std::string> names_in_lines(const std::vector<std::string>& lines) {
     std::vector<std::vector<U>> w; for (auto& l : lines) { if (!valid_utf8(l)) return {}; w.push_back(split(wide(l))); }
     std::vector<std::string> r; size_t named = 0; const auto in = [&](const U& x) { return std::count_if(w.begin(), w.end(), [&](auto& l) { return std::find(l.begin(), l.end(), x) != l.end(); }); };
+    // 童磨 鬼滅の刃 身長, 鬼滅の刃 上弦 童磨 身長: one person in all of them.
+    if (!w.empty()) { size_t same = 0; std::set<U> seen; for (auto& x : w[0]) same += seen.insert(x).second && in(x) == (std::ptrdiff_t)w.size() && !fact(small(x)) && !filler(x) && !trait(small(x)) && !speaks(narrow(x)); if (same > 1) return {}; }
     for (auto& l : w) {
         // The work first, in every line, then a word that no other line has, and then what is to be known.
         const bool one = l.size() > 2 && l.size() < 12 && in(l[0]) == (std::ptrdiff_t)w.size() && in(l[1]) == 1 && l[1].size() > 1 && l[1].size() < 25 && !fact(small(l[1])) && !filler(l[1]) && !trait(small(l[1]))
