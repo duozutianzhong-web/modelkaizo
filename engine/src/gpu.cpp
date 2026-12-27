@@ -169,7 +169,7 @@ void Gpu::Aside::end() {
     g_.up_ = kept_->up; g_.down_ = kept_->down; g_.work_ = kept_->work;
 }
 Gpu::Aside::~Aside() { end(); }
-uint8_t* Gpu::stage(size_t bytes) { f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource, kSeen | kInStep, 0); return static_cast<uint8_t*>(stage_.host); }
+uint8_t* Gpu::stage(size_t bytes) { if (!plan_) f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource, kSeen | kInStep, 0); return static_cast<uint8_t*>(stage_.host); }
 // One set for each arena: its weights and the working memory.
 void Gpu::bind_sets() {
     if (sets_ || arenas_.empty()) return;

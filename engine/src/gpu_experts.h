@@ -21,6 +21,7 @@ public:
     uint32_t end() const { return kTable + uint32_t(layers_) * kEach; }  // the first word behind the table; Gpu::work() must give more than that
     const std::vector<Shelf>& shelves(int layer) const { return sizes_[size_of_[layer]].shelves; }  // where experts of this layer can lie, one for each arena
     int places(int layer) const { return sizes_[size_of_[layer]].places; }
+    std::vector<int> pools() const { std::vector<int> r; for (auto& s : sizes_) r.push_back(s.places); return r; }  // the places of each
     bool holds(int layer, int id) const { return table_[key(layer, id)] != 0; }
 
     // Sends what is new, experts and table, and a then(); if nothing is, it adds nothing. The products of a layer must begin with it, as they are the
@@ -40,7 +41,7 @@ private:
     static constexpr uint32_t kBits = kEach / 32;
     struct Size { uint64_t bytes; int users = 0, places = 0; uint32_t from = 0; std::vector<Shelf> shelves = {}; };  // a pool; from: its place 0 in lies_
     struct Sent { Gpu::Block to; size_t from, bytes; };
-    static constexpr uint64_t kStage = uint64_t(256) << 20;  // RAM for the way there, unless 128 experts take less
+    static constexpr uint64_t kStage = uint64_t(64) << 20;  // RAM for the way there, unless 128 experts take less; Model::open_weights() counts it
     uint32_t bits_at(int layer) const { return kTable - uint32_t(layers_ - layer) * kBits; }  // the end of the report, where others can write only if they stop the list: look() says there what a layer needs
     std::vector<int> needs(const uint32_t* report, int layer) const;
     int key(int layer, int id) const { return layer * int(kEach) + id; }

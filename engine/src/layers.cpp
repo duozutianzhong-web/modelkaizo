@@ -16,7 +16,7 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     none = {}; return_free_memory();
 }
 static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
-static constexpr uint64_t kCardRam = 2 * kCardWork + (uint64_t(80) << 20);  // the way there and back, and the driver
+static constexpr uint64_t kCardRam = 2 * kCardWork + (uint64_t(144) << 20);  // the way there and back, that of the experts, and the driver
 void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     if (!card_error_.empty()) return;
     try {

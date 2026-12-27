@@ -53,7 +53,7 @@ private:
 struct Qwen4::OnCard : GpuExperts {
     std::unique_ptr<GpuExperts> experts; GpuPass pass; Qwen4State* at = nullptr; std::weak_ptr<char> alive;
     OnCard(Qwen4& m, const GpuPass::Size& s) : pass(*m.card, m.c, *m.ws, s, *this) {
-        try { experts = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, m.card->left() - std::min(m.card->left(), m.opt.card_besides), &m.pool); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
+        try { auto e = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, m.card->left() - std::min(m.card->left(), m.opt.card_besides), &m.pool); for (int p : e->store.pools()) m.card_experts += p; experts = std::move(e); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
     }
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { experts->look(layer, stage, picks, n, x, record); }
     void supply(int layer, const GpuRun::Report& r) override { experts->supply(layer, r); }
