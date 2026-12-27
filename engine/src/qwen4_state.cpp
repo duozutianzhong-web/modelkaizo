@@ -23,6 +23,15 @@ void Qwen4::save(State& base, const std::string& file, const Vault& v) {
     s.kv->sync(); o.done();
 }
 
+std::unique_ptr<State> Qwen4::copy(State& base) {
+    auto& s = static_cast<Qwen4State&>(base); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+    auto r = Model::new_state(); auto& to = static_cast<Qwen4State&>(*r); copy_blocks(s, to); const auto same = [](Buffer& b, const Buffer& a) { std::memcpy(b.p, a.p, a.n); };
+    for (size_t i = 0; i < s.lin.size(); i++) { auto &l = s.lin[i], &t = to.lin[i]; same(t.S[0], l.S[l.cur]); t.base = l.base; same(t.k, l.k); same(t.delta, l.delta); t.decay = l.decay; same(t.conv, l.conv); t.held = l.held; }
+    same(to.ple, s.ple); to.ple_held = s.ple_held;
+    if (s.ahead) { std::memcpy(to.ahead->h.p, s.ahead->h.p, size_t(c.dim) * c.streams * 4); to.ahead->ready = s.ahead->ready; }
+    return r;
+}
+
 // `s` must come fresh from new_state() with the same attention file the conversation was saved with.
 void Qwen4::load(State& base, const std::string& file, const Vault& v) {
     auto& s = static_cast<Qwen4State&>(base);

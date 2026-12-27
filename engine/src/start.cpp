@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <sstream>
 #include <vector>
 
 #include "door.h"
@@ -36,6 +36,9 @@ std::string ask_short(const std::string& question) {
     return r;
 }
 bool yes(const std::string& question) { const std::string s = ask_short(question + "\n  はい → y、いいえ → n を入力してEnter: "); return s == "y" || s == "Y" || s == "yes" || s == "はい"; }
+bool agreed(const std::string& question) {  // to what is nearly always right
+    for (;;) { const std::string s = ask_short(question + "\n  はい → そのままEnter、いいえ → n を入力してEnter: "); if (s.empty() || s == "y" || s == "Y" || s == "yes" || s == "はい") return true; if (s == "n" || s == "N" || s == "no" || s == "いいえ") return false; }
+}
 size_t ask_number(const std::string& question, size_t most) {
     for (;;) { const std::string s = ask_short(question); if (s.empty()) return 1; const int n = std::atoi(s.c_str()); if (n >= 1 && (size_t)n <= most) return (size_t)n; std::printf("  1から%dまでの数字を入力してください。\n", (int)most); }
 }
@@ -132,6 +135,12 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
         }
         throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
     }
+    if (places::fresh()) for (auto& e : places::earlier(Door::profile())) {
+        update::asking(); const std::string what = e.model.empty() ? "会話" : e.chats.empty() ? "モデル" : "モデルと会話"; if (!agreed("\n前に使っていた" + what + "が見つかりました: " + e.at + "。これを使いますか?")) continue;
+        while (!Claim(e.folder)) ask("  そのフォルダのmodelkaizoが動いています。その窓を閉じてからEnter: ");
+        places::use(e); o = places::settings(); options.insert(o.begin(), o.end());
+        std::printf("  元の場所に置いたまま使います。次のものは消さないでください。\n%s%s\n", e.model.empty() ? "" : ("    モデル  " + e.model + "\n").c_str(), e.chats.empty() ? "" : ("    会話    " + e.chats + "\n").c_str()); break;
+    }
     const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : std::min(total * 0.6, 19.3), room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
     std::printf("CPU  %s(%s、%dコア)\nRAM  %.1fGB(空き%.1fGB)。最大で約%.1fGBを使います\n", cpu == "scalar" ? "動きますが、古い種類なのでとても遅くなります" : "問題ありません", cpu.c_str(), physical_cores(), total, room, ram);
     if (total < 7) std::printf("     RAMが少ないため、標準のモデルはとても遅いか、動かないことがあります。\n");
@@ -146,12 +155,12 @@ std::string chats_to_open(const std::string& model, const std::map<std::string, 
     return i->second;
 }
 
-void remember(const std::string& model, const std::string& chats) {
+void remember(const std::string& model, const std::string& chats) try {
     const auto o = places::settings(); const auto k = o.find("model"); const bool add = !chats.empty() && !o.count("dir"); const std::string m = utf8(fs::absolute(fs_path(model)).lexically_normal()); if (k != o.end() && k->second == m && !add) return;
-    std::string kept, line; for (std::ifstream f(fs_path(places::settings_file())); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line.rfind("model=", 0) != 0) kept += line + "\n"; }
+    std::string kept, line; for (std::istringstream f(places::settings_text()); std::getline(f, line);) { while (!line.empty() && line.back() == '\r') line.pop_back(); if (line.rfind("model=", 0) != 0) kept += line + "\n"; }
     if (kept.empty()) kept = "# modelkaizoの設定です。このファイルを消すと、次に開いたときにモデルを選び直せます。\n# 使うRAMの上限(GB)を決めるときは、次の行の先頭の # を消して、数字を書き換えてください。\n#ram=5\n";
     if (add) kept += "dir=" + chats + "\n";
     kept += "model=" + (places::inside(m) ? utf8(fs_path(m).lexically_relative(fs_path(places::data().folder))) : m) + "\n";  // so that the folder can be moved with all that is in it
-    try { places::keep_settings(kept); } catch (const std::exception&) { std::printf("設定を保存できませんでした。次に開いたときも、同じことを聞きます。\n"); }
-}
+    places::keep_settings(kept);
+} catch (const std::exception&) { std::printf("設定を保存できませんでした。次に開いたときも、同じことを聞きます。\n"); }
 }  // namespace mk

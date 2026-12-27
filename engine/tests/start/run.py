@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     finally: p.kill(); p.wait()
     n = len(asked); t = time.time(); p, text = serve(home, []); check(f'the next start asks nothing ({time.time() - t:.1f} s)', p.poll() is None and len(asked) == n and '入力' not in text.split('準備ができました')[0], text); check('and leads to the same secret', api('enter', body={'code': codes(text)[0]})[1]['secret'] == own); p.kill(); p.wait()
     other = os.path.join(d, 'other'); os.mkdir(other); os.rename(one, os.path.join(d, 'my file.gguf'))
-    p, text = serve(other, ['2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
+    p, text = serve(other, ['n', '2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and text.count('これを使いますか?') == 1 and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
     windows = os.name == 'nt'; name = 'start.bat' if windows else 'start.sh'
     # the start file, double-clicked in a freshly unpacked folder, up to the page
     new = os.path.join(d, '新しい フォルダー'); os.mkdir(new); file = os.path.join(new, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file); shutil.copy(program, os.path.join(new, 'modelkaizo' + '.exe' * windows))
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     if not windows:  # a browser that only notes what it is asked to open
         browser = os.path.join(d, 'bin', 'xdg-open'); os.mkdir(os.path.dirname(browser)); open(browser, 'w').write(f'#!/bin/sh\necho "$1" > "{opened}"\n'); os.chmod(browser, 0o755); os.environ.update(DISPLAY=':0', PATH=os.path.dirname(browser) + ':' + os.environ['PATH'])
     options = command()[2:]; line = f'cmd /c ""{file}" {" ".join(options)}"' if windows else [file, *options]
-    end, text, ok = window(line, ['どのモデルを使いますか?', '２', 'ファイルの場所(.gguf、.mkp)を入力してEnter:', page, 'モデルを置く場所', 'モデル置き場', 'ダウンロードを始めますか?', 'ｙ', '準備ができました。ブラウザの画面でお使いください。'])
+    end, text, ok = window(line, ['my file.mkp。これを使いますか?', 'n', 'はじめての モデル。これを使いますか?', 'いいえ', 'どのモデルを使いますか?', '２', 'ファイルの場所(.gguf、.mkp)を入力してEnter:', page, 'モデルを置く場所', 'モデル置き場', 'ダウンロードを始めますか?', 'ｙ', '準備ができました。ブラウザの画面でお使いください。'])
     try:
         check(f'{name} leads through the questions to the chat', ok and os.path.exists(os.path.join(new, 'モデル置き場', 'tiny model.mkp')), text)
         try: got = urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=5).read().decode()

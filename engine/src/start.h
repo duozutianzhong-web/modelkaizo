@@ -4,8 +4,8 @@
 #include <string>
 
 namespace mk {
-// Returns the model to open: the one in settings.txt, see places.h, or else it asks which one, and downloads, checks and converts
-// it. What else that file says is added to `options`. Empty: the chat is running already and its page has been opened.
+// Returns the model to open: the one in settings.txt, see places.h, or else what an earlier folder has, if
+// he agrees, or else it asks which one, and downloads, checks and converts it. What else that file says is added to `options`. Empty: the chat is running already and its page has been opened.
 std::string model_to_start(std::map<std::string, std::string>& options);
 std::string chats_to_open(const std::string& model, const std::map<std::string, std::string>& options);  // the folder with the conversations
 void remember(const std::string& model, const std::string& chats);  // for the next start, once the model has proved to work. chats: empty if they lie where they are looked for anyway

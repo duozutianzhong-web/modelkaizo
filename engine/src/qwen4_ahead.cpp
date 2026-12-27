@@ -22,16 +22,16 @@ void Qwen4::ahead_input(const int* tokens, int n, const std::function<const floa
 }
 
 // Runs after the main layers: puts the new tokens into the layer's attention memory. Nothing else of it is needed for them.
-void Qwen4::ahead_store(Qwen4State& s, const int* tokens, int64_t P, const float* all, int n) {
-    const int W = c.dim * c.streams, il = c.layers; auto& A = *s.ahead; const float* before = A.h.as<float>();
-    static thread_local std::vector<const int8_t*> at; if (at.size() < s.pos.size()) at.resize(s.pos.size());
-    std::vector<int8_t*> fresh; std::vector<float> none; if (!A.ready) { none.resize(W); before = none.data(); }
+void Qwen4::ahead_store(Lanes lanes, const int* tokens, const float* all, int n) {
+    const int W = c.dim * c.streams, il = c.layers; Lane own; std::vector<float> none; Fresh fresh;
+    static thread_local std::vector<const int8_t*> at; for (auto& l : lanes) { if (at.size() < l.s->pos.size()) at.resize(l.s->pos.size()); if (!l.s->ahead->ready) none.resize(W); }
     float *res = scratch(S_ARES, size_t(std::min(n, kChunk)) * W), *cur = scratch(S_GUESS, size_t(kChunk) * c.dim);
     for (int a = 0; a < n; a += kChunk) {
-        const int m = std::min(kChunk, n - a); ahead_input(tokens + a, m, [&](int t) { return a + t ? all + size_t(a + t - 1) * W : before; }, res);
-        mix(L_[il].attn_mix, res, m, cur, nullptr); remember(s, il, P + a, cur, m, at.data(), fresh);
+        const int m = std::min(kChunk, n - a); const Lanes ls = part(lanes, a, m, own);
+        ahead_input(tokens + a, m, [&](int t) { const Lane& l = ls[whose(ls, t)]; return l.at + t > l.first ? all + size_t(a + t - 1) * W : l.s->ahead->ready ? l.s->ahead->h.as<float>() : none.data(); }, res);
+        mix(L_[il].attn_mix, res, m, cur, nullptr); remember(ls, il, cur, m, at.data(), fresh);
     }
-    A.held = std::min(n, kUndo + 1); std::memcpy(A.h.as<float>() + W, all + size_t(n - A.held) * W, size_t(A.held) * W * 4);
+    for (auto& l : lanes) { auto& A = *l.s->ahead; A.held = std::min(l.n, kUndo + 1); std::memcpy(A.h.as<float>() + W, all + size_t(l.first + l.n - A.held) * W, size_t(A.held) * W * 4); }
 }
 
 bool Qwen4::guess(State& base, int i, int token, Guess& g) {

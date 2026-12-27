@@ -171,6 +171,8 @@ with tempfile.TemporaryDirectory(prefix='mk 取得 ', ignore_cleanup_errors=True
     lost = json.loads(beside['list.json']); lost['original']['files'][[i for i, x in enumerate(lost['original']['files']) if 'rest' in x][0]].pop('rest'); offer('own-rest', original, {**beside, 'list.json': json.dumps(lost).encode()}); refused_own('a list that cannot check the original', '一覧が、元のモデルに合いません', 'own-rest')
     for what, change in (('no list', b'<html>'), ('a list with a path', json.dumps({**l, 'layers': [{**l['layers'][0], 'name': '../layer-0.groups'}]}).encode()), ('a list with the name of the original', json.dumps({**l, 'name': 'm'}).encode()), ('a list with a layer twice', json.dumps({**l, 'layers': l['layers'][:1] * 2}).encode())):
         ours['own-list'] = 'm-own'; repos['own-list'] = Repo({'list.json': change}); refused_own(what, '一覧の内容が正しくありません', 'own-list')
+    l = json.loads(beside['list.json']); offer('own-today', original, {**beside, 'list.json': json.dumps({**l, 'format': 'MKPACK01'}).encode()}); right('a list that names the format of today', 'own-today', folder(), whole, 60000)
+    for what, new in (('a list for a later program', {**l, 'format': 'MKPACK02'}), ('one that has another form as well', {'format': 'MKPACK09', 'parts': []})): ours['own-new'] = 'm-own'; repos['own-new'] = Repo({**original, **beside, 'list.json': json.dumps(new).encode()}); refused_own(what, 'modelkaizoの新しい版が必要です', 'own-new', len(json.dumps(new)) + 1)
     offer('own-whole', original, beside, ranges=False); refused_own('our own experts from a server without ranges', '一部だけ', 'own-whole', 1 << 40)
 
     # A model that no disk has room for

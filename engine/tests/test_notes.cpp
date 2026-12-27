@@ -2,12 +2,18 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <thread>
 
 #include "notes.h"
 #include "platform.h"
+
+#ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using namespace mk; namespace fs = std::filesystem;
 int bad = 0;
@@ -41,6 +47,23 @@ void saving(const fs::path& d) {
     if (!ec) { n.choose(utf8(vault), "link/new"); check(!fails([&] { n.save("x", "y"); }).empty() && fs::is_empty(d / "outside"), "not through a link that leads out of the vault"); }
     n.choose(utf8(vault), ""); check(n.save("oben", "x").str("file") == "oben.md" && fs::exists(vault / "oben.md"), "into the vault itself");
     n.choose("", ""); check(n.settings().str("vault").empty() && !fs::exists(home / ".notes") && !fails([&] { n.save("x", "y"); }).empty(), "and none again");
+}
+
+// Whatever is saved or read: every file that was there is still there as it was, in the vault and beside it.
+void nothing_lost(const fs::path& d) {
+    const fs::path vault = d / "V", home = d / "home"; Secret me; random_bytes(me.b, 32); std::error_code ec;
+    for (const char* f : {"V/a.md", "V/a 2.md", "V/b.md", "V/b/c.md", "V/to/a.md", "V/to/x.txt", "V/.obsidian/app.json", "V/bild.png", "a.md", "to/a.md", "out/o.md"}) put(d / f, std::string(f) + " as it was, a whale\n");
+    fs::create_symlink(d / "out" / "o.md", vault / "to" / "link.md", ec); fs::create_symlink(d / "out" / "none.md", vault / "to" / "leer.md", ec); const bool links = !ec;
+    auto all = [&] { std::map<std::string, std::pair<std::string, fs::file_time_type>> r; for (auto& e : fs::recursive_directory_iterator(d)) if (const std::string p = utf8(e.path().lexically_relative(d)); e.is_regular_file() && !p.starts_with("home")) r[p] = {all_of(e.path()), e.last_write_time()}; return r; };
+    const auto was = all(); auto lost = [&] { const auto now = all(); std::string r; for (auto& [p, x] : was) if (auto i = now.find(p); i == now.end() || i->second != x) r += p + " "; return r; };
+    Notes n(utf8(home), me); n.choose(utf8(vault), "to"); n.refresh(); n.search("whale", {}); n.open("a", "x"); n.open("../a", "x"); check(lost().empty() && all().size() == was.size(), "reading changes nothing", lost());
+    std::string made; for (const char* t : {"a", "a", "../a", "../../a", "b/c", "/a", "..", "a.md", "link", "leer", "x.txt", "C:\\a", "a/../../b"}) made += n.save(t, "new").str("file") + "\n";
+    check(lost().empty(), "saving changes no other file", lost()); bool within = !fs::exists(d / "out" / "none.md"); for (auto& [p, x] : all()) within = within && (was.count(p) || (fs::path(p).parent_path() == fs::path("V/to") && x.first == "new")); check(within && all().size() == was.size() + 13, "what is new is in its folder", made); if (links) check(made.find("to/link 2.md\nto/leer 2.md\n") != made.npos, "a link is something that is there", made);
+#ifndef _WIN32
+    const auto before = all(); std::signal(SIGXFSZ, SIG_IGN); rlimit old{}; getrlimit(RLIMIT_FSIZE, &old); rlimit small = old; small.rlim_cur = 5000; setrlimit(RLIMIT_FSIZE, &small);  // as if the disk were full
+    const std::string e = fails([&] { n.save("a", std::string(100000, 'x')); }); setrlimit(RLIMIT_FSIZE, &old); check(e == kDiskFull && all() == before, "on a full disk no half a note stays, and all others do", e);
+#endif
+    n.choose("", ""); check(lost().empty() && !fs::exists(home), "nor does it matter when the vault is not wanted any more", lost());
 }
 
 void list(const fs::path& d) {
@@ -91,6 +114,9 @@ void reading(const fs::path& d) {
     for (const char* q : {"富士山の高さは？", "大谷翔平の年齢は？", "鈴木の電話番号は？", "佐藤さんの誕生日", "東京駅の忘れ物どうなった？", "プロジェクトの締め切りは？", "歯医者の代金はいくら？", "ノートに東京の人口はある？"}) check(where(q) == "only", std::string("only in the notes: ") + q, where(q));
     for (const char* q : {"日本で一番高い山は？", "雪国の作者は誰？", "東京の人口は現在何人？", "東京タワーの高さは？", "イチローの年齢は？", "ロキソニンの副作用は？", "ピカチュウの進化先は？", "いまの首相は誰？", "富士山の高さをネットで調べて", "How tall is the Eiffel Tower?"}) check(where(q) == "anywhere", std::string("as without notes: ") + q, where(q));
     put(vault / fs_path("英語.md"), "毎朝ニュースを聞く。\n"); one->refresh(); check(eventually([&] { return where("ニュースはいつ聞く？") == "first"; }) && where("最新のニュース") == "anywhere", "no note tells the news of today"); fs::remove(vault / fs_path("英語.md"));
+    auto general = [&](const char* q, const char* words = "") { const auto w = one->where(q, words, true); return std::string(w == Notes::ONLY ? "only" : w == Notes::FIRST ? "first" : "anywhere"); };  // as when the model finds it to be of the world
+    check(general("富士山の火口の直径と標高は？") == "anywhere" && where("富士山の火口の直径と標高は？") == "only" && general("富士山の高さは？") == "first", "the name of a note does not keep back what is known to be general", general("富士山の火口の直径と標高は？") + " " + general("富士山の高さは？"));
+    for (const char* q : {"大谷翔平の年齢は？", "鈴木の電話番号は？", "私の富士山の写真は？"}) check(general(q) == "only", std::string("but this: ") + q, general(q));
     check(where("鶏肉と大根は何分煮る？") == "first" && where("ノートとネットで調べて") == "first", "first in the notes"); check(where("日本で一番高い山は？", "富士山 標高") == "only" && where("日本で一番高い山は？", "日本 最高峰 標高") == "anywhere", "what the model would search for counts, too");
     fs::remove(vault / fs_path("富士山.md")); fs::remove(vault / fs_path("連絡.md")); one->refresh(); eventually([&] { return !one->fit("富士山").named; }); check(where("大谷翔平の年齢は？") == "anywhere", "until the note is gone");
     check(titles(one->open("家計", "x")) == "家計" && titles(one->open("[[berlin trip]]", "x")) == "Berlin trip" && titles(one->open("健康/歯医者.md", "x")) == "歯医者", "opened by name");
@@ -122,6 +148,6 @@ void many(const fs::path& d) {
 
 int main() {
     const fs::path d = fs::temp_directory_path() / ("mk_notes_" + std::to_string((long long)(now_s() * 1e6))); fs::create_directories(d);
-    names(); words(); saving(d / "saving"); list(d / "list"); reading(d / "reading"); many(d);
+    names(); words(); saving(d / "saving"); nothing_lost(d / "lost"); list(d / "list"); reading(d / "reading"); many(d);
     std::error_code ec; fs::remove_all(d, ec); std::printf(bad ? "%d FAILED\n" : "all passed\n", bad); return bad != 0;
 }

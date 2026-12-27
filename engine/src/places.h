@@ -20,7 +20,8 @@
 //           .gone/                   what is being deleted                          at once
 //           OWNER/.new-ID, .old-ID   a conversation while it is encrypted           see ChatEngine::settle()
 //   NAME.tmp                         NAME while it is written                       until it is complete and takes the place of NAME
-// Elsewhere: updates/ next to the program (update.h), and the key and what belongs to it in the user's profile (door.h).
+// Elsewhere: updates/ next to the program (update.h), and in the user's profile the key and what belongs to it (door.h), and folders.json: the
+// folders that `start` has used last, for one in a new folder, each until it is gone.
 #pragma once
 #include <chrono>
 #include <cstdlib>
@@ -35,7 +36,8 @@ namespace mk::places {
 
 using Time = std::filesystem::file_time_type;
 constexpr const char* kStart = ".start-";
-bool missing(const std::filesystem::path& p);  // false, too, if the system cannot tell
+bool missing(const std::filesystem::path& p);  // false, too, if the system cannot tell. Only what is missing for certain may be made anew
+void remove_files(const std::string& folder);    // those of a conversation; what somebody else has put there stays, and the folder then, too
 bool is_id(const std::string& name);     // of a conversation or a file
 bool is_owner(const std::string& name);  // the folder of a person, see owner_id()
 inline double day() { const char* s = std::getenv("MK_DAY"); return s && *s ? std::atof(s) : 86400; }  // seconds from one clean-up to the next. Tests make it shorter
@@ -50,9 +52,17 @@ std::string temp();                               // creates it
 bool inside(const std::string& path);             // the one folder
 bool writable(const std::string& folder);
 std::string existing(const std::string& folder);  // or what it would be created in
-std::map<std::string, std::string> settings();    // what the file says; paths in it are complete
+std::map<std::string, std::string> settings();    // what the file says; paths in it are complete. An error if it is there and cannot be read
+std::string settings_text();
 void keep_settings(const std::string& text);
 void take_over();                                 // the settings from data().old
+// What a start in a folder with nothing of ours in it can go on with, so that whoever unpacks a new version beside the old one neither downloads
+// the model again nor misses his conversations. All of it stays where it is, and the older version can go on with it, too.
+struct Earlier { std::string folder, at, model, chats; };  // at: for people. model, chats: empty if there is none
+bool fresh();
+std::vector<Earlier> earlier(const std::string& profile);  // the one used last first. What is gone or cannot be read is forgotten
+void use(const Earlier& e);                                // from now on the settings of this folder name them
+void used(const std::string& profile, const std::string& model);  // for the next new folder. Writes only when something is different
 // Where the conversations are: where some lie already, else in the one folder. They are never moved: an older version, too, must find them again.
 // model: they used to lie next to it. here: or in the current folder.
 std::string chats(const std::string& model, bool here);

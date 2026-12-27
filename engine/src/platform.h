@@ -82,6 +82,7 @@ inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
 // Zero-initialised, 2MB-aligned when large (huge pages requested where available).
 void* big_alloc(size_t n);
 void big_free(void* p, size_t n);
+void drop_pages(void* p, size_t n);  // of a big_alloc(): takes no RAM until it is written again; what it held is lost
 
 struct Buffer {
     uint8_t* p = nullptr;
@@ -135,6 +136,10 @@ class Working { public: Working() {} };
 double now_s();
 double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
+// The whole path in the form that Windows opens however long it is; without it 260 characters are the end on most PCs.
+std::filesystem::path long_path(const std::string& path);
+// Whether a file is only a name here, and reading it would download it: OneDrive and the like.
+bool in_cloud(const std::filesystem::path& p);
 uint64_t disk_bytes(const std::string& file);  // what it takes there: less than its size if parts of it were never written
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();

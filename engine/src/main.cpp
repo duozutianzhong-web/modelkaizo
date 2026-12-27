@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,7 @@
 #include "model.h"
 #include "pack.h"
 #include "places.h"
+#include "pens.h"
 #include "platform.h"
 #include "server.h"
 #include "start.h"
@@ -84,7 +86,7 @@ int main(int argc, char** argv) try {
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::string sight = a.s("vision"); if (sight.empty()) { const std::string beside = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; if (std::filesystem::exists(fs_path(beside))) sight = beside; }  // the encoder for pictures may lie next to the model
         if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
-        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir"));
+        std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); auto mp = open_model(o); Model& m = *mp; if (guided) { remember(o.path, named || places::inside(a.s("dir")) ? "" : a.s("dir")); places::used(Door::profile(), o.path); }
         std::thread([at = utf8(std::filesystem::absolute(fs_path(o.path)).parent_path())] { for (;;) { places::clean_models(at); places::clean_data(); std::this_thread::sleep_for(std::chrono::duration<double>(places::day())); } }).detach();  // only now, as whoever still chooses a model may go on with what is there
         std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
@@ -109,7 +111,7 @@ int main(int argc, char** argv) try {
         const auto r = ChatEngine::copy_plain(a.s("dir"), who, a.pos[0]); std::string left; for (auto& x : r.unread) left += (left.empty() ? "" : "、") + x;
         std::printf("会話%d件を暗号のない形で書き出しました: %s。%s%s\n", r.chats, a.pos[0].c_str(), left.empty() ? "読めなかったものはありません。" : "読めなかったもの: ", left.c_str()); return r.unread.empty() ? 0 : 1;
     }
-    if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
+    if (cmd == "eval") {  // MODEL --ids FILE [--gen N [--parts FILE --pens N]] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
         const auto ids = read_ids(a);
@@ -124,17 +126,26 @@ int main(int argc, char** argv) try {
         if (out) std::fclose(out);
         report(m, s.get(), "prompt", n, now_s() - t, cpu_seconds() - cpu); if (!a.s("save").empty()) m.save(*s, a.s("save"), Vault());
         const int gen = (int)a.f("gen", 0); if (!gen) return 0;
+        if (!a.s("parts").empty()) {  // each line the ids that a part begins with
+            std::vector<std::vector<int>> parts, made; std::ifstream f(fs_path(a.s("parts"))); for (std::string l; std::getline(f, l);) { std::istringstream x(l); parts.emplace_back(std::istream_iterator<int>(x), std::istream_iterator<int>()); if (parts.back().empty()) parts.pop_back(); }
+            made.resize(parts.size()); m.accept(*s, (int)s->fresh.size()); Sampling sp; sp.temperature = a.f("temp", 0); t = now_s(); cpu = cpu_seconds(); double begun = 0; int n = 0; m.time = {}; m.ws->stats = {};
+            const int pens = write_parts(m, *s, parts, (int)a.f("pens", 4), sp, 1, [&](int p, int k) { made[p].push_back(k); n++; if (made[p].size() == 1) begun = now_s() - t; return (int)made[p].size() < gen; });
+            const double secs = now_s() - t; for (size_t p = 0; p < made.size(); p++) { std::printf("part %zu:", p); for (int k : made[p]) std::printf(" %d", k); std::printf("\n"); }
+            std::printf("%d at once: %.2f tokens a second, the last part begun after %.1f s\n", pens, n / secs, begun); report(m, s.get(), "parts", n, secs, cpu_seconds() - cpu); return 0;
+        }
         std::printf("gen:"); t = now_s(); cpu = cpu_seconds(); std::vector<int> made{cur}; Sampling sp; sp.temperature = a.f("temp", 0); Decoder dec(m, sp, 1); dec.always = a.f("always", 0) != 0; dec.most = (int)a.f("most", dec.most); dec.echo = a.f("echo", 1) != 0; bool ended = false; m.accept(*s, (int)s->fresh.size());
         while ((int)made.size() < gen) cur = dec.step(*s, cur, [&](int k) { made.push_back(k); return true; }, ended);
         const double secs = now_s() - t; cpu = cpu_seconds() - cpu; const int count = (int)made.size() - 1; made.resize(gen); for (int k : made) std::printf(" %d", k);
         std::printf("\n"); if (dec.stats.echoed) std::printf("copied guesses: %lld, %lld right\n", (long long)dec.stats.echoed, (long long)dec.stats.echo_right);
         if (dec.stats.guessed) std::printf("guesses: %.2f tokens per step, %.0f%% of %lld right (%lld made), %.1f ms/token\n", double(dec.stats.tokens) / dec.stats.steps, 100.0 * dec.stats.accepted / std::max<int64_t>(1, dec.stats.guessed), (long long)dec.stats.guessed, (long long)dec.stats.tried, m.time.draft * 1000 / count); report(m, s.get(), "generation", count, secs, cpu); std::printf("%s\n", m.tok.decode(made).c_str()); return 0;
     }
-    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1]: undoing, resuming and dropping old blocks must not change what comes next
+    if (cmd == "selftest") {  // MODEL --ids FILE --dir DIR [--people 1] [--streams 1: only conversations side by side]: undoing, resuming and dropping old blocks must not change what comes next
         Options o = options(a); o.context = 4096; auto mp = open_model(o); Model& m = *mp; auto ids = read_ids(a); const std::string dir = a.s("dir"); if (!named) throw std::runtime_error("--dir FOLDER is missing"); const int V = m.vocab_out(); std::vector<float> lg(size_t(kUndo) * V), ref(V); int fails = 0;
         auto greedy = [&](State& s, int n) { std::vector<int> r; for (int i = 0; i < n; i++) { r.push_back(argmax(lg.data(), m.vocab)); m.forward(s, &r.back(), 1, lg.data(), 1); } return r; };
         auto check = [&](const char* what, bool ok) { std::printf("%-58s %s\n", what, ok ? "ok" : "FAILED"); std::fflush(stdout); fails += !ok; };
         auto diff = [&] { double e = 0; for (int i = 0; i < m.vocab; i++) e = std::max(e, (double)std::fabs(lg[i] - ref[i])); return e; };
+        if (m.can_share()) check_streams(m, dir, ids, check);
+        if (a.f("streams", 0)) return fails ? 1 : 0;
         const int n = std::min((int)ids.size(), (int)a.f("n", 301));
         auto s = m.new_state(dir + "/a", Vault()); m.forward(*s, ids.data(), n, lg.data(), 1); std::copy_n(lg.data(), V, ref.data()); m.save(*s, dir + "/a.state", Vault()); const auto want = greedy(*s, 12);
         { auto r = m.new_state(dir + "/a", Vault()); m.load(*r, dir + "/a.state", Vault()); std::copy_n(ref.data(), V, lg.data()); check("resume from disk", greedy(*r, 12) == want); }

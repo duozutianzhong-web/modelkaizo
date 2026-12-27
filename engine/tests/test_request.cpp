@@ -13,13 +13,15 @@ int main() {
     const std::pair<const char*, const char*> lists[] = {
         {"胡蝶しのぶ、冨岡義勇、竈門炭治郎、不死川実弥の4人が出てくる短い物語を書いて。公式の設定を調べてから", "胡蝶しのぶ|冨岡義勇|竈門炭治郎|不死川実弥"}, {"鬼滅の刃の胡蝶しのぶ、冨岡義勇、竈門炭治郎と不死川実弥について調べて", "胡蝶しのぶ|冨岡義勇|竈門炭治郎|不死川実弥"},
         {"『葬送のフリーレン』のフリーレン、フェルン、シュタルクの性格と口調を教えて", "フリーレン|フェルン|シュタルク"}, {"うずまきナルト、うちはサスケ、春野サクラの性格", "うずまきナルト|うちはサスケ|春野サクラ"}, {"「炭治郎」「禰豆子」と「善逸」の口調", "炭治郎|禰豆子|善逸"},
-        {"次のキャラを調べて:\n- 胡蝶しのぶ\n- 冨岡義勇: 水柱\n- 竈門炭治郎", "胡蝶しのぶ|冨岡義勇|竈門炭治郎"}, {"次のキャラを調べて\n胡蝶しのぶ\n冨岡義勇\n竈門炭治郎\n物語を書いて", "胡蝶しのぶ|冨岡義勇|竈門炭治郎"}, {"炭治郎と義勇の物語を書いて", "炭治郎|義勇"}, {"炭治郎、善逸の性格", "炭治郎|善逸"},
+        {"次のキャラを調べて:\n- 胡蝶しのぶ\n- 冨岡義勇: 水柱\n- 竈門炭治郎", "胡蝶しのぶ|冨岡義勇|竈門炭治郎"}, {"次のキャラを調べて\n胡蝶しのぶ\n冨岡義勇\n竈門炭治郎\n物語を書いて", "胡蝶しのぶ|冨岡義勇|竈門炭治郎"}, {"炭治郎と義勇の物語を書いて", "炭治郎|義勇"}, {"炭治郎、善逸の性格", "炭治郎|善逸"}, {"織田信長、明智光秀、豊臣秀吉、徳川家康の生年、没年、幼名、主な戦いを調べて表で比べて", "織田信長|明智光秀|豊臣秀吉|徳川家康"}, {"iPhone 17、Pixel 10、Galaxy S26の画面サイズ、重さ、バッテリー容量、日本での価格を調べて表にして", "iPhone 17|Pixel 10|Galaxy S26"}, {"栗花落カナヲと胡蝶しのぶの性格、能力、年齢", "栗花落カナヲ|胡蝶しのぶ"},
         {"Write a story with Goku, Vegeta and Frieza in it", "Goku|Vegeta|Frieza"}, {"Compare Python, Java and Rust", "Python|Java|Rust"}, {"iPhone 17とPixel 10の違い", "iPhone 17|Pixel 10"}, {"鬼滅の刃、呪術廻戦、ワンピースの発売日", "鬼滅の刃|呪術廻戦|ワンピース"},
         // None of these lists several that are each to be looked up.
         {"鬼滅の刃のキャラを調べて", ""}, {"胡蝶しのぶの性格、口調、関係を調べて", ""}, {"鬼滅の刃、炭治郎の性格", ""}, {"りんご、みかんを使ったレシピ", ""}, {"今日、東京の天気は？", ""}, {"罪と罰の作者は誰", ""}, {"美女と野獣の登場人物の性格", ""}, {"友達と京都に行く", ""}, {"見て、聞いて、考えて書いて", ""}, {"最新の情報を調べて、比較、分析して、まとめて", ""}, {"What is the latest stable version of Rust?", ""}, {"", ""}, {"、、と、", ""}, {"\xE3\x80", ""}};
     for (auto& [q, names] : lists) check(join(listed(q).names), names, std::string("listed: ") + q);
     for (const char* q : {"『葬送のフリーレン』のフリーレン、フェルンの性格", "葬送のフリーレンに出てくるフリーレン、フェルン、シュタルク", "葬送のフリーレンのフリーレン、フェルン、シュタルク"}) check(join(listed(q).works), "葬送のフリーレン", std::string("the title of a work is not the one it is named after: ") + q);
 
+    for (const char* q : {"胡蝶しのぶの性格は？", "このキャラを教えて", "鬼滅の刃 胡蝶しのぶ プロフィール 設定", "Goku personality and powers"}) check(about_someone(q) ? "1" : "0", "1", q);
+    for (const char* q : {"東京スカイツリーの高さと開業した年", "キャラメルの作り方", "Wi-Fiの設定を教えて", "What is the population of Tokyo?"}) check(about_someone(q) ? "1" : "0", "0", q);
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
 
