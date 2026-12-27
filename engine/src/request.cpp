@@ -527,12 +527,21 @@ size_t sort_list(const std::vector<std::string>& lines, size_t i, const Namer& w
 }  // namespace
 
 bool names_one(const std::string& text, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t which) { for (auto& x : Namer(names, works).in(Namer::low(text))) if (x.who == which) return true; return false; }
+static std::string unlinked(const std::string& l) {  // [アオイ](https://…)と戦い is read as アオイと戦い
+    std::string r; for (size_t i = 0; i < l.size(); i++) {
+        if (l[i] == '[') if (const size_t m = l.find("](", i), e = m == l.npos ? m : l.find(')', m); e != l.npos && l.find('[', i + 1) > m && (l.compare(m + 2, 4, "http") == 0 || l[m + 2] == '/' || l[m + 2] == '#')) { r += l.substr(i + 1, m - i - 1); i = e; continue; }
+        r += l[i];
+    }
+    return r;
+}
+
 Owned owned(const std::string& title, const std::vector<std::string>& excerpts, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t found_for) {
     constexpr size_t NONE = size_t(-1); Owned r; r.of.resize(names.size()); Namer who(names, works); who.learn(title); for (auto& e : excerpts) { std::stringstream in(e); for (std::string l; std::getline(in, l);) who.learn(l); } const U head = Namer::low(title);
     const auto several = [](const std::vector<Naming>& l) { std::vector<size_t> r; for (auto& x : l) if (std::find(r.begin(), r.end(), x.who) == r.end()) r.push_back(x.who); return r; };
-    const std::vector<size_t> titled = several(who.in(head)); size_t mine = titled.size() == 1 ? titled[0] : NONE;
+    std::vector<Naming> in_title = who.in(head); std::erase_if(in_title, [&](const Naming& x) { return at(head, x.end, {U"戦", U"との戦", U"と戦", U"との対決", U"と対決"}); });  // カナの名言・アオイ戦まとめ is about カナ
+    const std::vector<size_t> titled = several(in_title); size_t mine = titled.size() == 1 ? titled[0] : NONE;
     // 徳川家康とは？ 信長の同盟者: his, if nothing says otherwise. A、B and A と B are about both.
-    std::vector<size_t> base; if (const auto l = who.in(head); titled.size() > 1 && (at(head, l[0].end, {U"とは"}) || !at(head, l[0].end, {U"と", U"、", U"や", U",", U" and", U"&", U"＆", U"×", U"/"})) && !has(head, {U"登場人物", U"一覧", U"キャラクターまとめ", U"characters"})) base = {titled[0]};
+    std::vector<size_t> base; if (const auto& l = in_title; titled.size() > 1 && (at(head, l[0].end, {U"とは"}) || !at(head, l[0].end, {U"と", U"、", U"や", U",", U" and", U"&", U"＆", U"×", U"/"})) && !has(head, {U"登場人物", U"一覧", U"キャラクターまとめ", U"characters"})) base = {titled[0]};
     // "B (the work)": the page of somebody else.
     if (const size_t b = head.find_first_of(U"（("), e = b == head.npos ? b : head.find_first_of(U"）)", b); titled.empty() && e != head.npos && b > 1 && b < 20 && !has(head.substr(0, b), {U"キャラ", U"登場人物", U"一覧", U"ランキング", U"character", U"list of"}))
         if (const U w = head.substr(b + 1, e - b - 1); std::any_of(works.begin(), works.end(), [&](const std::string& x) { return Namer::low(x) == w; })) { r.other = true; return r; }
@@ -594,7 +603,7 @@ Owned owned(const std::string& title, const std::vector<std::string>& excerpts, 
         const auto give = [&](const std::string& l, const std::vector<size_t>& l_of) { for (size_t k : l_of) to[k] += l + "\n"; if (l_of.empty() && !foreign) none += l + "\n"; last = l_of; };
         std::vector<std::string> lines; { std::stringstream in(e); for (std::string l; std::getline(in, l);) lines.push_back(l); }
         for (size_t i = 0; i < lines.size(); i++) {
-            const std::string& l = lines[i]; const U u = Namer::low(l); if (u.empty()) { give(l, last); continue; }
+            const std::string& l = lines[i]; const U u = Namer::low(unlinked(l)); if (u.empty()) { give(l, last); continue; }
             if (u == U"..." || u == U"…") { give(l, last); now = base; level = 99; foreign = false; continue; }
             std::vector<Naming> m = who.in(u); size_t lead = 0; while (lead < u.size() && kind(u[lead]) == OTHER && !one_of(u[lead], U"「『\"“")) lead++;
             for (const U w : {U"一方、", U"一方で、", U"また、", U"そして、", U"なお、", U"次に、", U"さらに、", U"しかし、", U"ちなみに、"}) if (u.compare(lead, w.size(), w) == 0) lead += w.size();
