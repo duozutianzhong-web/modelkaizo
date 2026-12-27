@@ -9,10 +9,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from window import plain, window
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 from playwright.sync_api import sync_playwright
-windows = os.name == 'nt'; check = Checks(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
+class Steps(Checks):  # no step may last longer than 3 minutes: what hangs ends the test, and is named
+    def __init__(s): super().__init__(); s.timer = None; s.now('the start')
+    def now(s, what):
+        if s.timer: s.timer.cancel()
+        s.timer = threading.Timer(180, s.hangs, [what]); s.timer.daemon = True; s.timer.start()
+    def __call__(s, ok, what, detail=''): super().__call__(ok, what, detail); s.now('what comes after: ' + what); return ok
+    def hangs(s, what): super().__call__(False, 'it hangs', what); faulthandler.dump_traceback(); os._exit(1)
+windows = os.name == 'nt'; check = Steps(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
 downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
-faulthandler.dump_traceback_later(300, exit=True)  # all of it takes 90 seconds: then something hangs, and this tells where
 ANSWER = 'はい、どうぞ。\n'; GOAL = '鯨の好物'
 SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '\n': GOAL, GOAL: '</parameter>\n<parameter=queries>\n鯨 好物\n</parameter>', '<think>': '</think>', '=': 'one more'})  # what it answers, and what it would search for; as in notes.py
 
@@ -111,9 +117,11 @@ for f in (downloads, profile, vault, lists):
     if os.path.exists(f): sys.exit(f'{f} is there already')
 put(json.dumps({'vaults': {'x': {'path': vault, 'ts': 1}}}), lists, 'obsidian.json'); put('# 鯨\n鯨の好物はイカ。\n', vault, '生き物', '鯨.md'); put('鯨の設定', vault, '.obsidian', 'x.md')
 os.makedirs(temporary['TEMP'])
+check.now('Edge opens')
 if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
+check.now('playwright starts')
 with sync_playwright() as p:
-    before = files(); unpack(whole)
+    check.now('the list of all files'); before = files(); check.now('the archive is unpacked'); unpack(whole)
     with Visit(p.chromium, sys.argv[2]) as v: v.ask('最初の質問')
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問'); v.ask('次の質問'); v.kill()
     with Visit(p.chromium, sys.argv[2]) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問')  # after it was killed
