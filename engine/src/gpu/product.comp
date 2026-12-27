@@ -12,12 +12,12 @@ int dot4(uint a, uint b) {
     x *= y; return x.x + x.y + x.z + x.w;
 }
 #endif
-layout(constant_id = 0) const uint KIND = 2;  // Fmt: 2 K5, 3 K6, 4 B8, 5 BF
+layout(constant_id = 0) const uint KIND = 2;  // Fmt: 2 K5, 3 K6, 4 B8, 5 BF, 6 FF
 layout(constant_id = 1) const uint M = 1;     // vectors at a time: they share the reading of the weights
 layout(local_size_x = 64) in;                 // one row each
 layout(std430, binding = 0) readonly buffer Weights { uint w[]; };
 layout(std430, binding = 1) buffer Work { uint b[]; };
-// All places are counted in words of 32 bits. A vector: its bytes, then a scale for each 32 of them, then a sum for each 16; for BF just floats.
+// All places are counted in words of 32 bits. A vector: its bytes, then a scale for each 32 of them, then a sum for each 16; for BF and FF just floats.
 layout(push_constant) uniform Push { uint at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; } p;
 
 uint byte_at(uint word, uint i) { return bitfieldExtract(w[word + (i >> 2)], int(i & 3) * 8, 8); }
@@ -31,9 +31,9 @@ void main() {
     const uint row = gl_GlobalInvocationID.x; if (row >= p.rows) return;
     const uint g = p.at + (row >> 4) * p.stride, r = row & 15; precise float acc[M]; for (uint i = 0; i < M; i++) acc[i] = 0;
     const uint scale = p.nc / 4, sums = scale + p.nc / 32;
-    if (KIND == 5) {
+    if (KIND >= 5) {
         for (uint c = 0; c < p.nc; c++) {
-            const float f = uintBitsToFloat(bitfieldExtract(w[g + c * 8 + (r >> 1)], int(r & 1) * 16, 16) << 16);
+            const float f = uintBitsToFloat(KIND == 6 ? w[g + c * 16 + r] : bitfieldExtract(w[g + c * 8 + (r >> 1)], int(r & 1) * 16, 16) << 16);
             for (uint i = 0; i < M; i++) { precise const float t = f * uintBitsToFloat(b[p.from + i * p.step_in + c]); acc[i] += t; }
         }
     } else if (KIND == 4) {

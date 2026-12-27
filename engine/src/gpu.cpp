@@ -37,7 +37,7 @@ Instance begin_vulkan(std::shared_ptr<void>& library, Functions& f, std::string&
     auto fetch = [&](Instance i, auto& to, const char* name) { to = reinterpret_cast<std::decay_t<decltype(to)>>(get(i, name)); return to != nullptr; };
     if (!fetch(nullptr, f.CreateInstance, "vkCreateInstance")) { why = "the Vulkan driver is incomplete"; return nullptr; }
     Application app{.name = "modelkaizo", .version = 1, .engine = "modelkaizo", .engine_version = 1, .api = kApi}; InstanceCreate c{.app = &app}; Instance i = nullptr;
-    if (const int r = f.CreateInstance(&c, nullptr, &i); r != SUCCESS || !i) { why = "Vulkan does not start (" + std::to_string(r) + ")"; return nullptr; }
+    if (const int r = f.CreateInstance(&c, nullptr, &i); r != SUCCESS || !i) { why = r == -9 ? "no graphics card has a Vulkan driver" : "Vulkan does not start (" + std::to_string(r) + ")"; return nullptr; }
     bool all = true;
 #define MK_X(name, result, args) all = fetch(i, f.name, "vk" #name) && all;
     MK_VK_INSTANCE(MK_X)
@@ -163,26 +163,26 @@ Handle Gpu::program(Fmt fmt, int n) {
     ComputeCreate c{.stage = {.shader = shader_, .constants = &cs}, .layout = layout_}; check(f_.CreateComputePipelines(device_, 0, 1, &c, nullptr, &h), "program"); programs_.push_back({id, h}); return h;
 }
 
-Gpu::Matrix Gpu::put(const QMat& m) {
+int Gpu::put(const QMat& m) {
     if (!takes(m.fmt)) throw GpuError("a layout the card does not know");
-    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nr = m.nr; r.nc = m.nc; const uint8_t* from = m.data;
+    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nc = m.nc; const uint8_t* from = m.data;
     for (int left = m.groups(); left > 0;) {
         if (arenas_.empty() || arenas_.back().room.bytes - arenas_.back().used < stride) {
-            const uint64_t most = std::min(range_, kArena), want = std::min(most, this->left() / 4096 * 4096); if (want < stride) throw GpuError("its memory is full");
+            const uint64_t need = std::max<uint64_t>(expected_, uint64_t(left) * stride), want = std::min({range_, kArena, align_up(need, 4096), this->left() / 4096 * 4096}); if (want < stride) throw GpuError("its memory is full");
             Arena a; a.room = take(want, kStorage | kTarget, kOnCard, 0); arenas_.push_back(a); if (sets_) { f_.DeviceWaitIdle(device_); f_.DestroyDescriptorPool(device_, sets_, nullptr); sets_ = 0; }
         }
         Arena& a = arenas_.back(); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
-        r.part.push_back({int(arenas_.size()) - 1, uint32_t(a.used / 4), g * kRows});
+        r.part.push_back({int(arenas_.size()) - 1, uint32_t(a.used / 4), g});
         for (uint64_t done = 0; done < bytes;) {
             const uint64_t k = std::min(bytes - done, kStage); std::memcpy(up_.host, from + done, k); begin(); const Copy c{0, a.used + done, k}; f_.CmdCopyBuffer(commands_, up_.buffer, a.room.buffer, 1, &c);
             barrier(kTransfer, kCompute, kTransferWrite, kShaderRead); run(); done += k;
         }
-        a.used += bytes; from += bytes; left -= g;
+        a.used += bytes; from += bytes; left -= g; expected_ -= std::min(expected_, bytes);
     }
-    return r;
+    matrices_.push_back(std::move(r)); return int(matrices_.size()) - 1;
 }
 void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
-    if (f == Fmt::BF) { std::memcpy(to, in.x, size_t(nc) * 4); return; }
+    if (floats(f)) { std::memcpy(to, in.x, size_t(nc) * 4); return; }
     std::memcpy(to, in.q, nc); std::memcpy(to + nc, in.scale, nc / 32 * 4); std::memcpy(to + nc + nc / 32 * 4, in.sum16, nc / 16 * 4);
 }
 
@@ -191,16 +191,20 @@ void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { cons
 void Gpu::up(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes) { const Copy c{at, at, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
 void Gpu::then() { barrier(kCompute | kTransfer, kCompute | kTransfer, kShaderWrite | kTransferWrite, kShaderRead | kShaderWrite | kTransferRead | kTransferWrite); }
-void Gpu::product(const Matrix& m, size_t from, size_t step_in, int n, size_t to, size_t step_out) {
-    bind_sets(); const auto L = group_layout(m.fmt, m.nc);
+void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {
+    bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         int k = kAtOnce; while (k > n - i) k /= 2;
-        f_.CmdBindPipeline(commands_, 1, program(m.fmt, k)); size_t row = 0;
+        f_.CmdBindPipeline(commands_, 1, program(m.fmt, k)); int g = 0;  // of the part
         for (auto& p : m.part) {
-            f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
-            auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
-            const Push u{p.at, w(L.stride), w(L.extra), w(L.scales), w(L.mins), w(L.d), w(L.dmin), uint32_t(p.rows), uint32_t(m.nc), w(from + i * step_in), w(step_in), w(to + i * step_out + row * 4), w(step_out)};
-            f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, uint32_t((p.rows + kLocal - 1) / kLocal), 1, 1); row += p.rows;
+            const int a = std::max(first, g), e = std::min(end, g + p.groups);
+            if (a < e) {
+                f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
+                const Push u{uint32_t(p.at + w(L.stride) * size_t(a - g)), w(L.stride), w(L.extra), w(L.scales), w(L.mins), w(L.d), w(L.dmin), uint32_t(e - a) * kRows, uint32_t(m.nc),
+                    w(from + i * step_in), w(step_in), w(to + i * step_out + size_t(a - first) * kRows * 4), w(step_out)};
+                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, uint32_t(((e - a) * kRows + kLocal - 1) / kLocal), 1, 1);
+            }
+            g += p.groups;
         }
         i += k;
     }

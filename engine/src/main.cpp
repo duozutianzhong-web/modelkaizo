@@ -15,6 +15,7 @@
 #include "chat.h"
 #include "check.h"
 #include "decode.h"
+#include "gpu_check.h"
 #include "hub.h"
 #include "model.h"
 #include "pack.h"
@@ -36,7 +37,9 @@ struct Args {
 };
 Options options(const Args& a) {
     Options o; o.path = a.pos.at(0); o.draft = a.f("draft", 1) != 0; o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8);
-    o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 100) * 1048576); return o;
+    o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 100) * 1048576);
+    if (const std::string g = a.s("gpu", "off"); g != "off") { o.card = a.s("gpu-card").empty() ? kAnyCard : (int)a.f("gpu-card", 0); if (g != "on") o.card_memory = uint64_t(a.f("gpu", 0) * 1e9); }  // --gpu on|off|GB of its memory [--gpu-card NUMBER]
+    return o;
 }
 std::vector<int> read_ids(const Args& a) {
     std::vector<int> ids; if (FILE* f = std::fopen(a.s("ids").c_str(), "r")) { int x; while (std::fscanf(f, "%d", &x) == 1) ids.push_back(x); std::fclose(f); }
@@ -69,6 +72,7 @@ int main(int argc, char** argv) try {
         if (a.pos.empty()) throw std::runtime_error("usage: modelkaizo check IN.gguf [--ram GB]");
         const Json r = check_model(a.pos, uint64_t(a.f("ram", 0) * 1e9)); std::printf("%s\n", a.f("json", 0) ? r.dump().c_str() : describe(r).c_str()); return r.find("problems")->a.empty() ? 0 : 1;
     }
+    if (cmd == "gpu") return check_gpu(a.pos.empty() ? "" : a.pos[0]) ? 0 : 1;  // [MODEL]: what the graphics cards here are, whether they compute right, and how fast
     if (cmd == "version") { std::printf("%s\n", update::version().c_str()); return 0; }
     const bool guided = cmd == "start"; if (guided || cmd == "serve") {  // --update off: no look for new versions, no keeper
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
@@ -112,6 +116,7 @@ int main(int argc, char** argv) try {
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
+        if (m.card) std::printf("on %s: %.1f MB\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6);
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
