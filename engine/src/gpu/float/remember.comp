@@ -1,0 +1,11 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+layout(constant_id = 0) const uint RING = 32;
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint x, step, width, history, had, first; } p;  // first: the first token to keep
+
+void main() {
+    const uint c = gl_GlobalInvocationID.x, t = p.first + gl_GlobalInvocationID.y; if (c >= p.width) return;
+    w[p.history + (p.had + t) % RING * p.width + c] = b[p.x + t * p.step + c];
+}

@@ -1,0 +1,23 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "float.glsl"
+#include "room.glsl"
+// quantize() of the kernels: 32 inputs each, which share a scale. What stays below 3e-36 in all of them counts as zero, since cards may do so.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint x, step, nc, have, to, step_to; } p;  // have: inputs that are there; the others are zeros
+
+void main() {
+    const uint k = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; if (k >= p.nc / 32) return;
+    const uint to = p.to + t * p.step_to, from = p.x + t * p.step + k * 32; float x[32], top = 0.0f;
+    for (uint i = 0; i < 32; i++) { x[i] = k * 32 + i < p.have ? number(from + i) : 0.0f; top = max(top, abs(x[i])); }
+    if (top < 3e-36f) top = 0.0f;
+    const float by = top > 0.0f ? ratio(127.0f, top) : 0.0f; put(to + p.nc / 4 + k, ratio(top, 127.0f));
+    for (uint h = 0; h < 2; h++) {
+        int sum = 0;
+        for (uint j = 0; j < 4; j++) {
+            uint word = 0; for (uint i = 0; i < 4; i++) { precise const float f = x[h * 16 + j * 4 + i] * by; const int q = int(roundEven(f)); sum += q; word |= (uint(q) & 255u) << (8 * i); }
+            b[to + k * 8 + h * 4 + j] = word;
+        }
+        b[to + p.nc / 4 + p.nc / 32 + k * 2 + h] = uint(sum);
+    }
+}

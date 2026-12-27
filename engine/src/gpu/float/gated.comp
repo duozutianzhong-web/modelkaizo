@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "float.glsl"
+#include "room.glsl"
+#include "lanes.glsl"
+layout(push_constant) uniform Push { uint x, gate, step_gate, norm, heads, to; float eps; } p;
+
+void main() {
+    const uint h = gl_GlobalInvocationID.x / 16, t = gl_GlobalInvocationID.y, at = (t * p.heads + h) * DIM; const bool there = h < p.heads;
+    const float sum = squares(p.x + at, there); if (!there) return;
+    precise const float mean = ratio(sum, float(DIM)) + p.eps; const float scale = ratio(1.0f, root(mean));
+    for (uint c = gl_LocalInvocationIndex & 15u; c < DIM; c += 16) {
+        precise const float f = number(p.x + at + c) * scale; precise const float g = f * fixed_number(p.norm + c); precise const float o = g * vsigmoid(number(p.gate + t * p.step_gate + h * DIM + c)); put(p.to + at + c, o);
+    }
+}
