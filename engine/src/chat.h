@@ -27,7 +27,7 @@
 #include "places.h"
 #include "search_need.h"
 #include "turn_log.h"
-#include "vault.h"
+#include "vault_tools.h"
 #include "web_search.h"
 #include "vision.h"
 
@@ -88,13 +88,12 @@ public:
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
     const Activity& activity() const { return doing_; }
     double clean_every = places::day(), rest = 60;  // rest: seconds after an answer until what is worth keeping of the conversation goes into the notes, see keeper.h
-    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); vault = std::make_unique<Vault_edit>(*notes, home(Owner(own)), own); }
+    void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); vault = std::make_unique<VaultTools>(*notes, home(Owner(own)), own); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
-    std::unique_ptr<Vault_edit> vault;  // changes them
-    // What the model has read of the notes must not get into the words that it searches the web for. So from then on a conversation has
-    // {notes: "read"} and the web is closed to it, until allow() makes that "allowed". And notes stay on this PC: private_to_pc() tells
-    // whether a conversation has them, or may get them from the answer that is being written.
-    void allow(const Secret& who, const std::string& id);
+    std::unique_ptr<VaultTools> vault;  // and what changes them
+    // A conversation in which notes were read has {notes: "read"}; one in which they were only changed, "changed". From then on the words for the web are written where nothing of them is known,
+    // see words_without_notes(). And notes stay on this PC: private_to_pc() tells whether a conversation has them, or may get them from the
+    // answer that is being written.
     bool private_to_pc(const Secret& who, const std::string& id) const;
     struct Call : ChatFormat::Call { std::string goal, page; std::vector<std::string> queries; std::string of; };  // of: the one of several persons or things that this search is for
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
@@ -160,9 +159,12 @@ private:
     ChatFormat::Call first_call(const std::string& said) const;
     // Does what the model asked for and returns what it gets to read. Found pages are added to `sources`.
     // web, own: whether it may search the web and read notes; with the former, `read` is what it has read of notes before. guard: as {notes} above.
-    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; int numbered = 0; };  // shut: why not the web. numbered: the highest number of a source that is not in msgs
+    struct Reach { bool web, own; std::string& guard; const std::vector<std::string>& read; std::string shut; };  // shut: why not the web
     std::string look_up(std::vector<Call> c, const std::string& question, const Json& msgs, const Json& steps, Json& sources, bool insists, const std::vector<std::string>& of_files, const Reach& may, const Emit& emit);  // insists: it has been told that it searched for this before
+    void words_without_notes(std::vector<Call>& c, const std::string& question, const Json& msgs, const Json& searches);  // msgs: with the question; searches: of this answer
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, std::string& guard, const Emit& emit);
+    std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
+    bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
@@ -216,7 +218,7 @@ private:
     int able_ = 0;              // where: WEB, NOTES
     int rules_ = 0, rules_at_ = 0;  // which rules it was told, and at which token; 0: none
     WebSearch web_;
-    std::unique_ptr<SearchNeed> need_, own_;
+    std::unique_ptr<SearchNeed> need_, own_, order_;
     double reading_ = 60;       // tokens read per second
     double seeing_ = 0;         // seconds that the pictures took in the latest run()
     int64_t seen_ = 0;          // how many there were

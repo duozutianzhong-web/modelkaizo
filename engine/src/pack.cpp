@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -19,12 +20,16 @@ using Head = PackHead; using Sum = PackPiece; using Check = Digest;
 uint64_t checksum(const void* p, uint64_t n) { Check c; c.add(p, n); return c.sum(); }
 Head read_head(const File& f) { return read_pack_head(f); }
 bool is(const Head& h, const char* magic) { return !std::memcmp(h.magic, magic, 8); }
+bool is_model(const Head& h) { return is(h, kMagic) || is(h, kMixedMagic); }
 
 struct Out {
     std::string b;
     template <class T> void pod(const T& v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
     void str(const std::string& s) { pod<uint64_t>(s.size()); b += s; }
+    void mat(const PackMat& m) { char x[sizeof m] = {}; constexpr size_t end = offsetof(PackMat, rows) + sizeof m.rows; std::memcpy(x, &m, end); std::memcpy(x + offsetof(PackMat, off), &m.off, 16); b.append(x, sizeof x); }  // the gap between them is zero, whatever a copy has there
+    void experts(const PackExperts& e) { pod(e.off); for (auto& m : e.part) mat(m); }
 };
+static_assert(sizeof(PackMat) == 40 && offsetof(PackMat, bytes) == offsetof(PackMat, off) + 8 && sizeof(PackExperts) == 128);
 struct In {
     const std::string& b; size_t p = 0;
     void need(uint64_t n) { if (n > b.size() - p) throw std::runtime_error("damaged model file"); }
@@ -40,12 +45,13 @@ std::string pack_dir_bytes(const PackDir& d) {
     o.pod<uint64_t>(d.reals.size()); for (auto& [k, v] : d.reals) { o.str(k); o.pod(v); }
     for (auto* l : {&d.tokens, &d.merges}) { o.pod<uint64_t>(l->size()); for (auto& s : *l) o.str(s); }
     o.pod<uint64_t>(d.token_types.size()); for (auto x : d.token_types) o.pod(x);
-    o.pod<uint64_t>(d.mats.size()); for (auto& [k, v] : d.mats) { o.str(k); o.pod(v); }
+    o.pod<uint64_t>(d.mats.size()); for (auto& [k, v] : d.mats) { o.str(k); o.mat(v); }
     o.pod<uint64_t>(d.vecs.size()); for (auto& [k, v] : d.vecs) { o.str(k); o.pod(v); }
-    o.pod<uint64_t>(d.experts.size()); for (auto& e : d.experts) o.pod(e);
+    o.pod<uint64_t>(d.experts.size()); for (auto& e : d.experts) o.experts(e);
     o.pod(d.expert_bytes); o.pod(d.embed); o.pod(d.ngram); o.str(d.ngram_file);
     o.pod<uint64_t>(d.texts.size()); for (auto& [k, v] : d.texts) { o.str(k); o.str(v); }
     o.pod<uint64_t>(d.token_scores.size()); for (float x : d.token_scores) o.pod(x);
+    if (!d.mixed.empty()) { o.pod<uint64_t>(d.mixed.size()); for (auto& [l, m] : d.mixed) { o.pod<uint64_t>(l); o.pod<uint64_t>(m.ways.size()); for (size_t w = 1; w < m.ways.size(); w++) o.experts(m.ways[w]); o.str({m.of.begin(), m.of.end()}); } }  // the first way is in d.experts
     return o.b;
 }
 
@@ -68,6 +74,22 @@ void PackDir::check_experts(int l, int dim, int ff) const {
     if ((size_t)l < experts.size()) for (int p = 0; p < 3; p++) if (const auto& m = experts[l].part[p]; m.nc && (p || m.rows) && (m.rows != (p < 2 ? ff : dim) || m.nc - m.pad != (p < 2 ? dim : ff))) throw std::runtime_error("unexpected shape of the experts in layer " + std::to_string(l));
 }
 
+static bool alike(const PackExperts& a, const PackExperts& b) {
+    for (int p = 0; p < 3; p++) { const PackMat &x = a.part[p], &y = b.part[p]; if (x.fmt != y.fmt || x.lut != y.lut || x.pad != y.pad || x.nr != y.nr || x.nc != y.nc || x.rows != y.rows || x.off != y.off || x.bytes != y.bytes) return false; }
+    return true;
+}
+void PackDir::set_experts(int l, const std::vector<PackExperts>& each) {
+    PackMixed m; for (PackExperts e : each) {
+        uint64_t at = e.off = 0; for (auto& p : e.part) { p.off = at; at += align_up(p.bytes, 64); }
+        size_t w = 0; while (w < m.ways.size() && !alike(m.ways[w], e)) w++;
+        if (w == m.ways.size()) m.ways.push_back(e);
+        if (w > 255) throw std::runtime_error("too many kinds of experts in layer " + std::to_string(l));
+        m.of.push_back(uint8_t(w));
+    }
+    const uint64_t off = experts[l].off; experts[l] = m.ways.at(0); experts[l].off = off; if (m.ways.size() > 1) { mixed[l] = std::move(m); place_mixed(l); } else mixed.erase(l);
+}
+void PackDir::place_mixed(int l) { auto& m = mixed.at(l); m.at.assign(1, 0); for (size_t x = 0; x < m.of.size(); x++) m.at.push_back(m.at.back() + expert_size(l, (int)x)); }
+
 // Everything that is read later on must lie inside the file and have the size its shape says.
 static void check_places(const PackDir& d, uint64_t end) {
     auto fits = [&](uint64_t off, uint64_t bytes) { return off <= end && bytes <= end - off; };
@@ -82,10 +104,27 @@ static void check_places(const PackDir& d, uint64_t end) {
     for (auto& [n, v] : d.vecs) ok = ok && v.n <= end / 4 && fits(v.off, v.n * 4);
     const int64_t each = d.experts.empty() ? 0 : d.i("expert_count"); ok = ok && each >= 0 && each <= 1 << 16;
     for (size_t l = 0; l < d.experts.size() && ok; l++) if (const auto& E = d.experts[l]; E.part[0].nc) {
-        uint64_t at = 0; for (auto& m : E.part) { ok = ok && (sound(m) || (at == 0 && !m.rows && !m.nr && !m.bytes && &m == E.part)) && m.off == at; at += align_up(m.bytes, 64); }
-        ok = ok && at <= end && fits(E.off, d.expert_size((int)l) * each);
+        auto whole = [&](const PackExperts& e) {
+            uint64_t at = 0; for (int p = 0; p < 3 && ok; p++) { const PackMat &m = e.part[p], &o = E.part[p]; ok = (sound(m) || (at == 0 && !m.rows && !m.nr && !m.bytes && !p)) && m.off == at && m.rows == o.rows && (!m.rows || m.nc - m.pad == o.nc - o.pad); at += align_up(m.bytes, 64); }
+            ok = ok && at <= end;
+        };
+        whole(E); if (const auto m = d.mixed.find((int)l); m != d.mixed.end()) for (auto& w : m->second.ways) whole(w);
+        ok = ok && fits(E.off, d.layer_bytes((int)l));
     }
+    for (auto& m : d.mixed) ok = ok && d.experts[m.first].part[0].nc;
     if (!ok) throw std::runtime_error("damaged model file");
+}
+
+static void read_mixed(PackDir& d, In& r) {
+    const auto wrong = [] { return std::runtime_error("damaged model file: the kinds of its experts"); }; const int64_t each = d.i("expert_count"); int64_t last = -1; auto n = r.pod<uint64_t>(); if (!n) throw wrong();
+    for (; n--;) {
+        const auto l = r.pod<uint64_t>(), ways = r.pod<uint64_t>(); if (l >= d.experts.size() || int64_t(l) <= last || ways < 2 || ways > 256) throw wrong();
+        last = int64_t(l); auto& m = d.mixed[int(l)]; m.ways = {d.experts[l]}; m.ways[0].off = 0; while (m.ways.size() < ways) { m.ways.push_back(r.pod<PackExperts>()); if (m.ways.back().off) throw wrong(); }
+        const std::string of = r.str(); m.of.assign(of.begin(), of.end()); size_t seen = 0; for (auto w : m.of) { if (w > seen || w >= ways) throw wrong(); seen += w == seen; }  // in the order of the first of each
+        for (size_t a = 0; a < ways; a++) for (size_t b = 0; b < a; b++) if (alike(m.ways[a], m.ways[b])) throw wrong();
+        if (seen != ways || int64_t(m.of.size()) != each) throw wrong();
+        d.place_mixed(int(l));
+    }
 }
 
 static void read_rings(PackDir& d, const File& f) {
@@ -100,7 +139,8 @@ static void read_rings(PackDir& d, const File& f) {
 
 PackDir read_pack_dir(const File& f) {
     const Head h = read_head(f); if (is(h, kPart)) throw std::runtime_error("the conversion of this model was not finished: " + f.path());
-    if (!is(h, kMagic)) throw std::runtime_error("not a modelkaizo model file: " + f.path());
+    if (!is_model(h)) throw std::runtime_error((!std::memcmp(h.magic, "MKPACK", 6) ? "this model file needs a newer version of modelkaizo: " : "not a modelkaizo model file: ") + f.path());
+    const bool mixed = is(h, kMixedMagic); if (mixed && !h.pieces) throw std::runtime_error("damaged model file: " + f.path());
     if (h.dir > f.size() || h.dir_bytes != f.size() - h.dir) throw std::runtime_error("incomplete model file (was copying interrupted?): " + f.path());
     std::string b(h.dir_bytes <= 1 << 28 ? h.dir_bytes : 0, 0); f.read_at(b.data(), b.size(), h.dir); if (h.pieces && checksum(b.data(), b.size()) != h.dir_sum) throw std::runtime_error("damaged model file: " + f.path());
     In r{b}; PackDir d;
@@ -112,9 +152,11 @@ PackDir read_pack_dir(const File& f) {
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.vecs[k] = r.pod<PackVec>(); }
     for (auto n = r.pod<uint64_t>(); n--;) d.experts.push_back(r.pod<PackExperts>());
     d.expert_bytes = r.pod<uint64_t>(); d.embed = r.pod<PackRows>(); d.ngram = r.pod<PackRows>(); d.ngram_file = r.str();
-    if (r.p == b.size()) { d.texts["architecture"] = "qwen4exp"; check_places(d, h.dir); read_rings(d, f); return d; }  // the first version knew only one kind of model
+    if (r.p == b.size() && !mixed) { d.texts["architecture"] = "qwen4exp"; check_places(d, h.dir); read_rings(d, f); return d; }  // the first version knew only one kind of model
     for (auto n = r.pod<uint64_t>(); n--;) { auto k = r.str(); d.texts[k] = r.str(); }
     for (auto n = r.pod<uint64_t>(); n--;) d.token_scores.push_back(r.pod<float>());
+    if (mixed) read_mixed(d, r);
+    if (r.p != b.size()) throw std::runtime_error("damaged model file: " + f.path());
     check_places(d, h.dir); read_rings(d, f); return d;
 }
 
@@ -130,7 +172,7 @@ void check_pack_target(const std::vector<std::string>& paths, const std::string&
     namespace fs = std::filesystem; const auto to = fs_path(out_path); if (!fs::exists(to)) return;
     for (auto& p : paths) if (fs::exists(fs_path(p)) && fs::equivalent(to, fs_path(p))) throw std::runtime_error(out_path + " is one of the files to convert, so it is not overwritten: name the new file first");
     Head h{}; if (fs::is_regular_file(to)) { File f; f.open(out_path); h = read_head(f); }
-    if (!is(h, kMagic) && !is(h, kPart)) throw std::runtime_error(out_path + " exists and is not a model file of modelkaizo, so it is not overwritten: choose another name or delete it");
+    if (!is_model(h) && !is(h, kPart)) throw std::runtime_error(out_path + " exists and is not a model file of modelkaizo, so it is not overwritten: choose another name or delete it");
 }
 
 static std::string gb(uint64_t n) { char s[32]; std::snprintf(s, sizeof s, "%.2f GB", n / 1e9); return s; }
@@ -142,9 +184,9 @@ uint64_t PackLayout::add(uint64_t bytes, uint64_t each) {
 void PackLayout::mat(const std::string& name, PackMat m) { m.off = add(m.bytes, m.bytes); dir.mats[name] = m; }
 void PackLayout::vec(const std::string& name, uint64_t n) { dir.vecs[name] = {add(n * 4, n * 4), n}; }
 void PackLayout::table(PackRows& to, uint32_t type, int width, uint64_t rows) { const auto k = gtype_info(type); to = {type, width, rows, 0, uint64_t(width) / k.block * k.bytes}; to.off = add(rows * to.row_bytes, 64 << 20); }
-void PackLayout::experts(int layer, int count, const PackMat (&parts)[3]) {
-    uint64_t size = 0; PackExperts e{}; for (int p = 0; p < 3; p++) { e.part[p] = parts[p]; e.part[p].off = size; size += align_up(parts[p].bytes, 64); }
-    size = align_up(size, kPage); e.off = add(size * count, size); dir.expert_bytes = std::max(dir.expert_bytes, size); if (dir.experts.size() <= (size_t)layer) dir.experts.resize(layer + 1); dir.experts[layer] = e;
+void PackLayout::experts(int layer, const std::vector<PackExperts>& each) {
+    if (dir.experts.size() <= (size_t)layer) dir.experts.resize(layer + 1);
+    dir.set_experts(layer, each); dir.experts[layer].off = add(0, 0); for (size_t x = 0; x < each.size(); x++) { const uint64_t size = dir.expert_size(layer, (int)x); add(size, size); dir.expert_bytes = std::max(dir.expert_bytes, size); }
 }
 uint64_t PackLayout::settle() {
     const uint64_t more = align_up(pieces.size() * sizeof(Sum), kPage); auto move = [&](uint64_t& off) { if (off) off += more; };
@@ -220,14 +262,14 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
     for (int l = 0; l < all; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; const GTensor* both = g.find(b + "ffn_gate_up_exps.weight");  // some files keep the first two in one table, the gate's rows first
         if (!both && !g.find(b + parts[2] + ".weight")) continue;  // a layer without experts
-        const GTensor* t[3]; int rows[3]; PackMat m[3]; bool ours[3];
+        const GTensor* t[3]; int rows[3]; bool ours[3]; const auto o = own.layers.find(l); std::vector<PackExperts> each = o == own.layers.end() ? std::vector<PackExperts>(ne) : o->second;
         for (int p = 0; p < 3; p++) {
             const bool none = !p && !both && !g.find(b + parts[0] + ".weight");  // experts without a gate: a table without rows
             t[p] = both && p < 2 ? both : &g.get(b + parts[none ? 1 : p] + ".weight"); if (t[p]->ne.size() != 3 || t[p]->ne[2] != (uint64_t)ne || (t[p] == both && t[p]->ne[1] % 2)) throw std::runtime_error("unexpected shape of " + t[p]->name);
-            rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1); const auto o = own.layers.find(l); ours[p] = o != own.layers.end() && o->second.part[p].nc; m[p] = ours[p] ? o->second.part[p] : desc(*t[p], rows[p]);
+            rows[p] = none ? 0 : (int)t[p]->ne[1] / (t[p] == both ? 2 : 1); ours[p] = each[0].part[p].nc; if (!ours[p]) { const PackMat m = desc(*t[p], rows[p]); for (auto& e : each) e.part[p] = m; }
         }
-        L.experts(l, ne, m); const auto& E = d.experts[l];
-        for (int x = 0; x < ne; x++) for (int p = 0; p < 3; p++) if (!ours[p]) plan.takes.push_back({t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), (uint64_t)rows[p], E.part[p], E.off + uint64_t(x) * d.expert_size(l) + E.part[p].off, false, l});
+        L.experts(l, each);
+        for (int x = 0; x < ne; x++) for (int p = 0; p < 3; p++) if (!ours[p]) plan.takes.push_back({t[p], uint64_t(x) * t[p]->ne[1] + (both && p == 1 ? rows[0] : 0), (uint64_t)rows[p], d.expert(l, x).part[p], d.expert_off(l, x) + d.expert(l, x).part[p].off, false, l});
     }
     if (!own.tables.empty()) L.vec("ring.tables", own.tables.size());
     return plan;
@@ -239,7 +281,7 @@ PackPlan plan_model(const Gguf& g, const std::function<bool(const GTensor&)>& fi
 
 // The end of the work: directory, checksums, and once all of that is on the disk the header, so an interrupted run is never mistaken for a model.
 static void complete(File& out, const PackLayout& L, const std::filesystem::path& part, const std::filesystem::path& to) {
-    const std::string dir = pack_dir_bytes(L.dir); struct { Head h; char zeros[kPage - sizeof(Head)]; } first{}; Head& h = first.h; std::memcpy(h.magic, kMagic, 8); h.dir = L.end; h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = L.pieces.size();
+    const std::string dir = pack_dir_bytes(L.dir); struct { Head h; char zeros[kPage - sizeof(Head)]; } first{}; Head& h = first.h; std::memcpy(h.magic, pack_magic(L.dir), 8); h.dir = L.end; h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = L.pieces.size();
     out.write_at(dir.data(), dir.size(), h.dir); out.write_at(L.pieces.data(), h.pieces * sizeof(Sum), kPage); out.sync();
     out.write_at(&first, kPage, 0); out.sync(); out.close();
     std::error_code no; std::filesystem::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + utf8(to) + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");

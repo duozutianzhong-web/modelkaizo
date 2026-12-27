@@ -309,7 +309,7 @@ bool Notes::is_own(const std::string& question) {
 }
 Notes::Where Notes::where(const std::string& question, const std::string& words, bool general) {
     if (asks_web(question)) return about_notes(question) ? FIRST : ANYWHERE;
-    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (!q.whole || is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return ONLY;
+    const Fit q = fit(question), w = words.empty() ? Fit{0, 0, false, false, false, true} : fit(words); if (is_own(question) || q.called || w.called || (!general && (q.named || w.named))) return FIRST;
     return !of_now(question) && std::max(q.any, w.any) >= 0.6 ? FIRST : ANYWHERE;  // no note tells today's news, whatever words stand in it
 }
 bool Notes::about_notes(const std::string& question) {
