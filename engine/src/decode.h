@@ -34,6 +34,7 @@ public:
     // returns false generation ends: the state then holds everything before that token. Returns the last token sampled.
     int step(State& s, int token, const std::function<bool(int)>& take, bool& ended);
     int pick(const float* logits);  // the next token
+    void never(std::vector<int> t) { never_ = std::move(t); }  // tokens that are not written, from the next one on
     void temperature(double t) { sp_.temperature = t; }  // from the next token on, within a step too: guesses made before are checked by it
     Stats stats;
     int most = 14;       // guesses of the look-ahead layer per step; 0 = none
@@ -41,6 +42,7 @@ public:
     bool always = false;  // for tests: use every guess, however unlikely
 
 private:
+    std::vector<int> never_;
     static constexpr int kBins = 12, kEchoBins = 8, kMostEcho = kUndo - 1;
     // How often guesses of class b are right: what was seen, and `expected` with the weight of three guesses.
     double chance(int b, double expected) const { return (right_[b] + 3 * expected) / (seen_[b] + 3); }
