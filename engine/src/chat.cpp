@@ -494,8 +494,9 @@ bool ChatEngine::keep(const Answer& a, Json& chat) const {
 void ChatEngine::work() {
     prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
     for (;;) {
-        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || now_s() - cleaned_ > clean_every; };
+        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || now_s() - cleaned_ > clean_every; };
         while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, cleaned_ + clean_every - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
+        if (threads_) { m_.set_threads(std::exchange(threads_, 0), true); continue; }
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
             if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else daily(); continue; }

@@ -11,6 +11,7 @@
 #include "door.h"
 #include "hub.h"
 #include "kernels.h"
+#include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
 #include "update.h"
@@ -141,7 +142,7 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
         places::use(e); o = places::settings(); options.insert(o.begin(), o.end());
         std::printf("  元の場所に置いたまま使います。次のものは消さないでください。\n%s%s\n", e.model.empty() ? "" : ("    モデル  " + e.model + "\n").c_str(), e.chats.empty() ? "" : ("    会話    " + e.chats + "\n").c_str()); break;
     }
-    const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : usual_ram_bytes() / 1e9, room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
+    limits::begin(options); const double total = total_ram_bytes() / 1e9, ram = options.count("ram") ? std::atof(options["ram"].c_str()) : usual_ram_bytes() / 1e9, room = available_ram_bytes() / 1e9; const std::string cpu = kernels().name;
     std::printf("CPU  %s(%s、%dコア)\nRAM  %.1fGB(空き%.1fGB)。最大で約%.1fGBを使います\n", cpu == "scalar" ? "動きますが、古い種類なのでとても遅くなります" : "問題ありません", cpu.c_str(), physical_cores(), total, room, ram);
     if (total < 7) std::printf("     RAMが少ないため、標準のモデルはとても遅いか、動かないことがあります。\n");
     if (room < ram) std::printf("     空きが少なめです。ほかのアプリを閉じると速くなります。\n");

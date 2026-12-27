@@ -12,6 +12,8 @@
 // A keeper can be older or newer than what it keeps, so this must stay as it is: the exit code; the options --kept=ID (the process of the
 // keeper), --at=PORT (where the page is open already) and --after=failed (the new version did not answer); the names above, and the file
 // `ready` in that folder, which holds the port once the chat answers, or 0 while a person is being asked something. `settings` lies there, too.
+// A keeper that says --again=1 also starts the same program anew when it ends with kAgain, and watches that likewise. One that does not, an
+// older one, gets a copy of the program as if it were a new version.
 #pragma once
 #include <array>
 #include <functional>
@@ -25,7 +27,7 @@
 
 namespace mk::update {
 
-constexpr int kExchange = 75;
+constexpr int kExchange = 75, kAgain = 76;
 std::string version();  // of this program: 1.2.3 if it was built from a release, otherwise the commit, or nothing
 using Numbers = std::array<int, 3>;
 std::optional<Numbers> numbers(const std::string& version);  // of 1.2.3 and nothing else
@@ -43,6 +45,8 @@ void serving(int port, const std::function<bool()>& idle);      // the chat answ
 bool page_is_open();
 std::optional<Json> state();                                    // {step: none|offered|loading|waiting, check, auto} and version, changes, done, why
 void change(const Json& wish);                                  // {install: true}, {check: true|false} or {auto: true|false}
+bool again();                                                   // starts the program anew as soon as nothing is being written; false: nobody is there to do so
+void same_version();                                            // it was no new version that did not answer
 std::shared_lock<std::shared_mutex> question();                 // to be held while a question is put: after the last look whether anything is being written, there must come none
 
 }  // namespace mk::update
