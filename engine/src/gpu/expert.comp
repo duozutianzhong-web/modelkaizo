@@ -1,5 +1,5 @@
 #version 450
-// The products of the experts of a layer, each with its own inputs, in the layouts D3, Y3 and N4 of qmat.h. Which experts is known only on the
+// The products of the experts of a layer, each with its own inputs, in the layouts D3, Y3, N4 and K5 of qmat.h. Which experts is known only on the
 // card, and the weights stay as small there as in the file. Numbers as in product.comp: those of kernels_scalar.cpp, bit for bit.
 // Several tokens may have chosen the same expert. The first of them computes for all, so the weights are read once; the others have nothing to do.
 #extension GL_GOOGLE_include_directive : require
@@ -13,7 +13,7 @@ int dot4(uint a, uint b) {
     x *= y; return x.x + x.y + x.z + x.w;
 }
 #endif
-layout(constant_id = 0) const uint KIND = 11;   // Fmt: 1 N4, 11 D3, 12 Y3
+layout(constant_id = 0) const uint KIND = 11;   // Fmt: 1 N4, 2 K5, 11 D3, 12 Y3
 layout(constant_id = 1) const uint MOST = 16;   // tokens, up to a power of 2
 layout(constant_id = 2) const uint SHARE = 8;   // pairs of token and rank that have the same input
 layout(constant_id = 3) const uint NC = 2048;
@@ -65,7 +65,7 @@ void main() {
     uint count = 0, leader = NONE, mine = NONE; for (uint t = 0; t < p.n; t++) if (chose[t] != NONE) { if (count == 0) leader = chose[t]; if (count == me) mine = chose[t]; count++; }
     if (leader != pair) return;
     if (me < 16) pairs[me] = mine == NONE ? pair : mine;
-    if (KIND != 1) for (uint i = me; i < 512; i += 64) book[i] = KIND == 11 ? small[i & 255] : large[i];
+    if (KIND > 2) for (uint i = me; i < 512; i += 64) book[i] = KIND == 11 ? small[i & 255] : large[i];
     barrier();
     if (row >= p.rows) return;
     const uint g = p.base + place * p.size + p.at[gl_WorkGroupID.z] + (row >> 4) * p.stride;

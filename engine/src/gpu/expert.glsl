@@ -2,12 +2,20 @@
 void ROW(uint g, uint row, uint count) {
     const uint r = row & 15, bits = (r & 7) * 4, upper = r >> 3; uint from[M]; precise float acc[M]; for (uint i = 0; i < M; i++) { from[i] = p.from + pairs[i] / SHARE * p.step_in; acc[i] = 0; }
     for (uint s = 0; s < NC / 256; s++) {
-        precise float sa[M]; for (uint i = 0; i < M; i++) sa[i] = 0;
+        precise float sa[M], sm[M]; for (uint i = 0; i < M; i++) { sa[i] = 0; sm[i] = 0; }  // sm: of the minimums, only in K5
         for (uint k = s * 8; k < s * 8 + 8; k++) {
             int a[M], scale; for (uint i = 0; i < M; i++) a[i] = 0;
             if (KIND == 1) {
                 for (uint j = 0; j < 4; j++) { const uint v = w[g + (k * 4 + j) * 16 + r], lo = values(v), hi = values(v >> 4), q = k * 8 + 2 * j; for (uint i = 0; i < M; i++) a[i] += dot4(lo, b[from[i] + q]) + dot4(hi, b[from[i] + q + 1]); }
                 scale = bitfieldExtract(int(w[g + p.scales + k * 4 + (r >> 2)]), int(r & 3) * 8, 8);
+            } else if (KIND == 2) {
+                const uint more = w[g + p.extra + k * 16 + r], at = k * 4 + (r >> 2), least = bitfieldExtract(w[g + p.scales + NC / 8 + at], int(r & 3) * 8, 8);
+                for (uint j = 0; j < 4; j++) {
+                    const uint v = w[g + (k * 4 + j) * 16 + r], lo = (v & 0x0f0f0f0fu) | (more >> 2 * j & 0x01010101u) << 4, hi = (v >> 4 & 0x0f0f0f0fu) | (more >> 2 * j + 1 & 0x01010101u) << 4, q = k * 8 + 2 * j;
+                    for (uint i = 0; i < M; i++) a[i] += dot4(lo, b[from[i] + q]) + dot4(hi, b[from[i] + q + 1]);
+                }
+                for (uint i = 0; i < M; i++) { const uint q = from[i] + NC / 4 + NC / 32 + 2 * k; sm[i] = mul_add(float(least), product_of(get(from[i] + NC / 4 + k), float(int(b[q]) + int(b[q + 1]))), sm[i]); }
+                scale = int(bitfieldExtract(w[g + p.scales + at], int(r & 3) * 8, 8));
             } else {
                 const uint x = g + p.extra + k * (KIND == 11 ? 14 : 20) + upper;
                 for (uint h = 0; h < 2; h++) {  // 16 inputs: a word of entries, and for each place in them the row's four signs, see signs3()
@@ -25,6 +33,7 @@ void ROW(uint g, uint row, uint count) {
             for (uint i = 0; i < M; i++) sa[i] = mul_add(product_of(float(scale), get(from[i] + NC / 4 + k)), float(a[i]), sa[i]);
         }
         const float f = product_of(half_float(bitfieldExtract(w[g + p.d + s * 8 + (r >> 1)], int(r & 1) * 16, 16)), uintBitsToFloat(UNIT)); for (uint i = 0; i < M; i++) acc[i] = mul_add(f, sa[i], acc[i]);
+        if (KIND == 2) { const float e = -half_float(bitfieldExtract(w[g + p.d + NC / 32 + s * 8 + (r >> 1)], int(r & 1) * 16, 16)); for (uint i = 0; i < M; i++) acc[i] = mul_add(e, sm[i], acc[i]); }
     }
     // A driver may leave out 0 + x at the beginning, and then a sum can be -0, which the scalar kernels never give.
     for (uint i = 0; i < M; i++) if (i < count) { const uint u = floatBitsToUint(acc[i]); b[p.to[gl_WorkGroupID.z] + pairs[i] * p.rows + row] = u == 0x80000000u ? 0 : u; }

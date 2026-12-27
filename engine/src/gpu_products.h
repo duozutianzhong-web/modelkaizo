@@ -16,14 +16,14 @@ public:
     struct Which { uint32_t ids, table; int layer; const PackExperts& expert; };
     explicit ExpertProducts(Gpu& g);
     static bool takes(const PackExperts& e);
-    void lie(std::vector<Shelf> shelves, size_t place_bytes);  // where the experts are, before the first product
-    // x: inputs as put_input() leaves them, `step` words apart: one for each token here, for each of its experts in down(). gate, up, to: [n][kRanks][rows]
+    void lie(int layer, std::vector<Shelf> shelves, size_t place_bytes);  // where the experts of a layer are, before its first product; places count from 0 in each layer
+    // x: inputs as put_input() leaves them for K5 (the other layouts do not read the sums), `step` words apart: one for each token here, for each of its experts in down(). gate, up, to: [n][kRanks][rows]
     void gate_up(const Which& e, int n, uint32_t x, uint32_t step, uint32_t gate, uint32_t up);
     void down(const Which& e, int n, uint32_t x, uint32_t step, uint32_t to);
 
 private:
     void add(const Which& e, int part, int parts, int n, uint32_t x, uint32_t step, uint32_t to, uint32_t to2);
-    Gpu& g_; int shader_; std::vector<Shelf> shelves_; uint32_t size_ = 0;
+    Gpu& g_; int shader_; struct Lies { std::vector<Shelf> shelves; uint32_t size = 0; }; std::map<int, Lies> layers_;
 };
 
 }  // namespace mk
