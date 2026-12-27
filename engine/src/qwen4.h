@@ -6,7 +6,7 @@
 namespace mk {
 
 struct Config {
-    int vocab, dim, layers, streams, lowrank;
+    int dim, layers, streams, lowrank;
     int heads, kv_heads, head_dim, rot;          // attention; rot = rotated pairs
     int ix_heads, ix_dim, ix_budget, block;      // block index
     int lin_k_heads, lin_v_heads, lin_dim, lin_conv;
@@ -29,7 +29,7 @@ struct Ahead {
 // Everything the model remembers about one conversation.
 struct Qwen4State : BlockState {
     struct Linear {
-        Buffer S[2]; int cur = 0; int64_t base = 0;    // S[cur]: before token group `base`; the other one: a group earlier
+        Buffer S; int64_t base = 0;                    // S: before token group `base`, which no step back can undo
         Buffer k, delta; std::vector<float> decay;     // the updates of the latest two groups: [head][group & 1][token]
         Buffer conv; int held = 0;                     // recent inputs of the short convolution
     };
@@ -85,7 +85,8 @@ private:
     void ngram_rows(const Qwen4State& s, const int* tokens, int at, int n, std::vector<uint64_t>& rows) const;
     void ngram_start(const Qwen4State& s, const int* tokens, int n);
     void ple(Qwen4State& s, const int* tokens, int at, int n, float* res);
-    void settle(Qwen4State::Linear& l, int drop, int64_t len) const;
+    void settle(Qwen4State::Linear& l, int drop) const;
+    void fold(Qwen4State::Linear& l, int h, int64_t len) const;  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
     void settle_ple(Qwen4State& s, int drop) const;
     // Pictures: a token of one stands at a time, a row and a column; all of its tokens share the time. The attention memory only counts
     // tokens, so rope() finds out what a count means, from where the pictures of the conversation at hand are.

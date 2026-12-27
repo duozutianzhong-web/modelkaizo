@@ -26,13 +26,27 @@ WeightStore::WeightStore(const std::string& path, float compact_below, int io_th
 WeightStore::WeightStore(PackDir d, float compact_below) : dir(std::move(d)), compact_below_(compact_below), hollow_(true), io_(1, 0) { per_layer_ = (int)dir.i("expert_count", 0); }
 WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 
+static const uint8_t* const kElsewhere = reinterpret_cast<const uint8_t*>(uintptr_t(64));  // not null, as that means that there is no such matrix, and not to be read
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
 
-void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) {
+// Whole layers, so that every step of one is on the same side. Not what has a single group: models may want to read it themselves.
+void WeightStore::fill_card(Gpu& card, int layers) {
+    std::map<int, std::vector<const std::string*>> of; std::map<int, uint64_t> bytes; std::set<int> chosen; uint64_t left = card.left() / 100 * 99, most = 0;
+    for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && m.nr > kRows) { of[l].push_back(&n); bytes[l] += m.bytes; }
+    for (auto& [l, b] : bytes) if (b <= left) { chosen.insert(l); left -= b; card_bytes_ += b; for (auto* n : of[l]) most = std::max(most, dir.mats.at(*n).bytes); }
+    Buffer b(align_up(most, kPage) + kPage); card.expect(card_bytes_);
+    for (int l : chosen) for (auto* n : of[l]) {
+        const auto& x = dir.mats.at(*n); for (uint64_t o = 0; o < x.bytes; o += 32 << 20) direct_.read_at(b.p + o, align_up(std::min<uint64_t>(x.bytes - o, 32 << 20), kPage), x.off + o);
+        QMat m; m.fmt = x.fmt; m.nr = x.nr; m.nc = x.nc; m.data = b.p; card_[*n] = card.put(m);
+    }
+}
+
+void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, Gpu* card) {
+    if (card && card_.empty() && !hollow_) fill_card(*card, layers);
     constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
     const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
     for (auto& [n, m] : dir.mats) {
-        const int l = layer_of(n); if (l >= layers) continue;
+        const int l = layer_of(n); if (l >= layers || card_.count(n)) continue;
         const uint64_t b = align_up(m.bytes, kPage); all += b; if (l < 0 || l >= main || m.bytes < kSmall) { kept += b; continue; }
         auto& r = range[l]; r.from = std::min(r.from, m.off); r.to = std::max(r.to, m.off + b); r.large += b;
     }
@@ -72,7 +86,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) 
         auto* r = p; p += align_up(bytes, kPage); return r;
     };
     for (auto& [n, m] : dir.mats) {
-        const int l = layer_of(n); if (l >= layers) continue;
+        const int l = layer_of(n); if (l >= layers || card_.count(n)) continue;
         if (l < 0 || l >= main || m.bytes < kSmall || !streamed[l]) { mat_[n] = load(m.off, m.bytes); continue; }
         for (auto& s : stream_) if (s.layer == l) mat_[n] = place_[s.place].p + (m.off - s.off);
     }
@@ -155,7 +169,8 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
 
 QMat WeightStore::mat(const std::string& n) const {
     auto it = dir.mats.find(n); if (it == dir.mats.end()) throw std::runtime_error("missing matrix " + n); asked_.insert(n);
-    QMat m; m.fmt = it->second.fmt; m.lut = it->second.lut; m.nr = it->second.nr; m.nc = it->second.nc; m.pad = it->second.pad; m.ring = ring(it->second); m.data = mat_.at(n); return m;
+    QMat m; m.fmt = it->second.fmt; m.lut = it->second.lut; m.nr = it->second.nr; m.nc = it->second.nc; m.pad = it->second.pad; m.ring = ring(it->second); if (const auto c = card_.find(n); c != card_.end()) m.data = kElsewhere, m.card = c->second; else m.data = mat_.at(n);
+    return m;
 }
 const float* WeightStore::vec(const std::string& n) const {
     auto it = vec_.find(n); if (it == vec_.end()) throw std::runtime_error("missing vector " + n); asked_.insert(n); return reinterpret_cast<const float*>(it->second);

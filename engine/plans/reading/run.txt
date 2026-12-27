@@ -1,0 +1,12 @@
+avx512.256.1      112.2 s | per 1000:   19.7 s, wait   7.4 linear 3.2  attention 2.2  moe 11.8  mix 1.8  ngram 0.6  head 0.0  embed 0.0   |  165.1 GB, needed 148766, distinct 9564 | RSS 4.94 cpu 45
+avx512.512.1       94.5 s | per 1000:   16.6 s, wait   6.1 linear 3.0  attention 2.1  moe 9.7  mix 1.6  ngram 0.1  head 0.0  embed 0.0   |   99.6 GB, needed 88684, distinct 9564 | RSS 4.94 cpu 40
+avx512.1024.1      74.0 s | per 1000:   13.0 s, wait   3.1 linear 2.9  attention 2.1  moe 6.2  mix 1.5  ngram 0.1  head 0.0  embed 0.0   |   58.1 GB, needed 50019, distinct 9564 | RSS 4.93 cpu 38
+avx512.2048.1      66.0 s | per 1000:   11.6 s, wait   1.2 linear 3.1  attention 2.2  moe 4.5  mix 1.6  ngram 0.1  head 0.0  embed 0.0   |   31.9 GB, needed 26701, distinct 9564 | RSS 4.93 cpu 40
+avx512.4096.1      64.3 s | per 1000:   11.3 s, wait   1.0 linear 3.1  attention 2.2  moe 4.2  mix 1.6  ngram 0.1  head 0.0  embed 0.0   |   22.2 GB, needed 18040, distinct 9564 | RSS 4.94 cpu 40
+avx512.8192.1      63.2 s | per 1000:   11.1 s, wait   0.4 linear 3.2  attention 2.3  moe 3.6  mix 1.7  ngram 0.2  head 0.0  embed 0.0   |   12.5 GB, needed 9564, distinct 9564 | RSS 4.94 cpu 41
+avx2.256.1        152.0 s | per 1000:   26.7 s, wait   5.5 linear 5.9  attention 3.7  moe 13.6  mix 3.0  ngram 0.2  head 0.0  embed 0.0   |  165.1 GB, needed 149016, distinct 9557 | RSS 4.94 cpu 81
+avx2.512.1        137.8 s | per 1000:   24.2 s, wait   5.0 linear 5.7  attention 3.6  moe 11.8  mix 2.7  ngram 0.2  head 0.0  embed 0.0   |   99.6 GB, needed 88787, distinct 9557 | RSS 4.94 cpu 73
+avx2.1024.1       119.6 s | per 1000:   21.0 s, wait   2.7 linear 5.6  attention 3.6  moe 8.8  mix 2.6  ngram 0.2  head 0.0  embed 0.0   |   58.1 GB, needed 50052, distinct 9557 | RSS 4.93 cpu 70
+avx2.2048.1       116.7 s | per 1000:   20.5 s, wait   1.2 linear 5.9  attention 3.8  moe 7.6  mix 2.8  ngram 0.2  head 0.0  embed 0.0   |   31.9 GB, needed 26734, distinct 9557 | RSS 4.94 cpu 74
+avx2.4096.1       115.0 s | per 1000:   20.2 s, wait   0.7 linear 6.0  attention 3.9  moe 7.1  mix 2.8  ngram 0.2  head 0.0  embed 0.0   |   22.2 GB, needed 18069, distinct 9557 | RSS 4.93 cpu 75
+avx2.8192.1       108.7 s | per 1000:   19.1 s, wait   0.0 linear 5.9  attention 3.8  moe 6.1  mix 2.8  ngram 0.2  head 0.0  embed 0.0   |   12.5 GB, needed 9557, distinct 9557 | RSS 4.93 cpu 73
