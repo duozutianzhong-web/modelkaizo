@@ -67,6 +67,9 @@ public:
     // but nowhere what loads something from the web when Obsidian shows it.
     Json apply(const std::string& id, bool asked = false, const std::string& chat = "");
     Json undo(const std::string& id);
+    std::pair<std::string, std::string> text(const std::string& note);  // the path and all of the text of the note that has just this path or, if it is the only one, this title; else nothing
+    // Another text for a note that change `id` has made, as long as nobody else has written in it: still the same change, which takes away all of it when it is taken back.
+    void rewrite(const std::string& id, const std::string& text);
     // What was written in a conversation comes out again, the newest first, because the answers it belongs to are gone. stays: which of it is to be kept.
     // Other than undo(), if a note has been changed since: only the lines of the change go, as far as they still stand there; what the person made of them stays.
     void withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays);
@@ -81,6 +84,7 @@ public:
     // A nested tag counts for those above it, too: with 仕事/A there is 仕事. type: only if Obsidian has one for it. all: how many notes were looked at
     Json used();
     std::vector<std::string> templates();  // the names of the vault's templates, as paths in the folder that Obsidian has for them; none if there is no such folder
+    bool keeps_days();              // whether the person has daily notes: Obsidian is set up for them, or one of the last 60 days is there
     std::string daily(int day);     // the path of the daily note as Obsidian is set to; it need not be there yet. day: counted since 1970, see Notes::today()
     std::string open_now();         // the path of the note that is open in Obsidian; "" if nobody knows
 

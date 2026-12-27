@@ -726,6 +726,18 @@ Json Vault_edit::undo(const std::string& id) {
     drop_folders(t.root, p->folders); settle(*p, true); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec);
     notes_.refresh(); p->c.applied = false; Json j = p->c.json(); j.set("url", p->c.what == "create" ? "" : Notes::link(notes_.settings().str("vault"), p->c.file)); return j;
 }
+std::pair<std::string, std::string> Vault_edit::text(const std::string& note) {
+    const Tree t(notes_); const Seen* f = t.find(note); if (!f) for (auto& x : t.files) if (x.note && lower(stem(x.path)) == lower(note)) { if (f) return {}; f = &x; }
+    if (!f || f->online) return {};
+    return {f->path, t.read(*f)};
+}
+void Vault_edit::rewrite(const std::string& id, const std::string& text) {
+    std::lock_guard<std::mutex> one(one_); if (!is_change(id) || !there(fs_path(at(id)))) say("This change is not known any more."); const auto p = read_record(id); const Tree t(notes_); Step& s = p->steps.at(0);
+    if (t.vault != p->vault || p->steps.size() != 1 || s.there || !s.stays || !is(t.at(s.path), true, "", s.seal)) changed(s.path);
+    if (fetches(text)) say("A note must not load a picture or a page from the web.");
+    Step n = s; n.there = true; n.was = all_of(t.at(s.path)); n.now = text; if (n.was == text) return;
+    go(t.root, n, id, "local"); s.now = text; s.seal.clear(); p->c.after = trimmed(text, "\n"); write_record(*p); settle(*p, false); notes_.refresh();
+}
 void Vault_edit::withdraw(const std::string& chat, const std::function<bool(const Change&)>& stays) {
     for (auto& c : done(kDays)) if (c.chat == chat && !stays(c)) try {
         try { undo(c.id); continue; } catch (const Told&) {}
@@ -1016,6 +1028,11 @@ Json Vault_edit::used() {
     Json j = Json::object({{"tags", a}, {"properties", b}, {"all", all}}); if (!online.a.empty()) j.set("online", online); return j;
 }
 Strings Vault_edit::templates() { const Tree t(notes_); std::string in; Strings r; for (auto* f : templates_of(t, in)) r.push_back(bare(f->path.substr(in.size() + 1))); return r; }
+bool Vault_edit::keeps_days() {
+    const Tree t(notes_); const Json j = setting(t, "daily-notes.json"); for (const char* x : {"format", "folder", "template"}) if (!trimmed(j.str(x)).empty()) return true;
+    const int now = Notes::today(); for (int day = now - 60; day <= now; day++) if (t.find(daily_of(t, day).path)) return true;
+    return false;
+}
 std::string Vault_edit::daily(int day) { return daily_of(Tree(notes_), day).path; }
 std::string Vault_edit::open_now() { try { return open_in(Tree(notes_)); } catch (const std::exception&) { return ""; } }
 
