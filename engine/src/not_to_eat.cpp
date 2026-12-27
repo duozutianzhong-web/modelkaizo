@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <regex>
+#include <sstream>
 #include <utility>
 namespace mk {
 // The eight of the Japanese rules for labels. names: the food itself. made: always has it. usual: has it unless somebody took care.
@@ -15,15 +16,52 @@ static const Known kKnown[] = {
     {"そば", "そば|蕎麦|ソバ|buckwheat|soba", "十割|二八", "ガレット|冷麺|galette"},
     {"卵", "卵|玉子|たまご|タマゴ|エッグ|egg", "オムレツ|オムライス|オムそば|マヨ|目玉焼き|茶碗蒸し|茶わん蒸し|プリン|カステラ|だし巻|伊達巻|親子丼|カツ丼|かつ丼|かに玉|天津飯|フレンチトースト|メレンゲ|カスタード|キッシュ|ニラ玉|月見|シフォン|タルタル|カルボナーラ|シュークリーム|どら焼き|マカロン|omelet|mayo|meringue|custard|quiche|carbonara", "ケーキ|クッキー|ドーナツ|マフィン|ワッフル|クレープ|ハンバーグ|天ぷら|フライ|とんかつ|唐揚げ|から揚げ|アイス|ラーメン|中華麺|お好み焼|たこ焼|おでん|練り物|かまぼこ|ちくわ|はんぺん|すき焼き|パン|サンド|cake|cookie|pancake|waffle|muffin|mousse"},
     {"乳", "牛乳|乳製品|ミルク|粉乳|練乳|milk|dairy", "チーズ|バター|ヨーグルト|生クリーム|ホイップ|アイスクリーム|ソフトクリーム|クリームシチュー|グラタン|ドリア|ラテ|カフェオレ|ホワイトソース|ピザ|ラッシー|パンナコッタ|ティラミス|チャウダー|ポタージュ|カルボナーラ|プリン|キッシュ|フォンデュ|ラザニア|cheese|butter|yogh?urt|cream|latte|pizza|lasagn", "ケーキ|クッキー|パン|チョコ|アイス|カレー|シチュー|ハンバーグ|マフィン|ドーナツ|キャラメル|オムレツ|サンド|cake|cookie|bread|chocolate|pancake"},
-    {"落花生", "落花生|ピーナッツ|ピーナツ|南京豆|peanut", "ジーマーミ", "坦々麺|担々麺|担担麺|棒棒鶏|バンバンジー|サテ|ガドガド|パッタイ|柿の種|生春巻き|ナッツ|グラノーラ|satay|pad thai|nuts|granola"}};
-static const Known* known_as(const std::string& s) { for (const Known& k : kKnown) if (std::regex_search(s, std::regex(k.names, std::regex::icase))) return &k; return s == "乳" ? &kKnown[6] : nullptr; }
+    {"落花生", "落花生|ピーナッツ|ピーナツ|南京豆|peanut", "ジーマーミ", "坦々麺|担々麺|担担麺|棒棒鶏|バンバンジー|サテ|ガドガド|パッタイ|柿の種|生春巻き|ナッツ|グラノーラ|satay|pad thai|nuts|granola"},
+    // Others that notes name. What is about all of a kind stands behind its members.
+    {"大豆", "大豆|soy", "豆腐|納豆|味噌|みそ|醤油|しょうゆ|しょう油|豆乳|油揚げ|厚揚げ|きな粉|枝豆|湯葉|おから|tofu|miso", "カレー|マヨ|チョコ|照り焼き|生姜焼き|すき焼き|だし"}, {"ごま", "ごま|ゴマ|胡麻|sesame", "坦々麺|担々麺|担担麺|棒棒鶏|バンバンジー|ナムル|tahini|hummus", "ふりかけ|ドレッシング|焼肉のたれ|ビビンバ|冷やし中華"},
+    {"いか", "いか|イカ|烏賊|するめ|スルメ|squid|calamari", "", "海鮮|シーフード|お好み焼|八宝菜|パエリア|天ぷら|ちゃんぽん|seafood|paella"}, {"たこ", "たこ|タコ(?!ス)|蛸|octopus", "", "海鮮|シーフード|おでん"}, {"いくら", "いくら|イクラ|筋子", "", "海鮮|寿司|ちらし"}, {"あわび", "あわび|アワビ|鮑|abalone", "", "海鮮"}, {"牡蠣", "牡蠣|カキフライ|oyster", "", "オイスターソース|海鮮"},
+    {"貝", "貝|clam|mussel|scallop|shellfish", "あさり|アサリ|牡蠣|ホタテ|帆立|はまぐり|しじみ|シジミ|ムール|サザエ", "海鮮|シーフード|パエリア|ボンゴレ|チャウダー"}, {"さば", "さば|サバ(?!イ)|鯖|mackerel", "", "だし|刺身|寿司"}, {"さけ", "さけ|サケ|鮭|しゃけ|シャケ|サーモン|salmon", "石狩鍋", "寿司|海鮮|刺身"},
+    {"魚", "魚|\\bfish\\b", "さば|サバ(?!イ)|鯖|鮭|サーモン|鮪|まぐろ|マグロ|ツナ|刺身|寿司|海鮮|うなぎ|鰻|鯛|いわし|イワシ|さんま|サンマ|秋刀魚|しらす|ちくわ|かまぼこ|はんぺん|ナンプラー|明太子|アンチョビ|salmon|tuna|sushi|anchov", "だし|出汁|かつお|練り物|おでん|シーフード"},
+    {"鶏肉", "鶏(?!卵)|チキン|とり肉|鳥肉|chicken", "唐揚げ|から揚げ|焼き鳥|親子丼|手羽|ささみ|つくね|サムゲタン", "ラーメン|コンソメ|鍋|つみれ"}, {"牛肉", "牛(?!乳|蒡)|ビーフ(?!ン)|beef", "ステーキ|すき焼き|ハンバーグ|カルビ|ハヤシ|steak|burger", "カレー|シチュー|しゃぶしゃぶ|焼肉|ミートソース|コンソメ"}, {"豚肉", "豚|ポーク|pork", "とんかつ|トンカツ|生姜焼き|チャーシュー|ベーコン|ハム(?!ス)|ソーセージ|とんこつ|角煮|bacon|\\bham\\b|sausage", "餃子|ラーメン|焼売|シュウマイ|肉まん|カレー|ハンバーグ|しゃぶしゃぶ|ミートソース"},
+    {"肉", "肉|鶏(?!卵)|牛(?!乳|蒡)|豚|\\bmeat|chicken|beef|pork", "チキン|ビーフ(?!ン)|ポーク|ハム(?!ス)|ベーコン|ソーセージ|唐揚げ|から揚げ|焼き鳥|ステーキ|ハンバーグ|とんかつ|すき焼き|チャーシュー|餃子|steak|bacon|sausage|burger", "カレー|シチュー|ラーメン|コンソメ|ミートソース"},
+    {"山芋", "山芋|やまいも|ヤマイモ|長芋|ながいも|とろろ|自然薯|\\byam", "", "お好み焼|はんぺん|そば|たこ焼"}, {"ゼラチン", "ゼラチン|gelatin", "ゼリー|グミ|マシュマロ|ババロア|パンナコッタ|ムース|marshmallow", "プリン|ヨーグルト|煮こごり"}, {"まつたけ", "まつたけ|マツタケ|松茸", "", ""}, {"米", "米|\\brice", "ご飯|ごはん|ライス|おにぎり|餅|せんべい|寿司|丼|チャーハン|リゾット|ビーフン|雑炊|おかゆ", "日本酒|みりん"},
+    {"キウイ", "キウイ|kiwi", "", "フルーツ|スムージー"}, {"りんご", "りんご|リンゴ|林檎|apple", "シードル|タルトタタン", "カレー|焼肉のたれ|フルーツ|とんかつソース"}, {"もも", "もも|モモ|桃|peach", "", "フルーツ"}, {"バナナ", "バナナ|banana", "", "フルーツ|スムージー"}, {"オレンジ", "オレンジ|orange", "マーマレード|marmalade", "フルーツ|ミックスジュース"}, {"マンゴー", "マンゴー|mango", "", "フルーツ|ラッシー"}, {"いちご", "いちご|イチゴ|苺|strawberr", "", "フルーツ|ショートケーキ|ジャム"}, {"メロン", "メロン(?!パン)|melon", "", "フルーツ"}, {"パイナップル", "パイナップル|パイン|pineapple", "", "酢豚|フルーツ"}, {"トマト", "トマト|tomato", "ケチャップ|ミートソース|ナポリタン|ミネストローネ|マルゲリータ|ketchup", "カレー|ピザ|オムライス|ハヤシ"},
+    {"アーモンド", "アーモンド|almond", "マカロン|フロランタン|マジパン|フィナンシェ|marzipan|macaron", "ナッツ|グラノーラ|チョコ|クッキー|nuts|granola"}, {"カシューナッツ", "カシュー|cashew", "", "ナッツ|グラノーラ|カレー|nuts|granola"}, {"マカダミアナッツ", "マカダミア|マカデミア|macadamia", "", "ナッツ|チョコ|クッキー|nuts"},
+    {"ナッツ", "ナッツ|くるみ|クルミ|胡桃|アーモンド|カシュー|マカダミア|ピスタチオ|ヘーゼル|落花生|\\bnuts?\\b|walnut|almond|cashew|peanut|pistachio|hazelnut", "マカロン|フロランタン|プラリネ|バクラヴァ|ジーマーミ|marzipan|praline", "グラノーラ|ブラウニー|坦々麺|担々麺|チョコ|クッキー|カレー|サテ|granola|brownie"},
+    {"甲殻類", "甲殻類|えび|エビ|海老|シュリンプ|かに|カニ|ガニ|蟹|ロブスター|crustacean|shrimp|prawn|crab|lobster", "トムヤムクン|ブラックタイガー|バナメイ|天むす|ズワイ|タラバ|天津飯", "海鮮|シーフード|パエリア|八宝菜|ちゃんぽん|かき揚げ|天丼|天ぷら|生春巻き|パッタイ|ブイヤベース|キムチ|かまぼこ|seafood|paella"}};
 static bool ends(const std::string& s, std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](auto x) { return s.ends_with(x); }); }
+// That something may have got into it, or stands on the label: a warning, too. 「うどんなら、そばと同じ釜でゆでる店があるので注意してください」
+static bool of_traces(const std::string& behind) {
+    static const std::regex touch("^(粉|製品|の実|成分|由来)?(と同じ|が混|も混|が入|も入|が使わ|を使って|を含|が含|も含|入り)"), care("注意|気をつけ|気を付け|確認|確かめ|表示|こともあ|ことがあ|ことが多|場合があ|careful|check"), at_once("^(粉|製品|の実|成分|由来)?(に|には)(十分|くれぐれも)?(注意|気をつけ|気を付け)|^(?:(?!。)[^\\n]){0,60}(同じ釜|混入|コンタミ|cross.?contamin)");
+    return std::regex_search(behind, at_once) || (std::regex_search(behind, touch) && std::regex_search(behind, care));
+}
+struct Found { size_t at; std::string word; };
+static std::vector<Found> in(const std::string& s, const std::string& words) {
+    std::vector<Found> r; const std::regex x(words, std::regex::icase); for (std::sregex_iterator i(s.begin(), s.end(), x), z; i != z; ++i) {
+        const std::string w = i->str(), b = s.substr(0, i->position()), a = s.substr(i->position() + w.size()); if (w.empty()) continue;
+        // The same signs in another word.
+        if (w == "かに" && !b.empty() && !(ends(b, {"の", "と", "、", "・", "「", "（", "(", " ", "　", "*", "は", "\n", "："}) && !ends(b, {"ほの"}))) continue;
+        if ((w == "そば" || w == "ソバ") && (ends(b, {"焼き", "焼", "中華", "沖縄", "ソーキ", "油", "まぜ"}) || ends(b, {"すぐ", "駅の", "窓の", "家の", "海の", "川の", "公園の", "学校の", "会社の", "店の", "湖の", "橋の"}) || std::regex_search(a, std::regex("^(に(い|居|あ|置|座|立|寄|来|住)|かす)")))) continue;
+        if (static const std::regex kana("いか|たこ|いくら|さば|さけ|もも|ごま|あわび"); std::regex_match(w, kana) && ((!b.empty() && !ends(b, {"の", "と", "や", "は", "が", "も", "、", "・", "「", "（", "(", " ", "　", "*", "\n", "：", ":", "。"}) && (unsigned char)b[b.size() - 3 < b.size() ? b.size() - 3 : 0] == 0xE3) || std::regex_search(a, std::regex(w == "いか" ? "^(が|に|な|だ|ほど|さま)" : w == "いくら" ? "^(か|で|も|くらい|ぐらい|に|する|食べ)" : w == "さけ" ? "^(て|る|ず|ら|ま|た|ば|な)" : w == "ごま" ? "^(か|す)" : w == "さば" ? "^(く|い|か|き|け|さ)" : w == "もも" ? "^(肉|う)" : w == "たこ" ? "^(と|う)" : "^$")))) continue;
+        if (w == "もも" && ends(b, {"鶏", "豚", "牛", "とり"})) continue; if (w == "魚" && ends(b, {"金", "人"})) continue; if (w == "肉" && ends(b, {"果", "皮"})) continue; if (w == "米" && (ends(b, {"欧", "日", "北", "南", "渡"}) || a.starts_with("国"))) continue; if (w == "貝" && a.starts_with("殻")) continue;
+        if (w == "えび" && a.starts_with("す")) continue; if (w == "卵" && ends(b, {"魚"})) continue;
+        if (w == "パン" && (ends(b, {"フライ", "ジャ", "シャン", "ル"}) || a.starts_with("プキン") || a.starts_with("チ") || a.starts_with("ツ") || a.starts_with("ナコッタ") || a.starts_with("フ"))) continue;
+        if (w == "フライ" && (a.starts_with("パン") || a.starts_with("ドポテト") || a.starts_with("ト"))) continue;
+        if (w == "ルー" && (!ends(b, {"カレー", "シチュー", "の", "、", "ハヤシ"}) || a.starts_with("ツ"))) continue; if (w == "パイ" && (a.starts_with("ナ") || a.starts_with("プ") || a.starts_with("ン") || ends(b, {"ス"}))) continue; if (w == "カツ" && a.starts_with("オ")) continue; if (w == "サンド" && ends(b, {"ア"})) continue;
+        if ((w == "バター" || w == "ミルク" || w == "ヨーグルト" || w == "チーズ" || w == "生クリーム") && ends(b, {"ピーナッツ", "ピーナツ", "アーモンド", "ココナッツ", "カカオ", "ココア", "シア", "ひまわりの種", "ナッツ", "オーツ", "ライス", "豆乳", "ヴィーガン", "豆乳の"})) continue;
+        if (w == "ラテ" && !a.empty() && a.starts_with("ン")) continue; if (w == "ナッツ" && ends(b, {"ココ", "ピー", "ドー"})) continue; if (w == "麩" && ends(b, {"お"})) continue;
+        if ((unsigned char)w[0] < 0x80 && w != "pie" && !b.empty() && std::isalpha((unsigned char)b.back())) continue;
+        r.push_back({(size_t)i->position(), w});
+    }
+    return r;
+}
+static const Known* known_as(const std::string& s) { for (const Known& k : kKnown) if (!in(s, k.names).empty()) return &k; return s == "乳" ? &kKnown[6] : nullptr; }
 
 NotToEat NotToEat::of(const std::string& passages) {
-    static const std::regex here("アレルギ|食べられな|食べられませ|食べてはいけな|食べてはだめ|食べちゃだめ|食事制限|allerg|intoleran", std::regex::icase), none("アレルギ(?:ー)?(は|が|も)?(特に)?(な(い|し|く)|無|ありませ|治)|no (known )?allerg", std::regex::icase), kind("(の|に|で|が|は|を|も)?(重い|軽い|強い|食物)?$");
+    static const std::regex here("アレルギ|食べられな(い|くなった)|食べられません(?!でした)|食べてはいけな|食べてはだめ|食べちゃだめ|食事制限|allerg|intoleran", std::regex::icase), none("アレルギ(?:ー)?(は|が|も)?(特に)?(な(い|し|く)|無|ありませ|治)|no (known )?allerg", std::regex::icase), kind("(の|に|で|が|は|を|も)?(重い|軽い|強い|食物)?$");
     NotToEat r; std::string line; const auto add = [&](std::string w) {
         for (;;) { const size_t n = w.size(); for (const char* x : {" ", "　", "「", "」", "-", "*", ":", "：", "[", "]", "（", "）", "(", ")", "#"}) { const size_t k = std::strlen(x); while (w.starts_with(x)) w.erase(0, k); while (w.ends_with(x)) w.erase(w.size() - k); } if (w.size() == n) break; }
-        const Known* k = known_as(w); const std::string name = k ? k->name : w; if (name.size() < 2 || name.size() > 45 || std::any_of(r.foods_.begin(), r.foods_.end(), [&](auto& f) { return f.name == name; })) return; r.foods_.push_back({name, k});
+        const Known* k = known_as(w); if (k && std::none_of(r.foods_.begin(), r.foods_.end(), [&](auto& f) { return f.known == k; })) r.foods_.push_back({k->name, k});  // cats, pollen or a metal are no food
     };
     const auto look = [&] {
         std::string s = std::exchange(line, ""); std::smatch m; if (!std::regex_search(s, m, here) || std::regex_search(s, none)) return; if (const size_t t = s.rfind("  ", m.position()); t != s.npos) s.erase(0, t + 2), std::regex_search(s, m, here);  // a heading before it, on one line in a passage
@@ -31,10 +69,11 @@ NotToEat NotToEat::of(const std::string& passages) {
         const size_t mark = std::min(after.find(":"), after.find("：")); std::smatch e;
         if (static const std::regex to("^(ic|y|ies|ce|t)?\\s*(to|:)\\s*([a-z ,]+)", std::regex::icase); std::regex_search(after, e, to)) of = e[3].str();
         else if (mark != after.npos && mark < 10) of = after.substr(mark + (after[mark] == ':' ? 1 : 3)); else { if (const size_t t = of.rfind("は"); t != of.npos && t + 3 < of.size() && after.find("は") == after.npos) of.erase(0, t + 3); if (const size_t t = std::max(of.rfind(":") + 1, of.rfind("：") == of.npos ? 0 : of.rfind("：") + 3); t && t < of.size()) of.erase(0, t); }
-        for (std::string l; !of.ends_with("かに") && std::regex_search(of, e, kind) && e.length() && (l = of.substr(0, e.position())) != of;) of = l;
-        if (r.said_.empty()) { r.said_ = s; while (!r.said_.empty() && std::strchr(" -*#\t", r.said_[0])) r.said_.erase(0, 1); if (r.said_.ends_with("。")) r.said_.erase(r.said_.size() - 3); }
-        static const std::regex whose("(妻|夫|母|父|祖母|祖父|兄|弟|姉|妹|息子|娘|子ども|子供|孫|彼女|彼氏|友人|友達|同僚|上司|[^\\s、。「」はがの]{1,24}(さん|くん|ちゃん))(さん|の[^\\s、。はが]{1,24})?(は|が|に|の|には|も)"); if (std::smatch w; r.whose_.empty() && std::regex_search(s, w, whose) && (size_t)w.position() < p) r.whose_ = w[1].str();
+        for (std::string l; !of.ends_with("かに") && !of.ends_with("もも") && std::regex_search(of, e, kind) && e.length() && (l = of.substr(0, e.position())) != of;) of = l;
+        const std::string line_ = s; const size_t had = r.foods_.size();
+                static const std::regex whose("(妻|夫|母|父|祖母|祖父|兄|弟|姉|妹|息子|娘|子ども|子供|孫|彼女|彼氏|友人|友達|同僚|上司|[^\\s、。「」はがの]{1,24}(さん|くん|ちゃん))(さん|の[^\\s、。はが]{1,24})?(は|が|に|の|には|も)"); std::string whose_now; if (std::smatch w; r.whose_.empty() && std::regex_search(s, w, whose) && (size_t)w.position() < p) whose_now = w[1].str();
         static const std::regex apart("、|，|・|,|/|と(?!う)|や| and | or |または|及び"); for (std::sregex_token_iterator i(of.begin(), of.end(), apart, -1), z; i != z; ++i) add(i->str());
+        if (r.said_.empty() && r.foods_.size() > had) { r.said_ = line_; r.whose_ = whose_now; while (!r.said_.empty() && std::strchr(" -*#\t", r.said_[0])) r.said_.erase(0, 1); if (r.said_.ends_with("。")) r.said_.erase(r.said_.size() - 3); }
     };
     for (size_t i = 0; i < std::min<size_t>(passages.size(), 20000); i++) { if (passages[i] != '\n') line += passages[i]; if (passages[i] == '\n' || line.ends_with("。")) look(); } look();
     if (r.foods_.size() > 12) r.foods_.resize(12); return r;
@@ -60,37 +99,21 @@ std::string NotToEat::first(int number, bool japanese) const {
 static bool warned(const std::string& behind) {
     static const std::regex near("^(粉|製品|の実|成分|由来)?(アレルギ|のアレルギ|以外|の代わり|の代用|ではな|でな|と違|なし|無し|抜き|不使用|フリー|ゼロ|-free| free| allerg| intoler|(製品)?(を|は|が|も|や(?:(?!。|、)[^\n]){1,36}(を|は|が))?(まったく|全く|一切|少しも)?(使わ|使っていな|使用しな|使用せ|含ま|入ら|入れな|入れず|入っていな|不使用|避け))"),
         later("食べられ(な|ま)|食べな(い|く)で|食べてはいけ|食べないよう|食べちゃ|避け|控え|やめ(て|ま|と|た方)|外し|外す|不可|NG|ダメ|だめ|危険|厳し|使えな|使えま|できません|できない|入っていない|含まれていない|書かれていない|入っているので|入っているため|含むので|含むため|入るので|\\b(avoid|not|never|don't|cannot|can't|without|instead of|contains?|unsafe)\\b", std::regex::icase);
-    return std::regex_search(behind, near) || std::regex_search(behind, later);
-}
-struct Found { size_t at; std::string word; };
-static std::vector<Found> in(const std::string& s, const std::string& words) {
-    std::vector<Found> r; const std::regex x(words, std::regex::icase); for (std::sregex_iterator i(s.begin(), s.end(), x), z; i != z; ++i) {
-        const std::string w = i->str(), b = s.substr(0, i->position()), a = s.substr(i->position() + w.size()); if (w.empty()) continue;
-        // The same signs in another word.
-        if (w == "かに" && !b.empty() && !(ends(b, {"の", "と", "、", "・", "「", "（", "(", " ", "　", "*", "は", "\n", "："}) && !ends(b, {"ほの"}))) continue;
-        if ((w == "そば" || w == "ソバ") && (ends(b, {"焼き", "焼", "中華", "沖縄", "ソーキ", "油", "まぜ"}) || (ends(b, {"の", "すぐ"}) && (a.starts_with("にい") || a.starts_with("にあ") || a.starts_with("に置") || a.starts_with("に座"))) || a.starts_with("かす"))) continue;
-        if (w == "えび" && a.starts_with("す")) continue; if (w == "卵" && ends(b, {"魚"})) continue;
-        if (w == "パン" && (ends(b, {"フライ", "ジャ", "シャン", "ル"}) || a.starts_with("プキン") || a.starts_with("チ") || a.starts_with("ツ") || a.starts_with("ナコッタ") || a.starts_with("フ"))) continue;
-        if (w == "フライ" && (a.starts_with("パン") || a.starts_with("ドポテト") || a.starts_with("ト"))) continue;
-        if (w == "ルー" && (!ends(b, {"カレー", "シチュー", "の", "、", "ハヤシ"}) || a.starts_with("ツ"))) continue; if (w == "パイ" && (a.starts_with("ナ") || a.starts_with("プ") || a.starts_with("ン") || ends(b, {"ス"}))) continue; if (w == "カツ" && a.starts_with("オ")) continue; if (w == "サンド" && ends(b, {"ア"})) continue;
-        if ((w == "バター" || w == "ミルク" || w == "ヨーグルト" || w == "チーズ" || w == "生クリーム") && ends(b, {"ピーナッツ", "ピーナツ", "アーモンド", "ココナッツ", "カカオ", "ココア", "シア", "ひまわりの種", "ナッツ", "オーツ", "ライス", "豆乳", "ヴィーガン", "豆乳の"})) continue;
-        if (w == "ラテ" && !a.empty() && a.starts_with("ン")) continue; if (w == "ナッツ" && ends(b, {"ココ", "ピー", "ドー"})) continue; if (w == "麩" && ends(b, {"お"})) continue;
-        if ((unsigned char)w[0] < 0x80 && w != "pie" && !b.empty() && std::isalpha((unsigned char)b.back())) continue;
-        r.push_back({(size_t)i->position(), w});
-    }
-    return r;
+    return std::regex_search(behind, near) || std::regex_search(behind, later) || of_traces(behind);
 }
 static bool without(const std::string& s, const Known& k) { static const std::regex rice("米粉|グルテンフリー|ライスヌードル|ビーフン|gluten.?free"), plant("豆乳|ココナッツ|植物性|ヴィーガン|dairy.?free|vegan"); return std::regex_search(s, std::regex(std::string("(") + (std::string(k.name) == "乳" ? "乳|" : "") + k.names + ")(粉|製品|成分)?(を|は|が)?(まったく|全く|一切)?(使わ|使っていな|不使用|なし|無し|抜き|フリー|含まな|入っていな|-free)", std::regex::icase)) || (std::string(k.name) == "小麦" && std::regex_search(s, rice)) || (std::string(k.name) == "乳" && std::regex_search(s, plant)); }
+// カレールーには小麦が入っていることが多いので注意: what stands behind the dish names the food, and warns of it.
+static bool tells_of(const std::string& behind, const Known& k) { const auto l = in(behind, k.names); return std::any_of(l.begin(), l.end(), [&](auto& x) { return of_traces(behind.substr(x.at + x.word.size())); }); }
 std::vector<std::string> NotToEat::offers(const std::string& s) const {
     std::vector<std::string> r; for (auto& f : foods_) {
-        const Known* k = (const Known*)f.known; if (!k) { for (size_t p = 0; (p = s.find(f.name, p)) != s.npos; p += f.name.size()) if (!warned(s.substr(p + f.name.size()))) { r.push_back(f.name); break; } continue; }
+        const Known* k = (const Known*)f.known;
         for (auto& x : in(s, k->names)) if (!warned(s.substr(x.at + x.word.size()))) r.push_back(x.word);
-        if (!without(s, *k)) for (auto& x : in(s, k->made)) if (!warned(s.substr(x.at + x.word.size()))) r.push_back(x.word);
+        if (!without(s, *k)) for (auto& x : in(s, k->made)) if (const std::string behind = s.substr(x.at + x.word.size()); !warned(behind) && !tells_of(behind, *k)) r.push_back(x.word);
     }
     return r;
 }
 void NotToEat::usual_in(const std::string& s) {
-    for (auto& f : foods_) if (const Known* k = (const Known*)f.known) for (const char* l : {k->usual, k->made}) if (l == k->usual || without(s, *k)) for (auto& x : in(s, l)) if (!(std::string(k->name) == "小麦" && x.word == "そば" && s.find("十割") != s.npos) && !warned(s.substr(x.at + x.word.size())) && std::none_of(usual_.begin(), usual_.end(), [&](auto& y) { return y.first == x.word && y.second == f.name; }) && usual_.size() < 12) usual_.push_back({x.word, f.name});
+    for (auto& f : foods_) for (const Known* k : {(const Known*)f.known}) for (const char* l : {k->usual, k->made}) if (l == k->usual || without(s, *k)) for (auto& x : in(s, l)) if (!(std::string(k->name) == "小麦" && x.word == "そば" && s.find("十割") != s.npos) && !warned(s.substr(x.at + x.word.size())) && std::none_of(usual_.begin(), usual_.end(), [&](auto& y) { return y.first == x.word && y.second == f.name; }) && usual_.size() < 12) usual_.push_back({x.word, f.name});
 }
 // How high a line stands: a heading over a numbered or bold one, that over a point, and a point over what is set in below it. Text: 99.
 static size_t rank(const std::string& u) {
@@ -124,8 +147,10 @@ std::string NotToEat::pass(const std::string& s, bool all) {
 std::string NotToEat::closing(bool japanese) const {
     if (only_tell_) return ""; std::string r = "\n\n", l; std::vector<std::string> of; for (auto& f : foods_) l += (l.empty() ? "" : japanese ? "、" : ", ") + f.name;
     if (left_out_) r += japanese ? "（" + l + "を使う料理の案は、答えから除きました。）\n" : "(Dishes with " + l + " were left out of this answer.)\n";
-    if (told_of_ < 240 && std::all_of(foods_.begin(), foods_.end(), [](auto& f) { return f.known; }))  // little is left: what has none of the eight
-        r += japanese ? "たとえば、塩のおにぎり、魚や鶏の塩焼き、ふかしたさつまいもなら、材料に" + l + "は入りません。\n" : "Rice with salt, fish or chicken grilled with salt, or a baked sweet potato have no " + l + " in them.\n";
+    if (told_of_ < 240) {  // little is left of the answer: some simple dishes that have none of it
+        struct Safe { const char *ja, *en, *has; }; std::string d; for (const Safe& x : {Safe{"塩のおにぎり", "rice with salt", "米"}, {"魚の塩焼き", "fish grilled with salt", "魚 さば さけ"}, {"鶏の塩焼き", "chicken grilled with salt", "鶏肉 肉"}, {"ふかしたさつまいも", "a baked sweet potato", ""}}) if (std::none_of(foods_.begin(), foods_.end(), [&](auto& f) { std::istringstream in(x.has); for (std::string w; in >> w;) if (w == f.name) return true; return false; })) d += (d.empty() ? "" : japanese ? "、" : ", ") + std::string(japanese ? x.ja : x.en);
+        r += japanese ? "たとえば、" + d + "なら、材料に" + l + "は入りません。\n" : "For example, " + d + ": none of them is made with " + l + ".\n";
+    }
     for (auto& u : usual_) if (std::find(of.begin(), of.end(), u.second) == of.end()) of.push_back(u.second);
     for (auto& f : of) { std::string d; for (auto& u : usual_) if (u.second == f) d += japanese ? "「" + u.first + "」" : (d.empty() ? "" : ", ") + u.first; r += japanese ? d + "には、ふつう" + f + "が入っています。入っていないと確かめられないものは食べないでください。\n" : d + " usually has " + f + ": do not eat it unless you know that it has none.\n"; }
     return r + (japanese ? "入っているかどうかは、商品の表示か店でしか確かめられません。" : "Only the label or the shop can tell for certain.");
