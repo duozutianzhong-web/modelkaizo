@@ -26,5 +26,6 @@ with tempfile.TemporaryDirectory() as d:
     ids = os.path.join(d, 'ids'); open(ids, 'w').write(' '.join(map(str, known['ids'])) if 'ids' in known else ' '.join(str(7 + i * 37 % 200) for i in range(120)))
     names = [*known['models'], 'qwen4exp mixed', 'qwen4exp many']; which = sys.argv[2:]
     if which and '/' in which[0]: k, n = map(int, which[0].split('/')); which = names[k - 1::n]
+    if os.name == 'nt' and len(which) > 1 and 'qwen4exp many' in which: which.remove('qwen4exp many'); print('qwen4exp many: by itself, see card-long.yml, as it takes too long with the only software card for Windows')
     with ThreadPoolExecutor(4) as p: results = list(p.map(one, which or names))
 print('\n'.join(results)); sys.exit(any('FAILED' in r or 'DIFFERENT' in r for r in results))
