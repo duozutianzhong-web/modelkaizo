@@ -80,6 +80,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     p, text = serve(other, ['n', '2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and text.count('これを使いますか?') == 1 and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
     windows = os.name == 'nt'; name = 'start.bat' if windows else 'start.sh'
     lines = open(os.path.join(here, '..', '..', '..', 'start.bat'), 'rb').read().split(b'\r\n'); check('start.bat has only ASCII and CRLF', all(32 <= c < 127 for l in lines for c in l), str([l for l in lines if any(c < 32 or c > 126 for c in l)]))
+    at = b'\r\n'.join(lines)[2113:]; check('and where cmd goes on after the file of 1.1.0, it only waits', at.startswith(b'     ') and at.split(b'\r\n')[0].strip() == b'if exist "%exe%" pause & exit /b', str(at[:99]))
     # the start file, double-clicked in a freshly unpacked folder, up to the page
     new = os.path.join(d, '新しい フォルダー'); os.mkdir(new); file = os.path.join(new, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file); shutil.copy(program, os.path.join(new, 'modelkaizo' + '.exe' * windows))
     opened = os.path.join(d, 'opened')

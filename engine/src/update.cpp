@@ -62,6 +62,11 @@ void drop(const std::string& path) { std::error_code ec; fs::remove(fs_path(path
 std::string read(const std::string& path) { File f; f.open(path); std::string r(f.size(), 0); f.read_at(r.data(), r.size(), 0); return r; }
 void write(const std::string& path, const std::string& text) { File f; f.create(path); f.write_at(text.data(), text.size(), 0); f.sync(); }
 
+#ifdef _WIN32
+void mark_like(const std::string& old, const std::string& next) {  // if Windows has been told that a file came from the internet, that holds for the new one as well
+    std::ifstream in(fs_path(old + ":Zone.Identifier"), std::ios::binary); const std::string mark((std::istreambuf_iterator<char>(in)), {}); if (!mark.empty()) std::ofstream(fs_path(next + ":Zone.Identifier"), std::ios::binary) << mark;
+}
+#endif
 void load() {
     std::ifstream f(folder() / "settings"); if (!f && !places::missing(folder() / "settings")) s.check = false;  // it may say so
     for (std::string line; std::getline(f, line);) if (line == "check=off") s.check = false; else if (line == "auto=on") s.by_itself = true; else if (line.rfind("last=", 0) == 0) s.last = line.substr(5);
@@ -111,8 +116,7 @@ void lay_down(const Release& r) {
     { File f; f.create(part); f.write_at(program.data(), program.size() / 2, 0); step("half"); f.write_at(program.data() + program.size() / 2, program.size() - program.size() / 2, program.size() / 2); f.sync(); }
     fs::permissions(fs_path(part), fs::status(fs_path(me)).permissions());
 #ifdef _WIN32
-    // If Windows has been told that this program came from the internet, that holds for the new one as well.
-    { std::ifstream in(fs_path(me + ":Zone.Identifier"), std::ios::binary); const std::string mark((std::istreambuf_iterator<char>(in)), {}); if (!mark.empty()) std::ofstream(fs_path(part + ":Zone.Identifier"), std::ios::binary) << mark; }
+    mark_like(me, part);
 #endif
     step("written"); replace_file(part, next); step("complete");
     for (int i = 0;; i++) {
@@ -242,9 +246,20 @@ void begin(const std::map<std::string, std::string>& options) {
 #endif
     if (options.count("after")) s.why = "新しい版" + (s.last.empty() ? "" : "(" + s.last + ")") + "が動かなかったので、前の版に戻しました。会話と設定はそのままです。";
 }
+#ifdef _WIN32
+// An update changes only the program. The start.bat of 1.1.0 fails where Windows begins with a Japanese code page, so that very file is changed as
+// well, and none that somebody has written in. cmd may be in the middle of it: what the new one has at that byte is meant for this.
+static void mend_start() try {
+    const std::string file = utf8(fs_path(program_file()).parent_path() / "start.bat"), next = utf8(folder() / "part-start.bat"); if (!fs::exists(fs_path(file))) return;
+    const std::string is = read(file); Sha256 h; h.add(is.data(), is.size()); const Hash sum = h.done(); if (hex(sum.data(), sum.size()) != "c6356a94f1af1661ad72ebb950226e860a7f224efd0f4e34840052630426b533") return;
+    write(next, std::string((const char*)kStartBat.text, kStartBat.size)); mark_like(file, next); replace_file(next, file);
+} catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+#else
+static void mend_start() {}
+#endif
 static void tell(int port) { try { write(utf8(folder() / "ready"), std::to_string(port) + "\n"); } catch (const std::exception&) {} }  // a folder nobody can write into: then there is no update either
 void asking() { if (s.kept) tell(0); }
-void serving(int port, const std::function<bool()>& idle) { if (!s.kept) return; s.idle = idle; tell(port); std::thread(run).detach(); }
+void serving(int port, const std::function<bool()>& idle) { if (!s.kept) return; s.idle = idle; tell(port); mend_start(); std::thread(run).detach(); }
 bool page_is_open() { return s.page; }
 
 std::optional<Json> state() {

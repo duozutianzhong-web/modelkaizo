@@ -1,10 +1,10 @@
 # Searching the web, from the question in the chat to the service and back, against a small service on this computer: search.py PROGRAM
 # The engine speaks only https to real certificates. Here curl is told by its environment to trust one made for this run (needs openssl);
 # a server started without that must refuse the service.
-import http.server, os, re, shutil, ssl, subprocess, sys, tempfile, threading, time, urllib.parse
+import http.server, os, re, shutil, ssl, subprocess, sys, tempfile, threading, time
 from tools import *
 import notes
-program = os.path.abspath(sys.argv[1]); check = Checks(); asked = []; looked = []; wiki = ''; mood = ''  # how the service behaves
+program = os.path.abspath(sys.argv[1]); check = Checks(); asked = []; mood = ''  # how the service behaves
 if sys.platform == 'win32': print('curl on Windows trusts only the certificates of the system'); sys.exit(77)
 if not shutil.which('openssl'): print('needs openssl'); sys.exit(77)
 PAGE = 'https://example.com/page'; QUERIES = '</parameter>\n<parameter=queries>\n東京 人口\n- Tokyo population\n</parameter>'; OPEN = f'open_page>\n<parameter=page>\n{PAGE}\n</parameter>\n<parameter=goal>\nthe price\n</parameter>'; GOAL = '東京の人口'; ANSWER = '1400万人です [1]。'; UNREAD = '1400万人です。'  # without the number of a source that nobody gave
@@ -22,11 +22,6 @@ busy = most_busy = 0; count = threading.Lock()  # searches at the same moment
 class Service(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(s, *_): pass
-    def do_GET(s):  # Wikipedia, in the shape of its documentation
-        path = urllib.parse.urlsplit(s.path); a = dict(urllib.parse.parse_qsl(path.query)); looked.append((path.path, a, dict(s.headers))); w = a.get('gsrsearch') or a['titles']; code = 429 if wiki == 'limit' else 200
-        page = lambda i, title, text: {'pageid': i, 'ns': 0, 'title': title, 'index': i, 'fullurl': 'https://ja.wikipedia.org/wiki/' + urllib.parse.quote(title), 'revisions': [{'slots': {'main': {'contentmodel': 'wikitext', 'contentformat': 'text/x-wiki', 'content': text}}}]}
-        body = {'batchcomplete': True} if wiki == 'nothing' or wiki == 'two words' and w.count(' ') > 1 else {'batchcomplete': True, 'query': {'pages': [page(2, '日本', "'''日本'''は国。人口は多い。"), page(1, '東京都', "'''東京都'''の人口は[[万|1400万人]]である。<ref>x</ref>")]}}
-        body = json.dumps(body).encode(); s.send_response(code); s.send_header('Content-Type', 'application/json'); code == 429 and s.send_header('Retry-After', '200'); s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
     def do_POST(s):
         global busy, most_busy
         q = json.loads(s.rfile.read(int(s.headers['Content-Length']))); a = q['params']['arguments']; again = asked and asked[-1][0]['params'] == q['params'] and asked[-1][2] == mood; count.acquire(); asked.append((q, dict(s.headers), mood)); nth = sum(x[2] == mood for x in asked); count.release(); code = 200; result = {'structuredContent': {'results': found}}
@@ -37,6 +32,7 @@ class Service(http.server.BaseHTTPRequestHandler):
             time.sleep(0.2)
             with count: busy -= 1
             result = {'structuredContent': {'results': pages_of(a['objective'])}}
+            if mood in ('cast but one', 'cast, one word missing'): page = result['structuredContent']['results'][0]; page['excerpts'] = [page['excerpts'][0].replace('義勇、', '').replace(f'## 義勇\n義勇の性格と口調は{CAST["義勇"]}である。', '')]  # no page for the others tells of him
             if mood == 'cast, one word missing' and '義勇' in a['objective'] and '性格' in a['objective']: result = {'structuredContent': {'results': [{'url': 'https://giyu.example/', 'title': '義勇', 'excerpts': ['義勇の性格は無口である。人と話すのは得意ではない。']}]}}
             if mood == 'cast, one word missing' and '義勇' in a['objective']: result['structuredContent']['results'].insert(0, {'url': 'https://zenitsu.example/', 'title': '善逸（鬼滅の刃）のプロフィール', 'excerpts': ['口調は泣き虫である。義勇と同じ隊にいる。']})
             if mood == 'cast but one' and '善逸' in a['objective']: result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
@@ -44,6 +40,8 @@ class Service(http.server.BaseHTTPRequestHandler):
         if mood == 'named after one':  # the work bears the name of one of its persons, and whoever is searched for, all pages come
             page = lambda n, title, *text: {'url': f'https://{n}.example/', 'title': title, 'excerpts': ['\n\n'.join(text)]}
             result = {'structuredContent': {'results': [page('a', 'アルマ - 旅するアルマ 公式サイト', 'アルマは千年を生きる魔法使いである。性格はのんき。'), page('b', 'ベルタ（旅するアルマ）のプロフィール', '性格は几帳面で、いつも敬語で話す。', '「アルマ様、起きてください」が口癖。'), page('c', 'ツェザル（旅するアルマ）のプロフィール', '性格は乱暴で、語尾にゾを付ける。'), page('d', '【旅するアルマ】アルマとベルタの出会い', 'アルマは雨の日に森でベルタと出会った。')]}}
+        if mood == 'one page for all':
+            result = {'structuredContent': {'results': [{'url': 'https://all.example/', 'title': '星の船 登場人物', 'excerpts': ['アキラの性格は冷静。\n年は19歳。\nアキラコの性格は気まぐれ。\n年は44歳。', '年は71歳で、性格は豪快。']}]}}
         if mood == 'empty': result = {'structuredContent': {'results': []}}
         if mood == 'text': result = {'content': [{'type': 'text', 'text': json.dumps({'results': found})}]}
         if mood == 'refuses': result = {'isError': True, 'content': [{'type': 'text', 'text': 'not today'}]}
@@ -152,6 +150,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         a = ask(s, 'アルマ、ベルタの性格を調べて', how='named after one'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']; part = lambda x: r.split(f'===== {x} =====')[1].split('=====')[0]
         check('のんき' in part('アルマ') and '几帳面' not in part('アルマ') and '几帳面' in part('ベルタ') and 'のんき' not in part('ベルタ'), 'a page stands under the one it is about, though the work is named after another', r)
         check('語尾にゾ' not in r, 'one about somebody else of the work under nobody', r); check('雨の日' in part('アルマ'), 'and one about both stays', r)
+    with Server(program, make(program, d, 'lines', 'qwen4exp', writes('星の船 アキラとアキラコの性格', ['星の船 アキラ 性格', '星の船 アキラコ 性格'])), os.path.join(d, 'lines'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
+        n = len(asked); a = ask(s, '「星の船」のアキラとアキラコの性格の違いを調べて', how='one page for all'); r = s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result']
+        check(len(asked) - n == 2, 'a name that holds another is looked up, too', r); check('冷静。\n年は19歳' in part('アキラ') and '44歳' not in part('アキラ') and '気まぐれ。\n年は44歳' in part('アキラコ') and '19歳' not in part('アキラコ'), 'of a page about several each has his own lines', r)
+        check('71歳' in part('誰のことか不明') and r.count('71歳') == 1, 'and what is not clearly about one of them is shown as that', r)
     more = {**few, '<tool_call>': few['<tool_call>'].replace('炭治郎 口調\n善逸 性格\n鬼滅の刃 義勇 年齢', '鬼滅の刃 善逸 33番目の説明')}
     with Server(program, make(program, d, 'more', 'qwen4exp', json.dumps(more)), os.path.join(d, 'more'), '--search', at, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
         n = len(asked); a = ask(s, '炭治郎、善逸、義勇の性格と口調を調べて', how='cast'); l = [x.get('result', '') for x in s.get('/api/chats/' + a.id)['messages'][-1]['steps']]
@@ -221,15 +223,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         sent('担当 山田'); check('7788 担当 5544' in heard(), 'numbers that are nobody\'s are searched for', heard()); n = len(asked)
         a = sent('担当 山田\n電話 06-5544-7788\n'); check(not re.search('5544|7788', heard()), 'pieces of a telephone number in a file are not', [heard(), a]); n = len(asked)
         a = ask(s, '東京の人口は？ 06-5544-7788'); m = s.get('/api/chats/' + a.id)['messages'][-1]; ask(s, '人口は何人？', a.id); check(not re.search('5544|7788', heard()) and '送っていない' in m['steps'][-2]['result'], 'nor of one in this message or an earlier one, and the model is told', [heard(), m]); n = len(asked)
-    both = at + ',' + at.rsplit('/', 1)[0] + '/{}/api.php'
-    with Server(program, pack, os.path.join(d, 'w'), '--search', both, env={**direct, 'CURL_CA_BUNDLE': cert}) as s:
-        a = ask(s); check(len(a.all('sources')) == 1 and not looked, 'while the service works, Wikipedia is not asked', looked)
-        wiki = 'two words'; a = ask(s, how='limit long'); src = a.all('sources'); check(not a.all('search_failed') and [x['url'] for x in src[0]['sources']][0] == 'https://ja.wikipedia.org/wiki/' + urllib.parse.quote('東京都') and a.text == ANSWER, 'while the service refuses, the answer rests on Wikipedia', a.events)
-        check([x[0] for x in looked] == ['/ja/api.php'] and looked[0][1]['gsrsearch'] == '東京 人口' and not [k for x in looked for k in x[2] if k.lower() in ('cookie', 'referer', 'authorization', 'from')] and {x[2]['User-Agent'] for x in looked} == {'modelkaizo'}, 'only the words that the model made go there, and nothing about whose they are', looked)
-        n = len(asked), len(looked); a = ask(s); check(len(a.all('sources')) == 1 and (len(asked), len(looked)) == (n[0], n[1] + 1), 'the service is left alone until its time is over')
-        wiki = 'nothing'; failure('nothing there either: what the service said is told', ask(s), '上限'); wiki = 'limit'; failure('Wikipedia refuses too', ask(s), '上限'); n = len(looked); failure('and is left alone for as long as it asked', ask(s), '上限'); check(len(looked) == n, 'not asked again', looked[n:]); wiki = ''
-    with Server(program, pack, os.path.join(d, 'x'), '--search', at.replace(str(web.server_port), '9') + both[len(at):], env={**direct, 'CURL_CA_BUNDLE': cert}) as s: a = ask(s); check(len(a.all('sources')) == 1, 'also when the service cannot be reached', a.events)
-    n = len(asked)
     with Server(program, pack, os.path.join(d, 'b'), '--search', 'off') as s: check(s.get('/api/status')['search'] is False and ask(s).text == ANSWER, 'switched off')
     check(len(asked) == n, 'the service heard nothing of these')
 sys.exit(check.bad != 0)

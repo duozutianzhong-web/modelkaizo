@@ -34,4 +34,10 @@ Listed listed(const std::string& question);
 struct Shares { std::vector<std::vector<std::string>> of; std::vector<bool> made; std::vector<std::string> rest; bool any = false; };  // of: for each name, maybe nothing; made: of the goal or a line about several; rest: lines about none of them
 Shares share_out(const Listed& who, const std::string& goal, const std::vector<std::string>& lines);
 
+// The lines of one page, each given to the one it is about: whoever it names, or the last one named before it. nobody: what has no clear owner.
+// works: titles that may hold a name. found_for: whose search brought the page, asked only if the page names none of them.
+struct Owned { std::vector<std::vector<std::string>> of; std::vector<std::string> nobody; bool other = false; };  // of: for each name; other: a page about somebody not asked for
+bool names_one(const std::string& text, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t which);  // the title of a work does not count
+Owned owned(const std::string& title, const std::vector<std::string>& excerpts, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t found_for);
+
 }  // namespace mk

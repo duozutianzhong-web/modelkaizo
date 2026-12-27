@@ -1,3 +1,4 @@
+#include <algorithm>
 // What a question says outright about a search: that one is wanted, for whom, which page. And whose the lines are that a model wrote.
 #include <cstdio>
 #include <sstream>
@@ -18,7 +19,7 @@ int main() {
         {"Write a story with Goku, Vegeta and Frieza in it", "Goku|Vegeta|Frieza"}, {"Compare Python, Java and Rust", "Python|Java|Rust"}, {"iPhone 17とPixel 10の違い", "iPhone 17|Pixel 10"}, {"鬼滅の刃、呪術廻戦、ワンピースの発売日", "鬼滅の刃|呪術廻戦|ワンピース"},
         {"のぞみ、はやぶさ、かがやきの最高速度、営業開始年、編成両数を表にして", "のぞみ|はやぶさ|かがやき"}, {"新幹線のN700S、E5系、E7系について、最高速度、製造年、車両長、定員を調べて", "N700S|E5系|E7系"}, {"路面電車のK3形、K5形を比べたいです。それぞれの定員、製造会社、最高速度、車体の色を教えて", "K3形|K5形"},
         {"モーターのAX-1、AX-2、BX-7の出力、重さ、価格をまとめて", "AX-1|AX-2|BX-7"}, {"ライオン、トラ、ヒョウの体長、寿命、生息地、走る速さを調べて", "ライオン|トラ|ヒョウ"}, {"織田信長、徳川家康、武田信玄の居城、家紋、正室", "織田信長|徳川家康|武田信玄"}, {"棋士の名取康介と名取玲奈の段位と師匠を教えて", "名取康介|名取玲奈"},
-        {"双子の歌手、日向ナギと日向ナミの違いは？", "日向ナギ|日向ナミ"}, {"Tell me about the botanists Hester Lund and Paul Aveling.", "Hester Lund|Paul Aveling"}, {"E5系の最高速度、営業開始年、定員、編成両数を教えて", ""}, {"フランスの首都、人口、面積、公用語、通貨を教えて", ""}, {"高慢と偏見のあらすじ", ""},
+        {"双子の歌手、日向ナギと日向ナミの違いは？", "日向ナギ|日向ナミ"}, {"後藤ひとり、伊地知虹夏の担当楽器、性格を表にして", "後藤ひとり|伊地知虹夏"}, {"Tell me about the botanists Hester Lund and Paul Aveling.", "Hester Lund|Paul Aveling"}, {"E5系の最高速度、営業開始年、定員、編成両数を教えて", ""}, {"フランスの首都、人口、面積、公用語、通貨を教えて", ""}, {"高慢と偏見のあらすじ", ""},
         // None of these lists several that are each to be looked up.
         {"鬼滅の刃のキャラを調べて", ""}, {"胡蝶しのぶの性格、口調、関係を調べて", ""}, {"鬼滅の刃、炭治郎の性格", ""}, {"りんご、みかんを使ったレシピ", ""}, {"今日、東京の天気は？", ""}, {"罪と罰の作者は誰", ""}, {"美女と野獣の登場人物の性格", ""}, {"友達と京都に行く", ""}, {"見て、聞いて、考えて書いて", ""}, {"最新の情報を調べて、比較、分析して、まとめて", ""}, {"What is the latest stable version of Rust?", ""}, {"", ""}, {"、、と、", ""}, {"\xE3\x80", ""}};
     for (auto& [q, names] : lists) check(join(listed(q).names), names, std::string("listed: ") + q);
@@ -30,6 +31,25 @@ int main() {
     check(speaks_of("つゆり 栗花落 カナヲ は…", "栗花落カナオ") && speaks_of("斎藤飛鳥は", "齋藤飛鳥") && !speaks_of("鈴木太郎は俳優", "架空院太郎丸") && !speaks_of("", "のび太") ? "1" : "0", "1", "a name written nearly like that is he");
     for (const char* q : {"公式の設定を調べてから物語を書いて", "調べた上で書いて", "検索して", "コードギアスのルルーシュを調べて", "この文化を調べて", "調べてもらえますか", "I want you to look up Goku", "Search for the newest phone", "Write a story, but find out who they are first"}) check(std::to_string(wants_search(q)), "1", std::string("a search is ordered: ") + q);
     for (const char* q : {"物語を書いて", "調べないで答えて", "検索せずに書いて", "調べても分からない", "自分で調べている", "このコードを調べて", "添付のファイルを調べて", "Do not look up anything", "How to look up a word", "a story about the search for gold", ""}) check(std::to_string(wants_search(q)), "0", std::string("none is: ") + q);
+
+    // Whom each line of a page is about.
+    struct Page { const char *what, *title, *text; std::vector<std::string> names, works; size_t found_for; const char* is; };
+    for (const Page& p : std::vector<Page>{
+        {"a page about several", "星の船 登場人物", "アオイは慎重。\n無口でもある。\nハルトは短気。\n船長の大門ゴウは豪快。", {"水城アオイ", "桐島ハルト"}, {}, 1, "アオイは慎重。/無口でもある。; ハルトは短気。; 船長の大門ゴウは豪快。"},
+        {"a page about another", "ハルト（星の船）", "短気である。\n「アオイ様、起きて」が口癖。", {"アオイ", "ハルト"}, {"星の船"}, 0, "; 短気である。/「アオイ様、起きて」が口癖。; "},
+        {"the work is named after one", "旅するアオイ あらすじ", "「旅するアオイ」は全8巻。\nハルトは短気。", {"アオイ", "ハルト"}, {"旅するアオイ"}, 0, "; ハルトは短気。; 「旅するアオイ」は全8巻。"},
+        {"somebody nobody asked for", "ゴウ（旅するアオイ）", "豪快である。", {"アオイ", "ハルト"}, {"旅するアオイ"}, 0, "; ; "},
+        {"a name within a name", "カメラ ルミナプロ", "重さは790g。", {"ルミナ", "ルミナプロ"}, {}, 0, "; 重さは790g。; "},
+        {"entries, and one of another", "人物", "## アオイ\n慎重。\n## ゴウ\n豪快。\n## ハルト\n短気。", {"アオイ", "ハルト"}, {}, 0, "## アオイ/慎重。; ## ハルト/短気。; "},
+        {"a table", "比較", "|名前|重さ|\n|---|---|\n|AX-1|1kg|\n|AX-2|2kg|", {"AX-1", "AX-2"}, {}, 0, "|名前|重さ|/|---|---|/|AX-1|1kg|; |名前|重さ|/|---|---|/|AX-2|2kg|; "},
+        {"both side by side", "比較", "|項目|AX-1|AX-2|\n|---|---|---|\n|重さ|1kg|2kg|", {"AX-1", "AX-2"}, {}, 0, "|項目|AX-1|AX-2|/|---|---|---|/|重さ|1kg|2kg|; |項目|AX-1|AX-2|/|---|---|---|/|重さ|1kg|2kg|; "},
+        {"brothers", "樫村宗二", "代表作は枯野。\n兄は教師になった。", {"樫村宗一", "樫村宗二"}, {}, 0, "; 代表作は枯野。; 兄は教師になった。"},
+        {"a nickname", "人物", "柚木カリンは20歳で、ユズっちと呼ばれる。\nマサ兄は28歳。\nカリンの頬にほくろがある。", {"ユズっち", "マサ兄"}, {}, 0, "柚木カリンは20歳で、ユズっちと呼ばれる。/カリンの頬にほくろがある。; マサ兄は28歳。; "},
+        {"who is only spoken of", "ハルト（星の船）", "アオイの弟子であり、慎重。\nアオイの性格は短気。", {"アオイ", "ハルト"}, {"星の船"}, 0, "アオイの性格は短気。; アオイの弟子であり、慎重。; "},
+        {"nor after a gap", "星の船 登場人物", "ハルトは短気。\n...\n口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。", {"アオイ", "ハルト"}, {}, 0, "; ハルトは短気。/...; 口調は丁寧で、同い年のハルトには厳しい反面、師匠のアオイは甘やかす。"},
+        {"two in a title: the first", "アオイとは？ ハルトの姉、星の船の船長", "20歳で慎重。", {"アオイ", "ハルト"}, {}, 1, "20歳で慎重。; ; "},
+        {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
+    }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
 
     const char* const before = "東京 人口 胡蝶しのぶ 鬼滅の刃 性格 Goku";
     for (const char* q : {"大阪の人口は現在何人？", "大阪は？", "冨岡義勇は？", "What about Osaka?", "もう一度、大阪を調べて"}) check(std::to_string(asks_anew(q, before)), "1", std::string("asks about something else: ") + q);

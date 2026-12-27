@@ -1,10 +1,11 @@
-# What a person does with the archive of a release: install.py FOLDER_OF_THE_ARCHIVES VERSION [TRIAL [TRIAL_BEFORE] | NEXT]. Needs numpy, gguf and playwright.
+# What a person does with the archive of a release: install.py FOLDER_OF_THE_ARCHIVES VERSION [TRIAL [TRIAL_BEFORE] | NEXT [FOLDER_OF_ITS_ARCHIVES TRIAL]]. Needs numpy, gguf and playwright.
 # Unpacks it in the downloads, opens start.bat or start.sh, chats in a real browser, closes the window, and does it again: the conversation
 # is still there. Then the same with TRIAL, the program that `modelkaizo_trial` makes, in place of the one in the archive: a click on the page
-# changes the version before the newest of web/changes.json, made from TRIAL_BEFORE if given, for the newest. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
+# changes the version before the newest of web/changes.json, made from TRIAL_BEFORE if given, for the newest. Or with the published program itself, to which GitHub offers the version NEXT;
+# with FOLDER_OF_ITS_ARCHIVES that one is not published yet, and a stand-in for GitHub offers it, after a broken one (made from TRIAL) that the old version has to undo. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, faulthandler, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
+import ast, faulthandler, hashlib, io, json, os, re, shutil, socket, ssl, subprocess, sys, tarfile, tempfile, threading, time, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
@@ -68,9 +69,9 @@ def unpack(data):
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
 
-class Visit:  # of the page, from the opening of start.bat to the closing of its window
+class Visit:  # of the page, from the opening of start.bat to the closing of its window. Windows begins with its Japanese code page, with which the start.bat of 1.1.0 could not be opened
     def __init__(s, browser, version):
-        file = os.path.join(home, START); s.end, text, ok = window(f'cmd /c ""{file}""' if windows else [file], ['終わるときは、この窓を閉じてください。']); s.c = None
+        file = os.path.join(home, START); s.end, text, ok = window(f'cmd /c "chcp {437 if version == "1.1.0" else 932} > nul & cmd /c ""{file}"""' if windows else [file], ['終わるときは、この窓を閉じてください。']); s.c = None; s.text = text
         link = re.search(rf'http://127\.0\.0\.1:{port}/#code=\w+', text); check(ok and link and '入力してEnter' not in plain(text).split('準備ができました')[0] and plain(f'modelkaizo {version}') in plain(text), f'{START} starts {version} without a question', text)
         try:
             s.c = browser.launch_persistent_context(os.path.join(downloads, 'browser'), channel='msedge' if windows else None, env=temporary); s.p = s.c.new_page(); s.wrong = []; s.p.on('pageerror', lambda e: s.wrong.append(e.message)); s.p.set_default_timeout(60000); s.p.goto(link[0])
@@ -110,6 +111,27 @@ class Web:  # in place of the service that searches: it counts who comes, and ha
             except OSError: return
     def __enter__(s): return s
     def __exit__(s, *_): s.at.close()
+def github(r):  # our releases r as GitHub's, for a program that asks GitHub and nobody else: curl goes through this proxy, and trusts this certificate
+    d = tempfile.mkdtemp(dir=downloads); key, cert = (os.path.join(d, f) for f in ('key.pem', 'cert.pem'))
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', 'key.pem', '-out', 'cert.pem', '-subj', '/CN=stand-in', '-addext', 'subjectAltName=DNS:api.github.com,DNS:github.com'], cwd=d, check=True, capture_output=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(cert, key); at = socket.create_server(('127.0.0.1', 0)); plain_list = r.list; REPO = '/duozutianzhong-web/modelkaizo/releases'
+    if windows: subprocess.run(['certutil', '-addstore', 'Root', 'cert.pem'], cwd=d, check=True, capture_output=True)
+    shutil.copy(cert, os.path.join(d, 'trusted.pem')); os.remove(key); os.environ.update(HTTPS_PROXY=f'http://127.0.0.1:{at.getsockname()[1]}', https_proxy=f'http://127.0.0.1:{at.getsockname()[1]}', CURL_CA_BUNDLE=os.path.join(d, 'trusted.pem'))
+    r.list = lambda: [{**x, 'body': release_notes.notes(x['tag_name'], [{**n, 'date': n['date'] or '2027-01-01'} for n in newest])} if x['tag_name'][1:] in [n['version'] for n in newest] else x for x in plain_list()]
+    class Ask(type(r).Ask):
+        def do_GET(s): s.path = {'api.github.com/repos' + REPO + '?per_page=30': '/releases'}.get(s.host + s.path, s.path.replace(REPO + '/download/', '/download/') if s.host == 'github.com' else '/'); super().do_GET()
+    def serve(c, a):
+        try:
+            head = b''
+            while not head.endswith(b'\r\n\r\n'): head += c.recv(1) or b'\r\n\r\n'
+            to = head.split()[1:2]; host = to[0].decode().removesuffix(':443') if to else ''; r.hosts.append(host)
+            if host not in ('api.github.com', 'github.com'): return
+            c.sendall(b'HTTP/1.1 200 OK\r\n\r\n'); c = tls.wrap_socket(c, server_side=True); type('Ask', (Ask,), {'host': host})(c, a, r)
+        except OSError as e: r.wrong_calls.append(repr(e))
+        finally: c.close()
+    def hear():
+        while True: threading.Thread(target=serve, args=at.accept(), daemon=True).start()
+    r.hosts = []; r.wrong_calls = []; threading.Thread(target=hear, daemon=True).start(); return r
 def updates(trial):  # what update.py has: programs of any version, and a place where releases lie. It is a program itself; what it does begins with the first `with`
     m = types.ModuleType('update'); m.__file__ = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'update.py'); all = ast.parse(open(m.__file__, encoding='utf-8').read()); all.body = all.body[:next(i for i, x in enumerate(all.body) if isinstance(x, ast.With))]
     given = sys.argv; sys.argv = ['update.py', trial]; exec(compile(all, m.__file__, 'exec'), m.__dict__); sys.argv = given; return m
@@ -140,10 +162,17 @@ with sync_playwright() as p:
     nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 
     if not more: sys.exit(check.bad != 0)
-    if more == NEXT: old = sys.argv[2]; unpack(whole)
+    SETTINGS = os.path.join(home, 'settings.txt')
+    if sys.argv[4:] and more == NEXT:  # the new one is not published yet
+        BAD = '99.0.0'; old = sys.argv[2]; u = updates(sys.argv[5]); r = github(u.Releases()); r.has[BAD] = with_program(u.program(BAD, does='ends')); unpack(whole); mine = open(SETTINGS, encoding='utf-8').read().replace('ram=1\n', '') + '# これは私のメモ\n'; open(SETTINGS, 'w', encoding='utf-8').write(mine)
+        with Visit(p.chromium, old) as v:
+            check('最大で約5.0GB' in plain(v.text), 'it uses at most 5 GB', v.text); mine = open(SETTINGS, 'rb').read(); v.ask('まえの質問'); v.p.click('#update .yes >> text=更新する'); v.p.locator('#update', has_text='前の版に戻しました').wait_for(); check(BAD in v.p.inner_text('#update'), f'one that does not start is undone, and {old} says so', v.p.inner_text('#update')); v.there('まえの質問'); v.ask('そのあと')
+        del r.has[BAD]; r.has[NEXT] = open(os.path.join(sys.argv[4], archive), 'rb').read(); print('       asked for', r.hosts, r.wrong_calls)
+    elif more == NEXT: old = sys.argv[2]; unpack(whole)
     else: old = newest[1]['version']; u = updates(more); was = updates(sys.argv[-1]); r = u.Releases(); r.has[NEXT] = with_program(u.program(NEXT, **{'from': r.at})); unpack(with_program(was.program(old, **{'from': r.at})))
     with Visit(p.chromium, old) as v: v.ask('最初の質問'); v.update(NEXT); told = v.p.inner_text('#update'); check(NEXT != newest[0]['version'] or all(c in told for c in newest[0]['changes']), 'and tells what is new', told); v.there('最初の質問'); v.ask('次の質問')
-    with Visit(p.chromium, NEXT) as v: v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
+    with Visit(p.chromium, NEXT) as v: check(more != NEXT or not sys.argv[4:] or '最大で約5.0GB' in plain(v.text) and open(SETTINGS, 'rb').read() == mine, 'the settings are as they were', v.text); v.p.click('#list .open'); v.there('最初の質問', '次の質問'); v.ask('もう1つ')
+    if windows and old == '1.1.0': check(open(os.path.join(home, START), 'rb').read() == open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', START), 'rb').read() and marked(START), 'the start.bat of 1.1.0 has been changed for the new one')
     # `ready`, where the program says its port, stays when its window is closed; the next start takes it away
     left = set(os.listdir(os.path.join(home, 'updates'))); check(left - {'ready'} == {'previous-' + NAME, 'settings'} and (not windows or marked(NAME)), 'only the version before is left, and the new one has the mark of the old one', left); nothing_outside(before)
 sys.exit(check.bad != 0)

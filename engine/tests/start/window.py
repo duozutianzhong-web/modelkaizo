@@ -58,5 +58,6 @@ if __name__ == '__main__':
         for y in range(i.y + 1): k.ReadConsoleOutputCharacterW(out, b, i.width, w._COORD(0, y), ctypes.byref(n)); r += b[:n.value].rstrip() + '\n'
         return r
     def type_in(s):
+        time.sleep(1)  # choice.exe throws away what was typed before it listens
         for c in s: k.WriteConsoleInputW(keys, ctypes.byref(Key(1, True, 1, 13 if c == '\r' else 0, 0, c, 0)), 1, ctypes.byref(n))
     text, ok = talk(screen, type_in, lambda: p.poll() is None, sys.argv[2:]); print(text); sys.exit(not ok)
