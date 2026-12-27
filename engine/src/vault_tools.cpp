@@ -100,10 +100,13 @@ static std::string without_past(const std::string& question) {
     return std::regex_replace(lower(question.substr(0, 2000)), past, " ");
 }
 bool VaultTools::only_reads(const std::string& question) {
-    static const std::regex writes("書(い|き|く|け|こ)|足(し|す|せ|そ)|加え|入れ|追加|追記|付け|つけて|外(し|す)|直(し|す|せ)|なおし|変え|変更|修正|置き換え|改名|(名前|題名)を|移(し|す|動)|消(し|す|せ)|削除|捨て|残(し|す)|保存|作(っ|成|る|れ|り)|つくって|まとめて[^。]*ノートに|ノートに[^。]*(まとめ|して)|にして|戻(し|す)|取り消|メモ(し|っ|と|を取)|記録(し|に|を付|をつ)|覚え(て|と)|控え|登録|更新|整理|並べ|片付|チェック(を|し)|済み|完了|リンク(を|し)|ほしい|欲しい|"
+    static const std::regex writes("書(い|き|く|け|こ)|足(し|す|せ|そ)|加え|入れ|追加|追記|付け|つけて|外(し|す)|直(し|す|せ)|なおし|変え|変更|修正|置き換え|改名|(名前|題名)を|移(し|す|動)|消(し|す|せ)|削除|捨て|残(し|す)|保存|作(っ|成|る|れ|り)|つくって|まとめて[^。]*ノートに|ノートに[^。]*(まとめ|して)|にして|戻(し|す)|取り消|メモ(し|っ|と|を取)|記録(し|に|を付|をつ)|覚え(て|と)|控え|登録|更新|整理|並べ|片付|チェック(を|し)|済み|完了|リンク(を|し)|よろしく|頼(む|め|み|ん)|コピー|写(し|す)(て|と|も)|"
             "\\b(add|append|write|put|create|make|change|replace|fix|correct|rename|move|delete|remove|tick|check|undo|revert|save|set|update|log|remember|link|jot|note (this|that|down))\\b"),
         asks("\\?|？|(教え|見せ|見|読ん|探し|調べ|挙げ|あげ|まとめ|説明し|比べ|数え|出し|確認し)(て|で)(?!い|た|る|も|し|く(る|れた)|み)|教えろ|要約(し|を|$)|知りたい|(何|なに|いつ|どこ|どれ|どの|誰|だれ|いくつ|いくら|何時|っけ|かな|は)(。|\\s)*$|make (a|an) (list|table|summary)|^\\s*(what|when|where|which|who|how|why|is|are|do|does|did|tell|show|read|find|look|search|summari|list|give|explain|count|compare)\\b|\\b(tell|show|read) me\\b");
-    const std::string q = without_past(question); return !std::regex_search(q, writes) && std::regex_search(std::regex_replace(lower(question.substr(0, 2000)), std::regex("こん(にち|ばん)は"), ""), asks);
+    static const std::regex shown("(教え|見せ|聞かせ|見|読ん|読み上げ|探し|調べ|挙げ|まとめ|要約し|説明し|比べ|数え|確認し)(て|で)(くれ|もら|いただ|頂|ほし|欲し)");
+    const std::string q = without_past(question), rest = std::regex_replace(q, shown, " ");
+    for (size_t a = 0, e; a < rest.size(); a = e + 3) { e = std::min(rest.find("。", a), rest.size()); if (Notes::to_be_done(rest.substr(a, e - a))) return false; }  // in any sentence
+    return !std::regex_search(q, writes) && std::regex_search(std::regex_replace(lower(question.substr(0, 2000)), std::regex("こん(にち|ばん)は"), ""), asks);
 }
 std::string VaultTools::correction(const std::string& wish, const std::string& answer, const Json& changes, bool notes_on) {
     const bool japanese = std::any_of(wish.begin(), wish.end(), [](unsigned char c) { return c >= 0xE3; }); const std::string w = lower(wish.substr(0, 2000)); const auto any = [](const std::string& s, const std::regex& r) { return std::regex_search(s, r); };
