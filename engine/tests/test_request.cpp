@@ -81,6 +81,7 @@ int main() {
         {"a page of one that speaks of another", "ハルト（星の船）", "短気である。\n怒ると怖いのはアオイで、声が低い。\nアオイを姉と慕う。\n歌ならアオイ、絵ならミナトが上手。", {"アオイ", "ハルト", "ミナト"}, {"星の船"}, 1, "怒ると怖いのはアオイで、声が低い。; 短気である。/アオイを姉と慕う。; ; 歌ならアオイ、絵ならミナトが上手。"},
         {"a line that turns to another", "星の船 登場人物", "アオイは慎重。\n性格は穏やか。\n副長は怒りっぽい。\n18歳である。", {"アオイ", "ハルト"}, {}, 0, "アオイは慎重。/性格は穏やか。; ; 副長は怒りっぽい。/18歳である。"},
         {"and in English", "Painters", "Ilsa Marrow trained as a glazier.\nShe was born in Lorn.\nThe old teacher was a drinker.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier./She was born in Lorn.; ; The old teacher was a drinker."},
+        {"a table on his own page with a line of his name", "桐島ハルトの紹介", "|項目|内容|\n|---|---|\n|試験|落ちた|\n|ハルト|けがをした|\n|転機|師匠と話した|", {"水城アオイ", "桐島ハルト"}, {}, 1, "; |項目|内容|/|---|---|/|試験|落ちた|/|ハルト|けがをした|/|転機|師匠と話した|; "},
         {"English", "Painters", "Ilsa Marrow trained as a glazier.\nQuill had no training.\nEdda Fenn, their teacher, painted portraits.", {"Ilsa Marrow", "Tobin Quill"}, {}, 0, "Ilsa Marrow trained as a glazier.; Quill had no training.; Edda Fenn, their teacher, painted portraits."},
     }) { const Owned o = owned(p.title, {p.text}, p.names, p.works, p.found_for); std::string is; const auto add = [&](const std::vector<std::string>& l) { std::string x = join(l); while (!x.empty() && x.back() == '\n') x.pop_back(); std::replace(x.begin(), x.end(), '\n', '/'); is += x; }; for (auto& l : o.of) add(l), is += "; "; add(o.nobody); check(is, p.is, std::string("whose line: ") + p.what); }
 

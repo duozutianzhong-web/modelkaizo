@@ -469,8 +469,9 @@ void sort_table(const std::vector<std::string>& t, const Namer& who, const std::
         return;
     }
     size_t of = NONE, most = 0; for (size_t j = 0; j < 8; j++) { size_t n = 0; for (size_t k = body; k < t.size(); k++) n += j < c[k].size() && one(c[k][j]) != NONE; if (n && ruled && j < c[0].size() && word(c[0][j])) n += t.size(); if (n > most) most = n, of = j; }
-    const bool his = now.size() == 1 && [&] { for (size_t k = body; k < t.size(); k++) if (of < c[k].size() && one(c[k][of]) == now[0]) return true; return false; }();
-    if ((under && now.size() == 1 && !his) || (of != NONE && of && most < 2 && c[0].size() < 3)) of = NONE;  // his own page or part: what others are to him
+    // On his own page or part a table tells of him, also if a line of it bears his name: unless it lists others of them, or persons at all.
+    const auto lists = [&] { bool his = false; for (size_t k = body; k < t.size(); k++) if (const size_t w = of < c[k].size() ? one(c[k][of]) : NONE; w != NONE) { if (w != now[0]) return true; his = true; } return his && ruled && !of && word(c[0][0]); };
+    if ((under && now.size() == 1 && !lists()) || (of != NONE && of && most < 2 && c[0].size() < 3)) of = NONE;  // his own page or part: what others are to him
     if (of == NONE) {
         for (size_t k = 0; k < t.size(); k++) { std::vector<size_t> s = now; if (s.empty()) for (auto& x : who.in(Namer::low(t[k]))) if (std::find(s.begin(), s.end(), x.who) == s.end()) s.push_back(x.who); give(t[k], s); }
         return;
