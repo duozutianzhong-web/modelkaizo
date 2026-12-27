@@ -20,9 +20,9 @@ public:
     // Where things are in the room for vectors, in words; rows of n tokens follow each other without gaps.
     struct Places {
         uint32_t res, y, inject, mid, gates;  // for the steps around: [n][streams][dim], [n][dim], [n][streams], [n][dim], [n][streams][dim]
-        uint32_t cur, inject_attn, beta, decay;
+        uint32_t cur, in, inject_attn, beta, decay;  // in: cur as a product reads it
         uint32_t xn, wide, lo, low;                          // only within a mix
-        uint32_t in, qkvz, ba, mixed, q, k, out, last, own;  // only within the delta net, where the mixes have theirs
+        uint32_t qkvz, ba, v, q, k, out, last, own;  // only within the delta net, where the mixes have theirs
         size_t end;                                          // bytes, from the start of the room
     };
     // What a conversation has on the card. Its tokens are counted by the caller: to take some back, go on with a smaller P (at most kUndo less).
@@ -52,17 +52,19 @@ public:
     // After run(): the layers [first, end) of the list are done. The others have changed nothing of the state if the list was stopped() before them or was given up.
     void ran(State& s, int first, int end) const { for (int i = 0; i < int(s.layer_.size()); i++) { auto& l = s.layer_[size_t(i)]; if (i >= first && i < end) l.base = l.next; else l.next = l.base; } }
     // For layers of the other kind: takes up y, then `to` and `inject` (or kNone) as Qwen4::mix() makes them; the gates stay in at().gates.
+    // ready: also `to` as put_input() makes it for nc inputs.
     Mix put(const MixSource& m);
-    void mix(const Mix& m, uint32_t y, uint32_t take, int n, uint32_t to, uint32_t inject);
+    void mix(const Mix& m, uint32_t y, uint32_t take, int n, uint32_t to, uint32_t inject, uint32_t ready = kNone, int nc = 0);
 
 private:
     struct Layer { Mix attn, ffn; Matrix qkvz, ba, out; Gpu::Block a, dt, norm; std::vector<float> conv; };
     size_t history_bytes() const { return size_t(FloatSteps::kRing) * shape_.rule.width() * 4; }
     size_t one_state() const { return size_t(shape_.rule.width()) * 16 + history_bytes() + DeltaSteps::bytes(shape_.rule); }
     Gpu::Block row(const State::One& s, int64_t t) const { return {s.history.arena, s.history.at + uint32_t((t + FloatSteps::kRing) % FloatSteps::kRing * shape_.rule.width())}; }
-    struct Input { uint32_t at, step; };
     Matrix card(const QMat& m) { return {g_.put(m), m.fmt, m.nr, m.nc, m.pad}; }
-    Input input(const Matrix& m, uint32_t x, uint32_t step, int n, uint32_t room);  // what a product reads for these rows; made in `room` unless it takes floats
+    // What a product reads: the floats at x, or their record at `ready`.
+    struct Input { uint32_t at, step; };
+    Input input(const Matrix& m, uint32_t x, uint32_t step, uint32_t ready) const { return Gpu::floats(m.fmt) ? Input{x, step} : Input{ready, uint32_t(Gpu::input_bytes(m.fmt, m.nc) / 4)}; }
     void product(const Matrix& m, Input in, int n, uint32_t to, uint32_t step) { g_.product(m.number, size_t(in.at) * 4, size_t(in.step) * 4, n, size_t(to) * 4, size_t(step) * 4); }
 
     Gpu& g_; LinearShape shape_; int most_; Places at_; FloatSteps float_; DeltaSteps delta_;
