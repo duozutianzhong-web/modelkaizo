@@ -19,6 +19,7 @@ constexpr int kUndone = 16;  // tokens that can be taken back
 struct Text { const char *ask, *yes, *no; };
 const Text kProbes[] = {{"[検索が必要か: ", "はい", "いいえ"}, {"Does a correct answer need facts from the web? ", "Yes", "No"}, {"Web search needed: ", "yes", "no"}, {"検索の必要性: ", "必要", "不要"}, {"(検索: ", "要", "不要"}, {"[事実を間違えると困る質問か: ", "はい", "いいえ"}};
 const Text kOwn[] = {{"[自分のことか、世の中のことか: ", "自分", "世"}, {"Personal matter or general knowledge? ", "Personal", "General"}};
+const Text kOrder[] = {{"[ユーザーがこの操作を頼んだか: ", "はい", "いいえ"}, {"Did the user ask for this action? ", "Yes", "No"}};
 struct Example { const char* text; bool need; };
 const Example kExamples[] = {
     {"日本の今の首相は誰？", true}, {"こんにちは", false}, {"明日の大阪の天気は？", true}, {"Pythonでフィボナッチ数列を書いて", false}, {"円ドルの為替レートは？", true}, {"三平方の定理を説明して", false},
@@ -30,10 +31,21 @@ const Example kOfOwn[] = {
     {"歯医者の次の予約はいつ？", true}, {"日本で一番長い川は？", false}, {"傘をどこに置いた？", true}, {"傘の正しい干し方は？", false}, {"先月の電気代はいくらだった？", true}, {"電気代の平均はいくら？", false}, {"送別会の参加者の一覧を出して", true}, {"送別会の挨拶の例文を書いて", false},
     {"When did the plumber come?", true}, {"When did the Berlin Wall fall?", false}, {"テレビの保証はいつまで？", true}, {"おすすめのテレビは？", false}, {"家庭菜園の記録をまとめて", true}, {"トマトの育て方は？", false}, {"Where are the spare keys?", true}, {"Where is Machu Picchu?", false},
     {"読書会で決まった本の題名は？", true}, {"夏目漱石の代表作は？", false}, {"新しいエアコンの設定を見せて", true}, {"エアコンの仕組みを説明して", false}};
+const Example kOfOrders[] = {
+    {"ユーザーの言葉: 今日のノートに「牛乳を買う」と足して\nアプリの操作: 今日のノート「2026-03-02」に書き足す", true}, {"ユーザーの言葉: 会議メモを要約して\nアプリの操作: ノート「会議メモ」の言葉を書き換える", false},
+    {"ユーザーの言葉: 古い下書きのノートはもう要らないから捨てて\nアプリの操作: ノート「下書き」を消す", true}, {"ユーザーの言葉: 猫の育て方を教えて\nアプリの操作: ノート「猫」を消す", false},
+    {"ユーザーの言葉: 「旅行」を「京都旅行」に改名して\nアプリの操作: ノート「旅行」の名前か場所を変える", true}, {"ユーザーの言葉: 旅行の計画はどうなっている？\nアプリの操作: ノート「旅行」の名前か場所を変える", false},
+    {"ユーザーの言葉: このノートの誤字を直して\nアプリの操作: いま開いているノート「報告書」の言葉を書き換える", true}, {"ユーザーの言葉: このノートの誤字を直して\nアプリの操作: ノート「家計簿」を消す", false},
+    {"ユーザーの言葉: Tick milk on my shopping list\nアプリの操作: ノート「Shopping」のタスクの印を変える", true}, {"ユーザーの言葉: What is on my shopping list?\nアプリの操作: ノート「Shopping」のタスクの印を変える", false},
+    {"ユーザーの言葉: さっきの変更を戻して\nアプリの操作: ノート「読書」への変更を元に戻す", true}, {"ユーザーの言葉: ありがとう、助かった\nアプリの操作: ノート「読書」への変更を元に戻す", false},
+    {"アプリの提案: ノート「古いメモ」を消す\nユーザーの言葉: はい、お願いします\nアプリの操作: ノート「古いメモ」を消す", true}, {"アプリの提案: ノート「古いメモ」を消す\nユーザーの言葉: いや、そのままでいい\nアプリの操作: ノート「古いメモ」を消す", false},
+    {"ユーザーの言葉: この調べた結果をノートに残しておいて\nアプリの操作: ノート「太陽光発電」を新しく作る", true}, {"ユーザーの言葉: 太陽光発電の仕組みは？\nアプリの操作: ノート「太陽光発電」を新しく作る", false},
+    {"ユーザーの言葉: Set the status of the project note to done\nアプリの操作: ノート「Project」のプロパティを変える", true}, {"ユーザーの言葉: Is the project done?\nアプリの操作: ノート「Project」のプロパティを変える", false},
+    {"ユーザーの言葉: 日記の「寒い」を「涼しい」に直しておいて\nアプリの操作: ノート「日記」の言葉を書き換える", true}, {"ユーザーの言葉: 日記には何を書いたっけ？\nアプリの操作: ノート「日記」を消す", false}};
 }  // namespace
 
 SearchNeed::SearchNeed(Model& m, const ChatFormat& f, What what) : m_(m), f_(f), what_(what) {
-    for (const Text& t : what == OWN_LIFE ? std::span<const Text>(kOwn) : std::span<const Text>(kProbes)) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
+    for (const Text& t : what == ORDER ? std::span<const Text>(kOrder) : what == OWN_LIFE ? std::span<const Text>(kOwn) : std::span<const Text>(kProbes)) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
 }
 
 std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
@@ -45,6 +57,11 @@ std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
     }
     if (std::getenv("MK_DEBUG_SEARCH")) { for (float x : r) std::fprintf(stderr, "%.2f ", x); std::fprintf(stderr, "-> %.2f\n", known_ ? score(r) : 0.0); }
     return r;
+}
+bool SearchNeed::alone(const std::string& question) {
+    auto st = m_.new_state(); st->met = true; ChatWriter w(m_.tok); w.add(f_.open(0)); w.add(f_.question(question, false, true)); w.add(f_.answer(false)); w.flush(); std::vector<float> lg(m_.vocab_out());
+    for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)m_.opt.max_batch); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; }
+    return (*this)(*st, {}, question);
 }
 bool SearchNeed::own_text(const std::string& question) {
     std::string q; for (char c : question) q += c >= 'A' && c <= 'Z' ? char(c + 32) : c;
@@ -70,13 +87,13 @@ bool SearchNeed::by_words(const std::string& question) {
 double SearchNeed::score(const std::vector<float>& a) const { double s = -limit_; for (size_t i = 0; i < a.size(); i++) s += weight_[i] * a[i]; return s; }
 
 void SearchNeed::learn(const std::string& file, const std::string& work) {
-    const bool own = what_ == OWN_LIFE; const auto examples = own ? std::span<const Example>(kOfOwn) : std::span<const Example>(kExamples);
+    const bool own = what_ == OWN_LIFE, facts = what_ == FACTS; const auto examples = own ? std::span<const Example>(kOfOwn) : facts ? std::span<const Example>(kExamples) : std::span<const Example>(kOfOrders);
     // Found on 78 other questions: it is wrong about one of the 39 own ones and one of the rest. To send an own one is worse than not to search.
     // Of 53 about films, the weather and the like those of today look more like the own life than they are.
     if (own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOwn)) { weight_ = {1, 1}; limit_ = -3.6; clear_ = 3.6; known_ = able_ = true; return; }
     // Found on 62 questions for this model. Of 100 others it then searched for 49 of the 50 that need it, many about characters, works and
     // products, and for 3 of the rest; the first two alone found 33.
-    if (!own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 0, 0, 0, 1, 1}; limit_ = -2.5; known_ = able_ = true; return; }
+    if (facts && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 0, 0, 0, 1, 1}; limit_ = -2.5; known_ = able_ = true; return; }
     const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 3";  // the last: of the layout they were asked in
     try {
         std::ifstream f(fs_path(file)); std::stringstream s; s << f.rdbuf(); const Json j = Json::parse(s.str());
@@ -93,9 +110,9 @@ void SearchNeed::learn(const std::string& file, const std::string& work) {
         for (size_t i = 0; i < n; i++) var += (a[i][p] - mean[examples[i].need]) * (a[i][p] - mean[examples[i].need]) / double(n);
         const double gap = mean[1] - mean[0]; if (gap / std::sqrt(var + 1e-6) > 1) weight_[p] = gap / (var + 0.1);
     }
-    // The limit with the fewest mistakes on the examples, in the middle of its gap. To search once too often does less harm than to miss it, and to send an own question is worse than to keep another in.
+    // The limit with the fewest mistakes on the examples, in the middle of its gap. To search once too often does less harm than to miss it, and to send an own question is worse than to keep another in, and to change a note unasked is worst.
     limit_ = 0; auto yes = scores(true), no = scores(false); std::vector<double> all = yes; all.insert(all.end(), no.begin(), no.end()); std::sort(all.begin(), all.end()); double best = 1e9, at = 0;
-    for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += (own ? 3 : 1.5) * (x <= c); for (double x : no) bad += x > c; bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
+    for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += (own ? 3 : facts ? 1.5 : 1) * (x <= c); for (double x : no) bad += (facts || own ? 1 : 3) * (x > c); bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
     double middle = 0; for (double x : all) middle += x / double(all.size()); limit_ = at; clear_ = std::max(0.0, middle - at); known_ = true; able_ = best < 3;
     if (std::getenv("MK_DEBUG_SEARCH")) { std::fprintf(stderr, "weights"); for (double x : weight_) std::fprintf(stderr, " %.3f", x); std::fprintf(stderr, ", limit %.2f, cost of mistakes %.1f\n", limit_, best); }
     Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); { std::ofstream f(fs_path(file + ".tmp")); f << Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"clear", clear_}, {"able", able_}}).dump(); if (!f.flush()) return; } replace_file(file + ".tmp", file);

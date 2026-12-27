@@ -15,10 +15,11 @@ class Hub(http.server.BaseHTTPRequestHandler):  # it has one model and takes its
             for i in range(first, end if 'resolve' in path else len(body), len(body) // 20 + 1): s.wfile.write(body[i:min(end, len(body), i + len(body) // 20 + 1) if 'resolve' in path else len(body)]); time.sleep(0.08 * ('resolve' in path))
         except OSError: pass
 
+BROWSER = re.compile(r'(AppData(/Local(Low)?)?(/|$))?(Microsoft(/.*)?)?') if windows else re.compile('')  # what Edge, which the program opens, may leave in a profile when it comes so far
 class Outside:  # where a program could leave something: fresh folders for a home, for temporary files and to start in
     def __init__(s, at): s.at = at; [os.makedirs(os.path.join(at, x)) for x in ('home', 'temp', 'here')]; s.home, s.temp, s.here = (os.path.join(at, x) for x in ('home', 'temp', 'here'))
     def env(s, **more): return {**{k: v for k, v in os.environ.items() if not k.startswith('XDG_') and k not in ('DISPLAY', 'WAYLAND_DISPLAY')}, 'HOME': s.home, **{k: s.temp for k in ('TMPDIR', 'TMP', 'TEMP')}, **({'LOCALAPPDATA': s.home, 'APPDATA': s.home, 'USERPROFILE': s.home} if windows else {}), 'HF_ENDPOINT': hub, 'NO_PROXY': '127.0.0.1', 'no_proxy': '127.0.0.1', **more}
-    def left(s): return odd(tree(s.home), [KEYS]) + tree(s.temp) + tree(s.here) + folders(s.temp) + folders(s.here) + [x for x in folders(s.home) if not re.fullmatch(r'\.config|(\.config/)?modelkaizo', x)]
+    def left(s): return [x for x in odd(tree(s.home), [KEYS]) + tree(s.temp) + tree(s.here) + folders(s.temp) + folders(s.here) + [x for x in folders(s.home) if not re.fullmatch(r'\.config|(\.config/)?modelkaizo', x)] if not BROWSER.fullmatch(x)]
     def data(s): return os.path.join(s.home, 'modelkaizo') if windows else os.path.join(s.home, '.local', 'share', 'modelkaizo')
 
 class Started(Server):  # by a double click, by somebody who answers what he is asked
@@ -66,7 +67,7 @@ def one_folder(d, repo='some'):  # from nothing to a chat, stopped again and aga
             f = text(s, 'wartet'); s.ask('POST', '/api/early', {'chat': '1-1', 'files': [f], 'text': 'a', 'options': {}}); time.sleep(rng.uniform(0, 0.1)); s.end(); s.start(); s.ask('DELETE', '/api/files/' + f); quiet(s)
         left = odd(tree(at), OURS); check(not left and not out.left() and len(s.get('/api/chats')) == 3, 'and after all one can do with a chat, with stops in between', left + out.left()); s.ask('POST', '/api/rules', {'text': ''})
         for c in s.get('/api/chats'): s.ask('DELETE', '/api/chats/' + c['id'])
-        quiet(s); s.end(); left = [x for x in tree(at) if not re.fullmatch(rf'{NAME}|start\.sh|settings\.txt|models/tiny\.mkp|chats/(\.need(-own)?\.json|\.start-.*)', x)]; check(not left, 'of deleted conversations nothing is left', left)
+        quiet(s); s.end(); left = [x for x in tree(at) if not re.fullmatch(rf'{NAME}|start\.sh|settings\.txt|models/tiny\.mkp|chats/(\.need(-own|-order)?\.json|\.start-.*)', x)]; check(not left, 'of deleted conversations nothing is left', left)
 
 def writable(d):  # not where the program lies
     a = unpacked(os.path.join(d, 'fixed')); out = Outside(os.path.join(d, 'user')); os.chmod(a, 0o555)
@@ -109,7 +110,7 @@ def new_folder(d):  # whoever unpacks a new version into another folder goes on 
     check(known() == [os.path.basename(a)] and os.stat(note).st_mtime_ns == was, 'the folder is remembered, and that is only written when it is another one', known()); before = {x: open(os.path.join(a, x), 'rb').read() for x in ('settings.txt', 'models/tiny.mkp')}
     b = unpacked(os.path.join(d, 'zwei', 'neu'))
     with start(out, b, [''], chats) as s: t = titles(s); send(s, text='neu'); quiet(s); w = s.words(); check(t == ['alt'] and found('モデルと会話', a) in w and ask not in w and 'ダウンロード' not in w, 'in a new folder Enter goes on with all of it', [t, w])
-    check(tree(b) == sorted([NAME, 'settings.txt', 'start.sh']) and 'ram=1' in open(os.path.join(b, 'settings.txt'), encoding='utf-8').read() and before == {x: open(os.path.join(a, x), 'rb').read() for x in before}, 'nothing is copied, and the settings come along', tree(b)); rest = [f for f in out.left() if not windows or 'modelkaizo' in f]; check(not rest, 'and nothing lies elsewhere', rest)  # there the browser writes in this profile, too
+    check(tree(b) == sorted([NAME, 'settings.txt', 'start.sh']) and 'ram=1' in open(os.path.join(b, 'settings.txt'), encoding='utf-8').read() and before == {x: open(os.path.join(a, x), 'rb').read() for x in before}, 'nothing is copied, and the settings come along', tree(b)); rest = [f for f in out.left() if not windows or 'modelkaizo' in f or os.path.exists(os.path.join(out.home, f))]; check(not rest, 'and nothing lies elsewhere', rest)  # Edge leaves files of many names among the temporary ones, where the program writes nothing
     with start(out, b, [], chats) as s: t = titles(s); check(t == ['alt', 'neu'] and '見つかりました' not in s.words(), 'then it asks no more', [t, s.words()])
     with start(out, a) as s:
         t = titles(s); check(t == ['alt', 'neu'], 'the old folder goes on, too', t)

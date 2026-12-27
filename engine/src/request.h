@@ -7,8 +7,19 @@ namespace mk {
 
 // "調べて", "look it up": the user orders a search, also when a story or another text is to come of it. Not for his own files and programs.
 bool wants_search(const std::string& question);
+// Whether what somebody is like is asked for, or his life: a model that has nothing before it makes that up.
+bool about_someone(const std::string& question);
+// Whom such a question names: 架空太郎 in "架空太郎は誰？". Empty if that is not clear. And whether a text speaks of him, written that way or nearly.
+std::string someone(const std::string& question);
+bool speaks_of(const std::string& text, const std::string& name);
 // Whether a question names something else than the words of an earlier search: "大阪の人口は？" after 東京 人口, but not "もっと詳しく" or "この4人の物語".
 bool asks_anew(const std::string& question, const std::string& words);
+// Whether somebody's settings are to be written down, and not only a story about him. And the line over the story that comes after them:
+// "# 全員が出る場面", not "# 設定まとめ".
+bool gathers(const std::string& question);
+// Whether words for a search ask how somebody speaks.
+bool speaks(const std::string& words);
+bool heads_story(const std::string& line);
 // The one page of the web whose address stands in a question. Empty if there are more, or if it is part of a program. Only to see that there
 // is one: it is the user's text and is not sent.
 std::string address(const std::string& question);
@@ -22,5 +33,11 @@ Listed listed(const std::string& question);
 // is made of what the model wrote: a name it did not write is not put in.
 struct Shares { std::vector<std::vector<std::string>> of; std::vector<bool> made; std::vector<std::string> rest; bool any = false; };  // of: for each name, maybe nothing; made: of the goal or a line about several; rest: lines about none of them
 Shares share_out(const Listed& who, const std::string& goal, const std::vector<std::string>& lines);
+
+// The lines of one page, each given to the one it is about: whoever it names, or the last one named before it. nobody: what has no clear owner.
+// works: titles that may hold a name. found_for: whose search brought the page, asked only if the page names none of them.
+struct Owned { std::vector<std::vector<std::string>> of; std::vector<std::string> nobody; bool other = false; };  // of: for each name; other: a page about somebody not asked for
+bool names_one(const std::string& text, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t which);  // the title of a work does not count
+Owned owned(const std::string& title, const std::vector<std::string>& excerpts, const std::vector<std::string>& names, const std::vector<std::string>& works, size_t found_for);
 
 }  // namespace mk

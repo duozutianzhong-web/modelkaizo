@@ -3,7 +3,10 @@ on:
   push:
     branches: ["**"]
   pull_request:
-  workflow_dispatch:
+  workflow_dispatch:  # by hand with a version: the archives as a release has them, but only as files of this run
+    inputs:
+      commit: { type: string, default: '' }
+      version: { type: string, default: '' }
   workflow_call:
     inputs:  # another commit than the newest, and the version that its program is to have
       commit: { type: string, default: '' }
@@ -18,44 +21,53 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:  # tests: groups of all.sh, so many jobs that none takes much over two minutes; what they need is compiled once and then cached
+        include:  # tests: groups of all.sh, so many jobs that none takes much over five minutes
           - { os: ubuntu-24.04, tests: parts models server notes start update fetch search older }
-          - { os: ubuntu-24.04, tests: 'kill files places sweep' }
-          - { os: windows-2025, tests: parts server notes start update }
-          - { os: windows-2025, tests: 'files places models fetch' }
-          - { os: windows-2025, tests: 'sweep:1/2' }
-          - { os: windows-2025, tests: 'kill sweep:2/2' }
-          - { os: windows-2025, tests: 'models parts', cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
+          - { os: ubuntu-24.04, tests: kill files places sweep }
+          - { os: windows-2022, tests: parts server }
+          - { os: windows-2022, tests: start update notes }
+          - { os: windows-2022, tests: models }
+          - { os: windows-2022, tests: files places }
+          - { os: windows-2022, tests: kill sweep }
+          - { os: windows-2022, tests: fetch }
+          - { os: windows-2022, tests: parts, cxx: cl }  # only to know that Microsoft's compiler still builds it correctly
+          - { os: windows-2022, tests: models, cxx: cl }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
+    env: &env
       CMAKE_GENERATOR: Ninja
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 100M
+      CCACHE_MAXSIZE: 200M
       PYTHON: python
     steps:
-      - uses: actions/checkout@v4
+      - &source
+        uses: actions/checkout@v4
         with: { ref: '${{ inputs.commit }}' }
-      - if: inputs.version  # only on this machine: CMakeLists.txt reads the version from the tag
+      - &version
+        if: inputs.version  # only on this machine: CMakeLists.txt reads the version from the tag
         shell: bash
         run: git tag "v$VERSION"
         env: { VERSION: '${{ inputs.version }}' }
-      - uses: actions/setup-python@v5
+      - &python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/cache@v4  # what this branch compiled before, or else the main branch
+      - &compiled
+        uses: actions/cache/restore@v4  # what this branch compiled before, or else the main branch
         with:
           path: .ccache
           key: ccache-${{ matrix.os }}${{ matrix.cxx }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.os }}${{ matrix.cxx }}-
-      - name: tools (Linux)  # qemu for the tests on older processors; no shared library, so that the program runs on old and new distributions alike
+      - &linux
+        name: tools (Linux)  # qemu for the tests on older processors; no shared library, so that the program runs on old and new distributions alike
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y ccache qemu-user
           echo LDFLAGS=-static >> "$GITHUB_ENV"
-      - name: tools (Windows)  # Ninja needs the environment of the compiler: the clang inside Visual Studio, which fits its library and makes faster kernels than cl
+      - &windows
+        name: tools (Windows)  # Ninja needs the environment of the compiler: the clang inside Visual Studio, which fits its library and makes faster kernels than cl
         if: runner.os == 'Windows'
         run: |
           choco install ccache --no-progress --yes
@@ -63,7 +75,9 @@ jobs:
           $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
           'CXX=${{ matrix.cxx || 'clang-cl' }}' >> $env:GITHUB_ENV
-      - run: python -m pip install numpy gguf && ccache --zero-stats
+          'TEMP=${{ runner.temp }}', 'TMP=${{ runner.temp }}' >> $env:GITHUB_ENV  # the tests write much, and the disk of C: is several times slower
+      - &modules
+        run: python -m pip install numpy gguf && ccache --zero-stats
       - name: build and test
         shell: bash
         run: engine/tests/all.sh build ${{ matrix.tests }}
@@ -71,25 +85,60 @@ jobs:
         if: always()
         shell: bash
         run: cat build/tests/parts.txt || true; ccache --show-stats
-      - name: program
+      - uses: actions/cache/save@v4  # by the job that compiles all of it
         if: startsWith(matrix.tests, 'parts')
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}${{ matrix.cxx }}-${{ github.sha }}
+      - &program
+        name: program
+        if: "!matrix.cxx && (!matrix.tests || startsWith(matrix.tests, 'parts'))"
         shell: bash
         run: |
           mkdir out; if [ "$RUNNER_OS" = Linux ]; then cp build/modelkaizo out/; exit; fi
           cp build/modelkaizo.exe out/; clang-cl --version; needs=$(dumpbin -dependents out/modelkaizo.exe | grep -io '[^ ]*\.dll'); echo "$needs"
           if grep -ivE '^(kernel32|ws2_32|shell32|psapi|crypt32|bcrypt|api-ms-win-core-synch-l1-2-0)\.dll' <<< "$needs"; then exit 1; fi  # every Windows has these
           grep -q activeCodePage out/modelkaizo.exe  # the manifest
-      - uses: actions/upload-artifact@v4
-        if: startsWith(matrix.tests, 'parts')
+      - &keep
+        uses: actions/upload-artifact@v4
+        if: "!matrix.cxx && (!matrix.tests || startsWith(matrix.tests, 'parts'))"
         with:
-          name: modelkaizo-${{ runner.os }}
+          name: ${{ matrix.tests && 'tested' || 'modelkaizo' }}-${{ runner.os }}
           path: out/
+  program:  # what is given away, built at once, so that `try` need not wait for the tests; `same` sees that they ran this very program
+    strategy:
+      matrix: { os: [ubuntu-24.04, windows-2022] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env: *env
+    steps:
+      - *source
+      - *version
+      - *python
+      - *compiled
+      - *linux
+      - *windows
+      - *modules
+      - { shell: bash, run: engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial && ccache --show-stats }
+      - *program
+      - *keep
+      - uses: actions/upload-artifact@v4  # never published: a new version that does not start, for `update`
+        if: runner.os == 'Windows'
+        with: { name: trial, path: build/modelkaizo_trial.exe }
+  same:  # what is given away is, byte by byte, what the tests ran
+    needs: [build, program]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: built }
+      - run: sha256sum built/*/*; for system in Linux Windows; do diff -rq built/modelkaizo-$system built/tested-$system || exit 1; done
   sanitize:  # The unit tests, and with `address` (also undefined behaviour and leaks) a quarter of the tiny models. Left out, as they would take
     # longer than all else: the other three quarters, and all tiny models with `thread` (races); sanitize.sh runs them elsewhere.
     strategy:
       fail-fast: false
       matrix:
-        include: [{ kind: address, models: 1/4 }, { kind: thread }]
+        include: [{ kind: address, models: 1/8 }, { kind: address, models: 5/8 }, { kind: thread }]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -126,16 +175,15 @@ jobs:
       - name: browser
         run: npm install --global playwright@1.63 && playwright install --with-deps --only-shell chromium
       - run: NODE_PATH=$(npm root -g) node engine/tests/page/check.js
-  archives:  # what release.yml publishes: unpack, double-click start.bat or start.sh
-    needs: build
+  archives:  # what prepare.yml tries and release.yml publishes: unpack, double-click start.bat or start.sh
+    needs: program
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: { ref: '${{ inputs.commit }}' }
       - uses: actions/download-artifact@v4
-        with:
-          path: built
+        with: { pattern: 'modelkaizo-*', path: built }
       - run: |
           chmod +x built/modelkaizo-Linux/modelkaizo; mkdir out
           for system in linux windows; do
@@ -152,3 +200,52 @@ jobs:
         with:
           name: archives
           path: out/
+  try:  # its archive on Windows, as a person opens it: windows-try.yml without the update
+    if: inputs.version
+    needs: archives
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - *source
+      - *python
+      - run: python -m pip install numpy gguf playwright==1.63
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives
+          path: out
+      - run: engine/tests/start/defender.ps1 on
+      - run: python engine/tests/start/install.py out "$VERSION"
+        shell: bash
+        env: { PYTHONUTF8: 1, VERSION: '${{ inputs.version }}' }
+      - run: engine/tests/start/defender.ps1 found
+  update:  # the versions that people have, as published (the one before, and the first), change themselves for this one by a click on the page; and undoes one that does not start
+    if: inputs.version
+    needs: archives
+    strategy:
+      fail-fast: false
+      matrix: { from: [before, 1.1.0] }
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - *source
+      - name: the version before
+        shell: bash
+        run: |
+          from=$FROM; [ "$from" != before ] || from=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' | { cat; echo "$VERSION"; } | sort -uV | grep -Fx -B1 "$VERSION" | head -1)
+          [ "$from" != "$VERSION" ] || { echo "$VERSION is the first one: nothing to change from"; exit 0; }
+          gh release download "v$from" --repo "$GITHUB_REPOSITORY" --dir before; echo "OLD=$from" | tee -a "$GITHUB_ENV"
+        env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ inputs.version }}', FROM: '${{ matrix.from }}' }
+      - *python
+      - run: python -m pip install numpy gguf playwright==1.63
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives
+          path: out
+      - uses: actions/download-artifact@v4
+        with: { name: trial }
+      - run: engine/tests/start/defender.ps1 on
+      - if: env.OLD
+        run: python engine/tests/start/install.py before "$OLD" "$VERSION" out modelkaizo_trial.exe
+        shell: bash
+        env: { PYTHONUTF8: 1, VERSION: '${{ inputs.version }}' }
+      - run: engine/tests/start/defender.ps1 found

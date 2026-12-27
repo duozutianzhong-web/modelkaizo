@@ -56,9 +56,15 @@ jobs:
         run: |
           Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
           python engine/tests/notes.py build/modelkaizo.exe
+      - name: the version before  # 1.1.0, which a click on the page changes for this one
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          git fetch --depth 1 origin 336a881345060978c5c0d44ab087805798377971 && git worktree add --detach before/src FETCH_HEAD
+          cmake -S before/src/engine -B before/build -DCMAKE_BUILD_TYPE=Release && cmake --build before/build --target modelkaizo_trial
       - name: install
         if: ${{ !cancelled() }}
-        run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe
+        run: python engine/tests/start/install.py out 0.0.1 build/modelkaizo_trial.exe before/build/modelkaizo_trial.exe
       - name: all in one folder
         if: ${{ !cancelled() }}
         run: python engine/tests/places.py build/modelkaizo.exe

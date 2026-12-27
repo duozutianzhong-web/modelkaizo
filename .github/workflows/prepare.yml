@@ -1,0 +1,30 @@
+# Started by hand (also by who develops) with a version such as 1.2.3: builds and tests the program as release.yml is to publish it, and opens the
+# archive for Windows there as a person does it. It publishes nothing: the archives wait as files of this run, for at most 90 days.
+name: prepare
+run-name: prepare ${{ inputs.version }} ${{ inputs.commit || github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'such as 1.2.3', required: true }
+      commit: { description: 'the commit to build, in full; empty: the newest', default: '' }
+permissions:
+  contents: read
+env:
+  TAG: v${{ inputs.version }}
+jobs:
+  notes:  # first, so that a forgotten entry is told at once
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
+      - run: python3 tools/release_notes.py "$TAG" | tee notes.md
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
+  build:  # with all tests, and the archive for Windows opened there
+    needs: notes
+    uses: ./.github/workflows/build.yml
+    with: { version: '${{ inputs.version }}', commit: '${{ inputs.commit }}' }

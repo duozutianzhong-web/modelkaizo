@@ -1,5 +1,6 @@
 // OS layer: positioned file reads (optionally bypassing the page cache), aligned memory, timing, RSS.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -142,6 +143,8 @@ bool in_cloud(const std::filesystem::path& p);
 uint64_t disk_bytes(const std::string& file);  // what it takes there: less than its size if parts of it were never written
 uint64_t peak_rss_bytes();
 uint64_t total_ram_bytes();
+// What the program takes when nobody says how much: 5 GB, so that other programs have room; more only for a model that needs it to run at all.
+inline uint64_t usual_ram_bytes(uint64_t least = 0) { return std::min<uint64_t>(total_ram_bytes() * 6 / 10, std::max<uint64_t>(5000000000, least + least / 20)); }
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
 int physical_cores();
 int usable_processors();  // logical ones, as far as this program is allowed on them

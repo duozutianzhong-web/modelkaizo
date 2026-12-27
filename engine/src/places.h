@@ -15,7 +15,7 @@
 //           OWNER/.rules, .notes, .notes-index/   what he wants the model to keep to; his choice for Obsidian, and what finds his notes    stays
 //           OWNER/.files/            files that no question has taken along yet     two days
 //           .start-N/, OWNER/.start-N/   what conversations begin with, read already    as long as this version uses it on this day
-//           .need.json, .need-own.json   when this model is to search, and what it takes for the user's own life    stays; another model writes its own
+//           .need.json, .need-own.json, .need-order.json   when this model is to search, what it takes for the user's own life, and for an order to change notes    stays; another model writes its own
 //           .need.kv, .need.rec      for finding that out                           until that is done
 //           .gone/                   what is being deleted                          at once
 //           OWNER/.new-ID, .old-ID   a conversation while it is encrypted           see ChatEngine::settle()
