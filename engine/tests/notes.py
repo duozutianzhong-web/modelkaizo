@@ -152,7 +152,8 @@ def rounds(program, d):
         a = s.say(a.id, people, **both); check(not any(told(steps(s, a))), 'not again with the next question')
         a = s.say(text='こんにちは', notes=True); check(not any(told(steps(s, a))), 'not for a greeting'); a = s.say(a.id, people, **both); check(any(told(steps(s, a))), 'but with the question after it')
         a = s.say(text='尺八の練習', notes=True); x = steps(s, a); check(told(x)[0] and '琴古流' in x[0]['result'] and '剱岳' not in str(x), 'without a search it comes by itself, with what fits the question', x[:2])
-        a = s.say(text='猫の物語を書いて', notes=True); check(not any(told(steps(s, a))), 'not for a story', steps(s, a)); a = s.say(text='こんにちは', search=True); check('琵琶湖' not in str(steps(s, a)), 'nor with the notes switched off')
+        a = s.say(text='猫の物語を書いて', notes=True); last = lambda x: s.get('/api/chats/' + x.id)['messages'][-1]; check('steps' not in last(a), 'not for a story, in which nothing is called', last(a)); b = s.say(a.id, '琵琶湖のノートに歯医者を足して', notes=True, max_tokens=8); check(last(b).get('steps') and b.done['read_tokens'] < a.done['total'] / 3, 'an order after it is carried out and does not read the functions again', [a.done, b.done, last(b)])
+        a = s.say(text='こんにちは', search=True); check('琵琶湖' not in str(steps(s, a)), 'nor with the notes switched off')
     shutil.rmtree(os.path.join(vault, 'modelkaizo')); check(not re.search('イカ|蕎麦|琵琶湖|琴古流|剱岳', ''.join(heard)), 'the web has heard nothing of the notes', heard); web.shutdown()
 
 # What an attacker would try: every way out for a text, a name or a place of a note.

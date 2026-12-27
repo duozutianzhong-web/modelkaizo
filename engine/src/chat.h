@@ -200,7 +200,7 @@ private:
     Json without_card(const Answer& a);
     void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for
+    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings, a story is asked for; of able_, the notes are closed for one
     static const std::vector<Function>& functions(int which);
     std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
     std::string opening(const std::tm& day, int which = WEB) const;

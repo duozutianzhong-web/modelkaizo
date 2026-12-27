@@ -738,7 +738,7 @@ void ChatEngine::open(const Room& r, const Json& msgs) {
     auto belongs = [&](const std::vector<int>& n) { return n.size() > 5 && n[0] > 0 && (size_t)n[0] <= msgs.a.size() && n[1] == mark(msgs.a[n[0] - 1]); };
     log_ = TurnLog(p + "/tokens", m_.ws->mark(), r.vault); auto turns = log_.read(); turns.erase(std::find_if(turns.begin(), turns.end(), [&](const Turn& t) { return !known(t.tokens); }), turns.end()); while (!turns.empty() && !belongs(turns.back().notes)) turns.pop_back();
     for (auto& t : turns) all.insert(all.end(), t.tokens.begin(), t.tokens.end());
-    if (!turns.empty()) { auto& n = turns.back().notes; covered_ = n[0]; effort_ = n[2] & 15; told_ = n[2] >> 4 & 0xFFFFFF; able_ = n[2] >> 28 ? n[2] >> 28 : told_ ? WEB : 0; rules_ = n[3]; rules_at_ = n[4]; unread_ = std::max(0, n[5]); before_ = turns.back().from; for (size_t i = 6; i + 2 < n.size(); i += 3) reminders_.push_back({n[i], n[i + 1], n[i + 2]}); }
+    if (!turns.empty()) { auto& n = turns.back().notes; covered_ = n[0]; effort_ = n[2] & 15; told_ = n[2] >> 4 & 0xFFFFFF; able_ = n[2] >> 28 ? n[2] >> 28 & 15 : told_ ? WEB : 0; rules_ = n[3]; rules_at_ = n[4]; unread_ = std::max(0, n[5]); before_ = turns.back().from; for (size_t i = 6; i + 2 < n.size(); i += 3) reminders_.push_back({n[i], n[i + 1], n[i + 2]}); }
     // The pictures belong to their tokens one by one. If they do not, because the model could not see then or cannot now, all of it is read anew.
     const int token = m_.tok.special("<|image_pad|>"); size_t next = 0; bool fits = true;
     for (size_t i = 0; i < covered_; i++) for (const Json* f : files_of(msgs.a[i])) if (can_see(r, *f)) unseen_.push_back(place(*f));
@@ -892,10 +892,7 @@ void ChatEngine::learn_need(int may) {
 void ChatEngine::prepare() {
     if (!m_.vocab) return doing_.now(Activity::IDLE);
     doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); const bool his = notes && notes->on(); learn_need(his ? WEB | NOTES : WEB);
-        for (const int w : {WEB | NOTES, 0 + WEB}) if (w == WEB || his) {  // with notes a story begins like the second
-            if (w == WEB && his) { std::lock_guard<std::mutex> l(queue_); if (end_ || !waiting_.empty()) break; }
-            if (const auto k = beginning(0, "", w); !k.empty()) begin(k, {dir_, Vault()});
-        } } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+        if (const auto k = beginning(0, "", his ? WEB | NOTES : WEB); !k.empty()) begin(k, {dir_, Vault()}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     doing_.now(Activity::IDLE);
 }
 
@@ -1458,23 +1455,26 @@ Json ChatEngine::answer(Answer& a) {
             if (!after) tale += msgs.a[i].str("text") + "\n";
         }
         return notes->leaves(tale, text, after); };
-    const bool in_tale = Notes::in_story(his_words, text), notes_first = (may & NOTES) && (!in_tale || leaves()); const int given = notes_first ? may : may & ~NOTES;  // for a story the model is not told of the notes: else it looks for the story in them, and says that it is not there
+    const bool in_tale = Notes::in_story(his_words, text), notes_first = (may & NOTES) && (!in_tale || leaves()); const int given = notes_first ? may : may & ~NOTES;  // for a story the notes stay closed: else it looks for the story in them, and says that it is not there
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
     if (!goes_on) {
         const bool fresh = early || (pending_.empty() && !st_->len()), first = msgs.a.empty(); ChatWriter w(m_.tok, fmt_.cut); w.tokens = pending_; std::string told; std::vector<Function> known;
-        const int off = able_ & READ && !(given & NOTES) ? NOTES : able_ & ~given & ~READ; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & ~may & NOTES ? "The user's notes are switched off now. " : off & NOTES ? "Nothing of this story stands in the user's notes; do not mention them. " : "") + (!given ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
-        int news = tools ? given & ~able_ : 0;
-        // After a story, a question that only reads the notes does with two functions: all of them take long to read. What was told of before is not told again.
-        const bool reads = news == NOTES && !fresh && !VaultTools::orders(text) && !VaultTools::of_tasks(text) && Notes::only_asks(text); if (reads) news = able_ & READ ? 0 : READ; else if (news != NOTES || fresh) news = news ? given : 0;
-        if (news) { known = functions(news); told = opening(date, news); } else if (given && told_ != day) told += (told.empty() ? "" : "\n\n") + today(date);
-        able_ = reads ? (given & ~NOTES) | READ : given; told_ = given ? day : 0;
+        // A story begins with the functions of the notes all the same: they are prepared, and an order after it would have to read them all.
+        const int closed = tools && (may & ~given & NOTES) ? fresh ? NOTES : able_ & (NOTES | READ) : 0, has = given | closed, off = able_ & READ && !(has & (NOTES | READ)) ? NOTES : able_ & ~has & (WEB | NOTES);
+        if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & NOTES ? "The user's notes are switched off now. " : "") + (!has ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
+        int news = tools ? has & ~able_ : 0;
+        // Notes that were switched on later: a question that only reads them does with two functions, all of them take long to read. What was told of before is not told again.
+        const bool reads = !closed && news == NOTES && !fresh && !VaultTools::orders(text) && !VaultTools::of_tasks(text) && Notes::only_asks(text); if (reads) news = able_ & READ ? 0 : READ; else if (news != NOTES || fresh) news = news ? has : 0;
+        if (news) { known = functions(news); told = opening(date, news); } else if (has && told_ != day) told += (told.empty() ? "" : "\n\n") + today(date);
+        std::string of_story; if (closed && !(able_ & STORY)) of_story = "\n\nNothing of this story stands in the user's notes; do not mention them."; if (able_ & STORY && given & NOTES) of_story = "\n\nThis is not part of the story: the user's notes can be used again.";
+        able_ = (reads ? (given & ~NOTES) | READ : has) | (closed ? STORY : 0); told_ = has ? day : 0;
         const int which = rules.empty() ? 0 : 1 + int(std::hash<std::string>()(rules) % 2000000000);
         const int64_t so_far = early ? 0 : st_->len() + (int64_t)pending_.size(); if (which != rules_ || (which && so_far - rules_at_ > st_->capacity / 2)) {  // the latter: it may have been forgotten by now
             told += rules.empty() ? in_japanese(text) ? "\n\n前に伝えた「いつも守ってほしいこと」は取り消された。" : "\n\nWhat you were told to keep to in every reply no longer applies." : in_force(rules);
             rules_ = which; rules_at_ = (int)so_far;
         }
-        std::string of_question = story ? std::string("\n\n") + kStory[in_japanese(text)] : ""; if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
+        std::string of_question = of_story + (story ? std::string("\n\n") + kStory[in_japanese(text)] : ""); if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
         if (fresh && first) told += of_question;  // the first question has nothing told before it but the beginning
         told = tidy(told);
         if (fresh) w.add(fmt_.open(effort, told, known), !fmt_.apart); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
@@ -1630,7 +1630,7 @@ Json ChatEngine::answer(Answer& a) {
         Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false; if (sp.presence > 0) dec.written(m_.tok.encode(said));
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
         // No call is written any more, and no end before a word was said.
-        std::vector<int> calls_begin; if (no_more) { for (auto& x : fmt_.call("", number, "", "")) if (x.first && calls_begin.empty()) { ChatWriter w(m_.tok); w.add({x}); w.flush(); if (!w.tokens.empty() && m_.tok.is_mark(w.tokens[0])) calls_begin = {w.tokens[0]}; } auto l = calls_begin; l.insert(l.end(), stops_.begin(), stops_.end()); dec.never(std::move(l)); }
+        const bool no_calls = no_more || (!round && !asking && able_ & STORY); std::vector<int> calls_begin; if (no_calls) { for (auto& x : fmt_.call("", number, "", "")) if (x.first && calls_begin.empty()) { ChatWriter w(m_.tok); w.add({x}); w.flush(); if (!w.tokens.empty() && m_.tok.is_mark(w.tokens[0])) calls_begin = {w.tokens[0]}; } auto l = calls_begin; if (no_more) l.insert(l.end(), stops_.begin(), stops_.end()); dec.never(std::move(l)); }
         auto take = [&](int k) {
             if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
             auto enough = [&] { return stop_ || made >= limit; };
@@ -1644,7 +1644,7 @@ Json ChatEngine::answer(Answer& a) {
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
-            if (no_more && said.size() > said_at) dec.never(calls_begin);
+            if (no_calls && said.size() > said_at) dec.never(calls_begin);
             dec.prose(story && !asking && !thinking); dec.presence(asking ? 0 : sp.presence); dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
             thoughts += thinking; if (thinking && !asking && !opt.find("max_thoughts") && circle.push(k)) round_and_round = true;
             if (asking || !reader.within() || !u8.whole()) return true;
