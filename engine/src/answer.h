@@ -12,6 +12,10 @@
 
 namespace mk {
 
+// How many tokens at the end only repeat a piece of at most 8; 0 unless they are too many for a line across a table or a program.
+constexpr int kRepeated = 128;
+int repeated(const std::vector<int>& tokens);
+
 class Answer {
 public:
     // Question number `at` of conversation `id` of `owner`; `added`: it was put there for this answer.
