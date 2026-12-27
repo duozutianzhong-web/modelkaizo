@@ -44,7 +44,7 @@ void BlockState::reach(int n, bool over) {
 }
 // Gives n new tokens their slots. May drop old blocks, so mem_len can shrink.
 void BlockModel::add_blocks(BlockState& s, int n) {
-    make_room(s, int((s.mem_len + n + 3) / 4 - (int64_t)s.slots.size()));
+    make_room(s, wanted(s, n));
     const int64_t P = s.mem_len;
     for (int64_t b = (int64_t)s.slots.size(); b <= (P + n - 1) / 4; b++) {
         const int v = s.free_slots.back(); s.free_slots.pop_back(); s.slots.push_back(v); s.pos[v] = (int)b; s.use[v] = 0; s.reach(v + 1);
