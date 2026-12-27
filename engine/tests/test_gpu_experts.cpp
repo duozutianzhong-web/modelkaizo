@@ -23,7 +23,7 @@ void make(const std::string& to, int count, const std::vector<Kind>& layers, uin
     PackLayout l; auto& d = l.dir; d.texts["architecture"] = "qwen3"; d.ints["layers"] = {(int64_t)layers.size()}; d.ints["expert_count"] = {count}; l.table(d.embed, G_Q8_0, 32, 4);
     for (size_t i = 0; i < layers.size(); i++) {
         const auto& k = layers[i]; if (!k.rows) { d.experts.resize(i + 1); continue; }
-        PackMat m{}; m.fmt = k.fmt; m.rows = m.nr = k.rows; m.nc = k.nc; m.bytes = qmat_bytes(k.fmt, k.rows, k.nc); l.experts(int(i), count, {m, m, m});
+        PackMat m{}; m.fmt = k.fmt; m.rows = m.nr = k.rows; m.nc = k.nc; m.bytes = qmat_bytes(k.fmt, k.rows, k.nc); l.experts(int(i), std::vector<PackExperts>(count, PackExperts{0, {m, m, m}}));
     }
     l.settle(); PackWriter w(to, l, 1); std::mt19937 r(11); std::vector<uint32_t> x;
     if (random) for (auto& e : l.dir.experts) if (e.part[0].nc) { const uint64_t n = l.dir.expert_size(int(&e - l.dir.experts.data())); x.resize(n / 4); for (int i = 0; i < count; i++) { for (auto& v : x) v = r(); w.write(x.data(), std::min(n, random), e.off + i * n); } }
@@ -114,7 +114,7 @@ void rules(const std::string& path, ThreadPool* pool) {
     s.pass({range(0, 100), none, none, none, none}, 0); s.pass({range(0, 100), none, none, none, none}, 0); s.pass({none, none, range(0, 128), none, none}, 0);
     expect(s.most == 128, "128 missing"); expect(s.held().size() == 128 && s.c->stats.dropped == 100, "one layer takes the place of another"); for (auto& x : s.held()) expect(x / 256 == 2, "only the last layer");
     // In RAM what lies on the card goes first: eight copies make room for eight others.
-    auto k = Gpu::open(0, 0, why); Test u(*k, path, 1, 0, 128 * t.ws.dir.expert_size(0) + (64 << 10), 1 << 30, pool); std::vector<int> ids(u.ws.slots_for(0)); const int slots = (int)ids.size(); expect(slots < E - 8, "RAM for a part of them"); for (int i = 0; i < slots; i++) ids[i] = i;
+    auto k = Gpu::open(0, 0, why); Test u(*k, path, 1, 0, 128 * t.ws.dir.expert_size(0) + (64 << 10), 1 << 30, pool); std::vector<int> ids; for (int i = 0; i < E; i++) { ids.push_back(i); if (u.ws.turns(0, ids).size() > 2) { ids.pop_back(); break; } } const int slots = (int)ids.size(); expect(slots < E - 8, "RAM for a part of them");
     u.ws.acquire(0, ids.data(), slots); u.ws.send(); for (int i : ids) u.ws.wait(0, i); u.ws.release(0, ids.data(), slots); u.pass({range(40, 48)}, 1); expect(u.c->stats.ram == 8 && !u.c->stats.disk, "from RAM");
     int more[8]; for (int i = 0; i < 8; i++) more[i] = slots + i; u.ws.acquire(0, more, 8); u.ws.send(); for (int i : more) u.ws.wait(0, i); u.ws.release(0, more, 8);
     for (int i = 0; i < slots + 8; i++) expect(u.ws.resident(0, i) == (i < 40 || i >= 48), "a copy goes first");
