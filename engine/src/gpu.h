@@ -1,6 +1,7 @@
 // Matrix products on a graphics card, through whatever Vulkan driver the PC has. Without one, open() says why and the engine computes as
 // before. The results are those of the scalar kernels, bit for bit. Not thread-safe: one thread talks to the card.
 #pragma once
+#include <atomic>
 #include <climits>
 #include <initializer_list>
 #include <memory>
@@ -44,6 +45,7 @@ public:
     int shader(const uint32_t* words, size_t bytes);
     // Room for vectors, on the card and for the way there and back. Offsets are in bytes and multiples of 4.
     void work(size_t bytes);
+    void lose() { lost_ = true; }  // it has failed: run() throws from now on
     int works() const { return works_; }  // goes up when work() makes the room anew: then nothing of what was there is left
     // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way.
     class Aside {
@@ -103,7 +105,7 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
-    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false;
+    Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false; std::atomic<bool> lost_{false};
 };
 
 }  // namespace mk
