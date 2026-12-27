@@ -5,6 +5,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 trial = open(os.path.abspath(sys.argv[1]), 'rb').read(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; ARCHIVE = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); START = 'start.bat' if windows else 'start.sh'; check = Checks(); sys.stdout.reconfigure(encoding='utf-8')
 
+own = subprocess.Popen
+def write(path, b):  # a program. On Linux by a process of its own: what another thread starts at this moment holds our open files for an instant, and a file that somebody writes to cannot be started ("Text file busy")
+    if windows: open(path, 'wb').write(b)
+    else: p = own(['dd', 'of=' + path, 'bs=1M', 'status=none'], stdin=subprocess.PIPE); p.communicate(b); assert p.returncode == 0, path
 def program(version, **more):  # its file, which says that it is this version; more: from, does, cut, patience
     at = trial.index(b'MK-TRIAL|'); text = 'MK-TRIAL|' + ''.join(f'{k}={v}|' for k, v in {'version': version, **more}.items()); assert len(text) < 256 and trial.count(b'MK-TRIAL|') == 1
     return trial[:at] + text.encode().ljust(256, b'\0') + trial[at + 256:]
@@ -41,7 +45,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         s.put(version, **more); shutil.copy(os.path.join(root, START), s.d); shutil.copy(PACKS[pack], s.path('m.mkp')); shutil.copy(PACKS[pack][:-4] + '.gguf', s.d) if pack != 'tiny' else None
         open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'talks.gguf', 'words.gguf', 'many.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
     def path(s, *n): return os.path.join(s.d, *n)
-    def put(s, version, **more): open(s.path(NAME), 'wb').write(program(version, **{'from': s.releases.at, **more})); os.chmod(s.path(NAME), 0o755)
+    def put(s, version, **more): write(s.path(NAME), program(version, **{'from': s.releases.at, **more})); os.chmod(s.path(NAME), 0o755)
     def start(s, *more, wait=True, by=None):
         s.log = open(s.d + '.log', 'a+', encoding='utf-8', errors='replace'); s.from_ = s.log.seek(0, 2); how = [s.path(by or NAME)]
         for i in range(9):  # a file that has just been written can still be open in a program that another thread is starting
@@ -545,7 +549,7 @@ def power(d):  # it fails after every step, once with a new version that is good
             id = p.talk(text='one two')[0]['id']; open(p.path('mine.txt'), 'w').write('x'); p.mine.add('mine.txt'); os.makedirs(p.path('updates'), exist_ok=True); open(p.path('updates', 'mine.txt'), 'w').write('x'); before = p.ask('GET', '/api/chats/' + id)[1]; p.install(); p.gone(); left = p.files()
             if os.path.exists(p.path(NAME)) and p.is_(os.path.join('..', NAME)) == '1.0.0': p.put('1.0.0')  # the same without the fault
             for n in p.files()[1]:
-                if n == 'old-' + NAME: open(p.path('updates', n), 'wb').write(program('1.0.0', **{'from': r.at}))
+                if n == 'old-' + NAME: write(p.path('updates', n), program('1.0.0', **{'from': r.at}))
             p.start(by=after and START); s = p.wait(lambda s: s['version'] == '1.0.0' or good); p.settled()
             same = p.ask('GET', '/api/chats/' + id)[1] == before; top, inside = p.files(); inside.pop('mine.txt'); kept = {k: v for k, v in inside.items() if k not in ('settings', 'running', 'ready')}
             if windows and kept.pop('gone-' + NAME, ''): p.end(); p.start(); time.sleep(0.3); check('gone-' + NAME not in p.files()[1], what + ': what still ran goes at the next start', p.files())  # the keeper was the one that did not answer
