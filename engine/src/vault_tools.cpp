@@ -246,8 +246,9 @@ std::string VaultTools::made_up(const std::string& text, const std::string& seen
     std::erase_if(all, [&](auto& w) { return common.count(w); }); return new_.size() >= 3 && new_.size() * 2 > all.size() ? r : "";
 }
 
+static const char* const names[] = {"日", "月", "火", "水", "木", "金", "土"}, * const english[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
 std::string VaultTools::wrong_day(const std::string& text, const std::string& seen, int today) {
-    using namespace std::chrono; static const char* const names[] = {"日", "月", "火", "水", "木", "金", "土"}, * const english[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    using namespace std::chrono;
     static const std::regex date("(?:(\\d{4}) ?(?:-|/|年) ?)?(\\d{1,2}) ?(?:-|/|月) ?(\\d{1,2})(?:日)? ?(?:(?:\\(|（)(日|月|火|水|木|金|土|sun|mon|tue|wed|thu|fri|sat)(?:曜(?:日)?|[a-z]*)(?:\\)|）)|(日|月|火|水|木|金|土)曜)");
     const std::string s = lower(ascii_digits(text)), had = lower(ascii_digits(seen)); const sys_days now{days(today)};
     for (std::sregex_iterator i(s.begin(), s.end(), date), end; i != end; ++i) {
@@ -263,8 +264,25 @@ std::string VaultTools::wrong_day(const std::string& text, const std::string& se
     return "";
 }
 
+std::string VaultTools::other_day(const std::string& words, const std::string& text, const std::string& seen, int today) {
+    using namespace std::chrono; const auto [order, own] = Copies::parts(words); const std::string q = lower(ascii_digits(own.empty() ? words : order)), s = ascii_digits(text), had = ascii_digits(seen);
+    static const std::regex week("(日|月|火|水|木|金|土)曜|\\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*day\\b"), more("[0-9]+ ?(/|-|月|日)[ 0-9]*|今日|本日|明日|明後日|あさって|昨日|おととい|前日|翌日|翌|前に|日前|日後|週間|毎|ごと|土日|週末|平日|祝日|以外|\\b(today|tomorrow|yesterday|day (before|after)|days?|weeks? (before|after)|every|each|weekend|except)\\b"),
+        date("(?:(\\d{4}) ?(?:-|/|年) ?(\\d{1,2}) ?(?:-|/|月) ?(\\d{1,2})|(\\d{1,2}) ?(?:/|月) ?(\\d{1,2}))(?![0-9/])");
+    const std::sregex_iterator w(q.begin(), q.end(), week), end; if (std::distance(w, end) != 1 || std::regex_search(q, more)) return "";  // several days, or another one that is reckoned from it
+    const std::string named = (*w)[1].matched ? (*w)[1].str() : (*w)[2].str(); unsigned want = 0; while (named != names[want] && named != lower(english[want]).substr(0, 3)) want++;
+    const sys_days now{days(today)}; std::set<sys_days> all; for (std::sregex_iterator i(s.begin(), s.end(), date); i != end; ++i) {
+        const auto& m = *i; const std::string x = m.str(); if (const size_t at = (size_t)m.position(); (at && (std::isdigit((unsigned char)s[at - 1]) || std::strchr("/-.", s[at - 1]))) || had.find(x) != had.npos || x == "1/2" || x == "1/3" || x == "2/3" || x == "1/4" || x == "3/4") continue;  // parts of a cup
+        const bool whole = m[1].matched; const month_day md{month(std::stoi(m[whole ? 2 : 4])), day(std::stoi(m[whole ? 3 : 5]))}; std::vector<sys_days> l; const int here = int(year_month_day(now).year());
+        for (int y = whole ? std::stoi(m[1]) : here - 1; y <= (whole ? std::stoi(m[1]) : here + 1); y++) if (const year_month_day d = year(y) / md; d.ok()) l.push_back(d);
+        if (!l.empty()) if (const sys_days d = *std::min_element(l.begin(), l.end(), [&](auto& a, auto& b) { return abs(a - now) < abs(b - now); }); d != now) all.insert(d);
+    }
+    if (all.size() != 1) return ""; const sys_days is = *all.begin(); const unsigned right = weekday(is).c_encoding(); if (right == want) return "";
+    const auto told = [](sys_days d) { return days_date(int(d.time_since_epoch().count())); }; const sys_days before = is - days((right + 7 - want) % 7), next = now + days((want + 6 - weekday(now).c_encoding()) % 7 + 1);
+    static const std::regex soon("(今度|次)の?(日|月|火|水|木|金|土)曜|\\bnext\\b"); return told(is) + " is a " + english[right] + ", but the user speaks of a " + english[want] + ". The " + (std::regex_search(q, soon) ? std::string("next ") + english[want] + " is " + told(next) : std::string("nearest ") + english[want] + "s are " + told(before) + " and " + told(before + days(7)));
+}
+
 std::string VaultTools::begin(const std::string& chat, const std::string& words, Json& before, const Json& kept, std::vector<Copies::File> files, size_t came) {
-    std::lock_guard<std::mutex> l(m_); chat_ = chat; words_ = words; copies_.begin(words, before, std::move(files), came); all_of_it_ = false; changes_ = kept; earlier_ = offered_ = Json::array(); seen_ = words + "\n"; unread_ = 0; std::string news;
+    std::lock_guard<std::mutex> l(m_); chat_ = chat; words_ = words; copies_.begin(words, before, std::move(files), came); all_of_it_ = false; other_days_ = 0; changes_ = kept; earlier_ = offered_ = Json::array(); seen_ = words + "\n"; unread_ = 0; std::string news;
     for (const Json& m : before.a) { seen_ += m.str("text") + "\n"; if (const Json* l = m.find("steps")) for (const Json& x : l->a) seen_ += x.str("result") + "\n"; }
     left_ = !before.a.empty() && before.a.back().str("role") == "assistant"; if (left_) if (const Json* x = before.a.back().find("changes")) for (const Json& c : x->a) left_ = left_ && state(c) == "refused";
     shown_.clear(); before_.clear(); for (size_t i = before.a.size(); i-- > 0 && shown_.size() < 2;) {
@@ -353,7 +371,7 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     if (const Source from = rests_on(words_); from != NONE && !exact && (from == NOTES || !unread_) && (action == "create" || action == "append" || action == "replace")) if (const std::string new_ = made_up(text, seen_); !new_.empty()) {
         unread_++; return {"Nothing was changed: these words stand in nothing you have read: " + new_ + ". Never make up what the user did, wrote or plans. Read every note this is about first: list_notes with the period or folder, then open_note for each one. Then call change_note with nothing but what stands there." + (from == NOTES ? "" : " If it is not about the user or the notes, call change_note again.")};
     }
-    if (!exact && action != "delete" && action != "undo" && action != "map") if (const std::string no = wrong_day(text, seen_, Notes::today()); !no.empty()) return {"Nothing was changed: " + no + ". Work out which day the user means, and call change_note again with the right date."};
+    if (!exact && action != "delete" && action != "undo" && action != "map") if (std::string no = wrong_day(text, seen_, Notes::today()); !no.empty() || (other_days_ < 2 && (action == "create" || action == "append" || action == "property") && !(no = other_day(words_, (action == "create" ? note + "\n" : "") + text, seen_, Notes::today())).empty() && ++other_days_)) return {"Nothing was changed: " + no + ". Work out which day the user means, and call change_note again with the right date."};
     if (action == "link") {  // the line may need a name first, and the note that gets the link may be another
         auto [link, name] = edit_.link_to(note, place); const std::string into = text.empty() ? "" : edit_.append(text, "", "- " + link).file, where = name.id.empty() ? into : name.file;
         const bool his = !where.empty() && wanted(where);
