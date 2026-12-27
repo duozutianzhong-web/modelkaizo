@@ -72,6 +72,8 @@ public:
     std::unique_ptr<State> new_state() { return new_state("", Vault()); }  // leaves nothing on disk
     virtual std::vector<Memory> memory_files(uint64_t form = 0) const = 0;  // what new_state() adds to the prefix; form: that of an older conversation, the number its saved states begin with
     virtual uint64_t state_bytes() const = 0;  // RAM of one conversation
+    virtual int card_layers() const { return 0; }  // layers that run there as a whole
+    virtual uint64_t card_bytes() const { return 0; }  // memory of the graphics card for conversations, and for prepare_card()
     // Runs n tokens after the accepted ones. logits receives the last n_logits rows (vocab_out() wide).
     virtual void forward(State& s, const int* tokens, int n, float* logits, int n_logits) = 0;
     // Keeps the first n tokens of the latest forward(); the rest are undone.
@@ -93,7 +95,7 @@ public:
     int vocab = 0;
     std::string name;
     Tokenizer tok;
-    std::unique_ptr<Gpu> card;  // null without one
+    std::shared_ptr<Gpu> card;  // null without one
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
@@ -102,6 +104,7 @@ public:
     std::atomic<bool> halt{false};  // another thread needs the model: the pass under way ends before its next layer by throwing, and its state is of no use any more
 
 protected:
+    virtual void prepare_card() {}  // when the matrices are there
     explicit Model(const Options& o);
     struct MoeRule { int dim, experts, top_k, ff; bool sigmoid = false, normalize = true; float scale = 1, clamp = 0; bool gelu = false, shifted = false; float situ = 0, situ_up = 0; bool square = false; int router_dim = 0; };  // clamp: limit of the expert activations, 0 = none; shifted: the second factor counts from -1; situ: the activation is bounded smoothly, the factors by these; square: experts without a gate, relu(x)^2; router_dim: length of what the router reads, if not dim
     struct Limits { float gate = 0, up = 0; };  // of the two factors in a feed-forward part, before the activation; up = 0: none
@@ -146,8 +149,9 @@ protected:
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
     // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
     void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
-    // router_x: what the choice is made from, if not from x.
-    void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr);
+    // router_x: what the choice is made from, if not from x. scores: what the router gives, if that is known already; then y holds the
+    // part of the shared expert.
+    void moe(const MoeRule& r, const MoeLayer& L, int il, const float* x, int n, float* y, const float* router_x = nullptr, const float* scores = nullptr);
     // Reading experts early: before the attention of a layer, expect() takes an estimate of what moe() will choose from. Worth it if foresee(): layers that seldom miss one are faster without.
     // Of a long pass as many tokens as a chunk has are enough if they come from all over it: spread() copies m of the n rows of x.
     bool foresee(int il, int n) const;

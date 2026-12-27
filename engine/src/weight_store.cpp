@@ -28,10 +28,10 @@ WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 static const uint8_t* const kElsewhere = reinterpret_cast<const uint8_t*>(uintptr_t(64));  // not null, as that means that there is no such matrix, and not to be read
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
 
-// Whole layers, so that every step of one is on the same side. Not what has a single group: models may want to read it themselves.
+// Whole layers, so that every step of one is on the same side. Not the one row that weighs the shared expert: some models read it themselves.
 void WeightStore::fill_card(Gpu& card, int layers) {
-    std::map<int, std::vector<const std::string*>> of; std::map<int, uint64_t> bytes; std::set<int> chosen; uint64_t left = card.left() / 100 * 99, most = 0;
-    for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && m.nr > kRows) { of[l].push_back(&n); bytes[l] += m.bytes; }
+    std::map<int, std::vector<const std::string*>> of; std::map<int, uint64_t> bytes; auto& chosen = on_card_; uint64_t left = card.left() / 100 * 99, most = 0;
+    for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && n.find("ffn_gate_inp_shexp") == std::string::npos) { of[l].push_back(&n); bytes[l] += m.bytes; }
     for (auto& [l, b] : bytes) if (b <= left) { chosen.insert(l); left -= b; card_bytes_ += b; for (auto* n : of[l]) most = std::max(most, dir.mats.at(*n).bytes); }
     Buffer b(align_up(most, kPage) + kPage); card.expect(card_bytes_);
     for (int l : chosen) for (auto* n : of[l]) {
@@ -40,8 +40,7 @@ void WeightStore::fill_card(Gpu& card, int layers) {
     }
 }
 
-void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, Gpu* card) {
-    if (card && card_.empty() && !hollow_) fill_card(*card, layers);
+void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache) {
     constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
     const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
     for (auto& [n, m] : dir.mats) {

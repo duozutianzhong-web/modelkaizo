@@ -1,5 +1,6 @@
 // CPU kernels, selected once at start-up for the running processor.
 #pragma once
+#include "card_math.h"
 #include "qmat.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -82,7 +83,10 @@ struct Kernels {
     void (*index_scan)(const int8_t* q, const float* qs, int nq, int dim, const uint8_t* keys, const float* ks, int groups, float* out);
     int (*filter)(const float* x, int n, float above, int* idx);  // indices with x > above, ascending
     void (*expand)(Fmt f, const uint8_t* src, int nc, uint8_t* dst);  // expand_group, as fast as this CPU can
+    bool card = false;  // what is not up to these functions is computed as by the graphics card: see card_math.h
 };
+
+inline float one_sigmoid(const Kernels& K, float x) { return K.card ? card_sigmoid(x) : 1.0f / (1.0f + std::exp(-x)); }
 
 const Kernels& kernels();                     // best for this CPU, or the one named by MK_ISA
 const Kernels* kernels_by_name(const char* name);  // nullptr if unknown or unsupported here
