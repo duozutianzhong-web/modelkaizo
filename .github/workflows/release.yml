@@ -1,14 +1,16 @@
 # Started by hand with a version such as 1.2.3: builds and tests the program and puts the archives into a draft release, with the changes from
-# web/changes.json as its text, after the archive for Windows has been opened there as a person does it. Publishing the draft, by hand, makes
-# the tag, and makes them the ones that start.bat and start.sh download, and that programs which run already offer as an update. Hence no
-# start by a tag: it would build everything again after that. Without a version it is a rehearsal: the program knows no version, and the
-# draft has the name try-NUMBER, which no program takes for a release. Remove it afterwards. Visitors do not see drafts.
+# web/changes.json as its text, after the archive for Windows has been opened there as a person does it. Then it publishes the draft, unless
+# that was switched off at the start: that makes the tag, and makes them the ones that start.bat and start.sh download, and that programs
+# which run already offer as an update. Hence no start by a tag: it would build everything again after that. Without a version it is a
+# rehearsal: the program knows no version, and the draft has the name try-NUMBER, which no program takes for a release, and stays a draft.
+# Remove it afterwards. Visitors do not see drafts. The version below is the next one to come out: change it together with web/changes.json.
 name: release
 on:
   workflow_dispatch:
     inputs:
-      version: { description: 'such as 1.2.3; empty: rehearsal', default: '' }
+      version: { description: 'such as 1.2.3; empty: rehearsal', default: '1.1.0' }
       commit: { description: 'the commit to build; empty: the newest', default: '' }
+      publish: { description: 'publish it when all tests are green', type: boolean, default: true }
 permissions:
   contents: read
 env:
@@ -56,6 +58,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -76,5 +79,12 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"${TAG:-try-$GITHUB_RUN_ID}\") | .assets[] | select(.name | startswith(\"modelkaizo-\")) | (.digest | ltrimstr(\"sha256:\")) + \"  \" + .name" | tee sums
           [ "$(wc -l < sums)" = 2 ] && cd out && sha256sum -c ../sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: publish it, and see whether the version before it takes the update  # what this token publishes starts nothing by itself
+        if: inputs.version && inputs.publish
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh workflow run published.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ github.token }}

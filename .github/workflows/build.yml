@@ -3,7 +3,10 @@ on:
   push:
     branches: ["**"]
   pull_request:
-  workflow_dispatch:
+  workflow_dispatch:  # by hand with a version: the archives as a release has them, but only as files of this run
+    inputs:
+      commit: { type: string, default: '' }
+      version: { type: string, default: '' }
   workflow_call:
     inputs:  # another commit than the newest, and the version that its program is to have
       commit: { type: string, default: '' }
