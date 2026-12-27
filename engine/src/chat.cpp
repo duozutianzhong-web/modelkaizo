@@ -1432,7 +1432,8 @@ Json ChatEngine::answer(Answer& a) {
             for (const Json& m : msgs.a) if (const Json* l = m.find("steps")) look(*l);
             look(steps);
         }
-        std::string found = "No more searches are possible. Answer with what is known by now."; if (round < rounds) found = look_up(wanted, text, msgs, steps, sources, again, private_all, {search, notes_first, guard, read_notes, "searching the web is switched off."}, tell);
+        const bool changes_one = std::any_of(wanted.begin(), wanted.end(), [](auto& x) { return x.name == "change_note"; }); if (changes_one) rounds = std::min(std::max(rounds, round + 1), 16);  // that is no search: it is made even after the last one
+        std::string found = "No more searches are possible. Answer with what is known by now."; if (changes_one) found = "Nothing was changed: too many steps in one answer. Say that, and that the user may ask for the rest."; if (round < rounds) found = look_up(wanted, text, msgs, steps, sources, again, private_all, {search, notes_first, guard, read_notes, "searching the web is switched off."}, tell);
         else if (wanted.size() > 1) { found += " Say in the answer that nothing was looked up about:"; for (auto& x : wanted) found += "\n" + x.goal; }
         // A search that was refused because the model has copied the user's or its own earlier words must not cost the user the search: it is made to try once more, and that does not count.
         begin.clear(); if (!again && (found.starts_with(kOwnWords) || found.starts_with(kPersonal) || found.starts_with(kLeftOut) || found.starts_with(kSearched))) { again = true; rounds++; begin = first(number + 1); } else if (found.starts_with("Nothing was searched for")) tell(Json::object({{"type", "search_failed"}, {"message", found.starts_with(kPersonal) ? kNotSent : kNoWords}}));
