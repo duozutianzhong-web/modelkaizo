@@ -238,6 +238,7 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
         std::string s = k.substr(arch.size() + 1);
         if (!v.ai.empty()) d.ints[s] = v.ai; else if (!v.s.empty()) d.texts[s] = v.s; else if (!v.af.empty()) for (size_t i = 0; i < v.af.size(); i++) d.reals[s + "." + std::to_string(i)] = v.af[i]; else if (v.af.empty() && v.as.empty()) { d.ints[s] = {v.i}; d.reals[s] = v.f; }
     }
+    for (const char* k : {"temp", "top_p", "top_k"}) if (const std::string n = std::string("general.sampling.") + k; g.has(n)) { const auto& v = g.meta(n); d.reals[std::string("sampling.") + k] = v.f; }
     d.tokens = g.meta("tokenizer.ggml.tokens").as; if (g.has("tokenizer.ggml.token_type")) d.token_types = g.meta("tokenizer.ggml.token_type").ai;
     if (g.has("tokenizer.ggml.merges")) d.merges = g.meta("tokenizer.ggml.merges").as;
     if (g.has("tokenizer.ggml.scores")) for (double x : g.meta("tokenizer.ggml.scores").af) d.token_scores.push_back((float)x);

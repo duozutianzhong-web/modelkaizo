@@ -12,7 +12,9 @@
 
 namespace mk {
 
-struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64_t seed = 0; Script home = Script::NONE; bool latin = true; std::unordered_set<int> own; bool prose = false; };  // home, latin, own, prose: see script.h
+struct Sampling { double temperature = 1.0, top_p = 0.95; int top_k = 20; uint64_t seed = 0; Script home = Script::NONE; bool latin = true; std::unordered_set<int> own; bool prose = false; double presence = 0; };  // home, latin, own, prose: see script.h. presence: taken off the logit of what the answer has already
+// What the makers of a model recommend, with and without thinking.
+Sampling recommended(const PackDir& d, bool thinking);
 
 // One of the k likeliest tokens, sorted best first; at temperature 0 the best. None that is a slip into another script.
 int draw(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, const Sampling& s, uint64_t seed, uint64_t at);
@@ -38,6 +40,8 @@ public:
     int step(State& s, int token, const std::function<bool(int)>& take, bool& ended);
     int pick(const float* logits);  // the next token
     void never(std::vector<int> t) { never_ = std::move(t); }  // tokens that are not written, from the next one on
+    void written(const std::vector<int>& t) { said_.insert(t.begin(), t.end()); }  // of this answer, before now
+    void presence(double p) { sp_.presence = p; }
     void prose(bool is) { sp_.prose = is; }
     void temperature(double t) { sp_.temperature = t; }  // from the next token on, within a step too: guesses made before are checked by it
     Stats stats;
@@ -46,7 +50,7 @@ public:
     bool always = false;  // for tests: use every guess, however unlikely
 
 private:
-    std::vector<int> never_;
+    std::vector<int> never_; std::unordered_set<int> said_;
     static constexpr int kBins = 12, kEchoBins = 8, kMostEcho = kUndo - 1;
     // How often guesses of class b are right: what was seen, and `expected` with the weight of three guesses.
     double chance(int b, double expected) const { return (right_[b] + 3 * expected) / (seen_[b] + 3); }

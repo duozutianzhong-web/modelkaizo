@@ -1428,7 +1428,7 @@ Json ChatEngine::answer(Answer& a) {
     if (!st_->len()) begin_known(t, a.owner, rules);
 
     msgs.a.push_back(question);
-    Sampling sp; sp.temperature = std::clamp(opt.num("temperature", 1.0), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", 0.95), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", 20), 0.0, 1000.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
+    Sampling sp = recommended(m_.ws->dir, think); sp.temperature = std::clamp(opt.num("temperature", sp.temperature), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", sp.top_p), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", sp.top_k), 0.0, 1000.0); sp.presence = std::clamp(opt.num("presence_penalty", sp.presence), 0.0, 2.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
     if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = script_of_question(text) == Script::JAPANESE;
     for (size_t i = msgs.a.size(); sp.home != Script::NONE && i-- > 0 && i + 12 > msgs.a.size();) if (msgs.a[i].str("role") == "user") for (const char* before : {"", " "})  // words that the user writes
         for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
@@ -1551,7 +1551,7 @@ Json ChatEngine::answer(Answer& a) {
         std::vector<int> wrote;  // in the latest step
         std::vector<int> shown; std::vector<size_t> until; size_t good = 0;  // the tokens of the text, how long it was before each, and before it began to repeat itself
         const double cool = std::min(sp.temperature, kFromPages), usual = sources.a.empty() || (invents && !gathers(text)) ? sp.temperature : cool; Sampling now = sp; now.temperature = asking ? cool : usual; now.prose = story && !asking && !thinking;
-        Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false;
+        Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false; if (sp.presence > 0) dec.written(m_.tok.encode(said));
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
         // No call is written any more, and no end before a word was said.
         std::vector<int> calls_begin; if (no_more) { for (auto& x : fmt_.call("", number, "", "")) if (x.first && calls_begin.empty()) { ChatWriter w(m_.tok); w.add({x}); w.flush(); if (!w.tokens.empty() && m_.tok.is_mark(w.tokens[0])) calls_begin = {w.tokens[0]}; } auto l = calls_begin; l.insert(l.end(), stops_.begin(), stops_.end()); dec.never(std::move(l)); }
@@ -1569,7 +1569,7 @@ Json ChatEngine::answer(Answer& a) {
             if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown)) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
             if (no_more && said.size() > said_at) dec.never(calls_begin);
-            dec.prose(story && !asking && !thinking); dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
+            dec.prose(story && !asking && !thinking); dec.presence(asking ? 0 : sp.presence); dec.temperature(asking ? cool : telling ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
             thoughts += thinking; if (thinking && !asking && !opt.find("max_thoughts") && circle.push(k)) round_and_round = true;
             if (asking || !reader.within() || !u8.whole()) return true;
             if (enough() && some(thinking)) { cut = k; return false; }  // this token has not been run: from here the reply can go on

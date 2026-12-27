@@ -63,6 +63,7 @@ struct State {
     virtual bool sound() const { return true; }                  // internal consistency, for tests
 };
 
+bool better(const std::pair<float, int>& a, const std::pair<float, int>& b);  // the higher logit, of two alike the lower number
 struct Guess { std::vector<std::pair<float, int>> top; double p = 0; };  // likeliest tokens with their logits, best first; p: probability of the best
 struct Timing { double draft = 0, attn = 0, index = 0, linear = 0, moe = 0, mix = 0, ple = 0, head = 0, embed = 0, load = 0, io_wait = 0; };
 
