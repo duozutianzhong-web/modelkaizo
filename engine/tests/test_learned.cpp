@@ -40,7 +40,7 @@ int main() {
     check(stands_there("身長: １７０cm", "身長は170cm。") && !stands_there("身長: 17cm", "身長は170cm。") && !stands_there("航海士の父を持つ剣豪", "水城レンは航海士見習い"), "what stands there");
     check(stands_there("六太: 弟(四男)", "兄弟→禰豆子(長女)・茂(三男)、六太(四男)") && !stands_there("花子: 妹(三女)", "兄弟→禰豆子(長女)・花子(次女)・茂(三男)"), "each word by itself");
 
-    const fs::path d = fs::temp_directory_path() / ("learned-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); fs::create_directories(d / "v"); fs::create_directories(d / "home"); { std::ofstream(d / "v" / "水城レン.md") << "私のメモ\n"; }
+    const fs::path d = fs::temp_directory_path() / ("learned-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); fs::create_directories(d / "v"); fs::create_directories(d / "home"); { std::ofstream(d / "v" / fs_path("水城レン.md")) << "私のメモ\n"; }
     { Secret key; for (int i = 0; i < 32; i++) key.b[i] = uint8_t(i + 3); Notes n(utf8(d / "home"), key); n.choose(utf8(d / "v"), "AI"); Vault_edit v(n, utf8(d / "home"), key);
       Subject x = s; x.work = "星屑の帆"; const fs::path at = d / "v" / "AI" / fs_path("星屑の帆");
       const Json one_ = keep_learned({{x, p[0].pages}, {h, p[1].pages}}, n, v, "2026-12-27", "c"); const std::string ren = all_of(at / fs_path("水城レン.md")), haruka = all_of(at / fs_path("桐島ハルカ.md")), work = all_of(at / fs_path("星屑の帆.md"));
