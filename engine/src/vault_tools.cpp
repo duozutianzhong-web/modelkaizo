@@ -1,4 +1,5 @@
 #include "vault_tools.h"
+#include "request.h"
 #include "vault_pages.h"
 
 #include <algorithm>
@@ -38,7 +39,7 @@ std::pair<size_t, size_t> alike(const std::string& a, const std::string& b) {
     while (e && (within(a, a.size() - e) || within(b, b.size() - e))) e--;
     return {p, e};
 }
-std::string address(const std::string& path) {
+std::string shown_at(const std::string& path) {
     std::string r = "obsidian://open?path="; for (const unsigned char c : path) { if (std::isalnum(c) ? c < 128 : c && std::strchr("-_.~", c)) { r += char(c); continue; } char b[4]; std::snprintf(b, sizeof b, "%%%02X", c); r += b; }
     return r;
 }
@@ -164,7 +165,7 @@ void VaultTools::shorten(std::string& a, std::string& b) {
 Json VaultTools::card(const Change& c, const std::string& action) const {
     std::string a = c.before, b = c.after; shorten(a, b); const std::string root = notes_.settings().str("path") + "/", at = c.applied && !c.to.empty() ? c.to : c.file;
     Json j = Json::object({{"id", c.id}, {"action", action}, {"what", c.what}, {"file", c.file}, {"to", c.to}, {"before", a}, {"after", b}, {"asked", c.asked}, {"time", c.time}, {"state", c.applied ? "made" : "undone"}});
-    if (c.applied ? action != "delete" : action != "create") j.set("url", address(root + at));  // it is there
+    if (c.applied ? action != "delete" : action != "create") j.set("url", shown_at(root + at));  // it is there
     return j;
 }
 
@@ -297,7 +298,10 @@ std::string VaultTools::begin(const std::string& chat, const std::string& words,
     for (Json& m : before.a) if (Json* l = const_cast<Json*>(m.find("changes"))) for (Json& c : l->a) { if (now(c)) news += "\nThe user has undone your change (" + c.str("action") + ") of the note " + c.str("file") + "."; earlier_.a.push_back(c); }
     if (!before.a.empty()) if (const Json* l = before.a.back().find("changes")) for (const Json& c : l->a) if (state(c) == "refused") offered_.a.push_back(c);
     for (Json& c : changes_.a) now(c);
-    return news;
+    // What was written down of a story before it was to be written anew: the new version takes its place.
+    rejected_.clear(); std::vector<std::string> said, wrote; const auto anew = [&](const std::string& q) { if (story_talk(said, q).anew) rejected_ = wrote; said.push_back(q); };
+    for (const Json& m : before.a) { if (m.str("role") == "user") anew(m.str("text")); if (const Json* x = m.find("changes")) for (const Json& c : x->a) if (state(c) == "made" && (c.str("action") == "create" || c.str("action") == "append")) wrote.push_back(c.str("id")); }
+    anew(words); return news;
 }
 std::string VaultTools::place(const std::string& note) { std::lock_guard<std::mutex> l(m_); return note == "open" ? edit_.open_now() : edit_.daily(Notes::today()); }
 
@@ -332,7 +336,7 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
 }
 
 VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::string& given, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l) {
-    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; const std::string action = lower(bare(arg("action"), " \t\r\n\"'")); std::string note = given, place = arg("place"), text = arg("text");
+    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; std::string action = lower(bare(arg("action"), " \t\r\n\"'")), note = given, place = arg("place"), text = arg("text");
     if (std::find(std::begin(kActions), std::end(kActions), action) == std::end(kActions)) return {"Error: there is no action \"" + cut(action, 40) + "\". The actions are create, append, replace, task, property, move, delete, undo, map and link."};
     Copies::Copy copy; if ((action == "create" || action == "append") && !of_page(note)) copy = copies_.of(text); const bool exact = !copy.name.empty(); if (exact) text = copy.text; if (!copy.his || !exact) text = plain(text, words_);
     if (exact && copy.whole && copies_.wish() != Copies::WHOLE && !std::exchange(all_of_it_, true)) { const std::string h = copies_.named(copy.text); return {"Nothing was changed: this would be the whole text as it stands, and the user seems to want a part of it, or something else in it. For a part call change_note again with <<" + copy.name + ": " + (h.empty() ? "its heading" : h) + ">>, for several parts with the first and the last heading and .. between them, for a changed text write it out, and if all of it is meant, call it again as before. Its headings: " + Copies::headings(copy.text)}; }
@@ -390,6 +394,15 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     for (const Json& x : changes_.a) if (state(x) == "made" && x.str("call") == same) return {"Done already: this change was made before, in this answer. Do not make it again."};
     const auto planned = [&](const std::string& text) { return action == "create" ? edit_.create(note, text) : action == "append" ? edit_.append(note, place, text) : action == "replace" ? edit_.replace(note, place, text) : action == "property" ? edit_.property(note, bare(place, " :"), text)
         : action == "move" ? edit_.move(note, text) : action == "delete" ? edit_.trash(note) : action == "map" ? plan_map(notes_, edit_, note) : edit_.task(note, place, !has(lower(text), {"open", "undone", "not done", "todo", "未完", "外", "false"})); };
+    struct Back { std::function<void()> f; ~Back() { if (f) try { f(); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } } } back;  // if nothing comes in its place it stands there again
+    if (action == "append" || action == "create") {  // the version of the story that was rejected goes, the last one first
+        std::string file, was; try { file = action == "append" ? planned(text).file : edit_.create(note, text).file; } catch (const std::exception&) {}
+        const std::string asked_for = note.ends_with(".md") ? note : note + ".md"; bool gone = false; for (size_t i = earlier_.a.size(); i-- > 0;) if (Json& c = earlier_.a[i]; state(c) == "made" && std::find(rejected_.begin(), rejected_.end(), c.str("id")) != rejected_.end() && (c.str("file") == file || c.str("file") == asked_for || c.str("file").ends_with("/" + asked_for))) {
+            note = c.str("file"); try { if (was.empty()) was = edit_.text(note).second; edit_.undo(c.str("id")); c.set("state", "undone"); gone = gone || c.str("action") == "create"; } catch (const std::exception&) { break; }  // the person has written in it since: then it stays
+        }
+        if (gone) action = "create", place.clear();
+        if (!was.empty()) back.f = [this, note, was, gone] { const std::string now = gone ? "" : edit_.text(note).second; if (was.size() > now.size() && was.starts_with(now)) edit_.apply((gone ? edit_.create(note, was) : edit_.append(note, "", was.substr(now.size()))).id, true, chat_); };
+    }
     Change p; try { p = planned(text); } catch (const std::exception&) { const std::string m = exact ? mended(text, "") : ""; const size_t a = m.find_first_of("`~", m.rfind('\n') + 1); if (a == m.npos || m.size() <= text.size()) throw; p = planned(text + "\n" + m.substr(a)); }  // it ends in a block of code
     if (!exact && (action == "create" || action == "append") && !of_page(p.file)) {  // as Obsidian shows it
         std::string there; if (action == "append") { std::ifstream f(fs_path(notes_.settings().str("path") + "/" + p.file), std::ios::binary); std::ostringstream s; s << f.rdbuf(); there = s.str(); } if (const std::string m = mended(text, there); m != text) p = planned(m);
@@ -408,7 +421,7 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     }
     if (!his) his = !(action == "replace" && note != "open" && note != "today" && words_.find(title(p.file)) == words_.npos && elsewhere(words_, title(p.file) + "\n" + edit_.text(p.file).second + "\n" + p.after)) && wanted(p.file);
     try { edit_.apply(p.id, his, chat_); } catch (const std::exception& e) { if (std::string(e.what()).starts_with("The user did not ask")) return refused(p.file); throw; }
-    p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); if (exact) j.set("copied", copy.name); changes_.a.push_back(j);
+    back.f = nullptr; p.asked = his; p.applied = true; Json j = card(p, action); j.set("call", same); if (exact) j.set("copied", copy.name); changes_.a.push_back(j);
     tell(Json::object({{"type", "change"}, {"change", j}})); if (action != "map") keep_maps(notes_, edit_, chat_);
     return {"Done: " + (action == "create" ? "the new note " + p.file + " was made" : action == "map" ? "the overview " + p.file + " has links to all notes of " + note + " now and is kept up to date" : action == "move" ? "the note " + p.file + " is now " + p.to : action == "delete" ? "the note " + p.file + " is in the trash" : "the note " + p.file + " was changed (" + action + "): " + (action == "task" ? "the line is still there and reads now " + cut(p.after, 200) : action == "replace" && text.empty() ? "the words were taken out" : "as asked")) +
         (exact ? ". The text was copied word for word, " + std::to_string(std::count_if(text.begin(), text.end(), [](unsigned char c) { return (c & 0xC0) != 0x80; })) + " characters, all of it" + (copy.left.empty() ? "" : "; not copied, as it is said to you or by you: " + cut(copy.left, 200)) : "") + ". The user sees the change below the answer and can undo it there. Unless more was asked for, your whole answer is one short sentence that says what was done, without the text itself. It ends there."};
