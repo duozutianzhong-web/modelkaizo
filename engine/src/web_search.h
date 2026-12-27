@@ -26,7 +26,8 @@ public:
     static constexpr double kPatience = 65;
     // Best results first. Both throw with a message for the user.
     std::vector<WebSource> search(const std::string& goal, const std::vector<std::string>& queries, const Cancel& cancel, const Wait& wait = {}) const;
-    std::vector<WebSource> open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait = {}) const;
+    // whole: all of the page, not the parts that the service finds fitting, between which names are lost. A page that is too long comes in parts.
+    std::vector<WebSource> open(const std::string& url, const std::string& goal, const Cancel& cancel, const Wait& wait = {}, bool whole = false) const;
 
     // Turns the service's answer into results; for tests.
     static std::vector<WebSource> parse(const std::string& answer);
@@ -34,7 +35,8 @@ public:
     static double retry_after(const std::string& header, int64_t now);
 
 private:
-    std::vector<WebSource> call(const std::string& body, const Cancel& cancel, const Wait& wait) const;
+    std::vector<WebSource> call(const std::string& body, const Cancel& cancel, const Wait& wait, size_t most = 8000000) const;
+    struct TooLong : std::runtime_error { using std::runtime_error::runtime_error; };
     std::string url_, key_;
     std::shared_ptr<std::atomic<double>> closed_ = std::make_shared<std::atomic<double>>(0);  // the service has asked not to be asked before then
 };

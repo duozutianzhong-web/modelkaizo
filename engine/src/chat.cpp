@@ -961,7 +961,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
             }
             return false;
         };
-        got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait);
+        got[i].found = pages[i].empty() ? web_.search(c[i].goal, c[i].queries, gone, wait) : web_.open(pages[i], c[i].goal, gone, wait, wants_all(question + "\n" + c[i].goal));
     } catch (const std::exception& e) { if (!stop_) got[i].error = for_guests(e); } } };
     doing_.now(Activity::SEARCHING); { std::vector<std::jthread> threads; for (size_t k = 0; k < std::min<size_t>(todo.size(), 2); k++) threads.emplace_back(work); }
     // As much as is read in about twelve seconds, and in about ten for each of several persons or things.
