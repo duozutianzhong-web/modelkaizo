@@ -130,7 +130,7 @@ std::string canvas_with(const std::string& was, const std::string& given, const 
         if (s[0] == '#' && s.find_first_not_of('#') != s.npos && s[s.find_first_not_of('#')] == ' ') { const std::string label = trimmed(s, "# "); parts.push_back({label, "", {}}); open = false; continue; }
         if (s == "#") { parts.push_back({}); open = false; continue; }
         if (deep && open && !raw.empty()) { raw.back() += "\n" + s; continue; }
-        if (std::vector<Arrow> a; arrows_of(mark ? s.substr(2) : s, a) && (!mark || s.find("[[") != s.npos || a.size() > 1 || std::any_of(raw.begin(), raw.end(), [&](auto& r) { return as_one(first_line(r)) == as_one(a[0].from); }))) { arrows.insert(arrows.end(), a.begin(), a.end()); open = false; continue; }
+        if (std::vector<Arrow> a; arrows_of(mark ? s.substr(2) : s, a) && (!mark || (a[0].from.size() <= 90 && a[0].to.size() <= 90 && s.find(" -> ") != s.npos) || s.find("[[") != s.npos || a.size() > 1 || std::any_of(raw.begin(), raw.end(), [&](auto& r) { return as_one(first_line(r)) == as_one(a[0].from); }))) { arrows.insert(arrows.end(), a.begin(), a.end()); open = false; continue; }
         raw.push_back(mark ? trimmed(s.substr(2)) : s); in.push_back(parts.size() - 1); open = true;
     }
     std::vector<Json> fresh; std::set<std::string> grown; std::map<std::string, std::string> by;  // names of all cards, the first one of a name
@@ -211,7 +211,9 @@ bool in_name(unsigned char c) { return std::isalnum(c) || c == '_' || c >= 128; 
 std::string joined_quotes(std::string s) { for (const char* x : {"“", "”", "「", "」"}) for (size_t p; (p = s.find(x)) != s.npos;) s.replace(p, std::strlen(x), "\""); return s; }
 // An expression as Obsidian reads it: names with other letters than English ones in note["..."], days in date("..."), = and "and" as signs.
 std::string expression(const std::string& typed) {
-    const std::string s = joined_quotes(trimmed(typed)); std::string r; int deep = 0;
+    static const std::regex outside(R"(\b(contains|containsAny|containsAll|startsWith|endsWith)\(\s*([A-Za-z_\x80-\xFF][\w.\x80-\xFF]*)\s*,\s*)"), empty(R"(\bisEmpty\(\s*([A-Za-z_\x80-\xFF][\w.\x80-\xFF]*)\s*\))"), tagged(R"(\bfile\.tags\.contains(Any)?\()"), tag(R"re((hasTag|contains|containsAny)\(\s*["']?#([\w/\x80-\xFF-]+)["']?)re");
+    std::string s = std::regex_replace(std::regex_replace(joined_quotes(trimmed(typed)), outside, "$2.$1("), empty, "$1.isEmpty()"); s = std::regex_replace(std::regex_replace(s, tag, "$1(\"$2\""), tagged, "file.hasTag("); std::string r; int deep = 0;
+    if (s.find('#') < s.find('"')) say("In \"" + cut(typed, 120) + "\" write a tag as file.hasTag(\"name\").");
     for (size_t i = 0; i < s.size();) {
         const char c = s[i];
         if (c == '"' || c == '\'') { const size_t e = s.find(c, i + 1); if (e == s.npos) say("In \"" + cut(typed, 120) + "\" a quotation mark is not closed."); r += quoted(s.substr(i + 1, e - i - 1)); i = e + 1; continue; }
@@ -244,6 +246,18 @@ std::string written(const std::vector<View>& views) {
     }
     return r;
 }
+// YAML of the model: its conditions and directions as Obsidian reads them.
+std::string with_right_words(const std::string& yaml) {
+    std::string r; size_t in = std::string::npos; for (const std::string& l : lines(yaml)) {
+        const size_t at = std::min(l.find_first_not_of(" -"), l.size()), first = std::min(l.find_first_not_of(' '), l.size()); std::string s = trimmed(l.substr(at)), out = l; if (s.empty()) { r += l + "\n"; continue; }
+        if (in != std::string::npos && first <= in && !(first == in && l[first] == '-')) in = std::string::npos; const bool begins = s.starts_with("filters:"); if (begins) in = first;
+        if (in != std::string::npos) {
+            std::string v = begins ? trimmed(s.substr(8)) : s; if (!v.empty() && v != "and:" && v != "or:" && v != "not:" && (begins || l.find("- ") < at)) { std::string x = v; if (x.size() > 1 && (x[0] == '"' || x[0] == '\'') && x.back() == x[0]) { const char q = x[0]; std::string y; for (size_t i = 1; i + 1 < x.size(); i++) { if ((q == '"' && x[i] == '\\') || (q == '\'' && x[i] == q)) i++; y += x[i]; } x = y; } if (const std::string e = expression(x); e != x) out = l.substr(0, at) + (begins ? "filters: " : "") + scalar(e); }
+        } else if (s.starts_with("direction:")) out = l.substr(0, at) + "direction: " + (lower(s).find("desc") != s.npos ? "DESC" : "ASC");
+        r += out + "\n";
+    }
+    r.pop_back(); return r;
+}
 const std::set<std::string> kTop{"filters", "formulas", "properties", "summaries", "views"};
 const char* const kBaseHelp = "Write lines like: folder: Work / tag: project / where: status != \"done\" / columns: file.name, status, due / sort: due desc / view: table";
 }  // namespace
@@ -264,7 +278,7 @@ void check_base(const std::string& yaml) {
 
 std::string base_with(const std::string& was, const std::string& given) {
     std::string text = trimmed(given, "\r\n"); std::erase(text, '\r'); if (trimmed(text).starts_with("```")) { text = trimmed(text); text = text.find('\n') == text.npos ? "" : text.substr(text.find('\n') + 1); text = trimmed(text.substr(0, text.rfind("```")), "\r\n"); } if (trimmed(text).empty()) say(std::string("Say what the base is to show. ") + kBaseHelp + ".");
-    if (std::regex_search("\n" + text, std::regex(R"(\n(views|filters|formulas|properties):[ ]*(\n|$))"))) { if (!trimmed(was).empty()) say(std::string("Give only the lines of the new view. ") + kBaseHelp + "."); check_base(text); return text + "\n"; }
+    if (std::regex_search("\n" + text, std::regex(R"(\n(views|filters|formulas|properties):[ ]*(\n|$))"))) { if (!trimmed(was).empty()) say(std::string("Give only the lines of the new view. ") + kBaseHelp + "."); text = with_right_words(text); check_base(text); return text + "\n"; }
     Strings global, formulas; std::vector<View> views{{}}; bool begun = false; const bool add = !trimmed(was).empty();
     for (const std::string& l : lines(text)) {
         std::string s = trimmed(l); if (s.starts_with("- ")) s = trimmed(s.substr(2)); if (s.empty()) continue; size_t p = s.find(':'), wide = s.find("："); size_t skip = 1; if (wide != s.npos && (p == s.npos || wide < p)) { p = wide; skip = 3; } if (p == s.npos) say("\"" + cut(s, 60) + "\" is no line of a base. " + kBaseHelp + ".");
@@ -293,6 +307,10 @@ std::string base_with(const std::string& was, const std::string& given) {
 }
 
 // --- What would be loaded from the web
+bool is_canvas(const std::string& text) {
+    if (trimmed(text).starts_with("{")) return text.find("\"nodes\"") != text.npos; bool any = false; for (auto& l : lines(text)) { const std::string s = trimmed(l); std::vector<Arrow> a; if (s.empty()) continue; any = true; if (!s.starts_with("- ") && !s.starts_with("# ") && !arrows_of(s, a)) return false; } return any;
+}
+bool is_base(const std::string& text) { try { base_with("", text); return true; } catch (const std::exception&) { return false; } }
 std::string page_without_web(const std::string& path, const std::string& text, const std::string& words) {
     if (of_base(path)) { if (std::regex_search(text, std::regex(R"((image|html)\s*\(\s*["'][^"']*//)", std::regex::icase))) say("A base must not load a picture from the web."); return text; }
     const auto named = [&](const std::string& u) { return words.find(u) != words.npos; };
@@ -335,13 +353,15 @@ std::string mended(const std::string& text, const std::string& there) {
     }
     flush(); if (!fence.empty()) r += (r.ends_with("\n") ? "" : "\n") + fence;
     // Callouts and footnotes, line by line and not in code.
-    static const std::regex head(R"(^\s{0,3}(>\s*)?\[!\s*([A-Za-z][\w-]*)\s*\]([+-]?)(.*)$)"), mark(R"(\[\^([^\]\s]+)\])"), note(R"(^\s{0,3}\[\^([^\]\s]+)\]:)"); std::set<std::string> said, taken; bool code = false; const Strings now = lines(r);
+    static const std::regex head(R"(^\s{0,3}(>\s*)?\[!\s*([A-Za-z\x80-\xFF][\w\x80-\xFF-]*)\s*\]([+-]?)(.*)$)"), mark(R"(\[\^([^\]\s]+)\])"), note(R"(^\s{0,3}\[\^([^\]\s]+)\]:)"); std::set<std::string> said, taken; bool code = false; const Strings now = lines(r);
     const auto look = [&](const Strings& l, std::set<std::string>& to) { bool c = false; std::smatch m; for (auto& x : l) { if (trimmed(x, " \t>").starts_with("```")) c = !c; if (!c && std::regex_search(x, m, note)) to.insert(m[1]); } }; look(now, said); look(lines(there), taken);
     std::map<std::string, std::string> name; { int next = 1; for (auto& x : said) if (taken.count(x)) { std::string y; do y = std::to_string(next++); while (taken.count(y) || said.count(y)); name[x] = y; said.count(y); taken.insert(y); } }
     std::string out; bool callout = false; for (size_t i = 0; i < now.size(); i++) {
         std::string l = now[i]; std::smatch m; const std::string s = trimmed(l); if (trimmed(l, " \t>").starts_with("```")) { if (callout && !s.starts_with(">")) l = "> " + l; code = !code; }
         else if (!code) {
-            if (std::regex_match(l, m, head) && (m[1].matched || !callout)) { l = "> [!" + m[2].str() + "]" + m[3].str() + (trimmed(m[4]).empty() ? "" : " " + trimmed(m[4])); callout = true; }
+            if (std::regex_match(l, m, head) && (m[1].matched || !callout)) { 
+                static const std::map<std::string, const char*> kinds{{"注意", "warning"}, {"警告", "warning"}, {"危険", "danger"}, {"ヒント", "tip"}, {"コツ", "tip"}, {"重要", "important"}, {"情報", "info"}, {"メモ", "note"}, {"ノート", "note"}, {"補足", "note"}, {"要約", "summary"}, {"まとめ", "summary"}, {"質問", "question"}, {"例", "example"}, {"引用", "quote"}, {"成功", "success"}, {"失敗", "failure"}, {"やること", "todo"}};
+                const auto k = kinds.find(m[2]); std::string title = trimmed(m[4]); if (k != kinds.end() && title.empty()) title = m[2]; l = "> [!" + (k == kinds.end() ? m[2].str() : k->second) + "]" + m[3].str() + (title.empty() ? "" : " " + title); callout = true; }
             else if (s.empty()) callout = false; else if (callout && !s.starts_with(">")) { if (s[0] == '#') callout = false; else l = "> " + l; }
             l = outside_ticks(l, [&](const std::string& x) { std::string y; size_t at = 0; for (std::sregex_iterator k(x.begin(), x.end(), mark), end; k != end; ++k) { y.append(x, at, size_t(k->position()) - at); at = size_t(k->position()) + k->str().size(); const std::string id = (*k)[1]; if (said.count(id)) y += "[^" + (name.count(id) ? name[id] : id) + "]"; else if (taken.count(id)) y += k->str(); } return y + x.substr(at); });
         } else if (callout && !s.starts_with(">")) l = "> " + l;

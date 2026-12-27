@@ -31,6 +31,9 @@ std::string base_with(const std::string& was, const std::string& text);
 void check_base(const std::string& yaml);
 
 // Addresses that Obsidian would load by itself, as soon as the page is shown. In `text` those that `words` does not name become plain text.
+// Whether a text can only be meant for one of them.
+bool is_canvas(const std::string& text);
+bool is_base(const std::string& text);
 std::string page_without_web(const std::string& path, const std::string& text, const std::string& words);
 size_t page_fetches(const std::string& path, const std::string& page);
 

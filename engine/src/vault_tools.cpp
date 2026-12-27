@@ -64,6 +64,7 @@ std::string plain(const std::string& text, const std::string& words) {
     }
     return s;
 }
+const std::pair<std::string, std::string> kNamed[] = {{"", "のノート"}, {"「", "」"}, {"[[", "]]"}};
 const char* const kNotAsked = "Refused, nothing was changed: the user has not asked for this. On your own you may only make new notes and add to old ones. If it would help, offer it in the answer.";
 }  // namespace
 
@@ -73,7 +74,7 @@ const std::vector<Function> VaultTools::kFunctions = {
         {"action", "create: a new note. append: add text. replace: put new words in place of old ones, or take a line out. task: tick a task that is done or open it again; the line stays. property: set a property. move: rename or move a note, all links follow. delete: into the trash. undo: take back the latest change of the note. overview: make or renew a note with links to all notes of a place"},
         {"note", "The number of the note, its path or its title; today: the daily note of today; open: the note that is open in Obsidian. For create the title of the new note, or its path with folders; with .canvas at its end a canvas, with .base a table of notes"},
         {"place", "replace: the old words exactly as they stand in the note. append: the heading to add under, or empty for the end. task: the words of the task. property: its name. overview: a folder, a #tag, or empty for all. Otherwise empty"},
-        {"text", "create and append: the text in Markdown. For .canvas lines like: # Group, - card, - [[note]], A -> B: words. For .base lines like: folder: x, tag: x, where: status != \"done\", columns: file.name, status, sort: status asc, view: table or cards. replace: the new words, or empty to take the old ones out. task: done or open. property: the value, or empty to take it out. move: the new title or path. Otherwise empty"}}}};
+        {"text", "create and append: the text in Markdown. For .canvas only such lines, places are found: \"- buy milk\" or \"- [[note]]\" is a card, \"buy milk -> cook\" an arrow (its label, if one is wanted, behind a colon), \"# Today\" begins a group. For .base lines like: folder: x, tag: x, where: status != \"done\", columns: file.name, status, sort: status asc, view: table or cards. replace: the new words, or empty to take the old ones out. task: done or open. property: the value, or empty to take it out. move: the new title or path. Otherwise empty"}}}};
 const char* const VaultTools::kUse = R"T(ノートの作成・追記・修正・チェック・改名・移動・削除・取り消しを頼まれたら、返事に書くだけにせず change_note を呼び出す。変更が複数あれば一つずつ続けて呼び出す。ノートの一覧、期間やタグで選ぶこと、終わっていないタスクには list_notes を使う。「このノート」「開いているノート」は note に open、「今日のノート」は today と書く。言葉を直す前に open_note でそのノートを読む。ノートや日記をまとめるときは、先に list_notes で探して open_note で一つずつ全部読み、そこに書いてあることだけを書く。
 Say that a note was changed only if the result of change_note begins with Done. Without being asked you may only make new notes and add to old ones.)T";
 bool VaultTools::mine(const std::string& f) { return f == "list_notes" || f == "change_note"; }
@@ -161,10 +162,18 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
     } catch (const std::exception& e) { return {std::string("Error, nothing was changed: ") + e.what(), true}; }  // it may name passages of the note
 }
 
-VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::string& note, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l) {
-    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; const std::string action = lower(bare(arg("action"), " \t\r\n\"'")), place = arg("place"); std::string text = plain(arg("text"), words_);
+VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::string& given, const Asked& asked, const Tell& tell, std::unique_lock<std::mutex>& l) {
+    auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; }; const std::string action = lower(bare(arg("action"), " \t\r\n\"'")); std::string note = given, place = arg("place"), text = plain(arg("text"), words_);
     if (std::find(std::begin(kActions), std::end(kActions), action) == std::end(kActions)) return {"Error: there is no action \"" + cut(action, 40) + "\". The actions are create, append, replace, task, property, move, delete, undo and overview."};
+    if (const std::string p = bare(place, " \t#"); action == "append" && (p.starts_with("[!") || p.starts_with(">"))) { text = (p[0] == '>' ? "" : "> ") + p + "\n" + text; place.clear(); }  // a callout is no heading
+    if (action == "create" && !of_page(note)) {  // the end of the name was forgotten
+        const std::string q = lower(words_), n = bare(note.ends_with(".md") ? note.substr(0, note.size() - 3) : note, " \t"); static const std::regex canvas("キャンバス(を|に|で|へ|」)|\\bcanvas\\b"), base("ベース(を|に|で|へ|「|」)|\\.base\\b|\\bbase\\b");
+        if (std::regex_search(q, canvas) && is_canvas(text)) note = n + ".canvas"; else if (std::regex_search(q, base) && is_base(text)) note = n + ".base";
+    }
     if (of_page(note)) text = page_without_web(note, text, words_);
+    if (note == "open" && !means_open(words_)) if (const Json l = edit_.list("", "", "", "", false, 5000); const Json* a = l.find("notes")) for (const Json& x : a->a) {  // it is not the one that is open which was named
+        const std::string t = x.str("title"); if (!t.empty() && x.str("file") != edit_.open_now() && std::any_of(std::begin(kNamed), std::end(kNamed), [&](auto& k) { return words_.find(k.first + t + k.second) != words_.npos; })) return {"Nothing was changed: the user does not speak of the note that is open, but of " + x.str("file") + ". Call change_note again with note: " + x.str("file")};
+    }
     if (note.empty() && action != "undo" && action != "overview") return {"Error: say which note is meant."};
     const auto wanted = [&](const std::string& file) {
         const bool offered = std::any_of(offered_.a.begin(), offered_.a.end(), [&](const Json& x) { return x.str("action") == action && x.str("file") == file; });
