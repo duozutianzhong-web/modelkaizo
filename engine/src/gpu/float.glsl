@@ -70,3 +70,6 @@ void put_part(uint to, uint nc, uint k, const float x[32]) {
     const float up = top > 0 ? divide(127.0, top) : 0; set(to + nc / 4 + k, divide(top, 127.0));
     for (int h = 0; h < 2; h++) { int sum = 0; for (int w = 0; w < 4; w++) { uint v = 0; for (int i = 0; i < 4; i++) { const int q = int(roundEven(product_of(x[h * 16 + w * 4 + i], up))); sum += q; v |= uint(q & 255) << (8 * i); } b[to + k * 8 + h * 4 + w] = v; } b[to + nc / 4 + nc / 32 + 2 * k + h] = uint(sum); }
 }
+
+// Word 0 of the working memory: not 0 once a program has found out that something is missing on the card. What comes after it then must not change anything.
+bool stopped() { return b[0] != 0; }
