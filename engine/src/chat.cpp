@@ -112,7 +112,7 @@ ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const st
     auto& t = m.tok; const auto& d = m.ws->dir;
     fmt_ = ChatFormat::of(d, t);
     fs::create_directories(fs_path(dir_)); claim_ = std::make_unique<Claim>(dir_); if (*claim_) clean(true);  // else another program is at work there
-    need_ = std::make_unique<SearchNeed>(m_, fmt_); own_ = std::make_unique<SearchNeed>(m_, fmt_, SearchNeed::OWN_LIFE); order_ = std::make_unique<SearchNeed>(m_, fmt_, SearchNeed::ORDER);
+    need_ = std::make_unique<SearchNeed>(m_, fmt_); own_ = std::make_unique<SearchNeed>(m_, fmt_, SearchNeed::OWN_LIFE); order_ = std::make_unique<SearchNeed>(m_, fmt_, SearchNeed::ORDER); matters_ = std::make_unique<SearchNeed>(m_, fmt_, SearchNeed::MATTERS);
     for (const char* k : {"eos_token_id", "eot_token_id"}) if (d.i(k, -1) >= 0) stops_.push_back((int)d.i(k));
     for (auto& n : fmt_.stops) if (const int i = t.special(n); i >= 0) stops_.push_back(i);
     if (!fmt_.heading.empty()) for (auto& s : {fmt_.thought_b, fmt_.reply_b}) std::erase(stops_, t.special(s));  // these end a part, not always the reply
@@ -732,6 +732,12 @@ void ChatEngine::begin_known(std::vector<int>& t, const Owner& who, const std::s
     }
 }
 struct Work { const std::string f; ~Work() { std::error_code ec; for (const char* x : {".kv", ".rec"}) fs::remove(fs_path(f + x), ec); } };
+// Only a note that has a rare word of the question is looked at, and only the model can tell whether it matters.
+bool ChatEngine::note_matters(const std::string& question) {
+    auto f = notes->hint(question); if (f.empty()) return false;
+    const std::string s = condense(m_.tok, f, question, 150, 1); if (s.empty()) return false; if (Work work{dir_ + "/.need"}; !matters_->known()) matters_->learn(work.f + "-matters.json", work.f);
+    return matters_->able() && matters_->alone(SearchNeed::passage(beginning_of(question, 600), s));
+}
 bool ChatEngine::asked_for(const std::string& wish) { if (Work work{dir_ + "/.need"}; !order_->known()) order_->learn(work.f + "-order.json", work.f); return order_->alone(wish); }
 void ChatEngine::learn_need(int may) {
     Work work{dir_ + "/.need"};
@@ -1272,6 +1278,7 @@ Json ChatEngine::answer(Answer& a) {
             }
             const bool orders = can && notes_first && tools && VaultTools::orders(text);  // then the model chooses the function
             needs_web = can && search && (page || wants_search(text) || (!orders && judge(*need_))); asked_notes = can && notes_first && !orders ? calls_for_notes(needs_web) : 0;
+            if (can && notes_first && !orders && !asked_notes && !page && note_matters(text)) asked_notes = 2;
             const bool need = needs_web || asked_notes || orders, named = orders || text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
             if (need) { for (auto& [mark, s] : asked_notes ? in_notes(number, asked_notes == 2) : page && !orders ? fmt_.call("open_page", number, "page", "") : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (!opened) x.add(fmt_.answer(think));
             x.flush(); if (!pending_.empty() || asked_notes == 2) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same

@@ -40,6 +40,7 @@ public:
     void refresh();                                        // looks for changed files, soon
     Found search(const std::string& question, const std::vector<std::string>& queries, const Cancel& cancel = {});  // waits a moment for changes to be read
     Found open(const std::string& note, const std::string& goal);  // its path in the vault or its title; nothing but what the index knows is ever opened
+    std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
     // 0 to 1: how much of what a question is about stands in one note. sure: in one that has two things of it, or one in its title, as single
     // words are in many notes. past: it names nothing but days that are over, and there are notes of them.
@@ -70,7 +71,7 @@ private:
     struct Scored { int note; double score, fit, sure = 0; };
     void work(); void update(); void load(); void drop(); void flush(); void tidy(); void write_table(); void pause(); void start();
     std::string part_file(uint32_t n) const { return dir_ + "/" + std::to_string(n); }
-    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr);  // m_ is held
+    std::vector<Scored> rank(const std::string& question, const std::vector<std::string>& queries, Fit* names = nullptr, double least = 0.2);  // m_ is held. least: of the question that has to stand in a note
     WebSource read(const Note& n, const std::string& about) const;
 
     std::string file_, dir_; Vault key_; std::function<bool()> busy_;

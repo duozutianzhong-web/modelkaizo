@@ -20,6 +20,7 @@ struct Text { const char *ask, *yes, *no; };
 const Text kProbes[] = {{"[検索が必要か: ", "はい", "いいえ"}, {"Does a correct answer need facts from the web? ", "Yes", "No"}, {"Web search needed: ", "yes", "no"}, {"検索の必要性: ", "必要", "不要"}, {"(検索: ", "要", "不要"}, {"[事実を間違えると困る質問か: ", "はい", "いいえ"}};
 const Text kOwn[] = {{"[自分のことか、世の中のことか: ", "自分", "世"}, {"Personal matter or general knowledge? ", "Personal", "General"}};
 const Text kOrder[] = {{"[ユーザーがこの操作を頼んだか: ", "はい", "いいえ"}, {"Did the user ask for this action? ", "Yes", "No"}};
+const Text kMatters[] = {{"[ノートが答えに関係するか: ", "はい", "いいえ"}, {"Should the answer take this note into account? ", "Yes", "No"}};
 struct Example { const char* text; bool need; };
 const Example kExamples[] = {
     {"日本の今の首相は誰？", true}, {"こんにちは", false}, {"明日の大阪の天気は？", true}, {"Pythonでフィボナッチ数列を書いて", false}, {"円ドルの為替レートは？", true}, {"三平方の定理を説明して", false},
@@ -42,10 +43,19 @@ const Example kOfOrders[] = {
     {"ユーザーの言葉: この調べた結果をノートに残しておいて\nアプリの操作: ノート「太陽光発電」を新しく作る", true}, {"ユーザーの言葉: 太陽光発電の仕組みは？\nアプリの操作: ノート「太陽光発電」を新しく作る", false},
     {"ユーザーの言葉: Set the status of the project note to done\nアプリの操作: ノート「Project」のプロパティを変える", true}, {"ユーザーの言葉: Is the project done?\nアプリの操作: ノート「Project」のプロパティを変える", false},
     {"ユーザーの言葉: 日記の「寒い」を「涼しい」に直しておいて\nアプリの操作: ノート「日記」の言葉を書き換える", true}, {"ユーザーの言葉: 日記には何を書いたっけ？\nアプリの操作: ノート「日記」を消す", false}};
+const Example kOfMatters[] = {
+    {"質問: 週末にジョギングを始めようと思う。どうかな？\nユーザーのノート: 右ひざを痛めている。走るのは医者に止められた。", true}, {"質問: ジョギングの語源は？\nユーザーのノート: 右ひざを痛めている。走るのは医者に止められた。", false},
+    {"質問: ゆりの花を部屋に飾りたい\nユーザーのノート: 猫のミケ。ゆりは猫に毒なので家に置かない。", true}, {"質問: ゆりの絵を描くこつは？\nユーザーのノート: 庭のゆりに水をやった。", false},
+    {"質問: 母の日に紅茶を贈るのはどう？\nユーザーのノート: 母は紅茶を飲まない。コーヒーが好き。", true}, {"質問: 紅茶とコーヒーのカフェインの量は？\nユーザーのノート: 紅茶を2缶買った。", false},
+    {"質問: 本棚を買おうか迷っている\nユーザーのノート: 部屋の寸法。本棚を置けるのは幅80cmまで。", true}, {"質問: 本棚という漢字の読み方は？\nユーザーのノート: 部屋の寸法。本棚を置けるのは幅80cmまで。", false},
+    {"質問: Should I book the early flight to Oslo?\nユーザーのノート: Oslo trip: the meeting starts at 15:00, budget 300 euros.", true}, {"質問: How high is the Oslo opera house?\nユーザーのノート: Oslo trip: the meeting starts at 15:00, budget 300 euros.", false},
+    {"質問: ギターの練習、今日は何をしようかな\nユーザーのノート: ギターの練習表。月曜は音階、火曜は和音。", true}, {"質問: ギターを発明したのは誰？\nユーザーのノート: ギターの練習表。月曜は音階、火曜は和音。", false},
+    {"質問: 自転車で通勤しようと思う\nユーザーのノート: 会社の決まり。自転車での通勤は届け出がいる。", true}, {"質問: 自転車の絵文字を教えて\nユーザーのノート: 会社の決まり。自転車での通勤は届け出がいる。", false},
+    {"質問: カーテンを洗濯機で洗っても大丈夫？\nユーザーのノート: カーテンは店に出す。家で洗うと縮むと言われた。", true}, {"質問: カーテンを英語で何と言う？\nユーザーのノート: カーテンは店に出す。家で洗うと縮むと言われた。", false}};
 }  // namespace
 
 SearchNeed::SearchNeed(Model& m, const ChatFormat& f, What what) : m_(m), f_(f), what_(what) {
-    for (const Text& t : what == ORDER ? std::span<const Text>(kOrder) : what == OWN_LIFE ? std::span<const Text>(kOwn) : std::span<const Text>(kProbes)) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
+    for (const Text& t : what == MATTERS ? std::span<const Text>(kMatters) : what == ORDER ? std::span<const Text>(kOrder) : what == OWN_LIFE ? std::span<const Text>(kOwn) : std::span<const Text>(kProbes)) { const auto yes = m.tok.encode(t.yes), no = m.tok.encode(t.no); if (!yes.empty() && !no.empty() && yes[0] != no[0]) probes_.push_back({m.tok.encode(t.ask), yes[0], no[0]}); }
 }
 
 std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
@@ -58,6 +68,7 @@ std::vector<float> SearchNeed::ask(State& s, const std::vector<int>& before) {
     if (std::getenv("MK_DEBUG_SEARCH")) { for (float x : r) std::fprintf(stderr, "%.2f ", x); std::fprintf(stderr, "-> %.2f\n", known_ ? score(r) : 0.0); }
     return r;
 }
+std::string SearchNeed::passage(const std::string& question, const std::string& text) { return "質問: " + question + "\nユーザーのノート: " + text; }
 bool SearchNeed::alone(const std::string& question) {
     auto st = m_.new_state(); st->met = true; ChatWriter w(m_.tok); w.add(f_.open(0)); w.add(f_.question(question, false, true)); w.add(f_.answer(false)); w.flush(); std::vector<float> lg(m_.vocab_out());
     for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)m_.opt.max_batch); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; }
@@ -87,10 +98,12 @@ bool SearchNeed::by_words(const std::string& question) {
 double SearchNeed::score(const std::vector<float>& a) const { double s = -limit_; for (size_t i = 0; i < a.size(); i++) s += weight_[i] * a[i]; return s; }
 
 void SearchNeed::learn(const std::string& file, const std::string& work) {
-    const bool own = what_ == OWN_LIFE, facts = what_ == FACTS; const auto examples = own ? std::span<const Example>(kOfOwn) : facts ? std::span<const Example>(kExamples) : std::span<const Example>(kOfOrders);
+    const bool own = what_ == OWN_LIFE, facts = what_ == FACTS; const auto examples = own ? std::span<const Example>(kOfOwn) : facts ? std::span<const Example>(kExamples) : what_ == MATTERS ? std::span<const Example>(kOfMatters) : std::span<const Example>(kOfOrders);
     // Found on 78 other questions: it is wrong about one of the 39 own ones and one of the rest. To send an own one is worse than not to search.
     // Of 53 about films, the weather and the like those of today look more like the own life than they are.
     if (own && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOwn)) { weight_ = {1, 1}; limit_ = -3.6; clear_ = 3.6; known_ = able_ = true; return; }
+    // What learn() found on the examples above; learning it takes this large model a minute, which would be spent on the first change of a note.
+    if (what_ == ORDER && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kOrder)) { weight_ = {2.8, 1.7}; limit_ = 8.7; known_ = able_ = true; return; }
     // Found on 62 questions for this model. Of 100 others it then searched for 49 of the 50 that need it, many about characters, works and
     // products, and for 3 of the rest; the first two alone found 33.
     if (facts && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 0, 0, 0, 1, 1}; limit_ = -2.5; known_ = able_ = true; return; }
