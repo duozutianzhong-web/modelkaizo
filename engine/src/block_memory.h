@@ -56,6 +56,7 @@ protected:
     virtual void place(float* /*key*/, int64_t /*block*/) const {}  // adapts an index key to the block's position
     uint64_t block_bytes(int layers) const;
     void init_blocks(BlockState& s, int layers, const std::string& kv_path, const Vault& v) const;
+    void copy_blocks(BlockState& s, BlockState& to) const;  // s: without fresh tokens; to: from new_state()
     void add_blocks(BlockState& s, int n);
     void accept_blocks(BlockState& s, int n);
     void open_blocks(BlockState& s, int al, int64_t P, int n, const int8_t** at, std::vector<int8_t*>& fresh);

@@ -42,6 +42,20 @@ void BlockState::reach(int n, bool over) {
     high = std::max(high, n); const size_t last = align_up(high, 16);  // keys lie in groups of 16
     for (auto& a : attn) { a.of_index.claim(a.index.p + last * key, over); a.of_scale.claim(a.scale.p + last * 32, over); }
 }
+void BlockModel::copy_blocks(BlockState& s, BlockState& to) const {
+    to.tokens = s.tokens; to.older_notes = s.older_notes; to.mem_len = s.mem_len; to.pictures = s.pictures; to.met = s.met; to.batch = s.batch;
+    to.slots = s.slots; to.pos = s.pos; to.origin = s.origin; to.use = s.use; to.free_slots = s.free_slots; to.evicted = s.evicted; to.reach(s.high);
+    const size_t used = align_up(s.high, 16); const int all = (int)s.slots.size(), whole = int(s.mem_len / 4), most = (int)std::clamp<size_t>(s.kv->ram_blocks() / 2, 1, 1024); std::vector<const int8_t*> at(s.pos.size());
+    for (int l = 0; l < (int)s.attn.size(); l++) {
+        auto &a = s.attn[l], &b = to.attn[l]; b.raw = a.raw; b.open_from = a.open_from;
+        std::memcpy(b.scale.p, a.scale.p, used * 32); std::memcpy(b.index.p, a.index.p, used * ix_.dim); std::memcpy(b.index_scale.p, a.index_scale.p, used * 4);
+        for (int i = 0, n; i < all; i += n) {
+            n = std::min(most, all - i); const int* v = &s.slots[i]; s.kv->pin(l, v, n, at.data());
+            for (int j = 0; j < n; j++) { std::memcpy(to.kv->create(l, v[j]), at[v[j]], KvStore::kBlock); if (i + j < whole) { BlockRecord r; s.kv->get_record(l, v[j], r); to.kv->put_records(l, v[j], &r, 1); } }
+            s.kv->unpin(l, v, n); to.kv->finish(l, v, std::clamp(whole - i, 0, n));
+        }
+    }
+}
 // Gives n new tokens their slots. May drop old blocks, so mem_len can shrink.
 void BlockModel::add_blocks(BlockState& s, int n) {
     make_room(s, int((s.mem_len + n + 3) / 4 - (int64_t)s.slots.size()));

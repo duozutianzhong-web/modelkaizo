@@ -83,6 +83,7 @@ inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
 // Zero-initialised, 2MB-aligned when large (huge pages requested where available).
 void* big_alloc(size_t n);
 void big_free(void* p, size_t n);
+void drop_pages(void* p, size_t n);  // of a big_alloc(): takes no RAM until it is written again; what it held is lost
 
 struct Buffer {
     uint8_t* p = nullptr;
