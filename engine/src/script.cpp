@@ -89,11 +89,13 @@ bool only_japanese(std::string_view text) {
     for (size_t i = 0; i < s.size(); i++) if ((unsigned char)s[i] >= 0xE0 && script_of(std::string_view(s).substr(i, 3)) == Script::JAPANESE) return true;
     return false;
 }
-// Chinese words of signs that Japanese has, too, but never as a word.
+// Chinese words of signs that Japanese has, too: what no Japanese word has in it.
 static bool chinese(std::string_view s) {
-    static const std::unordered_set<std::string_view> l = {"是", "看到", "的是", "就是", "但是", "而是", "可是", "只是", "也是", "都是", "不是", "可以", "没有", "知道", "不知道", "看着", "看看", "起来", "下来", "上来", "回来", "出去", "下去", "那里", "在那里",
-        "自己的", "因此", "因而", "如果", "如此", "其他的", "正在", "有些", "一些", "一起", "管道", "然后", "以及", "以后", "之后"};
-    return l.count(s) != 0;
+    for (size_t i = 0; i < s.size(); i += 3) if ((unsigned char)s[i] < 0xE4) return false;  // not only Chinese characters
+    const auto has = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* w) { return s.find(w) != s.npos; }); };
+    if (has({"是"})) return !has({"是非", "是正", "是認", "是々", "社是", "国是", "党是", "如是", "頑是"});
+    if (const size_t i = s.find("也"); i != s.npos && i + 3 < s.size()) return true;  // at the end it is one of a name
+    return has({"没有", "可以", "看到", "得到", "知道", "起来", "那里", "管道", "因此", "如果", "如此", "以及", "以后", "之后", "然后", "正在", "一些", "有些", "自己的", "其他的", "就会", "就要", "就能", "就在", "就可", "就不", "就有", "都不", "都在", "都能", "都要", "都有"});
 }
 void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& top, int k, Script home, std::vector<char>& out, bool latin, const std::unordered_set<int>& own, bool prose) {
     out.assign((size_t)std::max(k, 0), 0); if (home == Script::NONE) return;
@@ -102,7 +104,7 @@ void strangers(const Tokenizer& tok, const std::vector<std::pair<float, int>>& t
         const auto t = tok.bytes(top[i].second); of[i] = prose && chinese(t) ? Script::OTHER : script_of(t); const bool digit = std::any_of(t.begin(), t.end(), [](char c) { return c >= '0' && c <= '9'; });  // a number may want its unit
         sum[(int)(prose && of[i] == Script::NONE && !digit ? home : of[i])] += std::exp(double(top[i].first) - top[0].first);
     }
-    for (int i = 0; i < k; i++) out[i] = of[i] != home && of[i] != Script::NONE && (latin || of[i] != Script::LATIN) && sum[(int)of[i]] < kSure * sum[(int)home] && !own.count(top[i].second);
+    for (int i = 0; i < k; i++) out[i] = of[i] != home && of[i] != Script::NONE && (latin || of[i] != Script::LATIN) && sum[(int)of[i]] < (!prose ? kSure : of[i] == Script::LATIN ? kSureProse : kNeverProse) * sum[(int)home] && !own.count(top[i].second);
 }
 
 }  // namespace mk
