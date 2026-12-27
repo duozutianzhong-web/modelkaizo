@@ -229,7 +229,7 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     ::setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof on);
 #endif
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int others = guided ? 20 : 0; bool bound; while (!(bound = !::bind(l, (sockaddr*)&a, sizeof a)) && others-- > 0) a.sin_port = htons((uint16_t)++port);
+    int others = guided ? kPorts - 1 : 0; bool bound; while (!(bound = !::bind(l, (sockaddr*)&a, sizeof a)) && others-- > 0) a.sin_port = htons((uint16_t)++port);
     if (!bound || ::listen(l, 16)) { close_sock(l); throw std::runtime_error("port " + std::to_string(port) + " is in use; choose another with --port"); }
     const std::string address = "http://127.0.0.1:" + std::to_string(port); const auto url = [&] { return address + (door.own() ? "/#code=" + door.code(Door::Own) : ""); };  // each is good for one browser
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());

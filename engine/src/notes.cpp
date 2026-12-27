@@ -351,9 +351,12 @@ bool Notes::in_story(const std::vector<std::string>& asked, const std::string& t
     if (std::any_of(l.begin(), l.end(), [&](auto& s) { return told(s) && !his(s); })) return l.size() < 2 || !his(l.back()) || told(l.front());
     return !l.empty() && !his(l.back()) && std::any_of(asked.begin(), asked.end(), [&](auto& x) { const auto l = wishes_in(x); return std::any_of(l.begin(), l.end(), told); });
 }
+bool Notes::to_be_done(const std::string& text) {
+    static const std::regex to_do("(て|で|に)(くれ|もら|いただ|頂|ほし|欲し|おい)(?:(?!。)[^\n]){0,30}$|(に|を|は|変更|修正)(できる|できます|お願い)(?:(?!。)[^\n]){0,24}$"); return std::regex_search(text, to_do);
+}
 bool Notes::only_asks(const std::string& text) {
-    static const std::regex to_do("(て|で|に)(くれ|もら|いただ|頂|ほし|欲し|おい)(?:(?!。)[^\n]){0,30}$|(に|を|は|変更|修正)(できる|できます|お願い)(?:(?!。)[^\n]){0,24}$"), tell("(教え|見せ|聞かせ|読ん|読み上げ|説明し)(て|で)(?:(?!。)[^\n]){0,24}$"), ask("(\\?|？|だった|でした|かな|っけ)(。|！|!|\\s)*$|^\\s*(what|when|where|who|which|how|is|are|do|does|did)\\b", std::regex::icase);
-    return std::regex_search(text, tell) || (std::regex_search(text, ask) && !std::regex_search(text, to_do));
+    static const std::regex tell("(教え|見せ|聞かせ|読ん|読み上げ|説明し)(て|で)(?:(?!。)[^\n]){0,24}$"), ask("(\\?|？|だった|でした|かな|っけ)(。|！|!|\\s)*$|^\\s*(what|when|where|who|which|how|is|are|do|does|did)\\b", std::regex::icase);
+    return std::regex_search(text, tell) || (std::regex_search(text, ask) && !to_be_done(text));
 }
 bool Notes::leaves(const std::string& story, const std::string& text, bool after) {
     static const std::regex of_it("主人公|登場|人物|場面|結末|台詞|セリフ|文章|物語|小説|話の|題名|「|\"");

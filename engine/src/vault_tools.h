@@ -17,6 +17,7 @@ class VaultTools {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // use: how the model is told of them
     static bool mine(const std::string& function);
+    static bool only_reads(const std::string& question);  // it asks for something that is known, and no word of it is about writing: then nothing is written, whatever the model wants
     // What has to be said behind an answer that claims, or promises, what no function did in it. Only when that is sure: the wish orders something for the
     // notes, or to remember, to call at some hour or to book, nothing at all was changed in this answer, and it says so of itself. Else empty.
     static std::string correction(const std::string& wish, const std::string& answer, const Json& made, bool notes_on);

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <sstream>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
+#include "server.h"
 #include "update.h"
 
 namespace fs = std::filesystem;
@@ -138,7 +140,8 @@ std::string model_to_start(std::map<std::string, std::string>& options) {
     if (alone) places::take_over();
     auto o = places::settings(); options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
     if (!alone) {
-        for (int p = port; p < port + 5; p++) if (const std::string url = "http://127.0.0.1:" + std::to_string(p); chat_at(url).find("\"kernels\"") != std::string::npos) {
+        std::vector<std::future<std::string>> all; for (int p = port; p < port + kPorts; p++) all.push_back(std::async(std::launch::async, [p] { const std::string url = "http://127.0.0.1:" + std::to_string(p); return chat_at(url).find("\"kernels\"") != std::string::npos ? url : ""; }));  // at once, as one that does not answer takes 2 seconds
+        for (auto& x : all) if (const std::string url = x.get(); !url.empty()) {
             const auto link = [&] { return url + "/#code=" + Door::leave(Door::profile(), Door::Own); }; open_browser(link()); std::printf("もう動いています。ブラウザで開いてください(1時間以内に1回だけ使えます)\n  %s\n", link().c_str()); return "";
         }
         throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
