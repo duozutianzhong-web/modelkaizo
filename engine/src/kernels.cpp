@@ -15,7 +15,7 @@
 
 namespace mk {
 
-extern const Kernels kScalar, kExact;
+extern const Kernels kScalar, kExact, kLikeCard;
 #ifdef MK_X86
 extern const Kernels kAvx2, kAvxVnni, kAvx512;
 
@@ -65,6 +65,7 @@ CpuCrypto cpu_crypto() {
 }
 const Kernels* kernels_by_name(const char* n) {
     if (!std::strcmp(n, "exact")) return &kExact;
+    if (!std::strcmp(n, "card")) return &kLikeCard;
     for (auto* k : supported_kernels()) if (!std::strcmp(k->name, n)) return k;
     return nullptr;
 }

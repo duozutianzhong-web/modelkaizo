@@ -78,7 +78,7 @@ public:
 
     Sight encode(const uint8_t* rgb, int width, int height, uint8_t* work, const Watch& watch) override {
         const Size z = fit(width, height); std::vector<uint8_t> small; if (z.width != width || z.height != height) { small = scaled(rgb, width, height, z.width, z.height, pool_); rgb = small.data(); }
-        const int cols = z.width / patch_, rows = z.height / patch_, n = cols * rows, wide = even(n, 16), hw = even(head_, 16);
+        const int cols = z.width / patch_, rows = z.height / patch_, n = cols * rows;
         Buffer own; if (!work) { own.reset(lay(nullptr, n).bytes); work = own.p; } const Places at = lay(work, n);
         auto check = [&](double layers) { if (watch && watch(layers / layers_)) throw std::runtime_error("cancelled"); };
 
@@ -88,14 +88,14 @@ public:
         const int quarter = head_ / 4; std::vector<float> turn(size_t(std::max(cols, rows)) * quarter * 2);  // [place][cos, sin]
         for (int p = 0; p < std::max(cols, rows); p++) for (int i = 0; i < quarter; i++) { const double w = p * std::pow(10000.0, -double(i) / quarter); turn[(size_t(p) * 2) * quarter + i] = (float)std::cos(w); turn[(size_t(p) * 2 + 1) * quarter + i] = (float)std::sin(w); }
 
-        // By head: the queries, one row for each patch; keys and values as panels, the keys turned.
-        float *const q = at.q, *const k = at.k, *const v = at.v, *const o = at.o; const size_t per = size_t(kRows) * (wide + 4 * dim_ + ff_);
-        std::fill_n(k, size_t(heads_) * wide * head_, 0.0f); std::fill_n(v, size_t(heads_) * n * hw, 0.0f);  // what is too much in the last panels
+        // By head: the queries and keys, one row for each patch, and values, turned in blocks.
+        float *const q = at.q, *const k = at.k, *const v = at.v, *const o = at.o; const size_t per = scratch();
         auto rotate = [&](float* a, int t) {
             float* b = a + head_ / 2; const float *cy = &turn[size_t(py[t]) * 2 * quarter], *cx = &turn[size_t(px[t]) * 2 * quarter];
             for (int part = 0; part < 2; part++) { const float *c = part ? cx : cy, *s = c + quarter; for (int i = 0; i < quarter; i++) { const int j = part * quarter + i; const float r = a[j], m = b[j]; a[j] = r * c[i] - m * s[i]; b[j] = r * s[i] + m * c[i]; } }
         };
-        auto each = [&](int count, auto&& f) { std::atomic<int> next{0}; pool_.share([&](int th) { for (int a; (a = next.fetch_add(kRows, std::memory_order_relaxed)) < count;) f(a, std::min(kRows, count - a), at.scratch + per * th); }); };
+        const int step = std::clamp(n / (8 * pool_.size()) / 48 * 48, 48, kRows);  // fewer for many threads, so that all end together
+        auto each = [&](int count, auto&& f) { std::atomic<int> next{0}; pool_.share([&](int th) { for (int a; (a = next.fetch_add(step, std::memory_order_relaxed)) < count;) f(a, std::min(step, count - a), at.scratch + per * th); }); };
         const float scale = 1 / std::sqrt((float)head_); Layer L; auto coming = std::async(std::launch::async, [&] { fetch(0, at); });
         for (int l = 0; l < layers_; l++) {
             check(l); coming.get(); if (l + 1 < layers_) coming = std::async(std::launch::async, [&, l] { fetch(l + 1, at); }); prepare(l, at, L);
@@ -104,18 +104,15 @@ public:
                 product(L.qkv, s, m, f);
                 for (int t = 0; t < m; t++) for (int h = 0; h < heads_; h++) {
                     float *qt = f + size_t(t) * L.qkv.width + h * head_, *kt = qt + dim_, *vt = kt + dim_; const int to = a + t; rotate(qt, to); rotate(kt, to);
-                    for (int i = 0; i < head_; i++) q[(size_t(h) * n + to) * head_ + i] = qt[i] * scale;
-                    const int p = to / K.panel, w = std::min(K.panel, wide - p * K.panel); float* kp = &k[(size_t(h) * wide + size_t(p) * K.panel) * head_] + to % K.panel; for (int i = 0; i < head_; i++) kp[size_t(i) * w] = kt[i];
-                    for (int c = 0; c < head_; c += K.panel) { const int u = std::min(K.panel, hw - c); std::memcpy(&v[size_t(h) * n * hw + size_t(c) * n + size_t(to) * u], vt + c, std::min(u, head_ - c) * 4); }
+                    const size_t row = (size_t(h) * n + to) * head_; for (int i = 0; i < head_; i++) q[row + i] = qt[i] * scale;
+                    std::memcpy(k + row, kt, head_ * 4);
+                    const int block = to / kDeep * kDeep, w = std::min(kDeep, n - block); float* vp = v + (size_t(h) * n + block) * head_ + (to - block); for (int i = 0; i < head_; i++) vp[size_t(i) * w] = vt[i];
                 }
             });
             check(l + 0.3); const int parts = (n + kRows - 1) / kRows; std::atomic<int> next{0};
             pool_.share([&](int th) { for (int j; (j = next.fetch_add(1, std::memory_order_relaxed)) < parts * heads_;) {  // the threads share one head at a time
-                const int h = j / parts, a = j % parts * kRows, m = std::min(kRows, n - a); float *s = at.scratch + per * th, *f = s + size_t(kRows) * wide;
-                K.multiply(&q[(size_t(h) * n + a) * head_], head_, m, &k[size_t(h) * wide * head_], head_, wide, s, wide);
-                for (int t = 0; t < m; t++) { float* p = s + size_t(t) * wide; std::fill(p + n, p + wide, -1e30f); K.softmax(p, wide); }
-                K.multiply(s, wide, m, &v[size_t(h) * n * hw], n, hw, f, hw);
-                for (int t = 0; t < m; t++) std::memcpy(&o[size_t(a + t) * dim_ + h * head_], f + size_t(t) * hw, head_ * 4);
+                const int h = j / parts, a = j % parts * kRows; const size_t to = size_t(h) * n * head_;
+                K.attend(&q[to + size_t(a) * head_], std::min(kRows, n - a), k + to, v + to, n, head_, &o[size_t(a) * dim_ + h * head_], dim_, at.scratch + per * th);
             } });
             check(l + 0.7); each(n, [&](int a, int m, float* s) {
                 float *f = s + size_t(kRows) * dim_, *X = &x[size_t(a) * dim_]; product(L.join, &o[size_t(a) * dim_], m, s); for (size_t i = 0; i < size_t(m) * dim_; i++) X[i] += s[i];
@@ -135,7 +132,7 @@ public:
 
 private:
     static constexpr int kLeast = 8, kMost = 4096;  // vectors for one picture
-    static constexpr int kRows = 48;                // patches that one thread takes at a time
+    static constexpr int kRows = 144;               // patches that one thread takes at a time, at most
     static constexpr const char* kParts[] = {"attn_qkv", "attn_out", "ffn_up", "ffn_down"};
     struct Layer { std::vector<float> norm[4]; Matrix qkv, join, up, down; };
     // Where everything lies in the memory for n patches. The start, the layers and the end use the same place one after the other.
@@ -143,12 +140,13 @@ private:
         float *x, *start, *start_a, *start_b, *learned, *q, *k, *v, *o, *scratch, *part[4], *first, *second; uint8_t *start_raw, *raw[2][4], *last_raw;  // raw: as in the file, of a layer and of the next one
         uint64_t bytes;
     };
+    size_t scratch() const { return std::max(size_t(kRows) * (dim_ + std::max(3 * dim_, ff_)), (attend_needs(kRows, head_) + 15) / 16 * 16); }  // floats of one thread
     Places lay(uint8_t* p, int n) const {
         Places a; uint64_t at = 0, most = 0; auto take = [&](uint64_t bytes) { uint8_t* r = p ? p + at : nullptr; at += (bytes + 63) / 64 * 64; most = std::max(most, at); return r; }; auto floats = [&](uint64_t count) { return reinterpret_cast<float*>(take(count * 4)); };
         auto size = [&](const std::string& name) { return g_.get(name + ".weight").bytes(); }; auto matrix = [&](const std::string& name) { const GTensor& t = g_.get(name + ".weight"); return floats(t.ne[0] * even((int)t.rows(), 16)); };
-        const uint64_t wide = even(n, 16), cells = uint64_t(patch_) * patch_ * 3 * dim_; a.x = floats(uint64_t(n) * dim_); const uint64_t shared = at;
+        const uint64_t cells = uint64_t(patch_) * patch_ * 3 * dim_; a.x = floats(uint64_t(n) * dim_); const uint64_t shared = at;
         a.start = floats(cells); a.start_a = floats(cells); a.start_b = floats(cells); a.learned = floats(uint64_t(side_) * side_ * dim_); a.start_raw = take(std::max({size("v.patch_embd"), g_.get("v.patch_embd.weight.1").bytes(), size("v.position_embd")}));
-        at = shared; a.q = floats(uint64_t(n) * dim_); a.k = floats(wide * dim_); a.v = floats(uint64_t(n) * heads_ * even(head_, 16)); a.o = floats(uint64_t(n) * dim_); a.scratch = floats(uint64_t(kRows) * pool_.size() * (wide + 4 * dim_ + ff_));
+        at = shared; a.q = floats(uint64_t(n) * dim_); a.k = floats(uint64_t(n) * dim_); a.v = floats(uint64_t(n) * dim_); a.o = floats(uint64_t(n) * dim_); a.scratch = floats(scratch() * pool_.size());
         for (int i = 0; i < 4; i++) a.part[i] = matrix(std::string("v.blk.0.") + kParts[i]);
         for (int j = 0; j < 2; j++) for (int i = 0; i < 4; i++) { uint64_t b = 0; for (int l = j; l < layers_; l += 2) b = std::max<uint64_t>(b, size("v.blk." + std::to_string(l) + "." + kParts[i])); a.raw[j][i] = take(b); }
         at = shared; a.first = matrix("mm.0"); a.second = matrix("mm.2"); a.last_raw = take(std::max(size("mm.0"), size("mm.2"))); a.bytes = most; return a;

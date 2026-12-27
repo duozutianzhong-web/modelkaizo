@@ -112,4 +112,6 @@ extern const Kernels kScalar;
 const Kernels kScalar = {"scalar", 0, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter, expand_group};
 extern const Kernels kExact;
 const Kernels kExact = {"exact", 1, scalar::quantize, scalar::matmul_exact, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter, expand_group};
+extern const Kernels kLikeCard;  // the graphics card's twin, to check it
+const Kernels kLikeCard = {"card", 0, scalar::quantize, scalar::matmul, MK_FLOAT_KERNELS, scalar::index_scan, scalar::filter, expand_group, true};
 }  // namespace mk
