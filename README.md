@@ -290,8 +290,8 @@ engine/tests/all.sh build models sweep # buildに作り、この種類だけ(swe
 ## 新しい版を出す
 
 1. `web/changes.json`の先頭に、番号、日付、変わったことを書きます。使う人に分かる言葉で、1つを1行にします。`.github/workflows/release.yml`のversionの`default`も、その番号にします。
-2. GitHubの「Actions」→左の「release」→「Run workflow」を開き、番号を確かめて、緑の「Run workflow」を押します。
-3. 約30分で、すべての試験が緑になると、そのまま公開されます。赤で止まったら、公開されません。先に文章を確かめたいときは、publishの印を外して始めます。「Releases」に下書きができるので、鉛筆を押し、「Publish release」を押します。
+2. 「Actions」→左の「prepare」を、その番号で始めます。ビルドと、すべての試験をします。ここではまだ公開しません。
+3. 緑になったら、左の「release」→「Run workflow」を開き、番号を確かめて、緑の「Run workflow」を押します。準備した物が、約1分で公開されます。準備のない番号や、試験が赤の番号は公開されません。先に文章を確かめたいときは、publishの印を外して始めます。「Releases」に下書きができるので、鉛筆を押し、「Publish release」を押します。
 4. 使っている人の画面には、起動したときか1日以内にお知らせが出ます。
 
 公開した版のファイルは、後から入れ替えません。間違いがあれば、番号を上げて新しい版を出します。

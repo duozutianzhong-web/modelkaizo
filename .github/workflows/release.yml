@@ -1,90 +1,45 @@
-# Started by hand with a version such as 1.2.3: builds and tests the program and puts the archives into a draft release, with the changes from
-# web/changes.json as its text, after the archive for Windows has been opened there as a person does it. Then it publishes the draft, unless
-# that was switched off at the start: that makes the tag, and makes them the ones that start.bat and start.sh download, and that programs
-# which run already offer as an update. Hence no start by a tag: it would build everything again after that. Without a version it is a
-# rehearsal: the program knows no version, and the draft has the name try-NUMBER, which no program takes for a release, and stays a draft.
-# Remove it afterwards. Visitors do not see drafts. The version below is the next one to come out: change it together with web/changes.json.
+# Started by hand: publishes the version that prepare.yml has built and tested, in about a minute. That makes the tag, and makes its archives the
+# ones that start.bat and start.sh download, and that programs which run already offer as an update. Its text comes from web/changes.json.
+# The version below is the next one to come out: change it together with web/changes.json, and start prepare.yml with it before.
 name: release
 on:
   workflow_dispatch:
     inputs:
-      version: { description: 'such as 1.2.3; empty: rehearsal', default: '1.1.0' }
-      commit: { description: 'the commit to build; empty: the newest', default: '' }
-      publish: { description: 'publish it when all tests are green', type: boolean, default: true }
+      version: { description: 'such as 1.2.3', default: '1.1.0' }
+      publish: { description: 'publish it; without: only a draft', type: boolean, default: true }
 permissions:
-  contents: read
+  contents: write
+  actions: write
 env:
-  TAG: ${{ inputs.version && format('v{0}', inputs.version) || '' }}
-  COMMIT: ${{ inputs.commit || github.sha }}
+  TAG: v${{ inputs.version }}
+  REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
 jobs:
-  notes:  # first, so that a forgotten entry is told at once
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: '${{ inputs.commit }}' }
-      - run: python3 tools/release_notes.py "${TAG:-newest}" | tee notes.md
-        shell: bash
-      - uses: actions/upload-artifact@v4
-        with:
-          name: notes
-          path: notes.md
-  build:
-    needs: notes
-    uses: ./.github/workflows/build.yml
-    with: { version: '${{ inputs.version }}', commit: '${{ inputs.commit }}' }
-  try:  # its archive on Windows, as a person opens it: windows-try.yml without the update
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: '${{ inputs.commit }}' }
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: python -m pip install numpy gguf playwright==1.63
-      - uses: actions/download-artifact@v4
-        with:
-          name: archives
-          path: out
-      - run: engine/tests/start/defender.ps1 on
-      - run: python engine/tests/start/install.py out "${TAG#v}"
-        shell: bash
-        env: { PYTHONUTF8: 1 }
-      - run: engine/tests/start/defender.ps1 found
-  draft:
-    needs: [build, try]
+  publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: write
-      actions: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: archives
-          path: out
-      - uses: actions/download-artifact@v4
-        with:
-          name: notes
+      - name: what was prepared
+        run: |
+          gh api "repos/$REPO/actions/workflows/prepare.yml/runs?branch=$GITHUB_REF_NAME&status=success&event=workflow_dispatch&per_page=50" --jq ".workflow_runs[] | select(.display_title | startswith(\"prepare ${TAG#v} \")) | \"\(.id) \(.display_title | split(\" \")[2])\"" > ready
+          read -r run commit < ready || { echo "::error::Version ${TAG#v} is not prepared yet, or a test of it was red (prepare.yml)."; exit 1; }
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"; echo "run $run, commit $commit"
+          gh run download "$run" --repo "$REPO" --name archives --dir out; gh run download "$run" --repo "$REPO" --name notes
+          (cd out && sha256sum -c SHA256SUMS.txt)
       - name: the program knows its version  # one that does not never updates itself
-        run: tar -xzf out/modelkaizo-linux.tar.gz && modelkaizo/modelkaizo version && { [ -z "$TAG" ] || [ "v$(modelkaizo/modelkaizo version)" = "$TAG" ]; }
-      - name: the draft
+        run: tar -xzf out/modelkaizo-linux.tar.gz && [ "v$(modelkaizo/modelkaizo version)" = "$TAG" ]
+      - name: the draft  # one that an earlier start of this has left is replaced
         run: |
-          if [ "$TAG" ]; then set -- "$TAG" --target "$COMMIT" --title "modelkaizo ${TAG#v}"; else set -- "try-$GITHUB_RUN_ID" --target "$COMMIT" --title "rehearsal, not to be published"; fi
-          gh release create "$@" --repo "$GITHUB_REPOSITORY" --draft --notes-file notes.md out/*
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: the checksums that updates are checked with  # GitHub makes them
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"${TAG:-try-$GITHUB_RUN_ID}\") | .assets[] | select(.name | startswith(\"modelkaizo-\")) | (.digest | ltrimstr(\"sha256:\")) + \"  \" + .name" | tee sums
-          [ "$(wc -l < sums)" = 2 ] && cd out && sha256sum -c ../sums
-        env:
-          GH_TOKEN: ${{ github.token }}
+          drafts() { gh api "repos/$REPO/releases" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | $1"; }
+          for old in $(drafts .id); do gh api -X DELETE "repos/$REPO/releases/$old"; done
+          gh release create "$TAG" --repo "$REPO" --target "$COMMIT" --title "modelkaizo ${TAG#v}" --draft --notes-file notes.md out/*
+          for i in 1 2 3 4 5 6; do  # the checksums that updates are checked with: GitHub makes them
+            drafts '.assets[] | select(.name | startswith("modelkaizo-")) | (.digest // "" | ltrimstr("sha256:")) + "  " + .name' > sums
+            [ "$(grep -cE '^[0-9a-f]{64} ' sums)" = 2 ] && break; sleep 5
+          done
+          cat sums; [ "$(wc -l < sums)" = 2 ] && cd out && sha256sum -c ../sums
       - name: publish it, and see whether the version before it takes the update  # what this token publishes starts nothing by itself
-        if: inputs.version && inputs.publish
+        if: inputs.publish
         run: |
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          gh workflow run published.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
-        env:
-          GH_TOKEN: ${{ github.token }}
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+          gh workflow run published.yml --repo "$REPO" --ref "$GITHUB_REF_NAME"

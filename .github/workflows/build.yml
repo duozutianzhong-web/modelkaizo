@@ -129,7 +129,7 @@ jobs:
       - name: browser
         run: npm install --global playwright@1.63 && playwright install --with-deps --only-shell chromium
       - run: NODE_PATH=$(npm root -g) node engine/tests/page/check.js
-  archives:  # what release.yml publishes: unpack, double-click start.bat or start.sh
+  archives:  # what prepare.yml tries and release.yml publishes: unpack, double-click start.bat or start.sh
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
