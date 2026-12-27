@@ -109,7 +109,13 @@ void files(const fs::path& d) {
     { const HANDLE h = CreateFileW(p.at("n.md").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); c = v.append("n", "", "三"); const std::string e = fails([&] { p.make(c); }); check(e.empty(), "one that another program reads", e); CloseHandle(h); if (e.empty()) v.undo(c.id); }
     { const HANDLE h = CreateFileW(p.at("n.md").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); c = v.append("n", "", "三"); const std::string e = fails([&] { p.make(c); }); CloseHandle(h); check(has(e, "another program") && p.get("n.md") == "壱\n二\n" && p.clean(), "one that another program holds stays", e); }
 #else
-    std::signal(SIGXFSZ, SIG_IGN); rlimit old{}; getrlimit(RLIMIT_FSIZE, &old); rlimit small = old; small.rlim_cur = 3000; const std::string was = p.get("n.md"); c = v.append("n", "", std::string(5000, 'x')); setrlimit(RLIMIT_FSIZE, &small); const std::string e = fails([&] { p.make(c); }); setrlimit(RLIMIT_FSIZE, &old); check(!e.empty() && p.get("n.md") == was && p.clean(), "on a full disk all stays as it was", e);
+    // A temporary file that cannot be removed, as somebody holds it (here: a folder with something in it has taken its place), goes at the next start; so does what a stop in the middle of rewrite() has left
+    fs::path stuck; const std::string whole = p.get("n.md"); c = v.append("n", "", "四"); before_rename = [&] { for (auto& e : fs::directory_iterator(p.vault)) if (has(utf8(e.path().filename()), ".tmp")) stuck = e.path(); fs::remove(stuck); fs::create_directory(stuck); put(stuck / "x", "x"); };
+    const std::string held_ = fails([&] { p.make(c); }); before_rename = {}; const bool was_left = !p.clean(); if (!stuck.empty()) fs::remove(stuck / "x");
+    { const Change w = v.create("寝かせ", "a"); p.make(w); put(p.at("modelkaizo/.modelkaizo-" + w.id + ".tmp"), "halb"); put(p.at("modelkaizo/.modelkaizo-fremd.tmp"), "?"); }
+    p.v.reset(); p.v = std::make_unique<Vault_edit>(*p.notes, utf8(p.home), mine()); const bool stays = fs::exists(p.at("modelkaizo/.modelkaizo-fremd.tmp")); fs::remove(p.at("modelkaizo/.modelkaizo-fremd.tmp"));
+    check(!held_.empty() && was_left && stays && p.clean() && p.get("n.md") == whole && p.get("modelkaizo/寝かせ.md") == "a", "what could not be removed goes at the next start, and nothing else", held_);
+    { auto& v = *p.v; std::signal(SIGXFSZ, SIG_IGN); rlimit old{}; getrlimit(RLIMIT_FSIZE, &old); rlimit small = old; small.rlim_cur = 3000; const std::string was = p.get("n.md"); c = v.append("n", "", std::string(5000, 'x')); setrlimit(RLIMIT_FSIZE, &small); const std::string e = fails([&] { p.make(c); }); setrlimit(RLIMIT_FSIZE, &old); check(!e.empty() && p.get("n.md") == was && p.clean(), "on a full disk all stays as it was", e); }
 #endif
 }
 

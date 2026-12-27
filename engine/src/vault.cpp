@@ -598,7 +598,8 @@ bool moved(const fs::path& a, const fs::path& b) { std::error_code ec; return th
 bool is(const fs::path& p, bool wanted, const std::string& text, const std::string& seal = "") { if (!wanted) return !there(p); if (!plain_file(p)) return false; const std::string s = all_of(p); return seal.empty() ? s == text : hash_of(s) == seal; }
 Step back(const Step& s) { Step r = s; if (!s.to.empty()) std::swap(r.path, r.to); else { std::swap(r.was, r.now); std::swap(r.there, r.stays); r.bin = false; } return r; }
 
-struct Temporary { fs::path p; ~Temporary() { std::error_code ec; if (!p.empty()) fs::remove(p, ec); } };
+struct Temporary { fs::path p; ~Temporary() { try { remove_or_throw(p); } catch (const std::exception&) {} } };  // what somebody holds longer goes at the next start
+bool left(const fs::path& root, const std::vector<Step>& l, const std::string& id) { return std::any_of(l.begin(), l.end(), [&](const Step& s) { return there(in(root, temporary(s.path, id))); }); }
 void write_temporary(const fs::path& p, const std::string& text) { File f; f.create(utf8(p)); f.write_at(text.data(), text.size(), 0); f.sync(); }
 // Makes one step if the file is still as it was. Otherwise, and if anything goes wrong, all is as before.
 void go(const fs::path& root, const Step& s, const std::string& id, const std::string& bin) {
@@ -674,6 +675,10 @@ void Vault_edit::clear_up() {
         if (!all) continue;
         drop_folders(root, p->folders); settle(*p, true); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec);
     } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    // rewrite() and withdraw() write without a mark: what a stop has left of these lies beside the note
+    if (*claim_) for (auto& e : fs::directory_iterator(fs_path(dir_), ec)) if (const std::string id = utf8(e.path().filename()); is_change(id) && !there(fs_path(at(id) + ".begun"))) try {
+        const auto p = read_record(id, false); std::error_code e2; const fs::path root = fs::canonical(long_path(p->vault), e2); if (!e2 && !p->c.file.empty()) fs::remove(in(root, temporary(p->c.file, id)), e2);
+    } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); }
     tidy(0);
 }
 
@@ -706,7 +711,7 @@ Json Vault_edit::apply(const std::string& id, bool asked, const std::string& cha
     size_t room = 0; for (auto& s : p->steps) room += s.was.size();
     try { fs::create_directories(fs_path(dir_)); if (!claim_) claim_ = std::make_unique<Claim>(dir_); tidy(room); File m; m.create(utf8(mark)); m.close(); write_record(*p); }  // first of all what it takes to get everything back
     catch (const std::exception& e) { fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec); std::fprintf(stderr, "%s\n", e.what()); say("The old state of the note cannot be kept, perhaps the disk is full. Nothing was changed. Tell the user."); }
-    bool whole = false; try { whole = go_all(t.root, p->steps, id, bin); } catch (const Told&) { drop_folders(t.root, p->folders); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec); throw; }
+    bool whole = false; try { whole = go_all(t.root, p->steps, id, bin); } catch (const Told&) { if (left(t.root, p->steps, id)) throw; drop_folders(t.root, p->folders); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec); throw; }
     if (!whole) say("The change stopped half-way, as another program holds a note. It will be taken back at the next start of modelkaizo. Tell the user to start it again.");
     settle(*p, false); fs::remove(mark, ec); notes_.refresh(); Json j = p->c.json(); j.set("url", Notes::link(notes_.settings().str("vault"), p->c.to.empty() ? p->c.file : p->c.to)); return j;
 }
@@ -720,7 +725,7 @@ Json Vault_edit::undo(const std::string& id) {
         if (!good) say(now + " has been changed since, so nothing was taken back. Take back the later changes first, or change it with replace.");
         l.push_back(back(s));
     }
-    { File m; m.create(utf8(mark)); } bool whole = false; try { whole = go_all(t.root, l, id, "local"); } catch (const Told&) { fs::remove(mark, ec); throw; }
+    { File m; m.create(utf8(mark)); } bool whole = false; try { whole = go_all(t.root, l, id, "local"); } catch (const Told&) { if (!left(t.root, l, id)) fs::remove(mark, ec); throw; }
     if (!whole) say("This stopped half-way, as another program holds a note. It will be finished at the next start of modelkaizo. Tell the user to start it again.");
     for (auto& s : p->steps) if (s.bin) out_of_trash(t.root, s.path, s.was);
     drop_folders(t.root, p->folders); settle(*p, true); fs::remove(fs_path(at(id)), ec); fs::remove(mark, ec);

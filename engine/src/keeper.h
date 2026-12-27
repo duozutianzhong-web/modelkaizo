@@ -25,6 +25,11 @@ std::string talk_request(const std::string& day, const std::vector<std::string>&
 Talk talk_in(const std::string& reply);  // what does not have the form is left out
 // Without all that must not be written: see may_be_kept(); and without what most words of stand nowhere in the conversation, or of a fact in what the person said. today: 2026-12-27.
 void check(Talk& t, const std::string& conversation, const std::string& said, const std::string& today);
+// "来月8日" is wrong in a month: the program puts the date behind it, counted from the day `today` (since 1970). Not where it stands in `older`, which may have been said on
+// another day. on: gets the date of the last one that is a single day.
+std::string dated(const std::string& text, int today, const std::string& older = "", std::string* on = nullptr);
+void date_all(Talk& t, int today, const std::string& older);  // a plan gets its day by that, too, whatever the model has counted
+bool same_task(const std::string& now, const std::string& known);  // both of one day: whether all that `now` tells stands in `known`, in other words or not
 // The note of a conversation: `asked` by the person, one after the other. Of what has a secret in it nothing is there, not even that it was left out.
 std::string talk_note(const Talk& t, const std::vector<std::string>& asked, const std::string& begun, const std::string& today);
 std::string talk_title(const std::string& title, const std::string& day);  // the name of its file

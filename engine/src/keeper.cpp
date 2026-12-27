@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 #include <regex>
 #include <set>
@@ -99,9 +100,62 @@ void check(Talk& t, const std::string& conversation, const std::string& said, co
     const bool secret = has_secret(said); std::string open; { std::stringstream in(said); for (std::string l; std::getline(in, l);) if (!has_secret(l)) open += l + "\n"; }
     const std::string own = letters(open); const bool other = std::none_of(own.begin(), own.end(), [](char c) { return (unsigned char)c >= 0xE3; });
     const auto told = [&](const std::string& s) { const std::string x = letters(s); int all = 0, there = 0; const auto len = [&](size_t i) { const unsigned char c = x[i]; return size_t(c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4); }; for (size_t i = 0; i < x.size();) { const size_t n = len(i); if (i + n >= x.size()) break; all++; there += own.find(x.substr(i, n + len(i + n))) != own.npos; i += n; } return other ? !secret : !all || 2 * there >= all; };
+    // "5万円〜" is no "5万円〜5万円": an open end that was said stays open.
+    const auto open_end = [&](std::string& s) {
+        static const std::regex range("([0-9][0-9,.]*[^0-9\\s、。,.〜~]{0,12})(〜|～|~)([0-9][0-9,.]*)"); std::string r, rest = s;
+        for (std::smatch m; std::regex_search(rest, m, range);) { const std::string from = m[1].str() + m[2].str(); size_t a = conversation.find(from); bool there = false, ends = false; for (; a != conversation.npos; a = conversation.find(from, a + 1)) { const size_t e = a + from.size(); (e < conversation.size() && std::isdigit((unsigned char)conversation[e]) ? there : ends) = true; }
+            const std::string low = m[1].str(), unit = low.substr(std::min(low.size(), low.find_first_not_of("0123456789,."))), after = m.suffix(); const bool open = ends && !there && after.starts_with(unit);
+            r += m.prefix().str() + (open ? from : m.str()); rest = open ? after.substr(unit.size()) : after; }
+        s = r + rest; };
+    open_end(t.topic); for (auto* l : {&t.points, &t.decided, &t.open}) for (auto& x : *l) open_end(x);
+    for (auto* l : {&t.days, &t.facts}) for (auto& k : *l) open_end(k.text);
     if (bad({"", "", t.topic, ""}, conversation) || (secret && !told(t.topic))) t.topic.clear();
     for (auto* l : {&t.points, &t.decided, &t.open}) std::erase_if(*l, [&](auto& x) { return bad({"", "", x, ""}, conversation) || (secret && !told(x)); });
     std::erase_if(t.days, [&](auto& k) { return bad(k, conversation) || (secret && !told(k.text)); }); std::erase_if(t.facts, [&](auto& k) { return bad(k, said) || !told(k.text); });
+}
+std::string dated(const std::string& text, int today, const std::string& older, std::string* on) {
+    using namespace std::chrono; using Date = year_month_day; const Date now{sys_days(days(today))}; const int week = today - (int)weekday(sys_days(days(today))).iso_encoding() + 1;
+    static const std::regex when("一昨日|おととい|昨日|きのう|本日|今日|きょう|明後日|あさって|明日|あした|(先|今|再来|来)(週|月|年)|昨年|去年|([0-9]{1,3})(日|週間|か月|ヶ月|カ月|年)後|\\b(?:today|tomorrow|yesterday|(last|this|next) (week|month|year))\\b", std::regex::icase),
+        day_of_week("^(?:の)?(月|火|水|木|金|土|日)曜(?:日)?"), day_of_month("^(?:の)?([0-9]{1,2})日(?!間)"), day_of_year("^(?:の)?([0-9]{1,2})月(?!間)(?:([0-9]{1,2})日(?!間))?");
+    const auto iso = [](int d) { const Date x{sys_days(days(d))}; char b[40]; std::snprintf(b, sizeof b, "%04d-%02u-%02u", int(x.year()), unsigned(x.month()), unsigned(x.day())); return std::string(b); };
+    const auto number = [](Date d) { return d.ok() ? (int)sys_days(d).time_since_epoch().count() : 0; };
+    std::string r, rest = text; for (std::smatch m; std::regex_search(rest, m, when);) {
+        std::string word = m.str(), after = m.suffix(), date; const std::string low = small(word); std::smatch x; int d = 0; r += m.prefix();
+        const std::string way = m[1].matched ? m[1].str() : small(m[5]), of = m[2].matched ? m[2].str() : small(m[6]); const int step = way == "先" || way == "last" ? -1 : way == "来" || way == "next" ? 1 : way == "再来" ? 2 : 0;
+        const auto with = [&](const std::regex& e) { if (!std::regex_search(after, x, e)) return false; word += x.str(); return true; };
+        const auto month_of = [&](int k) { return year_month{now.year(), now.month()} + months(k); }; const auto month = [&](year_month a) { char b[40]; std::snprintf(b, sizeof b, "%04d-%02u", int(a.year()), unsigned(a.month())); date = b; };
+        const auto in_year = [&](int y) { if (!with(day_of_year)) { date = std::to_string(y); return; } const int mo = std::stoi(x[1]); if (mo < 1 || mo > 12) return; if (x[2].matched) d = number(year(y) / mo / std::stoi(x[2])); else month(year(y) / mo); };
+        if (m[3].matched) { const int n = std::stoi(m[3]); if (m[4] == "日") d = today + n; else if (m[4] == "週間") d = today + 7 * n; else if (m[4] == "年") date = std::to_string(int(now.year()) + n); else month(month_of(n)); }
+        else if (of == "週" || of == "week") { if (with(day_of_week)) { static const std::string names = "月火水木金土日"; d = week + 7 * step + (int)names.find(x[1].str()) / 3; } else date = iso(week + 7 * step) + "〜" + iso(week + 7 * step + 6); }
+        else if (of == "月" || of == "month") { if (with(day_of_month)) d = number(month_of(step) / std::stoi(x[1])); else month(month_of(step)); }
+        else if (of == "年" || of == "year") in_year(int(now.year()) + step);
+        else if (low == "昨年" || low == "去年") in_year(int(now.year()) - 1);
+        else d = today + (low == "一昨日" || low == "おととい" ? -2 : low == "昨日" || low == "きのう" || low == "yesterday" ? -1 : low == "明日" || low == "あした" || low == "tomorrow" ? 1 : low == "明後日" || low == "あさって" ? 2 : 0);
+        if (d) date = iso(d);
+        after = after.substr(word.size() - m.length()); r += word;
+        const bool other = after.starts_with("度") || after.starts_with("香") || after.starts_with("子") || after.starts_with("(") || after.starts_with("（") || older.find(word) != older.npos;  // 来年度, a name, or a date is there already
+        if (!other && !date.empty() && text.find(date) == text.npos) { r += "(" + date + ")"; if (d && on) *on = date; }
+        rest = after;
+    }
+    return r + rest;
+}
+void date_all(Talk& t, int today, const std::string& older) {
+    t.topic = dated(t.topic, today, older); for (auto* l : {&t.points, &t.decided, &t.open}) for (auto& x : *l) x = dated(x, today, older);
+    for (auto& k : t.facts) k.text = dated(k.text, today, older); for (auto& k : t.days) k.text = dated(k.text, today, older, &k.date);
+}
+bool same_task(const std::string& now, const std::string& known) {
+    // Words: what is written in one kind of signs. Short pieces in hiragana hold a sentence together, and one behind such a word may begin with a particle.
+    const auto words = [](const std::string& text) {
+        std::set<std::string> r; std::string w; int kind = 0, n = 0; const auto end = [&] {
+            if (kind == 1) for (const char* p : {"は", "が", "を", "に", "で", "の", "と", "へ", "も"}) if (w.starts_with(p)) { if (n == 3 && !w.ends_with("の")) n = 2; break; }
+            if (!w.empty() && (kind != 1 || n > 2)) r.insert(w); w.clear(); n = 0; };
+        const std::string s = small(narrow(text)); for (size_t i = 0; i < s.size();) {
+            const unsigned char c = s[i]; const size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; const std::string x = s.substr(i, len); i += len;
+            const int k = c < 0x80 ? (std::isalnum(c) ? 2 : 0) : len == 3 && x >= "ぁ" && x <= "ゖ" ? 1 : len == 3 && ((x >= "ァ" && x <= "ヺ") || x == "ー") ? 3 : len == 3 && x < "㐀" ? 0 : 4;
+            if (k != kind) end(); kind = k; if (k) w += x, n++;
+        }
+        end(); return r; };
+    const auto a = words(now), b = words(known); return !a.empty() && (a == b || (a.size() > 1 && std::includes(b.begin(), b.end(), a.begin(), a.end())));
 }
 bool not_to_be_kept(const std::string& message) {
     const std::string s = small(message.substr(0, 3000)); static const std::regex about("ノート|メモ|会話|記録|記憶|obsidian|\\bnotes?\\b|\\bvault\\b|memory"), no("(残さ|書か|書き込ま|入れ|保存し|記録し|記憶し|覚え|メモし)な(いで|くていい|くてもいい|いように|いこと)|(do not|don't|never) (keep|save|write|store|remember|note)");
@@ -115,9 +169,17 @@ std::string plain_line(std::string s, size_t most) {  // of the person, as text:
     return r + (more ? "…" : "");
 }
 }  // namespace
-std::string talk_title(const std::string& title, const std::string& day) { const std::string s = has_secret(title) ? "" : plain_line(title, 90); return day + " " + Notes::file_name(s.empty() ? kTalks : s); }
+std::string talk_title(const std::string& title, const std::string& day) { std::string s = has_secret(title) ? "" : plain_line(title, 120);
+    if (s.size() > 90) {  // not within a word: before one that begins behind hiragana, a sign or a blank
+        size_t cut = 0; int last = 0; for (size_t i = 0; i < 90;) { const unsigned char c = s[i]; const size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; if (i + n > 90) break; const std::string x = s.substr(i, n); const int k = c < 0x80 ? (std::isalnum(c) ? 2 : 0) : n == 3 && x >= "ぁ" && x <= "ゖ" ? 1 : n == 3 && x < "ァ" ? 0 : 3; if (last < 2 && k > 1) cut = i; else if (!k) cut = i; last = k; i += n; }
+        if (cut < 30) { cut = 90; while ((s[cut] & 0xC0) == 0x80) cut--; } s = trim(s.substr(0, cut));
+    }
+    return day + " " + Notes::file_name(s.empty() ? kTalks : s); }
 std::string talk_note(const Talk& t, const std::vector<std::string>& asked, const std::string& begun, const std::string& today) {
-    std::string s = "---\n種類: 会話\n日付: " + begun + "\n更新: " + today + "\ntags:\n  - 会話\n---\n"; if (!t.topic.empty()) s += t.topic + "\n";
+    std::string s = "---\n種類: 会話\n日付: " + begun + "\n更新: " + today + "\ntags:\n  - 会話\n";
+    // The file keeps its name, as links may lead to it; Obsidian finds and offers the note by its topic, too.
+    if (!t.topic.empty()) { std::string x; for (char c : t.topic) { if (c == '"' || c == '\\') x += '\\'; x += c; } while (x.ends_with("。")) x.resize(x.size() - 3); s += "aliases:\n  - \"" + x + "\"\n"; }
+    s += "---\n"; if (!t.topic.empty()) s += t.topic + "\n";
     const auto part = [&](const char* name, const std::vector<std::string>& l) { if (l.empty()) return; s += std::string("\n## ") + name + "\n\n"; for (auto& x : l) s += "- " + x + "\n"; };
     std::vector<std::string> l; for (auto& x : asked) if (!has_secret(x)) if (const std::string y = plain_line(x, 200); !y.empty()) l.push_back(y);
     constexpr size_t kAsked = 40; if (l.size() > kAsked) l.erase(l.begin() + 1, l.end() - (kAsked - 1));
@@ -182,15 +244,22 @@ std::vector<std::string> known_facts(const std::string& about, Notes& notes, Vau
 Json keep(const Talk& t, Notes& notes, Vault_edit& vault, const std::string& chat, const std::string& from, const std::string& today) {
     Json r = Json::array(); const auto make = [&](const Change& c) { r.a.push_back(vault.apply(c.id, false, chat)); }; const auto tried = [&](const auto& f) { try { f(); } catch (const std::exception& e) { std::fprintf(stderr, "a note could not be kept: %s\n", e.what()); } };
     std::string name = from.substr(from.rfind('/') + 1); if (name.ends_with(".md")) name.resize(name.size() - 3); const std::string source = " (" + (name.empty() ? "" : "[[" + name + "]], ") + today + ")";
+    const std::string plans = folder_of(notes, "予定.md").substr(1), at_end = plans.substr(0, plans.size() - 1), to = vault.keeps_days() ? "" : at_end;  // who has no daily notes gets no such file at the top of the vault
     for (const Proposal& k : t.days) tried([&] {
-        const std::string mine = letters(k.text); if (mine.empty()) return;
+        const std::string mine = letters(k.text), line = "- [ ] " + k.text + (k.date.empty() || k.text.find(k.date) != k.text.npos ? "" : " (" + k.date + ")"); if (mine.empty()) return;
+        if (!k.date.empty()) { // the same matter on the same day, told in other words
+            std::set<std::string> where{at_end, vault.daily(Notes::today())}; for (auto& n : notes.search(k.text, {}).notes) where.insert(n.place);
+            const auto bare = [&](std::string s) { for (size_t a; (a = s.find(k.date)) != s.npos;) s.erase(a, k.date.size()); return s; };
+            for (auto& p : where) { std::stringstream in(vault.text(p).second); for (std::string l; std::getline(in, l);) if (l = trim(l); l.starts_with("- [") && l.size() > 6 && l.find(k.date) != l.npos && same_task(bare(k.text), bare(l.substr(5)))) return; }
+        }
         for (auto& n : notes.search(k.text, {}).notes) if (n.place != from) for (auto& e : n.excerpts) if (letters(e).find(mine) != std::string::npos) return;  // it is known
-        make(vault.append("today", "", "- [ ] " + k.text + (k.date.empty() || k.text.find(k.date) != k.text.npos ? "" : " (" + k.date + ")")));
+        if (to.empty()) make(vault.append("today", "", line)); else if (vault.text(to).first.empty()) make(vault.create("/" + to, line + "\n")); else make(vault.append(to, "", line));
     });
     for (const Proposal& k : t.facts) tried([&] {
         const std::string title = Notes::file_name(k.note), own = folder_of(notes, kPerson).substr(1) + title + ".md", line = "- " + k.heading + ": " + k.text + source; std::string at = own;
         auto [path, is] = vault.text(own); if (path.empty() && title != kPerson) std::tie(path, is) = vault.text(vault.subject(title));
         if (is.find("\ntags: [調べたこと]\n") != is.npos) path.clear();  // of the web, about somebody else of this name
+        if (path.starts_with(folder_of(notes, kTalks).substr(1))) path.clear();  // a conversation that has it as its topic
         if (path.empty()) { make(vault.create("/" + own, "---\n更新: " + today + "\ntags:\n  - 記憶\n---\n\n" + line + "\n")); return; }
         at = path;
         for (auto& o : facts_in(is)) if (letters(o.name) == letters(k.heading)) {

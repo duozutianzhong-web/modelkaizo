@@ -266,7 +266,7 @@ void Gpu::step(int shader, std::initializer_list<uint32_t> constants, int arena,
 }
 void Gpu::run() {
     barrier(kTransfer, kHost, kTransferWrite, kHostRead); check(f_.EndCommandBuffer(commands_), "end"); open_ = false; if (lost_) throw GpuError("it has failed before"); Submit s{.commands = &commands_};
-    check(f_.QueueSubmit(queue_, 1, &s, fence_), "send"); check(f_.WaitForFences(device_, 1, &fence_, 1, uint64_t(20) * 1000000000), "wait"); check(f_.ResetFences(device_, 1, &fence_), "fence");
+    const double t = now_s(); check(f_.QueueSubmit(queue_, 1, &s, fence_), "send"); check(f_.WaitForFences(device_, 1, &fence_, 1, uint64_t(20) * 1000000000), "wait"); took_ = now_s() - t; check(f_.ResetFences(device_, 1, &fence_), "fence");
 }
 
 }  // namespace mk
