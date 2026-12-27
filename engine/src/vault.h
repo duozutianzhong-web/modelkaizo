@@ -7,6 +7,8 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -62,10 +64,17 @@ public:
     std::string daily(int day);     // the path of the daily note as Obsidian is set to; it need not be there yet. day: counted since 1970, see Notes::today()
     std::string open_now();         // the path of the note that is open in Obsidian; "" if nobody knows
 
+    struct Step; struct Plan;  // of vault.cpp
 private:
-    struct Step; struct Plan;
+    Change keep(const std::string& vault, Change c, std::vector<Step> steps);  // as a plan
+    void settle(const Plan& p, bool back);                                     // whose the notes are now
+    void write_record(const Plan& p); std::shared_ptr<Plan> read_record(const std::string& id, bool all = true);
+    void clear_up(); void tidy(uint64_t more); void write_own();
+    std::string at(const std::string& id) const { return dir_ + "/" + id; }
     Notes& notes_; std::string dir_; Vault key_;
-    std::mutex m_, one_; std::deque<std::shared_ptr<Plan>> plans_;  // m_ guards plans_; one_: one change after the other
+    std::mutex m_, one_; std::deque<std::shared_ptr<Plan>> plans_; std::map<std::string, std::string> own_;  // m_ guards these two: vault and path, and the hash of what we wrote there last. one_: one change after the other
 };
+
+extern std::function<void()> before_rename;  // for tests: called when a new state is written and not yet in its place
 
 }  // namespace mk
