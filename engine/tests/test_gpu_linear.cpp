@@ -27,10 +27,10 @@ vk::Functions& functions(Gpu& g);
 template struct Open<&Gpu::f_>;
 static void listen(Gpu& g) {
     auto& f = functions(g); real = f;
-    f.QueueSubmit = [](vk::Queue q, uint32_t n, const vk::Submit* s, vk::Handle h) MK_VK { count.submits++; return real.QueueSubmit(q, n, s, h); };
-    f.CmdDispatch = [](vk::Commands c, uint32_t x, uint32_t y, uint32_t z) MK_VK { count.steps++; real.CmdDispatch(c, x, y, z); };
-    f.CmdCopyBuffer = [](vk::Commands c, vk::Handle a, vk::Handle b, uint32_t n, const vk::Copy* p) MK_VK { for (uint32_t i = 0; i < n; i++) count.bytes += p[i].size; real.CmdCopyBuffer(c, a, b, n, p); };
-    f.CmdPipelineBarrier = [](vk::Commands c, vk::Flags a, vk::Flags b, vk::Flags d, uint32_t n, const vk::Barrier* p, uint32_t m, const void* q, uint32_t k, const void* r) MK_VK { count.barriers += b != 0x4000; real.CmdPipelineBarrier(c, a, b, d, n, p, m, q, k, r); };
+    f.QueueSubmit = [](vk::Queue q, uint32_t n, const vk::Submit* s, vk::Handle h) { count.submits++; return real.QueueSubmit(q, n, s, h); };
+    f.CmdDispatch = [](vk::Commands c, uint32_t x, uint32_t y, uint32_t z) { count.steps++; real.CmdDispatch(c, x, y, z); };
+    f.CmdCopyBuffer = [](vk::Commands c, vk::Handle a, vk::Handle b, uint32_t n, const vk::Copy* p) { for (uint32_t i = 0; i < n; i++) count.bytes += p[i].size; real.CmdCopyBuffer(c, a, b, n, p); };
+    f.CmdPipelineBarrier = [](vk::Commands c, vk::Flags a, vk::Flags b, vk::Flags d, uint32_t n, const vk::Barrier* p, uint32_t m, const void* q, uint32_t k, const void* r) { count.barriers += b != 0x4000; real.CmdPipelineBarrier(c, a, b, d, n, p, m, q, k, r); };
 }
 
 struct Matrix {

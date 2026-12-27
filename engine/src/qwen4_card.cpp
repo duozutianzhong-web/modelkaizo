@@ -68,8 +68,7 @@ void Qwen4::Drop::operator()(OnCard* p) const { delete p; }
 uint64_t Qwen4::card_work() const { return GpuPass::for_blocks(c, OnCard::size(*this)); }
 void Qwen4::settle_on_card() {
     if (!card || ws->streamed()) return;
-    const GpuPass::Size size = OnCard::size(*this);
-    try { if (GpuPass::bytes(c, *ws, size) <= card->left()) card_pass_.reset(new OnCard(*this, size)); } catch (const GpuError&) {}  // else only its matrices are there
+    try { if (const auto size = OnCard::size(*this); GpuPass::bytes(c, *ws, size) <= card->left()) card_pass_.reset(new OnCard(*this, size)); } catch (const GpuError&) {}  // else only its matrices are there
 }
 bool Qwen4::holds(const State& s) const { return card_pass_ && card_pass_->owner() == &s; }
 void Qwen4::lose(Qwen4State& s, const char* why) { card_pass_->forget(); s.lost = true; if (why) lose_card(why); }
