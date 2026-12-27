@@ -322,7 +322,7 @@ void clean_chats(const std::string& folder, Bin& bin, bool alone, const std::str
         if (e.folder && e.name.starts_with(kStart)) { if (fs::exists(state, ec) ? before(state, starts) : alone || older(e.path, kWriting)) bin.take(e.path); }
         else if (e.folder && e.name == ".files") clean_waiting(utf8(e.path), alone);
         else if (e.folder && is_id(e.name)) conversation(e);
-        else if (half(e) && (e.name == ".rules.tmp" || e.name == ".notes.tmp" || e.name == ".need.json.tmp" || e.name == ".need-own.json.tmp" || e.name == ".need-order.json.tmp")) drop(e.path);
+        else if (half(e) && (e.name == ".rules.tmp" || e.name == ".notes.tmp" || e.name == ".need.json.tmp" || e.name == ".need-own.json.tmp" || e.name == ".need-order.json.tmp" || e.name == ".need-matters.json.tmp")) drop(e.path);
         else if (!e.folder && alone && (e.name == ".need.kv" || e.name == ".need.rec")) drop(e.path);
     };
     for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) { for (auto& x : list(e.path)) common(x); if (alone) drop(e.path); } else common(e);
