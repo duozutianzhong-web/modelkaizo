@@ -1299,6 +1299,13 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         if (!looked.empty()) r += japanese ? "\n(" + looked + " は同じ言葉で調べてある。結果は上にある)" : "\n(" + looked + " have been searched for with these words: see the results above.)";
         if (!later.empty()) r += japanese ? "\n(" + later + " はまだ検索していない。続けて web_search で同じように調べる。調べられなければ、調べていないと答えに書く)" : "\n(" + later + " have not been searched for yet. Go on with web_search in the same way. If that is not possible, say in the answer that nothing was looked up about them.)";
     } else if (!later.empty() && std::all_of(steps.a.begin(), steps.a.end(), [](const Json& x) { const std::string l = x.str("result"); return l.empty() || l.starts_with("Nothing was searched for"); })) r += japanese ? "\n\n(" + later + " という名前ではまだ検索していない。上の結果で足りなければ、web_search の queries に一行に一つずつ名前を書いて調べる)" : "\n\n(Nothing was searched for by the names " + later + " yet. If the results above do not cover them, search again with web_search, with one of these names in each line of queries.)";
+    if (!may.guard.empty() && !steps.a.empty()) {  // other words than the model's own went out: it is told which, or it would write of a search that nobody made
+        std::string l, own; const auto put = [&](std::string& to, const Call& x) { auto w = x.queries; if (w.empty() && !x.goal.empty()) w = {x.goal}; for (auto& q : w) if (("「" + to + "」").find("「" + q + "」") == to.npos) to += (to.empty() ? "" : "」「") + q; };
+        for (size_t i : todo) if (pages[i].empty() && got[i].error.empty()) put(l, c[i]), put(l, asks[i]);
+        for (const Call& x : calls(fmt_, words_of(steps.a.back()))) if (x.name == "web_search") put(own, x);
+        if (!l.empty() && !own.empty() && l != own) r += japanese ? "\n\n(大事: 「" + own + "」は検索に送っていない。ノートの言葉を外へ出さないため、代わりに「" + l + "」だけで検索した。上の結果はその検索のもの。答えでも「" + l + "」で検索したと書く)"
+            : "\n\n(Important: 「" + own + "」 was not sent to the search service. To keep the words of the notes here, only 「" + l + "」 was searched for, and the results above are of that. Write in the answer, too, that this is what was searched for.)";
+    }
     if (!several && !todo.empty() && sources.a.empty()) r += japanese ? "\n\n(検索では何も得られなかった。人物やキャラクターのことを聞かれているなら、年齢、性格、経歴などを記憶で書かず、調べても見つからなかったこと、または調べられなかったことだけを答える)" : "\n\n(The search gave nothing. If the question is about a person or a character, do not write their age, nature or past from memory: say only that nothing was found or that it could not be looked up.)";
     return r;
 }

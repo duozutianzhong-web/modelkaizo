@@ -82,6 +82,7 @@ public:
     static bool in_story(const std::vector<std::string>& asked, const std::string& text);
     // Whether a short question or order between the parts of a story is none of it: the notes speak of what it names, and the story does not.
     // after: the answer before it came out of the notes, too.
+    static bool to_be_done(const std::string& text);  // an order put politely: "直してくれる？", "変更をお願いできる？", but "教えてくれる？", too
     static bool only_asks(const std::string& text);  // a question, and nothing is to be done: "本番はいつ？", "名前を教えて", but not "直してくれる？"
     bool leaves(const std::string& story, const std::string& text, bool after);
     // Whether a text calls somebody or something of his own by this name: 井上さん, 妹の真理子, a firm, a project. 京都 or a dish is no such name, wherever it stands.
