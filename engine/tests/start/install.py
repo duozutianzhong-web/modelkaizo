@@ -4,7 +4,7 @@
 # changes the version before the newest of web/changes.json, made from TRIAL_BEFORE if given, for the newest. Or with the published program itself, to which GitHub offers the version NEXT. Nothing may lie outside the
 # program's folder but the key in the profile and the list of folders used. VERSION: what the program in the archive has to say it is.
 # It uses the real profile of whoever runs it, so it is meant for a computer that is thrown away, or for a HOME of its own.
-import ast, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, types, urllib.parse, zipfile
+import ast, faulthandler, hashlib, io, json, os, re, shutil, socket, subprocess, sys, tarfile, tempfile, threading, types, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import CHATS, Checks, free_port, make, odd, tree
 from window import plain, window
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright
 windows = os.name == 'nt'; check = Checks(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
 downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
+faulthandler.dump_traceback_later(300, exit=True)  # all of it takes 90 seconds: then something hangs, and this tells where
 ANSWER = 'はい、どうぞ。\n'; GOAL = '鯨の好物'
 SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '\n': GOAL, GOAL: '</parameter>\n<parameter=queries>\n鯨 好物\n</parameter>', '<think>': '</think>', '=': 'one more'})  # what it answers, and what it would search for; as in notes.py
 
