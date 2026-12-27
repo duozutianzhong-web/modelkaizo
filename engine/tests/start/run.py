@@ -1,6 +1,6 @@
 # The way from nothing to a running chat, as someone without a command line would go it: run.py PROGRAM
 # A small web server plays the model hub. It breaks the first download off, so that it has to be continued, and one of its files is damaged.
-import hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import hashlib, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import numpy as np, gguf
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import at_home
 from window import window
@@ -76,6 +76,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         check('each of them once', [api('enter', body={'code': c})[0] for c in codes(text) + codes(again)] == [403, 403]); r = api('status', own)[1]; check('the server knows whose PC it is', r['own'] and not r['shared'] and not api('status')[1]['own'], str(r))
     finally: p.kill(); p.wait()
     n = len(asked); t = time.time(); p, text = serve(home, []); check(f'the next start asks nothing ({time.time() - t:.1f} s)', p.poll() is None and len(asked) == n and '入力' not in text.split('準備ができました')[0], text); check('and leads to the same secret', api('enter', body={'code': codes(text)[0]})[1]['secret'] == own); p.kill(); p.wait()
+    held = [socket.create_server(('127.0.0.1', port + i)) for i in range(10)]; port += 10; p, text = serve(home, []); port -= 10; t = time.time(); code, again = run(home, []); t = time.time() - t  # others have the usual ports, and never answer
+    check(f'a second window finds the chat behind ten others ({t:.1f} s)', p.poll() is None and code == 0 and t < 10 and 'もう動いています' in again and f'http://127.0.0.1:{port + 10}/#code=' in again, text + again); p.kill(); p.wait(); [s.close() for s in held]
     other = os.path.join(d, 'other'); os.mkdir(other); os.rename(one, os.path.join(d, 'my file.gguf'))
     p, text = serve(other, ['n', '2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and text.count('これを使いますか?') == 1 and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
     windows = os.name == 'nt'; name = 'start.bat' if windows else 'start.sh'

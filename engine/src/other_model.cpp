@@ -15,6 +15,7 @@
 #include "places.h"
 #include "platform.h"
 #include "update.h"
+#include "way.h"
 
 namespace fs = std::filesystem;
 namespace mk::other_model {
@@ -24,7 +25,7 @@ constexpr struct { double read, work; } kToken[] = {{64e6, 0.06}, {380e6, 0.07}}
 namespace {
 constexpr bool kNewGetLarge = false;  // until its speed on PCs with 8 GB of RAM is known
 constexpr uint64_t kPiece = 8 << 20;  // small ones, as the chat has the RAM
-struct { std::mutex m; int now = -1; std::string folder, step, why, old; double done = 0, left = 0, looked = 0; uint64_t have = 0, need = 0; int asked = 0; bool stop = false, self = false; double reads = 0; } s;  // looked: when have and need were right
+struct { std::mutex m; int now = -1; std::string folder, step, why, old; double done = 0, left = 0, looked = 0; uint64_t have = 0, need = 0, got = 0; int asked = 0; bool stop = false, self = false; double reads = 0; } s;  // looked: when have and need were right
 
 const Source& source(int i) { return i ? kQwen8 : kQwen4; }
 const char* called(int i) { return i ? "8ビット版" : "軽量版"; }
@@ -58,10 +59,10 @@ void run() {
             if (!good) fs::remove(fs_path(at));
             places::change_settings({{"model-doubt", ""}});
         }
-        for (bool here = false; !here;) try { fetch(to, s.folder, [](const Progress& p) {
+        Way way(to); for (bool here = false; !here;) try { fetch(to, s.folder, [&](const Progress& p) {
             std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped("");
             if (p.step == Progress::Loading && p.rate > 0) s.why.clear();
-            s.step = p.step == Progress::Checking || p.step == Progress::Converting ? "checking" : "loading"; s.done = double(p.done) / double(std::max<uint64_t>(1, p.all)); s.left = p.step == Progress::Loading && p.rate > 1e4 ? double(p.all - p.done) / p.rate : 0;
+            s.step = p.step == Progress::Checking || p.step == Progress::Converting ? "checking" : "loading"; way.at(p, now_s()); s.done = way.done; s.left = way.left; s.got = way.got;
         }, kPiece); here = true; } catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }  // it goes on once there is a connection again, if that takes the night
         std::lock_guard<std::mutex> l(s.m); places::change_settings({{"model-load", ""}, {"model-next", to.name()}}); s.step = update::again(std::string(called(!s.now)) + "のモデルに替えて、始め直します。") ? "waiting" : "later";
     } catch (const std::exception& e) {  // only what the end of the program interrupts goes on by itself: a fault would load all of it at every start
@@ -79,7 +80,7 @@ void expect(const Source& to) {  // its files, as ours
     if (there(file(s.folder, to.name()))) return;
     models_here::loading(to, s.folder); std::vector<std::string> fresh; for (auto& f : to.files) if (const std::string n = in_folder("", f); !there(in_folder(s.folder, f))) fresh.push_back(n); places::loading(s.folder, to.name() + ".mkp", fresh);
 }
-void begin() { s.step = "loading"; s.done = s.left = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }
+void begin() { s.step = "loading"; s.done = s.left = 0; s.got = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }
 }  // namespace
 
 const Source& for_new(const std::string& folder) {
@@ -114,7 +115,7 @@ void ended(bool whole) {
 std::optional<Json> state() {
     std::lock_guard<std::mutex> l(s.m); if (s.now < 0) return {};
     Json sizes = Json::array(); for (int i : {0, 1}) sizes.a.push_back(Json(double(source(i).bytes()))); Json j = Json::object({{"now", s.now}, {"sizes", sizes}, {"step", s.step}}); const Source& to = source(!s.now);
-    if (s.step == "loading" || s.step == "checking") { j.set("done", s.done); if (s.left > 0) j.set("left", s.left); if (s.self) j.set("self", true); }
+    if (s.step == "loading" || s.step == "checking") { j.set("done", s.done); j.set("got", double(s.got)); if (s.left > 0) j.set("left", s.left); if (s.self) j.set("self", true); }
     else if (s.step == "offered") {
         if (now_s() - s.looked > 20) { const bool here = there(file(s.folder, to.name())); s.have = here ? to.bytes() : loaded_before(to, s.folder); s.need = here ? 0 : space_needed(to, s.folder); s.looked = now_s(); }
         j.set("have", double(s.have)); if (const uint64_t is = room(s.folder); is < s.need) j.set("missing", double(s.need - is));
