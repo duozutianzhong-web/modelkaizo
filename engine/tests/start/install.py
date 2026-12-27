@@ -154,7 +154,7 @@ with sync_playwright() as p:
         f = os.path.join(home, 'settings.txt'); was = open(f, encoding='utf-8').read(); open(f, 'w', encoding='utf-8').write(was.replace('search=off', f'search=https://localhost:{web.port}/mcp'))
         with Visit(p.chromium, sys.argv[2]) as v:
             v.choose(NAME_OF_VAULT); v.p.check('#usenotes'); v.ask('鯨の好物は？'); v.noted(); check(not web.asked, 'the web hears nothing of a question that a note answers', web.asked)
-            v.ask('ネットでも調べて'); check(web.asked and v.p.locator('.bot').count() == 2 and not v.wrong, 'but is asked about the next one all the same', [web.asked, v.wrong, v.p.inner_text('#msgs')])
+            if [int(x) for x in re.findall(r'\d+', sys.argv[2])] >= [1, 1, 2]: v.ask('ネットでも調べて'); check(web.asked and v.p.locator('.bot').count() == 2 and not v.wrong, 'but is asked about the next one all the same', [web.asked, v.wrong, v.p.inner_text('#msgs')])  # before 1.1.2 a note closed the web
         open(f, 'w', encoding='utf-8').write(was)
     with Visit(p.chromium, sys.argv[2]) as v:
         v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
