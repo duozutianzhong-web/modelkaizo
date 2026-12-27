@@ -33,6 +33,12 @@ int main() {
         // what Obsidian would load from the web by itself
         t.begin("c2", "まとめてノートにして。絵は https://a.example/mine.png", before, Json::array()); call("create", "網", "", "![x](https://b.example/p.png?q=1) ![y](https://a.example/mine.png) ![[近所.png]] ![z](近所.png) <https://c.example/> <a href=\"https://c.example\">c</a> <img src=\"https://b.example/q\"> すごい![1]");
         check(get("網.md") == "[x](https://b.example/p.png?q=1) ![y](https://a.example/mine.png) ![[近所.png]] ![z](近所.png) <https://c.example/> <a href=\"https://c.example\">c</a> &lt;img src=\"https://b.example/q\"> すごい![1]", "pictures of the web become links, but for the person's own", get("網.md")); t.undo({t.all(1).a[0].str("id")});
+        // a summary of notes that nobody has read
+        yes = true; t.begin("c3", "この三日の日記をまとめて、「三日のまとめ」という新しいノートにして", before, Json::array()); const char* const made = "- 会社で年末調整の書類を提出\n- 家族で鍋を食べた\n- 友人とランチ";
+        check(has(call("create", "三日のまとめ", "", made), "年末") && has(call("create", "三日のまとめ", "", made), "Nothing was changed") && get("三日のまとめ.md").empty(), "a summary is not made up, not even at the second try");
+        t.seen("朝は川沿いを散歩した。図書館に本を返す。週次会議のあと、佐伯さんと昼食。一日じゅう雨。棚を直した。"); check(has(call("create", "三日のまとめ", "", "- 川沿いを散歩、図書館\n- 会議のあと佐伯さんと昼食\n- 雨。棚を修理した"), "Done"), "what was read may be written down"); t.undo({t.all(1).a[0].str("id")});
+        t.begin("c4", "Pythonのリストの使い方をまとめてノートにして", before, Json::array()); const char* const known = "要素の追加、削除、並び替え、スライス、内包表記"; check(has(call("create", "リスト", "", known), "Nothing was changed") && has(call("create", "リスト", "", known), "Done"), "of the model's own knowledge at the second try"); t.undo({t.all(1).a[0].str("id")});
+        t.begin("c5", "今日のノートに俳句を一つ書いて", before, Json::array()); check(has(call("append", "3", "", "古池や蛙飛びこむ水の音、夏草や兵どもが夢の跡、閑さや岩にしみ入る蝉の声"), "Done"), "a poem needs no source"); t.undo({t.all(1).a[0].str("id")}); yes = false;
         // what the program keeps by itself
         Kept k; k.note = "健康"; k.heading = "体質"; k.text = "えびのアレルギー"; keep(t.edit(), notes, k, "c1"); check(has(get("健康.md"), "## 体質\nえびのアレルギー") , "kept in a new note", get("健康.md")); check(has(fails([&] { keep(t.edit(), notes, k); }), "already"), "once only");
         k.text = "歯医者に電話"; k.task = true; k.heading = ""; keep(t.edit(), notes, k); check(has(get("健康.md"), "- [ ] 歯医者に電話"), "as a task"); k.note = ""; k.day = Notes::today(); keep(t.edit(), notes, k); check(t.all(1).a.size() == 4, "in the daily note");
