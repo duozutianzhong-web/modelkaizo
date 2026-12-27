@@ -36,6 +36,8 @@ struct Qwen4State : BlockState {
     std::vector<Linear> lin;
     Buffer ple; int ple_held = 0;  // recent inputs of the n-gram convolution
     std::unique_ptr<Ahead> ahead;
+    int early = 0;  // so many of `fresh` are accepted already, as the card takes few at a time: none of them can be rejected
+    bool again = false;  // the rest of `fresh` was taken back: see Qwen4::step_aside()
     std::shared_ptr<char> alive = std::make_shared<char>();  // gone with the state: see Qwen4::OnCard
 };
 
@@ -103,7 +105,7 @@ private:
     struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> card_pass_;  // null: there is no card, or too little room on it
     void settle_on_card();
     bool holds(const State& s) const;
-    bool card_free(const State& s) const;  // for a pass of this conversation: no other one there has tokens that can still be rejected
+    void step_aside(Qwen4State& s);  // the same with tokens that can still be rejected: they are taken back, and accept() computes those that stay again
     void leave(State& s);  // what the card has of this conversation comes back; all of its tokens are accepted
     std::function<void(int layer, int slot, uint8_t* to)> blocks(Qwen4State& s);
     void forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits);
