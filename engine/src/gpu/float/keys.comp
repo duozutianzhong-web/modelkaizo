@@ -1,0 +1,14 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "float.glsl"
+#include "lanes.glsl"
+layout(push_constant) uniform Push { uint m, step, heads, q, k; float shrink; } p;
+
+void main() {
+    if (stopped()) return;
+    const uint h = gl_GlobalInvocationID.x / 16, t = gl_GlobalInvocationID.y, from = p.m + t * p.step + h * DIM; const bool there = h < 2 * p.heads, key = h >= p.heads;
+    precise const float sum = squares(from, there) + 1e-6f; if (!there) return;
+    const float scale = divide(key ? 1.0f : p.shrink, root(sum)); const uint to = key ? p.k + (t * p.heads + h - p.heads) * DIM : p.q + (t * p.heads + h) * DIM;
+    for (uint c = gl_LocalInvocationIndex & 15u; c < DIM; c += 16) { precise const float f = get(from + c) * scale; set(to + c, f); }
+}
