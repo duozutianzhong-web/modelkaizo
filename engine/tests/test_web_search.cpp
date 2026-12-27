@@ -112,6 +112,11 @@ int main(int n, char** v) {
             check(leaves("贈り物の相場は？", own, "相場を知る", "千夏 贈り物 金額 目安") == "贈り物 金額 目安|相場を知る", ("what the question is about goes on without it: " + leaves("贈り物の相場は？", own, "相場を知る", "千夏 贈り物 金額 目安")).c_str());
             check(leaves("その子の誕生日は？", own, "竈門炭治郎の誕生日", "竈門炭治郎 誕生日 7月") == "|", "a trait alone is not sent");
             {   auto c = ChatEngine::calls(qwen, a + "鯨の餌" + m + "好物" + z); ChatEngine::own_words(c, {"鯨の好物は？", "ネットでも調べて", "ネットでも調べて"}, date, {}, [](const std::string&) { return false; }); check(c[0].queries == std::vector<std::string>{"鯨 好物"}, "the web for the question before: its name is put in front"); }
+            for (const std::string& press : {std::string(), std::string("ネットでも調べて")}) {   // the press after an answer means the question before it, in every step
+                const auto after = [&](const std::string& question, const std::string& held, const std::string& query) { std::vector<std::string> said{question}; if (!press.empty()) said.insert(said.end(), {press, press}); auto c = ChatEngine::calls(qwen, a + query + m + query + z); ChatEngine::own_words(c, said, date, {}, [&](const std::string& w) { return w.find(held) != w.npos; }); return c[0].queries.empty() ? "" : c[0].queries[0]; };
+                check(after("炭治郎の誕生日はいつ？", "竈門", "竈門炭治郎 鬼滅の刃 誕生日 生年月日") == "炭治郎 鬼滅の刃 誕生日 生年月日", "a word cut short does not cost the search");
+                check(after("鯨の好物は？", "琵琶湖", "鯨 琵琶湖 餌 種類") == "鯨 餌 種類", "a typed name of one sign is a name");
+                check(after("妹はどこに住んでる？", "真理子", "妹 真理子 住所 調べ方").empty(), "of his own people nothing is sent in part"); }
             check(leaves("炭治郎と善逸の口調は？", own, "話し方を知る", "善逸 口調 特徴\n炭治郎 口調 特徴") == "善逸 口調 特徴/炭治郎 口調 特徴|話し方を知る", "two names stay two"); }
         auto lets = [&](const std::string& question, const std::string& words) { bool r[2]; for (int late = 0; late < 2; late++) { auto c = ChatEngine::calls(qwen, "ネットで調べる言葉: " + words); ChatEngine::own_words(c, late ? std::vector<std::string>{question, "Why?"} : std::vector<std::string>{"Why?", question}, date); r[late] = c.at(0).goal == words; } check(r[0] == r[1], "earlier questions count like the last one"); return r[0]; };
         check(!lets("python 3.14 release date", "python 3.14 release date") && !lets("python 3.14 release date", "python.org python 3.14 release date") && !lets("python 3.14 release date", "release date python 3.14") && lets("python 3.14 release date", "release date python 3.14 final") && lets("python 3.14 release date", "python 3.14 released"), "a short question is not sent either, nor with more words around it or in another order");
@@ -162,7 +167,11 @@ int main(int n, char** v) {
         same("on **2 August 2026** [1][3][4].", "on **2 August 2026**."); same("です[1]。次は[2]です [3]", "です。次は[2]です"); same("both [1, 2] and [2、12] and [2][7]", "both [2] and [2、12] and [2]"); same("one [1] two", "one two"); same("the Act[1] says", "the Act says");
         same("see [1](https://a.example/x) and [2](https://b.example/)", "see and [2](https://b.example/)"); same("[1] first\n[3] third", "first\nthird");
         for (const char* s : {"take `a[1]` and a[1], f(row[3]) or x = row[1][3]", "x = [1]", "```\nint b = a[1];\nprint [1]\n```\ndone", "[x] done, [ ] open, [2026], [a], [", "`a [1]`, ``b` [1]``", "a  b [", "end  "}) same(s, s);
-        check(!off, "numbers of sources that nobody gave are taken out, programs stay as they are");
+        check(!off, "numbers of sources that nobody gave are taken out, programs stay as they are"); off = 0;
+        same("まとめました。\n\n<cited>0</cited>\n\n<note>\n<note_id>0</note_id>\n<note_title>時計の話</note_title>\n<note_path>modelkaizo/時計の話.md</note_path>\n</note>\n</parameter>", "まとめました。\n\n\n\n\n\n\n\n\n");
+        same("です<cited>1</cited>。次です", "です。次です"); same("書きました。\n</result>", "書きました。\n"); same("<result>1</result>", "<result>1</result>"); same("<parameter=goal>\n終わり\n</parameter>\n</function>\n</tool_call>", "\n終わり\n\n\n"); same("始め <cited>長い文\n次の行", "始め 長い文\n次の行");
+        for (const char* s : {"`<cited>` と `</parameter>`", "```xml\n<note>\n<note_id>0</note_id>\n</note>\n```\n", "XMLでは <note>本文</note> と書き、<parameter name=\"a\">1</parameter> や <function>f</function> もあります。", "<cite>本</cite> <br> <notebook> <b>x</b> <not", "a < b, a<b, x <", "1 <= 2", "<note"}) same(s, s);
+        check(!off, "marks that a model writes for itself are not shown, those of a program are");
     }
     check(WebSearch::retry_after("120", 0) == 120 && WebSearch::retry_after("", 0) == 60 && WebSearch::retry_after("%header{retry-after}", 0) == 60 && WebSearch::retry_after("Sat, 26 Dec 2026 10:00:30 GMT", 1798279200) == 30 && WebSearch::retry_after("9999999", 0) == 86400, "the service says how long to wait");
     int wrong = 0; for (const char* s : {"NaN", "[Infinity]", "-inf", "1e999", "0x10", "+1", ".5", "-", ""}) try { Json::parse(s); wrong++; } catch (const std::runtime_error&) {}
