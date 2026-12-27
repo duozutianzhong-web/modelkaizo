@@ -105,7 +105,7 @@ int main(int argc, char** argv) try {
         Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel([] { std::error_code ec; return std::filesystem::exists(fs_path(Door::profile()) / "relay", ec) ? std::optional(relay_key()) : std::nullopt; });
         Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits
         std::string sight = a.s("vision"), blind; const std::string at_model = o.path.substr(0, o.path.find_last_of("/\\") + 1) + "vision.gguf"; const bool beside = sight.empty() && std::filesystem::exists(fs_path(at_model)); if (beside) sight = at_model;  // the encoder for pictures may lie next to the model. If it cannot be used, the chat starts without
-        if (!sight.empty()) o.besides = uint64_t(32) << 20;  // a picture and what the model gets to see of it; the encoder itself works where experts lie
+        if (!sight.empty()) { o.besides = uint64_t(32) << 20; o.card_besides = uint64_t(352) << 20; }  // a picture and what the model gets to see of it; the encoder itself works where experts lie. On the card: enough for pictures of 2 megapixels
         std::printf("モデルを読み込んでいます...\n"); std::fflush(stdout); std::unique_ptr<Model> mp; card_opens(o);
         if (o.card != kNoCard && guided && !limits::card_given()) try { mp = open_model(o); } catch (const std::exception& e) { limits::without_card(e.what()); o.card = kNoCard; o.card_memory = 0; }
         if (!mp) try { mp = open_model(o); } catch (const std::exception&) { if (!beside) throw; o.besides = 0; mp = open_model(o); blind = "メモリの上限が小さいため、画像を見られません。「設定」の「使う量の上限」で増やしてください。"; }

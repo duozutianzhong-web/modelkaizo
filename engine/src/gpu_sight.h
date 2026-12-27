@@ -24,15 +24,18 @@ public:
 
 private:
     static constexpr int kTokens = 1024;  // patches whose numbers between two matrices are kept at a time
-    struct Place { uint32_t x, turn, place, q, k, v, o, s, f, score, all; } at_;
-    static Place lay(const Shape& s, size_t half, size_t turn);
+    enum { W, X, Q, K, V, O };  // places of their own: two times the weights of a layer, the patches, their queries, keys, values, and what they saw
+    struct Place { uint32_t turn, place, x, s, f, score, all; int rows; } at_;  // in the room for vectors, which holds some patches at a time. rows: patches that look at all others in one step
+    static Place lay(const Shape& s, size_t turn, uint64_t range);
     size_t place(int l) const { return l < s_.layers ? size_t(l % 2) * half_ : 0; }
     uint32_t send(int l, size_t bytes);  // the weights, and where they lie, in words
-    void product(const Matrix& m, uint32_t from, uint32_t step, uint32_t w, uint32_t bias, uint32_t to, uint32_t step_to, int rows, bool more);
+    void product(const Matrix& m, uint32_t from, uint32_t step, uint32_t w, uint32_t bias, uint32_t to, uint32_t step_to, int rows, bool more = false);
+    void step(int shader, std::initializer_list<uint32_t> constants, int own, const void* push, size_t bytes, uint32_t x, uint32_t y = 1, uint32_t z = 1);  // then all that comes waits for it
+    void take(int own, uint32_t from, uint32_t to, uint32_t words, bool out = false);  // from a place of its own into the room; out: the other way
     void norm(uint32_t x, uint32_t w, int rows);
     void gelu(int rows, int dim);
     void spent(double products);  // no list may take so long that the screen stands still
-    Gpu& g_; Shape s_; const SightPrograms& P; int head_, rows_; size_t half_; Gpu::Aside aside_; double done_ = 0;
+    Gpu& g_; Shape s_; const SightPrograms& P; int head_; size_t half_; Gpu::Aside aside_; double done_ = 0;
 };
 
 }  // namespace mk

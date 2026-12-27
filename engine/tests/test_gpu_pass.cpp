@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<GpuExperts> experts; uint32_t words = GpuRun::kReport;  // the PC's, or with a fourth argument the card's own in that many MB
     if (argc > 4) { experts = std::make_unique<GpuMoe>(*g, *m.ws, c, uint64_t(std::atof(argv[4]) * 1e6)); words = GpuMoe::words(c, int(m.ws->dir.experts.size())); } else experts = std::make_unique<HostExperts>(*g, m);
     const GpuPass::Size size{16, words, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}; const uint64_t least = GpuPass::bytes(c, *m.ws, size), before = g->used();
-    GpuPass pass(*g, c, *m.ws, size, *experts); const uint64_t took = g->used() - before; std::printf("%.1f MB on the card, %.1f MB expected\n", took / 1e6, least / 1e6);
+    GpuPass pass(*g, c, *m.ws, size, *experts); const uint64_t took = g->used() - before; std::printf("%.1f MB on the card besides experts, %.1f MB expected\n", took / 1e6, least / 1e6);
     const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = argc <= 4 && (took > least + (uint64_t(1) << 20) || least > took + (uint64_t(1) << 20)), lists = 0, passes = 0; const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
     const int layers = int(std::count(c.linear.begin(), c.linear.end(), 0));
     const auto block = [&](int l, int slot, uint8_t* to) {

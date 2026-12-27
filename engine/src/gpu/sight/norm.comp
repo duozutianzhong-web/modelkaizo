@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// Rows of `dim` numbers brought to mean 0 and variance 1, then times w, plus b.
+// Rows of `dim` numbers brought to mean 0 and variance 1, then times w, plus b, both in the arena.
 #include "room.glsl"
 layout(local_size_x = 64) in;
 layout(push_constant) uniform Pass { uint x, to, w, rows, dim; float eps; } p;  // b behind w
@@ -9,5 +9,5 @@ void main() {
     const uint r = gl_GlobalInvocationID.x, n = p.dim / 4, x = p.x / 4 + r * n; if (r >= p.rows) return;
     vec4 s = vec4(0), q = vec4(0); for (uint i = 0; i < n; i++) s += f[x + i]; const float mean = dot(s, vec4(1)) / float(p.dim);
     for (uint i = 0; i < n; i++) { const vec4 d = f[x + i] - mean; q += d * d; }
-    const float up = inversesqrt(dot(q, vec4(1)) / float(p.dim) + p.eps); for (uint i = 0; i < n; i++) f[p.to / 4 + r * n + i] = (f[x + i] - mean) * up * f[p.w / 4 + i] + f[p.w / 4 + n + i];
+    const float up = inversesqrt(dot(q, vec4(1)) / float(p.dim) + p.eps); for (uint i = 0; i < n; i++) f[p.to / 4 + r * n + i] = (f[x + i] - mean) * up * e[p.w / 4 + i] + e[p.w / 4 + n + i];
 }
