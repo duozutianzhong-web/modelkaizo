@@ -31,7 +31,7 @@ public:
     static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
-    int put(const QMat& m);  // copies the weights over and returns the number for product(); throws GpuError if there is no room
+    int put(const QMat& m);  // copies the weights over, unless they are there, and returns the number for product(); throws GpuError if there is no room
     void expect(uint64_t bytes) { expected_ = bytes; }  // that much will be put, so that no more memory is taken than that
     Block room(size_t bytes, bool zeros = true);  // for what stays from list to list, such as states. Throws as put()
     uint64_t widest() const { return range_; }  // the most that room() can give at once

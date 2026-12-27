@@ -85,6 +85,8 @@ public:
     // What the disk holds: {models, chats, again, updates} in bytes, see places::Taken, and with here also {places}. all: not only of him.
     Json taken(const Secret& who, bool all, bool here) const;
     bool lighten(const Secret& who, bool all);  // removes `again` as soon as nothing is being asked; false: that is not so yet
+    std::function<void(int tokens, double seconds)> answered;                // after each answer, on the thread that answers, as is
+    std::function<std::string(const std::string& why)> card_failed;          // the graphics card does not compute any more; returns what to say. Both are set before work()
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
     const Activity& activity() const { return doing_; }
     double clean_every = places::day(), rest = 60;  // rest: seconds after an answer until what is worth keeping of the conversation goes into the notes, see keeper.h
@@ -190,7 +192,7 @@ private:
     std::condition_variable more_, stored_; bool end_ = false;
     std::shared_ptr<Answer> now_;       // this and the next two are guarded by queue_
     std::deque<std::shared_ptr<Answer>> waiting_;
-    bool preparing_ = true, storing_ = false; int threads_ = 0;  // threads_: to be used from now on; 0: no change
+    bool preparing_ = true, storing_ = false, card_told_ = false; int threads_ = 0;  // threads_: to be used from now on; 0: no change
     std::map<std::string, std::vector<WebSource>> fetched_;  // in this answer, for each of several: more than there was room to show
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service

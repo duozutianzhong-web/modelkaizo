@@ -527,6 +527,7 @@ void ChatEngine::work() {
     for (;;) {
         const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || (keep_at_ && !unasked_ && now_s() > keep_at_) || now_s() - cleaned_ > clean_every; };
         while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, std::min(cleaned_ + clean_every, keep_at_ && !unasked_ ? keep_at_ : 1e300) - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
+        if (!m_.card_error().empty() && card_failed && !std::exchange(card_told_, true)) card_failed(m_.card_error());  // while nobody waited for an answer
         if (threads_) { m_.set_threads(std::exchange(threads_, 0), true); continue; }
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
@@ -534,7 +535,8 @@ void ChatEngine::work() {
         keep_at_ = 0; keep_in_ = {}; now_ = waiting_.front(); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin();
-        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
+        try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", m_.card_error().empty() || !card_failed ? for_guests(e) : card_failed(m_.card_error())}}); }
+        if (last.str("type") == "done" && answered) answered((int)doing_.reply, doing_.speed > 0 ? double(doing_.reply) / doing_.speed : 0);
         l.lock(); if (a.gone) { close(); try { discard(home(a.owner) + "/" + a.id); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
         if (last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES)) keep_at_ = now_s() + rest, keep_in_ = room(a.owner, a.id);
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
@@ -716,6 +718,8 @@ void ChatEngine::read_tokens(const std::vector<int>& t, float* logits, const Emi
     for (int i = 0; i < n;) {
         const int k = std::min({n - i, m_.opt.max_batch, most}); const int64_t before = seen_; if (!see(t, i, k, emit)) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
         if (seen_ != before) emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}}));  // no longer looking
+        struct Told { std::function<void(double)>& f; ~Told() { f = nullptr; } } during{m_.on_layer};  // a long piece takes a minute: it is seen to go on
+        if (n > 300) m_.on_layer = [&](double part) { if (now_s() - told < 0.5) return; told = now_s(); emit(Json::object({{"type", "reading"}, {"done", int64_t(i + k * part)}, {"total", n}})); };
         m_.forward(*st_, &t[i], k, logits, i + k == n); i += k; doing_.done = i;
         for (auto& p : st_->pictures) if (p.v && p.first + int64_t(p.cols) * p.rows <= st_->len() + (int64_t)st_->fresh.size()) { p.v = nullptr; sights_.pop_front(); }  // read to the end: not all of a question's pictures at once
         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
@@ -1207,7 +1211,7 @@ Json ChatEngine::answer(Answer& a) {
     int effort = effort_of(opt); if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
     std::string guard = chat.str("notes"); const int wished = wishes(opt, a.owner), may = goes_on ? able_ & wished : wished;
-    const std::string undone = may & NOTES ? vault->begin(a.id, text, msgs, kept) : ""; const auto changes = [&] { return may & NOTES ? vault->changes() : kept; };
+    const std::string undone = may & NOTES ? vault->begin(a.id, text, msgs, kept) : ""; const auto changes = [&] { return may & NOTES ? vault->changes() : kept; }; if (may & NOTES) for (const Json& x : steps.a) vault->seen(x.str("result"));
     for (const Json& c : changes().a) emit(Json::object({{"type", "change"}, {"change", c}}));
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
@@ -1455,7 +1459,7 @@ Json ChatEngine::answer(Answer& a) {
         if (sources.a.size() > had) found += in_japanese(text) ? "\n\n(上の結果を根拠に答え、根拠にした文の後に必ず出典の番号を [1] の形で付ける。結果にないことは推測で書かない)" : "\n\n(Base the answer on these results, always put the number of the source like [1] behind each statement taken from them, and do not guess what they do not say.)";
         if (begin.empty() && web_too && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
         if (begin.empty() && only_japanese(text)) found += "\n\n(答えは日本語で書く)";  // foreign pages and refusals in English pull it into another language
-        steps.a.back().set("result", found); if (found.find(kFromNotes) != found.npos || std::any_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) steps.a.back().set("notes", true);  // open_page can open a note, too
+        steps.a.back().set("result", found); if (may & NOTES) vault->seen(found); if (found.find(kFromNotes) != found.npos || std::any_of(wanted.begin(), wanted.end(), [](auto& x) { return of_notes(x.name); })) steps.a.back().set("notes", true);  // open_page can open a note, too
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(found, first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) x.add(fmt_.answer(ponder, true)); else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens);
     }
 

@@ -192,6 +192,7 @@ void Gpu::transfer(Block b, uint8_t* host, size_t bytes, bool there) {
     }
 }
 int Gpu::put(const QMat& m) {
+    if (m.card >= 0) return m.card;
     if (!takes(m.fmt)) throw GpuError("a layout the card does not know");
     const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nc = m.nc; const uint8_t* from = m.data;
     for (int left = m.groups(); left > 0;) {

@@ -98,11 +98,15 @@ public:
     std::string name;
     Tokenizer tok;
     std::unique_ptr<Gpu> card;  // null without one
+    int card_experts = 0;       // so many experts have a place there; 0: they are computed here
+    const std::string& card_error() const { return card_error_; }  // the card is lost; nothing can be computed any more
+    void lose_card(const std::string& why) { card_error_ = why; }          // from now on every pass says so
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
     const Kernels& K;
     Options opt;
+    std::function<void(double)> on_layer;  // told before each layer how much of the pass is done, 0 to 1
     std::atomic<bool> halt{false};  // another thread needs the model: the pass under way ends before its next layer by throwing, and its state is of no use any more
 
 protected:
@@ -158,12 +162,14 @@ protected:
     float* spread(int id, float* x, size_t width, int n, int m);
     // What it returns asks for them; other threads can go on meanwhile. x: of m tokens, n: all of the pass.
     std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int m, int n);
-    void quick_head(const float* x, int most, Guess& g);  // among the tokens noticed lately and the most common ones
+    using Rows = std::function<void(const std::vector<std::pair<int, int>>& groups, float* to)>;
+    void quick_head(const float* x, int most, Guess& g, const Rows& rows = {});  // rows: gives the logits of these groups, in full, instead of the product with x; among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);
+    int layers_in_all = 1;
     void meet(State& s) { card_sound(); if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
-    void enter(int layer) { card_sound(); if (halt) throw std::runtime_error("halted"); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
+    void enter(int layer) { card_sound(); if (halt) throw std::runtime_error("halted"); if (on_layer) on_layer(double(layer) / std::max(layers_in_all, 1)); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
     QMat head_;
     std::vector<QInput> qin_;
@@ -182,7 +188,7 @@ private:
 std::unique_ptr<Model> open_model(const Options& o);
 uint16_t quantize8(const float* f, int len, int8_t* out);  // to 8 bits with one scale, which is returned as a half float
 inline void touch(Buffer& b) { for (size_t i = 0; i < b.n; i += kPage) ((volatile uint8_t*)b.p)[i] = 0; }  // takes the memory now, not as the conversation grows
-inline float sigmoid(float x) { return 1.0f / (1.0f + float(std::exp(double(-x)))); }
+inline float sigmoid(float x) { return 1.0f / (1.0f + (float)std::exp(-(double)x)); }
 void bench_computer(const Options& o);
 void bench_context(Model& m, const std::vector<int>& ids, const std::string& dir, const std::vector<int64_t>& sizes, int gen, bool keep = false);
 

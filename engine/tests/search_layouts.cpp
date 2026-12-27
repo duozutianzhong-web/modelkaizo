@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
     f[1].apart = 1; f[1].list_at = ChatFormat::AFTER; SearchNeed need(m, f[0]); need.learn(folder + "/search.json");
     const auto read = [&](State& s, ChatWriter& w) { w.flush(); for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)m.opt.max_batch); m.forward(s, &w.tokens[i], k, lg.data(), 0); m.accept(s, k); i += k; } w.tokens.clear(); };
     const auto file = [&](int l) { return folder + (l ? "/two" : "/one"); };
-    for (int l = 0; l < 2; l++) if (!std::filesystem::exists(fs_path(file(l) + ".state", Vault()))) {
+    for (int l = 0; l < 2; l++) if (!std::filesystem::exists(fs_path(file(l) + ".state"))) {
         ChatWriter w(m.tok, f[l].cut); w.add(f[l].open(0, std::string(ChatEngine::kUse) + "\n\nToday is Saturday, 2026-12-26.", ChatEngine::kFunctions), !f[l].apart); auto s = m.new_state(file(l), Vault()); read(*s, w); m.save(*s, file(l) + ".state", Vault());
     }
     double low[2] = {1e9, 1e9}, high[2] = {-1e9, -1e9}; int missed[2] = {}, needless[2] = {};

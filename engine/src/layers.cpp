@@ -16,7 +16,7 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     none = {}; return_free_memory();
 }
 static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
-static constexpr uint64_t kCardRam = 2 * kCardWork + (uint64_t(80) << 20);  // the way there and back, and the driver
+static constexpr uint64_t kCardRam = 2 * kCardWork + (uint64_t(144) << 20);  // the way there and back, that of the experts, and the driver
 void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     if (!card_error_.empty()) return;
     try {
@@ -38,6 +38,7 @@ void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     } catch (const std::exception& e) { card_error_ = e.what(); }
 }
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
+    layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
     if (opt.card != kNoCard && !opt.hollow && !card) {
         std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
@@ -317,7 +318,7 @@ void Model::best(const float* l, int n, int most, std::vector<std::pair<float, i
 
 // The likeliest tokens, for a guess. Only looks at a part of the vocabulary of constant size, and finds the candidates by the top two
 // bits of the weights; those are then scored in full.
-void Model::quick_head(const float* x, int most, Guess& g) {
+void Model::quick_head(const float* x, int most, Guess& g, const Rows& rows) {
     const int G = head_.groups(), D = head_.nc; QMat rough = head_; if (rough.fmt == Fmt::K6) rough.fmt = Fmt::T6;
     if (hot_.empty() || ++hot_age_ >= 32) {
         std::vector<int> pick(G); for (int i = 0; i < G; i++) pick[i] = i;
@@ -325,14 +326,14 @@ void Model::quick_head(const float* x, int most, Guess& g) {
         hot_.clear(); hot_age_ = 0; for (int i : pick) if (!hot_.empty() && hot_.back().second == i && i - hot_.back().first < 64) hot_.back().second++; else hot_.push_back({i, i + 1});
     }
     int n = 0; std::vector<int> at; for (auto& r : hot_) { at.push_back(n); n += (r.second - r.first) * kRows; }
-    float* lg = scratch(S_GUESS, size_t(n)); quantize_all(x, D - head_.pad, 1, D, S_Q, head_.pad); const QInput in = qin_[0];
-    if (head_.card >= 0) {  // in full at once
+    float* lg = scratch(S_GUESS, size_t(n)); QInput in{}; if (!rows) { quantize_all(x, D - head_.pad, 1, D, S_Q, head_.pad); in = qin_[0]; }
+    if (rows) rows(hot_, lg); else if (head_.card >= 0) {  // in full at once
         std::vector<CardJob> jobs; for (size_t i = 0; i < hot_.size(); i++) jobs.push_back({&head_, &in, lg + at[i], size_t(n), hot_[i].first, hot_[i].second}); on_card(jobs, 1);
     } else pool.dynamic((int)hot_.size(), 4, [&](int a, int e) { for (int i = a; i < e; i++) K.matmul(rough, &in, 1, lg + at[i], n, hot_[i].first, hot_[i].second); });
     if (hot_.back().second == G) for (int i = vocab - (G - 1) * kRows; i < kRows; i++) lg[n - kRows + i] = -1e30f;  // padding
     auto& top = g.top; best(lg, n, most, top); K.softmax(lg, n); double sum = 1, first = 0;
     for (auto& [l, i] : top) {  // swaps each candidate's rough share of the total for the exact one
-        const int r = int(std::upper_bound(at.begin(), at.end(), i) - at.begin()) - 1, id = hot_[r].first * kRows + i - at[r]; alignas(64) float e[kRows]; if (head_.card >= 0) { l = lg[i]; i = id; continue; }
+        const int r = int(std::upper_bound(at.begin(), at.end(), i) - at.begin()) - 1, id = hot_[r].first * kRows + i - at[r]; alignas(64) float e[kRows]; if (rows || head_.card >= 0) { l = lg[i]; i = id; continue; }
         K.matmul(head_, &in, 1, e, kRows, id / kRows, id / kRows + 1); const double w = lg[i] * std::exp(double(e[id % kRows]) - l); sum += w - lg[i]; l = (float)w; i = id;
     }
     // The shares are turned back into logits, up to a constant.
