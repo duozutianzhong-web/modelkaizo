@@ -470,6 +470,11 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
             go(p); id = say(p)[0]['id']; do(p, load='large'); l = until(p, lambda m, l: m['large']['whole'] and not l.get('job')); check(entry(p, 'small')['used'] and not entry(p, 'large')['used'] and 'use' in entry(p, 'large')['can'] and is_small(say(p, chat=id)) and same(p) and LARGE <= there(p), 'owned: the other one is loaded and only lies there', l)
             do(p, delete='large'); l = until(p, lambda m, l: not m['large']['there']); check(is_small(say(p, chat=id)) and there(p) == SMALL and same(p) and ours(p), 'owned: the other one is deleted, the chat goes on', there(p)); do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job'))
             do(p, use='large'); until(p, lambda m, l: m['large']['used']); check(is_big(say(p, chat=id)) and same(p), 'owned: it is put to use, and nothing is deleted for that', there(p)); do(p, delete='large'); until(p, lambda m, l: m['small']['used']); check(is_small(say(p, chat=id)) and there(p) == SMALL and ours(p) and not none(p.status()), 'owned: with that one deleted it goes on with the other', there(p))
+    def returns():  # the small one is deleted while the large one is in use, comes again beside it, and they change places twice
+        with lay('zurück', Two()) as p:
+            go(p); id = say(p)[0]['id']; do(p, load='large'); until(p, lambda m, l: m['large']['whole'] and not l.get('job')); do(p, use='large'); until(p, lambda m, l: m['large']['used']); a = do(p, delete='small'); l = until(p, lambda m, l: not m['small']['there']); check(a[0] == 200 and there(p) == LARGE and is_big(say(p, chat=id)) and ours(p), 'owned: the small one goes while the large one is in use', [a, there(p)])
+            a = do(p, load='small'); until(p, lambda m, l: m['small']['whole'] and not l.get('job')); check(a[0] == 200 and there(p) == SMALL | LARGE and entry(p, 'large')['used'] and is_big(say(p, chat=id)) and all(open(p.path('models', n), 'rb').read() == begun[n] for n in SMALL), 'owned: it comes again beside it, byte for byte', [a, there(p)])
+            for to, right in (('small', is_small), ('large', is_big)): a = do(p, use=to); until(p, lambda m, l: m[to]['used']); check(a[0] == 200 and right(say(p, chat=id)) and there(p) == SMALL | LARGE and ours(p), f'owned: they change places, and both stay: {to}', [a, there(p)])
     def half():  # an unfinished one
         hub = Two(); hub.slow = 0.02
         with lay('unfertig', hub) as p:
@@ -526,7 +531,7 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
         with lay('allein', Two(), HOME=other, XDG_DATA_HOME=other, LOCALAPPDATA=other) as p:
             os.remove(p.path(START)); go(p); id = say(p)[0]['id']; a = p.ask('POST', '/api/models', {'delete': 'small'}); p.wait(lambda s: s.get('none')); p.end(); go(p); chats = json.loads(p.ask('GET', '/api/chats')[1]); chats = chats if isinstance(chats, list) else chats.get('chats')
             b = p.ask('POST', '/api/models', {'load': 'small'}); p.wait(lambda s: not s.get('none')); check(a[0] == b[0] == 200 and [c['id'] for c in chats] == [id] and is_small(say(p, 'three', chat=id)) and not [n for _, _, f in os.walk(other) for n in f if n == 'settings.txt'], 'owned: without a model it stays in its folder', [a, b, chats, p.said()])
-    for f in (used, both, half, broken, cut, wrongs, narrow, foreign, figure, his, alone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
+    for f in (used, both, returns, half, broken, cut, wrongs, narrow, foreign, figure, his, alone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
         try: f()
         except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
 
