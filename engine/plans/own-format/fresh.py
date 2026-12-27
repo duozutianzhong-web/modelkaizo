@@ -8,6 +8,7 @@ C4,STACK=('allenai/c4/resolve/1588ec454efa1a09f29cd18ddd04fe05fc8653a2/multiling
 for name,path,part in [('ja.gz',C4[0],'0-700000'),('en.gz',C4[1],'0-500000'),('med.json','FreedomIntelligence/medical-o1-reasoning-SFT/resolve/fc2c9e8a37b38f38da6d449564a8c350b244aef4/medical_o1_sft.json','20000000-20400000'),
                        ('limo.jsonl','GAIR/LIMO/resolve/b60f4462da9d927930b9c9bd43399cf875564416/limo.jsonl','9000000-9300000')]+[(l+'.json',STACK+l+'/data.json','') for l in 'php ruby kotlin c-sharp lua'.split()]:
     if not os.path.exists(f'{raw}/{name}'): subprocess.run(['curl','-fsSL','--retry','5','-m','300',*(['-r',part] if part else []),'-o',f'{raw}/{name}','https://huggingface.co/datasets/'+path],check=True); random.seed(20261227); N=14
+random.seed(20261227); N=14
 rd=lambda n:open(f'{raw}/{n}','rb').read()
 def pages(b): return [json.loads(x)['text'] for x in zlib.decompressobj(31).decompress(b).decode('utf8','ignore').split('\n')[:-1]]
 def talk(q,think,a): return f'<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n<think>\n{think}\n</think>\n\n{a}<|im_end|>\n'
