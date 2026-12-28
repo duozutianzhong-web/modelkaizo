@@ -71,8 +71,8 @@ size_t plan_before(const std::string& said) {
         const std::string x = line(at); if (x.starts_with("「") || x.starts_with("『")) break;
         if (std::smatch m; std::regex_search(x, m, scenes)) {
             const std::string y = said.substr(at + m.position(), 3000), left = x.substr(0, m.position()); const auto n = [&](const char* q) { int k = 0; for (size_t p = 0; (p = left.find(q, p)) != left.npos; p += 3) k++; return k; };
-            std::smatch a, b; if (!std::regex_search(y, a, first) || !std::regex_search(y, b, second) || a.position() > b.position() || n("「") > n("」")) break;
-            counted = true; end = behind(at);
+            std::smatch a, b; if (!std::regex_search(y, a, first) || !std::regex_search(y, b, second) || a.position() > b.position() || n("「") > n("」")) { if (!has(x, objected)) break; } else counted = true;
+            end = behind(at);
         } else if (has(x, objected)) end = behind(at);
         lines += !empty(x);
     }
