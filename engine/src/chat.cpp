@@ -1468,11 +1468,13 @@ Json ChatEngine::answer(Answer& a) {
     bool in_thought = a.more && old.find("in_thought");
     int read_n = 0; double read_s = 0;
     std::vector<std::string> his_words; for (size_t i = 0; i < at; i++) if (msgs.a[i].str("role") == "user") his_words.push_back(msgs.a[i].str("text"));
-    const StoryTalk talk = story_talk(his_words, text); const bool invents = talk.invents, story = talk.writes;
+    StoryTalk talk = story_talk(his_words, text); if (kLinesAlone && talk.on && !talk.anew && !talk.amends && at && msgs.a[at - 1].find("same") && !spoken(text).empty()) talk.writes = talk.invents = talk.amends = talk.manner = true;  // the example it has asked for
+    const bool invents = talk.invents, story = talk.writes;
     bool parts = false, mended = false; const auto versions = [&] {  // the answers that hold one; parts: some only go on with another; mended: something was changed in one
         std::vector<size_t> r; std::vector<std::string> before; for (size_t i = 0; i + 1 < at; i++) if (msgs.a[i].str("role") == "user") {
             const Json& m = msgs.a[i + 1]; const std::string q = msgs.a[i].str("text"); const Json* l = m.find("changes"); const StoryTalk t = story_talk(before, q); before.push_back(q);
             if (m.find("same")) mended = true; else if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) parts = parts || (!r.empty() && t.writes && !t.anew && !t.amends && !m.find("version")), mended = mended || t.amends, r.push_back(i + 1);
+            else if (m.str("role") == "assistant" && t.on && !r.empty() && !m.find("sources") && same_story(msgs.a[r.back()].str("text"), m.str("text"))) mended = true, r.push_back(i + 1);  // whatever it was asked with
         }
         return r;
     };
@@ -1480,7 +1482,7 @@ Json ChatEngine::answer(Answer& a) {
     if (const Back way = goes_back(text); talk.back && way != Back::NO && !a.more) {
         auto l = versions(); std::erase_if(l, [&](size_t i) { return msgs.a[i].find("changes") && msgs.a[i].str("text").size() < 300; });  // that one only says what it did with a note
         const auto of = [&](size_t i) { return (size_t)msgs.a[i].num("version", double(i)); };
-        const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (i < now && !msgs.a[i].str("text").empty() && (to == now || way == Back::ONE)) to = of(i); }
+        const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; const bool nothing = !l.empty() && at && msgs.a[at - 1].find("same") && msgs.a[at - 1].str("text") != msgs.a[l.back()].str("text"); bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (!(nothing && way == Back::ONE) && i < now && !msgs.a[i].str("text").empty() && (to == now || way == Back::ONE)) to = of(i); }
         if (any && !parts && !l.empty() && !msgs.a[to].str("text").empty()) {
             for (const size_t i : l) if (!msgs.a[i].find("rejected")) msgs.a[i].set("rejected", true);
             const std::string was = msgs.a[to].str("text"); emit(Json::object({{"type", "text"}, {"delta", was}})); Json r = Json::object({{"role", "assistant"}, {"think", ""}, {"text", was}, {"tokens", 0}, {"seconds", 0}, {"version", double(to)}}); if (!kept.a.empty()) r.set("changes", kept);
@@ -1519,7 +1521,7 @@ Json ChatEngine::answer(Answer& a) {
     std::vector<Copies::File> texts; const auto add_texts = [&](const Json& m) { if (const Json* l = m.find("files")) for (const Json& f : l->a) if (f.str("kind") != "image") texts.push_back({f.str("name"), [this, here, id = f.str("id")] { return file(here, id); }}); }; for (const Json& m : msgs.a) add_texts(m); const size_t older = texts.size(); add_texts(question); const size_t came = texts.size() - older;
     const std::string undone = may & NOTES ? vault->begin(a.id, text, msgs, kept, texts, came) : ""; const auto changes = [&] { return may & NOTES ? vault->changes() : kept; }; if (may & NOTES) for (const Json& x : steps.a) vault->seen(x.str("result"));
     for (const Json& c : changes().a) emit(Json::object({{"type", "change"}, {"change", c}}));
-    std::string in_lines; if (talk.manner && !a.more) for (size_t i = at; i-- > 0 && in_lines.empty();) if (const Json& m = msgs.a[i]; m.str("role") == "assistant" && !m.find("rejected") && m.str("text").size() > 300 && !spoken(m.str("text")).empty()) in_lines = m.str("text");  // the story of which only the lines of speech are written
+    std::string in_lines; if (kLinesAlone && talk.manner && !a.more) for (size_t i = at; i-- > 0 && in_lines.empty();) if (const Json& m = msgs.a[i]; m.str("role") == "assistant" && !m.find("rejected") && m.str("text").size() > 300 && !spoken(m.str("text")).empty()) in_lines = m.str("text");  // the story of which only the lines of speech are written
     std::string plan = talk.anew && !a.more && effort == 1 ? kPlan[in_japanese(text)] : "";
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     const auto leaves = [&] {
@@ -1702,7 +1704,7 @@ Json ChatEngine::answer(Answer& a) {
         auto turn = [&](ReplyReader::Part p) { if (const bool c = p == ReplyReader::CALL, t = p == ReplyReader::THOUGHT; asking != c || thinking != t) flush(true), asking = c, thinking = t; };
         std::vector<int> wrote;  // in the latest step
         std::vector<int> shown; std::vector<size_t> until; size_t good = 0;  // the tokens of the text, how long it was before each, and before it began to repeat itself
-        const double cool = std::min(sp.temperature, kFromPages), usual = talk.amends && in_lines.empty() ? cool : sources.a.empty() || story || (invents && !gathers(text)) ? sp.temperature : cool; Sampling now = sp; now.temperature = asking ? cool : usual; now.prose = story && !asking && !thinking;
+        const double cool = std::min(sp.temperature, kFromPages), usual = talk.amends && !(kLinesAlone && talk.manner) ? cool : sources.a.empty() || story || (invents && !gathers(text)) ? sp.temperature : cool; Sampling now = sp; now.temperature = asking ? cool : usual; now.prose = story && !asking && !thinking;
         Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false; if (sp.presence > 0) dec.written(m_.tok.encode(said));
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
         // No call is written any more, and no end before a word was said.
@@ -1724,7 +1726,7 @@ Json ChatEngine::answer(Answer& a) {
             if (eat_.enough()) { natural = true; return false; }
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { shown.push_back(k); until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
-            if (!in_lines.empty() && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const Respoken r = respoken(in_lines, said.substr(said_at) + batch, false); r.whole && renewed(r)) { natural = true; return false; }  // it often writes them as they were first, and then anew
+            if (!in_lines.empty() && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const Respoken r = respoken(in_lines, said.substr(said_at) + batch, false); (r.whole && renewed(r)) || said.size() - said_at + batch.size() > 2 * to_respeak(in_lines).size() + 600) { natural = true; return false; }  // it often writes them as they were first, and then anew
             if (story && !talk.amends && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t twice = told_twice(said.substr(said_at)); twice != said.npos) { repeats = true; good = said_at + twice; return false; }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
             if (no_more && said.size() > said_at) dec.never(calls_begin);
