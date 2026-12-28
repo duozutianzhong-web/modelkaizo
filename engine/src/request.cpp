@@ -309,6 +309,11 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         all("(設定|口調|話し方|話|物語|小説|ストーリー|文章|全体|全部|これ|それ|内容|展開|流れ|筋|性格|キャラ|日本語|立場)(を|も|と)|(it|this|that|story|text)"),
         small("(直|変え|変更し|修正し|増やし|減らし|足し|加え|削っ|削除し|消し|入れ|外し|縮め|伸ばし|付け|つけ|くし|にし|めにし)(て|ろ|なさい)|直し(て|ろ)|直せ|make it|change|fix|shorten|lengthen|translate|add|remove", std::regex::icase),
         about("(^|の|、)(感想|要約|解説|書評|レビュー|評価|分析|紹介文|あらすじ|粗筋)(を|も)(?:(?!。|、)[^\\n]){0,24}(書|作|教|まとめ|聞かせ)");
+    // Something beside the story is to be written again or changed: a list, a diary, who is in it.
+    static const std::regex beside("(リスト|一覧|日記|日誌|予定|予定表|計画表|献立|レシピ|メール|あらすじ|粗筋|人物|人物表|人たち)(」|』)?(を|も)(もう一度|もう一回|最初から|はじめから|初めから|全部|すべて|きれいに|短く|詳しく|、)*((書き|作り|まとめ|やり)?直|書き換え|変え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?の(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え|消|足|加え)|の予定を(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?に(?:(?!。|、)[^\n]){1,40}(書き(足|加え)|足し|加え)"),
+        inside("(場面|シーン|章|段落|物語|小説|話)(に|を)|人物(を|も)(全部|すべて|もう一度)?変え");
+    // A list, a diary, the sheet of the characters: written again or added to, it is not the story that is.
+    static const std::regex aside("(日記|日誌|リスト|一覧|献立|レシピ|家計簿|スケジュール|予定(表)?|計画(表)?|年表|あらすじ|粗筋|(人物|キャラ(クター)?)(表|紹介|一覧|の(紹介|設定|まとめ))?)(」|』)?((の(最後|終わり|先頭|頭|最初|下|上|中))?(に|へ)(?:(?!。)[^\n]){0,60}書(き)?(足|加|込|入|い)|(の(最後|終わり|最初|先頭)の(行|一行|項目))?(を|も)(?:(?!。|、|を|て|で)[^\n]){0,16}((書き|作り|やり|練り|考え|まとめ)直|書き換え|書い(て|と)|作っ(て|と)|消し(て|と)|rewrite))");
     static const std::regex further("(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))|(続け|go on|continue)", std::regex::icase);  // something new is to be written, whatever is changed on the way
     // Told to go on and to change something at once, it writes the last scene again with the change in it. Told only to go on it needs no word about that, and writes worse with one.
     static const std::regex onward("続き|続け|つづき|(場面|シーン|章|後日談|エピローグ)(を|も)|go on|continue", std::regex::icase), manner_of("(中心|メイン|一緒|大事|大切|参考|もと|元|基|テーマ|感じ|ふう|風|口調|視点)に(する|して)"),
@@ -316,12 +321,9 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     static const std::regex next("^(続き|つづき)(。|、|を|で|は|$)|(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))");  // also after a question about the story
     static const std::regex speech("口調|話し方|しゃべり方|喋り方|一人称|二人称|呼び方|語尾|台詞|セリフ|way .{0,20}(speak|talk)", std::regex::icase),
         besides("支離滅裂|ちゃくちゃ|茶苦茶|意味|つじつま|辻褄|矛盾|破綻|設定|展開|筋|内容|文章|日本語|立場|性格|場面|流れ|物語|小説|ストーリー|話(が|も|は|の)|同じ|名前|調べ|nonsense|incoherent|sense|plot|scene");  // something else is blamed, too
-    // Something beside the story is to be written again or changed: a list, a diary, who is in it.
-    static const std::regex beside("(リスト|一覧|日記|日誌|予定|予定表|計画表|献立|レシピ|メール|あらすじ|粗筋|人物|人物表|人たち)(」|』)?(を|も)(もう一度|もう一回|最初から|はじめから|初めから|全部|すべて|きれいに|短く|詳しく|、)*((書き|作り|まとめ|やり)?直|書き換え|変え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?の(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え|消|足|加え)|の予定を(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?に(?:(?!。|、)[^\n]){1,40}(書き(足|加え)|足し|加え)"),
-        inside("(場面|シーン|章|段落|物語|小説|話)(に|を)");
     StoryTalk r; bool on = false, wrote = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
-        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (any(q, beside) && !any(q, inside));
+        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (!any(q, tells) && any(q, aside)) || (any(q, beside) && !any(q, inside));
         if (on && !named && any(q, other)) on = false;
         const bool was = on;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
