@@ -27,6 +27,7 @@ int main() {
     day("5月19日（日）", "5月19日（金）", "the year of that day from the notes", "いつ？", "誕生日 2028-05-19");
     day("会議は1月11日(月)10時", "会議は1月11日(月)10時", "it stands so in what was read", "いつ？", "餅つき大会は1月11日(月)10時から");
     day("最少は4月15日（火）、2027年4月15日（火）でした。", "最少は4月15日（火）、2027年4月15日（木）でした。", "a page may mean another year", "いつ？", "4月15日", true);
+    day("（1月29日・木曜日）、1月29日・火の用心", "（1月29日・金曜日）、1月29日・火の用心", "a dot between them");
     day("2月30日（月）、13月1日（火）、1月", "2月30日（月）、13月1日（火）、1月", "no such day, and the end in the middle");
     { DayNames d("1月31日の土曜に会う。予定に入れて", today); std::string s = d.push("1月31日（土）ですね。1月31日（土）"); s += d.flush(); check(s, "1月31日（土）ですね。1月31日（土）", "the weekday that the user named stays"); check(d.closing(true), "\n\n※2027年1月31日は日曜日です。日付と曜日のどちらが正しいか、確かめてください。", "and is told of, once"); check(d.closing(false), "\n\nNote: 2027-01-31 is a Sunday. Please check which is right, the date or the weekday.", "in English, too"); }
 

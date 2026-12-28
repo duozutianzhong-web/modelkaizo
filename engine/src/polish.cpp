@@ -24,7 +24,7 @@ Dated dated_at(const std::string& s, size_t i) {
     if (n > 999) { d.year = n; space(); if (const int k = is({"年", "-", "/"}); k != 1) return k ? more : none; space(); n = digits(2); if (i == s.size()) return more; }
     d.month = n; space(); if (const int k = d.year ? is({"月", "-", "/"}) : is({"月", "/"}); k != 1) return k ? more : none;
     space(); d.day = digits(2); if (i == s.size()) return more; space(); if (is({"日"}) == 2) return more;
-    d.date = i - from; if (is({"**"}) == 2) return more; space(); const int open = is({"（", "("}); if (open == 2 || i == s.size()) return more;
+    d.date = i - from; if (is({"**"}) == 2) return more; space(); const int open = is({"（", "("}); if (open == 2 || i == s.size() || (!open && is({"・"}) == 2) || i == s.size()) return more;
     d.at = i; d.said = -1; for (int k = 0; k < 7; k++) { if (!s.compare(i, 3, kDays[k])) d.said = k, i += 3; if (d.said >= 0) break; }
     if (d.said >= 0) {
         if (i == s.size()) return more; const size_t name = i; const int k = is({"曜"}); if (k == 2) return more; if (!open && !k) return none; if (k && is({"日"}) == 2) return more;
