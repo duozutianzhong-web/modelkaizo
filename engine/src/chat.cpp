@@ -1645,9 +1645,30 @@ Json ChatEngine::answer(Answer& a) {
     // Before the web is asked, in the same round. Whether they say something: if not, all is as if they had not been asked.
     std::string in_vault; std::set<std::string> looked_for; const auto notes_say = [&](std::vector<Call> c) { in_vault = look_up(std::move(c), text, msgs, steps, sources, refused, {}, {search, true, guard, read_notes, "", true}, tell); mark_notes(); return in_vault.find(kFromNotes) != in_vault.npos; };
     const auto own_call = [&] { std::string s; for (auto& [mark, x] : in_notes(number, true)) s += x; return calls(fmt_, s); };
+    // Once notes were read, the words for a search are written anew where nothing of them is known. So what the model writes here is not waited for: its call is ended with those words.
+    const auto shut_in = [&] { return std::any_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.str("result").starts_with(kOfNotes); }); };  // held back once: nor with the same name in another spelling
+    const auto known_at_home = [&](bool shut) { return (elsewhere || shut || !Notes::asks_web(text)) && (of_his || shut || (!needs_web && notes->fit(text, pace).any >= 0.9 && std::any_of(steps.a.begin(), steps.a.end(), [&](const Json& x) { return of_home(fmt_, x); }))); };
+    const auto without_notes = [&](std::vector<Call>& c) {
+        Json others = Json::array(); for (size_t i = 0, clean = first_notes(msgs); i < msgs.a.size(); i++) if (i + 1 == msgs.a.size() || (msgs.a[i].str("role") == "user" && Notes::only_web(text) && i + 3 >= msgs.a.size()) || (!(in_tale && notes_first) && (i < clean || (msgs.a[i].str("role") == "user" && !of_home(fmt_, msgs, i))))) others.a.push_back(msgs.a[i]);  // nothing for a search is written out of what was said about the notes, nor out of a story that the question has left
+        return words_without_notes(c, text, others, searches, turned_down, open_yet("", "、"));
+    };
+    std::optional<std::vector<Call>> spared; const auto spare = [&](const std::string& asked) {
+        if (!search || guard.empty()) return false;
+        const auto opens = [&](const char* key) { std::string open; for (auto& [mark, x] : fmt_.call("web_search", number, key, "")) open += x; return asked == open; };
+        if (!(opens("goal") || opens("about")) || known_at_home(shut_in())) return false;
+        spared.emplace(1); (*spared)[0].name = "web_search"; return true;
+    };
+    const auto rest_of_spared = [&](const std::string& asked) {
+        without_notes(*spared); std::string goal, queries, of, all, more;
+        for (auto& x : *spared) { goal += (goal.empty() || x.goal.empty() ? "" : ", ") + x.goal; for (auto& q : x.queries) queries += (queries.empty() ? "" : "\n") + q; if (!x.of.empty()) of += (of.empty() ? "" : "\n") + x.of; }
+        if (goal.empty()) goal = beginning_of(text, 300);
+        std::vector<std::pair<std::string, std::string>> args{{"goal", goal}, {"queries", queries.empty() ? goal : queries}}; for (auto& [mark, x] : fmt_.call("web_search", number, args)) all += x;
+        if (!all.starts_with(asked)) { args.insert(args.begin(), {"about", of.empty() ? "-" : of}); all.clear(); for (auto& [mark, x] : fmt_.call("web_search", number, args)) all += x; }
+        fmt_.complete(all, needed, number, more); return all.substr(asked.size()) + more;
+    };
     brought_.clear(); given_ = 0; nobody_ = false; eat_ = {}; opening_.clear();
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
-        size_t had = sources.a.size(); in_vault.clear();
+        size_t had = sources.a.size(); in_vault.clear(); spared.reset();
         // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
         std::vector<int> before; if (!round && ask_first && !opened) { ChatWriter b(m_.tok); b.add(fmt_.answer(false)); b.flush(); before = b.tokens; }
         const bool page_named = search && tools && !address(text).empty(), chooses = notes_first && tools && VaultTools::orders(text);  // chooses: the model does, which function
@@ -1716,7 +1737,7 @@ Json ChatEngine::answer(Answer& a) {
             // Once the last argument is complete the rest of a call is always the same: it is read together with the result instead of being written.
             if (asking && asked.size() > (!tools ? 300 : asked.find("change_note") == asked.npos ? 3000 : 100000)) { natural = true; return false; }  // it does not find an end
             if (asking && !tools && m_.tok.bytes(k).find('\n') != std::string::npos) { natural = true; return false; }
-            if (asking && tools && fmt_.complete(asked, needed, number, rest)) { natural = true; return false; }
+            if (asking && tools && (fmt_.complete(asked, needed, number, rest) || (round < rounds && !stop_ && spare(asked)))) { natural = true; return false; }
             if (asking && tools && (may & NOTES) && asked.size() > compared + 120 && valid_utf8(asked)) {  // a text that is there already is not written once more
                 compared = asked.size(); std::string end; if (fmt_.ended(asked, "", needed, number, end)) if (const auto l = calls(fmt_, asked + end); !l.empty() && vault->copies(l.back()) && fmt_.ended(asked, Copies::kRest, needed, number, rest)) { natural = true; return false; }
             }
@@ -1735,6 +1756,7 @@ Json ChatEngine::answer(Answer& a) {
         doing_.writing(m_);
         bool ended = !pending_.empty(); more = ended && goes; int last = -1;
         if (!round && asked_notes == 2) { ended = natural = true; if (tools) fmt_.complete(asked, needed, number, rest); }  // nothing is left to write
+        else if (!ended && asking && tools && round < rounds && !stop_ && spare(asked)) ended = natural = true;
         else if (!ended && !(goes && thinking && too_long())) { last = dec.pick(lg.data()); ended = !take(last); }
         for (;;) {
             if (thinking && reader.within() && too_long() && u8.whole() && cut < 0 && !natural && pending_.empty()) {  // on with the reply
@@ -1760,6 +1782,7 @@ Json ChatEngine::answer(Answer& a) {
         }
         batch += u8.push(reader.held()); flush(true); in_thought = thinking; gen_s += now_s() - t1; if (cut >= 0) { pending_.push_back(cut); more = true; }
         if (repeats) { good = sentence_end(said, good); emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
+        if (spared) rest = rest_of_spared(asked);
         if (!rest.empty()) add_call(true, rest);
         ChatWriter e(m_.tok); e.layout(rest + fmt_.end(reader.part() == ReplyReader::THOUGHT, asking)); pending_.insert(pending_.end(), e.tokens.begin(), e.tokens.end());  // plain text at its end is put in front of what comes next
         auto whole = [](const std::string& s) { Utf8Stream u; std::string r = u.push(s); return r += u.flush(); };  // the service refuses half a character
@@ -1772,10 +1795,8 @@ Json ChatEngine::answer(Answer& a) {
         // It asks once more though there is nothing left: then it has to write the answer, for words are what the user waits for.
         if (round > rounds) { if (no_more || !tools || !steps.a.back().str("text").empty()) break; no_more = true; rounds = round; }
         // What his notes have answered is not looked for on the web as well, unless he asks for the web or the question needs both.
-        const bool shut = std::any_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.str("result").starts_with(kOfNotes); });  // held back once: nor with the same name in another spelling
-        const bool at_home = search && (elsewhere || shut || !Notes::asks_web(text)) && (of_his || shut || (!needs_web && notes->fit(text, pace).any >= 0.9 && std::any_of(steps.a.begin(), steps.a.end(), [&](const Json& x) { return of_home(fmt_, x); }))) && std::erase_if(wanted, [](auto& x) { return x.name == "web_search"; }) && wanted.empty();
-        Json others = Json::array(); for (size_t i = 0, clean = first_notes(msgs); i < msgs.a.size(); i++) if (i + 1 == msgs.a.size() || (msgs.a[i].str("role") == "user" && Notes::only_web(text) && i + 3 >= msgs.a.size()) || (!(in_tale && notes_first) && (i < clean || (msgs.a[i].str("role") == "user" && !of_home(fmt_, msgs, i))))) others.a.push_back(msgs.a[i]);  // nothing for a search is written out of what was said about the notes, nor out of a story that the question has left
-        const bool all_known = search && !guard.empty() && round < rounds && words_without_notes(wanted, text, others, searches, turned_down, open_yet("", "、")) && wanted.empty();
+        const bool shut = shut_in(), at_home = search && known_at_home(shut) && std::erase_if(wanted, [](auto& x) { return x.name == "web_search"; }) && wanted.empty();
+        bool all_known = spared && spared->empty(); if (spared) wanted = *spared; else if (search && !guard.empty() && round < rounds) all_known = without_notes(wanted) && wanted.empty();
         if (search && !guard.empty() && round < rounds) { Json l = Json::array(); for (auto& x : wanted) if (x.name == "web_search" && !x.goal.empty()) { Json q = Json::array(); for (auto& y : x.queries) q.a.push_back(y); l.a.push_back(Json::object({{"goal", x.goal}, {"queries", q}, {"of", x.of}})); } if (!l.a.empty()) steps.a.back().set("sent", l); }  // what went out, not what the model wrote
         const bool read_already = !in_vault.empty() && asked_notes; bool turned = false; Call one; Notes::Where to = where;
         if (notes_first && search) {  // what the model would send counts, too
