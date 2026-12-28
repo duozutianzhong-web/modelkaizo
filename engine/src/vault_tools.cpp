@@ -303,6 +303,50 @@ std::string VaultTools::begin(const std::string& chat, const std::string& words,
     for (const Json& m : before.a) { if (m.str("role") == "user") anew(m.str("text")); if (const Json* x = m.find("changes")) for (const Json& c : x->a) if (state(c) == "made" && (c.str("action") == "create" || c.str("action") == "append")) wrote.push_back(c.str("id")); }
     anew(words); return news;
 }
+double VaultTools::share(const std::string& text, const std::string& of) {
+    const auto pieces = [](const std::string& s) {
+        std::vector<uint32_t> l; std::vector<uint64_t> r; for (size_t i = 0; i < s.size();) { const unsigned char c = s[i]; const int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; uint32_t x = n == 1 ? c : c & (0x7F >> n); for (int k = 1; k < n && i + k < s.size(); k++) x = x << 6 | (s[i + k] & 0x3F); i += n; if (n == 1 ? std::isalnum(c) : x >= 0x3041 ? x < 0xFF00 || (x > 0xFF0F && x < 0xFFE0) : x > 0xBF && x < 0x2000) l.push_back(n == 1 ? std::tolower(c) : x); }
+        for (size_t i = 0; i + 2 < l.size(); i++) r.push_back(uint64_t(l[i]) << 42 | uint64_t(l[i + 1]) << 21 | l[i + 2]); return r;
+    };
+    const auto a = pieces(text), b = pieces(of); if (a.empty()) return 0; const std::set<uint64_t> there(b.begin(), b.end()); return double(std::count_if(a.begin(), a.end(), [&](uint64_t x) { return there.count(x); })) / double(a.size());
+}
+Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<size_t>& versions, size_t now, const std::string& story, const std::string& his, bool own, const Tell& tell, Json* renew) {
+    std::lock_guard<std::mutex> l(m_); Json r = Json::array(); std::vector<size_t> tells; std::vector<std::string> stories; std::string typed = his, read, told;
+    for (const size_t i : versions) if (const std::string s = Copies::story(msgs.a[i]); !s.empty()) tells.push_back(i), stories.push_back(s), told += "\n" + s;
+    if (tells.empty()) return r;
+    for (const Json& m : msgs.a) if (m.str("role") == "user") typed += "\n" + m.str("text"); else if (const Json* x = m.find("steps")) for (const Json& s : x->a) if (const std::string f = s.str("result"); std::none_of(stories.begin(), stories.end(), [&](auto& y) { return share(y, f) >= 0.5; })) read += "\n" + f;  // not what it has read of its own story
+    // What it has written into notes since the first version, as it is now.
+    struct Piece { std::string id, file, action, text; size_t of; bool same, there = true, holds = false; Json* gone = nullptr; }; std::vector<Piece> all; std::set<std::string> made; for (auto& c : edit_.done(kDays)) if (c.applied) made.insert(c.id);
+    for (size_t i = tells[0]; i < msgs.a.size(); i++) if (Json* x = const_cast<Json*>(msgs.a[i].find("changes"))) for (Json& c : x->a) if (state(c) == "made" && made.count(c.str("id"))) {
+        size_t of = tells[0]; bool same = false; for (const size_t v : tells) if (v <= i) of = (size_t)msgs.a[v].num("version", double(v)), same = v == i;
+        if (const std::string id = c.str("piece"); !id.empty()) { for (Piece& p : all) if (p.id == id) { if (c.str("now").empty()) p.there = false, p.gone = &c; else p.text = c.str("now"), p.of = of; } continue; }
+        const std::string action = c.str("action"), copied = c.str("copied"); if ((action != "create" && action != "append") || (!copied.empty() && !copied.starts_with("answer"))) continue;
+        std::string t = c.str("call"); for (int k = 0; k < 3; k++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where
+        if (!copied.empty()) for (auto& d : edit_.done(kDays)) if (d.id == c.str("id")) t = d.after;
+        all.push_back({c.str("id"), c.str("file"), action, t, of, same}); all.back().holds = !c.find("renewed") && share(t, told) >= 0.8 && std::any_of(stories.begin(), stories.end(), [&](auto& s) { return share(s, t) >= 0.6; });  // most of it, not a synopsis in its words
+    }
+    // Everything is a change like any other: seen below the answer, and undone there.
+    const auto change = [&](Piece& p, const std::string& text) {
+        try {
+            const std::string is = edit_.text(p.file).second; const bool whole = p.action == "create" && bare(is, " \r\n") == bare(p.text, " \r\n"); if (p.action == "create" && !edit_.own(p.file)) return false;  // the person has written in it since
+            Change c = whole && text.empty() ? edit_.trash(p.file) : edit_.replace(p.file, bare(p.text, "\n") + (text.empty() ? "\n" : ""), text); edit_.apply(c.id, true, chat); c.applied = c.asked = true;
+            Json j = card(c, c.what == "trash" ? "delete" : "replace"); j.set("piece", p.id); j.set("now", text); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); return true;
+        } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", p.file.c_str(), e.what()); return false; }
+    };
+    std::set<std::string> held, there; std::vector<Piece*> back; for (Piece& p : all) if (p.there) {
+        if (p.of == now) { if (p.holds) held.insert(p.file); there.insert(p.file); continue; }
+        const double in_story = share(p.text, told); if (share(p.text, typed) >= 0.5 || (!p.holds && (share(p.text, read) >= 0.5 || (!p.same && in_story < 0.12)))) continue;
+        if (!p.holds && !p.same && in_story < 0.25) { const Json j = Json::object({{"action", p.action}, {"file", p.file}, {"state", "left"}}); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); continue; }  // perhaps it is about something else
+        if (p.holds && !own && held.insert(p.file).second) { change(p, story); continue; }
+        if (change(p, "") && !p.holds) p.there = false;
+    }
+    for (Piece& p : all) if (!p.there && !p.holds && !there.count(p.file)) { if (p.gone && p.of == now) back.push_back(&p); else if (renew && p.action == "create" && edit_.text(p.file).first.empty()) { std::erase_if(renew->a, [&](const Json& x) { return x.str("file") == p.file; }); renew->a.push_back(Json::object({{"file", p.file}, {"text", p.text}})); } }
+    for (auto i = back.rbegin(); i != back.rend(); ++i) try { edit_.undo((*i)->gone->str("id")); (*i)->gone->set("state", "undone"); r.a.push_back(*(*i)->gone); tell(Json::object({{"type", "change"}, {"change", r.a.back()}})); } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", (*i)->file.c_str(), e.what()); }
+    keep_maps(notes_, edit_, chat); return r;
+}
+Json VaultTools::made_anew(const std::string& chat, const std::string& file, const std::string& text) {
+    std::lock_guard<std::mutex> l(m_); Change c = edit_.create(file, text); edit_.apply(c.id, true, chat); c.applied = c.asked = true; Json j = card(c, "create"); j.set("call", "create\n" + file + "\n\n" + text); j.set("renewed", true); keep_maps(notes_, edit_, chat); return j;
+}
 std::string VaultTools::place(const std::string& note) { std::lock_guard<std::mutex> l(m_); return note == "open" ? edit_.open_now() : edit_.daily(Notes::today()); }
 
 bool VaultTools::copies(const ChatFormat::Call& c) const {
