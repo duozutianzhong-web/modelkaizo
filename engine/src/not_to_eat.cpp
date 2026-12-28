@@ -165,7 +165,7 @@ std::string NotToEat::first(int number, bool japanese) const {
 }
 // Whether what stands behind the name takes it away again: そば以外, 小麦を使わない, 年越しそばは避けて.
 static bool warned(const std::string& behind) {
-    static const std::regex near("^(と|や|、|・|および)(?:(?!。|、)[^\\n]){1,40}(アレルギ|抜き|なしで|不使用)|^(粉|製品|の実|成分|由来)?(アレルギ|のアレルギ|以外|の代わり|の代用|ではな|でな|と違|なし|無し|抜き|不使用|フリー|ゼロ|-free| free| allerg| intoler|(製品)?(を|は|が|も|や(?:(?!。|、)[^\n]){1,36}(を|は|が))?(まったく|全く|一切|少しも)?(使わ|使っていな|使用しな|使用せ|含ま|入ら|入れな|入れず|入っていな|不使用|避け))"),
+    static const std::regex near("^のことを?(必ず|きちんと|先に)?(伝え|話し|知らせ|相談)|^(と|や|、|・|および)(?:(?!。|、)[^\\n]){1,40}(アレルギ|抜き|なしで|不使用)|^(粉|製品|の実|成分|由来)?(アレルギ|のアレルギ|以外|の代わり|の代用|ではな|でな|と違|なし|無し|抜き|不使用|フリー|ゼロ|-free| free| allerg| intoler|(製品)?(を|は|が|も|や(?:(?!。|、)[^\n]){1,36}(を|は|が))?(まったく|全く|一切|少しも)?(使わ|使っていな|使用しな|使用せ|含ま|入ら|入れな|入れず|入っていな|不使用|避け))"),
         later("食べられ(な|ま)|食べな(い|く)で|食べてはいけ|食べないよう|食べちゃ|避け|控え|やめ(て|ま|と|た方)|外し|外す|不可|NG|ダメ|だめ|危険|厳し|使えな|使えま|できません|できない|入っていない|含まれていない|書かれていない|入っているので|入っているため|含むので|含むため|入るので|(入って|使って|含まれて)(い)?(ますか|るか)|\\b(avoid|not|never|don't|cannot|can't|without|instead of|contains?|unsafe)\\b", std::regex::icase);
     return std::regex_search(behind, near) || std::regex_search(behind, later) || of_traces(behind);
 }
@@ -234,7 +234,11 @@ void NotToEat::lose(const std::string& u, size_t level) {
 std::string NotToEat::pass(const std::string& s, bool all) {
     if (over_) return ""; rest_ += s; std::string out;
     while (!rest_.empty()) {
-        size_t e = end_of(rest_, 0); if (e == rest_.npos) { if (!all) break; e = rest_.size(); }
+        size_t e = end_of(rest_, 0); if (const size_t bar = rest_.find_first_not_of(" \t"); fresh_ && bar != rest_.npos && rest_[bar] == '|') {  // a row of a table is never torn, and a table of phrases stays or goes whole
+            const auto row = [&](size_t from) { const size_t n = rest_.find('\n', from); return n == rest_.npos ? n : n + 1; };
+            e = row(0); if (wording_) for (size_t next; e != rest_.npos;) { next = rest_.find_first_not_of(" \t", e); if (next == rest_.npos) e = next; else if (rest_[next] == '|') e = row(next); else break; }
+        }
+        if (e == rest_.npos) { if (!all) break; e = rest_.size(); }
         std::string u = rest_.substr(0, e); rest_.erase(0, e); const bool begins = std::exchange(fresh_, u.ends_with('\n')), blank = u.find_first_not_of(" \t\n") == u.npos; if (blank && begins && empty_) continue; const bool after_gap = std::exchange(empty_, blank && begins); const auto as_before = [&] { if (begins) fresh_ = true, empty_ = after_gap; };  // a line of which nothing is left leaves no empty one
         bool mine = false; if (const std::string x = plain(u); !x.empty() && plain(said_first_).find(x) != std::string::npos) { mine = true; if (told_++ >= own_) { as_before(); continue; } }  // the model says once more what the program said first
         for (size_t i = 0, in = 0; open_ && i + 2 < u.size(); i++) { if (!u.compare(i, 3, "（")) in++; else if (!u.compare(i, 3, "）") && in-- == 0) { u.erase(i, 3); in = 0; open_--; i--; } }  // its beginning was held back
@@ -258,12 +262,16 @@ std::string NotToEat::pass(const std::string& s, bool all) {
         if (!blank && !mine && std::regex_search(u, told) && !std::regex_search(u, not_told) && std::any_of(std::begin(kKnown), std::end(kKnown), [&](const Known& k) { return !in(u, k.names).empty() && std::none_of(foods_.begin(), foods_.end(), [&](auto& f) { return f.known == &k; }); })) { lose(u, level); if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
         static const std::regex usually("(通常|ふつう|普通|基本的に|一般に)(は)?(、)?(入っ|入ら|使っ|使わ|含ま|含ん)(?:(?!。)[^\\n]){0,12}(ない|ません)");
         const bool risky = !blank && !mine && ((std::regex_search(u, usually) && std::any_of(foods_.begin(), foods_.end(), [&](auto& f) { return !in(u, ((const Known*)f.known)->names).empty(); })) || has_it_tried(u) || says_it_looked(u) || (!only_tell_ && says_safe(u, about_ != MEAL))); if (risky || (!blank && !mine && !only_tell_ && !to_avoid_ && about_ != BODY && !offers(u).empty())) { left_out_ |= !risky; lose(u, level); if (nth) gone_[high]++; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
+        // 「食パン（乳不使用）」 of a dish that usually has it, without a word on how it comes to have none
+        static const std::regex how("選|使った|使って|代わり|かわり|確認|確かめ|表示|記載|書かれ|書いて|専用|対応|手作り|自分で|作る|作れ|作り|米粉|豆乳|グルテンフリー|\\b(choose|look for|made with|label|instead|check|homemade)\\b", std::regex::icase);
+        if (!blank && !mine && !only_tell_ && !to_avoid_ && about_ == MEAL && std::regex_search(u, std::regex("不使用|フリー|-free")) && !std::regex_search(u, how) && std::any_of(foods_.begin(), foods_.end(), [&](auto& f) { const Known& k = *(const Known*)f.known; if (!without(u, k)) return false; return !in(u, k.made).empty() || !in(u, k.usual).empty(); })) { left_out_ = true; lose(u, level); if (nth) gone_[high]++; if (high < 99) skipping_ = true, gap_ = false, depth_ = high; else if (!begins && fresh_) out += '\n'; else as_before(); continue; }
         if (!blank && !mine && !only_tell_ && !to_avoid_ && about_ == MEAL) usual_in(u); if (nth && gone_[high]) u.replace(at, to - at, std::to_string(std::max(1, nth - gone_[high]))); if (!blank && !std::exchange(mine, false)) told_of_ += u.size(); if (high < 99) points_[high].second++; letters_ += std::count_if(u.begin(), u.end(), [](char c) { return (c & 0xC0) != 0x80; });
         // A heading waits for what stands below it, and goes if that was held back.
         static const std::regex next("次の(よう|とおり|通り|もの|点|料理)|以下の|\\bthe following\\b", std::regex::icase);
         std::string bare = u; while (!bare.empty() && std::strchr(" \n*", bare.back())) bare.pop_back(); const bool heads = begins && !blank && (high == 0 || bare.ends_with("：") || bare.ends_with(":") || std::regex_search(u, next));
         if (heads) { const size_t place = high == 99 ? 10 : level; while (lost_ && !heads_.empty() && heads_.back().first >= place) heads_.pop_back(); heads_.push_back({place, u}); lost_ = false; continue; }
         if (blank && !heads_.empty()) { heads_.back().second += u; continue; }
+        if (lost_ && high == 99 && after_gap && !heads_.empty() && heads_.back().first == 10) heads_.pop_back();  // 「次のように言えます：」, and another paragraph
         for (auto& h : heads_) out += h.second; heads_.clear(); out += u;
     }
     if (all) { if (!lost_) for (auto& h : heads_) out += h.second; heads_.clear(); }
