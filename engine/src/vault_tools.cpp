@@ -338,15 +338,16 @@ Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<s
             Json j = card(c, c.what == "trash" ? "delete" : "replace"); j.set("piece", p.id); j.set("now", text); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); return true;
         } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", p.file.c_str(), e.what()); return false; }
     };
+    const auto left = [&](const Piece& p) { const Json j = Json::object({{"action", p.action}, {"file", p.file}, {"state", "left"}}); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); };
     std::set<std::string> held, there; std::vector<Piece*> back; for (Piece& p : all) if (p.there) {
         if (p.of == now) { if (p.holds) held.insert(p.file); there.insert(p.file); continue; }
         const double in_story = share(p.text, told); if (share(p.text, typed) >= 0.5 || (!p.holds && (share(p.text, read) >= 0.5 || (!p.same && in_story < 0.12)))) continue;
-        if (!p.holds && in_story < (p.same ? 0.12 : 0.25)) { const Json j = Json::object({{"action", p.action}, {"file", p.file}, {"state", "left"}}); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); continue; }  // perhaps it is about something else
+        if (!p.holds && in_story < (p.same ? 0.12 : 0.25)) { left(p); continue; }  // perhaps it is about something else
         if (p.holds && !own && held.insert(p.file).second) { change(p, story); continue; }
         if (change(p, "") && !p.holds) p.there = false;
     }
-    for (Piece& p : all) if (!p.there && !p.holds && !there.count(p.file)) { if (p.gone && p.of == now) back.push_back(&p); else if (renew && p.action == "create" && edit_.text(p.file).first.empty()) { std::erase_if(renew->a, [&](const Json& x) { return x.str("file") == p.file; }); renew->a.push_back(Json::object({{"file", p.file}, {"text", p.text}})); } }
-    for (auto i = back.rbegin(); i != back.rend(); ++i) try { edit_.undo((*i)->gone->str("id")); (*i)->gone->set("state", "undone"); r.a.push_back(*(*i)->gone); tell(Json::object({{"type", "change"}, {"change", r.a.back()}})); } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", (*i)->file.c_str(), e.what()); }
+    for (Piece& p : all) if (!p.there && !p.holds) { if (p.gone && p.of == now) back.push_back(&p); else if (renew && !there.count(p.file) && p.action == "create" && edit_.text(p.file).first.empty()) { std::erase_if(renew->a, [&](const Json& x) { return x.str("file") == p.file; }); renew->a.push_back(Json::object({{"file", p.file}, {"text", p.text}})); } }
+    for (auto i = back.rbegin(); i != back.rend(); ++i) try { edit_.undo((*i)->gone->str("id")); (*i)->gone->set("state", "undone"); r.a.push_back(*(*i)->gone); tell(Json::object({{"type", "change"}, {"change", r.a.back()}})); } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", (*i)->file.c_str(), e.what()); left(**i); }  // the person has written in it since
     keep_maps(notes_, edit_, chat); return r;
 }
 Json VaultTools::made_anew(const std::string& chat, const std::string& file, const std::string& text) {
