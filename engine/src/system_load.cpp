@@ -158,6 +158,7 @@ Json Monitor::json(int64_t from, Who who) const {
     Json x = facts_; if (who == Stranger) x.set("doing", what ? "busy" : "idle"); else { x.set("doing", names[what]); x.set("seconds", to(std::max(0.0, t - a_.since), 10)); if (what == Activity::READING && a_.total > 0) { x.set("done", a_.done.load()); x.set("total", a_.total.load()); }
     if (a_.reply > 0) x.set("reply", a_.reply.load());
     if (wrote && a_.speed > 0) { x.set("speed", to(a_.speed, 100)); x.set("read_bytes", to(a_.read_bytes, 0.001)); x.set("wait_ms", to(a_.wait_s * 1000, 10)); }
+    if (wrote && a_.passes > 0) x.set("card", Json::object({{"ms", to(a_.pass_ms, 10)}, {"lists", to(a_.lists, 10)}, {"stops", to(a_.stops, 10)}, {"computed_ms", to(a_.card_ms, 10)}, {"lists_ms", to(a_.lists_ms, 10)}, {"ssd_ms", to(a_.ssd_ms, 10)}, {"from_ram", to(a_.from_ram, 10)}, {"from_ssd", to(a_.from_ssd, 10)}}));
     if (wrote && a_.all > 0) { x.set("held", a_.held.load()); x.set("all", a_.all.load()); } }
 
     Json h = Json::object({{"from", first}, {"next", count}}); constexpr int kBusy = 4; int64_t i = first;

@@ -44,6 +44,12 @@ public:
     static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
+    // What it has done since it was opened. card_s: it computed, by its own clock, 0 if it has none; lists_s: from handing a list over to its end.
+    struct Work {
+        double passes = 0, lists = 0, stops = 0, ram = 0, disk = 0, card_s = 0, lists_s = 0, ssd_s = 0;  // ram, disk: where experts came from; ssd_s: waiting for those
+        Work operator-(const Work& w) const { return {passes - w.passes, lists - w.lists, stops - w.stops, ram - w.ram, disk - w.disk, card_s - w.card_s, lists_s - w.lists_s, ssd_s - w.ssd_s}; }
+        std::string line(double seconds) const;  // seconds: of all of it, the engine's part included. Empty without a pass
+    } did;
     int put(const QMat& m);  // copies the weights over, unless they are there, and returns the number for product(); throws GpuError if there is no room
     void expect(uint64_t bytes) { expected_ = bytes; }  // that much will be put, so that no more memory is taken than that
     Block room(size_t bytes, bool zeros = true);  // for what stays from list to list, such as states. Throws as put()
@@ -122,7 +128,7 @@ private:
 
     std::shared_ptr<void> library_; vk::Functions f_; vk::Instance instance_ = nullptr; vk::Physical card_ = nullptr; vk::Device device_ = nullptr; vk::Queue queue_ = nullptr;
     vk::Properties properties_{}; vk::Memory memory_{}; uint32_t family_ = 0;
-    vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
+    vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0, clock_ = 0; uint64_t clock_bits_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
     static constexpr uint64_t kPiece = uint64_t(64) << 20;  // of what it sees, locked as one, at multiples of this address
