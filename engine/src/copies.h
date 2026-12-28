@@ -9,6 +9,8 @@
 
 namespace mk {
 
+constexpr bool kNotesFollow = true;  // whether the notes that were made of a rejected version of a story follow the one that counts, and one that stands only in a note is known: see VaultTools::follow()
+
 class Copies {
 public:
     static const char* const kRest;  // stands behind the first words of a text whose rest the program copies

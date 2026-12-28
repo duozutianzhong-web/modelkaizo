@@ -328,7 +328,7 @@ Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<s
         const std::string action = c.str("action"), copied = c.str("copied"); if ((action != "create" && action != "append") || (!copied.empty() && !copied.starts_with("answer"))) continue;
         std::string t = c.str("call"); for (int k = 0; k < 3; k++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where
         if (!copied.empty()) for (auto& d : edit_.done(kDays)) if (d.id == c.str("id")) t = d.after;
-        all.push_back({c.str("id"), c.str("file"), action, t, of, same}); all.back().holds = !c.find("renewed") && share(t, told) >= 0.8 && std::any_of(stories.begin(), stories.end(), [&](auto& s) { return share(s, t) >= 0.6; });  // most of it, not a synopsis in its words
+        all.push_back({c.str("id"), c.str("file"), action, t, of, same}); all.back().holds = !c.find("renewed") && share(t, told) >= 0.8 && std::any_of(stories.begin(), stories.end(), [&](auto& s) { return share(s, t) >= 0.8; });  // nearly all of it, not a synopsis in its words
     }
     // Everything is a change like any other: seen below the answer, and undone there.
     const auto change = [&](Piece& p, const std::string& text) {

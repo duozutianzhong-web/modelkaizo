@@ -71,7 +71,8 @@ void Copies::begin(const std::string& words, const Json& before, std::vector<Fil
 
 // Without what it says to the person before and behind the text itself.
 std::string Copies::story(const Json& m) {
-    const Json* l = m.find("changes"); std::string s = answer(m).text, r; if (!l || s.size() >= 300 || m.find("version")) return s; bool follows = false;  // the program has changed notes after it, not the model
+    const Json* l = m.find("changes"); if (!kNotesFollow) return l && m.str("text").size() < 300 ? "" : m.str("text");
+    std::string s = answer(m).text, r; if (!l || s.size() >= 300 || m.find("version")) return s; bool follows = false;  // the program has changed notes after it, not the model
     for (const Json& c : l->a) if (const std::string a = c.str("action"); c.find("piece") || c.find("renewed")) follows = true; else if (a == "create" || a == "append") {
         std::string t = c.str("call"); for (int i = 0; i < 3; i++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where
         int lines = 0, lists = 0; for (size_t i = 0; i < t.size();) { const size_t e = std::min(t.find('\n', i), t.size()); if (e > i) lines++, lists += marked(t.substr(i, e - i)); i = e + 1; }

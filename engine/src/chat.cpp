@@ -689,7 +689,7 @@ static ChatFormat::Pieces older_call(const std::string& s) {
 // A call as it was written.
 static std::string words_of(const Json& step) { const Json* c = step.find("call"); std::string s; if (c) { s = c->s; for (const Json& x : c->a) s += x.a.at(1).s; } return s; }
 void ChatEngine::render(ChatWriter& w, const Room& r, const Json& msgs, size_t from, bool think, const std::string& told, const std::vector<Function>& known) const {
-    int number = results(msgs, from); std::vector<std::string> gone_ones; for (const Json& m : msgs.a) if (m.find("rejected")) if (std::string s = Copies::story(m); !s.empty()) gone_ones.push_back(std::move(s));
+    int number = results(msgs, from); std::vector<std::string> gone_ones; if (kNotesFollow) for (const Json& m : msgs.a) if (m.find("rejected")) if (std::string s = Copies::story(m); !s.empty()) gone_ones.push_back(std::move(s));
     const auto tells = [&](const Json& s) { return std::any_of(gone_ones.begin(), gone_ones.end(), [&](auto& x) { return VaultTools::share(x, s.str("result")) >= 0.5; }); };  // it was read from a note
     for (size_t i = from; i < msgs.a.size(); i++) {
         const Json& x = msgs.a[i];
@@ -1489,18 +1489,18 @@ Json ChatEngine::answer(Answer& a) {
     std::vector<std::string> his_words; for (size_t i = 0; i < at; i++) if (msgs.a[i].str("role") == "user") his_words.push_back(msgs.a[i].str("text"));
     StoryTalk talk = story_talk(his_words, text); if (kLinesAlone && talk.on && !talk.anew && !talk.amends && at && msgs.a[at - 1].find("same") && !spoken(text).empty()) talk.writes = talk.invents = talk.amends = talk.manner = true;  // the example it has asked for
     const bool invents = talk.invents, story = talk.writes;
-    bool parts = false, mended = false; const auto versions = [&] {  // the answers that hold one; parts: some only go on with another; mended: something was changed in one
+    bool parts = false, mended = false; const auto versions = [&](bool notes = true) {  // the answers that hold one; notes: and those that made a note of it; parts: some only go on with another; mended: something was changed in one
         std::vector<size_t> r; std::vector<std::string> before; for (size_t i = 0; i + 1 < at; i++) if (msgs.a[i].str("role") == "user") {
             const Json& m = msgs.a[i + 1]; const std::string q = msgs.a[i].str("text"); const Json* l = m.find("changes"); const StoryTalk t = story_talk(before, q); before.push_back(q);
-            if (m.find("same")) mended = true; else if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) parts = parts || (!r.empty() && t.writes && !t.anew && !t.amends && !m.find("version")), mended = mended || t.amends, r.push_back(i + 1);
+            if (m.find("same")) mended = true; else if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (notes && t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) parts = parts || (!r.empty() && t.writes && !t.anew && !t.amends && !m.find("version")), mended = mended || t.amends, r.push_back(i + 1);
             else if (m.str("role") == "assistant" && t.on && !r.empty() && !m.find("sources") && same_story(msgs.a[r.back()].str("text"), m.str("text"))) mended = true, r.push_back(i + 1);  // whatever it was asked with
         }
         return r;
     };
     // What was noted of a version goes with it.
     const auto notes_follow = [&](size_t now, Json& answer, const std::string& told) {
-        const auto l = versions(); size_t was = 0; for (const size_t i : l) if (const size_t n = Copies::story(msgs.a[i]).size(); n) was = n;
-        if (!vault || !(wishes(opt, a.owner) & NOTES) || (now == msgs.a.size() && told.size() * 4 < was)) return;  // a question is no version
+        const auto l = versions(!kNotesFollow); size_t was = 0; for (const size_t i : l) if (const size_t n = Copies::story(msgs.a[i]).size(); n) was = n;
+        if (!kNotesFollow || !vault || !(wishes(opt, a.owner) & NOTES) || (now == msgs.a.size() && told.size() * 4 < was)) return;  // a question is no version
         std::string his; for (const Json& m : msgs.a) if (const Json* f = m.find("files")) for (const Json& x : f->a) if (x.str("kind") != "image") try { his += "\n" + file(here, x.str("id")); } catch (const std::exception&) {}
         Json c = answer.find("changes") ? *answer.find("changes") : Json::array(), renew = Json::array(); const bool own = !answer.find("version") && std::any_of(c.a.begin(), c.a.end(), [&](const Json& x) { return x.str("state") == "made" && (x.str("action") == "create" || x.str("action") == "append") && (x.str("copied").starts_with("answer") || VaultTools::share(told, x.str("call")) >= 0.8); });
         for (Json& x : vault->follow(a.id, msgs, l, now, told, his, own, emit, &renew).a) c.a.push_back(std::move(x)); if (!c.a.empty()) answer.set("changes", c);
@@ -1508,7 +1508,7 @@ Json ChatEngine::answer(Answer& a) {
     };
     // An earlier version comes back as it was, not as the model remembers it. From then on it is the only one that the model sees.
     if (const Back way = goes_back(text); talk.back && way != Back::NO && !a.more) {
-        auto l = versions(); std::erase_if(l, [&](size_t i) { return Copies::story(msgs.a[i]).empty(); });  // that one only says what it did with a note
+        auto l = versions(!kNotesFollow); std::erase_if(l, [&](size_t i) { return Copies::story(msgs.a[i]).empty(); });  // that one only says what it did with a note
         const auto of = [&](size_t i) { return (size_t)msgs.a[i].num("version", double(i)); };
         const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; const bool nothing = !l.empty() && at && msgs.a[at - 1].find("same") && msgs.a[at - 1].str("text") != msgs.a[l.back()].str("text"); bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (!(nothing && way == Back::ONE) && i < now && (to == now || way == Back::ONE)) to = of(i); }
         if (any && !parts && !l.empty()) {
