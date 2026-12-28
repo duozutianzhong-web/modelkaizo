@@ -581,7 +581,7 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
         for (size_t p = 0; p + 1 < fresh_.size(); p += 2 + fresh_[p + 1]) look(fresh_[p], &fresh_[p + 2], fresh_[p + 1]);
         std::vector<uint32_t> w; for (size_t i = 0; i < parts_.size(); i += 2) { SealedIn f(part_file(parts_[i]), key_); while (f.left()) { uint32_t h[2]; f.get(h, sizeof h); if (uint64_t(h[1]) * 4 > f.left()) throw Locked(part_file(parts_[i])); w.resize(h[1]); f.get(w.data(), w.size() * 4); look(h[0], w.data(), w.size()); } }
     }
-    double length = 0, total = 0, about = 0; for (auto& n : notes_) length += double(n.terms) / double(N); const bool own = is_own(question);  // a word that no note has tells none from another: there it counts as one that stands in a single note
+    double length = 0, total = 0, about = 0; for (auto& n : notes_) length += double(n.terms) / double(N); const bool own = !talks && is_own(question);  // a word that no note has tells none from another: there it counts as one that stands in a single note
     for (auto& w : want) { const double in = own ? std::max(w.in, 1) : w.in; w.rare = w.weight * std::log(1 + (double(N) - in + 0.5) / (in + 0.5)); total += w.rare; if (w.noun >= 0) about += w.rare * w.part; }
     if (names) names->called = std::any_of(want.begin(), want.end(), [](auto& w) { return w.noun == -2 && w.in; });
     std::vector<float> score(N), held(N); for (uint32_t h : hits) { const uint32_t i = h >> 12; const Want& w = want[h >> 6 & 63]; const double t = (h & 63) / 2.0; score[i] += float(w.rare * t * 2.2 / (t + 1.2 * (0.4 + 0.6 * notes_[i].terms / length))); if (w.noun >= 0) held[i] += float(w.rare * w.part); }
