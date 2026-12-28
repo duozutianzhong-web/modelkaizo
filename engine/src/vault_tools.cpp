@@ -197,9 +197,14 @@ bool holds(const std::vector<Word>& l, const Word& w) { return std::any_of(l.beg
 }  // namespace
 std::vector<std::string> VaultTools::meant(const std::string& words, const std::string& title, const std::string& text, const std::string& before, const std::string& after) {
     if (words.size() > 200 || SearchNeed::sounds(words) != 1 || bare(before, "\n").find('\n') != before.npos || bare(after, "\n").find('\n') != after.npos) return {};
-    const auto said = words_in(words), was = words_in(before), is = words_in(after), all = words_in(title + "\n" + text); if (was.empty() || is.empty()) return {};
+    const auto said = words_in(words), was = words_in(before), is = words_in(after), all = words_in(title + "\n" + text); if (was.empty()) return {};
     const std::string s = lower(ascii_digits(words)); size_t end = s.rfind("を"); if (end == s.npos) end = s.rfind("は"); if (end == s.npos) return {};  // up to there it says what is to be changed, behind it the new words, and that it is to be done
-    static const std::set<std::string> verbs{"変", "替", "換", "直", "変更", "修正", "訂正", "更新", "消", "外", "減", "増", "移", "戻", "願", "頼", "下", "欲", "良", "書", "書換"}, small{"さっき", "やっぱり", "やはり", "ちょっと", "ついでに", "それじゃ", "じゃあ"};
+    static const std::set<std::string> verbs{"変", "替", "換", "直", "変更", "修正", "訂正", "更新", "消", "外", "削除", "除", "取", "減", "増", "移", "戻", "願", "頼", "下", "欲", "良", "書", "書換"}, small{"さっき", "やっぱり", "やはり", "ちょっと", "ついでに", "それじゃ", "じゃあ"};
+    // "冷蔵庫の卵を消して": what goes has to be named, all of it but how many of it, and by what stands behind the last の: not the note itself.
+    static const std::regex out("^を(ノート|メモ|リスト)?(から)?(消し|外し|削除し|取り除い|除い)(て|と(い|)て|ておい(て|)|とい(て|))(くれ|くれる|くれない|くれます(か|)|くれません(か|)|ください|下さい|ほしい|欲しい|もらえる|もらえます(か|)|もらえない|ちょうだい|お願い|お願いします|)(ね|よ|な|)(。|！|？|!|\\?|\\s)*$");
+    std::string line = lower(ascii_digits(bare(before, "\n"))); line = std::regex_replace(line, std::regex("^\\s*([-*+]\\s+)?(\\[.\\]\\s+)?|[0-9]+ ?(個|本|枚|袋|パック|箱|つ|人|kg|g|ml|l)?"), " ");
+    std::vector<Word> gone; for (const Word& w : words_in(line)) if ((w.kind > 1 || w.s.size() > 3) && !holds(is, w)) gone.push_back(w);
+    const bool takes = !gone.empty() && std::regex_search(s.substr(end), out) && std::all_of(gone.begin(), gone.end(), [&](const Word& w) { return s.substr(0, end).find(w.s) != s.npos; }); if (is.empty() && !takes) return {};
     std::vector<std::string> r; bool fresh = false; for (const Word& w : said) {
         if (w.kind == 1) {  // short ones only hold the sentence together; the end is the order itself
             std::string x = w.s; for (const char* p : {"は", "が", "を", "に", "で", "の", "と", "へ", "も"}) if (x.starts_with(p)) { x.erase(0, 3); break; } for (const char* p : {"は", "が", "を", "の", "も"}) if (x.ends_with(p)) { x.resize(x.size() - 3); break; }
@@ -211,6 +216,7 @@ std::vector<std::string> VaultTools::meant(const std::string& words, const std::
         if (w.kind != 2 && w.at < end && old && now) r.push_back(w.s); else if (w.at > end && now && !old) fresh = true;
     }
     for (const Word& w : is) if (w.kind > 1 && !holds(was, w) && !holds(said, w)) return {};  // something else would be written, too
+    if (takes) { size_t from = 0; for (const char* p : {"の", "から"}) if (const size_t i = s.rfind(p, end); i != s.npos) from = std::max(from, i + std::strlen(p)); r.clear(); for (const Word& w : gone) if (s.substr(from, end - from).find(w.s) != s.npos) r.push_back(w.s); return r; }
     return fresh ? r : std::vector<std::string>{};
 }
 bool VaultTools::elsewhere(const std::string& words, const std::string& note) {

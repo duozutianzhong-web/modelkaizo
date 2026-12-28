@@ -116,6 +116,12 @@ int main() {
             check(follow({}, 0, two).a.empty() && VaultTools::share("あいうえお", "あいうえお、かき") == 1 && VaultTools::share("あいうえお", "かきくけこ") == 0 && VaultTools::share("", "x") == 0, "how much of a text stands in another");
         }
         t.begin("c5", "今日のノートに俳句を一つ書いて", before, Json::array()); check(has(call("append", "3", "", "古池や蛙飛びこむ水の音、夏草や兵どもが夢の跡、閑さや岩にしみ入る蝉の声"), "Done"), "a poem needs no source"); t.undo({t.all(1).a[0].str("id")}); yes = false;
+        // What is to be taken out is asked for as well as what is to be changed, if the order names all that goes and says no more. Else the model is asked.
+        for (auto& [w, l] : std::vector<std::pair<std::string, std::string>>{{"冷蔵庫の卵を消して", "- 卵"}, {"冷蔵庫の卵を消して", "- [ ] 卵 10個"}, {"冷蔵庫から牛乳を削除して", "- 牛乳"}, {"遠足の雨具を外して", "- 雨具"}, {"冷蔵庫のねぎを消しといて。", "- ねぎ"}, {"冷蔵庫の卵と牛乳を消してください", "- 卵"}, {"冷蔵庫の卵を取り除いてくれる？", "* 卵"}})
+            check(!VaultTools::meant(w, w.starts_with("遠") ? "遠足" : "冷蔵庫", "- 卵\n- 牛乳\n- 雨具\n- ねぎ\n", l, "").empty(), "asked for: " + w + " " + l);
+        check(VaultTools::meant("冷蔵庫の卵を消して", "冷蔵庫", "- 卵と牛乳\n", "- 卵と牛乳", "- 牛乳") == std::vector<std::string>{"卵"}, "a part of a line, too");
+        for (auto& [w, l] : std::vector<std::pair<std::string, std::string>>{{"冷蔵庫の卵を消して", "# 冷蔵庫"}, {"冷蔵庫の卵を消して", "- 牛乳"}, {"冷蔵庫の卵を消して", "- 卵アレルギー"}, {"冷蔵庫の卵を消して", "- 卵と牛乳"}, {"冷蔵庫の卵を消さないで", "- 卵"}, {"冷蔵庫の卵を消してもいい？", "- 卵"}, {"冷蔵庫の卵を消してと頼まれた", "- 卵"}, {"冷蔵庫の卵を消した", "- 卵"}, {"冷蔵庫の卵を食べて", "- 卵"}, {"台所の卵を消して", "- 卵"}, {"冷蔵庫の卵を見て", "- 卵"}, {"「冷蔵庫の卵を消して」を英語にして", "- 卵"}})
+            check(VaultTools::meant(w, "冷蔵庫", "- 卵\n- 牛乳\n- 卵アレルギー\n- 卵と牛乳\n", l, "").empty(), "not by itself: " + w + " " + l);
         // "値段を520円にして" names no note: the one that was just spoken of is meant, or the only one with such a line; else it is asked which
         yes = false; const auto shown = [&](const char* q, const char* a, std::vector<const char*> l) { Json s = Json::array(); int n = 0; for (const char* x : l) s.a.push_back(Json::object({{"n", ++n}, {"note", x}})); Json b = Json::array(); b.a = {Json::object({{"role", "user"}, {"text", q}}), Json::object({{"role", "assistant"}, {"text", a}, {"sources", s}})}; return b; };
         const auto fresh = [&] { put("弁当.md", "値段: 480円\n場所: 駅前\n"); put("喫茶.md", "値段: 650円\n場所: 二階\n家賃: 9万円\n"); }; fresh(); Json none = Json::array(), lunch = shown("弁当の値段は？", "480円です [1]。", {"弁当.md", "喫茶.md"}), two = shown("値段は？", "480円と650円です。", {"弁当.md", "喫茶.md"});
