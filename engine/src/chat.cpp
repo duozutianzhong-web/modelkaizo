@@ -1514,9 +1514,10 @@ Json ChatEngine::answer(Answer& a) {
         const auto l = versions(!kNotesFollow); size_t was = 0; for (const size_t i : l) if (const size_t n = Copies::story(msgs.a[i]).size(); n) was = n;
         if (!kNotesFollow || !vault || !(wishes(opt, a.owner) & NOTES) || (now == msgs.a.size() && !talk.amends && told.size() * 4 < was)) return;  // a question is no version
         std::set<std::string> lines; bool twice = false; std::istringstream in(told); for (std::string x; std::getline(in, x);) twice = twice || (x.size() > 90 && !lines.insert(x).second);  // told once more behind a remark
+        static const std::regex grows("長|増や|足|加え|詳し|膨らま|続き|longer|more|add"); const bool more = told.size() * 5 > was * 7 && !std::regex_search(text, grows);  // or with something else behind it
         std::string his; for (const Json& m : msgs.a) if (const Json* f = m.find("files")) for (const Json& x : f->a) if (x.str("kind") != "image") try { his += "\n" + file(here, x.str("id")); } catch (const std::exception&) {}
         Json c = answer.find("changes") ? *answer.find("changes") : Json::array(), renew = Json::array(); const bool own = !answer.find("version") && std::any_of(c.a.begin(), c.a.end(), [&](const Json& x) { return x.str("state") == "made" && (x.str("action") == "create" || x.str("action") == "append") && (x.str("copied").starts_with("answer") || VaultTools::share(told, x.str("call")) >= 0.8); });
-        for (Json& x : vault->follow(a.id, msgs, l, now, now == msgs.a.size() && talk.amends && (told.size() * 2 < was || twice) ? "" : told, his, own, emit, &renew, now == msgs.a.size() && talk.amends).a) c.a.push_back(std::move(x)); if (!c.a.empty()) answer.set("changes", c);
+        for (Json& x : vault->follow(a.id, msgs, l, now, now == msgs.a.size() && talk.amends && (told.size() * 2 < was || twice || more) ? "" : told, his, own, emit, &renew, now == msgs.a.size() && talk.amends).a) c.a.push_back(std::move(x)); if (!c.a.empty()) answer.set("changes", c);
         if (now == msgs.a.size() && !renew.a.empty()) answer.set("renew", renew);
     };
     // An earlier version comes back as it was, not as the model remembers it. From then on it is the only one that the model sees.
