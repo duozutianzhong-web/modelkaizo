@@ -372,6 +372,12 @@ size_t comes_back(const std::string& s, size_t from) {
     for (size_t i = 0; i < s.size();) { size_t e = s.find('\n', i); if (e == s.npos) e = s.size(); size_t a = i; while (a < e && (s[a] == ' ' || s.compare(a, 3, "　") == 0)) a += s[a] == ' ' ? 1 : 3; if (e - a >= 36) { const std::string b = s.substr(a, 36); n = std::count(l.begin(), l.end(), b); if (n >= 2 && i >= from) return i; l.push_back(b); } i = e + 1; }
     return s.npos;
 }
+bool outlined(const std::string& s) { static const std::regex w("(あらすじ|粗筋|筋書き|プロット|(話|物語|一日|場面|全体)の(運び|流れ|順)|場面は[^。\n]{0,60}の順|[Pp]lot|[Oo]utline)"); return s.size() > 900 && std::regex_search(s, w); }
+size_t remark(const std::string& s) {
+    const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1;
+    static const std::regex w("[ *（(—―-]*((この|本)(物語|話|作品|場面)(は|の(本文|続き|結末))(?:(?!「|」).){0,60}(終わ|完結|書[いか]|ここまで|設定|指示|場面)|(訂正|補足|注|※|メモ|本文)(。|：|:|\\.)|(ただ、)?(?:(?!「|」).){0,20}(直したい|書き直し(ます|ました)|修正し(ます|ました))|(以上|その後の説明|あとがき|いかが(でした|でしょう)|ご(希望|要望|指摘|指示))|(指示|設定|あらすじ)(の)?(とおり|通り)|\\[(sheet|text)\\]|This story (is|ends|has)|(I|The story) (hope|ends here|is complete)).*");
+    return std::regex_match(s.substr(at, e + 1 - at), w) ? at : s.npos;
+}
 size_t end_mark(const std::string& s) {
     const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1; static const std::regex w("[ *]*(（|\\(|「|—|―|～|~)*(了|終|完|終わり|おわり|おしまい|The End|THE END|End)\\.?(）|\\)|」|—|―|～|~)*[ *]*");
     return std::regex_match(s.substr(at, e + 1 - at), w) ? at : s.npos;

@@ -201,6 +201,8 @@ int main() {
     for (auto& [s, n] : std::vector<std::pair<std::string, std::string>>{{"・ナギサの一人称「わたし」で、最初から最後まで。", "わたし"}, {"「俺」の視点で書いて", "俺"}, {"イツキ 一人称は「僕」。丁寧に話す", ""}}) check(teller_of(s), n, "who tells it: " + s);
     check(secrets_of("- 年齢：24歳\n- 秘密：証文のことは、廉太と志乃しか知らない。\n- 口調：短い\n", 600), "秘密：証文のことは、廉太と志乃しか知らない。", "who knows what");
     { const std::string x = "「若、この金の行き先だけは承服できませぬ」\n"; check(std::to_string(comes_back(x + "雪。\n" + x + "風。\n", 0) == std::string::npos) + std::to_string((int)comes_back(x + "雪。\n" + x + x, 0) == int(2 * x.size() + std::strlen("雪。\n"))), "11", "a line that comes a third time"); }
+    check(std::to_string(outlined(std::string(900, 'x') + "＜話の運び＞\n1 日没")) + std::to_string(outlined("あらすじを書いて")), "10", "what is to happen is laid down");
+    for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"鳴った。\nこの物語は、すでに最後の一文で終わっています。\n", 13}, {"鳴った。\nただ、一つ直したい所がある。", 13}, {"鳴った。\n——訂正。指示どおり、その先は書かない。", 13}, {"鳴った。\nその後の説明は、この物語にはありません。", 13}, {"鳴った。\n「この物語は、ここで終わりだ」", -1}, {"鳴った。\nこの話はもう誰にもしないと決めた。", -1}, {"鳴った。\n以前の俺なら笑っただろう。", -1}, {"鳴った。\n本文の紙は白かった。", -1}}) check(std::to_string((int)remark(s)), std::to_string(n), "a remark about the story: " + s);
     check(std::to_string(letters_in("霧は、 a\n　b")), "5", "letters without spaces");
     check(std::to_string(lays_people("瀬名 一人称は「俺」\n小夜 口調は丁寧")) + std::to_string(lays_people("一人称は「俺」の物語を書いて")), "10", "two people or more");
     return bad != 0;

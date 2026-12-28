@@ -32,6 +32,8 @@ bool lays_people(const std::string& s);  // says of two people or more how they 
 std::string teller_of(const std::string& s);  // the word that the narrator has for themselves where the user lays it down: わたし
 std::string secrets_of(const std::string& s, size_t most);  // the lines that say who knows what and who does not
 size_t comes_back(const std::string& s, size_t from);  // where a line behind `from` begins that begins like two before it, with 12 letters or more; npos: none
+bool outlined(const std::string& s);  // it says what is to happen, one after the other
+size_t remark(const std::string& s);  // where a last line begins that speaks about the story and not in it; npos: none
 size_t end_mark(const std::string& s);  // where a last line begins that says only 「（了）」 or The End; npos: there is none
 int letters_in(std::string_view s);       // without spaces and line breaks
 int letters_wanted(const std::string& s);  // how long the user wants it, in letters; words count five; 0: not said
