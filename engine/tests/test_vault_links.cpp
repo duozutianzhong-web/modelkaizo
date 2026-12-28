@@ -36,7 +36,8 @@ void links() {
         {"o.md", "[[../../計画]] [[../計画]]"}, {"r1.md", "[[r2]]"}, {"r2.md", "[[r1]]"}, {"仕事/計画2.md", ""}, {"locked.md", "?"}};
     std::vector<std::string> notes, files{"bild.png"}; for (auto& x : v) { notes.push_back(x.first); files.push_back(x.first); } const auto read = [&](const std::string& p) { if (p == "locked.md") throw std::runtime_error("online"); return v.at(p); };
     auto r = linked("計画.md", notes, files, read); check(joined(r.notes) == "a.md,c.md,仕事/b.md" && r.unread == 1, "who links to a note", joined(r.notes)); r = linked("", notes, files, read); check(joined(r.notes) == "code.md,o.md,self.md,仕事/計画2.md" && r.unread == 1, "notes without links, a link that leaves the vault is none", joined(r.notes));
-    std::string open_, dense, web; for (int i = 0; i < 300000; i++) open_ += "[[", dense += "[[a]]", web += "](<\n"; const double t = now_s(); for (auto* x : {&open_, &dense, &web}) { v["code.md"] = *x; linked("計画.md", notes, files, read); } check(now_s() - t < 3, "a note made to take long does not", std::to_string(now_s() - t));
+    const auto takes = [&](const std::string& piece, int many) { std::string& s = v["code.md"]; s.clear(); for (int i = 0; i < many; i++) s += piece; const double t = now_s(); linked("計画.md", notes, files, read); return now_s() - t; };
+    for (const char* piece : {"[[", "[[a]]", "](<\n"}) { double times = 0; for (int i = 0; i < 4 && (!i || times > 8); i++) { const double few = takes(piece, 75000); times = takes(piece, 300000) / few; } check(times <= 8, std::string("four times as much of ") + piece + " takes about four times as long, not sixteen", std::to_string(times)); }
     check(joined(linked("r1.md", notes, files, read).notes) == "r2.md", "a circle"); check(linked("", notes, files, read, -1).unread == notes.size() && linked("", notes, files, read, -1).notes.empty(), "out of time nothing is claimed");
 }
 

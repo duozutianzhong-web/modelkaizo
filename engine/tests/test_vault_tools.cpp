@@ -92,6 +92,13 @@ int main() {
             c = follow({1}, 4, two); check(!has(get("人物の文.md"), two) && c.a.size() == 1 && c.a[0].str("action") != "replace", "a note is not taken for the story because it is prose", c.dump());
             const std::string both = "物語を書いて。人物もノートに。ついでに旅行の持ち物リストもノートに"; talk = Json::array(); renew = Json::array(); now(both); call("create", "持ち物", "", "- 歯ブラシ\n- 充電器\n- 折りたたみ傘\n- 着替えを三日分"); call("create", "守り人", "", "- 美咲: 灯台守。毎晩ひとりで階段をのぼり、船のために灯りをともした"); say(both, one + one);
             c = follow({1}, 2, two); check(get("持ち物.md").starts_with("- 歯ブラシ") && get("守り人.md").empty() && c.a.size() == 2 && c.a[0].str("state") == "left" && renew.a.size() == 1 && renew.a[0].str("file").ends_with("守り人.md"), "of what was made with the story only that goes which is about it", c.dump() + renew.dump());
+            for (const bool typed : {false, true}) {
+                const std::string line = "美咲の声は祖母の声に似ている"; talk = Json::array(); renew = Json::array(); now("物語を書いて"); say("物語を書いて", one + one); now("人物をノートにして"); call("create", typed ? "声" : "人たち", "", "- 美咲: 灯台守。毎晩ひとりで階段をのぼり、船のために灯りをともした"); say("人物をノートにして", "書きました。");
+                const char* f = typed ? "声.md" : "人たち.md"; const std::string q = "そのノートの下に次の一行を足して: " + line; now(q); call("append", typed ? "声" : "人たち", "", line.c_str()); say(q, "足しました。"); const std::string before = get(f);
+                c = follow({1}, 6, two); const std::string rest = get(f); check(has(before, line) && has(before, "灯台守。") && has(rest, line) && !has(rest, "灯台守。") && renew.a.empty(), "the characters go, the person's line stays", rest); talk.a.push_back(Json::object({{"role", "user"}, {"text", "書き直して"}})); talk.a.push_back(Json::object({{"role", "assistant"}, {"text", two}, {"changes", c}}));
+                if (typed) put(f, rest + "\n手で書いた行\n"); c = follow({1, 7}, 1, one + one);
+                if (!typed) check(get(f) == before && c.a.size() == 1 && c.a[0].str("state") == "undone", "back to the first version: byte for byte as before", c.dump() + get(f)); else check(get(f) == rest + "\n手で書いた行\n" && c.a.size() == 1 && c.a[0].str("state") == "left", "not where the person has written since: that is told", c.dump() + get(f));
+            }
             check(follow({}, 0, two).a.empty() && VaultTools::share("あいうえお", "あいうえお、かき") == 1 && VaultTools::share("あいうえお", "かきくけこ") == 0 && VaultTools::share("", "x") == 0, "how much of a text stands in another");
         }
         t.begin("c5", "今日のノートに俳句を一つ書いて", before, Json::array()); check(has(call("append", "3", "", "古池や蛙飛びこむ水の音、夏草や兵どもが夢の跡、閑さや岩にしみ入る蝉の声"), "Done"), "a poem needs no source"); t.undo({t.all(1).a[0].str("id")}); yes = false;
