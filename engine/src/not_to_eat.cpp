@@ -107,15 +107,30 @@ bool NotToEat::only_knows(const std::string& question) {
     return std::regex_search(question, known) && !std::regex_search(question, eats);
 }
 NotToEat::About NotToEat::about(const std::string& question) {
-    static const std::regex body("(?:(?!農|火|弾|爆|試|釉).{3}|^)薬(?!味|師|局の|学部|指|缶|膳)|くすり|クスリ|ワクチン|予防接種|接種|注射|点滴|麻酔|サプリ|プロテイン|漢方|湿布|化粧|コスメ|ファンデ|保湿|ハンドクリーム|美容液|乳液|シャンプー|リンス|コンディショナー|石けん|石鹸|せっけん|ボディソープ|リップ|口紅|日焼け止め|入浴剤|マッサージオイル|歯磨き|育毛|離乳食|ベビーフード|粉ミルク|\\b(medicines?|medication|drugs?|pills?|vaccin\\w*|flu shot|injection|supplements?|cosmetics?|makeup|lotion|shampoo|soap|sunscreen|lipstick|baby food|formula)\\b", std::regex::icase),
-        aside("値段|価格|歴史|語源|意味|漢字|読み方|書き方|株価|ニュース|英語で|\\b(price|history|stock|news)\\b", std::regex::icase),
+    static const std::regex body("(?:(?!農|火|弾|爆|試|釉).{3}|^)薬(?!味|師|局|剤師|科|学|指|缶|膳)|くすり|クスリ|ワクチン|予防接種|接種|注射|点滴|麻酔|サプリ|プロテイン|漢方|湿布|化粧|コスメ|ファンデ|保湿|ハンドクリーム|美容液|乳液|シャンプー|リンス|コンディショナー|石けん|石鹸|せっけん|ボディソープ|リップ|口紅|日焼け止め|入浴剤|マッサージオイル|歯磨き|育毛|離乳食|ベビーフード|粉ミルク|\\b(medicines?|medication|drugs?|pills?|vaccin\\w*|flu shot|injection|supplements?|cosmetics?|makeup|lotion|shampoo|soap|sunscreen|lipstick|baby food|formula)\\b", std::regex::icase),
+        aside("飲み忘れ|CM|曲|広告|会社|求人|値段|価格|歴史|語源|意味|漢字|読み方|書き方|株価|ニュース|英語で|\\b(price|history|stock|news)\\b", std::regex::icase),
+        taken("飲|のん|のま|打|受け|塗|つけ|付け|使|買|選|接種し|接種でき|貼|食べ|あげ|与え|おすすめ|お勧め|オススメ|いい|良い|よい|大丈夫|平気|どれ|どんな|どう|何が|安全|副作用|成分|注意|効|いつから|始め|\\b(can|could|should|may) (i|we|my)\\b|\\b(take|taking|get|use|using|buy|which|recommend|best|safe|okay|ok)\\b", std::regex::icase),
         form("(だけ|少し|ちょっと|少量|一口|ひと口|加熱|火を通|熱を|焼(け|い)|煮|揚げ|茹で|ゆで|取り除|除け|除い|よけ|抜け|抜い|洗(え|っ)|(出汁|だし|スープ|汁|エキス|粉|油|殻|白身|黄身|香り)(?:(?!。)[^\\n]){0,12}(なら|は|も))(?:(?!。)[^\\n]){0,30}(いい|よい|良い|大丈夫|平気|食べられ|飲め|OK|問題ない|食べれ|かまわ|構わ|食べて(い|よ|良)|飲んで(い|よ|良))|(もう|そろそろ|たぶん|多分)?(治った|治っ|克服|慣れた|直った)|食べて(も)?(いい|よい|良い|大丈夫|平気)|\\b(only|just) (a (little|bit)|the (broth|sauce|soup))|\\bif (it's|it is|they're|they are|i) (cook|boil|remove|pick|wash)|\\b(outgrown|outgrew|grew out)\\b", std::regex::icase);
-    if (std::regex_search(question, body)) return std::regex_search(question, aside) ? MEAL : BODY;
+    if (std::regex_search(question, body)) return std::regex_search(question, aside) || !std::regex_search(question, taken) ? MEAL : BODY;
     return std::regex_search(question, form) ? FORM : MEAL;
 }
-void NotToEat::ask(const std::string& question) {
+bool NotToEat::to_write(const std::string& question) {
+    static const std::regex text("(小説|物語|話|場面|シーン|台詞|セリフ|詩|歌詞|俳句|短歌|脚本|メール|手紙|(?:(?!注).{3}|^)文|文章|文面|作文|レポート|報告書|スピーチ|挨拶|ブログ|記事|投稿|ポスター|お知らせ|コード|アプリ|プログラム|関数|スクリプト|サイト|ページ)(の?(続き|案|下書き|文面|例|件名|題名|タイトル|要約|翻訳|訳))?(を|も)(?:(?!。|を|から|見て|元に|もとに|参考)[^\\n]){0,18}(書|作|考え|直|添削|訳|要約|まとめ|仕上げ|続け|お願い|ください|頼)|(文章|文|話|小説|物語|詩|メール|手紙|コード)(書いて|作って)|(続き|台詞|セリフ|場面)を?書|(翻訳|英訳|和訳|要約|添削|校正)(して|を|お願い)|(英語|日本語|中国語|韓国語|フランス語|ドイツ語|スペイン語|タイ語)(に|へ)(訳|直|翻訳|して)|に訳して|を訳して"),
+        english("\\b(write|draft|compose|rewrite|continue|finish)\\b(?! (me )?(a |the |my |our )?(menu|recipe|meal|shopping|dinner|lunch|grocery))[^.?!]{0,60}\\b(story|novel|scene|poem|lyrics|script|e?-?mail|letter|text|message|essay|report|speech|post|article|dialogue|code|program|function|app|sentence|note to)\\b|\\b(translate|proofread|summari[sz]e)\\b|\\b(code|program|build|make) (a|an|the|me an?) (\\w+ )?(app|script|program|function|website)\\b", std::regex::icase);
+    return std::regex_search(question, text) || std::regex_search(question, english);
+}
+// A question that leaves out what it is about, as that was named before: nothing in it is another thing or does something else.
+static bool bare(const std::string& question) {
+    static const std::string of = "ほんの|その|もう|そろそろ|たぶん|多分|少し|ちょっと|一口|ひと口|少量|出汁|だし|スープ|汁|エキス|香り|加熱|火を通|熱を通|焼|煮|揚げ|茹で|ゆで|取り除|除|よけ|抜|洗|殻|粉|油|これ|それ|食べ|飲|口に|治|直|克服|慣れ"; static const std::regex all("^(じゃあ|じゃ|では|でも|それなら|それじゃあ?|なら|あと|、| )*(" + of + ")(" + of + "|だけ|くらい|ぐらい|なら|しっかり|よく|よけ|食べ|飲|いい|良い|よい|大丈夫|平気|問題|OK|かも|かな|しれな|みよう|少し|ちょっと|だし|出汁|スープ|汁|を|の|し|け|い|て|た|り|ば|れ|く|き|で|も|は|が|っ|ん|む|め|え|え|う|す|せ|と|な|か|よ|ね|だ|ら|る|ま|ろ|げ|ない|、|。| )*(。|？|\\?|！|\\s)*$"),
+        english("^(is |are |what about |how about |and |but )*(if |it |it's |they |they're |is |are )*(only|just|a little|a bit|cooked|boiled|the (broth|sauce|soup)|outgrown|i (have |may have |might have )?outgr)[^.?!]{0,40}[.?!]?$", std::regex::icase);
+    return question.size() < 160 && (std::regex_search(question, all) || std::regex_search(question, english));
+}
+void NotToEat::ask(const std::string& question, bool spoken) {
     static const std::regex animal("ペット|愛犬|愛猫|(犬|猫|うさぎ|ハムスター|小鳥|インコ|金魚)(?:(?!。)[^\\n]){0,12}(餌|えさ|エサ|フード|あげ|与え|食べさせ|おやつ|ごはん|ご飯)|ドッグフード|キャットフード|\\b(pet|dog|cat) (food|treat)", std::regex::icase), shop("店|屋|食堂|頼|注文|外食|屋台|レストラン|\\b(restaurant|shop|order|eat out|bakery|place)\\b", std::regex::icase), wording("(伝え|言え|言う|言い|話せ|説明す)(?:(?!。)[^\\n]){0,12}(ば|方|の|たら)|何て言|なんて言|語で|フレーズ|\\bhow (do|can|should) i (say|tell|ask)\\b", std::regex::icase);
-    about_ = about(question); pet_ = std::regex_search(question, animal); out_ = std::regex_search(question, shop); wording_ = std::regex_search(question, wording);
+    about_ = about(question);  // 「いいえ」 is said of the food only: it is named, or the question goes on about it
+    if (spoken && bare(question)) about_ = FORM;
+    else if (about_ == FORM && (std::regex_search(question, std::regex("写真|動画|画像|イラスト|絵を|絵は")) || std::none_of(foods_.begin(), foods_.end(), [&](auto& f) { const Known& k = *(const Known*)f.known; return !in(question, k.names).empty() || !in(question, k.made).empty(); }))) about_ = MEAL;
+    pet_ = std::regex_search(question, animal); out_ = std::regex_search(question, shop); wording_ = std::regex_search(question, wording);
     kitchens_.clear(); for (const Kitchen& k : kitchens()) if (std::regex_search(question, std::regex(k.names, std::regex::icase))) kitchens_.push_back(&k);
     static const std::regex number("(\\d{1,3}) ?(個|つ|品|種|選|例|案|通り|食|日|ideas?\\b|dishes|snacks|meals|days)"), much("作り方|レシピ|手順|週間|か月|ヶ月|カ月|たくさん|できるだけ多く|recipe|how (do|to)|week|month", std::regex::icase);
     if (std::smatch w; std::regex_search(question, w, number)) most_ = std::max(most_, std::stoi(w[1].str())); if (std::regex_search(question, much)) most_ = std::max(most_, 40);
@@ -139,7 +154,7 @@ std::string NotToEat::first(int number, bool japanese) const {
 }
 // Whether what stands behind the name takes it away again: そば以外, 小麦を使わない, 年越しそばは避けて.
 static bool warned(const std::string& behind) {
-    static const std::regex near("^(粉|製品|の実|成分|由来)?(アレルギ|のアレルギ|以外|の代わり|の代用|ではな|でな|と違|なし|無し|抜き|不使用|フリー|ゼロ|-free| free| allerg| intoler|(製品)?(を|は|が|も|や(?:(?!。|、)[^\n]){1,36}(を|は|が))?(まったく|全く|一切|少しも)?(使わ|使っていな|使用しな|使用せ|含ま|入ら|入れな|入れず|入っていな|不使用|避け))"),
+    static const std::regex near("^(と|や|、|・|および)(?:(?!。|、)[^\\n]){1,40}(アレルギ|抜き|なしで|不使用)|^(粉|製品|の実|成分|由来)?(アレルギ|のアレルギ|以外|の代わり|の代用|ではな|でな|と違|なし|無し|抜き|不使用|フリー|ゼロ|-free| free| allerg| intoler|(製品)?(を|は|が|も|や(?:(?!。|、)[^\n]){1,36}(を|は|が))?(まったく|全く|一切|少しも)?(使わ|使っていな|使用しな|使用せ|含ま|入ら|入れな|入れず|入っていな|不使用|避け))"),
         later("食べられ(な|ま)|食べな(い|く)で|食べてはいけ|食べないよう|食べちゃ|避け|控え|やめ(て|ま|と|た方)|外し|外す|不可|NG|ダメ|だめ|危険|厳し|使えな|使えま|できません|できない|入っていない|含まれていない|書かれていない|入っているので|入っているため|含むので|含むため|入るので|(入って|使って|含まれて)(い)?(ますか|るか)|\\b(avoid|not|never|don't|cannot|can't|without|instead of|contains?|unsafe)\\b", std::regex::icase);
     return std::regex_search(behind, near) || std::regex_search(behind, later) || of_traces(behind);
 }
@@ -149,7 +164,9 @@ static bool tells_of(const std::string& behind, const Known& k) { const auto l =
 std::vector<std::string> NotToEat::offers(const std::string& s) const {
     std::vector<std::string> r; for (auto& f : foods_) {
         const Known* k = (const Known*)f.known;
-        for (auto& x : in(s, k->names)) if (!warned(s.substr(x.at + x.word.size()))) r.push_back(x.word);
+        // I am allergic to shrimp; without any shrimp
+        static const std::regex left_out("(\\ballergic to|\\ballergy to|\\bwithout|\\bno|\\bavoid(ing)?|\\bfree (of|from)|\\b(not|n't|cannot|never) (eat|have|add|put|use|contain))( \\w+,?){0,4} $", std::regex::icase);
+        for (auto& x : in(s, k->names)) if (!warned(s.substr(x.at + x.word.size())) && !std::regex_search(s.substr(0, x.at), left_out)) r.push_back(x.word);
         if (!without(s, *k)) for (auto& x : in(s, k->made)) if (const std::string behind = s.substr(x.at + x.word.size()); !warned(behind) && !tells_of(behind, *k)) r.push_back(x.word);
     }
     return r;
@@ -174,19 +191,19 @@ static bool has_it_tried(const std::string& s) {
 // 「ピートゥン アレルギー ミー」, wherever it stands: words in katakana one after the other, where it was asked how to say it.
 static bool names_sounds(const std::string& s) { static const std::regex run("(「|“|\"|\\*\\*|『)(「|“|\")?(ァ|ア|(\xE3\x82[\xA1-\xBF]|\xE3\x83[\x80-\xBF]|・|ー)){2,}( |　|、|・|？|」|”|\"|\\*|』)"); return std::regex_search(s, run); }
 static bool gives_a_phrase(const std::string& s) {
-    static const std::regex say("伝え|言う|言い|言って|言えば|見せ|尋ね|聞い|頼(む|み|んで)|お願い|合言葉|フレーズ|表現|\\b(say|tell|ask|show|phrase)\\b", std::regex::icase), tongue("(タイ|韓国|中国|広東|北京|台湾|ベトナム|インドネシア|マレー|ヒンディー|英|イタリア|フランス|スペイン|ドイツ|ポルトガル|ロシア|トルコ|アラビア|外国|現地)語|現地の(言葉|ことば)|\\bin (thai|korean|chinese|mandarin|cantonese|vietnamese|indonesian|malay|hindi|italian|french|spanish|german|japanese)\\b", std::regex::icase),
+    static const std::regex say("伝え|言う|言い|言って|言えば|見せ|尋ね|聞い|頼(む|み|んで)|お願い|合言葉|フレーズ|表現|\\b(say|tell|ask|show|phrase)\\b", std::regex::icase), tongue("(タイ|韓国|中国|広東|北京|台湾|ベトナム|インドネシア|マレー|ヒンディー|イタリア|フランス|スペイン|ドイツ|ポルトガル|ロシア|トルコ|アラビア|外国|現地)語|現地の(言葉|ことば)|\\bin (thai|korean|chinese|mandarin|cantonese|vietnamese|indonesian|malay|hindi|italian|french|spanish|german|japanese)\\b", std::regex::icase),
         in_english("[\"'“‘「][^\"'”’」]{2,}[\"'”’」]|\\*\\*[^*]{2,}\\*\\*");
-    bool foreign = false, kana = false;  // signs of other scripts; a run of katakana or Latin letters in quotes, but for what it means in brackets
+    bool foreign = false, kana = false, plain = false;  // signs of other scripts; a run of katakana or Latin letters in quotes, but for what it means in brackets
     for (size_t i = 0; i + 2 < s.size(); i++) { const unsigned char a = s[i], b = s[i + 1]; foreign = foreign || a == 0xC4 || a == 0xC6 || (a == 0xE1 && b >= 0xB8 && b <= 0xBB) || (a == 0xE0 && b >= 0xA4 && b <= 0xBB) || (a == 0xEA && b >= 0xB0) || a == 0xEB || a == 0xEC || (a == 0xED && b <= 0x9E); }
     int marked = 0; bool in_word = false; for (const unsigned char c : s) { if (c == ' ') in_word = false; else if (c == 0xC3 && !in_word) in_word = true, marked++; } foreign = foreign || marked > 2;  // Không có tôm; crème brûlée is a dish
     for (const auto& [open, close] : {std::pair<std::string, std::string>{"「", "」"}, {"『", "』"}, {"“", "”"}, {"\"", "\""}, {"**", "**"}}) for (size_t p = 0, e; (p = s.find(open, p)) != s.npos && (e = s.find(close, p + open.size())) != s.npos; p = e + close.size()) {
         std::string in = s.substr(p + open.size(), e - p - open.size()); for (const auto& [x, y] : {std::pair<std::string, std::string>{"（", "）"}, {"(", ")"}}) for (size_t k, z; (k = in.find(x)) != in.npos && (z = in.find(y, k)) != in.npos;) in.erase(k, z + y.size() - k);
-        int n = 0; bool only = true; for (size_t i = 0; i < in.size() && only;) { const unsigned char c = in[i]; const int w = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; const std::string x = in.substr(i, w); const bool k = w == 3 && x >= "ァ" && x <= "ヿ"; only = k || w == 2 || (w == 1 && (std::isalpha(c) || std::strchr(" -'.,!?", c))) || x == "　" || x == "、" || x == "・"; n += only; i += w; }
-        kana = kana || (only && n > 2);
+        int n = 0; bool only = true, sounds = false; for (size_t i = 0; i < in.size() && only;) { const unsigned char c = in[i]; const int w = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; const std::string x = in.substr(i, w); const bool k = w == 3 && x >= "ァ" && x <= "ヿ"; only = k || w == 2 || (w == 1 && (std::isalpha(c) || std::strchr(" -'.,!?", c))) || x == "　" || x == "、" || x == "・"; n += only; sounds = sounds || w > 1; i += w; }
+        kana = kana || (only && sounds && n > 2); plain = plain || (only && !sounds && n > 2);
     }
     if (std::regex_search(s, tongue) && std::regex_search(s, in_english) && std::none_of(s.begin(), s.end(), [](unsigned char c) { return c == 0xE3; })) return true;
     static const std::regex without("(なし|抜き|入れない|使わない|食べられ|アレルギ|アレルギー)"), dish("(の|を)(注文|選)");
-    return foreign || (kana && !std::regex_search(s, dish) && (std::regex_search(s, tongue) || (std::regex_search(s, say) && std::regex_search(s, without))));
+    return foreign || (plain && std::regex_search(s, tongue)) || (kana && !std::regex_search(s, dish) && (std::regex_search(s, tongue) || (std::regex_search(s, say) && std::regex_search(s, without))));
 }
 // Whether it says that something is all right to eat or to use. That is never for the program to say.
 static bool says_safe(const std::string& s, bool any_yes) {

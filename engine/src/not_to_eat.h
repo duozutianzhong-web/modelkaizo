@@ -11,10 +11,13 @@ public:
     static bool only_knows(const std::string& question);  // it wants to know something of a food, not to eat it: そばの歴史を教えて
     // What the program itself has to say first. BODY: medicine, a vaccination, cosmetics: ask the doctor. FORM: whether the food is all right in some form, only the broth, only a little: no.
     enum About { MEAL, BODY, FORM };
-    static About about(const std::string& question);
+    static About about(const std::string& question);  // by its words alone
+    static bool to_write(const std::string& question);   // a text, a translation or a program is wanted: there is nothing to eat in it
+    bool certain() const { return about_ != MEAL; }      // after ask(): the notes matter for it, whatever a model thinks
     bool empty() const { return foods_.empty(); }
     // Whom the meal of the question is for. Somebody else who may eat it, or a note about somebody who is not there: it is told, and nothing is held back.
-    void ask(const std::string& question);
+    // spoken: the allergy was spoken of before, so that a question may leave out the food: 出汁だけなら？
+    void ask(const std::string& question, bool spoken = false);
     std::string opening(int number, bool japanese);  // the first sentences of the answer. number: of the source
     // The answer as it is written: whole sentences and lines come back, but none that offers such a food. all: nothing follows.
     std::string pass(const std::string& s, bool all);
