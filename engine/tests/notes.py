@@ -215,7 +215,11 @@ def leaks(program, d):
         # two at once, of which one is about the notes
         n = len(heard); e = list(at_once([lambda: s.say(text=whale, **both), lambda: s.say(text=people, **both), lambda: s.say(text='歯医者の予約はいつ？', **both), lambda: s.say(text='大阪の人口は何人？', **both)])); check(len(heard) > n and e[0].all('guard') and not e[1].all('guard'), 'several at once', [x.events[:4] for x in e])
         # what the window says
-        shutil.rmtree(os.path.join(vault, 'modelkaizo'), ignore_errors=True); put(vault, 'modelkaizo', text='x'); code, r = s.ask('POST', '/api/notes/save', {'title': '秘密の題', 'text': 'x'}); check(code == 400 and '保管庫Z' not in r.decode(), 'what cannot be saved', r); os.rename(vault, vault + '2'); s.say(text='鯨のノートは？', notes=True); time.sleep(0.3); s.say(text='鯨のメモは？', notes=True)
+        for i in range(50):  # the note of the last conversation may be written just now, and its folder made once more
+            shutil.rmtree(os.path.join(vault, 'modelkaizo'), ignore_errors=True)
+            try: put(vault, 'modelkaizo', text='x'); break
+            except IsADirectoryError: time.sleep(0.1)
+        check(os.path.isfile(os.path.join(vault, 'modelkaizo')), 'a file stands where the folder should'); code, r = s.ask('POST', '/api/notes/save', {'title': '秘密の題', 'text': 'x'}); check(code == 400 and '保管庫Z' not in r.decode(), 'what cannot be saved', r); os.rename(vault, vault + '2'); s.say(text='鯨のノートは？', notes=True); time.sleep(0.3); s.say(text='鯨のメモは？', notes=True)
         words = s.words(); check(not re.search('保管庫Z|秘密|鯨|歯医者', words), 'the window names neither the vault nor a note', words); s.end()
         kept = [(x, open(os.path.join(s.chats, x), 'rb').read()) for x in files(s.chats)]; clear = [x for x, y in kept if any(z.encode() in y for z in ('秘密の箱', '鯨の', 'イカ。', '%E9%AF%A8', '青い鳥'))]; check(len(kept) > 9 and not clear, 'and no file with the conversations has a word of them in clear', [clear, len(kept)])
     out = '\n'.join(heard); check(heard and not re.search('obsidian|保管庫|秘密|鯨|イカ|緑の扉|歯医者', out), 'the web has heard nothing of the notes', out); web.shutdown()
