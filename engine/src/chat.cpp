@@ -1469,10 +1469,10 @@ Json ChatEngine::answer(Answer& a) {
     int read_n = 0; double read_s = 0;
     std::vector<std::string> his_words; for (size_t i = 0; i < at; i++) if (msgs.a[i].str("role") == "user") his_words.push_back(msgs.a[i].str("text"));
     const StoryTalk talk = story_talk(his_words, text); const bool invents = talk.invents, story = talk.writes;
-    bool parts = false; const auto versions = [&] {  // the answers that hold one; parts: some only go on with another
+    bool parts = false, mended = false; const auto versions = [&] {  // the answers that hold one; parts: some only go on with another; mended: something was changed in one
         std::vector<size_t> r; std::vector<std::string> before; for (size_t i = 0; i + 1 < at; i++) if (msgs.a[i].str("role") == "user") {
             const Json& m = msgs.a[i + 1]; const std::string q = msgs.a[i].str("text"); const Json* l = m.find("changes"); const StoryTalk t = story_talk(before, q); before.push_back(q);
-            if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) parts = parts || (!r.empty() && t.writes && !t.anew && !t.amends && !m.find("version")), r.push_back(i + 1);
+            if (m.find("same")) mended = true; else if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) parts = parts || (!r.empty() && t.writes && !t.anew && !t.amends && !m.find("version")), mended = mended || t.amends, r.push_back(i + 1);
         }
         return r;
     };
@@ -1480,8 +1480,8 @@ Json ChatEngine::answer(Answer& a) {
     if (const Back way = goes_back(text); talk.back && way != Back::NO && !a.more) {
         auto l = versions(); std::erase_if(l, [&](size_t i) { return msgs.a[i].find("changes") && msgs.a[i].str("text").size() < 300; });  // that one only says what it did with a note
         const auto of = [&](size_t i) { return (size_t)msgs.a[i].num("version", double(i)); };
-        const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; bool any = false; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (i < now && !msgs.a[i].str("text").empty() && (to == now || way == Back::ONE)) to = of(i); }
-        if (any && !parts && !msgs.a[to].str("text").empty()) {
+        const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (i < now && !msgs.a[i].str("text").empty() && (to == now || way == Back::ONE)) to = of(i); }
+        if (any && !parts && !l.empty() && !msgs.a[to].str("text").empty()) {
             for (const size_t i : l) if (!msgs.a[i].find("rejected")) msgs.a[i].set("rejected", true);
             const std::string was = msgs.a[to].str("text"); emit(Json::object({{"type", "text"}, {"delta", was}})); Json r = Json::object({{"role", "assistant"}, {"think", ""}, {"text", was}, {"tokens", 0}, {"seconds", 0}, {"version", double(to)}}); if (!kept.a.empty()) r.set("changes", kept);
             msgs.a.resize(at); msgs.a.push_back(question); msgs.a.push_back(r); if (open_.dir == here.dir) close(); if (!keep(a, chat)) return {};
@@ -1574,7 +1574,7 @@ Json ChatEngine::answer(Answer& a) {
         for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", effort != 1 ? 1e18 : talk.anew ? std::min<double>(kLight, std::max(200.0, opt.num("max_tokens", 1e6) / 3)) : kLight); Rounds circle; bool round_and_round = false; const int wanted_times = times_asked(text);  // without a limit only as long as they get anywhere; who asks for a number of them gets it
-    bool hurried = old.find("hurried"), repeats = false, remade = false, ponder = think; std::string lines_shown; int asked_lines = 0; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
+    bool hurried = old.find("hurried"), repeats = false, remade = false, unchanged = false, ponder = think; std::string lines_shown; int asked_lines = 0; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
 
     if (goes_on && in_thought && steps.a.empty() && !opt.find("max_thoughts")) {  // it may have gone round before it was stopped
         std::vector<int> had = st_->tokens; had.insert(had.end(), t.begin(), t.end()); for (size_t i = had.size() - std::min<size_t>(had.size(), thoughts); i < had.size(); i++) circle.push(had[i]);
@@ -1590,6 +1590,7 @@ Json ChatEngine::answer(Answer& a) {
         if (thoughts) { r.set("thoughts", thoughts); r.set("thought_seconds", thought_s); }
         if (hurried) r.set("hurried", true);
         if (repeats) r.set("repeats", true);
+        if (unchanged) r.set("same", true);
         if (!recalled.a.empty()) r.set("recalled", recalled);
         if (!sources.a.empty()) r.set("sources", sources);
         if (!searches.a.empty()) r.set("searches", searches);
@@ -1767,7 +1768,7 @@ Json ChatEngine::answer(Answer& a) {
                 ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::move(l); x.text(e.take_tail()); x.add(fmt_.question(again ? (same ? kSame[ja] : "") + std::string(kLines[ja]) + to_respeak(in_lines) : kManner[ja] + ("\n\n" + text), false, false)); x.add(fmt_.answer(false)); x.flush(); t = std::move(x.tokens); if (!again) in_lines.clear();
                 ponder = false; begin.clear(); continue;
             }
-            const std::string s = same && !stop_ ? kStillSame[ja] : r.given ? r.text : in_lines; said.replace(said_at, said.npos, s); if (same || !r.given) emit(Json::object({{"type", "text"}, {"delta", s}})); in_lines.clear();
+            unchanged = same || !r.given; const std::string s = same && !stop_ ? kStillSame[ja] : r.given ? r.text : in_lines; said.replace(said_at, said.npos, s); if (same || !r.given) emit(Json::object({{"type", "text"}, {"delta", s}})); in_lines.clear();
         }
         if (repeats) { good = sentence_end(said, good); emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
         if (!rest.empty()) add_call(true, rest);

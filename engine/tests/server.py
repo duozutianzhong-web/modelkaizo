@@ -371,6 +371,7 @@ def speech(lines, same, plain, d):  # only how they speak is blamed: only the li
             if tries == 2: check(not b.all('cut') and shown == m['text'] and '例に' in shown and not b.done['stopped'], 'what did not change is not given out as new', [shown, m]); new = shown
             check(len(a.text) > 300 and shown == m['text'] == new and not b.done['stopped'] and not b.done['more'], 'the story comes back whole with %d tries' % tries, [a.text, b.text, m])
             check(b.done['tokens'] == tries * a.done['tokens'], 'asked %d times' % tries, [a.done, b.done]); c = s.say(a.id, '口調がおかしい', effort='off', max_tokens=5); tries != 1 or check(c.text == new, 'cut short the story stays', c.text)
+            if tries < 3: r = s.say(a.id, '前の版に戻して', **n); check(r.text == a.text and r.done['tokens'] == 0, 'the version before is there word for word', r.text)
             idle(s); e = s.say(a.id, 'x', **n); check(e.text.strip() == a.text.strip(), 'and the conversation goes on', e.text)
 
 def versions(pack, d):  # an earlier version of a story comes back as it was
