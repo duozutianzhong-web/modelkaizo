@@ -49,6 +49,7 @@ public:
     Change property(const std::string& note, const std::string& name, const std::string& value);  // in front of the text (YAML). "" takes it out; "a, b" or "[a, b]" where a list belongs. Written as the type wants it that Obsidian has for this name; one that does not fit is refused
     Change move(const std::string& note, const std::string& to);  // a new title; a path; a folder, with / at its end or if there is one of that name. Links in all notes follow
     Change trash(const std::string& note);
+    Change reverse(const std::string& id);  // what one note was before change `id`, byte for byte, as a change of its own; only while the note is as `id` has left it
     // A `note` that ends in .canvas or .base is one of those: create and append take the lines of vault_pages.h, replace the words of a card or of the YAML, trash works as for a note.
     std::string subject(const std::string& name);    // the path of the one note with this title, or else with this other name; "" if there is none, or several
     std::string link_to(const std::string& path);    // the shortest link that leads only there: [[title]], or [[folder/title]]. The note need not be there yet

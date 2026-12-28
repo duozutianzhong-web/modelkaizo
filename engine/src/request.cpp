@@ -292,7 +292,7 @@ Back goes_back(const std::string& question) {
         "^(please |ok,? |now )*(go back to|restore|bring back|return to|give me( back)?|show me) (the |my )?(previous|earlier|old|first|original|last) (version|one|draft|story)( again)?( please)?[.!\\s]*$", std::regex::icase), first("最初|\\b(first|original)\\b", std::regex::icase);
     return question.size() > 200 || !std::regex_match(question, one) ? Back::NO : std::regex_search(question, first) ? Back::FIRST : Back::ONE;
 }
-StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question) {
+StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question, const std::vector<std::string>& titles) {
     static const std::regex other("(メール|報告書|レポート|議事録|履歴書|志望動機|作文|論文|プログラム|スクリプト|コード|関数|記事|翻訳|e-?mail|report|essay|program|script|code|function)(?:(?!。)[^\n]){0,30}(書|作|直|write|fix)|(write|fix)[^\n.]{0,30}\\b(e-?mail|report|essay|program|script|code|function)\\b", std::regex::icase);
     static const std::regex anew("((書|描)き|作り|やり|練り|考え)直|(直|修正し|変更し|改稿し|改善し)(て|ろ|なさい|てくれ)|直せ|直し(て|ろ)|書き換え(て|ろ)|(変え|改め)(て|ろ)|最初から(書|頼|お願|やれ)|もう(一度|一回|いちど)(書|作)|rewrite|re-write|start over|write it again|(fix|redo|revise|correct) (it|this|that|the (story|text|scene))", std::regex::icase);
     static const std::regex blame("支離滅裂|(め|む)ちゃくちゃ|めちゃめちゃ|(滅|目)茶苦茶|意味不明|(^|。|、|！|!|\\s|文章の|話の|文の|全然|全く|まったく|もう)意味が(全然|全く|まったく)?(分|わ)か(らない|らん|りません)|話になら(ない|ん)|(つじつま|辻褄)が合|破綻し|矛盾(し|だらけ|が(多|あ))|(文章|日本語|設定|口調|話し方|性格|展開|流れ|内容|呼び方|一人称|セリフ|台詞|キャラ|筋|立場|人物|(^|。|、|！|この|その|まだ|お|全体の)話)(が|は|も)?(全然|全く|まったく|色々|いろいろ|完全に)?(おかし|変だ|変す|違う|違い|ちが|ひど|酷|不自然|崩壊|崩れ|ばらばら|バラバラ)|(設定|口調|一人称|性格|キャラ)(を|が)(全然|全く)?間違|筋が(通(ら|って(い)?な)|見えな)|(さっき|前|元)と(ほとんど|ほぼ|全く|まったく)?(同じ|変わ(ら|って(い)?な))|(何も|全然|全く|ほとんど)(変わ|直)って(い)?な|(makes?|making) no sense|nonsense|incoherent|out of character", std::regex::icase);
@@ -323,7 +323,8 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         besides("支離滅裂|ちゃくちゃ|茶苦茶|意味|つじつま|辻褄|矛盾|破綻|設定|展開|筋|内容|文章|日本語|立場|性格|場面|流れ|物語|小説|ストーリー|話(が|も|は|の)|同じ|名前|調べ|nonsense|incoherent|sense|plot|scene");  // something else is blamed, too
     StoryTalk r; bool on = false, wrote = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
-        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (!any(q, tells) && any(q, aside)) || (any(q, beside) && !any(q, inside));
+        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q) || (on && any(q, next) && any(q, kept) && !any(q, only)), titled = std::any_of(titles.begin(), titles.end(), [&](const std::string& t) { return q.find("「" + t + "」を") != q.npos || q.find("「" + t + "」の") != q.npos || q.find("「" + t + "」に") != q.npos; });
+        r.aside = on && ((!any(q, tells) && any(q, aside)) || ((titled || any(q, beside)) && !any(q, inside))); const bool of_notes = r.aside || (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (!any(q, tells) && any(q, aside)) || (any(q, beside) && !any(q, inside));
         if (on && !named && any(q, other)) on = false;
         const bool was = on;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));

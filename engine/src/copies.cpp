@@ -72,19 +72,27 @@ void Copies::begin(const std::string& words, const Json& before, std::vector<Fil
 // Without what it says to the person before and behind the text itself.
 std::string Copies::story(const Json& m) {
     const Json* l = m.find("changes"); if (!kNotesFollow) return l && m.str("text").size() < 300 ? "" : m.str("text");
-    std::string s = answer(m).text, r; if (!l || s.size() >= 300 || m.find("version")) return s; bool follows = false;  // the program has changed notes after it, not the model
+    static const std::regex claims("^[^\n]*(書き直|書き換え|書き|直|変え|保存|作成|修正|変更|作り|作っ|まとめ|足|加え)(し|き)?(まし)?た(よ|ね|わ|から)?(。|！|!)?$"); std::string s = answer(m).text, r; if (s.size() < 300 && std::min(s.find("。"), s.size()) + 3 >= s.size() && std::regex_search(s, claims)) s.clear();  // it only says that it has written one
+    static const std::regex saved("^(?=[^\n]*(ノート|メモ|「[^\n]*」(に|へ|として|という)))[^\n]*(保存|作成|更新|反映|追記|上書き)(し|されて|して)?(い|おき)?((ました|ます)(よ|ね)?|たよ)(。|！|!)?$");  // and behind the story, that it was
+    if (const size_t e = s.find_last_not_of("\r\n") + 1, a = e ? s.rfind('\n', e - 1) : s.npos; a != s.npos && a >= 300 && e - a < 300 && s[a - 1] == '\n' && std::regex_search(s.substr(a + 1, e - a - 1), saved)) {
+        s.resize(s.find_last_not_of("\r\n", a) + 1); if (s.ends_with("\n---")) s.resize(s.size() - 3); s.resize(s.find_last_not_of("\r\n") + 1);
+    }
+    if (!l || s.size() >= 300 || m.find("version")) return s; bool follows = false;  // the program has changed notes after it, not the model
     for (const Json& c : l->a) if (const std::string a = c.str("action"); c.find("piece") || c.find("renewed")) follows = true; else if (a == "create" || a == "append") {
         std::string t = c.str("call"); for (int i = 0; i < 3; i++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where
         int lines = 0, lists = 0; for (size_t i = 0; i < t.size();) { const size_t e = std::min(t.find('\n', i), t.size()); if (e > i) lines++, lists += marked(t.substr(i, e - i)); i = e + 1; }
         if (!t.starts_with("<<") && lists * 2 <= lines && t.size() > r.size() && t.size() >= s.size()) r = t;
     }
-    return r.empty() && follows ? s : r;
+    static const std::regex report("ノート|メモ|保存|作成|追加|新規|まとめ|記録|登録|完了|(書き|入れ|残し|おき)(まし|ておき)|\\b(notes?|saved|added|created|done)\\b"); int ends = 0; for (const char* e : {"。", "！", "？", ". "}) for (size_t p = 0; (p = s.find(e, p)) != s.npos; p++) ends++;
+    return r.empty() && (follows || (ends > 1 && !std::regex_search(lower(s), report))) ? s : r;  // a very short story
 }
 Copies::Text Copies::answer(const Json& m) {
     static const std::regex offer("いかが|ましょうか|ますか|ください|お知らせ|お申し付け|気軽|let me know|would you like|do you want|want me to|feel free"), here("(ました|します|です|ください|こちら|どうぞ|以下|here (is|are)\\b.*|below)[。.:：!！]*$");
     Text t{"answer", m.str("text"), "", false}; std::string& s = t.text; const auto drop = [&](size_t a, size_t n, size_t cut, size_t cut_n) { const std::string x = trimmed(s.substr(a, n)); t.left += (t.left.empty() ? "" : " / ") + x; s.erase(cut, cut_n); };
     if (const size_t e = s.rfind("\n\n"); e != s.npos) if (const std::string x = lower(trimmed(s.substr(e))); x.size() < 600 && !marked(x) && x.find("」") == x.npos && x.find('\n') == x.npos && std::regex_search(x, offer)) {
         size_t c = e; const std::string rule = trimmed(s.substr(std::min(s.rfind('\n', e - 1), e), e - std::min(s.rfind('\n', e - 1), e))); if (rule == "---" || rule == "***") c = s.rfind('\n', e - 1); if (is_long(s.substr(0, c))) { drop(e, s.npos, c, s.npos); s.resize(s.find_last_not_of("\r\n") + 1); } }
+    static const std::regex about("^(以上、|全部で|約)*[0-9]+ ?字[^\n]*(ました|です|ています)(。)?$");  // behind a line across the page: how long its own story is
+    if (const size_t e = s.rfind("\n---\n"); e != s.npos) if (const std::string x = trimmed(s.substr(e + 5)); x.size() < 400 && x.find('\n') == x.npos && x.find("」") == x.npos && std::regex_search(x, about) && is_long(s.substr(0, e))) drop(e + 5, s.npos, e, s.npos), s.resize(s.find_last_not_of("\r\n") + 1);
     if (const size_t e = s.find("\n\n"); e != s.npos && e < 400) if (const std::string x = lower(trimmed(s.substr(0, e))); !marked(x) && x.find('\n') == x.npos && x.find("」") == x.npos && std::regex_search(x, here)) {
         size_t c = s.find_first_not_of("\r\n", e); const bool rule = !s.compare(c, 4, "---\n") || !s.compare(c, 4, "***\n"); if (rule) c = std::min(s.find_first_not_of("\r\n", c + 3), s.size()); if ((rule || s[c] == '#' || !s.compare(c, 2, "**")) && is_long(s.substr(c))) drop(0, e, 0, c); }
     return t;

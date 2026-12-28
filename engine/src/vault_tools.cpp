@@ -197,9 +197,14 @@ bool holds(const std::vector<Word>& l, const Word& w) { return std::any_of(l.beg
 }  // namespace
 std::vector<std::string> VaultTools::meant(const std::string& words, const std::string& title, const std::string& text, const std::string& before, const std::string& after) {
     if (words.size() > 200 || SearchNeed::sounds(words) != 1 || bare(before, "\n").find('\n') != before.npos || bare(after, "\n").find('\n') != after.npos) return {};
-    const auto said = words_in(words), was = words_in(before), is = words_in(after), all = words_in(title + "\n" + text); if (was.empty() || is.empty()) return {};
+    const auto said = words_in(words), was = words_in(before), is = words_in(after), all = words_in(title + "\n" + text); if (was.empty()) return {};
     const std::string s = lower(ascii_digits(words)); size_t end = s.rfind("を"); if (end == s.npos) end = s.rfind("は"); if (end == s.npos) return {};  // up to there it says what is to be changed, behind it the new words, and that it is to be done
-    static const std::set<std::string> verbs{"変", "替", "換", "直", "変更", "修正", "訂正", "更新", "消", "外", "減", "増", "移", "戻", "願", "頼", "下", "欲", "良", "書", "書換"}, small{"さっき", "やっぱり", "やはり", "ちょっと", "ついでに", "それじゃ", "じゃあ"};
+    static const std::set<std::string> verbs{"変", "替", "換", "直", "変更", "修正", "訂正", "更新", "消", "外", "削除", "除", "取", "減", "増", "移", "戻", "願", "頼", "下", "欲", "良", "書", "書換"}, small{"さっき", "やっぱり", "やはり", "ちょっと", "ついでに", "それじゃ", "じゃあ"};
+    // "冷蔵庫の卵を消して": what goes has to be named, all of it but how many of it, and by what stands behind the last の: not the note itself.
+    static const std::regex out("^を(ノート|メモ|リスト)?(から)?(消し|外し|削除し|取り除い|除い)(て|と(い|)て|ておい(て|)|とい(て|))(くれ|くれる|くれない|くれます(か|)|くれません(か|)|ください|下さい|ほしい|欲しい|もらえる|もらえます(か|)|もらえない|ちょうだい|お願い|お願いします|)(ね|よ|な|)(。|！|？|!|\\?|\\s)*$");
+    std::string line = lower(ascii_digits(bare(before, "\n"))); line = std::regex_replace(line, std::regex("^\\s*([-*+]\\s+)?(\\[.\\]\\s+)?|[0-9]+ ?(個|本|枚|袋|パック|箱|つ|人|kg|g|ml|l)?"), " ");
+    std::vector<Word> gone; for (const Word& w : words_in(line)) if ((w.kind > 1 || w.s.size() > 3) && !holds(is, w)) gone.push_back(w);
+    const bool takes = !gone.empty() && std::regex_search(s.substr(end), out) && std::all_of(gone.begin(), gone.end(), [&](const Word& w) { return s.substr(0, end).find(w.s) != s.npos; }); if (is.empty() && !takes) return {};
     std::vector<std::string> r; bool fresh = false; for (const Word& w : said) {
         if (w.kind == 1) {  // short ones only hold the sentence together; the end is the order itself
             std::string x = w.s; for (const char* p : {"は", "が", "を", "に", "で", "の", "と", "へ", "も"}) if (x.starts_with(p)) { x.erase(0, 3); break; } for (const char* p : {"は", "が", "を", "の", "も"}) if (x.ends_with(p)) { x.resize(x.size() - 3); break; }
@@ -211,6 +216,7 @@ std::vector<std::string> VaultTools::meant(const std::string& words, const std::
         if (w.kind != 2 && w.at < end && old && now) r.push_back(w.s); else if (w.at > end && now && !old) fresh = true;
     }
     for (const Word& w : is) if (w.kind > 1 && !holds(was, w) && !holds(said, w)) return {};  // something else would be written, too
+    if (takes) { size_t from = 0; for (const char* p : {"の", "から"}) if (const size_t i = s.rfind(p, end); i != s.npos) from = std::max(from, i + std::strlen(p)); r.clear(); for (const Word& w : gone) if (s.substr(from, end - from).find(w.s) != s.npos) r.push_back(w.s); return r; }
     return fresh ? r : std::vector<std::string>{};
 }
 bool VaultTools::elsewhere(const std::string& words, const std::string& note) {
@@ -304,9 +310,16 @@ std::string VaultTools::begin(const std::string& chat, const std::string& words,
     if (!before.a.empty()) if (const Json* l = before.a.back().find("changes")) for (const Json& c : l->a) if (state(c) == "refused") offered_.a.push_back(c);
     for (Json& c : changes_.a) now(c);
     // What was written down of a story before it was to be written anew: the new version takes its place.
-    rejected_.clear(); std::vector<std::string> said, wrote; const auto anew = [&](const std::string& q) { if (story_talk(said, q).anew) rejected_ = wrote; said.push_back(q); };
+    rejected_.clear(); std::vector<std::string> said, wrote; const auto titles = beside(before); const auto anew = [&](const std::string& q) { if (story_talk(said, q, titles).anew) rejected_ = wrote; said.push_back(q); };
     for (const Json& m : before.a) { if (m.str("role") == "user") anew(m.str("text")); if (const Json* x = m.find("changes")) for (const Json& c : x->a) if (state(c) == "made" && (c.str("action") == "create" || c.str("action") == "append")) wrote.push_back(c.str("id")); }
     anew(words); return news;
+}
+std::vector<std::string> VaultTools::beside(const Json& msgs) {
+    std::vector<std::string> r, before; for (size_t i = 0; i + 1 < msgs.a.size(); i++) if (msgs.a[i].str("role") == "user") {
+        const std::string q = msgs.a[i].str("text"); const Json& m = msgs.a[i + 1]; const Json* l = m.find("changes"); const bool writes = l && story_talk(before, q).writes; before.push_back(q); if (!l) continue;
+        const std::string s = writes ? Copies::story(m) : ""; for (const Json& c : l->a) if (c.str("action") == "create" && c.str("state") != "undone" && (s.empty() || share(s, c.str("call")) < 0.8)) r.push_back(title(c.str("file")));
+    }
+    return r;
 }
 double VaultTools::share(const std::string& text, const std::string& of) {
     const auto pieces = [](const std::string& s) {
@@ -315,39 +328,54 @@ double VaultTools::share(const std::string& text, const std::string& of) {
     };
     const auto a = pieces(text), b = pieces(of); if (a.empty()) return 0; const std::set<uint64_t> there(b.begin(), b.end()); return double(std::count_if(a.begin(), a.end(), [&](uint64_t x) { return there.count(x); })) / double(a.size());
 }
-Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<size_t>& versions, size_t now, const std::string& story, const std::string& his, bool own, const Tell& tell, Json* renew) {
+Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<size_t>& versions, size_t now, const std::string& story, const std::string& his, bool own, const Tell& tell, Json* renew, bool amended) {
     std::lock_guard<std::mutex> l(m_); Json r = Json::array(); std::vector<size_t> tells; std::vector<std::string> stories; std::string typed = his, read, told;
     for (const size_t i : versions) if (const std::string s = Copies::story(msgs.a[i]); !s.empty()) tells.push_back(i), stories.push_back(s), told += "\n" + s;
     if (tells.empty()) return r;
     for (const Json& m : msgs.a) if (m.str("role") == "user") typed += "\n" + m.str("text"); else if (const Json* x = m.find("steps")) for (const Json& s : x->a) if (const std::string f = s.str("result"); std::none_of(stories.begin(), stories.end(), [&](auto& y) { return share(y, f) >= 0.5; })) read += "\n" + f;  // not what it has read of its own story
+    const auto head = [&](size_t v) { return (size_t)msgs.a[v].num("version", msgs.a[v].num("part_of", double(v))); };  // where it begins
+    const auto root = [&](size_t v) { for (size_t i = tells.size(); i-- > 0;) if (tells[i] == v && msgs.a[v].find("amended") && i) v = head(tells[i - 1]); return v; };  // the one that was corrected
     // What it has written into notes since the first version, as it is now.
-    struct Piece { std::string id, file, action, text; size_t of; bool same, there = true, holds = false; Json* gone = nullptr; }; std::vector<Piece> all; std::set<std::string> made; for (auto& c : edit_.done(kDays)) if (c.applied) made.insert(c.id);
+    struct Piece { std::string id, file, action, text; size_t of; bool same, there = true, holds = false, doubt = false; std::string gone; std::map<size_t, std::string> was; }; std::vector<Piece> all; std::map<size_t, std::pair<size_t, double>> worded;
+    static const std::regex about("人物|キャラ|人たち|人びと|人々|プロフィール|設定|あらすじ|粗筋|筋書|要約|概要|まとめ(?!て|る|と)|年表|用語|一覧|リスト|紹介|感想|character|synops|summary|setting", std::regex::icase), listed("^\\s*([-*+] |・|[^\n:：。「]{1,60}(：|: ))"), itself("(物語|小説|本文|全文|ストーリー|これ)(を|は|も|と)|story", std::regex::icase);
+    std::set<std::string> made; for (auto& c : edit_.done(kDays)) if (c.applied) made.insert(c.id);
     for (size_t i = tells[0]; i < msgs.a.size(); i++) if (Json* x = const_cast<Json*>(msgs.a[i].find("changes"))) for (Json& c : x->a) if (state(c) == "made" && made.count(c.str("id"))) {
-        size_t of = tells[0]; bool same = false; for (const size_t v : tells) if (v <= i) of = (size_t)msgs.a[v].num("version", double(v)), same = v == i;
-        if (const std::string id = c.str("piece"); !id.empty()) { for (Piece& p : all) if (p.id == id) { if (c.str("now").empty()) p.there = false, p.gone = &c; else p.text = c.str("now"), p.of = of; } continue; }
+        size_t of = tells[0]; bool same = false; for (const size_t v : tells) if (v <= i) of = head(v), same = v == i;
+        if (const std::string id = c.str("piece"); !id.empty()) { for (Piece& p : all) if (p.id == id) { if (c.str("now").empty()) p.there = false, p.gone = c.str("id"); else p.there = true, p.text = p.was[of] = c.str("now"), p.of = of; } continue; }
         const std::string action = c.str("action"), copied = c.str("copied"); if ((action != "create" && action != "append") || (!copied.empty() && !copied.starts_with("answer"))) continue;
         std::string t = c.str("call"); for (int k = 0; k < 3; k++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where
         if (!copied.empty()) for (auto& d : edit_.done(kDays)) if (d.id == c.str("id")) t = d.after;
-        all.push_back({c.str("id"), c.str("file"), action, t, of, same}); all.back().holds = !c.find("renewed") && share(t, told) >= 0.8 && std::any_of(stories.begin(), stories.end(), [&](auto& s) { return share(s, t) >= 0.8; });  // nearly all of it, not a synopsis in its words
+        all.push_back({c.str("id"), c.str("file"), action, t, of, same}); all.back().was[of] = t; if (c.find("renewed")) continue;
+        // A short synopsis, or the people of it, may have nearly all the words of the story, and a note that tells it less. So what was asked for and the title say what is about the story; the rest tells it, if the words agree.
+        const std::string asked = i ? msgs.a[i - 1].str("text") : ""; Piece& p = all.back(); if (std::regex_search(title(p.file), about) || (!same && std::regex_search(asked, about) && !std::regex_search(asked, itself))) continue;
+        double in = 0, of_it = 0; for (auto& s : stories) if (const double x = share(s, t); x > of_it) of_it = x, in = share(t, s);
+        int lines = 0, lists = 0; std::istringstream each(t); for (std::string x; std::getline(each, x);) if (!bare(x, " \r").empty()) lines++, lists += std::regex_search(x, listed);
+        if (lists * 2 > lines) continue;
+        p.holds = share(t, told) >= 0.8 && of_it >= 0.8; p.doubt = !p.holds && in >= 0.5 && of_it >= 0.4; if (same && p.doubt && in >= 0.6 && of_it >= 0.5 && (!worded.count(i) || worded[i].second < of_it)) worded[i] = {all.size() - 1, of_it};
     }
+    for (auto& [i, x] : worded) if (Piece& p = all[x.first]; std::none_of(all.begin(), all.end(), [&](const Piece& y) { return y.holds && y.same && y.of == p.of; })) p.holds = true, p.doubt = false;  // written down in the answer that tells it, in slightly other words
     // Everything is a change like any other: seen below the answer, and undone there.
+    const auto put = [&](const Piece& p, const Change& c, const std::string& text) { Json j = card(c, c.what == "trash" ? "delete" : c.what); j.set("piece", p.id); j.set("now", text); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); };
     const auto change = [&](Piece& p, const std::string& text) {
         try {
             const std::string is = edit_.text(p.file).second; const bool whole = p.action == "create" && bare(is, " \r\n") == bare(p.text, " \r\n"); if (p.action == "create" && !edit_.own(p.file)) return false;  // the person has written in it since
             Change c = whole && text.empty() ? edit_.trash(p.file) : edit_.replace(p.file, bare(p.text, "\n") + (text.empty() ? "\n" : ""), text); edit_.apply(c.id, true, chat); c.applied = c.asked = true;
-            Json j = card(c, c.what == "trash" ? "delete" : "replace"); j.set("piece", p.id); j.set("now", text); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); return true;
+            put(p, c, text); return true;
         } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", p.file.c_str(), e.what()); return false; }
     };
     const auto left = [&](const Piece& p) { const Json j = Json::object({{"action", p.action}, {"file", p.file}, {"state", "left"}}); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); };
     std::set<std::string> held, there; std::vector<Piece*> back; for (Piece& p : all) if (p.there) {
-        if (p.of == now) { if (p.holds) held.insert(p.file); there.insert(p.file); continue; }
+        if (p.holds ? p.of == now : amended || (now < msgs.a.size() && root(p.of) == root(now))) { if (p.holds) held.insert(p.file); there.insert(p.file); continue; }
         const double in_story = share(p.text, told); if (share(p.text, typed) >= 0.5 || (!p.holds && (share(p.text, read) >= 0.5 || (!p.same && in_story < 0.12)))) continue;
-        if (!p.holds && in_story < (p.same ? 0.12 : 0.25)) { left(p); continue; }  // perhaps it is about something else
-        if (p.holds && !own && held.insert(p.file).second) { change(p, story); continue; }
+        if (p.holds ? story.empty() : p.doubt || in_story < (p.same ? 0.12 : 0.25)) { left(p); continue; }  // perhaps it is about something else
+        if (p.holds && !own && held.insert(p.file).second) { const auto w = p.was.find(now); const bool parts = std::count_if(all.begin(), all.end(), [&](const Piece& x) { return x.holds && x.file == p.file && x.was.count(now); }) > 1; change(p, w == p.was.end() || parts ? story : bare(w->second, "\n")); continue; }  // as the note had it, without what the answer said around it
         if (change(p, "") && !p.holds) p.there = false;
     }
-    for (Piece& p : all) if (!p.there && !p.holds) { if (p.gone && p.of == now) back.push_back(&p); else if (renew && !there.count(p.file) && p.action == "create" && edit_.text(p.file).first.empty()) { std::erase_if(renew->a, [&](const Json& x) { return x.str("file") == p.file; }); renew->a.push_back(Json::object({{"file", p.file}, {"text", p.text}})); } }
-    for (auto i = back.rbegin(); i != back.rend(); ++i) try { edit_.undo((*i)->gone->str("id")); (*i)->gone->set("state", "undone"); r.a.push_back(*(*i)->gone); tell(Json::object({{"type", "change"}, {"change", r.a.back()}})); } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", (*i)->file.c_str(), e.what()); left(**i); }  // the person has written in it since
+    for (Piece& p : all) if (!p.there && !p.holds) { if (!p.gone.empty() && now < msgs.a.size() && root(p.of) == root(now)) back.push_back(&p); else if (renew && !amended && !there.count(p.file) && p.action == "create" && edit_.text(p.file).first.empty()) { std::erase_if(renew->a, [&](const Json& x) { return x.str("file") == p.file; }); renew->a.push_back(Json::object({{"file", p.file}, {"text", p.text}})); } }
+    for (auto i = back.rbegin(); i != back.rend(); ++i) try {
+        Piece& p = **i; Change c = edit_.reverse(p.gone); edit_.apply(c.id, true, chat); c.applied = c.asked = true;
+        for (Json& x : r.a) if (x.str("state") == "made" && x.str("file") == p.file) x.set("first", c.id), tell(Json::object({{"type", "change"}, {"change", x}})); put(p, c, p.text);  // that one can only be taken back after this one
+    } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", (*i)->file.c_str(), e.what()); left(**i); }  // the person has written in it since
     keep_maps(notes_, edit_, chat); return r;
 }
 Json VaultTools::made_anew(const std::string& chat, const std::string& file, const std::string& text) {
@@ -381,6 +409,7 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
         }
         std::string note = arg("note"); if (note.size() > 2 && note.starts_with("[") && note.ends_with("]")) note = bare(note, "[]");
         if (lower(note) == "open" || lower(note) == "today") note = lower(note); else note = numbered(note);
+        if (note == "today" && words_.find("日記に") != words_.npos) if (const std::string own = edit_.subject("日記"); !own.empty() && (!edit_.keeps_days() || edit_.text(edit_.daily(Notes::today())).first.empty())) note = own;  // that one is meant, not a new note for the day
         return change(c, note, asked, tell, l);
     } catch (const std::exception& e) { return {std::string("Error, nothing was changed: ") + e.what(), true}; }  // it may name passages of the note
 }
@@ -411,6 +440,11 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     const auto [order, own] = Copies::parts(words_); const std::string told = own.empty() ? words_ : order.empty() ? words_.substr(0, words_.find('\n')) : order;  // what was pasted asks for nothing
     if (action == "create" && !of_page(note) && adds(told) && !std::regex_search(lower(told), anew)) if (const std::string name = title(note), there = name.empty() ? "" : edit_.text(name).first; !there.empty() && !notes_.left_out(there) && lower(told).find(lower(name)) != told.npos)
         return {"Nothing was changed yet: the user means the note " + there + ", which is there already. Call change_note again with action: append, note: " + there + ", and as text only what is new."};
+    // To write one anew it has to be there: 「買い物リスト」 may be the note 「買い物」.
+    static const std::regex again("(書き直|書き換え|書きかえ)(し)?て"), kind("(リスト|一覧|ノート|メモ|表)$");
+    if (action == "create" && !of_page(note) && std::regex_search(told, again) && !std::regex_search(lower(told), anew)) if (const std::string name = title(note), bare_name = std::regex_replace(name, kind, ""); !bare_name.empty() && told.find(bare_name) != told.npos && edit_.subject(name).empty())
+        for (const char* more : {"", "リスト", "一覧", "ノート", "メモ", "表"}) if (const std::string there = edit_.subject(bare_name + more); !there.empty() && !notes_.left_out(there))
+            return {"Nothing was changed yet: the user means the note " + there + ", which is there already. Read it with open_note, then call change_note with action: replace and note: " + there + "."};
     const auto wanted = [&](const std::string& file) {
         const bool offered = std::any_of(offered_.a.begin(), offered_.a.end(), [&](const Json& x) { return x.str("action") == action && x.str("file") == file; });
         const std::string w = wish(words_, action, (note == "open" ? "いま開いているノート「" : note == "today" ? "今日のノート「" : "ノート「") + title(file) + "」", offered);
