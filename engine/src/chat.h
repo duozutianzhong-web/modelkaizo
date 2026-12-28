@@ -141,12 +141,6 @@ private:
     bool wished() const;
     bool wanted() const;                               // whether there is something to read early
     void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
-    // After a story the next message can be an order about the notes: then the model is told of the functions first, which takes longer to read than
-    // all else. That is read while the person reads the story, kept beside it on disk, and the story's own state comes back. If the next message
-    // does not begin with just these tokens, it is as if nothing had been.
-    void read_next(std::unique_lock<std::mutex>& l);
-    void take_next(std::vector<int>& t);               // t: what is to be read now; leaves the rest of it
-    void drop_next();
     void keep_notes(std::unique_lock<std::mutex>& l);  // what is worth it of the conversation in memory; stops at once when somebody asks
     std::string proposed(const Room& r, const std::string& request, bool anew = false, const std::string& begin = ""); bool renew(const Room& r, Json& msgs), learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
     bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
@@ -244,8 +238,6 @@ private:
     struct Window { std::string key; double came, at; }; std::vector<Window> windows_;  // those that asked for it lately: conversation and files, when they came and when they asked last
     double keep_at_ = 0;                // when the conversations of keep_ will have rested for long enough; 0: nothing is to be kept
     std::vector<Room> keep_;            // those of which the model has not yet said what is worth keeping, the last one at the end
-    struct Next { Room at; bool due = false, think = false; double when = 0; int64_t from = 0; std::vector<int> t; };
-    Next next_;                         // only for the working thread. t: what lies on disk of it, read behind `from` tokens
     std::string reading_early_;         // the folder of the conversation this is being done for right now
     // The conversation in memory. It belongs to the working thread as long as that is preparing, answering or storing, then to who holds queue_.
     Room open_;
