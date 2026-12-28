@@ -125,6 +125,11 @@ void rules(const std::string& path, ThreadPool* pool) {
     // A place that cannot be read: an error, and the table names nothing that did not come.
     auto& off = u.ws.dir.experts[0].off; const uint64_t right = off; off = uint64_t(1) << 63; std::fprintf(stderr, "(two reads fail now)\n"); expect(!thrown<std::runtime_error>([&] { u.c->supply(0, report({150, 151})); }).empty() && !u.c->holds(0, 150) && !u.c->holds(0, 151), "a read that fails"); u.c->done(); off = right;
     expect(u.pass({range(40, 48)}, 1) == 1 && u.pass({range(140, 160)}, 1) == 2, "goes on after it"); u.compare();
+    // The same while those out of RAM are on their way or there: these stay, and the table names no other.
+    Ids mixed; for (int i = 0; i < slots && mixed.size() < 6; i++) if (u.ws.resident(0, i) && !u.c->holds(0, i)) mixed.push_back(i); const size_t near = mixed.size(); expect(near == 6, "six in RAM"); for (uint32_t i = 0; mixed.size() < 9; i++) if (!u.ws.resident(0, int(i)) && !u.c->holds(0, int(i))) mixed.push_back(i);
+    off = uint64_t(1) << 63; const auto lists = k->did.lists; std::fprintf(stderr, "(three reads fail now)\n"); expect(!thrown<std::runtime_error>([&] { u.c->supply(0, report(mixed)); }).empty(), "a read that fails after others went up"); u.c->done(); off = right;
+    expect(k->did.lists == lists + 1, "those out of RAM have a list of their own"); for (size_t i = 0; i < mixed.size(); i++) expect(u.c->holds(0, mixed[i]) == (i < near), "only what came is named");
+    expect(u.pass({Ids(mixed.begin(), mixed.begin() + near)}, 1) == 1 && u.pass({mixed}, 2) == 2, "and goes on after that"); u.compare();
 }
 
 // More than one arena, of which each has whole experts, and every size as few of them as it can.
