@@ -69,7 +69,15 @@ Script script_of(std::string_view s) {
     }
     return r;
 }
-Script script_of_question(std::string_view s) {
+// Everyday words that have the name of a language, of code or of writing in them, but do not mean it.
+static std::string without_everyday(std::string_view text) {
+    std::string s(text);
+    for (const char* w : {"レコード", "コードレス", "バーコード", "QRコード", "二次元コード", "ドレスコード", "コードネーム", "コード進行", "電源コード", "延長コード", "言い訳", "申し訳", "内訳", "語り", "語る", "語っ", "語ら", "語れ", "語ろ", "字幕", "字数",
+                          "会のプログラ", "祭のプログラ", "祭りのプログラ", "式のプログラ", "大会プログラ", "番組プログラ", "研修プログラ", "教育プログラ", "運動プログラ", "減量プログラ"}) for (size_t i = 0; (i = s.find(w, i)) != s.npos;) s.replace(i, std::strlen(w), " ");
+    return s;
+}
+Script script_of_question(std::string_view text) {
+    const std::string s = without_everyday(text);
     // Another language or code is asked for: then every script is welcome.
     for (const char* w : {"英語", "英文", "英単語", "中国語", "韓国語", "フランス語", "ドイツ語", "スペイン語", "イタリア語", "ポルトガル語", "ロシア語", "ギリシャ語", "ラテン語", "アラビア語", "タイ語", "ベトナム語", "外国語",
                           "翻訳", "英訳", "和訳", "訳して", "簡体字", "繁体字", "ローマ字", "コード", "プログラ", "関数", "スクリプト", "正規表現", "SQL", "HTML", "Python", "Java", "C++", "```",
@@ -83,8 +91,12 @@ Script script_of_question(std::string_view s) {
     return latin && script_of(s) == Script::LATIN ? Script::LATIN : Script::NONE;
 }
 bool only_japanese(std::string_view text) {
-    std::string s(text); for (const char* w : {"物語", "語り", "語る", "語っ", "敬語", "用語", "主語", "文字", "数字", "赤字", "黒字", "名字", "言い訳", "申し訳"}) for (size_t i; (i = s.find(w)) != s.npos;) s.replace(i, std::strlen(w), " ");  // no other language is meant
-    for (const char* w : {"語", "訳", "字", "中国", "台湾", "ranslat"}) if (s.find(w) != s.npos) return false;
+    const std::string s = without_everyday(text);
+    for (const char* w : {"英語", "英文", "英単語", "英作文", "英会話", "英字", "中国語", "韓国語", "朝鮮語", "外国語", "母国語", "か国語", "カ国語", "ヶ国語", "各国語", "広東語", "北京語", "台湾語", "現地語", "独語", "仏語", "漢語", "原語", "略語", "何語", "言語", "単語", "語学", "語源", "漢文", "中国文",
+                          "翻訳", "訳し", "訳す", "訳せ", "訳文", "英訳", "和訳", "邦訳", "全訳", "直訳", "意訳", "通訳", "対訳", "ranslat", "漢字", "体字", "字体", "旧字", "ローマ字", "この字", "字の意味", "字の読", "字の書", "文字化け", "顔文字", "特殊文字", "ハングル", "ピンイン"}) if (s.find(w) != s.npos) return false;
+    for (const char* w : {"語", "文字"}) for (size_t i = 0; (i = s.find(w, i)) != s.npos; i++) if (i >= 3) {  // タイ語, キリル文字
+        const unsigned char x = s[i - 3], y = s[i - 2], z = s[i - 1]; if (x == 0xE3 && ((y == 0x82 && z >= 0xA1) || (y == 0x83 && z <= 0xBC))) return false;
+    }
     if (script_of(s) == Script::OTHER) return false;
     for (size_t i = 0; i < s.size(); i++) if ((unsigned char)s[i] >= 0xE0 && script_of(std::string_view(s).substr(i, 3)) == Script::JAPANESE) return true;
     return false;
