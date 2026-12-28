@@ -110,7 +110,7 @@ public:
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
-    static std::string not_searched(const std::string& answer, const std::string& went, const std::string& stayed);  // puts right an answer that tells of a search that was not made
+    static std::string not_searched(const std::string& answer, const std::string& went, const std::string& stayed, bool reached = false);  // puts right an answer that tells of a search that was not made. reached: the web was asked for something
     static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {}, const std::function<bool(const std::string&)>& stays = nullptr);  // of_files: numbers and addresses in them
 
 private:

@@ -1085,11 +1085,13 @@ void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>&
     }
 }
 // The words are the program's to know: 「青鷺」で検索しましたが, when 青鷺 stayed here. Only what is said to have been searched for counts, not what the sentence tells besides.
-std::string ChatEngine::not_searched(const std::string& answer, const std::string& went, const std::string& stayed) {
-    static const std::regex claim("検索し(て|た|まし)|検索を(行|かけ|実行|試み)|(ネット|ウェブ|web)(上)?(で|を|でも)(?:(?!。)[^\\n]){0,90}調べ(て|た|まし)|\\b(searched|looked)\\b", std::regex::icase), not_so("ません|ない|なかっ|せず|くださ|いただ|れば|たら|なら|ましょう|できま|頼|\\b(not|if|can|could|would)\\b|n't"), before("先ほど|さっき|前回|以前|earlier|before");
-    const std::string known = letters(went); std::string wrong, l; std::vector<std::string> kept; for (size_t i = 0, e; i < stayed.size(); i = e + 1) { e = std::min(stayed.find_first_of(",/", i), stayed.size()); std::string w = stayed.substr(i, e - i); w.erase(0, w.find_first_not_of(' ')); while (!w.empty() && w.back() == ' ') w.pop_back(); if (letters(w).size() > 3 && known.find(letters(w)) == known.npos) kept.push_back(w); }
+std::string ChatEngine::not_searched(const std::string& answer, const std::string& went, const std::string& stayed, bool reached) {
+    static const std::regex claim("検索し(て|た|まし)|検索を(行|かけ|実行|試み)|(ネット|ウェブ|web)(上)?(で|を|でも)(?:(?!。)[^\\n]){0,90}調べ(て|た|まし)|\\b(searched|looked)\\b", std::regex::icase), not_so("ません|ない|なかっ|せず|くださ|いただ|れば|たら|なら|ましょう|できま|頼|\\b(not|if|can|could|would)\\b|n't"), before("先ほど|さっき|前回|以前|earlier|before"),
+        nothing("(ネット|ウェブ|web|インターネット)(上|検索)?(に|で|の情報)?(は|も)?(?:(?!。|、)[^\\n]){0,24}(見つかりませんでした|見つからなかった|見つけられませんでした|出てきませんでした)|(ネット|ウェブ|web)(?:(?!。|、)[^\\n]){0,20}検索(も|を)?(試み|試し|行い|行っ|実行し|し)(ました|た(が|ものの|ところ|けど))|\\b(found nothing|(could not|couldn't|did not|didn't) find [^.\\n]{0,60}) (on the web|online)\\b", std::regex::icase);
+    bool none = false; const std::string known = letters(went); std::string wrong, l; std::vector<std::string> kept; for (size_t i = 0, e; i < stayed.size(); i = e + 1) { e = std::min(stayed.find_first_of(",/", i), stayed.size()); std::string w = stayed.substr(i, e - i); w.erase(0, w.find_first_not_of(' ')); while (!w.empty() && w.back() == ' ') w.pop_back(); if (letters(w).size() > 3 && known.find(letters(w)) == known.npos) kept.push_back(w); }
     const auto look = [&] {
-        std::smatch m; const std::string s = std::exchange(l, ""); if (!std::regex_search(s, m, claim) || std::regex_search(s, before)) return; const bool foreign = (unsigned char)m.str()[0] < 0x80 && m.str().find("調べ") == std::string::npos; const size_t p = foreign ? m.position() + m.length() : m.position() + (m.str().find("調べ") == std::string::npos ? 0 : m.str().find("調べ"));
+        std::smatch m; const std::string s = std::exchange(l, ""); if (went.empty() && !reached && std::regex_search(s, nothing) && !std::regex_search(s, before)) none = true;
+        if (!std::regex_search(s, m, claim) || std::regex_search(s, before)) return; const bool foreign = (unsigned char)m.str()[0] < 0x80 && m.str().find("調べ") == std::string::npos; const size_t p = foreign ? m.position() + m.length() : m.position() + (m.str().find("調べ") == std::string::npos ? 0 : m.str().find("調べ"));
         if (std::regex_search(s.substr(p, s.find("、", p) - p), not_so)) return; const std::string told = foreign ? s.substr(p) : s.substr(0, p);
         const size_t end = told.rfind("」"), from = end == told.npos ? end : told.rfind("「", end); std::string named;
         if (!foreign && from != told.npos && told.size() - end < 40) { named = told.substr(from + 3, end - from - 3); std::istringstream in(named); for (std::string w; in >> w;) if (const std::string x = letters(w); !x.empty() && known.find(x) != known.npos) return; if (letters(named).empty() || named.size() > 120) return; }
@@ -1097,7 +1099,7 @@ std::string ChatEngine::not_searched(const std::string& answer, const std::strin
         if (!named.empty() && wrong.empty()) wrong = named;
     };
     for (size_t i = 0; i < std::min<size_t>(answer.size(), 20000); i++) { l += answer[i]; if (answer[i] == '\n' || l.ends_with("。") || l.ends_with(". ")) look(); } look();
-    if (wrong.empty()) return ""; const std::string shown = beginning_of(went, 300);
+    if (wrong.empty() && !none) return ""; const std::string shown = beginning_of(went, 300);
     if (!in_japanese(answer)) return "\n\n(" + (shown.empty() ? "Nothing was sent to the search service for this answer." : "Only \"" + shown + "\" was sent to the search service, not \"" + wrong + "\".") + ")";
     return "\n\n（" + (shown.empty() ? "この返事では、検索には何も送っていません。" : "検索に送った言葉は「" + shown + "」だけです。「" + wrong + "」では検索していません。") + "）";
 }
@@ -1919,7 +1921,7 @@ Json ChatEngine::answer(Answer& a) {
     if (natural && !repeats && !story && !SearchNeed::own_text(text) && !Notes::only_asks(text)) if (const std::string s = VaultTools::correction(text, said, changes(), may & NOTES); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !story) if (const std::string s = days.closing(in_japanese(text)); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !eat_.empty() && !said.empty()) { const std::string s = eat_.closing(in_japanese(text)); said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
-    if (natural && !story && !guard.empty()) if (const std::string s = not_searched(said, went_, stayed_); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
+    if (natural && !story && !guard.empty()) if (const std::string s = not_searched(said, went_, stayed_, reached_); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     const auto shown = [](const Json& m) { for (const char* k : {"sources", "files"}) if (const Json* l = m.find(k); l && !l->a.empty()) return true; return false; };  // what else the answer may come from
     const bool from_memory = !reached_ && brought_.empty() && !shown(question) && std::none_of(msgs.a.begin(), msgs.a.end(), shown) && std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); });
     if (!trouble.empty() && !told_nothing && sources.a.empty() && from_memory && !said.empty() && !trouble.ends_with(kUnread)) { trouble += kUnread; emit(Json::object({{"type", "search_failed"}, {"message", trouble}})); }
