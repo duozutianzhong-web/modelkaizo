@@ -88,6 +88,8 @@ int main() {
             check(get("筋.md").empty() && c.a.size() == 1 && renew.a.back().str("text") == part, "a synopsis in the words of the story is not taken for the story", get("筋.md"));
             talk = Json::array(); now("物語を書いて"); say("物語を書いて", one + two + one + two); now("船の点検の手順をノートにして"); call("create", "点検", "", "船のために灯りをともした後、綱と錨と帆を順に調べ、油を足し、日付と名前を紙に書いてから港の係に渡しておく"); say("船の点検の手順をノートにして", "書きました。");
             c = follow({1}, 4, one + one); check(!get("点検.md").empty() && c.a.size() == 1 && c.a[0].str("state") == "left", "what may be about something else is only named", c.dump());
+            const std::string both = "物語を書いて。人物もノートに。ついでに旅行の持ち物リストもノートに"; talk = Json::array(); renew = Json::array(); now(both); call("create", "持ち物", "", "- 歯ブラシ\n- 充電器\n- 折りたたみ傘\n- 着替えを三日分"); call("create", "守り人", "", "- 美咲: 灯台守。毎晩ひとりで階段をのぼり、船のために灯りをともした"); say(both, one + one);
+            c = follow({1}, 2, two); check(get("持ち物.md").starts_with("- 歯ブラシ") && get("守り人.md").empty() && c.a.size() == 2 && c.a[0].str("state") == "left" && renew.a.size() == 1 && renew.a[0].str("file").ends_with("守り人.md"), "of what was made with the story only that goes which is about it", c.dump() + renew.dump());
             check(follow({}, 0, two).a.empty() && VaultTools::share("あいうえお", "あいうえお、かき") == 1 && VaultTools::share("あいうえお", "かきくけこ") == 0 && VaultTools::share("", "x") == 0, "how much of a text stands in another");
         }
         t.begin("c5", "今日のノートに俳句を一つ書いて", before, Json::array()); check(has(call("append", "3", "", "古池や蛙飛びこむ水の音、夏草や兵どもが夢の跡、閑さや岩にしみ入る蝉の声"), "Done"), "a poem needs no source"); t.undo({t.all(1).a[0].str("id")}); yes = false;

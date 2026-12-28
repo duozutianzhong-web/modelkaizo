@@ -341,7 +341,7 @@ Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<s
     std::set<std::string> held, there; std::vector<Piece*> back; for (Piece& p : all) if (p.there) {
         if (p.of == now) { if (p.holds) held.insert(p.file); there.insert(p.file); continue; }
         const double in_story = share(p.text, told); if (share(p.text, typed) >= 0.5 || (!p.holds && (share(p.text, read) >= 0.5 || (!p.same && in_story < 0.12)))) continue;
-        if (!p.holds && !p.same && in_story < 0.25) { const Json j = Json::object({{"action", p.action}, {"file", p.file}, {"state", "left"}}); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); continue; }  // perhaps it is about something else
+        if (!p.holds && in_story < (p.same ? 0.12 : 0.25)) { const Json j = Json::object({{"action", p.action}, {"file", p.file}, {"state", "left"}}); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); continue; }  // perhaps it is about something else
         if (p.holds && !own && held.insert(p.file).second) { change(p, story); continue; }
         if (change(p, "") && !p.holds) p.there = false;
     }
