@@ -46,6 +46,7 @@ public:
     // amended: it is the version before with something corrected (such an answer has the same mark), so what was made of that one stays; story "": not all of it was told, so its note is only named. renew: gets the notes that are gone, as {file, text}, to be written anew for a new story.
     Json follow(const std::string& chat, Json& msgs, const std::vector<size_t>& versions, size_t now, const std::string& story, const std::string& his, bool own, const Tell& tell, Json* renew = nullptr, bool amended = false);
     Json made_anew(const std::string& chat, const std::string& file, const std::string& text);  // one of those
+    static std::vector<std::string> beside(const Json& msgs);  // the titles of the notes that were made in a conversation, but for those that hold its story
     static double share(const std::string& text, const std::string& of);  // how much of a text stands in another one, in pieces of three letters: 0 to 1
     std::string place(const std::string& note);  // of "open" and "today": the path, or nothing
 
