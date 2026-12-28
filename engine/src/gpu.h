@@ -32,8 +32,8 @@ public:
 
     static std::vector<Info> list(std::string& why);
     // The card with the number `which` in list(), -1: the best real one. `limit`: bytes of its memory to use at most, 0: 80% of what is free. `plain`: without the
-    // fast integer instructions, to test what older cards run.
-    static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false);
+    // fast integer instructions and without fetching from the RAM of others, to test what older cards run. direct: may try that, and goes on without if it fails.
+    static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false, bool direct = true);
     static std::unique_ptr<Gpu> plan();  // not a card, but adds up in used() what one would have to hold; no list may be made with it
     ~Gpu();
     const Info& info() const { return info_; }
@@ -86,6 +86,12 @@ public:
     // One more room for the way there, whose size work() leaves alone, for what is large and may be written before a list is begun.
     uint8_t* stage(size_t bytes);
     void up_stage(Block b, size_t from, size_t bytes);
+    // The card fetches straight out of this memory of the PC, if the driver lets it: what it has fetched from stays locked in RAM until unsee() or the end. Not while a list is being made.
+    void see(uint8_t* p, uint64_t bytes);  // nullptr: none any more
+    bool sees(const uint8_t* p, size_t bytes);  // whether it can; false: through stage()
+    void unsee(const uint8_t* p, size_t bytes);  // before the system gets it back; sees() may lock it again
+    bool proves(Block b, const uint8_t* p, size_t bytes);  // fetches it and compares what came. If that is something else, false, and it sees nothing any more
+    void up_from(Block b, const uint8_t* p, size_t bytes);  // which it sees, and which nobody may change until run() is over
     void then();
     void down(size_t at, size_t bytes) { down(at, bytes, at); }
     void down(size_t at, size_t bytes, size_t to);  // to back() + to
@@ -100,12 +106,15 @@ private:
     struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
     struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };
     Gpu() = default;
-    void start(uint64_t limit);
+    void start(uint64_t limit, bool direct);
+    void try_direct();
+    bool refuse(const char* why);
     Room take(uint64_t bytes, vk::Flags usage, vk::Flags must, vk::Flags should);
     void drop(Room& r);
     Arena& space(uint64_t least, uint64_t all);  // the last arena, a new one if that has not `least` bytes left; all: what is still to come
     void transfer(Block b, uint8_t* host, size_t bytes, bool there);
     vk::Handle program(int shader, const uint32_t* v, uint32_t n);
+    bool look_at(size_t piece);
     void bind_sets();
     void free_sets();
     void barrier(vk::Flags from_stage, vk::Flags to_stage, vk::Flags from, vk::Flags to);
@@ -116,6 +125,8 @@ private:
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
+    static constexpr uint64_t kPiece = uint64_t(64) << 20;  // of what it sees, locked as one, at multiples of this address
+    vk::GetForeignNeeds foreign_ = nullptr; uintptr_t seen_from_ = 0, seen_end_ = 0; std::vector<Room> seen_; bool refused_ = false;  // refused_: the driver takes no more
     Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, ram_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false; double took_ = 0; std::atomic<bool> lost_{false};
 };
 

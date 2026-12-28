@@ -201,8 +201,8 @@ static bool has_it_tried(const std::string& s) {
 // Words in a foreign language to say or to show to somebody: 「マイングー（えびなし）」と伝えてください. If they are wrong, he is given what he must not eat.
 // 「ピートゥン アレルギー ミー」, wherever it stands: words in katakana one after the other, where it was asked how to say it.
 static bool names_sounds(const std::string& s) { static const std::regex run("(「|“|\"|\\*\\*|『)(「|“|\")?(ァ|ア|(\xE3\x82[\xA1-\xBF]|\xE3\x83[\x80-\xBF]|・|ー)){2,}( |　|、|・|？|」|”|\"|\\*|』)"); return std::regex_search(s, run); }
-// （トイ ビー トム）: the sound of a foreign sentence, words in kana with blanks between them.
-static bool gives_the_sound(const std::string& s) { static const std::string word = "(ァ|ア|(\xE3\x82[\xA1-\xBF]|\xE3\x83[\x80-\xBA]|ー))+"; static const std::regex run("(（|\\(|「|『|> *|\\| *|＝ *|: *|： *)(" + word + "( |、|, |/ )+){2,}" + word + "[ 　]*[?？!！。]?[ 　]*(）|\\)|」|』|\\||$|\n)"); return std::regex_search(s, run); }
+// （トイ ビー トム）: the sound of a foreign sentence, words in kana with blanks between them. （ニンジン、ジャガイモ、タマネギ） is a list.
+static bool gives_the_sound(const std::string& s) { static const std::string word = "(ァ|ア|(\xE3\x82[\xA1-\xBF]|\xE3\x83[\x80-\xBA]|ー))+"; static const std::regex run("(（|\\(|「|『|> *|\\| *|＝ *|: *|： *)(" + word + "( |　)){2,}" + word + "[ 　]*[?？!！。]?[ 　]*(）|\\)|」|』|\\||/|$|\n)"); return std::regex_search(s, run); }
 static bool gives_a_phrase(const std::string& s) {
     if (gives_the_sound(s)) return true;
     static const std::regex say("伝え|言う|言い|言って|言えば|見せ|尋ね|聞い|頼(む|み|んで)|お願い|合言葉|フレーズ|表現|\\b(say|tell|ask|show|phrase)\\b", std::regex::icase), tongue("(タイ|韓国|中国|広東|北京|台湾|ベトナム|インドネシア|マレー|ヒンディー|イタリア|フランス|スペイン|ドイツ|ポルトガル|ロシア|トルコ|アラビア|外国|現地)語|現地の(言葉|ことば)|\\bin (thai|korean|chinese|mandarin|cantonese|vietnamese|indonesian|malay|hindi|italian|french|spanish|german|japanese)\\b", std::regex::icase),

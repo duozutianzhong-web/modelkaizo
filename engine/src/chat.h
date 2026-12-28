@@ -142,7 +142,7 @@ private:
     bool wanted() const;                               // whether there is something to read early
     void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
     void keep_notes(std::unique_lock<std::mutex>& l);  // what is worth it of the conversation in memory; stops at once when somebody asks
-    std::string proposed(const Room& r, const std::string& request, bool anew = false, const std::string& begin = ""); bool learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
+    std::string proposed(const Room& r, const std::string& request, bool anew = false, const std::string& begin = ""); bool renew(const Room& r, Json& msgs), learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
     bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
     ChatWriter first(const std::string& text, int effort, const std::string& told, const std::vector<Function>& known) const;  // a conversation up to the end of its first question
     bool load_seen(const Room& r, const std::string& id, uint64_t key, Sight& v) const;

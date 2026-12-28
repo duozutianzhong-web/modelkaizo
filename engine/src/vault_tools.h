@@ -39,6 +39,13 @@ public:
     Result call(const ChatFormat::Call& c, const std::function<std::string(const std::string&)>& numbered, const Asked& asked, const Tell& tell);  // numbered: the path of the note with this number, or what it was given
     void seen(const std::string& text) { std::lock_guard<std::mutex> l(m_); seen_ += text + "\n"; }  // what the model was given to read: a summary of notes may only say what stands there
     Json changes() const { std::lock_guard<std::mutex> l(m_); return changes_; }  // of this answer: [{id, action, file, to, before, after, url, asked, state}], state: "made", "undone", or "refused", which only the next answer has to know
+    // The version of a story that counts is another one now: `story`, which stands in the answer `now` of `msgs`, or is new if that is their size. versions: the answers that hold one. The notes the
+    // model has made of the others go into the trash. Where one of them held the story itself the new one takes its place, and what was made of `now` comes back. Not touched is what the person has
+    // written in since, and what is made of his own words or of what was looked up; what may be about something else is only named, as "left". his: the texts of his files. own: the new answer has
+    // written the story into a note itself. Returns the changes, for that answer. renew: gets the notes that are gone, as {file, text}, to be written anew for a new story.
+    Json follow(const std::string& chat, Json& msgs, const std::vector<size_t>& versions, size_t now, const std::string& story, const std::string& his, bool own, const Tell& tell, Json* renew = nullptr);
+    Json made_anew(const std::string& chat, const std::string& file, const std::string& text);  // one of those
+    static double share(const std::string& text, const std::string& of);  // how much of a text stands in another one, in pieces of three letters: 0 to 1
     std::string place(const std::string& note);  // of "open" and "today": the path, or nothing
 
     // For the page. shown: a conversation with the state its changes have now, and as {kept} those that belong to it but to none of its answers.
