@@ -144,6 +144,7 @@ int main() {
         for (const char* q : {"前の版に戻して、結末だけ変えて", "前の版は何文字？", "前の版と比べて", "前の版をノートに保存して", "前の話の続きを書いて", "書き直して"}) check(std::to_string(int(goes_back(q))), "0", std::string("something else: ") + q);
         check(std::to_string(story_talk({"物語を書いて", "書き直して"}, "やっぱり前の版に戻して").back && !story_talk({"物語を書いて"}, "前の版はおかしい。書き直して").back && !story_talk({"物語を書いて"}, "続きを書いて").back && !story_talk({}, "前の版に戻して").back), "1", "a rejected version is wanted once more");
         talk({{"設定をまとめてから物語を書いて", "-"}, {"書き直せ", "anew"}});
+        for (const char* q : {"登場人物を一人ずつ詳しく、全部で600字くらいで「人物」というノートにして", "あらすじをノートに保存して", "旅行の持ち物リストをノートに作って", "今の物語をノートに保存して"}) check(std::to_string(story_talk({"灯台の物語を書いて"}, q).writes), "0", std::string("no version of the story: ") + q);
         for (const char* q : {"灯台の短い物語を300字くらいで書いて。物語はノートに保存して", "灯台の物語を約２０００字以内で書いて、ノートに入れて"}) talk({{q, "writes"}, {"最初から書き直して", "anew"}});
     }
     for (const char* q : {"続きを書いて", "炭治郎が出てくる物語を書いて", "Write a story"}) check(std::to_string(gathers(q)), "0", std::string("only the story: ") + q);

@@ -63,7 +63,7 @@ int main() {
             t.begin("c6", "最初から書き直せ", talk, Json::array()); say("最初から書き直せ"); t.begin("c6", "ノートに追加して", talk, Json::array()); check(has(call("append", "灯台", "", "二つめの話"), "Done") && has(get("灯台.md"), "二つめの話") && !has(get("灯台.md"), "一つめの話") && !has(get("灯台.md"), "その続き"), "the version that was rejected goes", get("灯台.md"));
             say("ノートに追加して"); t.begin("c6", "もう一度最初から書き直して", talk, Json::array()); say("もう一度最初から書き直して"); t.begin("c6", "ノートに追加して", talk, Json::array()); const std::string was = get("灯台.md"); call("append", "灯台", "無い見出し", ""); check(get("灯台.md") == was, "and stays as long as nothing comes in its place", get("灯台.md"));
         }
-        {   // notes of a version of a story go with it, and come back with it
+        if constexpr (kNotesFollow) {   // notes of a version of a story go with it, and come back with it
             const std::string one = "灯台守の美咲は毎晩ひとりで階段をのぼり、沖を行く船のために灯りをともした。ある夜、霧の中から小さな舟があらわれた。", two = "夏の港町で時計屋を営む美咲は、止まった懐中時計を直してほしいという少年に出会い、祖父の秘密を知ることになる。";
             const std::string sheet = "- 美咲: 二十五歳、左利き、甘いものが苦手、姉がひとりいる\n- 港町: 冬は雪が深く、朝市が有名";
             Json talk = Json::array(); const auto say = [&](const std::string& q, const std::string& a) { talk.a.push_back(Json::object({{"role", "user"}, {"text", q}})); talk.a.push_back(Json::object({{"role", "assistant"}, {"text", a}, {"changes", t.changes()}})); };
@@ -88,6 +88,8 @@ int main() {
             check(get("筋.md").empty() && c.a.size() == 1 && renew.a.back().str("text") == part, "a synopsis in the words of the story is not taken for the story", get("筋.md"));
             talk = Json::array(); now("物語を書いて"); say("物語を書いて", one + two + one + two); now("船の点検の手順をノートにして"); call("create", "点検", "", "船のために灯りをともした後、綱と錨と帆を順に調べ、油を足し、日付と名前を紙に書いてから港の係に渡しておく"); say("船の点検の手順をノートにして", "書きました。");
             c = follow({1}, 4, one + one); check(!get("点検.md").empty() && c.a.size() == 1 && c.a[0].str("state") == "left", "what may be about something else is only named", c.dump());
+            talk = Json::array(); now("物語を書いて"); say("物語を書いて", one + one); now("人物を文章でノートにして"); call("create", "人物の文", "", "灯台守の美咲は、責任感が強く几帳面な人である。毎晩ひとりで階段をのぼり、誰にも頼らずに仕事を続けてきた。その行いは町の人々に長く語り継がれている。"); say("人物を文章でノートにして", "書きました。");
+            c = follow({1}, 4, two); check(!has(get("人物の文.md"), two) && c.a.size() == 1 && c.a[0].str("action") != "replace", "a note is not taken for the story because it is prose", c.dump());
             const std::string both = "物語を書いて。人物もノートに。ついでに旅行の持ち物リストもノートに"; talk = Json::array(); renew = Json::array(); now(both); call("create", "持ち物", "", "- 歯ブラシ\n- 充電器\n- 折りたたみ傘\n- 着替えを三日分"); call("create", "守り人", "", "- 美咲: 灯台守。毎晩ひとりで階段をのぼり、船のために灯りをともした"); say(both, one + one);
             c = follow({1}, 2, two); check(get("持ち物.md").starts_with("- 歯ブラシ") && get("守り人.md").empty() && c.a.size() == 2 && c.a[0].str("state") == "left" && renew.a.size() == 1 && renew.a[0].str("file").ends_with("守り人.md"), "of what was made with the story only that goes which is about it", c.dump() + renew.dump());
             check(follow({}, 0, two).a.empty() && VaultTools::share("あいうえお", "あいうえお、かき") == 1 && VaultTools::share("あいうえお", "かきくけこ") == 0 && VaultTools::share("", "x") == 0, "how much of a text stands in another");
