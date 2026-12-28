@@ -46,13 +46,14 @@ public:
         if (want[l].empty()) for (int i = 0; i < ws.experts(); i++) { const auto b = in_file(l, i); uint32_t x = 1, w; for (size_t k = 0; k < b.size(); k += 4) std::memcpy(&w, &b[k], 4), x = x * 31 + w; want[l].push_back(x); }
         return want[l][id];
     }
-    // One pass: ids[l] is what the tokens need of layer l. Returns the number of lists.
+    // One pass: ids[l] is what the tokens need of layer l. Returns 1 + how often it stopped.
     int pass(std::vector<Ids> ids, int tokens, bool report = false) {
         for (auto& x : ids) while (x.size() % 8) x.push_back(x[0]);
-        run.clear(); const uint32_t end = c->end();
+        run.clear(); int stops = 0; const uint32_t end = c->end();
         run.add({[&](uint32_t) { for (int l = 0; l < layers; l++) if (!ids[l].empty()) { auto* p = reinterpret_cast<uint32_t*>(g.there()) + at(l); std::memset(p, 0, 2 * kMost * 4); const auto x = picks(ids[l]); std::memcpy(p, x.data(), x.size() * 4); g.up(at(l) * 4, 2 * kMost * 4); } g.then(); }, {}});
         for (int l = 0; l < layers; l++) if (!ids[l].empty()) {
             run.add({[&, l](uint32_t stage) { c->look(l, stage, at(l), int(ids[l].size() / 8)); }, [&, l](const GpuRun::Report& r) {
+                stops++;
                 Ids missing; std::set<uint32_t> seen; for (uint32_t i : ids[l]) if (seen.insert(i).second && !c->holds(l, i)) missing.push_back(i);
                 expect(r.count == missing.size() && !std::memcmp(r.missing, missing.data(), missing.size() * 4), "the report names each missing expert once"); most = std::max(most, r.count); const auto before = held(); c->supply(l, r); std::set<int> needed; for (int k = 0; k < l; k++) for (uint32_t i : ids[k]) needed.insert(k * 256 + int(i));
                 for (uint32_t i : ids[l]) { expect(c->holds(l, i), "all are there after supply()"); }
@@ -64,7 +65,7 @@ public:
             run.add({[&, l](uint32_t) { c->head(); for (auto& p : c->shelves(l)) { const uint32_t push[7] = {CardExperts::kTable + uint32_t(l) * 256, at(l), at(l) + kMost, p.at.at, p.first, p.end - p.first, uint32_t(ws.dir.expert_size(l) / 4)}; g.step(shader, {}, p.at.arena, push, sizeof push, (uint32_t)ids[l].size()); } g.then(); }, {}});
         }
         run.add({[&](uint32_t) { g.down(CardExperts::kTable * 4, (end - CardExperts::kTable + size_t(layers) * 2 * kMost) * 4); }, {}});
-        const int lists = run.run(); const auto* b = reinterpret_cast<const uint32_t*>(g.back()); std::vector<uint32_t> table(b + CardExperts::kTable, b + end); bool same = true, right = true;
+        run.run(); const auto* b = reinterpret_cast<const uint32_t*>(g.back()); std::vector<uint32_t> table(b + CardExperts::kTable, b + end); bool same = true, right = true;
         for (int l = 0; l < layers; l++) for (size_t i = 0; i < ids[l].size(); i++) right = right && b[at(l) + kMost + i] == number(l, ids[l][i]);
         expect(right, "the programs read the right experts"); std::set<std::pair<uint64_t, uint32_t>> places;
         for (int l = 0; l < layers; l++) for (int i = 0; i < 256; i++) if (const uint32_t p = table[l * 256 + i]; p || c->holds(l, i)) same = same && p && c->holds(l, i) && places.insert({ws.dir.expert_size(l), p}).second && p <= uint32_t(c->places(l));
@@ -72,7 +73,7 @@ public:
         for (int l = 0; l < layers; l++) if (!ids[l].empty()) { if (!report) c->used(l, picks(ids[l]).data(), int(ids[l].size() / 8)); std::set<uint32_t> once; for (uint32_t i : ids[l]) if (once.insert(i).second) for (double& u : uses[l * 256 + i]) u++; }
         if (report) c->used();
         c->done(); for (int i = 0; i < tokens; i++) ws.tick(); for (auto& [lately, often] : uses) lately *= std::exp(-tokens / 8.0), often *= std::exp(-tokens / 128.0);
-        return lists;
+        return 1 + stops;
     }
     void compare() {  // everything on the card with the file
         bool same = true; size_t n = 0; for (int l = 0; l < layers; l++) for (int i = 0; i < ws.experts(); i++) if (const uint32_t p = last[l * 256 + i]) for (auto& x : c->shelves(l)) if (p - 1 >= x.first && p - 1 < x.end) {
@@ -99,7 +100,7 @@ void random_passes(const std::string& path, float compact, uint64_t card, Thread
     }
     t.compare(); expect(t.c->stats.ram && t.c->stats.disk && t.c->stats.dropped, "from RAM and from the file");
     expect(plain == (t.c->stats.copied == t.c->stats.ram + t.c->stats.disk), "the card fetches out of the cache itself, if it can");
-    std::printf("%d passes, places %d %d %d: %.1f lists each, %llu experts from RAM, %llu from the file, %llu copied, %llu dropped\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.copied, (unsigned long long)t.c->stats.dropped);
+    std::printf("%d passes, places %d %d %d: %.1f stops each, %llu experts from RAM, %llu from the file, %llu copied, %llu dropped\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n - 1, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.copied, (unsigned long long)t.c->stats.dropped);
 }
 
 void rules(const std::string& path, ThreadPool* pool) {
