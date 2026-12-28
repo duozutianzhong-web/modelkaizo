@@ -42,8 +42,9 @@ public:
     // The version of a story that counts is another one now: `story`, which stands in the answer `now` of `msgs`, or is new if that is their size. versions: the answers that hold one. The notes the
     // model has made of the others go into the trash. Where one of them held the story itself the new one takes its place, and what was made of `now` comes back. Not touched is what the person has
     // written in since, and what is made of his own words or of what was looked up; what may be about something else is only named, as "left". his: the texts of his files. own: the new answer has
-    // written the story into a note itself. Returns the changes, for that answer. renew: gets the notes that are gone, as {file, text}, to be written anew for a new story.
-    Json follow(const std::string& chat, Json& msgs, const std::vector<size_t>& versions, size_t now, const std::string& story, const std::string& his, bool own, const Tell& tell, Json* renew = nullptr);
+    // written the story into a note itself. Returns the changes, for that answer.
+    // amended: it is the version before with something corrected (such an answer has the same mark), so what was made of that one stays; story "": not all of it was told, so its note is only named. renew: gets the notes that are gone, as {file, text}, to be written anew for a new story.
+    Json follow(const std::string& chat, Json& msgs, const std::vector<size_t>& versions, size_t now, const std::string& story, const std::string& his, bool own, const Tell& tell, Json* renew = nullptr, bool amended = false);
     Json made_anew(const std::string& chat, const std::string& file, const std::string& text);  // one of those
     static double share(const std::string& text, const std::string& of);  // how much of a text stands in another one, in pieces of three letters: 0 to 1
     std::string place(const std::string& note);  // of "open" and "today": the path, or nothing
