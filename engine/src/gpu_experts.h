@@ -59,6 +59,7 @@ private:
     std::vector<int> lies_; std::vector<char> needed_;  // by place, one pool after the other: the expert or -1, and whether the running pass needs it: 1 in an earlier layer, 2 in this one
     uint8_t* stage_ = nullptr; size_t stage_at_ = 0, stage_bytes_ = 0; Buffer detour_;  // detour_: if the system cannot read into the memory of the driver
     std::vector<Sent> sent_;    // for the next list
+    static constexpr int kProven = 8; int proven_ = 0;  // so many of those that the card fetches itself are compared before they are used
     std::vector<int> flying_;   // what the card fetches from the cache: it stays there until then
 };
 

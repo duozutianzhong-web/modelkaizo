@@ -32,8 +32,8 @@ public:
 
     static std::vector<Info> list(std::string& why);
     // The card with the number `which` in list(), -1: the best real one. `limit`: bytes of its memory to use at most, 0: 80% of what is free. `plain`: without the
-    // fast integer instructions and without fetching from the RAM of others, to test what older cards run.
-    static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false);
+    // fast integer instructions and without fetching from the RAM of others, to test what older cards run. direct: may try that, and goes on without if it fails.
+    static std::unique_ptr<Gpu> open(int which, uint64_t limit, std::string& why, bool plain = false, bool direct = true);
     static std::unique_ptr<Gpu> plan();  // not a card, but adds up in used() what one would have to hold; no list may be made with it
     ~Gpu();
     const Info& info() const { return info_; }
@@ -90,6 +90,7 @@ public:
     void see(uint8_t* p, uint64_t bytes);  // nullptr: none any more
     bool sees(const uint8_t* p, size_t bytes);  // whether it can; false: through stage()
     void unsee(const uint8_t* p, size_t bytes);  // before the system gets it back; sees() may lock it again
+    bool proves(Block b, const uint8_t* p, size_t bytes);  // fetches it and compares what came. If that is something else, false, and it sees nothing any more
     void up_from(Block b, const uint8_t* p, size_t bytes);  // which it sees, and which nobody may change until run() is over
     void then();
     void down(size_t at, size_t bytes) { down(at, bytes, at); }
@@ -105,7 +106,9 @@ private:
     struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
     struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };
     Gpu() = default;
-    void start(uint64_t limit, bool plain);
+    void start(uint64_t limit, bool direct);
+    void try_direct();
+    bool refuse(const char* why);
     Room take(uint64_t bytes, vk::Flags usage, vk::Flags must, vk::Flags should);
     void drop(Room& r);
     Arena& space(uint64_t least, uint64_t all);  // the last arena, a new one if that has not `least` bytes left; all: what is still to come

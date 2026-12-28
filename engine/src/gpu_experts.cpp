@@ -107,17 +107,16 @@ void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, 
         got[i] = 0; ws_.fetch(layer, ids[i], to, &got[i]);
     }
     ws_.send(); for (size_t i = 0; i < held.size(); i++) ram[i].second = ws_.stored(layer, held[i]);
-    std::vector<const uint8_t*> direct(n, nullptr);
-    for (size_t i = 0; i < ram.size();) {
-        const auto [to, from] = ram[i]; if (!ws_.whole() || !g_.sees(from, bytes)) { i++; continue; }
-        direct[(to - stage_) / bytes] = from; flying_.push_back(key(layer, held[i])); held.erase(held.begin() + i); ram.erase(ram.begin() + i);
-    }
+    const auto place = [&](int i) { const uint32_t own = places[i] - sizes_[size_of_[layer]].from; const Shelf* at = nullptr; for (auto& x : shelves(layer)) if (own >= x.first && own < x.end) at = &x; return Gpu::Block{at->at.arena, at->at.at + uint32_t((own - at->first) * bytes / 4)}; };
+    std::vector<const uint8_t*> direct(n, nullptr); bool sound = true;
+    for (auto& [to, from] : ram) if (const int i = int((to - stage_) / bytes); sound && ws_.whole() && g_.sees(from, bytes)) { direct[i] = from; if (proven_ < kProven) proven_++, sound = g_.proves(place(i), from, bytes); }
+    if (!sound) std::fill(direct.begin(), direct.end(), nullptr);
+    for (size_t i = 0; i < ram.size();) if (direct[(ram[i].first - stage_) / bytes]) flying_.push_back(key(layer, held[i])), held.erase(held.begin() + i), ram.erase(ram.begin() + i); else i++;
     copy(ram, bytes); stats.copied += n - std::count_if(direct.begin(), direct.end(), [](auto p) { return p; });
     for (auto& s : got) { ws_.io().wait(s, 0); if (s != 1) throw std::runtime_error("reading an expert from disk failed"); }
     copy(round, bytes);
     for (int i = 0; i < n; i++) {  // only now, so that the table never names what did not come
-        const uint32_t p = places[i], own = p - sizes_[size_of_[layer]].from; const int k = key(layer, ids[i]); const Shelf* at = nullptr; for (auto& x : shelves(layer)) if (own >= x.first && own < x.end) at = &x;
-        sent_.push_back({{at->at.arena, at->at.at + uint32_t((own - at->first) * bytes / 4)}, stage_at_ + i * bytes, bytes, direct[i], k});
+        const uint32_t p = places[i], own = p - sizes_[size_of_[layer]].from; const int k = key(layer, ids[i]); sent_.push_back({place(i), stage_at_ + i * bytes, bytes, direct[i], k});
         lies_[p] = k; needed_[p] = 2; table_[k] = own + 1; changed_[layer] = 1; ws_.elsewhere(layer, ids[i], true);
     }
 }

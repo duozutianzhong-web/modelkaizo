@@ -1,6 +1,7 @@
 #include "gpu.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #ifdef _WIN32
@@ -70,26 +71,27 @@ std::vector<Gpu::Info> Gpu::list(std::string& why) {
     for (Physical p : cards(f, i)) r.push_back(describe(f, p));
     f.DestroyInstance(i, nullptr); if (r.empty()) why = "no graphics card with Vulkan 1.1"; return r;
 }
-std::unique_ptr<Gpu> Gpu::open(int which, uint64_t limit, std::string& why, bool plain) {
+std::unique_ptr<Gpu> Gpu::open(int which, uint64_t limit, std::string& why, bool plain, bool direct) {
     std::unique_ptr<Gpu> g(new Gpu); g->instance_ = begin_vulkan(g->library_, g->f_, why); if (!g->instance_) return nullptr;
     const auto p = cards(g->f_, g->instance_); std::vector<Info> all; for (Physical x : p) all.push_back(describe(g->f_, x));
     // Only a card with memory of its own is chosen without being asked for: the others share the RAM, which has its own limit.
     if (which < 0) for (size_t i = 0; i < all.size(); i++) if (all[i].kind == 2 && (which < 0 || all[i].free > all[which].free)) which = int(i);
     if (which < 0 || which >= (int)p.size()) { why = "no graphics card with memory of its own"; return nullptr; }
     g->card_ = p[which]; g->info_ = all[which]; if (plain) g->info_.dot = false;
-    try { g->start(limit, plain); } catch (const GpuError& e) { why = g->info_.name + ": " + e.what(); return nullptr; }
+    try { g->start(limit, direct && !plain); } catch (const GpuError& e) { why = g->info_.name + ": " + e.what(); return nullptr; }
+    try { g->try_direct(); } catch (const GpuError& e) { std::fprintf(stderr, "RAM is copied for the graphics card: %s\n", e.what()); g.reset(); return open(which, limit, why, plain, false); }  // it may be lost, so anew
     return g;
 }
 void Gpu::check(int32_t r, const char* what) const { if (r != SUCCESS) throw GpuError(std::string("the graphics card failed: ") + what + " (" + std::to_string(r) + ")"); }
 
-void Gpu::start(uint64_t limit, bool plain) {
+void Gpu::start(uint64_t limit, bool direct) {
     f_.GetPhysicalDeviceProperties(card_, &properties_); Memory2 m; f_.GetPhysicalDeviceMemoryProperties2(card_, &m); memory_ = m.memory;
     limit_ = limit ? limit : info_.free / 10 * 8; range_ = std::min<uint64_t>(properties_.max_range, uint64_t(1) << 32) / 4096 * 4096;
     uint32_t n = 0; f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, nullptr); std::vector<QueueFamily> q(n); f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, q.data());
     int best = -1; for (uint32_t i = 0; i < n; i++) if ((q[i].flags & 2) && q[i].count && (best < 0 || ((q[best].flags & 1) && !(q[i].flags & 1)))) best = int(i);  // rather one that does not draw the screen
     if (best < 0) throw GpuError("it cannot compute");
     family_ = uint32_t(best);
-    const float priority = 1; QueueCreate qc{.family = family_, .count = 1, .priority = &priority}; std::vector<const char*> ext; if (info_.dot) ext.push_back("VK_KHR_shader_integer_dot_product"); const bool foreign = !plain && has(f_, card_, "VK_EXT_external_memory_host"); if (foreign) ext.push_back("VK_EXT_external_memory_host"); DotFeatures dot; dot.dot = 1;
+    const float priority = 1; QueueCreate qc{.family = family_, .count = 1, .priority = &priority}; std::vector<const char*> ext; if (info_.dot) ext.push_back("VK_KHR_shader_integer_dot_product"); const bool foreign = direct && has(f_, card_, "VK_EXT_external_memory_host"); if (foreign) ext.push_back("VK_EXT_external_memory_host"); DotFeatures dot; dot.dot = 1;
     DeviceCreate dc{.next = info_.dot ? &dot : nullptr, .queues = 1, .queue = &qc, .extensions = uint32_t(ext.size()), .extension = ext.data()}; check(f_.CreateDevice(card_, &dc, nullptr, &device_), "start");
     bool all = true;
 #define MK_X(name, result, args) f_.name = reinterpret_cast<decltype(f_.name)>(f_.GetDeviceProcAddr(device_, "vk" #name)); all = all && f_.name;
@@ -178,25 +180,39 @@ void Gpu::see(uint8_t* p, uint64_t bytes) {
     seen_from_ = align_up(reinterpret_cast<uintptr_t>(p), kStep); seen_end_ = std::max(seen_from_, (reinterpret_cast<uintptr_t>(p) + bytes) / kStep * kStep); refused_ = !foreign_ || seen_end_ == seen_from_;
     seen_.assign(refused_ ? 0 : (seen_end_ - 1) / kPiece - seen_from_ / kPiece + 1, {});
 }
+bool Gpu::refuse(const char* why) { refused_ = true; std::fprintf(stderr, "RAM is copied for the graphics card: %s\n", why); return false; }
 bool Gpu::look_at(size_t i) {
     Room& r = seen_[i]; if (r.buffer) return true;
-    if (refused_) return false;
-    const uintptr_t first = (seen_from_ / kPiece + i) * kPiece, from = std::max(first, seen_from_), end = std::min(first + kPiece, seen_end_); ForeignNeeds can; ForeignBuffer as; refused_ = true;
-    if (foreign_(device_, 0x80, reinterpret_cast<void*>(from), &can) != SUCCESS) return false;
-    BufferCreate c{.next = &as, .size = end - from, .usage = kSource}; if (f_.CreateBuffer(device_, &c, nullptr, &r.buffer) != SUCCESS) { r.buffer = 0; return false; }
+    if (refused_ || !foreign_) return false;
+    const uintptr_t first = (seen_from_ / kPiece + i) * kPiece, from = std::max(first, seen_from_), end = std::min(first + kPiece, seen_end_); ForeignNeeds can; ForeignBuffer as;
+    if (foreign_(device_, 0x80, reinterpret_cast<void*>(from), &can) != SUCCESS) return refuse("the driver does not take it");
+    BufferCreate c{.next = &as, .size = end - from, .usage = kSource}; if (f_.CreateBuffer(device_, &c, nullptr, &r.buffer) != SUCCESS) { r.buffer = 0; return refuse("no buffer"); }
     Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n); int kind = -1; for (uint32_t k = memory_.types; k-- > 0;) if ((n.types & can.types) >> k & 1 && (memory_.type[k].flags & (kSeen | kInStep)) == (kSeen | kInStep)) kind = int(k);
     Foreign in{.at = reinterpret_cast<void*>(from)}; Allocate a{.next = &in, .size = end - from, .kind = uint32_t(kind)};
     if (kind >= 0 && n.size <= end - from && f_.AllocateMemory(device_, &a, nullptr, &r.memory) != SUCCESS) r.memory = 0;
-    if (!r.memory || f_.BindBufferMemory(device_, r.buffer, r.memory, 0) != SUCCESS) { drop(r); return false; }
-    refused_ = false; return true;
+    if (!r.memory || f_.BindBufferMemory(device_, r.buffer, r.memory, 0) != SUCCESS) { drop(r); return refuse("the driver takes no more"); }
+    return true;
 }
 bool Gpu::sees(const uint8_t* p, size_t bytes) {
-    const auto at = reinterpret_cast<uintptr_t>(p); if (seen_.empty() || !bytes || at < seen_from_ || at + bytes > seen_end_) return false;
+    const auto at = reinterpret_cast<uintptr_t>(p); if (seen_.empty() || !foreign_ || !bytes || at < seen_from_ || at + bytes > seen_end_) return false;
     for (size_t i = at / kPiece; i <= (at + bytes - 1) / kPiece; i++) if (!look_at(i - seen_from_ / kPiece)) return false;
     return true;
 }
 void Gpu::unsee(const uint8_t* p, size_t bytes) {
     const auto at = reinterpret_cast<uintptr_t>(p); for (size_t i = 0; i < seen_.size(); i++) if (const uintptr_t first = (seen_from_ / kPiece + i) * kPiece; seen_[i].buffer && at < first + kPiece && at + bytes > first) drop(seen_[i]);
+}
+bool Gpu::proves(Block b, const uint8_t* p, size_t bytes) {
+    Room back = take(bytes, kTarget, kSeen | kInStep, kCached); struct Drop { Gpu& g; Room& r; ~Drop() { g.drop(r); } } end{*this, back};  // not the usual one, in which a report may lie
+    const Copy c{uint64_t(b.at) * 4, 0, bytes}; begin(); up_from(b, p, bytes); then(); f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, back.buffer, 1, &c); run();
+    if (!std::memcmp(back.host, p, bytes)) return true;
+    foreign_ = nullptr; return refuse("something else came");
+}
+// Before anything depends on it: what is written later has to come, too.
+void Gpu::try_direct() {
+    if (!foreign_) return;
+    constexpr size_t kBytes = 65536; Buffer b(3 * kBytes); struct End { Gpu& g; ~End() { g.see(nullptr, 0); for (auto& a : g.arenas_) g.drop(a.room); g.arenas_.clear(); } } end{*this};
+    arenas_.push_back({take(kBytes, kSource | kTarget, kOnCard, 0)}); see(b.p, b.n); uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(b.p), kBytes));
+    for (uint32_t k = 1; k < 4; k++) { for (size_t i = 0; i < kBytes; i++) p[i] = uint8_t((i * 2654435761u + k * 97) >> 16); if (!sees(p, kBytes) || !proves({0, 0}, p, kBytes)) { foreign_ = nullptr; return; } }
 }
 void Gpu::up_from(Block b, const uint8_t* p, size_t bytes) {
     for (uintptr_t at = reinterpret_cast<uintptr_t>(p), to = uintptr_t(b.at) * 4; bytes;) {
