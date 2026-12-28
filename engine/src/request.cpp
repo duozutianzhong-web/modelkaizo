@@ -326,7 +326,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
         r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); if (was && !r.writes && !of_notes && !any(q, only) && !any(q, other) && !(i && any(before[i - 1], kept)) && any(q, next)) r.writes = true; r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
-        r.further = was && r.writes && !r.anew && !r.amends && (goes_on || any(q, further) || any(q, next)) && (!named || any(q, further));
+        r.further = was && r.writes && !r.anew && !r.amends && (goes_on || any(q, further)) && (!named || any(q, further));
         r.on = on; r.back = on && !r.anew && any(q, again);
     }
     return r;
