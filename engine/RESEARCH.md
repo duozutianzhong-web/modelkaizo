@@ -318,12 +318,12 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 
 | | 3, 2.6 | 4, 2.6 | 3, 5 | 4, 5 | SSD | bus |
 |---|---|---|---|---|---|---|
-| as built: the bus waits for the SSD | 40.5 | 35.0 | 36.5 | 31.0 | 16.3 | 132 |
-| what lies in RAM goes at once, in a list of its own | 38.3 | 34.3 | 35.0 | 30.4 | 16.3 | 132 |
+| before: the bus waits for the SSD | 40.5 | 35.0 | 36.5 | 31.0 | 16.3 | 132 |
+| built: what lies in RAM goes at once in a list of its own, if it is two or more | 38.0 | 34.0 | 34.7 | 30.1 | 16.3 | 132 |
 | each goes as soon as it can (lists for that not counted) | 36.8 | 33.0 | 33.6 | 29.1 | 16.3 | 132 |
 | and guesses that lie in RAM, lead 1.0 | 33.6 | 30.9 | 29.9 | 26.9 | 16.4 | 195-204 |
 | and those on the SSD that are right in 60% | 33.2 | 30.4 | 29.7 | 26.6 | 17.0-17.3 | 196-205 |
 
-  The guesses need a list for each layer, or the card must not see what has come: 4 ms, which is all they bring. Of guesses that lie on the SSD 64% are right from a lead of 1.4, two layers ahead never more than 39%.
+  Built, software card, 1,622 places: 49.0 instead of 45.3 lists a pass, the same stops, experts and reading, same ids [M]. The guesses need a list for each layer, or the card must not see what has come: 4 ms, which is all they bring. Of guesses that lie on the SSD 64% are right from a lead of 1.4, two layers ahead never more than 39%.
 - Lossless packing on the bus: one fixed table for each kind of byte of a matrix leaves 96.3% of an expert (one of each layer) [M]: codes 96-98%, signs 100%, scales 72-88%. At most 0.4 of 11 ms.
 - An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.
