@@ -404,6 +404,16 @@ bool Notes::where_he_lives(const std::string& question) {
     static const std::regex place("(" + std::string(kOwnPeople) + ")(さん|の先生)?(の|が)(今)?(住んでいる|住んでる|住む|暮らしている|暮らす|いる)?(町|街|市|村|県|地元|家の(近く|周り|まわり|あたり|辺り)|近所|ところ|所|辺り|あたり|住所)(の|は|で|に|から|まで|、)"), english("\\bmy (sister|brother|mother|father|wife|husband|son|daughter)('s (town|city|place|area|neighbou?rhood)| lives)\\b");
     const std::string s = lower(question.substr(0, 400)); static const std::regex told("(に|で)(住|暮ら)(?:(?!。)[^\\n]){0,12}(" + std::string(kOwnPeople) + ")"); return (std::regex_search(s, place) && !std::regex_search(s, told)) || std::regex_search(s, english);
 }
+bool Notes::points_at(const std::string& question) {
+    static const std::regex it("(^|、|。| |　|に|は)(その|あの)(?!(日|時|頃|ころ|後|前|間|週|月|年|朝|夜|他|ほか|場|通り|とおり|まま|うち|代わり|かわり|ため|点|よう|くらい|ぐらい|中|上|辺|あた|近く))(?:(?!の|は|って|に|が|を|と|で|も|から|まで|、|。|？)[^\\n]){3,30}(の|は|って)|(^|、|。| |　|は)(そこ|あそこ)(の|は|って|に|で|へ|まで|から)"), english("\\bits\\b|\\b(that|the same) (car|shop|store|place|cafe|restaurant|hotel|clinic|hospital|book|phone|machine|school|company)\\b");
+    const std::string s = lower(question.substr(0, 400)); return std::regex_search(s, it) || std::regex_search(s, english);
+}
+bool Notes::from_here(const std::string& question, bool& home) {
+    static const std::regex way("(うち|家|自宅|我が家|ここ|現在地|今(いる|の)(ところ|所|場所))(から)(?:(?!。|？)[^\\n]){0,60}(まで|へ|への|行き方|行くには|どれくらい|どのくらい|何分|何時間|何キロ|距離|近い|近く|最寄)|(まで|への行き方)(?:(?!。|？)[^\\n]){0,12}(うち|家|自宅|ここ|現在地)から"),
+        near("(うち|家|自宅|我が家|ここ|現在地)の(近く|近所|周辺|周り|まわり|最寄)|(^|、|。)(この(辺|あたり|近く|近所)|近所|近く|最寄り?)(の|に|で)(?!.*駅前の)"), at_home("(うち|家|自宅|我が家)(から|の)"),
+        english("\\bfrom (my (home|house|place|flat|apartment)|here|home) to\\b|\\bnear (me|my (home|house|place)|here)\\b|\\bnearest\\b(?!.*\\b(to|from|in|near) )");
+    const std::string s = lower(question.substr(0, 400)); home = std::regex_search(s, at_home) || std::regex_search(s, std::regex("\\bmy |\\bhome\\b")); return !std::regex_search(s, std::regex("(友達|友人|隣|彼|彼女|実|" + std::string(kOwnPeople) + ")の?家(から|の)")) && (std::regex_search(s, way) || std::regex_search(s, near) || std::regex_search(s, english));
+}
 bool Notes::points_there(const std::string& question) {
     static const std::regex there("(^|、|。|の|今|に|は|で)(そこ|あそこ)(の|で|に|は|から|まで|へ|って)|(その|あの|この)(近く|付近|周辺|周り|まわり|あたり|辺|へん|町|街|村|土地|場所|地域|地方)|\\b(around|near|over) there\\b|\\bnearby\\b|\\bthere (now|today|tomorrow)\\b");
     return std::regex_search(lower(question.substr(0, 400)), there);

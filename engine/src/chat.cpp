@@ -990,6 +990,7 @@ static size_t first_notes(const Json& msgs) {
     for (size_t i = 1; i < msgs.a.size(); i++) if (msgs.a[i].find("changes") || any(msgs.a[i].find("steps"), [](const Json& x) { return x.find("notes") || x.str("result").find(kFromNotes) != std::string::npos; }) || any(msgs.a[i].find("sources"), [](const Json& x) { return x.find("note") != nullptr; })) { while (i && msgs.a[i].str("role") != "user") i--; return i; }
     return msgs.a.size();
 }
+static const char* const kNowhere = "Nothing was searched for, because nobody has said where the user is: ";
 static const char* const kLeftOut = "Nothing was searched for, because the words leave out what the question is about: ";
 static std::string once_more(const std::string& why, const std::string& asked, bool last = false, const std::string& subject = "") {
     if (last) return why + "Do not search again. Answer now with what you know, and say in one sentence that nothing was searched for.";
@@ -1133,6 +1134,13 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
     if (Notes::only_web(question) && std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search"; })) {
         if (const std::string asked = asked_last(written); notes && notes->asks_of_own(asked)) return kOfNotes + without_personal(beginning_of(asked, 200)) + " Do not search. Say in one sentence that this is about the user's own life, that nothing was sent to the search service, and what the notes say of it.";
         if (std::any_of(steps.a.begin(), steps.a.end(), [&](const Json& x) { const auto l = calls(fmt_, words_of(x)); const std::string r = x.str("result"); return !r.empty() && !r.starts_with("Nothing was searched for") && std::any_of(l.begin(), l.end(), [](const Call& y) { return y.name == "web_search"; }); })) return std::string(kFound) + " in this answer; what was found stands above. Do not search again. Answer now from it, and say what was not found.";
+    }
+    // その車の燃費は？ after an answer out of the notes, うちから東京駅まで: what would have to go out must not, or is not known, and without it nothing is found.
+    if (std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search"; })) {
+        const std::string asked = Notes::only_web(question) ? asked_last(written) : question; size_t b = Notes::only_web(question) ? last : msgs.a.size(); if (b && b == msgs.a.size() && msgs.a[b - 1].str("role") == "user") b--; while (b && msgs.a[b - 1].str("role") != "user") b--;
+        const Json* l = b && b < msgs.a.size() ? msgs.a[b].find("steps") : nullptr; bool home = false;
+        if (Notes::points_at(asked) && b && (of_home(fmt_, msgs, b - 1) || (l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("result").starts_with(kOfNotes); })))) return kOfNotes + std::string("what the question points at. Do not search. Say what the notes say that answers it, with the number of the source; if they say nothing of it, that they do not. Then say in one sentence that nothing was sent to the search service, and that a question which names it (what it is called, the model, the town) has it searched for.");
+        if (Notes::from_here(asked, home) && (home || !b)) return kNowhere + std::string("the question leaves it out. Do not search. If the user's notes above say where he lives, say so with the number of the source, and that this was not sent to the search service. Then ask in one short sentence from which station or town it is to be; with that in the question it is searched for. Give no numbers by guess.");
     }
     // The place of somebody of his own that the question does not name: without it a search finds nothing, and it does not go out.
     if (Notes::where_he_lives(question) && std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search"; })) return kOfNotes + std::string("the place that is meant. Do not search. Say first what the notes do say of where this person lives, with the number of the source; only if they say nothing of it, that they do not. Then say that this place was not sent to the search service, so the rest was not looked up, and that a question which names the place has it searched for.");
@@ -1768,7 +1776,7 @@ Json ChatEngine::answer(Answer& a) {
         // It asks once more though there is nothing left: then it has to write the answer, for words are what the user waits for.
         if (round > rounds) { if (no_more || !tools || !steps.a.back().str("text").empty()) break; no_more = true; rounds = round; }
         // What his notes have answered is not looked for on the web as well, unless he asks for the web or the question needs both.
-        const bool shut = std::any_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.str("result").starts_with(kOfNotes); });  // held back once: nor with the same name in another spelling
+        const bool shut = std::any_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.str("result").starts_with(kOfNotes) || x.str("result").starts_with(kNowhere); });  // held back once: nor with the same name in another spelling
         const bool at_home = search && (elsewhere || shut || !Notes::asks_web(text)) && (of_his || shut || (!needs_web && notes->fit(text, pace).any >= 0.9 && std::any_of(steps.a.begin(), steps.a.end(), [&](const Json& x) { return of_home(fmt_, x); }))) && std::erase_if(wanted, [](auto& x) { return x.name == "web_search"; }) && wanted.empty();
         Json others = Json::array(); for (size_t i = 0, clean = first_notes(msgs); i < msgs.a.size(); i++) if (i + 1 == msgs.a.size() || (msgs.a[i].str("role") == "user" && Notes::only_web(text) && i + 3 >= msgs.a.size()) || (!(in_tale && notes_first) && (i < clean || (msgs.a[i].str("role") == "user" && !of_home(fmt_, msgs, i))))) others.a.push_back(msgs.a[i]);  // nothing for a search is written out of what was said about the notes, nor out of a story that the question has left
         const bool all_known = search && !guard.empty() && round < rounds && words_without_notes(wanted, text, others, searches, turned_down, open_yet("", "、")) && wanted.empty();
