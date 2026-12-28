@@ -1643,8 +1643,8 @@ Json ChatEngine::answer(Answer& a) {
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || round_and_round || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
-    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false; const auto trim = [&] {  // its plan stands before the story: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun
-        const size_t n = settled || !story || in_lines.size() ? 0 : preface(said.substr(said_at), talk.blames); if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
+    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false; const auto trim = [&] {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun
+        const size_t n = settled || !talk.anew || in_lines.size() ? 0 : plan_before(said.substr(said_at)); if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
         settled = true; std::string first; if (talk.blames) if (const std::string x = said.substr(said_at, n); const size_t e = x.find("。") + 1) if (e <= 360 && x.find('\n') > e) first = x.substr(0, e + 2) + "\n\n";
         opens = first.size(); const std::string was = said.substr(said_at), now = first + was.substr(was.find_first_not_of("\r\n", n)); if (now == was) return size_t(0);
         said.replace(said_at, said.npos, now); trimmed = true; emit(Json::object({{"type", "cut"}, {"text", was}})); emit(Json::object({{"type", "text"}, {"delta", now}})); return was.size() - now.size();
