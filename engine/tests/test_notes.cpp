@@ -138,6 +138,8 @@ void reading(const fs::path& d) {
             for (const char* x : {"井上", "直子", "千夏", "倉橋", "Moreau"}) check(Notes::names(own, x) == Notes::PERSON, std::string("somebody of his own: ") + x); check(Notes::names(own, "蒼鷹") == Notes::PROJECT, "his project");
             const std::string world = "京都へ2泊。ピアノの練習。材料: 豚肉、玉ねぎ\n動物病院に電話。桃太郎を読む。母は医者に行く。RTX 5090 を買う。税理士に聞く\n妹の千夏は松江に住む。取引先の名前: トヨタ。母のピアノは古い。開成高校の文化祭。娘の宿題\n宿: 帝国ホテル\n息子は炭治郎くんが大好き。美容師さんに聞く。羽生結弦さんのファン。花屋さんへ。取引先は東雲工業。\n";
             for (const char* x : {"京都", "ピアノ", "豚肉", "動物病院", "桃太郎", "医者", "5090", "RTX", "税理士", "松江", "トヨタ", "開成高校", "宿題", "帝国ホテル", "炭治郎", "羽生結弦", "美容師", "花屋", "東雲工業"}) check(Notes::names(world, x) == Notes::WORLD, std::string("of the world: ") + x); }
+        for (const char* n : {"柏木さんの新曲を聴いた。", "柏木さんの成績が上がった。", "柏木さんの成績を保護者に送る。", "柏木さんの新刊、同人誌の即売会で。", "文化祭の劇は柏木さんが主演する。", "柏木さんの試合を見に行く。", "柏木さんの歌、よかった。", "柏木さんが好き。", "柏木さんは大リーグを毎朝見ている。"}) check(Notes::names(n, "柏木") == Notes::PERSON, std::string("a friend sings, a pupil has marks: ") + n);
+        check(Notes::names("柏木さんの大ファン。", "柏木") == Notes::WORLD, "but nobody is a fan of a neighbour");
         for (const char* q : {"ネットでも調べて", "ウェブで検索して", "ネットで詳しく調べてください", "Search the web"}) check(Notes::only_web(q), std::string("the web for the question before: ") + q);
         for (const char* q : {"京都の宿をネットで調べて", "調べて", "ネットの速度を調べて"}) check(!Notes::only_web(q), std::string("names something itself: ") + q);
         for (const char* q : {"その車の燃費はどれくらい？", "そこの定休日はいつ？", "じゃあ、あの店は日曜もやってる？", "その病院って駐車場ある？", "そこまで電車で何分？", "What is its mileage?", "When does that shop close?"}) check(Notes::points_at(q), std::string("it points at a thing: ") + q);
