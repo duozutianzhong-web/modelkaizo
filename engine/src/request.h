@@ -21,12 +21,18 @@ enum class Back { NO, ONE, FIRST }; Back goes_back(const std::string& question);
 struct StoryTalk { bool on = false, invents = false, writes = false, anew = false, blames = false, back = false, amends = false, manner = false, further = false; };  // back: it asks for a version that was rejected; amends: the story is to stay, but for one thing, with manner for how its people speak; further: it goes on, and something laid down is changed on the way
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question);
 // The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. If a number comes more than once, the last one that is new counts. Empty if there is none at all. Not all: as far as the lines that are whole reach.
+constexpr bool kScenes = true;  // a story with people laid down is written scene by scene
 constexpr bool kLinesAlone = true;  // where only their speech is blamed, only the lines of speech are written; if not, the story as a whole
 std::vector<std::string> spoken(const std::string& story);
 std::string to_respeak(const std::string& story);  // "number. (the end of the narration before it) 「...」" on a line for each
 struct Respoken { std::string text; size_t last = 0, given = 0, changed = 0; bool whole = false, slipped = false; };  // last: the highest number, given: how many of them came, changed: how many are new, whole: the last number is there. slipped: a line stands in the place of another one, or that is not certain. renewed(): enough of it is new, and in its place
 bool renewed(const Respoken& r);
 Respoken respoken(const std::string& story, const std::string& lines, bool all = true);
+bool lays_people(const std::string& s);  // says of two people or more how they speak
+bool other_language(const std::string& s);  // names one, or asks for a translation: 語尾, 物語 and 3000字 do not
+size_t end_mark(const std::string& s);  // where a last line begins that says only 「（了）」 or The End; npos: there is none
+int letters_in(std::string_view s);       // without spaces and line breaks
+int letters_wanted(const std::string& s);  // how long the user wants it, in letters; words count five; 0: not said
 // Whether a text is another version of a story: a third of its lines are the same, or as many people speak in it.
 bool same_story(const std::string& story, const std::string& text);
 // Of what the user laid down about the people of a story, what each of them sounds like and where they stand: a line for each person, those named in `now` first, at most `most` bytes. Empty if nobody's speech was laid down.

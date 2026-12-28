@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include <algorithm>
+#include <array>
 #include <regex>
 #include <cctype>
 #include <cstring>
@@ -349,6 +350,22 @@ std::string to_respeak(const std::string& story) {
         r += std::to_string(++n) + ". " + (before.empty() ? "" : "(" + before + ") ") + line + "\n"; from = b;
     }
     return r;
+}
+static constexpr std::array kSpeaks{"一人称", "口調", "話し方", "話す", "speaks", "Speaks"};
+bool lays_people(const std::string& s) {
+    size_t n = 0; std::istringstream in(s); for (std::string x; std::getline(in, x);) n += std::any_of(kSpeaks.begin(), kSpeaks.end(), [&](const char* w) { return x.find(w) != x.npos; }); return n >= 2;
+}
+bool other_language(const std::string& s) { static const std::regex w("(英|中国|韓国|朝鮮|外国|フランス|ドイツ|ロシア|スペイン|イタリア|ポルトガル|ラテン|アラビア|台湾)語|訳し|翻訳|English|ranslat"); return std::regex_search(s, w); }
+size_t end_mark(const std::string& s) {
+    const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1; static const std::regex w("[ *]*(（|\\(|「|—|―|～|~)*(了|終|完|終わり|おわり|おしまい|The End|THE END|End)\\.?(）|\\)|」|—|―|～|~)*[ *]*");
+    return std::regex_match(s.substr(at, e + 1 - at), w) ? at : s.npos;
+}
+int letters_in(std::string_view s) { int n = 0; for (size_t i = 0; i < s.size(); i++) n += (s[i] & 0xC0) != 0x80 && (unsigned char)s[i] > ' ' && s.substr(i, 3) != "　"; return n; }
+int letters_wanted(const std::string& s) {
+    static const std::regex range("([0-9][0-9,]{2,6}) ?(字|文字|words)?(以上|から|〜|～|-|–|ー| to )(?:、)? ?([0-9][0-9,]{2,6}) ?(字|文字|words)"), one("([0-9][0-9,]{2,6}) ?(字|文字|words)");
+    const auto number = [](std::string x) { std::erase(x, ','); return std::atoi(x.c_str()); }; std::smatch m;
+    if (std::regex_search(s, m, range)) return (number(m[1]) + number(m[4])) / 2 * (m[5] == "words" ? 5 : 1);
+    return std::regex_search(s, m, one) ? number(m[1]) * (m[2] == "words" ? 5 : 1) : 0;
 }
 bool same_story(const std::string& story, const std::string& text) {
     const auto lines = [](const std::string& s) { std::vector<std::string> r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (x.size() > 6) r.push_back(x); return r; };

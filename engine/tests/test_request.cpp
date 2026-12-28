@@ -189,5 +189,11 @@ int main() {
     check(by({"走れメロス 作品 概要 世界観", "走れメロス 登場人物 口調 性格", "走れメロス 王 政治 時代"}), "", "no names in what is asked about the work");
     check(by({"童磨 プロフィール 身長 体重 鬼滅の刃", "鬼滅の刃 上弦 童磨 身体能力 身長"}), "", "nor where all lines are about one person");
     check(by({"京都市 もみじ 見頃 2026", "Kyoto autumn leaves peak dates"}), "", "nor in other searches"); check(by({"東京 人口 2026 統計", "東京 面積 統計 公式"}), "", "nor where only what is asked differs");
+    // How long a story shall be, and whether it has people with a manner of their own
+    for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"3000字から4000字くらいでお願いします", 3500}, {"文字数は3000〜4000字。", 3500}, {"分量は3000字以上4000字以内", 3500}, {"2,000字で書いて", 2000}, {"about 600 words", 3000}, {"1889年、名字は二字", 0}}) check(std::to_string(letters_wanted(s)), std::to_string(n), "the length of: " + s);
+    for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"鳴った。\n\n（了）\n", 14}, {"It rang.\nThe End", 9}, {"鳴った。\n「了解」\n", -1}, {"鳴った。\n終わりだ。", -1}, {"", -1}}) check(std::to_string((int)end_mark(s)), std::to_string(n), "a mark of the end: " + s);
+    check(std::to_string(letters_in("霧は、 a\n　b")), "5", "letters without spaces");
+    check(std::to_string(lays_people("瀬名 一人称は「俺」\n小夜 口調は丁寧")) + std::to_string(lays_people("一人称は「俺」の物語を書いて")), "10", "two people or more");
+    check(std::to_string(other_language("語尾に「っしょ」。3000字の物語")) + std::to_string(other_language("英語で話す船員の物語")), "01", "another language is named");
     return bad != 0;
 }
