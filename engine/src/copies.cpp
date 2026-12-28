@@ -73,6 +73,10 @@ void Copies::begin(const std::string& words, const Json& before, std::vector<Fil
 std::string Copies::story(const Json& m) {
     const Json* l = m.find("changes"); if (!kNotesFollow) return l && m.str("text").size() < 300 ? "" : m.str("text");
     static const std::regex claims("^[^\n]*(書き直|書き換え|書き|直|変え|保存|作成|修正|変更|作り|作っ|まとめ|足|加え)(し|き)?(まし)?た(よ|ね|わ|から)?(。|！|!)?$"); std::string s = answer(m).text, r; if (s.size() < 300 && std::min(s.find("。"), s.size()) + 3 >= s.size() && std::regex_search(s, claims)) s.clear();  // it only says that it has written one
+    static const std::regex saved("^(?=[^\n]*(ノート|メモ|「[^\n]*」(に|へ|として|という)))[^\n]*(保存|作成|更新|反映|追記|上書き)(し|されて|して)?(い|おき)?((ました|ます)(よ|ね)?|たよ)(。|！|!)?$");  // and behind the story, that it was
+    if (const size_t e = s.find_last_not_of("\r\n") + 1, a = e ? s.rfind('\n', e - 1) : s.npos; a != s.npos && a >= 300 && e - a < 300 && s[a - 1] == '\n' && std::regex_search(s.substr(a + 1, e - a - 1), saved)) {
+        s.resize(s.find_last_not_of("\r\n", a) + 1); if (s.ends_with("\n---")) s.resize(s.size() - 3); s.resize(s.find_last_not_of("\r\n") + 1);
+    }
     if (!l || s.size() >= 300 || m.find("version")) return s; bool follows = false;  // the program has changed notes after it, not the model
     for (const Json& c : l->a) if (const std::string a = c.str("action"); c.find("piece") || c.find("renewed")) follows = true; else if (a == "create" || a == "append") {
         std::string t = c.str("call"); for (int i = 0; i < 3; i++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where

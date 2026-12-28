@@ -1506,15 +1506,19 @@ Json ChatEngine::answer(Answer& a) {
     bool in_thought = a.more && old.find("in_thought");
     int read_n = 0; double read_s = 0;
     std::vector<std::string> his_words; for (size_t i = 0; i < at; i++) if (msgs.a[i].str("role") == "user") his_words.push_back(msgs.a[i].str("text"));
-    StoryTalk talk = story_talk(his_words, text); if (kLinesAlone && talk.on && !talk.anew && !talk.amends && at && msgs.a[at - 1].find("same") && !spoken(text).empty()) talk.writes = talk.invents = talk.amends = talk.manner = true;  // the example it has asked for
+    const auto titles = VaultTools::beside(msgs); StoryTalk talk = story_talk(his_words, text, titles); if (kLinesAlone && talk.on && !talk.anew && !talk.amends && at && msgs.a[at - 1].find("same") && !spoken(text).empty()) talk.writes = talk.invents = talk.amends = talk.manner = true;  // the example it has asked for
     const bool invents = talk.invents, story = talk.writes;
-    bool parts = false, mended = false; const auto versions = [&](bool notes = true) {  // the answers that hold one; notes: and those that made a note of it; parts: some only go on with another; mended: something was changed in one
+    const auto first_of = [&](size_t i) { return (size_t)msgs.a[i].num("version", msgs.a[i].num("part_of", double(i))); };
+    bool mended = false; const auto versions = [&](bool notes = true) {  // the answers that hold one; notes: and those that made a note of it; mended: something was changed in one
         std::vector<size_t> r; std::vector<std::string> before; for (size_t i = 0; i + 1 < at; i++) if (msgs.a[i].str("role") == "user") {
-            const Json& m = msgs.a[i + 1]; const std::string q = msgs.a[i].str("text"); const Json* l = m.find("changes"); const StoryTalk t = story_talk(before, q); before.push_back(q);
+            const Json& m = msgs.a[i + 1]; const std::string q = msgs.a[i].str("text"); const Json* l = m.find("changes"); const StoryTalk t = story_talk(before, q, titles); before.push_back(q);
             if (m.find("same")) mended = true; else if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (notes && t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) {
-                const bool on = !r.empty() && !t.anew && !t.amends && !m.find("version"); parts = parts || (on && t.writes), mended = mended || t.amends;
+                const bool on = !r.empty() && !t.anew && !t.amends && !m.find("version"); mended = mended || t.amends;
                 size_t was = 0; if (on && l) for (size_t k = r.size(); k-- && !was;) was = Copies::story(msgs.a[r[k]]).size();
-                const std::string s = was ? Copies::story(m) : ""; if (!was || (s.size() * 4 >= was && (s.size() > 1500 || std::any_of(l->a.begin(), l->a.end(), [&](const Json& x) { return VaultTools::share(s, x.str("call")) >= 0.8; })))) r.push_back(i + 1);  // not a line that it has written into a diary since
+                const std::string s = was ? Copies::story(m) : ""; if (!was || (s.size() * 4 >= was && (s.size() > 1500 || std::any_of(l->a.begin(), l->a.end(), [&](const Json& x) { return VaultTools::share(s, x.str("call")) >= 0.8; })))) {  // not a line that it has written into a diary since
+                    if (!notes && on && t.writes) for (size_t k = r.size(); k--;) if (!Copies::story(msgs.a[r[k]]).empty()) { msgs.a[i + 1].set("part_of", double(first_of(r[k]))); break; }  // it goes on with that one
+                    r.push_back(i + 1);
+                }
             }
             else if (m.str("role") == "assistant" && t.on && !r.empty() && !m.find("sources") && same_story(Copies::story(msgs.a[r.back()]), Copies::story(m)) && VaultTools::share(Copies::story(m), Copies::story(msgs.a[r.back()])) >= 0.3) mended = true, r.push_back(i + 1);  // whatever it was asked with
         }
@@ -1534,18 +1538,20 @@ Json ChatEngine::answer(Answer& a) {
     // An earlier version comes back as it was, not as the model remembers it. From then on it is the only one that the model sees.
     if (const Back way = goes_back(text); talk.back && way != Back::NO && !a.more) {
         auto l = versions(!kNotesFollow); std::erase_if(l, [&](size_t i) { return Copies::story(msgs.a[i]).empty(); });  // that one only says what it did with a note
-        const auto of = [&](size_t i) { return (size_t)msgs.a[i].num("version", double(i)); };
-        const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; const bool nothing = !l.empty() && at && msgs.a[at - 1].find("same") && msgs.a[at - 1].str("text") != msgs.a[l.back()].str("text"); bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (!(nothing && way == Back::ONE) && i < now && (to == now || way == Back::ONE)) to = of(i); }
-        if (any && !parts && !l.empty()) {
+        const size_t now = l.empty() ? 0 : first_of(l.back()); size_t to = now; const bool nothing = !l.empty() && at && msgs.a[at - 1].find("same") && msgs.a[at - 1].str("text") != msgs.a[l.back()].str("text"); bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (!(nothing && way == Back::ONE) && i < now && (to == now || way == Back::ONE)) to = first_of(i); }
+        if (any && !l.empty()) {
             for (const size_t i : l) if (!msgs.a[i].find("rejected")) msgs.a[i].set("rejected", true);
-            const Json& old_one = msgs.a[to]; const std::string was = old_one.str("text").size() < 300 && old_one.find("changes") ? Copies::story(old_one) : old_one.str("text"); emit(Json::object({{"type", "text"}, {"delta", was}})); Json r = Json::object({{"role", "assistant"}, {"think", ""}, {"text", was}, {"tokens", 0}, {"seconds", 0}, {"version", double(to)}}); if (!kept.a.empty()) r.set("changes", kept);
-            msgs.a.resize(at); msgs.a.push_back(question); notes_follow(to, r, Copies::story(msgs.a[to])); msgs.a.push_back(r); if (open_.dir == here.dir) close(); if (!keep(a, chat)) return {};
+            std::string was, told; for (const size_t i : l) if (const Json& x = msgs.a[i]; first_of(i) == to) {  // with all that went on with it
+                if (!x.find("part_of")) was.clear(), told.clear(); const std::string s = Copies::story(x); was += (was.empty() ? "" : "\n\n") + (x.str("text").size() < 300 && x.find("changes") ? s : x.str("text")); told += (told.empty() ? "" : "\n\n") + s;
+            }
+            emit(Json::object({{"type", "text"}, {"delta", was}})); Json r = Json::object({{"role", "assistant"}, {"think", ""}, {"text", was}, {"tokens", 0}, {"seconds", 0}, {"version", double(to)}}); if (!kept.a.empty()) r.set("changes", kept);
+            msgs.a.resize(at); msgs.a.push_back(question); notes_follow(to, r, told); msgs.a.push_back(r); if (open_.dir == here.dir) close(); if (!keep(a, chat)) return {};
             return Json::object({{"type", "done"}, {"stopped", false}, {"more", false}, {"tokens", 0}, {"seconds", 0}, {"read_tokens", 0}, {"read_seconds", 0}, {"ram", (double)rss_bytes()}});
         }
     }
     // As long as the model sees a version of the story it writes that one again, whatever it is told. So it does not see those that were rejected any more; the page does.
-    if (talk.anew && !a.more) {
-        bool news = false; for (const size_t i : versions()) if (Json& m = msgs.a[i]; !m.find("rejected")) m.set("rejected", true), news = true;
+    std::vector<size_t> put_away; if (talk.anew && !a.more) {
+        bool news = false; for (const size_t i : versions()) if (Json& m = msgs.a[i]; !m.find("rejected")) m.set("rejected", true), put_away.push_back(i), news = true;
         if (news && open_.dir == here.dir) close();
     } else if (talk.back && !a.more) {  // it is wanted once more
         bool news = false; for (size_t i = 0; i < at; i++) { auto& o = msgs.a[i].o; news |= std::erase_if(o, [](auto& x) { return x.first == "rejected"; }) > 0; } if (news && open_.dir == here.dir) close();
@@ -1567,7 +1573,7 @@ Json ChatEngine::answer(Answer& a) {
         std::vector<std::string> l; if (const Json* n = chat.find("note")) l.push_back(n->str("file"));
         if (const Json* s = chat.find("saved")) for (const Json& x : s->a) l.push_back(x.s);
         for (const Json& m : msgs.a) if (const Json* k = m.find("kept")) for (const Json& x : k->a) if (x.str("what") == "create") l.push_back(x.str("file"));
-        if (talk.on) for (const Json& m : msgs.a) if (const Json* k = m.find("changes")) for (const Json& x : k->a) if (x.str("action") == "create" && x.str("state") == "made") l.push_back(x.str("file"));  // the story is no source for itself
+        if (talk.on && !talk.aside) for (const Json& m : msgs.a) if (const Json* k = m.find("changes")) for (const Json& x : k->a) if (x.str("action") == "create" && x.str("state") == "made") l.push_back(x.str("file"));  // the story is no source for itself
         notes->leave_out(l);
     }
     std::string guard = chat.str("notes"); const int wished = wishes(opt, a.owner), may = goes_on ? (able_ | (able_ & READ ? NOTES : 0)) & wished : wished;
@@ -1583,12 +1589,12 @@ Json ChatEngine::answer(Answer& a) {
             if (!after) tale += msgs.a[i].str("text") + "\n";
         }
         return notes->leaves(tale, text, after); };
-    const bool in_tale = Notes::in_story(his_words, text), notes_first = (may & NOTES) && (!in_tale || leaves()); const int given = notes_first ? may : may & ~NOTES;  // for a story the model is not told of the notes: else it looks for the story in them, and says that it is not there
+    const bool in_tale = Notes::in_story(his_words, text), kept_some = std::any_of(msgs.a.begin(), msgs.a.end(), [](const Json& m) { const Json* l = m.find("changes"); return l && std::any_of(l->a.begin(), l->a.end(), [](const Json& c) { return c.str("state") == "made"; }); }), notes_first = (may & NOTES) && (!in_tale || (talk.aside && kept_some) || leaves()); const int given = notes_first ? may : may & ~NOTES;  // for a story the model is not told of the notes: else it looks for the story in them, and says that it is not there
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
     if (!goes_on) {
         const bool fresh = early || (pending_.empty() && !st_->len()), first = msgs.a.empty(); ChatWriter w(m_.tok, fmt_.cut); w.tokens = pending_; std::string told; std::vector<Function> known;
-        const int off = able_ & READ && !(given & NOTES) ? NOTES : able_ & ~given & ~READ; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & ~may & NOTES ? "The user's notes are switched off now. " : off & NOTES ? "Nothing of this story stands in the user's notes; do not mention them. " : "") + (!given ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
+        const int off = able_ & READ && !(given & NOTES) ? NOTES : able_ & ~given & ~READ; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & ~may & NOTES ? "The user's notes are switched off now. " : off & NOTES ? kept_some ? "This is about the story itself, not about the user's notes; do not mention them. " : "Nothing of this story stands in the user's notes; do not mention them. " : "") + (!given ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
         int news = tools ? given & ~able_ : 0;
         // After a story, a question that only reads the notes does with two functions: all of them take long to read. What was told of before is not told again.
         const bool reads = news == NOTES && !fresh && !VaultTools::orders(text) && !VaultTools::of_tasks(text) && Notes::only_asks(text); if (reads) news = able_ & READ ? 0 : READ; else if (news != NOTES || fresh) news = news ? given : 0;
@@ -1950,6 +1956,10 @@ Json ChatEngine::answer(Answer& a) {
 
     // The model may say that it did what it did not. The program knows. A story is left as it is, and so is an answer to a question.
     if (natural && !repeats && !story && !SearchNeed::own_text(text) && !Notes::only_asks(text)) if (const std::string s = VaultTools::correction(text, said, changes(), may & NOTES); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
+    if (const Json now = changes(); natural && !repeats && !remade && !a.more && (talk.anew || talk.amends) && !said.empty() && Copies::story(Json::object({{"text", said}})).empty() && std::none_of(now.a.begin(), now.a.end(), [](const Json& c) { return c.str("state") == "made"; })) {  // so the one before still counts
+        const std::string s = in_japanese(text) ? "\n\n(プログラムからの確認: この返事に物語は書かれていません。前の物語はそのまま残っています。もう一度頼んでください。)" : "\n\n(From the program: no story was written in this answer. The one before is still there. Please ask again.)";
+        said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); unchanged = remade = true; for (const size_t i : put_away) std::erase_if(msgs.a[i].o, [](auto& x) { return x.first == "rejected"; });
+    }
     if (natural && !story) if (const std::string s = days.closing(in_japanese(text)); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !eat_.empty() && !said.empty()) { const std::string s = eat_.closing(in_japanese(text)); said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !story && !guard.empty()) if (const std::string s = not_searched(said, went_, stayed_, reached_); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
