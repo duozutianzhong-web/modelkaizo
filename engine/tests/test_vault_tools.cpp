@@ -99,6 +99,7 @@ int main() {
                 if (typed) put(f, rest + "\n手で書いた行\n"); c = follow({1, 7}, 1, one + one);
                 if (!typed) check(get(f) == before && c.a.size() == 1 && c.a[0].str("state") == "undone", "back to the first version: byte for byte as before", c.dump() + get(f)); else check(get(f) == rest + "\n手で書いた行\n" && c.a.size() == 1 && c.a[0].str("state") == "left", "not where the person has written since: that is told", c.dump() + get(f));
             }
+            const auto says = [](const char* x) { return Copies::story(Json::object({{"role", "assistant"}, {"text", x}})); }; check(says("「灯台守の短い物語」を、主人公の名前を凪にして書き直したよ。").empty() && says("物語を書き直しました").empty() && !says("猫が鳴いた。灯台守は手紙を書き直した。").empty() && !says("霧の夜、灯台は眠っていた。").empty(), "that it has written one is no story");
             check(follow({}, 0, two).a.empty() && VaultTools::share("あいうえお", "あいうえお、かき") == 1 && VaultTools::share("あいうえお", "かきくけこ") == 0 && VaultTools::share("", "x") == 0, "how much of a text stands in another");
         }
         t.begin("c5", "今日のノートに俳句を一つ書いて", before, Json::array()); check(has(call("append", "3", "", "古池や蛙飛びこむ水の音、夏草や兵どもが夢の跡、閑さや岩にしみ入る蝉の声"), "Done"), "a poem needs no source"); t.undo({t.all(1).a[0].str("id")}); yes = false;
