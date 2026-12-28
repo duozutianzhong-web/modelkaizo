@@ -21,7 +21,7 @@ constexpr Flags kSource = 1, kTarget = 2, kStorage = 0x20;            // what bu
 constexpr Flags kOnCard = 1, kSeen = 2, kInStep = 4, kCached = 8;     // kinds of memory
 constexpr uint32_t kApi = 1u << 22 | 1u << 12;                        // 1.1
 constexpr uint64_t kArena = uint64_t(256) << 20, kStage = uint64_t(32) << 20;
-constexpr int kLocal = 64;  // rows of a work group, as in product.comp
+constexpr int kLocal = 64;  // invocations of a work group, as in product.comp
 
 std::shared_ptr<void> load_library(GetInstanceProc& get) {
 #ifdef _WIN32
@@ -298,14 +298,15 @@ void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, siz
     bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         const int k = std::min(kAtOnce, n - i);
-        const uint32_t constants[3] = {uint32_t(m.fmt), uint32_t(k), stops_}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 3)); int g = 0;  // of the part
+        const uint32_t rows = k > 4 ? 1 : 4, constants[] = {uint32_t(m.fmt), uint32_t(k), stops_, rows};  // of an invocation: with more vectors the sums of four would not fit into registers
+        f_.CmdBindPipeline(commands_, 1, program(0, constants, 4)); int g = 0;  // of the part
         for (auto& p : m.part) {
             const int a = std::max(first, g), e = std::min(end, g + p.groups);
             if (a < e) {
                 f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
                 const Push u{uint32_t(p.at + w(L.stride) * size_t(a - g)), w(L.stride), w(L.extra), w(L.scales), w(L.mins), w(L.d), w(L.dmin), uint32_t(e - a) * kRows, uint32_t(m.nc),
                     w(from + i * step_in), w(step_in), w(to + i * step_out + size_t(a - first) * kRows * 4), w(step_out)};
-                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, uint32_t(((e - a) * kRows + kLocal - 1) / kLocal), 1, 1);
+                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, (uint32_t(e - a) * kRows + kLocal * rows - 1) / (kLocal * rows), 1, 1);
             }
             g += p.groups;
         }
