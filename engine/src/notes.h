@@ -92,6 +92,9 @@ public:
     enum Kind { WORLD, PERSON, PROJECT };
     static Kind names(const std::string& text, const std::string& word);
     bool asks_of_own(const std::string& question);  // about what no web knows: asks_who(), or somebody whom his own notes name so, or his project and nothing of the world. Not if it asks to search
+    static bool points_at(const std::string& question);     // what it asks belongs to a thing that was named before: その車の燃費は？ そこの定休日は？
+    // It is about the way from where he is, or what is near it, and does not say where that is. home: from home, else from here, which he may have said before.
+    static bool from_here(const std::string& question, bool& home);
     static bool points_there(const std::string& question);  // to a place that was named before: そこの天気, その近くの店
     static bool asks_who(const std::string& question);     // a name, a number or an address of somebody around him, or of a thing of his: no web knows it
     static bool about_notes(const std::string& question);  // it speaks of notes itself

@@ -21,7 +21,7 @@ constexpr Flags kSource = 1, kTarget = 2, kStorage = 0x20;            // what bu
 constexpr Flags kOnCard = 1, kSeen = 2, kInStep = 4, kCached = 8;     // kinds of memory
 constexpr uint32_t kApi = 1u << 22 | 1u << 12;                        // 1.1
 constexpr uint64_t kArena = uint64_t(256) << 20, kStage = uint64_t(32) << 20;
-constexpr int kLocal = 64;  // rows of a work group, as in product.comp
+constexpr int kLocal = 64;  // invocations of a work group, as in product.comp
 
 std::shared_ptr<void> load_library(GetInstanceProc& get) {
 #ifdef _WIN32
@@ -90,7 +90,7 @@ void Gpu::start(uint64_t limit, bool direct) {
     uint32_t n = 0; f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, nullptr); std::vector<QueueFamily> q(n); f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, q.data());
     int best = -1; for (uint32_t i = 0; i < n; i++) if ((q[i].flags & 2) && q[i].count && (best < 0 || ((q[best].flags & 1) && !(q[i].flags & 1)))) best = int(i);  // rather one that does not draw the screen
     if (best < 0) throw GpuError("it cannot compute");
-    family_ = uint32_t(best);
+    family_ = uint32_t(best); clock_bits_ = q[best].tick_bits > 63 ? ~uint64_t(0) : (uint64_t(1) << q[best].tick_bits) - 1;
     const float priority = 1; QueueCreate qc{.family = family_, .count = 1, .priority = &priority}; std::vector<const char*> ext; if (info_.dot) ext.push_back("VK_KHR_shader_integer_dot_product"); const bool foreign = direct && has(f_, card_, "VK_EXT_external_memory_host"); if (foreign) ext.push_back("VK_EXT_external_memory_host"); DotFeatures dot; dot.dot = 1;
     DeviceCreate dc{.next = info_.dot ? &dot : nullptr, .queues = 1, .queue = &qc, .extensions = uint32_t(ext.size()), .extension = ext.data()}; check(f_.CreateDevice(card_, &dc, nullptr, &device_), "start");
     bool all = true;
@@ -102,6 +102,7 @@ void Gpu::start(uint64_t limit, bool direct) {
     f_.GetDeviceQueue(device_, family_, 0, &queue_);
     CommandPoolCreate cp{.family = family_}; check(f_.CreateCommandPool(device_, &cp, nullptr, &pool_), "command pool"); CommandsAllocate ca{.pool = pool_}; check(f_.AllocateCommandBuffers(device_, &ca, &commands_), "command list");
     FenceCreate fc; check(f_.CreateFence(device_, &fc, nullptr, &fence_), "fence");
+    if (QueryPoolCreate qp{.count = 2}; clock_bits_ && f_.CreateQueryPool(device_, &qp, nullptr, &clock_) != SUCCESS) clock_ = 0;
     const Binding b[2] = {{0, 7, 1, 0x20, nullptr}, {1, 7, 1, 0x20, nullptr}}; SetLayoutCreate sl{.bindings = 2, .binding = b}; check(f_.CreateDescriptorSetLayout(device_, &sl, nullptr, &set_layout_), "layout");
     const PushRange range{0x20, 0, 128}; LayoutCreate lc{.sets = 1, .set = &set_layout_, .pushes = 1, .push = &range}; check(f_.CreatePipelineLayout(device_, &lc, nullptr, &layout_), "layout");
     if (info_.dot) shader(k_product_dot, sizeof k_product_dot); else shader(k_product, sizeof k_product);
@@ -118,6 +119,7 @@ Gpu::~Gpu() {
         for (Handle s : shaders_) f_.DestroyShaderModule(device_, s, nullptr);
         if (layout_) f_.DestroyPipelineLayout(device_, layout_, nullptr);
         if (set_layout_) f_.DestroyDescriptorSetLayout(device_, set_layout_, nullptr);
+        if (clock_) f_.DestroyQueryPool(device_, clock_, nullptr);
         if (fence_) f_.DestroyFence(device_, fence_, nullptr);
         if (pool_) f_.DestroyCommandPool(device_, pool_, nullptr);
         f_.DestroyDevice(device_, nullptr);
@@ -281,7 +283,7 @@ void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
     std::memcpy(to, in.q, nc); std::memcpy(to + nc, in.scale, nc / 32 * 4); std::memcpy(to + nc + nc / 32 * 4, in.sum16, nc / 16 * 4);
 }
 
-void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; }
+void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; if (clock_) f_.CmdResetQueryPool(commands_, clock_, 0, 2), f_.CmdWriteTimestamp(commands_, 1, clock_, 0); }
 void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { const Barrier b{.from = from, .to = to}; f_.CmdPipelineBarrier(commands_, from_stage, to_stage, 0, 1, &b, 0, nullptr, 0, nullptr); }
 void Gpu::up(size_t at, size_t bytes, size_t from) { const Copy c{from, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes, size_t to) { const Copy c{at, to, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
@@ -296,14 +298,15 @@ void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, siz
     bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         const int k = std::min(kAtOnce, n - i);
-        const uint32_t constants[3] = {uint32_t(m.fmt), uint32_t(k), stops_}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 3)); int g = 0;  // of the part
+        const uint32_t rows = k > 4 ? 1 : 4, constants[] = {uint32_t(m.fmt), uint32_t(k), stops_, rows};  // of an invocation: with more vectors the sums of four would not fit into registers
+        f_.CmdBindPipeline(commands_, 1, program(0, constants, 4)); int g = 0;  // of the part
         for (auto& p : m.part) {
             const int a = std::max(first, g), e = std::min(end, g + p.groups);
             if (a < e) {
                 f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
                 const Push u{uint32_t(p.at + w(L.stride) * size_t(a - g)), w(L.stride), w(L.extra), w(L.scales), w(L.mins), w(L.d), w(L.dmin), uint32_t(e - a) * kRows, uint32_t(m.nc),
                     w(from + i * step_in), w(step_in), w(to + i * step_out + size_t(a - first) * kRows * 4), w(step_out)};
-                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, uint32_t(((e - a) * kRows + kLocal - 1) / kLocal), 1, 1);
+                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, (uint32_t(e - a) * kRows + kLocal * rows - 1) / (kLocal * rows), 1, 1);
             }
             g += p.groups;
         }
@@ -315,8 +318,16 @@ void Gpu::step(int shader, std::initializer_list<uint32_t> constants, int arena,
     f_.CmdPushConstants(commands_, layout_, 0x20, 0, uint32_t(bytes), push); f_.CmdDispatch(commands_, x, y, z);
 }
 void Gpu::run() {
-    barrier(kTransfer, kHost, kTransferWrite, kHostRead); check(f_.EndCommandBuffer(commands_), "end"); open_ = false; if (lost_) throw GpuError("it has failed before"); Submit s{.commands = &commands_};
+    barrier(kTransfer, kHost, kTransferWrite, kHostRead); if (clock_) f_.CmdWriteTimestamp(commands_, 0x2000, clock_, 1);
+    check(f_.EndCommandBuffer(commands_), "end"); open_ = false; if (lost_) throw GpuError("it has failed before"); Submit s{.commands = &commands_};
     const double t = now_s(); check(f_.QueueSubmit(queue_, 1, &s, fence_), "send"); check(f_.WaitForFences(device_, 1, &fence_, 1, uint64_t(20) * 1000000000), "wait"); took_ = now_s() - t; check(f_.ResetFences(device_, 1, &fence_), "fence");
+    uint64_t at[2]; did.lists++; did.lists_s += took_; if (clock_ && f_.GetQueryPoolResults(device_, clock_, 0, 2, sizeof at, at, 8, 1) == SUCCESS) did.card_s += std::min(took_, double((at[1] - at[0]) & clock_bits_) * properties_.tick * 1e-9);
+}
+std::string Gpu::Work::line(double seconds) const {
+    if (passes < 1) return "";
+    const double ms = 1000 / passes; char c[80], b[320];
+    if (card_s > 0) std::snprintf(c, sizeof c, "%.1f ms it computed, %.1f around its lists", card_s * ms, (lists_s - card_s) * ms); else std::snprintf(c, sizeof c, "%.1f ms in its lists", lists_s * ms);
+    std::snprintf(b, sizeof b, "graphics card, each of %.0f passes: %.1f ms, %.1f lists, %.1f stops; %s, %.1f waiting for the SSD, %.1f the rest; %.1f experts from RAM, %.1f from the SSD", passes, seconds * ms, lists / passes, stops / passes, c, ssd_s * ms, (seconds - lists_s - ssd_s) * ms, ram / passes, disk / passes); return b;
 }
 
 }  // namespace mk

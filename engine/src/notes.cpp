@@ -375,14 +375,14 @@ bool Notes::leaves(const std::string& story, const std::string& text, bool after
 }
 Notes::Kind Notes::names(const std::string& text, const std::string& word) {
     static const std::string people = "主治医|担任|担当(?:者)?|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|友達|上司|部下|同僚|社長|部長|課長|大家|税理士|弁護士", title = "さん|様|さま|氏|先生|医師|部長|課長|社長|店長";
-    static const std::regex called("^( ?(?:(?!さん|様|氏|先生| |、|。|は|が|の|を|に|と)[^\\x00-\\x7f\\x80-\\xbf][\\x80-\\xbf]*){0,3} ?)(" + title + ")"), role("(" + people + ")(の| ?: ?|：)$"), ended("^(。|、|\\s|$|\\))"), of_life("^(は|が)(?:(?!。)[^\\n]){0,30}(住|暮ら|通|勤|歳|才|生まれ|働)"), project("^(プロジェクト|計画|案件)|^は(?:(?!。)[^\\n]){0,60}(計画|プロジェクト|案件)(の名前|。|$)"), first("(^|\\s|:|：|、|の)$"), famous("^(さん|様|氏|先生)(の(大)?(ファン|曲|歌|映画|ドラマ|小説|作品|新刊|漫画|番組|動画|ライブ|試合|成績)|が(大)?好き)"),
+    static const std::regex called("^( ?(?:(?!さん|様|氏|先生| |、|。|は|が|の|を|に|と)[^\\x00-\\x7f\\x80-\\xbf][\\x80-\\xbf]*){0,3} ?)(" + title + ")"), role("(" + people + ")(の| ?: ?|：)$"), ended("^(。|、|\\s|$|\\))"), of_life("^(は|が)(?:(?!。)[^\\n]){0,30}(住|暮ら|通|勤|歳|才|生まれ|働)"), project("^(プロジェクト|計画|案件)|^は(?:(?!。)[^\\n]){0,60}(計画|プロジェクト|案件)(の名前|。|$)"), first("(^|\\s|:|：|、|の)$"), famous("^(さん|様|氏|先生)の(大)?ファン"),
         trade("(師|士|員|者|官|客|患|隣|大工|" + people + "|" + title + ")$"), english("(\\b(my|our) (doctor|dentist|sister|brother|mother|father|wife|husband|son|daughter|boss|landlord|lawyer|accountant|client|friend|teacher)|\\b(mr|mrs|ms|dr)\\.?|\\b(doctor|dentist|client|landlord|teacher)( is|:)) (\\w+ )?$");
     if (word.size() < 4 || !std::regex_search(word, std::regex("[^0-9., ]"))) return WORLD;
     const std::string w = lower(word), s = lower(text); if (std::regex_search(w, trade) || (w.ends_with("屋") && w != "土屋" && w != "守屋" && w != "古屋" && w != "関屋")) return WORLD; const bool katakana = w.find("\xE3\x82") != w.npos || w.find("\xE3\x83") != w.npos; Kind r = WORLD;
     for (size_t p = 0; (p = s.find(w, p)) != s.npos; p += w.size()) {
         const std::string before = s.substr(p > 60 ? p - 60 : 0, p > 60 ? 60 : p), behind = s.substr(p + w.size(), 120);
         if ((unsigned char)w[0] < 0x80) { if ((p && std::isalnum((unsigned char)s[p - 1])) || (!behind.empty() && std::isalnum((unsigned char)behind[0]))) continue; if (std::regex_search(before, english)) return PERSON; }
-        if (std::regex_search(behind, famous)) continue;  // all the world knows whom
+        if (std::regex_search(behind, famous)) continue;  // all the world knows whom. A song, a match or marks say nothing: a friend sings, a pupil has marks
         std::smatch m; if (std::regex_search(behind, m, called) && (m[1].str().empty() || (m[1].str()[0] == ' ' && std::regex_search(before, first)))) return PERSON;
         if (!katakana && std::regex_search(before, m, role) && (m[2] == "の" ? std::regex_search(behind, of_life) : w.size() <= 15 && std::regex_search(behind, ended))) return PERSON;
         if (std::regex_search(behind, project)) r = PROJECT;
@@ -403,6 +403,16 @@ static const char* const kOwnPeople = "妹|弟|姉|兄|母|父|祖母|祖父|お
 bool Notes::where_he_lives(const std::string& question) {
     static const std::regex place("(" + std::string(kOwnPeople) + ")(さん|の先生)?(の|が)(今)?(住んでいる|住んでる|住む|暮らしている|暮らす|いる)?(町|街|市|村|県|地元|家の(近く|周り|まわり|あたり|辺り)|近所|ところ|所|辺り|あたり|住所)(の|は|で|に|から|まで|、)"), english("\\bmy (sister|brother|mother|father|wife|husband|son|daughter)('s (town|city|place|area|neighbou?rhood)| lives)\\b");
     const std::string s = lower(question.substr(0, 400)); static const std::regex told("(に|で)(住|暮ら)(?:(?!。)[^\\n]){0,12}(" + std::string(kOwnPeople) + ")"); return (std::regex_search(s, place) && !std::regex_search(s, told)) || std::regex_search(s, english);
+}
+bool Notes::points_at(const std::string& question) {
+    static const std::regex it("(^|、|。| |　|に|は)(その|あの)(?!(日|時|頃|ころ|後|前|間|週|月|年|朝|夜|他|ほか|場|通り|とおり|まま|うち|代わり|かわり|ため|点|よう|くらい|ぐらい|中|上|辺|あた|近く))(?:(?!の|は|って|に|が|を|と|で|も|から|まで|、|。|？)[^\\n]){3,30}(の|は|って)|(^|、|。| |　|は)(そこ|あそこ)(の|は|って|に|で|へ|まで|から)"), english("\\bits\\b|\\b(that|the same) (car|shop|store|place|cafe|restaurant|hotel|clinic|hospital|book|phone|machine|school|company)\\b");
+    const std::string s = lower(question.substr(0, 400)); return std::regex_search(s, it) || std::regex_search(s, english);
+}
+bool Notes::from_here(const std::string& question, bool& home) {
+    static const std::regex way("(うち|家|自宅|我が家|ここ|現在地|今(いる|の)(ところ|所|場所))(から)(?:(?!。|？)[^\\n]){0,60}(まで|へ|への|行き方|行くには|どれくらい|どのくらい|何分|何時間|何キロ|距離|近い|近く|最寄)|(まで|への行き方)(?:(?!。|？)[^\\n]){0,12}(うち|家|自宅|ここ|現在地)から"),
+        near("(うち|家|自宅|我が家|ここ|現在地)の(近く|近所|周辺|周り|まわり|最寄)|(^|、|。)(この(辺|あたり|近く|近所)|近所|近く|最寄り?)(の|に|で)(?!.*駅前の)"), at_home("(うち|家|自宅|我が家)(から|の)"),
+        english("\\bfrom (my (home|house|place|flat|apartment)|here|home) to\\b|\\bnear (me|my (home|house|place)|here)\\b|\\bnearest\\b(?!.*\\b(to|from|in|near) )");
+    const std::string s = lower(question.substr(0, 400)); home = std::regex_search(s, at_home) || std::regex_search(s, std::regex("\\bmy |\\bhome\\b")); return !std::regex_search(s, std::regex("(友達|友人|隣|彼|彼女|実|" + std::string(kOwnPeople) + ")の?家(から|の)")) && (std::regex_search(s, way) || std::regex_search(s, near) || std::regex_search(s, english));
 }
 bool Notes::points_there(const std::string& question) {
     static const std::regex there("(^|、|。|の|今|に|は|で)(そこ|あそこ)(の|で|に|は|から|まで|へ|って)|(その|あの|この)(近く|付近|周辺|周り|まわり|あたり|辺|へん|町|街|村|土地|場所|地域|地方)|\\b(around|near|over) there\\b|\\bnearby\\b|\\bthere (now|today|tomorrow)\\b");

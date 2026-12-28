@@ -93,32 +93,37 @@ void CardExperts::copy(const std::vector<std::pair<uint8_t*, const uint8_t*>>& w
     if (pool_ && what.size() * bytes >= 4 * kPiece) pool_->spread(n, 1, some); else some(0, n);
 }
 void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, int n) {
-    const size_t bytes = sizes_[size_of_[layer]].bytes; std::vector<std::atomic<int>> got(n); std::vector<int> held; std::vector<std::pair<uint8_t*, const uint8_t*>> ram, round;
-    struct End { CardExperts& c; int layer; std::vector<std::atomic<int>>& got; std::vector<int>& held; int asked = 0; ~End() { c.ws_.send(); for (int i = 0; i < asked; i++) c.ws_.io().wait(got[i], 0); c.ws_.release(layer, held.data(), (int)held.size()); } } end{*this, layer, got, held};  // nobody may write into the stage later
-    std::vector<int> rest; const auto keep = [&](int i) { held.push_back(ids[i]); ram.push_back({stage_ + i * bytes, nullptr}); };
+    const size_t bytes = sizes_[size_of_[layer]].bytes; std::vector<std::atomic<int>> got(n); std::vector<int> held;
+    struct End { CardExperts& c; int layer; std::vector<std::atomic<int>>& got; std::vector<int>& held; int asked = 0; ~End() { c.ws_.send(); for (int i = 0; i < asked; i++) c.ws_.io().wait(got[i], 0); for (int id : held) c.ws_.settle(layer, id); c.ws_.release(layer, held.data(), (int)held.size()); } } end{*this, layer, got, held};  // nobody may write into the stage later, and no read that fails now be found by the next one
+    std::vector<int> here, rest, later; std::vector<char> cached(n, 0);
     for (int i = 0; i < n; i++) {  // all reads first, so that they run while the rest is copied
-        got[i] = 1; end.asked = i + 1; if (ws_.hold(layer, ids[i])) { stats.ram++; keep(i); } else rest.push_back(i);
+        got[i] = 1; end.asked = i + 1; const bool ready = ws_.resident(layer, ids[i]);
+        if (ws_.hold(layer, ids[i])) { stats.ram++; g_.did.ram++; cached[i] = 1; held.push_back(ids[i]); (ready ? here : later).push_back(i); } else rest.push_back(i);
     }
     // The others through the cache: they leave it first, but until something needs their place they need no reading once the card has dropped them.
     std::vector<int> want; for (int i : rest) want.push_back(int(ids[i])); const auto taken = ws_.take(layer, std::move(want));
     for (int i : rest) {
-        stats.disk++; if (std::find(taken.begin(), taken.end(), int(ids[i])) != taken.end()) { keep(i); continue; }
-        uint8_t* to = stage_ + i * bytes; if (detour_.p) { to = detour_.p + i * bytes; round.push_back({stage_ + i * bytes, to}); }
-        got[i] = 0; ws_.fetch(layer, ids[i], to, &got[i]);
+        stats.disk++; g_.did.disk++; later.push_back(i); if (std::find(taken.begin(), taken.end(), int(ids[i])) != taken.end()) { cached[i] = 1; held.push_back(ids[i]); continue; }
+        got[i] = 0; ws_.fetch(layer, ids[i], detour_.p ? detour_.p + i * bytes : stage_ + i * bytes, &got[i]);
     }
-    ws_.send(); for (size_t i = 0; i < held.size(); i++) ram[i].second = ws_.stored(layer, held[i]);
+    ws_.send();
     const auto place = [&](int i) { const uint32_t own = places[i] - sizes_[size_of_[layer]].from; const Shelf* at = nullptr; for (auto& x : shelves(layer)) if (own >= x.first && own < x.end) at = &x; return Gpu::Block{at->at.arena, at->at.at + uint32_t((own - at->first) * bytes / 4)}; };
-    std::vector<const uint8_t*> direct(n, nullptr); bool sound = true;
-    for (auto& [to, from] : ram) if (const int i = int((to - stage_) / bytes); sound && ws_.whole() && g_.sees(from, bytes)) { direct[i] = from; if (proven_ < kProven) proven_++, sound = g_.proves(place(i), from, bytes); }
-    if (!sound) std::fill(direct.begin(), direct.end(), nullptr);
-    for (size_t i = 0; i < ram.size();) if (direct[(ram[i].first - stage_) / bytes]) flying_.push_back(key(layer, held[i])), held.erase(held.begin() + i), ram.erase(ram.begin() + i); else i++;
-    copy(ram, bytes); stats.copied += n - std::count_if(direct.begin(), direct.end(), [](auto p) { return p; });
-    for (auto& s : got) { ws_.io().wait(s, 0); if (s != 1) throw std::runtime_error("reading an expert from disk failed"); }
-    copy(round, bytes);
-    for (int i = 0; i < n; i++) {  // only now, so that the table never names what did not come
-        const uint32_t p = places[i], own = p - sizes_[size_of_[layer]].from; const int k = key(layer, ids[i]); sent_.push_back({place(i), stage_at_ + i * bytes, bytes, direct[i], k});
-        lies_[p] = k; needed_[p] = 2; table_[k] = own + 1; changed_[layer] = 1; ws_.elsewhere(layer, ids[i], true);
-    }
+    const auto send = [&](const std::vector<int>& some) {
+        std::vector<const uint8_t*> from(n, nullptr), direct(n, nullptr); double t = now_s(); for (int i : some) if (cached[i]) from[i] = ws_.stored(layer, ids[i]);
+        g_.did.ssd_s += now_s() - t; bool sound = true;
+        for (int i : some) if (from[i] && sound && ws_.whole() && g_.sees(from[i], bytes)) { direct[i] = from[i]; if (proven_ < kProven) proven_++, sound = g_.proves(place(i), from[i], bytes); }
+        if (!sound) std::fill(direct.begin(), direct.end(), nullptr);
+        std::vector<std::pair<uint8_t*, const uint8_t*>> ram, round; for (int i : some) if (direct[i]) flying_.push_back(key(layer, ids[i])), std::erase(held, int(ids[i])); else { stats.copied++; if (from[i]) ram.push_back({stage_ + i * bytes, from[i]}); else if (detour_.p) round.push_back({stage_ + i * bytes, detour_.p + i * bytes}); }
+        copy(ram, bytes); t = now_s(); for (int i : some) { ws_.io().wait(got[i], 0); if (got[i] != 1) throw std::runtime_error("reading an expert from disk failed"); }
+        g_.did.ssd_s += now_s() - t; copy(round, bytes);
+        for (int i : some) {  // only now, so that the table never names what did not come
+            const uint32_t p = places[i], own = p - sizes_[size_of_[layer]].from; const int k = key(layer, ids[i]); sent_.push_back({place(i), stage_at_ + i * bytes, bytes, direct[i], k});
+            lies_[p] = k; needed_[p] = 2; table_[k] = own + 1; changed_[layer] = 1; ws_.elsewhere(layer, ids[i], true);
+        }
+    };
+    // What is there goes up while the SSD reads the others. For a single one a list of its own costs more than it saves.
+    if (here.size() > 1 && !later.empty()) { send(here); flush(); } else later.insert(later.begin(), here.begin(), here.end());
+    send(later);
 }
 void CardExperts::supply(int layer, const GpuRun::Report& r) {
     bool sound = r.count && r.count <= kEach;
