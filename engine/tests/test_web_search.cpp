@@ -159,7 +159,10 @@ int main(int n, char** v) {
         for (const char* s : {"Re:ゼロ レム\nRe:ゼロ エミリア", "NieR:Automata 2B\nsite:example.org 9S", "10:30 ニュース\n11:45 ニュース", "https://a.example/ x\nhttp://b.example/ y", "大谷翔平: 成績\n大谷翔平 本塁打", ": a\nb:"}) check(ChatEngine::calls(qwen, a + "x" + m + s + z).size() == 1 && each(s).starts_with("=x+"), s);
         check(sent(a + "x" + m + "Rust: " + written[0] + "\nEU: " + q + "\ngout: foods to avoid" + z) == "gout foods to avoid|gout foods to avoid", "what is the user's own stays here with several, too");
         for (const char* s : {"東京 天気 明日", "RTX 5090 価格", "今日の円ドルは？", "日本の首相は誰", "4人の短い物語を書いて", "申し訳ないと伝える手紙", "文字数の多い都道府県名"}) check(only_japanese(s), s);
-        for (const char* s : {"北京天气怎么样", "What is Rust?", "RTX 5090 price", "中国語で挨拶", "次の文を英訳して", "GTA6", "서울 날씨"}) check(!only_japanese(s), s);
+        for (const char* s : {"灯台の物語を500字くらいで書いて", "感想を６００字以内で", "二千字で書いて", "誤字を直して", "誤字脱字を確かめて", "太字にする所を選んで", "赤字の理由を説明して", "字幕の付け方を教えて", "名字の由来は？", "この文を敬語にして", "国語の宿題を手伝って", "日本語のメールを書いて", "言い訳して怒られた話を書いて",
+                              "内訳を出して", "レコード店の話を書いて", "電源コードの片付け方", "コードレス掃除機の選び方", "運動会のプログラムを考えて", "中国地方の旅行の計画", "台湾旅行の持ち物リスト", "習字を習いたい", "専門用語を使わずに説明して"}) check(only_japanese(s) && script_of_question(s) == Script::JAPANESE, s);
+        for (const char* s : {"北京天气怎么样", "What is Rust?", "RTX 5090 price", "中国語で挨拶", "次の文を英訳して", "GTA6", "서울 날씨", "漢字の書き方を教えて", "簡体字で書いて", "繁体字との違いは", "タイ語のあいさつを三つ", "フランス語に訳して", "キリル文字の読み方", "英単語を十個", "この字の意味は", "外国語の勉強のこつ", "ハングルの読み方", "请写一个故事を直して", "ローマ字で書いて"}) check(!only_japanese(s), s);
+        for (const char* s : {"Pythonのコードを書いて", "プログラムを書いて", "この関数を直して", "次の文を翻訳して", "正規表現を教えて"}) check(script_of_question(s) != Script::JAPANESE, s);
         for (const char* s : {"Search the web for: ", "ネットで調べる言葉: \n"}) check(sent(s).empty(), "nor does an empty line of a model that knows no functions");
     }
     {
