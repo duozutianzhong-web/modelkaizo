@@ -3,6 +3,7 @@
 #pragma once
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -83,6 +84,9 @@ public:
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
+    uint8_t* cache() const { return arena_.p; }
+    bool whole() const { return aside_.empty(); }  // no part of it is set aside
+    std::function<void(const uint8_t*, size_t)> leaves;  // told before the system gets a part of it back
     uint64_t card_bytes() const { return card_bytes_; }  // on the graphics card
     uint64_t resident_bytes() const { return resident_bytes_; }
     struct Need { uint64_t least = 0, whole = 0; };  // RAM for the weights: without which load() fails, and with which nothing is read from the SSD while computing
