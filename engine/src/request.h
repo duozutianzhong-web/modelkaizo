@@ -22,6 +22,7 @@ struct StoryTalk { bool on = false, invents = false, writes = false, anew = fals
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question);
 // The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. If a number comes more than once, the last one that is new counts. Empty if there is none at all. Not all: as far as the lines that are whole reach.
 constexpr bool kScenes = true;  // a story with people laid down is written scene by scene
+constexpr bool kAnewByScenes = true;  // and so is one that is written anew; if not, it is planned first and written at once
 constexpr bool kLinesAlone = false;  // where only their speech is blamed, only the lines of speech are written; if not, the story as a whole
 std::vector<std::string> spoken(const std::string& story);
 std::string to_respeak(const std::string& story);  // "number. (the end of the narration before it) 「...」" on a line for each

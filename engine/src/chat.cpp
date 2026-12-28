@@ -1564,7 +1564,7 @@ Json ChatEngine::answer(Answer& a) {
         }
         before_ = logged_;
     }
-    const bool people = lays_people(text) || std::any_of(his_words.begin(), his_words.end(), lays_people), by_scenes = kScenes && story && !a.more && !talk.amends && people;
+    const bool people = lays_people(text) || std::any_of(his_words.begin(), his_words.end(), lays_people), by_scenes = kScenes && (kAnewByScenes || !talk.anew) && story && !a.more && !talk.amends && people;
     int effort = effort_of(opt); if (!effort && talk.anew && !a.more && !by_scenes) effort = 1;  // it is planned first
     if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
