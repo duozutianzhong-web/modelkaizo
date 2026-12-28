@@ -9,7 +9,8 @@ ROUND = json.dumps({'</think>': 'Es war einmal ', 'Es war einmal ': '!=', '!=': 
 WORDS = ['Der ', 'alte ', 'Mann ', 'sah ', 'lange ', 'aus ', 'dem ', 'Fenster ', 'und ', 'sagte ', 'kein ', 'Wort. ']; LINE = ''.join(WORDS); SCENE = json.dumps({'</think>': 'Es war einmal. ', 'Es war einmal. ': WORDS[0], **dict(zip(WORDS, WORDS[1:] + WORDS[:1]))})  # or into the same sentence
 
 def chain(*l): return json.dumps(dict(zip(('</think>', *l), (*l, '<|im_end|>'))))
-TALE = ['Der %s ging durch die Stadt am Meer. \n' % x for x in ('Wirt', 'Koch', 'Hund', 'Hirt', 'Graf', 'Bote', 'Narr', 'Dieb', 'Fischer', 'Bauer')]; LINES = chain('「Ja, Frau Meier.」', ' ', *TALE, '1. 「J」a, Frau Koch.」'); SAME = chain('1. ', '「Ja, Herr.」', '\n', *TALE); PLAIN = chain('「Ja, Herr.」 ', *TALE); CLAIM = json.dumps({'：': '</think>', '</think>': '物語を書き直したよ。', '物語を書き直したよ。': '<|im_end|>'})  # its plan ends at once  # the same text is a story and an answer with lines of speech
+TALE = ['Der %s ging durch die Stadt am Meer. \n' % x for x in ('Wirt', 'Koch', 'Hund', 'Hirt', 'Graf', 'Bote', 'Narr', 'Dieb', 'Fischer', 'Bauer')]; LINES = chain('「Ja, Frau Meier.」', ' ', *TALE, '1. 「J」a, Frau Koch.」'); SAME = chain('1. ', '「Ja, Herr.」', '\n', *TALE); PLAIN = chain('「Ja, Herr.」 ', *TALE); CLAIM = json.dumps({'：': '</think>', '</think>': '物語を書き直したよ。', '物語を書き直したよ。': '<|im_end|>'})  # its plan ends at once
+PLAN = ['つまらない、という指摘は、みんなが歩くだけの受動的な物語だったから。だから、歩く人を減らす。場面は四つ。前の版の「海」は最後に使う。\n\n']; PLANNED = json.dumps({'：': '</think>', **json.loads(chain(*PLAN, *TALE))})  # the same text is a story and an answer with lines of speech
 
 def idle(s, within=10):  # how long until nothing is being written any more
     t = time.time()
@@ -369,6 +370,17 @@ def claims(pack, d):  # it says that it has written the story, and shows none
         s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', s.words())[1]})[1])['secret']; r = s.say('7-7', '最初から書き直して', max_tokens=60, effort='off'); m = s.get('/api/chats/7-7')['messages']
         check('書き直したよ' in r.text and '物語は書かれていません' in r.text and m[-1]['text'] == r.text and not m[1].get('rejected'), 'a story that is only claimed: the program says so, the one before counts', [r.text, m]); r = s.say('7-7', '前の版に戻して', max_tokens=20, effort='off'); check(r.text == told, 'and it is no version', r.text)
 
+def plans(pack, d):  # its plan stands before the story
+    with Server(program, pack, d) as s:
+        n = dict(max_tokens=400, effort='off'); a = s.say('', '海辺の町の短い物語を書いて', **n); tale = ''.join(TALE).strip()
+        for q, first in ('つまらない。書き直して', ''), ('話が支離滅裂。書き直して', PLAN[0].split('。')[0] + '。\n\n'):  # a word about what was wrong is only asked for if something is
+            r = s.say(a.id, q, **n); m = s.get('/api/chats/' + a.id)['messages'][-1]; shown = ''; early = False
+            for e in r.events:
+                if e['type'] == 'text': shown += e['delta']
+                if e['type'] == 'cut': early = shown.endswith(e['text']) and len(shown) < len(PLAN[0]) + len(tale); shown = shown[:len(shown) - len(e['text'])]
+            check(early and shown.strip() == first + tale == m['text'].strip() and m.get('preface', 0) == len(first.encode()), 'a plan before the story is taken back while it writes on: ' + q, [shown, m])
+        s.say(a.id, '書き直して', **n); b = s.say(a.id, '前の版に戻して', **n); check(b.text.strip() == tale, 'and the version that comes back has no word about it', b.text)
+
 def speech(lines, same, plain, d):  # only how they speak is blamed: only the lines of speech are written
     if 'kLinesAlone = true' not in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../src/request.h'), encoding='utf-8').read(): return
     for pack, tries in (lines, 1), (same, 2), (plain, 3):
@@ -407,10 +419,10 @@ def versions(pack, d):  # an earlier version of a story comes back as it was
         e = tell(id, '書き直して'); s.end(); s.start(); check(back(id).text == a.text and back(id, '最初の版に戻して').text == a.text and e.text != a.text, 'after one more it is the one that was there, also when the program was ended', of(id))
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    sub = lambda x: os.path.join(d, x); talks, circles, scenes, lines, same, plains, claimed, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'circles', 'qwen4exp', ROUND), lambda: make(program, d, 'scenes', 'qwen4exp', SCENE), lambda: make(program, d, 'lines', 'qwen4exp', LINES), lambda: make(program, d, 'same', 'qwen4exp', SAME), lambda: make(program, d, 'plains', 'qwen4exp', PLAIN), lambda: make(program, d, 'claims', 'qwen4exp', CLAIM), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
+    sub = lambda x: os.path.join(d, x); talks, circles, scenes, lines, same, plains, claimed, planned, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'circles', 'qwen4exp', ROUND), lambda: make(program, d, 'scenes', 'qwen4exp', SCENE), lambda: make(program, d, 'lines', 'qwen4exp', LINES), lambda: make(program, d, 'same', 'qwen4exp', SAME), lambda: make(program, d, 'plains', 'qwen4exp', PLAIN), lambda: make(program, d, 'claims', 'qwen4exp', CLAIM), lambda: make(program, d, 'planned', 'qwen4exp', PLANNED), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('plans', plans, planned, sub('plans')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
         lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
 sys.exit(check.bad != 0)

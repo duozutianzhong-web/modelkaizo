@@ -336,13 +336,14 @@ Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<s
     const auto head = [&](size_t v) { return (size_t)msgs.a[v].num("version", msgs.a[v].num("part_of", double(v))); };  // where it begins
     const auto root = [&](size_t v) { for (size_t i = tells.size(); i-- > 0;) if (tells[i] == v && msgs.a[v].find("amended") && i) v = head(tells[i - 1]); return v; };  // the one that was corrected
     // What it has written into notes since the first version, as it is now.
-    struct Piece { std::string id, file, action, text; size_t of; bool same, there = true, holds = false, doubt = false; std::string gone; std::map<size_t, std::string> was; }; std::vector<Piece> all; std::map<size_t, std::pair<size_t, double>> worded;
+    struct Piece { std::string id, file, action, text; size_t of; bool same, there = true, holds = false, doubt = false; std::string gone, had; std::map<size_t, std::string> was; }; std::vector<Piece> all; std::map<size_t, std::pair<size_t, double>> worded;
     static const std::regex about("人物|キャラ|人たち|人びと|人々|プロフィール|設定|あらすじ|粗筋|筋書|要約|概要|まとめ(?!て|る|と)|年表|用語|一覧|リスト|紹介|感想|character|synops|summary|setting", std::regex::icase), listed("^\\s*([-*+] |・|[^\n:：。「]{1,60}(：|: ))"), itself("(物語|小説|本文|全文|ストーリー|これ)(を|は|も|と)|story", std::regex::icase);
     std::set<std::string> made; for (auto& c : edit_.done(kDays)) if (c.applied) made.insert(c.id);
     for (size_t i = tells[0]; i < msgs.a.size(); i++) if (Json* x = const_cast<Json*>(msgs.a[i].find("changes"))) for (Json& c : x->a) if (state(c) == "made" && made.count(c.str("id"))) {
         size_t of = tells[0]; bool same = false; for (const size_t v : tells) if (v <= i) of = head(v), same = v == i;
-        if (const std::string id = c.str("piece"); !id.empty()) { for (Piece& p : all) if (p.id == id) { if (c.str("now").empty()) p.there = false, p.gone = c.str("id"); else p.there = true, p.text = p.was[of] = c.str("now"), p.of = of; } continue; }
-        const std::string action = c.str("action"), copied = c.str("copied"); if ((action != "create" && action != "append") || (!copied.empty() && !copied.starts_with("answer"))) continue;
+        if (const std::string id = c.str("piece"); !id.empty()) { for (Piece& p : all) if (p.id == id) { if (const std::string had = c.str("had"); !had.empty()) p.was[p.of] = had; p.had.clear(); if (c.str("now").empty()) p.there = false, p.gone = c.str("id"); else p.there = true, p.text = p.was[of] = c.str("now"), p.of = of; } continue; }
+        const std::string action = c.str("action"), copied = c.str("copied"); if (action == "replace" && !c.find("now")) for (Piece& p : all) if (p.file == c.str("file") && p.action == "create" && std::count_if(all.begin(), all.end(), [&](const Piece& y) { return y.file == p.file; }) == 1) p.had = "?";  // told to, it has changed the note itself
+        if ((action != "create" && action != "append") || (!copied.empty() && !copied.starts_with("answer"))) continue;
         std::string t = c.str("call"); for (int k = 0; k < 3; k++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where
         if (!copied.empty()) for (auto& d : edit_.done(kDays)) if (d.id == c.str("id")) t = d.after;
         all.push_back({c.str("id"), c.str("file"), action, t, of, same}); all.back().was[of] = t; if (c.find("renewed")) continue;
@@ -354,8 +355,9 @@ Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<s
         p.holds = share(t, told) >= 0.8 && of_it >= 0.8; p.doubt = !p.holds && in >= 0.5 && of_it >= 0.4; if (same && p.doubt && in >= 0.6 && of_it >= 0.5 && (!worded.count(i) || worded[i].second < of_it)) worded[i] = {all.size() - 1, of_it};
     }
     for (auto& [i, x] : worded) if (Piece& p = all[x.first]; std::none_of(all.begin(), all.end(), [&](const Piece& y) { return y.holds && y.same && y.of == p.of; })) p.holds = true, p.doubt = false;  // written down in the answer that tells it, in slightly other words
+    for (Piece& p : all) { if (!p.had.empty()) p.had = p.holds && p.there && edit_.own(p.file) ? edit_.text(p.file).second : ""; if (!p.had.empty()) p.was[p.of] = p.text = p.had; }  // as long as the person has not written in it
     // Everything is a change like any other: seen below the answer, and undone there.
-    const auto put = [&](const Piece& p, const Change& c, const std::string& text) { Json j = card(c, c.what == "trash" ? "delete" : c.what); j.set("piece", p.id); j.set("now", text); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); };
+    const auto put = [&](const Piece& p, const Change& c, const std::string& text) { Json j = card(c, c.what == "trash" ? "delete" : c.what); j.set("piece", p.id); j.set("now", text); if (!p.had.empty()) j.set("had", p.had); r.a.push_back(j); tell(Json::object({{"type", "change"}, {"change", j}})); };
     const auto change = [&](Piece& p, const std::string& text) {
         try {
             const std::string is = edit_.text(p.file).second; const bool whole = p.action == "create" && bare(is, " \r\n") == bare(p.text, " \r\n"); if (p.action == "create" && !edit_.own(p.file)) return false;  // the person has written in it since

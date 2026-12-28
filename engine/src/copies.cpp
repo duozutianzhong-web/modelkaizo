@@ -1,4 +1,5 @@
 #include "copies.h"
+#include "answer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -77,6 +78,13 @@ std::string Copies::story(const Json& m) {
     if (const size_t e = s.find_last_not_of("\r\n") + 1, a = e ? s.rfind('\n', e - 1) : s.npos; a != s.npos && a >= 300 && e - a < 300 && s[a - 1] == '\n' && std::regex_search(s.substr(a + 1, e - a - 1), saved)) {
         s.resize(s.find_last_not_of("\r\n", a) + 1); if (s.ends_with("\n---")) s.resize(s.size() - 3); s.resize(s.find_last_not_of("\r\n") + 1);
     }
+    // Before it, that it is written anew, a line across the page, and the plan it was written by.
+    static const std::regex wrote("^(?:(?!。)[^\n])*((物語|小説|話|ストーリー|版|ノート)(を|に|として)(?:(?!。)[^\n]){0,90}(書き直|書き換え|変更|更新|保存|作成)|書き直|書き)(し|き|い)?(まし)?た(よ)?(。|！|!)?$"), sure("(物語|小説|話|ストーリー|版|ノート)(を|に|として)(?:(?!。)[^\n]){0,90}(書き直|書き換え|変更|更新|保存|作成)(し)?(ました|たよ)");
+    const auto across = [&] { for (size_t e; s.starts_with("---") || s.starts_with("***") || s.starts_with("＊");) { e = std::min(s.find('\n'), s.size()); if (s.substr(0, e).find_first_not_of("-* \r\xEF\xBC\x8A") != s.npos) break; s.erase(0, std::min(s.find_first_not_of("\r\n", e), s.size())); } };
+    if (const size_t e = s.find('\n'); e != s.npos && e < 300 && s.size() - e >= 300) if (const std::string x = trimmed(s.substr(0, e)), rest = s.substr(s.find_first_not_of("\r\n", e)); std::regex_search(x, wrote) && !x.ends_with("」") && (std::regex_search(x, sure) || rest.starts_with("---\n") || rest.starts_with("***\n") || rest.starts_with("＊\n"))) s = rest;
+    across();
+    if (const size_t n = (size_t)m.num("preface"); n && n < s.size() && m.str("text").starts_with(s)) s.erase(0, n); else if (const size_t n = preface(s, false)) s.erase(0, n);
+    across();
     if (!l || s.size() >= 300 || m.find("version")) return s; bool follows = false;  // the program has changed notes after it, not the model
     for (const Json& c : l->a) if (const std::string a = c.str("action"); c.find("piece") || c.find("renewed")) follows = true; else if (a == "create" || a == "append") {
         std::string t = c.str("call"); for (int i = 0; i < 3; i++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where

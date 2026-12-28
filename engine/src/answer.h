@@ -26,6 +26,7 @@ bool in_rows(const std::string& said);         // it ends in a program or a tabl
 constexpr int kInRows = 1024;
 // Where a story begins to tell once more what it told before: its last whole lines, at least kSameLines of them, stand in the same order further up. npos if they do not.
 size_t told_twice(const std::string& said);
+size_t preface(const std::string& said, bool asked);  // where the story begins behind lines that speak of the task: what was wrong, how many scenes; 0 if there are none, and in doubt. asked: a word about it was asked for
 constexpr size_t kSameLines = 8, kSameBytes = 450;
 size_t sentence_end(const std::string& said, size_t from);  // from, or where the sentence it stands in ends
 

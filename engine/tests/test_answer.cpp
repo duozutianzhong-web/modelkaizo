@@ -32,6 +32,17 @@ int main() {
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
     {   // a story that tells its last scene once more
         std::string scene, start = "波が岩を叩いた。\n\n老人は灯台の階段をゆっくりと昇った。\n\n"; for (int i = 0; i < 9; i++) scene += "「" + std::string(1, char('a' + i)) + "の刻に船が来ると、あの人は言っていたのだ」\n\n";
+        {   // a plan before the story
+            std::string tale; for (int i = 0; i < 8; i++) tale += "美咲は階段をのぼり、沖を行く船のために灯りをともした。\n\n"; const auto at = [&](const std::string& x, bool asked) { return preface(x + tale, asked); };
+            const std::string plan = "つまらない、という指摘は、美咲が見ているだけの受動的な物語だったから。だから、舟の主を父にして、美咲に選ばせる。場面は四つ。一つ、階段で足音を聞く。二つ、舟を引き上げる。秘密は父だけが知っている。前の版の「小さな灯り」を父の告白に使う。\n\n", one = "美咲がただ見ているだけで山場がなかったので、舟の主と対立する話に変えた。\n\n";
+            const std::string three = "つまらない、という指摘は、老人が茶をいれて黙って座るだけの受動的な物語で、娘が来た理由も葛藤もなかった点だと受け取った。だから、探す相手を母にし、老人がその兄であることを秘密として持たせ、二人の対立に据え直す。\n\n場面は四つ。一つ、冬の夕方、駅の待合室で老人がストーブに火を入れ、濡れた娘が扉を開ける。二つ、娘が母のことを話す。三つ、老人が若かった頃のことを話す。四つ、朝の汽車で娘が発つ。\n\n秘密は老人だけが知っている。娘の前では老人は口にしない。前の版の「古い切符」を老人の告白に使う。\n\n";
+            const std::string sheet = "駅の老人が主人公、300字程度の物語を新規に書く。人称は一人称「私」。場面は三つに絞る。\n\n一、冬の駅。老人と娘。\n二、汽車が来ない。\n三、朝、娘が発つ。\n\n秘密（切符のこと）は老人だけのもの。娘は知らない。\n\n";
+            for (bool asked : {false, true}) check(at(sheet, asked) == sheet.size(), "a plan like a sheet");
+            for (bool asked : {false, true}) check(at(three, asked) == three.size(), "a plan of three paragraphs");
+            for (bool asked : {false, true}) check(at(plan, asked) == plan.size() && at(plan + "1. 階段\n2. 舟\n\n---\n\n", asked) > plan.size() + 20, "a plan is known");
+            check(at(plan.substr(0, plan.size() - 1), true) == plan.size() - 1, "with no empty line behind it, too"); check(at(one, true) == one.size(), "one sentence that was asked for"); check(preface(plan + "美咲は階段をのぼった。", true) == 0, "nothing is taken away as long as no story follows");
+            for (const char* x : {"これは、祖父から聞いた話だ。\n\n", "拝啓　父上様\n\n前の手紙は書き直した。今度は本当のことを書くことにした。\n\n", "その秘密は、美咲だけが知っていた。あの場面を、彼女は何度も思い出した。\n\n", "「つまらない、という指摘は正しい。場面は四つ、結末は書き直します」と編集者は言った。\n\n", "編集者は原稿を置いた。結末が弱い、と言った。\n\n", "老人は少年に粥を出すことにした。今度は冷めていなかった。\n\n", ""}) for (bool asked : {false, true}) check(at(x, asked) == 0, (std::string("the story begins so: ") + x).c_str());
+        }
         const std::string on = "朝になって霧が晴れた。\n\n"; check(told_twice(start + scene + on) == std::string::npos, "told once"); check(told_twice(start + scene + on + scene) == (start + scene + on).size(), "told twice it is cut where it begins again");
         check(told_twice(start + scene + on + "老人は、また階段を昇った。\n" + scene) != std::string::npos && told_twice(start + scene + on + scene.substr(0, scene.size() / 3)) == std::string::npos, "a few lines may come back"); check(told_twice("") == std::string::npos && told_twice("はい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\n") == std::string::npos, "nor do short ones count");
     }
