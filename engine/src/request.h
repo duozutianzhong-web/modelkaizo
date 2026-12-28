@@ -23,7 +23,8 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
 // The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. Their numbers rise. Empty if there is none at all. Not all: as far as the lines that are whole reach.
 std::vector<std::string> spoken(const std::string& story);
 std::string to_respeak(const std::string& story);  // "number. (the end of the narration before it) 「...」" on a line for each
-std::string respoken(const std::string& story, const std::string& lines, bool all = true);
+struct Respoken { std::string text; size_t last = 0, given = 0, changed = 0; bool whole = false; };  // last: the highest number, given: how many came, whole: nothing is missing behind it
+Respoken respoken(const std::string& story, const std::string& lines, bool all = true);
 // Of what the user laid down about the people of a story, what each of them sounds like and where they stand: a line for each person, those named in `now` first, at most `most` bytes. Empty if nobody's speech was laid down.
 std::string cast_of(const std::vector<std::string>& his, const std::string& now, size_t most);
 // Whether somebody's settings are to be written down, and not only a story about him. And the line over the story that comes after them:
