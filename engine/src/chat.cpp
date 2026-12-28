@@ -1495,8 +1495,12 @@ Json ChatEngine::answer(Answer& a) {
     bool parts = false, mended = false; const auto versions = [&](bool notes = true) {  // the answers that hold one; notes: and those that made a note of it; parts: some only go on with another; mended: something was changed in one
         std::vector<size_t> r; std::vector<std::string> before; for (size_t i = 0; i + 1 < at; i++) if (msgs.a[i].str("role") == "user") {
             const Json& m = msgs.a[i + 1]; const std::string q = msgs.a[i].str("text"); const Json* l = m.find("changes"); const StoryTalk t = story_talk(before, q); before.push_back(q);
-            if (m.find("same")) mended = true; else if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (notes && t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) parts = parts || (!r.empty() && t.writes && !t.anew && !t.amends && !m.find("version")), mended = mended || t.amends, r.push_back(i + 1);
-            else if (m.str("role") == "assistant" && t.on && !r.empty() && !m.find("sources") && same_story(msgs.a[r.back()].str("text"), m.str("text"))) mended = true, r.push_back(i + 1);  // whatever it was asked with
+            if (m.find("same")) mended = true; else if (m.str("role") == "assistant" && (t.writes || m.find("version") || (t.on && m.str("text").size() > 3000 && !m.find("sources")) || (notes && t.on && l && std::any_of(l->a.begin(), l->a.end(), [](const Json& x) { return x.str("action") == "create" || x.str("action") == "append"; })))) {
+                const bool on = !r.empty() && !t.anew && !t.amends && !m.find("version"); parts = parts || (on && t.writes), mended = mended || t.amends;
+                size_t was = 0; if (on && l) for (size_t k = r.size(); k-- && !was;) was = Copies::story(msgs.a[r[k]]).size();
+                const std::string s = was ? Copies::story(m) : ""; if (!was || (s.size() * 4 >= was && (s.size() > 1500 || std::any_of(l->a.begin(), l->a.end(), [&](const Json& x) { return VaultTools::share(s, x.str("call")) >= 0.8; })))) r.push_back(i + 1);  // not a line that it has written into a diary since
+            }
+            else if (m.str("role") == "assistant" && t.on && !r.empty() && !m.find("sources") && same_story(Copies::story(msgs.a[r.back()]), Copies::story(m)) && VaultTools::share(Copies::story(m), Copies::story(msgs.a[r.back()])) >= 0.3) mended = true, r.push_back(i + 1);  // whatever it was asked with
         }
         return r;
     };

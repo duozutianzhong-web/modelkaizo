@@ -316,9 +316,12 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     static const std::regex next("^(続き|つづき)(。|、|を|で|は|$)|(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))");  // also after a question about the story
     static const std::regex speech("口調|話し方|しゃべり方|喋り方|一人称|二人称|呼び方|語尾|台詞|セリフ|way .{0,20}(speak|talk)", std::regex::icase),
         besides("支離滅裂|ちゃくちゃ|茶苦茶|意味|つじつま|辻褄|矛盾|破綻|設定|展開|筋|内容|文章|日本語|立場|性格|場面|流れ|物語|小説|ストーリー|話(が|も|は|の)|同じ|名前|調べ|nonsense|incoherent|sense|plot|scene");  // something else is blamed, too
+    // Something beside the story is to be written again or changed: a list, a diary, who is in it.
+    static const std::regex beside("(リスト|一覧|日記|日誌|予定|予定表|計画表|献立|レシピ|メール|あらすじ|粗筋|人物|人物表|人たち)(」|』)?(を|も)(もう一度|もう一回|最初から|はじめから|初めから|全部|すべて|きれいに|短く|詳しく|、)*((書き|作り|まとめ|やり)?直|書き換え|変え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?の(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え|消|足|加え)|の予定を(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?に(?:(?!。|、)[^\n]){1,40}(書き(足|加え)|足し|加え)"),
+        inside("(場面|シーン|章|段落|物語|小説|話)(に|を)");
     StoryTalk r; bool on = false, wrote = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
-        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about);
+        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (any(q, beside) && !any(q, inside));
         if (on && !named && any(q, other)) on = false;
         const bool was = on;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
@@ -353,7 +356,7 @@ std::string to_respeak(const std::string& story) {
 bool same_story(const std::string& story, const std::string& text) {
     const auto lines = [](const std::string& s) { std::vector<std::string> r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (x.size() > 6) r.push_back(x); return r; };
     const auto x = lines(story), y = lines(text); const size_t both = std::count_if(y.begin(), y.end(), [&](auto& l) { return std::find(x.begin(), x.end(), l) != x.end(); }), a = spoken(story).size(), b = spoken(text).size();
-    return (both >= 3 && both * 3 >= y.size()) || (a >= 3 && b * 3 >= a * 2 && text.size() * 2 > story.size());
+    return (both >= 3 && both * 3 >= y.size()) || (a >= 3 && b >= 3 && b * 3 >= a * 2 && text.size() * 2 > story.size());
 }
 bool renewed(const Respoken& r) { return !r.slipped && r.changed && r.changed * 3 >= r.given; }
 // How much two lines have in common, 0 to 1: pairs of characters that stand in both.
