@@ -37,6 +37,11 @@ int main() {
             const std::string plan = "つまらない、という指摘は、美咲が見ているだけの受動的な物語だったから。だから、舟の主を父にして、美咲に選ばせる。場面は四つ。一つ、階段で足音を聞く。二つ、舟を引き上げる。秘密は父だけが知っている。前の版の「小さな灯り」を父の告白に使う。\n\n", one = "美咲がただ見ているだけで山場がなかったので、舟の主と対立する話に変えた。\n\n";
             const std::string three = "つまらない、という指摘は、老人が茶をいれて黙って座るだけの受動的な物語で、娘が来た理由も葛藤もなかった点だと受け取った。だから、探す相手を母にし、老人がその兄であることを秘密として持たせ、二人の対立に据え直す。\n\n場面は四つ。一つ、冬の夕方、駅の待合室で老人がストーブに火を入れ、濡れた娘が扉を開ける。二つ、娘が母のことを話す。三つ、老人が若かった頃のことを話す。四つ、朝の汽車で娘が発つ。\n\n秘密は老人だけが知っている。娘の前では老人は口にしない。前の版の「古い切符」を老人の告白に使う。\n\n";
             const std::string sheet = "駅の老人が主人公、300字程度の物語を新規に書く。人称は一人称「私」。場面は三つに絞る。\n\n一、冬の駅。老人と娘。\n二、汽車が来ない。\n三、朝、娘が発つ。\n\n秘密（切符のこと）は老人だけのもの。娘は知らない。\n\n";
+            for (const char* gap : {"\n\n", "\n"}) for (bool asked : {false, true}) {
+                const std::string g = gap, who = "駅長の孫の「私」が語り手。サチは姉として駅を手伝い、駅長とは口でぶつかる。前より静かに始める。" + g, end = "二人の争点は時計の扱い。サチは進めたい、駅長は止めたい。ここで最後の場面に持っていく。\n\n";
+                for (const std::string& x : {who + "場面は四つ。一つ、冬の駅、雪の朝。二つ、待合室。三つ、二月の時刻表。四つ、灯を点す夜。" + g + end, who.substr(0, who.size() - g.size()) + "場面は三つ。" + g + "1. 冬の駅\n2. 待合室\n3. 灯を点す夜" + g + end}) check(at(x, asked) == x.size(), "scenes that are counted are a plan");
+            }
+            for (const char* x : {"これは芝居だ。場面は三つ。海と、小屋と、もう一度海。語り手は私がやる。\n\n", "この物語の語り手は、もう生きていない。それでも読者のみなさんには、結末まで聞いてほしい。\n\n", "思い出す場面は二つある。どちらも冬だった。\n\n", "「場面は二つ。一つ、海。二つ、小屋」と座長は言った。\n\n", "座長は言った。「場面は二つ。一つ、海。二つ、小屋」\n\n"}) for (bool asked : {false, true}) check(at(x, asked) == 0, (std::string("it speaks of its scenes and stays: ") + x).c_str());
             for (bool asked : {false, true}) check(at(sheet, asked) == sheet.size(), "a plan like a sheet");
             for (bool asked : {false, true}) check(at(three, asked) == three.size(), "a plan of three paragraphs");
             for (bool asked : {false, true}) check(at(plan, asked) == plan.size() && at(plan + "1. 階段\n2. 舟\n\n---\n\n", asked) > plan.size() + 20, "a plan is known");
