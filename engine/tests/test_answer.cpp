@@ -30,6 +30,11 @@ int main() {
     check(!repeated({}) && !repeated(times({}, {1, 2, 3, 4, 5, 6, 7, 8, 9}, 200)), "nothing, and a piece of 9 tokens that fills 200, do not count as repeated");
     for (int p = 1; p <= 8; p++) { std::vector<int> piece; for (int i = 0; i < p; i++) piece.push_back(i + 1); const std::string what = "a piece of " + std::to_string(p); check(!repeated(times({50, 51}, piece, 100)), (what + " may fill 100 tokens").c_str()); check(repeated(times({50, 51}, piece, kRepeated)) == kRepeated - p, (what + " may not go on, and stays once").c_str()); }
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
+    {   // a story that tells its last scene once more
+        std::string scene, start = "波が岩を叩いた。\n\n老人は灯台の階段をゆっくりと昇った。\n\n"; for (int i = 0; i < 9; i++) scene += "「" + std::string(1, char('a' + i)) + "の刻に船が来ると、あの人は言っていたのだ」\n\n";
+        const std::string on = "朝になって霧が晴れた。\n\n"; check(told_twice(start + scene + on) == std::string::npos, "told once"); check(told_twice(start + scene + on + scene) == (start + scene + on).size(), "told twice it is cut where it begins again");
+        check(told_twice(start + scene + on + "老人は、また階段を昇った。\n" + scene) != std::string::npos && told_twice(start + scene + on + scene.substr(0, scene.size() / 3)) == std::string::npos, "a few lines may come back"); check(told_twice("") == std::string::npos && told_twice("はい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\n") == std::string::npos, "nor do short ones count");
+    }
     { const std::vector<int> end{60, 61, 62, 63}; check(repeated(times({50, 51}, end, 32 * 4)) == 31 * 4, "of 32 times （了） one is left"); }
     {   // a list that goes round counts on; counting does not go round, and a form has more lines
         const std::vector<int> three = times({}, {kNumber, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, kNumber, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, kNumber, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56}, 51 * 6);
