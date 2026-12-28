@@ -339,4 +339,19 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 | uses by the prompt not counted | 98.0 / 16.7 / 23.8 | 37.3 / 9.3 / 11.8 |
 
   The other order of the texts says the same. 160 settings of the two ages and shares, and weights learnt from the last 32 passes, each chosen on one text and tried on the other: +-1%; chosen on the text itself at most 2%. With 12 GB almost all that is still read from the SSD is needed for the first time, which no rule avoids.
+- How far to guess with a card. The program learns what a longer pass costs from the passes it has just timed, so with a card it goes by the card. Replay: six answers of the app without thinking (two stories, two of plain talk, two of code, 362 to 449 tokens), 8 guesses recorded at every place with their sureness and the experts of each, wrong ones too; 2,670 places, 3,200 in RAM, warmed up with two other answers [R]. Times calculated: 11 ms a pass, 0.15 a token in it, 0.39 a guess, 0.006 an expert used, 0.138 a stop, SSD 2.6 GB/s [C]. Guessed / kept a pass / tok/s:
+
+| PCIe 3 | story | talk | code |
+|---|---|---|---|
+| no guess | 0 / 1.00 / 47.8 | 0 / 1.00 / 49.7 | 0 / 1.00 / 38.2 |
+| always 1 | 1.00 / 1.44 / 54.4 | 1.00 / 1.62 / 62.0 | 1.00 / 1.86 / 49.5 |
+| always 2 | 1.99 / 1.58 / 52.6 | 1.99 / 1.95 / 63.9 | 1.99 / 2.57 / 54.6 |
+| always 3 | 2.99 / 1.63 / 49.0 | 2.98 / 2.12 / 62.0 | 2.99 / 3.15 / 56.8 |
+| always 4 / 5 / 6 / 7 / 8, tok/s | 45.6 / 42.7 / 39.8 / 37.5 / 35.4 | 59.2 / 55.5 / 52.0 / 48.6 / 45.8 | 55.8 / 55.4 / 53.7 / 51.6 / 48.4 |
+| while all so far are right with 0.3 | 0.94 / 1.49 / 57.0 | 1.92 / 2.11 / 68.5 | 4.46 / 3.97 / 59.3 |
+| with 0.4 | 0.69 / 1.41 / 56.6 | 1.48 / 1.96 / 68.2 | 3.48 / 3.61 / 60.0 |
+| today | 0.82 / 1.44 / 56.0 | 1.41 / 1.92 / 68.0 | 5.29 / 3.90 / 55.8 |
+| if the right ones were known | 0.65 / 1.65 / 65.0 | 1.32 / 2.32 / 80.5 | 3.22 / 4.22 / 68.3 |
+
+  PCIe 4, today / 0.3 / 0.4: story 60.4 / 61.6 / 60.9, talk 76.1 / 76.3 / 75.4, code 65.8 / 69.8 / 70.2. With other costs (0.2 to 0.8 ms a guess, 0.05 to 0.5 a token) 0.3 changes stories and talk by -1 to +2%, code by +2 to +13%: only for code does today's choice go too far, as the line through the timed passes makes a further token look cheaper than the experts it brings. Not built: the gain is in one kind of three.
 - An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.
