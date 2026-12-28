@@ -19,9 +19,14 @@ namespace mk {
 // asked: how often the user wanted something said.
 constexpr int kRepeated = 128;
 int repeated(const std::vector<int>& tokens, int asked = 0);
+constexpr int kNumber = -1;  // stands for the number a line begins with: a list that goes round counts on
+bool numbers_line(const std::string& said, size_t at, std::string_view piece);  // piece, said at `at`, is one or goes on with it
 int times_asked(const std::string& question);  // 「20回書いて」: 20; 0 if it speaks of no number of times
 bool in_rows(const std::string& said);         // it ends in a program or a table, where equal lines may be right: they get kInRows tokens
 constexpr int kInRows = 1024;
+// Where a story begins to tell once more what it told before: its last whole lines, at least kSameLines of them, stand in the same order further up. npos if they do not.
+size_t told_twice(const std::string& said);
+constexpr size_t kSameLines = 8, kSameBytes = 450;
 size_t sentence_end(const std::string& said, size_t from);  // from, or where the sentence it stands in ends
 
 // Thoughts that only go round, in however long a circle: nearly all of the last kRound tokens stand in groups of six that were there twice before.

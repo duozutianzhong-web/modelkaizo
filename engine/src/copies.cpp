@@ -70,7 +70,17 @@ std::string Copies::section(const std::string& s, const std::string& from, const
 void Copies::begin(const std::string& words, const Json& before, std::vector<File> files, size_t now) { now_ = now; words_ = words; before_ = before; files_ = std::move(files); order_ = parts(words).first; }
 
 // Without what it says to the person before and behind the text itself.
-Copies::Text Copies::answer(const Json& m) const {
+std::string Copies::story(const Json& m) {
+    const Json* l = m.find("changes"); if (!kNotesFollow) return l && m.str("text").size() < 300 ? "" : m.str("text");
+    std::string s = answer(m).text, r; if (!l || s.size() >= 300 || m.find("version")) return s; bool follows = false;  // the program has changed notes after it, not the model
+    for (const Json& c : l->a) if (const std::string a = c.str("action"); c.find("piece") || c.find("renewed")) follows = true; else if (a == "create" || a == "append") {
+        std::string t = c.str("call"); for (int i = 0; i < 3; i++) t.erase(0, std::min(t.find('\n'), t.size() - 1) + 1);  // behind what is done, and where
+        int lines = 0, lists = 0; for (size_t i = 0; i < t.size();) { const size_t e = std::min(t.find('\n', i), t.size()); if (e > i) lines++, lists += marked(t.substr(i, e - i)); i = e + 1; }
+        if (!t.starts_with("<<") && lists * 2 <= lines && t.size() > r.size() && t.size() >= s.size()) r = t;
+    }
+    return r.empty() && follows ? s : r;
+}
+Copies::Text Copies::answer(const Json& m) {
     static const std::regex offer("いかが|ましょうか|ますか|ください|お知らせ|お申し付け|気軽|let me know|would you like|do you want|want me to|feel free"), here("(ました|します|です|ください|こちら|どうぞ|以下|here (is|are)\\b.*|below)[。.:：!！]*$");
     Text t{"answer", m.str("text"), "", false}; std::string& s = t.text; const auto drop = [&](size_t a, size_t n, size_t cut, size_t cut_n) { const std::string x = trimmed(s.substr(a, n)); t.left += (t.left.empty() ? "" : " / ") + x; s.erase(cut, cut_n); };
     if (const size_t e = s.rfind("\n\n"); e != s.npos) if (const std::string x = lower(trimmed(s.substr(e))); x.size() < 600 && !marked(x) && x.find("」") == x.npos && x.find('\n') == x.npos && std::regex_search(x, offer)) {

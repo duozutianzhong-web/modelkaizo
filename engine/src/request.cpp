@@ -298,7 +298,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     static const std::regex blame("支離滅裂|(め|む)ちゃくちゃ|めちゃめちゃ|(滅|目)茶苦茶|意味不明|(^|。|、|！|!|\\s|文章の|話の|文の|全然|全く|まったく|もう)意味が(全然|全く|まったく)?(分|わ)か(らない|らん|りません)|話になら(ない|ん)|(つじつま|辻褄)が合|破綻し|矛盾(し|だらけ|が(多|あ))|(文章|日本語|設定|口調|話し方|性格|展開|流れ|内容|呼び方|一人称|セリフ|台詞|キャラ|筋|立場|人物|(^|。|、|！|この|その|まだ|お|全体の)話)(が|は|も)?(全然|全く|まったく|色々|いろいろ|完全に)?(おかし|変だ|変す|違う|違い|ちが|ひど|酷|不自然|崩壊|崩れ|ばらばら|バラバラ)|(設定|口調|一人称|性格|キャラ)(を|が)(全然|全く)?間違|筋が(通(ら|って(い)?な)|見えな)|(さっき|前|元)と(ほとんど|ほぼ|全く|まったく)?(同じ|変わ(ら|って(い)?な))|(何も|全然|全く|ほとんど)(変わ|直)って(い)?な|(makes?|making) no sense|nonsense|incoherent|out of character", std::regex::icase);
     static const std::regex kept("ノート|メモ|obsidian|フォルダ|ファイル|vault|\\bnotes?\\b", std::regex::icase), only("^[^\n]{0,60}(？|\\?|ですか|ますか|かな)[。\\s]*$");
     // "Write a story and put it into a note" is an order for a story, "write what this story is about into a note" is not.
-    static const std::regex tells("(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き|story|novel|poem)(を|も|が読みたい)?(?:(?!。|、)[^\n]){0,12}(書|作|考え|聞かせ|直)|(write|tell|make)[^\n.]{0,40}(story|novel|poem)", std::regex::icase), there("(この|その|今の|いまの|さっきの|上の|先ほどの)(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き)を|(this|that|the) (story|novel|poem)", std::regex::icase);
+    static const std::regex tells("(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き|story|novel|poem)(を|も|が読みたい)?((約|だいたい)?(?:[0-9]|０|１|２|３|４|５|６|７|８|９|百|千|万)(?:(?!。|、)[^\n]){3,30}(で|に))?(?:(?!。|、)[^\n]){0,12}(書|作|考え|聞かせ|直)|(write|tell|make)[^\n.]{0,40}(story|novel|poem)", std::regex::icase), there("(この|その|今の|いまの|さっきの|上の|先ほどの)(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き)を|(this|that|the) (story|novel|poem)", std::regex::icase);
     const auto any = [](const std::string& s, const std::regex& r) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [&](auto& x) { return std::regex_search(x, r); }); };
     const auto asks = [](const std::string& s) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [](auto& x) { return asks_for_text(x); }); };
     static const std::regex again("(前|さっき|元|最初|一つ前|ひとつ前|先ほど|没にした)の(版|バージョン)|(版|物語|話|文章|バージョン)(に|へ)戻し|(previous|earlier|old|first|last) (version|one|draft)|go back", std::regex::icase);
@@ -310,23 +310,76 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         small("(直|変え|変更し|修正し|増やし|減らし|足し|加え|削っ|削除し|消し|入れ|外し|縮め|伸ばし|付け|つけ|くし|にし|めにし)(て|ろ|なさい)|直し(て|ろ)|直せ|make it|change|fix|shorten|lengthen|translate|add|remove", std::regex::icase),
         about("(^|の|、)(感想|要約|解説|書評|レビュー|評価|分析|紹介文|あらすじ|粗筋)(を|も)(?:(?!。|、)[^\\n]){0,24}(書|作|教|まとめ|聞かせ)");
     static const std::regex further("(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))|(続け|go on|continue)", std::regex::icase);  // something new is to be written, whatever is changed on the way
+    // Told to go on and to change something at once, it writes the last scene again with the change in it. Told only to go on it needs no word about that, and writes worse with one.
+    static const std::regex onward("続き|続け|つづき|(場面|シーン|章|後日談|エピローグ)(を|も)|go on|continue", std::regex::icase), manner_of("(中心|メイン|一緒|大事|大切|参考|もと|元|基|テーマ|感じ|ふう|風|口調|視点)に(する|して)"),
+        lays_down("(は|を|が)(?:(?!。|、)[^\n]){1,30}(に|と)(する|して|変え|変更|改め|しよう|した)|(名前|年齢|設定|職業|歳|才)(は|を)|実は|(という|って)(設定|こと)(に|で)|(これ|この設定|それ)を(入れ|加え|踏まえ|使)|(change|make|call|rename)\\b", std::regex::icase);
+    static const std::regex next("^(続き|つづき)(。|、|を|で|は|$)|(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))");  // also after a question about the story
     static const std::regex speech("口調|話し方|しゃべり方|喋り方|一人称|二人称|呼び方|語尾|台詞|セリフ|way .{0,20}(speak|talk)", std::regex::icase),
-        besides("支離滅裂|ちゃくちゃ|茶苦茶|意味|つじつま|辻褄|矛盾|破綻|設定|展開|筋|内容|文章|日本語|立場|性格|場面|流れ|物語|小説|ストーリー|話(が|も|は|の)|同じ|名前|調べ|もっと|nonsense|incoherent|sense|plot|scene");  // something else is blamed, too
+        besides("支離滅裂|ちゃくちゃ|茶苦茶|意味|つじつま|辻褄|矛盾|破綻|設定|展開|筋|内容|文章|日本語|立場|性格|場面|流れ|物語|小説|ストーリー|話(が|も|は|の)|同じ|名前|調べ|nonsense|incoherent|sense|plot|scene");  // something else is blamed, too
     StoryTalk r; bool on = false, wrote = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
         const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about);
         if (on && !named && any(q, other)) on = false;
+        const bool was = on;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
         const bool rewrites = any(q, std::regex("(書|描|作り|やり|練り|考え)き?直|rewrite")), some = !any(q, whole) && (any(q, alone) || (!r.blames && (!rewrites || any(q, length)) && (any(q, part) || (any(q, slight) && any(q, object) && !any(q, all)))));
         if (any(q, further) && !r.blames && !rewrites && !any(q, whole)) r.anew = false;
         r.amends = on && !of_notes && !(named && !any(q, there)) && some && !any(q, only) && !any(q, further) && (r.anew || any(q, small)); if (r.amends) r.anew = r.blames = false;
-        r.manner = (r.anew || r.amends) && !rewrites && !any(q, whole) && any(q, speech) && !any(q, besides); if (r.manner) r.amends = true, r.anew = r.blames = false;
+        r.manner = (r.anew || r.amends) && !rewrites && !any(q, whole) && any(q, speech) && !any(q, besides) && (kLinesAlone || q.find("もっと") == q.npos); if (r.manner) r.amends = true, r.anew = r.blames = false;
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
-        r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); r.invents = r.invents || r.writes;
+        r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); if (was && !r.writes && !of_notes && !any(q, only) && !any(q, other) && !(i && any(before[i - 1], kept)) && any(q, next)) r.writes = true; r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
+        r.further = was && r.writes && !r.anew && !r.amends && !(named && !any(q, further)) && any(q, onward) && any(q, lays_down) && !any(q, manner_of);
         r.on = on; r.back = on && !r.anew && any(q, again);
     }
     return r;
+}
+static std::vector<std::pair<size_t, size_t>> speech_in(const std::string& s) {  // from the mark that opens to behind the one that closes
+    std::vector<std::pair<size_t, size_t>> l; int deep = 0; size_t from = 0;
+    for (size_t i = 0; i + 3 <= s.size(); i++) if (!s.compare(i, 3, "「")) { if (!deep++) from = i; } else if (deep && !s.compare(i, 3, "」")) { if (!--deep) l.push_back({from, i + 3}); } else if (deep && !s.compare(i, 2, "\n\n")) deep = 0;
+    return l;
+}
+std::vector<std::string> spoken(const std::string& story) { std::vector<std::string> l; for (auto [a, b] : speech_in(story)) l.push_back(story.substr(a, b - a)); return l; }
+std::string to_respeak(const std::string& story) {
+    std::string r; size_t from = 0; int n = 0;
+    for (auto [a, b] : speech_in(story)) {
+        std::string t = story.substr(from, a - from), before; std::istringstream in(t); for (std::string x; std::getline(in, x);) if (x.find_first_not_of(" \t\r") != x.npos) before = x;
+        if (before.size() > 150) { size_t i = before.size() - 150; while (i < before.size() && ((unsigned char)before[i] & 0xC0) == 0x80) i++; before = "…" + before.substr(i); }
+        std::string line = story.substr(a, b - a); std::replace(line.begin(), line.end(), '\n', ' ');
+        r += std::to_string(++n) + ". " + (before.empty() ? "" : "(" + before + ") ") + line + "\n"; from = b;
+    }
+    return r;
+}
+bool same_story(const std::string& story, const std::string& text) {
+    const auto lines = [](const std::string& s) { std::vector<std::string> r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (x.size() > 6) r.push_back(x); return r; };
+    const auto x = lines(story), y = lines(text); const size_t both = std::count_if(y.begin(), y.end(), [&](auto& l) { return std::find(x.begin(), x.end(), l) != x.end(); }), a = spoken(story).size(), b = spoken(text).size();
+    return (both >= 3 && both * 3 >= y.size()) || (a >= 3 && b * 3 >= a * 2 && text.size() * 2 > story.size());
+}
+bool renewed(const Respoken& r) { return !r.slipped && r.changed && r.changed * 3 >= r.given; }
+// How much two lines have in common, 0 to 1: pairs of characters that stand in both.
+static double alike(const std::string& a, const std::string& b) {
+    const auto pairs = [](const std::string& s) { std::vector<std::string> c, r; for (size_t i = 0; i < s.size();) { size_t n = 1; while (i + n < s.size() && (s[i + n] & 0xC0) == 0x80) n++; std::string x = s.substr(i, n); i += n; bool mark = x == " "; for (const char* m : {"「", "」", "、", "。", "…", "！", "？", "　", "ー"}) mark |= x == m; if (!mark) c.push_back(x); } if (c.size() == 1) r = c; for (size_t i = 1; i < c.size(); i++) r.push_back(c[i - 1] + c[i]); std::sort(r.begin(), r.end()); return r; };
+    const auto x = pairs(a), y = pairs(b); std::vector<std::string> both; std::set_intersection(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(both)); return x.empty() || y.empty() ? 0 : 2.0 * both.size() / (x.size() + y.size());
+}
+Respoken respoken(const std::string& story, const std::string& lines, bool all) {
+    const auto at = speech_in(story); std::vector<std::string> now(at.size()); std::vector<std::string> names(at.size()), old; for (auto [a, b] : at) old.push_back(story.substr(a, b - a)); Respoken z; size_t& last = z.last; std::istringstream in(all ? lines : lines.substr(0, lines.rfind('\n') + 1));
+    for (std::string x; std::getline(in, x);) {
+        size_t i = x.find_first_not_of(" \t*-"); size_t n = 0, digits = 0; if (i == x.npos) continue;
+        for (; i < x.size() && digits < 5; digits++) if (std::isdigit((unsigned char)x[i])) n = n * 10 + (x[i++] - '0'); else if (!x.compare(i, 2, "\xEF\xBC") && i + 2 < x.size() && (unsigned char)x[i + 2] >= 0x90 && (unsigned char)x[i + 2] <= 0x99) n = n * 10 + ((unsigned char)x[i + 2] - 0x90), i += 3; else break;
+        if (const size_t to = x.rfind("→「"); to != x.npos) i = std::max(i, to); const size_t a = x.find("「", i), b = x.rfind("」"); if (!digits || !n || n > at.size() || a == x.npos || b == x.npos || b <= a + 3) continue;
+        std::string name = x.substr(i, a - i); if (const size_t e = name.rfind(")"); e != name.npos) name.erase(0, e + 1); std::erase_if(name, [](char c) { return std::strchr(".: \t*()", c) != nullptr; }); for (const char* m : {"．", "：", "）", "→"}) for (size_t p; (p = name.find(m)) != name.npos;) name.erase(p, 3);
+        if (!name.empty()) { if (!names[n - 1].empty() && names[n - 1] != name) z.slipped = true; names[n - 1] = name; }
+        const std::string line = x.substr(a, b + 3 - a), was = story.substr(at[n - 1].first, at[n - 1].second - at[n - 1].first); std::string& to = now[n - 1];
+        z.given += to.empty(); if (line != was) z.changed += to.empty() || to == was, to = line; else if (to.empty()) to = line; last = std::max(last, n);
+    }
+    size_t own = 0, beside = 0, none = 0;
+    for (size_t i = 0; i < now.size(); i++) if (!now[i].empty() && now[i] != old[i]) {
+        double here = alike(now[i], old[i]), there = 0; for (size_t j = i < 3 ? 0 : i - 3; j < std::min(now.size(), i + 4); j++) if (j != i && old[j] != old[i]) there = std::max(there, alike(now[i], old[j]));
+        if (there > here + 0.1) beside++; else if (here >= 0.1) own++; else none++;
+    }
+    if (beside > own / 4 || none > own + 1) z.slipped = true;
+    if (!last) return z; std::string& r = z.text; size_t from = 0; for (size_t i = 0; i < (all ? at.size() : last); i++) { r += story.substr(from, at[i].first - from) + (now[i].empty() ? story.substr(at[i].first, at[i].second - at[i].first) : now[i]); from = at[i].second; }
+    r += all ? story.substr(from) : last < at.size() ? story.substr(from, at[last].first - from) : ""; z.whole = last == at.size(); return z;
 }
 std::string cast_of(const std::vector<std::string>& his, const std::string& now, size_t most) {
     struct One { std::string name, all; bool speaks = false; }; std::vector<One> l; const auto cut = [](std::string s, size_t n) { if (s.size() > n) { while (n && (s[n] & 0xC0) == 0x80) n--; s.resize(n); } return s; };
