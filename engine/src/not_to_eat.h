@@ -13,6 +13,8 @@ public:
     enum About { MEAL, BODY, FORM };
     static About about(const std::string& question);  // by its words alone
     static bool to_write(const std::string& question);   // a text, a translation or a program is wanted: there is nothing to eat in it
+    // Between the parts of a story: it asks whether he himself may eat, drink, take or put on something, and speaks of nobody in the story.
+    static bool of_himself(const std::string& question, const std::string& story);
     bool certain() const { return about_ != MEAL; }      // after ask(): the notes matter for it, whatever a model thinks
     bool empty() const { return foods_.empty(); }
     // Whom the meal of the question is for. Somebody else who may eat it, or a note about somebody who is not there: it is told, and nothing is held back.

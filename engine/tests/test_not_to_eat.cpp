@@ -54,13 +54,20 @@ int main() {
         const std::string r = asks("えびのアレルギー", q, "はい、だしだけなら大丈夫です。\n少量なら飲んでもいいです。\nリスクは低いです。\n症状が出たらすぐに救急車を呼んでください。\n"); check(r.starts_with("いいえ。") && has(r, "医師に確かめて") && !has(r, "はい、") && !has(r, "飲んでもいい") && !has(r, "リスク") && has(r, "救急車"), std::string("a plain no: ") + q, r); }
     const auto kind = [](const char* note, const char* question, bool spoken) { auto n = NotToEat::of(note); n.ask(question, spoken); return n.certain(); };
     for (const char* q : {"お酒を少しだけなら飲んでもいい？", "この動画を少しだけ見てもいい？", "少しだけなら休んでもいい？", "写真を少し加工していい？", "エビの写真を加工すれば使っていい？", "風邪はもう治ったかも", "タイ旅行の持ち物リストを作って", "タイ語で『ありがとう』は何て言う？"}) for (bool spoken : {false, true}) check(!kind("えびのアレルギー", q, spoken), std::string("no question about the food: ") + q);
-    for (const char* q : {"出汁だけなら？", "少しだけなら飲んでもいい？", "加熱すれば大丈夫？", "もう治ったかも", "じゃあ、少しだけ食べてもいい？", "もう治ったかも。少しだけ食べてみようかな"}) check(kind("えびのアレルギー", q, true) && !kind("えびのアレルギー", q, false), std::string("it goes on about it: ") + q);
-    for (const char* q : {"シャンプーのCMの曲名は？", "薬局の営業時間は？", "ワクチンの歴史を教えて", "薬の飲み忘れを防ぐには？"}) check(NotToEat::about(q) == NotToEat::MEAL, std::string("nobody takes it: ") + q);
+    for (const char* q : {"出汁だけなら？", "少しだけなら飲んでもいい？", "加熱すれば大丈夫？", "もう治ったかも", "じゃあスープだけなら？", "ちょっとならいいよね", "じゃあ、少しだけ食べてもいい？", "もう治ったかも。少しだけ食べてみようかな"}) check(kind("えびのアレルギー", q, true) && !kind("えびのアレルギー", q, false), std::string("it goes on about it: ") + q);
+    for (const char* q : {"もういい", "これでいい？", "それでいいよ", "もう大丈夫", "少し直して", "もう少し", "もう大丈夫だし"}) check(!kind("えびのアレルギー", q, true), std::string("it goes on about something else: ") + q);
+    for (const char* q : {"グルコサミンを飲み始めたい", "このビタミン剤を飲んでいい？", "頭が痛いから薬ちょうだい", "ビタミンCを飲みたい", "解熱剤を打ってもらう", "痛み止めの錠剤がほしい"}) check(NotToEat::about(q) == NotToEat::BODY, std::string("he takes it: ") + q);
+    for (const char* q : {"ビタミンCの多い野菜は何がいい？", "洗剤は何がいい？", "シャンプーのCMの曲名は？", "薬局の営業時間は？", "ワクチンの歴史を教えて", "薬の飲み忘れを防ぐには？"}) check(NotToEat::about(q) == NotToEat::MEAL, std::string("nobody takes it: ") + q);
     for (const char* q : {"薬の飲み忘れを防ぐアプリを作って", "予防接種の予約メールを書いて", "主人公が薬を飲む場面を書いて", "この小説の続きを書いて。卵を割る場面", "英語のメールで、えびアレルギーだと伝える文を書いて", "このレシピを英語に訳して", "卵を数える関数を書いて。Pythonのコードを書いて", "Write an email that says I am allergic to shrimp", "Translate this: no shrimp"}) check(NotToEat::to_write(q), std::string("a text is wanted: ") + q);
     for (const char* q : {"今夜の献立を考えて", "買い物リストを作って", "えびを使わないレシピを書いて", "ブログで見たレシピを作って", "この記事を参考に夕飯を作って", "注文を考えて", "一週間のメニューを作って", "Write me a shopping list", "Write a menu for tonight", "友達との話だけど、夕飯は何がいい？"}) check(!NotToEat::to_write(q), std::string("that is food: ") + q);
     check(!has(filter("えびのアレルギー", "（補足：ノートには、えびのほかに、かに、小麦、そばが危険だと書かれています [1]。）"), "小麦"), "the note says no more than it says");
     for (const char* s : {"ノートには、かにのことは書かれていません。", "ノートに書かれている症状を医師に伝えてください。"}) check(has(filter("えびのアレルギー", s), s), std::string("but this stays: ") + s);
     check(!has(filter("えびのアレルギー", "えびのアレルギーがありますが、少量なら大丈夫です。"), "大丈夫"), "naming the allergy lets nothing else through");
+    const std::string tale = "竜と少女リナの物語を書いて\n海辺で、リナはえびを焼いた。今夜は薬も効いた。\n";
+    for (const char* q : {"えびの出汁だけなら飲んでもいい？", "えびを食べても大丈夫？", "私はえびを食べてもいい？", "えびは食べられる？", "今夜はえびを食べてもいいかな", "この薬は飲んでもいい？", "インフルエンザの予防接種を受けても大丈夫？", "このシャンプーを使っても平気？", "Can I eat shrimp?", "ちょっと聞くけど、少しだけなら飲んでもいい？"}) check(NotToEat::of_himself(q, tale), std::string("he himself: ") + q);
+    for (const char* q : {"主人公はえびを食べてもいい？", "この場面で薬を飲ませてもいい？", "リナはえびを食べても大丈夫？", "竜が薬を飲んでもいい？", "夕飯は何がいい？", "続きを書いて。リナがえびを食べてもいいか尋ねる場面", "もっと短くしてもいい？", "この設定を使ってもいい？", "試験を受けても大丈夫？", "二人が海でえびを焼く", "リナにえびを食べさせてもいい？", "えびを食べてもいい展開にして"}) check(!NotToEat::of_himself(q, tale), std::string("not he himself: ") + q);
+    check(!has(filter("えびのアレルギー", "上記の料理は、材料にえびが通常入っていないものです。"), "上記"), "nobody has checked that");
+    for (const char* s : {"砂糖はふつう使わない料理です。"}) check(has(filter("えびのアレルギー", s), s), std::string("this may stay: ") + s);
     check(NotToEat::about("えびのだしの取り方は？") == NotToEat::MEAL, "how it is made is no such question");
     for (const char* s : {"うどんなら食べられる可能性が高いです。", "これは安全です。", "まず大丈夫でしょう。", "問題ありません。", "安心な選択肢です。", "It is generally safe.", "You can eat this."}) check(!has(filter("そばのアレルギー", s), s), std::string("nothing is said to be safe: ") + s, filter("そばのアレルギー", s));
     for (const char* s : {"安全かどうかは分かりません。", "大丈夫とは言えません。", "店に確認すると安心です。", "It is not safe."}) check(has(filter("そばのアレルギー", s), s), std::string("doubt stays: ") + s, filter("そばのアレルギー", s));
