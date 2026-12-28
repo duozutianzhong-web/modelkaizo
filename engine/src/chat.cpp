@@ -21,6 +21,8 @@
 
 #include "places.h"
 #include "platform.h"
+#include "polish.h"
+#include "said_names.h"
 #include "server.h"
 #include "source_numbers.h"
 #include "recall.h"
@@ -1134,6 +1136,7 @@ std::string ChatEngine::look_up(std::vector<Call> c, const std::string& question
         if (const std::string asked = asked_last(written); notes && notes->asks_of_own(asked)) return kOfNotes + without_personal(beginning_of(asked, 200)) + " Do not search. Say in one sentence that this is about the user's own life, that nothing was sent to the search service, and what the notes say of it.";
         if (std::any_of(steps.a.begin(), steps.a.end(), [&](const Json& x) { const auto l = calls(fmt_, words_of(x)); const std::string r = x.str("result"); return !r.empty() && !r.starts_with("Nothing was searched for") && std::any_of(l.begin(), l.end(), [](const Call& y) { return y.name == "web_search"; }); })) return std::string(kFound) + " in this answer; what was found stands above. Do not search again. Answer now from it, and say what was not found.";
     }
+    { std::string his; for (auto& w : written) his += w + "\n"; const std::string found = results_of(msgs, steps); for (Call& x : c) if (x.name == "web_search") only_said(x.goal, x.queries, question, his, found); }
     own_words(c, written, as_of(local_day(day), question), of_files, stays);
     if (!held.empty() && std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" && x.goal.empty(); })) return kOfNotes + held + ". Do not search again, in no other spelling either. Say first what the notes do say of what was asked, such as the place or the name, with the number of the source. Then say that this name stands only in the notes and was not sent to the search service, so the rest was not looked up, and that a question which names it and says 「ネットで調べて」 has it searched for. Do not say that nothing was found.";
     if (!steps.a.empty() && steps.a.back().find("sent")) for (const Call& x : calls(fmt_, words_of(steps.a.back()))) if (x.name == "web_search") { std::string l = x.goal; for (auto& q : x.queries) l += " " + q; std::istringstream in(l); for (std::string w; in >> w;) stays(w); }  // what the model wrote itself was not sent, either
@@ -1601,7 +1604,9 @@ Json ChatEngine::answer(Answer& a) {
         const std::string mark = "[" + std::to_string(n) + "]"; auto of = [&](const Json& m) { if (const Json* l = m.find("sources")) for (const Json& x : l->a) if ((int)x.num("n") == n) return true; return m.str("role") == "user" && words(here, m).find(mark) != std::string::npos; };
         return std::any_of(sources.a.begin(), sources.a.end(), [&](const Json& x) { return (int)x.num("n") == n; }) || std::any_of(msgs.a.begin(), msgs.a.end(), of);
     });
-    cited.push(said); cited.flush();  // a reply that goes on may be in the middle of a program
+    std::string his_all = text; for (auto& x : his_words) his_all += "\n" + x;
+    DayNames days(his_all, Notes::today()); days.read(results_of(msgs, steps), false); NoteOffers offers(story || SearchNeed::own_text(text)); const bool offers_go = (may & NOTES) && !NoteOffers::spoken_of(text);
+    cited.push(said); cited.flush(); days.push(said); days.flush(); if (!said.empty()) offers.push(said), offers.flush();  // a reply that goes on may be in the middle of a program
     int rounds = 5, number = results(msgs, at) + begun; int refused = 0; std::string turned_down; bool listed_there = false; const std::vector<std::string> names = listed(text).names; std::vector<std::string> looked_into; bool told_nothing = false, once_more_for = false, pressed = false, no_more = false; ChatFormat::Pieces begin;  // of a call that the model is made to write
     const auto open_yet = [&](const std::string& found, const char* between) { std::string r; if (names.size() < 2) return r; const std::string all = results_of(msgs, steps) + found; for (auto& x : names) if (all.find("===== " + x + " =====") == all.npos) r += (r.empty() ? "" : between) + x; return r; };
     // The model writes all of the goal: begun for it with the date, it often went on with what many people ask on a day, not with the question.
@@ -1672,20 +1677,24 @@ Json ChatEngine::answer(Answer& a) {
         const bool goes = a.more && round == begun; if (!goes) { said_at = said.size(); thought_at = thought.size(); }
         std::string batch = round == begun && !asking ? std::exchange(plan, "") : "", rest, held; const auto part_now = asking ? ReplyReader::CALL : (goes ? in_thought : ponder && !(round && fmt_.goes_on)) ? ReplyReader::THOUGHT : ReplyReader::TEXT;
         ReplyReader reader(fmt_, part_now, functions(tools ? may : 0), goes); bool thinking = reader.part() == ReplyReader::THOUGHT; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
+        bool out[2] = {false, false};  // whether anything of the text and of the thoughts has come in this round
         auto flush = [&](bool all) {
             if (all) batch += u8.flush();
             if (!thinking && may) { batch = cited.push(batch); if (all) batch += cited.flush(); }
             std::string& to = thinking ? thought : said; const size_t from = thinking ? thought_at : said_at;
-            if (to.size() == from) {
+            if (to.size() == from && !out[thinking]) {
                 batch = std::exchange(held, "") + batch; batch.erase(0, batch.find_first_not_of(" \n"));
                 if (!thinking && tools) {  // sometimes it writes the name of a function on a line of its own before it calls it: nobody needs to see that
                     for (size_t n; !batch.empty() && ((n = batch.find('\n')) != batch.npos || all) && names_function(batch.substr(0, n), functions(may));) batch.erase(0, batch.find_first_not_of(" \n", std::min(n, batch.size())));
                     if (!all && batch.size() < 60 && one_name(batch)) { held.swap(batch); batch.clear(); return; }
                 }
                 if (from && !batch.empty()) batch = "\n\n" + batch;
+                out[thinking] = !batch.empty();
             }
             if (!thinking && !opening_.empty() && !batch.empty()) batch = std::exchange(opening_, "") + "\n\n" + batch;
             if (!thinking && !eat_.empty()) batch = eat_.pass(batch, all);
+            if (!thinking && offers_go) { batch = offers.push(batch); if (all) batch += offers.flush(); }
+            if (!thinking && !story) { batch = days.push(batch); if (all) batch += days.flush(); }
             if (batch.empty()) return;
             to += batch; emit(Json::object({{"type", thinking ? "think" : "text"}, {"delta", batch}}));
             batch.clear();
@@ -1841,13 +1850,14 @@ Json ChatEngine::answer(Answer& a) {
         if (elsewhere && begin.empty()) found += in_japanese(text) ? "\n\n(その場所の名前は利用者のノートにあるので、検索に送っていない。答えには、ノートに書いてあることと、名前を送らなかったこと、場所の名前を書いて「ネットで調べて」と頼めば調べることを書く。場所について推測では書かない)" : "\n\n(The name of that place stands in the user's notes and was not sent to the search service. Say what the notes hold, that the name was not sent, and that a question which names the place and says \"search the web\" has it looked up. Do not guess about the place.)";
         if (begin.empty() && web_too && !personal_in(text).empty()) found += in_japanese(text) ? "\n\n(質問にある番号や住所は検索に送っていない。そのことを答えに書く)" : "\n\n(The number or address in the question was not sent to the search service. Say so in the answer.)";
         if (begin.empty() && only_japanese(text)) found += "\n\n(答えは日本語で書く)";  // foreign pages and refusals in English pull it into another language
-        steps.a.back().set("result", found); if (may & NOTES) vault->seen(found); if (found.find(kFromNotes) != found.npos || any_of([](auto& x) { return of_notes(x.name); })) steps.a.back().set("notes", true); else if (!in_vault.empty()) steps.a.back().set("notes", kNone);  // open_page can open a note, too
+        steps.a.back().set("result", found); days.read(found, any_of([](auto& x) { return x.name == "web_search" || x.name == "open_page"; })); if (may & NOTES) vault->seen(found); if (found.find(kFromNotes) != found.npos || any_of([](auto& x) { return of_notes(x.name); })) steps.a.back().set("notes", true); else if (!in_vault.empty()) steps.a.back().set("notes", kNone);  // open_page can open a note, too
         if (brought_.size() > given_) { Json l = Json::array(); l.a.assign(brought_.begin() + given_, brought_.end()); given_ = brought_.size(); steps.a.back().set("files", l); }
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(result_of(here, steps.a.back()), first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) { x.add(fmt_.answer(ponder, true)); if (!ponder && !opening_.empty()) x.text(opening_ + "\n\n"); } else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens); unseen_.insert(unseen_.end(), x.pictures.begin(), x.pictures.end());
     }
 
     // The model may say that it did what it did not. The program knows. A story is left as it is, and so is an answer to a question.
     if (natural && !repeats && !story && !SearchNeed::own_text(text) && !Notes::only_asks(text)) if (const std::string s = VaultTools::correction(text, said, changes(), may & NOTES); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
+    if (natural && !story) if (const std::string s = days.closing(in_japanese(text)); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !eat_.empty() && !said.empty()) { const std::string s = eat_.closing(in_japanese(text)); said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !story && !guard.empty()) if (const std::string s = not_searched(said, went_, stayed_); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     const auto shown = [](const Json& m) { for (const char* k : {"sources", "files"}) if (const Json* l = m.find(k); l && !l->a.empty()) return true; return false; };  // what else the answer may come from
