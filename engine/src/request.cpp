@@ -346,16 +346,16 @@ std::string to_respeak(const std::string& story) {
     }
     return r;
 }
-std::string respoken(const std::string& story, const std::string& lines) {
-    const auto at = speech_in(story); std::vector<std::string> now(at.size()); bool any = false; std::istringstream in(lines);
+std::string respoken(const std::string& story, const std::string& lines, bool all) {
+    const auto at = speech_in(story); std::vector<std::string> now(at.size()); size_t last = 0; std::istringstream in(all ? lines : lines.substr(0, lines.rfind('\n') + 1));
     for (std::string x; std::getline(in, x);) {
         size_t i = x.find_first_not_of(" \t*-"); size_t n = 0, digits = 0; if (i == x.npos) continue;
         for (; i < x.size() && digits < 5; digits++) if (std::isdigit((unsigned char)x[i])) n = n * 10 + (x[i++] - '0'); else if (!x.compare(i, 2, "\xEF\xBC") && i + 2 < x.size() && (unsigned char)x[i + 2] >= 0x90 && (unsigned char)x[i + 2] <= 0x99) n = n * 10 + ((unsigned char)x[i + 2] - 0x90), i += 3; else break;
-        const size_t a = x.find("「", i), b = x.rfind("」"); if (!digits || !n || n > at.size() || a == x.npos || b == x.npos || b <= a + 3) continue;
-        now[n - 1] = x.substr(a, b + 3 - a); any = true;
+        const size_t a = x.find("「", i), b = x.rfind("」"); if (!digits || n <= last || n > at.size() || a == x.npos || b == x.npos || b <= a + 3) continue;
+        now[n - 1] = x.substr(a, b + 3 - a); last = n;
     }
-    if (!any) return ""; std::string r; size_t from = 0; for (size_t i = 0; i < at.size(); i++) { r += story.substr(from, at[i].first - from) + (now[i].empty() ? story.substr(at[i].first, at[i].second - at[i].first) : now[i]); from = at[i].second; }
-    return r + story.substr(from);
+    if (!last) return ""; std::string r; size_t from = 0; for (size_t i = 0; i < (all ? at.size() : last); i++) { r += story.substr(from, at[i].first - from) + (now[i].empty() ? story.substr(at[i].first, at[i].second - at[i].first) : now[i]); from = at[i].second; }
+    return r + (all ? story.substr(from) : last < at.size() ? story.substr(from, at[last].first - from) : "");
 }
 std::string cast_of(const std::vector<std::string>& his, const std::string& now, size_t most) {
     struct One { std::string name, all; bool speaks = false; }; std::vector<One> l; const auto cut = [](std::string s, size_t n) { if (s.size() > n) { while (n && (s[n] & 0xC0) == 0x80) n--; s.resize(n); } return s; };
