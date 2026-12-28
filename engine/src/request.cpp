@@ -303,7 +303,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     const auto asks = [](const std::string& s) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [](auto& x) { return asks_for_text(x); }); };
     static const std::regex again("(前|さっき|元|最初|一つ前|ひとつ前|先ほど|没にした)の(版|バージョン)|(版|物語|話|文章|バージョン)(に|へ)戻し|(previous|earlier|old|first|last) (version|one|draft)|go back", std::regex::icase);
     // A part or a small thing is named: the rest is liked. Only "from the beginning" is stronger.
-    static const std::regex part("名前|氏名|誤字|脱字|漢字|タイトル|題名|題を|見出し|結末|ラスト|終わり(方|を|が)|最後(の|を|が|だけ)|冒頭|書き出し|出だし|最初の(場面|一文|文|段落|行|シーン)|(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+(行|つ|番|段落|文|章|場面|幕)目|段落|だけ|(」|』)を|長く|短く|長め|短め|増や|減ら|縮め|伸ばし|削|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|読みやす|句読点|改行|title|ending|typo|name|longer|shorter|only|last scene|first scene|more|less", std::regex::icase),
+    static const std::regex part("名前|氏名|誤字|脱字|漢字|タイトル|題名|題を|見出し|結末|ラスト|終わり(方|を|が)|最後(の|を|が|は|だけ)|(ハッピー|バッド)エンド|冒頭|書き出し|出だし|最初の(場面|一文|文|段落|行|シーン)|(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+(行|つ|番|段落|文|章|場面|幕)目|段落|だけ|(」|』)を|長く|短く|長め|短め|増や|減ら|縮め|伸ばし|削|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|読みやす|句読点|改行|title|ending|typo|name|longer|shorter|only|last scene|first scene|more|less", std::regex::icase),
         alone("だけ|そこ(だけ)?(を|は)?(直|変え|書き直)|の(部分|ところ|所|箇所)(を|は)(直|変え|書き直)|\\bonly\\b", std::regex::icase), length("長く|短く|長め|短め|縮め|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|longer|shorter|english", std::regex::icase),  // these are changed though something is blamed, or though it is "written again"
         whole("(最初|頭|はじめ|初め|一|ゼロ)から(書|作|描|やり|考え|頼|お願|やれ)|もう(一度|一回|いちど)(書|作)|from scratch|start over", std::regex::icase), slight("(直|修正し|変更し|変え|改め|書き換え)|(fix|correct|revise)", std::regex::icase), object("を"),
         all("(設定|口調|話し方|話|物語|小説|ストーリー|文章|全体|全部|これ|それ|内容|展開|流れ|筋|性格|キャラ|日本語|立場)(を|も|と)|(it|this|that|story|text)"),
@@ -311,7 +311,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         about("(^|の|、)(感想|要約|解説|書評|レビュー|評価|分析|紹介文|あらすじ|粗筋)(を|も)(?:(?!。|、)[^\\n]){0,24}(書|作|教|まとめ|聞かせ)");
     static const std::regex further("(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))|(続け|go on|continue)", std::regex::icase);  // something new is to be written, whatever is changed on the way
     // Told to go on and to change something at once, it writes the last scene again with the change in it. Told only to go on it needs no word about that, and writes worse with one.
-    static const std::regex onward("続き|続け|つづき|(場面|シーン|章|後日談|エピローグ)(を|も)|go on|continue", std::regex::icase), manner_of("(中心|メイン|一緒|大事|大切|参考|もと|元|基|テーマ|感じ|ふう|風|口調|視点)に(する|して)"),
+    static const std::regex onward("続き|続け|つづき|(場面|シーン|章|後日談|エピローグ)(を|も)|go on|continue", std::regex::icase), manner_of("(中心|メイン|一緒|大事|大切|参考|もと|元|基|テーマ|感じ|ふう|風|口調|視点|弁|語|文体|結末|終わり|エンド|最後|ラスト)に(する|して)|(最後|結末|ラスト|終わり)(は|を)"),
         lays_down("(は|を|が)(?:(?!。|、)[^\n]){1,30}(に|と)(する|して|変え|変更|改め|しよう|した)|(名前|年齢|設定|職業|歳|才)(は|を)|実は|(という|って)(設定|こと)(に|で)|(これ|この設定|それ)を(入れ|加え|踏まえ|使)|(change|make|call|rename)\\b", std::regex::icase);
     static const std::regex next("^(続き|つづき)(。|、|を|で|は|$)|(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))");  // also after a question about the story
     static const std::regex speech("口調|話し方|しゃべり方|喋り方|一人称|二人称|呼び方|語尾|台詞|セリフ|way .{0,20}(speak|talk)", std::regex::icase),
