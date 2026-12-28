@@ -376,7 +376,14 @@ def speech(lines, same, plain, d):  # only how they speak is blamed: only the li
             idle(s); e = s.say(a.id, 'x', **n); check(e.text.strip() == a.text.strip(), 'and the conversation goes on', e.text)
 
 def versions(pack, d):  # an earlier version of a story comes back as it was
+    told = '灯台守の美咲は、毎晩ひとりで階段をのぼった。\n\n「今夜は荒れるね」とゲンが言った。\n\n「灯りを見てくる」\n\n「気をつけて」\n\n' + '波の音が高くなり、美咲は船のために灯りを大きくした。' * 12
+    note = lambda what, name, text: {'id': name, 'action': what, 'file': name + '.md', 'state': 'made', 'call': f'{what}\n{name}\n\n{text}'}; says = lambda text, *l, **more: {'role': 'assistant', 'think': '', 'text': text, 'changes': list(l), **more}; asks = lambda text: {'role': 'user', 'text': text}
+    kept = [asks('灯台の物語を書いて、「灯台の話」に入れて。人物は「灯台の人たち」、掃除の予定は「掃除」に'), says('「灯台の話」「灯台の人たち」「掃除」の三つのノートを作成しました。', note('create', '灯台の話', told), note('create', '灯台の人たち', '- 美咲: 灯台守'), note('create', '掃除', '- 月曜: 階段'), rejected=True),
+            asks('従妹のリナのノートの終わりに「2月に会う約束をした」と一行書き足して'), says('「灯台の人たち」の最後に「従妹のリナとは、2月に会う約束をした。」と一行書き足しました。\n\nなお、このノートに登場するリナは灯台の少女で、別のリナのことなら、その人のノートに書いた方がよいですが、どちらに入れますか。' + 'ほかのノートは、そのままにしてあります。' * 3, note('append', '灯台の人たち', '従妹のリナとは、2月に会う約束をした。')),
+            asks('最初から書き直して'), says('嵐の夜、灯台は眠っていた。' * 40)]
+    os.makedirs(os.path.join(d, '7-7')); json.dump({'id': '7-7', 'title': '灯台', 'updated': 1, 'messages': kept}, open(os.path.join(d, '7-7', 'chat.json'), 'w'))
     with Server(program, pack, d) as s:
+        s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', s.words())[1]})[1])['secret']; r = s.say('7-7', '前の版に戻して', max_tokens=20, effort='off'); check(r.text == told and r.done['tokens'] == 0, 'a story that stands in a note comes back, not what was said about notes since', [r.text, r.done])
         n = dict(temperature=1, max_tokens=60, effort='off'); of = lambda id: s.get('/api/chats/' + id)['messages']; back = lambda id, q='前の版に戻して': s.say(id, q, **n)
         def tell(id, q):  # the model is made of chance and often says nothing: then the same question once more
             a = s.say(id, q, seed=1, **n); seed = 1
