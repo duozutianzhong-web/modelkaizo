@@ -353,6 +353,7 @@ void WeightStore::set_aside(uint64_t bytes) {
     give_back(); bytes = std::min<uint64_t>(bytes, arena_.n / 4);  // a pass has to find room, too
     for (size_t piece = size_t(32) << 20; bytes && piece >= size_t(1) << 20;) {
         size_t got = size_t(std::min<uint64_t>(bytes, piece)); uint8_t* p = borrow(got); if (!p) { piece /= 2; continue; }
+        if (leaves) leaves(p, got);
         big_forget(p, got); bytes -= std::min<uint64_t>(bytes, got); aside_.insert(aside_.end(), lent_.begin(), lent_.end()); lent_.clear(); for (auto& q : pools_) q.aside = q.lent;
     }
 }

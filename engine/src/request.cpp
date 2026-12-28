@@ -299,7 +299,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     static const std::regex blame("支離滅裂|(め|む)ちゃくちゃ|めちゃめちゃ|(滅|目)茶苦茶|意味不明|(^|。|、|！|!|\\s|文章の|話の|文の|全然|全く|まったく|もう)意味が(全然|全く|まったく)?(分|わ)か(らない|らん|りません)|話になら(ない|ん)|(つじつま|辻褄)が合|破綻し|矛盾(し|だらけ|が(多|あ))|(文章|日本語|設定|口調|話し方|性格|展開|流れ|内容|呼び方|一人称|セリフ|台詞|キャラ|筋|立場|人物|(^|。|、|！|この|その|まだ|お|全体の)話)(が|は|も)?(全然|全く|まったく|色々|いろいろ|完全に)?(おかし|変だ|変す|違う|違い|ちが|ひど|酷|不自然|崩壊|崩れ|ばらばら|バラバラ)|(設定|口調|一人称|性格|キャラ)(を|が)(全然|全く)?間違|筋が(通(ら|って(い)?な)|見えな)|(さっき|前|元)と(ほとんど|ほぼ|全く|まったく)?(同じ|変わ(ら|って(い)?な))|(何も|全然|全く|ほとんど)(変わ|直)って(い)?な|(makes?|making) no sense|nonsense|incoherent|out of character", std::regex::icase);
     static const std::regex kept("ノート|メモ|obsidian|フォルダ|ファイル|vault|\\bnotes?\\b", std::regex::icase), only("^[^\n]{0,60}(？|\\?|ですか|ますか|かな)[。\\s]*$");
     // "Write a story and put it into a note" is an order for a story, "write what this story is about into a note" is not.
-    static const std::regex tells("(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き|story|novel|poem)(を|も|が読みたい)?(?:(?!。|、)[^\n]){0,12}(書|作|考え|聞かせ|直)|(write|tell|make)[^\n.]{0,40}(story|novel|poem)", std::regex::icase), there("(この|その|今の|いまの|さっきの|上の|先ほどの)(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き)を|(this|that|the) (story|novel|poem)", std::regex::icase);
+    static const std::regex tells("(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き|story|novel|poem)(を|も|が読みたい)?((約|だいたい)?(?:[0-9]|０|１|２|３|４|５|６|７|８|９|百|千|万)(?:(?!。|、)[^\n]){3,30}(で|に))?(?:(?!。|、)[^\n]){0,12}(書|作|考え|聞かせ|直)|(write|tell|make)[^\n.]{0,40}(story|novel|poem)", std::regex::icase), there("(この|その|今の|いまの|さっきの|上の|先ほどの)(物語|小説|話|ストーリー|童話|怪談|脚本|台本|詩|俳句|短歌|歌詞|続き)を|(this|that|the) (story|novel|poem)", std::regex::icase);
     const auto any = [](const std::string& s, const std::regex& r) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [&](auto& x) { return std::regex_search(x, r); }); };
     const auto asks = [](const std::string& s) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [](auto& x) { return asks_for_text(x); }); };
     static const std::regex again("(前|さっき|元|最初|一つ前|ひとつ前|先ほど|没にした)の(版|バージョン)|(版|物語|話|文章|バージョン)(に|へ)戻し|(previous|earlier|old|first|last) (version|one|draft)|go back", std::regex::icase);
@@ -310,6 +310,11 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         all("(設定|口調|話し方|話|物語|小説|ストーリー|文章|全体|全部|これ|それ|内容|展開|流れ|筋|性格|キャラ|日本語|立場)(を|も|と)|(it|this|that|story|text)"),
         small("(直|変え|変更し|修正し|増やし|減らし|足し|加え|削っ|削除し|消し|入れ|外し|縮め|伸ばし|付け|つけ|くし|にし|めにし)(て|ろ|なさい)|直し(て|ろ)|直せ|make it|change|fix|shorten|lengthen|translate|add|remove", std::regex::icase),
         about("(^|の|、)(感想|要約|解説|書評|レビュー|評価|分析|紹介文|あらすじ|粗筋)(を|も)(?:(?!。|、)[^\\n]){0,24}(書|作|教|まとめ|聞かせ)");
+    // Something beside the story is to be written again or changed: a list, a diary, who is in it.
+    static const std::regex beside("(リスト|一覧|日記|日誌|予定|予定表|計画表|献立|レシピ|メール|あらすじ|粗筋|人物|人物表|人たち)(」|』)?(を|も)(もう一度|もう一回|最初から|はじめから|初めから|全部|すべて|きれいに|短く|詳しく|、)*((書き|作り|まとめ|やり)?直|書き換え|変え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?の(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え|消|足|加え)|の予定を(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?に(?:(?!。|、)[^\n]){1,40}(書き(足|加え)|足し|加え)"),
+        inside("(場面|シーン|章|段落|物語|小説|話)(に|を)|人物(を|も)(全部|すべて|もう一度)?変え");
+    // A list, a diary, the sheet of the characters: written again or added to, it is not the story that is.
+    static const std::regex aside("(日記|日誌|リスト|一覧|献立|レシピ|家計簿|スケジュール|予定(表)?|計画(表)?|年表|あらすじ|粗筋|(人物|キャラ(クター)?)(表|紹介|一覧|の(紹介|設定|まとめ))?)(」|』)?((の(最後|終わり|先頭|頭|最初|下|上|中))?(に|へ)(?:(?!。)[^\n]){0,60}書(き)?(足|加|込|入|い)|(の(最後|終わり|最初|先頭)の(行|一行|項目))?(を|も)(?:(?!。|、|を|て|で)[^\n]){0,16}((書き|作り|やり|練り|考え|まとめ)直|書き換え|書い(て|と)|作っ(て|と)|消し(て|と)|rewrite))");
     static const std::regex further("(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))|(続け|go on|continue)", std::regex::icase);  // something new is to be written, whatever is changed on the way
     // Told to go on and to change something at once, it writes the last scene again with the change in it. Told only to go on it needs no word about that, and writes worse with one.
     static const std::regex onward("続き|続け|つづき|(場面|シーン|章|後日談|エピローグ)(を|も)|go on|continue", std::regex::icase), manner_of("(中心|メイン|一緒|大事|大切|参考|もと|元|基|テーマ|感じ|ふう|風|口調|視点|弁|語|文体|結末|終わり|エンド|最後|ラスト)に(する|して)|(最後|結末|ラスト|終わり)(は|を)"),
@@ -319,7 +324,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         besides("支離滅裂|ちゃくちゃ|茶苦茶|意味|つじつま|辻褄|矛盾|破綻|設定|展開|筋|内容|文章|日本語|立場|性格|場面|流れ|物語|小説|ストーリー|話(が|も|は|の)|同じ|名前|調べ|nonsense|incoherent|sense|plot|scene");  // something else is blamed, too
     StoryTalk r; bool on = false, wrote = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
-        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about);
+        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q), of_notes = (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (!any(q, tells) && any(q, aside)) || (any(q, beside) && !any(q, inside));
         if (on && !named && any(q, other)) on = false;
         const bool was = on;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
@@ -370,7 +375,7 @@ int letters_wanted(const std::string& s) {
 bool same_story(const std::string& story, const std::string& text) {
     const auto lines = [](const std::string& s) { std::vector<std::string> r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (x.size() > 6) r.push_back(x); return r; };
     const auto x = lines(story), y = lines(text); const size_t both = std::count_if(y.begin(), y.end(), [&](auto& l) { return std::find(x.begin(), x.end(), l) != x.end(); }), a = spoken(story).size(), b = spoken(text).size();
-    return (both >= 3 && both * 3 >= y.size()) || (a >= 3 && b * 3 >= a * 2 && text.size() * 2 > story.size());
+    return (both >= 3 && both * 3 >= y.size()) || (a >= 3 && b >= 3 && b * 3 >= a * 2 && text.size() * 2 > story.size());
 }
 bool renewed(const Respoken& r) { return !r.slipped && r.changed && r.changed * 3 >= r.given; }
 // How much two lines have in common, 0 to 1: pairs of characters that stand in both.

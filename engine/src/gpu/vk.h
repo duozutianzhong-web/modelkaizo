@@ -21,7 +21,7 @@ enum : int32_t { SUCCESS = 0, TIMEOUT = 2 };
 enum Type : int32_t {
     APPLICATION = 0, INSTANCE_CREATE = 1, QUEUE_CREATE = 2, DEVICE_CREATE = 3, SUBMIT = 4, ALLOCATE = 5, FENCE_CREATE = 8, BUFFER_CREATE = 12, SHADER_CREATE = 16, STAGE_CREATE = 18,
     COMPUTE_CREATE = 29, LAYOUT_CREATE = 30, SET_LAYOUT_CREATE = 32, POOL_CREATE = 33, SET_ALLOCATE = 34, WRITE_SET = 35, COMMAND_POOL_CREATE = 39, COMMANDS_ALLOCATE = 40, COMMANDS_BEGIN = 42,
-    MEMORY_BARRIER = 46, FEATURES_2 = 1000059000, MEMORY_2 = 1000059006, MEMORY_BUDGET = 1000237000, DOT_FEATURES = 1000280000,
+    MEMORY_BARRIER = 46, FEATURES_2 = 1000059000, MEMORY_2 = 1000059006, MEMORY_BUDGET = 1000237000, DOT_FEATURES = 1000280000, FOREIGN_BUFFER = 1000072000, FOREIGN = 1000178000, FOREIGN_NEEDS = 1000178001,
 };
 struct Application { Type type = APPLICATION; const void* next = nullptr; const char* name; uint32_t version; const char* engine; uint32_t engine_version, api; };
 struct InstanceCreate { Type type = INSTANCE_CREATE; const void* next = nullptr; Flags flags = 0; const Application* app; uint32_t layers = 0; const char* const* layer = nullptr; uint32_t extensions = 0; const char* const* extension = nullptr; };
@@ -43,6 +43,11 @@ struct Extension { char name[256]; uint32_t version; };
 struct BufferCreate { Type type = BUFFER_CREATE; const void* next = nullptr; Flags flags = 0; Size size; Flags usage; int32_t sharing = 0; uint32_t families = 0; const uint32_t* family = nullptr; };
 struct Needs { Size size, alignment; uint32_t types; };
 struct Allocate { Type type = ALLOCATE; const void* next = nullptr; Size size; uint32_t kind; };
+// VK_EXT_external_memory_host: memory of the PC that is there already. kind: 0x80
+struct ForeignBuffer { Type type = FOREIGN_BUFFER; const void* next = nullptr; Flags kinds = 0x80; };
+struct Foreign { Type type = FOREIGN; const void* next = nullptr; Flags kind = 0x80; void* at; };
+struct ForeignNeeds { Type type = FOREIGN_NEEDS; void* next = nullptr; uint32_t types = 0; };
+using GetForeignNeeds = int32_t(MK_VK*)(Device, Flags, const void*, ForeignNeeds*);  // vkGetMemoryHostPointerPropertiesEXT
 struct ShaderCreate { Type type = SHADER_CREATE; const void* next = nullptr; Flags flags = 0; size_t bytes; const uint32_t* words; };
 struct Constant { uint32_t id, offset; size_t size; };
 struct Constants { uint32_t count; const Constant* at; size_t bytes; const void* data; };

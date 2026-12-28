@@ -19,6 +19,8 @@ namespace mk {
 // asked: how often the user wanted something said.
 constexpr int kRepeated = 128;
 int repeated(const std::vector<int>& tokens, int asked = 0);
+constexpr int kNumber = -1;  // stands for the number a line begins with: a list that goes round counts on
+bool numbers_line(const std::string& said, size_t at, std::string_view piece);  // piece, said at `at`, is one or goes on with it
 int times_asked(const std::string& question);  // 「20回書いて」: 20; 0 if it speaks of no number of times
 bool in_rows(const std::string& said);         // it ends in a program or a table, where equal lines may be right: they get kInRows tokens
 constexpr int kInRows = 1024;
