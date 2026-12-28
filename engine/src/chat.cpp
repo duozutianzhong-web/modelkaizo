@@ -39,7 +39,7 @@ static const char* kEffort[] = {"off", "low", "high", "xhigh"};
 constexpr int kLight = 2000;  // tokens of thought with "low": it is to be a light one
 static int effort_of(const Json& options) { for (int i = 0; i < 4; i++) if (options.str("effort", "off") == kEffort[i]) return i; return 0; }
 constexpr size_t kAtOnce = 7;            // of several persons or things, how many one call looks up: what is found about them has to be read
-constexpr int kMostSaid = 400, kLongNote = 2000;           // tokens of what the model proposes for the notes
+constexpr int kMostSaid = 400, kLongNote = 2000; constexpr size_t kKnown = 200000;           // tokens of what the model proposes for the notes
 constexpr const char* kKeeping = "/.keep";  // in the folder of a conversation: its memory files while that goes on
 constexpr double kWait = 3;              // seconds of reading again that are not worth a saved state
 constexpr uint64_t kRoom = 1000000000;   // bytes for the states of conversations that are not open; those that take over a minute to read again stay regardless
@@ -548,7 +548,12 @@ bool ChatEngine::keep(const Answer& a, Json& chat) const {
 }
 // The conversation itself is left as it is: this happens in a copy of what the model remembers, which is gone afterwards.
 // anew: with nothing but the request before the model; otherwise behind what the conversation has read.
-std::string ChatEngine::proposed(const Room& r, const std::string& request, bool anew, const std::string& begin, int most) {
+static void allow(Sampling& s, const Tokenizer& tok, const std::string& text) { for (const char* before : {"", " "}) for (const int x : tok.encode(before + text)) if (script_of(tok.bytes(x)) != s.home) s.own.insert(x); }
+Sampling ChatEngine::sure(const std::string& by, const std::string& known) const {
+    Sampling s; s.temperature = 0; size_t kana = 0, letters = 0; for (size_t i = 0; i < by.size(); i++) { const unsigned char a = by[i], b = i + 1 < by.size() ? by[i + 1] : 0; kana += a == 0xE3 && b >= 0x81 && b <= 0x83; letters += (a >= 'a' && a <= 'z') || (a >= 'A' && a <= 'Z'); }
+    if (kana && kana >= letters) s.home = Script::JAPANESE, allow(s, m_.tok, known.size() > kKnown ? known.substr(known.size() - kKnown) : known); return s;
+}
+std::string ChatEngine::proposed(const Room& r, const std::string& request, const Sampling& sure, bool anew, const std::string& begin, int most) {
     struct Work { const std::string dir; ~Work() { std::error_code ec; fs::remove_all(fs_path(dir), ec); } } work{r.dir + kKeeping}; std::error_code ec; fs::remove_all(fs_path(work.dir), ec); fs::create_directories(fs_path(work.dir));
     const Vault key(r.vault.key, r.vault.chat + kKeeping); const std::string f = r.dir + "/state-" + std::to_string(kept_); ChatWriter w = anew ? first(request, 0, "", {}) : ChatWriter(m_.tok, fmt_.cut); if (!anew) { w.tokens = pending_; ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); w.add(fmt_.question(request, false, false)); }
     w.add(fmt_.answer(false)); w.text(begin); w.flush();
@@ -558,7 +563,7 @@ std::string ChatEngine::proposed(const Room& r, const std::string& request, bool
     const auto busy = [&] { if (stop_) return true; std::lock_guard<std::mutex> g(queue_); lapse(); return !waiting_.empty() || wished() || wanted() || end_; };
     for (size_t i = 0; i < w.tokens.size();) { if (busy()) return ""; const int k = (int)std::min(w.tokens.size() - i, (size_t)std::min(kEarly, m_.opt.max_batch)); m_.forward(*s, &w.tokens[i], k, lg.data(), i + k == w.tokens.size()); i += k; doing_.done = (int64_t)i; }
     m_.accept(*s, (int)s->fresh.size()); m_.check(lg.data()); doing_.writing(m_);
-    Sampling sure; sure.temperature = 0; Decoder dec(m_, sure, 1); std::string said; int made = 0; bool cut = false; const auto take = [&](int k) { if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) return false; said += m_.tok.is_mark(k) ? "" : std::string(m_.tok.bytes(k)); return !(cut = ++made >= most || busy()); };
+    Decoder dec(m_, sure, 1); std::string said; int made = 0; bool cut = false; const auto take = [&](int k) { if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) return false; said += m_.tok.is_mark(k) ? "" : std::string(m_.tok.bytes(k)); return !(cut = ++made >= most || busy()); };
     int last = dec.pick(lg.data()); bool ended = !take(last); while (!ended) last = dec.step(*s, last, take, ended);
     if (cut && made < most) return "";
     if (cut) said.resize(said.rfind('\n') == said.npos ? 0 : said.rfind('\n'));
@@ -592,7 +597,7 @@ bool ChatEngine::learn(const Room& r, Json& msgs, const std::string& today) {
         Json& m = msgs.a[i]; if (m.str("role") == "user") { question = m.str("text"); continue; }
         if (i + 6 < n || m.find("learned") || !m.find("steps") || Notes::of_now(question)) continue;  // the weather is old tomorrow
         std::vector<std::pair<Subject, std::vector<WebPage>>> l;
-        for (const Passages& p : passages_of(m)) { const std::string s = proposed(r, learn_request(p, question), true); if (s.empty()) return false; if (Subject x = learned_in(s, p, question); !x.name.empty() && !x.facts.empty()) l.push_back({std::move(x), p.pages}); }
+        for (const Passages& p : passages_of(m)) { const std::string q = learn_request(p, question), s = proposed(r, q, sure(question, q), true); if (s.empty()) return false; if (Subject x = learned_in(s, p, question); !x.name.empty() && !x.facts.empty()) l.push_back({std::move(x), p.pages}); }
         Json done = m.find("kept") ? *m.find("kept") : Json::array(); for (Json& x : keep_learned(l, *notes, vault->edit(), today, r.dir.substr(r.dir.rfind('/') + 1)).a) done.a.push_back(std::move(x));
         if (without_failed(done)) m.set("notes_failed", "write");
         m.set("kept", done); m.set("learned", true);
@@ -606,7 +611,7 @@ bool ChatEngine::renew(const Room& r, Json& msgs) {
     std::vector<std::pair<std::string, std::string>> l;
     for (const Json& x : old->a) {
         const std::string t = x.str("text"); const int n = std::max(40, (int)std::count_if(t.begin(), t.end(), [](unsigned char c) { return (c & 0xC0) != 0x80; })); if (n > kLongNote) continue;
-        const std::string s = tidy(proposed(r, "次の物語について、ノートを一つ書き直してください。\n\n<物語>\n" + story + "\n</物語>\n\n下は、没になった前の物語について書いたノート「" + utf8(fs_path(x.str("file")).stem()) + "」です。形(見出し、箇条書き、項目、長さ)だけを手本にし、中身は使いません。\n\n<前のノート>\n" + t + "\n</前のノート>\n\n同じ形で、上の新しい物語について、" + std::to_string(n) + "字くらいで書いてください。物語の文をそのまま写さず、短くまとめます。物語に書いてあることだけを書きます。人の名前は、物語の中でその人の名前だとはっきり分かるものだけを使い、分からなければ「私」「主人公」「漁師」のように書きます。町や船の名前を人の名前にしてはいけません。ノートの中身だけを書き、題名、前置き、説明は書きません。", true, "", std::max(kMostSaid, 3 * n))); if (s.empty()) return false;
+        const std::string q = "次の物語について、ノートを一つ書き直してください。\n\n<物語>\n" + story + "\n</物語>\n\n下は、没になった前の物語について書いたノート「" + utf8(fs_path(x.str("file")).stem()) + "」です。形(見出し、箇条書き、項目、長さ)だけを手本にし、中身は使いません。\n\n<前のノート>\n" + t + "\n</前のノート>\n\n同じ形で、上の新しい物語について、" + std::to_string(n) + "字くらいで書いてください。物語の文をそのまま写さず、短くまとめます。物語に書いてあることだけを書きます。人の名前は、物語の中でその人の名前だとはっきり分かるものだけを使い、分からなければ「私」「主人公」「漁師」のように書きます。町や船の名前を人の名前にしてはいけません。ノートの中身だけを書き、題名、前置き、説明は書きません。", s = tidy(proposed(r, q, sure(story, q), true, "", std::max(kMostSaid, 3 * n))); if (s.empty()) return false;
         if (s.find_first_not_of(" \r\n") != s.npos && s.find("物語>") == s.npos && s.find("ノート>") == s.npos) l.push_back({x.str("file"), s});
     }
     Json done = m.find("changes") ? *m.find("changes") : Json::array(); for (auto& [file, s] : l) try { done.a.push_back(vault->made_anew(r.dir.substr(r.dir.rfind('/') + 1), file, s)); } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", file.c_str(), e.what()); }
@@ -624,7 +629,7 @@ void ChatEngine::keep_notes(std::unique_lock<std::mutex>& l) {
             if (!msgs.a.back().find("talk")) {
                 std::string all, said; Talk before; for (const Json& m : msgs.a) { all += m.str("text") + "\n"; if (m.str("role") == "user") said += m.str("text") + "\n"; if (const Json* k = m.find("talk")) before = Talk::of(*k); }
                 const auto lost = st_->forgotten(); const bool forgotten = std::find(lost.begin(), lost.end(), 1) != lost.end(); int day = 0; const std::tm date = local_day(day); char b[80]; static const char* const kDays[] = {"日", "月", "火", "水", "木", "金", "土"}; std::snprintf(b, sizeof b, "%d年%d月%d日(%s)", date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, kDays[date.tm_wday]);
-                const std::string s = proposed(r, talk_request(b, known_facts(said.size() > 2000 ? said.substr(said.size() - 2000) : said, *notes, vault->edit())), false, "話題:"); again = s.empty();
+                const std::string q = talk_request(b, known_facts(said.size() > 2000 ? said.substr(said.size() - 2000) : said, *notes, vault->edit())), s = proposed(r, q, sure(said, q + all), false, "話題:"); again = s.empty();
                 if (!again && !stop_) { Talk t = talk_in(s); check(t, all, said, iso);
                     // Only what was said today is counted from today. Of a conversation that began earlier that is the last question for sure.
                     std::string older; const Json* n = chat.find("note"); if (n && n->str("begun") != iso) for (size_t i = 0; i + 2 < msgs.a.size(); i++) older += msgs.a[i].str("text") + "\n";
@@ -1604,8 +1609,7 @@ Json ChatEngine::answer(Answer& a) {
     msgs.a.push_back(question);
     Sampling sp = recommended(m_.ws->dir, think && !talk.anew); sp.temperature = std::clamp(opt.num("temperature", sp.temperature), 0.0, 2.0); sp.top_p = std::clamp(opt.num("top_p", sp.top_p), 0.01, 1.0); sp.top_k = (int)std::clamp(opt.num("top_k", sp.top_k), 0.0, 1000.0); sp.presence = std::clamp(opt.num("presence_penalty", sp.presence), 0.0, 2.0); if (const Json* one = opt.find("one_script"); one && one->b) sp.home = script_of_question(text);
     if (sp.home == Script::NONE && only_japanese(text)) sp.home = Script::JAPANESE, sp.latin = script_of_question(text) == Script::JAPANESE;
-    for (size_t i = msgs.a.size(); sp.home != Script::NONE && i-- > 0 && i + 12 > msgs.a.size();) if (msgs.a[i].str("role") == "user") for (const char* before : {"", " "})  // words that the user writes
-        for (int x : m_.tok.encode(before + msgs.a[i].str("text").substr(0, 8000))) if (script_of(m_.tok.bytes(x)) != sp.home) sp.own.insert(x);
+    for (size_t i = msgs.a.size(); sp.home != Script::NONE && i-- > 0 && i + 12 > msgs.a.size();) if (msgs.a[i].str("role") == "user") allow(sp, m_.tok, msgs.a[i].str("text").substr(0, 8000));  // words that the user writes
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", effort != 1 ? 1e18 : talk.anew ? std::min<double>(kLight, std::max(200.0, opt.num("max_tokens", 1e6) / 3)) : kLight); Rounds circle; bool round_and_round = false; const int wanted_times = times_asked(text);  // without a limit only as long as they get anywhere; who asks for a number of them gets it
     bool hurried = old.find("hurried"), repeats = false, remade = false, unchanged = false, ponder = think; std::string lines_shown; int asked_lines = 0; const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();

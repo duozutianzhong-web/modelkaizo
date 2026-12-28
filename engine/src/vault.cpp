@@ -898,6 +898,10 @@ Change Vault_edit::property(const std::string& note, const std::string& typed, c
     Change c; c.what = "property"; c.file = w.path; return keep(t.vault, c, {s});
 }
 Change Vault_edit::trash(const std::string& note) { const Tree t(notes_); const Which w = which(t, note); Step s; s.path = w.path; s.was = t.read(*w.seen); s.stays = false; s.bin = true; Change c; c.what = "trash"; c.file = w.path; c.before = s.was; return keep(t.vault, c, {s}); }
+Change Vault_edit::reverse(const std::string& id) {
+    if (!is_change(id) || !there(fs_path(at(id)))) say("This change is not known any more."); const auto p = read_record(id); const Tree t(notes_); const Step& s = p->steps.at(0); if (t.vault != p->vault || p->steps.size() != 1 || !s.to.empty() || !is(t.at(s.path), s.stays, "", s.seal)) changed(s.path);
+    Step b = back(s); if (s.stays) b.was = all_of(t.at(s.path)); b.bin = !b.stays; b.made = s.mine; b.seal.clear(); Change c; c.what = !b.there ? "create" : b.stays ? "replace" : "trash"; c.file = s.path; return keep(t.vault, c, {b});
+}
 
 // --- Links
 namespace {
