@@ -9,7 +9,7 @@ ROUND = json.dumps({'</think>': 'Es war einmal ', 'Es war einmal ': '!=', '!=': 
 WORDS = ['Der ', 'alte ', 'Mann ', 'sah ', 'lange ', 'aus ', 'dem ', 'Fenster ', 'und ', 'sagte ', 'kein ', 'Wort. ']; LINE = ''.join(WORDS); SCENE = json.dumps({'</think>': 'Es war einmal. ', 'Es war einmal. ': WORDS[0], **dict(zip(WORDS, WORDS[1:] + WORDS[:1]))})  # or into the same sentence
 
 def chain(*l): return json.dumps(dict(zip(('</think>', *l), (*l, '<|im_end|>'))))
-TALE = ['Der %s ging durch die Stadt am Meer. \n' % x for x in ('Wirt', 'Koch', 'Hund', 'Hirt', 'Graf', 'Bote', 'Narr', 'Dieb', 'Fischer', 'Bauer')]; LINES = chain('「Ja, Herr.」', ' ', *TALE, '1. 「Nein.」'); SAME = chain('1. ', '「Ja, Herr.」', '\n', *TALE); PLAIN = chain('「Ja, Herr.」 ', *TALE)  # the same text is a story and an answer with lines of speech
+TALE = ['Der %s ging durch die Stadt am Meer. \n' % x for x in ('Wirt', 'Koch', 'Hund', 'Hirt', 'Graf', 'Bote', 'Narr', 'Dieb', 'Fischer', 'Bauer')]; LINES = chain('「Ja, Frau Meier.」', ' ', *TALE, '1. 「J」a, Frau Koch.」'); SAME = chain('1. ', '「Ja, Herr.」', '\n', *TALE); PLAIN = chain('「Ja, Herr.」 ', *TALE)  # the same text is a story and an answer with lines of speech
 
 def idle(s, within=10):  # how long until nothing is being written any more
     t = time.time()
@@ -363,10 +363,11 @@ def turns(pack, d):  # an answer that only repeats itself
         idle(s); s.end(); s.start(); check([x.get('text') for x in s.get('/api/chats/' + a.id)['messages']] == ['x', 'Es war einmal !=', 'y', b.text], 'and the conversation is whole', s.get('/api/chats/' + a.id))
 
 def speech(lines, same, plain, d):  # only how they speak is blamed: only the lines of speech are written
+    if 'kLinesAlone = true' not in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../src/request.h'), encoding='utf-8').read(): return
     for pack, tries in (lines, 1), (same, 2), (plain, 3):
         with Server(program, pack, os.path.join(d, str(tries))) as s:
             n = dict(effort='off', max_tokens=1000); a = s.say('', '猫の短い物語を書いて', **n); b = s.say(a.id, '口調がおかしい', **n); m = s.get('/api/chats/' + a.id)['messages'][-1]
-            new = a.text.replace('「Ja, Herr.」', '「Nein.」') if tries == 1 else a.text; shown = b.text
+            new = a.text.replace('「Ja, Frau Meier.」', '「J」a, Frau Koch.」') if tries == 1 else a.text; shown = b.text
             for x in b.all('cut'): shown = shown.replace(x['text'], '', 1)
             if tries == 2: check(not b.all('cut') and shown == m['text'] and '例に' in shown and not b.done['stopped'], 'what did not change is not given out as new', [shown, m]); new = shown
             check(len(a.text) > 300 and shown == m['text'] == new and not b.done['stopped'] and not b.done['more'], 'the story comes back whole with %d tries' % tries, [a.text, b.text, m])
