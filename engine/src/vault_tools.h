@@ -59,7 +59,7 @@ public:
     // just that was refused and offered in the answer before, to which the message may say yes.
     static std::string wish(const std::string& words, const std::string& action, const std::string& target, bool offered);
     // "値段を520円にして" names no note. For a change of a line from `before` to `after` in the note with this title and text: the words by which the
-    // person's order means just this line, which the line keeps ("値段"). None if it is no order, or if any word or number of it stands neither there nor in what is new.
+    // person's order means just this line, which the line keeps ("値段"), or which are to be taken out of it ("冷蔵庫の卵を消して"). None if it is no order, or if any word or number of it stands neither there nor in what is new.
     static std::vector<std::string> meant(const std::string& words, const std::string& title, const std::string& text, const std::string& before, const std::string& after);
     // Whether the words quote something or have a number that stands neither in the note nor in what is new: then they speak of another text.
     static bool elsewhere(const std::string& words, const std::string& note);
