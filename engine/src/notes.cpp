@@ -399,6 +399,11 @@ bool Notes::asks_of_own(const std::string& question) {
     for (auto& p : which) try { const std::string s = text_at(base, p).substr(0, 200000); for (auto& w : words) if (const Kind k = names(s, w); k == PERSON || (k == PROJECT && !of_world)) return true; } catch (const std::exception&) {}  // it has gone meanwhile
     return false;
 }
+static const char* const kOwnPeople = "妹|弟|姉|兄|母|父|祖母|祖父|おばあちゃん|おじいちゃん|娘|息子|孫|妻|夫|主治医|担任|上司|部下|同僚|大家";
+bool Notes::where_he_lives(const std::string& question) {
+    static const std::regex place("(" + std::string(kOwnPeople) + ")(さん|の先生)?(の|が)(今)?(住んでいる|住んでる|住む|暮らしている|暮らす|いる)?(町|街|市|村|県|地元|家の(近く|周り|まわり|あたり|辺り)|近所|ところ|所|辺り|あたり|住所)(の|は|で|に|から|まで|、)"), english("\\bmy (sister|brother|mother|father|wife|husband|son|daughter)('s (town|city|place|area|neighbou?rhood)| lives)\\b");
+    const std::string s = lower(question.substr(0, 400)); static const std::regex told("(に|で)(住|暮ら)(?:(?!。)[^\\n]){0,12}(" + std::string(kOwnPeople) + ")"); return (std::regex_search(s, place) && !std::regex_search(s, told)) || std::regex_search(s, english);
+}
 bool Notes::points_there(const std::string& question) {
     static const std::regex there("(^|、|。|の|今|に|は|で)(そこ|あそこ)(の|で|に|は|から|まで|へ|って)|(その|あの|この)(近く|付近|周辺|周り|まわり|あたり|辺|へん|町|街|村|土地|場所|地域|地方)|\\b(around|near|over) there\\b|\\bnearby\\b|\\bthere (now|today|tomorrow)\\b");
     return std::regex_search(lower(question.substr(0, 400)), there);
@@ -576,7 +581,8 @@ std::vector<Notes::Scored> Notes::rank(const std::string& question, const std::v
         for (size_t p = 0; p + 1 < fresh_.size(); p += 2 + fresh_[p + 1]) look(fresh_[p], &fresh_[p + 2], fresh_[p + 1]);
         std::vector<uint32_t> w; for (size_t i = 0; i < parts_.size(); i += 2) { SealedIn f(part_file(parts_[i]), key_); while (f.left()) { uint32_t h[2]; f.get(h, sizeof h); if (uint64_t(h[1]) * 4 > f.left()) throw Locked(part_file(parts_[i])); w.resize(h[1]); f.get(w.data(), w.size() * 4); look(h[0], w.data(), w.size()); } }
     }
-    double length = 0, total = 0, about = 0; for (auto& n : notes_) length += double(n.terms) / double(N); for (auto& w : want) { w.rare = w.weight * std::log(1 + (double(N) - w.in + 0.5) / (w.in + 0.5)); total += w.rare; if (w.noun >= 0) about += w.rare * w.part; }
+    double length = 0, total = 0, about = 0; for (auto& n : notes_) length += double(n.terms) / double(N); const bool own = !talks && is_own(question);  // a word that no note has tells none from another: there it counts as one that stands in a single note
+    for (auto& w : want) { const double in = own ? std::max(w.in, 1) : w.in; w.rare = w.weight * std::log(1 + (double(N) - in + 0.5) / (in + 0.5)); total += w.rare; if (w.noun >= 0) about += w.rare * w.part; }
     if (names) names->called = std::any_of(want.begin(), want.end(), [](auto& w) { return w.noun == -2 && w.in; });
     std::vector<float> score(N), held(N); for (uint32_t h : hits) { const uint32_t i = h >> 12; const Want& w = want[h >> 6 & 63]; const double t = (h & 63) / 2.0; score[i] += float(w.rare * t * 2.2 / (t + 1.2 * (0.4 + 0.6 * notes_[i].terms / length))); if (w.noun >= 0) held[i] += float(w.rare * w.part); }
     // A note whose name stands in the question, or whose day is meant, comes first whatever it says.

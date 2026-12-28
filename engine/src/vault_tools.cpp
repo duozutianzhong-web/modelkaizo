@@ -117,7 +117,12 @@ std::string VaultTools::correction(const std::string& wish, const std::string& a
             + "|^\\s*(please |can you |could you |would you )*(add|change|set|update|delete|remove|erase|save|store|note|write down|record|remember|remind|notify|alert|wake|book|order|reserve|rename|move|correct|fix)\\b"),
         of_text("文章|この文|次の文|文面|英文|作文|メール|手紙|報告|コード|関数|翻訳|誤字|脱字|(語|丁寧|文|表|書き|短く|長く|風|調|形)にして|(:|：)\\s*\\S|\\n|\\b(text|sentence|paragraph|code|e-?mail|letter|typo)\\b");
     const bool polite = any(w, std::regex("ノート|メモ|日記|リスト|タスク")) && Notes::to_be_done(w) && !Notes::only_asks(w) && !only_reads(w);
-    if ((!any(w, order) && !polite) || any(std::regex_replace(w, std::regex("\\d(:|：)\\d|\\s+$"), ""), of_text)) return "";
+    if (any(std::regex_replace(w, std::regex("\\d(:|：)\\d|\\s+$"), ""), of_text)) return "";
+    if (!any(w, order) && !polite) {  // nobody asked for it, and it says that it wrote into a note
+        static const std::regex wrote("(ノート|メモ|日記|保管庫)(?:(?!。|」|が|とあ|と書)[^\\n]){0,120}(書き足し|書き加え|書き込み|書き留め|追記し|追加し|記入し|保存し|記録し|登録し|メモし|作成し|更新し|書いておき|残しておき|まとめておき)(ておき)?ました(?!と|」|が|か)|\\bi('ve| have)? (just )?(added|saved|written|wrote|recorded|noted|updated|created)\\b[^.\\n]{0,60}\\b(note|notes|vault|diary)\\b", std::regex::icase), before("先ほど|さっき|すでに|既に|以前|前回|\\[\\d+\\]|\\b(already|earlier|before)\\b", std::regex::icase);
+        std::istringstream in(answer.substr(0, 20000)); bool claims = false; for (std::string l, one; std::getline(in, l);) for (size_t p = 0, e; p < l.size(); p = e) { e = l.find("。", p); e = e == l.npos ? l.size() : e + 3; one = l.substr(p, e - p); for (size_t a, z; (a = one.find("「")) != one.npos && (z = one.find("」", a)) != one.npos;) one.erase(a, z + 3 - a); claims = claims || (any(one, wrote) && !any(one, before)); }
+        return !claims ? "" : std::any_of(wish.begin(), wish.end(), [](unsigned char c) { return c >= 0xE3; }) ? "\n\n(プログラムからの確認: この返事では、ノートは何も変更されていません。)" : "\n\n(From the program: no note was changed in this answer.)";
+    }
     static const std::string did = "(し|いたし|)(ておき|てあり|)まし(た|て)", will = "(し|いたし|)(ておき|ておいてあげ)ます";
     static const std::regex change("(変更|修正|訂正|更新|改名|移動)(" + did + "|" + will + ")|(直|移|増や|減ら|ずら|に|消|外)し(ておき|)(まし(た|て)|ておきます)|(書き換え|替え|換え|変え|改め|上げ|下げ)(ておき|)まし(た|て)|(削除|消去)(" + did + "|" + will + "|します)|取り除き(ておき|)ました|(追加|追記|記入)(" + did + "|" + will + ")|(書き込み|書き加え|書き足し|付け加え|加え)(ておき|)ました"
             "|(保存|記録|登録|メモ|作成)(" + did + "|" + will + ")|(書いて|残して|入れて|控えて)おき(ました|ます)|\\b(changed|updated|corrected|renamed|moved|deleted|removed|erased|added|saved|recorded|noted|stored)\\b|\\b(i'll|i will) (save|note|record|store|write)\\b"),
