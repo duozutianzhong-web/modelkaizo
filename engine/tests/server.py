@@ -334,6 +334,12 @@ def early(name, pack, d):  # files that are read before the question is there: n
                 if time.time() - t > 30: raise RuntimeError(f'only {r} is read')
                 time.sleep(0.01)
             return r
+        def typed(id, text, until=1, **o):
+            t = time.time()
+            while (r := json.loads(s.ask('POST', '/api/early', {'chat': id, 'files': [], 'text': text, 'typed': True, 'options': o})[1])['done']) < until:
+                if time.time() - t > 30: raise RuntimeError(f'only {r} is read')
+                time.sleep(0.01)
+            return r
         def ask(id, files, q='Why?'):
             e = list(s.listen('/api/send', {'chat': id, 'new': True, 'text': q, 'files': files, 'options': n})); return (Answer(e).text, e[-1]['total'], os.path.getsize(os.path.join(home(d), id, 'tokens'))), e[-1]['read_tokens'], e[-1]['type']  # which tokens these are, `selftest` compares
         new = lambda: f'1-{next(ids)}'; plain = ask(new(), [add()]); two = ask(new(), [add(), add('Etwas anderes. ' * 40)]); check(plain[1] > 500 and plain[2] == 'done', name + ': answers about a file', plain[1:])
@@ -347,6 +353,26 @@ def early(name, pack, d):  # files that are read before the question is there: n
         check(not inside(id), name + ': what was read of a removed file is gone', inside(id)); got = ask(id, [f]); check(got[0] == plain[0], name + ': and the rest is answered', got[1:])
         id, f, other = new(), add(), new(); read(id, [f], until=0.05); check(ask(other, [], 'Hm?')[2] == 'done' and set(inside(id)) <= {'memory.kv', 'memory.rec'}, name + ': another question goes first', inside(id)); read(id, [f]); got = ask(id, [f]); check(got[0] == plain[0] and got[1] < 40, name + ': then it is read again', got[1:])
         check(json.loads(s.ask('POST', '/api/early', {'chat': id, 'files': [add()], 'text': 'a'})[1]) == {'done': 1} and [s.ask('POST', '/api/early', {'chat': c, 'files': [x], 'text': 'a'})[0] for c, x in (('../x', add()), ('1-98', '1-1'))] == [404, 404], name + ': only for a new conversation and files that are there')
+        # A long text in the input field, before it is sent.
+        gone = lambda id: any(not inside(id) or time.sleep(0.01) for _ in range(500)); raw = lambda id: b''.join(open(os.path.join(home(d), id, x), 'rb').read() for x in inside(id))
+        q = text + '. Und nun?'; whole = ask(new(), [], q); id = new(); typed(id, text); had = raw(id); left = inside(id); listed = [x['id'] for x in s.get('/api/chats')]; got = ask(id, [], q)
+        check(got[0] == whole[0] and got[1] < 150 < 500 < whole[1], name + ': a long text that is read as it is typed changes nothing', [got[0] == whole[0], got[1:], whole[1:]])
+        words = [x.encode(c) for x in ('Zeile 1', '. Zeile', 'Zeile ') for c in ('utf-8', 'utf-16-le')]; tokens = open(os.path.join(home(d), id, 'tokens'), 'rb').read()
+        check(id not in listed and set(left) <= {'memory.kv', 'memory.rec'} and (had or name.endswith('llama')) and not any(w in had or w in tokens for w in words), name + ': and nobody can read it on the disk', [left, len(had)])
+        id = new(); typed(id, text); part = typed(id, text + '. Noch eine Zeile. Und noch eine, die etwas laenger ist als die erste und hier endet', until=0.01); got = ask(id, [], q); check(got[0] == whole[0] and part > 0.8, name + ': nor what is typed behind it', [got[1:], part])
+        id = new(); typed(id, text, until=0.05); got = ask(id, [], q); check(got[0] == whole[0], name + ': nor when it is sent in the middle', got[1:])
+        id = new(); typed(id, 'Vorher. ' + text); got = ask(id, [], q); check(got[0] == whole[0], name + ': nor what was changed at its beginning', got[1:])
+        id = new(); typed(id, text); s.ask('POST', '/api/early', {'chat': id, 'files': [], 'text': 'a'}); check(gone(id), name + ': taken out, it is gone', inside(id))
+        id = new(); typed(id, text, until=0.05); s.ask('POST', '/api/early', {'chat': id, 'files': [], 'text': 'a'}); check(gone(id), name + ': also while it is being read', inside(id))
+        id = new(); typed(id, text); t = time.time()
+        while inside(id) and time.time() - t < 30: time.sleep(0.1)
+        check(not inside(id) and time.time() - t < 15, name + ': and soon after the page is gone', [inside(id), time.time() - t])
+        id, other = new(), new(); typed(id, text, until=0.05); check(ask(other, [], 'Hm?')[2] == 'done', name + ': an answer goes before it'); typed(id, text); got = ask(id, [], q); check(got[0] == whole[0] and got[1] < 150, name + ': then it is read again', got[1:])
+        id = new(); r = s.ask('POST', '/api/early', {'chat': id, 'files': [], 'text': text, 'typed': True}, {'X-Forwarded-For': '1.2.3.4'}); time.sleep(0.5); check(not inside(id), name + ': not through a relay', [r[:2], inside(id)])
+        if os.path.exists(f'/proc/{s.p.pid}/stat'):
+            used = lambda: sum(map(int, open(f'/proc/{s.p.pid}/stat').read().rsplit(')', 1)[1].split()[11:13])) / os.sysconf('SC_CLK_TCK'); c, t = used(), time.time()
+            for i in range(6): typed(new(), f'{i} ' + ' '.join(f'{x}. Zeile {x * 7919 % 1000}' for x in range(400)))
+            c, t = used() - c, time.time() - t; check(c < 1.3 * t + 0.1, name + ': with one thread allowed it takes one', [c, t])
         old, id, f, g = '2-1', '2-2', add(), add(); read(old, [g]); t = time.time(); read(id, [f]); t = time.time() - t; late = read(old, [g], until=0); got = ask(id, [f]); check(got[0] == plain[0] and got[1] < 40 and late == 0 and t < 8, name + ': the newest window counts, not one that is left open', [got[1:], late, t])
         id, f = new(), add(); read(id, [f], until=0.05); s.end(); there = inside(id); s.start(); check(there and not inside(id) and inside(other), name + ': after a crash nothing of it is left', [there, inside(id)]); check(ask(id, [f])[0] == plain[0], name + ': and it can be asked')
 
