@@ -1510,8 +1510,8 @@ Json ChatEngine::answer(Answer& a) {
     if (const Back way = goes_back(text); talk.back && way != Back::NO && !a.more) {
         auto l = versions(); std::erase_if(l, [&](size_t i) { return Copies::story(msgs.a[i]).empty(); });  // that one only says what it did with a note
         const auto of = [&](size_t i) { return (size_t)msgs.a[i].num("version", double(i)); };
-        const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; const bool nothing = !l.empty() && at && msgs.a[at - 1].find("same") && msgs.a[at - 1].str("text") != msgs.a[l.back()].str("text"); bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (!(nothing && way == Back::ONE) && i < now && !msgs.a[i].str("text").empty() && (to == now || way == Back::ONE)) to = of(i); }
-        if (any && !parts && !l.empty() && !msgs.a[to].str("text").empty()) {
+        const size_t now = l.empty() ? 0 : of(l.back()); size_t to = now; const bool nothing = !l.empty() && at && msgs.a[at - 1].find("same") && msgs.a[at - 1].str("text") != msgs.a[l.back()].str("text"); bool any = mended; for (const size_t i : l) { any = any || msgs.a[i].find("rejected"); if (!(nothing && way == Back::ONE) && i < now && (to == now || way == Back::ONE)) to = of(i); }
+        if (any && !parts && !l.empty()) {
             for (const size_t i : l) if (!msgs.a[i].find("rejected")) msgs.a[i].set("rejected", true);
             const Json& old_one = msgs.a[to]; const std::string was = old_one.str("text").size() < 300 && old_one.find("changes") ? Copies::story(old_one) : old_one.str("text"); emit(Json::object({{"type", "text"}, {"delta", was}})); Json r = Json::object({{"role", "assistant"}, {"think", ""}, {"text", was}, {"tokens", 0}, {"seconds", 0}, {"version", double(to)}}); if (!kept.a.empty()) r.set("changes", kept);
             msgs.a.resize(at); msgs.a.push_back(question); notes_follow(to, r, Copies::story(msgs.a[to])); msgs.a.push_back(r); if (open_.dir == here.dir) close(); if (!keep(a, chat)) return {};
