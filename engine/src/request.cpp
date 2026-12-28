@@ -353,7 +353,7 @@ std::string to_respeak(const std::string& story) {
 bool same_story(const std::string& story, const std::string& text) {
     const auto lines = [](const std::string& s) { std::vector<std::string> r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (x.size() > 6) r.push_back(x); return r; };
     const auto x = lines(story), y = lines(text); const size_t both = std::count_if(y.begin(), y.end(), [&](auto& l) { return std::find(x.begin(), x.end(), l) != x.end(); }), a = spoken(story).size(), b = spoken(text).size();
-    return (both >= 3 && both * 3 >= y.size()) || (a >= 3 && b * 3 >= a * 2 && text.size() * 2 > story.size());
+    return (both >= 3 && both * 3 >= y.size()) || (a >= 3 && b >= 3 && b * 3 >= a * 2 && text.size() * 2 > story.size());
 }
 bool renewed(const Respoken& r) { return !r.slipped && r.changed && r.changed * 3 >= r.given; }
 // How much two lines have in common, 0 to 1: pairs of characters that stand in both.
