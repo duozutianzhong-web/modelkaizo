@@ -20,10 +20,11 @@ bool makes_up(std::string question);
 enum class Back { NO, ONE, FIRST }; Back goes_back(const std::string& question);  // it asks for the version before, or the first one, and for nothing else
 struct StoryTalk { bool on = false, invents = false, writes = false, anew = false, blames = false, back = false, amends = false, manner = false, further = false; };  // back: it asks for a version that was rejected; amends: the story is to stay, but for one thing, with manner for how its people speak; further: it goes on behind what there is
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question);
-// The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. Their numbers rise. Empty if there is none at all. Not all: as far as the lines that are whole reach.
+// The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. If a number comes more than once, the last one that is new counts. Empty if there is none at all. Not all: as far as the lines that are whole reach.
 std::vector<std::string> spoken(const std::string& story);
 std::string to_respeak(const std::string& story);  // "number. (the end of the narration before it) 「...」" on a line for each
-struct Respoken { std::string text; size_t last = 0, given = 0, changed = 0; bool whole = false; };  // last: the highest number, given: how many came, whole: nothing is missing behind it
+struct Respoken { std::string text; size_t last = 0, given = 0, changed = 0; bool whole = false; };  // last: the highest number, given: how many of them came, changed: how many are new, whole: the last number is there. renewed(): enough of it is new
+bool renewed(const Respoken& r);
 Respoken respoken(const std::string& story, const std::string& lines, bool all = true);
 // Of what the user laid down about the people of a story, what each of them sounds like and where they stand: a line for each person, those named in `now` first, at most `most` bytes. Empty if nobody's speech was laid down.
 std::string cast_of(const std::vector<std::string>& his, const std::string& now, size_t most);

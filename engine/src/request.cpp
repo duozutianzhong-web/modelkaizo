@@ -347,13 +347,15 @@ std::string to_respeak(const std::string& story) {
     }
     return r;
 }
+bool renewed(const Respoken& r) { return r.changed && r.changed * 3 >= r.given; }
 Respoken respoken(const std::string& story, const std::string& lines, bool all) {
     const auto at = speech_in(story); std::vector<std::string> now(at.size()); Respoken z; size_t& last = z.last; std::istringstream in(all ? lines : lines.substr(0, lines.rfind('\n') + 1));
     for (std::string x; std::getline(in, x);) {
         size_t i = x.find_first_not_of(" \t*-"); size_t n = 0, digits = 0; if (i == x.npos) continue;
         for (; i < x.size() && digits < 5; digits++) if (std::isdigit((unsigned char)x[i])) n = n * 10 + (x[i++] - '0'); else if (!x.compare(i, 2, "\xEF\xBC") && i + 2 < x.size() && (unsigned char)x[i + 2] >= 0x90 && (unsigned char)x[i + 2] <= 0x99) n = n * 10 + ((unsigned char)x[i + 2] - 0x90), i += 3; else break;
-        if (const size_t to = x.rfind("→「"); to != x.npos) i = std::max(i, to); const size_t a = x.find("「", i), b = x.rfind("」"); if (!digits || n <= last || n > at.size() || a == x.npos || b == x.npos || b <= a + 3) continue;
-        now[n - 1] = x.substr(a, b + 3 - a); last = n, z.given++, z.changed += now[n - 1] != story.substr(at[n - 1].first, at[n - 1].second - at[n - 1].first);
+        if (const size_t to = x.rfind("→「"); to != x.npos) i = std::max(i, to); const size_t a = x.find("「", i), b = x.rfind("」"); if (!digits || !n || n > at.size() || a == x.npos || b == x.npos || b <= a + 3) continue;
+        const std::string line = x.substr(a, b + 3 - a), was = story.substr(at[n - 1].first, at[n - 1].second - at[n - 1].first); std::string& to = now[n - 1];
+        z.given += to.empty(); if (line != was) z.changed += to.empty() || to == was, to = line; else if (to.empty()) to = line; last = std::max(last, n);
     }
     if (!last) return z; std::string& r = z.text; size_t from = 0; for (size_t i = 0; i < (all ? at.size() : last); i++) { r += story.substr(from, at[i].first - from) + (now[i].empty() ? story.substr(at[i].first, at[i].second - at[i].first) : now[i]); from = at[i].second; }
     r += all ? story.substr(from) : last < at.size() ? story.substr(from, at[last].first - from) : ""; z.whole = last == at.size(); return z;

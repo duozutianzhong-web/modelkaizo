@@ -368,9 +368,9 @@ def speech(lines, same, plain, d):  # only how they speak is blamed: only the li
             n = dict(effort='off', max_tokens=1000); a = s.say('', '猫の短い物語を書いて', **n); b = s.say(a.id, '口調がおかしい', **n); m = s.get('/api/chats/' + a.id)['messages'][-1]
             new = a.text.replace('「Ja, Herr.」', '「Nein.」') if tries == 1 else a.text; shown = b.text
             for x in b.all('cut'): shown = shown.replace(x['text'], '', 1)
-            if tries == 2: check(len(b.all('cut')) == 2 and shown == m['text'] and '例に' in shown and not b.done['stopped'], 'what did not change is not given out as new', [shown, m]); new = shown
+            if tries == 2: check(not b.all('cut') and shown == m['text'] and '例に' in shown and not b.done['stopped'], 'what did not change is not given out as new', [shown, m]); new = shown
             check(len(a.text) > 300 and shown == m['text'] == new and not b.done['stopped'] and not b.done['more'], 'the story comes back whole with %d tries' % tries, [a.text, b.text, m])
-            check(b.done['tokens'] == tries * (3 if tries == 2 else a.done['tokens']), 'asked %d times' % tries, [a.done, b.done]); c = s.say(a.id, '口調がおかしい', effort='off', max_tokens=5); tries != 1 or check(c.text == new, 'cut short the story stays', c.text)
+            check(b.done['tokens'] == tries * a.done['tokens'], 'asked %d times' % tries, [a.done, b.done]); c = s.say(a.id, '口調がおかしい', effort='off', max_tokens=5); tries != 1 or check(c.text == new, 'cut short the story stays', c.text)
             idle(s); e = s.say(a.id, 'x', **n); check(e.text.strip() == a.text.strip(), 'and the conversation goes on', e.text)
 
 def versions(pack, d):  # an earlier version of a story comes back as it was
