@@ -21,7 +21,7 @@ enum class Back { NO, ONE, FIRST }; Back goes_back(const std::string& question);
 struct StoryTalk { bool on = false, invents = false, writes = false, anew = false, blames = false, back = false, amends = false, manner = false, further = false; };  // back: it asks for a version that was rejected; amends: the story is to stay, but for one thing, with manner for how its people speak; further: it goes on, and something laid down is changed on the way
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question);
 // The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. If a number comes more than once, the last one that is new counts. Empty if there is none at all. Not all: as far as the lines that are whole reach.
-constexpr bool kLinesAlone = true;  // where only their speech is blamed, only the lines of speech are written; if not, the story as a whole
+constexpr bool kLinesAlone = false;  // where only their speech is blamed, only the lines of speech are written; if not, the story as a whole
 std::vector<std::string> spoken(const std::string& story);
 std::string to_respeak(const std::string& story);  // "number. (the end of the narration before it) 「...」" on a line for each
 struct Respoken { std::string text; size_t last = 0, given = 0, changed = 0; bool whole = false, slipped = false; };  // last: the highest number, given: how many of them came, changed: how many are new, whole: the last number is there. slipped: a line stands in the place of another one, or that is not certain. renewed(): enough of it is new, and in its place
