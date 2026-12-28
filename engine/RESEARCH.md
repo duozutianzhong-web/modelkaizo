@@ -314,4 +314,16 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 - That is so even if stops cost more than thought. The table above with 1.38 lists a stop, each 0.1 / 0.2 / 0.5 ms (guessed), 0.11 ms for an expert to the card and 0.51 for one from the SSD, 2,900 places, change per pass [C]: lead 1.3 +0.5 / +0.4 / -0.2 ms, lead 1.1 +3.6 / +3.1 / +1.9; if the next layer were known perfectly -2.1 / -3.9 / -9.5.
 - What a real card does is told by a line in the log after each answer written there, and on the page about the load: lists, stops, ms computed by the card's own clock, around its lists, waiting for the SSD, experts and where from.
 - Arithmetic is not what holds the card up. Instructions per weight in the inner loop, as the open AMD driver compiles them for an RX 6600 (it does so without a card) [M], inputs at a time in brackets: D3 3.7 (1), Y3 4.0 (1), N4 8.0 (1), K5 2.8 / 5.1 (1 / 4), K6 3.1 / 5.7, B8 1.3 / 2.8. That is 4 to 5 ms a pass on an RTX 3060 Ti, RTX 4060 or RX 6600, where reading the weights takes 8 to 27 [C]. An invocation now does four rows with up to 4 inputs and reads the inputs once for them, and N4 has a table of two codes: N4 3.3, K5 1.7 / 3.3, K6 1.8 / 3.9, B8 0.5 / 1.4, words read for K5, K6 and B8 with 4 inputs 60 to 67% fewer [M]. Less work for the card, hardly more speed.
+- Sending guessed experts over the copy queue while the card computes, replayed with arrival times (the two texts, 2,670 places, a guess known 0.1 ms after its layer chose, a stop 0.14 ms, speeds assumed) [R, C]. ms a pass on PCIe 3 / 4 with an SSD of 2.6 GB/s, then with 5; experts from the SSD; MB over the bus:
+
+| | 3, 2.6 | 4, 2.6 | 3, 5 | 4, 5 | SSD | bus |
+|---|---|---|---|---|---|---|
+| as built: the bus waits for the SSD | 40.5 | 35.0 | 36.5 | 31.0 | 16.3 | 132 |
+| what lies in RAM goes at once, in a list of its own | 38.3 | 34.3 | 35.0 | 30.4 | 16.3 | 132 |
+| each goes as soon as it can (lists for that not counted) | 36.8 | 33.0 | 33.6 | 29.1 | 16.3 | 132 |
+| and guesses that lie in RAM, lead 1.0 | 33.6 | 30.9 | 29.9 | 26.9 | 16.4 | 195-204 |
+| and those on the SSD that are right in 60% | 33.2 | 30.4 | 29.7 | 26.6 | 17.0-17.3 | 196-205 |
+
+  The guesses need a list for each layer, or the card must not see what has come: 4 ms, which is all they bring. Of guesses that lie on the SSD 64% are right from a lead of 1.4, two layers ahead never more than 39%.
+- Lossless packing on the bus: one fixed table for each kind of byte of a matrix leaves 96.3% of an expert (one of each layer) [M]: codes 96-98%, signs 100%, scales 72-88%. At most 0.4 of 11 ms.
 - An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.
