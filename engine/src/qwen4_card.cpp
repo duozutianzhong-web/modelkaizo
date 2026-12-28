@@ -99,7 +99,7 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
     try { o.pass.run({s.len(), M, n, n_logits, embed.data(), hashed, s.slots.data() + M / 4}, blocks(s)); }
     catch (const GpuError& e) { lose(s, e.what()); throw; }
     catch (...) { lose(s, nullptr); throw; }
-    const int done = int((M + n) / 4 - M / 4); o.done_blocks.resize(s.attn.size() * done * OnCard::kDone);  // now, as others may use the card before accept()
+    card->did.passes++; const int done = int((M + n) / 4 - M / 4); o.done_blocks.resize(s.attn.size() * done * OnCard::kDone);  // now, as others may use the card before accept()
     for (size_t l = 0; l < s.attn.size(); l++) for (int i = 0; i < done; i++) { uint8_t* to = &o.done_blocks[(l * done + i) * OnCard::kDone]; std::memcpy(to, o.pass.block((int)l, i), GpuAttention::kBlock); std::memcpy(to + GpuAttention::kBlock, o.pass.attention().record((int)l, i), c.ix_dim + 2); }
     if (n_logits) std::memcpy(logits, o.pass.logits(), size_t(n_logits) * head_.nr * 4);
     for (int l = 0; l < c.layers; l++) if (!c.linear[l]) for (int t = 0; t < n; t++) if (o.pass.chose(M + t + 1)) {  // as BlockModel::select() counts

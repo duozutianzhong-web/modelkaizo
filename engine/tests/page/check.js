@@ -330,9 +330,19 @@ const listenedTo = async b => {
   await c.close();
 };
 
+// The page about the load with all that an engine can say, and without a graphics card
+const load = async b => {
+  const s = await serve({}), c = await b.newContext(), p = await c.newPage(); p.on('pageerror', e => ok(false, 'page about the load: error', e.message));
+  let card = { ms: 38.25, lists: 37.4, stops: 27.1, computed_ms: 14, lists_ms: 17.7, ssd_ms: 8.4, from_ram: 82.5, from_ssd: 16.5 };
+  await p.route('**/api/load*', r => r.fulfill({ json: { run: 1, every: 1, up: 60, cpu: { name: 'CPU', cores: 4, threads: 4, used: 40, own: 30, each: [40, 40, 40, 40] }, ram: { total: 8e9, free: 3e9, used: 5e9, own: 4e9, budget: 5e9 }, disk: { own: 1e6, all: 2e6, free: 1e11, total: 5e11 }, model: { name: 'M', capacity: 9, threads: 4, kernels: 'avx2', doing: 'idle', seconds: 1, reply: 50, speed: 70, card }, history: { from: 0, next: 1, cpu: [40], doing: [0] } } }));
+  const told = async () => { await p.goto(s.at + '/monitor'); await p.waitForFunction(() => document.querySelector('#model').children.length > 5 && !document.querySelector('#all').hidden, null, { timeout: 8000 }).catch(() => {}); return p.textContent('#model'); };
+  let x = await told(); ok(x.includes('14.0 / 3.7 / 8.4') && x.includes('37回(27回)') && x.includes('70') == false, 'the page about the load tells what the graphics card did', x);
+  card = undefined; x = await told(); ok(x.includes('avx2') && !x.includes('GPU'), 'and nothing about it where there is none', x); await c.close();
+};
+
 (async () => {
   const start = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' } }), at = async () => (await serve()).at, sizes = { wide: { viewport: { width: 1280, height: 860 } }, tablet: { viewport: { width: 768, height: 1000 }, colorScheme: 'dark' }, phone: { viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true } };
   const b = { newContext: async o => { const c = await start.newContext(o), open = c.newPage.bind(c), been = new Set(); c.newPage = async () => { const p = await open(), go = p.goto.bind(p); p.goto = (u, o) => { const r = relays.get(/^https?:..[^/]*/.exec(u)?.[0]); if (r && !been.has(r.at)) { been.add(r.at); u += (u.includes('#') ? '&' : '#') + r.link; } return go(u, o); }; return p; }; return c; } };
-  for (through of [false, true]) await Promise.all([...Object.keys(sizes).map(k => at().then(U => behaviour(b, U, k, sizes[k]))), ...['wide', 'phone'].map(k => at().then(U => listening(b, U, k + ' again', sizes[k]))), at().then(U => rendering(b, U)), others(b), secrets(b), obsidian(b), ...(through ? [listenedTo(b)] : [newer(b), limited(b), seeing(b), sizing(b), owning(b)])].map(x => x.catch(e => ok(false, 'broke off', String(e.stack).slice(0, 600)))));
+  for (through of [false, true]) await Promise.all([...Object.keys(sizes).map(k => at().then(U => behaviour(b, U, k, sizes[k]))), ...['wide', 'phone'].map(k => at().then(U => listening(b, U, k + ' again', sizes[k]))), at().then(U => rendering(b, U)), others(b), secrets(b), obsidian(b), ...(through ? [listenedTo(b)] : [load(b), newer(b), limited(b), seeing(b), sizing(b), owning(b)])].map(x => x.catch(e => ok(false, 'broke off', String(e.stack).slice(0, 600)))));
   await start.close(); servers.forEach(p => p.kill()); console.log(bad ? bad + ' failed' : 'all passed'); process.exit(bad ? 1 : 0);
 })().catch(e => { console.log('FAILED', String(e).slice(0, 600)); servers.forEach(p => p.kill()); process.exit(1); });
