@@ -1,6 +1,6 @@
 # The server from outside: conversations, whose they are, stopping, retrying, deleting, coming back after a crash, the way back to plain files, and requests that are broken or come from somewhere else.
 # server.py PROGRAM
-import base64, copy, http.client, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, zlib
+import base64, copy, http.client, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks()
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
@@ -359,6 +359,9 @@ def early(name, pack, d):  # files that are read before the question is there: n
         check(got[0] == whole[0] and got[1] < 150 < 500 < whole[1], name + ': a long text that is read as it is typed changes nothing', [got[0] == whole[0], got[1:], whole[1:]])
         words = [x.encode(c) for x in ('Zeile 1', '. Zeile', 'Zeile ') for c in ('utf-8', 'utf-16-le')]; tokens = open(os.path.join(home(d), id, 'tokens'), 'rb').read()
         check(id not in listed and set(left) <= {'memory.kv', 'memory.rec'} and (had or name.endswith('llama')) and not any(w in had or w in tokens for w in words), name + ': and nobody can read it on the disk', [left, len(had)])
+        if had:  # nor the tokens of it, four in a row, as numbers of any size
+            ids_ = [int(x) for x in re.findall(r'\d+', subprocess.run([program, 'tokenize', pack], input=text.encode(), capture_output=True).stdout.decode())]; rows = [ids_[k:k + 4] for k in range(8, len(ids_) - 60, 7)]
+            seen = [struct.pack(f'<4{k}', *x) for x in rows for k in 'HIQ' if k != 'H' or max(x) < 65536]; check(len(rows) > 20 and struct.pack('<4I', *rows[0]) in struct.pack(f'<{len(ids_)}I', *ids_) and not any(x in had for x in seen), name + ': nor its tokens', [len(rows), sum(x in had for x in seen)])
         id = new(); typed(id, text); part = typed(id, text + '. Noch eine Zeile. Und noch eine, die etwas laenger ist als die erste und hier endet', until=0.01); got = ask(id, [], q); check(got[0] == whole[0] and part > 0.8, name + ': nor what is typed behind it', [got[1:], part])
         id = new(); typed(id, text, until=0.05); got = ask(id, [], q); check(got[0] == whole[0], name + ': nor when it is sent in the middle', got[1:])
         id = new(); typed(id, 'Vorher. ' + text); got = ask(id, [], q); check(got[0] == whole[0], name + ': nor what was changed at its beginning', got[1:])
@@ -373,6 +376,10 @@ def early(name, pack, d):  # files that are read before the question is there: n
             used = lambda: sum(map(int, open(f'/proc/{s.p.pid}/stat').read().rsplit(')', 1)[1].split()[11:13])) / os.sysconf('SC_CLK_TCK'); c, t = used(), time.time()
             for i in range(6): typed(new(), f'{i} ' + ' '.join(f'{x}. Zeile {x * 7919 % 1000}' for x in range(400)))
             c, t = used() - c, time.time() - t; check(c < 1.3 * t + 0.1, name + ': with one thread allowed it takes one', [c, t])
+        for order in (text + '\n\nWrite a short story with these people.', 'この設定で物語を書いて。\n\n' + text):  # more is told before a story, and it is known when the text is read
+            whole = ask(new(), [], order + ' Danke.'); id = new(); typed(id, order); got = ask(id, [], order + ' Danke.'); check(got[0] == whole[0] and got[1] < 150 < 500 < whole[1], name + ': a text with the order for a story is read as that', [got[0] == whole[0], got[1:], whole[1:]])
+        talk = ''.join(f'「{x}. Zeile {x * 7919 % 1000}」\n' for x in range(100)); id = new(); r = json.loads(s.ask('POST', '/api/early', {'chat': id, 'files': [], 'text': talk, 'typed': True, 'options': n})[1]); time.sleep(0.5); check(not inside(id), name + ': a scene is not read before it is known what for', [r, inside(id)])
+        whole = ask(new(), [], talk + '\n上の文章を要約して。'); typed(id, talk + '\n上の文章を要約して。'); got = ask(id, [], talk + '\n上の文章を要約して。'); check(got[0] == whole[0] and got[1] < 150 < whole[1], name + ': and then it is', [got[1:], whole[1:]])
         old, id, f, g = '2-1', '2-2', add(), add(); read(old, [g]); t = time.time(); read(id, [f]); t = time.time() - t; late = read(old, [g], until=0); got = ask(id, [f]); check(got[0] == plain[0] and got[1] < 40 and late == 0 and t < 8, name + ': the newest window counts, not one that is left open', [got[1:], late, t])
         id, f = new(), add(); read(id, [f], until=0.05); s.end(); there = inside(id); s.start(); check(there and not inside(id) and inside(other), name + ': after a crash nothing of it is left', [there, inside(id)]); check(ask(id, [f])[0] == plain[0], name + ': and it can be asked')
 

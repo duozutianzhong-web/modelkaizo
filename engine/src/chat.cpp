@@ -383,6 +383,14 @@ bool ChatEngine::read_on(const Early& e, const Room& here, const Room& front, co
     }, e.typed ? m_.opt.max_batch : kEarly);  // in small pieces every one of them loads most of the experts again
     pending_.clear(); return st_->tokens == t || (st_->tokens.size() > t.size() && begins(w));  // or more, if something at its end was taken out
 }
+// What is told before a question that wants a story. lines: only its lines of speech are written.
+static std::string rule_of(const StoryTalk& t, bool ja, bool lines = false) { return std::string("\n\n") + (t.anew ? kAnew : lines ? kLines : t.manner ? kManner : t.amends ? kAmend : kStory)[ja] + (t.blames ? kBlamed[ja] : "") + (t.further ? kFurther[ja] : ""); }
+// Settings of characters or a scene, and not a word yet on what is to be done with it: a story is told something else before the text, so it would be read for nothing.
+static bool undecided(const std::string& s) {
+    if (cast_of({s}, s, 6000).empty() && spoken(s).size() < 8) return false;
+    static const std::regex order("(て|で)(ください|下さい|くれ|くれる|くれない|ほしい|欲しい|もらえる|ね|よ)?(。|！|!|\\?|？|\\s)*$|(お願い|頼む|頼み)[^\n]{0,20}$|^(please |summari[sz]e|translate|explain|check|correct|list|compare)", std::regex::icase);
+    const auto l = wishes_in(s); return l.empty() || !(std::regex_search(l[0], order) || std::regex_search(l.back(), order) || Notes::only_asks(l[0]) || Notes::only_asks(l.back()));
+}
 // Without what may still change as he goes on typing.
 static std::string settled(const std::string& s) {
     size_t e = 0; const size_t last = s.size() - std::min<size_t>(s.size(), 60); for (const char* c : {"\n", "。", ". "}) if (const size_t p = s.rfind(c, last); p != s.npos) e = std::max(e, p + std::strlen(c));
@@ -399,7 +407,10 @@ void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
         int day = 0; const std::tm date = local_day(day); const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : effort_of(e.options); const std::string rules = this->rules(who.secret); const auto& known = functions(tools ? may : 0); const std::string told = tidy((may ? tools ? opening(date, may) : today(date) : "") + in_force(rules));
         if (e.typed) {
             // Behind it he may go on typing, which can change the last tokens: it is read up to the last end of a sentence or a line.
-            const std::string all_of_it = e.question.str("text"); if (asks_clock(all_of_it) || story_talk({}, all_of_it).writes || ((may & NOTES) && Notes::in_story({}, all_of_it))) throw std::runtime_error("too early");  // more is told before such a question
+            const std::string all_of_it = e.question.str("text"); const StoryTalk talk = story_talk({}, all_of_it); const bool in_tale = talk.writes || Notes::in_story({}, all_of_it);
+            if (asks_clock(all_of_it) || talk.anew || (!in_tale && undecided(all_of_it))) throw std::runtime_error("too early");  // the minute and a plan are known when it is asked
+            const int given = Notes::in_story({}, all_of_it) ? may & ~NOTES : may; const auto& known = functions(tools ? given : 0);  // as answer() has it
+            const std::string told = tidy((given ? tools ? opening(date, given) : today(date) : "") + in_force(rules) + (talk.writes ? rule_of(talk, in_japanese(all_of_it)) : ""));
             const ChatWriter now = first(words(front, e.question), effort, told, known); const auto with = [&](const std::string& s) { Json q = e.question; q.set("text", s); return first(words(front, q), effort, told, known).tokens; };
             const std::string s = settled(all_of_it); std::vector<int> t = with(s + "1"); const auto b = with(s + "\n2"); t.resize(std::max<int64_t>(0, std::mismatch(t.begin(), t.end(), b.begin(), b.end()).first - t.begin() - 3));
             if (t.empty() || (int64_t)t.size() + m_.opt.max_batch >= m_.opt.context) throw std::runtime_error("too long to be read early");
@@ -1626,7 +1637,7 @@ Json ChatEngine::answer(Answer& a) {
             told += rules.empty() ? in_japanese(text) ? "\n\n前に伝えた「いつも守ってほしいこと」は取り消された。" : "\n\nWhat you were told to keep to in every reply no longer applies." : in_force(rules);
             rules_ = which; rules_at_ = (int)so_far;
         }
-        std::string of_question; if (story) { const bool ja = in_japanese(text) || (!his_words.empty() && in_japanese(his_words[0])); of_question = std::string("\n\n") + (talk.anew ? kAnew : !in_lines.empty() ? kLines : talk.manner ? kManner : talk.amends ? kAmend : kStory)[ja]; if (talk.blames) of_question += kBlamed[ja]; if (talk.further) of_question += kFurther[ja]; if (const std::string cast = talk.amends && !talk.manner ? "" : cast_of(his_words, text + tale_of(msgs), 6000); !cast.empty()) of_question += kCast[ja] + cast; if (!in_lines.empty()) of_question += "\n" + to_respeak(in_lines); } if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
+        std::string of_question; if (story) { const bool ja = in_japanese(text) || (!his_words.empty() && in_japanese(his_words[0])); of_question = rule_of(talk, ja, !in_lines.empty()); if (const std::string cast = talk.amends && !talk.manner ? "" : cast_of(his_words, text + tale_of(msgs), 6000); !cast.empty()) of_question += kCast[ja] + cast; if (!in_lines.empty()) of_question += "\n" + to_respeak(in_lines); } if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
         if (fresh && first) told += of_question;  // the first question has nothing told before it but the beginning
         told = tidy(told);
         if (fresh) w.add(fmt_.open(effort, told, known), !fmt_.apart); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
