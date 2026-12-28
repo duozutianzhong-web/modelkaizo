@@ -198,8 +198,10 @@ int main() {
     // How long a story shall be, and whether it has people with a manner of their own
     for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"3000字から4000字くらいでお願いします", 3500}, {"文字数は3000〜4000字。", 3500}, {"分量は3000字以上4000字以内", 3500}, {"2,000字で書いて", 2000}, {"about 600 words", 3000}, {"1889年、名字は二字", 0}}) check(std::to_string(letters_wanted(s)), std::to_string(n), "the length of: " + s);
     for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"鳴った。\n\n（了）\n", 14}, {"It rang.\nThe End", 9}, {"鳴った。\n「了解」\n", -1}, {"鳴った。\n終わりだ。", -1}, {"", -1}}) check(std::to_string((int)end_mark(s)), std::to_string(n), "a mark of the end: " + s);
+    for (auto& [s, n] : std::vector<std::pair<std::string, std::string>>{{"・ナギサの一人称「わたし」で、最初から最後まで。", "わたし"}, {"「俺」の視点で書いて", "俺"}, {"イツキ 一人称は「僕」。丁寧に話す", ""}}) check(teller_of(s), n, "who tells it: " + s);
+    check(secrets_of("- 年齢：24歳\n- 秘密：証文のことは、廉太と志乃しか知らない。\n- 口調：短い\n", 600), "秘密：証文のことは、廉太と志乃しか知らない。", "who knows what");
+    { const std::string x = "「若、この金の行き先だけは承服できませぬ」\n"; check(std::to_string(comes_back(x + "雪。\n" + x + "風。\n", 0) == std::string::npos) + std::to_string((int)comes_back(x + "雪。\n" + x + x, 0) == int(2 * x.size() + std::strlen("雪。\n"))), "11", "a line that comes a third time"); }
     check(std::to_string(letters_in("霧は、 a\n　b")), "5", "letters without spaces");
     check(std::to_string(lays_people("瀬名 一人称は「俺」\n小夜 口調は丁寧")) + std::to_string(lays_people("一人称は「俺」の物語を書いて")), "10", "two people or more");
-    check(std::to_string(other_language("語尾に「っしょ」。3000字の物語")) + std::to_string(other_language("英語で話す船員の物語")), "01", "another language is named");
     return bad != 0;
 }

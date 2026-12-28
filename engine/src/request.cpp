@@ -360,7 +360,18 @@ static constexpr std::array kSpeaks{"一人称", "口調", "話し方", "話す"
 bool lays_people(const std::string& s) {
     size_t n = 0; std::istringstream in(s); for (std::string x; std::getline(in, x);) n += std::any_of(kSpeaks.begin(), kSpeaks.end(), [&](const char* w) { return x.find(w) != x.npos; }); return n >= 2;
 }
-bool other_language(const std::string& s) { static const std::regex w("(英|中国|韓国|朝鮮|外国|フランス|ドイツ|ロシア|スペイン|イタリア|ポルトガル|ラテン|アラビア|台湾)語|訳し|翻訳|English|ranslat"); return std::regex_search(s, w); }
+std::string teller_of(const std::string& s) {
+    static const std::regex w("一人称(の)?「((?:(?!」)[^\n]){3,12})」(で|視点|の語り|が語)|「((?:(?!」)[^\n]){3,12})」(の一人称|の語り|の視点|が語る|視点)"); std::smatch m; return std::regex_search(s, m, w) ? m[2].matched ? m[2] : m[4] : std::string();
+}
+std::string secrets_of(const std::string& s, size_t most) {
+    static const std::regex w("(しか|誰も|だれも|まだ|ことを|ことは|人は|ない人は)[^。\n]{0,24}知らない|知っている(のは|人は)|(秘密|隠し事|隠していること)(:|：|は)|(内緒|秘密)に(し|する)|人には(決して)?言わない|only .{0,40} knows?|secret:", std::regex::icase);
+    std::string r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (std::regex_search(x, w)) { x.erase(0, std::min(x.size(), x.find_first_not_of(" -*#\t"))); if (letters_in(x) >= 10 && r.size() + x.size() < most) r += (r.empty() ? "" : " ") + x; } return r;
+}
+size_t comes_back(const std::string& s, size_t from) {
+    std::vector<std::string> l; size_t n = 0;
+    for (size_t i = 0; i < s.size();) { size_t e = s.find('\n', i); if (e == s.npos) e = s.size(); size_t a = i; while (a < e && (s[a] == ' ' || s.compare(a, 3, "　") == 0)) a += s[a] == ' ' ? 1 : 3; if (e - a >= 36) { const std::string b = s.substr(a, 36); n = std::count(l.begin(), l.end(), b); if (n >= 2 && i >= from) return i; l.push_back(b); } i = e + 1; }
+    return s.npos;
+}
 size_t end_mark(const std::string& s) {
     const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1; static const std::regex w("[ *]*(（|\\(|「|—|―|～|~)*(了|終|完|終わり|おわり|おしまい|The End|THE END|End)\\.?(）|\\)|」|—|―|～|~)*[ *]*");
     return std::regex_match(s.substr(at, e + 1 - at), w) ? at : s.npos;

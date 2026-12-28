@@ -29,7 +29,9 @@ struct Respoken { std::string text; size_t last = 0, given = 0, changed = 0; boo
 bool renewed(const Respoken& r);
 Respoken respoken(const std::string& story, const std::string& lines, bool all = true);
 bool lays_people(const std::string& s);  // says of two people or more how they speak
-bool other_language(const std::string& s);  // names one, or asks for a translation: 語尾, 物語 and 3000字 do not
+std::string teller_of(const std::string& s);  // the word that the narrator has for themselves where the user lays it down: わたし
+std::string secrets_of(const std::string& s, size_t most);  // the lines that say who knows what and who does not
+size_t comes_back(const std::string& s, size_t from);  // where a line behind `from` begins that begins like two before it, with 12 letters or more; npos: none
 size_t end_mark(const std::string& s);  // where a last line begins that says only 「（了）」 or The End; npos: there is none
 int letters_in(std::string_view s);       // without spaces and line breaks
 int letters_wanted(const std::string& s);  // how long the user wants it, in letters; words count five; 0: not said
