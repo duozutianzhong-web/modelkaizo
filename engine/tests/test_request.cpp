@@ -3,6 +3,7 @@
 // What a question says outright about a search: that one is wanted, for whom, which page. And whose the lines are that a model wrote.
 #include <cstdio>
 #include <sstream>
+#include <utility>
 
 #include "request.h"
 
@@ -203,6 +204,18 @@ int main() {
     { const std::string x = "「若、この金の行き先だけは承服できませぬ」\n"; check(std::to_string(comes_back(x + "雪。\n" + x + "風。\n", 0) == std::string::npos) + std::to_string((int)comes_back(x + "雪。\n" + x + x, 0) == int(2 * x.size() + std::strlen("雪。\n"))), "11", "a line that comes a third time"); }
     check(std::to_string(outlined(std::string(900, 'x') + "＜話の運び＞\n1 日没")) + std::to_string(outlined("あらすじを書いて")), "10", "what is to happen is laid down");
     for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"鳴った。\nこの物語は、すでに最後の一文で終わっています。\n", 13}, {"鳴った。\nただ、一つ直したい所がある。", 13}, {"鳴った。\n——訂正。指示どおり、その先は書かない。", 13}, {"鳴った。\nその後の説明は、この物語にはありません。", 13}, {"鳴った。\n「この物語は、ここで終わりだ」", -1}, {"鳴った。\nこの話はもう誰にもしないと決めた。", -1}, {"鳴った。\n以前の俺なら笑っただろう。", -1}, {"鳴った。\n本文の紙は白かった。", -1}}) check(std::to_string((int)remark(s)), std::to_string(n), "a remark about the story: " + s);
+    {   // A line of the plan or of a sheet never comes to be seen, in whatever pieces it is written
+        const std::string tale = "蔓が鳴った。\n「2人で行こう」\n10人が見ていた。\n3.5メートルの枝だ。\n場面を思い出した。\n「場面2の台詞だ」と笑った。\n"; const std::vector<std::string> noted{"1.アオトが煙に気づく", "2.道に迷ってユラと出会う", "クサビの家の戸口、昼前"};
+        const std::string mixed = "2.道に迷ってユラと出会う。場面2の\n蔓が鳴った。\n「2人で行こう」\n10人が見ていた。\n／場所と時刻：昼\n3.5メートルの枝だ。\n場面を思い出した。\nクサビの家の戸口、昼前。\n「場面2の台詞だ」と笑った。\n3。ユラが笑う\n場面3";
+        for (size_t by : {1, 2, 3, 7, 50, 1000}) { std::string shown, rest; for (size_t i = 0, k; i < mixed.size(); i = k) { k = std::min(mixed.size(), i + by); while (k < mixed.size() && (mixed[k] & 0xC0) == 0x80) k++; shown += without_plan(std::exchange(rest, "") + mixed.substr(i, k - i), shown.empty() || shown.ends_with('\n'), noted, k == mixed.size(), rest); } check(shown + rest, tale, "no line of the plan, in pieces of " + std::to_string(by)); }
+        for (size_t by : {1, 4, 1000}) {  // told to go on, it begins with the last lines once more
+            const std::string late = " 少女は扉を閉めて歩き出した。\n\n「はい」\n\n鐘が鳴った。\n「はい」\n"; std::vector<std::string> again = last_lines("雪だった。\n\n少女は扉を閉めて歩き出した。\n\n「はい」\n", 0); std::string shown, rest;
+            for (size_t i = 0, k; i < late.size(); i = k) { k = std::min(late.size(), i + by); while (k < late.size() && (late[k] & 0xC0) == 0x80) k++; shown += without_plan(std::exchange(rest, "") + late.substr(i, k - i), shown.empty() || shown.ends_with('\n'), {}, k == late.size(), rest, &again); }
+            check(shown + rest, "鐘が鳴った。\n「はい」\n", "what stood before the call to go on comes once, in pieces of " + std::to_string(by));
+        }
+        { std::string rest; check(without_plan("「「少女は、…」から続き。」\n「昨日の続きだ」\n", true, {}, true, rest), "「昨日の続きだ」\n", "a line that says where it goes on"); }
+        check(std::to_string(outlined(std::string(900, 'x') + "\n■流れ\n朝")), "1", "a heading is enough for an outline");
+    }
     check(std::to_string(letters_in("霧は、 a\n　b")), "5", "letters without spaces");
     check(std::to_string(lays_people("瀬名 一人称は「俺」\n小夜 口調は丁寧")) + std::to_string(lays_people("一人称は「俺」の物語を書いて")), "10", "two people or more");
     return bad != 0;

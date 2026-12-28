@@ -1634,7 +1634,8 @@ Json ChatEngine::answer(Answer& a) {
     for (size_t i = msgs.a.size(); sp.home != Script::NONE && i-- > 0 && i + 12 > msgs.a.size();) if (msgs.a[i].str("role") == "user") allow(sp, m_.tok, msgs.a[i].str("text").substr(0, 8000));  // words that the user writes
     std::vector<float> lg(m_.vocab_out()); std::string said = old.str("text"), thought = old.str("think"); bool natural = false, more = false; int made = (int)old.num("tokens"); double gen_s = old.num("seconds"), saved = now_s();
     int thoughts = (int)old.num("thoughts"); double thought_s = old.num("thought_seconds"); const double most = opt.num("max_thoughts", effort != 1 ? 1e18 : talk.anew ? std::min<double>(kLight, std::max(200.0, opt.num("max_tokens", 1e6) / 3)) : kLight); Rounds circle; bool round_and_round = false; const int wanted_times = times_asked(text);  // without a limit only as long as they get anywhere; who asks for a number of them gets it
-    bool hurried = old.find("hurried"), repeats = false, remade = false, unchanged = false, ponder = think; std::string lines_shown; int asked_lines = 0, scene = 0, scenes = 0, scene_most = 0; size_t scene_at = said.size(); bool closing = false, went_round = false, finished = false; int wanted = letters_wanted(text); for (size_t i = his_words.size(); !wanted && i-- > 0;) wanted = letters_wanted(his_words[i]); if (!wanted) wanted = 4500; wanted = int(wanted * 0.87);  // the model writes on for a while when it is told to end
+    bool hurried = old.find("hurried"), repeats = false, remade = false, unchanged = false, ponder = think; std::string lines_shown; std::vector<std::string> noted, again; std::string plan_held;  // what stands in the sheets; the line that may be one of them
+    int asked_lines = 0, scene = 0, scenes = 0, scene_most = 0; size_t scene_at = said.size(); bool closing = false, went_round = false, finished = false; int wanted = letters_wanted(text); for (size_t i = his_words.size(); !wanted && i-- > 0;) wanted = letters_wanted(his_words[i]); if (!wanted) wanted = 4500; wanted = int(wanted * 0.87);  // the model writes on for a while when it is told to end
     std::string objected; if (talk.anew) { std::vector<std::string> before; for (size_t i = 0; i <= his_words.size(); i++) { const std::string& q = i < his_words.size() ? his_words[i] : text; if (const StoryTalk t = i < his_words.size() ? story_talk(before, q) : talk; t.blames && !lays_people(q)) objected += (objected.empty() ? "" : " / ") + part_of(q, 300); before.push_back(q); } if (objected.size() > 700) objected = part_of(objected.substr(objected.rfind(" / ") + 3), 300); }
     std::string teller; if (in_scenes) { teller = teller_of(text); for (size_t i = his_words.size(); teller.empty() && i-- > 0;) teller = teller_of(his_words[i]); }
     std::string kept_from; if (in_scenes) { kept_from = secrets_of(text, 600); for (size_t i = his_words.size(); kept_from.empty() && i-- > 0;) kept_from = secrets_of(his_words[i], 600); } const int limit = made + (int)std::clamp(opt.num("max_tokens", 32768), 1.0, 1e6), begun = (int)steps.a.size(); size_t said_at = said.size() - part.str("text").size(), thought_at = thought.size() - part.str("think").size();
@@ -1765,6 +1766,7 @@ Json ChatEngine::answer(Answer& a) {
             if (!thinking && !eat_.empty()) batch = eat_.pass(batch, all);
             if (!thinking && offers_go) { batch = offers.push(batch); if (all) batch += offers.flush(); }
             if (!thinking && !story) { batch = days.push(batch); if (all) batch += days.flush(); }
+            if (scene && !thinking) batch = without_plan(std::exchange(plan_held, "") + batch, to.size() == from || to.ends_with('\n'), noted, all, plan_held, &again);
             if (batch.empty()) return;
             to += batch; if (thinking || in_lines.empty()) emit(Json::object({{"type", thinking ? "think" : "text"}, {"delta", batch}})); else show_lines(false);
             batch.clear();
@@ -1810,19 +1812,19 @@ Json ChatEngine::answer(Answer& a) {
         const bool ja = in_japanese(text) || (!his_words.empty() && in_japanese(his_words[0])); const Scenes& sc = kScene[ja];
         const auto share = [&] { const int left = std::max(1, scenes - scene + 1), had = letters_in(std::string_view(said).substr(said_at)); return wanted ? std::max(wanted / (scenes * 2), (wanted - had) / left) : 0; };
         const auto tell_it = [&](int next, const std::string& what) { ChatWriter x(m_.tok); if (next >= 0) x.tokens.push_back(next); x.layout(fmt_.end(false, false)); x.add(fmt_.question(what, false, false)); x.add(fmt_.answer(false)); x.flush(); run(x.tokens, lg.data(), emit); };
-        const auto fill = [&](const std::string& lead, int most) {  // the model's likeliest words behind it, to the end of the field
+        const auto fill = [&](const std::string& lead, int most, bool lines = false) {  // the model's likeliest words behind it, to the end of the field
             if (pending_.empty()) run(m_.tok.encode(lead), lg.data(), emit); std::string s;
             for (int i = 0; i < most && pending_.empty() && !stop_; i++) {
-                const int k = int(std::max_element(lg.begin(), lg.begin() + m_.vocab) - lg.begin()); const std::string b(m_.tok.bytes(k)); if (std::find(stops_.begin(), stops_.end(), k) != stops_.end() || (b.find('\n') != b.npos && s.size() > 6) || b.find("／") != b.npos || b.find(" /") != b.npos || b.find("【") != b.npos) break;
+                const int k = int(std::max_element(lg.begin(), lg.begin() + m_.vocab) - lg.begin()); const std::string b(m_.tok.bytes(k)); if (std::find(stops_.begin(), stops_.end(), k) != stops_.end() || (!lines && b.find('\n') != b.npos && s.size() > 6) || (lines && (s + b).find("\n\n") != b.npos) || b.find("／") != b.npos || b.find(" /") != b.npos || b.find("【") != b.npos) break;
                 s += b; run({k}, lg.data(), emit);
             }
-            return s;
+            std::istringstream in(s); for (std::string x; std::getline(in, x);) if (x.size() >= 24) noted.push_back(x); return s;
         };
         const auto sheet = [&](std::string lead) { emit(Json::object({{"type", "scene"}, {"scene", scene}, {"scenes", scenes}})); for (int i = 0; i < (scene > 1 ? 6 : 3); i++) fill(lead + sc.fields[i], scene > 1 ? 45 : 24), lead.clear(); fill(sc.text, 0); };
         if (in_scenes && !scene && !asking && !thinking && pending_.empty() && !stop_) {
             std::string lead = sc.lead; if (!objected.empty()) { fill(lead + kWrong[ja], 50); lead = ja ? "。" : ". "; }
             const std::string n = fill(lead + sc.many, 3); scenes = std::atoi(n.c_str()); for (const char* d : {"二", "三", "四", "五", "六", "七", "八", "九", "十"}) { static const std::string all = "二三四五六七八九十"; if (!scenes && n.starts_with(d)) scenes = 2 + int(all.find(d)) / 3; }
-            scenes = scenes < 2 || scenes > 12 ? 5 : scenes; scene = 1; scene_most = share(); if (!outlined(text) && std::none_of(his_words.begin(), his_words.end(), outlined)) fill(sc.plan, 130); sheet(ja ? "。場面1の" + std::string(sc.lead) : ". " + std::string(sc.lead));
+            scenes = scenes < 2 || scenes > 12 ? 5 : scenes; scene = 1; scene_most = share(); if (!outlined(text) && std::none_of(his_words.begin(), his_words.end(), outlined)) fill(sc.plan, 130, true); sheet(ja ? "。場面1の" + std::string(sc.lead) : ". " + std::string(sc.lead));
         }
         doing_.writing(m_);
         bool ended = !pending_.empty(); more = ended && goes; int last = -1;
@@ -1836,18 +1838,21 @@ Json ChatEngine::answer(Answer& a) {
             if (scene && !thinking && !asking && !stop_ && pending_.empty() && u8.whole() && reader.within() && cut < 0 && (!ended || natural || repeats)) {
                 if (repeats) { flush(true); good = std::max(scene_at, sentence_end(said, good)); emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); repeats = false; ended = natural = true; shown.clear(); until.clear(); went_round = scene == scenes && !finished; }  // on with the next scene; the last one is over
                 if (batch.find('\n') != batch.npos || (ended && !batch.empty())) flush(ended);
+                if (ended || said.ends_with('\n')) if (const size_t e = said.find_last_not_of(" \n"); e != said.npos) {  // the line turned into one of the plan only later on
+                    const size_t n = std::max(scene_at, said.rfind('\n', e) + 1); std::string rest; if (n <= e && without_plan(said.substr(n, e + 1 - n), true, noted, true, rest).empty()) { emit(Json::object({{"type", "cut"}, {"text", said.substr(n)}})); said.resize(n); }
+                }
                 if (const size_t n = std::min(end_mark(said), remark(said)); n != said.npos && n >= scene_at && (ended || said.ends_with('\n'))) { emit(Json::object({{"type", "cut"}, {"text", said.substr(n)}})); said.resize(n); ended = natural = true; }
-                const int had = letters_in(std::string_view(said).substr(scene_at)); const bool line = said.ends_with('\n') && had, over = line && scene_most && had > scene_most * (scene == scenes ? 1.5 : 1.2);
+                const int had = letters_in(std::string_view(said).substr(scene_at)); const bool line = said.ends_with('\n') && plan_held.empty() && had, over = line && scene_most && had > scene_most * (scene == scenes ? 1.5 : 1.2);
                 if (went_round && ended) {
-                    went_round = false; finished = closing = true; flush(true); while (said.ends_with('\n')) said.pop_back(); batch = "\n\n";
-                    tell_it(-1, sc.finish); natural = false; ended = !pending_.empty(); if (!ended) { last = dec.pick(lg.data()); ended = !take(last); } doing_.writing(m_); continue;
+                    went_round = false; finished = closing = true; flush(true); batch = said.ends_with("\n\n") ? "" : said.ends_with('\n') ? "\n" : "\n\n";
+                    again = last_lines(said, scene_at); tell_it(-1, sc.finish); natural = false; ended = !pending_.empty(); if (!ended) { last = dec.pick(lg.data()); ended = !take(last); } doing_.writing(m_); continue;
                 }
                 if (scene < scenes && (ended || over)) {
-                    flush(true); while (said.ends_with('\n')) said.pop_back(); batch = "\n\n"; scene++; scene_at = said.size(); scene_most = share(); closing = false;
+                    flush(true); batch = said.ends_with("\n\n") ? "" : said.ends_with('\n') ? "\n" : "\n\n"; again = last_lines(said, scene_at); scene++; scene_at = said.size(); scene_most = share(); closing = false;
                     tell_it(ended ? -1 : last, with(sc.next, std::to_string(scene) + "/" + std::to_string(scenes)) + (scene == scenes ? sc.last : "") + (objected.empty() ? "" : with(kObjected[ja], objected)) + (kept_from.empty() ? "" : with(kSecret[ja], kept_from)) + (teller.empty() ? "" : with(kTeller[ja], teller)) + (scene_most ? with(sc.share, std::to_string(ja ? scene_most : scene_most / 5)) : "")); if (pending_.empty()) sheet(sc.lead);
                     natural = false; ended = !pending_.empty(); if (!ended) { last = dec.pick(lg.data()); ended = !take(last); } doing_.writing(m_); continue;
                 } else if (!ended && line && scene_most && !closing && had > std::max(scene_most / 2, scene_most - (scene == scenes ? 200 : 130))) {
-                    closing = true; finished = finished || scene == scenes; tell_it(last, scene == scenes ? sc.finish : sc.close); natural = false; ended = !pending_.empty(); if (!ended) { last = dec.pick(lg.data()); ended = !take(last); } doing_.writing(m_); continue;
+                    closing = true; finished = finished || scene == scenes; again = last_lines(said, scene_at); tell_it(last, scene == scenes ? sc.finish : sc.close); natural = false; ended = !pending_.empty(); if (!ended) { last = dec.pick(lg.data()); ended = !take(last); } doing_.writing(m_); continue;
                 }
             }
             if (ended) break;

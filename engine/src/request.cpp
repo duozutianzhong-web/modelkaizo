@@ -372,11 +372,40 @@ size_t comes_back(const std::string& s, size_t from) {
     for (size_t i = 0; i < s.size();) { size_t e = s.find('\n', i); if (e == s.npos) e = s.size(); size_t a = i; while (a < e && (s[a] == ' ' || s.compare(a, 3, "　") == 0)) a += s[a] == ' ' ? 1 : 3; if (e - a >= 36) { const std::string b = s.substr(a, 36); n = std::count(l.begin(), l.end(), b); if (n >= 2 && i >= from) return i; l.push_back(b); } i = e + 1; }
     return s.npos;
 }
-bool outlined(const std::string& s) { static const std::regex w("(あらすじ|粗筋|筋書き|プロット|(話|物語|一日|場面|全体)の(運び|流れ|順)|場面は[^。\n]{0,60}の順|[Pp]lot|[Oo]utline)"); return s.size() > 900 && std::regex_search(s, w); }
+bool outlined(const std::string& s) { static const std::regex w("(あらすじ|粗筋|筋書き|プロット|(話|物語|一日|場面|全体)の(運び|流れ|順)|(^|\n)[ #*]*(■|●|◆|【|＜|《)?(流れ|筋|展開|構成)(】|＞|》|:|：|\n)|場面は[^。\n]{0,60}の順|[Pp]lot|[Oo]utline)"); return s.size() > 900 && std::regex_search(s, w); }
 size_t remark(const std::string& s) {
     const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1;
     static const std::regex w("[ *（(—―-]*((この|本)(物語|話|作品|場面)(は|の(本文|続き|結末))(?:(?!「|」).){0,60}(終わ|完結|書[いか]|ここまで|設定|指示|場面)|(訂正|補足|注|※|メモ|本文)(。|：|:|\\.)|(ただ、)?(?:(?!「|」).){0,20}(直したい|書き直し(ます|ました)|修正し(ます|ました))|(以上|その後の説明|あとがき|いかが(でした|でしょう)|ご(希望|要望|指摘|指示))|(指示|設定|あらすじ)(の)?(とおり|通り)|\\[(sheet|text)\\]|This story (is|ends|has)|(I|The story) (hope|ends here|is complete)).*");
     return std::regex_match(s.substr(at, e + 1 - at), w) ? at : s.npos;
+}
+std::vector<std::string> last_lines(const std::string& s, size_t from) {
+    std::vector<std::string> l; std::istringstream in(s.substr(std::min(from, s.size()))); for (std::string x; std::getline(in, x);) { while (x.starts_with(" ") || x.starts_with("　")) x.erase(0, x[0] == ' ' ? 1 : 3); if (!x.empty()) l.push_back(x); }
+    if (l.size() > 12) l.erase(l.begin(), l.end() - 12); return l;
+}
+std::string without_plan(const std::string& piece, bool at_start, const std::vector<std::string>& noted, bool all, std::string& rest, std::vector<std::string>* again) {
+    static const std::regex numbered("(?:[0-9]|０|１|２|３|４|５|６|７|８|９){1,2}(?:(?:\\.|．|。|\\)|）)(?![0-9]).*)?"), scene("(?:(?!「).)*(?:場面|[Ss]cene ?)(?:[0-9]|０|１|２|３|４|５|６|７|８|９).*");
+    static const std::regex onward("(?:.*(?:」|』)(?:から|の)|(?:（|\\()(?:前の.*)?)(?:続き|つづき).*");
+    static const std::vector<std::string> labels{"場所と時刻：", "いる人と、", "終わりに変わること：", "ここでまだ誰も言ってはいけないこと：", "品物と約束：", "この場面にかかわる決まり：", "Place and time:", "Who is there and what", "場面の数：", "全体の流れ"};
+    const auto bare = [](const std::string& x) { size_t a = 0; for (;;) if (a < x.size() && std::strchr(" *#\t", x[a])) a++; else if (x.compare(a, 3, "　") == 0 || x.compare(a, 3, "／") == 0) a += 3; else return x.substr(a); };
+    const auto begins = [](const std::string& x, const std::string& y) { return x.starts_with(y) || y.starts_with(x); };
+    std::string out; rest.clear();
+    for (size_t i = 0; i < piece.size();) {
+        const size_t n = piece.find('\n', i); const bool whole = n != piece.npos; const std::string line = piece.substr(i, whole ? n + 1 - i : piece.npos), x = bare(whole ? line.substr(0, line.size() - 1) : line);
+        if (at_start && again && !again->empty() && (whole || all || !x.empty())) {  // the first of them, if it is there, is a mark that one was dropped
+            const bool gone = again->front().empty(); if (x.empty()) { if (gone) { i += line.size(); continue; } }
+            else if (whole || all) { if (std::find(again->begin() + gone, again->end(), x) != again->end() && (gone || x.size() >= 18)) { if (!gone) again->insert(again->begin(), ""); i += line.size(); continue; } again->clear(); }
+            else if (std::any_of(again->begin() + gone, again->end(), [&](auto& l) { return l.starts_with(x); })) { rest = line; return out; }
+            else again->clear();
+        }
+        if (at_start && !whole && !all && x.empty()) { rest = line; return out; }
+        if (at_start && !x.empty()) {
+            if (whole || all) {
+                if ((std::regex_match(x, numbered) && x.size() > 2) || std::regex_match(x, scene) || std::regex_match(x, onward) || std::any_of(labels.begin(), labels.end(), [&](auto& l) { return x.starts_with(l); }) || std::any_of(noted.begin(), noted.end(), [&](auto& l) { const std::string y = bare(l); return y.size() >= 24 && x.starts_with(y) && x.size() <= y.size() + 6; })) { i += line.size(); continue; }
+            } else if (std::regex_match(x, numbered) || begins(x, "場面") || begins(x, "Scene") || std::any_of(labels.begin(), labels.end(), [&](auto& l) { return begins(x, l); }) || std::any_of(noted.begin(), noted.end(), [&](auto& l) { return begins(x, bare(l)); })) { rest = line; return out; }
+        }
+        out += line; i += line.size(); at_start = whole;
+    }
+    return out;
 }
 size_t end_mark(const std::string& s) {
     const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1; static const std::regex w("[ *]*(（|\\(|「|—|―|～|~)*(了|終|完|終わり|おわり|おしまい|The End|THE END|End)\\.?(）|\\)|」|—|―|～|~)*[ *]*");

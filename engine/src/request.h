@@ -34,6 +34,10 @@ std::string secrets_of(const std::string& s, size_t most);  // the lines that sa
 size_t comes_back(const std::string& s, size_t from);  // where a line behind `from` begins that begins like two before it, with 12 letters or more; npos: none
 bool outlined(const std::string& s);  // it says what is to happen, one after the other
 size_t remark(const std::string& s);  // where a last line begins that speaks about the story and not in it; npos: none
+// Takes the lines of a plan or a sheet out of what is to be shown of a story. at_start: it begins with a new line; rest: what cannot be told yet, to be put before the next piece.
+// again: the lines before a place where it was told to go on: what it begins with of them goes, too, and then they are forgotten.
+std::string without_plan(const std::string& piece, bool at_start, const std::vector<std::string>& noted, bool all, std::string& rest, std::vector<std::string>* again = nullptr);
+std::vector<std::string> last_lines(const std::string& s, size_t from);  // twelve at most
 size_t end_mark(const std::string& s);  // where a last line begins that says only 「（了）」 or The End; npos: there is none
 int letters_in(std::string_view s);       // without spaces and line breaks
 int letters_wanted(const std::string& s);  // how long the user wants it, in letters; words count five; 0: not said
