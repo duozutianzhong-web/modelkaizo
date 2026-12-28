@@ -326,4 +326,17 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 
   Built, software card, 1,622 places: 49.0 instead of 45.3 lists a pass, the same stops, experts and reading, same ids [M]. The guesses need a list for each layer, or the card must not see what has come: 4 ms, which is all they bring. Of guesses that lie on the SSD 64% are right from a lead of 1.4, two layers ahead never more than 39%.
 - Lossless packing on the bus: one fixed table for each kind of byte of a matrix leaves 96.3% of an expert (one of each layer) [M]: codes 96-98%, signs 100%, scales 72-88%. At most 0.4 of 11 ms.
+- What stays on the card and in RAM: today's rule (lately, with an age of 8 tokens, plus 0.3 of often, with 128, more for layers that come soon) is as good as rules without the future get. Replay of the two texts after each other, 3,200 places in RAM, per pass [R]; ms are the parts that depend on it (bus, SSD, stops; PCIe 3, 2.6 GB/s) [C]:
+
+| | 2,670 places (8 GB): to the card / of them from the SSD / ms | 4,400 places (12 GB) |
+|---|---|---|
+| today | 97.9 / 16.5 / 23.7 | 37.1 / 9.3 / 11.8 |
+| if the future were known | 50.4 / 9.8 / 13.9 | 17.0 / 9.2 / 8.2 |
+| ages of 20 and 256, 0.1 of often | 95.4 / 16.3 / 23.3 | 36.9 / 9.3 / 11.7 |
+| last use only | 107.9 / 17.1 / 25.2 | 41.3 / 9.3 / 12.4 |
+| number of uses only | 126.2 / 19.0 / 28.4 | 47.9 / 9.3 / 13.4 |
+| room for each layer of its own | 109.5 / 16.5 / 25.0 | 40.3 / 9.3 / 12.2 |
+| uses by the prompt not counted | 98.0 / 16.7 / 23.8 | 37.3 / 9.3 / 11.8 |
+
+  The other order of the texts says the same. 160 settings of the two ages and shares, and weights learnt from the last 32 passes, each chosen on one text and tried on the other: +-1%; chosen on the text itself at most 2%. With 12 GB almost all that is still read from the SSD is needed for the first time, which no rule avoids.
 - An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.
