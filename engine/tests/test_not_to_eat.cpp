@@ -68,6 +68,16 @@ int main() {
     for (const char* q : {"主人公はえびを食べてもいい？", "この場面で薬を飲ませてもいい？", "リナはえびを食べても大丈夫？", "竜が薬を飲んでもいい？", "夕飯は何がいい？", "続きを書いて。リナがえびを食べてもいいか尋ねる場面", "もっと短くしてもいい？", "この設定を使ってもいい？", "試験を受けても大丈夫？", "二人が海でえびを焼く", "リナにえびを食べさせてもいい？", "えびを食べてもいい展開にして"}) check(!NotToEat::of_himself(q, tale), std::string("not he himself: ") + q);
     check(!has(filter("えびのアレルギー", "上記の料理は、材料にえびが通常入っていないものです。"), "上記"), "nobody has checked that");
     for (const char* s : {"砂糖はふつう使わない料理です。"}) check(has(filter("えびのアレルギー", s), s), std::string("this may stay: ") + s);
+    {
+        const std::string table = "指さして使える表です：\n\n| 日本語 | 現地の言葉 |\n|---|---|\n| いくらですか？ | Bao nhiêu? |\n| 肉は入っていますか？ | Có thịt không? |\n\n店の人に、えびのことを必ず伝えてください。\n";
+        for (size_t step : {(size_t)1, (size_t)7, table.size()}) { auto n = NotToEat::of("えびのアレルギー"); n.ask("ベトナムの屋台で、えび抜きをどう伝えればいい？"); std::string s; for (size_t i = 0; i < table.size(); i += step) s += n.pass(table.substr(i, step), false); s += n.pass("", true); check(!has(s, "|") && !has(s, "表です") && has(s, "必ず伝えて"), "a table of phrases goes whole, with its heading", s); }
+    }
+    { const std::string s = filter("えびのアレルギー", "| 日 | 夕飯 |\n|---|---|\n| 月 | 焼き魚。大根おろしを添える。 |\n| 火 | えびフライ。レモンを添える。 |\n| 水 | 肉じゃが。 |\n"); check(has(s, "| 月 | 焼き魚。大根おろしを添える。 |\n| 水 | 肉じゃが。 |") && !has(s, "| 火"), "a row goes whole", s); }
+    check(!has(filter("乳のアレルギー", "- 食パン（乳不使用）\n- おにぎり\n"), "- 食パン"), "bread usually has milk");
+    for (const char* s : {"- 食パン（乳不使用と表示のあるものを選ぶ）\n", "- 乳不使用の米粉パン\n"}) check(has(filter("乳のアレルギー", s), s), std::string("it says how: ") + s);
+    // Ordinary answers: each new sign that holds a line back is to leave them alone.
+    for (const std::string s : {"材料（2人分）：鶏もも肉 300g、玉ねぎ 1個、にんじん 1/2本", "- 野菜カレー（ニンジン、ジャガイモ、タマネギ）", "- **ミネストローネ** — トマト、キャベツ、ベーコン、オリーブオイル", "| 月 | 豚の生姜焼き | ポテトサラダ | コンソメスープ |", "| 火 | さばの塩焼き / ひじき煮 / みそ汁 |", "| 水 | ビビンバ、ナムル、ワカメスープ |", "1. フライパンにオリーブオイルを熱し、ニンニクを炒める。", "2. 鶏肉を加え、中火で5分ほど焼く。", "3. 塩、コショウ、レモン汁で味をととのえる。", "**買い物リスト**：トマト、レタス、キュウリ、バナナ、ヨーグルト", "- 主菜：ハンバーグ（合いびき肉、玉ねぎ、パン粉、卵）", "- 副菜：ホウレンソウのソテー", "- 飲み物：ウーロン茶・ジャスミン茶", "Tip: use olive oil and a pinch of salt.", "味つけは「シンプルに塩だけ」がおすすめです。", "チーズは「モッツァレラ」や「カマンベール」が合います。", "作り置きは冷蔵で3日ほどもちます。"})
+        for (const char* note : {"えびのアレルギー", "落花生のアレルギー"}) for (const char* q : {"今夜の献立を考えて", "タイの屋台で何をどう頼めばいい？", "この薬は飲んでもいい？"}) { auto n = NotToEat::of(note); n.ask(q); std::string r = n.pass(s + "\n", false); r += n.pass("", true); check(has(r, s), "ordinary, to " + std::string(q) + " " + s, r); }
     check(NotToEat::about("えびのだしの取り方は？") == NotToEat::MEAL, "how it is made is no such question");
     for (const char* s : {"うどんなら食べられる可能性が高いです。", "これは安全です。", "まず大丈夫でしょう。", "問題ありません。", "安心な選択肢です。", "It is generally safe.", "You can eat this."}) check(!has(filter("そばのアレルギー", s), s), std::string("nothing is said to be safe: ") + s, filter("そばのアレルギー", s));
     for (const char* s : {"安全かどうかは分かりません。", "大丈夫とは言えません。", "店に確認すると安心です。", "It is not safe."}) check(has(filter("そばのアレルギー", s), s), std::string("doubt stays: ") + s, filter("そばのアレルギー", s));
