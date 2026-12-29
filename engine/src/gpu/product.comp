@@ -12,7 +12,7 @@ int dot4(uint a, uint b) {
     x *= y; return x.x + x.y + x.z + x.w;
 }
 #endif
-layout(constant_id = 0) const uint KIND = 2;  // Fmt: 2 K5, 3 K6, 4 B8, 5 BF, 6 FF, 16 Q4, 17 K4
+layout(constant_id = 0) const uint KIND = 2;  // Fmt: 2 K5, 3 K6, 4 B8, 5 BF, 6 FF, 16 Q4, 17 K4, 18 M4
 layout(constant_id = 1) const uint M = 1;     // vectors at a time: they share the reading of the weights
 layout(constant_id = 2) const uint STOPS = 0;  // 1: nothing is done if b[0] is not 0
 layout(constant_id = 3) const uint R = 4;      // rows next to each other that one invocation does, 1 or 4: they share the reading of the vectors
@@ -29,6 +29,10 @@ float half_at(uint word, uint i) {
 }
 
 const bool FIVE = KIND == 2 || KIND == 17;  // K5, or K4: the same without the fifth bit
+uint twelve(uint c) {  // M4: 12 + 0, 1, 2, 3, 4, 6, 8, 12 or their opposites, for each of four codes
+    const uvec4 v = uvec4(c, c >> 8, c >> 16, c >> 24) & 15u; uvec4 n = v & 7u; n = mix(mix(n, 2u * n - 4u, greaterThan(n, uvec4(4))), uvec4(12), equal(n, uvec4(7)));
+    n = mix(12u + n, 12u - n, greaterThan(v, uvec4(7))); return n.x | n.y << 8 | n.z << 16 | n.w << 24;
+}
 
 void main() {
     const uint row = gl_GlobalInvocationID.x * R; if (row >= p.rows || (STOPS == 1 && b[0] != 0)) return;
@@ -40,18 +44,18 @@ void main() {
             float f[R]; for (uint t = 0; t < R; t++) f[t] = uintBitsToFloat(KIND == 6 ? w[g + c * 16 + r + t] : bitfieldExtract(w[g + c * 8 + (r + t >> 1)], int(r + t & 1) * 16, 16) << 16);
             for (uint i = 0; i < M; i++) { const float x = uintBitsToFloat(b[p.from + i * p.step_in + c]); for (uint t = 0; t < R; t++) { precise const float u = f[t] * x; acc[i * R + t] += u; } }
         }
-    } else if (KIND == 4 || KIND == 16) {
+    } else if (KIND == 4 || KIND == 16 || KIND == 18) {
         for (uint k = 0; k < p.nc / 32; k++) {
             int a[M * R]; for (uint i = 0; i < M * R; i++) a[i] = 0;
-            if (KIND == 16) {  // two codes of value + 8 to a byte, those of the next four inputs above
+            if (KIND != 4) {  // two codes of value + 8 to a byte, those of the next four inputs above; or places in a table
                 for (uint c = k * 8; c < k * 8 + 8; c += 2) {
-                    uint lo[R], hi[R]; for (uint t = 0; t < R; t++) { const uint v = w[g + c * 8 + r + t]; lo[t] = v & 0x0f0f0f0fu; hi[t] = v >> 4 & 0x0f0f0f0fu; }
+                    uint lo[R], hi[R]; for (uint t = 0; t < R; t++) { const uint v = w[g + c * 8 + r + t]; lo[t] = v & 0x0f0f0f0fu; hi[t] = v >> 4 & 0x0f0f0f0fu; if (KIND == 18) { lo[t] = twelve(lo[t]); hi[t] = twelve(hi[t]); } }
                     for (uint i = 0; i < M; i++) { const uint q = p.from + i * p.step_in + c, x = b[q], y = b[q + 1]; for (uint t = 0; t < R; t++) a[i * R + t] += dot4(lo[t], x) + dot4(hi[t], y); }
                 }
-                for (uint i = 0; i < M; i++) { const uint q = p.from + i * p.step_in + sums + 2 * k; const int e = 8 * (int(b[q]) + int(b[q + 1])); for (uint t = 0; t < R; t++) a[i * R + t] -= e; }
+                for (uint i = 0; i < M; i++) { const uint q = p.from + i * p.step_in + sums + 2 * k; const int e = (KIND == 18 ? 12 : 8) * (int(b[q]) + int(b[q + 1])); for (uint t = 0; t < R; t++) a[i * R + t] -= e; }
             } else
             for (uint c = k * 8; c < k * 8 + 8; c++) { uint v[R]; for (uint t = 0; t < R; t++) v[t] = w[g + c * 16 + r + t]; for (uint i = 0; i < M; i++) { const uint x = b[p.from + i * p.step_in + c]; for (uint t = 0; t < R; t++) a[i * R + t] += dot4(v[t], x); } }
-            float f[R]; for (uint t = 0; t < R; t++) f[t] = half_at(g + p.scales, k * 16 + r + t);
+            float f[R]; for (uint t = 0; t < R; t++) f[t] = KIND == 18 ? uintBitsToFloat(bitfieldExtract(w[g + p.scales + k * 4 + (r + t >> 2)], int(r + t & 3) * 8, 8) << 23) : half_at(g + p.scales, k * 16 + r + t);
             for (uint i = 0; i < M; i++) { const float xs = uintBitsToFloat(b[p.from + i * p.step_in + scale + k]); for (uint t = 0; t < R; t++) { precise const float s = f[t] * xs; precise const float u = s * float(a[i * R + t]); acc[i * R + t] += u; } }
         }
     } else for (uint s = 0; s < p.nc / 256; s++) {

@@ -57,7 +57,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                             else if (m.fmt == Fmt::K2) w = (g[size_t(c / 16) * 64 + r * 4 + byte] >> (2 * ((c >> 2) & 3))) & 3;
                             else {
                                 w = (g[size_t(c / 8) * 64 + r * 4 + byte] >> (c & 4)) & 15;
-                                if (m.fmt == Fmt::N4 || m.fmt == Fmt::S4) w = kLut[m.lut][w];
+                                if (m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || m.fmt == Fmt::M4) w = kLut[m.lut][w];
                                 else if (m.fmt == Fmt::Q4) w -= 8;
                                 else if (m.fmt == Fmt::K4) {}
                                 else if (m.fmt == Fmt::K5) w |= ((g[L.extra + size_t(c / 32) * 64 + r * 4 + byte] >> ((c & 31) >> 2)) & 1) << 4;
@@ -70,6 +70,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                     const int32_t sum = x.sum16[c0 / 16] + (step == 32 ? x.sum16[c0 / 16 + 1] : 0);
                     for (int r = 0; r < kRows; r++) {
                         if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4) { uint16_t h; std::memcpy(&h, g + L.scales + (size_t(c0 / 32) * kRows + r) * 2, 2); acc[r] += half_to_float(h) * xs * ia[r]; continue; }
+                        if (m.fmt == Fmt::M4) { acc[r] += power_of_two(g[L.scales + size_t(c0 / 32) * kRows + r]) * xs * ia[r]; continue; }
                         uint8_t sc = book3 ? uint8_t(book3_scale(m.fmt, g, L, r, c0 / 32)) : m.fmt == Fmt::X2 ? uint8_t(2 * ((g[L.scales + size_t(c0 / 32) * kRows + r] >> (c0 & 16 ? 4 : 0)) & 15) + 1) : g[L.scales + size_t(c0 / step) * kRows + r];
                         float f = five || book3 ? (float)sc : (float)(int8_t)sc;
                         if (m.fmt == Fmt::K2) { f = float(sc & 15); sm[r] += float(sc >> 4) * (xs * sum); }
@@ -77,7 +78,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                         if (five) sm[r] += g[L.mins + size_t(c0 / 32) * kRows + r] * (xs * sum);
                     }
                 }
-                if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4) continue;
+                if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 || m.fmt == Fmt::M4) continue;
                 const float k = book3 || m.fmt == Fmt::X2 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
                 for (int r = 0; r < kRows; r++) {
                     uint16_t h; std::memcpy(&h, g + L.d + (s * kRows + r) * 2, 2); acc[r] += half_to_float(h) * k * sa[r];

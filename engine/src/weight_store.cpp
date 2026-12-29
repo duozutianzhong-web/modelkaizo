@@ -192,7 +192,7 @@ void WeightStore::bind(Slot& s, int k, uint8_t* p) const {
 // How much an expert deserves its place: what it was used for lately counts most, but one that is needed again and again stays
 // through a pause. Measured on recorded passes, this reads 4-6% less than a single memory of 32 tokens.
 double WeightStore::worth(int k) const { return uses_[k].lately / now_.lately + 0.3 * uses_[k].often / now_.often; }
-double WeightStore::value(const Slot& x, double near) const { const double w = worth(x.key); return x.copy ? -1 / (1 + w) : w * near; }  // a copy of what lies elsewhere: less than anything else
+double WeightStore::value(const Slot& x, double near) const { const double w = worth(x.key); return x.copy ? -w / (1 + w) : w * near; }  // a copy of what lies elsewhere: less than anything else, and those first that will stay there longest
 double WeightStore::near(int of, int layer) const { const int n = (int)missing_.size(); return 1 + kNear * (1 - double((of - layer + n) % n) / n); }
 void WeightStore::new_subject() { std::fill(old_.begin(), old_.end(), 1); }
 void WeightStore::tick() {
