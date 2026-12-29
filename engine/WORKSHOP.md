@@ -59,3 +59,41 @@ the error, mend, at most five rounds; then the answer with the code that ran. Ou
 
 ## Kernel and licences
 The kernel (GPL-2.0) goes into the packages of the program; the release carries the sources belonging to it (tarball of kernel.org, our config and script). Alpine comes from Alpine, to the user directly.
+
+## What the page expects
+As settled between the page (`web/index.html`) and the server; `engine/tests/page/workshop.js` answers in exactly this form. Texts under `why`, `what`, `now` and `error` are shown to the user as they are: plain Japanese.
+
+**State, in `GET /api/status`**, for every page, also through the relay. Without the key `workshop` the page shows nothing of all this.
+
+    "workshop": {"made": true, "have": ["cpp"],              // it can be used; ids of the parts that are there
+                 "own": true, "job": {...}, "why": "..."}     // these three only for the page on the PC itself (as "limits")
+    job, only while something is being made: {"done": 0.43, "now": "部品をダウンロードしています"}; why: only when it is broken
+
+**Settings, `GET /api/workshop`** (403 through the relay): `Workshop::told()`, that is `{is, what, done, disk, parts: [{id, title, about, bytes, there}], rules: {use, net, hosts, folder, at, memory, seconds}}`, and `"agent"`, its permissions. `POST /api/workshop` with one of `{"rules": {any part of them}}`, `{"make": true}`, `{"add": "cpp"}`, `{"reset": true}`, `{"remove": true}`, `{"agent": {any part}}` answers at once with the same as `GET`; a refusal is a status of 400 with `{"error": "..."}`. `folder` is sent together with `at`. Titles, words and sizes of the parts are taken from here; the page itself knows only `cpp` (without it C++ is not run), `node` (JavaScript goes to node instead of qjs) and `science` (named when numpy or matplotlib is missing).
+
+**A run, `POST /api/run`** (also through the relay, there without network and folder)
+
+    {"chat": ID, "run": "a number made by the page", "language": "python|javascript|c|cpp|shell", "files": [{"path": "main.py", "text": "..."}], "command": "python3 main.py", "input": ""}
+
+The files of the conversation are there as well; those sent along are for this run only and are not kept. Whoever would rather choose the command by `language` may. `input` is what comes first on the standard input, which stays open. The answer: one JSON on each line, sent at once, nothing held back (programs must not collect their output: `PYTHONUNBUFFERED=1` and the like).
+
+    {"step": "waiting" | "starting" | "running"}             // another run is before it, the machine starts, the program runs
+    {"o": "text"} {"e": "text"}                              // output, errors; whole UTF-8 signs. No echo of what was typed: the page writes that itself
+    {"asks": true} {"asks": false}                           // the program waits for input or not any more. If this never comes, the page shows the field when the code reads input and nothing has come for 0.7 s
+    {"file": {"path": "graph.png", "size": BYTES}}           // new or changed, already kept with the conversation: the page fetches it from /api/chats/ID/work/PATH
+    {"done": {"code": 0, "seconds": 0.4, "late": false, "stopped": false, "cut": false, "why": ""}}   // as Workshop::Outcome; code -1 with why: it never ran. The files may stand here instead, as "made": [PATH]
+
+A refusal before it begins: a status of 400 or 409 with `{"error": "..."}`. When the connection of a run ends, the run is to be stopped: nobody sees it any more. `POST /api/run/input` `{"chat", "run", "text": "花子\n"}` or `{"chat", "run", "end": true}` (end of the input); `POST /api/run/stop` `{"chat", "run"}`: then `done` with `stopped`.
+
+`GET /api/chats/ID/work/PATH` answers with the bytes of the file (PATH: each part percent-encoded), 404 if it is gone.
+
+**The steps of the AI**, events in the stream of an answer (`/api/send`, `/live`); whoever listens later gets them again:
+
+    {type: "ask", id, tool, files: [PATH], text}  {type: "asked", id, yes}        // a card asks; POST /api/run/allow {chat, id, yes}
+    {type: "run", n, tool, language, path, text}                                  // it begins; n: which one it is in this answer. text: the code, the command, what is written
+    {type: "ran", n, delta, error}                                                // output as it comes
+    {type: "outcome", n, code, late, stopped, cut, seconds, why, made: [PATH], gone: [PATH]}
+
+Afterwards the same stands in the message as `steps[k].run = [{tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}]`. 「この会話ではずっと実行する」 is kept by the browser: it answers each further `ask` of this conversation with `{chat, id, yes: true, always: true}` by itself. That works as long as a page is open; a server that remembers `always` need not ask again.
+
+**The preview of HTML** needs nothing from the server. It is an `<iframe sandbox="allow-scripts" srcdoc>`: no origin, no cookies, no secret. Its own policy (`default-src 'none'`, scripts and styles only from the code itself) keeps it from every address, and the page's `<meta>` policy `frame-src 'none'` keeps it from going to one; `srcdoc` is not subject to that. If the server ever sends a Content-Security-Policy with the page, as the relay does, it must allow `script-src 'unsafe-inline'` and `img-src blob: data:`, as `srcdoc` inherits it; `'unsafe-eval'` is not needed. `X-Frame-Options: DENY` does not matter for it.
