@@ -18,7 +18,7 @@ Offer offer_of(const HubPage& p, const Source& s);
 
 // What this PC has: bytes that the program may use now, and at most if the person allows it; bytes of the card's memory that hold weights, 0 without it; bytes a second that the disk and the RAM give, 0: not measured.
 struct Pc { double ram = 0, most = 0, card = 0, disk = 0, copies = 0; };
-struct Fit { double ram = 0; std::string fits, why; double pace = 0; };  // pace: 0 if it cannot be told
+struct Fit { double ram = 0; std::string fits, why; double pace = 0; bool waits = false; };  // pace: 0 if it cannot be told. waits: less than a token a second, minutes until the first answer
 Fit fit_of(double bytes, double weights, const std::string& name, const std::string& family, const Pc& pc);
 double used_share(const std::string& name, const std::string& family, double weights, bool& mixed);  // of the weights, for one token. mixed: which ones changes from token to token
 
