@@ -97,3 +97,23 @@ A refusal before it begins: a status of 400 or 409 with `{"error": "..."}`. When
 Afterwards the same stands in the message as `steps[k].run = [{tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}]`. 「この会話ではずっと実行する」 is kept by the browser: it answers each further `ask` of this conversation with `{chat, id, yes: true, always: true}` by itself. That works as long as a page is open; a server that remembers `always` need not ask again.
 
 **The preview of HTML** needs nothing from the server. It is an `<iframe sandbox="allow-scripts" srcdoc>`: no origin, no cookies, no secret. Its own policy (`default-src 'none'`, scripts and styles only from the code itself) keeps it from every address, and the page's `<meta>` policy `frame-src 'none'` keeps it from going to one; `srcdoc` is not subject to that. If the server ever sends a Content-Security-Policy with the page, as the relay does, it must allow `script-src 'unsafe-inline'` and `img-src blob: data:`, as `srcdoc` inherits it; `'unsafe-eval'` is not needed. `X-Frame-Options: DENY` does not matter for it.
+
+## The agent (second order of the user, the same night: "add an agent feature, too")
+A goal instead of a question: the AI plans, works through the plan by itself with all tools it may use, checks its result, reports. Runs on when the page is closed; can be stopped, paused and steered.
+
+| step | what happens | who decides |
+|---|---|---|
+| plan | tool `plan(steps)`: 2 to 12 short steps, shown as a list with marks; may be changed later by the same tool | model |
+| work | per step rounds of tools (`run_code`, `run_command`, `write_file`, `read_file`, web search, notes); `step_done(number, result)` | model; the host counts rounds and time |
+| check | a look with fresh eyes: a new, short context gets only the goal, the files and the outputs and names what is missing or wrong; mended at most twice | host |
+| report | what was done, what was not, the files; only what the tools showed | model, its claims compared with the record by the host |
+
+- The host owns the loop: a model that forgets the plan is reminded of the open step, one that repeats a call with the same outcome three times gets another hint and then stops with a report.
+- The context does not grow with the work: finished steps are kept as their result (two lines and the names of files), the raw outputs lie in the files of the conversation.
+- A message of the user during the work is read at the next round. State is saved sealed with the conversation after each round: after a restart of the program it says 「途中です。続けますか?」.
+- What goes out obeys the rules that hold today: only search words that the model made; notes and files never leave the PC.
+- One model, one core group: no second model beside it, the memory limit holds.
+
+Permissions (設定 → エージェント): 任せ方 計画を見せてから始める / 全部任せる; 使ってよい道具 仮想PC, ネット検索, ノートを読む, ノートに書く (each on or off); 1回の仕事の上限 30分 (5分 to 8時間), 40手 (10 to 300). What the virtual PC may do stands in its own settings.
+Page: a button 「エージェント」 beside 考える; the plan as a list at the top of the answer, the running step open, finished ones folded; 「止める」「一時停止」「続ける」; a sentence and a mark in the list of conversations while it works.
+Addresses: `POST /api/send` with `agent: true`; the steps come as lines of the answer's stream `{"plan": [..]}`, `{"step": n, "state": "open|done|failed", "result": ..}`, the rounds as those of the tools; `POST /api/agent` {chat, pause | go | steps, minutes}; permissions in `/api/workshop`.
