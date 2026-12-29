@@ -199,7 +199,7 @@ struct Workshop::Inside {
         if (!no) { s.disk = n; for (auto& e : fs::directory_iterator(long_path(at), no)) if (e.path() != long_path(disk())) s.disk += disk_bytes(utf8(e.path())); }
     }
     std::vector<std::string> call(int mb, const std::vector<std::string>& more) const {
-        std::vector<std::string> c = kWorkshopTrial.machine; if (c.empty()) c = {program_file(), "machine", "--translate", "0"};  // translated, a program in it now and then dies of an illegal instruction
+        std::vector<std::string> c = kWorkshopTrial.machine; if (c.empty()) c = {program_file(), "machine"};
         for (auto& x : std::vector<std::string>{"--memory", std::to_string(mb), "--append", "console=hvc0 quiet panic=-1"}) c.push_back(x); c.insert(c.end(), more.begin(), more.end()); return c;
     }
     // The state that a PC has right after it came up, with nothing of anybody in it. Good only for the same program, disk and memory.

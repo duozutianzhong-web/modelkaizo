@@ -54,7 +54,7 @@ private:
     struct Page { uint64_t tag, add; };              // the host's address of an address of the guest is it + add
     struct Jump { uint64_t tag; uint32_t age; Block* b; uint8_t* code; };
     enum Way { kOut = 1, kThrough, kTaken, kInterpret, kFault, kAfter, kIllegalOp, kJump };  // how a translated block came to its end
-    static constexpr int kPages = 512, kJumps = 16384, kBlocks = 1 << 20, kLongest = 64;
+    static constexpr int kPages = 512, kJumps = 16384 /* for each mode */, kBlocks = 1 << 20, kLongest = 64;
     static constexpr uint64_t kNone = 1 << 11;       // a tag that no address has: what is compared keeps the page and the last three bits, never this one
 
     bool walk(uint64_t va, int access, int mode, uint64_t& pa);  // access: 0 read, 1 write, 2 execute
@@ -82,14 +82,14 @@ private:
     uint64_t x_[33] = {}, f_[32] = {};               // x_[32]: where results for x0 go
     uint8_t* const ram_; const uint64_t size_; Bus& bus_;
     uint64_t status_ = 0, tvec_[2] = {}, scratch_[2] = {}, epc_[2] = {}, cause_[2] = {}, tval_[2] = {}, counters_[2] = {}, satp_ = 0, envcfg_ = 0, held_ = ~0ull;  // [0] of M, [1] of S; held_: what LR reserved
-    uint32_t flags_ = 0, frm_ = 0; bool waits_ = false, left_block_ = false, large_ = false;  // large_: a page of the guest's programs larger than 4 KB is known
+    uint32_t flags_ = 0, frm_ = 0; bool waits_ = false, left_block_ = false, large_ = false;  // large_: a page of the lower half larger than 4 KB is known
     int64_t left_ = 0; uint64_t why_ = 0, value_ = 0;
     // Pages known by view: U, S, S that may use pages of U, no translation. For reading, writing, executing.
     std::unique_ptr<Page[]> pages_; Page *r_ = nullptr, *w_ = nullptr; int view_ = 0; std::unique_ptr<Jump[]> jumps_; uint32_t age_ = 1;
     uint64_t ran_[1024] = {};                        // which pages the table of jumps may know, by the lower 16 bits of their number
     std::vector<Block*> blocks_; std::vector<uint32_t> made_; std::vector<uint64_t> code_;  // by page of RAM: how often its blocks were dropped, and which 64ths of it are instructions
-    // What translated blocks use: the page of the block, where a jump goes, whether floats are on and rounded to the nearest, what belongs to `tag` in this mode.
-    uint64_t page_ = 0, target_ = 0, mark_ = 0; Block* now_ = nullptr; uint32_t floats_ = 0; Jump* known_ = nullptr;
+    // What translated blocks use: the page of the block, where a jump goes, whether floats are on and rounded to the nearest, the known jumps of this mode.
+    uint64_t page_ = 0, target_ = 0; Block* now_ = nullptr; uint32_t floats_ = 0; Jump* known_ = nullptr;
     uint8_t *code_all_ = nullptr, *code_at_ = nullptr, *code_begin_ = nullptr, *goals_ = nullptr, *step_ = nullptr, *leave_ = nullptr; uint32_t (*go_)(void* x, uint8_t* code) = nullptr;
     std::vector<std::unique_ptr<uint8_t[]>> store_; size_t shelf_ = 0, used_ = 0; void* room(size_t n);
 };

@@ -175,6 +175,16 @@ bool of_pc(Sock s, Wire& w, ChatEngine& chat, const Secret& who, const Request& 
     else { std::unique_ptr<Listens> here; { const auto l = update::question(); here = std::make_unique<Listens>(); } runs.run(*chat.pc, files, whose, q, !home, [&] { return w.begin(200, "application/x-ndjson"); }, [&](const std::string& d) { return w.send(d); }, [&] { return connected(s); }); w.end(); return true; }
     say(Json::object()); return true;
 }
+// A file is put there as the page sends it, in JSON, since only texts go through a relay: {text} or {data: base64} is what will be in it, {from: path} gives its name to the
+// file that has that one now, at one stroke. With any other type of content the body is the file.
+void put_file(const WorkFiles& f, const std::string& path, const Request& r) {
+    if (const auto t = r.head.find("content-type"); t == r.head.end() || t->second.rfind("application/json", 0) != 0) return f.change({{path, r.body}});
+    const Json q = Json::parse(r.body); const Json* one = nullptr; int n = 0; for (const char* k : {"text", "data", "from"}) if (const Json* j = q.find(k)) one = j, n++;
+    const auto wrong = [] { return std::runtime_error("ファイルの中身を読めません。"); }; if (n != 1 || one->type != Json::String) throw wrong();
+    if (q.find("from")) { const std::string old = f.read(one->s); return f.change({{path, old}}, {one->s}); }
+    if (q.find("text")) return f.change({{path, one->s}});
+    std::string b; if (!from_base64(one->s, b)) throw wrong(); f.change({{path, b}});
+}
 // What a conversation has in the small PC: /api/chats/ID/work is the list, and with a path behind it one of the files. False: no such address.
 bool of_work(Wire& w, ChatEngine& chat, const Secret& who, const Request& r, const std::function<void(const Json&)>& say) {
     const std::string at = "/api/chats/"; if (r.path.rfind(at, 0) != 0) return false;
@@ -184,7 +194,7 @@ bool of_work(Wire& w, ChatEngine& chat, const Secret& who, const Request& r, con
     };
     if (r.method == "GET" && path.empty()) list(); else if (path.empty()) return false;
     else if (r.method == "GET") reply(w, 200, "application/octet-stream", f.read(path));
-    else if (r.method == "PUT") { f.change({{path, r.body}}); list(); }
+    else if (r.method == "PUT") { put_file(f, path, r); list(); }
     else if (r.method == "DELETE") { f.change({}, {path}); list(); }
     else return false;
     return true;

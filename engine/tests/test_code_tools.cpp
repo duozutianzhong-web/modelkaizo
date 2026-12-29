@@ -1,6 +1,7 @@
 // The functions with which the model uses the small PC: what counts as a question about code, what a call becomes, what the model and the page are told of a run, and what is said behind a claim that is not true.
 #include <algorithm>
 #include <cstdio>
+#include <stdexcept>
 
 #include "code_tools.h"
 #include "unicode.h"
