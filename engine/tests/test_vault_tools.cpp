@@ -1,5 +1,6 @@
 // What the model is let do with notes (vault_tools.h): how its calls are read, who decides that something was asked for, and the door for what
 // the program keeps by itself. The files themselves: test_vault.cpp.
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -72,6 +73,10 @@ int main() {
             Json none = Json::array(); const std::string now = t.place("today"), last = t.edit().daily(Notes::today() - 1), was = get(now), old = get(last); put(last.c_str(), "雨\n");
             t.begin("c9", "昨日のノートに「夜は早く寝た」と足して", none, Json::array()); check(has(call("append", "today", "", "夜は早く寝た"), "Done") && has(get(last), "夜は早く寝た") && get(now) == was, "yesterday's note gets it, not today's", get(now));
             t.begin("c9", "昨日のノートの続きを今日のノートに足して", none, Json::array()); check(has(call("append", "today", "", "続きの行"), "Done") && has(get(now), "続きの行") && !has(get(last), "続きの行"), "today's gets it if that one is named, too", get(last));
+            const std::string before = t.edit().daily(Notes::today() - 2), was_before = get(before); const std::chrono::year_month_day d{std::chrono::sys_days(std::chrono::days(Notes::today() - 2))}; int n = 0; put(before.c_str(), "雪\n");
+            for (const std::string& day : {std::string("おととい"), std::string("一昨日"), std::to_string((unsigned)d.month()) + "月" + std::to_string((unsigned)d.day()) + "日"}) { const std::string line = "行" + std::to_string(++n); t.begin("c9", day + "の日記に「" + line + "」と足して", none, Json::array()); check(has(call("append", "today", "", line.c_str()), "Done") && has(get(before), line) && !has(get(now), line), "so does the diary of " + day, get(before)); }
+            t.begin("c9", "昨日と今日のノートに「点検」と足して", none, Json::array()); check(has(call("append", "today", "", "点検"), "Done") && has(get(now), "点検") && !has(get(last), "点検"), "where two days are named, the model says which", get(last));
+            if (was_before.empty()) fs::remove(vault / fs_path(before)); else put(before.c_str(), was_before);
             if (was.empty()) fs::remove(vault / fs_path(now)); else put(now.c_str(), was); if (old.empty()) fs::remove(vault / fs_path(last)); else put(last.c_str(), old);
         }
         if constexpr (kNotesFollow) {   // notes of a version of a story go with it, and come back with it
