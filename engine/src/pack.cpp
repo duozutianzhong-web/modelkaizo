@@ -183,7 +183,8 @@ uint64_t PackLayout::add(uint64_t bytes, uint64_t each) {
 }
 void PackLayout::mat(const std::string& name, PackMat m) { m.off = add(m.bytes, m.bytes); dir.mats[name] = m; }
 void PackLayout::vec(const std::string& name, uint64_t n) { dir.vecs[name] = {add(n * 4, n * 4), n}; }
-void PackLayout::table(PackRows& to, uint32_t type, int width, uint64_t rows) { const auto k = gtype_info(type); to = {type, width, rows, 0, uint64_t(width) / k.block * k.bytes}; to.off = add(rows * to.row_bytes, 64 << 20); }
+void PackLayout::table(PackRows& to, uint32_t type, int width, uint64_t rows) { const auto k = gtype_info(type); const std::vector<uint8_t> none(k.bytes); std::vector<float> f(k.block); dequant_row(type, none.data(), f.data(), k.block);  // an error now, not once its rows are needed
+    to = {type, width, rows, 0, uint64_t(width) / k.block * k.bytes}; to.off = add(rows * to.row_bytes, 64 << 20); }
 void PackLayout::experts(int layer, const std::vector<PackExperts>& each) {
     if (dir.experts.size() <= (size_t)layer) dir.experts.resize(layer + 1);
     dir.set_experts(layer, each); dir.experts[layer].off = add(0, 0); for (size_t x = 0; x < each.size(); x++) { const uint64_t size = dir.expert_size(layer, (int)x); add(size, size); dir.expert_bytes = std::max(dir.expert_bytes, size); }

@@ -53,6 +53,10 @@ static uint64_t bits_of(const Kernels& K) {
 int main() {
     const struct { const char* isa; uint64_t bits; } right[] = {{"avx512", 4332946121310426635u}, {"avxvnni", 3572618934955566709u}, {"avx2", 3572618934955566709u}, {"scalar", 5839453722754937499u}};
     for (auto* K : supported_kernels()) for (auto& r : right) if (!std::strcmp(r.isa, K->name)) { const uint64_t got = bits_of(*K); check(got == r.bits, ("the same bits: " + std::to_string(got)).c_str(), K->name, 0); }
+    {   // a table in Q5_1: step 1/2, least -3, the codes 0 to 31 in order; the fifth bits stand by themselves
+        uint8_t b[24] = {0x00, 0x38, 0x00, 0xc2, 0, 0, 0xff, 0xff}; for (int i = 0; i < 16; i++) b[8 + i] = uint8_t(i * 17);
+        float y[32]; dequant_row(G_Q5_1, b, y, 32); bool same = true; for (int i = 0; i < 32; i++) same = same && y[i] == 0.5f * i - 3; check(same, "rows of a table in Q5_1", "", 0);
+    }
     const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_MXFP4, G_Q5_0, G_IQ4_NL, G_Q3_K, G_IQ2_XXS, G_IQ2_XS, G_IQ2_S, G_Q2_K, G_BF16};
     const int nr = 40, nc = 512, n = kMost + 1;  // 40 rows: the last group is half padding
     for (Dense how : {Dense::NO, Dense::EXPERT, Dense::ALL}) for (uint32_t t : types) {
