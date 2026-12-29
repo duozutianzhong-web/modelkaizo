@@ -55,7 +55,7 @@ private:
     struct Jump { uint64_t tag; uint32_t age; Block* b; uint8_t* code; };
     enum Way { kOut = 1, kThrough, kTaken, kInterpret, kFault, kAfter, kIllegalOp, kJump };  // how a translated block came to its end
     static constexpr int kPages = 512, kJumps = 16384, kBlocks = 1 << 20, kLongest = 64;
-    static constexpr uint64_t kNone = 1;             // a tag no address has
+    static constexpr uint64_t kNone = 1 << 11;       // a tag that no address has: what is compared keeps the page and the last three bits, never this one
 
     bool walk(uint64_t va, int access, int mode, uint64_t& pa);  // access: 0 read, 1 write, 2 execute
     bool slow_load(uint64_t va, int bytes, uint64_t& v);
