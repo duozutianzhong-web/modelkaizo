@@ -21,21 +21,25 @@
 
 namespace fs = std::filesystem;
 namespace mk {
+constexpr double kEnds = 10;  // seconds
 std::string chat_at(const std::string& url) { uint8_t r[32]; random_bytes(r, sizeof r); const std::string nobody = "X-Secret: " + hex(r, sizeof r); std::string s; if (run_program({"curl", "--disable", "-s", "--noproxy", "*", "--max-time", "2", "-H", nobody, url + "/api/status"}, "", s) == -1) run_program({"wget", "--no-hsts", "-q", "--no-proxy", "-T", "2", "-t", "1", "--header", nobody, "-O", "-", url + "/api/status"}, "", s); return s; }
 
 std::string model_to_start(std::map<std::string, std::string>& options) {
     const places::Data at = places::data(); std::error_code ec; fs::create_directories(fs_path(at.folder), ec); if (ec) throw Stopped("データのフォルダを作れませんでした: " + at.folder);
     std::printf("データの場所  %s%s\n", at.folder.c_str(), at.why.empty() ? "" : ("\n              (" + at.why + "、ここに置きます)").c_str());
-    static const auto before = at.old.empty() ? nullptr : std::make_unique<Claim>(at.old); const bool alone = places::claim() && (!before || *before);  // before: an earlier version may be running there
-    if (alone) places::take_over();
-    auto o = places::settings(); options.insert(o.begin(), o.end()); const int port = options.count("port") ? std::atoi(options["port"].c_str()) : 8080;
-    if (!alone) {
+    static std::unique_ptr<Claim> before;  // an earlier version may be running there
+    const auto mine = [&] { if (!at.old.empty() && !(before && *before)) before.reset(), before = std::make_unique<Claim>(at.old); return places::claim() && (!before || *before); };
+    bool alone = mine();
+    for (const double end = now_s() + kEnds; !alone; alone = mine()) {  // a program that runs there leads to its page; one that has just been closed can take a moment to end
+        auto o = options; { const auto kept = places::settings(); o.insert(kept.begin(), kept.end()); } const int port = o.count("port") ? std::atoi(o["port"].c_str()) : 8080;
         std::vector<std::future<std::string>> all; for (int p = port; p < port + kPorts; p++) all.push_back(std::async(std::launch::async, [p] { const std::string url = "http://127.0.0.1:" + std::to_string(p); return chat_at(url).find("\"kernels\"") != std::string::npos ? url : ""; }));  // at once, as one that does not answer takes 2 seconds
         for (auto& x : all) if (const std::string url = x.get(); !url.empty()) {
             const auto link = [&] { return url + "/#code=" + Door::leave(Door::profile(), Door::Own); }; open_browser(link()); std::printf("もう動いています。ブラウザで開いてください(1時間以内に1回だけ使えます)\n  %s\n", link().c_str()); return "";
         }
-        throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
+        if (now_s() > end) throw Stopped("別の窓で準備をしているところです。その窓をご覧ください。");
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
+    places::take_over(); auto o = places::settings(); options.insert(o.begin(), o.end());
     if (const auto all = places::fresh() && !options.count("new") ? places::earlier(Door::profile()) : std::vector<places::Earlier>(); !all.empty()) {
         const auto& e = all[0]; std::printf("\n前に使っていた%sを、続けて使います: %s\n", e.model.empty() ? "会話" : e.chats.empty() ? "モデル" : "モデルと会話", e.at.c_str());
         for (bool said = false; !Claim(e.folder); std::this_thread::sleep_for(std::chrono::milliseconds(500))) if (!said) { said = true; update::asking(); std::printf("  そのフォルダのmodelkaizoが動いています。その窓を閉じると、ここで始まります。\n"); std::fflush(stdout); }

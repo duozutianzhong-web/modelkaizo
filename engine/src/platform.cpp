@@ -361,6 +361,7 @@ bool file_times(const std::filesystem::path& p, int64_t& made, int64_t& changed)
     const auto s = [](const FILETIME& t) { return int64_t((uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 10000000) - 11644473600; }; made = s(d.ftCreationTime); changed = s(d.ftLastWriteTime); return true;
 }
 uint64_t disk_bytes(const std::string& file) { DWORD high = 0; const DWORD low = GetCompressedFileSizeW(widen(file).c_str(), &high); return low == INVALID_FILE_SIZE && GetLastError() != NO_ERROR ? 0 : uint64_t(high) << 32 | low; }
+std::vector<std::string> drives() { std::vector<std::string> r; const DWORD all = GetLogicalDrives(); for (int i = 0; i < 26; i++) if (const std::string d{char('A' + i), ':', '\\'}; all >> i & 1 && GetDriveTypeA(d.c_str()) == DRIVE_FIXED) r.push_back(d); return r; }
 Claim::Claim(const std::string& folder) {  // a name that the system keeps, and no file
     std::error_code ec; auto p = std::filesystem::canonical(fs_path(folder), ec); if (ec) p = std::filesystem::absolute(fs_path(folder), ec);
     const std::wstring name = L"Global\\modelkaizo " + std::to_wstring(std::hash<std::wstring>()(p.wstring())); handle_ = CreateMutexW(nullptr, FALSE, name.c_str()); const DWORD e = GetLastError();
@@ -384,6 +385,7 @@ void before_closing() {}
 void open_browser(const std::string& url) {
     std::string none; if (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")) run_program({"sh", "-c", "setsid -f xdg-open \"$0\" > /dev/null", url}, "", none);  // in a session of its own: Ctrl+C is not meant for it
 }
+std::vector<std::string> drives() { return {}; }
 Claim::Claim(const std::string& folder) { const int f = ::open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); mine_ = f < 0 || !::flock(f, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK; handle_ = reinterpret_cast<void*>(intptr_t(f)); }
 Claim::~Claim() { if (const int f = int(reinterpret_cast<intptr_t>(handle_)); f >= 0) ::close(f); }
 #endif

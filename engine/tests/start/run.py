@@ -101,6 +101,25 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # what lies in the folder of the models is used without a word: of several the newest. One that does not open is not tried again
     lies = os.path.join(d, 'da'); at = os.path.join(lies, 'models'); os.makedirs(at); shutil.copy(mine[:-5] + '.mkp', os.path.join(at, 'alt.mkp')); shutil.copy(mine[:-5] + '.mkp', os.path.join(at, 'neu.mkp')); os.utime(os.path.join(at, 'alt.mkp'), (1e9, 1e9))
     p, text, ask = begin(lies); check('a model that lies there is used, the newest of several', [m['id'] for m in ask('models')[1]['list'] if m['used']] == ['neu'], text); p.kill(); p.wait()
+    # another folder for new ones: what lies in the first one stays in use and in sight
+    disk = os.path.join(d, 'andere Platte', 'modelle'); used = lambda m: [x['id'] for x in m['list'] if x['used']]; seen = lambda m: {x['id']: os.path.dirname(x['where']) for x in m['list'] if x['whole']}
+    p, text, ask = begin(lies)
+    try:
+        m = ask('models')[1]; check('says where models go', m['folder'] == m['usual'] == at and m['free'] > 0 and all(x['free'] >= 0 and x['at'][:2] == x['name'] for x in m['drives']), str(m))
+        no = [ask('models', {'folder': x}) for x in ('modelle', os.path.join(at, 'neu.mkp'), os.path.join(at, 'neu.mkp', 'x'), '\0', *(['Q:\\modelle'] if os.name == 'nt' else ['/proc/modelle']))]; check('a folder that cannot be is refused with the reason', all(c == 400 and 'error' in r for c, r in no) and ask('models')[1]['folder'] == at, str(no))
+        q = urllib.request.Request(f'http://127.0.0.1:{port}/api/models', json.dumps({'folder': disk}).encode(), {'X-Secret': '1' * 64, 'X-Relay': '1'})
+        try: r = urllib.request.urlopen(q, timeout=5).status
+        except urllib.error.HTTPError as e: r = e.code
+        check('nobody else can choose it', r == 403 and ask('models')[1]['folder'] == at, str(r))
+        c, m = ask('models', {'folder': f' "{disk}" '}); check('another folder for new ones; nothing moves, and nothing is made there yet', c == 200 and m['folder'] == disk and used(m) == ['neu'] and seen(m) == {'neu': at, 'alt': at} and not os.path.exists(os.path.dirname(disk)), str(m))
+        get(ask, 'tiny'); m = through(ask); check('the next one goes there', 'job' not in m and seen(m) == {'neu': at, 'alt': at, 'tiny model': disk} and used(m) == ['neu'] and os.listdir(disk) == ['tiny model.mkp'] and sorted(os.listdir(at)) == ['alt.mkp', 'neu.mkp'], str(m)); ask('models', {'use': 'tiny model'})
+    finally: p.kill(); p.wait()
+    p, text, ask = begin(lies)
+    try: m = ask('models')[1]; check('and is used from there', used(m) == ['tiny model'] and seen(m) == {'neu': at, 'alt': at, 'tiny model': disk} and m['folder'] == disk, str(m)); m = ask('models', {'folder': ''})[1]; check('back to the usual folder, and all are still there', m['folder'] == at and used(m) == ['tiny model'] and len(seen(m)) == 3, str(m)); ask('models', {'use': 'neu'})
+    finally: p.kill(); p.wait()
+    p, text, ask = begin(lies)
+    try: m = ask('models')[1]; check('also when another one is in use', used(m) == ['neu'] and len(seen(m)) == 3, str(m)); m = ask('models', {'delete': 'tiny model'})[1]; check('what was loaded there can be deleted', len(seen(m)) == 2 and not os.listdir(disk), str(m))
+    finally: p.kill(); p.wait()
     neu = os.path.join(at, 'neu.mkp'); os.remove(os.path.join(lies, 'settings.txt')); os.truncate(neu, 200); p, text, ask = begin(lies); check('one that is cut off is passed over', [m['id'] for m in ask('models')[1]['list'] if m['used']] == ['alt'], text); p.kill(); p.wait()
     os.remove(os.path.join(lies, 'settings.txt')); wrong = os.path.join(d, 'wrong.gguf'); open(wrong, 'wb').write(files['big.gguf'][:len(files['big.gguf']) // 2].replace(b'blk.0.ffn_down', b'blk.0.ffn_dawn')); os.remove(neu); subprocess.run([program, 'pack', neu, wrong], check=True, capture_output=True); code, text = run(lies, []); p, again, ask = begin(lies); r = ask('models')[1] if p.poll() is None else {}
     check('one that does not work ends one start, and the next one opens the page', code == 1 and p.poll() is None and ask('status')[1].get('none') and '始められなかった' in r.get('why', ''), f'{text}\n{again} {r}'); p.kill(); p.wait()
