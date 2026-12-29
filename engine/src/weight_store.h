@@ -20,7 +20,7 @@ public:
     struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
     // Only reads the directory. compact_below: see Kernels.
-    WeightStore(const std::string& path, float compact_below, int io_threads, bool spare = false);  // spare: the system keeps in free memory what is read again, see from()
+    WeightStore(const std::string& path, float compact_below, int io_threads, uint64_t spare = 0);  // spare: so many bytes of what is read again the system may keep in free memory, see from()
     WeightStore(PackDir d, float compact_below);  // without a file: every weight is zero. Shows whether a model with this directory could run
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
@@ -142,10 +142,11 @@ private:
     double value(const Slot& s, double near) const;  // of what lies there
 
     // What is read in turns pushes itself out of a cache that is a little too small, and then all of it is copied for nothing. So only as many layers go
-    // through the cache of the system as fit into memory that nobody uses, the same ones each time; the rest is read past it.
+    // through the cache of the system as fit into memory that nobody uses, the same ones each time, and leave 2 GB for
+    // other programs; the rest is read past it.
     const File& from(uint64_t upto);  // upto: bytes that are read again, up to the end of this layer
     File buffered_, direct_, kept_, ngram_; std::vector<uint64_t> upto_; std::atomic<uint64_t> room_{0}; std::atomic<double> looked_{0};  // upto_: of the experts of each layer
-    float compact_below_; bool compact_ = false;  // experts keep their codebook layouts
+    float compact_below_; const uint64_t spare_ = 0; bool compact_ = false;  // experts keep their codebook layouts
     bool hollow_ = false; Need need_; mutable std::set<std::string> asked_{"ring.tables"};
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;

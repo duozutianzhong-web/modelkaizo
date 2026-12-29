@@ -17,7 +17,12 @@ def run(program, *a, **env):
         except subprocess.TimeoutExpired as e: return 'none, it still ran after ' + f'{LIMIT} s', e.stdout.decode(errors='replace') if isinstance(e.stdout, bytes) else e.stdout or ''  # bytes on Linux, text on Windows
     return r.returncode, r.stdout + r.stderr
 def make(program, folder, name, arch, *how):  # packs a tiny model, see tiny/make_tiny.py
-    gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)
+    gguf, pack = (os.path.join(folder, name + e) for e in ('.gguf', '.mkp')); how = list(how)
+    for i, x in enumerate(how):  # Windows takes no more than 32,767 letters for a whole command
+        if len(x) > 8000:
+            with open(gguf + f'.{i}', 'w', encoding='utf-8', newline='') as f: f.write(x)
+            how[i] = '@' + f.name
+    subprocess.run([sys.executable, os.path.join(_here, 'tiny', 'make_tiny.py'), arch, gguf, *how], check=True)
     code, text = run(program, 'pack', pack, gguf)
     if code: raise RuntimeError(f'packing {name} failed\n{text}')
     return pack
