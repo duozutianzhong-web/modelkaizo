@@ -13,9 +13,10 @@
 
 namespace mk {
 
-// For tests: another program in the place of `modelkaizo machine`.
+struct Kernel { const unsigned char* data; size_t size; };
+extern const Kernel kKernel;  // of the PC, built into the program from engine/machine/kernel; size 0 if that was not there
 struct WorkshopTrial { std::vector<std::string> machine; };
-extern WorkshopTrial kWorkshopTrial;
+extern WorkshopTrial kWorkshopTrial;  // for tests: another program in the place of `modelkaizo machine`
 
 // What it may do. In the settings file: pc_use, pc_net, pc_hosts, pc_folder, pc_folder_at, pc_memory, pc_seconds.
 struct WorkshopRules {
