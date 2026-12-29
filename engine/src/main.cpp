@@ -247,6 +247,13 @@ int main(int argc, char** argv) try {
             both(*large); const auto wanted = got; const auto held = both(*small); std::printf("  %d experts in the memory of two conversations, %d after the first tokens, then %d; on the card places for %d, and %d in it\n", held[0], held[1], held[2], small->card_experts, small->card_lent);
             check("lending attention memory leaves no trace", got == wanted && held[0] >= held[1] && held[0] > held[2] && (!there || small->card_lent > 0));
         }
+        if (!m.ws->slots() && !s->disk() && m.opt.max_batch > 512) {  // where the room for long passes in the attention memory is missing to keep all weights in RAM, passes are shorter; nothing else changes
+            Options q = o; q.card = kNoCard; q.draft = false; q.ram = usual_ram_bytes(); const auto opens = [&](uint64_t besides) { q.besides = besides; try { return open_model(q); } catch (const std::exception&) { return std::unique_ptr<Model>(); } };
+            uint64_t yes = 0; for (uint64_t no = q.ram; no - yes > 1;) { const uint64_t x = yes + (no - yes) / 2; const auto a = opens(x); (a && !a->ws->streamed() ? yes : no) = x; }
+            const auto a = opens(yes), b = opens(yes + 1), c = opens(0); std::printf("  passes of %d tokens with just enough RAM for all weights, of %d with all there is\n", a->opt.max_batch, c->opt.max_batch);
+            check("shorter passes where they keep the weights in RAM", c->opt.max_batch == m.opt.max_batch && (a->opt.max_batch == 512 || a->state_bytes() == c->state_bytes()) && (!b || b->opt.max_batch == m.opt.max_batch));
+            auto r = a->new_state(dir + "/a", Vault()); a->load(*r, dir + "/a.state", Vault()); std::vector<int> y{want[0]}; while (y.size() < want.size()) { a->forward(*r, &y.back(), 1, lg.data(), 1); a->accept(*r, 1); y.push_back(argmax(lg.data(), m.vocab)); } check("and a conversation goes on there", y == want);
+        }
         if (m.can_guess() && std::filesystem::exists(fs_path(o.path + ".guess"))) {  // the limit that nobody has set is not raised for guesses: with just enough room for the model it does without them
             Options q = o; q.card = kNoCard; q.ram = 0; q.draft = false; const uint64_t usual = usual_ram_bytes(); const auto open = [&](uint64_t besides, bool draft, uint64_t ram) { q.besides = besides; q.draft = draft; q.ram = ram; return open_model(q); };
             uint64_t yes = 0; for (uint64_t no = usual; no - yes > 1;) { const uint64_t x = yes + (no - yes) / 2; bool ok = false; try { ok = open(x, false, 0)->opt.ram == usual; } catch (const std::exception&) {} (ok ? yes : no) = x; }

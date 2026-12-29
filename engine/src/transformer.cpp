@@ -457,7 +457,7 @@ void Transformer::save(State& base, const std::string& path, const Vault& v) {
 }
 void Transformer::load(State& base, const std::string& path, const Vault& v) {
     auto& s = static_cast<TransformerState&>(base); StateIn i(path, v, kMagic, ws->mark(), kOlder, ws->file().size()); s.slots = i.one<int64_t>();
-    if ((s.slots != slots() && s.slots != (int64_t)align_up(capacity_ + opt.max_batch, 64)) || i.one<uint64_t>() != record_) throw std::runtime_error("the conversation was saved with a different context size");
+    if ((s.slots != slots() && s.slots != (int64_t)align_up(capacity_ + full_batch_, 64)) || i.one<uint64_t>() != record_) throw std::runtime_error("the conversation was saved with a different context size");
     if (i.older) { const uint64_t n = i.one<uint64_t>(), notes = i.one<uint64_t>(); i.vec(s.tokens, n); i.vec(s.older_notes, notes); } else i.vec(s.tokens);
     for (auto& l : s.lin) l.file(i, net_, s.len());
     for (auto& c : s.conv) c.file(i);

@@ -38,7 +38,7 @@ public:
     std::vector<Memory> memory_files(uint64_t form) const override { return {{".kv", KvStore::kBlock}, {".rec", form && form != form_.now ? kOlderRecord : sizeof(BlockRecord)}}; }
 
 protected:
-    explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
+    explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; full_batch_ = opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
     enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
     struct Forms { uint64_t now, unchecked, older; } form_{};  // what saved states begin with; unchecked: those that belong to records without checksums
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from

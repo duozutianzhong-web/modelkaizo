@@ -31,6 +31,7 @@ static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0
 
 // Whole layers, so that every step of one is on the same side. Not what has a single group: models may want to read it themselves.
 void WeightStore::fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside) {
+    if (!card_.empty() || hollow_) return;
     std::map<int, std::vector<const std::string*>> of; std::map<int, uint64_t> bytes; std::set<int> chosen; uint64_t left = card.left() / 100 * 99, most = 0;
     for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && m.nr > kRows) { of[l].push_back(&n); bytes[l] += m.bytes; }
     for (const bool whole : {true, false}) for (auto& [l, b] : bytes) if (const uint64_t all = b + (whole && size_t(l + 1) < beside.size() ? beside[l + 1] : 0); all <= left && !chosen.count(l)) {  // then those with room for their matrices only
@@ -38,12 +39,17 @@ void WeightStore::fill_card(Gpu& card, int layers, const std::vector<uint64_t>& 
     Buffer b(align_up(most, kPage) + kPage); card.expect(card_bytes_);
     for (int l : chosen) for (auto* n : of[l]) {
         const auto& x = dir.mats.at(*n); for (uint64_t o = 0; o < x.bytes; o += 32 << 20) direct_.read_at(b.p + o, align_up(std::min<uint64_t>(x.bytes - o, 32 << 20), kPage), x.off + o);
-        QMat m; m.fmt = x.fmt; m.nr = x.nr; m.nc = x.nc; m.data = b.p; card_[*n] = card.put(m);
+        QMat m; m.fmt = x.fmt; m.lut = x.lut; m.nr = x.nr; m.nc = x.nc; m.data = b.p; card_[*n] = card.put(m);
     }
 }
 
+uint64_t WeightStore::here(int layers) const {
+    uint64_t n = 0; for (auto& [name, m] : dir.mats) if (layer_of(name) < layers && !card_.count(name)) n += align_up(m.bytes, kPage);
+    for (auto& [name, v] : dir.vecs) if (layer_of(name) < layers) n += align_up(v.n * 4, kPage);
+    return n;
+}
 void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, Gpu* card, const std::vector<uint64_t>& beside) {
-    if (card && card_.empty() && !hollow_) fill_card(*card, layers, beside);
+    if (card) fill_card(*card, layers, beside);
     constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
     const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
     for (auto& [n, m] : dir.mats) {

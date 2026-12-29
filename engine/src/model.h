@@ -183,7 +183,7 @@ protected:
     // pass takes on top of it.
     void open_card();  // if one is wanted
     void open_weights(uint64_t work, uint64_t batch, int layers);
-    int layers_in_all = 1;
+    int layers_in_all = 1; int full_batch_ = opt.max_batch; static constexpr int kShortBatch = 512;  // what was wished for: opt.max_batch is less if that keeps all weights in RAM
     void meet(State& s) { card_sound(); if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
     void enter(int layer) { card_sound(); if (halt) throw std::runtime_error("halted"); if (on_layer) on_layer(double(layer) / std::max(layers_in_all, 1)); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 

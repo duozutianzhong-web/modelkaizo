@@ -45,7 +45,14 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
     open_card();
-    const uint64_t other = besides_ = work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get(), card ? card_beside() : std::vector<uint64_t>()); };
+    const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>(); if (card) ws->fill_card(*card, layers, beside);
+    const auto others = [&] { return work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); };
+    // The attention memory has room for the tokens of a pass besides those that are looked at. Shorter passes read a long text more slowly if weights come from the SSD each time, so only if then none has to.
+    if (!opt.hollow && ws->dir.experts.empty()) {
+        const uint64_t weights = ws->here(layers); const auto fits = [&](int batch) { opt.max_batch = batch; return others() + weights <= opt.ram; };
+        if (!fits(full_batch_) && !fits(std::min(full_batch_, kShortBatch))) opt.max_batch = full_batch_;
+    }
+    const uint64_t other = besides_ = others(); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get(), beside); };
     try { load(); } catch (const std::exception&) {
         if (need().least <= opt.ram) throw;
         if (const uint64_t more = usual_ram_bytes(need().least); !given && more >= need().least) { opt.ram = more; load(); return; }  // else say what to do about it

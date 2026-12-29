@@ -117,7 +117,7 @@ protected:
     // Computes layers from l on if they are there, and returns the first one that is left to do. That one's part before the experts may be done already: half; its feed-forward part is then in `side`. made: the logits too.
     int run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made);
     bool recurrent_ = false;
-    int64_t slots() const { return (int64_t)align_up(capacity_ + std::max<int64_t>(opt.max_batch, capacity_ / 4), 64); }  // in the file: some more than are needed, so that earlier states can still be loaded
+    int64_t slots() const { return (int64_t)align_up(capacity_ + std::max<int64_t>(full_batch_, capacity_ / 4), 64); }  // in the file: some more than are needed, so that earlier states can still be loaded
 
     int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, erf_, square_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own
     float embed_scale_ = 1, residual_scale_ = 1, logit_scale_ = 1, attn_scale_, attn_cap_ = 0, final_cap_ = 0, rope_mag_ = 1, temper_ = 0;
