@@ -27,6 +27,8 @@ enum class Fmt : uint32_t {
     D3 = 11,  // X3 as small as its source: seven signs of eight and 4-bit scales, 3.06 bits. For experts, which wait for the SSD
     Y3 = 12,  // the same with a 512-entry codebook and all signs, 3.44 bits
     R2 = 13, R3 = 14, R4 = 15,  // our own: entries of a table of 64, each chosen by a window of 6 bits of which 2, 3 or 4 are new; 2.08, 3.08 and 4.08 bits. See below
+    Q4 = 16,  // 4-bit signed with per-32 half-float scale, 4.5 bits: what B8 would hold, for the same results
+    K4 = 17,  // K5 of weights that need no fifth bit, 4.63 bits, for the same results
 };
 
 // Value tables for N4. Codes 8..15 are the positive half, so bit 3 doubles as the sign.

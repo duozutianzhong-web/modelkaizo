@@ -98,7 +98,7 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
     }
     idle_++; const double t1 = now_s(); m_.time.draft += t1 - t0;
     const int n = (int)t.size(), V = m_.vocab_out(); if (!lg_.p) lg_.reset(size_t(kUndo + 1) * V * 4);  // only what is written takes RAM
-    float* lg = lg_.as<float>(); m_.forward(s, t.data(), n, lg, n); const double pass = now_s() - t1; stats.steps++; stats.guessed += n - 1;
+    float* lg = lg_.as<float>(); m_.writes = true; try { m_.forward(s, t.data(), n, lg, n); } catch (...) { m_.writes = false; throw; } m_.writes = false; const double pass = now_s() - t1; stats.steps++; stats.guessed += n - 1;
     const double f = 0.97; w_ = f * w_ + 1; wn_ = f * wn_ + n; wt_ = f * wt_ + pass; wnn_ = f * wnn_ + double(n) * n; wnt_ = f * wnt_ + n * pass;
     int keep = 0, k = token;
     while (keep < n) {

@@ -88,6 +88,17 @@ int main() {
                 check(!std::memcmp(y.p, ex.p, qmat_bytes(to, nr, nc)), "expansion is the same", K->name, 0);
             }
         }
+        if (ch.fmt == Fmt::Q4) {  // the same weights in B8
+            const size_t wide = size_t(nc / 32) * 34; std::vector<uint8_t> b(wide * nr); QMat x = m; x.fmt = Fmt::B8; ex.reset(qmat_bytes(x.fmt, nr, nc)); x.data = ex.p;
+            for (int i = 0; i < nr * nc / 32; i++) { const uint8_t* f = &raw[size_t(i) * ti.bytes]; uint8_t* to = &b[size_t(i) * 34]; std::memcpy(to, f, 2); for (int k = 0; k < 32; k++) to[2 + k] = uint8_t(((f[2 + k % 16] >> (k / 16 * 4)) & 15) - 8); }
+            for (int g = 0; g < 3; g++) pack_group(G_Q8_0, &b[g * 16 * wide], wide, std::min(16, nr - g * 16), nc, ex.p + group_layout(x.fmt, nc).stride * g);
+            mats.push_back(x);
+        }
+        if (ch.fmt == Fmt::K4) {  // the same in K5, with no fifth bit set
+            QMat x = m; x.fmt = Fmt::K5; const auto A = group_layout(Fmt::K4, nc), B = group_layout(Fmt::K5, nc); ex.reset(qmat_bytes(x.fmt, nr, nc)); x.data = ex.p;
+            for (int g = 0; g < 3; g++) { std::memcpy(ex.p + B.stride * g, packed.p + st * g, A.extra); std::memcpy(ex.p + B.stride * g + B.scales, packed.p + st * g + A.scales, A.dmin + size_t(nc) / 8 - A.scales); }
+            mats.push_back(x);
+        }
         if (ch.fmt == Fmt::K6) { QMat x = m; x.fmt = Fmt::T6; mats.push_back(x); }
         if (ch.fmt == Fmt::BF) { QMat x = m; x.fmt = Fmt::FF; ex.reset(qmat_bytes(Fmt::FF, nr, nc)); x.data = ex.p; for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++) x.data ? void(std::memcpy(ex.p + (size_t(g) * nc * 16 + c * 16 + r) * 4, &dec[size_t(r) * nc + c], 4)) : void(); } mats.push_back(x); }
         std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm();
@@ -113,7 +124,7 @@ int main() {
             for (int k = 1; k < n; k += k < 17 ? 1 : k < 25 ? 8 : k < 60 ? 35 : 1) { K->matmul(mm, &in[n - k], k, some.data(), 48, 0, 3); for (int i = 0; i < k * 48; i++) off += std::memcmp(&some[i], &out[(n - k) * 48 + i], 4) != 0; }
             if (off) check(false, (w + ", other batches").c_str(), K->name, off);
             if (&mm == &mats[0]) compact = out;
-            else if (mm.fmt == expanded(ch.fmt)) check(!std::memcmp(compact.data(), out.data(), out.size() * 4), (w + " = compact").c_str(), K->name, 0);  // which of the two is in RAM depends on the budget
+            else if (mm.fmt == expanded(ch.fmt) || ch.fmt == Fmt::Q4 || ch.fmt == Fmt::K4) check(!std::memcmp(compact.data(), out.data(), out.size() * 4), (w + " = compact").c_str(), K->name, 0);  // which of the two is in RAM depends on the budget
         }
     }
 
