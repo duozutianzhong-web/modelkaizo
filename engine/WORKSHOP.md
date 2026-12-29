@@ -72,7 +72,7 @@ The answer, `application/x-ndjson`, one JSON on each line:
 A connection that breaks ends the run. `POST /api/run/input` `{chat, run, text}` or `{chat, run, end: true}`, `/api/run/stop` `{chat, run}`, `/api/run/size` `{chat, run, rows, columns}`; without `run` the first of the conversation is meant, for `stop` all of them. What is typed before its turn is kept for it.
 `POST /api/run/allow` `{chat, id, yes, always}`: the answer to a question of the AI, 「毎回きく」. `always`: no more questions in this conversation; `id: ""` with `yes: false` takes that back. An unknown `id` is "no such question".
 
-**`GET /api/chats/ID/work`** `{files: [{path, size}], size}`; `GET .../work/PATH` its bytes (each part percent-encoded); `PUT` (the body is the file) and `DELETE` answer with the new list. Who cannot read the conversation can do none of it, and a conversation with notes stays at home with its files, too.
+**`GET /api/chats/ID/work`** `{files: [{path, size}], size}`; `GET .../work/PATH` its bytes (each part percent-encoded); `PUT` and `DELETE` answer with the new list. What a `PUT` brings is JSON, since only texts go through a relay: `{text}` or `{data: BASE64}`, what will be in the file, or `{from: PATH}`, which gives this name to the file that has that one now, at one stroke; exactly one of them. With another type of content than `application/json` the body is the file itself. Who cannot read the conversation can do none of it, and a conversation with notes stays at home with its files, too.
 They lie in one sealed file, `work`, beside chat.json, so that a change is made at one stroke (`work_files.h`). Names: "/" between the parts, at most 200 bytes, no "..", no signs that nobody sees, nothing that Windows cannot have.
 
 **The agent**: `POST /api/send` with `options: {agent: true}` begins one, with `more: true` besides one goes on that was paused or interrupted. `POST /api/agent` `{chat, do: "pause"}` or `{chat, do: "steer", text}` for one that works: after its round, or read at its next one. All of it by who may ask in that conversation, also from outside.
@@ -110,6 +110,10 @@ In the code: `code_tools.*` the functions and what is told of a run, `chat_code.
 State, settings, runs, files: see "Addresses of the program"; `engine/tests/page/workshop.js` answers in that form. Texts under `why`, `what`, `now` and `error` are shown to the user as they are: plain Japanese. Programs must not collect their output: Python is told so by the init of the small PC (`PYTHONUNBUFFERED=1`); a C program that asks something without `fflush` shows its question only at the end, unless it has a terminal (`rows`, `columns`).
 Of a run the page would also understand `{"step": "starting"}`, while the machine starts, and `{"asks": true | false}`, when the program waits for input; the server sends neither. So the page shows the field when the code reads input and nothing has come for 0.7 s.
 
+A file that is run lies in the conversation already: `/api/run` then comes with `files: []` and the command, `python3 'src/a b.py'`. The page sends no file of more than 16 MB.
+
+**The terminal** is `/api/run` once for each line, with `language: "shell"`, `files: []`. The command is three lines: `trap 'printf "\036%s\036" "$PWD"' EXIT`, then `cd '/work/DIR' 2>/dev/null || cd /work` where it was in a folder, then what was typed. The page takes the folder between the two signs 036 out of the output and goes on there; so these signs have to come through, and variables do not last from line to line.
+
 **The steps of the AI**, events in the stream of an answer (`/api/send`, `/live`); whoever listens later gets them again:
 
     {type: "ask", id, tool, files: [PATH], text}  {type: "asked", id, yes}        // a card asks; POST /api/run/allow {chat, id, yes}
@@ -132,7 +136,7 @@ Afterwards the same stands in the message as `steps[k].run = [{tool, language, p
     {type: "done", more: true, agent: "ask|paused|stopped|limit"}, or agent: "done"
     in the conversation: agent: {state: "plan|ask|work|check|report|paused|stopped|limit|done", plan: [as above], log: [{step, say, run: {..}, search}], rounds, seconds}, text = the report
 
-What the page takes for granted beyond that: `step` in `log` counts from 1, 0 or nothing means none of them (「そのほかの作業」). One that goes on tells first what there was, as other answers do: `plan`, then what was said and run, in this order; `say`, `run` may carry `step` there, or else they stand under the step that is "now".
+What the page takes for granted beyond that: `step` in `log` counts from 1, 0 or nothing means none of them (「そのほかの作業」). What is said and run stands under the step that is "now", unless the line carries `step`. One that goes on tells only what is new, and its `n` of `run` counts on behind those in `log`; the page keeps what it knew. Who opens the conversation while it goes on does not have that: for him the first `plan` line should bring along what was there when it went on, `log`, `sources`, `searches` as in the conversation. Without them the earlier work is missing there until the conversation is opened again after the end. `steered` need not come for what was told while it stood still. `search` in `log` is a list of texts, and may be empty.
 Wished for, and left out where it is not there: `/api/status` `"agent": {"chat": ID, "step": 2, "steps": 5}` while one works, for the sentence in the list of conversations; in `/api/chats` `agent: "ask|paused|stopped|limit"` for those that can go on (mark 「途中」).
 Settings: `"agent"` of `/api/workshop` is `{start: "show|go", tools: {pc, web, notes, write}, minutes: 5..480, rounds: 10..300}`.
 
