@@ -29,8 +29,8 @@ Start start_of(const std::string& language, const std::vector<Workshop::Part>& p
     std::string in = f; if (f.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/") != f.npos) { in = "'./"; for (char c : f) in += c == '\'' ? std::string("'\\''") : std::string(1, c); in += '\''; }
     switch (k->second) {
         case 0: return {f, "python3 " + in};
-        case 1: return {f, (there("node") ? "node " : "qjs ") + in};
-        case 2: return {f, "tcc -run " + in};
+        case 1: return {f, (there("node") ? "node " : "qjs --std ") + in};
+        case 2: return {f, "tcc -o /tmp/main " + in + " -lm && /tmp/main"};  // tcc -run needs a file that Alpine has in another package
         case 3: if (!there("cpp")) throw std::runtime_error("C++を動かすには、「設定」の「仮想PC」で「C++」を足してください。"); return {f, "g++ -std=c++20 -O1 -o /tmp/main " + in + " && /tmp/main"};
         default: return {f, "sh " + in};
     }
@@ -85,8 +85,10 @@ void Runs::run(Workshop& pc, const WorkFiles& files, const std::string& whose, c
                 auto all = files.all(); std::erase_if(all, [&](auto& f) { return std::any_of(job.files.begin(), job.files.end(), [&](auto& x) { return x.path == f.path; }); });
                 std::move(all.begin(), all.end(), std::back_inserter(job.files)); tell(0, line("step", "running"));
                 { std::lock_guard l(m_); job.input += me->typed; job.open = me->open && !me->ended; job.rows = me->rows; job.columns = me->columns; me->on = true; }
-                Utf8Stream o, e; const auto r = pc.run(job, [&](bool error, std::string_view b) { if (std::string s = (error ? e : o).push(b); !s.empty()) tell(error ? 'e' : 'o', std::move(s)); }, me->stop);
+                Utf8Stream o, e; size_t errors = 0; const auto r = pc.run(job, [&](bool error, std::string_view b) { if (error) errors += b.size(); if (std::string s = (error ? e : o).push(b); !s.empty()) tell(error ? 'e' : 'o', std::move(s)); }, me->stop);
+                { std::lock_guard l(m_); me->on = false; me->ended = true; }  // at once: what is typed now must not reach the run after this one
                 for (auto [kind, from] : {std::pair('o', &o), std::pair('e', &e)}) if (std::string s = from->flush(); !s.empty()) tell(kind, std::move(s));
+                if (r.err.size() > errors) tell('e', r.err.substr(errors));  // what the small PC itself has to say about it comes only at the end
                 const auto left = files.keep(r); const auto kept = [&](const std::string& p) { return std::find(left.begin(), left.end(), p) == left.end(); };
                 for (auto& f : r.made) if (kept(f.path)) tell(0, line("file", Json::object({{"path", WorkFiles::proper(f.path)}, {"size", double(f.data.size())}})));
                 for (auto& p : r.gone) tell(0, line("gone", p));

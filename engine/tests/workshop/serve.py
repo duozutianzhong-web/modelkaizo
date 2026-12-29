@@ -1,9 +1,10 @@
 # The small PC as the server offers it: its settings, runs and what is typed into them, the files of a conversation, whose they are, and what a relay may ask for.
 # serve.py PROGRAM TRIAL. TRIAL: modelkaizo_trial, whose small PC (fake.cpp) only pretends to run something; each line of a command is one thing that it does.
+# serve.py PROGRAM: with the real one instead, by hand. PROGRAM needs the kernel in it (machine/build.sh); the disk is loaded and made anew, 25 MB.
 import http.client, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from tools import *
-program, trial = (os.path.abspath(x) for x in sys.argv[1:3]); check = Checks(); here = os.path.dirname(os.path.abspath(__file__))
+program, trial = (x and os.path.abspath(x) for x in (sys.argv[1:3] + [''])[:2]); check = Checks(); here = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = json.dumps({'</think>': 'はい。\n', 'はい。\n': '<|im_end|>'}); hexed = lambda s: (s if isinstance(s, bytes) else s.encode()).hex(); quoted = lambda p: '/'.join(map(urllib.request.quote, p.split('/')))
 
 class Shop(Server):  # in a folder of its own, also for the settings
@@ -51,7 +52,7 @@ def runs(pack, d):
         r = s.run(id, language='cpp', code='x'); check(r[0] == 400 and 'C++' in r[1], 'C++ needs an addition', r); s.post('/api/workshop', {'add': 'cpp'}); w = s.get('/api/status')['workshop']; check(w['made'] and w['job']['id'] == 'cpp', 'while something is added', w); until(lambda: s.get('/api/status')['workshop']['have'] == ['cpp']); r = s.run(id, language='c++', code='x'); check(r.o.startswith('$ g++ ') and 'main.cpp=x\n' in r.o, 'then it goes', r)
         r = s.run(id, f'out {hexed("漢")[:2]}\nerr {hexed("é")[:2]}\nout {hexed("漢")[2:]}\nerr {hexed("é")[2:]}\nout ff\nout {hexed("😀")[:6]}\nexit 3'); check(r.o == '漢\ufffd\ufffd' and r.e == 'é' and r.done['code'] == 3 and not r.done['late'] and not r.done['stopped'] and not r.done['cut'] and r.done['why'] == '' and r.steps == ['running'], 'letters that come in pieces are sent whole', r)
         r = s.run(id, 'out 1b5b33316d00410a'); check(r.o == '\x1b[31m\0A\n', 'signs of the terminal'); check(s.files(id) == {}, 'and nothing is kept of the program')
-        r = s.run(id, language='python', code='print(1)'); check(r.o == '$ python3 main.py\nmain.py=print(1)\n' and s.files(id) == {}, 'code by its language, which is not kept', r); r = s.run(id, language='js', files=[{'path': 'a/b.js', 'text': 'x'}]); check(r.o.startswith('$ qjs a/b.js\n'), 'or by its file', r)
+        r = s.run(id, language='python', code='print(1)'); check(r.o == '$ python3 main.py\nmain.py=print(1)\n' and s.files(id) == {}, 'code by its language, which is not kept', r); r = s.run(id, language='js', files=[{'path': 'a/b.js', 'text': 'x'}]); check(r.o.startswith('$ qjs --std a/b.js\n'), 'or by its file', r)
         for what, q in {'nothing to run': {}, 'an unknown language': {'language': 'cobol', 'code': 'x'}, 'a path out of it': {'command': 'x', 'files': [{'path': '../x', 'text': ''}]}, 'broken base64': {'command': 'x', 'files': [{'path': 'x', 'base64': '!'}]}}.items(): r = s.run(id, **q); check(isinstance(r, tuple) and r[0] == 400 and r[1], 'refused: ' + what, r)
 
         # Files: what is made is kept, what is gone is removed, what comes along is for one run.
@@ -68,6 +69,7 @@ def runs(pack, d):
         r = s.begin(id, 'out 41\nsleep 60', run=1); line(r, 'o'); second = s.begin(id, 'ls', run=2); check(line(second, 'step') == 'waiting', 'a second one waits'); third = s.begin(id, 'ls', run=3); line(third, 'step'); s.post('/api/run/stop', {'chat': id, 'run': 3}); check(line(third, 'done')['stopped'], 'can be stopped meanwhile'); check(s.run(id, 'x', run=2)[0] == 400, 'one number is one run')
         def leave(r): r.close(); r.of.close()  # as a browser does whose page was closed
         t = time.time(); leave(r); done = line(second, 'done'); check(done['code'] == 0 and time.time() - t < 3, 'a connection that breaks ends its run, and the next one begins', done); r = s.begin(id, 'sleep 60'); line(r, 'step'); leave(r); check(s.run(id, 'out 41').o == 'A', 'also when it says nothing')
+        r = s.run(id, 'err 41\nhint メモリ'); check(r.e == 'A\nメモリ\n' and r.done['code'] == 0, 'what the small PC itself adds at the end is told, too, and nothing twice', r)
         r = s.run(id, 'write kept2 1\nbreaks'); check(r.done['code'] == -1 and r.done['why'] == 'こわれました' and s.run(id, 'out 41').o == 'A', 'a small PC that breaks is an error message', r)
 
         # Whose they are
@@ -96,10 +98,32 @@ def paged(pack, d):  # the page itself against the server: engine/tests/page tri
     with Shop(trial, pack, d) as s:
         r = subprocess.run([node, os.path.join(here, 'page.js'), re.search(r'http://\S+#code=\w+', s.words())[0]], capture_output=True, encoding='utf-8', timeout=120); print(r.stdout + r.stderr, end=''); check(r.returncode in (0, 77), 'the page with this server')
 
+def real(pack, d):
+    with Shop(program, pack, d) as s:
+        s.owner(); id = s.say(text='x').id; t = time.time(); s.ready(); w = s.get('/api/status')['workshop']; check(w == {'made': True, 'have': [], 'own': True}, f'made in {time.time() - t:.0f} s, {s.get("/api/workshop")["disk"] / 1e6:.0f} MB', w); t = time.time()
+        r = s.run(id, language='python', code='import sys, os\nprint("こんにちは", os.getuid()); print("だめ", file=sys.stderr)\nopen("表.csv", "w").write("1,2"); os.makedirs("a/b"); open("a/b/c.bin", "wb").write(bytes(range(256)))\nsys.exit(3)'); check(r.o == 'こんにちは 1000\n' and r.e == 'だめ\n' and r.done['code'] == 3 and not r.done['why'] and r.files == {'表.csv': 3, 'a/b/c.bin': 256} == s.files(id) and s.file(id, 'a/b/c.bin')[1] == bytes(range(256)), f'Python, and what it made; the first run took {time.time() - t:.1f} s', r)
+        r = s.run(id, 'cat 表.csv; echo; wc -c < a/b/c.bin; rm 表.csv; echo x >> a/b/c.bin; ls /work'); check(r.o.split() == ['1,2', '256', 'a'] and r.gone == ['表.csv'] and r.files == {'a/b/c.bin': 258} == s.files(id), f'the next run has them, changes and deletes them; {r.done["seconds"]} s', r)
+        for l, code in {'javascript': 'console.log("は" + 6 * 7)', 'c': '#include <stdio.h>\nint main(void) { printf("は%d\\n", 6 * 7); }', 'sh': 'echo は$((6 * 7))'}.items(): r = s.run(id, language=l, code=code); check(r.o == 'は42\n' and r.done['code'] == 0 and not r.files, l, r)
+        # Typing, at once and while it waits; output comes before the end
+        ask = 'n = input("名前は？ ")\nprint("はい、" + n)\nimport sys; print(repr(sys.stdin.read()))'; r = s.begin(id, language='python', code=ask, run='1'); got = line(r, 'o'); a = s.post('/api/run/input', {'chat': id, 'run': '1', 'text': '花子\n'})[0]; more = line(r, 'o'); b = [s.post('/api/run/input', {'chat': id, 'run': '1', **q})[0] for q in ({'text': 'おわり'}, {'end': True})]; r = Run([json.loads(x) for x in r]); check((got, a, b) == ('名前は？ ', 200, [200, 200]) and more + r.o == "はい、花子\n'おわり'\n" and r.done['code'] == 0, 'typing', [got, more, r])
+        r = s.begin(id, language='python', code=ask, run='2'); s.post('/api/run/input', {'chat': id, 'run': '2', 'text': '太郎\n'}); s.post('/api/run/input', {'chat': id, 'run': '2', 'end': True}); r = Run([json.loads(x) for x in r]); check(r.o == "名前は？ はい、太郎\n''\n", 'typed before it asks', r); check(s.run(id, 'cat', input='あ', open=False).o == 'あ', 'input that comes with it and ends there')
+        r = s.begin(id, 'stty size; read x; stty size; test -t 1 && echo tty', rows=24, columns=80, run='3'); got = line(r, 'o'); s.post('/api/run/size', {'chat': id, 'run': '3', 'rows': 30, 'columns': 100}); s.post('/api/run/input', {'chat': id, 'run': '3', 'text': '\n'}); r = Run([json.loads(x) for x in r]); check(got == '24 80\r\n' and '30 100\r\n' in r.o and r.o.endswith('tty\r\n'), 'a terminal and its size', [got, r])
+        # Its end
+        r = s.begin(id, 'echo 1 > kept; echo A; sleep 60', run='4'); line(r, 'o'); t = time.time(); s.post('/api/run/stop', {'chat': id, 'run': '4'}); done = line(r, 'done'); check(done['stopped'] and time.time() - t < 3 and 'kept' in s.files(id), f'stopping, in {time.time() - t:.2f} s', done)
+        r = s.begin(id, 'echo A; sleep 60', run='5'); line(r, 'o'); second = s.begin(id, 'echo B', run='6'); check(line(second, 'step') == 'waiting', 'a second one waits'); t = time.time(); r.close(); r.of.close(); done = line(second, 'done'); check(done['code'] == 0 and time.time() - t < 3, 'a connection that breaks ends its run, and the next one begins', done)
+        r = s.run(id, language='python', code='x = []\nwhile True: x.append(bytearray(1 << 20)); x[-1][::4096] = b"x" * 256'); check(r.done['code'] and s.run(id, 'echo A').o == 'A\n' and 'メモリ' in r.e, 'one that wants too much memory is told so, and the next one runs', r); s.post('/api/workshop', {'rules': {'seconds': 10}}); r = s.run(id, 'while :; do :; done'); check(r.done['late'] and 9 < r.done['seconds'] < 14, 'its time is over', r)
+        r = s.run(id, 'head -c 3000000 /dev/zero | tr "\\0" x'); check(r.done['cut'] and 1000000 <= len(r.o) <= 1 << 20, 'very much output', [len(r.o), r.done])
+        # Network and folder: only what is allowed, and never for somebody who is not at home
+        web = 'wget -q -T 5 -O - http://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt | head -c 4'; check(s.run(id, web).o == '', 'no network at first'); s.post('/api/workshop', {'rules': {'net': 'some', 'hosts': ['dl-cdn.alpinelinux.org:80']}}); r = s.run(id, web); check(r.o == 'http', 'a host that is allowed', r); r = s.run(id, web.replace('dl-cdn.alpinelinux.org', 'example.com')); check(r.o == '', 'another one is not', r)
+        at = os.path.join(d, 'フォルダ'); os.makedirs(at); open(os.path.join(at, 'a.txt'), 'w').write('mine'); c = s.post('/api/workshop', {'rules': {'folder': 'read', 'at': at}})[0]; r = s.run(id, 'cat /folder/a.txt; echo x > /folder/b.txt'); check(c == 200 and r.o == 'mine' and os.listdir(at) == ['a.txt'], 'a folder of this PC, to be read', r)
+        mine, s.me = s.me, secrets.token_hex(32); other = s.say(text='x').id; r = s.run(other, 'cat /folder/a.txt; ' + web); s.me = mine; check(r.o == '' and r.done['code'] != -1, 'neither for somebody else', r); s.post('/api/workshop', {'rules': {'net': 'none', 'folder': 'none'}})
+        s.post('/api/workshop', {'reset': True}); check(s.run(id, 'echo A').o == 'A\n', 'after a reset'); s.end(); s.start(); check(s.run(id, 'cat kept').o == '1\n', 'after a new start'); r = s.begin(id, 'echo A; sleep 60'); line(r, 'o'); check(s.ask('DELETE', '/api/chats/' + id)[0] == 200 and line(r, 'done') is not None, 'deleting the conversation ends its run')
+        id = s.say(text='x').id; r = s.post('/api/workshop', {'remove': True}); check(not s.get('/api/status')['workshop']['made'] and s.run(id, 'echo A')[0] == 400, 'removed', r)
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     pack, codes = make(program, d, 'talks', 'qwen4exp', SCRIPT), make(program, d, 'codes', 'qwen4exp', json.dumps(dict(zip(('</think>', *CODE), (*CODE, '<|im_end|>')))))
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, [repr(e), [x.lineno for x in traceback.extract_tb(e.__traceback__)]])
-    for _ in at_once([lambda f=f, p=p: part(f.__name__, f, p, os.path.join(d, f.__name__)) for f, p in ((settings, pack), (runs, pack), (outside, pack), (paged, codes))]): pass
+    for _ in at_once([lambda f=f, p=p: part(f.__name__, f, p, os.path.join(d, f.__name__)) for f, p in (((settings, pack), (runs, pack), (outside, pack), (paged, codes)) if trial else ((real, pack),))]): pass
 sys.exit(check.bad != 0)

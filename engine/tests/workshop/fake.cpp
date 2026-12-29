@@ -31,11 +31,11 @@ void Workshop::remove() { std::lock_guard l(in_->m); in_->s.is = "none"; }
 Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::atomic<bool>& stop) {
     std::lock_guard one(in_->one); { std::lock_guard l(in_->m); in_->s.is = "running"; in_->typed = job.input; in_->ended = !job.open; in_->sizes = std::to_string(job.rows) + "x" + std::to_string(job.columns); }
     struct Ready { Inside& in; ~Ready() { std::lock_guard l(in.m); in.s.is = "ready"; } } ready{*in_};
-    Outcome r; r.code = 0; const double from = now_s(); std::map<std::string, std::string> files; for (auto& f : job.files) files[f.path] = f.data; const auto before = files; const auto say = [&](const std::string& s) { live(false, s); };
+    Outcome r; r.code = 0; const double from = now_s(); std::map<std::string, std::string> files; for (auto& f : job.files) files[f.path] = f.data; const auto before = files; const auto put = [&](bool e, const std::string& s) { (e ? r.err : r.out) += s; live(e, s); }; const auto say = [&](const std::string& s) { put(false, s); };
     const auto bytes = [](const std::string& hex) { std::string b; for (size_t i = 0; i + 1 < hex.size(); i += 2) b += char(std::stoi(hex.substr(i, 2), nullptr, 16)); return b; };
     std::stringstream lines(job.command); for (std::string l; !stop && std::getline(lines, l);) {
         std::stringstream w(l); std::string does, a, b; w >> does >> a; std::getline(w >> std::ws, b);
-        if (does == "out" || does == "err") live(does == "err", bytes(a));  // in hexadecimal, so that a letter can break anywhere
+        if (does == "out" || does == "err") put(does == "err", bytes(a));  // in hexadecimal, so that a letter can break anywhere
         else if (does == "write") files[a] = b;
         else if (does == "fill") files[a] = std::string(std::stoul(b), 'x');
         else if (does == "many") for (int i = std::stoi(b); i--;) files[a + std::to_string(i)] = "x";
@@ -49,6 +49,7 @@ Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::ato
             for (std::unique_lock g(in_->m); !stop;) { std::string t; t.swap(in_->typed); if (!t.empty()) { g.unlock(); say("<" + t + ">"); g.lock(); continue; } if (in_->ended) break; in_->news.wait_for(g, std::chrono::milliseconds(10)); }
             say("end\n");
         } else if (does == "exit") { r.code = std::stoi(a); break; }
+        else if (does == "hint") r.err += "\n" + a + "\n";  // as the real one: said at the end, and never live
         else if (does == "breaks") throw std::runtime_error("こわれました");
         else if (does.starts_with("#")) {}
         else if (const auto f = files.find(l.substr(l.rfind(' ') + 1)); f != files.end() && f->second.starts_with("#fake")) { std::string rest((std::istreambuf_iterator<char>(lines)), {}); lines = std::stringstream(f->second + "\n" + rest); }  // a program of such lines

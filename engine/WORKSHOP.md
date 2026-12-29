@@ -59,11 +59,12 @@ Errors are a status of 400, 403 or 404 with `{"error": "..."}`, plain Japanese. 
 `POST /api/workshop` with any of `{rules: {only what changes}, agent: {the same}, make: true, add: "cpp", reset: true, remove: true}` answers with the same as `GET`.
 
 **`POST /api/run`** `{chat, run, command, input, files: [{path, text | base64}], language, code, rows, columns, open}`. `run`: a number made by the page, by which the others below name it. The run gets the files of the conversation; `files` are for this run alone, in the place of those with the same names, and are not kept.
-Without `command` it is made from `language` (python, javascript, c, cpp, sh and their other names) and `code`, or the only one of `files`; C++ without its addition is an error that says so. `rows` and `columns`: a terminal. The standard input stays open after `input`, unless `open` is false.
+Without `command` it is made from `language` (python, javascript, c, cpp, sh and their other names) and `code`, or the only one of `files`; C++ without its addition is an error that says so. C is translated to a file first: `tcc -run` needs one that Alpine has in another package. `rows` and `columns`: a terminal. The standard input stays open after `input`, unless `open` is false.
 The answer, `application/x-ndjson`, one JSON on each line:
 
     {"step": "waiting"}  {"step": "running"}      another run goes first; it is its turn
     {"o": text}  {"e": text}                      output and errors, only whole letters; what is none is U+FFFD
+                                                  at the end also what the small PC itself has to say, such as that the memory was not enough, as an error
     {"file": {"path", "size"}}  {"gone": path}    after its end: new or changed, and kept already; deleted
     {"done": {code, late, stopped, cut, seconds, why, left}}   the last line. left, if there is any: paths that could not be kept, by their name or for want of room
     {}                                            a sign of life after 15 s of silence
@@ -104,7 +105,7 @@ Page: a button 「エージェント」 beside 考える; the plan as a list at 
 Addresses: `POST /api/send` with `agent: true`; the steps come as lines of the answer's stream `{"plan": [..]}`, `{"step": n, "state": "open|done|failed", "result": ..}`, the rounds as those of the tools; `POST /api/agent` and the permissions in `/api/workshop`: see above.
 
 ## What the page expects
-State, settings, runs, files: see "Addresses of the program"; `engine/tests/page/workshop.js` answers in that form. Texts under `why`, `what`, `now` and `error` are shown to the user as they are: plain Japanese. Programs must not collect their output (`PYTHONUNBUFFERED=1` and the like).
+State, settings, runs, files: see "Addresses of the program"; `engine/tests/page/workshop.js` answers in that form. Texts under `why`, `what`, `now` and `error` are shown to the user as they are: plain Japanese. Programs must not collect their output: Python is told so by the init of the small PC (`PYTHONUNBUFFERED=1`); a C program that asks something without `fflush` shows its question only at the end, unless it has a terminal (`rows`, `columns`).
 Of a run the page would also understand `{"step": "starting"}`, while the machine starts, and `{"asks": true | false}`, when the program waits for input; the server sends neither. So the page shows the field when the code reads input and nothing has come for 0.7 s.
 
 **The steps of the AI**, events in the stream of an answer (`/api/send`, `/live`); whoever listens later gets them again:
