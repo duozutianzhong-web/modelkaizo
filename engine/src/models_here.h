@@ -37,6 +37,7 @@
 // Deleting what is in use ends the answer that is being written, keeps what there is of it, and starts the program again: with the other one of
 // small and large if that is whole, else without a model.
 // GET /api/status then has none: true. Conversations, notes and settings are all there, but questions, files and early reading are refused (400).
+// GET /api/status has title, the one of the model in use beside `model`, for everybody who may ask; absent if there is only that name.
 // GET /api/status has job, too, as above, so that nobody has to ask for the list to see how far it is.
 #pragma once
 #include <functional>
@@ -49,12 +50,13 @@ namespace mk { struct Source; }
 namespace mk::models_here {
 
 // model: empty if the program runs without one; leave: ends what is being written, and lets nothing new begin.
-void opened(const std::string& model, const std::string& chats, const std::function<void()>& leave);
+void opened(const std::string& model, const std::string& chats, const std::function<void()>& leave, const std::function<bool()>& idle);  // idle: nothing is being written, and one may measure
 void works();  // the page answers
 // Before we load that model there: if nothing of it is there yet, it is ours from now on, until it is deleted (gone).
 void loading(const Source& s, const std::string& folder);
 void gone(const std::string& file);
 bool ours(const std::string& file);  // it lies in our folder or was loaded so: only then it may be deleted
+std::string title();  // of the model in use, for people; empty: its own name is all there is
 std::optional<Json> job();
 Json state();
 void change(const Json& wish);

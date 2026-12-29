@@ -1,17 +1,23 @@
 #include "models_here.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
 
+#include "bench_pc.h"
 #include "eyes.h"
 #include "hub.h"
+#include "offers.h"
 #include "other_model.h"
 #include "pack.h"
+#include "pc_limits.h"
 #include "places.h"
 #include "platform.h"
 #include "update.h"
@@ -24,11 +30,13 @@ namespace {
 //   model-none=1    there is to be no model                      model-at=   the folder of the standard ones, if it is not the usual one
 //   model-gone=ID   to be deleted by the next start              model-swap=ID   what has come into the folder kAgain is to take its place
 //   model-fetch=ID  is being loaded; with "again " before it, beside the one that is there
+//   hub-NAME=      where on the hub that model is from: repository, commit, files and their checksums, and what is told about it
 //   loaded-NAME=   the folder outside ours to which the program itself has loaded that model
 //   model-try=      a model to open from the next start on       model-trying=1  that is what is being done      model-before=   the one until then, if any
 const char* const kAgain = "again";
 constexpr uint64_t kPiece = 8 << 20;
-struct { std::mutex m; bool opened = false; std::string model, chats, folder, id, step, why, from; bool again = false, stop = false; double done = 0, left = 0; uint64_t got = 0; std::function<void()> leave; } s;
+struct { std::mutex m; bool opened = false; std::string model, chats, folder, id, step, why, from; bool again = false, stop = false; double done = 0, left = 0; uint64_t got = 0; std::function<void()> leave; std::function<bool()> idle;
+    std::map<std::string, Offer> known; std::vector<std::pair<std::string, Offer>> looked; double disk = 0, copies = 0; bool measured = false; } s;  // known: from the hub, by name; looked: what the last pages offered, by "REPO COMMIT PATH"; disk, copies: bytes a second
 
 using Settings = std::map<std::string, std::string>;
 std::string get(const Settings& o, const char* k) { const auto i = o.find(k); return i == o.end() ? "" : i->second; }
@@ -36,10 +44,25 @@ bool there(const std::string& p) { std::error_code ec; return fs::exists(fs_path
 std::string in(const std::string& folder, const std::string& name) { return utf8(fs_path(folder) / fs_path(name)); }
 std::string whole(const std::string& p) { return utf8(fs::absolute(fs_path(p)).lexically_normal()); }
 std::string in_settings(const std::string& m) { return places::inside(m) ? utf8(fs_path(m).lexically_relative(fs_path(places::data().folder))) : m; }
-const Source* source(const std::string& id) { const Source* r = id == "small" ? &kQwen4 : id == "large" ? &kQwen8 : nullptr; return r && !r->files.empty() ? r : nullptr; }
-std::string id_of(const std::string& model) { if (model.empty()) return ""; const std::string n = utf8(fs_path(model).stem()); for (const char* i : {"small", "large"}) if (const Source* x = source(i); x && x->name() == n) return i; return "own"; }
-std::string called(const std::string& id) { return id == "small" ? "軽量版" : id == "large" ? "8ビット版" : id == "eyes" ? "画像を見るためのファイル" : "モデル"; }
-std::string file(const std::string& id) { return id == "own" ? s.model : id == "eyes" ? in(s.folder, "vision.gguf") : source(id) ? in(s.folder, source(id)->name() + ".mkp") : ""; }
+const Offer* offer(const std::string& id) { for (auto& o : shelf()) if (o.id == id) return &o; const auto i = s.known.find(id); return i == s.known.end() ? nullptr : &i->second; }
+const Source* source(const std::string& id) { const Offer* o = offer(id); return o ? &o->source : nullptr; }
+bool standard(const std::string& id) { return id == "small" || id == "large"; }
+std::string id_of(const std::string& model) { if (model.empty()) return ""; const std::string n = utf8(fs_path(model).stem()); for (const char* i : {"small", "large"}) if (const Source* x = source(i); x && x->name() == n) return i; return whole(utf8(fs_path(model).parent_path())) == s.folder ? n : "own"; }
+std::string called(const std::string& id) { return id == "small" ? "軽量版" : id == "large" ? "8ビット版" : id == "eyes" ? "画像を見るためのファイル" : offer(id) ? "「" + offer(id)->title + "」" : id == "own" ? "モデル" : "「" + id + "」"; }
+std::string file(const std::string& id) { return id == "own" ? s.model : id == "eyes" ? in(s.folder, "vision.gguf") : in(s.folder, (source(id) ? source(id)->name() : id) + ".mkp"); }
+bool reserved(const std::string& id) { return standard(id) || id == "eyes" || id == "own"; }
+// Any other model that can be used as it is, in our folder. What is read of each is kept as long as its file stays the same.
+struct Read { uint64_t size; fs::file_time_type time; std::string family, table; bool good; };
+const Read& read_of(const std::string& m) {
+    static std::map<std::string, Read> all; std::error_code ec; const uint64_t size = fs::file_size(fs_path(m), ec); const auto time = fs::last_write_time(fs_path(m), ec); if (const auto i = all.find(m); i != all.end() && i->second.size == size && i->second.time == time) return i->second;
+    Read r{size, time, "", "", false}; try { File f; f.open(m); const PackDir d = read_pack_dir(f); r.family = d.text("architecture"); r.table = d.ngram_file; r.good = true; } catch (const std::exception&) {} return all[m] = r;
+}
+std::vector<std::string> others() {
+    std::vector<std::string> r; std::error_code ec; for (auto& e : fs::directory_iterator(fs_path(s.folder), ec)) if (e.path().extension() == ".mkp" && e.is_regular_file(ec)) if (const std::string n = utf8(e.path().stem()); !reserved(n) && !standard(id_of(utf8(e.path()))) && read_of(utf8(e.path())).good) r.push_back(n);
+    std::sort(r.begin(), r.end()); return r;
+}
+bool is_other(const std::string& id) { const auto l = others(); return std::find(l.begin(), l.end(), id) != l.end(); }
+bool with_eyes() { const std::string id = id_of(s.model); return standard(id) || id == "own" || id.starts_with("Qwen4-35B-A3B"); }  // the one in use can have use for that file
 std::string table_of(const std::string& m) { try { File f; f.open(m); return read_pack_dir(f).ngram_file; } catch (const std::exception&) { return ""; } }
 
 std::vector<std::string> begun(const std::string& id) {  // of an unfinished download, also of one beside the model
@@ -53,15 +76,16 @@ std::vector<std::string> begun(const std::string& id) {  // of an unfinished dow
     }
     return r;
 }
+void forget(const std::string& id) { if (s.known.count(id) && !there(file(id)) && begun(id).empty()) places::change_settings({{"hub-" + id, ""}}), s.known.erase(id); }  // where it is from, once nothing of it is left
 void remove(const std::string& id) {  // throws if it cannot
     const std::string at = file(id); if (at.empty() || !ours(at)) return;
     if (const Source* x = source(id)) {  // the table, unless another model here reads it; the model last, so that this can be done again
         std::error_code ec; bool read = false; for (auto& e : fs::directory_iterator(fs_path(s.folder), ec)) if (e.path().extension() == ".mkp" && utf8(e.path().filename()) != x->name() + ".mkp") { const std::string t = table_of(utf8(e.path())); for (auto& f : x->files) read |= !t.empty() && t == in_folder("", f); }
         if (!read) for (auto& f : x->files) fs::remove(fs_path(in_folder(s.folder, f)));
     }
-    fs::remove(fs_path(at)); gone(at);
+    fs::remove(fs_path(at)); gone(at); forget(id);
 }
-void remove_begun(const std::string& id) { for (auto& p : begun(id)) fs::remove(fs_path(p)); std::error_code ec; fs::remove(fs_path(in(s.folder, kAgain)), ec); }  // the folder only if it is empty
+void remove_begun(const std::string& id) { for (auto& p : begun(id)) fs::remove(fs_path(p)); std::error_code ec; fs::remove(fs_path(in(s.folder, kAgain)), ec); forget(id); }  // the folder only if it is empty
 void swap(const std::string& id) {  // table first; what is left there after a power cut comes the next time
     const std::string from = in(s.folder, kAgain); std::vector<std::string> names; if (const Source* x = source(id)) { for (auto& f : x->files) names.push_back(in_folder("", f)); names.push_back(x->name() + ".mkp"); } else names = {"vision.gguf"};
     for (auto& n : names) if (there(in(from, n))) replace_file(in(from, n), in(s.folder, n));
@@ -69,6 +93,7 @@ void swap(const std::string& id) {  // table first; what is left there after a p
 }
 uint64_t missing(const std::string& id, bool again) {
     const std::string to = again ? in(s.folder, kAgain) : s.folder; const Source* x = source(id);
+    if (!x && id != "eyes") return 0;
     const uint64_t need = x ? (!again && there(file(id)) ? 0 : space_needed(*x, to)) : kQwen4.eyes.size - std::min(kQwen4.eyes.size, size_of(in(to, "vision.gguf.part"))) + (uint64_t(200) << 20), is = room(places::existing(to)); return is && is < need ? need - is : 0;
 }
 // A file of his own, as typed, pasted or chosen from those in our folder: "FILE" with quotes, ~/FILE, or its name there.
@@ -87,15 +112,16 @@ Json choices() {
 }
 void try_next(const std::string& model) {  // from the next start on; if it does not open, the one of now comes back
     Settings to{{"model-try", in_settings(model)}, {"model-before", s.model.empty() ? "" : in_settings(s.model)}};
-    if (!s.model.empty() && s.folder != whole(utf8(fs_path(model).parent_path()))) { if (id_of(s.model) != "own" && !places::inside(s.folder)) to["model-at"] = s.folder; if (get(places::settings(), "dir").empty() && s.chats != whole(places::data().folder + "/chats")) to["dir"] = s.chats; }  // where the standard ones are, and conversations that lie beside a model: both are found by the one in use
+    if (!s.model.empty() && id_of(s.model) != "own" && !places::inside(s.folder)) to["model-at"] = s.folder;
+    if (!s.model.empty() && s.folder != whole(utf8(fs_path(model).parent_path()))) { if (get(places::settings(), "dir").empty() && s.chats != whole(places::data().folder + "/chats")) to["dir"] = s.chats; }  // where the standard ones are, and conversations that lie beside a model: both are found by the one in use
     places::change_settings(to);
 }
 std::string start_again(const std::string& why) { const bool does = update::again(why); if (does && s.leave) s.leave(); return does ? "waiting" : "later"; }
 
 void run() {
-    std::string id, to; bool again; { std::lock_guard<std::mutex> l(s.m); id = s.id; again = s.again; to = again ? in(s.folder, kAgain) : s.folder; }
+    std::string id, to; bool again; std::optional<Source> from; { std::lock_guard<std::mutex> l(s.m); id = s.id; again = s.again; to = again ? in(s.folder, kAgain) : s.folder; if (const Source* x = source(id)) from = *x; }
     const auto stopped = [] { std::lock_guard<std::mutex> l(s.m); return s.stop; };
-    Way way = source(id) ? Way(*source(id)) : Way(kQwen4.eyes.size, kQwen4.eyes.size, 0);
+    Way way = from ? Way(*from) : Way(kQwen4.eyes.size, kQwen4.eyes.size, 0);
     const Tell tell = [&](const Progress& p) {
         std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped("");
         if (p.step == Progress::Loading && p.rate > 0) s.why.clear();
@@ -103,13 +129,13 @@ void run() {
     };
     try {
         fs::create_directories(fs_path(to));
-        for (bool here = false; !here;) try { if (const Source* x = source(id)) fetch(*x, to, tell, kPiece); else fetch_eyes(to, tell); here = true; }
+        for (bool here = false; !here;) try { if (from) fetch(*from, to, tell, kPiece); else fetch_eyes(to, tell); here = true; }
             catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }
-        std::lock_guard<std::mutex> l(s.m); const bool model = source(id) != nullptr; Settings to_keep{{"model-fetch", ""}};
+        std::lock_guard<std::mutex> l(s.m); const bool model = from.has_value(); Settings to_keep{{"model-fetch", ""}};
         if (again) to_keep["model-swap"] = id; else if (model && s.model.empty()) to_keep["model-try"] = in_settings(file(id));  // beside another one it only lies there
-        places::change_settings(to_keep); const bool used = again ? id == id_of(s.model) || (id == "eyes" && !s.model.empty()) : model == s.model.empty();
+        places::change_settings(to_keep); const bool used = again ? id == id_of(s.model) || (id == "eyes" && !s.model.empty() && with_eyes()) : model ? s.model.empty() : !s.model.empty() && with_eyes();
         if (used) s.step = start_again(called(id) + "を使えるようにして、始め直します。"); else { if (again) { swap(id); places::change_settings({{"model-swap", ""}}); } s.step.clear(); s.id.clear(); }
-    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); std::error_code ec; if (again) fs::remove(fs_path(to), ec); s.step.clear(); s.id.clear(); s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-fetch", ""}}); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); } }
+    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); std::error_code ec; if (again) fs::remove(fs_path(to), ec); s.step.clear(); s.id.clear(); s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-fetch", ""}}); forget(id); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); } }
     places::arriving--;
 }
 void make() {  // from a GGUF file of his own, beside it
@@ -128,7 +154,7 @@ void own(const std::string& typed) {
     if (made || there(model)) {
         std::string table; try { File f; f.open(model); table = read_pack_dir(f).ngram_file; } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); throw std::runtime_error("このファイルは、modelkaizoのモデルとして読めません: " + model); }
         if (const std::string t = in(utf8(fs_path(model).parent_path()), table); !table.empty() && !there(t)) throw std::runtime_error("次のファイルも必要です: " + t);
-        try_next(model); s.id = "own"; s.from = model; s.done = s.left = 0; s.got = 0; s.step = start_again("選んだモデルに替えて、始め直します。"); return;
+        try_next(model); s.id = id_of(model); s.from = model; s.done = s.left = 0; s.got = 0; s.step = start_again("選んだモデルに替えて、始め直します。"); return;
     }
     const std::string dir = utf8(p.parent_path()); uint64_t need = 0; for (auto& f : files) need += size_of(f) * 3 / 2; if (!places::writable(dir)) throw std::runtime_error("使える形に変えたものを同じフォルダに置きますが、このフォルダには書き込めません: " + dir);
     if (const uint64_t is = room(dir); is && is < need) { char b[128]; std::snprintf(b, sizeof b, "使える形に変えるには、ディスクの空きが、あと%.1fGB足りません。", std::max(0.1, double(need - is) / 1e9)); throw std::runtime_error(b); }
@@ -136,7 +162,36 @@ void own(const std::string& typed) {
     s.id = "own"; s.from = at; s.step = "converting"; s.done = s.left = 0; s.got = 0; s.stop = false; places::arriving++; std::thread(make).detach();
 }
 void begin(const std::string& id, bool again) { s.id = id; s.again = again; s.step = "loading"; s.done = s.left = 0; s.got = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }
-void find_folder(const Settings& o) { const std::string id = id_of(s.model), at = get(o, "model-at"); s.folder = !s.model.empty() && id != "own" ? utf8(fs_path(whole(s.model)).parent_path()) : at.empty() ? places::models() : at; }
+void find_folder(const Settings& o) {
+    const std::string at = get(o, "model-at"); s.folder = standard(id_of(s.model)) ? utf8(fs_path(whole(s.model)).parent_path()) : whole(at.empty() ? places::models() : at);
+    s.known.clear(); for (auto& [k, v] : o) if (k.starts_with("hub-")) try { const Offer x = Offer::of(Json::parse(v)); if (!reserved(x.id) && k == "hub-" + x.id) s.known[x.id] = x; } catch (const std::exception& e) { std::fprintf(stderr, "%s: %s\n", k.c_str(), e.what()); }
+}
+
+Pc pc() {  // with the lock held
+    const Json l = limits::state(); Pc r; r.disk = s.disk; r.copies = s.copies; r.most = double(total_ram_bytes()) * 0.75;
+    if (const Json* x = l.find("ram")) r.ram = x->num("now") * 1e9, r.most = std::max(r.ram, x->num("most") * 1e9); if (const Json* g = l.find("gpu")) if (const Json* on = g->find("on"); on && on->b) r.card = std::max(0.0, g->num("now") - 0.5) * 1e9;
+    if (s.model.empty()) { const double own = std::atof(get(places::settings(), "ram").c_str()); r.ram = own > 0 ? own * 1e9 : double(usual_ram_bytes()); } return r;  // without a model nothing says it yet
+}
+void measure() {  // once, if there is a model to read from; half a second
+    std::string from; { std::lock_guard<std::mutex> l(s.m); if (s.measured || !s.opened || !s.step.empty() || (s.idle && !s.idle())) return; s.measured = true; from = s.model; for (const char* i : {"small", "large"}) if (from.empty() && source(i) && there(file(i))) from = file(i); if (const auto o = others(); from.empty() && !o.empty()) from = file(o[0]); }
+    double disk = 0, copies = 0; try { constexpr size_t kRead = 3300000 / kPage * kPage; File f; if (!from.empty() && (f.open(from, true), f.size() >= 32 * kRead)) if (const auto r = measure_reads(f, kRead, {16}, 0.3); !r.empty()) disk = r[0].rate; } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+    { Buffer b(size_t(1) << 27); std::memset(b.p, 1, b.n); copies = ram_rate(b, physical_cores()) * 1e9; }
+    std::lock_guard<std::mutex> l(s.m); s.disk = disk; s.copies = copies; if (from.empty()) s.measured = false;
+}
+void tell(Json& e, const Offer& o, const Pc& p, double there = 0) {  // what is known of it, and how it would run here
+    const auto put = [&](const char* k, const std::string& v) { if (!v.empty()) e.set(k, v); }; put("title", o.title); put("maker", o.maker); put("what", o.what); put("licence", o.source.licence); put("family", o.family); put("thinks", o.thinks); put("note", o.note); e.set("page", "https://huggingface.co/" + o.source.repo); e.set("sees", o.sees);
+    const double bytes = double(o.source.bytes()); if (o.weights > 0) e.set("bits", std::max(1.0, std::round(bytes * 8 / o.weights)));
+    Fit f = fit_of(bytes, o.weights, o.id + " " + o.title, o.family, p); if (standard(o.id)) f.pace = p.disk > 0 ? other_model::pace(o.id == "large", p.disk) : 0;  // these were measured
+    e.set("needs", Json::object({{"ram", std::round(f.ram)}, {"disk", there > 0 ? there : standard(o.id) ? bytes : std::round(bytes * 1.2)}})); e.set("fits", f.fits); put("why", f.why); if (f.pace > 0) e.set("pace", f.pace < 1 ? f.pace : std::round(f.pace));
+}
+bool same(const std::string& id, const Source& x) { const Source* k = source(id); return k && k->files.size() == x.files.size() && std::equal(x.files.begin(), x.files.end(), k->files.begin(), [](auto& a, auto& b) { return a.path == b.path && a.sha256 == b.sha256; }); }  // we have that name for the very same files
+std::string checked(const std::string& id, const Source& x) {  // why this one cannot be loaded into our folder, seen by its names alone
+    if (same(id, x)) return "";
+    std::string low = id; for (char& c : low) c = (char)std::tolower((unsigned char)c); const std::string stem = low.substr(0, low.find('.'));
+    if (id.empty() || id[0] == '.' || id.size() > 180 || reserved(low) || stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.size() == 4 && std::isdigit((unsigned char)stem[3]))) return "このファイルの名前は、このPCでは使えません。";
+    for (auto& f : x.files) if (f.sha256.size() != 64) return "配布元が、届いたファイルを確かめるための値を示していないので、ダウンロードできません。";
+    if (source(id) || there(file(id)) || std::any_of(x.files.begin(), x.files.end(), [](auto& f) { return there(in_folder(s.folder, f)) || there(in_folder(s.folder, f) + ".part"); })) return "同じ名前のファイルが、もうあります。先にそれを消すか、名前を変えてください。"; return "";
+}
 
 std::optional<Json> job_now() {  // of this one or of the other two that load; with the lock held
     if (!s.step.empty()) { Json j = Json::object({{"id", s.id}, {"step", s.step}, {"done", s.done}, {"got", double(s.got)}}); if (s.left > 0) j.set("left", s.left); if (!s.why.empty()) j.set("why", s.why); return j; }
@@ -156,38 +211,72 @@ bool settle() {
     auto o = places::settings(); s.model = get(o, "model"); find_folder(o);
     if (const std::string id = get(o, "model-gone"); !id.empty()) try {
         remove(id); Settings to{{"model-gone", ""}};
-        if (id != "eyes") { to["model"] = ""; to["model-none"] = "1"; if (!s.model.empty() && id == "own") s.model.clear(), find_folder(o); if (!s.model.empty() && id != "own" && !places::inside(s.folder)) to["model-at"] = s.folder; for (const char* k : {"model-load", "model-next", "model-tried", "model-old", "model-asked", "model-try", "model-trying", "model-before"}) to[k] = ""; for (const char* i : {"small", "large"}) if (i != id && source(i) && there(file(i))) to["model-try"] = in_settings(file(i)); }  // the other one, if it is there
+        if (id != "eyes") { to["model"] = ""; to["model-none"] = "1"; if (!s.model.empty() && id == "own") s.model.clear(), find_folder(o); if (!s.model.empty() && id != "own" && !places::inside(s.folder)) to["model-at"] = s.folder; for (const char* k : {"model-load", "model-next", "model-tried", "model-old", "model-asked", "model-try", "model-trying", "model-before"}) to[k] = ""; for (const char* i : {"large", "small"}) if (i != id && source(i) && there(file(i))) to["model-try"] = in_settings(file(i)); }  // the other one, if it is there
         places::change_settings(to);
     } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); s.why = called(id) + "を消せませんでした。ほかのプログラムが使っていないか確かめて、もう一度お試しください。"; places::change_settings({{"model-gone", ""}}); }
     if (const std::string id = get(o, "model-swap"); !id.empty()) try { swap(id); places::change_settings({{"model-swap", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); s.why = called(id) + "を入れ替えられませんでした。次に開いたときに、もう一度入れ替えます。"; }
     o = places::settings();
-    if (!get(o, "model-trying").empty()) { const std::string before = get(o, "model-before"); s.why = "替えたモデルでは始められなかったので、" + std::string(before.empty() ? "モデルなしで始めました。" : "元のモデルに戻しました。") + (id_of(s.model) == "own" ? "そのファイルは、modelkaizoで使えない種類か、壊れています。" : "もう一度ダウンロードすると直ることがあります。"); places::change_settings({{"model", before}, {"model-none", before.empty() ? "1" : ""}, {"model-trying", ""}, {"model-before", ""}}); }
+    if (!get(o, "model-trying").empty()) { const std::string before = get(o, "model-before"); s.why = "替えたモデルでは始められなかったので、" + std::string(before.empty() ? "モデルなしで始めました。" : "元のモデルに戻しました。") + (!source(id_of(s.model)) ? "そのファイルは、modelkaizoで使えない種類か、壊れています。" : "もう一度ダウンロードすると直ることがあります。"); places::change_settings({{"model", before}, {"model-none", before.empty() ? "1" : ""}, {"model-trying", ""}, {"model-before", ""}}); }
     else if (const std::string to = get(o, "model-try"); !to.empty()) places::change_settings({{"model", to}, {"model-none", ""}, {"model-try", ""}, {"model-trying", "1"}});
     o = places::settings(); s.model = get(o, "model"); find_folder(o);
     if (!s.model.empty() && !there(s.model)) { std::printf("前に使ったモデルが見つかりません: %s\n", s.model.c_str()); if (get(o, "model-old").empty() || !there(in(s.folder, get(o, "model-old") + ".mkp"))) { s.why = "前に使ったモデルが見つかりません: " + s.model; return false; } }
     return get(o, "model-none").empty();
 }
-void opened(const std::string& model, const std::string& chats, const std::function<void()>& leave) {
-    std::lock_guard<std::mutex> l(s.m); const auto o = places::settings(); s.opened = true; s.model = model.empty() ? "" : whole(model); s.chats = whole(chats); s.leave = leave; find_folder(o);
+void opened(const std::string& model, const std::string& chats, const std::function<void()>& leave, const std::function<bool()>& idle) {
+    std::lock_guard<std::mutex> l(s.m); const auto o = places::settings(); s.opened = true; s.idle = idle; s.model = model.empty() ? "" : whole(model); s.chats = whole(chats); s.leave = leave; find_folder(o);
     if (std::string f = get(o, "model-fetch"); !f.empty()) { const bool again = f.starts_with("again "); if (again) f = f.substr(6); if (source(f) || f == "eyes") begin(f, again); }
 }
 void works() { try { if (!get(places::settings(), "model-trying").empty()) places::change_settings({{"model-trying", ""}, {"model-before", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
 
+std::string title() { std::lock_guard<std::mutex> l(s.m); const Offer* o = s.opened && !s.model.empty() ? offer(id_of(s.model)) : nullptr; return o ? o->title : ""; }
 std::optional<Json> job() { std::lock_guard<std::mutex> l(s.m); return s.opened ? job_now() : std::nullopt; }
 Json state() {
-    std::lock_guard<std::mutex> l(s.m); if (!s.opened) throw std::runtime_error("モデルを消したり足したりできるのは、start.batかstart.shで開いたときだけです。");
-    Json list = Json::array(); const std::string used = id_of(s.model); const auto j = job_now(); const std::string busy = j ? j->str("id") : "";
-    for (const std::string id : {"small", "large", "eyes", "own"}) {
-        const Source* x = source(id); if (id == "own" ? used != "own" : id == "eyes" ? !kQwen4.eyes.size : !x) continue;
-        const std::string at = file(id); const bool is = there(at), mine = ours(at), now = is && (id == "eyes" ? !s.model.empty() : id == used); uint64_t size = is ? size_of(at) : 0, part = 0;
+    measure(); std::lock_guard<std::mutex> l(s.m); if (!s.opened) throw std::runtime_error("モデルを消したり足したりできるのは、start.batかstart.shで開いたときだけです。");
+    const std::string used = id_of(s.model); const auto j = job_now(); const std::string busy = j ? j->str("id") : ""; const Pc here = pc();
+    const auto entry = [&](const std::string& id) {
+        const Source* x = source(id); const std::string at = file(id); const bool is = there(at), mine = ours(at), now = is && (id == "eyes" ? !s.model.empty() && with_eyes() : id == used); uint64_t size = is ? size_of(at) : 0, part = 0;
         if (is && x) for (auto& f : x->files) size += size_of(in_folder(s.folder, f)); for (auto& p : begun(id)) part += size_of(p);
-        Json can = Json::array(); if (busy != id) { if (is) can.a.push_back(mine ? "delete" : now ? "forget" : ""); if (part) can.a.push_back("part"); if (busy.empty() && id != "own") { if (!is) can.a.push_back("load"); else if (mine) can.a.push_back("again"); } if (is && x && !now && busy.empty()) can.a.push_back("use"); std::erase_if(can.a, [](auto& c) { return c.s.empty(); }); }
+        Json can = Json::array(); if (busy != id) { if (is) can.a.push_back(mine ? "delete" : now ? "forget" : ""); if (part) can.a.push_back("part"); if (busy.empty() && (x || id == "eyes")) { if (!is) can.a.push_back("load"); else if (mine) can.a.push_back("again"); } if (is && id != "eyes" && !now && busy.empty()) can.a.push_back("use"); std::erase_if(can.a, [](auto& c) { return c.s.empty(); }); }
         Json e = Json::object({{"id", id}, {"name", id == "eyes" ? "vision.gguf" : utf8(fs_path(at).stem())}, {"size", double(x ? x->bytes() : id == "eyes" ? kQwen4.eyes.size : size)}, {"there", double(size)}, {"whole", is}, {"part", double(part)}, {"used", now}, {"ours", mine}, {"where", at}, {"can", can}});
         if (id != "own" && busy != id) if (const uint64_t m = missing(id, is)) e.set("missing", double(m));
-        list.a.push_back(e);
+        if (const Offer* o = offer(id)) tell(e, *o, here, is ? double(size) : 0); else if (id == "eyes") { e.set("title", called(id)); e.set("maker", source("small") ? offer("small")->maker : ""); e.set("licence", kQwen4.licence); } else if (is && id != "eyes") if (const Read& r = read_of(at); r.good) { e.set("family", r.family); e.set("sees", r.family == "qwen4exp" && id.starts_with("Qwen4-35B-A3B")); const Fit f = fit_of(double(size), 0, id, r.family, here); e.set("needs", Json::object({{"ram", std::round(f.ram)}, {"disk", double(size)}})); e.set("fits", f.fits); if (!f.why.empty()) e.set("why", f.why); if (f.pace > 0) e.set("pace", f.pace < 1 ? f.pace : std::round(f.pace)); }
+        return e;
+    };
+    std::vector<std::string> ids; for (const char* i : {"small", "large"}) if (source(i)) ids.push_back(i); if (kQwen4.eyes.size) ids.push_back("eyes"); for (auto& n : others()) ids.push_back(n);
+    const auto begins = [&](const std::string& id) { if (std::find(ids.begin(), ids.end(), id) == ids.end() && (busy == id || !begun(id).empty())) ids.push_back(id); }; for (auto& o : shelf()) begins(o.id); for (auto& [k, o] : s.known) begins(k); if (used == "own") ids.push_back("own");
+    Json list = Json::array(), rack = Json::array(); for (auto& i : ids) list.a.push_back(entry(i));
+    if (busy == "own" && !s.from.empty()) { uint64_t n = 0; for (auto& f : pieces(s.from)) n += size_of(f); if (used != "own") list.a.push_back(Json::object({{"id", "own"}, {"name", utf8(fs_path(s.from).stem())}, {"size", double(n)}, {"there", 0.0}, {"whole", false}, {"part", 0.0}, {"used", false}, {"ours", ours(s.from)}, {"where", s.from}, {"can", Json::array()}})); }
+    for (const char* fits : {"yes", "slow", "no"}) for (auto& o : shelf()) if (Json e = entry(o.id); e.str("fits") == fits) { if (rack.a.empty() && fits[0] == 'y') e.set("best", true); rack.a.push_back(e); }
+    Json r = Json::object({{"folder", s.folder}, {"free", double(room(places::existing(s.folder)))}, {"list", list}, {"shelf", rack}, {"files", choices()}}); if (j) r.set("job", *j); if (!s.why.empty()) r.set("why", s.why); return r;
+}
+Json find(const Json& wish) {
+    std::string words = wish.str("words"); if (const size_t a = words.find_first_not_of(" \t\r\n"); a == std::string::npos) throw std::runtime_error("探す言葉を入力してください。"); else words = words.substr(a, words.find_last_not_of(" \t\r\n") + 1 - a);
+    if (words.size() > 200) throw std::runtime_error("探す言葉が長すぎます。モデルの名前の一部を入力してください。"); const Json* eyes = wish.find("eyes"); Json list = Json::array();
+    try {
+        for (auto& p : search_hub(words)) {
+            const Offer o = offer_of(p, Source{p.repo, p.commit, p.licence, {{p.title() + ".gguf", 1, ""}}, 1}); if (eyes && eyes->b && !o.sees) continue;
+            Json e = Json::object({{"repo", p.repo}, {"title", p.title()}, {"maker", p.maker()}, {"loads", p.loads}, {"likes", p.likes}, {"changed", p.changed}, {"locked", p.locked}, {"sees", o.sees}, {"page", "https://huggingface.co/" + p.repo}}); if (!p.licence.empty()) e.set("licence", p.licence); if (p.weights > 0) e.set("params", p.weights); if (!o.thinks.empty()) e.set("thinks", o.thinks);
+            if (!p.family.empty()) { e.set("family", p.family); e.set("knows", p.known()); if (!p.known()) e.set("why", "この種類のモデル(" + p.family + ")は、まだ使えません。"); } if (p.locked) e.set("why", "配布元のページでの手続きが必要なため、ここからはダウンロードできません。"); list.a.push_back(e);
+        }
+    } catch (const std::exception& e) { return Json::object({{"list", Json::array()}, {"why", why_not(e)}}); }
+    return Json::object({{"list", list}});
+}
+Json look(const Json& wish) {
+    std::string at = wish.str("repo"); const size_t a = at.find_first_not_of(" \t\r\n"); at = a == std::string::npos ? "" : at.substr(a, at.find_last_not_of(" \t\r\n") + 1 - a); if (at.size() > 1000) at.clear();
+    HubPage p; try { p = page_of(at); } catch (const std::exception& e) { return Json::object({{"files", Json::array()}, {"why", why_not(e)}}); }
+    measure(); std::lock_guard<std::mutex> l(s.m); if (!s.opened) throw std::runtime_error("モデルを消したり足したりできるのは、start.batかstart.shで開いたときだけです。");
+    const bool may = p.known() && !p.locked; const Pc here = pc(); Json files = Json::array(); std::string best; double most = 0; if (s.looked.size() > 500) s.looked.clear();
+    Json r = Json::object({{"repo", p.repo}, {"commit", p.commit}, {"page", "https://huggingface.co/" + p.repo}, {"title", p.title()}, {"maker", p.maker()}, {"locked", p.locked}, {"knows", p.known()}}); if (!p.licence.empty()) r.set("licence", p.licence); if (!p.family.empty()) r.set("family", p.family);
+    for (auto& x : p.files) {
+        Offer o = offer_of(p, x); if (!o.thinks.empty()) r.set("thinks", o.thinks); for (auto& k : shelf()) if (k.source.repo == x.repo && k.source.files[0].path == x.files[0].path) o.id = k.id;
+        const bool is = there(file(o.id)) && same(o.id, x); Json e = Json::object({{"path", x.files[0].path}, {"name", x.name()}, {"size", double(x.bytes())}, {"there", is}}); if (is) e.set("id", o.id); if (may) tell(e, o, here);
+        const std::string no = may && !is ? checked(o.id, x) : ""; if (!no.empty()) e.set("fits", "no"), e.set("why", no); if (may && !is) { const uint64_t need = space_needed(x, s.folder), room_ = room(places::existing(s.folder)); if (room_ && room_ < need) e.set("missing", double(need - room_)); }
+        if (may && no.empty()) { const std::string key = x.repo + " " + x.commit + " " + x.files[0].path; std::erase_if(s.looked, [&](auto& k) { return k.first == key; }); s.looked.push_back({key, o}); if (e.str("fits") == "yes" && !e.find("missing") && double(x.bytes()) > most && e.num("bits") <= 8) most = double(x.bytes()), best = x.files[0].path; }
+        files.a.push_back(e);
     }
-    if (busy == "own" && !s.from.empty()) { uint64_t n = 0; for (auto& f : pieces(s.from)) n += size_of(f); list.a.push_back(Json::object({{"id", "own"}, {"name", utf8(fs_path(s.from).stem())}, {"size", double(n)}, {"there", 0.0}, {"whole", false}, {"part", 0.0}, {"used", false}, {"ours", ours(s.from)}, {"where", s.from}, {"can", Json::array()}})); }
-    Json r = Json::object({{"folder", s.folder}, {"free", double(room(places::existing(s.folder)))}, {"list", list}, {"files", choices()}}); if (j) r.set("job", *j); if (!s.why.empty()) r.set("why", s.why); return r;
+    r.set("files", files); if (!best.empty()) r.set("best", best);
+    if (p.locked) r.set("why", "このモデルは、配布元のページでの手続きが必要なため、ここからはダウンロードできません。"); else if (!p.family.empty() && !p.known()) r.set("why", "この種類のモデル(" + p.family + ")は、まだ使えません。"); else if (p.files.empty()) r.set("why", "GGUF形式のファイルが見つかりませんでした。"); else if (!may) r.set("why", "モデルの種類が分からないので、ここからはダウンロードできません。");
+    return r;
 }
 void change(const Json& wish) {
     std::unique_lock<std::mutex> l(s.m); const auto no = [](const std::string& why) { throw std::runtime_error(why); }; if (!s.opened) no("モデルを消したり足したりできるのは、start.batかstart.shで開いたときだけです。");
@@ -198,19 +287,26 @@ void change(const Json& wish) {
         return;
     }
     if (const Json* x = wish.find("own")) { if (!busy.empty()) no("いまダウンロードか入れ替えをしているところです。終わるのを待つか、やめてからお試しください。"); s.why.clear(); return own(x->s); }
-    const std::string gone = wish.str("delete"), use = wish.str("use"), load = wish.str("load") + use, id = gone.empty() ? load : gone; if (id == "own" ? gone.empty() || used != "own" : id != "eyes" && !source(id)) no("そのモデルはありません。");
+    if (const Json* x = wish.find("get")) {
+        if (!busy.empty()) no("いまダウンロードか入れ替えをしているところです。終わるのを待つか、やめてからお試しください。"); const std::string key = x->str("repo") + " " + x->str("commit") + " " + x->str("path"); const auto i = std::find_if(s.looked.begin(), s.looked.end(), [&](auto& k) { return k.first == key; }); if (i == s.looked.end()) no("モデルのページをもう一度開いてから、ファイルを選んでください。");
+        const Offer o = i->second; if (const std::string why = checked(o.id, o.source); !why.empty()) no(why);
+        if (!there(file(o.id)) && !source(o.id)) { s.known[o.id] = o; try { places::change_settings({{"hub-" + o.id, o.kept().dump()}}); } catch (...) { s.known.erase(o.id); throw; } } l.unlock();
+        try { return change(Json::object({{"load", o.id}})); } catch (...) { std::lock_guard<std::mutex> g(s.m); forget(o.id); throw; }
+    }
+    const std::string gone = wish.str("delete"), use = wish.str("use"), load = wish.str("load") + use, id = gone.empty() ? load : gone; if (id == "own" ? gone.empty() || used != "own" : id != "eyes" && !source(id) && !is_other(id)) no("そのモデルはありません。");
     if (!busy.empty() && (busy == id || !load.empty() || j->str("step") == "waiting")) no("いまダウンロードか入れ替えをしているところです。終わるのを待つか、やめてからお試しください。");
-    s.why.clear(); const bool is = there(file(id)), now = is && (id == "eyes" ? !s.model.empty() : id == used);
+    s.why.clear(); const bool is = there(file(id)), now = is && (id == "eyes" ? !s.model.empty() && with_eyes() : id == used);
     if (!gone.empty()) {
         if (const Json* p = wish.find("part"); p && p->b) return remove_begun(id);
-        if (!now) { if (!ours(file(id))) no("このファイルはmodelkaizoのフォルダの外にあるので、消しません。"); if (const auto o = other_model::state(); o && source(id)) { l.unlock(); return other_model::change(Json::object({{"drop", true}})); } return remove(id); }
+        if (!now) { if (!ours(file(id))) no("このファイルはmodelkaizoのフォルダの外にあるので、消しません。"); if (const auto o = other_model::state(); o && standard(id)) { l.unlock(); return other_model::change(Json::object({{"drop", true}})); } return remove(id); }
         Settings to{{"model-gone", id}}; if (id != "eyes" && !get(places::settings(), "dir").size() && s.chats != whole(places::data().folder + "/chats")) to["dir"] = s.chats;  // conversations that lie beside the model are found by it
         places::change_settings(to); s.id = id; s.done = 0; s.left = 0; s.step = start_again(id == "eyes" ? "画像を見るためのファイルを消すため、始め直します。" : "モデルを消すため、始め直します。"); return;
     }
     if (!use.empty()) {
-        if (!is || !source(id)) no("そのモデルは、まだありません。"); if (now) return;
-        try_next(file(id)); s.id = id; s.done = 0; s.left = 0; s.step = start_again(called(id) + "のモデルに替えて、始め直します。"); return;
+        if (!is || id == "eyes") no("そのモデルは、まだありません。"); if (now) return; if (const std::string t = in(s.folder, read_of(file(id)).table); !read_of(file(id)).table.empty() && !there(t)) no("次のファイルも必要です: " + t);
+        try_next(file(id)); s.id = id; s.done = 0; s.left = 0; s.step = start_again(called(id) + (standard(id) ? "のモデル" : "") + "に替えて、始め直します。"); return;
     }
+    if (id != "eyes" && !source(id)) no("このモデルは自分で置いたファイルなので、ダウンロードできません。");
     if (!is && !s.model.empty() && id == "eyes" && eyes::state()) return eyes::change(Json::object({{"load", true}}));
     if (is && !ours(file(id))) no("このファイルはmodelkaizoのフォルダの外にあるので、入れ替えません。");
     if (const uint64_t m = missing(id, is)) { char b[160]; std::snprintf(b, sizeof b, "ディスクの空きが、あと%.1fGB足りません。%s", std::max(0.1, m / 1e9), is ? "先にいまのファイルを消すと、ダウンロードできます。" : ""); no(b); }

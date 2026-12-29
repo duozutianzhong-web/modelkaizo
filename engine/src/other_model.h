@@ -28,6 +28,7 @@ void ended(bool whole);   // it is over
 std::optional<Json> state();
 // reads: bytes that the disk gives in a second, pace: tokens in a second to expect of each of the two; all once measured, while the small one is in use.
 void measure();                 // takes half a second; not while an answer is being written
+double pace(bool large, double reads);  // tokens in a second to expect of either with 5 GB of RAM, if the disk gives so many bytes in a second
 void change(const Json& wish);  // {load: true or false}: what has arrived when it is stopped stays, and the next time goes on from there. {drop: true}: it goes
 
 }  // namespace mk::other_model
