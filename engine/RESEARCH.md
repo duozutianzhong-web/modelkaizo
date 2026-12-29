@@ -277,3 +277,53 @@ What differs on purpose or for lack of memory:
 - **The chat text** has the effort, the functions and what we tell the model in one system message, theirs has a message of its own for the effort and the functions. When the model searches was measured with ours.
 
 Not compared: pictures, the guesses of the look-ahead layer (the model checks them), the real model against the makers' program.
+
+## 9. An 8-bit file of the main model at 5 GB: nothing left in its reads (27 December)
+
+612 places for experts of 3.34 MB beside 2.55 GB of fixed weights; 402 MB read a token for text, 354 for code, half of the time waiting [M]. Replays use the choices of the 2-bit file; speeds are for SSDs of 0.5 / 1 / 3 GB/s.
+
+- Longer guesses read more: with 73% right 394 MB a token without guesses, 423 / 459 / 509 with 1 / 2 / 3; with 87% right 394, 387, 395, 400 [R]. The decoder chooses by measured time already.
+- Lossless packing: 7.6 of 8 bits a number even if row, column and scale of the block are known, 7.5% of the bytes at the very best [M, 132 matrices]. A coder of 32 streams unpacks 1.15 (AVX2) and 1.74 GB/s a core (AVX-512) [M] and costs 29 to 97 ms a token more than it saves; scales in a byte save 2.6% of the bytes [C].
+- Reading only the rows a pass needs: it needs all of them.
+- Fixed weights on the SSD: 100 MB more places save 11 MB a token, 100 MB fetched in every pass cost about 57 [R].
+- Naming experts before the attention with a lead of 1.15 instead of 1.3: calculated 0 / +2 / +5% together with naming them in the layer before. The lead alone, 2-bit file with 642 and 1,906 places, 4 threads: 0 to 4% faster, 2% in the mean of runs that differ by up to 9%, for 7 to 11% more read [M].
+- The cache counts the last 128 tokens .15 instead of .3: 3% fewer reads at 612 places, 1% at 1,850, where two texts of six get 1% worse [R]. One memory with a half life of 50 or 100 tokens reads 8 to 38% more, perfect knowledge of the future 41 to 46% less [R].
+- To open it again: more places. 6 instead of 5 GB of RAM read about a quarter less [R].
+
+## 10. The first word, and what goes to the graphics card and back
+
+Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with an Obsidian vault [M].
+
+- The first question with notes, once for each installation or new wording of the functions: 2,048 + 111 tokens (21-24 s) before the 41 of the question. They are now read at the start, as those of the web alone were: 2.6 s to the end of the question instead of 24.4. The start itself takes 24 s longer that one time.
+- The beginning and the question in one pass would save 3 of these 24 s. It is left for thinking, own rules and notes alone: the state has to be saved in the middle of a pass.
+- The first order for the notes after a story, when the story began without the functions of the notes: 21-25 s to the first word. 14.4-15.7 s of them read 1,420 tokens, nearly all of them the functions, 1.9 s ask whether it is an order, 2.1 s read the result, about 3 s write the call. Of the reading, 0.6-1.4 s wait for the SSD; two thirds of the processor's time are the products of matrices. A story that begins with these functions, closed for it, brought it to 7-9 s (one run each), but 5 of 20 such stories ended in a loop, 0 of 20 without: not built in.
+- Writing with AVX2: 10.0-10.7 tok/s for a story, 9.7-10.2 with thinking. Of 94-103 ms per token 17 (29 with thinking) wait for the SSD, 44-58 are the experts with that waiting, 15-19 the linear attention.
+- On the software card, 1,622 places for experts, per token written: 37 lists of commands, 66 MB of experts to the card (50 of them), 0.12 MB of other data there, 3.2 MB back, 0.02 MB of attention memory. Each layer that misses an expert stops the list and starts another one.
+- Fetching for the next layers at a stop does not pay. Replay of a story and of one with thinking (400 tokens each, 2.9 tokens kept and 4.1 rows a pass, 740 different experts), what a layer ahead needs guessed by its own router from the state before the experts of this one, 3,200 places in RAM, per pass [R]:
+
+| places on the card | stops / to the card / from the SSD now | one layer ahead, lead 1.3 | lead 1.1 | next layer known perfectly |
+|---|---|---|---|---|
+| 1,622 | 37.4 / 198 / 29.5 | 36.5 / 207 / 31.4 | 34.9 / 248 / 39.7 | 19.8 / 200 / 29.5 |
+| 2,400 | 33.7 / 116 / 18.9 | 32.5 / 121 / 19.9 | 30.7 / 144 / 24.9 | 18.4 / 116 / 18.8 |
+| 2,900 | 31.0 / 86 / 14.6 | 29.7 / 90 / 15.2 | 27.9 / 106 / 18.2 | 17.5 / 86 / 14.6 |
+| 4,400 | 21.2 / 37 / 9.2 | 20.3 / 39 / 9.3 | 19.1 / 45 / 9.5 | 13.4 / 37 / 9.2 |
+
+- A pass on a card with 8 GB and PCIe 3 x16, calculated, no card was measured [C]. Assumed: 6.4 GB for us, so 2,670 places (32 stops, 99 experts up, 16.5 from the SSD, between the lines above); 12 GB/s over PCIe, 20 GB/s for the copy in RAM, SSD 2.6 GB/s, 0.1 ms a stop, 448 GB/s of memory on the card, of which half is reached, nothing at the same time. PCIe 11.0 ms, copy in RAM 6.6, SSD 8.4, stops 3.3, card 13.9 for 3.1 GB of weights, guesses 1.2: 44 ms, 15 a token, 65 tok/s. If the card reaches a sixth of its memory's speed, 72 ms and 40 tok/s. 100 tok/s need 29 ms.
+- Built: the card fetches experts straight out of the RAM cache (VK_EXT_external_memory_host, pieces of 64 MB of the cache, locked when first used; nothing is added to the RAM budget). Without that extension, or when the driver refuses, they are copied as before. So they are if a trial at the start loses the card or brings other bytes, or one of the first 8 experts, compared before use, differs. The locked part is part of the cache and so within the limit; another limit means a new start, which gives all of it back. Software card, 48 tokens read and 24 written: 119 of 4,927 experts still copied, same ids [M]. The copy was 6.6 ms of the 44: 38 ms a pass, 76 tok/s, 45 if the card reaches a sixth of its memory's speed [C].
+- A pass is 93 stages with 1,020 barriers and 1,910 steps [M]. After a stop the card goes through all that the list still holds, as steps that do nothing. On a card so fast that a list takes the whole pass, the 27 stops counted on the software card (1,622 places) make that about 13,000 barriers and 24,000 steps a pass [C]; at 1 and 0.3 microseconds, which are assumed, 20 ms that the 44 above leave out. Now a list is 2 * sqrt(stages per stop) long: 37 lists for 27 stops, 223 barriers and 600 steps for nothing, same ids [M], 1.4 ms with the lists that are more [C]. Half as long: 80 lists, 101 steps; twice as long: 29 lists, 2,212 steps [M]. The steps that are needed cost 1.6 ms by the same assumption, also not in the 44: with all of it, and without the copy in RAM, about 41 ms a pass, 71 tok/s, where it was 66 ms and 44 [C].
+- That is so even if stops cost more than thought. The table above with 1.38 lists a stop, each 0.1 / 0.2 / 0.5 ms (guessed), 0.11 ms for an expert to the card and 0.51 for one from the SSD, 2,900 places, change per pass [C]: lead 1.3 +0.5 / +0.4 / -0.2 ms, lead 1.1 +3.6 / +3.1 / +1.9; if the next layer were known perfectly -2.1 / -3.9 / -9.5.
+- What a real card does is told by a line in the log after each answer written there, and on the page about the load: lists, stops, ms computed by the card's own clock, around its lists, waiting for the SSD, experts and where from.
+- Arithmetic is not what holds the card up. Instructions per weight in the inner loop, as the open AMD driver compiles them for an RX 6600 (it does so without a card) [M], inputs at a time in brackets: D3 3.7 (1), Y3 4.0 (1), N4 8.0 (1), K5 2.8 / 5.1 (1 / 4), K6 3.1 / 5.7, B8 1.3 / 2.8. That is 4 to 5 ms a pass on an RTX 3060 Ti, RTX 4060 or RX 6600, where reading the weights takes 8 to 27 [C]. An invocation now does four rows with up to 4 inputs and reads the inputs once for them, and N4 has a table of two codes: N4 3.3, K5 1.7 / 3.3, K6 1.8 / 3.9, B8 0.5 / 1.4, words read for K5, K6 and B8 with 4 inputs 60 to 67% fewer [M]. Less work for the card, hardly more speed.
+- Sending guessed experts over the copy queue while the card computes, replayed with arrival times (the two texts, 2,670 places, a guess known 0.1 ms after its layer chose, a stop 0.14 ms, speeds assumed) [R, C]. ms a pass on PCIe 3 / 4 with an SSD of 2.6 GB/s, then with 5; experts from the SSD; MB over the bus:
+
+| | 3, 2.6 | 4, 2.6 | 3, 5 | 4, 5 | SSD | bus |
+|---|---|---|---|---|---|---|
+| before: the bus waits for the SSD | 40.5 | 35.0 | 36.5 | 31.0 | 16.3 | 132 |
+| built: what lies in RAM goes at once in a list of its own, if it is two or more | 38.0 | 34.0 | 34.7 | 30.1 | 16.3 | 132 |
+| each goes as soon as it can (lists for that not counted) | 36.8 | 33.0 | 33.6 | 29.1 | 16.3 | 132 |
+| and guesses that lie in RAM, lead 1.0 | 33.6 | 30.9 | 29.9 | 26.9 | 16.4 | 195-204 |
+| and those on the SSD that are right in 60% | 33.2 | 30.4 | 29.7 | 26.6 | 17.0-17.3 | 196-205 |
+
+  Built, software card, 1,622 places: 49.0 instead of 45.3 lists a pass, the same stops, experts and reading, same ids [M]. The guesses need a list for each layer, or the card must not see what has come: 4 ms, which is all they bring. Of guesses that lie on the SSD 64% are right from a lead of 1.4, two layers ahead never more than 39%.
+- Lossless packing on the bus: one fixed table for each kind of byte of a matrix leaves 96.3% of an expert (one of each layer) [M]: codes 96-98%, signs 100%, scales 72-88%. At most 0.4 of 11 ms.
+- An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.

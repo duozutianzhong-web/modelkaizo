@@ -62,6 +62,8 @@ public:
     std::vector<WebSource> hint(const std::string& question);  // the one note with a word of the question that hardly any other has, or none
     // What is kept about the user himself in the folder of new notes: 本人/本人.md, then the others in 本人/ that the question is about; title and
     // text, without the lines that are struck out as no longer true. Read from the disk, nothing is waited for.
+    static bool where_he_lives(const std::string& question);     // it is about the place of somebody of his own, and does not name it: 妹の町の天気は？
+    static bool names_one_of(const std::string& question, const std::string& passage);  // a food of such a passage
     std::vector<WebSource> must_not_eat();  // the passages that tell of an allergy or the like
     std::vector<std::pair<std::string, std::string>> himself(const std::string& question);
     struct Fit { double any = 0, sure = 0; bool past = false, named = false, called = false, whole = false; };
@@ -90,6 +92,9 @@ public:
     enum Kind { WORLD, PERSON, PROJECT };
     static Kind names(const std::string& text, const std::string& word);
     bool asks_of_own(const std::string& question);  // about what no web knows: asks_who(), or somebody whom his own notes name so, or his project and nothing of the world. Not if it asks to search
+    static bool points_at(const std::string& question);     // what it asks belongs to a thing that was named before: その車の燃費は？ そこの定休日は？
+    // It is about the way from where he is, or what is near it, and does not say where that is. home: from home, else from here, which he may have said before.
+    static bool from_here(const std::string& question, bool& home);
     static bool points_there(const std::string& question);  // to a place that was named before: そこの天気, その近くの店
     static bool asks_who(const std::string& question);     // a name, a number or an address of somebody around him, or of a thing of his: no web knows it
     static bool about_notes(const std::string& question);  // it speaks of notes itself

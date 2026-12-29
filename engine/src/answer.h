@@ -15,13 +15,19 @@
 namespace mk {
 
 // How many tokens at the end are to go because they only repeat themselves; 0 unless they are too many for a line across a table or a program.
-// Of a piece of more than 8 the first is left: it was said, and only then went round. It has to stand there 6 times in a row, more often than a refrain.
+// The first is left: it was said, and only then went round. One of more than 8 has to stand there 6 times in a row, more often than a refrain.
 // asked: how often the user wanted something said.
 constexpr int kRepeated = 128;
 int repeated(const std::vector<int>& tokens, int asked = 0);
+constexpr int kNumber = -1;  // stands for the number a line begins with: a list that goes round counts on
+bool numbers_line(const std::string& said, size_t at, std::string_view piece);  // piece, said at `at`, is one or goes on with it
 int times_asked(const std::string& question);  // 「20回書いて」: 20; 0 if it speaks of no number of times
 bool in_rows(const std::string& said);         // it ends in a program or a table, where equal lines may be right: they get kInRows tokens
 constexpr int kInRows = 1024;
+// Where a story begins to tell once more what it told before: its last whole lines, at least kSameLines of them, stand in the same order further up. npos if they do not.
+size_t told_twice(const std::string& said);
+size_t plan_before(const std::string& said);  // where the story begins behind the plan it was written by: scenes that are counted, and a word that no story says of itself. 0: there is none, or it may be the story
+constexpr size_t kSameLines = 8, kSameBytes = 450;
 size_t sentence_end(const std::string& said, size_t from);  // from, or where the sentence it stands in ends
 
 // Thoughts that only go round, in however long a circle: nearly all of the last kRound tokens stand in groups of six that were there twice before.

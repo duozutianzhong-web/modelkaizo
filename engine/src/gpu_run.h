@@ -1,7 +1,7 @@
 // A whole pass as one list for the graphics card. What a list needs is known only while it runs: which experts, which blocks of the
 // attention memory. If something is not on the card, the program that finds out says so in the report, and all the programs after it do
 // nothing. Then the engine brings it, and a second list goes on behind that place. So a pass takes one list, and one more for each stop;
-// on a slow card more, see GpuShare.
+// on a slow card more, see GpuShare, and more where stops are frequent, as the card has to go through all that comes after one.
 #pragma once
 #include <functional>
 
@@ -24,7 +24,7 @@ public:
     void clear() { stages_.clear(); }
     int run();  // all of them; returns how many lists it took. Results that a stage sends with down() are in back() afterwards
 private:
-    Gpu& g_; std::vector<Stage> stages_;
+    Gpu& g_; std::vector<Stage> stages_; double done_ = 0, stops_ = 0;  // stages and stops of the latest lists
 };
 
 }  // namespace mk

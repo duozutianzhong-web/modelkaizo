@@ -24,6 +24,7 @@
 #include "decode.h"
 #include "json.h"
 #include "model.h"
+#include "not_to_eat.h"
 #include "notes.h"
 #include "places.h"
 #include "search_need.h"
@@ -109,6 +110,7 @@ public:
     static std::vector<Call> calls(const ChatFormat& f, const std::string& said);  // what the model asks for
     // Leaves only words that the model has made: nothing that contains one of the texts the user has written, or a long piece of one, nor
     // `begun` alone, the date which a search is made to begin with. A text of one word may be part of more: without it nothing can be found.
+    static std::string not_searched(const std::string& answer, const std::string& went, const std::string& stayed, bool reached = false);  // puts right an answer that tells of a search that was not made. reached: the web was asked for something
     static void own_words(std::vector<Call>& c, const std::vector<std::string>& written, const std::string& begun, const std::vector<std::string>& of_files = {}, const std::function<bool(const std::string&)>& stays = nullptr);  // of_files: numbers and addresses in them
 
 private:
@@ -140,7 +142,7 @@ private:
     bool wanted() const;                               // whether there is something to read early
     void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
     void keep_notes(std::unique_lock<std::mutex>& l);  // what is worth it of the conversation in memory; stops at once when somebody asks
-    std::string proposed(const Room& r, const std::string& request, bool anew = false, const std::string& begin = ""); bool learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
+    std::string proposed(const Room& r, const std::string& request, const Sampling& sure, bool anew = false, const std::string& begin = "", int most = 400); Sampling sure(const std::string& by, const std::string& known) const; bool renew(const Room& r, Json& msgs), learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
     bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
     ChatWriter first(const std::string& text, int effort, const std::string& told, const std::vector<Function>& known) const;  // a conversation up to the end of its first question
     bool load_seen(const Room& r, const std::string& id, uint64_t key, Sight& v) const;
@@ -220,6 +222,8 @@ private:
     bool preparing_ = true, storing_ = false, card_told_ = false; int threads_ = 0;  // threads_: to be used from now on; 0: no change
     Listed about_;  // the persons or things the present question is about, as the model named them
     std::map<std::string, std::vector<WebSource>> fetched_;  // in this answer, for each of several: more than there was room to show
+    NotToEat eat_; std::string opening_;  // for this answer: what it must not offer, and its first sentences, which the program writes
+    std::string went_, stayed_;  // the same of the whole answer
     std::string sent_, held_;  // of the latest look-up: the words that went out, and those that only the notes say and that were taken out
     bool reached_ = false; std::string unreached_;  // whether a search of this answer had a reply, though perhaps an empty one, and why the latest had none
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words

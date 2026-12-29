@@ -1,6 +1,7 @@
 #include "gpu.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #ifdef _WIN32
@@ -20,7 +21,7 @@ constexpr Flags kSource = 1, kTarget = 2, kStorage = 0x20;            // what bu
 constexpr Flags kOnCard = 1, kSeen = 2, kInStep = 4, kCached = 8;     // kinds of memory
 constexpr uint32_t kApi = 1u << 22 | 1u << 12;                        // 1.1
 constexpr uint64_t kArena = uint64_t(256) << 20, kStage = uint64_t(32) << 20;
-constexpr int kLocal = 64;  // rows of a work group, as in product.comp
+constexpr int kLocal = 64;  // invocations of a work group, as in product.comp
 
 std::shared_ptr<void> load_library(GetInstanceProc& get) {
 #ifdef _WIN32
@@ -70,35 +71,38 @@ std::vector<Gpu::Info> Gpu::list(std::string& why) {
     for (Physical p : cards(f, i)) r.push_back(describe(f, p));
     f.DestroyInstance(i, nullptr); if (r.empty()) why = "no graphics card with Vulkan 1.1"; return r;
 }
-std::unique_ptr<Gpu> Gpu::open(int which, uint64_t limit, std::string& why, bool plain) {
+std::unique_ptr<Gpu> Gpu::open(int which, uint64_t limit, std::string& why, bool plain, bool direct) {
     std::unique_ptr<Gpu> g(new Gpu); g->instance_ = begin_vulkan(g->library_, g->f_, why); if (!g->instance_) return nullptr;
     const auto p = cards(g->f_, g->instance_); std::vector<Info> all; for (Physical x : p) all.push_back(describe(g->f_, x));
     // Only a card with memory of its own is chosen without being asked for: the others share the RAM, which has its own limit.
     if (which < 0) for (size_t i = 0; i < all.size(); i++) if (all[i].kind == 2 && (which < 0 || all[i].free > all[which].free)) which = int(i);
     if (which < 0 || which >= (int)p.size()) { why = "no graphics card with memory of its own"; return nullptr; }
     g->card_ = p[which]; g->info_ = all[which]; if (plain) g->info_.dot = false;
-    try { g->start(limit); } catch (const GpuError& e) { why = g->info_.name + ": " + e.what(); return nullptr; }
+    try { g->start(limit, direct && !plain); } catch (const GpuError& e) { why = g->info_.name + ": " + e.what(); return nullptr; }
+    try { g->try_direct(); } catch (const GpuError& e) { std::fprintf(stderr, "RAM is copied for the graphics card: %s\n", e.what()); g.reset(); return open(which, limit, why, plain, false); }  // it may be lost, so anew
     return g;
 }
 void Gpu::check(int32_t r, const char* what) const { if (r != SUCCESS) throw GpuError(std::string("the graphics card failed: ") + what + " (" + std::to_string(r) + ")"); }
 
-void Gpu::start(uint64_t limit) {
+void Gpu::start(uint64_t limit, bool direct) {
     f_.GetPhysicalDeviceProperties(card_, &properties_); Memory2 m; f_.GetPhysicalDeviceMemoryProperties2(card_, &m); memory_ = m.memory;
     limit_ = limit ? limit : info_.free / 10 * 8; range_ = std::min<uint64_t>(properties_.max_range, uint64_t(1) << 32) / 4096 * 4096;
     uint32_t n = 0; f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, nullptr); std::vector<QueueFamily> q(n); f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, q.data());
     int best = -1; for (uint32_t i = 0; i < n; i++) if ((q[i].flags & 2) && q[i].count && (best < 0 || ((q[best].flags & 1) && !(q[i].flags & 1)))) best = int(i);  // rather one that does not draw the screen
     if (best < 0) throw GpuError("it cannot compute");
-    family_ = uint32_t(best);
-    const float priority = 1; QueueCreate qc{.family = family_, .count = 1, .priority = &priority}; const char* ext[] = {"VK_KHR_shader_integer_dot_product"}; DotFeatures dot; dot.dot = 1;
-    DeviceCreate dc{.next = info_.dot ? &dot : nullptr, .queues = 1, .queue = &qc, .extensions = info_.dot, .extension = ext}; check(f_.CreateDevice(card_, &dc, nullptr, &device_), "start");
+    family_ = uint32_t(best); clock_bits_ = q[best].tick_bits > 63 ? ~uint64_t(0) : (uint64_t(1) << q[best].tick_bits) - 1;
+    const float priority = 1; QueueCreate qc{.family = family_, .count = 1, .priority = &priority}; std::vector<const char*> ext; if (info_.dot) ext.push_back("VK_KHR_shader_integer_dot_product"); const bool foreign = direct && has(f_, card_, "VK_EXT_external_memory_host"); if (foreign) ext.push_back("VK_EXT_external_memory_host"); DotFeatures dot; dot.dot = 1;
+    DeviceCreate dc{.next = info_.dot ? &dot : nullptr, .queues = 1, .queue = &qc, .extensions = uint32_t(ext.size()), .extension = ext.data()}; check(f_.CreateDevice(card_, &dc, nullptr, &device_), "start");
     bool all = true;
 #define MK_X(name, result, args) f_.name = reinterpret_cast<decltype(f_.name)>(f_.GetDeviceProcAddr(device_, "vk" #name)); all = all && f_.name;
     MK_VK_DEVICE(MK_X)
 #undef MK_X
     if (!all) throw GpuError("its driver is incomplete");
+    if (foreign) foreign_ = reinterpret_cast<GetForeignNeeds>(f_.GetDeviceProcAddr(device_, "vkGetMemoryHostPointerPropertiesEXT"));
     f_.GetDeviceQueue(device_, family_, 0, &queue_);
     CommandPoolCreate cp{.family = family_}; check(f_.CreateCommandPool(device_, &cp, nullptr, &pool_), "command pool"); CommandsAllocate ca{.pool = pool_}; check(f_.AllocateCommandBuffers(device_, &ca, &commands_), "command list");
     FenceCreate fc; check(f_.CreateFence(device_, &fc, nullptr, &fence_), "fence");
+    if (QueryPoolCreate qp{.count = 2}; clock_bits_ && f_.CreateQueryPool(device_, &qp, nullptr, &clock_) != SUCCESS) clock_ = 0;
     const Binding b[2] = {{0, 7, 1, 0x20, nullptr}, {1, 7, 1, 0x20, nullptr}}; SetLayoutCreate sl{.bindings = 2, .binding = b}; check(f_.CreateDescriptorSetLayout(device_, &sl, nullptr, &set_layout_), "layout");
     const PushRange range{0x20, 0, 128}; LayoutCreate lc{.sets = 1, .set = &set_layout_, .pushes = 1, .push = &range}; check(f_.CreatePipelineLayout(device_, &lc, nullptr, &layout_), "layout");
     if (info_.dot) shader(k_product_dot, sizeof k_product_dot); else shader(k_product, sizeof k_product);
@@ -108,12 +112,14 @@ Gpu::~Gpu() {
     if (device_ && f_.DestroyDevice) {
         if (f_.DeviceWaitIdle) f_.DeviceWaitIdle(device_);
         for (auto& a : arenas_) drop(a.room);
+        for (auto& r : seen_) drop(r);
         drop(up_); drop(down_); drop(work_); drop(stage_);
         for (auto& p : programs_) f_.DestroyPipeline(device_, p.handle, nullptr);
         if (sets_) f_.DestroyDescriptorPool(device_, sets_, nullptr);
         for (Handle s : shaders_) f_.DestroyShaderModule(device_, s, nullptr);
         if (layout_) f_.DestroyPipelineLayout(device_, layout_, nullptr);
         if (set_layout_) f_.DestroyDescriptorSetLayout(device_, set_layout_, nullptr);
+        if (clock_) f_.DestroyQueryPool(device_, clock_, nullptr);
         if (fence_) f_.DestroyFence(device_, fence_, nullptr);
         if (pool_) f_.DestroyCommandPool(device_, pool_, nullptr);
         f_.DestroyDevice(device_, nullptr);
@@ -170,6 +176,52 @@ void Gpu::Aside::end() {
 }
 Gpu::Aside::~Aside() { end(); }
 uint8_t* Gpu::stage(size_t bytes) { if (!plan_) f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource, kSeen | kInStep, 0); return static_cast<uint8_t*>(stage_.host); }
+void Gpu::see(uint8_t* p, uint64_t bytes) {
+    constexpr uintptr_t kStep = 65536;  // no driver asks for more than that
+    for (auto& r : seen_) drop(r);
+    seen_from_ = align_up(reinterpret_cast<uintptr_t>(p), kStep); seen_end_ = std::max(seen_from_, (reinterpret_cast<uintptr_t>(p) + bytes) / kStep * kStep); refused_ = !foreign_ || seen_end_ == seen_from_;
+    seen_.assign(refused_ ? 0 : (seen_end_ - 1) / kPiece - seen_from_ / kPiece + 1, {});
+}
+bool Gpu::refuse(const char* why) { refused_ = true; std::fprintf(stderr, "RAM is copied for the graphics card: %s\n", why); return false; }
+bool Gpu::look_at(size_t i) {
+    Room& r = seen_[i]; if (r.buffer) return true;
+    if (refused_ || !foreign_) return false;
+    const uintptr_t first = (seen_from_ / kPiece + i) * kPiece, from = std::max(first, seen_from_), end = std::min(first + kPiece, seen_end_); ForeignNeeds can; ForeignBuffer as;
+    if (foreign_(device_, 0x80, reinterpret_cast<void*>(from), &can) != SUCCESS) return refuse("the driver does not take it");
+    BufferCreate c{.next = &as, .size = end - from, .usage = kSource}; if (f_.CreateBuffer(device_, &c, nullptr, &r.buffer) != SUCCESS) { r.buffer = 0; return refuse("no buffer"); }
+    Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n); int kind = -1; for (uint32_t k = memory_.types; k-- > 0;) if ((n.types & can.types) >> k & 1 && (memory_.type[k].flags & (kSeen | kInStep)) == (kSeen | kInStep)) kind = int(k);
+    Foreign in{.at = reinterpret_cast<void*>(from)}; Allocate a{.next = &in, .size = end - from, .kind = uint32_t(kind)};
+    if (kind >= 0 && n.size <= end - from && f_.AllocateMemory(device_, &a, nullptr, &r.memory) != SUCCESS) r.memory = 0;
+    if (!r.memory || f_.BindBufferMemory(device_, r.buffer, r.memory, 0) != SUCCESS) { drop(r); return refuse("the driver takes no more"); }
+    return true;
+}
+bool Gpu::sees(const uint8_t* p, size_t bytes) {
+    const auto at = reinterpret_cast<uintptr_t>(p); if (seen_.empty() || !foreign_ || !bytes || at < seen_from_ || at + bytes > seen_end_) return false;
+    for (size_t i = at / kPiece; i <= (at + bytes - 1) / kPiece; i++) if (!look_at(i - seen_from_ / kPiece)) return false;
+    return true;
+}
+void Gpu::unsee(const uint8_t* p, size_t bytes) {
+    const auto at = reinterpret_cast<uintptr_t>(p); for (size_t i = 0; i < seen_.size(); i++) if (const uintptr_t first = (seen_from_ / kPiece + i) * kPiece; seen_[i].buffer && at < first + kPiece && at + bytes > first) drop(seen_[i]);
+}
+bool Gpu::proves(Block b, const uint8_t* p, size_t bytes) {
+    Room back = take(bytes, kTarget, kSeen | kInStep, kCached); struct Drop { Gpu& g; Room& r; ~Drop() { g.drop(r); } } end{*this, back};  // not the usual one, in which a report may lie
+    const Copy c{uint64_t(b.at) * 4, 0, bytes}; begin(); up_from(b, p, bytes); then(); f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, back.buffer, 1, &c); run();
+    if (!std::memcmp(back.host, p, bytes)) return true;
+    foreign_ = nullptr; return refuse("something else came");
+}
+// Before anything depends on it: what is written later has to come, too.
+void Gpu::try_direct() {
+    if (!foreign_) return;
+    constexpr size_t kBytes = 65536; Buffer b(3 * kBytes); struct End { Gpu& g; ~End() { g.see(nullptr, 0); for (auto& a : g.arenas_) g.drop(a.room); g.arenas_.clear(); } } end{*this};
+    arenas_.push_back({take(kBytes, kSource | kTarget, kOnCard, 0)}); see(b.p, b.n); uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(b.p), kBytes));
+    for (uint32_t k = 1; k < 4; k++) { for (size_t i = 0; i < kBytes; i++) p[i] = uint8_t((i * 2654435761u + k * 97) >> 16); if (!sees(p, kBytes) || !proves({0, 0}, p, kBytes)) { foreign_ = nullptr; return; } }
+}
+void Gpu::up_from(Block b, const uint8_t* p, size_t bytes) {
+    for (uintptr_t at = reinterpret_cast<uintptr_t>(p), to = uintptr_t(b.at) * 4; bytes;) {
+        const uintptr_t first = at / kPiece * kPiece; const size_t n = std::min<size_t>(bytes, first + kPiece - at); const Copy c{at - std::max(first, seen_from_), to, n};
+        f_.CmdCopyBuffer(commands_, seen_[at / kPiece - seen_from_ / kPiece].buffer, arenas_[b.arena].room.buffer, 1, &c); at += n; to += n; bytes -= n;
+    }
+}
 // One set for each arena: its weights and the working memory.
 void Gpu::bind_sets() {
     if (sets_ || arenas_.empty()) return;
@@ -231,7 +283,7 @@ void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
     std::memcpy(to, in.q, nc); std::memcpy(to + nc, in.scale, nc / 32 * 4); std::memcpy(to + nc + nc / 32 * 4, in.sum16, nc / 16 * 4);
 }
 
-void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; }
+void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; if (clock_) f_.CmdResetQueryPool(commands_, clock_, 0, 2), f_.CmdWriteTimestamp(commands_, 1, clock_, 0); }
 void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { const Barrier b{.from = from, .to = to}; f_.CmdPipelineBarrier(commands_, from_stage, to_stage, 0, 1, &b, 0, nullptr, 0, nullptr); }
 void Gpu::up(size_t at, size_t bytes, size_t from) { const Copy c{from, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes, size_t to) { const Copy c{at, to, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
@@ -246,14 +298,15 @@ void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, siz
     bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         const int k = std::min(kAtOnce, n - i);
-        const uint32_t constants[3] = {uint32_t(m.fmt), uint32_t(k), stops_}; f_.CmdBindPipeline(commands_, 1, program(0, constants, 3)); int g = 0;  // of the part
+        const uint32_t rows = k > 4 ? 1 : 4, constants[] = {uint32_t(m.fmt), uint32_t(k), stops_, rows};  // of an invocation: with more vectors the sums of four would not fit into registers
+        f_.CmdBindPipeline(commands_, 1, program(0, constants, 4)); int g = 0;  // of the part
         for (auto& p : m.part) {
             const int a = std::max(first, g), e = std::min(end, g + p.groups);
             if (a < e) {
                 f_.CmdBindDescriptorSets(commands_, 1, layout_, 0, 1, &arenas_[p.arena].set, 0, nullptr);
                 const Push u{uint32_t(p.at + w(L.stride) * size_t(a - g)), w(L.stride), w(L.extra), w(L.scales), w(L.mins), w(L.d), w(L.dmin), uint32_t(e - a) * kRows, uint32_t(m.nc),
                     w(from + i * step_in), w(step_in), w(to + i * step_out + size_t(a - first) * kRows * 4), w(step_out)};
-                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, uint32_t(((e - a) * kRows + kLocal - 1) / kLocal), 1, 1);
+                f_.CmdPushConstants(commands_, layout_, 0x20, 0, sizeof u, &u); f_.CmdDispatch(commands_, (uint32_t(e - a) * kRows + kLocal * rows - 1) / (kLocal * rows), 1, 1);
             }
             g += p.groups;
         }
@@ -265,8 +318,16 @@ void Gpu::step(int shader, std::initializer_list<uint32_t> constants, int arena,
     f_.CmdPushConstants(commands_, layout_, 0x20, 0, uint32_t(bytes), push); f_.CmdDispatch(commands_, x, y, z);
 }
 void Gpu::run() {
-    barrier(kTransfer, kHost, kTransferWrite, kHostRead); check(f_.EndCommandBuffer(commands_), "end"); open_ = false; if (lost_) throw GpuError("it has failed before"); Submit s{.commands = &commands_};
+    barrier(kTransfer, kHost, kTransferWrite, kHostRead); if (clock_) f_.CmdWriteTimestamp(commands_, 0x2000, clock_, 1);
+    check(f_.EndCommandBuffer(commands_), "end"); open_ = false; if (lost_) throw GpuError("it has failed before"); Submit s{.commands = &commands_};
     const double t = now_s(); check(f_.QueueSubmit(queue_, 1, &s, fence_), "send"); check(f_.WaitForFences(device_, 1, &fence_, 1, uint64_t(20) * 1000000000), "wait"); took_ = now_s() - t; check(f_.ResetFences(device_, 1, &fence_), "fence");
+    uint64_t at[2]; did.lists++; did.lists_s += took_; if (clock_ && f_.GetQueryPoolResults(device_, clock_, 0, 2, sizeof at, at, 8, 1) == SUCCESS) did.card_s += std::min(took_, double((at[1] - at[0]) & clock_bits_) * properties_.tick * 1e-9);
+}
+std::string Gpu::Work::line(double seconds) const {
+    if (passes < 1) return "";
+    const double ms = 1000 / passes; char c[80], b[320];
+    if (card_s > 0) std::snprintf(c, sizeof c, "%.1f ms it computed, %.1f around its lists", card_s * ms, (lists_s - card_s) * ms); else std::snprintf(c, sizeof c, "%.1f ms in its lists", lists_s * ms);
+    std::snprintf(b, sizeof b, "graphics card, each of %.0f passes: %.1f ms, %.1f lists, %.1f stops; %s, %.1f waiting for the SSD, %.1f the rest; %.1f experts from RAM, %.1f from the SSD", passes, seconds * ms, lists / passes, stops / passes, c, ssd_s * ms, (seconds - lists_s - ssd_s) * ms, ram / passes, disk / passes); return b;
 }
 
 }  // namespace mk

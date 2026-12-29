@@ -111,14 +111,22 @@ void reading(const fs::path& d) {
     check(ask("ヒマラヤ").notes.empty() && ask("量子力学の歴史").notes.empty(), "hidden, thrown away, too large, others and outside: none of them", titles(ask("ヒマラヤ"))); check(f.notes[0].url == Notes::link("保管庫", "健康/歯医者.md") && f.notes[0].place == "健康/歯医者.md", "with its address");
     check(one->fit("歯医者の予約はいつ？").sure > 0.9 && one->fit("ブラジルの首都").any == 0 && one->fit("電気自動車の値段").any < 0.3 && one->fit("佐藤さんの誕生日").any >= 0.25, "how much a question is about the notes", std::to_string(one->fit("佐藤さんの誕生日").any));
     { put(vault / fs_path("健診.md"), "身長と体重を測った。\n\nえびのアレルギーがある。\n"); one->refresh(); const auto got = [&] { const auto h = one->must_not_eat(); return h.size() == 1 && h[0].place == "健診.md"; }; check(eventually(got), "what somebody must not eat is found");
+      for (const char* q : {"今夜はうどんにしようかな", "手土産はケーキでいいかな？", "What should I cook tonight?"}) check(Notes::about_eating(q), std::string("about eating: ") + q);
+      struct Whose { const char* q; bool place; }; for (const Whose& x : {Whose{"妹の町の明日の天気は？", true}, {"明日、母の住んでいる街は雨？", true}, {"主治医の先生の家の近くの駅は？", true}, {"祖母の家の近くの花火大会は？", true}, {"妹はどこに住んでる？", false}, {"函館に住む妹の町の天気は？", false}, {"母の日の贈り物は？", false}, {"東京の明日の天気は？", false}, {"What is the weather in my sister's town?", true}})
+          check(Notes::where_he_lives(x.q) == x.place, std::string("whether it asks about a place it does not name: ") + x.q);
+      {   const fs::path at = d / "her", v = at / "v"; fs::create_directories(v); fs::create_directories(at / "h"); const auto put = [&](const char* name, const std::string& s) { std::ofstream(v / fs_path(name), std::ios::binary) << s; }; put("家族.md", "妹の真理子は函館に住む。\n"); put("買い物.md", "- 牛乳\n- 卵\n");
+          Notes m(utf8(at / "h"), me); m.choose(utf8(v), "to"); m.refresh(); for (int i = 0; i < 100 && m.search("妹", {}).notes.empty(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          for (auto p : {Notes::PATIENT, Notes::ASIDE}) for (const std::vector<std::string>& w : {std::vector<std::string>{}, {"妹 町 天気", "妹の町の場所と明日の天気"}, {"明日 天気 予報"}}) { const auto f = m.search("妹の町の明日の天気は？", w, {}, p); check(f.notes.size() == 1 && f.notes[0].title == "家族", "the note on her is found beside words that no note has"); }
+          check(m.search("東京の明日の天気は？", {"東京 天気"}, {}, Notes::ASIDE).notes.empty(), "and not without her"); }
+      check(Notes::names_one_of("卵を使い切りたい", "# 健康\n卵アレルギーがある。\n水曜はジム") && !Notes::names_one_of("水曜はジムに行ける？", "# 健康\n卵アレルギーがある。\n水曜はジム"), "so is a question that names it");
       fs::remove(vault / fs_path("健診.md")); one->refresh(); check(eventually([&] { return one->must_not_eat().empty(); }), "and nothing else is taken for it"); }
     for (const char* q : {"回転寿司に誘われた。何を頼もう？", "今夜の献立を考えて", "Which tapas should I order?"}) check(Notes::about_eating(q), q); for (const char* q : {"富士山の高さは？", "The border town", "Pythonでリストを逆順にする方法"}) check(!Notes::about_eating(q), q);
     { const auto h = one->hint("今度はみょうがのスープを作ろうと思う"); check(h.size() == 1 && h[0].place == "レシピ.md" && one->hint("富士山の高さは？").empty() && one->hint("これはどうかな？").empty(), "one that shares a rare word, and else none"); }
     one->leave_out({"レシピ.md"}); check(one->hint("今度はみょうがのスープを作ろうと思う").empty() && [&] { for (auto& n : one->search("みょうがのスープ", {}).notes) if (n.place == "レシピ.md") return false; return true; }() && one->open("レシピ", "").notes.size() == 1, "a note made of this conversation is only opened by name"); one->leave_out({});
     for (const char* s : {"私は東京の本社の会長室にいる", "私の秘書が入ってくる", "続きを書いて"}) check(Notes::in_story({"社長が主人公の物語を書いて"}, s) && !Notes::in_story({"明日の天気は？"}, s), std::string("in a story: ") + s);
-    {   std::string set = "【設定】\n主人公は海運会社の会長、霧島。\n"; for (int i = 0; i < 60; i++) set += "秘書の三崎は会長の予定と日記を預かる。今日の会議のメモも三崎が持つ。\n";
-        check(Notes::in_story({}, set + "この設定で物語を書いて。物語に関係ないことは一切書くな") && Notes::in_story({}, "次の設定で小説を書いて。\n" + set) && Notes::in_story({}, set + "霧島が港で少年に会う話を書いて"), "a long setting is not the wish, whatever stands in it");
-        for (const char* s : {"続きを書いて", "書き直して", "もっと長く書き直して。霧島は俺と言う", "物語に関係ないことは一切書くな"}) check(Notes::in_story({set + "この設定で物語を書いて"}, s), std::string("and on: ") + s);
+    {   std::string set = "【設定】\n主人公は海運会社の会長、瀬名。\n"; for (int i = 0; i < 60; i++) set += "秘書の三崎は会長の予定と日記を預かる。今日の会議のメモも三崎が持つ。\n";
+        check(Notes::in_story({}, set + "この設定で物語を書いて。話に要らないことは書かないで") && Notes::in_story({}, "次の設定で小説を書いて。\n" + set) && Notes::in_story({}, set + "瀬名が港で少年に会う話を書いて"), "a long setting is not the wish, whatever stands in it");
+        for (const char* s : {"続きを書いて", "書き直して", "もっと長く書き直して。瀬名は俺と言う", "話に要らないことは書かないで"}) check(Notes::in_story({set + "この設定で物語を書いて"}, s), std::string("and on: ") + s);
         check(!Notes::in_story({}, set + "これをノートに保存して") && !Notes::in_story({}, set + "三崎は誰？"), "but not everything behind one is a story"); }
     check(Notes::in_story({}, "魔法使いの役になりきって話して") && !Notes::in_story({"短い小説を書いて"}, "私の歯医者の予約は何時だっけ？") && !Notes::in_story({"短い小説を書いて"}, "ノートに保存して"), "but not a question of one's own");
     for (const char* s : {"本番はいつ？", "名前を教えて", "いくらだったかな", "何時だった？", "見せてください", "What is the rent?"}) check(Notes::only_asks(s), std::string("only asks: ") + s);
@@ -130,12 +138,21 @@ void reading(const fs::path& d) {
             for (const char* x : {"井上", "直子", "千夏", "倉橋", "Moreau"}) check(Notes::names(own, x) == Notes::PERSON, std::string("somebody of his own: ") + x); check(Notes::names(own, "蒼鷹") == Notes::PROJECT, "his project");
             const std::string world = "京都へ2泊。ピアノの練習。材料: 豚肉、玉ねぎ\n動物病院に電話。桃太郎を読む。母は医者に行く。RTX 5090 を買う。税理士に聞く\n妹の千夏は松江に住む。取引先の名前: トヨタ。母のピアノは古い。開成高校の文化祭。娘の宿題\n宿: 帝国ホテル\n息子は炭治郎くんが大好き。美容師さんに聞く。羽生結弦さんのファン。花屋さんへ。取引先は東雲工業。\n";
             for (const char* x : {"京都", "ピアノ", "豚肉", "動物病院", "桃太郎", "医者", "5090", "RTX", "税理士", "松江", "トヨタ", "開成高校", "宿題", "帝国ホテル", "炭治郎", "羽生結弦", "美容師", "花屋", "東雲工業"}) check(Notes::names(world, x) == Notes::WORLD, std::string("of the world: ") + x); }
+        for (const char* n : {"柏木さんの新曲を聴いた。", "柏木さんの成績が上がった。", "柏木さんの成績を保護者に送る。", "柏木さんの新刊、同人誌の即売会で。", "文化祭の劇は柏木さんが主演する。", "柏木さんの試合を見に行く。", "柏木さんの歌、よかった。", "柏木さんが好き。", "柏木さんは大リーグを毎朝見ている。"}) check(Notes::names(n, "柏木") == Notes::PERSON, std::string("a friend sings, a pupil has marks: ") + n);
+        check(Notes::names("柏木さんの大ファン。", "柏木") == Notes::WORLD, "but nobody is a fan of a neighbour");
         for (const char* q : {"ネットでも調べて", "ウェブで検索して", "ネットで詳しく調べてください", "Search the web"}) check(Notes::only_web(q), std::string("the web for the question before: ") + q);
         for (const char* q : {"京都の宿をネットで調べて", "調べて", "ネットの速度を調べて"}) check(!Notes::only_web(q), std::string("names something itself: ") + q);
+        for (const char* q : {"その車の燃費はどれくらい？", "そこの定休日はいつ？", "じゃあ、あの店は日曜もやってる？", "その病院って駐車場ある？", "そこまで電車で何分？", "What is its mileage?", "When does that shop close?"}) check(Notes::points_at(q), std::string("it points at a thing: ") + q);
+        for (const char* q : {"その人に贈る退職祝いの相場は？", "その日の東京の天気は？", "プリウスの燃費は？", "そのまま食べられる野菜は？", "そのほかの方法は？", "そこそこ安い宿は？", "What is the mileage of a Prius?"}) check(!Notes::points_at(q), std::string("it points at nothing: ") + q);
+        bool home = false; for (const char* q : {"うちから東京駅までどれくらいかかる？", "家の近くのラーメン屋を教えて", "自宅から一番近い空港は？", "How long is it from my home to Tokyo station?"}) check(Notes::from_here(q, home) && home, std::string("from home: ") + q);
+        for (const char* q : {"ここから一番近い空港までの行き方は？", "近くのおすすめのカフェは？", "この辺で安い宿は？", "Is there a pharmacy near me?"}) check(Notes::from_here(q, home) && !home, std::string("from here: ") + q);
+        for (const char* q : {"京都駅から清水寺までどれくらいかかる？", "京都の近くの温泉は？", "家から出られない日の過ごし方は？", "家の近況を伝える手紙の書き方", "家賃の相場は？", "ここから先の展開は？", "渋谷駅の近くのカフェは？", "東京から大阪まで何時間？", "清水寺の最寄り駅は？", "画家の近代の作品は？"}) check(!Notes::from_here(q, home), std::string("it says where, or asks no way: ") + q);
         for (const char* q : {"今そこの天気は？", "その近くでおいしい店は？", "5月のそのあたりの見どころを調べて", "What is the weather there today?"}) check(Notes::points_there(q), std::string("a place named before: ") + q);
         for (const char* q : {"その人に贈る退職祝いの相場は？", "そこそこ安い宿は？", "京都の近くの温泉は？", "Is there a train?"}) check(!Notes::points_there(q), std::string("no such place: ") + q);
-        for (const char* q : {"主治医の出身大学はどこ？", "妹の電話番号は？", "大家さんの名前は？", "車のナンバーを教えて", "販売店の担当者の電話番号は？", "旅行の予約番号は？", "What is my dentist's name?"}) check(Notes::asks_who(q), std::string("no web knows it: ") + q);
-        for (const char* q : {"母の誕生日プレゼントは何がいい？", "織田信長の妹の名前は？", "日本の首相は誰？", "税理士に頼むといくらかかる？", "車の番号の変更はどこでできる？", "車検の費用の相場は？", "妹の電話番号をネットで調べて", "Who is the president?"}) check(!Notes::asks_who(q), std::string("the world may know it: ") + q);
+        for (const auto& [q, w] : std::vector<std::pair<std::string, std::string>>{{"水やりは何時だった？", "水やり"}, {"窓ふきを忘れてた", "窓ふき"}, {"次の草むしりはいつ？", "草むしり"}}) { const auto l = Notes::subjects(q); check(std::find(l.begin(), l.end(), w) != l.end(), "what is done with a thing is a word: " + w); }
+        for (const char* q : {"代わりはある？", "私たちは何をする？", "安いのはどれ？"}) check(Notes::subjects(q).empty(), std::string("no subject in it: ") + q);
+        for (const char* q : {"主治医の出身大学はどこ？", "妹の電話番号は？", "大家さんの名前は？", "車のナンバーを教えて", "販売店の担当者の電話番号は？", "旅行の予約番号は？", "行きつけの喫茶店の店主は誰？", "What is my dentist's name?"}) check(Notes::asks_who(q), std::string("no web knows it: ") + q);
+        for (const char* q : {"母の誕生日プレゼントは何がいい？", "いつもの頭痛薬のおすすめの名前は？", "織田信長の妹の名前は？", "日本の首相は誰？", "税理士に頼むといくらかかる？", "車の番号の変更はどこでできる？", "車検の費用の相場は？", "妹の電話番号をネットで調べて", "Who is the president?"}) check(!Notes::asks_who(q), std::string("the world may know it: ") + q);
         check(one->leaves(tale, "ほかには？", true) && !one->leaves(tale, "ほかには？", false), "and on with what was asked last"); }
     check(one->fit("午後").any > 0.9 && one->fit("午後").sure == 0, "a word that is somewhere in a note says little");
     // Where the answer to a question may be looked for: a title of a note, and who is spoken of in one, are as good as signs of the user's own life.

@@ -3,6 +3,7 @@
 #pragma once
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -45,6 +46,7 @@ public:
     bool hold(int layer, int id);  // pins it if it is in the cache in that form, or on its way there. release() as after acquire()
     std::vector<int> take(int layer, std::vector<int> ids);  // reads those that hold() does not have into the cache, as far as there is room, and pins them; returns which. send(), release()
     const uint8_t* stored(int layer, int id);  // of one that is held; blocks until loaded
+    void settle(int layer, int id) { io_.wait(slots_[where_[key(layer, id)]].state, LOADING); }  // until its read has ended, well or not
     void fetch(int layer, int id, uint8_t* to, std::atomic<int>* state);  // reads it past the cache, once send() lets it go: state becomes 1, or 2 if that fails. to: aligned to kPage
     bool reads_to(uint8_t* page) const;  // whether fetch() can write there: the system may refuse memory that belongs to a driver
     void elsewhere(int layer, int id, bool yes);
@@ -83,6 +85,9 @@ public:
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
+    uint8_t* cache() const { return arena_.p; }
+    bool whole() const { return aside_.empty(); }  // no part of it is set aside
+    std::function<void(const uint8_t*, size_t)> leaves;  // told before the system gets a part of it back
     uint64_t card_bytes() const { return card_bytes_; }  // on the graphics card
     uint64_t resident_bytes() const { return resident_bytes_; }
     struct Need { uint64_t least = 0, whole = 0; };  // RAM for the weights: without which load() fails, and with which nothing is read from the SSD while computing

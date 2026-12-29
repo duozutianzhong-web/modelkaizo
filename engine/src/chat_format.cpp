@@ -346,6 +346,11 @@ bool ChatFormat::complete(const std::string& said, const std::vector<Function>& 
     rest = to_come.substr(tail.size()); return true;
 }
 
+bool ChatFormat::ended(const std::string& said, const std::string& with, const std::vector<Function>& known, int number, std::string& rest) const {
+    const std::string end = with + (key_a.empty() ? "\"}" : value_b.substr(0, value_b.find_last_not_of(" \n") + 1)); std::string more; if (!complete(said + end, known, number, more)) return false;
+    rest = end + more; return true;
+}
+
 ChatFormat ChatFormat::of(const PackDir& d, const Tokenizer& t) {
     const auto name = [&](const char* k) { const int64_t i = d.i(k, -1); return i < 0 ? std::string() : t.name((int)i); };
     ChatFormat f = detect(d.text("architecture"), d.text("chat_template"), name("bos_token_id"), name("eos_token_id"), t.starts_with_bos());

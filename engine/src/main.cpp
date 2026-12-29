@@ -60,6 +60,7 @@ void report(Model& m, State* st, const char* what, int n, double s, double cpu) 
         what, n, n / s, s * k, t.linear * k, t.attn * k, t.moe * k, t.mix * k, t.ple * k, t.head * k, t.embed * k, t.load * k, t.io_wait * k);
     std::printf("  experts: %.1f%% from RAM, %.1f MB read per token; %.0f ms of processor time per token; peak RSS %.2f GB\n", 100.0 * w.hits / std::max<uint64_t>(1, w.hits + w.misses), w.bytes_read / 1e6 / n, cpu * k, peak_rss_bytes() / 1e9);
     if (st && st->disk()) { auto& v = *st->disk(); std::printf("  attention memory: %lld tokens held, %.1f blocks and %.1f reads from SSD per token, waiting %.1f ms\n", (long long)st->mem_len, double(v.misses) / n, double(v.reads) / n, v.wait_s * k); v = {}; }
+    if (m.card) { if (const std::string l = m.card->did.line(s); !l.empty()) std::printf("  %s\n", l.c_str()); m.card->did = {}; }
     t = {}; w = {};
 }
 }  // namespace
@@ -151,7 +152,7 @@ int main(int argc, char** argv) try {
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
-        std::vector<float> lg(size_t(out ? chunk : 1) * V); t = now_s(); double cpu = cpu_seconds(); int cur = 0;
+        std::vector<float> lg(size_t(out ? chunk : 1) * V); t = now_s(); double cpu = cpu_seconds(); if (m.card) m.card->did = {}; int cur = 0;
         for (int i = 0; i < n; i += chunk) {
             const int k = std::min(chunk, n - i), want = out ? k : i + k == n; m.forward(*s, &ids[i], k, lg.data(), want);
             if (out) for (int j = 0; j < k; j++) std::fwrite(&lg[size_t(j) * V], 4, m.vocab, out);

@@ -19,9 +19,9 @@ static_assert(sizeof(void*) == 8);
 
 enum : int32_t { SUCCESS = 0, TIMEOUT = 2 };
 enum Type : int32_t {
-    APPLICATION = 0, INSTANCE_CREATE = 1, QUEUE_CREATE = 2, DEVICE_CREATE = 3, SUBMIT = 4, ALLOCATE = 5, FENCE_CREATE = 8, BUFFER_CREATE = 12, SHADER_CREATE = 16, STAGE_CREATE = 18,
+    APPLICATION = 0, INSTANCE_CREATE = 1, QUEUE_CREATE = 2, DEVICE_CREATE = 3, SUBMIT = 4, ALLOCATE = 5, FENCE_CREATE = 8, QUERY_POOL_CREATE = 11, BUFFER_CREATE = 12, SHADER_CREATE = 16, STAGE_CREATE = 18,
     COMPUTE_CREATE = 29, LAYOUT_CREATE = 30, SET_LAYOUT_CREATE = 32, POOL_CREATE = 33, SET_ALLOCATE = 34, WRITE_SET = 35, COMMAND_POOL_CREATE = 39, COMMANDS_ALLOCATE = 40, COMMANDS_BEGIN = 42,
-    MEMORY_BARRIER = 46, FEATURES_2 = 1000059000, MEMORY_2 = 1000059006, MEMORY_BUDGET = 1000237000, DOT_FEATURES = 1000280000,
+    MEMORY_BARRIER = 46, FEATURES_2 = 1000059000, MEMORY_2 = 1000059006, MEMORY_BUDGET = 1000237000, DOT_FEATURES = 1000280000, FOREIGN_BUFFER = 1000072000, FOREIGN = 1000178000, FOREIGN_NEEDS = 1000178001,
 };
 struct Application { Type type = APPLICATION; const void* next = nullptr; const char* name; uint32_t version; const char* engine; uint32_t engine_version, api; };
 struct InstanceCreate { Type type = INSTANCE_CREATE; const void* next = nullptr; Flags flags = 0; const Application* app; uint32_t layers = 0; const char* const* layer = nullptr; uint32_t extensions = 0; const char* const* extension = nullptr; };
@@ -43,6 +43,11 @@ struct Extension { char name[256]; uint32_t version; };
 struct BufferCreate { Type type = BUFFER_CREATE; const void* next = nullptr; Flags flags = 0; Size size; Flags usage; int32_t sharing = 0; uint32_t families = 0; const uint32_t* family = nullptr; };
 struct Needs { Size size, alignment; uint32_t types; };
 struct Allocate { Type type = ALLOCATE; const void* next = nullptr; Size size; uint32_t kind; };
+// VK_EXT_external_memory_host: memory of the PC that is there already. kind: 0x80
+struct ForeignBuffer { Type type = FOREIGN_BUFFER; const void* next = nullptr; Flags kinds = 0x80; };
+struct Foreign { Type type = FOREIGN; const void* next = nullptr; Flags kind = 0x80; void* at; };
+struct ForeignNeeds { Type type = FOREIGN_NEEDS; void* next = nullptr; uint32_t types = 0; };
+using GetForeignNeeds = int32_t(MK_VK*)(Device, Flags, const void*, ForeignNeeds*);  // vkGetMemoryHostPointerPropertiesEXT
 struct ShaderCreate { Type type = SHADER_CREATE; const void* next = nullptr; Flags flags = 0; size_t bytes; const uint32_t* words; };
 struct Constant { uint32_t id, offset; size_t size; };
 struct Constants { uint32_t count; const Constant* at; size_t bytes; const void* data; };
@@ -64,6 +69,7 @@ struct Barrier { Type type = MEMORY_BARRIER; const void* next = nullptr; Flags f
 struct Copy { Size from, to, size; };
 struct Submit { Type type = SUBMIT; const void* next = nullptr; uint32_t waits = 0; const Handle* wait = nullptr; const Flags* wait_at = nullptr; uint32_t count = 1; const Commands* commands; uint32_t signals = 0; const Handle* signal = nullptr; };
 struct FenceCreate { Type type = FENCE_CREATE; const void* next = nullptr; Flags flags = 0; };
+struct QueryPoolCreate { Type type = QUERY_POOL_CREATE; const void* next = nullptr; Flags flags = 0; int32_t kind = 2; uint32_t count; Flags statistics = 0; };  // kind 2: points in time
 
 using Any = void(MK_VK*)();
 using GetInstanceProc = Any(MK_VK*)(Instance, const char*);
@@ -91,6 +97,8 @@ using GetInstanceProc = Any(MK_VK*)(Instance, const char*);
     X(CmdPushConstants, void, (Commands, Handle, Flags, uint32_t, uint32_t, const void*)) X(CmdDispatch, void, (Commands, uint32_t, uint32_t, uint32_t)) \
     X(CmdPipelineBarrier, void, (Commands, Flags, Flags, Flags, uint32_t, const Barrier*, uint32_t, const void*, uint32_t, const void*)) X(CmdCopyBuffer, void, (Commands, Handle, Handle, uint32_t, const Copy*)) \
     X(QueueSubmit, int32_t, (Queue, uint32_t, const Submit*, Handle)) X(CreateFence, int32_t, (Device, const FenceCreate*, const void*, Handle*)) X(DestroyFence, void, (Device, Handle, const void*)) \
+    X(CreateQueryPool, int32_t, (Device, const QueryPoolCreate*, const void*, Handle*)) X(DestroyQueryPool, void, (Device, Handle, const void*)) X(CmdResetQueryPool, void, (Commands, Handle, uint32_t, uint32_t)) \
+    X(CmdWriteTimestamp, void, (Commands, Flags, Handle, uint32_t)) X(GetQueryPoolResults, int32_t, (Device, Handle, uint32_t, uint32_t, size_t, void*, Size, Flags)) \
     X(ResetFences, int32_t, (Device, uint32_t, const Handle*)) X(WaitForFences, int32_t, (Device, uint32_t, const Handle*, uint32_t, uint64_t))
 struct Functions {
 #define MK_X(name, result, args) result(MK_VK* name) args = nullptr;

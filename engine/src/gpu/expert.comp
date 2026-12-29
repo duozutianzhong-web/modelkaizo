@@ -31,16 +31,10 @@ layout(push_constant) uniform Push { uint ids, places, base, size, first, end, f
 #include "books.glsl"
 const uint RANKS = 8, NONE = ~0u;
 shared uint chose[16], pairs[16];  // for each token its pair with this expert, or NONE; then only those that there are
-shared uint book[512];             // the four sizes of an entry, a byte each
+shared uint book[512];             // the four sizes of an entry, a byte each; N4: the values of two codes
 
 uint splat(uint i) { return bitfieldExtract(i < 4 ? V0 : i < 8 ? V1 : i < 12 ? V2 : V3, int(i & 3) * 8, 8) * 0x01010101u; }
-uint pick(uint x, uint y, uint mask) { return x ^ ((x ^ y) & mask); }
-uint values(uint codes) {  // kLut of four codes, a byte each: every bit of them halves the table
-    uint v[8]; uint m = (codes & 0x01010101u) * 255; for (uint i = 0; i < 8; i++) v[i] = pick(splat(2 * i), splat(2 * i + 1), m);
-    m = (codes >> 1 & 0x01010101u) * 255; for (uint i = 0; i < 4; i++) v[i] = pick(v[2 * i], v[2 * i + 1], m);
-    m = (codes >> 2 & 0x01010101u) * 255; for (uint i = 0; i < 2; i++) v[i] = pick(v[2 * i], v[2 * i + 1], m);
-    return pick(v[0], v[1], (codes >> 3 & 0x01010101u) * 255);
-}
+uint values(uint codes) { const uint c = codes & 0x0f0f0f0fu, d = c | c >> 4; return book[d & 255] | book[bitfieldExtract(d, 16, 8)] << 16; }  // kLut of four codes, a byte each
 #define M 1
 #define ROW row1
 #include "expert.glsl"
@@ -66,6 +60,7 @@ void main() {
     if (leader != pair) return;
     if (me < 16) pairs[me] = mine == NONE ? pair : mine;
     if (KIND > 4) for (uint i = me; i < 512; i += 64) book[i] = KIND == 11 ? small[i & 255] : large[i];
+    if (KIND == 1) for (uint i = me; i < 256; i += 64) book[i] = (splat(i & 15) & 255) | (splat(i >> 4) & 0xff00u);
     barrier();
     if (row >= p.rows) return;
     const uint g = p.base + place * p.size + p.at[gl_WorkGroupID.z] + (row >> 4) * p.stride;
