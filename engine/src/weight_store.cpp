@@ -17,7 +17,7 @@ namespace mk {
 static constexpr double kNear = 1;
 static constexpr double kOld = 0.1;  // what a use is still worth when the subject changes
 
-WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads, bool spare) : compact_below_(compact_below), io_(256, io_threads, spare) {
+WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads, uint64_t spare) : compact_below_(compact_below), spare_(spare), io_(256, io_threads, spare != 0) {
     buffered_.open(path, kOneWay); direct_.open(path, true); if (spare) kept_.open(path); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
     if (const auto& t = dir.ngram; !dir.ngram_file.empty() && (t.off > ngram_.size() || t.rows > (ngram_.size() - t.off) / t.row_bytes)) throw std::runtime_error("incomplete file: " + dir.ngram_file);
@@ -99,7 +99,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
 
 const File& WeightStore::from(uint64_t upto) {
     if (!kept_.is_open()) return direct_;
-    if (const double t = now_s(); t - looked_.load(std::memory_order_relaxed) > 1) { looked_.store(t, std::memory_order_relaxed); room_.store(available_ram_bytes() / 10 * 9, std::memory_order_relaxed); }  // other programs come and go
+    if (const double t = now_s(); t - looked_.load(std::memory_order_relaxed) > 1) { looked_.store(t, std::memory_order_relaxed); const uint64_t all = available_ram_bytes(); room_.store(std::min(spare_, all - std::min(all, std::max(uint64_t(2) << 30, all / 10))), std::memory_order_relaxed); }  // other programs come and go
     return upto <= room_.load(std::memory_order_relaxed) ? kept_ : direct_;
 }
 void WeightStore::settle(Place& p) { for (auto& g : p.got) io_.wait(g, 0); }
