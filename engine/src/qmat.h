@@ -30,6 +30,7 @@ enum class Fmt : uint32_t {
     Q4 = 16,  // 4-bit signed with per-32 half-float scale, 4.5 bits: what B8 would hold, for the same results
     K4 = 17,  // K5 of weights that need no fifth bit, 4.63 bits, for the same results
 };
+constexpr int kFmts = int(Fmt::K4) + 1;  // behind the last
 
 // Value tables for N4. Codes 8..15 are the positive half, so bit 3 doubles as the sign.
 enum : uint32_t { LUT_IQ3XXS = 0, LUT_IQ3S = 1, LUT_IQ4 = 2, LUT_IQ2 = 3 };
