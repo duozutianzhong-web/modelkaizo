@@ -17,18 +17,37 @@ concurrency:  # a newer push makes the older run of its branch useless, except o
   group: build-${{ github.ref == 'refs/heads/claude/gifted-cerf-1ux70l' && github.run_id || github.ref }}
   cancel-in-progress: true
 jobs:
+  kernel:  # of the small PC, engine/machine; the same bytes every time, and built only when something there has changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.commit }}' }
+      - uses: actions/cache@v4
+        id: made
+        with: { path: kernel, key: "kernel-${{ hashFiles('engine/machine/*') }}" }
+      - if: "!steps.made.outputs.cache-hit"
+        run: |
+          engine/tests/again.sh sudo apt-get update && engine/tests/again.sh sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu flex bison bc rsync
+          engine/machine/build.sh kernel && tar -C kernel -cf kernel/linux-kernel-sources.tar --transform s/^sources/linux-kernel-sources/ sources && rm -r kernel/sources
+      - uses: actions/upload-artifact@v4
+        with: { name: kernel, path: kernel/kernel }
+      - if: inputs.version  # for the release: whoever gets the kernel can get what it is made of (GPL-2.0)
+        uses: actions/upload-artifact@v4
+        with: { name: kernel-sources, path: kernel/linux-kernel-sources.tar }
   build:
+    needs: kernel
     strategy:
       fail-fast: false
       matrix:
         include:  # tests: groups of all.sh, so many jobs that none takes over eight minutes, 3 of which go to the tools on Windows. All of a run fit on the 20 machines that there are at once
           - { os: ubuntu-24.04, tests: 'parts models server notes:2/3' }
           - { os: ubuntu-24.04, tests: 'older start update search notes:1/3' }
-          - { os: ubuntu-24.04, tests: 'fetch kill files places sweep notes:3/3' }
+          - { os: ubuntu-24.04, tests: 'fetch kill files places sweep workshop notes:3/3' }
           - { os: windows-2022, tests: parts models }
           - { os: windows-2022, tests: server sweep }
           - { os: windows-2022, tests: start update }
-          - { os: windows-2022, tests: fetch }
+          - { os: windows-2022, tests: fetch workshop }
           - { os: windows-2022, tests: 'places notes:3/3' }
           - { os: windows-2022, tests: 'kill notes:2/3' }
           - { os: windows-2022, tests: 'files notes:1/3' }
@@ -61,6 +80,9 @@ jobs:
           path: .ccache
           key: ccache-${{ matrix.os }}${{ matrix.cxx }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.os }}${{ matrix.cxx }}-
+      - &kernel
+        uses: actions/download-artifact@v4
+        with: { name: kernel, path: engine/machine }
       - &linux
         name: tools (Linux)  # qemu for the tests on older processors; no shared library, so that the program runs on old and new distributions alike
         if: runner.os == 'Linux'
@@ -116,6 +138,7 @@ jobs:
           name: ${{ matrix.tests && 'tested' || 'modelkaizo' }}-${{ runner.os }}
           path: out/
   program:  # what is given away, built at once, so that `try` need not wait for the tests; `same` sees that they ran this very program
+    needs: kernel
     strategy:
       matrix: { os: [ubuntu-24.04, windows-2022] }
     runs-on: ${{ matrix.os }}
@@ -126,6 +149,7 @@ jobs:
       - *version
       - *python
       - *compiled
+      - *kernel
       - *linux
       - *windows
       - *modules
@@ -229,10 +253,13 @@ jobs:
         with: { ref: '${{ inputs.commit }}' }
       - uses: actions/download-artifact@v4
         with: { pattern: 'modelkaizo-*', path: built }
+      - if: inputs.version
+        uses: actions/download-artifact@v4
+        with: { name: kernel-sources, path: sources }
       - run: |
           chmod +x built/modelkaizo-Linux/modelkaizo; mkdir out
           for system in linux windows; do
-            mkdir -p $system/modelkaizo; cp THIRD_PARTY.md $system/modelkaizo/
+            mkdir -p $system/modelkaizo; cp THIRD_PARTY.md $system/modelkaizo/; cp /usr/share/common-licenses/GPL-2 $system/modelkaizo/GPL-2.0.txt  # of the kernel in the program
           done
           cp docs/はじめかた.md linux/modelkaizo/はじめかた.txt; sed 's/$/\r/' docs/はじめかた.md > windows/modelkaizo/はじめかた.txt  # older editors of Windows need its line ends
           cp built/modelkaizo-Linux/modelkaizo start.sh linux/modelkaizo/
@@ -240,6 +267,7 @@ jobs:
           cp built/modelkaizo-Windows/modelkaizo.exe start.bat windows/modelkaizo/
           tar -C linux --owner=0 --group=0 -czf out/modelkaizo-linux.tar.gz modelkaizo
           (cd windows && python3 -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo)  # marks the names as UTF-8
+          [ ! -d sources ] || mv sources/linux-kernel-sources.tar out/
           cd out && sha256sum * > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:

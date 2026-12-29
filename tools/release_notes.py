@@ -29,6 +29,8 @@ Windowsは`modelkaizo-windows.zip`、Linuxは`modelkaizo-linux.tar.gz`を、下�
 詳しい説明は[はじめかた]({HOME}/blob/{tag}/docs/%E3%81%AF%E3%81%98%E3%82%81%E3%81%8B%E3%81%9F.md)にあります。{'もう使っている方は、チャット画面に出る「更新する」を押すだけです。' if len(versions) > 1 else ''}
 
 標準のモデルは、研究用に、質問を断りにくくしたものです。危険な内容や誤った内容でも答えることがあります。モデルの配布元は、ほかの人に使わせるなら別の安全策を加えるよう求めています。
+
+プログラムの中の仮想PCには、Linuxカーネルが入っています(GPL-2.0)。そのソースコードは、下の「Assets」の`linux-kernel-sources.tar`です。使うだけなら、ダウンロードはいりません。
 '''
 
 if __name__ == '__main__':

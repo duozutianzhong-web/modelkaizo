@@ -11,6 +11,9 @@
 //           X.mkp.part without a plan     made from files of the user               until it is complete. One that was stopped cannot be continued
 //           vision.gguf              the encoder for pictures                             stays
 //           vision.gguf.part         the same while it arrives, see eyes.h                until it is complete; two weeks after its last byte if nobody goes on
+//   pc/     disk.img, disk.txt       the small PC, see workshop.h, and what was added to it   until its button removes it
+//           kernel, state-*          what it starts with                            made anew if it is missing or the program is another one
+//           *.new, root.part         while it is made                               until that is done
 //   chats/  OWNER/ID/                a conversation: chat.json (its text), tokens, files/, and what only saves time: state-N, memory.*, files/N.seen
 //                                                                                   until it is deleted; without chat.json it is what a deletion has left
 //           OWNER/.rules, .notes, .notes-index/   what he wants the model to keep to; his choice for Obsidian, and what finds his notes    stays
