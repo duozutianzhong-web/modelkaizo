@@ -79,6 +79,10 @@ int main() {
             if (was_before.empty()) fs::remove(vault / fs_path(before)); else put(before.c_str(), was_before);
             if (was.empty()) fs::remove(vault / fs_path(now)); else put(now.c_str(), was); if (old.empty()) fs::remove(vault / fs_path(last)); else put(last.c_str(), old);
         }
+        {   // a new title that came as the place
+            Json none = Json::array(); put("舟.md", "櫂\n"); t.begin("c10", "「舟」を仕事に移して", none, Json::array()); check(!has(call("move", "舟", "仕事", ""), "Done") && !get("舟.md").empty(), "a folder is not taken for a title", get("仕事.md"));
+            t.begin("c10", "「舟」のノートを「古い舟」に改名して", none, Json::array()); check(has(call("move", "舟", "古い舟", ""), "Done") && get("古い舟.md") == "櫂\n" && get("舟.md").empty(), "a note gets its new title", get("古い舟.md")); fs::remove(vault / fs_path("古い舟.md"));
+        }
         if constexpr (kNotesFollow) {   // notes of a version of a story go with it, and come back with it
             const std::string one = "灯台守の美咲は毎晩ひとりで階段をのぼり、沖を行く船のために灯りをともした。ある夜、霧の中から小さな舟があらわれた。", two = "夏の港町で時計屋を営む美咲は、止まった懐中時計を直してほしいという少年に出会い、祖父の秘密を知ることになる。";
             const std::string sheet = "- 美咲: 二十五歳、左利き、甘いものが苦手、姉がひとりいる\n- 港町: 冬は雪が深く、朝市が有名";
