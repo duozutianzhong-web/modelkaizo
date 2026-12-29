@@ -136,26 +136,41 @@ bool good_path(const std::string& p) {
     return p.find('\0') == std::string::npos;
 }
 bool plain_folder(const fs::path& p) { std::error_code no; const auto s = fs::symlink_status(p, no); return !no && fs::is_directory(s); }
-std::vector<Workshop::File> folder_files(const std::string& at) {  // no links: they could lead out of it
+bool read_whole(const fs::path& p, uint64_t n, std::string& to) { std::ifstream f(p, std::ios::binary); to.assign(std::istreambuf_iterator<char>(f), {}); return f.is_open() && !f.bad() && to.size() == n; }
+std::vector<Workshop::File> folder_files(const std::string& at, int& unread) {  // no links: they could lead out of it; and nothing that cannot be read: it would look empty
     std::vector<Workshop::File> r; size_t sum = 0; const fs::path root = long_path(at);
     const std::function<void(const fs::path&, const std::string&, int)> walk = [&](const fs::path& p, const std::string& name, int deep) {
-        for (auto& e : fs::directory_iterator(p)) {
-            const std::string is = name + utf8(e.path().filename()); std::error_code no; const auto s = e.symlink_status(no); if (no || !good_path(is)) continue;
+        std::error_code bad; fs::directory_iterator i(p, bad); unread += bool(bad); if (bad && name.empty()) throw std::runtime_error("PCのフォルダを読めません: " + at);
+        for (; !bad && i != fs::directory_iterator(); i.increment(bad)) {
+            const auto& e = *i; const std::string is = name + utf8(e.path().filename()); std::error_code no; const auto s = e.symlink_status(no); if (no || !good_path(is)) { unread++; continue; }
             if (fs::is_directory(s)) { if (deep < 32) walk(e.path(), is + "/", deep + 1); continue; }
-            if (!fs::is_regular_file(s) || in_cloud(e.path())) continue;
-            const uint64_t n = e.file_size(no); if (no) continue;
+            if (!fs::is_regular_file(s)) continue;
+            if (in_cloud(e.path())) { unread++; continue; }
+            const uint64_t n = e.file_size(no); if (no) { unread++; continue; }
             if (n > kOne || (sum += n) > kAll || r.size() >= kFiles) throw std::runtime_error("選んだフォルダが大きすぎます。1つ16MB、合わせて64MB、2,000個までです。");
-            std::ifstream f(e.path(), std::ios::binary); r.push_back({is, {std::istreambuf_iterator<char>(f), {}}});
+            if (std::string data; read_whole(e.path(), n, data)) r.push_back({is, std::move(data)}); else unread++;
         }
     };
     walk(root, "", 0); return r;
 }
-bool put_in_folder(const std::string& at, const Workshop::File& f) {
-    if (!good_path(f.path)) return false;
+// theirs: what the PC was given. A file that is there is replaced only if it still is that: else its owner has changed it meanwhile, or the PC never saw it,
+// and what the PC made of it goes beside it. The name that it got, or nothing.
+std::string put_in_folder(const std::string& at, const Workshop::File& f, const std::vector<Workshop::File>& theirs) {
+    if (!good_path(f.path)) return {};
     fs::path p = long_path(at); std::error_code no;
-    for (size_t i = 0, e; (e = f.path.find('/', i)) != std::string::npos; i = e + 1) { p /= fs_path(f.path.substr(i, e - i)); if (fs::symlink_status(p, no).type() == fs::file_type::not_found) fs::create_directory(p, no); if (!plain_folder(p)) return false; }
-    p /= fs_path(f.path.substr(f.path.rfind('/') + 1)); const auto s = fs::symlink_status(p, no); if (s.type() != fs::file_type::not_found && !fs::is_regular_file(s)) return false;
-    const std::string to = utf8(p), part = to + ".tmp"; put_file(part, f.data); replace_file(part, to); return true;
+    for (size_t i = 0, e; (e = f.path.find('/', i)) != std::string::npos; i = e + 1) { p /= fs_path(f.path.substr(i, e - i)); if (fs::symlink_status(p, no).type() == fs::file_type::not_found) fs::create_directory(p, no); if (!plain_folder(p)) return {}; }
+    p /= fs_path(f.path.substr(f.path.rfind('/') + 1)); const auto s = fs::symlink_status(p, no); const bool there = s.type() != fs::file_type::not_found;
+    if (there && !fs::is_regular_file(s)) return {};
+    std::string name = f.path; if (there) {
+        const auto had = std::find_if(theirs.begin(), theirs.end(), [&](auto& x) { return x.path == f.path; }); std::string now;
+        if (had == theirs.end() || in_cloud(p) || !read_whole(p, had->data.size(), now) || now != had->data) {
+            const std::string own = utf8(p.filename()); const size_t dot = std::min(own.rfind('.'), own.size()), at_dot = dot ? dot : own.size(); fs::path q; int n = 1;
+            do { const std::string x = own.substr(0, at_dot) + " (仮想PC" + (n > 1 ? " " + std::to_string(n) : "") + ")" + own.substr(at_dot); q = p.parent_path() / fs_path(x); name = f.path.substr(0, f.path.size() - own.size()) + x; } while (fs::symlink_status(q, no).type() != fs::file_type::not_found && ++n < 100);
+            if (n == 100) return {}; p = q;
+        }
+    }
+    char b[8]; random_bytes(b, sizeof b); const fs::path part = p.parent_path() / (".modelkaizo-" + hex(reinterpret_cast<const uint8_t*>(b), sizeof b));  // a name that no file of theirs has
+    try { put_file(utf8(part), f.data); if (there) fs::permissions(part, s.permissions(), no); replace_file(utf8(part), utf8(p)); return name; } catch (const std::exception&) { fs::remove(part, no); return {}; }  // another program has it open, or it is not to be written to
 }
 
 // The program that is the PC, and the frames that go to it and come from it; what they are says engine/machine/guest.c.
@@ -335,13 +350,14 @@ Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::ato
         std::lock_guard l(i.m); if (i.s.is != "ready") return refuse(i.s.is == "making" ? "仮想PCを用意しているところです。" : "仮想PCはまだ用意されていません。");
         i.s.is = "running"; i.typing = true; rules = i.s.rules;
     }
+    if (job.far) rules.folder = WorkshopRules::No, rules.net = WorkshopRules::None;  // whatever the PC then says
     struct Over { Inside& i; ~Over() { std::lock_guard l(i.m); if (i.s.is == "running") i.s.is = "ready"; i.now = nullptr; i.typing = i.ended = false; i.typed.clear(); i.rows = i.columns = 0; i.used = now_s(); } } over{i};
-    const bool folder = !job.far && rules.folder != WorkshopRules::No, net = !job.far && rules.net != WorkshopRules::None; const int resets = i.resets;
+    const bool folder = rules.folder != WorkshopRules::No, net = rules.net != WorkshopRules::None; const int resets = i.resets;
     try {
         size_t sum = 0; if (job.files.size() > kFiles) return refuse("ファイルが多すぎます。2,000個までです。");
         for (auto& f : job.files) { if (!good_path(f.path)) return refuse("この名前のファイルは使えません: " + f.path); if (f.data.size() > kOne || (sum += f.data.size()) > kAll) return refuse("ファイルが大きすぎます。1つ16MB、合わせて64MBまでです。"); }
         if (job.command.size() + job.input.size() > (3u << 20) || job.command.find('\0') != std::string::npos) return refuse("コマンドか入力が長すぎます。");
-        const std::vector<File> theirs = folder ? folder_files(rules.at) : std::vector<File>();
+        int unread = 0; const std::vector<File> theirs = folder ? folder_files(rules.at, unread) : std::vector<File>();
         if (i.machine && i.has != rules.memory) i.end();
         if (!i.machine) { i.machine = i.begin(rules.memory); i.has = rules.memory; }
         Machine& pc = *i.machine; Gateway way(rules, pc.sender()); pc.send('N', chance());
@@ -378,7 +394,11 @@ Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::ato
             }
         }
         { std::lock_guard l(i.m); i.now = nullptr; }
-        if (rules.folder == WorkshopRules::Write) for (auto& b : back) if (!put_in_folder(rules.at, b)) r.err += "\nフォルダに書けませんでした: " + b.path + "\n";
+        if (rules.folder == WorkshopRules::Write) for (auto& b : back) {
+            const std::string to = put_in_folder(rules.at, b, theirs);
+            if (to.empty()) r.err += "\nフォルダに書けませんでした: " + b.path + "\n"; else if (to != b.path) r.err += "\nフォルダの「" + b.path + "」は、その間に変わったか、仮想PCから読めないファイルなので、そのままにしました。新しいものは「" + to + "」にあります。\n";
+        } else if (!back.empty()) r.err += "\n/folder に書いたものは、PCのフォルダには入っていません。\n";
+        if (unread) r.err += "\nPCのフォルダのうち" + std::to_string(unread) + "件は、読めないので仮想PCにはありません。\n";
         if (left && rules.folder == WorkshopRules::Write) r.err += "\nPCのフォルダにあるファイルは、消さずに残しました。\n";
         return r;
     } catch (const Stop&) { return refuse("始まる前に止めました。"); } catch (const std::exception& e) { { std::lock_guard l(i.m); i.now = nullptr; } i.end(); r.code = -1; return refuse(for_guests(e)); }
