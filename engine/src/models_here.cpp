@@ -33,10 +33,10 @@ namespace {
 //   model-fetch=ID  is being loaded; with "again " before it, beside the one that is there
 //   hub-NAME=      where on the hub that model is from: repository, commit, files and their checksums, and what is told about it
 //   loaded-NAME=   the folder outside ours to which the program itself has loaded that model
-//   model-try=      a model to open from the next start on       model-trying=1  that is what is being done      model-before=   the one until then, if any
+//   model-try=      a model to open from the next start on       model-trying=   that is what is being done: 1, 2 the first or second time, 0 it failed      model-before=   the one until then, if any
 const char* const kAgain = "again";
 constexpr uint64_t kPiece = 8 << 20;
-struct { std::mutex m; bool opened = false; std::vector<std::string> folders; std::string model, chats, folder, id, step, why, from; bool again = false, stop = false; double done = 0, left = 0; uint64_t got = 0; std::function<void()> leave; std::function<bool()> idle;
+struct { std::mutex m; bool opened = false; std::vector<std::string> folders; std::string model, chats, folder, id, step, why, from; bool again = false, stop = false, trying = false; double done = 0, left = 0; uint64_t got = 0; std::function<void()> leave; std::function<bool()> idle;
     std::map<std::string, Offer> known; std::vector<std::pair<std::string, Offer>> looked; double disk = 0, copies = 0; bool measured = false; } s;  // known: from the hub, by name; looked: what the last pages offered, by "REPO COMMIT PATH"; disk, copies: bytes a second
 
 using Settings = std::map<std::string, std::string>;
@@ -154,8 +154,8 @@ void run() {
             catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }
         if (eyes) try { way = Way(kQwen4.eyes.size, kQwen4.eyes.size, 0); before = share; share = 1 - share; fetch_eyes(to, tell); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // without it the chat works all the same, and offers it
         std::lock_guard<std::mutex> l(s.m); const bool model = from.has_value(); Settings to_keep{{"model-fetch", ""}};
-        if (again) to_keep["model-swap"] = id; else if (model && s.model.empty()) to_keep["model-try"] = in_settings(file(id));  // beside another one it only lies there
-        places::change_settings(to_keep); const bool used = again ? id == id_of(s.model) || (id == "eyes" && !s.model.empty() && with_eyes()) : model ? s.model.empty() : !s.model.empty() && with_eyes();
+        if (again) to_keep["model-swap"] = id; if (model && s.model.empty()) to_keep["model-try"] = in_settings(file(id));  // beside another one it only lies there
+        places::change_settings(to_keep); const bool used = again && !(model && s.model.empty()) ? id == id_of(s.model) || (id == "eyes" && !s.model.empty() && with_eyes()) : model ? s.model.empty() : !s.model.empty() && with_eyes();
         if (used) s.step = start_again(called(id) + "を使えるようにして、始め直します。"); else { if (again) { swap(id); places::change_settings({{"model-swap", ""}}); } s.step.clear(); s.id.clear(); }
     } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); std::error_code ec; if (again) fs::remove(fs_path(to), ec); s.step.clear(); s.id.clear(); s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-fetch", ""}}); forget(id); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); } }
     places::arriving--;
@@ -258,8 +258,9 @@ bool settle() {
     } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); s.why = called(id) + "を消せませんでした。ほかのプログラムが使っていないか確かめて、もう一度お試しください。"; places::change_settings({{"model-gone", ""}}); }
     if (const std::string id = get(o, "model-swap"); !id.empty()) try { swap(id); places::change_settings({{"model-swap", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); s.why = called(id) + "を入れ替えられませんでした。次に開いたときに、もう一度入れ替えます。"; }
     o = places::settings(); if (get(o, "model").empty() && get(o, "model-none").empty() && get(o, "model-try").empty() && get(o, "model-trying").empty()) first(), o = places::settings();
-    if (!get(o, "model-trying").empty()) { const std::string before = get(o, "model-before"); s.why = "替えたモデルでは始められなかったので、" + std::string(before.empty() ? "モデルなしで始めました。" : "元のモデルに戻しました。") + (!source(id_of(s.model)) ? "そのファイルは、modelkaizoで使えない種類か、壊れています。" : "もう一度ダウンロードすると直ることがあります。"); places::change_settings({{"model", before}, {"model-none", before.empty() ? "1" : ""}, {"model-trying", ""}, {"model-before", ""}}); }
-    else if (const std::string to = get(o, "model-try"); !to.empty()) places::change_settings({{"model", to}, {"model-none", ""}, {"model-try", ""}, {"model-trying", "1"}});
+    if (get(o, "model-trying") == "1" && there(s.model)) places::change_settings({{"model-trying", "2"}}), s.trying = true;  // that start was stopped, by whoever closed the window or by a power cut: once more
+    else if (!get(o, "model-trying").empty()) { const std::string before = get(o, "model-before"); s.why = "替えたモデルでは始められなかったので、" + std::string(before.empty() ? "モデルなしで始めました。" : "元のモデルに戻しました。") + (!source(id_of(s.model)) ? "そのファイルは、modelkaizoで使えない種類か、壊れています。" : "もう一度ダウンロードすると直ることがあります。"); places::change_settings({{"model", before}, {"model-none", before.empty() ? "1" : ""}, {"model-trying", ""}, {"model-before", ""}}); }
+    else if (const std::string to = get(o, "model-try"); !to.empty()) places::change_settings({{"model", to}, {"model-none", ""}, {"model-try", ""}, {"model-trying", "1"}}), s.trying = true;
     o = places::settings(); s.model = get(o, "model"); find_folder(o);
     if (!s.model.empty() && !there(s.model)) { std::printf("前に使ったモデルが見つかりません: %s\n", s.model.c_str()); if (get(o, "model-old").empty() || !there(in(parent(s.model), get(o, "model-old") + ".mkp"))) { s.why = "前に使ったモデルが見つかりません: " + s.model; return false; } }
     return get(o, "model-none").empty();
@@ -268,7 +269,8 @@ void opened(const std::string& model, const std::string& chats, const std::funct
     std::lock_guard<std::mutex> l(s.m); const auto o = places::settings(); s.opened = true; s.idle = idle; s.model = model.empty() ? "" : whole(model); s.chats = whole(chats); s.leave = leave; find_folder(o);
     if (std::string f = get(o, "model-fetch"); !f.empty()) { const bool again = f.starts_with("again "); if (again) f = f.substr(6); if (source(f) || f == "eyes") begin(f, again); }
 }
-void works() { try { if (!get(places::settings(), "model-trying").empty()) places::change_settings({{"model-trying", ""}, {"model-before", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
+void failed() { if (s.trying) try { places::change_settings({{"model-trying", "0"}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
+void works() { s.trying = false; try { if (!get(places::settings(), "model-trying").empty()) places::change_settings({{"model-trying", ""}, {"model-before", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } }
 
 std::string sight(const std::string& model) {
     const std::string beside = in(parent(model), "vision.gguf"), id = id_of(model); if (there(beside)) return beside;

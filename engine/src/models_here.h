@@ -55,6 +55,7 @@ namespace mk::models_here {
 // model: empty if the program runs without one; leave: ends what is being written, and lets nothing new begin.
 void opened(const std::string& model, const std::string& chats, const std::function<void()>& leave, const std::function<bool()>& idle);  // idle: nothing is being written, and one may measure
 void works();  // the page answers
+void failed();  // this start did not come so far
 // Before we load that model there: if nothing of it is there yet, it is ours from now on, until it is deleted (gone).
 void loading(const Source& s, const std::string& folder);
 void gone(const std::string& file);
