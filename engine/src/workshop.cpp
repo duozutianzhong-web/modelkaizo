@@ -229,22 +229,30 @@ struct Workshop::Inside {
         if (fs::file_size(long_path(f), no) != kKernel.size || no || get_file(f) != std::string_view(reinterpret_cast<const char*>(kKernel.data), kKernel.size)) { put_file(f + ".new", {reinterpret_cast<const char*>(kKernel.data), kKernel.size}); replace_file(f + ".new", f); }
         return f;
     }
-    std::unique_ptr<Machine> begin(int mb) {  // for runs
-        const std::string state = state_file(mb); std::error_code no;
-        if (fs::exists(long_path(state), no)) { try { return begin(mb, {"--from", state, "--disk", disk()}); } catch (const Stop&) { throw; } catch (const std::exception&) { fs::remove(long_path(state), no); } }  // then the long way
-        const std::string part = at + "/state.new"; auto r = begin(mb, {"--kernel", kernel(), "--disk", disk(), "--save", part}); Machine::Frame f; r->send('S');  // it ends once that is written
-        for (const double until = now_s() + 30; now_s() < until;) if (r->next(f, 0.1) == Machine::Gone) {
-            if (r->ended()) break;
-            for (auto& e : fs::directory_iterator(long_path(at), no)) if (utf8(e.path().filename()).starts_with("state-")) fs::remove(e.path(), no);
-            r.reset(); replace_file(part, state); return begin(mb, {"--from", state, "--disk", disk()});
+    // For runs. From a kept state a PC answers within 0.1 s; one that has not after 3 s never will, or this computer is very busy: then once more, with 10 s.
+    std::unique_ptr<Machine> begin(int mb) {
+        const std::string state = state_file(mb), part = at + "/state.new"; std::error_code no;
+        const auto kept = [&]() -> std::unique_ptr<Machine> {
+            for (double seconds : {3.0, 10.0}) if (fs::exists(long_path(state), no)) try { return begin(mb, {"--from", state, "--disk", disk()}, seconds); } catch (const Stop&) { throw; } catch (const std::exception&) {}
+            fs::remove(long_path(state), no); return nullptr;
+        };
+        if (auto r = kept()) return r;
+        for (auto& e : fs::directory_iterator(long_path(at), no)) if (utf8(e.path().filename()).starts_with("state-")) fs::remove(e.path(), no);
+        auto r = begin(mb, {"--kernel", kernel(), "--disk", disk(), "--save", part}); Machine::Frame f; bool quiet = false, gone = false;
+        // It says H when it is up, and again to our N. Kept before all of that is through, the state would begin with the end of a frame, and nobody would understand it any more.
+        for (const double until = now_s() + 30; !gone && now_s() < until;) {
+            if (leave) throw Stop{}; const auto c = r->next(f, 0.1); gone = c == Machine::Gone;
+            if (c == Machine::Something && f.kind == 'H' && !quiet) { quiet = true; r->send('S'); }  // it ends once that is written
         }
-        fs::remove(long_path(part), no); throw std::runtime_error("仮想PCが起動しませんでした。");
+        const bool good = quiet && gone && !r->ended(); r.reset();
+        if (good) try { replace_file(part, state); if ((r = kept())) return r; } catch (const Stop&) { throw; } catch (const std::exception&) {}
+        fs::remove(long_path(part), no); return begin(mb, {"--kernel", kernel(), "--disk", disk()});  // without one, then
     }
-    std::unique_ptr<Machine> begin(int mb, const std::vector<std::string>& more) {  // up and ready, or an error
+    std::unique_ptr<Machine> begin(int mb, const std::vector<std::string>& more, double seconds = 60) {  // up and ready, or an error
         if (lend) lend((uint64_t(mb) + 64) << 20);
         try {
             auto r = std::make_unique<Machine>(call(mb, more), kWorkshopTrial.machine.empty() ? (uint64_t(mb) * 2 + 512) << 20 : 0); Machine::Frame f; r->send('N', chance());  // which it answers, too, if it starts from a kept state
-            for (const double until = now_s() + 60; now_s() < until;) {
+            for (const double until = now_s() + seconds; now_s() < until;) {
                 const auto c = r->next(f, 0.1); if (leave) throw Stop{};
                 if (c == Machine::Something && f.kind == 'H') return r;
                 if (c == Machine::Gone) break;

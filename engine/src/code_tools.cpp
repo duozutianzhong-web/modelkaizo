@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "platform.h"
 #include "unicode.h"
 
 namespace mk {
@@ -35,7 +36,9 @@ std::string bare(const std::string& code) {
     const std::string s = trimmed(code); if (!s.starts_with("```") || !s.ends_with("```") || s.size() < 7) return code;
     const size_t a = s.find('\n'); return a == s.npos ? code : s.substr(a + 1, s.size() - 3 - a - 1);
 }
-Json names(const std::vector<Workshop::File>& l) { Json r = Json::array(); for (auto& f : l) r.a.push_back(f.path); return r; }
+constexpr size_t kNamed = 20, kForPage = 200, kMany = 200;  // names for the model and for the page; more new files than kMany from one run are not kept
+Json names(const std::vector<Workshop::File>& l) { Json r = Json::array(); for (size_t i = 0; i < l.size() && i < kForPage; i++) r.a.push_back(l[i].path); return r; }
+std::string some(const std::vector<std::string>& l) { std::string r; for (size_t i = 0; i < l.size() && i < kNamed; i++) r += (i ? ", " : "") + l[i]; return r + (l.size() > kNamed ? " and " + std::to_string(l.size() - kNamed) + " more" : ""); }
 std::set<std::string> lines(const std::string& code) {  // without what may change and still be the same program
     std::set<std::string> r; std::istringstream in(code);
     for (std::string l; std::getline(in, l);) { std::erase_if(l, [](char c) { return c == ' ' || c == '\t' || c == '\r'; }); if (l.size() > 1 && !l.starts_with("#") && !l.starts_with("//") && !l.starts_with("--")) r.insert(l); }
@@ -53,6 +56,11 @@ std::vector<Block> blocks(const std::string& text) {  // the programs in an answ
 }
 // What a compiler makes: it can be made again, and is no work of anybody's.
 bool built(const Workshop::File& f) { return f.data.starts_with("\x7f" "ELF") || f.path.ends_with(".o") || f.path.ends_with(".pyc") || f.path.starts_with("__pycache__/") || f.path.find("/__pycache__/") != f.path.npos; }
+// Folders that tools make for themselves: they hold hundreds of files, and nobody's work.
+bool of_tools(const std::string& path, const std::vector<std::string>& envs) {
+    static const std::regex folder("(^|/)(venv|\\.venv|node_modules|site-packages|\\.git|\\.pytest_cache|\\.mypy_cache|\\.cache|[^/]+\\.(dist|egg)-info|target/(debug|release))/");
+    return std::regex_search(path, folder) || std::any_of(envs.begin(), envs.end(), [&](auto& e) { return path.starts_with(e); });
+}
 // The program itself never began: a command that is not there, a wrong path, a slip in the command line.
 bool never_began(const Workshop::Outcome& r) {
     static const std::regex slip("^(/bin/)?sh: .*(not found|syntax error|unterminated|can't open|Permission denied)|can't open file '|^cat: |No rule to make target");
@@ -104,12 +112,14 @@ print(1 + 1)
 すると、次のメッセージで実際の出力が届く。頼まれたコードに、結果を print する小さなテストを付ける。エラーや思った結果との違いがあれば、直してもう一度実行する(5回まで)。正しく動いたら、run を付けないコードブロックに完成したコードを書いて答える。
 What the PC prints is the truth. Never write an output yourself, and say that code was run only if it was.)T";
 
-std::string CodeTools::has(const Workshop::State& s) {
+std::string CodeTools::has(const Workshop::State& s, bool far) {
+    const std::string folder = utf8(fs_path(s.rules.at).filename());
     const auto is = [&](const char* id) { return std::any_of(s.parts.begin(), s.parts.end(), [&](auto& p) { return p.id == id && p.there; }); }; const bool cpp = is("cpp"), node = is("node"), science = is("science"), git = is("git"); std::string none;
     for (auto& [there, name] : {std::pair{science, "numpy, matplotlib"}, {cpp, "C++"}, {node, "Node.js"}, {git, "git"}}) if (!there) none += (none.empty() ? "" : ", ") + std::string(name);
-    return std::string("There: Python 3 with its standard library") + (science ? ", numpy, matplotlib" : "") + " and pytest, " + (cpp ? "C and C++ (gcc, g++), " : "C (gcc is tcc), ") + (node ? "JavaScript (Node.js), " : "plain JavaScript (node FILE runs with QuickJS, no Node modules), ") + "shell, SQLite, make" + (git ? ", git" : "") + ". No pip, no apt." + (science ? "" : " Charts: write an SVG file by hand.") + (none.empty() ? "" : " Only if the user adds them in the settings of the virtual PC: " + none + ".");
+    return std::string("There: Python 3 with its standard library") + (science ? ", numpy, matplotlib" : "") + " and pytest, " + (cpp ? "C and C++ (gcc, g++), " : "C (gcc is tcc), ") + (node ? "JavaScript (Node.js), " : "plain JavaScript (node FILE runs with QuickJS, no Node modules), ") + "shell, SQLite, make" + (git ? ", git" : "") + ". No pip, no apt." + (science ? "" : " Charts: write an SVG file by hand.") + (none.empty() ? "" : " Only if the user adds them in the settings of the virtual PC: " + none + ".") +
+        " It is not the user's PC: of theirs there are only the files that they attach" + (s.rules.folder == WorkshopRules::No || far ? ". Nothing else of their PC can be seen or changed from here." : " and the folder " + (folder.empty() ? s.rules.at : folder) + ", which lies here as /folder" + (s.rules.folder == WorkshopRules::Write ? " and can be changed there." : " and can only be read."));
 }
-std::string CodeTools::use(bool tools, const Workshop::State& s) { std::string r = tools ? kUse : kUseBlocks; return r.replace(r.find("%p"), 2, has(s)); }
+std::string CodeTools::use(bool tools, const Workshop::State& s, bool far) { std::string r = tools ? kUse : kUseBlocks; return r.replace(r.find("%p"), 2, has(s, far)); }
 
 // Those that are named in what is run count as tried, and what they name themselves.
 std::vector<std::string> CodeTools::untried(const std::vector<Json>& runs) {
@@ -179,19 +189,18 @@ std::string CodeTools::told(const Workshop::Outcome& r) {
     const auto add = [&](const char* what, const std::string& x) { if (const std::string t = whole(x); t.find_first_not_of(" \r\n\t") != t.npos) s += std::string("\n") + what + ":\n" + middle_cut(t, 4000) + (t.ends_with('\n') ? "" : "\n"); };
     add("Output", r.out); add("Errors", r.err); if (r.out.empty() && r.err.empty()) s += "\nIt printed nothing.";
     if (r.cut) s += "\nThere was more than the PC gives back; the rest is missing.";
-    for (size_t i = 0; i < r.made.size() && i < 20; i++) s += (i ? ", " : "\nFiles written: ") + r.made[i].path + " (" + size_of(r.made[i].data.size()) + ")";
-    for (size_t i = 0; i < r.gone.size() && i < 20; i++) s += (i ? ", " : "\nFiles deleted: ") + r.gone[i];
+    std::vector<std::string> made; for (auto& f : r.made) made.push_back(f.path + " (" + size_of(f.data.size()) + ")"); if (!made.empty()) s += "\nFiles written: " + some(made); if (!r.gone.empty()) s += "\nFiles deleted: " + some(r.gone);
     return s;
 }
 
 std::string CodeTools::there() const {
-    const auto l = host_.files(); std::string s; for (size_t i = 0; i < l.size() && i < 40; i++) s += (i ? ", " : "") + l[i].path + " (" + size_of(l[i].data.size()) + ")";
+    const auto l = host_.files(); std::vector<std::string> all; for (auto& f : l) all.push_back(f.path + " (" + size_of(f.data.size()) + ")");
     std::string tables; int shown = 0; static const std::regex table("\\.(csv|tsv|json|jsonl)$", std::regex::icase);  // their columns are not to be guessed
     for (auto& f : l) if (shown < 5 && std::regex_search(f.path, table) && !f.data.empty()) {
         size_t e = 0; for (int i = 0; i < 3 && e < f.data.size(); i++) e = std::min(f.data.find('\n', e), f.data.size() - 1) + 1;
         shown++; tables += "\n" + f.path + " begins:\n" + trimmed(middle_cut(whole(f.data.substr(0, std::min<size_t>(e, 4000))), 300));
     }
-    return l.empty() ? "" : "In /work there are now: " + s + (l.size() > 40 ? ", and " + std::to_string(l.size() - 40) + " more" : "") + "." + tables;
+    return l.empty() ? "" : "In /work there are now: " + some(all) + "." + tables;
 }
 
 static bool wants_arguments(const std::string& code) { static const std::regex r("\\bargv\\b|\\bargparse\\b"); return std::regex_search(code, r); }
@@ -205,7 +214,8 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
         const std::string path = trimmed(arg("path")); done.set("path", path);
         try {
             if (c.name == "write_file") {
-                std::string text = bare(whole(arg("text"))); if (!text.empty() && !text.ends_with('\n')) text += '\n';
+                std::string text = bare(whole(arg("text"))); if (text.starts_with(path + ":\n")) text.erase(0, path.size() + 2);  // the name that read_file puts above a file, copied with it
+                if (!text.empty() && !text.ends_with('\n')) text += '\n';
                 done.set("text", text); tell("run", done); host_.change({{path, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
                 return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet.";
             }
@@ -240,9 +250,13 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     try { r = host_.run(job, [&](bool error, std::string_view s) { said[error] += u8[error].push(std::string(s)); if (told_of++ < 200 || said[0].size() + said[1].size() > 4000 || std::chrono::steady_clock::now() - last > std::chrono::milliseconds(100)) flush(false); }); flush(true); }
     catch (const std::exception& e) { r = {}; r.why = e.what(); }
     std::erase_if(r.made, [&](auto& f) { return f.path == own; }); std::erase(r.gone, own); std::string trouble;
-    if (!host_.built) for (auto& f : r.made) if (built(f)) { std::erase_if(built_, [&](auto& x) { return x.path == f.path; }); built_.push_back(f); trouble += (trouble.empty() ? "\nBuilt, and there for the next runs of this answer only: " : ", ") + f.path; }
-    if (!host_.built) std::erase_if(r.made, built); std::erase_if(r.gone, [&](auto& g) { return std::erase_if(built_, [&](auto& x) { return x.path == g; }) > 0; }); bool first_left = true;
-    if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { for (auto& x : host_.keep(r)) { trouble += (first_left ? "\nNot kept, as its name or its size cannot be: " : ", ") + x; first_left = false; std::erase_if(r.made, [&](auto& f) { return f.path == x; }); } } catch (const std::exception& e) { trouble += std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
+    std::vector<std::string> envs, made_here; for (auto& f : r.made) if (f.path.ends_with("/pyvenv.cfg")) envs.push_back(f.path.substr(0, f.path.size() - 10));
+    if (std::erase_if(r.made, [&](auto& f) { return of_tools(f.path, envs); })) trouble += "\nFolders that tools made for themselves (venv, packages, caches) were not kept, and are not there for the next run.";
+    if (!host_.built) for (auto& f : r.made) if (built(f)) { std::erase_if(built_, [&](auto& x) { return x.path == f.path; }); built_.push_back(f); made_here.push_back(f.path); }
+    if (!made_here.empty()) trouble += "\nBuilt, and there for the next runs of this answer only: " + some(made_here);
+    if (!host_.built) std::erase_if(r.made, built); std::erase_if(r.gone, [&](auto& g) { return std::erase_if(built_, [&](auto& x) { return x.path == g; }) > 0; });
+    if (r.made.size() > kMany && !host_.many) { trouble += "\nIt wrote " + std::to_string(r.made.size()) + " files. So many are not kept: write fewer, or one that holds it all."; r.made.clear(); }
+    if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { const auto left = host_.keep(r); if (!left.empty()) trouble += "\nNot kept, as its name or its size cannot be: " + some(left); for (auto& x : left) { std::erase_if(r.made, [&](auto& f) { return f.path == x; }); } } catch (const std::exception& e) { trouble += std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
     Json end = Json::object({{"code", r.code}, {"seconds", r.seconds}, {"made", names(r.made)}}); Json gone = Json::array(); for (auto& x : r.gone) gone.a.push_back(x); if (!gone.a.empty()) end.set("gone", gone);
     for (auto& [k, v] : {std::pair{"late", r.late}, {"stopped", r.stopped}, {"cut", r.cut}}) if (v) end.set(k, true);
     if (!r.why.empty()) end.set("why", r.why);
@@ -251,6 +265,8 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const bool slip = never_began(r) && slips_ < kSlips; if (slip) slips_++, runs_--;  // it does not count
     std::string s = told(r) + trouble; if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. Write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
     else if (last_good_ && r.code == 0) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, " + std::string(shown_above(done) ? "without the code: the user has it above already, just as it ran. Refer to it, and do not write it a second time." : "with the code just as it ran.") : "";
+    static const std::regex install("Name does not resolve|name resolution|externally-managed|No matching distribution|ensurepip|pip: not found|No module named '?pip|apt(-get)?: not found|apk: ");
+    if (r.code != 0 && !host_.net && std::regex_search(r.err + r.out, install)) s += "\nNothing can be installed in this PC, in no way: it has no network. Use what is there.";
     static const std::regex module("No module named '([\\w.]+)'"); if (std::smatch m; r.code > 0 && std::regex_search(r.err, m, module)) s += "\nThere is no " + m[1].str() + " in this PC, and it cannot be installed. Do without it, with the standard library. A picture is written as the text of an SVG file.";
     if (c.name == "run_code" && r.code > 0) if (wants_arguments(done.str("text"))) s += "\nrun_code starts a program without arguments. One that needs some: save it with write_file, then start it with run_command, for example: python3 name.py file.txt";
     return s;
@@ -276,7 +292,18 @@ bool CodeTools::shown_above(const Json& done) const {  // the code that ran, but
 
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
-    if (!ran_) return !claims ? "" : ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)";
+    if (!ran_) {  // it says so all the same: then what it shows is run now, and what really comes out stands behind its claim
+        const std::string not_run = ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)";
+        if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;
+        Json l = Json::array(); ran_ = last_good_ = true; const std::string s = closing(answer, ja, &l, above); done->a.insert(done->a.end(), l.a.begin(), l.a.end()); const Json* run = nullptr; for (const Json& x : l.a) if (runs(x.str("tool")) && x.num("code", -1) >= 0) run = &x;
+        if (!run) { ran_ = false; return not_run; }
+        if (!s.empty()) return s;
+        if (run->num("code") != 0) return ja ? "\n\n(プログラムからの確認: AIはこのコードを実行せずに答えを書きました。プログラムが実行すると、終わりまで動きませんでした。)" : "\n\n(From the program: the answer was written without running this code. When the program ran it, it did not get to its end.)";
+        const std::string out = trimmed(run->str("out")); std::istringstream in(out); bool as_said = true; for (std::string x; std::getline(in, x);) as_said = as_said && answer.find(trimmed(x)) != answer.npos;
+        const std::string is = ja ? "\n\n(プログラムからの確認: AIはこのコードを実行せずに答えを書いたので、プログラムが実行しました。" : "\n\n(From the program: the answer was written without running this code, so the program ran it. ";
+        if (out.empty()) return is + (ja ? "エラーなく終わり、出力はありませんでした。)" : "It ended without an error and printed nothing.)");
+        return is + (as_said ? ja ? "結果は、上に書かれたとおりでした。)" : "It came out as written above.)" : (ja ? "実際の出力は次のとおりです。上の説明と違うところは、こちらが正しい結果です。)" : "This is what it really printed; where the text above differs, this is right.)") + std::string("\n```\n") + middle_cut(out, 1500) + "\n```");
+    }
     if (!last_good_) return !claims ? "" : ja ? "\n\n(プログラムからの確認: 最後の実行は途中でエラーか時間切れになり、終わりまで動いていません。上の「確認した」「通った」という説明は、実際に出た結果と違うことがあります。)" : "\n\n(From the program: the last run ended with an error or ran out of time before it was through. What is said above about tests may differ from what really came out.)";
     if (std::string l; claims) { for (auto& x : untried(done_)) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) return ja ? "\n\n(プログラムからの確認: 次のファイルは書いただけで、一度も実行していません: " + l + ")" : "\n\n(From the program: these files were written, but never run: " + l + ")"; }
     const auto ran = lines(good_); auto all = blocks(above); const size_t old = all.size(); for (auto& b : blocks(answer)) all.push_back(b);
