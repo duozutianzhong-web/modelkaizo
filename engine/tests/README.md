@@ -21,5 +21,6 @@ engine/tests/all.sh build models sweep # buildに作り、この種類だけ(swe
 - `relay.mjs`(`server.py`が動かします): 本物のエンジンに中継を通してつなぎ、通ったものをすべて記録して、言葉、ファイル名、鍵が見つからないことと、細工された返事に気づくことを確かめます(Nodeがあるときだけ)。
 - `page/check.js`: 台本どおりに答える偽のエンジンに、直接と、中継を通してつないだチャット画面(NodeとPlaywrightがあるときだけ)
 - `page/check_workshop.js`: 仮想PCの部分。`page/workshop.js`が、何も実行せずに、動いたように答えます
+- `page/check_agent.js`: エージェントの計画、一時停止、続き、設定。同じ`page/workshop.js`に対して
 
 変更のたびに、GitHub ActionsがLinuxとWindowsで同じものを実行します(画面はLinuxだけ)。そのほかに、添付ファイルの読み取り(`node engine/tests/test_documents.mjs`)と、Cloudflareをまねた環境での中継(`node --test tools/share/test.mjs`)も試します。対応モデルの表にある残りの種類は開発中に照合したもので、この自動テストには入っていません。

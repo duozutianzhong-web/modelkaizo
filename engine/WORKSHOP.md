@@ -94,7 +94,24 @@ A refusal before it begins: a status of 400 or 409 with `{"error": "..."}`. When
     {type: "ran", n, delta, error}                                                // output as it comes
     {type: "outcome", n, code, late, stopped, cut, seconds, why, made: [PATH], gone: [PATH]}
 
-Afterwards the same stands in the message as `steps[k].run = [{tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}]`. 「この会話ではずっと実行する」 is kept by the browser: it answers each further `ask` of this conversation with `{chat, id, yes: true, always: true}` by itself. That works as long as a page is open; a server that remembers `always` need not ask again.
+Afterwards the same stands in the message as `steps[k].run = [{tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}]`. 「この会話ではずっと実行する」 sends `{chat, id, yes: true, always: true}`; the server remembers it for the conversation. `{chat, id: "", yes: false}` takes it back (the page offers that in the settings and above the files).
+
+**The agent.** The button 「エージェント」 shows wherever `/api/status` has `workshop`; it holds for one question. As settled with the chat's team:
+
+    begins:   POST /api/send with options.agent = true
+    goes on:  POST /api/send {chat, more: true, options: {agent: true}}, after a pause, a stop, a limit, a restart, or with the yes to its plan
+    meanwhile: POST /api/agent {chat, do: "pause"} or {chat, do: "steer", text}; "steer" also while it stands still: the page sends the text first and then lets it go on. /api/stop as ever
+    {type: "plan", steps: [{text, state: "open|now|done|failed", result}]}          // the whole list, each time it changes
+    {type: "phase", phase: "plan|work|check|report", round, rounds, seconds, limit}  // at each round; seconds: how long it has worked, limit: how long it may, in seconds
+    {type: "say", delta}                                                             // between the tools; stands under the step that is "now"
+    {type: "steered", text}                                                          // it has read what the user said
+    run, ran, outcome, ask, asked, search, sources as above; "text" is the report only
+    {type: "done", more: true, agent: "ask|paused|stopped|limit"}, or agent: "done"
+    in the conversation: agent: {state: "plan|ask|work|check|report|paused|stopped|limit|done", plan: [as above], log: [{step, say, run: {..}, search}], rounds, seconds}, text = the report
+
+What the page takes for granted beyond that: `step` in `log` counts from 1, 0 or nothing means none of them (「そのほかの作業」). One that goes on tells first what there was, as other answers do: `plan`, then what was said and run, in this order; `say`, `run` may carry `step` there, or else they stand under the step that is "now".
+Wished for, and left out where it is not there: `/api/status` `"agent": {"chat": ID, "step": 2, "steps": 5}` while one works, for the sentence in the list of conversations; in `/api/chats` `agent: "ask|paused|stopped|limit"` for those that can go on (mark 「途中」).
+Settings: `"agent"` of `/api/workshop` is `{start: "show|go", tools: {pc, web, notes, write}, minutes: 5..480, rounds: 10..300}`.
 
 **The preview of HTML** needs nothing from the server. It is an `<iframe sandbox="allow-scripts" srcdoc>`: no origin, no cookies, no secret. Its own policy (`default-src 'none'`, scripts and styles only from the code itself) keeps it from every address, and the page's `<meta>` policy `frame-src 'none'` keeps it from going to one; `srcdoc` is not subject to that. If the server ever sends a Content-Security-Policy with the page, as the relay does, it must allow `script-src 'unsafe-inline'` and `img-src blob: data:`, as `srcdoc` inherits it; `'unsafe-eval'` is not needed. `X-Frame-Options: DENY` does not matter for it.
 
