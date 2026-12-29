@@ -427,6 +427,7 @@ def leaks(before, alone, d):  # a search written as text: before a story it is t
                 if e['type'] == 'text': shown += e['delta']
                 if e['type'] == 'cut': check(shown.endswith(e['text']) and e['text'].startswith(LEAK[0]), 'only that is taken back', [shown, e]); shown = shown[:len(shown) - len(e['text'])]
             check(len(a.all('cut')) == 1 and shown.strip() == tale == m['text'].strip() and LEAK[0] not in json.dumps(m.get('steps', []), ensure_ascii=False), 'a search written as text %s a story' % ('before' if tries == 1 else 'instead of'), [shown, m])
+            b = s.say('', '漁師と少年の短い物語。漁師は秘密を持つ。', **n); check(len(b.all('cut')) == 1 and s.get('/api/chats/' + b.id)['messages'][-1]['text'].strip() == tale, 'and where the story is only named', b.text)
             whole = ''.join(LEAK + TALE * (tries == 1)).strip(); idle(s)
             for what, q, o in (('that is asked about', 'ウェブ検索が出てくる短い物語を書いて', n), ('in an answer', '海の色は', n), ('when nothing can be searched', '海辺の町の短い物語を書いて', {**n, 'search': False})): b = s.say('', q, **o); check(not b.all('cut') and b.text.strip() == whole, 'loses no word ' + what, b.text)
             b = s.say('', '海辺の町の短い物語を書いて', **{**n, 'max_tokens': 2}); check(not b.all('cut') and b.text.strip() == ''.join((LEAK + TALE)[:2]).strip(), 'nor when it is cut short', b.text)

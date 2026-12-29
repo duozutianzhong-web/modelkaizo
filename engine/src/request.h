@@ -20,7 +20,7 @@ bool makes_up(std::string question);
 enum class Back { NO, ONE, FIRST }; Back goes_back(const std::string& question);  // it asks for the version before, or the first one, and for nothing else
 struct StoryTalk { bool on = false, invents = false, writes = false, anew = false, blames = false, back = false, amends = false, manner = false, further = false, aside = false; };  // aside: it is about a list, a diary, the characters, or a note with one of `titles`; back: it asks for a version that was rejected; amends: the story is to stay, but for one thing, with manner for how its people speak; further: it goes on, and something laid down is changed on the way
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question, const std::vector<std::string>& titles = {});
-bool names_story(const std::string& question);  // 「漁師と人魚の短い物語。」: the story that is wanted is only named. Not where one that is there is spoken of
+bool names_story(const std::string& question);  // 「漁師と人魚の短い物語。」: the story that is wanted is only named, at the beginning of a conversation. Not where one that is there is spoken of
 // The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. If a number comes more than once, the last one that is new counts. Empty if there is none at all. Not all: as far as the lines that are whole reach.
 constexpr bool kScenes = true;  // a story with people laid down is written scene by scene
 constexpr bool kAnewByScenes = true;  // and so is one that is written anew; if not, it is planned first and written at once

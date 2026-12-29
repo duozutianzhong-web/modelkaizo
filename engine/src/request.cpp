@@ -295,9 +295,15 @@ Back goes_back(const std::string& question) {
     return question.size() > 200 || !std::regex_match(question, one) ? Back::NO : std::regex_search(question, first) ? Back::FIRST : Back::ONE;
 }
 bool names_story(const std::string& q) {
-    static const std::regex named("^\\s*(?:(?!。|？|\\?)[^\\n]){3,180}(の|、|る|た|い)(ごく|とても)?(短い|短めの|短編の|長い|長めの)(物語|小説|お話|話|童話|怪談|恋愛小説|推理小説)(。|\\s*$|\\s*\\n)"),
-        there("？|\\?|ですか|ますか|かな|でしょう|感想|要約|あらすじ|意味|作者|著者|教え|おすすめ|読(み|ん|め)|書い(た|てい)|見つけ|探し|好き|どう思|直し|添削|翻訳|『|^\\s*(この|その|あの|これ|それ|さっき|前の)");
-    return q.size() < 3000 && std::regex_search(q, named) && !std::regex_search(q, there);
+    // Of 「宮沢賢治の短い童話。」 nobody knows whether it is wanted or spoken of: something of the story has to be laid down, too.
+    static const std::regex named("^\\s*((?:(?!。|？|\\?|！|!)[^\\n]){3,180}?)(ごく|とても|少し)?((短い|短めの|短編の|長い|長めの)(物語|小説|童話|怪談|恋愛小説|推理小説|ファンタジー)|(短い|短めの)(お)?話|(物語|小説|お話|話|童話|怪談|短編|掌編)(、|を|で)?(約|だいたい)?(?:[0-9]|０|１|２|３|４|５|６|７|８|９|百|千|万)+(文)?字(くらい|ぐらい|程度|ほど|以内|前後)?(で)?)(、|で)?(です|お願い(します|いたします)?|頼む|よろしく)?(。|、|！|!|\\s*$|\\s*\\n)"),
+        another("^\\s*(この|その|あの|これ|それ|さっき|前の|先ほど|上の|次の|以下の)|感想|要約|あらすじ|書評|意味|作者|著者|作家|おすすめ|お勧め|人気の|有名|読(み|ん|め|む)|書い(た|てい|てあ)|書かれ|連載|られる(短|長)|ような(短|長)|見(た|つけ)|探し|好き|嫌い|覚え|思い出|昨日|今日|今朝|昨夜|先日|先週|聞(い|か|く)|載|出てくる|スピーチ|会議|朝礼|授業|話のネタ|使える|『|について|とは|という|翻訳|英訳"),
+        acts("(る|い|く|う|つ|む|ぶ|ぐ|す)(、)?$"), who("((を|が|に|で)(?:(?!。|、|の)[^\\n]){0,45}(る|た|く|う|つ|む|ぶ|ぐ|す|い)|ない)(?!短|長)([\xE4-\xE9]|\xE3\x82[\xA1-\xBF]|\xE3\x83)"), two("(と|や)[^\\n]+の(、)?$"), set("主人公|舞台|語り手"), kept("(終わり|結末|最後|感じ|雰囲気|調子|舞台)(?:(?!。)[^\\n]){0,24}にして|(?:(?!。)[^\\n])*(ノート|メモ|ファイル|obsidian)(?:(?!。)[^\\n])*(保存|書|残|入れ)(?:(?!。)[^\\n])*", std::regex::icase),
+        about("？|\\?|(です|ます|でしょう|ません)か|かな(。|$|\\n)|感想|要約|あらすじ|書評|の意味|作者|著者|出典|教えて|おすすめ|お勧め|どう思|どうだ|添削|翻訳|英訳|英語に|一覧|たい(です)?(。|\\s)*$|(し|っ|い|げ|べ|け|え|せ|め|見)て(ください|ほしい|くれ)?(。|\\s)*$|(面白|おもしろ|つまらな|良|よ|怖)かった|これ(は|って)|この(物語|小説|話|作品)(を|は|の|って)|(タイトル|題名)(が|は|を)|思い出せ|(続き|結末|展開|文章|評判|人気)が|発売|原作|映画(化|に)な|作った(人|のは)|飽き|授業");
+    std::smatch m; if (q.size() > 3000 || !std::regex_search(q, m, named) || std::regex_search(m.str(), another)) return false;
+    const std::string head = m[1]; std::string rest = m.suffix(); for (size_t a; (a = rest.find("「")) != rest.npos;) { const size_t b = rest.find("」", a); rest.erase(a, b == rest.npos ? b : b + 3 - a); }  // what they say in it asks nothing
+    if (std::regex_search(rest = std::regex_replace(rest, kept, ""), about)) return false;
+    return (head.size() >= 21 && (std::regex_search(head, acts) || std::regex_search(head, who))) || std::regex_search(head, two) || std::regex_search(head, set) || rest.size() >= 21;
 }
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question, const std::vector<std::string>& titles) {
     static const std::regex other("(メール|報告書|レポート|議事録|履歴書|志望動機|作文|論文|プログラム|スクリプト|コード|関数|記事|翻訳|e-?mail|report|essay|program|script|code|function)(?:(?!。)[^\n]){0,30}(書|作|直|write|fix)|(write|fix)[^\n.]{0,30}\\b(e-?mail|report|essay|program|script|code|function)\\b", std::regex::icase);
@@ -337,8 +343,8 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         another("(違う|別の|ほかの|他の|新しい)(話|物語|ストーリー|展開|内容|バージョン|版|もの)(に|で)(して|変えて|お願|頼|書|$)"), hopeless("(全然|全く|まったく|これじゃ|これでは|ぜんぶ|全部|もう)(ダメ|だめ|駄目)($|。|！|!|だ|です|すぎ|過ぎ)"), not_yet("(直|作|書|変え)(す|る|く|し)(前に|なら|としたら|とすれば|場合)");
     StoryTalk r; bool on = false, wrote = false, last = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
-        const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q) || (on && any(q, next) && any(q, kept) && !any(q, only)), titled = std::any_of(titles.begin(), titles.end(), [&](const std::string& t) { return q.find("「" + t + "」を") != q.npos || q.find("「" + t + "」の") != q.npos || q.find("「" + t + "」に") != q.npos; });
-        r.aside = on && ((!any(q, tells) && any(q, aside)) || ((titled || any(q, beside)) && !any(q, inside))); const bool of_notes = r.aside || (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (!any(q, tells) && any(q, aside)) || (any(q, beside) && !any(q, inside));
+        const std::string& q = i < n ? before[i] : question; r = {}; const bool only_named = !i && names_story(q), told = only_named || any(q, tells), named = only_named || makes_up(q) || (on && any(q, next) && any(q, kept) && !any(q, only)), titled = std::any_of(titles.begin(), titles.end(), [&](const std::string& t) { return q.find("「" + t + "」を") != q.npos || q.find("「" + t + "」の") != q.npos || q.find("「" + t + "」に") != q.npos; });
+        r.aside = on && ((!told && any(q, aside)) || ((titled || any(q, beside)) && !any(q, inside))); const bool of_notes = r.aside || (any(q, kept) && (!named || !told || any(q, there))) || any(q, about) || (!told && any(q, aside)) || (any(q, beside) && !any(q, inside));
         if (on && !named && any(q, other)) on = false;
         const bool was = on;
         const bool asked = any(q, only) && !(any(q, pleads) && !any(q, wonders)), later = any(q, not_yet) && !any(q, whole), talks = later || (asked && any(q, rewrite));  // a question, not an order in the form of one
@@ -348,7 +354,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         r.amends = on && !of_notes && !(named && !any(q, there)) && some && !asked && !later && !any(q, further) && (r.anew || any(q, small)); if (r.amends) r.anew = r.blames = false;
         r.manner = (r.anew || r.amends) && (!rewrites || any(q, lines)) && !any(q, whole) && any(q, speech) && !any(q, besides) && (kLinesAlone || q.find("もっと") == q.npos); if (r.manner) r.amends = true, r.anew = r.blames = false;
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
-        r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && !(was && talks) && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); if (was && !r.writes && !of_notes && !any(q, only) && !any(q, other) && !(i && any(before[i - 1], kept)) && any(q, next)) r.writes = true; r.invents = r.invents || r.writes;
+        r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (only_named && !of_notes) || (asks(q) && !of_notes && !(was && talks) && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); if (was && !r.writes && !of_notes && !any(q, only) && !any(q, other) && !(i && any(before[i - 1], kept)) && any(q, next)) r.writes = true; r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
         r.further = was && r.writes && !r.anew && !r.amends && !(named && !any(q, further)) && any(q, onward) && any(q, lays_down) && !any(q, manner_of);
         r.on = on; r.back = on && !r.anew && any(q, again); last = r.writes;
