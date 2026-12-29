@@ -236,8 +236,11 @@ int main(int argc, char** argv) try {
         if (m.card) {  // which then breaks: no wrong state may be written, whether a conversation is in a pass there or not
             const auto fails = [](auto f) { try { f(); return false; } catch (const std::exception&) { return true; } };
             for (const bool idle : {false, true}) {
-                Options q = o; q.context = 1024; const auto w = open_model(q); auto r = w->new_state(); const std::string f = dir + "/broken.state"; std::error_code none; std::filesystem::remove(fs_path(f), none);
-                w->forward(*r, ids.data(), 40, lg.data(), 1); w->accept(*r, 40); w->card->lose(); const bool told = idle || fails([&] { w->forward(*r, &ids[40], 1, lg.data(), 1); });
+                Options q = o; q.context = 1024; const auto w = open_model(q); auto r = w->new_state(dir + "/broken", Vault()); const std::string f = dir + "/broken.state"; std::error_code none; std::filesystem::remove(fs_path(f), none);
+                w->forward(*r, ids.data(), 40, lg.data(), 1); w->accept(*r, 40); const auto next = [&] { Options c = q; c.card = kNoCard; const auto b = open_model(c); auto t = b->new_state(dir + "/broken", Vault()); b->load(*t, f, Vault()); b->forward(*t, &ids[40], 1, lg.data(), 1); return lg; };
+                const bool here = w->keeps_all(); std::vector<float> want; if (here) { w->save(*r, f, Vault()); want = next(); std::filesystem::remove(fs_path(f), none); }  // the card has only copies: what is written after it broke has to be right
+                w->card->lose(); const bool told = idle || fails([&] { w->forward(*r, &ids[40], 1, lg.data(), 1); });
+                if (here) { w->save(*r, f, Vault()); check(idle ? "after a card broke between passes the conversation is whole" : "nor does one that breaks in a pass take any of it", told && next() == want); continue; }
                 const bool kept = fails([&] { w->save(*r, f, Vault()); }) && fails([&] { w->save(*r, f, Vault()); }) && !std::filesystem::exists(fs_path(f));
                 check(idle ? "a card that breaks between passes leaves no wrong state" : "nor one that breaks in a pass", w->card_layers() ? told && kept && !w->card_error().empty() : told);
             }

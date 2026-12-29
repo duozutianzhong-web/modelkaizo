@@ -15,7 +15,6 @@ Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores
     PackDir none; none.tokens.swap(d.tokens); none.merges.swap(d.merges); none.token_types.swap(d.token_types); none.token_scores.swap(d.token_scores);  // the tokenizer has its own
     none = {}; return_free_memory();
 }
-static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
 static constexpr uint64_t kCardRam = uint64_t(208) << 20, kSightRam = uint64_t(80) << 20;  // the way of the experts, twice where the SSD cannot be read to the driver's memory, and the driver; the way of pictures
 void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
     if (!card_error_.empty()) return;
@@ -44,7 +43,7 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
         std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
         try { card->work(kCardWork); } catch (const GpuError& e) { throw std::runtime_error(std::string("グラフィックカードを使えません: ") + e.what()); }
     }
-    const uint64_t other = besides_ = work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get()); };
+    const uint64_t other = besides_ = work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get(), card ? card_beside() : std::vector<uint64_t>()); };
     try { load(); } catch (const std::exception&) {
         if (need().least <= opt.ram) throw;
         if (const uint64_t more = usual_ram_bytes(need().least); !given && more >= need().least) { opt.ram = more; load(); return; }  // else say what to do about it
