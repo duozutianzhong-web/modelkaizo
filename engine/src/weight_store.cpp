@@ -21,11 +21,12 @@ WeightStore::WeightStore(const std::string& path, float compact_below, int io_th
     buffered_.open(path, kOneWay); direct_.open(path, !spare); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
     if (const auto& t = dir.ngram; !dir.ngram_file.empty() && (t.off > ngram_.size() || t.rows > (ngram_.size() - t.off) / t.row_bytes)) throw std::runtime_error("incomplete file: " + dir.ngram_file);
-    per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
+    per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0; if (spare) map_ = MappedFile::of(buffered_);
 }
 WeightStore::WeightStore(PackDir d, float compact_below) : dir(std::move(d)), compact_below_(compact_below), hollow_(true), io_(1, 0) { per_layer_ = (int)dir.i("expert_count", 0); }
 WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 
+static constexpr uint64_t kStep = 4 << 20;  // read at once
 static const uint8_t* const kElsewhere = reinterpret_cast<const uint8_t*>(uintptr_t(64));  // not null, as that means that there is no such matrix, and not to be read
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
 
@@ -45,7 +46,7 @@ std::vector<WeightStore::Side> WeightStore::shares(const std::vector<uint64_t>& 
     };
     if (carry.layers > 0) return with(carry.layers).of;
     const auto takes = [&](const Shares& s) {  // seconds of a pass. What does not fit into RAM is read each time, into places of its own
-        const uint64_t ram = s.bytes[HERE] + s.bytes[COMES], room = carry.room(ram), read = ram > room ? ram - room + kPlaces * largest : 0; const Paces& p = carry.paces; if (read > s.bytes[HERE]) return 1e9;
+        const uint64_t ram = s.bytes[HERE] + s.bytes[COMES], room = carry.room(ram), read = ram > room ? ram - room + kPlaces * largest : 0; const Paces& p = carry.paces; if (read > s.bytes[HERE] || s.bytes[COMES] > carry.own) return 1e9;
         return std::max({p.card * double(s.bytes[THERE] + s.bytes[COMES]) + p.here * double(s.bytes[HERE]) + 3e-4 * s.count[HERE], p.bus * double(s.bytes[COMES]), p.disk * double(read)});
     };
     Shares best; const Shares none = with(0); if (none.of.empty() || !none.count[HERE]) return {};
@@ -92,12 +93,14 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) { kept += align_up(v.n * 4, kPage); all += align_up(v.n * 4, kPage); }
 
     // Matrices come before experts: each of their bytes is needed on every pass. The streamed layers are spread evenly over the model.
-    uint64_t slot = 0; const auto stream = [&](int count) {  // returns the RAM it takes
+    uint64_t slot = 0; bool map = false; const auto stream = [&](int count) {  // returns the RAM it takes
         stream_.clear(); slot = 0; uint64_t need = kept;
         for (int l = 0; l < main; l++) {
-            if (int64_t(l + 1) * count / main == int64_t(l) * count / main || std::count(carried_.begin(), carried_.end(), l)) { need += range[l].large; continue; }
+            if (int64_t(l + 1) * count / main == int64_t(l) * count / main || std::count(carried_.begin(), carried_.end(), l) || (map && range[l].to + 64 > map_->size())) {  // the kernels look a little beyond the end
+                need += range[l].large; continue; }
             if (range[l].large) { stream_.push_back({l, range[l].from, range[l].to - range[l].from, (int)stream_.size() % kPlaces}); slot = std::max(slot, stream_.back().bytes); }
         }
+        if (map) slot = 0;
         return need + slot * kPlaces;
     };
     // Compact experts take longer to compute, expanded ones leave more to be read, which counts the more the smaller the cache is. In
@@ -106,6 +109,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
     compact_ = compact_below_ >= 1; const uint64_t large = least_cache(layers, lend); uint64_t experts = 0; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) for (auto& [b, k] : loaded_sizes(l)) experts += b * k;
     compact_ = compact_ || (compact_below_ > 0 && ram >= floor + compact && (double(room) < compact_below_ * double(experts) || ram < floor + large)); const uint64_t least = compact_ ? compact : large;
     need_ = {floor + (least ? std::min(compact, large) : lend), all + (least ? std::max(experts, large) : lend)}; stream_.clear(); slot = 0; if (!least) ram -= std::min(ram, lend);
+    map = map_ != nullptr;  // not reckoned with above, so that a limit that is chosen with `spare` does without it, too
     const uint64_t most = ram > least ? ram - least : 0;
     for (int k = 0; all > most; k += kPlaces) {
         const int count = std::min(k + kPlaces, main); const uint64_t need = stream(count);  // as many for each buffer, so that reading ahead never waits at the turn
@@ -118,7 +122,8 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
         for (auto& v : dir.vecs) vec_[v.first] = hold_.p;
         resident_bytes_ = all; init_cache(ram > all ? ram - all : 0, layers); return;
     }
-    std::vector<char> streamed(main); for (auto& s : stream_) streamed[s.layer] = 1;
+    if (map_) { mapped_ = std::exchange(stream_, {}); if (!mapped_.empty()) nowhere_.reset(kStep); }
+    std::vector<char> streamed(main), mapped(main); for (auto& s : stream_) streamed[s.layer] = 1; for (auto& s : mapped_) mapped[s.layer] = 1;
     hold_.reset(all + kPage + 2 * kSeen); resident_bytes_ = all; uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(hold_.p), kSeen)); for (auto& x : place_) if (slot) { x.p = p; p += slot; }
     auto load = [&](uint64_t off, uint64_t bytes) {  // direct reads, so the OS cache is not filled as well
         for (uint64_t o = 0; o < bytes; o += 32 << 20) direct_.read_at(p + o, align_up(std::min<uint64_t>(bytes - o, 32 << 20), kPage), off + o);
@@ -126,6 +131,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
     };
     for (auto& [n, m] : dir.mats) {
         const int l = layer_of(n); if (l >= layers || card_.count(n)) continue;
+        if (l >= 0 && l < main && m.bytes >= kSmall && mapped[l]) { mat_[n] = map_->at(m.off); continue; }
         if (l < 0 || l >= main || m.bytes < kSmall || !streamed[l]) { mat_[n] = load(m.off, m.bytes); continue; }
         for (auto& s : stream_) if (s.layer == l) mat_[n] = place_[s.place].p + (m.off - s.off);
     }
@@ -134,7 +140,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
 }
 
 double WeightStore::read(uint64_t off, uint8_t* to, uint64_t bytes) {
-    const uint64_t step = 4 << 20; std::vector<std::atomic<int>> got((bytes + step - 1) / step); const double t = now_s();
+    const uint64_t step = kStep; std::vector<std::atomic<int>> got((bytes + step - 1) / step); const double t = now_s();
     for (size_t i = 0; i < got.size(); i++) io_.read(direct_, to + i * step, std::min(step, bytes - i * step), off + i * step, &got[i], 1, 2);
     io_.flush(); for (auto& g : got) io_.wait(g, 0); return now_s() - t;
 }
@@ -150,7 +156,20 @@ void WeightStore::read_ahead() {
     io_.flush();
 }
 void WeightStore::restart(int64_t turn) { for (auto& p : place_) { settle(p); p.turn = -1; } ahead_ = turn_ = turn; in_use_ = false; read_ahead(); }
+void WeightStore::fetch_mapped(int layer) {
+    sound(); const int k = (int)mapped_.size(); int i = 0; while (i < k && mapped_[i].layer != layer) i++;
+    if (i == k) return;
+    for (auto& p : place_) if (p.turn == layer) settle(p), p.turn = -1;  // rather than wait for it page by page
+    for (int j = 1; j <= std::min(kPlaces, k - 1); j++) {
+        const auto& s = mapped_[(i + j) % k]; auto& p = place_[s.place]; if (p.turn == s.layer || std::any_of(p.got.begin(), p.got.end(), [](auto& g) { return !g.load(); })) continue;
+        if (map_->there(s.off, s.bytes)) continue;
+        p.turn = s.layer; p.got = std::vector<std::atomic<int>>((s.bytes + kStep - 1) / kStep); stats.bytes_read += s.bytes;
+        for (size_t x = 0; x < p.got.size(); x++) io_.read(direct_, nowhere_.p, std::min(kStep, s.bytes - x * kStep), s.off + x * kStep, &p.got[x], 1, 2);
+    }
+    io_.flush();
+}
 void WeightStore::use(int layer) {
+    if (!mapped_.empty()) return fetch_mapped(layer);
     const int64_t k = (int64_t)stream_.size(); if (!k) return;
     if (in_use_) { turn_++; in_use_ = false; read_ahead(); }  // the layer before this one is finished
     int64_t i = 0; while (i < k && stream_[i].layer != layer) i++;

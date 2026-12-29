@@ -29,7 +29,7 @@ public:
 
     // What does not fit on the card can still be computed there: layers that lie in RAM and come to it for their turn, while it computes others and the processor computes the rest.
     struct Paces { double card = 0, bus = 0, here = 0, disk = 0; };  // seconds a byte takes in a pass of few tokens: on the card, on its way there, on the processor, from the SSD
-    struct Carry { int layers = 0; Paces paces; std::function<uint64_t(uint64_t)> room; };  // layers: so many, -1: as many as are worth it; room: RAM for weights if there are so many bytes of them
+    struct Carry { int layers = 0; Paces paces; std::function<uint64_t(uint64_t)> room; uint64_t own = ~uint64_t(0); };  // layers: so many, -1: as many as are worth it; room: RAM for weights if there are so many bytes of them; own: at most so many of those that come, which the card fetches out of our own memory only
     enum Side : char { HERE, THERE, COMES };
     static std::vector<Side> shares(const std::vector<uint64_t>& bytes, const std::vector<uint64_t>& beside, uint64_t free, const Carry& carry);  // of layers with these matrices, which need so much besides on the card; empty: none comes
     void fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside, const Carry& carry);  // load() does it, unless it is done already
@@ -93,6 +93,10 @@ public:
     // Where to divide ids so that the cache always holds two parts that follow each other; one part if it holds all. Begins with 0 and ends with their number.
     std::vector<size_t> turns(int layer, const std::vector<int>& ids) const;
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
+    // With `spare`, layers for which `ram` has no room are computed from the memory in which the system keeps the file, instead of being read on every pass.
+    int mapped() const { return (int)mapped_.size(); }
+    bool maps() const { return map_ != nullptr; }
+    void sound() const { if (map_ && map_->failed()) throw std::runtime_error("reading weights from disk failed"); }  // at the end of a pass: before anybody uses what came of it
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
     uint8_t* cache() const { return arena_.p; }
@@ -117,6 +121,7 @@ private:
     uint64_t least_cache(int layers, uint64_t lend) const;
     void init_cache(uint64_t ram, int layers);
     void read_ahead();
+    void fetch_mapped(int layer);  // and those that come after it, if the system has given them up
     void settle(Place& p);
     void restart(int64_t turn);  // forgets what has been read ahead
     int key(int l, int id) const { return l * per_layer_ + id; }
@@ -143,7 +148,7 @@ private:
     std::vector<int> carried_; static constexpr uint64_t kSeen = 65536;  // graphics cards look at RAM in steps of that size
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
-    std::vector<Streamed> stream_; Place place_[kPlaces];
+    std::vector<Streamed> stream_, mapped_; Place place_[kPlaces]; std::unique_ptr<MappedFile> map_; Buffer nowhere_;  // nowhere_: for reads that only have the system fetch what is missing
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed
     int per_layer_ = 0;

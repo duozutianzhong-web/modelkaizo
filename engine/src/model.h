@@ -167,7 +167,7 @@ protected:
     // Products of n inputs each with matrices on the graphics card, one thread at a time. Never throws: see card_sound().
     struct CardJob { const QMat* m; const QInput* in; float* out; size_t stride; int first, end; };  // of the groups [first, end); out: for the first of them
     void on_card(const std::vector<CardJob>& jobs, int n) const;
-    void card_sound() const { if (!card_error_.empty()) throw std::runtime_error(card_error_); }
+    void card_sound() const { ws->sound(); if (!card_error_.empty()) throw std::runtime_error(card_error_); }
     void inputs(const QMat& m, const float* x, size_t xs, int n, bool here = false);  // to qin_, as m needs them
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
     void words(const float* x, int n, float* out);  // the output head

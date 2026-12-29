@@ -149,7 +149,7 @@ int main(int argc, char** argv) try {
     }
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
-        std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
+        std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : m.ws->mapped() ? (", " + std::to_string(m.ws->mapped()) + " layers where the system keeps the file").c_str() : "");
         if (m.card) std::printf("on %s: %.1f MB, %d whole layers, %d of them come for their turn, places for %d experts%s\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_layers(), m.card_comes, m.card_experts, m.card_guesses() ? ", the guesser" : "");
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
@@ -254,6 +254,12 @@ int main(int argc, char** argv) try {
             const auto a = opens(yes), b = opens(yes + 1), c = opens(0); std::printf("  passes of %d tokens with just enough RAM for all weights, of %d with all there is\n", a->opt.max_batch, c->opt.max_batch);
             check("shorter passes where they keep the weights in RAM", c->opt.max_batch == m.opt.max_batch && (a->opt.max_batch == 512 || a->state_bytes() == c->state_bytes()) && (!b || b->opt.max_batch == m.opt.max_batch));
             auto r = a->new_state(dir + "/a", Vault()); a->load(*r, dir + "/a.state", Vault()); std::vector<int> y{want[0]}; while (y.size() < want.size()) { a->forward(*r, &y.back(), 1, lg.data(), 1); a->accept(*r, 1); y.push_back(argmax(lg.data(), m.vocab)); } check("and a conversation goes on there", y == want);
+            q.spare = true; std::unique_ptr<Model> d; for (int part : {16, 8, 4, 2}) if (auto x = opens(yes + a->ws->resident_bytes() / part); x && x->ws->mapped()) d = std::move(x);  // the system keeps the file in memory
+            if (d) {
+                std::printf("  %d layers computed from the memory in which the system keeps the file, passes of %d tokens\n", d->ws->mapped(), d->opt.max_batch);
+                auto t = d->new_state(dir + "/a", Vault()); d->load(*t, dir + "/a.state", Vault()); std::vector<int> z{want[0]}; while (z.size() < want.size()) { d->forward(*t, &z.back(), 1, lg.data(), 1); d->accept(*t, 1); z.push_back(argmax(lg.data(), m.vocab)); }
+                check("weights where the system keeps the file", z == want && !d->ws->streamed() && (d->opt.max_batch == 512 || d->state_bytes() == c->state_bytes()));
+            } else check("weights where the system keeps the file", false);
         }
         if (m.card && !m.ws->slots() && m.card_layers() > 3 && m.card_carries()) {  // a card with room for less than the model: the rest is computed here, comes to it for its turn, or does the one or the other
             const auto say = [&](Model& w) { std::vector<float> all; auto r = w.new_state(dir + "/x", Vault()); for (int i = 0, k; i < n; i += k) { k = std::min(i % 3 ? 70 : 9, n - i); w.forward(*r, &ids[i], k, lg.data(), 1); all.insert(all.end(), lg.begin(), lg.end()); w.accept(*r, k); }
