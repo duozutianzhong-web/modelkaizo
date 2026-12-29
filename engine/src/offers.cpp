@@ -70,14 +70,14 @@ double used_share(const std::string& name, const std::string& family, double wei
 }
 // What does not fit is read again for every token: of a model with 0.8 GB, 0.43 GB with 1.0 GB of RAM and 0.27 GB with 1.2, as measured, and 36 tokens a second became 8 and 11.
 // The rest of the RAM goes to the conversation and to what is being computed. With experts, few are needed for a token, and those that come often stay in RAM: measured with the standard model in 5 GB, 5% of what a token
-// uses is read with 2 bits, where 23% of the model fits, and 12% with 8 bits, where 10% fits; the tenth power says rather too much than too little.
+// uses is read with 2 bits, where 23% of the model fits, and 12% with 8 bits, where 10% fits; the tenth power says rather too much than too little. gpt-oss takes 4 of only 32 experts, and they change more: 7 tokens a second in 5 GB, 16.5 in 13.
 Fit fit_of(double bytes, double weights, const std::string& name, const std::string& family, const Pc& pc) {
     Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, room = std::max(0.0, pc.ram * 0.8 - 0.4e9) + pc.card; f.ram = (all + 0.4e9) / 0.8;
     static const std::regex plain("q4_0(?!-unquantized)|mxfp4", std::regex::icase), all_k("q4_k([^_]|$)", std::regex::icase); const bool table = !mixed && share < 1, four = std::regex_search(name, plain); const double way = table ? (four ? 1.1 : std::regex_search(name, all_k) ? 0.8 : 0.5) : four ? 0.65 : 0.4, rest = table ? 0.02 : 0;  // way: of what the RAM gives; rest: seconds a token takes besides. Such a table costs time whatever the size: in answers, not in text that repeats, Gemma 4 E4B and E2B in q4_0 wrote 22 and 31 tokens a second, Q4_K of E4B 18, Q4_K_M 13
     const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, (need - pc.card * 1.25) / 1e9))); return std::string(b); };
     if (mixed) {
         if (bytes * 0.05 > pc.most * 0.8 + pc.card) { f.fits = "no"; f.why = "いつもメモリに置く部分だけで、このPCのメモリに収まりません。"; return f; }
-        const double lies = std::min(1.0, room / bytes), read = share * bytes * std::pow(1 - lies, 10), work = pc.copies > 0 ? share * bytes / (way * pc.copies) : 0; f.fits = "yes";
+        const double lies = std::min(1.0, room / bytes), read = share * bytes * std::pow(1 - lies, family == "gpt-oss" ? 5.5 : 10), work = pc.copies > 0 ? share * bytes / (way * pc.copies) : 0; f.fits = "yes";
         if (share > 0 && pc.disk > 0 && pc.copies > 0) f.pace = 1 / (0.02 + work + read / pc.disk);
         if (share > 0 && (f.pace > 0 ? f.pace < 2 : read > 1e9)) { f.fits = "slow"; f.why = "メモリに入りきらない部分を、1語ごとにSSDから" + gb(read) + "ほど読むため、遅くなります。"; }
         return f;
