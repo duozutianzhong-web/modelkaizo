@@ -44,6 +44,9 @@ const std::vector<Offer>& shelf() {
         { Source s; s.repo = "google/gemma-4-E4B-it-qat-q4_0-gguf"; s.commit = "4b4a2c1d584be7264f87aac328a1bc739ce81b6c"; s.licence = "apache-2.0"; s.files = {{"gemma-4-E4B_q4_0-it.gguf", 5154941280, "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"}};
           s.guess = {"model.safetensors", 159138208, "12875062fc25c51e8fa9b62abd2de7ad48b7d63f8559d5d604fbd5a3d6bcff16"}; s.guess_repo = "google/gemma-4-E4B-it-assistant"; s.guess_commit = "8d0031ea8c2109e2b1e86bb9368a4539b537f80a";
           add("Gemma 4 E4B", "Google", "軽くて速いモデル。日本語の質問や文章に、メモリの少ないPCでも答えます。", "gemma4", "can", 7.5e9, std::move(s)); }
+        { Source s; s.repo = "google/gemma-4-E2B-it-qat-q4_0-gguf"; s.commit = "675cff42a74c774d6cb76f76d8eacb49b48c9b93"; s.licence = "apache-2.0"; s.files = {{"gemma-4-E2B_q4_0-it.gguf", 3349516256, "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634"}};
+          s.guess = {"model.safetensors", 157565344, "93682eb1c97639d18f007704dc880bd74cbe530adaf7b1bb561213863fdad2a6"}; s.guess_repo = "google/gemma-4-E2B-it-assistant"; s.guess_commit = "2d874ef7d29f9a30599a1e4b3c1cbc9595f005df";
+          add("Gemma 4 E2B", "Google", "いちばん軽いモデル。短い質問や言い換えに向き、知識や長い文章では間違いが増えます。", "gemma4", "can", 5e9, std::move(s)); }
         return r;
     }(); return all;
 }
@@ -61,16 +64,17 @@ double used_share(const std::string& name, const std::string& family, double wei
 // uses is read with 2 bits, where 23% of the model fits, and 12% with 8 bits, where 10% fits; the tenth power says rather too much than too little.
 Fit fit_of(double bytes, double weights, const std::string& name, const std::string& family, const Pc& pc) {
     Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, room = std::max(0.0, pc.ram * 0.8 - 0.4e9) + pc.card; f.ram = (all + 0.4e9) / 0.8;
+    static const std::regex plain("q4_0|mxfp4", std::regex::icase); const double way = std::regex_search(name, plain) ? 0.65 : 0.4;  // of what the RAM gives. In answers Gemma 4 E4B and E2B in q4_0 wrote 22 and 30 tokens a second, which stay in 4 bits here; Q4_K_M of E4B 13
     const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, (need - pc.card * 1.25) / 1e9))); return std::string(b); };
     if (mixed) {
         if (bytes * 0.05 > pc.most * 0.8 + pc.card) { f.fits = "no"; f.why = "いつもメモリに置く部分だけで、このPCのメモリに収まりません。"; return f; }
-        const double lies = std::min(1.0, room / bytes), read = share * bytes * std::pow(1 - lies, 10), work = pc.copies > 0 ? share * bytes / (0.4 * pc.copies) : 0; f.fits = "yes";
+        const double lies = std::min(1.0, room / bytes), read = share * bytes * std::pow(1 - lies, 10), work = pc.copies > 0 ? share * bytes / (way * pc.copies) : 0; f.fits = "yes";
         if (share > 0 && pc.disk > 0 && pc.copies > 0) f.pace = 1 / (0.02 + work + read / pc.disk);
         if (share > 0 && (f.pace > 0 ? f.pace < 2 : read > 1e9)) { f.fits = "slow"; f.why = "メモリに入りきらない部分を、1語ごとにSSDから" + gb(read) + "ほど読むため、遅くなります。"; }
         return f;
     }
-    if (all <= room) { f.fits = "yes"; if (pc.copies > 0) f.pace = 0.4 * pc.copies / all; return f; }
-    const double read = all - room; f.fits = "slow"; if (pc.disk > 0) f.pace = 1 / (read / pc.disk + (pc.copies > 0 ? all / (0.4 * pc.copies) : 0));
+    if (all <= room) { f.fits = "yes"; if (pc.copies > 0) f.pace = way * pc.copies / all; return f; }
+    const double read = all - room; f.fits = "slow"; if (pc.disk > 0) f.pace = 1 / (read / pc.disk + (pc.copies > 0 ? all / (way * pc.copies) : 0));
     f.why = "メモリに入りきらないので、1語書くごとにSSDから約" + gb(read) + "を読みます。とても遅くなります。"; if (f.ram <= pc.most + pc.card) f.why += "「設定」の「使う量の上限」でメモリを" + more(f.ram) + "GBにすると、速くなります。";
     return f;
 }

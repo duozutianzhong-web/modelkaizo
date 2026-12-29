@@ -28,7 +28,8 @@ std::vector<Source> look_up(std::string address);  // what a page or one file of
 struct HubPage {
     std::string repo, commit, licence, family, layout, begins, ends, changed;  // family: the architecture; layout: the chat template; begins, ends: its tokens; changed: a day
     double weights = 0, loads = 0, likes = 0; bool locked = false; std::vector<Source> files = {};  // files: smallest first, only whole models that can be checked; none in a list
-    std::string title() const, maker() const { return repo.substr(0, repo.find('/')); }
+    std::string title() const;
+    std::string maker() const { return repo.substr(0, repo.find('/')); }
     bool known() const;  // whether the engine computes this family
 };
 HubPage page_of(const std::string& address);                  // like look_up(), but also what cannot be used
