@@ -7,6 +7,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#undef CreateSemaphore  // a function of the card's driver has that name, too
 #else
 #include <dlfcn.h>
 #endif
