@@ -236,8 +236,8 @@ static std::string dated(std::string s) {
     return s;
 }
 // A reply cut into tokens at ^, marks written in {}: "T:" a thought, "A:" the answer, "C:" a call.
-static std::string parts(const ChatFormat& f, ReplyReader::Part first, const std::string& s, const std::vector<Function>& known = kLook) {
-    ReplyReader r(f, first, known); std::string out; int part = -1; std::stringstream in(s);
+static std::string parts(const ChatFormat& f, ReplyReader::Part first, const std::string& s, const std::vector<Function>& known = kLook, bool begun = false) {
+    ReplyReader r(f, first, known, begun); std::string out; int part = -1; std::stringstream in(s);
     auto put = [&](int p, const std::string& x) { if (x.empty()) return; if (p != part) out += p == ReplyReader::THOUGHT ? "T:" : p == ReplyReader::TEXT ? "A:" : "C:"; part = p; out += x; };
     for (std::string x; std::getline(in, x, '^');) { const bool mark = !x.empty() && x[0] == '{' && x.back() == '}' && x.find('"') == std::string::npos; if (mark) x = x.substr(1, x.size() - 2); for (auto& b : r.push(mark && x[1] == '|' ? "" : x, mark ? x : "")) put(b.part, b.s); if (r.over()) out += "."; }
     put(ReplyReader::TEXT, r.held()); return out;
@@ -290,6 +290,7 @@ int main(int argc, char** argv) {
     check("half a call", said("qwen3", "<tool_call>\n{\"name\": \"a\", \"arguments\": {\"x\": \"1"), "a()");
     using R = ReplyReader;
     check("thought and answer", parts(of["qwen3"], R::THOUGHT, "{<think>}^\n^Hm^.\n^{</think>}^\n\nIt is <b>^{</think>}"), "T:Hm.\nA:\n\nIt is <b></think>");
+    check("a thought begun for it", parts(of["gemma 4"], R::THOUGHT, "Notes.^\n1.^{<channel|>}^Once", {}, true) + parts(of["gemma 4"], R::THOUGHT, "Once", {}), "T:Notes.\n1.A:OnceA:Once");
     check("thought and call", parts(of["qwen4"], R::THOUGHT, "Hm. ^{<tool_call>}^{</think>}^{<tool_call>}^\n<function=look>"), "T:Hm. <tool_call>C:<tool_call>\n<function=look>");
     check("no functions", parts(of["qwen3"], R::TEXT, "{<tool_call>}^\n{}", {}), "A:<tool_call>\n{}");
     check("call without a mark", parts(of["llama 3.1"], R::TEXT, "{<|python_tag|>}^{\"^name\":^ \"look^\", \"p") + parts(of["llama 3.1"], R::TEXT, "{\"^name\":^ \"loot^\"}") + parts(of["llama 3.1"], R::TEXT, "{\"^na"), "C:{\"name\": \"look\", \"pA:{\"name\": \"loot\"}A:{\"na");
