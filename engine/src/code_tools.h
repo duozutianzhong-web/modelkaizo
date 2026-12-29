@@ -29,16 +29,18 @@ public:
         std::function<void(const std::vector<Workshop::File>& made, const std::vector<std::string>& gone)> change;  // throws, for people
         std::function<bool(const Json& what)> allowed;       // {tool, text, files}: asks the person if that is the rule
         std::function<void(const Json&)> tell;               // the page: {type: "run"}, {type: "ran"}, {type: "outcome"}
-        bool far = false; int shown = 0;  // shown: how many of them the page has of this answer already
+        bool far = false, asks = false, bounded = true; int shown = 0;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; shown: how many of them the page has of this answer already
     };
     explicit CodeTools(Host host) : host_(std::move(host)), shown_(host_.shown) {}
+    std::vector<Workshop::File> files() const { return host_.files(); }
     std::string there() const;  // what the model is told of the files that lie in /work; empty: none
     // Does it, and returns what the model reads of it. done: {tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}, for the page and the conversation.
     std::string call(const ChatFormat::Call& c, Json& done);
-    bool over() const { return runs_ >= kRuns || calls_ >= kCalls || refused_; }  // the answer has to be written now
-    bool ran() const { return ran_; }
+    bool over() const { return (host_.bounded && (runs_ >= kRuns || calls_ >= kCalls)) || refused_; }  // the answer has to be written now
+    bool ran() const { return ran_; } bool good() const { return last_good_; }  // the last run ended well
     // What has to be said behind an answer: that it was not run, though it says so; that the last run failed; that the code shown is not the one that ran. Else empty.
-    std::string closing(const std::string& answer, bool japanese) const;
+    // Such code is run first, just as it is shown, unless the person is asked before a run: `done` gets what became of it, like that of call(). Then nothing is said if it ran.
+    std::string closing(const std::string& answer, bool japanese, Json* done = nullptr);
 
     // --- For themselves
     static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
@@ -46,7 +48,7 @@ public:
     static std::string told(const Workshop::Outcome& r);  // for the model
 
 private:
-    Host host_; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_;  // good_: the code of all runs that ended well, with the files that lay beside it
+    Host host_; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 
 }  // namespace mk

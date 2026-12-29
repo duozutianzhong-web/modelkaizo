@@ -1,0 +1,41 @@
+// The agent without a model: its plan, what is told at each step, going round in circles, what the report may claim, and how all of it is kept.
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <random>
+
+#include "agent.h"
+#include "places.h"
+#include "platform.h"
+
+using namespace mk;
+static int bad = 0;
+static void check(const std::string& what, bool ok) { if (!ok) bad++, std::printf("WRONG: %s\n", what.c_str()); }
+static bool has(const std::string& s, const std::string& x) { return s.find(x) != s.npos; }
+
+int main() {
+    AgentWork w("家計簿のプログラムを作って"); check("no plan in nothing", !w.lay(" \n")); check("nothing is open", w.open() == -1);
+    check("a plan", w.lay("1. 表の形を決める\n2) プログラムを書く\n- 試す\nStep 4: 確かめる\n") && w.plan.size() == 4 && w.plan[1].text == "プログラムを書く" && w.plan[3].text == "確かめる" && w.open() == 0);
+    check("the open step is told", has(w.to_work("In /work there are now: a.txt"), "Work on step 1 now: 表の形を決める") && has(w.to_work(""), "[later] 試す") && has(w.to_work("In /work there are now: a.txt"), "a.txt"));
+    w.now.a.push_back(Json::object({{"result", "x"}})); w.step_done("列は日付、費目、金額"); check("a step is done", w.open() == 1 && w.now.a.empty() && w.plan[0].state == "done" && has(w.to_work(""), "-> 列は日付、費目、金額"));
+    w.step_done("failed: ディスクがない"); check("a step has failed", w.plan[1].state == "failed" && w.plan[1].result == "ディスクがない" && w.open() == 2);
+    check("another plan for the rest", w.lay("[\"直す\", \"もう一度試す\"]") && w.plan.size() == 4 && w.plan[0].state == "done" && w.plan[2].text == "直す" && w.open() == 2); w.step_done("a"); check("all of it", w.step_done("b") == "All steps are through." && w.open() == -1); w.add("足りない点を直す"); check("one more", w.open() == 4);
+    std::string many; for (int i = 0; i < 40; i++) many += "step " + std::to_string(i) + "\n"; AgentWork x("a"); x.lay(many); check("twelve at most", x.plan.size() == 12);
+
+    check("the same again", x.same("ls", "a (0.1 s)") == 1 && x.same("ls", "b") == 1 && x.same("ls", "a (0.3 s)") == 2); x.step_done(""); check("a new step", x.same("ls", "a (0.1 s)") == 1);
+    check("what a check says", x.lacks("OK").empty() && x.lacks("OK. All of it is there.").empty() && x.lacks("- なし").empty() && x.lacks("気になる点:\n- 合計の行がない。足す\n- 日付が違う。直す").size() == 2);
+    for (int i = 0; i < 6; i++) x.now.a.push_back(Json::object({{"result", std::string(3000, 'x')}})); check("older results are cut", AgentWork::shorter(x.now, 0).size() < 600 && AgentWork::shorter(x.now, 5).size() == 3000);
+
+    check("nothing was run", has(w.closing("テストしました。すべて通りました。", {}), "実行されていません")); w.ran = true; check("it was run", w.closing("テストしました。すべて通りました。", {}).empty()); w.good = false; check("but not well", has(w.closing("実行して確認しました。", {}), "最後の実行"));
+    check("no search", has(w.closing("ネットで調べた結果です。", {}), "ネットは調べていません") && w.closing("ネットは調べていません。", {}).empty()); w.searches.a.push_back("x"); check("a search", w.closing("ネットで調べた結果です。", {}).empty());
+    check("files", has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "b.csv") && !has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "a.py") && w.closing("`list.sort()` を使う。", {}).empty());
+
+    w.wishes.push_back("赤字は赤で"); w.rounds = 7; w.guard = "read"; w.wait = "paused"; w.phase = AgentWork::WORK; w.same("k", "o"); AgentWork y = AgentWork::from(w.kept()); check("kept", y.kept() == w.kept() && y.open() == w.open() && y.rounds == 7 && y.wishes == w.wishes && has(y.to_work(""), "赤字は赤で") && y.same("k", "o") == 2);
+    for (const char* s : {"", "{}", "{\"goal\":\"a\",\"phase\":\"x\"}"}) { bool no = false; try { AgentWork::from(s); } catch (const std::exception&) { no = true; } check("no work", no); }
+
+    const auto dir = std::filesystem::temp_directory_path() / ("mk-agent-" + std::to_string(std::random_device()())); std::filesystem::create_directories(dir); places::data(utf8(dir));
+    AgentRules r = AgentRules::kept(); check("as it is at first", r.show && r.pc && r.web && r.notes && !r.write && r.minutes == 30 && r.rounds == 40);
+    AgentRules::change(Json::parse("{\"start\":\"go\",\"tools\":{\"web\":false,\"write\":true},\"minutes\":60}")); r = AgentRules::kept(); check("changed", !r.show && r.pc && !r.web && r.write && r.minutes == 60 && r.rounds == 40 && r.told().str("start") == "go" && !r.told().find("tools")->find("web")->b);
+    for (const char* s : {"{\"minutes\":4}", "{\"rounds\":301}", "{\"start\":\"now\"}"}) { bool no = false; try { AgentRules::change(Json::parse(s)); } catch (const std::exception&) { no = true; } check("what cannot be", no); }
+    std::filesystem::remove_all(dir); std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
+}
