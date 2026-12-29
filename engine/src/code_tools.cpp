@@ -125,6 +125,16 @@ std::vector<std::string> CodeTools::untried(const std::vector<Json>& runs) {
     std::vector<std::string> r; for (auto& x : l) r.push_back(x.first); return r;
 }
 
+std::vector<std::string> CodeTools::failing(const std::vector<Json>& runs) {
+    static const std::regex started("(?:^|[\\s;&|])(?:python3?|node|qjs|sh|bash|pytest|unittest)\\s+(?:-m\\s+(?:pytest|unittest)\\s+)?(?:-\\w+\\s+)*(?:\\./|/work/)?([\\w./-]+)"); std::vector<std::string> r;
+    for (const Json& x : runs) if (x.str("tool") == "run_command" && x.num("code", -1) >= 0) {
+        const std::string text = x.str("text"); std::sregex_iterator i(text.begin(), text.end(), started), e; if (i == e) continue; std::string last; int n = 0; for (; i != e; ++i, n++) last = (*i)[1];
+        const bool bad = x.num("code") != 0 || x.find("late"); if (bad && n > 1) continue;  // which of them it was is not known
+        std::erase(r, last); if (bad) r.push_back(last);
+    }
+    return r;
+}
+
 bool CodeTools::mine(const std::string& f) { return std::any_of(kFunctions.begin(), kFunctions.end(), [&](auto& x) { return x.name == f; }); }
 bool CodeTools::runs(const std::string& f) { return f == "run_code" || f == "run_command"; }
 
@@ -220,15 +230,18 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
         if (!job.input.empty()) done.set("input", job.input);
     } else { job.command = whole(arg("command")); done.set("text", job.command); if (trimmed(job.command).empty()) return refuse("It was NOT run: there was no command in the call."); }
     if (over() && !last_) return refuse("It was NOT run: no more runs are possible in this answer. Write the answer now, and say what works and what does not.");
-    if (Json what = done; what.set("files", names(job.files)), !host_.allowed(what)) { refused_ = true; return refuse("It was NOT run: the user did not allow it. Answer now without running anything, and say that the code was not run."); }
+    if (Json what = done; true) {
+        what.set("files", names(job.files)); const auto yes = host_.allowed(what); if (!yes) { refused_ = true; return refuse("It was NOT run: the user was asked for permission and nobody answered. Say that the code was not run, and that it can be run once the user allows it."); }
+        if (!*yes) { refused_ = true; return refuse("It was NOT run: the user did not allow it. Answer now without running anything, and say that the code was not run."); }
+    }
     runs_++; tell("run", done); std::string said[2]; Utf8Stream u8[2]; size_t shown = 0; int told_of = 0; auto last = std::chrono::steady_clock::now();
     const auto flush = [&](bool all) { for (int e = 0; e < 2; e++) { if (all) said[e] += u8[e].flush(); std::erase(said[e], '\0'); if (said[e].empty()) continue; if (shown < 200000) tell("ran", Json::object({{"delta", said[e]}, {"error", bool(e)}})); shown += said[e].size(); said[e].clear(); } last = std::chrono::steady_clock::now(); };
     Workshop::Outcome r;
     try { r = host_.run(job, [&](bool error, std::string_view s) { said[error] += u8[error].push(std::string(s)); if (told_of++ < 200 || said[0].size() + said[1].size() > 4000 || std::chrono::steady_clock::now() - last > std::chrono::milliseconds(100)) flush(false); }); flush(true); }
     catch (const std::exception& e) { r = {}; r.why = e.what(); }
     std::erase_if(r.made, [&](auto& f) { return f.path == own; }); std::erase(r.gone, own); std::string trouble;
-    for (auto& f : r.made) if (built(f)) { std::erase_if(built_, [&](auto& x) { return x.path == f.path; }); built_.push_back(f); trouble += (trouble.empty() ? "\nBuilt, and there for the next runs of this answer only: " : ", ") + f.path; }
-    std::erase_if(r.made, built); std::erase_if(r.gone, [&](auto& g) { return std::erase_if(built_, [&](auto& x) { return x.path == g; }) > 0; }); bool first_left = true;
+    if (!host_.built) for (auto& f : r.made) if (built(f)) { std::erase_if(built_, [&](auto& x) { return x.path == f.path; }); built_.push_back(f); trouble += (trouble.empty() ? "\nBuilt, and there for the next runs of this answer only: " : ", ") + f.path; }
+    if (!host_.built) std::erase_if(r.made, built); std::erase_if(r.gone, [&](auto& g) { return std::erase_if(built_, [&](auto& x) { return x.path == g; }) > 0; }); bool first_left = true;
     if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { for (auto& x : host_.keep(r)) { trouble += (first_left ? "\nNot kept, as its name or its size cannot be: " : ", ") + x; first_left = false; std::erase_if(r.made, [&](auto& f) { return f.path == x; }); } } catch (const std::exception& e) { trouble += std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
     Json end = Json::object({{"code", r.code}, {"seconds", r.seconds}, {"made", names(r.made)}}); Json gone = Json::array(); for (auto& x : r.gone) gone.a.push_back(x); if (!gone.a.empty()) end.set("gone", gone);
     for (auto& [k, v] : {std::pair{"late", r.late}, {"stopped", r.stopped}, {"cut", r.cut}}) if (v) end.set(k, true);

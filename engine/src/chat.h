@@ -211,7 +211,7 @@ private:
     Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit);  // see chat_agent.cpp
     Json work_as_agent(Answer& a);
     std::string agent_looks(class AgentWork& w, std::vector<Call> c, const Json& msgs, const std::vector<Copies::File>& brought, int may, bool write, const Emit& emit);  // what the agent looks up on the web and in the notes, under the rules of an answer
-    bool may_run(const Answer& a, const std::string& tool, const Json& what, bool allowed, const Emit& emit);  // asks him; allowed: for this conversation, as it was when the answer began
+    std::optional<bool> may_run(const Answer& a, const std::string& tool, const Json& what, bool allowed, const Emit& emit);  // asks him; allowed: for this conversation, as it was when the answer began
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
@@ -247,7 +247,7 @@ private:
     std::string sent_, held_;  // of the latest look-up: the words that went out, and those that only the notes say and that were taken out
     bool reached_ = false; std::string unreached_;  // whether a search of this answer had a reply, though perhaps an empty one, and why the latest had none
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
-    std::mutex ask_m_; std::condition_variable asked_now_; std::string ask_id_; std::optional<bool> ask_said_; bool pause_ = false; std::map<std::string, std::vector<std::string>> steer_; // the run that waits for his yes; what the agent is told while it works, by conversation
+    std::mutex ask_m_; std::condition_variable asked_now_; std::string ask_id_; std::optional<bool> ask_said_; bool pause_ = false; int at_step_ = 0, steps_ = 0; std::map<std::string, std::vector<std::string>> steer_; // the run that waits for his yes; what the agent is told while it works, by conversation
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
     // What is done early belongs to one person: his files and folders tell whose it is.
     struct Wish { Room front; std::string id, file; double at; bool failed = false; };

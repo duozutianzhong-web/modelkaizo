@@ -95,5 +95,9 @@ int main() {
         work = {{"a.csv", "日付,店\n4/1,東\n4/2,西\n4/3,南\n"}, {"b.txt", "secret"}, {"c.json", "{}"}}; CodeTools t(host); Json done; check("tables show how they begin", t.there() == "In /work there are now: a.csv (35 bytes), b.txt (6 bytes), c.json (2 bytes).\na.csv begins:\n日付,店\n4/1,東\n4/2,西\nc.json begins:\n{}");
         next = {}; next.code = 1; next.err = "ModuleNotFoundError: No module named 'svg'\n"; check("a module that is not there", t.call(call("run_code", {{"language", "python"}, {"input", "-"}, {"code", "import svg"}}), done).find("There is no svg in this PC") != std::string::npos);
     }
+    {
+        CodeTools::Host h = host; h.allowed = [](const Json&) { return std::optional<bool>(); }; CodeTools t(h); Json done; got = {}; check("nobody answers", t.call(call("run_command", {{"command", "ls"}}), done).find("nobody answered") != std::string::npos && got.command.empty() && t.over());
+        h = host; h.built = true; work.clear(); next = {}; next.code = 0; next.made = {{"sort", "\x7f" "ELF.."}}; CodeTools u(h); u.call(call("run_command", {{"command", "make"}}), done); check("a program that was asked for as such is kept", work.size() == 1);
+    }
     std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
 }
