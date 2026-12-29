@@ -20,6 +20,7 @@ class Steps(Checks):  # no step may last longer than 3 minutes: what hangs ends 
 windows = os.name == 'nt'; check = Steps(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
 downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
+KERNEL = sys.argv[2] == '0.0.1' or [int(x) for x in re.findall(r'\d+', sys.argv[2])] >= [1, 3]  # there is one in the program since 1.3.0, and its licence beside it; 0.0.1: just built
 ANSWER = 'はい、どうぞ。\n'; GOAL = '鯨の好物'
 SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '\n': GOAL, GOAL: '</parameter>\n<parameter=queries>\n鯨 好物\n</parameter>', '<think>': '</think>', '=': 'one more'})  # what it answers, and what it would search for; as in notes.py
 
@@ -71,7 +72,7 @@ def unpack(data, bare=False):  # bare: without a model and settings
         subprocess.run(['powershell', '-NoProfile', '-Command', '$s = New-Object -ComObject Shell.Application; $s.NameSpace($env:TO).CopyHere($s.NameSpace($env:ZIP).Items(), 0x614)'], env={**os.environ, 'TO': downloads, 'ZIP': file}, check=True, timeout=120)  # Explorer's own way, without its windows
         check(marked(START) and marked(NAME), 'Explorer hands the mark of the internet on to the files')
     else: tarfile.open(file).extractall(downloads, filter='tar')
-    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'GPL-2.0.txt', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
+    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt', NAME, START] + ['GPL-2.0.txt'] * KERNEL + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
     if bare: return
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
