@@ -32,5 +32,7 @@ with tempfile.TemporaryDirectory() as d:
     if which and '/' in which[0]: k, n = map(int, which[0].split('/')); which = names[k - 1::n]
     slow = [x for x in which if ' ' in x and os.name == 'nt' and '/' in ''.join(sys.argv[2:])]  # with the only software card for Windows each takes longer than all others together
     if slow: which = [x for x in which if x not in slow]; print(f'{slow}: by themselves, see card-long.yml')
-    with ThreadPoolExecutor(4) as p: results = list(p.map(one, which or names))
-print('\n'.join(results)); sys.exit(any('FAILED' in r or 'DIFFERENT' in r for r in results))
+    results = []
+    with ThreadPoolExecutor(4) as p:
+        for r in p.map(one, which or names): results.append(r); print(r, flush=True)
+sys.exit(any('FAILED' in r or 'DIFFERENT' in r for r in results))

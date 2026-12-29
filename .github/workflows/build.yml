@@ -139,7 +139,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:  # Chrome's is slow: on Windows the tests of the parts and the models run beside each other
-        include: [{ os: ubuntu-24.04, tests: parts }, { os: ubuntu-24.04, tests: 1/2 }, { os: ubuntu-24.04, tests: 2/2 }, { os: windows-2022, tests: parts }, { os: windows-2022, tests: 1/4 }, { os: windows-2022, tests: 2/4 }, { os: windows-2022, tests: 3/4 }, { os: windows-2022, tests: 4/4 }]
+        include: [{ os: ubuntu-24.04, tests: parts }, { os: ubuntu-24.04, tests: 1/2 }, { os: ubuntu-24.04, tests: 2/2 }, { os: windows-2022, tests: parts }, { os: windows-2022, tests: 1/6 }, { os: windows-2022, tests: 2/6 }, { os: windows-2022, tests: 3/6 }, { os: windows-2022, tests: 4/6 }, { os: windows-2022, tests: 5/6 }, { os: windows-2022, tests: 6/6 }]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env: *env
