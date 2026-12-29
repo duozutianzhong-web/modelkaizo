@@ -73,6 +73,22 @@ void check_loader(int code) {
     if (code == 23) throw Stopped("ディスクに書き込めませんでした。空きを増やしてからもう一度始めると、続きから進みます。");
     if (code == 60) throw Stopped("配布元が本物かどうかを確かめられなかったので、やめました。PCの日付と時刻が正しいか見てください。");
 }
+// What the hub answers to a question about its models.
+Json ask_hub(const std::string& question, const std::string& failed) {
+    std::string got, status; const std::string url = hub() + "/api/models" + question; int code = 0;
+    if (has_curl()) { code = run_program({"curl", "--disable", "-sSL", "--proto", only_safe(), "--connect-timeout", "10", "--max-time", "60", "--max-filesize", "50000000", "-A", "modelkaizo", "-w", "\n%{http_code}", url}, "", got); const size_t e = got.rfind('\n'); if (e != std::string::npos) { status = got.substr(e + 1); got.resize(e); } }
+    else code = run_loader(url, "", got, [] {});
+    if (code == 60) check_loader(code); if (status == "429") throw Stopped("Hugging Faceへの問い合わせが続いたため、少し待つように言われました。1分ほどしてから、もう一度お試しください。");
+    if (code || (!status.empty() && status != "200")) throw Stopped(code && code != 22 ? "Hugging Faceにつながりませんでした。インターネットのつながりを確かめて、もう一度お試しください。" : failed);
+    try { return Json::parse(got); } catch (const std::exception&) { throw Stopped("Hugging Faceの返事を読めませんでした。時間をおいて、もう一度お試しください。"); }
+}
+HubPage page_in(const Json& j) {
+    HubPage p; p.repo = j.str("id"); p.commit = j.str("sha"); p.changed = j.str("lastModified").substr(0, 10); p.loads = j.num("downloads"); p.likes = j.num("likes");
+    if (const Json* g = j.find("gated")) p.locked = g->b || g->type == Json::String; if (const Json* c = j.find("cardData")) { p.licence = c->str("license"); if (const std::string own = c->str("license_name"); p.licence == "other" && !own.empty()) p.licence = own; }  // "other" has a name of its own
+    if (const Json* g = j.find("gguf")) { p.family = g->str("architecture"); p.weights = g->num("total"); p.layout = g->str("chat_template"); p.begins = g->str("bos_token"); p.ends = g->str("eos_token"); }
+    return p;
+}
+bool is_repo(const std::string& s) { const size_t n = s.find('/'); return n && n != std::string::npos && n + 1 < s.size() && s.find('/', n + 1) == std::string::npos && s.size() < 200 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || std::strchr("/-._", c); }); }
 [[noreturn]] void gave_up() { throw Offline("ダウンロードを続けられませんでした。インターネットにつながるときにもう一度始めると、続きから進みます。"); }
 template <class F> void wait_after(int failed, F&& tell) { for (const double until = now_s() + kWaits * std::min(30, 2 << failed); now_s() < until;) { tell(); std::this_thread::sleep_for(std::chrono::milliseconds(500)); } }
 
@@ -208,25 +224,36 @@ static Source look_up_list(const std::string& url) {
     s.packed = s.bytes() * 3 / 2; return s;
 }
 
-std::vector<Source> look_up(std::string url) {
-    if (const std::string u = url.substr(0, url.find_first_of("?#")); u.rfind("http", 0) == 0 && ends_with(u, ".json")) return {look_up_list(u)};
-    for (const std::string& h : {hub(), std::string("https://huggingface.co"), std::string("huggingface.co")}) if (url.rfind(h + "/", 0) == 0) { url = url.substr(h.size() + 1); break; }
+std::string HubPage::title() const {
+    std::string s = repo.substr(repo.find('/') + 1), l = s; for (char& c : l) c = (char)std::tolower((unsigned char)c);
+    for (const char* e : {"-gguf", "_gguf", ".gguf"}) if (l.size() > 5 && ends_with(l, e)) s.resize(s.size() - 5); return s;
+}
+bool HubPage::known() const { const auto& k = known_architectures(); return std::find(k.begin(), k.end(), family) != k.end(); }
+std::vector<HubPage> search_hub(const std::string& words) {
+    std::string q = "?search="; for (unsigned char c : words) { char b[4]; std::snprintf(b, sizeof b, std::isalnum(c) ? "%c" : "%%%02X", c); q += b; }
+    q += "&filter=gguf&sort=downloads&limit=30"; for (const char* e : {"gguf", "downloads", "likes", "gated", "lastModified", "cardData"}) q += std::string("&expand[]=") + e;
+    std::vector<HubPage> r; for (const Json& x : ask_hub(q, "いまは探せませんでした。時間をおいて、もう一度お試しください。").a) if (HubPage p = page_in(x); is_repo(p.repo)) r.push_back(p); return r;
+}
+HubPage page_of(const std::string& address) {
+    std::string url = address; for (const std::string& h : {hub(), std::string("https://huggingface.co"), std::string("huggingface.co")}) if (url.rfind(h + "/", 0) == 0) { url = url.substr(h.size() + 1); break; }
     url = from_address(url.substr(0, url.find_first_of("?#"))); std::vector<std::string> w; for (size_t a = 0; a < url.size();) { size_t e = std::min(url.find('/', a), url.size()); if (e > a) w.push_back(url.substr(a, e - a)); a = e + 1; }
     if (w.size() < 2 || url.find(':') != std::string::npos) throw Stopped("https://huggingface.co/ で始まる、モデルのページのアドレスを入力してください。");
     std::string path; for (size_t i = 4; i < w.size(); i++) path += (i > 4 ? "/" : "") + w[i];
-    Source s; s.repo = w[0] + "/" + w[1]; std::string got; if (run_loader(hub() + "/api/models/" + in_address(s.repo + "/revision/" + (w.size() > 3 ? w[3] : "main")) + "?blobs=true", "", got, [] {})) throw Stopped("モデルのページを読めませんでした。アドレスと、インターネットのつながりを確かめてください。");
-    const Json j = Json::parse(got); s.commit = j.str("sha"); if (const Json* g = j.find("gated"); g && (g->b || g->type == Json::String)) throw Stopped("このモデルは、配布元のページでの手続きが必要なため、ここからはダウンロードできません。");
-    if (const Json* c = j.find("cardData")) s.licence = c->str("license");
-    if (const Json* g = j.find("gguf")) if (const std::string a = g->str("architecture"); !a.empty()) { const auto& k = known_architectures(); if (std::find(k.begin(), k.end(), a) == k.end()) throw Stopped("この種類のモデル(" + a + ")は、まだ使えません。"); }
-    std::vector<Remote> all; if (const Json* l = j.find("siblings")) for (const Json& x : l->a) { const Json* h = x.find("lfs"); all.push_back({x.str("rfilename"), (uint64_t)x.num("size"), h ? h->str("sha256") : ""}); }
-    std::vector<Source> found;
+    const std::string repo = w[0] + "/" + w[1]; if (!is_repo(repo)) throw Stopped("https://huggingface.co/ で始まる、モデルのページのアドレスを入力してください。"); const Json j = ask_hub("/" + in_address(repo + "/revision/" + (w.size() > 3 ? w[3] : "main")) + "?blobs=true", "モデルのページを読めませんでした。アドレスと、インターネットのつながりを確かめてください。");
+    HubPage p = page_in(j); p.repo = repo; Source s; s.repo = repo; s.commit = p.commit; s.licence = p.licence;
+    std::vector<Remote> all; if (const Json* l = j.find("siblings")) for (const Json& x : l->a) { const Json* h = x.find("lfs"); const double n = x.num("size"); all.push_back({x.str("rfilename"), n >= 1 && n < 1e15 ? (uint64_t)n : 0, h ? h->str("sha256") : ""}); }
     for (auto& f : all) {
-        const auto p = pieces(f.path); if (!ends_with(f.path, ".gguf") || p[0] != f.path || f.path.find("mmproj") != std::string::npos || (!path.empty() && std::find(p.begin(), p.end(), path) == p.end() && f.path.rfind(path + "/", 0) != 0)) continue;
-        Source c = s; for (auto& x : p) for (auto& y : all) if (y.path == x) c.files.push_back(y);
-        if (c.files.size() == p.size() && c.bytes()) { c.packed = c.bytes() * 3 / 2; found.push_back(c); }  // seldom more than a third is added
+        const auto of = pieces(f.path); if (!ends_with(f.path, ".gguf") || of[0] != f.path || f.path.find("mmproj") != std::string::npos || (!path.empty() && std::find(of.begin(), of.end(), path) == of.end() && f.path.rfind(path + "/", 0) != 0)) continue;
+        Source c = s; for (auto& x : of) for (auto& y : all) if (y.path == x) c.files.push_back(y);
+        if (c.files.size() == of.size() && c.bytes() && double(c.bytes()) * 8 >= p.weights) { c.packed = c.bytes() * 3 / 2; p.files.push_back(c); }  // seldom more than a third is added. Less than a bit for a weight: it is only a part of the model, as what guesses for it
     }
-    if (found.empty()) throw Stopped("GGUF形式のファイルが見つかりませんでした。");
-    std::sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.bytes() < b.bytes(); }); return found;
+    std::sort(p.files.begin(), p.files.end(), [](auto& a, auto& b) { return a.bytes() < b.bytes(); }); return p;
+}
+std::vector<Source> look_up(std::string url) {
+    if (const std::string u = url.substr(0, url.find_first_of("?#")); u.rfind("http", 0) == 0 && ends_with(u, ".json")) return {look_up_list(u)};
+    const HubPage p = page_of(url); if (p.locked) throw Stopped("このモデルは、配布元のページでの手続きが必要なため、ここからはダウンロードできません。");
+    if (!p.family.empty() && !p.known()) throw Stopped("この種類のモデル(" + p.family + ")は、まだ使えません。"); if (p.files.empty()) throw Stopped("GGUF形式のファイルが見つかりませんでした。");
+    return p.files;
 }
 
 std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell) {
@@ -240,6 +267,10 @@ std::vector<std::string> download(const Source& s, const std::string& folder, co
     return r;
 }
 
+void fetch_guess(const Source& s, const std::string& folder, const Tell& tell) {
+    const std::string to = folder + "/" + s.name() + ".mkp.guess"; if (!s.guess.size || fs::exists(fs_path(to))) return;
+    Working working; Source from; from.repo = s.guess_repo; from.commit = s.guess_commit; download_file(url_of(from, s.guess), s.guess, to, [&](Progress::Step step, uint64_t n, double rate) { tell({step, n, s.guess.size, rate}); });
+}
 void fetch_eyes(const std::string& folder, const Tell& tell) { Working working; const Remote& f = kQwen4.eyes; download_file(url_of(kQwen4, f), f, folder + "/vision.gguf", [&](Progress::Step step, uint64_t n, double rate) { tell({step, n, f.size, rate}); }); }
 
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell) {

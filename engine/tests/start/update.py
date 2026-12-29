@@ -1,6 +1,6 @@
 # Updates: update.py TRIAL [CASE...], with the program that `modelkaizo_trial` makes: it says it is whatever version stands in its file, and
 # takes others from the small server here, which plays the place where releases lie. The power fails after every single step once.
-import ctypes, hashlib, http.client, http.server, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, zipfile
+import ctypes, hashlib, http.client, http.server, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.parse, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import *; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools')); import release_notes
 trial = open(os.path.abspath(sys.argv[1]), 'rb').read(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; ARCHIVE = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); START = 'start.bat' if windows else 'start.sh'; check = Checks(); sys.stdout.reconfigure(encoding='utf-8')
@@ -41,7 +41,7 @@ class Releases(http.server.ThreadingHTTPServer):  # has: version -> archive; wro
 class Place:  # a folder with the program in it, as it is unpacked, and a chat that is started from there
     all = []; slowest = (0, '')  # of all requests to it
     def __init__(s, d, releases, version='1.0.0', pack='tiny', **more):
-        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; s.free = False; s.env = {}; s.answers = None; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
+        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; s.free = False; s.env = {}; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
         s.put(version, **more); shutil.copy(os.path.join(root, START), s.d); shutil.copy(PACKS[pack], s.path('m.mkp')); shutil.copy(PACKS[pack][:-4] + '.gguf', s.d) if pack != 'tiny' else None
         open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'talks.gguf', 'words.gguf', 'many.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
     def path(s, *n): return os.path.join(s.d, *n)
@@ -56,8 +56,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         if wait: s.wait(lambda r: True)
         return s
     def run(s, how, by, more):
-        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), *([] if s.free else ['--ram', '1']), *([] if '--ctx' in more else ['--ctx', '1024']), '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL if s.answers is None else subprocess.PIPE, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile')), **s.env})
-        if s.answers is not None: s.p.stdin.write(s.answers.encode()); s.p.stdin.close(); s.answers = None
+        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), *([] if s.free else ['--ram', '1']), *([] if '--ctx' in more else ['--ctx', '1024']), '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile')), **s.env})
     def ask(s, method, path, body=None, head={}):
         c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=60); t = time.time(); at = 'no connection'; took = None
         try:
@@ -245,17 +244,20 @@ class Store(http.server.ThreadingHTTPServer):  # the model hub, with a small mod
                 except OSError: return
                 time.sleep(r.slow if name == r.late else 0)
 
+def takes(p):  # a new installation: the page takes the standard model
+    a = p.ask('POST', '/api/models', {'load': 'small'}); assert p.status()['none'] and a[0] == 200, [a, p.said()]
+    p.wait(lambda s: not s.get('none') and not s.get('preparing')); return p
 def seeing(d):  # the file with which the model sees pictures: with a new installation, and fetched from the page
     eyes = os.path.join(d, 'eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tiny', 'make_tiny_vision.py'), eyes], check=True); eyes = open(eyes, 'rb').read(); model = open(PACKS['talks'][:-4] + '.gguf', 'rb').read(); hub = Store(model, eyes); r = Releases(); there = lambda p, n='vision.gguf': os.path.exists(p.path('models', n)) and open(p.path('models', n), 'rb').read() == eyes
-    def place(name, answers=None, *more, hub=hub):
-        p = Place(os.path.join(d, name), r, pack='tiny'); p.free = True; p.env = hub.env(); p.answers = answers
-        if answers is None: os.makedirs(p.path('models')); shutil.copy(PACKS['talks'], p.path('models', 'small.mkp')); shutil.copy(PACKS['talks'][:-4] + '.gguf', p.path('models')); open(p.path('settings.txt'), 'w').write('model=models/small.mkp\nram=1\n')
+    def place(name, *more, hub=hub, new=False):
+        p = Place(os.path.join(d, name), r, pack='tiny'); p.free = True; p.env = hub.env()
+        if not new: os.makedirs(p.path('models')); shutil.copy(PACKS['talks'], p.path('models', 'small.mkp')); shutil.copy(PACKS['talks'][:-4] + '.gguf', p.path('models')); open(p.path('settings.txt'), 'w').write('model=models/small.mkp\nram=1\n')
         else: os.remove(p.path('settings.txt')); os.remove(p.path('m.mkp'))
-        p.start('--ctx', '65536', *more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return p
+        p.start('--ctx', '65536', *more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return takes(p) if new else p
     load = lambda p, on=True: p.ask('POST', '/api/eyes', {'load': on}); step = lambda s: s.get('eyes', {}).get('step')
-    with place('neu', '1\n\ny\n') as p: s = p.status(); check(there(p) and s['images'] and 'eyes' not in s and '画像を見るためのファイル' in p.said() and sorted(os.listdir(p.path('models')))[-1] == 'vision.gguf', 'seeing: a new installation has it', [s, p.said(), os.listdir(p.path('models'))])
+    with place('neu', new=True) as p: s = p.status(); check(there(p) and s['images'] and 'eyes' not in s and sorted(os.listdir(p.path('models')))[-1] == 'vision.gguf', 'seeing: a new installation has it', [s, p.said(), os.listdir(p.path('models'))])
     bare = Store(model, eyes); del bare.has['eyes.gguf']
-    with place('ohne', '1\n\ny\n', hub=bare) as p: s = p.status(); check(not there(p) and not s['images'] and step(s) == 'offered' and 'チャットはこのまま使えます' in p.said(), 'seeing: without that file the chat starts all the same', [s, p.said()])
+    with place('ohne', new=True, hub=bare) as p: s = p.status(); check(not there(p) and not s['images'] and step(s) == 'offered' and p.talk(text='one')[-1]['type'] == 'done', 'seeing: without that file the chat starts all the same', [s, p.said()])
     hub.slow = 0.03; hub.asked.clear()
     with place('alt') as p:
         s = p.status(); check(not s['images'] and s['eyes'] == {'step': 'offered', 'size': len(eyes)}, 'seeing: it is offered to who has the model without it', s); me = p.me; p.me = '2' * 64; got = [load(p)[0], 'eyes' in p.status()]; p.me = me
@@ -268,8 +270,8 @@ def seeing(d):  # the file with which the model sees pictures: with a new instal
         p.ask('POST', '/api/models', {'load': 'eyes'}); s = p.wait(lambda s: s['images']); check(there(p) and eye()['whole'], 'seeing: and loaded again', s)
     wrong = Store(model, eyes); wrong.has['eyes.gguf'] = bytes(len(eyes))
     with place('falsch', hub=wrong) as p: load(p); s = p.wait(lambda s: 'why' in s['eyes']); check(step(s) == 'offered' and '2回とも' in s['eyes']['why'] and not [x for x in os.listdir(p.path('models')) if x.startswith('vision')] and p.p.poll() is None, 'seeing: a wrong one is not used', [s, os.listdir(p.path('models'))])
-    with place('allein', None, '--update', 'off') as p: load(p); s = p.wait(lambda s: step(s) == 'later'); p.end(); p.start('--ctx', '65536', '--update', 'off'); check(there(p) and p.status()['images'], 'seeing: with nobody to start it again, from the next start on', s)
-    with place('kaputt', None, '--update', 'off') as p: p.end(); open(p.path('models', 'vision.gguf'), 'wb').write(b'no'); p.start('--ctx', '65536', '--update', 'off'); s = p.status(); check(not s['images'] and step(s) == 'unfit' and s['eyes']['why'] and load(p)[0] == 400, 'seeing: one that cannot be used does not keep the chat from starting', [s, p.said()])
+    with place('allein', '--update', 'off') as p: load(p); s = p.wait(lambda s: step(s) == 'later'); p.end(); p.start('--ctx', '65536', '--update', 'off'); check(there(p) and p.status()['images'], 'seeing: with nobody to start it again, from the next start on', s)
+    with place('kaputt', '--update', 'off') as p: p.end(); open(p.path('models', 'vision.gguf'), 'wb').write(b'no'); p.start('--ctx', '65536', '--update', 'off'); s = p.status(); check(not s['images'] and step(s) == 'unfit' and s['eyes']['why'] and load(p)[0] == 400, 'seeing: one that cannot be used does not keep the chat from starting', [s, p.said()])
 
 FAKE = json.dumps({'cards': [{'name': 'llvmpipe', 'kind': 4, 'memory': 9e9, 'free': 9e9}, {'name': '試験のGPU', 'kind': 2, 'memory': 8e9, 'free': 7e9}], 'why': ''})
 def carded(d):  # the graphics card. What is told of one needs none; the rest runs with a program that acts as one, if there is such a driver
@@ -376,8 +378,8 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
     class Two(Store):
         def __init__(s, data=big, said=None): super().__init__(small, b''); s.has[BIG] = data; s.wants[BIG] = len(data), hashlib.sha256(said or data).hexdigest(); s.late = BIG
         def env(s): return super().env() | {'MK_STANDARD8': ' '.join(['some/tiny', 'c0ffee', BIG, *map(str, s.wants[BIG]), 'eyes.gguf', '0', 'x'])}
-    first = Place(os.path.join(d, 'erst'), r); os.remove(first.path('settings.txt')); os.remove(first.path('m.mkp')); first.free = True; first.env = Two().env(); first.answers = '1\n\ny\n'
-    with first.start(*how): begun = {n: open(first.path('models', n), 'rb').read() for n in os.listdir(first.path('models'))}; settings = open(first.path('settings.txt')).read()  # as a new installation leaves it
+    first = Place(os.path.join(d, 'erst'), r); os.remove(first.path('settings.txt')); os.remove(first.path('m.mkp')); first.free = True; first.env = Two().env()
+    with first.start(*how): first.me = json.loads(first.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', first.said())[1]})[1])['secret']; takes(first); begun = {n: open(first.path('models', n), 'rb').read() for n in os.listdir(first.path('models'))}; settings = open(first.path('settings.txt')).read()  # as a new installation leaves it
     if not check(set(begun) == {'small.mkp', 'small.gguf'} and 'model=' in settings, 'sizes: a new installation', [list(begun), settings]): return
     def lay(name, hub, more='', **env):
         p = Place(os.path.join(d, name), r); os.remove(p.path('m.mkp')); p.free = True; p.env = hub.env() | env; os.makedirs(p.path('models')); [open(p.path('models', n), 'wb').write(b) for n, b in (begun | MINE).items()]; open(p.path('settings.txt'), 'w').write(settings + 'ram=1\n' + more); return p
@@ -526,7 +528,7 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
             a = use('mine.gguf'); l = until(p, lambda m, l: l.get('why') and not l.get('job')); check(a[0] == 200 and '作れませんでした' in l['why'] and open(p.path('models', 'mine.gguf'), 'rb').read() == b'mine' and is_small(say(p)), 'owned: nor one that is broken, and it stays', [a, l.get('why')])
             a = use(f' "{at}" '); p.wait(lambda s: of(s) == {} and idle(s)); e = entry(p, 'own'); check(a[0] == 200 and is_big(say(p, chat=id)) and e['used'] and not e['ours'] and e['name'] == 'meins' and open(at, 'rb').read() == big and there(p) >= SMALL, 'owned: his own, converted beside it, in the same conversation', [a, e, p.said()])
             a = p.ask('POST', '/api/models', {'use': 'small'}); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); check(is_small(say(p, chat=id)) and sorted(os.listdir(out)) == ['meins.gguf', 'meins.mkp'], 'owned: and back, his files stay', [a, os.listdir(out)])
-            a = use('zweites.mkp'); p.wait(lambda s: of(s) == {} and idle(s)); check(is_small(say(p, chat=id)) and entry(p, 'own')['name'] == 'zweites', 'owned: one from our folder by its name', a)
+            a = use('zweites.mkp'); p.wait(lambda s: of(s) == {} and idle(s)); check(is_small(say(p, chat=id)) and entry(p, 'zweites')['used'] and entry(p, 'zweites')['ours'], 'owned: one from our folder by its name', a)
     def figure():  # one figure for the whole way, with the checking in it
         hub = Two(); hub.slow = 0.01; seen = []
         with lay('Anzeige', hub) as p: go(p); do(p, load='large'); p.wait(lambda s: seen.append(s.get('job')) or idle(s)); seen = [j for j in seen if j]; at = [j['done'] for j in seen]; check(at == sorted(at) and len(set(at)) > 5 and max(at) <= 1 and all(j['got'] <= len(big) for j in seen) and entry(p, 'large')['whole'], 'owned: how far it is never goes back', seen[::9])
@@ -535,7 +537,39 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
         with lay('allein', Two(), HOME=other, XDG_DATA_HOME=other, LOCALAPPDATA=other) as p:
             os.remove(p.path(START)); go(p); id = say(p)[0]['id']; a = p.ask('POST', '/api/models', {'delete': 'small'}); p.wait(lambda s: s.get('none')); p.end(); go(p); chats = json.loads(p.ask('GET', '/api/chats')[1]); chats = chats if isinstance(chats, list) else chats.get('chats')
             b = p.ask('POST', '/api/models', {'load': 'small'}); p.wait(lambda s: not s.get('none')); check(a[0] == b[0] == 200 and [c['id'] for c in chats] == [id] and is_small(say(p, 'three', chat=id)) and not [n for _, _, f in os.walk(other) for n in f if n == 'settings.txt'], 'owned: without a model it stays in its folder', [a, b, chats, p.said()])
-    for f in (used, both, returns, half, broken, cut, wrongs, narrow, foreign, figure, his, alone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
+    def anyone():  # any model of the hub: searched, looked at, loaded beside the others, used, gone again
+        GOOD = 'Q4/gut-Q4_K_M.gguf'; sums = lambda b: hashlib.sha256(b).hexdigest(); GET = lambda path, repo='wer/gut-GGUF': {'get': {'repo': repo, 'commit': 'c0ffee', 'path': path}}
+        class Pages(Two):
+            def __init__(s):
+                super().__init__(); s.has[GOOD] = big; s.late = GOOD; s.RequestHandlerClass = Pages.Ask; s.busy = False; s.questions = []; more = {'mine.gguf': b'x' * len(big), 'small.gguf': b'y' * len(big), 'con.gguf': b'z' * len(big), 'falsch.gguf': big[:-1] + b'?', 'mtp-gut.gguf': b'k' * 9, 'mmproj-gut.gguf': b'p' * len(big)}; s.has.update(more)
+                file = lambda n, b, **x: {'rfilename': n, 'size': len(b), 'lfs': {'sha256': sums(b)}, **x}; page = lambda repo, kind='qwen4exp', files=[], **x: {'id': repo, 'sha': 'c0ffee', 'gated': False, 'downloads': 7, 'likes': 3, 'lastModified': '2026-11-30T01:02:03.000Z', 'cardData': {'license': 'mit'}, 'gguf': {'architecture': kind, 'total': len(big) * 2, 'chat_template': '{{<|im_start|>}}<script>'}, 'siblings': files, **x}
+                s.pages = {p['id']: p for p in (page('wer/gut-GGUF', files=[file(GOOD, big), {'rfilename': 'ohne.gguf', 'size': len(big)}, {'rfilename': 'README.md', 'size': 5}] + [file(n, b) for n, b in more.items() if n != 'falsch.gguf'] + [file('falsch.gguf', big)]), page('wer/fremd-GGUF', 'gpt2', [file('fremd.gguf', big)]), page('wer/zu-GGUF', files=[file(GOOD, big)], gated='manual'), page('wer/leer'), page('wer/Gut-Uncensored-GGUF'), page('anders/gut-GGUF', files=[file(GOOD, big[:-1] + b'!')]))}
+            class Ask(Store.Ask):
+                def do_GET(s):
+                    r = s.server; at = urllib.parse.urlsplit(s.path)
+                    if not at.path.startswith('/api/models'): return super().do_GET()
+                    r.questions.append((s.path, {k.lower(): v for k, v in s.headers.items()})); m = re.fullmatch('/api/models/(.+)/revision/main', at.path); a = list(r.pages.values()) + [{'id': '../../böse'}, {'id': 7}] if not m else r.pages.get(m[1])
+                    b = json.dumps(a).encode(); s.send_response(429 if r.busy else 200 if a else 404); s.send_header('Content-Length', len(b)); s.end_headers(); s.wfile.write(b)
+        hub = Pages(); find = lambda p, w, **x: p.ask('POST', '/api/models/find', {'words': w, **x}); look = lambda p, r: json.loads(p.ask('POST', '/api/models/look', {'repo': r})[1]); hubs = lambda p: [l for l in open(p.path('settings.txt'), encoding='utf-8').read().splitlines() if l.startswith('hub-')]
+        with lay('irgendeins', hub) as p:
+            go(p); id = say(p)[0]['id']; l = lists(p); rack = {m['id']: m for m in l['shelf']}; check(list(rack)[0] in ('small', 'large') and len(rack) > 2 and sum(m.get('best', False) for m in l['shelf']) == 1 and all(m['fits'] == 'yes' and m['note'] for m in (rack['small'], rack['large'])) and all(m['what'] and m['maker'] and (m.get('licence') or m['note']) and m['thinks'] and m['needs']['ram'] > 0 and m['needs']['disk'] >= m['size'] and m['title'] for m in rack.values()) and 'load' in rack['large']['can'] and not hub.questions, 'any: the shelf, and nothing is asked for it', rack)
+            a = json.loads(find(p, ' gut & 日本 ')[1]); f = {m['repo']: m for m in a['list']}; q, head = hub.questions[-1]; check(set(f) == set(hub.pages) and f['wer/gut-GGUF']['knows'] and f['wer/gut-GGUF']['title'] == 'gut' and not f['wer/fremd-GGUF']['knows'] and 'gpt2' in f['wer/fremd-GGUF']['why'] and [r for r in f if f[r].get('note')] == ['wer/Gut-Uncensored-GGUF'] and f['wer/zu-GGUF']['locked'] and f['wer/zu-GGUF']['why'], 'any: what is found, and what of it can be used', a)
+            check(urllib.parse.parse_qs(urllib.parse.urlsplit(q).query)['search'] == ['gut & 日本'] and set(head) <= {'host', 'user-agent', 'accept', 'connection', 'accept-encoding'} and head['user-agent'] == 'modelkaizo', 'any: only the words go out', [q, head])
+            me = p.me; p.me = '2' * 64; no = [find(p, 'x')[0], p.ask('POST', '/api/models/look', {'repo': 'wer/gut-GGUF'})[0]]; p.me = me; n = len(hub.questions); no += [p.ask('POST', u, {'words': 'x', 'repo': 'wer/gut-GGUF'}, h)[0] for u in ('/api/models/find', '/api/models/look') for h in ({'X-Relay': '1'}, {'X-Forwarded-For': '1.2.3.4'}, {'Origin': 'http://evil.example'}, {'Sec-Fetch-Site': 'cross-site'})]; check(no == [403] * 10 and [find(p, w)[0] for w in ('', '  ', 'x' * 300)] == [400] * 3 and len(hub.questions) == n, 'any: nobody else may, and nothing is asked for nothing', no)
+            hub.busy = True; a = json.loads(find(p, 'gut')[1]), look(p, 'wer/gut-GGUF'); hub.busy = False; check(all('少し待つ' in x['why'] for x in a) and look(p, 'wer/nichts')['why'] and look(p, 'http://evil.example/x/y')['why'] and look(p, 'wer/fremd-GGUF')['why'] and look(p, 'wer/leer')['why'], 'any: what goes wrong is said', a)
+            no = [do(p, **GET(GOOD))[0]]; a = look(p, hub.at + '/wer/gut-GGUF'); f = {x['path']: x for x in a['files']}; check(no == [400] and set(f) == {GOOD, 'mine.gguf', 'small.gguf', 'con.gguf', 'falsch.gguf', 'ohne.gguf'} and a['best'] in (GOOD, 'falsch.gguf') and a['knows'] and a['commit'] == 'c0ffee' and f[GOOD]['fits'] == 'yes' and f[GOOD]['bits'] == 4 and not f[GOOD]['there'], 'any: what a page offers, without parts and what sees', a)
+            bad_ = [n for n in f if f[n]['fits'] == 'no']; no = [do(p, **GET(n))[0] for n in bad_ + ['nichts.gguf', '../x.gguf']]; look(p, 'wer/zu-GGUF'); look(p, 'wer/fremd-GGUF'); no += [do(p, **GET(GOOD, 'wer/zu-GGUF'))[0], do(p, **GET('fremd.gguf', 'wer/fremd-GGUF'))[0]]; check(set(bad_) == {'mine.gguf', 'small.gguf', 'con.gguf', 'ohne.gguf'} and set(no) == {400} and ours(p) and same(p) and not hubs(p) and not lists(p).get('job'), 'any: a name that is taken, one that cannot be, and one without a checksum', [bad_, no])
+            do(p, **GET('falsch.gguf')); l = until(p, lambda m, l: l.get('why') and not l.get('job')); e = entry(p, 'falsch'); do(p, delete='falsch', part=True); check(not e['whole'] and 'use' not in e['can'] and 'falsch' not in {m['id'] for m in lists(p)['list']} and there(p) == SMALL and same(p) and not hubs(p), 'any: a file that is not what the hub says is not used, and can be cleared away', [l, there(p), hubs(p)])
+            hub.slow = 0.02; do(p, **GET(GOOD)); p.wait(lambda s: (s.get('job') or {}).get('done', 0) > 0.2); b = say(p, 'three', chat=id); p.p.kill(); p.gone(); go(p); s = p.status(); check(is_small(b) and (s.get('job') or {}).get('id') == 'gut-Q4_K_M', 'any: it is loaded while the chat goes on, and after the power failed', [s, p.said()])
+            do(p, stop=True); l = until(p, lambda m, l: not l.get('job')); e = entry(p, 'gut-Q4_K_M'); hub.slow = 0; do(p, load='gut-Q4_K_M'); l = until(p, lambda m, l: m['gut-Q4_K_M']['whole'] and not l.get('job')); g = entry(p, 'gut-Q4_K_M'); check(0 < e['part'] and {'load', 'part'} <= set(e['can']) and not g['used'] and g['title'] == 'gut (Q4_K_M)' and g['maker'] == 'wer' and g['licence'] == 'mit' and is_small(say(p, chat=id)) and same(p) and ours(p), 'any: stopped, gone on with, and there beside the other', [e, g])
+            do(p, use='gut-Q4_K_M'); p.wait(lambda s: of(s) == {} and idle(s)); p.end(); go(p); e = entry(p, 'gut-Q4_K_M'); check(is_big(say(p, 'four', chat=id)) and e['used'] and e['ours'] and p.status()['title'] == 'gut (Q4_K_M)' and [x['there'] for x in look(p, 'wer/gut-GGUF')['files'] if x['path'] == GOOD] == [True] and same(p), 'any: used, in the same conversation, also after the next start', [e, p.said()]); a = look(p, 'anders/gut-GGUF')['files'][0]; check(not a['there'] and a['fits'] == 'no' and do(p, **GET(GOOD, 'anders/gut-GGUF'))[0] == 400, 'any: the same name of somebody else is not taken for it', a)
+            b = open(PACKS['tiny'][:-4] + '.gguf', 'rb').read(); at = os.path.join(d, 'fremder.gguf'); open(at, 'wb').write(b.replace(b'llama.attention.head_count', b'llama.attention.head_cou__')); run(whole_, 'pack', p.path('models', 'fremder.mkp'), at); shutil.copy(PACKS['words'], p.path('models', 'halber.mkp')); a = do(p, use='halber'); check(a[0] == 400 and 'words.gguf' in a[1].decode(), 'any: one without its table is not begun', a); a = do(p, use='fremder'); l = until(p, lambda m, l: l.get('why') and not l.get('job')); check(a[0] == 200 and entry(p, 'gut-Q4_K_M')['used'] and '元のモデルに戻しました' in l['why'] and is_big(say(p, chat=id)), 'any: one that does not start gives way to the one before', [a, l.get('why'), p.said()]); [do(p, delete=n) for n in ('fremder', 'halber')]
+            do(p, use='small'); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); do(p, delete='gut-Q4_K_M'); l = until(p, lambda m, l: 'gut-Q4_K_M' not in m); check(is_small(say(p, 'five', chat=id)) and there(p) == SMALL and ours(p) and same(p) and not hubs(p), 'any: deleted, and nothing of it is left', [there(p), hubs(p)])
+            look(p, 'wer/gut-GGUF'); do(p, **GET(GOOD)); until(p, lambda m, l: m['gut-Q4_K_M']['whole'] and not l.get('job')); do(p, use='gut-Q4_K_M'); p.wait(lambda s: of(s) == {} and idle(s)); do(p, delete='gut-Q4_K_M'); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); check(is_small(say(p, 'six', chat=id)) and there(p) == SMALL and not hubs(p), 'any: deleted while it is in use, the standard one takes its place', [there(p), hubs(p), p.said()])
+        with lay('anderswo', hub, HOME=os.path.join(d, 'sonst')) as p:  # the standard one lies on another drive: the others go there, too, and stay ours
+            at = os.path.join(d, 'E'); os.makedirs(at); [shutil.move(p.path('models', n), at) for n in begun]; open(p.path('settings.txt'), 'w').write(f"model={os.path.join(at, 'small.mkp')}\nram=1\n"); go(p); id = say(p)[0]['id']; look(p, 'wer/gut-GGUF'); do(p, **GET(GOOD)); until(p, lambda m, l: m['gut-Q4_K_M']['whole'] and not l.get('job')); do(p, use='gut-Q4_K_M'); p.wait(lambda s: of(s) == {} and idle(s)); e = entry(p, 'gut-Q4_K_M'); m = entry(p, 'small')
+            check(is_big(say(p, 'two', chat=id)) and e['used'] and e['ours'] and os.path.exists(os.path.join(at, 'gut-Q4_K_M.mkp')) and 'use' in m['can'], 'any: beside the standard one on another drive', [e, m]); do(p, delete='gut-Q4_K_M'); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); check(is_small(say(p, 'three', chat=id)) and set(os.listdir(at)) == SMALL, 'any: and gone from there', os.listdir(at))
+    for f in (used, both, returns, half, broken, cut, wrongs, narrow, foreign, figure, his, alone, anyone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
         try: f()
         except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
 
@@ -562,7 +596,7 @@ def power(d):  # it fails after every step, once with a new version that is good
 
 os.environ.update(NO_PROXY='127.0.0.1', no_proxy='127.0.0.1'); os.environ.pop('DISPLAY', None); os.environ.pop('WAYLAND_DISPLAY', None)
 with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(sys.argv[1])) if windows else None, ignore_cleanup_errors=True) as d:  # there, as the other disk of GitHub's Windows takes seconds for each write that has to be safe
-    whole = os.path.join(d, NAME); open(whole, 'wb').write(trial); os.chmod(whole, 0o755); PACKS = {'tiny': make(whole, d, 'tiny', 'llama'), 'talks': make(whole, d, 'talks', 'qwen4exp', json.dumps({'<think>': 'tick ', 'tick ': 'tick '})), 'words': make(whole, d, 'words', 'qwen4exp', json.dumps({'\n': 'w0 ', **{f'w{i} ': f'w{(i + 1) % 40} ' for i in range(40)}})), 'many': make(whole, d, 'many', 'qwen4exp', 'many')}
+    whole = whole_ = os.path.join(d, NAME); open(whole, 'wb').write(trial); os.chmod(whole, 0o755); PACKS = {'tiny': make(whole, d, 'tiny', 'llama'), 'talks': make(whole, d, 'talks', 'qwen4exp', json.dumps({'<think>': 'tick ', 'tick ': 'tick '})), 'words': make(whole, d, 'words', 'qwen4exp', json.dumps({'\n': 'w0 ', **{f'w{i} ': f'w{(i + 1) % 40} ' for i in range(40)}})), 'many': make(whole, d, 'many', 'qwen4exp', 'many')}
     def case(f):
         os.makedirs(os.path.join(d, f.__name__))
         try: f(os.path.join(d, f.__name__))

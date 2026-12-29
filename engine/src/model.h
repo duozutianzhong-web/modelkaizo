@@ -88,7 +88,10 @@ public:
     virtual void save(State& s, const std::string& file, const Vault& v) = 0;
     virtual void load(State& s, const std::string& file, const Vault& v) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
+    static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
+    virtual std::vector<uint64_t> card_beside() const { return {}; }  // what layers need there besides their matrices: WeightStore::load()
     virtual uint64_t card_work() const { return 0; }  // how much more than kCardWork the room for vectors on the graphics card takes
+    virtual bool keeps_all(bool in_pass) const { return false; }  // whether a conversation is still whole when the card breaks, between passes or in one
     virtual int card_layers() const { return 0; }  // layers that run on the graphics card as a whole
     virtual int sees() const { return 0; }  // length of the vectors it can read in place of the tokens of a picture; 0: none
     // Guesses what follows `token`, the i-th token after the accepted ones (0 = known, later ones = earlier guesses).

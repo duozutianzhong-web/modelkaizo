@@ -151,7 +151,9 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
-    check_shapes(); if (draft_ || block_) try { if (block_) join_block(); else join_drafter(); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; block_ = nullptr; L_.resize(layers_); }
+    check_shapes(); recurrent_ = std::any_of(L_.begin(), L_.end(), [](const Layer& L) { return L.sort != Layer::Attention && L.sort != Layer::Nothing; });
+    if (draft_ || block_) try { if (block_) join_block(); else join_drafter(); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; block_ = nullptr; L_.resize(layers_); }
+    settle_on_card();
 }
 
 void Transformer::check_shapes() const {
@@ -370,14 +372,21 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         if (L.scale != 1) for (size_t i = 0; i < size_t(m) * D; i++) res[i] *= L.scale;
     };
     if (embed_norm_) norm(ones_.data(), all, n, all, eps_);
+    if (on_card_) card_meets(s);
+    s.midway = recurrent_;
+    bool made = false;  // the logits, by the card
     for (int l = 0; l < layers_; l++) {
-        const Layer& L = L_[l]; enter(l); t0 = now_s(); if (block_) { read_block(s, l, P, all, n); lap(time.draft); }
+        const auto read = [&] { if (block_ && l < layers_) { read_block(s, l, P, all, n); lap(time.draft); } }; read();
+        bool half = false; while (on_card_ && l < layers_ && !L_[l].experts) { const int from = l; l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == from) break; read(); }
+        if (l == layers_) break;
+        const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
             if (!a && L.experts && foresee(l, n)) { norm(L.router ? L.router : L.fn, spread(S_SPREAD, all, D, n, m), m, mid, eps_); expect(rule_, L.moe, l, mid, m, n)(); }
-            if (L.sort != Layer::Nothing) { norm(L.an, res, m, xn, eps_); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn); }
+            if (!a && L.experts && on_card_) { run_on_card(s, l, n, all, own, L.router ? scratch(S_SIDE, size_t(n) * D) : nullptr, nullptr, 0, half, made); lap(time.attn); }
+            if (L.sort != Layer::Nothing && !half) { norm(L.an, res, m, xn, eps_); attention(s, l, P + a, xn, m, z); add(res, z, L.pan, m); lap(time.attn); }
             if (!L.experts && !L.up.data) continue;  // nothing follows the attention
-            if (L.router) { float* d = scratch(S_SIDE, size_t(n) * D) + size_t(a) * D; norm(L.fn, res, m, xn, eps_); feed_forward(L, xn, m, d); norm(L.pdn, d, m, d, post_eps_); norm(L.router, res, m, scratch(S_ROUTE, size_t(n) * D) + size_t(a) * D, eps_); }
+            if (L.router) { float* d = scratch(S_SIDE, size_t(n) * D) + size_t(a) * D; if (!half) { norm(L.fn, res, m, xn, eps_); feed_forward(L, xn, m, d); norm(L.pdn, d, m, d, post_eps_); } norm(L.router, res, m, scratch(S_ROUTE, size_t(n) * D) + size_t(a) * D, eps_); }
             if (L.experts) { norm(L.router ? L.en : L.fn, res, m, mid + size_t(a) * D, eps_); continue; }
             norm(L.fn, res, m, xn, eps_); feed_forward(L, xn, m, z); add(res, z, L.pfn, m); finish(L, l, a, m); lap(time.moe);
         }
@@ -394,11 +403,13 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     }
     s.late.clear();
     if (n_logits > 0) {
-        norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_); if (draft_) s.late.assign(xn, xn + size_t(n_logits) * D); words(xn, n_logits, logits);
+        if (!made || draft_) norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_);
+        if (draft_) s.late.assign(xn, xn + size_t(n_logits) * D);
+        if (!made) words(xn, n_logits, logits);
         if (logit_scale_ != 1 || final_cap_ > 0) pool.split(n_logits * head_.groups(), [&](int a, int e) { for (size_t i = size_t(a) * kRows; i < size_t(e) * kRows; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); } });
         lap(time.head);
     }
-    card_sound(); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
+    card_sound(); s.midway = false; s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
 }
 void Transformer::accept(State& base, int n) {
     auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
@@ -430,6 +441,7 @@ void Transformer::records(TransformerState& s, int64_t a, int64_t b, bool write,
 }
 void Transformer::save(State& base, const std::string& path, const Vault& v) {
     auto& s = static_cast<TransformerState&>(base); if (!s.file.is_open()) throw std::runtime_error("this conversation has no files to be saved in");
+    if (s.midway) throw std::runtime_error("a pass of this conversation ended in the middle");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     const int64_t len = s.len(); if (s.before_eviction && len > s.slots) s.before_eviction(len - s.slots + capacity_);
     records(s, std::max(s.stored, std::max<int64_t>(0, len - capacity_)), len, true); s.file.sync(); s.stored = len;

@@ -146,7 +146,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) { Json j = monitor.json(from); if (at_home) j.set("limits", limits::state()); return say(j); }
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); if (const auto m = other_model::state()) j.set("other", *m); if (const auto m = models_here::job()) j.set("job", *m); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); if (const std::string t = models_here::title(); !t.empty()) j.set("title", t); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); if (const auto m = other_model::state()) j.set("other", *m); if (const auto m = models_here::job()) j.set("job", *m); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
         if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
         if (post && r.path == "/api/eyes") {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "ファイルを追加できるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
@@ -156,6 +156,10 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを消したり足したりできるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
             const auto l = update::question(); if (post) models_here::change(Json::parse(r.body));
             return say(models_here::state());  // the answer goes out before the program can end
+        }
+        if (post && (r.path == "/api/models/find" || r.path == "/api/models/look")) {  // both ask the hub, and take seconds
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを探せるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            const Json q = Json::parse(r.body); return say(r.path == "/api/models/find" ? models_here::find(q) : models_here::look(q));
         }
         if (post && r.path == "/api/model") {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "モデルを替えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
