@@ -41,8 +41,7 @@ public:
     uint64_t used() const { return used_; }
     uint64_t ram() const { return ram_; }  // of the PC, for the way there and back
     uint64_t range() const { return range_; }  // bytes of a room that programs can look at
-    static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K4 || f == Fmt::K6 || f == Fmt::B8 || f == Fmt::Q4 || f == Fmt::M4 || floats(f) || book(f); }
-    static bool book(Fmt f) { return f == Fmt::X1 || f == Fmt::D3 || f == Fmt::Y3; }  // entries of a codebook: a program of their own
+    static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K4 || f == Fmt::K6 || f == Fmt::B8 || f == Fmt::Q4 || f == Fmt::M4 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
     // What it has done since it was opened. card_s: it computed, by its own clock, 0 if it has none; lists_s: from handing a list over to its end.
@@ -108,7 +107,7 @@ public:
 
 private:
     // Parts: a matrix may be larger than what the card can look at at once.
-    struct Matrix { struct Part { int arena; uint32_t at; int groups; }; std::vector<Part> part; Fmt fmt{}; uint32_t lut = 0; int nc = 0; };
+    struct Matrix { struct Part { int arena; uint32_t at; int groups; }; std::vector<Part> part; Fmt fmt{}; int nc = 0; };
     struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0; };
     struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
     struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };

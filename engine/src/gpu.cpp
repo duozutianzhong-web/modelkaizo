@@ -1,7 +1,6 @@
 #include "gpu.h"
 
 #include <algorithm>
-#include <bit>
 #include <cstdio>
 #include <cstring>
 
@@ -106,7 +105,7 @@ void Gpu::start(uint64_t limit, bool direct) {
     if (QueryPoolCreate qp{.count = 2}; clock_bits_ && f_.CreateQueryPool(device_, &qp, nullptr, &clock_) != SUCCESS) clock_ = 0;
     const Binding b[2] = {{0, 7, 1, 0x20, nullptr}, {1, 7, 1, 0x20, nullptr}}; SetLayoutCreate sl{.bindings = 2, .binding = b}; check(f_.CreateDescriptorSetLayout(device_, &sl, nullptr, &set_layout_), "layout");
     const PushRange range{0x20, 0, 128}; LayoutCreate lc{.sets = 1, .set = &set_layout_, .pushes = 1, .push = &range}; check(f_.CreatePipelineLayout(device_, &lc, nullptr, &layout_), "layout");
-    if (info_.dot) shader(k_product_dot, sizeof k_product_dot), shader(k_book_dot, sizeof k_book_dot); else shader(k_product, sizeof k_product), shader(k_book, sizeof k_book);
+    if (info_.dot) shader(k_product_dot, sizeof k_product_dot); else shader(k_product, sizeof k_product);
     up_ = take(kStage, kSource, kSeen | kInStep, 0);
 }
 Gpu::~Gpu() {
@@ -271,7 +270,7 @@ void Gpu::transfer(Block b, uint8_t* host, size_t bytes, bool there) {
 int Gpu::put(const QMat& m) {
     if (m.card >= 0) return m.card;
     if (!takes(m.fmt)) throw GpuError("a layout the card does not know");
-    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.lut = m.lut; r.nc = m.nc; const uint8_t* from = m.data;
+    const size_t stride = group_layout(m.fmt, m.nc).stride; Matrix r; r.fmt = m.fmt; r.nc = m.nc; const uint8_t* from = m.data;
     for (int left = m.groups(); left > 0;) {
         Arena& a = space(stride, std::max<uint64_t>(expected_, uint64_t(left) * stride)); const int g = (int)std::min<uint64_t>(left, (a.room.bytes - a.used) / stride); const uint64_t bytes = uint64_t(g) * stride;
         r.part.push_back({int(arenas_.size()) - 1, uint32_t(a.used / 4), g}); write({r.part.back().arena, r.part.back().at}, from, bytes);
@@ -299,8 +298,8 @@ void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, siz
     bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
     for (int i = 0; i < n;) {
         const int k = std::min(kAtOnce, n - i);
-        const uint32_t rows = k > 4 ? 1 : 4, constants[] = {uint32_t(m.fmt), uint32_t(k), stops_, rows, std::bit_cast<uint32_t>(kLutUnit[m.lut])};  // of an invocation: with more vectors the sums of four would not fit into registers
-        f_.CmdBindPipeline(commands_, 1, book(m.fmt) ? program(1, constants, 5) : program(0, constants, 4)); int g = 0;  // of the part
+        const uint32_t rows = k > 4 ? 1 : 4, constants[] = {uint32_t(m.fmt), uint32_t(k), stops_, rows};  // of an invocation: with more vectors the sums of four would not fit into registers
+        f_.CmdBindPipeline(commands_, 1, program(0, constants, 4)); int g = 0;  // of the part
         for (auto& p : m.part) {
             const int a = std::max(first, g), e = std::min(end, g + p.groups);
             if (a < e) {
