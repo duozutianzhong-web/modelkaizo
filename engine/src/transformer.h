@@ -32,7 +32,7 @@ public:
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
     void accept(State& s, int n) override;
-    int card_layers() const override;
+    int card_layers() const override; bool card_guesses() const override;
     bool keeps_all(bool in_pass) const override { return !in_pass || !recurrent_; }
     uint64_t card_work() const override;
     std::vector<uint64_t> card_beside() const override;
@@ -98,7 +98,7 @@ protected:
     bool card_knows(int l) const;  // whether the card has the steps for this layer; asked before the weights are there
     int with_experts_ = 0;  // so many tokens at most are computed from beginning to end on the card, with the experts
     bool card_knows_experts() const;  // of all layers
-    void settle_on_card();
+    void settle_on_card(); void guesser_on_card(OnCard& o); bool guess_on_card(TransformerState& s, const float* in, float* normed, float* angles[2]); const QMat* guess_head() const;
     void card_meets(TransformerState& s);  // at the start of a pass: it gets what it lacks of this conversation
     // Computes layers from l on if they are there, and returns the first one that is left to do. That one's part before the experts may be done already: half; its feed-forward part is then in `side`. made: the logits too.
     int run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made);

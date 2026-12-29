@@ -89,9 +89,9 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (BlockDrafter::is(guess)) { block_ = std::make_shared<BlockDrafter>(guess, dim_, layers_, (int64_t)d.embed.rows); open_weights(work + block_->bytes + uint64_t(opt.max_batch) * dim_ * 4, 0, layers_); }
         else {
         auto s = std::make_shared<Drafter>(guess, dim_); uint64_t all = 0, experts = 0; for (auto& [n, m] : d.mats) all += m.bytes; for (auto& e : d.experts) for (auto& p : e.part) experts += p.bytes * d.count("expert_count");
-        if (!experts || (opt.ram ? opt.ram : usual_ram_bytes()) > work + state_bytes() + s->bytes + all + experts / 6) { open_weights(work + s->bytes, 0, layers_); draft_ = std::move(s); }  // with less room for experts each of them is worth more than a guess
+        if (!experts || (opt.ram ? opt.ram : usual_ram_bytes()) > work + state_bytes() + s->bytes + all + experts / 6) { draft_ = std::move(s); open_weights(work + draft_->bytes, 0, layers_); }  // with less room for experts each of them is worth more than a guess
         }
-    } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); }
+    } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; block_ = nullptr; }
     if (!draft_ && !block_) open_weights(work, 0, layers_);
     for (int l = 0; l < layers_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
