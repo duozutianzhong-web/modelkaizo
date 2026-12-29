@@ -1,6 +1,6 @@
 """The guest of the small PC (engine/machine) from the outside, without the host side of the program: the protocol, the limits, the names.
 guest.py KERNEL DISK PROGRAM...   PROGRAM: such as `modelkaizo machine`; DISK: disk.img as test_workshop leaves it."""
-import hashlib, os, queue, socket, struct, subprocess, sys, threading, time
+import hashlib, os, queue, socket, struct, subprocess, sys, threading, time, re
 
 
 class Guest:
@@ -110,6 +110,10 @@ if __name__ == '__main__':
     r = g.run('sleep 100', rows=24, columns=80, during=lambda g: (time.sleep(0.5), g.send('I', b'\x03'))); check('Ctrl+C in it', r['code'] == 130, r)
     for language, command, files in [('Python', 'python3 a.py', {'a.py': b'import sqlite3, json, hashlib; print(sum(range(10)), "\xe6\x97\xa5")'}), ('JavaScript', 'qjs a.js', {'a.js': b'console.log([1,2,3].map(x => x * 15).join())'}), ('C', 'tcc -o a a.c && ./a && tcc -run a.c', {'a.c': b'#include <stdio.h>\nint main(void) { printf("%d\\n", 45); return 0; }'}), ('SQL', "sqlite3 :memory: 'select 45'", {}), ('a script', './a.sh', {'a.sh': b'#!/bin/sh\necho 45'}), ('make', 'make -s', {'Makefile': b'all:\n\techo 45'})]:
         r = g.run(command, {'/work/' + k: v for k, v in files.items()}); check(f'{language}, {r["ms"]} ms', b'45' in r['out'] and r['code'] == 0, r)
+    r = g.run('gcc -Wall -Wextra -O2 -std=c11 a.c -o a -lm && ./a; python -c "print(2)"; node a.js 7; pytest -q t; echo $?; pytest -q u > /dev/null; echo $?; pip install x || echo no; gcc -fsanitize=address a.c', {
+        '/work/a.c': b'#include <math.h>\n#include <stdio.h>\nint main(int c, char **v) { printf("%g\\n", sqrt(c)); return 0; }\n', '/work/a.js': b'setTimeout(() => console.log(process.argv[2]), 1); console.error("e")',
+        '/work/t/test_a.py': b'import pytest\n@pytest.mark.parametrize("a", [1, 2])\ndef test_a(a): assert a', '/work/u/test_b.py': b'def test_b(): assert 0'})
+    check(f'what is typed out of habit, {r["ms"]} ms', re.fullmatch(rb'1\n2\n7\n\.\..*\n2 passed.*\n0\n1\nno\n', r['out'], re.S) and r['err'].startswith(b'e\n') and b'the settings' in r['err'] and b'checks nothing' in r['err'], r)
     r = g.run("date +%s"); check('the time of day', abs(int(r['out']) - time.time()) < 5, r)
     ask = 'import socket\nfor h, p in [("good.test", 443), ("good.test", 8080), ("bad.test", 80), ("1.1.1.1", 80), ("10.0.2.2", 80), ("localhost", 5000)]:\n    try:\n        s = socket.create_connection((h, p), 3); s.sendall(b"ping"); print(h, p, s.recv(9))\n    except OSError as e: print(h, p, "no")\n'.encode()
     r = g.run('python3 a.py', {'/work/a.py': ask}); check('no network', r['out'].count(b'no\n') == 6 and not r['asked'], r)
