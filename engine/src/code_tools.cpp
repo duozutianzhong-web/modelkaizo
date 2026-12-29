@@ -211,7 +211,8 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
         const std::string path = trimmed(arg("path")); done.set("path", path);
         try {
             if (c.name == "write_file") {
-                std::string text = bare(whole(arg("text"))); if (!text.empty() && !text.ends_with('\n')) text += '\n';
+                std::string text = bare(whole(arg("text"))); if (text.starts_with(path + ":\n")) text.erase(0, path.size() + 2);  // the name that read_file puts above a file, copied with it
+                if (!text.empty() && !text.ends_with('\n')) text += '\n';
                 done.set("text", text); tell("run", done); host_.change({{path, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
                 return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet.";
             }

@@ -108,5 +108,6 @@ int main() {
         CodeTools::Host h = host; h.many = true; CodeTools u(h); work.clear(); next.made = files("", 500); u.call(call("run_command", {{"command", "a"}}), done); check("but if he asked for them", work.size() == 500 && done.find("made")->a.size() == 200);
         next = {}; next.code = 1; next.err = "error: externally-managed-environment"; check("nothing can be installed", u.call(call("run_command", {{"command", "pip install a"}}), done).find("Nothing can be installed") != std::string::npos); work.clear();
     }
+    { CodeTools t(host); Json done; work.clear(); t.call(call("write_file", {{"path", "a.py"}, {"text", "a.py:\nprint(1)"}}), done); check("the name above a file is not in it", work.size() == 1 && work[0].data == "print(1)\n"); work.clear(); }
     std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
 }
