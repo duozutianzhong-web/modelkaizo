@@ -12,33 +12,7 @@ concurrency:
   group: windows-try-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  often:  # for a while only
-    if: github.event_name == 'workflow_dispatch'
-    strategy: {fail-fast: false, matrix: {part: [1, 2, 3]}}
-    runs-on: windows-2022
-    timeout-minutes: 40
-    env: {CMAKE_GENERATOR: Ninja, CMAKE_CXX_COMPILER_LAUNCHER: ccache, CCACHE_DIR: '${{ github.workspace }}/.ccache', CCACHE_COMPILERCHECK: content, PYTHONUTF8: 1}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.12'}
-      - uses: actions/cache/restore@v4
-        with: {path: .ccache, key: 'ccache-windows-2022-${{ github.sha }}', restore-keys: ccache-windows-2022-}
-      - run: |
-          choco install ccache --no-progress --yes
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
-          'CXX=clang-cl' >> $env:GITHUB_ENV
-      - run: python -m pip install numpy gguf
-      - shell: bash
-        run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-map && cmake --build build --target modelkaizo modelkaizo_trial && ls build/*.map
-      - shell: bash
-        run: |
-          [ ${{ matrix.part }} = 1 ] || (for i in 1 2; do python engine/tests/start/update.py build/modelkaizo_trial.exe > update$i.txt 2>&1; done) &
-          python engine/tests/start/often.py build/modelkaizo.exe 1000 ${{ matrix.part == 3 && 1 || 10 }}; grep -a FAILED update*.txt | cut -c1-600 || true
   install:
-    if: github.event_name == 'push'
     runs-on: windows-2025
     timeout-minutes: 40
     env:
