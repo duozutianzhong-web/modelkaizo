@@ -120,12 +120,13 @@ std::optional<Json> state() {
         if (now_s() - s.looked > 20) { const bool here = there(file(s.folder, to.name())); s.have = here ? to.bytes() : loaded_before(to, s.folder); s.need = here ? 0 : space_needed(to, s.folder); s.looked = now_s(); }
         j.set("have", double(s.have)); if (const uint64_t is = room(s.folder); is < s.need) j.set("missing", double(s.need - is));
     }
-    if (!s.now && s.reads > 0) { Json pace = Json::array(); for (auto& t : kToken) pace.a.push_back(Json(1 / (t.read / s.reads + t.work))); j.set("reads", s.reads); j.set("pace", pace); }
+    if (!s.now && s.reads > 0) { Json pace = Json::array(); for (bool large : {false, true}) pace.a.push_back(Json(other_model::pace(large, s.reads))); j.set("reads", s.reads); j.set("pace", pace); }
     if (!s.why.empty()) j.set("why", s.why);
     if (!s.old.empty()) j.set("old", true);
     if (!models_here::ours(file(s.folder, s.old.empty() ? source(s.now).name() : s.old))) j.set("stays", true);
     return j;
 }
+double pace(bool large, double reads) { const auto& t = kToken[large]; return 1 / (t.read / reads + t.work); }
 void measure() {
     std::string path; { std::lock_guard<std::mutex> l(s.m); if (s.now || s.reads > 0) return; path = file(s.folder, source(0).name()); }
     constexpr size_t kRead = 3300000 / kPage * kPage; File f; f.open(path, true); if (f.size() < 4 * kRead) return;  // as large as an expert with 8 bits, as many at once as the engine reads

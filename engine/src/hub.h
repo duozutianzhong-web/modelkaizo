@@ -23,6 +23,15 @@ struct Source {
 };
 extern Source kQwen4, kQwen8;  // the same model with 2 and with 8 bits. Nothing changes them but the program for tests
 std::vector<Source> look_up(std::string address);  // what a page or one file of it offers, smallest first; never empty. An address that ends in .json is that of a list made by make/list.py: a model of which some layers have experts of our own
+// What a page of the hub says of a model. All of it is a stranger's text.
+struct HubPage {
+    std::string repo, commit, licence, family, layout, begins, ends, changed;  // family: the architecture; layout: the chat template; begins, ends: its tokens; changed: a day
+    double weights = 0, loads = 0, likes = 0; bool locked = false; std::vector<Source> files = {};  // files: smallest first, only whole models that can be checked; none in a list
+    std::string title() const, maker() const { return repo.substr(0, repo.find('/')); }
+    bool known() const;  // whether the engine computes this family
+};
+HubPage page_of(const std::string& address);                  // like look_up(), but also what cannot be used
+std::vector<HubPage> search_hub(const std::string& words);    // GGUF models, the most loaded first. Nothing but the words goes out
 
 struct Progress { enum Step { Loading, Waiting, Checking, Broken, Converting, Changed } step; uint64_t done, all; double rate; };  // Waiting: for the connection; Broken: a file was damaged and is loaded again; Changed: another one has taken its place, and all begins anew
 using Tell = std::function<void(const Progress&)>;  // called about twice a second; may throw, which stops the work and leaves what can be continued
