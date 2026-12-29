@@ -216,6 +216,7 @@ std::string checked(const std::string& id, const Source& x) {  // why this one c
     if (same(id, x)) return "";
     std::string low = id; for (char& c : low) c = (char)std::tolower((unsigned char)c); const std::string stem = low.substr(0, low.find('.'));
     if (id.empty() || id[0] == '.' || id.size() > 180 || reserved(low) || stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.size() == 4 && std::isdigit((unsigned char)stem[3]))) return "このファイルの名前は、このPCでは使えません。";
+    if (const std::string type = unreadable_in(x.files[0].path); !type.empty()) return cannot_read(type);
     for (auto& f : x.files) if (f.sha256.size() != 64) return "配布元が、届いたファイルを確かめるための値を示していないので、ダウンロードできません。";
     if (source(id) || there(file(id)) || (!half(id) && std::any_of(x.files.begin(), x.files.end(), [](auto& f) { return there(in_folder(s.folder, f)) || there(in_folder(s.folder, f) + ".part"); }))) return "同じ名前のファイルが、もうあります。先にそれを消すか、名前を変えてください。"; return "";
 }

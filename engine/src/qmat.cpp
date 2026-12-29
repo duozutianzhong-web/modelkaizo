@@ -1,5 +1,6 @@
 #include "qmat.h"
 
+#include <cctype>
 #include <cstring>
 #include <stdexcept>
 
@@ -57,7 +58,15 @@ FmtChoice choose_format(uint32_t t, bool dense) {
         case G_Q8_0: case G_Q5_0: case G_IQ4_NL: return {Fmt::B8, 0};
         case G_BF16: case G_F16: case G_F32: return {Fmt::BF, 0};
     }
-    throw std::runtime_error(std::string("no matrix layout for ") + gtype_name(t));
+    throw Unreadable(gtype_name(t));
+}
+std::string unreadable_in(const std::string& name) {
+    std::string low = name; for (char& c : low) c = c == '-' ? '_' : (char)std::tolower((unsigned char)c);
+    for (uint32_t t : {G_Q4_1, G_Q5_1, G_IQ1_S, G_IQ1_M, G_TQ1_0, G_TQ2_0, G_MXFP4, G_NVFP4, G_Q1_0, G_Q2_0}) try { choose_format(t); } catch (const Unreadable& u) {
+        std::string k = u.type; for (char& c : k) c = (char)std::tolower((unsigned char)c);
+        for (size_t a = 0; (a = low.find(k, a)) != std::string::npos; a++) if ((!a || !std::isalnum((unsigned char)low[a - 1])) && (a + k.size() == low.size() || !std::isalnum((unsigned char)low[a + k.size()]))) return u.type;
+    }
+    return "";
 }
 
 static uint16_t rd16(const uint8_t* p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
