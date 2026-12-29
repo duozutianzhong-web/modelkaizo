@@ -40,6 +40,15 @@ int main(int argc, char** argv) {
     double from = now_s(); auto o = w.run({{{"a/b.txt", "old"}, {"c", "1"}}, "cat a/b.txt; printf new > a/b.txt; rm c; echo oops >&2; exit 3"}, {}, no); std::printf("   the first run %.2f s\n", now_s() - from);
     check("files, output, errors, code", o.code == 3 && o.out == "old" && o.err == "oops\n" && o.made.size() == 1 && o.made[0].path == "a/b.txt" && o.made[0].data == "new" && o.gone == std::vector<std::string>{"c"} && o.why.empty(), shown(o)); check("it takes RAM while it waits", lent > 0);
     from = now_s(); o = w.run({{}, "ls -A /work; cat"}, {}, no); check("a second run finds nothing of the first, and its input ends", o.out.empty() && o.code == 0 && now_s() - from < 2, shown(o)); std::printf("   the second run %.2f s\n", now_s() - from);
+    {  // a kept state that never answers: that of a kernel which only waits, in the place of the real one
+        std::string state; for (auto& e : fs::directory_iterator(at + "/pc")) if (const std::string n = e.path().filename().string(); n.starts_with("state-")) state = at + "/pc/" + n;
+        const uint32_t waits[1024] = {0x10500073, 0xffdff06f, 0x200000, 0, 0x1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05435352};  // wfi, back to it; what a kernel says of itself
+        std::ofstream(at + "/waits", std::ios::binary).write(reinterpret_cast<const char*>(waits), sizeof waits); w.reset();
+        std::vector<std::string> call(argv + 3, argv + argc); for (const std::string& x : {std::string("--memory"), std::to_string(w.state().rules.memory), std::string("--kernel"), at + "/waits", std::string("--disk"), at + "/pc/disk.img", std::string("--save"), state}) call.push_back(x);
+        int code; { Piped p(argv[2], call); p.write("S\0\0\0\0", 5); code = p.code(); } check("a silent state", !state.empty() && !code);
+        from = now_s(); o = w.run({{}, "echo hi"}, {}, no); const double s = now_s() - from; check("one that does not answer is started again, then made anew", o.out == "hi\n" && s > 12.9 && s < 25, std::to_string(s) + " s, " + shown(o));
+        w.reset(); from = now_s(); o = w.run({{}, "echo hi"}, {}, no); check("and the new one is good", o.out == "hi\n" && now_s() - from < 3, shown(o));
+    }
     w.end_input(); w.type("x");  // while nothing runs: for nobody
     { std::string seen; Workshop::Job j{{}, "read x; echo \"<$x>\"; cat", "one\n"}; j.open = true; std::thread t([&] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); w.type("two\n"); w.end_input(); }); o = w.run(j, [&](bool, std::string_view s) { seen += s; }, no); t.join(); check("input that goes on", o.out == "<one>\ntwo\n" && seen == o.out, shown(o)); }
     { Workshop::Job j{{}, "stty size; read x; echo \"[$x]\""}; j.rows = 24; j.columns = 80; std::thread t([&] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); w.type("hi\n"); }); o = w.run(j, {}, no); t.join(); check("a terminal", o.out == "24 80\r\nhi\r\n[hi]\r\n", shown(o)); }
