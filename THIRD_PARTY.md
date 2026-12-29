@@ -59,6 +59,9 @@ kernel's `tools/include/nolibc`, under the GNU Lesser General Public License 2.1
 What else runs in the PC (BusyBox, musl, Python, SQLite and others) is not in the programs: the PC loads it from Alpine Linux
 (https://alpinelinux.org) when it is made. The licences are named there with each package.
 
+`engine/tests/machine/riscv-tests.bin` holds programs built from riscv-tests (https://github.com/riscv-software-src/riscv-tests), Copyright (c) 2012-2015,
+The Regents of the University of California, under the BSD 3-Clause License in the file `riscv-tests.txt` next to it. They are used for tests only.
+
 ## Adobe
 
 Three tables in `web/documents.js` were made from data of Adobe: the names of glyphs and what they mean (`NAMES`, from the Adobe Glyph
