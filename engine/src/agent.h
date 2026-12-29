@@ -45,6 +45,7 @@ public:
     int open() const;                              // the number of the step that is open, from 0; -1: none
     // Of what the model wrote, one in a line. Steps that are done stay. False if there is none in it.
     bool lay(const std::string& steps);  // nor are those lost that the person has asked for
+    void lay_away();  // the plan for a goal that is about what is not here: a model planned to search for it, step after step, and made it up in the end
     // The answer for the model. The open step ends. Its rounds stay in `now` as long as the memory has room for them; once they are forgotten, its result is what remains.
     std::string step_done(const std::string& result, bool failed = false);
     std::vector<std::string> untried() const;      // programs that it has written and never run

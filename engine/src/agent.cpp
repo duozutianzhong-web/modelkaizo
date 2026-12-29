@@ -55,9 +55,9 @@ std::string AgentWork::so_far() const {
     s += "\nPlan:\n"; for (size_t i = 0; i < plan.size(); i++) { const Step& p = plan[i]; s += std::to_string(i + 1) + ". " + (p.state == "done" ? "[done] " : p.state == "failed" ? "[failed] " : p.state == "now" ? "[open now] " : "[later] ") + p.text + "\n"; if (!p.result.empty()) s += "   -> " + p.result + "\n"; }
     return s;
 }
-std::string AgentWork::to_plan(const std::string& files) const { return so_far() + (files.empty() ? "" : "\n" + files + "\n") + "\nLay down the plan now with the function plan: as few steps as the goal needs, often 2 or 3, in the language of the goal. What a step has read is forgotten when it ends, so it is used in the same step. If the goal is about something of the user's that is not here, the plan has one step only: to tell them what is missing and how they can give it." + (away ? "\nNothing of the user's PC is here: no file is attached, and no folder is open to you." : "") + in_words(goal); }
+std::string AgentWork::to_plan(const std::string& files) const { return so_far() + (files.empty() ? "" : "\n" + files + "\n") + "\nLay down the plan now with the function plan: as few steps as the goal needs, often 2 or 3, in the language of the goal. What a step has read is forgotten when it ends, so it is used in the same step. If the goal is about something of the user's that is not here, the plan has one step only: to tell them what is missing and how they can give it." + in_words(goal); }
 std::string AgentWork::to_work(const std::string& files) const {
-    const int i = open(); return so_far() + (files.empty() ? "" : "\n" + files + "\n") + (i < 0 ? "" : "\nWork on step " + std::to_string(i + 1) + " now: " + plan[i].text + "\nCall a function. What the steps before have made is there already and is not made again. As soon as this step has its result, call step_done.") + in_words(goal);
+    const int i = open(); return so_far() + (files.empty() ? "" : "\n" + files + "\n") + (i < 0 ? "" : "\nWork on step " + std::to_string(i + 1) + " now: " + plan[i].text + "\nCall a function. What the steps before have made is there already and is not made again. As soon as this step has its result, call step_done.") + (away ? "\nNothing of the user's PC is here: no file is attached, and no folder is open to you. There is nothing to look for. If the goal needs what lies there, call step_done now, with failed: what is missing and how they can give it. Make no samples and no stand-ins." : "") + in_words(goal);
 }
 std::string AgentWork::to_check(const std::string& contents) const {
     std::string later; for (auto& x : wishes) later += "\n- " + x;
@@ -84,12 +84,13 @@ bool AgentWork::lay(const std::string& text) {
     std::erase_if(l, [&](auto& x) { return std::any_of(asked.begin(), asked.end(), [&](auto& p) { return p.text == x.text; }); }); plan.insert(plan.end(), l.begin(), l.end()); plan.insert(plan.end(), asked.begin(), asked.end()); seen_.clear(); if (open() < 0) for (auto& p : plan) if (p.state == "open") { p.state = "now"; break; }
     return true;
 }
+void AgentWork::lay_away() { lay(japanese(goal) ? "あなたのPCの中の物はここからは見えないので、見えなくてもできることだけをする。できなければ、渡し方を伝えて終える" : "What lies on your PC cannot be seen from here: do only what can be done without it, or else tell how it can be given"); }
 std::string AgentWork::step_done(const std::string& result, bool failed) {
     const int i = open(); if (i < 0) return "No step is open."; Step& p = plan[i]; std::string r = trimmed(result);
     if (std::smatch m; std::regex_search(r, m, std::regex("^(failed|失敗)\\s*[:：]\\s*", std::regex::icase))) failed = true, r = trimmed(m.suffix());
     p.result = CodeTools::middle_cut(r, 800); p.state = failed ? "failed" : "done"; seen_.clear();
     // What is not here does not come from the next step either: a small model went on with photos that it had made up.
-    if (away && failed && std::none_of(plan.begin(), plan.end(), [](auto& x) { return x.state == "done"; })) for (auto& x : plan) if (x.state == "open" && !x.said) x.state = "failed", x.result = japanese(goal) ? "前の段ができなかったので、始めていない" : "Not begun, as the step before could not be done";
+    if (away && failed) for (auto& x : plan) if (x.state == "open" && !x.said) x.state = "failed", x.result = japanese(goal) ? "前の段ができなかったので、始めていない" : "Not begun, as the step before could not be done";
     for (auto& x : plan) if (x.state == "open") { x.state = "now"; return "Step " + std::to_string(i + 1) + " is noted. Step " + std::to_string(i + 2) + " is open now: " + x.text + "\nWhat stands above can be used and need not be read or made again. If it has its result already, call step_done."; }
     return "All steps are through.";
 }
@@ -105,9 +106,9 @@ std::string AgentWork::changed(const std::string& path) const {
 }
 bool AgentWork::of_web(const std::string& goal) { static const std::regex r("(ネット|ウェブ|\\bweb\\b|\\binternet\\b|\\bonline\\b).{0,60}(調べ|検索|探|さが|search|look|find)|(search|look)[^.\n]*\\b(web|online|internet)\\b|出典|検索して", std::regex::icase); return std::regex_search(goal, r); }
 bool AgentWork::of_his(const std::string& goal) {
-    static const std::regex r("(パソコン|(^|[^a-z])pc|ドライブ|デスクトップ|ピクチャ|(ダウンロード|ドキュメント|写真|画像)(の)?フォルダー?)(の(中|上|どこか)?|に|上|内|から|を|、)|(私|わたし|僕|俺|自分|うち)の.{0,30}(ファイル|写真|フォルダ|画像|動画|音楽|書類|メール)|\\b(my|our) ([a-z]+ ){0,2}(pc|computer|laptop|drive|desktop|folders?|photos?|pictures?|files?|documents?|downloads?)\\b|\\b[a-z]:(\\\\|/|ドライブ)", std::regex::icase),
-        code("(ドライブ|パソコン|pc|デスクトップ|フォルダー?).{0,40}(する|できる|調べる|表示する|整理する|分ける|数える)(ための)?(プログラム|スクリプト|コード|ツール|アプリ)|おすすめ|比較|選び方|の違い|\\b(script|program|tool|code|app)\\b", std::regex::icase);
-    return std::regex_search(goal, r) && !std::regex_search(goal, code);  // a program for it can be written without it
+    static const std::regex r("(パソコン|(^|[^a-z])pc|(^|[^a-z])[c-z]\\s?ドライブ|デスクトップ|ピクチャ)(の(中|上|どこか|[c-z]\\s?ドライブ|デスクトップ|ピクチャ|フォルダ|ファイル|写真|画像|動画|音楽|書類|ダウンロード|ドキュメント)|に(ある|置|入って|保存|溜|たま)|にあ|内(の|に)|上の|から)|(^|[^a-z])[c-z]\\s?ドライブ(の|を|に|から)|デスクトップを.{0,12}(片|整|きれい)|(ダウンロード|ドキュメント|写真|画像)(の)?フォルダー?(の|に|を|から|内)|(私|わたし|僕|俺|自分|うち)の.{0,30}(ファイル|写真|フォルダ|画像|動画|音楽|書類|メール)|\\b(my|our) ([a-z]+ ){0,2}(pc|computer|laptop|drive|desktop|folders?|photos?|pictures?|files?|documents?|downloads?)\\b|\\b[c-z]:(\\\\|/)", std::regex::icase),
+        else_("(する|できる|調べる|表示する|整理する|分ける|数える)(ための)?(プログラム|スクリプト|コード|ツール|アプリ)|方法|やり方|手順|仕方|コツ|教えて|おすすめ|比較|選び方|の違い|の歴史|\\b(script|program|tool|code|app|how to|how do)\\b", std::regex::icase);
+    return std::regex_search(goal, r) && !std::regex_search(goal, else_);  // a program for it, or how it is done, can be written without it
 }
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex nothing("^[(（]*(ok|なし|問題な|特にな|none)", std::regex::icase), open("^(\\[( |　|✗|✘|×|✕|✖|❌|)\\]|✗|✘|×|✕|✖|❌)\\s*"); std::vector<std::string> r; std::istringstream in(said);

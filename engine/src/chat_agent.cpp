@@ -114,6 +114,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (std::exchange(told_more, false) && !w.plan.empty()) tell_plan();
         if (stop_) w.wait = "stopped"; if (!w.wait.empty()) break;
         if (w.phase == AgentWork::WORK && (w.rounds >= may.rounds || had + now_s() - begun > may.minutes * 60)) w.over = true, w.phase = AgentWork::REPORT;
+        if (w.phase == AgentWork::PLAN && w.away) { w.lay_away(); w.phase = AgentWork::WORK; phase("plan"); tell_plan(); if (may.show) w.wait = "ask"; anew = true; if (!save(true)) return {}; continue; }
         if (w.phase == AgentWork::PLAN) {
             phase("plan"); ChatWriter x = fresh(w.to_plan(lab.there()), think, known); const auto open = think ? ChatFormat::Pieces() : fmt_.call("plan", 0, "steps", ""); if (think) x.add(fmt_.answer(true)); else x.add(fmt_.answered("", "", true)), x.add(open, true); x.flush();
             const Spoken s = speak(start(std::move(x.tokens), known), think, known, open, opt, "say", 0, emit); count(s); if (stop_) continue; std::string steps; for (auto& c : fmt_.calls(text_of(s.call))) if (c.name == "plan") steps = c.args["steps"];
