@@ -1,4 +1,4 @@
-# riscv64-linux-gnu-gcc -nostdlib -march=rv64gc -mabi=lp64d -Wl,-Ttext=0x80000000,--build-id=none,--no-relax -N -static -fno-pic; across.bin has it in the form of riscv-tests.txt.
+# riscv64-linux-gnu-gcc -nostdlib -march=rv64gc -mabi=lp64d -Wl,-Ttext=0x80000000,--build-id=none,--no-relax -N -static -fno-pic; ours.bin has it, with the others here, in the form of riscv-tests.txt.
 # M mode sets up pages and goes to S. There a jump leads to an instruction that lies across two pages, the second of which is away in all rounds but the last two;
 # the handler in M puts it there. a0 counts what the instruction did, a1 the faults.
 .option norvc

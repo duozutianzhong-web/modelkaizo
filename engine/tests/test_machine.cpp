@@ -177,6 +177,6 @@ int main(int argc, char** argv) {
     const auto dir = std::filesystem::temp_directory_path() / ("mk_machine_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); std::filesystem::create_directories(dir); folder = utf8(dir);
     std::string disk(65536, '\0'); for (size_t i = 0; i < disk.size(); i++) disk[i] = char(i * 7 + i / 512); write_all(folder + "/disk", disk); write_all(folder + "/out", disk);
     const int rounds = argc > 1 ? std::atoi(argv[1]) : 60; const uint64_t seed = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
-    try { processor("riscv-tests.bin", 134); processor("across.bin", 1); random_programs(rounds * 10, seed); known_attacks(); random_attacks(rounds, seed); } catch (const std::exception& e) { check(false, e.what()); }
+    try { processor("riscv-tests.bin", 134); processor("ours.bin", 3); random_programs(rounds * 10, seed); known_attacks(); random_attacks(rounds, seed); } catch (const std::exception& e) { check(false, e.what()); }
     std::filesystem::remove_all(dir); std::printf(bad ? "%d FAILED\n" : "all right\n", bad); return bad ? 1 : 0;
 }
