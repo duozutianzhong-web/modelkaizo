@@ -84,15 +84,17 @@ Transformer::Transformer(const Options& o) : Model(o) {
         L_.push_back(y); record_ += remembered(l);
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64), shortened = true;  // what a conversation may take is set aside at the start
-    opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess";
+    opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess"; const uint64_t given = opt.ram;
     if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try {
+        if (!given) opt.ram = usual_ram_bytes();  // which is not raised for guesses
+        open_card();
         if (BlockDrafter::is(guess)) { block_ = std::make_shared<BlockDrafter>(guess, dim_, layers_, (int64_t)d.embed.rows); open_weights(work + block_->bytes + uint64_t(opt.max_batch) * dim_ * 4, 0, layers_); }
         else {
         auto s = std::make_shared<Drafter>(guess, dim_); uint64_t all = 0, experts = 0; for (auto& [n, m] : d.mats) all += m.bytes; for (auto& e : d.experts) for (auto& p : e.part) experts += p.bytes * d.count("expert_count");
-        if (!experts || (opt.ram ? opt.ram : usual_ram_bytes()) > work + state_bytes() + s->bytes + all + experts / 6) { draft_ = std::move(s); open_weights(work + draft_->bytes, 0, layers_); }  // with less room for experts each of them is worth more than a guess
+        if (room_to_guess(opt.ram, work + state_bytes() + opt.besides + s->bytes, all, card ? card->left() : 0, experts)) { draft_ = std::move(s); open_weights(work + draft_->bytes, 0, layers_); }
         }
     } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; block_ = nullptr; }
-    if (!draft_ && !block_) open_weights(work, 0, layers_);
+    if (!draft_ && !block_) { opt.ram = given; open_weights(work, 0, layers_); }
     for (int l = 0; l < layers_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };
