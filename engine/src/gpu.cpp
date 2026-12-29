@@ -224,6 +224,7 @@ void Gpu::try_direct() {
     for (uint32_t k = 1; k < 4; k++) { for (size_t i = 0; i < kBytes; i++) p[i] = uint8_t((i * 2654435761u + k * 97) >> 16); if (!sees(p, kBytes) || !proves({0, 0}, p, kBytes)) { foreign_ = nullptr; return; } }
 }
 void Gpu::up_from(Block b, const uint8_t* p, size_t bytes) { copy(commands_, b, p, bytes); }
+void Gpu::alone(const std::string& why) { if (!alone_.exchange(true)) std::fprintf(stderr, "the graphics card does not copy and compute at once: %s\n", why.c_str()); }
 void Gpu::fetch(int way, const std::vector<Piece>& pieces) {
     Way& w = ways_[way]; if (lost_) throw GpuError("it has failed before");
     if (w.sent) { f_.DeviceWaitIdle(device_); f_.DestroySemaphore(device_, w.done, nullptr); w.done = 0; w.sent = false; }  // a pass was broken off before anybody waited for it

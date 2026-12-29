@@ -102,7 +102,8 @@ public:
     // Weights that lie in what it sees and come only for their turn. fetch() starts at once, beside lists that compute, if the card has a queue for that; the next list after await() begins when all has come.
     struct Piece { const uint8_t* from; Block to; size_t bytes; };
     static constexpr int kWays = 2;  // so many fetches at a time
-    bool apart() const { return aside_ != queue_; }
+    bool apart() const { return aside_ != queue_ && !alone_; }
+    static void alone(const std::string& why);  // something went wrong while one queue copied and the other computed: no card does that any more until the program ends
     void fetch(int way, const std::vector<Piece>& pieces);
     void await(int way) { awaited_.push_back(way); }
     int lend(const QMat& m, Block at);  // a matrix as put() makes it, whose weights somebody else brings to that place
@@ -119,6 +120,7 @@ private:
     struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0; };
     struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
     struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };
+    inline static std::atomic<bool> alone_{false};
     Gpu() = default;
     void start(uint64_t limit, bool direct);
     void try_direct();

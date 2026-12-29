@@ -91,7 +91,7 @@ public:
     virtual bool can_guess() const { return false; }
     static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
     virtual bool card_carries() const { return false; }  // whether layers can come to it for their turn: all of their weights, and nothing else reads them
-    WeightStore::Paces paces();  // measured in a few tenths of a second; all 0 if the card cannot fetch and compute at the same time
+    WeightStore::Paces paces();  // measured in a few tenths of a second; all 0 if the card cannot fetch and compute at the same time, or not with the same bits as one after the other: that is tried here
     virtual std::vector<uint64_t> card_beside() const { return {}; }  // what layers need there besides their matrices: WeightStore::load()
     virtual uint64_t card_work() const { return 0; }  // how much more than kCardWork the room for vectors on the graphics card takes
     virtual bool keeps_all(bool /*in_pass*/) const { return false; }  // whether a conversation is still whole when the card breaks, between passes or in one
@@ -116,7 +116,7 @@ public:
     int card_comes = 0;         // layers that come there for their turn, see Options::card_carries
     int card_lent = 0;          // and so many more as long as the conversation does not need the room
     const std::string& card_error() const { return card_error_; }  // the card is lost; nothing can be computed any more
-    void lose_card(const std::string& why) { card_error_ = why; if (card) card->lose(); }  // from now on every pass says so
+    void lose_card(const std::string& why) { card_error_ = why; if (card) card->lose(); if (card_comes) Gpu::alone(why); }  // from now on every pass says so
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
