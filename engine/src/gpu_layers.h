@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "gpu.h"
+#include "gpu_experts.h"
+#include "gpu_products.h"
 #include "gpu_run.h"
 
 namespace mk {
@@ -17,25 +19,28 @@ public:
     struct Matrix { int at = -1; Fmt fmt{}; int nr = 0, nc = 0, pad = 0; explicit operator bool() const { return at >= 0; } };
     // Weights of norms and biases: words from the beginning of the layer's own room on, or kNone. keys, values: the same for the attention memory, [head][ring][length] half floats.
     struct Layer {
-        Matrix q, k, v, qkv, o, pass, gate, up, down, own_gate, own; Gpu::Block room;
-        uint32_t before = kNone, after = kNone, ffn_before = kNone, ffn_after = kNone, q_norm = kNone, k_norm = kNone, v_norm = kNone, q_bias = kNone, k_bias = kNone, v_bias = kNone, bias = kNone, sinks = kNone, own_after = kNone, keys = 0, values = 0;
+        Matrix q, k, v, qkv, o, pass, gate, up, down, own_gate, own, router; Gpu::Block room;
+        uint32_t before = kNone, after = kNone, ffn_before = kNone, ffn_after = kNone, q_norm = kNone, k_norm = kNone, v_norm = kNone, q_bias = kNone, k_bias = kNone, v_bias = kNone, bias = kNone, sinks = kNone, own_after = kNone, route_norm = kNone, expert_norm = kNone, expert_after = kNone, sum_after = kNone, factor = kNone, tilt = kNone, gate_bias = kNone, up_bias = kNone, down_bias = kNone, keys = 0, values = 0;
         int heads = 0, kv_heads = 0, len = 0, from = 0, rope = 0; uint32_t ring = 0, window = 0; float scale = 1;
-        bool rotate = false, feeds = false, aside = false;  // feeds: there is a feed-forward part; aside: whose result is not added but comes back, as something else belongs to it
+        bool rotate = false, feeds = false, aside = false, experts = false;  // feeds: there is a feed-forward part; aside: whose result is not added at once, as that of the experts belongs to it; experts: a run has them if Tokens::experts
     };
     struct Shape {
         int dim, layers, own = 0, dims[2] = {0, 0}; bool pairs = false, gelu = false; float eps = 0, after_eps = 0, by = 1; uint64_t seen = 0;  // own: length of the embeddings that each layer has; dims: of the two rotations; seen: the most scores that one token needs
-        int q = 0, kv = 0, inner = 0, pads = 0; uint64_t record = 0;  // the largest matrix of queries, of keys, of the feed-forward part; of any input with its padding; bytes that a token leaves in the attention memory
+        int q = 0, kv = 0, inner = 0, pads = 0; uint64_t record = 0; int experts = 0, top = 0, ff = 0; bool shifted = false, shares = true; float share = 1;  // the largest matrix of queries, of keys, of the feed-forward part; of any input with its padding; bytes that a token leaves in the attention memory; of the experts, 0: none here; see Model::MoeRule
     };
     static uint64_t bytes(const Shape& s) { return places(s).end * 4; }  // of the room for vectors
     bool fits(int logits) const { return logits <= kTokens && uint64_t(logits) * uint64_t(end.head.nr) <= at_.scores; }  // whether one run can make so many
     GpuLayers(Gpu& g, const Shape& s);
 
     std::vector<Layer> layer;
+    static constexpr int kFew = ExpertProducts::kTokens;  // tokens at once in a run with experts
+    void take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool);  // with so much of the card's memory; throws GpuError if that is too little. After the layers have their rooms
+    std::unique_ptr<CardExperts> store;  // or null
     struct Tokens {
         int64_t P; int n; float* x;             // tokens before these; [n][dim], in and out
         const float *angles[2], *scale;         // [n][dims], [n]
         const float* own;                       // [n][layers][own]
-        float *aside; int logits; float* to;    // of the last layer, if it has such a part; of how many of the last tokens the logits are wanted: then x does not come back
+        bool experts; float *aside; int logits; float* to;  // aside: of the last layer, if it has such a part and the experts are left out; of how many of the last tokens the logits are wanted: then x does not come back
     };
     struct End { Matrix head; Gpu::Block norm; } end;  // what makes logits of the vectors
     using Memory = std::function<uint8_t*(int layer, bool values)>;  // the processor's, as it lies there
@@ -43,7 +48,7 @@ public:
     void bring(int l, int64_t from, int64_t to, const Memory& m);     // what the tokens [from, to) left there, to the card
 
 private:
-    struct Places { uint32_t res, y, side, in[3], a, b, c, gate, out, angles[2], scale, own, score; uint64_t end, scores; };
+    struct Places { uint32_t res, y, side, in[3], a, b, c, gate, out, angles[2], scale, own, picks, route, record, up, down, ready, outs, score; uint64_t end, scores; };
     static Places places(const Shape& s);
     struct Input { uint32_t floats = kNone, record = kNone; int nc = 0; };
     // Steps that make the input of all these matrices, and then their products.
@@ -57,9 +62,11 @@ private:
     void turn(const Layer& L, uint32_t x, int step, int heads, uint32_t bias, uint32_t weight, uint32_t to, bool store, bool turned);
     void attend(const Layer& L, const Layer& memory);
     void feed_forward(const Layer& L, int l);
+    void moe(const Layer& L, int l);
+    void finish(const Layer& L, int l);  // adds the latest product, and the layer's own embedding of the token
     void stage(std::function<void()> f) { run_.add({[this, f](uint32_t) { f(); g_.then(); }, {}}); }
     void spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t at, size_t bytes)>& f) const;  // where these tokens lie in a memory, from its beginning
-    Gpu& g_; const Shape s_; const Places at_; GpuRun run_; int64_t P_ = 0; int n_ = 1, before_ = 1; struct { int norm, act, turn, score, softmax, mix; } do_;
+    Gpu& g_; const Shape s_; const Places at_; GpuRun run_; int64_t P_ = 0; int n_ = 1, before_ = 1; struct { int norm, act, turn, score, softmax, mix, choose, gather; } do_; std::unique_ptr<ExpertProducts> products_; const PackDir* pack_ = nullptr;
 };
 
 }  // namespace mk

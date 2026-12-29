@@ -23,17 +23,23 @@ bool Transformer::card_knows(int l) const {
     return L.sort == Layer::Attention && !latent_ && attn_cap_ == 0 && !norm_last_ && !erf_ && !square_ && L.key == L.value && vec("attn_q_norm.weight") <= L.key && vec("attn_k_norm.weight") <= L.key && (L.from == l ? uint64_t(ring(L)) * remembered(l) + (1 << 20) <= card->widest() : card_knows(L.from))
         && (d.mats.count(b + "attn_qkv.weight") || d.rows(b + "attn_q.weight") == Q) && (!d.mats.count(b + "attn_gate.weight") || d.rows(b + "attn_gate.weight") == Q);
 }
+bool Transformer::card_knows_experts() const {
+    if (std::none_of(L_.begin(), L_.end(), [](const Layer& L) { return L.experts; }) || !ws->dir.mixed.empty() || rule_.sigmoid || rule_.situ > 0 || rule_.square || rule_.router_dim || rule_.top_k > ExpertProducts::kRanks || rule_.experts > int(CardExperts::kEach) || (rule_.shifted ? rule_.clamp != 7 : rule_.clamp > 0)) return false;
+    for (int l = 0; l < layers_; l++) if (const auto& m = L_[l].moe; L_[l].experts && (!card_knows(l) || m.shared || m.bias || m.limits.up > 0 || !ExpertProducts::takes(ws->dir.experts[l]) || !m.gb != !m.db)) return false;
+    return true;
+}
 GpuLayers::Shape Transformer::card_shape() const {
     GpuLayers::Shape s; s.dim = dim_; s.layers = layers_; s.own = own_; for (int i = 0; i < (window_ > 0 ? 2 : 1); i++) s.dims[i] = rope_[i].dims; s.pairs = pairs_; s.gelu = gelu_; s.eps = eps_; s.after_eps = post_eps_; s.by = residual_scale_; s.record = record_;
     for (auto& [n, m] : ws->dir.mats) if (n.rfind("blk.", 0) == 0 && std::stoi(n.substr(4)) < layers_ && card_knows(std::stoi(n.substr(4)))) { s.pads = std::max(s.pads, m.nc); if (n.find("ffn_") != std::string::npos || n.find("inp_gate") != std::string::npos) s.inner = std::max(s.inner, m.nr); }
     for (int l = 0; l < layers_; l++) if (card_knows(l)) { const Layer& L = L_[l]; s.q = std::max(s.q, int(align_up(L.heads * L.key, kRows))); s.kv = std::max(s.kv, int(align_up(L.kv_heads * L.key, kRows))); s.seen = std::max<uint64_t>(s.seen, uint64_t(L.heads) * align_up(window(L) + 1, 16)); }
+    if (card_knows_experts()) { s.experts = rule_.experts; s.top = rule_.top_k; s.ff = rule_.ff; s.shifted = rule_.shifted; s.shares = rule_.normalize; s.share = rule_.scale; }
     s.seen = std::max<uint64_t>(s.seen, ws->dir.rows("output.weight")); return s;
 }
 uint64_t Transformer::card_work() const {
     bool any = false; for (int l = 0; l < layers_; l++) any |= card_knows(l); if (!any) return 0;
     const uint64_t all = GpuLayers::bytes(card_shape()); return all - std::min<uint64_t>(all, kCardWork); }
 std::vector<uint64_t> Transformer::card_beside() const {
-    std::vector<uint64_t> r{card_work() + size_t(dim_) * 4}; const uint64_t vectors = uint64_t(8 * dim_ + 8 * 1024) * 4;
+    std::vector<uint64_t> r{card_work() + size_t(dim_) * 4}; const uint64_t vectors = (uint64_t(12 * dim_ + 8 * 1024) + (card_knows_experts() ? uint64_t(rule_.experts) * (2 * rule_.ff + dim_ + 2) : 0)) * 4;
     for (int l = 0; l < layers_; l++) { const Layer& L = L_[l]; r.push_back(card_knows(l) ? uint64_t(L.from == l ? ring(L) : 0) * remembered(l) + vectors + uint64_t(L.heads + 2 * L.kv_heads) * L.key * 4 : 0); } return r;
 }
 
@@ -47,6 +53,7 @@ void Transformer::settle_on_card() {
     if (std::none_of(whole.begin(), whole.end(), [](char w) { return w; })) return;
     try {
         std::unique_ptr<OnCard, Drop> on(new OnCard(*card, card_shape())); auto& g = *card; const auto put = [&](const QMat& m) { return GpuLayers::Matrix{!m.data ? -1 : m.card >= 0 ? m.card : g.put(m), m.fmt, m.nr, m.nc, m.pad}; };
+        bool experts = card_knows_experts(); for (int l = 0; l < layers_; l++) experts &= !L_[l].experts || (whole[l] && held(L_[l].moe.router));
         for (int l = 0; l < layers_; l++) {
             const Layer& L = L_[l]; GpuLayers::Layer y; y.from = L.from; if (!whole[l]) { on->steps.layer.push_back(y); continue; }
             y.q = put(L.q); y.k = put(L.k); y.v = put(L.v); y.qkv = put(L.qkv); y.o = put(L.o); y.pass = put(L.og); y.gate = put(L.gate); y.up = put(L.up); y.down = put(L.down); y.own_gate = put(L.lgate); y.own = put(L.lproj);
@@ -55,10 +62,17 @@ void Transformer::settle_on_card() {
             if (L.from == l) { const uint32_t each = uint32_t(uint64_t(y.ring) * L.kv_heads * L.key / 2); y.values = each; at = 2 * each; }
             const int H = L.heads * L.key, G = L.kv_heads * L.key; vec(y.before, L.an, dim_); vec(y.after, L.pan, dim_); vec(y.ffn_before, L.fn, dim_); vec(y.ffn_after, y.aside ? L.pdn : L.pfn, dim_); vec(y.own_after, L.lpn, dim_);
             vec(y.q_norm, L.qn, L.key); vec(y.k_norm, L.kn, L.key); vec(y.v_norm, norm_values_ ? ones_.data() : nullptr, L.key); vec(y.q_bias, L.qb, H); vec(y.k_bias, L.kb, G); vec(y.v_bias, L.vb, G); vec(y.bias, L.ob, dim_); vec(y.sinks, L.sinks, L.heads);
+            if (experts && L.experts) {
+                const auto& m = L.moe; y.experts = true; y.router = put(m.router); vec(y.expert_norm, L.router ? L.en : L.fn, dim_); if (L.router) vec(y.route_norm, L.router, dim_), vec(y.expert_after, L.pen, dim_); else y.route_norm = y.expert_norm;
+                const int E = rule_.experts; vec(y.factor, m.factor, E); vec(y.tilt, m.tilt, E); vec(y.gate_bias, m.gb, E * rule_.ff); vec(y.up_bias, m.ub, E * rule_.ff); vec(y.down_bias, m.db, E * dim_);
+                if (y.aside) vec(y.sum_after, L.pfn, dim_);
+            }
             y.room = g.room(size_t(std::max(at, 1u)) * 4, false); for (auto& [to, v] : vectors) g.write({y.room.arena, y.room.at + to}, v.first, size_t(v.second) * 4);
             on->steps.layer.push_back(y);
         }
         if (whole.back() && head_.card >= 0) { on->steps.end = {put(head_), g.room(size_t(dim_) * 4, false)}; g.write(on->steps.end.norm, out_norm_, size_t(dim_) * 4); }
+        if (experts) try { on->steps.take_experts(*ws, g.left() - std::min(g.left(), opt.card_besides), &pool); for (int p : on->steps.store->pools()) card_experts += p; with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.end(), [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew; }  // a long pass is better off here, layer by layer, if experts have to take turns there
+        catch (const GpuError&) {}  // else they are computed here
         on->whole = std::move(whole); on_card_ = std::move(on);
     } catch (const GpuError&) {}  // else only its matrices are there
 }
@@ -71,20 +85,21 @@ void Transformer::card_meets(TransformerState& s) {
     card->did.passes++;
 }
 int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made) {
-    auto& o = *on_card_; int last = l; if (L_[l].experts) last += o.whole[l]; else while (last < layers_ && o.whole[last] && !L_[last].experts && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
+    auto& o = *on_card_; const bool all = n <= with_experts_, alone = L_[l].experts && !all;  // alone: up to its experts
+    int last = l; if (alone) last += o.whole[l]; else while (last < layers_ && o.whole[last] && (all || !L_[last].experts) && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
     if (last == l) return l;
-    for (int i = l; i < last && !L_[l].experts; i++) enter(i);
-    made = last == layers_ && !L_[l].experts && n_logits > 0 && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
+    for (int i = l; i < last && !alone; i++) enter(i);
+    made = last == layers_ && !alone && n_logits > 0 && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
     for (int a = 0; a < n;) {
-        int m = std::min(GpuLayers::kTokens, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
+        int m = std::min(all ? GpuLayers::kFew : GpuLayers::kTokens, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
         for (int t = 0; t < m; t++) sharp[t] = sharpness(s.len() + a + t);
-        GpuLayers::Tokens t{s.len() + a, m, x + size_t(a) * dim_, {}, sharp.data(), own ? own + size_t(a) * layers_ * own_ : nullptr, side ? side + size_t(a) * dim_ : nullptr, made && a + m == n ? n_logits : 0, logits};
+        GpuLayers::Tokens t{s.len() + a, m, x + size_t(a) * dim_, {}, sharp.data(), own ? own + size_t(a) * layers_ * own_ : nullptr, all, side ? side + size_t(a) * dim_ : nullptr, made && a + m == n ? n_logits : 0, logits};
         for (int i = 0; i < 2; i++) if (!rope_[i].at.empty()) t.angles[i] = rope_[i].at.data() + size_t(a) * rope_[i].dims;
         try { o.steps.run(l, last, t, memory_of(s)); } catch (const GpuError& e) { lose_card(e.what()); throw; }
         a += m;
     }
     if (std::none_of(o.whole.begin() + last, o.whole.end(), [](char w) { return w; })) o.held = s.len() + n;
-    half = L_[l].experts; return half ? l : last;
+    half = alone; return half ? l : last;
 }
 
 }  // namespace mk

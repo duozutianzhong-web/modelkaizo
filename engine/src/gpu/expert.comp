@@ -1,5 +1,5 @@
 #version 450
-// The products of the experts of a layer, each with its own inputs, in the layouts D3, Y3, N4, K5, K4, B8 and Q4 of qmat.h. Which experts is known only on the
+// The products of the experts of a layer, each with its own inputs, in the layouts D3, Y3, N4, K5, K4, K6, B8 and Q4 of qmat.h. Which experts is known only on the
 // card, and the weights stay as small there as in the file. Numbers as in product.comp: those of kernels_scalar.cpp, bit for bit.
 // Several tokens may have chosen the same expert. The first of them computes for all, so the weights are read once; the others have nothing to do.
 #extension GL_GOOGLE_include_directive : require
@@ -13,7 +13,7 @@ int dot4(uint a, uint b) {
     x *= y; return x.x + x.y + x.z + x.w;
 }
 #endif
-layout(constant_id = 0) const uint KIND = 11;   // Fmt: 1 N4, 2 K5, 4 B8, 11 D3, 12 Y3, 16 Q4, 17 K4
+layout(constant_id = 0) const uint KIND = 11;   // Fmt: 1 N4, 2 K5, 3 K6, 4 B8, 11 D3, 12 Y3, 16 Q4, 17 K4
 layout(constant_id = 1) const uint MOST = 16;   // tokens, up to a power of 2
 layout(constant_id = 2) const uint SHARE = 8;   // pairs of token and rank that have the same input
 layout(constant_id = 3) const uint NC = 2048;

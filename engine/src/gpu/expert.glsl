@@ -12,6 +12,17 @@ void ROW(uint g, uint row, uint count) {
         precise float sa[M], sm[M]; for (uint i = 0; i < M; i++) { sa[i] = 0; sm[i] = 0; }  // sm: of the minimums, only in K5 and K4
         for (uint k = s * 8; k < s * 8 + 8; k++) {
             int a[M], scale; for (uint i = 0; i < M; i++) a[i] = 0;
+            if (KIND == 3) {  // each 16 inputs have a scale of their own, and codes that are 32 too large
+                for (uint h = 2 * k; h < 2 * k + 2; h++) {
+                    const uint more = w[g + p.extra + h * 16 + r]; int e[M]; for (uint i = 0; i < M; i++) e[i] = -32 * int(b[from[i] + NC / 4 + NC / 32 + h]);
+                    for (uint j = 0; j < 2; j++) {
+                        const uint v = w[g + (h * 2 + j) * 16 + r], lo = (v & 0x0f0f0f0fu) | ((j == 0 ? more << 4 : more) & 0x30303030u), hi = (v >> 4 & 0x0f0f0f0fu) | ((j == 0 ? more << 2 : more >> 2) & 0x30303030u), q = h * 4 + 2 * j;
+                        for (uint i = 0; i < M; i++) e[i] += dot4(lo, b[from[i] + q]) + dot4(hi, b[from[i] + q + 1]);
+                    }
+                    const float f = float(bitfieldExtract(int(w[g + p.scales + h * 4 + (r >> 2)]), int(r & 3) * 8, 8)); for (uint i = 0; i < M; i++) sa[i] = mul_add(product_of(f, get(from[i] + NC / 4 + k)), float(e[i]), sa[i]);
+                }
+                continue;
+            }
             if (KIND == 1) {
                 for (uint j = 0; j < 4; j++) { const uint v = w[g + (k * 4 + j) * 16 + r], lo = values(v), hi = values(v >> 4), q = k * 8 + 2 * j; for (uint i = 0; i < M; i++) a[i] += dot4(lo, b[from[i] + q]) + dot4(hi, b[from[i] + q + 1]); }
                 scale = bitfieldExtract(int(w[g + p.scales + k * 4 + (r >> 2)]), int(r & 3) * 8, 8);
