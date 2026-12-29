@@ -1,13 +1,14 @@
 // A row of an expert with M inputs, the first `count` of which are wanted: part of expert.comp, once for each M, so that a driver can keep all sums in registers.
 void ROW(uint g, uint row, uint count) {
     const uint r = row & 15, bits = (r & 7) * 4, upper = r >> 3; uint from[M]; precise float acc[M]; for (uint i = 0; i < M; i++) { from[i] = p.from + pairs[i] / SHARE * p.step_in; acc[i] = 0; }
-    if (KIND == 4 || KIND == 16) for (uint k = 0; k < NC / 32; k++) {
+    if (KIND == 4 || KIND == 16 || KIND == 18) for (uint k = 0; k < NC / 32; k++) {
         int a[M]; for (uint i = 0; i < M; i++) a[i] = 0;
         if (KIND == 16) {  // value + 8, two to a byte
             for (uint c = k * 8; c < k * 8 + 8; c += 2) { const uint v = w[g + c * 8 + r], lo = v & 0x0f0f0f0fu, hi = v >> 4 & 0x0f0f0f0fu; for (uint i = 0; i < M; i++) a[i] += dot4(lo, b[from[i] + c]) + dot4(hi, b[from[i] + c + 1]); }
             for (uint i = 0; i < M; i++) { const uint q = from[i] + NC / 4 + NC / 32 + 2 * k; a[i] -= 8 * (int(b[q]) + int(b[q + 1])); }
-        } else for (uint c = k * 8; c < k * 8 + 8; c++) { const uint v = w[g + c * 16 + r]; for (uint i = 0; i < M; i++) a[i] += dot4(v, b[from[i] + c]); }
-        const float f = half_float(bitfieldExtract(w[g + p.scales + k * 8 + (r >> 1)], int(r & 1) * 16, 16)); for (uint i = 0; i < M; i++) acc[i] = mul_add(product_of(f, get(from[i] + NC / 4 + k)), float(a[i]), acc[i]);
+        } else if (KIND == 18) for (uint c = k * 8; c < k * 8 + 8; c += 2) { const uint v = w[g + c * 8 + r], lo = values(v), hi = values(v >> 4); for (uint i = 0; i < M; i++) a[i] += dot4(lo, b[from[i] + c]) + dot4(hi, b[from[i] + c + 1]); }
+        else for (uint c = k * 8; c < k * 8 + 8; c++) { const uint v = w[g + c * 16 + r]; for (uint i = 0; i < M; i++) a[i] += dot4(v, b[from[i] + c]); }
+        const float f = KIND == 18 ? uintBitsToFloat(bitfieldExtract(w[g + p.scales + k * 4 + (r >> 2)], int(r & 3) * 8, 8) << 23) : half_float(bitfieldExtract(w[g + p.scales + k * 8 + (r >> 1)], int(r & 1) * 16, 16)); for (uint i = 0; i < M; i++) acc[i] = mul_add(product_of(f, get(from[i] + NC / 4 + k)), float(a[i]), acc[i]);
     } else for (uint s = 0; s < NC / 256; s++) {
         precise float sa[M], sm[M]; for (uint i = 0; i < M; i++) { sa[i] = 0; sm[i] = 0; }  // sm: of the minimums, only in K5 and K4
         for (uint k = s * 8; k < s * 8 + 8; k++) {

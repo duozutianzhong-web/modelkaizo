@@ -7,12 +7,13 @@
 
 namespace mk {
 
-const float kLutUnit[4] = {0.25f, 1, 1, 0.125f};
-const int8_t kLut[4][16] = {
+const float kLutUnit[LUTS] = {0.25f, 1, 1, 0.125f, 1};
+const int8_t kLut[LUTS][16] = {
     {-4, -12, -20, -28, -36, -44, -52, -62, 4, 12, 20, 28, 36, 44, 52, 62},
     {-1, -3, -5, -7, -9, -11, -13, -15, 1, 3, 5, 7, 9, 11, 13, 15},
     {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113},
     {-8, -25, -43, 0, 0, 0, 0, 0, 8, 25, 43, 0, 0, 0, 0, 0},
+    {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12},
 };
 
 GroupLayout group_layout(Fmt f, int nc) {
@@ -35,6 +36,7 @@ GroupLayout group_layout(Fmt f, int nc) {
         case Fmt::K6: case Fmt::T6: lay(2048, 1024, 256, 0, 32, 0); break;
         case Fmt::B8: lay(4096, 0, 256, 0, 0, 0); break;
         case Fmt::Q4: lay(2048, 0, 256, 0, 0, 0); break;
+        case Fmt::M4: lay(2048, 0, 128, 0, 0, 0); break;
         case Fmt::R2: case Fmt::R3: case Fmt::R4: lay(1024 + 512 * ring_planes(f), 0, 32, 0, 0, 0); l.dmin = l.d + 2 * kRows; l.stride = align_up(l.dmin, 64); break;
         case Fmt::BF: l.stride = align_up((size_t)nc * kRows * 2, 64); break;
         case Fmt::FF: l.stride = (size_t)nc * kRows * 4; break;
@@ -54,6 +56,7 @@ FmtChoice choose_format(uint32_t t, bool dense) {
         case G_Q5_K: return {Fmt::K5, 0};
         case G_Q6_K: case G_Q3_K: return {Fmt::K6, 0};
         case G_Q4_0: return {Fmt::Q4, 0};
+        case G_MXFP4: return {Fmt::M4, LUT_MX};
         case G_Q8_0: case G_Q5_0: case G_IQ4_NL: return {Fmt::B8, 0};
         case G_BF16: case G_F16: case G_F32: return {Fmt::BF, 0};
     }
@@ -110,10 +113,12 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
         for (int s = 0; s < nc / kSuper; s++) {
             const int c0 = s * kSuper;
             auto put_d = [&](size_t base, uint16_t h) { std::memcpy(dst + base + (s * kRows + r) * 2, &h, 2); };
-            if (ch.fmt == Fmt::Q4) {  // the codes stay as they are: value + 8
+            if (ch.fmt == Fmt::Q4 || ch.fmt == Fmt::M4) {  // the codes stay as they are: value + 8, or places in the table
+                const bool mx = ch.fmt == Fmt::M4; const size_t each = gtype_info(gt).bytes;
                 for (int b = 0; b < 8; b++) {
-                    const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; std::memcpy(dst + L.scales + ((s * 8 + b) * kRows + r) * 2, q, 2);
-                    for (int i = 0; i < 32; i += 8) { const uint64_t v = rd64(q + 2 + i % 16); nibs(r, c0 + b * 32 + i, (i < 16 ? v : v >> 4) & kNib); }
+                    const uint8_t* q = rows + r * rb + (s * 8 + b) * each; const size_t at = (s * 8 + b) * kRows + r;
+                    if (mx) dst[L.scales + at] = uint8_t(q[0] ? q[0] - 1 : 0); else std::memcpy(dst + L.scales + at * 2, q, 2);  // M4: the exponent as a float has it, of the table's unit, which is a half
+                    for (int i = 0; i < 32; i += 8) { const uint64_t v = rd64(q + each - 16 + i % 16); nibs(r, c0 + b * 32 + i, (i < 16 ? v : v >> 4) & kNib); }
                 }
                 continue;
             }
@@ -306,6 +311,7 @@ void decode_group(const QMat& m, int gi, float* out) {
             v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (q - 32); break; }
         case Fmt::B8: v = h16(L.scales, b * kRows + r) * (int8_t)g[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)]; break;
         case Fmt::Q4: v = h16(L.scales, b * kRows + r) * (nib() - 8); break;
+        case Fmt::M4: v = power_of_two(g[L.scales + b * kRows + r]) * kLut[LUT_MX][nib()]; break;
         case Fmt::T6: v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (((g[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) * 16 - 24.5f); break;
         case Fmt::R2: case Fmt::R3: case Fmt::R4: { const uint32_t u = uint32_t(rd16(g + L.d + r * 2)) << 16; std::memcpy(&v, &u, 4); v *= m.ring->step[ring_scale(g, L, r, c)] * ring_value(*m.ring, ring_window(m.fmt, g, r, c)); break; }
         case Fmt::BF: { uint32_t u = uint32_t(rd16(g + (size_t(c) * kRows + r) * 2)) << 16; std::memcpy(&v, &u, 4); break; }
