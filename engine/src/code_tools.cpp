@@ -147,6 +147,7 @@ std::vector<std::string> CodeTools::failing(const std::vector<Json>& runs) {
 
 bool CodeTools::mine(const std::string& f) { return std::any_of(kFunctions.begin(), kFunctions.end(), [&](auto& x) { return x.name == f; }); }
 bool CodeTools::runs(const std::string& f) { return f == "run_code" || f == "run_command"; }
+bool CodeTools::needs_pc(const ChatFormat::Call& c) { const auto i = c.args.find("path"); return runs(c.name) || (mine(c.name) && i != c.args.end() && trimmed(i->second).starts_with("/folder/")); }
 
 bool CodeTools::about(const std::string& question) {
     if (!valid_utf8(question)) return false;
@@ -208,7 +209,7 @@ static bool wants_arguments(const std::string& code) { static const std::regex r
 std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
-    if (const std::string path = trimmed(arg("path")); (c.name == "write_file" || c.name == "read_file") && path.starts_with("/folder/")) {  // the user's folder is reached only from within the PC, and there his permission counts
+    if (const std::string path = trimmed(arg("path")); needs_pc(c) && !runs(c.name)) {  // the user's folder is reached only from within the PC, and there his permission counts
         const auto quoted = [](const std::string& x) { std::string r = "'"; for (char k : x) r += k == '\'' ? std::string("'\\''") : std::string(1, k); return r + "'"; }; std::string text = bare(whole(arg("text"))), end = "END_OF_FILE"; while (text.find(end) != text.npos) end += "_"; if (!text.empty() && !text.ends_with('\n')) text += '\n';
         ChatFormat::Call d = c; d.name = "run_command"; d.args = {{"command", c.name == "read_file" ? "cat " + quoted(path) : "mkdir -p " + quoted(path.substr(0, path.rfind('/'))) + " && cat > " + quoted(path) + " << '" + end + "'\n" + text + end}}; return work(d, done);
     }

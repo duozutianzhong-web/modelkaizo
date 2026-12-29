@@ -21,6 +21,7 @@ public:
     static constexpr int kRuns = 5, kCalls = 12, kSlips = 3;  // in one answer. kSlips: runs whose program never began, which do not count
     static bool mine(const std::string& function);
     static bool runs(const std::string& function);
+    static bool needs_pc(const ChatFormat::Call& c);  // something runs for it: a program, or a file in the folder of the user, which only the PC reaches
     static bool about(const std::string& question);  // it wants a program written, mended, tried or run, in a language that the PC knows. Not for what a word of programming means, nor for a search
     // The block that is marked for running, once its closing fence is there: a call of run_code with the language and the code. Without a name: there is none.
     static ChatFormat::Call marked(const std::string& text);

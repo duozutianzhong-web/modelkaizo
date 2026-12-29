@@ -156,7 +156,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             if (c.name == "plan") { if (w.lay(arg("steps"))) put("The plan is laid down."), moved = true; else put("There was no step in it. One step per line."); }
             else if (c.name == "step_done" && web && w.searches.a.empty() && !std::exchange(sent_out, true) && AgentWork::of_web(w.goal)) put("Not yet: this asks for the web, and nothing was searched so far. Call web_search now, with the words to look for."), search_now = !think;
             else if (c.name == "step_done") { put(w.step_done(arg("result"))); moved = true; }
-            else if (CodeTools::mine(c.name)) { if (!pc_too && CodeTools::runs(c.name)) { put("Code cannot be run now."); continue; } Json d; const std::string r = lab.call(c, d); w.log.a.push_back(entry); w.log.a.back().set("run", d); entry.o.resize(1); if (lab.ran()) w.ran = true, w.good = lab.good(); put(r); }
+            else if (CodeTools::mine(c.name)) { if (!pc_too && CodeTools::needs_pc(c)) { put("Code cannot be run now."); continue; } Json d; const std::string r = lab.call(c, d); w.log.a.push_back(entry); w.log.a.back().set("run", d); entry.o.resize(1); if (lab.ran()) w.ran = true, w.good = lab.good(); put(r); }
             else looks.push_back({c, "", "", {}, "", {}});
             if (stop_ || moved) break;
         }
