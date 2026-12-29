@@ -540,7 +540,7 @@ function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&(changing||l
  if(!u)return false;if(s){mine||=s.version;offer=u;
   if(s.version!=mine&&!busy&&!opening&&(wished||document.hidden||!$("text").value&&!attached.length)){location.reload();return true}
   changing=/^(loading|waiting)$/.test(u.step);if(!changing)wished=false;
-  const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
+  const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>pause(1500).then(allchanges)).catch(()=>pause(5e3).then(allchanges)).catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
   $("updating").hidden=false;$("updatecheck").checked=u.check;$("alone").hidden=!u.check;$("updateauto").checked=u.auto;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
  const now=JSON.stringify([u.step,u.version,u.done,u.why,lost,!!fresh]);if(now==drawn)return changing;drawn=now;
  const put=(...x)=>{const d=el("div");d.append(...x);b.replaceChildren(d);b.hidden=false},row=(...x)=>{const r=el("div","row");r.append(...x);return r},aside=(x,v)=>button(x,()=>{store.set("aside",v);b.hidden=true;$("text").focus()}),go=x=>button(x,()=>{wished=changing=true;update({install:true})},"yes"),seen=store.get("aside"),p=x=>el("p","",x);
