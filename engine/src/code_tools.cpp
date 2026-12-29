@@ -51,6 +51,13 @@ std::vector<Block> blocks(const std::string& text) {  // the programs in an answ
     }
     return r;
 }
+// What a compiler makes: it can be made again, and is no work of anybody's.
+bool built(const Workshop::File& f) { return f.data.starts_with("\x7f" "ELF") || f.path.ends_with(".o") || f.path.ends_with(".pyc") || f.path.starts_with("__pycache__/") || f.path.find("/__pycache__/") != f.path.npos; }
+// The program itself never began: a command that is not there, a wrong path, a slip in the command line.
+bool never_began(const Workshop::Outcome& r) {
+    static const std::regex slip("^(/bin/)?sh: .*(not found|syntax error|unterminated|can't open|Permission denied)|can't open file '|^cat: |No rule to make target");
+    return r.code > 0 && !r.late && !r.stopped && r.out.empty() && (r.code == 127 || r.code == 126 || std::regex_search(r.err, slip));
+}
 // The name that an error says is not known, and whether `code` defines it.
 std::string missing(const std::string& err) {
     static const std::regex r("name '(\\w+)' is not defined|'?([\\w$]+)'? is not defined|'(\\w+)' undeclared|undefined symbol '(\\w+)'|undefined reference to `(\\w+)'|'(\\w+)' was not declared|no such table: (\\w+)");
@@ -135,7 +142,7 @@ std::string CodeTools::told(const Workshop::Outcome& r) {
     if (r.code < 0) return r.stopped ? "It was stopped by the user before it was through." : "It was NOT run: " + (r.why.empty() ? "the small PC did not start" : r.why) + "\nSay in the answer that the code was not run, and why. Do not claim any output.";
     char took[32]; std::snprintf(took, sizeof took, "%.1f s", r.seconds); std::string s;
     if (r.stopped) s = "It was stopped by the user after " + std::string(took) + ".";
-    else if (r.late) s = "It did not end and was stopped after " + std::string(took) + ": it runs for ever, waits for something, or needs less work.";
+    else if (r.late) s = "It did not end and was stopped after " + std::string(took) + ": it runs for ever, waits for something, or needs less work. This PC is many times slower than a usual one: try a small or easy input first.";
     else if (r.code == 0) s = "It ran and ended normally (exit code 0, " + std::string(took) + ").";
     else s = "It ended with an error (exit code " + std::to_string(r.code) + (r.code == 139 || r.code == 134 || r.code == 136 ? ", it crashed" : r.code == 137 ? ", it was ended, perhaps for want of memory" : "") + ", " + took + ").";
     const auto add = [&](const char* what, const std::string& x) { if (const std::string t = whole(x); t.find_first_not_of(" \r\n\t") != t.npos) s += std::string("\n") + what + ":\n" + middle_cut(t, 4000) + (t.ends_with('\n') ? "" : "\n"); };
@@ -174,7 +181,8 @@ std::string CodeTools::call(const ChatFormat::Call& c, Json& done) {
             const size_t a = cut(s, (part - 1) * kPart), e = cut(s, part * kPart); return want + (parts > 1 ? " (part " + std::to_string(part) + " of " + std::to_string(parts) + ")" : "") + ":\n" + s.substr(a, e - a) + (part < parts ? "\n[The next part: read_file with " + want + "#" + std::to_string(part + 1) + "]" : "");
         } catch (const std::exception& e) { tell("outcome", Json::object({{"code", -1}, {"why", e.what()}})); return refuse(e.what()); }
     }
-    Workshop::Job job; job.far = host_.far; job.files = host_.files(); std::string own;
+    Workshop::Job job; job.far = host_.far; job.files = host_.files(); for (auto& f : built_) if (std::none_of(job.files.begin(), job.files.end(), [&](auto& x) { return x.path == f.path; })) job.files.push_back(f);
+    std::string own;
     if (c.name == "run_code") {
         const std::string input = arg("input"); std::string language = trimmed(arg("language")), code = bare(whole(arg("code"))); if (language.empty()) language = guessed(code); if (!code.empty() && !code.ends_with('\n')) code += '\n'; done.set("language", lower(language)); done.set("text", code);
         const Way w = way(language); if (!w.file) return refuse("It was NOT run: " + (language.empty() ? "the argument language is missing" : "this PC has no " + middle_cut(language, 40)) + ". It knows python, javascript, c, shell and sql.");
@@ -192,13 +200,16 @@ std::string CodeTools::call(const ChatFormat::Call& c, Json& done) {
     try { r = host_.run(job, [&](bool error, std::string_view s) { said[error] += u8[error].push(std::string(s)); if (told_of++ < 200 || said[0].size() + said[1].size() > 4000 || std::chrono::steady_clock::now() - last > std::chrono::milliseconds(100)) flush(false); }); flush(true); }
     catch (const std::exception& e) { r = {}; r.why = e.what(); }
     std::erase_if(r.made, [&](auto& f) { return f.path == own; }); std::erase(r.gone, own); std::string trouble;
-    if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { for (auto& x : host_.keep(r)) { trouble += (trouble.empty() ? "\nNot kept, as its name or its size cannot be: " : ", ") + x; std::erase_if(r.made, [&](auto& f) { return f.path == x; }); } } catch (const std::exception& e) { trouble = std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
+    for (auto& f : r.made) if (built(f)) { std::erase_if(built_, [&](auto& x) { return x.path == f.path; }); built_.push_back(f); trouble += (trouble.empty() ? "\nBuilt, and there for the next runs of this answer only: " : ", ") + f.path; }
+    std::erase_if(r.made, built); std::erase_if(r.gone, [&](auto& g) { return std::erase_if(built_, [&](auto& x) { return x.path == g; }) > 0; }); bool first_left = true;
+    if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { for (auto& x : host_.keep(r)) { trouble += (first_left ? "\nNot kept, as its name or its size cannot be: " : ", ") + x; first_left = false; std::erase_if(r.made, [&](auto& f) { return f.path == x; }); } } catch (const std::exception& e) { trouble += std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
     Json end = Json::object({{"code", r.code}, {"seconds", r.seconds}, {"made", names(r.made)}}); Json gone = Json::array(); for (auto& x : r.gone) gone.a.push_back(x); if (!gone.a.empty()) end.set("gone", gone);
     for (auto& [k, v] : {std::pair{"late", r.late}, {"stopped", r.stopped}, {"cut", r.cut}}) if (v) end.set(k, true);
     if (!r.why.empty()) end.set("why", r.why);
     tell("outcome", end); for (auto& [k, v] : end.o) done.set(k, v); done.set("out", middle_cut(whole(r.out), 20000)); done.set("err", middle_cut(whole(r.err), 20000));
     if (r.code >= 0) { ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
-    std::string s = told(r) + trouble; if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. Write the answer now" + std::string(last_good_ ? "." : ", and say honestly what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
+    const bool slip = never_began(r) && slips_ < kSlips; if (slip) slips_++, runs_--;  // it does not count
+    std::string s = told(r) + trouble; if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. Write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
     else if (last_good_ && r.code == 0) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, " + std::string(shown_above(done) ? "without the code: the user has it above already, just as it ran. Refer to it, and do not write it a second time." : "with the code just as it ran.") : "";
     if (c.name == "run_code" && r.code > 0) if (wants_arguments(done.str("text"))) s += "\nrun_code starts a program without arguments. One that needs some: save it with write_file, then start it with run_command, for example: python3 name.py file.txt";
     return s;
@@ -225,7 +236,7 @@ bool CodeTools::shown_above(const Json& done) const {  // the code that ran, but
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
     if (!ran_) return !claims ? "" : ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)";
-    if (!last_good_) return !claims ? "" : ja ? "\n\n(プログラムからの確認: 最後の実行は、エラーか時間切れで終わっています。)" : "\n\n(From the program: the last run ended with an error or ran out of time.)";
+    if (!last_good_) return !claims ? "" : ja ? "\n\n(プログラムからの確認: 最後の実行は途中でエラーか時間切れになり、終わりまで動いていません。上の「確認した」「通った」という説明は、実際に出た結果と違うことがあります。)" : "\n\n(From the program: the last run ended with an error or ran out of time before it was through. What is said above about tests may differ from what really came out.)";
     const auto ran = lines(good_); auto all = blocks(above); const size_t old = all.size(); for (auto& b : blocks(answer)) all.push_back(b);
     const auto as_it_ran = [&](const Block& b) { const auto l = lines(b.code); return std::all_of(l.begin(), l.end(), [&](auto& x) { return ran.count(x) > 0; }); };
     int tries = 0; std::set<size_t> good; for (size_t i = 0; i < all.size(); i++) {

@@ -76,5 +76,12 @@ int main() {
         check("what can be kept is kept, and the rest is told", work.size() == 1 && work[0].path == "a.txt" && s.find("Not kept") != s.npos && s.find("b:c") != s.npos && done.find("made")->a.size() == 1);
         next.made.clear(); next.code = 1; check("a program that wants arguments", t.call(call("run_code", {{"language", "python"}, {"input", "-"}, {"code", "import sys\nprint(sys.argv[1])"}}), done).find("run_command") != s.npos);
     }
+    {
+        CodeTools t(host); Json done; const auto run = [&](const char* c) { return t.call(call("run_command", {{"command", c}}), done); }; work.clear();
+        next = {}; next.code = 127; next.err = "/bin/sh: line 0: gcc: not found\n"; for (int i = 0; i < 3; i++) run("gcc a.c"); next.code = 2; next.err = "cat: b: No such file\n"; run("cat b"); check("three slips do not count", !t.over());
+        next = {}; next.code = 0; next.made = {{"sort", "\x7f" "ELF.."}, {"a.o", "x"}, {"__pycache__/a.pyc", "x"}, {"out.txt", "1"}}; std::string s = run("make"); check("what was built is not kept", work.size() == 1 && work[0].path == "out.txt" && s.find("this answer only: sort, a.o") != s.npos && done.find("made")->a.size() == 1);
+        next = {}; next.code = 0; next.gone = {"a.o"}; run("./sort"); check("but it is there for the next run", got.files.size() == 4); run("ls"); check("until it is deleted", got.files.size() == 3 && !t.over());
+        next = {}; next.code = 1; next.out = "case 1 ok\n"; s = run("sh test.sh"); check("a last run that fails", t.over() && s.find("NOT tried") != s.npos && s.find("last run") != s.npos); check("and a claim after it", t.closing("すべてテストしました。", true).find("終わりまで動いていません") != s.npos);
+    }
     std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
 }
