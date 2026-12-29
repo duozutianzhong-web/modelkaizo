@@ -10,6 +10,7 @@ WORDS = ['Der ', 'alte ', 'Mann ', 'sah ', 'lange ', 'aus ', 'dem ', 'Fenster ',
 
 def chain(*l): return json.dumps(dict(zip(('</think>', *l), (*l, '<|im_end|>'))))
 TALE = ['Der %s ging durch die Stadt am Meer. \n' % x for x in ('Wirt', 'Koch', 'Hund', 'Hirt', 'Graf', 'Bote', 'Narr', 'Dieb', 'Fischer', 'Bauer')]; LINES = chain('「Ja, Frau Meier.」', ' ', *TALE, '1. 「J」a, Frau Koch.」'); SAME = chain('1. ', '「Ja, Herr.」', '\n', *TALE); PLAIN = chain('「Ja, Herr.」 ', *TALE); CLAIM = json.dumps({'：': '</think>', '</think>': '物語を書き直したよ。', '物語を書き直したよ。': '<|im_end|>'})  # its plan ends at once
+LEAK = ['ウェブ検索を実行します。\n', 'queries:\n', '- 海辺の町\n\n']; LEAKS = chain(*LEAK, *TALE); LEAKED = chain(*LEAK)
 PLAN = ['つまらない、という指摘は、みんなが歩くだけの受動的な物語だったから。だから、歩く人を減らす。場面は四つ。前の版の「海」は最後に使う。\n\n']; PLANNED = json.dumps({'：': '</think>', **json.loads(chain(*PLAN, *TALE))})  # the same text is a story and an answer with lines of speech
 
 def idle(s, within=10):  # how long until nothing is being written any more
@@ -131,6 +132,17 @@ def unreadable(pack, d):  # what goes wrong with a file is told without where it
         n = spoil(f'.files/{g}'); lines[n] = [told(s.ask('POST', '/api/send', {'text': 'x', 'files': [g]})[1])]; n = spoil(f'{id}/chat.json'); lines[n] = [told(s.ask('GET', '/api/chats/' + id)[1])]
         b = copy.copy(s); b.me = secrets.token_hex(32); b.ask('POST', '/api/rules', {'text': 'r'}); his = next(x for x in os.listdir(d) if re.fullmatch('[0-9a-f]{32}', x) and x != os.path.basename(h)); open(os.path.join(d, his, '.files'), 'w').close(); lines[his] = [told(b.ask('POST', '/api/files', {'name': 'a', 'text': 'b'})[1])]
         said = s.words().replace('\\', '/'); check(all(re.search('[ぁ-ん]', x) and not any(y in x for y in (d, h, n, '/', '\\')) for n, l in lines.items() for x in l), 'an error with a file names no path', lines); check(all(n in said for n in lines), 'but the program does, where it runs', [list(lines), said])
+
+def puts_off(pack, d):  # where every pass takes long a question does not wait until the model has learned when to search
+    how = ('--search', 'https://127.0.0.1:1/', '--ctx', '4096'); need = os.path.join(d, '.need.json'); kept = lambda: json.load(open(need)) if os.path.exists(need) else {}
+    with Server(program, pack, d, *how, env={'MK_SLOW': '0.1'}) as s:
+        t = time.time(); a = s.say(text='kurz', max_tokens=4); took = time.time() - t; r = kept(); check(a.done['type'] == 'done' and 10 < took < 40 and 'weights' not in r and r.get('seen'), 'the question goes first, and what was learned until then is kept', [took, r])
+    with Server(program, pack, d, *how, env={'MK_SLOW': '0.1'}) as s:
+        t = time.time(); s.say(text='kurz', max_tokens=4); more = kept(); check(time.time() - t < 14 and more['seen'][:len(r['seen'])] == r['seen'], 'after a new start it does not wait again', [time.time() - t, more])
+        while 'weights' not in kept() and time.time() - t < 60: time.sleep(0.2)
+    late = kept(); os.remove(need)
+    with Server(program, pack, d, *how) as s: idle(s, 60)
+    once = kept(); check('weights' in late and late['model'] == once['model'] and late['able'] == once['able'] and all(abs(x - y) < 1e-3 * (1 + abs(y)) for x, y in zip(late['weights'] + [late['limit'], late['clear']], once['weights'] + [once['limit'], once['clear']])), 'when nobody asks it learns the rest, and the same as in one go', [late, once])
 
 def starts(pack, d):  # what is read ahead for one person: each has a key of its own, or who sees the disk would see where two of them are alike
     with Server(program, pack, d, '--shared', '--search', 'https://127.0.0.1:1/', '--ctx', '4096') as s:
@@ -418,6 +430,18 @@ def plans(pack, d):  # its plan stands before the story
             check(early and shown.strip() == first + tale == m['text'].strip() and m.get('preface', 0) == len(first.encode()), 'a plan before the story is taken back while it writes on: ' + q, [shown, m])
         s.say(a.id, '書き直して', **n); b = s.say(a.id, '前の版に戻して', **n); check(b.text.strip() == tale, 'and the version that comes back has no word about it', b.text)
 
+def leaks(before, alone, d):  # a search written as text: before a story it is taken back, instead of one the story is asked for once more
+    for pack, tries in (before, 1), (alone, 2):
+        with Server(program, pack, os.path.join(d, str(tries)), '--search', 'https://127.0.0.1:1/') as s:
+            n = dict(max_tokens=400, effort='off', search=True); tale = ''.join(TALE).strip() if tries == 1 else ''.join(LEAK).strip(); a = s.say('', '海辺の町の短い物語を書いて', **n); m = s.get('/api/chats/' + a.id)['messages'][-1]; shown = ''
+            for e in a.events:
+                if e['type'] == 'text': shown += e['delta']
+                if e['type'] == 'cut': check(shown.endswith(e['text']) and e['text'].startswith(LEAK[0]), 'only that is taken back', [shown, e]); shown = shown[:len(shown) - len(e['text'])]
+            check(len(a.all('cut')) == 1 and shown.strip() == tale == m['text'].strip() and LEAK[0] not in json.dumps(m.get('steps', []), ensure_ascii=False), 'a search written as text %s a story' % ('before' if tries == 1 else 'instead of'), [shown, m])
+            whole = ''.join(LEAK + TALE * (tries == 1)).strip(); idle(s)
+            for what, q, o in (('that is asked about', 'ウェブ検索が出てくる短い物語を書いて', n), ('in an answer', '海の色は', n), ('when nothing can be searched', '海辺の町の短い物語を書いて', {**n, 'search': False})): b = s.say('', q, **o); check(not b.all('cut') and b.text.strip() == whole, 'loses no word ' + what, b.text)
+            b = s.say('', '海辺の町の短い物語を書いて', **{**n, 'max_tokens': 2}); check(not b.all('cut') and b.text.strip() == ''.join((LEAK + TALE)[:2]).strip(), 'nor when it is cut short', b.text)
+
 def speech(lines, same, plain, d):  # only how they speak is blamed: only the lines of speech are written
     if 'kLinesAlone = true' not in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../src/request.h'), encoding='utf-8').read(): return
     for pack, tries in (lines, 1), (same, 2), (plain, 3):
@@ -465,10 +489,10 @@ def versions(pack, d):  # an earlier version of a story comes back as it was
         e = tell(id, '書き直して'); s.end(); s.start(); check(back(id).text == a.text and back(id, '最初の版に戻して').text == a.text and e.text != a.text, 'after one more it is the one that was there, also when the program was ended', of(id))
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    sub = lambda x: os.path.join(d, x); talks, circles, scenes, lines, same, plains, claimed, planned, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'circles', 'qwen4exp', ROUND), lambda: make(program, d, 'scenes', 'qwen4exp', SCENE), lambda: make(program, d, 'lines', 'qwen4exp', LINES), lambda: make(program, d, 'same', 'qwen4exp', SAME), lambda: make(program, d, 'plains', 'qwen4exp', PLAIN), lambda: make(program, d, 'claims', 'qwen4exp', CLAIM), lambda: make(program, d, 'planned', 'qwen4exp', PLANNED), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
+    sub = lambda x: os.path.join(d, x); talks, circles, scenes, lines, same, plains, claimed, planned, leaky, leaked, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'circles', 'qwen4exp', ROUND), lambda: make(program, d, 'scenes', 'qwen4exp', SCENE), lambda: make(program, d, 'lines', 'qwen4exp', LINES), lambda: make(program, d, 'same', 'qwen4exp', SAME), lambda: make(program, d, 'plains', 'qwen4exp', PLAIN), lambda: make(program, d, 'claims', 'qwen4exp', CLAIM), lambda: make(program, d, 'planned', 'qwen4exp', PLANNED), lambda: make(program, d, 'leaky', 'qwen4exp', LEAKS), lambda: make(program, d, 'leaked', 'qwen4exp', LEAKED), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, [repr(e), [x.lineno for x in traceback.extract_tb(e.__traceback__)]])
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('by scenes', by_scenes, scenes, circles, sub('by-scenes')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('plans', plans, planned, sub('plans')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
-        lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('by scenes', by_scenes, scenes, circles, sub('by-scenes')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('plans', plans, planned, sub('plans')), lambda: part('leaks', leaks, leaky, leaked, sub('leaks')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
+        lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i')), lambda: part('puts off', puts_off, llama, sub('off'))]): pass
 sys.exit(check.bad != 0)

@@ -59,6 +59,23 @@ size_t sentence_end(const std::string& said, size_t from) {
     return from;
 }
 
+size_t search_before(const std::string& said, bool over) {
+    static const std::regex name("^[`* ]*(web|ウェブ|ネット)_search[`* ]*(\\([^)]*\\))?[`*:{ ]*$"), titled("^(ウェブ|ネット)検索((:|：)|$)"), web("^(承知しました。|承知いたしました。|はい、)?(ウェブ|ネット)検索(を|は|の)"),
+        done("^(承知しました。|承知いたしました。|はい、)?(ウェブ|ネット)検索 ?を(呼び出し|呼び|実行し|行い)(ます|ました)。?$"), of_order("物語|小説|設定|ご要望|具体的な情報"), left("(行いません|呼び出|実行し|行わ|行い|必要|スキップ|試み)"), to_user("？|\\?|どのような|ください|教えて|でしょうか"), none("^(検索せずに(、|直接)?(答え|書き?)(る|ます)|(ウェブ|ネット)検索は(行いません|必要ありません))。?$"),
+        given("^[`*\"{ -]*(about|goal|queries|query)[`*\" ]*(:|：)"), asks("^[`*\"{ -]*(queries|query)[`*\" ]*(:|：)"), listed("(:|：)$"), more("^(名前|names?|ご要望|検索語)(:|：)|(について|を)(調べる|検索する)。?$|検索の結果、[^\n]*(物語|小説|情報)[^\n]*(見つかりませんでした|見つけることができませんでした)|(物語|小説|短編)を(創作|作成|執筆)し(ます|ました)。$|^<channel\\|>$"), signs("^(```(json)?|[\\[\\]{}\", ]+)$");
+    const auto has = [](const std::string& x, const std::regex& r) { return std::regex_search(x, r); };
+    size_t end = 0; bool head = false, list = false, asked = false; int depth = 0;
+    for (size_t at = 0, next; at < said.size(); at = next) {
+        const size_t e = said.find('\n', at); if (e == said.npos && !over) return 0;  // it may still become one
+        next = e == said.npos ? said.size() : e + 1; std::string x = said.substr(at, std::min<size_t>((e == said.npos ? said.size() : e) - at, 3000)); while (x.ends_with(' ') || x.ends_with('\r')) x.pop_back(); x.erase(0, std::min(x.find_first_not_of(' '), x.size()));
+        if (x.empty()) { list = false; if (end == at) end = next; continue; }
+        const bool is = x.find("「") == x.npos && (has(x, name) || has(x, titled) || has(x, done) || has(x, none) || (has(x, web) && has(x, left) && has(x, of_order) && !has(x, to_user))), arg = has(x, given);
+        if (!(is || arg || list || (depth > 0 && x[0] == '"') || ((head || arg) && has(x, signs)) || (head && has(x, more)))) return head || asked ? end : 0;
+        head |= is; asked |= has(x, asks); if (arg) list = has(x, listed); for (char c : x) depth += c == '{' || c == '[' ? 1 : c == '}' || c == ']' ? -1 : 0; end = next;
+    }
+    return head || asked ? said.size() : 0;
+}
+
 size_t plan_before(const std::string& said) {
     static const std::regex scenes("(場面|シーン)(は|を)(?:(?!。)[^\\n]){0,24}(つ|幕|場面)|(three|four|five|six) scenes", std::regex::icase), first("(^|\n|。|:|：|\\s)(一つ(目)?(、|は|：)|一、|1(\\.|．|、|\\)))"), second("(\n|。|\\s)(二つ(目)?(、|は|：)|二、|2(\\.|．|、|\\)))"),
         item("^\\s*([0-9]+(\\.|．|、|\\))|[-*]|・|(一|二|三|四|五|六)(つ|つ目)?(、|は))"), to("^\\s*(拝啓|前略|親愛なる|みなさ(ま|ん)|皆(様|さま|さん)|dear\\b|「|『|\")|^[^\\n]{0,60}へ(。|、)?\\s*$", std::regex::icase),

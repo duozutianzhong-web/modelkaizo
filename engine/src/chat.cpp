@@ -98,13 +98,19 @@ static bool greets(const std::string& s) {
     return known.count(r.substr(std::min(r.size(), r.find_first_not_of(" "))));
 }
 // Told with every question that asks for the text of a story. Otherwise the rules for answers out of pages make it begin with lists of facts.
-static const char* const kStory[] = {"This reply is the text of a story and nothing else; the rule to put numbers of sources does not hold for it. Begin with its first sentence. No introduction, no list of facts or settings used, no comments, no afterword, no \"The End\", no suggestions and no questions to the user. What was found about the work stands above your own invention: who is whose enemy, who pays and helps whom, who knows whom, sums, ages and dates. Only the user stands above that: where the user wants it otherwise, write it so, without explaining. If the user is in it as \"I\", tell it as that \"I\". Think briefly: one line for everybody in it, how they speak of themselves, on which side they stand, what they hide from whom; see that sums and days add up, make no draft, and begin to write. Keep to that list, and let nobody tell the enemy what they hide. Do not state as a fact of the work what was not found.",
-    "この返事は物語の本文だけ。出典の番号を付ける決まりは、この返事には当てはまらない。最初の一文から物語を始める。前置き、使った事実や設定の一覧、解説、あとがき、「(了)」、次の提案、ユーザーへの質問は書かない。調べて分かったこと(誰と誰が敵か、誰が誰に金を出し誰を助けるか、誰が誰を知っているか、金額、年齢、日付)は、自分で考えたことより優先する。それより優先するのはユーザーの望みだけで、設定と違っていても、説明せずにそのとおり書く。ユーザーが「俺」として出る物語は、「俺」が語る。考えるのは短く: 出てくる者を一人一行で、一人称、どの側か、誰に何を隠すかを書き出し、金額と日数が合うかを確かめ、下書きはせずに書き始める。物語はその一覧のとおりに書き、隠すことを敵に話させない。調べても分からなかったことを、作品の事実として書かない。"};
+static const char* const kStory[] = {"This reply is the text of a story and nothing else; the rule to put numbers of sources does not hold for it. Begin with its first sentence. No introduction, no list of facts or settings used, no comments, no afterword, no \"The End\", no suggestions and no questions to the user. What was found about the work stands above your own invention: who is whose enemy, who pays and helps whom, who knows whom, sums, ages and dates. Only the user stands above that: where the user wants it otherwise, write it so, without explaining. If the user is in it as \"I\", tell it as that \"I\". {} Do not state as a fact of the work what was not found.",
+    "この返事は物語の本文だけ。出典の番号を付ける決まりは、この返事には当てはまらない。最初の一文から物語を始める。前置き、使った事実や設定の一覧、解説、あとがき、「(了)」、次の提案、ユーザーへの質問は書かない。調べて分かったこと(誰と誰が敵か、誰が誰に金を出し誰を助けるか、誰が誰を知っているか、金額、年齢、日付)は、自分で考えたことより優先する。それより優先するのはユーザーの望みだけで、設定と違っていても、説明せずにそのとおり書く。ユーザーが「俺」として出る物語は、「俺」が語る。{}調べても分からなかったことを、作品の事実として書かない。"};
+// The {} in it, without and with thoughts: a list asked for where there are none came as the beginning of the story.
+static const char* const kStoryPlan[2][2] = {{"Write no list, table or plan: begin with the story at once. Do not change on the way how people speak of themselves, on which side they stand, sums and days, and let nobody tell the enemy what they hide.",
+    "一覧、表、計画は書かず、すぐに物語を書き始める。出てくる者の一人称と立場、金額と日数を途中で変えず、隠すことを敵に話させない。"},
+    {"Think briefly: one line for everybody in it, how they speak of themselves, on which side they stand, what they hide from whom; see that sums and days add up, make no draft, and begin to write. Keep to that list, and let nobody tell the enemy what they hide.",
+    "考えるのは短く: 出てくる者を一人一行で、一人称、どの側か、誰に何を隠すかを書き出し、金額と日数が合うかを確かめ、下書きはせずに書き始める。物語はその一覧のとおりに書き、隠すことを敵に話させない。"}};
 // Told instead of it when a story is to be written once more. {} is what the user laid down about the people.
 static const char* const kAnew[] = {"The user wants the story of this conversation written anew. The earlier version is rejected and has been taken out: think of sentences, scenes and plot from the beginning. What counts, in this order: what the user wants and objects to, the settings the user wrote, what was found. If the user names a mistake, nothing like it may happen in any scene. Who tells it, and in which person, stays as the user asked for at the beginning (if the hero tells it as I, then the narration says I from the first to the last sentence).\nThink first, briefly, in notes of about 200 words and not in sentences; do not copy the settings of the people, they stand below: 1. What exactly does the user object to, and what follows from it? 2. Four to six scenes, a line for each: where, when, who, why each of them is there, what happens. Without the narrator there is no scene. Who would stop, seize or flee from whom if they met? Do not put such people in one place without that happening. 3. What is secret, and who knows it? Before anybody else not even the narrator speaks of it. 4. Where a scene contradicts the settings, the season or an earlier scene, mend it. Then write.\nThe reply holds only the story, without introduction, list, comments, afterword, questions or numbers of sources. Everybody speaks in their own way throughout. Show the settings in what people do and say; do not list ages, sides or ways of speaking, and let nobody explain what the other knows. Say no line and tell no exchange twice: every scene moves the story on, and the last one ends it.",
     "ユーザーは、この会話の物語を新しく書き直すよう求めている。前の版は没になり、消してある。文も場面も筋も、一から新しく考える。優先する順は、ユーザーの望みと指摘、ユーザーが書いた設定、調べて分かったこと。ユーザーが間違いを挙げたなら、同じ種類の間違いをどの場面でもしない。誰が語るか、どの人称で語るかは、ユーザーが最初に頼んだとおり（主人公の「俺」の話なら、最初の文から最後の文まで、地の文も「俺」が語り、主人公を名前で呼ばない）。\n先に短く考える。文章ではなく、全部で五百字くらいのメモで書く。人物の設定は下にあるので写さない。1. ユーザーは何がおかしいと言っているか。だから何を変えるか。2. 場面を四つから六つ、一つ一行で: どこ、いつ、誰がいるか、その人がなぜそこにいるか、何が起きるか。語り手がいない場面は書けない。この人たちが会えば、誰が誰を捕らえ、殺し、誰から逃げるはずか。そういう人どうしを、何も起きないまま同じ場所に置かない。3. 秘密は何か、知っているのは誰か。それ以外の人物の前では、語り手も口にしない。4. 設定、季節、前の場面と食い違うところがあれば、その場面を直す。それから書く。\n返事は物語の本文だけ。前置き、一覧、解説、あとがき、質問、出典の番号は書かない。どの人物も、最後まで自分の一人称と口調で話す。設定は動きと会話で見せ、年齢や立場や口調を地の文で並べて説明しない。登場人物が互いに知っていることを説明し合わない。同じ台詞、同じやり取り、同じ描写を繰り返さず、場面ごとに話を進めて、最後の場面で終わらせる。正しく自然な日本語で書く。"};
 static const char* const kAmend[] = {"The user wants the latest story of this conversation to stay as it is, but for what they name. Write the whole story from its first to its last sentence with that change. Change only this and what would contradict it; copy every other sentence word for word. No introduction, no explanation, no questions.", "ユーザーは、この会話の一番新しい物語を、言われた所だけ変えてほしい。物語の全文を、最初の文から最後の文まで書く。変えるのは言われたことと、それに合わせないと食い違う所だけで、ほかの文は一字も変えずに写す。前置き、説明、質問は書かない。"};
 static const char* const kLines[] = {"The user objects only to how the people in the latest story of this conversation speak. The program keeps the story; you write nothing but its lines of speech anew. They stand below with their numbers, in brackets the narration just before. See in the story who says each of them.\nFirst decide, a line for each person who speaks: name = word for themselves / how they address the others / endings of sentences / two or three turns of phrase only they use. In this order counts: what the user says now, what the user said or laid down anywhere in this conversation, what suits age, work, time and place. A dialect or the speech of a time is only that one, not mixed with another region's. It has to differ clearly from how they speak now.\nThen the lines, each number on a line of its own in this form: 1. name「new line」. What is said stays, how it is said changes: an old line copied as it stands is a mistake. If the user names the person whose speech is wrong, write only the numbers of that person and leave the others out. Leave out what is no speech, too (a name, a quotation). Nothing else.\n\n", "ユーザーがおかしいと言っているのは、この会話の一番新しい物語の、人物の話し方だけ。物語の文はプログラムが持っているので、書き直すのは台詞だけ。台詞は番号を付けて下に並べてある。括弧の中は、そのすぐ前の地の文。誰の台詞かは物語で確かめる。\nまず、直す人物ごとに一行で、新しい話し方を決める: 名前 = 自分の呼び方 / 相手の呼び方 / 語尾 / その人だけの言い回しを二つか三つ。ユーザーが今言ったこと、この会話でユーザーが前に言ったことや設定、年齢・仕事・時代・土地に合うもの、の順で決める。方言や時代の言葉は、その土地と時代のものだけを使い、ほかの土地の言葉を混ぜない。今の話し方とはっきり違うものにする。\n次に、番号を一行に一つ、次の形で書く: 1. 名前「新しい台詞」。言っている中身は変えず、言い方を変える。前の台詞をそのまま写すのは間違い。ユーザーが、誰の話し方がおかしいかを名前や役で挙げているなら、その人物の番号だけを書き、ほかの人物の番号は飛ばす。台詞でないもの（名前や引用）も飛ばす。ほかには何も書かない。\n\n"};
+static const char* const kOnlyStory[] = {"That was a search and no story. Do not search; write the whole story now, from its beginning to its end, with nothing before it.\n\n", "今のは検索の言葉で、物語ではなかった。検索はせずに、頼まれた物語を始まりから結末まで全部書く。前置きは書かない。\n\n"};
 static const char* const kSame[] = {"Most of these lines came back as they were. This time write every line in clearly other words.\n\n", "今の答えは、ほとんどの台詞が前と同じだった。今度は、決めた話し方に合わせて、どの台詞もはっきり違う言い方で書く。\n\n"};
 static const char* const kStillSame[] = {"I could not change how they speak: the lines came out almost as before, so I left the story as it is. Please write one line the way the person should speak, then I follow it.", "話し方をうまく変えられませんでした。台詞が前とほとんど同じになったので、物語は元のままにしてあります。その人物に話してほしい口調で、台詞を一つ例に書いてください。それに合わせて直します。"};
 // A story with people laid down is written scene by scene: before each one the model fills in a line that nobody sees, and the program, which can count, keeps the length.
@@ -401,7 +407,7 @@ bool ChatEngine::read_on(const Early& e, const Room& here, const Room& front, co
     pending_.clear(); return st_->tokens == t || (st_->tokens.size() > t.size() && begins(w));  // or more, if something at its end was taken out
 }
 // What is told before a question that wants a story. lines: only its lines of speech are written.
-static std::string rule_of(const StoryTalk& t, bool ja, bool lines = false, bool scenes = false) { return std::string("\n\n") + (t.anew ? scenes ? kAnewScenes : kAnew : lines ? kLines : t.manner ? kManner : t.amends ? kAmend : kStory)[ja] + (t.blames ? kBlamed[ja] : "") + (t.further ? kFurther[ja] : ""); }
+static std::string rule_of(const StoryTalk& t, bool ja, bool think, bool lines = false, bool scenes = false) { return "\n\n" + (t.anew ? (scenes ? kAnewScenes : kAnew)[ja] : lines ? kLines[ja] : t.manner ? kManner[ja] : t.amends ? kAmend[ja] : with(kStory[ja], kStoryPlan[think][ja])) + (t.blames ? kBlamed[ja] : "") + (t.further ? kFurther[ja] : ""); }
 static std::string rule_of_scenes(const std::string& text, bool ja) { const std::string teller = teller_of(text); return kScene[ja].how + (teller.empty() ? std::string() : with(kTeller[ja], teller)); }
 // Settings of characters or a scene, and not a word yet on what is to be done with it: a story is told something else before the text, so it would be read for nothing.
 static bool undecided(const std::string& s) {
@@ -421,7 +427,7 @@ void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
     }
     const Early e = early_; const Owner& who = *e.who; const Room front = lobby(who), here = room(who, e.dir.substr(e.dir.rfind('/') + 1)); bool all = false, failed = false; reading_early_ = e.dir; storing_ = true; stop_ = again_ = false; l.unlock();
     try {
-        const int may = wishes(e.options, who); const bool tools = fmt_.list_at != ChatFormat::NOWHERE; if ((may & WEB) && !need_->known()) throw std::runtime_error("too early");
+        const int may = wishes(e.options, who); const bool tools = fmt_.list_at != ChatFormat::NOWHERE; if ((may & WEB) && !need_->known() && !need_->put_off()) throw std::runtime_error("too early");
         int day = 0; const std::tm date = local_day(day); const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : std::max(effort_of(e.options), int(fmt_.thinking == ChatFormat::ALWAYS)); const std::string rules = this->rules(who.secret); const auto& known = functions(tools ? may : 0); const std::string told = tidy((may ? tools ? opening(date, may) : today(date) : "") + in_force(rules));
         if (e.typed) {
             // Behind it he may go on typing, which can change the last tokens: it is read up to the last end of a sentence or a line.
@@ -429,7 +435,7 @@ void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
             if (asks_clock(all_of_it) || talk.anew || (!in_tale && undecided(all_of_it))) throw std::runtime_error("too early");  // the minute and a plan are known when it is asked
             const bool scenes = kScenes && talk.writes && !talk.amends && !effort && lays_people(all_of_it);
             const int given = Notes::in_story({}, all_of_it) ? may & ~NOTES : may; const auto& known = functions(tools ? given : 0);  // as answer() has it
-            const std::string told = tidy((given ? tools ? opening(date, given) : today(date) : "") + in_force(rules) + (talk.writes ? rule_of(talk, in_japanese(all_of_it), false, scenes) + (scenes ? rule_of_scenes(all_of_it, in_japanese(all_of_it)) : "") : ""));
+            const std::string told = tidy((given ? tools ? opening(date, given) : today(date) : "") + in_force(rules) + (talk.writes ? rule_of(talk, in_japanese(all_of_it), effort > 0, false, scenes) + (scenes ? rule_of_scenes(all_of_it, in_japanese(all_of_it)) : "") : ""));
             const ChatWriter now = first(words(front, e.question), effort, told, known); const auto with = [&](const std::string& s) { Json q = e.question; q.set("text", s); return first(words(front, q), effort, told, known).tokens; };
             const std::string s = settled(all_of_it); std::vector<int> t = with(s + "1"); const auto b = with(s + "\n2"); t.resize(std::max<int64_t>(0, std::mismatch(t.begin(), t.end(), b.begin(), b.end()).first - t.begin() - 3));
             if (t.empty() || (int64_t)t.size() + m_.opt.max_batch >= m_.opt.context) throw std::runtime_error("too long to be read early");
@@ -707,15 +713,15 @@ Json ChatEngine::without_card(const Answer& a) {
     return Json::object({{"type", "again"}, {"ask", Json::object({{"chat", a.id}, {"key", new_id()}, {"again", true}, {"more", more}, {"options", a.options}})}});
 }
 void ChatEngine::work() {
-    prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
+    prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false; learn_at_ = now_s() + 10;
     for (;;) {
-        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || (keep_at_ && !unasked_ && now_s() > keep_at_) || now_s() - cleaned_ > clean_every; };
-        while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, std::min(cleaned_ + clean_every, keep_at_ && !unasked_ ? keep_at_ : 1e300) - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
+        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || (keep_at_ && !unasked_ && now_s() > keep_at_) || (need_->put_off() && now_s() > learn_at_) || now_s() - cleaned_ > clean_every; };
+        while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, std::min({cleaned_ + clean_every, keep_at_ && !unasked_ ? keep_at_ : 1e300, need_->put_off() ? learn_at_ : 1e300}) - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
         if (!m_.card_error().empty() && card_failed && !std::exchange(card_told_, true)) card_failed(m_.card_error());  // while nobody waited for an answer
         if (threads_) { m_.set_threads(std::exchange(threads_, 0), true); continue; }
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
-            if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else daily(); continue; }
+            if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else if (need_->put_off() && now_s() > learn_at_) { l.unlock(); doing_.reading(0); try { learn_need(WEB); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } doing_.now(Activity::IDLE); l.lock(); learn_at_ = now_s() + 10; } else daily(); continue; }
         keep_at_ = 0; now_ = waiting_.front(); std::erase_if(keep_, [&](auto& r) { return r.dir == home(now_->owner) + "/" + now_->id; }); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; reached_ = false; unreached_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         if (early_.typed) early_ = {}; else early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin(); if (starts) starts();
@@ -728,7 +734,7 @@ void ChatEngine::work() {
         const bool noted = last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES); const Room in = room(a.owner, a.id);
         if (noted) { keep_.push_back(in); if (keep_.size() > 8) keep_.erase(keep_.begin()); } if (!keep_.empty()) keep_at_ = now_s() + rest;
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
-        storing_ = true; l.unlock(); for (const bool notes : {false, true}) try { if (!notes) store(); else if (noted) write_notes(in, nullptr); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
+        storing_ = true; l.unlock(); for (const bool notes : {false, true}) try { if (!notes) store(); else if (noted) write_notes(in, nullptr); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; learn_at_ = now_s() + 10; stored_.notify_all();
     }
 }
 
@@ -931,7 +937,7 @@ std::vector<int> ChatEngine::beginning(int effort, const std::string& own, int w
     // What conversations on two days have in common, or on this one if the date stands in the middle.
     int n = 0; std::tm day = local_day(n); std::vector<int> r; const std::string rules = in_force(own);
     for (const char* text : {"A", "1"}) {
-        const int may = which & ~STORY; ChatWriter w = first(text, effort, tidy((may ? opening(day, may) : "") + rules + (which & STORY ? std::string("\n\n") + kStory[1] : "")), functions(may));
+        const int may = which & ~STORY; ChatWriter w = first(text, effort, tidy((may ? opening(day, may) : "") + rules + (which & STORY ? "\n\n" + with(kStory[1], kStoryPlan[effort > 0][1]) : "")), functions(may));
         if (r.empty()) r = std::move(w.tokens); else r.resize(std::mismatch(r.begin(), r.end(), w.tokens.begin(), w.tokens.end()).first - r.begin());
         if (!fmt_.daily()) { day.tm_year++; day.tm_wday = (day.tm_wday + 3) % 7; }
     }
@@ -974,14 +980,15 @@ bool ChatEngine::note_matters(const std::string& question) {
 }
 bool ChatEngine::asked_for(const std::string& wish) { if (!order_->known()) order_->learn(dir_ + "/.need-order.json"); return order_->alone(wish); }
 void ChatEngine::learn_need(int may) {
-    if (!need_->known()) need_->learn(dir_ + "/.need.json");
-    if ((may & NOTES) && !own_->known()) own_->learn(dir_ + "/.need-own.json");
+    const double t0 = now_s(); const auto first = [&](bool own) { std::lock_guard<std::mutex> l(queue_); return end_ || (!own && (need_->put_off() || now_s() - t0 > patience) && (now_ || !waiting_.empty() || threads_ || !lighten_.empty() || (!preparing_ && (wished() || wanted())))); };
+    if (!need_->known() && !(now_ && need_->put_off())) need_->learn(dir_ + "/.need.json", [&] { return first(false); });
+    if ((may & NOTES) && !own_->known()) own_->learn(dir_ + "/.need-own.json", [&] { return first(true); });  // a question waits for this one: without it something of his own could go out
 }
 void ChatEngine::prepare() {
     if (!m_.vocab) return doing_.now(Activity::IDLE);
     doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); const bool his = notes && notes->on(); learn_need(his ? WEB | NOTES : WEB);
         for (const int w : {WEB | NOTES, 0 + WEB}) if (w == WEB || his) {  // with notes a story begins like the second
-            if (w == WEB && his) { std::lock_guard<std::mutex> l(queue_); if (end_ || !waiting_.empty()) break; }
+            if ((w == WEB && his) || need_->put_off()) { std::lock_guard<std::mutex> l(queue_); if (end_ || !waiting_.empty()) break; }  // the question reads its own beginning, which is kept as well
             if (const auto k = beginning(0, "", w); !k.empty()) begin(k, {dir_, Vault()});
         } } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     doing_.now(Activity::IDLE);
@@ -1638,7 +1645,7 @@ Json ChatEngine::answer(Answer& a) {
     if (!goes_on) {
         if (!part.str("text").empty()) in_thought = false;  // where a thought follows text only the tokens know the order
         open(here, msgs);
-        if (const int may = wishes(opt, a.owner); (may & WEB) && !st_->len() && (!need_->known() || ((may & NOTES) && !own_->known()))) { close(); learn_need(may); open(here, msgs); }
+        if (const int may = wishes(opt, a.owner); (may & WEB) && !st_->len() && ((!need_->known() && !need_->put_off()) || ((may & NOTES) && !own_->known()))) { close(); learn_need(may); open(here, msgs); }
         if (const auto end = pending_.end() - std::min<int64_t>(unread_, pending_.size()); end - pending_.begin() > 64 && st_->len() + (int64_t)pending_.size() + m_.opt.max_batch > st_->capacity) {  // what is forgotten has to be known before the question, and be chosen as it was without reading again
             const std::vector<int> again(pending_.begin(), end), rest(end, pending_.end()); std::vector<float> lg(m_.vocab_out()); const double t0 = now_s(); run(again, lg.data(), emit); read_s = now_s() - t0; read_n = (int)again.size(); pending_.insert(pending_.end(), rest.begin(), rest.end());
         }
@@ -1687,7 +1694,7 @@ Json ChatEngine::answer(Answer& a) {
             rules_ = which; rules_at_ = (int)so_far;
         }
         in_scenes = by_scenes && !think && in_lines.empty();
-        std::string of_question; if (story) { const bool ja = in_japanese(text) || (!his_words.empty() && in_japanese(his_words[0])); of_question = rule_of(talk, ja, !in_lines.empty(), in_scenes); if (in_scenes) of_question += rule_of_scenes(text, ja); if (const std::string cast = talk.amends && !talk.manner ? "" : cast_of(his_words, text + tale_of(msgs), 6000); !cast.empty()) of_question += kCast[ja] + cast; if (!in_lines.empty()) of_question += "\n" + to_respeak(in_lines); } if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
+        std::string of_question; if (story) { const bool ja = in_japanese(text) || (!his_words.empty() && in_japanese(his_words[0])); of_question = rule_of(talk, ja, think, !in_lines.empty(), in_scenes); if (in_scenes) of_question += rule_of_scenes(text, ja); if (const std::string cast = talk.amends && !talk.manner ? "" : cast_of(his_words, text + tale_of(msgs), 6000); !cast.empty()) of_question += kCast[ja] + cast; if (!in_lines.empty()) of_question += "\n" + to_respeak(in_lines); } if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
         if (fresh && first) told += of_question;  // the first question has nothing told before it but the beginning
         told = tidy(told);
         if (fresh) w.add(fmt_.open(effort, told, known), !fmt_.apart); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }
@@ -1729,8 +1736,8 @@ Json ChatEngine::answer(Answer& a) {
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || round_and_round || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
-    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false; const auto trim = [&] {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun
-        const size_t n = settled || !talk.anew || scene || in_lines.size() ? 0 : plan_before(said.substr(said_at)); if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
+    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false, once_more = false; const bool may_leak = (story || (his_words.empty() && names_story(text))) && search && !think && !talk.anew && !talk.amends && !in_scenes && !a.more && !std::regex_search(text, std::regex("検索|search|サーチ", std::regex::icase)); const auto trim = [&](bool over = false) {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun. So is a search written as text before a new one
+        size_t n = settled || scene || in_lines.size() ? 0 : talk.anew ? plan_before(said.substr(said_at)) : may_leak ? search_before(said.substr(said_at), over) : 0; if (n == said.size() - said_at) n = 0; if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
         settled = true; std::string first; if (talk.blames) if (const std::string x = said.substr(said_at, n); const size_t e = x.find("。") + 1) if (e <= 360 && x.find('\n') > e) first = x.substr(0, e + 2) + "\n\n";
         opens = first.size(); const std::string was = said.substr(said_at), now = first + was.substr(was.find_first_not_of("\r\n", n)); if (now == was) return size_t(0);
         said.replace(said_at, said.npos, now); trimmed = true; emit(Json::object({{"type", "cut"}, {"text", was}})); emit(Json::object({{"type", "text"}, {"delta", now}})); return was.size() - now.size();
@@ -1822,6 +1829,10 @@ Json ChatEngine::answer(Answer& a) {
         if (!all.starts_with(asked)) { args.insert(args.begin(), {"about", of.empty() ? "-" : of}); all.clear(); for (auto& [mark, x] : fmt_.call("web_search", number, args)) all += x; }
         fmt_.complete(all, needed, number, more); return all.substr(asked.size()) + more;
     };
+    const auto asked_anew = [&](const std::string& what) {  // what is to be read when a reply is no good: its end, and another question
+        ChatWriter e(m_.tok); e.layout(fmt_.end(false, false)); std::vector<int> l = std::exchange(pending_, {}); l.insert(l.end(), e.tokens.begin(), e.tokens.end());
+        ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::move(l); x.text(e.take_tail()); x.add(fmt_.question(what, false, false)); x.add(fmt_.answer(false)); x.flush(); return std::move(x.tokens);
+    };
     brought_.clear(); given_ = 0; nobody_ = false; eat_ = {}; opening_.clear();
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
         size_t had = sources.a.size(); in_vault.clear(); spared.reset();
@@ -1908,7 +1919,7 @@ Json ChatEngine::answer(Answer& a) {
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { const int was = shown.empty() ? 0 : shown.back(), as = numbers_line(said, so_far, m_.tok.bytes(k)) ? kNumber : k; if (as != kNumber || was != kNumber) shown.push_back(as), until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (!in_lines.empty() && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const Respoken r = respoken(in_lines, said.substr(said_at) + batch, false); (r.whole && renewed(r)) || said.size() - said_at + batch.size() > 2 * to_respeak(in_lines).size() + 600) { natural = true; return false; }  // it often writes them as they were first, and then anew
-            if (story && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t n = trim()) for (size_t& u : until) u = std::max(u, said_at + opens + n) - n;
+            if ((story || may_leak) && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t n = trim()) for (size_t& u : until) u = std::max(u, said_at + opens + n) - n;
             if (scene && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t n = comes_back(said, scene_at); n != said.npos) { repeats = true; good = n; return false; }
             if (story && !talk.amends && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t twice = told_twice(said.substr(said_at)); twice != said.npos) { repeats = true; good = said_at + twice; return false; }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
@@ -1988,13 +1999,15 @@ Json ChatEngine::answer(Answer& a) {
         if (!in_lines.empty()) {
             const Respoken r = show_lines(true); const bool ja = in_japanese(text), same = r.given && !renewed(r); remade = true; repeats = more = false;
             if ((same ? !asked_lines : !r.given) && !stop_ && natural && made < limit) {  // no line with a number, or nothing new: asked once more, and if none came, then for the story as a whole
-                said.resize(said_at); const bool again = !asked_lines++; ChatWriter e(m_.tok); e.layout(fmt_.end(false, false)); std::vector<int> l = std::exchange(pending_, {}); l.insert(l.end(), e.tokens.begin(), e.tokens.end());
-                ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::move(l); x.text(e.take_tail()); x.add(fmt_.question(again ? (same ? kSame[ja] : "") + std::string(kLines[ja]) + to_respeak(in_lines) : kManner[ja] + ("\n\n" + text), false, false)); x.add(fmt_.answer(false)); x.flush(); t = std::move(x.tokens); if (!again) in_lines.clear();
+                said.resize(said_at); const bool again = !asked_lines++; t = asked_anew(again ? (same ? kSame[ja] : "") + std::string(kLines[ja]) + to_respeak(in_lines) : kManner[ja] + ("\n\n" + text)); if (!again) in_lines.clear();
                 ponder = false; begin.clear(); continue;
             }
             unchanged = same || !r.given; const std::string s = same && !stop_ ? kStillSame[ja] : r.given ? r.text : in_lines; said.replace(said_at, said.npos, s); if (same || !r.given) emit(Json::object({{"type", "text"}, {"delta", s}})); in_lines.clear();
         }
-        if (!repeats && !thinking) trim();
+        if (may_leak && !once_more && !repeats && !asking && !thinking && !stop_ && natural && made < limit && !said.substr(said_at).empty() && search_before(said.substr(said_at), true) == said.size() - said_at) {  // no story at all
+            once_more = trimmed = true; emit(Json::object({{"type", "cut"}, {"text", said.substr(said_at)}})); said.resize(said_at); t = asked_anew(kOnlyStory[in_japanese(text)] + text); ponder = false; begin.clear(); continue;
+        }
+        if (!repeats && !thinking) trim(true);
         if (repeats) { good = sentence_end(said, good); emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
         if (spared) rest = rest_of_spared(asked);
         if (!rest.empty()) add_call(true, rest);
