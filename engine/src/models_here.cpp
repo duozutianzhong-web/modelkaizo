@@ -255,7 +255,7 @@ Json find(const Json& wish) {
     try {
         for (auto& p : search_hub(words)) {
             const Offer o = offer_of(p, Source{p.repo, p.commit, p.licence, {{p.title() + ".gguf", 1, ""}}, 1}); if (eyes && eyes->b && !o.sees) continue;
-            Json e = Json::object({{"repo", p.repo}, {"title", p.title()}, {"maker", p.maker()}, {"loads", p.loads}, {"likes", p.likes}, {"changed", p.changed}, {"locked", p.locked}, {"sees", o.sees}, {"page", "https://huggingface.co/" + p.repo}}); if (!p.licence.empty()) e.set("licence", p.licence); if (p.weights > 0) e.set("params", p.weights); if (!o.thinks.empty()) e.set("thinks", o.thinks);
+            Json e = Json::object({{"repo", p.repo}, {"title", p.title()}, {"maker", p.maker()}, {"loads", p.loads}, {"likes", p.likes}, {"changed", p.changed}, {"locked", p.locked}, {"sees", o.sees}, {"page", "https://huggingface.co/" + p.repo}}); if (!p.licence.empty()) e.set("licence", p.licence); if (p.weights > 0) e.set("params", p.weights); if (!o.thinks.empty()) e.set("thinks", o.thinks); if (!o.note.empty()) e.set("note", o.note);
             if (!p.family.empty()) { e.set("family", p.family); e.set("knows", p.known()); if (!p.known()) e.set("why", "この種類のモデル(" + p.family + ")は、まだ使えません。"); } if (p.locked) e.set("why", "配布元のページでの手続きが必要なため、ここからはダウンロードできません。"); list.a.push_back(e);
         }
     } catch (const std::exception& e) { return Json::object({{"list", Json::array()}, {"why", why_not(e)}}); }

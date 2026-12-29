@@ -14,28 +14,30 @@ std::string file_title(const std::string& title, const std::string& name) {  // 
     static const std::regex kind("(^|[-_.])((UD-)?(I?Q[1-8](_[A-Z0-9]+)*|T?Q[12]_0|BF16|F16|F32))$", std::regex::icase); std::smatch m;
     return std::regex_search(name, m, kind) && title.find(m[2].str()) == std::string::npos ? title + " (" + m[2].str() + ")" : title;
 }
+const char* const kFree = "質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。";
 std::string gb(double bytes) { char b[32]; std::snprintf(b, sizeof b, bytes < 9.95e9 ? "%.1fGB" : "%.0fGB", bytes / 1e9); return b; }
 }  // namespace
 
 Json Offer::kept() const {
     Json files = Json::array(); for (auto& f : source.files) files.a.push_back(Json::object({{"path", f.path}, {"size", double(f.size)}, {"sha256", f.sha256}}));
-    return Json::object({{"id", id}, {"repo", source.repo}, {"commit", source.commit}, {"licence", source.licence}, {"files", files}, {"title", title}, {"maker", maker}, {"family", family}, {"thinks", thinks}, {"weights", weights}, {"sees", sees}});
+    return Json::object({{"id", id}, {"repo", source.repo}, {"commit", source.commit}, {"licence", source.licence}, {"files", files}, {"title", title}, {"maker", maker}, {"family", family}, {"thinks", thinks}, {"note", note}, {"weights", weights}, {"sees", sees}});
 }
 Offer Offer::of(const Json& j) {
-    Offer o; o.id = j.str("id"); o.source.repo = j.str("repo"); o.source.commit = j.str("commit"); o.source.licence = j.str("licence"); o.title = j.str("title"); o.maker = j.str("maker"); o.family = j.str("family"); o.thinks = j.str("thinks"); o.weights = j.num("weights"); if (const Json* x = j.find("sees")) o.sees = x->b;
+    Offer o; o.id = j.str("id"); o.source.repo = j.str("repo"); o.source.commit = j.str("commit"); o.source.licence = j.str("licence"); o.title = j.str("title"); o.maker = j.str("maker"); o.family = j.str("family"); o.thinks = j.str("thinks"); o.note = j.str("note"); o.weights = j.num("weights"); if (const Json* x = j.find("sees")) o.sees = x->b;
     if (const Json* f = j.find("files")) for (auto& x : f->a) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15) || x.str("sha256").size() != 64) throw std::runtime_error("a model in the settings has no size or no checksum"); o.source.files.push_back({x.str("path"), (uint64_t)n, x.str("sha256")}); }
     if (o.source.files.empty() || o.source.repo.empty() || o.source.commit.empty() || o.id != o.source.name()) throw std::runtime_error("a model in the settings is not complete"); o.source.packed = o.source.bytes() * 3 / 2; return o;
 }
 Offer offer_of(const HubPage& p, const Source& s) {
     Offer o; o.source = s; o.id = s.name(); o.title = file_title(p.title(), o.id); o.maker = p.maker(); o.family = p.family; o.weights = p.weights; o.sees = p.family == "qwen4exp" && o.id.starts_with("Qwen4-35B-A3B");  // for these we have the file with which they see
+    static const std::regex free("uncensored|abliterat|heretic|obliterat|unfiltered|decensored|disinhibit|jailbr[eo]", std::regex::icase); if (std::regex_search(p.repo, free) || std::regex_search(o.id, free)) o.note = kFree;
     if (!p.layout.empty()) try { o.thinks = ChatFormat::detect(p.family, p.layout, p.begins, p.ends, false).thinking == ChatFormat::NEVER ? "never" : "can"; } catch (const std::exception&) {}  // a layout that we do not know: nothing is said
     return o;
 }
 const std::vector<Offer>& shelf() {
     static const std::vector<Offer> all = [] {
-        const std::string free = "質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。"; std::vector<Offer> r;
-        if (!kQwen4.files.empty()) r.push_back({"small", kQwen4, "Qwen4 35B-A3B 無検閲版 軽量版", "SC117", "標準のモデル。日本語の文章、物語、相談に向き、画像も見られます。", "qwen4exp", "can", free, 35e9, true});
-        if (!kQwen8.files.empty()) r.push_back({"large", kQwen8, "Qwen4 35B-A3B 無検閲版 8ビット版", "SC117", "標準のモデルの、より正確な版。そのぶん遅く、場所も多く使います。", "qwen4exp", "can", free, 35e9, true});
+        std::vector<Offer> r;
+        if (!kQwen4.files.empty()) r.push_back({"small", kQwen4, "Qwen4 35B-A3B 無検閲版 軽量版", "SC117", "標準のモデル。日本語の文章、物語、相談に向き、画像も見られます。", "qwen4exp", "can", kFree, 35e9, true});
+        if (!kQwen8.files.empty()) r.push_back({"large", kQwen8, "Qwen4 35B-A3B 無検閲版 8ビット版", "SC117", "標準のモデルの、より正確な版。そのぶん遅く、場所も多く使います。", "qwen4exp", "can", kFree, 35e9, true});
         return r;
     }(); return all;
 }

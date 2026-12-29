@@ -27,7 +27,7 @@
 //   {use: id} starts again with it and deletes nothing. A model that is loaded while another one is in use only lies there; without one it is used at once
 //   {get: {repo, commit, path}} loads one file of a look, exactly that one. It is in list from then on, with an id of its own.   {own: path}: a file of the person's own
 //
-// POST /api/models/find {words, eyes: true only those that see}: searches the model hub (huggingface.co) for GGUF models -> {list: [{repo, title, maker, licence, family, params: how many weights, loads: downloads
+// POST /api/models/find {words, eyes: true only those that see}: searches the model hub (huggingface.co) for GGUF models -> {list: [{repo, title, maker, licence, family, note, params: how many weights, loads: downloads
 //   of the last month, likes, changed: "2026-11-30", locked: the hub wants a login, knows: whether the engine can compute it, why: if not, page}], why}. The most loaded first, at most 30. knows is absent if the hub does not say it.
 //   Nothing but the words goes out, and this is to stand beside the field: 「入力した言葉だけをHugging Face(huggingface.co)に送って探します。」 Asked only when the person presses the button or Enter, not at every letter.
 // POST /api/models/look {repo: "maker/name" or a pasted address}: what one page offers -> {repo, commit, page, title, maker, licence, family, knows, why, thinks, files: [{path, name, size, bits, sees, needs, fits, why, pace, missing,
