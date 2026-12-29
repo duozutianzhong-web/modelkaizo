@@ -180,6 +180,7 @@ protected:
     void quick_head(const float* x, int most, Guess& g, const Rows& rows = {}, const QMat* head = nullptr);  // rows: gives the logits of these groups, in full, instead of the product with x; among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
+    void open_card();  // if one is wanted
     void open_weights(uint64_t work, uint64_t batch, int layers);
     int layers_in_all = 1;
     void meet(State& s) { card_sound(); if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass

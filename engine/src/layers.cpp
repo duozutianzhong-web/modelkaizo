@@ -36,13 +36,15 @@ void Model::on_card(const std::vector<CardJob>& jobs, int n) const {
         }
     } catch (const std::exception& e) { card_error_ = e.what(); }
 }
+void Model::open_card() {
+    if (opt.card == kNoCard || opt.hollow || card) return;
+    std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
+    try { card->work(kCardWork); } catch (const GpuError& e) { throw std::runtime_error(std::string("グラフィックカードを使えません: ") + e.what()); }
+}
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
-    if (opt.card != kNoCard && !opt.hollow && !card) {
-        std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
-        try { card->work(kCardWork); } catch (const GpuError& e) { throw std::runtime_error(std::string("グラフィックカードを使えません: ") + e.what()); }
-    }
+    open_card();
     const uint64_t other = besides_ = work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get(), card ? card_beside() : std::vector<uint64_t>()); };
     try { load(); } catch (const std::exception&) {
         if (need().least <= opt.ram) throw;
