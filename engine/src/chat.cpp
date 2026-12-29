@@ -1109,6 +1109,16 @@ void ChatEngine::own_words(std::vector<Call>& c, const std::vector<std::string>&
     }
 }
 // The words are the program's to know: 「青鷺」で検索しましたが, when 青鷺 stayed here. Only what is said to have been searched for counts, not what the sentence tells besides.
+std::string ChatEngine::stands_in_notes(const std::string& answer, const std::string& found) {
+    static const std::regex none("(「|『)((?:(?!」|』)[^\\n]){4,60})(」|』)(さん|くん|君|ちゃん)?(という(言葉|名前|人|人物|記述|記載))?(は|が|について(は|の(記述|記載)(は|が))?)(?:(?!。|、|が、)[^\\n]){0,40}(出てこな|出てきませ|出ていませ|見つかりませ|見つからな|載っていませ|載っていな|書かれていませ|書かれていな|書いてありませ|登場しませ|登場しな|記載がありませ|記述がありませ|ありませんでした)"), notes("ノート|メモ|保管庫"), web("ネット|ウェブ|検索結果|\\bweb\\b", std::regex::icase);
+    std::string l; for (size_t i = 0; i <= std::min<size_t>(answer.size(), 20000); i++) {
+        if (i < answer.size()) { l += answer[i]; if (answer[i] != '\n' && !l.ends_with("。") && i + 1 < answer.size()) continue; }
+        std::smatch m; const std::string s = std::exchange(l, ""); if (!std::regex_search(s, m, none) || !std::regex_search(s, notes) || std::regex_search(s, web)) continue;
+        const std::string word = m[2]; std::string title, x; std::istringstream in(found); static const std::regex head("^\\[[0-9]+\\] (.+):$");
+        while (std::getline(in, x)) { std::smatch h; if (std::regex_match(x, h, head)) title = h[1]; else if (!title.empty() && x.find(word) != x.npos && !x.ends_with("？") && !x.ends_with("?") && !x.starts_with("(")) return "\n\n（ノート「" + title + "」には、「" + word + "」のことが書いてあります: " + beginning_of(x, 200) + "）"; }
+    }
+    return "";
+}
 std::string ChatEngine::not_searched(const std::string& answer, const std::string& went, const std::string& stayed, bool reached) {
     static const std::regex claim("検索し(て|た|まし)|検索を(行|かけ|実行|試み)|(ネット|ウェブ|web)(上)?(で|を|でも)(?:(?!。)[^\\n]){0,90}調べ(て|た|まし)|\\b(searched|looked)\\b", std::regex::icase), not_so("ません|ない|なかっ|せず|くださ|いただ|れば|たら|なら|ましょう|できま|頼|\\b(not|if|can|could|would)\\b|n't"), before("先ほど|さっき|前回|以前|earlier|before"),
         nothing("(ネット|ウェブ|web|インターネット)(上|検索)?(に|で|の情報)?(は|も)?(?:(?!。|、)[^\\n]){0,24}(見つかりませんでした|見つからなかった|見つけられませんでした|出てきませんでした)|(ネット|ウェブ|web)(?:(?!。|、)[^\\n]){0,20}検索(も|を)?(試み|試し|行い|行っ|実行し|し)(ました|た(が|ものの|ところ|けど))|\\b(found nothing|(could not|couldn't|did not|didn't) find [^.\\n]{0,60}) (on the web|online)\\b", std::regex::icase);
@@ -2034,6 +2044,7 @@ Json ChatEngine::answer(Answer& a) {
     }
     if (natural && !story) if (const std::string s = days.closing(in_japanese(text)); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !eat_.empty() && !said.empty()) { const std::string s = eat_.closing(in_japanese(text)); said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
+    if (natural && !story && !guard.empty()) { std::string f; for (const Json& x : steps.a) if (const std::string r = x.str("result"); r.find(kFromNotes) != r.npos) f += r + "\n"; if (const std::string s = stands_in_notes(said, f); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); } }
     if (natural && !story && !guard.empty()) if (const std::string s = not_searched(said, went_, stayed_, reached_); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     const auto shown = [](const Json& m) { for (const char* k : {"sources", "files"}) if (const Json* l = m.find(k); l && !l->a.empty()) return true; return false; };  // what else the answer may come from
     const bool from_memory = !reached_ && brought_.empty() && !shown(question) && std::none_of(msgs.a.begin(), msgs.a.end(), shown) && std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { return x.find("notes"); });
