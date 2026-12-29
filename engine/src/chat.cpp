@@ -1,6 +1,7 @@
 #include "chat.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -1550,6 +1551,20 @@ std::string ChatEngine::look_in_notes(const Call& c, const std::string& question
     return s;
 }
 
+// What was changed in the notes, for when the model leaves that unsaid.
+static std::string changed(const Json& changes, bool ja) {
+    static const std::map<std::string, std::array<const char*, 2>> did{{"create", {"A new note, “%”.", "「%」を作りました。"}}, {"append", {"Added to “%”.", "「%」に書き足しました。"}}, {"replace", {"Changed “%”.", "「%」を書き換えました。"}}, {"task", {"Changed a task in “%”.", "「%」のタスクの印を変えました。"}},
+        {"property", {"Changed the properties of “%”.", "「%」のプロパティを変えました。"}}, {"move", {"Moved “%”.", "「%」の名前か場所を変えました。"}}, {"trash", {"Put “%” into the trash.", "「%」をごみ箱へ移しました。"}}, {"delete", {"Put “%” into the trash.", "「%」をごみ箱へ移しました。"}}};
+    std::vector<std::string> l;
+    for (const Json& x : changes.a) if (const auto it = did.find(x.str("action")); it != did.end() && x.str("state") == "made") {
+        std::string name = x.str("file"), one = it->second[ja]; name.erase(0, name.rfind('/') + 1); if (name.ends_with(".md")) name.resize(name.size() - 3);
+        one.replace(one.find('%'), 1, name); if (std::find(l.begin(), l.end(), one) == l.end()) l.push_back(one);
+    }
+    if (l.empty()) return ja ? "ノートへの操作はここまでです。" : "This is all that was done with the notes.";
+    constexpr size_t kMost = 5; std::string r; for (size_t i = 0; i < std::min(l.size(), kMost); i++) r += (i ? "\n" : "") + l[i];
+    if (l.size() > kMost) r += ja ? "\nほかに" + std::to_string(l.size() - kMost) + "件変えました。" : "\nAnd " + std::to_string(l.size() - kMost) + " more.";
+    return r;
+}
 Json ChatEngine::answer(Answer& a) {
     const AtWork at_work(doing_); const Room here = room(a.owner, a.id); const Json& opt = a.options; const Emit emit = [&](const Json& j) { a.tell(j); };
     Json chat = read(here); chat.o.reserve(chat.o.size() + 1);  // `msgs` stays where it is when the mark for notes is set
@@ -2090,7 +2105,7 @@ Json ChatEngine::answer(Answer& a) {
         const bool ja = in_japanese(text), looked = reached_ || std::any_of(sources.a.begin(), sources.a.end(), [](const Json& x) { return !x.find("note"); }); const Json now = changes(); int made = 0, tried = 0, read = 0;
         for (const Json& x : now.a) made += x.str("state") != "refused";
         for (const Json& x : steps.a) for (auto& c : calls(fmt_, words_of(x))) if (c.name == "change_note") tried++, made += x.str("result").find("Done: ") != std::string::npos; else read += of_notes(c.name);
-        const std::string s = std::string(said.empty() ? "" : "\n\n") + (made ? ja ? "ノートへの操作はここまでです。" : "This is all that was done with the notes." : tried ? ja ? "ノートは変えていません。答えの文も書かれませんでした。もう一度頼んでください。" : "Nothing was changed in the notes, and no answer was written. Please ask again."
+        const std::string s = std::string(said.empty() ? "" : "\n\n") + (made ? changed(now, ja) : tried ? ja ? "ノートは変えていません。答えの文も書かれませんでした。もう一度頼んでください。" : "Nothing was changed in the notes, and no answer was written. Please ask again."
             : looked ? ja ? "検索はしましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The web was searched, but no answer was written. Please ask again in other words."
             : read ? ja ? "ノートは調べましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。" : "The notes were searched, but no answer was written. Please ask again in other words."
             : ja ? "検索はできず、答えの文も書かれませんでした。もう一度聞いてください。" : "Nothing could be searched for, and no answer was written. Please ask again."); said += s; emit(Json::object({{"type", "text"}, {"delta", s}}));
