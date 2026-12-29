@@ -297,7 +297,7 @@ void Gpu::move(Block b, size_t at, size_t bytes, bool out) {
 void Gpu::then() { barrier(kCompute | kTransfer, kCompute | kTransfer, kShaderWrite | kTransferWrite, kShaderRead | kShaderWrite | kTransferRead | kTransferWrite); }
 void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {
     bind_sets(); const Matrix& m = matrices_[matrix]; const auto L = group_layout(m.fmt, m.nc); auto w = [](size_t bytes) { return uint32_t(bytes / 4); };
-    uint32_t table[5]; const float unit = coded(m.fmt) && m.fmt != Fmt::K2 ? kLutUnit[m.lut] : 1.0f; std::memcpy(table, &unit, 4); std::memcpy(table + 1, kLut[coded(m.fmt) && m.fmt != Fmt::K2 ? m.lut : 0], 16);
+    uint32_t table[5]; const float unit = coded(m.fmt) && m.fmt != Fmt::K2 && m.fmt != Fmt::K3 ? kLutUnit[m.lut] : 1.0f; std::memcpy(table, &unit, 4); std::memcpy(table + 1, kLut[coded(m.fmt) && m.fmt != Fmt::K2 && m.fmt != Fmt::K3 ? m.lut : 0], 16);
     for (int i = 0; i < n;) {
         const int k = std::min(kAtOnce, n - i);
         const uint32_t rows = k > 4 ? 1 : 4, constants[] = {uint32_t(m.fmt), uint32_t(k), stops_, rows, table[0], table[1], table[2], table[3], table[4]};  // of an invocation: with more vectors the sums of four would not fit into registers

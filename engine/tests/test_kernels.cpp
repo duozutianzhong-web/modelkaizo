@@ -5,6 +5,7 @@
 #include <cstring>
 #include <random>
 
+#include "iq_tables.h"
 #include "kernels.h"
 
 using namespace mk;
@@ -26,7 +27,7 @@ static uint64_t bits_of(const Kernels& K) {
     std::vector<int8_t> q(N * nc), qp(q); std::vector<float> scale(N * nc / 32); std::vector<int32_t> sums(N * nc / 16); std::vector<QInput> in(N);
     for (int i = 0; i < N; i++) { in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]}; K.quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]); }
     add(q); add(qp); add(scale); add(sums);
-    for (auto [f, lut] : {FmtChoice{Fmt::X3, 0}, {Fmt::N4, 0}, {Fmt::N4, 1}, {Fmt::N4, 2}, {Fmt::N4, 3}, {Fmt::K5, 0}, {Fmt::K6, 0}, {Fmt::B8, 0}, {Fmt::BF, 0}, {Fmt::FF, 0}, {Fmt::T6, 0}, {Fmt::X2, 3}, {Fmt::S4, 3}, {Fmt::K2, 0}, {Fmt::D3, 0}, {Fmt::Y3, 1}, {Fmt::M4, LUT_MX}}) {
+    for (auto [f, lut] : {FmtChoice{Fmt::X3, 0}, {Fmt::N4, 0}, {Fmt::N4, 1}, {Fmt::N4, 2}, {Fmt::N4, 3}, {Fmt::K5, 0}, {Fmt::K6, 0}, {Fmt::B8, 0}, {Fmt::BF, 0}, {Fmt::FF, 0}, {Fmt::T6, 0}, {Fmt::X2, 3}, {Fmt::S4, 3}, {Fmt::K2, 0}, {Fmt::D3, 0}, {Fmt::Y3, 1}, {Fmt::M4, LUT_MX}, {Fmt::X1, 3}, {Fmt::K3, 0}, {Fmt::Y2, 3}}) {
         const auto L = group_layout(f, nc); Buffer w(L.stride * 2); for (size_t i = 0; i < w.n; i++) if ((w.p[i] = uint8_t(raw())) == 128 && f == Fmt::B8) w.p[i] = 0;
         auto put = [&](size_t from, size_t bytes, int size) { for (int g = 0; g < 2; g++) for (size_t i = 0; i < bytes; i += size) { const float v = num(); const uint16_t h = float_to_half(v / 100); std::memcpy(w.p + g * L.stride + from + i, size == 4 ? (const char*)&v : f == Fmt::BF ? (const char*)&v + 2 : (const char*)&h, size); } };
         if (f == Fmt::BF || f == Fmt::FF) put(0, L.stride, f == Fmt::FF ? 4 : 2); else if (f == Fmt::B8) put(L.scales, nc, 2); else if (f == Fmt::M4) { for (int g = 0; g < 2; g++) for (size_t i = L.scales; i < L.d; i++) { uint8_t& e = w.p[g * L.stride + i]; e = uint8_t(112 + e % 16); } } else { put(L.d, nc / 8, 2); if (f == Fmt::K5 || f == Fmt::K2) put(L.dmin, nc / 8, 2); }
@@ -50,12 +51,12 @@ static uint64_t bits_of(const Kernels& K) {
 }
 
 int main() {
-    const struct { const char* isa; uint64_t bits; } right[] = {{"avx512", 15909998313151647023u}, {"avxvnni", 13320464660956253361u}, {"avx2", 13320464660956253361u}, {"scalar", 15316256439410895459u}};
+    const struct { const char* isa; uint64_t bits; } right[] = {{"avx512", 4332946121310426635u}, {"avxvnni", 3572618934955566709u}, {"avx2", 3572618934955566709u}, {"scalar", 5839453722754937499u}};
     for (auto* K : supported_kernels()) for (auto& r : right) if (!std::strcmp(r.isa, K->name)) { const uint64_t got = bits_of(*K); check(got == r.bits, ("the same bits: " + std::to_string(got)).c_str(), K->name, 0); }
     const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_MXFP4, G_Q5_0, G_IQ4_NL, G_Q3_K, G_IQ2_XXS, G_IQ2_XS, G_IQ2_S, G_Q2_K, G_BF16};
     const int nr = 40, nc = 512, n = kMost + 1;  // 40 rows: the last group is half padding
-    for (bool dense : {false, true}) for (uint32_t t : types) {
-        if (dense && choose_format(t, true).fmt == choose_format(t).fmt) continue;
+    for (Dense how : {Dense::NO, Dense::EXPERT, Dense::ALL}) for (uint32_t t : types) {
+        const bool dense = how != Dense::NO; if (dense && choose_format(t, how).fmt == choose_format(t, Dense(int(how) - 1)).fmt) continue;
         auto ti = gtype_info(t); size_t rb = size_t(nc / ti.block) * ti.bytes;
         std::vector<uint8_t> raw(rb * nr); for (auto& b : raw) b = (uint8_t)rng();
         auto half_at = [&](size_t off, float v) { uint16_t h = float_to_half(v); std::memcpy(&raw[off], &h, 2); };
@@ -68,12 +69,16 @@ int main() {
             if (t == G_Q4_K || t == G_Q5_K) half_at(o + 2, v * 3);
             if (t == G_Q8_0) for (int i = 2; i < 34; i++) if (raw[o + i] == 128) raw[o + i] = 0;
         }
+        if (t == G_IQ2_XXS) for (int i = 0; i < 4; i++) for (int k = 0; k < 8; k++) {  // the entry and the signs with which the sums of the largest inputs come out largest
+            int entry = 0; for (int e = 1; e < 256; e++) { auto size = [](int e) { int s = 0; for (int j = 0; j < 8; j++) s += kMagIQ2[(kGridIQ2XXS[e] >> (2 * j)) & 3]; return s; }; if (size(e) > size(entry)) entry = e; }
+            uint8_t* q = &raw[size_t(i) * rb + 2 + 8 * k]; std::memset(q, entry, 4); std::memset(q + 4, i % 2 ? 0xFF : 0, 4);
+        }
         std::vector<float> ref(size_t(nr) * nc);
         for (int r = 0; r < nr; r++) dequant_row(t, &raw[r * rb], &ref[size_t(r) * nc], nc);
 
-        auto ch = choose_format(t, dense); QMat m; m.fmt = ch.fmt; m.lut = ch.lut; m.nr = 48; m.nc = nc;
+        auto ch = choose_format(t, how); QMat m; m.fmt = ch.fmt; m.lut = ch.lut; m.nr = 48; m.nc = nc;
         Buffer packed(qmat_bytes(ch.fmt, nr, nc)); m.data = packed.p; size_t st = group_layout(ch.fmt, nc).stride;
-        for (int g = 0; g < 3; g++) pack_group(t, &raw[g * 16 * rb], rb, std::min(16, nr - g * 16), nc, packed.p + st * g, dense);
+        for (int g = 0; g < 3; g++) pack_group(t, &raw[g * 16 * rb], rb, std::min(16, nr - g * 16), nc, packed.p + st * g, how);
         std::vector<float> dec(size_t(16) * nc); double e = 0;
         for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++)
             e = std::max(e, (double)std::fabs(dec[r * nc + c] - (g * 16 + r < nr ? ref[size_t(g * 16 + r) * nc + c] : 0))); }
@@ -102,7 +107,7 @@ int main() {
         }
         if (ch.fmt == Fmt::K6) { QMat x = m; x.fmt = Fmt::T6; mats.push_back(x); }
         if (ch.fmt == Fmt::BF) { QMat x = m; x.fmt = Fmt::FF; ex.reset(qmat_bytes(Fmt::FF, nr, nc)); x.data = ex.p; for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++) x.data ? void(std::memcpy(ex.p + (size_t(g) * nc * 16 + c * 16 + r) * 4, &dec[size_t(r) * nc + c], 4)) : void(); } mats.push_back(x); }
-        std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm();
+        std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm(); std::fill(x.end() - nc, x.end(), 1.f);
         std::vector<float> compact;
         for (auto* K : supported_kernels()) for (auto& mm : mats) {
             std::vector<int8_t> q(x.size()), qp(x.size()); std::vector<float> sc(x.size() / 32); std::vector<int32_t> su(x.size() / 16);
