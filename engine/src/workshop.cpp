@@ -90,7 +90,7 @@ printf 'http://dl-cdn.alpinelinux.org/alpine/v3.25/%s\n' main community > /etc/a
 apk add --no-cache --no-progress $PARTS
 addgroup -g 1000 user; adduser -D -H -u 1000 -G user -h /home/user user
 apk add -q --no-cache --no-progress -p /tmp/tools --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories squashfs-tools
-LD_LIBRARY_PATH=/tmp/tools/usr/lib:/tmp/tools/lib /tmp/tools/usr/bin/mksquashfs / /dev/vda -noappend -one-file-system -noI -noD -noF -noX -no-progress -quiet
+LD_LIBRARY_PATH=/tmp/tools/usr/lib:/tmp/tools/lib /tmp/tools/usr/bin/mksquashfs / /dev/vda -noappend -one-file-system -noI -noD -noF -noX -no-progress -quiet -mem 96M
 sync; du -sxk / | cut -f1
 )";
 struct Stop {};  // the program ends, or the person has changed their mind
