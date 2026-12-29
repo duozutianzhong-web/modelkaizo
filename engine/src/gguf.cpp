@@ -269,6 +269,9 @@ void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
     case G_Q5_0: for (; n > 0; n -= 32, b += 22, y += 32) {
         float d = half_to_float(rd16(b)); uint32_t h; std::memcpy(&h, b + 2, 4);
         for (int i = 0; i < 32; i++) y[i] = d * (int(((b[6 + (i & 15)] >> (i / 16 * 4)) & 15) | ((h >> i) & 1) << 4) - 16); } return;
+    case G_Q5_1: for (; n > 0; n -= 32, b += 24, y += 32) {  // only for tables of which rows are taken
+        const float d = half_to_float(rd16(b)), least = half_to_float(rd16(b + 2)); uint32_t h; std::memcpy(&h, b + 4, 4);
+        for (int i = 0; i < 32; i++) y[i] = d * int(((b[8 + (i & 15)] >> (i / 16 * 4)) & 15) | ((h >> i) & 1) << 4) + least; } return;
     case G_Q3_K: for (; n > 0; n -= 256, b += 110, y += 256) {
         float d = half_to_float(rd16(b + 108));
         for (int i = 0; i < 256; i++) y[i] = d * q3k_scale(b, i / 16) * q3k_code(b, i); } return;
