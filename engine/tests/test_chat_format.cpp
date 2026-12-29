@@ -19,7 +19,7 @@ using Pieces = ChatFormat::Pieces;
 static const std::vector<Function> kLook = {{"look", "Look it up.", {{"what", "A word"}, {"where", "A place"}}}};
 static std::string flat(const Pieces& p) { std::string r; for (auto& x : p) r += x.second; return r; }
 // The second argument of a call that began with the first, up to where the format says that the rest is always the same.
-static std::string second(const ChatFormat& f) { return f.key_a.empty() ? "\", \"where\": \"x\"}" : f.value_b + f.key_a + "where" + f.key_b + "x" + f.value_b.substr(0, f.value_b.find_last_not_of(" \n") + 1); }
+static std::string second(const ChatFormat& f) { return !f.around_text.empty() ? f.around_text + ",where:" + f.around_text + "x" + f.around_text + "}" : f.key_a.empty() ? "\", \"where\": \"x\"}" : f.value_b + f.key_a + "where" + f.key_b + "x" + f.value_b.substr(0, f.value_b.find_last_not_of(" \n") + 1); }
 static std::string talk(const ChatFormat& f, bool think, bool search) {
     std::string r; auto add = [&](const Pieces& p) { r += flat(p); }; const int effort = think ? 2 : 0; const std::vector<Function> tools = search ? kLook : std::vector<Function>(); const std::string hint = "Be brief.";
     add(f.open(effort, hint, tools)); add(f.question("Hello", think, true, hint, tools));
@@ -155,6 +155,10 @@ static const Family kFamilies[] = {
      " bos_token<|turn>system",
      "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\nHi there<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n",
      ""},
+    {"gemma 4 with functions", "", "<bos>", "<eos>",
+     " bos_token<|turn>system<|tool_call>call:",
+     "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\nHi there<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n",
+     "<bos><|turn>system\n<|think|>\nBe brief.<|tool>declaration:look{description:<|\"|>Look it up.<|\"|>,parameters:{properties:{what:{description:<|\"|>A word<|\"|>,type:<|\"|>STRING<|\"|>},where:{description:<|\"|>A place<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>what<|\"|>,<|\"|>where<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\nHm.\n<channel|><|tool_call>call:look{what:<|\"|>X<|\"|>,where:<|\"|>x<|\"|>}<tool_call|><|tool_response>response:look{value:<|\"|>1 \"X\"<|\"|>}<tool_response|>"},
     {"gemma 4 large", "", "<bos>", "<turn|>",
      " bos_token add_generation_prompt<|turn>model<|channel>thought\\n<channel|>",
      "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n<channel|>Hi there<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
@@ -286,6 +290,7 @@ int main(int argc, char** argv) {
     check("tags", said("qwen4", "<tool_call>\n<function=a>\n<parameter=x>\n1 <b>\n2\n</parameter>\n<parameter=y>3</parameter></function>\n<function=b>\n</function>\n<parameter=x>\n4\n</parameter>"), "a(x=1 <b>\n2;y=3;)b()");
     check("a name with a prefix", said("qwen4", "<tool_call>\n<function=call:a>\n<parameter=x>\n1:2\n</parameter>\n</function>"), "a(x=1:2;)");
     check("ids", said("mistral 7", "[TOOL_CALLS][{\"name\": \"a\", \"arguments\": {\"id\": \"7\"}, \"id\": \"abcDEF123\"}, {\"name\": \"b\", \"arguments\": {\"x\": \"}\"}}]") + said("kimi k2", "<|tool_call_begin|>functions.a:12<|tool_call_argument_begin|>{}<|tool_call_end|>") + said("mistral small 3.2", "[TOOL_CALLS]a[CALL_ID]abcDEF123[ARGS]{\"x\": \"1\"}"), "a#abcDEF123(id=7;)b(x=};)a#12()a#abcDEF123(x=1;)");
+    check("bare names", said("gemma 4 with functions", "<|tool_call>call:a{x:<|\"|>1, y:{2}\n<|\"|>,y:[<|\"|>3<|\"|>,<|\"|>4<|\"|>],z:5}<tool_call|><|tool_call>call:b{}<tool_call|><|tool_call>call:a{x:<|\"|>half"), "a(x=1, y:{2}\n;y=3\n4;z=5;)b()a(x=half;)");
     check("channels", said("gpt-oss", "<|channel|>commentary to=functions.a <|constrain|>json<|message|>{\"x\":\"1\"}"), "a(x=1;)");
     check("half a call", said("qwen3", "<tool_call>\n{\"name\": \"a\", \"arguments\": {\"x\": \"1"), "a()");
     using R = ReplyReader;
