@@ -1,6 +1,6 @@
 # With a graphics card, or a program that acts as one: on_card.py PROGRAM [ARCH ...], or 'ARCH KIND', or 2/3 for the second third of all
 # What random tiny models compute on it against its twin on the processor (MK_ISA=card), bit for bit, in passes of several lengths, and the self-test there.
-import json, os, sys, tempfile
+import json, os, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
@@ -20,12 +20,12 @@ def one(name):  # ARCH or 'ARCH KIND'
             out.append((open(f, 'rb').read(), written(text))); os.remove(f)
         if ': 0.0 MB' in text or 'on ' not in text or name.split()[0] in WHOLE and ' 0 whole' in text or (name in EXPERTS) == ('places for 0 experts' in text) and name in EXPERTS + APART: return f'{arch:16} FAILED: nothing lies on the card\n{text}'
         r.append('same' if out[0][:2] == out[1][:2] else 'DIFFERENT')
-    folder = os.path.join(d, arch + '-self'); os.mkdir(folder); code, text = go('selftest', pack, '--ids', ids, '--dir', folder, *CARD)
+    folder = os.path.join(d, arch + '-self'); os.mkdir(folder); start = time.time(); code, text = go('selftest', pack, '--ids', ids, '--dir', folder, *CARD)
     def beside(name, *a):  # one of the tests that need a model, if it has been made
         at = os.path.join(os.path.dirname(program), name + os.path.splitext(program)[1]); return ['DIFFERENT' if run(at, pack, *a, MK_ISA='card')[0] else 'same'] if os.path.exists(at) else []
     if arch.startswith('qwen4exp'): r += ['here and there ' + x for x in beside('test_gpu_reading', 0, 30)]
     if arch in ('qwen4exp-many', 'qwen4exp-eight'): r += ['whole and in parts ' + x for x in beside('test_gpu_pass', 60, 1024, 40)]
-    return f'{arch:16} passes of 1, 5, 64: {", ".join(r)}; self-test {"ok" if not code else "FAILED" + chr(10) + text}'
+    return f'{arch:16} passes of 1, 5, 64: {", ".join(r)}; self-test {"ok" if not code else f"FAILED ({code})" + chr(10) + text} in {time.time() - start:.0f} s'
 with tempfile.TemporaryDirectory() as d:
     ids = os.path.join(d, 'ids'); open(ids, 'w').write(' '.join(map(str, known['ids'])) if 'ids' in known else ' '.join(str(7 + i * 37 % 200) for i in range(120)))
     names = [*known['models'], *EXPERTS, 'qwen4exp mixed', 'qwen4exp many', 'qwen4exp eight', *APART]; which = sys.argv[2:]
