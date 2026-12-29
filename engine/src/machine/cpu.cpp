@@ -328,8 +328,8 @@ illegal:
     why_ = kIllegal; { const uint64_t p = HERE; uint64_t pa; value_ = 0; if (o->code == ILLEGAL) value_ = uint32_t(o->imm); else if (walk(p, 2, mode, pa)) { uint32_t w = 0; for (int i = 0; i < 4; i += 2) { uint64_t q; uint16_t h; if (!walk(p + i, 2, mode, q)) break; std::memcpy(&h, ram_ + (q - kRam), 2); w |= uint32_t(h) << (8 * i); if ((w & 3) != 3) break; } value_ = w; } }
 faulted:
     left_ += b->count - (o - b->ops) - 1; left_block_ = false; pc = HERE; trap(why_, value_); at = pc; goto anew;
-unfetched:
-    pc = at; trap(why_, value_); at = pc; if (--left_ < 0) goto out;  // counted, or a guest without a handler would hold us forever
+unfetched:  // on to the handler, which is not where the jump of before leads
+    site = nullptr; pc = at; trap(why_, value_); at = pc; if (--left_ < 0) goto out;  // counted, or a guest without a handler would hold us forever
     goto anew;
 out:
     retired -= uint64_t(left_); flags_ |= take_flags();
