@@ -88,6 +88,9 @@ int main() {
         damaged("a list without bound", [&](File_& f) { f.list_length = huge; }); damaged("a list longer than the file", [&](File_& f) { f.list_length = 1 << 23; });
         damaged("a text without bound", [&](File_& f) { f.text_length = huge; }); damaged("more tensors than described", [&](File_& f) { f.more_tensors = 1000; }); damaged("tensors without bound", [&](File_& f) { f.more_tensors = uint64_t(1) << 60; });
 
+        std::string types; for (const char* n : {"a/A-NVFP4.gguf", "a-UD-IQ1-S.gguf", "nvfp4x.gguf", "A-Q4_K_M.gguf", "a-it-q4_0.gguf", "a-UD-IQ2_M.gguf", "a-bf16.gguf", "a-Q8_0.gguf"}) types += unreadable_in(n) + ",";
+        expect("a type nobody can read is seen in the name", types == "NVFP4,IQ1_S,,,,,,,", types);
+
         // Cut off anywhere, and with random bytes changed: any answer will do, but there must be one.
         size_t header = sound.find("output_norm.weight"), good = 0; for (size_t n = 0; n < header; n += 97) good += kinds(look(sound.substr(0, n))) == "file";
         expect("a header cut off anywhere", good == (header + 96) / 97);

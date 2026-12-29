@@ -241,8 +241,10 @@ struct Fetcher {
 }  // namespace
 
 uint64_t kRoom = 0;
+std::string cannot_read(const std::string& type) { return "この形式(" + type + ")のファイルは、まだ使えません。ほかのファイルを選んでください。"; }
 std::string why_not(const std::exception& e) {
     if (dynamic_cast<const Stopped*>(&e)) return e.what();
+    if (auto* u = dynamic_cast<const Unreadable*>(&e)) return cannot_read(u->type);
     std::fprintf(stderr, "%s\n", e.what()); if (dynamic_cast<const FileError*>(&e) || dynamic_cast<const fs::filesystem_error*>(&e)) return for_guests(e);
     return "届いたファイルを使える形にできませんでした。途中まで届いたものを消してから、もう一度ダウンロードしてください。";
 }
