@@ -1,4 +1,5 @@
 #include "notes.h"
+#include "surnames.h"
 
 #include <algorithm>
 #include <cctype>
@@ -373,11 +374,32 @@ bool Notes::leaves(const std::string& story, const std::string& text, bool after
     const auto of = subjects(text); if (of.empty()) return after;
     const std::string told = lower(story); return told.find(of[0]) == told.npos && fit(text).any >= 0.3;  // the first word says of whom or what it is: his name, its colour
 }
+namespace {
+// Whether a word is somebody the notes speak of by his surname, or by all of his name, and nothing more: 柏木の成績が上がった。 A leak weighs more than a search that has to be asked for with 調べて.
+// What stands beside it tells the players and the actors from the friends, and the first lines tell the people of a story.
+bool surname_alone(const std::string& text, const std::string& w) {
+    const auto stands_in = [](const char* list, const std::string& x) { return x.size() >= 3 && std::string_view(list).find(" " + x + " ") != std::string_view::npos; };
+    static const std::regex story("登場人物|キャラ|物語|小説|原作|アニメ|漫画|マンガ|ゲーム|調べたこと"), known("^(選手|投手|捕手|監督|首相|総理|大統領|大臣|議員|知事|市長|名人|九段|八冠|横綱|城|家(の|は)|駅|市|町|村|区|県|通り|川|山|湖|港|線|空港|温泉|神社|寺|屋|園|堂|社|製|組|銀行|工業|製作所|商店|書店|自動車|高校|大学|中学|小学)"),
+        beside("選手|俳優|女優|歌手|声優|タレント|アイドル|芸人|戦国|武将|幕府|推し|(の(大)?ファン)"),
+        near("歳|才(、|。|で)|誕生日|電話|連絡|住所|住んで|住む|暮ら|同級生|同期|同僚|幼なじみ|幼馴染|友人|友達|友だち|親友|隣の|クラス|取引先|患者|生徒|教え子|部活|サークル|バイト|ゼミ|飲み(に|会)|貸し|借り|返す|返した|面談|打ち合わせ|上司|部下|後輩|先輩|親戚|いとこ|従兄|従姉|保護者|会う|会った|来る|来た|転職|退職|入院|結婚|離婚|喧嘩|相談|紹介|送る|送った|担当|勤め|働"),
+        towns("^(が|は|と|に|の)(?:(?!。)[^\\n]){0,24}(歳|誕生日|連絡|同級生|同期|同僚|友人|友達|後輩|先輩|上司|部下|飲み|貸し|借り|返|言|話し|怒|喜|泣|来た|来る|転職|退職|入院|結婚|離婚|喧嘩|相談|紹介|好き|成績|担当)|^(、|と)[^\\n]{0,20}(飲み|打ち合わせ|面談|会食)");
+    bool alone = stands_in(kSurnames, w), town = !alone && stands_in(kTownsToo, w), whole = false;
+    for (size_t n = 6; !alone && !town && n <= 9 && n + 3 <= w.size() && w.size() <= 18; n += 3) whole |= stands_in(kSurnames, w.substr(0, n));  // 柏木健太
+    if ((!alone && !town && !whole) || std::regex_search(text.substr(0, 600), story)) return false;
+    const auto kanji = [&](size_t p) { return p + 2 < text.size() && ((unsigned char)text[p] >= 0xE4 && (unsigned char)text[p] <= 0xE9); };
+    for (size_t p = 0; (p = text.find(w, p)) != text.npos; p += w.size()) {
+        const size_t end = p + w.size(), a = p ? text.rfind('\n', p - 1) + 1 : 0, b = std::min(text.find('\n', p), text.size()); const std::string line = text.substr(a, std::min<size_t>(b - a, 600)), behind = text.substr(end, 120);
+        if ((p >= 3 && kanji(p - 3)) || std::regex_search(behind, known) || std::regex_search(line, beside)) continue;
+        if (town ? std::regex_search(behind, towns) && !kanji(end) : std::regex_search(line, near) || (alone && !kanji(end))) return true;
+    }
+    return false;
+}
+}  // namespace
 Notes::Kind Notes::names(const std::string& text, const std::string& word) {
     static const std::string people = "主治医|担任|担当(?:者)?|責任者|先生|妹|弟|姉|兄|母|父|祖母|祖父|娘|息子|妻|夫|彼女|彼氏|友人|友達|上司|部下|同僚|社長|部長|課長|大家|税理士|弁護士", title = "さん|様|さま|氏|先生|医師|部長|課長|社長|店長";
     static const std::regex called("^( ?(?:(?!さん|様|氏|先生| |、|。|は|が|の|を|に|と)[^\\x00-\\x7f\\x80-\\xbf][\\x80-\\xbf]*){0,3} ?)(" + title + ")"), role("(" + people + ")(の| ?: ?|：)$"), ended("^(。|、|\\s|$|\\))"), of_life("^(は|が)(?:(?!。)[^\\n]){0,30}(住|暮ら|通|勤|歳|才|生まれ|働)"), project("^(プロジェクト|計画|案件)|^は(?:(?!。)[^\\n]){0,60}(計画|プロジェクト|案件)(の名前|。|$)"), first("(^|\\s|:|：|、|の)$"), famous("^(さん|様|氏|先生)の(大)?ファン"),
         trade("(師|士|員|者|官|客|患|隣|大工|" + people + "|" + title + ")$"), english("(\\b(my|our) (doctor|dentist|sister|brother|mother|father|wife|husband|son|daughter|boss|landlord|lawyer|accountant|client|friend|teacher)|\\b(mr|mrs|ms|dr)\\.?|\\b(doctor|dentist|client|landlord|teacher)( is|:)) (\\w+ )?$");
-    if (word.size() < 4 || !std::regex_search(word, std::regex("[^0-9., ]"))) return WORLD;
+    if (word.size() < 4) return surname_alone(text, word) ? PERSON : WORLD; if (!std::regex_search(word, std::regex("[^0-9., ]"))) return WORLD;
     const std::string w = lower(word), s = lower(text); if (std::regex_search(w, trade) || (w.ends_with("屋") && w != "土屋" && w != "守屋" && w != "古屋" && w != "関屋")) return WORLD; const bool katakana = w.find("\xE3\x82") != w.npos || w.find("\xE3\x83") != w.npos; Kind r = WORLD;
     for (size_t p = 0; (p = s.find(w, p)) != s.npos; p += w.size()) {
         const std::string before = s.substr(p > 60 ? p - 60 : 0, p > 60 ? 60 : p), behind = s.substr(p + w.size(), 120);
@@ -387,7 +409,7 @@ Notes::Kind Notes::names(const std::string& text, const std::string& word) {
         if (!katakana && std::regex_search(before, m, role) && (m[2] == "の" ? std::regex_search(behind, of_life) : w.size() <= 15 && std::regex_search(behind, ended))) return PERSON;
         if (std::regex_search(behind, project)) r = PROJECT;
     }
-    return r;
+    return r == WORLD && surname_alone(text, word) ? PERSON : r;
 }
 bool Notes::asks_of_own(const std::string& question) {
     if (asks_web(question) || has(question, {"検索して", "調べて"})) return false; if (asks_who(question)) return true;
