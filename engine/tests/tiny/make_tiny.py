@@ -1,5 +1,6 @@
-# Random tiny models in the shape of real architectures: make_tiny.py ARCH OUT.gguf [FORMATS] [WIDTH]   (needs numpy and gguf)
+# Random tiny models in the shape of real architectures: make_tiny.py ARCH OUT.gguf [FORMATS] [WIDTH] [guess]   (needs numpy and gguf)
 # FORMATS: which the matrices get in turn, like Q4_K,IQ3_S; without them all are float32. They make the model four times as wide. WIDTH: of the layers without experts.
+# guess: also the model that fills blocks of blanks for it, OUT.mkp.guess.
 import sys, numpy as np
 import gguf
 from blocks import blocks, Formats
@@ -13,7 +14,7 @@ if arch in('nemotron_h','nemotron_h_moe','granitehybrid'):
     import runpy,os; sys.argv=['mamba.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_mamba.py')); sys.exit()
 if arch.startswith('inkling2'):
     import runpy,os; sys.argv=['inkling.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_inkling.py')); sys.exit()
-formats=Formats(sys.argv[3] if len(sys.argv)>3 else '')
+guesser='guess' in sys.argv and not arch.startswith('gemma4'); sys.argv=[x for x in sys.argv if x!='guess'] if guesser else sys.argv; formats=Formats(sys.argv[3] if len(sys.argv)>3 else '')
 D,H,G,HD,FF,NL,V=64,4,2,16,128,5,320; wide=4 if formats.all and not ds else 1; D*=wide; HD*=wide; FF=int(sys.argv[4]) if len(sys.argv)>4 else FF*wide
 w=gguf.GGUFWriter(out,arch); A=arch
 def u(k,v): w.add_uint32(f'{A}.{k}',v)
@@ -120,3 +121,15 @@ if os.environ.get('YARN'):
     if ds: f('rope.scaling.yarn_log_multiplier',0.0707)
 w.add_tokenizer_model('gpt2'); w.add_tokenizer_pre('gpt-2'); w.add_token_list(tok); w.add_token_types([1]*256+[3]*(V-256)); w.add_token_merges(['a b']); w.add_eos_token_id(V-1); w.add_bos_token_id(V-2)
 w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
+if guesser:
+    A='dflash'; w=gguf.GGUFWriter(out[:-5]+'.mkp.guess',A); formats=Formats('Q4_K,Q8_0'); R,J=16,[1,2,4]; W,Q=G*HD,H*HD
+    def h(n,*shape,scale=1.0): w.add_tensor(n,gguf.quants.quantize((rng.standard_normal(shape)*scale).astype(np.float32),gguf.GGMLQuantizationType.BF16),raw_dtype=gguf.GGMLQuantizationType.BF16)
+    for k,v in {'block_count':2,'context_length':4096,'embedding_length':D,'feed_forward_length':FF,'attention.head_count':H,'attention.head_count_kv':G,'attention.key_length':HD,'attention.value_length':HD,'attention.sliding_window':32,'block_size':8,'conv_kernel_size':2,'conv_group_size':16,'selector_rank':R,'selector_top_k':16}.items(): u(k,v)
+    f('attention.layer_norm_rms_epsilon',1e-5); f('rope.freq_base',10000.0); w.add_array('dflash.target_layers',J); w.add_uint32('tokenizer.ggml.mask_token_id',V-3)
+    h('selector_hidden.weight',R,D,scale=s); h('selector_predecessor.weight',V,R,scale=0.3); h('selector_successor.weight',V,R,scale=0.3); T('fc.weight',D,len(J)*D,scale=s); norm('enc.output_norm.weight',D); norm('output_norm.weight',D)
+    for l in range(2):
+        b=f'blk.{l}.'; h(b+'attn_conv_proj.weight',D//4,D,scale=s/4); h(b+'ffn_conv_proj.weight',D//4,D,scale=s/4)
+        for n in('attn','ffn'): w.add_tensor(b+n+'_conv_base',np.stack([np.ones((2,D)),np.zeros((2,D))],1).astype(np.float32)); norm(b+n+'_norm.weight',D)
+        norm(b+'attn_q_norm.weight',HD); norm(b+'attn_k_norm.weight',HD); T(b+'attn_q.weight',Q,D,scale=s); T(b+'attn_k.weight',W,D,scale=s); T(b+'attn_v.weight',W,D,scale=s); T(b+'attn_output.weight',D,Q,scale=s)
+        T(b+'ffn_gate.weight',FF,D,scale=s); T(b+'ffn_up.weight',FF,D,scale=s); T(b+'ffn_down.weight',D,FF,scale=s)
+    w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()

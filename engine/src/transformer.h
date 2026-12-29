@@ -1,6 +1,7 @@
 // The common transformer: attention over all earlier tokens (or a sliding window), a gated delta net, Mamba-2
 // or a short convolution, followed by a feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
 #pragma once
+#include "block_drafter.h"
 #include "delta_net.h"
 #include "gpu_layers.h"
 #include "model.h"
@@ -18,6 +19,7 @@ struct TransformerState : State {
     std::shared_ptr<char> alive = std::make_shared<char>();  // for the graphics card, which may have some of it
     bool midway = false;           // a pass has ended in the middle, and what the recurrent layers know cannot be taken back
     std::vector<float> late, last, drafted;  // for guessing: the final vectors of the latest pass, that of the last accepted token, and what the guess before this one leaves to the next
+    BlockGuess block;              // see block_drafter.h
     std::vector<uint32_t> sums;    // the checksum of every record there, as the file has no seals and noise would be computed with unnoticed
 };
 
@@ -36,7 +38,7 @@ public:
     std::vector<uint64_t> card_beside() const override;
     void save(State& s, const std::string& file, const Vault& v) override;
     void load(State& s, const std::string& file, const Vault& v) override;
-    bool can_guess() const override { return draft_ != nullptr; }
+    bool can_guess() const override { return draft_ || block_; }
     bool guess(State& s, int i, int token, Guess& g) override;  // see drafter.h
 
 protected:
@@ -57,11 +59,18 @@ protected:
         const float *router, *en, *pen, *pdn;  // experts beside a feed-forward part: norms before the choice and the experts, after the experts and the other part
         QMat lgate, lproj; const float* lpn;   // brings in the layer's own embedding of the token
         float scale;                           // of everything, at the end of the layer
-        bool full_norm, local, rotate, experts, by_head, paired;  // by_head: og has one gate per head; paired: every query comes with a gate for what it gathers
+        bool full_norm, local, rotate, experts, by_head, paired, open;  // open: all tokens of a pass see each other; by_head: og has one gate per head; paired: every query comes with a gate for what it gathers
     };
     void join_drafter(); std::shared_ptr<const Drafter> draft_;  // its layers stand in L_ behind those of the model
+    // The guesser of block_drafter.h; its layers stand there as well, with a memory of their own.
+    void join_block(); std::shared_ptr<const BlockDrafter> block_;
+    void read_block(TransformerState& s, int l, int64_t P, const float* x, int n);
+    void remember_block(TransformerState& s, int j, int64_t P, const float* x, int n);
+    void turn_block(float* x, int64_t pos) const;
+    void fill_block(TransformerState& s, int token);
+    bool guess_block(TransformerState& s, int i, int token, Guess& g);
     void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
-    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD, S_SHORT, S_SHORTY, S_LAST };
+    enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD, S_SHORT, S_SHORTY, S_TAP, S_TAPS, S_LAST };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
     uint64_t remembered(int l) const { const Layer& L = L_[l]; return L.from != l ? 0 : uint64_t(L.kv_heads) * (L.key + (latent_ ? 0 : L.value)) * 2; }  // bytes per token
     int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }
