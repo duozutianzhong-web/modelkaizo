@@ -11,6 +11,7 @@
 #endif
 
 namespace mk::vm {
+using namespace std::string_literals;
 namespace {
 constexpr uint64_t kClock = 10000000, kPower = 0x100000, kCalendar = 0x101000, kPlic = 0x0c000000, kLine = 0x10000000, kVirtio = 0x10001000;  // kClock: ticks a second
 constexpr uint32_t kLineIrq = 10, kCalendarIrq = 11, kLongest = 256;
@@ -60,10 +61,10 @@ std::string Pc::tree(const Parts& p, uint64_t initrd, uint64_t end) const {
     t.open("memory@80000000"); t.text("device_type", "memory"); t.place(kRam, size_); t.close();
     t.open("cpus"); t.cells("#address-cells", {1}); t.cells("#size-cells", {0}); t.cells("timebase-frequency", {uint32_t(kClock)});
     t.open("cpu@0"); t.text("device_type", "cpu"); t.cells("reg", {0}); t.text("status", "okay"); t.text("compatible", "riscv"); t.text("riscv,isa", "rv64imafdc_zicntr_zicsr_zifencei"); t.text("riscv,isa-base", "rv64i");
-    t.text("riscv,isa-extensions", std::string("i\0m\0a\0f\0d\0c\0zicntr\0zicsr\0zifencei", 36)); t.text("mmu-type", "riscv,sv39");
+    t.text("riscv,isa-extensions", "i\0m\0a\0f\0d\0c\0zicntr\0zicsr\0zifencei"s); t.text("mmu-type", "riscv,sv39");
     t.open("interrupt-controller"); t.cells("#interrupt-cells", {1}); t.raw("interrupt-controller", {}); t.text("compatible", "riscv,cpu-intc"); t.cells("phandle", {1}); t.close(); t.close(); t.close();
     t.open("soc"); t.cells("#address-cells", {2}); t.cells("#size-cells", {2}); t.text("compatible", "simple-bus"); t.raw("ranges", {});
-    t.open("plic@c000000"); t.cells("phandle", {2}); t.cells("riscv,ndev", {31}); t.place(kPlic, 0x600000); t.cells("interrupts-extended", {1, 11, 1, 9}); t.raw("interrupt-controller", {}); t.text("compatible", std::string("sifive,plic-1.0.0\0riscv,plic0", 30)); t.cells("#address-cells", {0}); t.cells("#interrupt-cells", {1}); t.close();
+    t.open("plic@c000000"); t.cells("phandle", {2}); t.cells("riscv,ndev", {31}); t.place(kPlic, 0x600000); t.cells("interrupts-extended", {1, 11, 1, 9}); t.raw("interrupt-controller", {}); t.text("compatible", "sifive,plic-1.0.0\0riscv,plic0"s); t.cells("#address-cells", {0}); t.cells("#interrupt-cells", {1}); t.close();
     const auto device = [&](const std::string& name, uint64_t at, uint64_t n, const std::string& like, uint32_t irq) { t.open(name + "@" + hex(at)); t.text("compatible", like); t.place(at, n); if (irq) { t.cells("interrupts", {irq}); t.cells("interrupt-parent", {2}); } };
     for (uint32_t i = 0; i < 4; i++) if (devices_[i].kind) { device("virtio_mmio", kVirtio + i * 0x1000, 0x1000, "virtio,mmio", i + 1); t.close(); }
     device("serial", kLine, 0x100, "ns16550a", kLineIrq); t.cells("clock-frequency", {3686400}); t.close(); device("rtc", kCalendar, 0x1000, "google,goldfish-rtc", kCalendarIrq); t.close(); t.close(); t.close(); return t.done();
