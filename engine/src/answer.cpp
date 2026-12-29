@@ -76,7 +76,15 @@ size_t plan_before(const std::string& said) {
         } else if (has(x, objected)) end = behind(at);
         lines += !empty(x);
     }
-    if (!end) return 0;
+    if (!end) {  // - 場面一：雨の夕方の店。, one such line right under the other: a list of the scenes, and with it all that stands before and the line drawn below
+        static const std::regex listed("^\\s*([-*]|・|[0-9]+(\\.|．|、|\\)))?\\s*(\\*\\*)?((場面|シーン|幕|scene|act)\\s*([0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+|第?([0-9]|１|２|３|４|５|６|一|二|三|四|五|六|七|八|九|十)+(つ目の|の)?(場面|シーン|幕|章)|起|承|転|結)\\s*(（(?:(?!）)[^\\n]){1,60}）|\\([^)\\n]{1,60}\\))?\\s*(\\*\\*)?\\s*(：|:)\\s*(\\*\\*)?\\s*[^\\s*]", std::regex::icase);
+        size_t row = 0, over = 0; for (size_t at = 0, lines = 0; at < said.size() && lines < 8 + row && at < 12000; at = behind(at)) {
+            const std::string x = line(at); if (empty(x)) { if (row > 1) over = behind(at); continue; } lines++; if (has(x, listed)) row++, over = behind(at); else if (row > 1) break; else if (row || x.starts_with("「") || x.starts_with("『")) return 0;
+        }
+        if (row < 2) return 0;
+        for (size_t at = over; at < said.size(); at = behind(at)) { const std::string x = line(at); if (!empty(x) && !has(x, on)) break; over = behind(at); }
+        return said.size() - over >= 300 ? over : 0;
+    }
     for (size_t at = end; at < said.size() && at < 12000; at = behind(at)) { const std::string x = line(at); if (!empty(x) && (x.starts_with("「") || x.starts_with("『") || !(has(x, on) || (counted && has(x, item))))) break; end = behind(at); }
     const std::string plan = said.substr(0, end); const bool both = has(plan, objected) && has(plan, before);
     return said.size() - end >= 300 && (both || (counted && (has(plan, of_text) || has(plan, objected) || has(plan, before)))) ? end : 0;
