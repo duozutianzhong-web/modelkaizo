@@ -34,8 +34,6 @@ public:
 
     // --- What is kept
     std::string goal, wait; Phase phase = PLAN;   // wait: why it does not go on by itself: "ask", "paused", "stopped", "limit"; empty: it does
-    struct Demand { std::string text, state, by; };  // state: "met", "unmet", or "unshown": said to be met, but no run and no file shows it
-    std::vector<Demand> demands; size_t judged = 0;  // what was asked for, as the last check has found it, and how long the log was then
     std::vector<Step> plan; std::vector<std::string> wishes;  // wishes: what the person said meanwhile
     Json now = Json::array();                     // the rounds that the model still sees: {say, call, result}
     Json log = Json::array();                     // all of them, for the page: {step, say, run, search}
@@ -58,10 +56,6 @@ public:
     std::string to_work(const std::string& files) const;
     std::string to_check(const std::string& contents) const;
     std::string to_report(const std::string& contents) const;
-    std::string runs() const;                      // the latest ones by their numbers, for the check
-    void judge(const std::string& said, const std::vector<std::string>& files);  // fills `demands` from what a check says: a run it names must have ended well, and after the last change
-    bool shows(const std::string& by, const std::vector<std::string>& files) const;
-    std::string table() const;                     // of them, for the report; empty if nothing is to be said, or something was done since
     static bool of_web(const std::string& goal);  // it asks for a search
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one

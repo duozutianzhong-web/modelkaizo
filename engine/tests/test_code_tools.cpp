@@ -99,5 +99,14 @@ int main() {
         CodeTools::Host h = host; h.allowed = [](const Json&) { return std::optional<bool>(); }; CodeTools t(h); Json done; got = {}; check("nobody answers", t.call(call("run_command", {{"command", "ls"}}), done).find("nobody answered") != std::string::npos && got.command.empty() && t.over());
         h = host; h.built = true; work.clear(); next = {}; next.code = 0; next.made = {{"sort", "\x7f" "ELF.."}}; CodeTools u(h); u.call(call("run_command", {{"command", "make"}}), done); check("a program that was asked for as such is kept", work.size() == 1);
     }
+    {
+        const auto files = [](const std::string& in, int n) { std::vector<Workshop::File> r; for (int i = 0; i < n; i++) r.push_back({in + "f" + std::to_string(i) + ".txt", "x"}); return r; }; Json done; work.clear();
+        CodeTools t(host); next = {}; next.code = 0; next.made = files("out/", 1000); std::string s = t.call(call("run_command", {{"command", "a"}}), done); check("a thousand files are not kept", work.empty() && s.size() < 600 && s.find("1000 files") != s.npos && done.dump().size() < 1000);
+        next.made = files("env/lib/", 700); next.made.push_back({"env/pyvenv.cfg", "x"}); for (const char* p : {"node_modules/a/b.js", ".git/HEAD", "x/.pytest_cache/c", "a-1.0.dist-info/METADATA", "dist/index.html", "main.py"}) next.made.push_back({p, "x"});
+        s = t.call(call("run_command", {{"command", "a"}}), done); check("nor what tools make for themselves", work.size() == 2 && work[0].path == "dist/index.html" && work[1].path == "main.py" && s.size() < 600);
+        next.made = files("p/", 150); s = t.call(call("run_command", {{"command", "a"}}), done); check("twenty names at most", work.size() == 152 && s.find("and 130 more") != s.npos && t.there().find("and 132 more") != std::string::npos);
+        CodeTools::Host h = host; h.many = true; CodeTools u(h); work.clear(); next.made = files("", 500); u.call(call("run_command", {{"command", "a"}}), done); check("but if he asked for them", work.size() == 500 && done.find("made")->a.size() == 200);
+        next = {}; next.code = 1; next.err = "error: externally-managed-environment"; check("nothing can be installed", u.call(call("run_command", {{"command", "pip install a"}}), done).find("Nothing can be installed") != std::string::npos); work.clear();
+    }
     std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
 }
