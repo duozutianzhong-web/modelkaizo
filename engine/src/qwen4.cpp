@@ -400,7 +400,7 @@ void Qwen4::ple(Qwen4State& st, const int* tokens, int at, int n, float* res) {
 void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_logits) {
     auto& s = static_cast<Qwen4State&>(base);
     if (n < 1 || n > opt.max_batch) throw std::runtime_error("bad batch size");
-    whole(s); meet(s);
+    whole(s); meet(s); const auto busy = ws->pass();
     if (n_logits > std::min(n, kChunk)) throw std::runtime_error("too many logits requested at once");
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
@@ -418,7 +418,7 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
 bool Qwen4::forward_asking(State& base, const int* tokens, int n, float* logits, const std::vector<std::vector<int>>& asides, float* answers) {
     auto& s = static_cast<Qwen4State&>(base); int all = n, longest = 0; for (auto& a : asides) { all += (int)a.size(); longest = std::max(longest, (int)a.size()); if (a.empty()) return false; }
     if (card_pass_ || !s.pictures.empty() || n < 1 || asides.empty() || longest > kUndo || all > opt.max_batch) return false;
-    whole(s); meet(s); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+    whole(s); meet(s); const auto busy = ws->pass(); if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     if ((s.mem_len + n + longest + 3) / 4 - (int64_t)s.slots.size() > (int64_t)s.free_slots.size()) return false;  // what an aside drives out of the memory would be gone
     for (int i = 0; i < n; i++) if (tokens[i] < 0 || (uint64_t)tokens[i] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     for (auto& a : asides) for (int x : a) if (x < 0 || (uint64_t)x >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
