@@ -79,7 +79,10 @@ class Server:  # me: the secret of the browser it plays
                 if l.startswith(b'data: '): yield json.loads(l[6:])
     def say(s, id='', text='', **options):  # the whole answer
         e = list(s.events(id, text, **options))
-        if e[-1]['type'] != 'done': raise RuntimeError(e[-1].get('message') or f'nothing after {e[-1]}' + ('' if s.p.poll() is None else f', the server ended with {s.p.returncode}: {s.words()}'))
+        if e[-1]['type'] != 'done':
+            try: s.p.wait(0 if e[-1].get('message') else 5)  # Windows closes the connections of a program that broke before it says that it ended
+            except subprocess.TimeoutExpired: pass
+            raise RuntimeError(e[-1].get('message') or f'nothing after {e[-1]}' + (f', the server still runs: {s.words()}' if s.p.poll() is None else f', the server ended with {s.p.returncode}: {s.words()}'))
         return Answer(e)
 def home(folder): return next(os.path.join(folder, x) for x in os.listdir(folder) if re.fullmatch('[0-9a-f]{32}', x))  # of the only person who has conversations there
 class Answer:
