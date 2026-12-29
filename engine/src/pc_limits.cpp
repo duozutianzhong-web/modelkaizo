@@ -20,7 +20,7 @@ constexpr int kReads = 4; int reads(int tokens) { return tokens < 512 ? 0 : toke
 struct Speeds { double writing = 0, tokens[kReads] = {}, seconds[kReads] = {}; double reading(int i) const { return seconds[i] > 0 ? tokens[i] / seconds[i] : 0; } };
 struct {
     std::mutex m; bool fixed = true; std::string step, why; std::map<std::string, std::string> tried; std::function<void(int)> threads;
-    std::vector<Limit> all{{.name = "ram", .called = "メモリ", .unit = "GB", .again = true}, {.name = "threads", .called = "CPU", .unit = "コア", .whole = true}, {.name = "gpu", .called = "GPU", .unit = "GB", .least = graphics::kLeast, .again = true}, {.name = "spare", .called = "空いているメモリの利用", .again = true}};  // named as in the settings
+    std::vector<Limit> all{{.name = "ram", .called = "メモリ", .unit = "GB", .again = true}, {.name = "threads", .called = "CPU", .unit = "コア", .whole = true}, {.name = "gpu", .called = "GPU", .unit = "GB", .least = graphics::kLeast, .again = true}, {.name = "spare", .called = "空いているメモリの利用", .unit = "", .again = true}};  // named as in the settings
     bool spare = false; double file = 0;  // whether the model was opened so, and how large its file is
     bool left = false;  // the next start is without the card
     bool on = false, ready = false, looked = false; double used = 0; std::string no_card, was, say, view; graphics::Card card; int number = -1;  // on: the model is there; no_card: why there is none; was: gpu= before what is tried now; view: how far the model sees if that is not far. say: what there is to say while it is being left
