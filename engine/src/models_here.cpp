@@ -265,7 +265,7 @@ Json look(const Json& wish) {
     std::string at = wish.str("repo"); const size_t a = at.find_first_not_of(" \t\r\n"); at = a == std::string::npos ? "" : at.substr(a, at.find_last_not_of(" \t\r\n") + 1 - a); if (at.size() > 1000) at.clear();
     HubPage p; try { p = page_of(at); } catch (const std::exception& e) { return Json::object({{"files", Json::array()}, {"why", why_not(e)}}); }
     measure(); std::lock_guard<std::mutex> l(s.m); if (!s.opened) throw std::runtime_error("モデルを消したり足したりできるのは、start.batかstart.shで開いたときだけです。");
-    const bool may = p.known() && !p.locked; const Pc here = pc(); Json files = Json::array(); std::string best; double most = 0; if (s.looked.size() > 500) s.looked.clear();
+    const bool may = p.known() && !p.locked && !p.commit.empty(); const Pc here = pc(); Json files = Json::array(); std::string best; double most = 0; if (s.looked.size() > 500) s.looked.clear();
     Json r = Json::object({{"repo", p.repo}, {"commit", p.commit}, {"page", "https://huggingface.co/" + p.repo}, {"title", p.title()}, {"maker", p.maker()}, {"locked", p.locked}, {"knows", p.known()}}); if (!p.licence.empty()) r.set("licence", p.licence); if (!p.family.empty()) r.set("family", p.family);
     for (auto& x : p.files) {
         Offer o = offer_of(p, x); if (!o.thinks.empty()) r.set("thinks", o.thinks); for (auto& k : shelf()) if (k.source.repo == x.repo && k.source.files[0].path == x.files[0].path) o.id = k.id;

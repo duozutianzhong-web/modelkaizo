@@ -48,10 +48,11 @@ double used_share(const std::string& name, const std::string& family, double wei
     if (family.starts_with("gemma") && std::regex_search(name, m, inner) && weights > 0) return std::min(1.0, std::atof(m[2].str().c_str()) * 1e9 / weights);
     return 1;
 }
+// What does not fit is read again for every token: of a model with 0.8 GB, 0.43 GB with 1.0 GB of RAM and 0.27 GB with 1.2, as measured, and 36 tokens a second became 8 and 11.
 // The rest of the RAM goes to the conversation and to what is being computed. With experts, few are needed for a token, and those that come often stay in RAM: measured with the standard model in 5 GB, 5% of what a token
 // uses is read with 2 bits, where 23% of the model fits, and 12% with 8 bits, where 10% fits; the tenth power says rather too much than too little.
 Fit fit_of(double bytes, double weights, const std::string& name, const std::string& family, const Pc& pc) {
-    Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, room = std::max(0.0, pc.ram * 0.8 - 0.3e9) + pc.card; f.ram = (all + 0.3e9) / 0.8;
+    Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, room = std::max(0.0, pc.ram * 0.8 - 0.4e9) + pc.card; f.ram = (all + 0.4e9) / 0.8;
     const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, (need - pc.card * 1.25) / 1e9))); return std::string(b); };
     if (mixed) {
         if (bytes * 0.05 > pc.most * 0.8 + pc.card) { f.fits = "no"; f.why = "いつもメモリに置く部分だけで、このPCのメモリに収まりません。"; return f; }

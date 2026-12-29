@@ -239,7 +239,7 @@ HubPage page_of(const std::string& address) {
     url = from_address(url.substr(0, url.find_first_of("?#"))); std::vector<std::string> w; for (size_t a = 0; a < url.size();) { size_t e = std::min(url.find('/', a), url.size()); if (e > a) w.push_back(url.substr(a, e - a)); a = e + 1; }
     if (w.size() < 2 || url.find(':') != std::string::npos) throw Stopped("https://huggingface.co/ で始まる、モデルのページのアドレスを入力してください。");
     std::string path; for (size_t i = 4; i < w.size(); i++) path += (i > 4 ? "/" : "") + w[i];
-    const std::string repo = w[0] + "/" + w[1]; const Json j = ask_hub("/" + in_address(repo + "/revision/" + (w.size() > 3 ? w[3] : "main")) + "?blobs=true", "モデルのページを読めませんでした。アドレスと、インターネットのつながりを確かめてください。");
+    const std::string repo = w[0] + "/" + w[1]; if (!is_repo(repo)) throw Stopped("https://huggingface.co/ で始まる、モデルのページのアドレスを入力してください。"); const Json j = ask_hub("/" + in_address(repo + "/revision/" + (w.size() > 3 ? w[3] : "main")) + "?blobs=true", "モデルのページを読めませんでした。アドレスと、インターネットのつながりを確かめてください。");
     HubPage p = page_in(j); p.repo = repo; Source s; s.repo = repo; s.commit = p.commit; s.licence = p.licence;
     std::vector<Remote> all; if (const Json* l = j.find("siblings")) for (const Json& x : l->a) { const Json* h = x.find("lfs"); const double n = x.num("size"); all.push_back({x.str("rfilename"), n >= 1 && n < 1e15 ? (uint64_t)n : 0, h ? h->str("sha256") : ""}); }
     for (auto& f : all) {
