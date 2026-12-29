@@ -14,7 +14,7 @@ GpuLayers::Places GpuLayers::places(const Shape& s) {
     uint64_t at = align_up(GpuRun::kReport, 16); const auto room = [&](uint64_t each) { const uint64_t a = at; at += align_up(each * kTokens, 16); return uint32_t(a); }; const uint64_t D = s.dim; Places p;
     p.res = room(D); p.side = room(D); for (int i = 0; i < 2; i++) p.angles[i] = room(s.dims[i]); p.scale = room(1); p.own = room(uint64_t(s.layers) * s.own);  // these first: they go there or come back
     p.y = room(D); for (uint32_t& i : p.in) i = room(uint64_t(&i == p.in ? s.pads : align_up(D, kSuper)) * 43 / 32); p.a = room(std::max(s.q + 2 * s.kv, s.inner)); p.b = room(std::max(s.kv, s.inner)); p.c = room(s.kv); p.gate = room(s.q); p.out = room(s.q);
-    p.scores = std::max<uint64_t>(uint64_t(2) << 20, s.seen); p.score = uint32_t(at); p.end = std::max(at + p.scores, align_up(GpuRun::kReport, 16) + (2 * D * 4 + s.record) * kTokens / 4 + 16); return p;
+    p.scores = std::max<uint64_t>(uint64_t(2) << 20, s.seen); p.score = uint32_t(at); p.end = std::max(at + p.scores, align_up(GpuRun::kReport, 16) + (2 * D * 4 + s.record) * kTokens / 4 + p.scores + 16); return p;
 }
 GpuLayers::GpuLayers(Gpu& g, const Shape& s) : g_(g), s_(s), at_(places(s)), run_(g) {
     const auto put = [&](const auto& words) { return g.shader(words, sizeof words); }; do_ = {put(k_norm), put(k_act), put(k_turn), put(k_score), put(k_softmax), put(k_mix)}; g.work(at_.end * 4);
@@ -96,16 +96,16 @@ void GpuLayers::run(int first, int last, const Tokens& t, const Memory& m) {
         stage([=, this] { const int all = std::exchange(n_, k); norm(end.norm, from, 0, s_.eps, {{&end.head, at_.score}}); n_ = all; });
     }
     size_t back = align_up(GpuRun::kReport, 16) * 4; const auto place = [&](size_t bytes) { const size_t a = back; back += bytes; return a; };
-    const size_t out = t.logits ? size_t(t.logits) * end.head.nr * 4 : n * D, x = place(out), side = end_of.aside ? place(n * D) : 0, memory = back;
+    const size_t out = size_t(t.logits) * end.head.nr * 4, x = place(n * D), logits = place(out), side = end_of.aside ? place(n * D) : 0, memory = back;
     run_.add({[&](uint32_t) {
-        g_.down(size_t(t.logits ? at_.score : at_.res) * 4, out, x);
+        g_.down(size_t(at_.res) * 4, n * D, x); if (out) g_.down(size_t(at_.score) * 4, out, logits);
         if (end_of.aside) g_.down(size_t(at_.side) * 4, n * D, side);
         size_t to = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t at, size_t bytes) { g_.down_from({L.room.arena, L.room.at + (v ? L.values : L.keys) + uint32_t(at / 4)}, to, bytes); to += bytes; });
         g_.then();
     }, {}});
     if (n_ > before_) run_.share.most = std::max(1.0, run_.share.most * before_ / n_);  // what was measured with one token says little about many
     before_ = n_; run_.run();
-    std::memcpy(t.logits ? t.to : t.x, g_.back() + x, out);
+    std::memcpy(t.x, g_.back() + x, n * D); if (out) std::memcpy(t.to, g_.back() + logits, out);
     if (end_of.aside) std::memcpy(t.aside, g_.back() + side, n * D);
     size_t from = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t at, size_t bytes) { std::memcpy(m(l, v) + at, g_.back() + from, bytes); from += bytes; });
 }

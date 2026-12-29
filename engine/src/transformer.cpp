@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <utility>
 
 #include "state_file.h"
@@ -142,6 +143,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
     check_shapes(); settle_on_card(); recurrent_ = std::any_of(L_.begin(), L_.end(), [](const Layer& L) { return L.sort != Layer::Attention && L.sort != Layer::Nothing; });
+    if (opt.draft && std::filesystem::exists(fs_path(opt.path + ".guess"))) load_drafter(opt.path + ".guess");
 }
 
 void Transformer::check_shapes() const {
@@ -386,8 +388,11 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         add(all, y, L.pfn, n); for (int a = 0; a < n; a += kChunk) finish(L, l, a, std::min(kChunk, n - a));
         lap(time.moe);
     }
+    s.late.clear();
     if (n_logits > 0) {
-        if (!made) { norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_); mm(head_, xn, D, n_logits, logits, head_.nr); }
+        if (!made || draft_) norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_);
+        if (draft_) s.late.assign(xn, xn + size_t(n_logits) * D);
+        if (!made) mm(head_, xn, D, n_logits, logits, head_.nr);
         if (logit_scale_ != 1 || final_cap_ > 0) for (size_t i = 0; i < size_t(n_logits) * head_.nr; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); }
         lap(time.head);
     }
@@ -396,6 +401,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
 void Transformer::accept(State& base, int n) {
     auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
     if (n < 0 || drop < 0 || (drop && !(s.lin.empty() && s.conv.empty()) && (m > kChunk || drop > kUndo))) throw std::runtime_error("cannot step back that far");
+    if (draft_ && n) { const int64_t have = int64_t(s.late.size() / dim_), row = have - drop - 1; if (row >= 0) s.last.assign(s.late.begin() + row * dim_, s.late.begin() + (row + 1) * dim_); else s.last.clear(); }  // of a token whose vector is not there nothing is guessed
     if (m) for (auto& l : s.lin) l.conv.settle(drop);
     for (auto& c : s.conv) c.settle(drop);
     s.tokens.insert(s.tokens.end(), s.fresh.begin(), s.fresh.begin() + n); s.fresh.clear(); s.mem_len = std::min(s.len(), capacity_);

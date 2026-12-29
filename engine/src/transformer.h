@@ -7,6 +7,8 @@
 
 namespace mk {
 
+struct Drafter;
+
 struct TransformerState : State {
     std::vector<Buffer> k, v;      // by layer: [kv head][ring][length] half floats (compressed attention has no v); the slot of a token is its position modulo the ring
     std::vector<int64_t> ring;
@@ -15,6 +17,7 @@ struct TransformerState : State {
     File file; std::unique_ptr<Units> units; int64_t stored = 0, slots = 0;  // the same on disk, one record per token, in a ring of `slots`; tokens before `stored` are there
     std::shared_ptr<char> alive = std::make_shared<char>();  // for the graphics card, which may have some of it
     bool midway = false;           // a pass has ended in the middle, and what the recurrent layers know cannot be taken back
+    std::vector<float> late, last, drafted;  // for guessing: the final vectors of the latest pass, that of the last accepted token, and what the guess before this one leaves to the next
     std::vector<uint32_t> sums;    // the checksum of every record there, as the file has no seals and noise would be computed with unnoticed
 };
 
@@ -33,6 +36,8 @@ public:
     std::vector<uint64_t> card_beside() const override;
     void save(State& s, const std::string& file, const Vault& v) override;
     void load(State& s, const std::string& file, const Vault& v) override;
+    bool can_guess() const override { return draft_ != nullptr; }
+    bool guess(State& s, int i, int token, Guess& g) override;  // see drafter.h
 
 protected:
     Transformer(const Options& o, std::nullptr_t) : Model(o) {}  // for models that share only the attention memory
@@ -54,6 +59,7 @@ protected:
         float scale;                           // of everything, at the end of the layer
         bool full_norm, local, rotate, experts, by_head, paired;  // by_head: og has one gate per head; paired: every query comes with a gate for what it gathers
     };
+    void load_drafter(const std::string& file); std::shared_ptr<const Drafter> draft_;  // its layers stand in L_ behind those of the model
     void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
     enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD, S_SHORT, S_SHORTY, S_LAST };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
