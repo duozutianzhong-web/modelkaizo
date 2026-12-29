@@ -40,8 +40,11 @@ public:
     bool over() const { return (host_.bounded && (runs_ >= kRuns || calls_ >= kCalls)) || refused_; }  // the answer has to be written now
     bool ran() const { return ran_; } bool good() const { return last_good_; }  // the last run ended well
     // What has to be said behind an answer: that it was not run, though it says so; that the last run failed; that the code shown is not the one that ran. Else empty.
-    // Such code is run first, just as it is shown, unless the person is asked before a run: `done` gets what became of it, like that of call(). Then nothing is said if it ran.
-    std::string closing(const std::string& answer, bool japanese, Json* done = nullptr);
+    // Such code is run first, just as it is shown, unless the person is asked before a run: `done` gets what became of it. Then nothing is said if it ran.
+    // It is tried with the blocks before it, too, also with those `above`: what the same answer said before its last run. The program that ran is kept
+    // among the files of the conversation if the model has written none itself; `done` is a list then, like that of a step.
+    std::string closing(const std::string& answer, bool japanese, Json* done = nullptr, const std::string& above = "");
+    void saw(std::string said) { said_ = std::move(said); }  // what the person has read of this answer: code that stands there is not written twice
 
     // --- For themselves
     static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
@@ -49,7 +52,8 @@ public:
     static std::string told(const Workshop::Outcome& r);  // for the model
 
 private:
-    Host host_; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_;  // good_: the code of all runs that ended well, with the files that lay beside it
+    bool shown_above(const Json& done) const;
+    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 
 }  // namespace mk
