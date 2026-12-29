@@ -1,0 +1,53 @@
+# The AI at work with the small PC: coding.py PROGRAM. PROGRAM is modelkaizo_bench, which runs everything on this computer instead (see bench_workshop.cpp).
+# Tiny models that write what a script tells them: after one text always the same next one.
+import os, sys, tempfile, threading, time
+from tools import *
+program = os.path.abspath(sys.argv[1]); check = Checks()
+if sys.platform == 'win32' or not os.path.exists(program): print('needs modelkaizo_bench, which there is only on Linux'); sys.exit(77)
+def calls(name, answer='できました。', **args):  # one call again and again, and `answer` once no more are possible
+    text = f'\n<function={name}>\n' + '\n'.join(f'<parameter={k}>\n{v}\n</parameter>' for k, v in args.items()) + '\n</function>\n'
+    return json.dumps({'\n': '一つ目\n二つ目', '一つ目\n二つ目': '\n</parameter>', '<think>': '</think>', '</think>': ['<tool_call>', answer], '<tool_call>': text, text: '</tool_call>', '</tool_call>': '<|im_end|>', answer: '<|im_end|>'})
+def runs(a, kind='outcome'): return [x for x in a.events if x['type'] == kind]
+ORDER = 'Pythonで3を出すプログラムを書いて。'
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    pack = lambda name, script: make(program, d, name, 'qwen4exp', script)
+    adds = pack('adds', calls('run_code', '実行して確認しました。', language='python', input='-', code="open('n.txt', 'a').write('x'); print(1 + 2, len(open('n.txt').read()))"))
+    with Server(program, adds, os.path.join(d, 'a')) as s:
+        a = send(s, text=ORDER, new=True, max_tokens=2000); r = runs(a); m = s.get('/api/chats/' + a.id)['messages'][-1]; steps = m['steps']
+        check([x['code'] for x in r] == [0] * 5, 'it runs its code five times at most', r); check(''.join(x['delta'] for x in runs(a, 'ran')) == '3 1\n3 2\n3 3\n3 4\n3 5\n', 'the page sees the output, and a file stays for the next run', runs(a, 'ran'))
+        check(a.text == '実行して確認しました。' and not m.get('stopped'), 'then it answers', a.text); check(len(steps) == 6 and steps[0]['run'][0]['out'] == '3 1\n' and 'Output:\n3 1' in steps[0]['result'] and 'last run' in steps[4]['result'], 'the outcome is what the PC says, and kept with the conversation', steps)
+        quiet(s); check('work' in ' '.join(tree(os.path.join(d, 'a'))) and not odd(tree(os.path.join(d, 'a')), CHATS) and not any(b'xxxxx' in open(os.path.join(d, 'a', x), 'rb').read() for x in tree(os.path.join(d, 'a'))), 'the files lie sealed in the conversation', tree(os.path.join(d, 'a')))
+        b = send(s, text='東京の人口は？', new=True, max_tokens=300); check(not runs(b) and 'steps' not in s.get('/api/chats/' + b.id)['messages'][-1], 'nothing of it for another question', b.events)
+        c = send(s, a.id, 'もう一度実行して。', max_tokens=2000); check(runs(c, 'ran')[0]['delta'] == '3 6\n', 'its files are there with the next question', runs(c, 'ran')); s.ask('DELETE', '/api/chats/' + a.id); quiet(s); check(not [x for x in tree(os.path.join(d, 'a')) if a.id in x], 'they are deleted with the conversation', tree(os.path.join(d, 'a')))
+    with Server(program, adds, os.path.join(d, 'b'), env={'MK_BENCH': 'none'}) as s:
+        a = send(s, text=ORDER, new=True, max_tokens=300); check(not runs(a, 'run'), 'without the PC nothing is run', a.events)
+    with Server(program, adds, os.path.join(d, 'c'), env={'MK_BENCH': 'ask'}) as s:
+        def answers(kind, **more):  # what the page does when it is asked
+            l = []; id = ''
+            for x in s.listen('/api/send', {'chat': '', 'text': ORDER, 'new': True, 'options': {'temperature': 0, 'max_tokens': 2000}}):
+                l.append(x); id = x.get('id', id) if x['type'] == 'chat' else id
+                if x['type'] == 'ask': kind or check(s.ask('POST', '/api/run/allow', {'chat': id, 'id': 'f' * 32, 'yes': True})[0] != 200, 'another question is not answered with this'); s.ask('POST', '/api/run/allow', {'chat': id, 'id': x['id'], 'yes': kind, **more})
+            return Answer(l)
+        a = answers(False); check(len(runs(a, 'ask')) == 1 and not runs(a, 'run') and 'print(1 + 2' in runs(a, 'ask')[0]['text'], 'he does not allow it: nothing is run, and he is not asked again', a.events); check('実行されていません' in a.text, 'an answer that claims a run is put right', a.text)
+        a = answers(True); check(len(runs(a, 'ask')) == 5 == len(runs(a)), 'he is asked before every run', a.events); a = answers(True, always=True); check(len(runs(a, 'ask')) == 1 and len(runs(a)) == 5, 'or once for the whole conversation', a.events)
+        b = send(s, a.id, 'もう一度実行して。', max_tokens=2000); check(not runs(b, 'ask') and len(runs(b)) == 5, 'which holds for its next question', b.events)
+    waits = pack('waits', calls('run_code', language='python', input='-', code='import time; print("a", flush=True); time.sleep(60)'))
+    with Server(program, waits, os.path.join(d, 'd')) as s:
+        t = time.time(); l = []
+        for x in s.events('', ORDER, new=True): l.append(x); x['type'] == 'ran' and s.stop()
+        check(l[-1]['type'] == 'done' and l[-1]['stopped'] and time.time() - t < 20, 'it can be stopped while something runs', l[-1])
+    fails = pack('fails', calls('run_code', 'テストはすべて通りました。', language='python', input='-', code='print(x)'))
+    with Server(program, fails, os.path.join(d, 'e')) as s:
+        a = send(s, text=ORDER, new=True, max_tokens=2000); check('NameError' in s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result'] and '最後の実行は' in a.text, 'an error is read, and a claim against it put right', a.text)
+        # The agent, with a model that goes round in circles
+        go = {'agent': True, 'temperature': 0}; a = send(s, text='xを出して。', new=True, **go); m = s.get('/api/chats/' + a.id)['messages'][-1]
+        check(a.done['agent'] == 'ask' and a.done['more'] and [x['text'] for x in m['agent']['plan']] == ['一つ目', '二つ目'] and not runs(a, 'run'), 'its plan is shown first', a.events)
+        s.ask('POST', '/api/agent', {'chat': a.id, 'do': 'steer', 'text': 'yも出して'}); s.end(); s.start(); on = lambda: Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); b = on(); m = s.get('/api/chats/' + a.id)['messages'][-1]
+        check(b.done['agent'] == 'done' and m['agent']['state'] == 'done' and not m.get('more') and len(runs(b)) == 5, 'after a new start it goes on, and what goes round in circles comes to an end', (b.done, m)); check([x['text'] for x in runs(b, 'steered')] == [] and '最後の実行は' in m['text'], 'the report is held against the record', m['text'])
+        c = send(s, a.id, 'ありがとう', max_tokens=5); check(c.done['type'] == 'done', 'and the conversation goes on', c.done); quiet(s); check(not odd(tree(os.path.join(d, 'e')), CHATS), 'nothing else is left', tree(os.path.join(d, 'e')))
+        a = send(s, text='もう一つ。', new=True, **go); l = []
+        for x in s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}):
+            l.append(x)
+            if x['type'] == 'run' and len([y for y in l if y['type'] == 'run']) == 1: s.ask('POST', '/api/agent', {'chat': a.id, 'do': 'steer', 'text': '赤で'}); s.ask('POST', '/api/agent', {'chat': a.id, 'do': 'pause'})
+        check(l[-1].get('agent') == 'paused' and [x['text'] for x in l if x['type'] == 'steered'] == ['赤で'], 'it is told something, and pauses', l[-3:]); b = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); check(b.done.get('agent') == 'done', 'and goes on', b.done)
+sys.exit(check.bad != 0)
