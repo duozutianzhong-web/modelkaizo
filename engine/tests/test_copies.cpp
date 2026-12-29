@@ -23,6 +23,9 @@ int main() {
     if constexpr (kNotesFollow) {   // what it says behind a story about the note is no part of it
         const auto told = [](const std::string& s) { return Copies::story(Json::object({{"role", "assistant"}, {"text", s}})); }; std::string tale; for (int i = 0; i < 6; i++) tale += "美咲は階段をのぼり、沖を行く船のために灯りをともした。\n\n"; tale.resize(tale.size() - 2);
         for (const char* x : {"\n\n---\n\nこの物語を「灯台の話」というノートに保存しました。", "\n\n「灯台の話」に保存したよ。", "\n\nノートも更新しておきました。"}) check(told(tale + x) == tale, std::string("it says that it was kept: ") + x, told(tale + x));
+        for (const char* x : {"「灯台」の物語を書き直しました。\n\n---\n\n", "書き直したよ。\n\n---\n\n", "物語をノート「灯台」に保存しました。\n\n", "---\n\n"}) check(told(x + tale) == tale, std::string("nor that it is written anew: ") + x, told(x + tale));
+        check(told(tale + "\n\n---\n\n" + tale) == tale + "\n\n---\n\n" + tale, "a line between two scenes stays"); check(Copies::story(Json::object({{"role", "assistant"}, {"text", "母を探す話に変えた。\n\n" + tale}, {"preface", 32.0}})) == tale, "nor the sentence that was asked for");
+        for (const char* x : {"私は手紙を書きました。\n\n", "祖父は古い話を書きました。\n\n", "これは、祖父から聞いた話だ。\n\n", "美咲は手紙を書き直した。\n\n", "町の人の不満は、灯りが暗いことだった。\n\n", "場面は三つある、と座長は言った。\n\n"}) check(told(x + tale) == x + tale, std::string("a story that begins so stays whole: ") + x);
         for (const char* x : {"\n\n彼女はそのことを日誌に書き残した。", "\n\nノートは海に沈んだ。", "\n\n---\n\n翌朝、霧は晴れていました。", "\n\n「船の名を台帳に保存しました」と彼は言った。"}) check(told(tale + x) == tale + x, std::string("the end of the story stays: ") + x, told(tale + x));
     }
     for (const char* o : {"これをノートに保存して", "新しい設定です。\nノートに「トワ」で入れておいて！", "以下をメモに残してください：", "Save this to my notes:"}) {

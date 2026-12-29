@@ -1542,7 +1542,7 @@ Json ChatEngine::answer(Answer& a) {
         if (any && !l.empty()) {
             for (const size_t i : l) if (!msgs.a[i].find("rejected")) msgs.a[i].set("rejected", true);
             std::string was, told; for (const size_t i : l) if (const Json& x = msgs.a[i]; first_of(i) == to) {  // with all that went on with it
-                if (!x.find("part_of")) was.clear(), told.clear(); const std::string s = Copies::story(x); was += (was.empty() ? "" : "\n\n") + (x.str("text").size() < 300 && x.find("changes") ? s : x.str("text")); told += (told.empty() ? "" : "\n\n") + s;
+                if (!x.find("part_of")) was.clear(), told.clear(); const std::string s = Copies::story(x); was += (was.empty() ? "" : "\n\n") + (x.find("preface") || (x.str("text").size() < 300 && x.find("changes")) ? s : x.str("text")); told += (told.empty() ? "" : "\n\n") + s;
             }
             emit(Json::object({{"type", "text"}, {"delta", was}})); Json r = Json::object({{"role", "assistant"}, {"think", ""}, {"text", was}, {"tokens", 0}, {"seconds", 0}, {"version", double(to)}}); if (!kept.a.empty()) r.set("changes", kept);
             msgs.a.resize(at); msgs.a.push_back(question); notes_follow(to, r, told); msgs.a.push_back(r); if (open_.dir == here.dir) close(); if (!keep(a, chat)) return {};
@@ -1643,6 +1643,12 @@ Json ChatEngine::answer(Answer& a) {
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || round_and_round || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
+    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false; const auto trim = [&] {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun
+        const size_t n = settled || !talk.anew || in_lines.size() ? 0 : plan_before(said.substr(said_at)); if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
+        settled = true; std::string first; if (talk.blames) if (const std::string x = said.substr(said_at, n); const size_t e = x.find("。") + 1) if (e <= 360 && x.find('\n') > e) first = x.substr(0, e + 2) + "\n\n";
+        opens = first.size(); const std::string was = said.substr(said_at), now = first + was.substr(was.find_first_not_of("\r\n", n)); if (now == was) return size_t(0);
+        said.replace(said_at, said.npos, now); trimmed = true; emit(Json::object({{"type", "cut"}, {"text", was}})); emit(Json::object({{"type", "text"}, {"delta", now}})); return was.size() - now.size();
+    };
     auto reply = [&](bool broken) {  // broken: what there is of it; this is what remains if the program is ended
         Json r = Json::object({{"role", "assistant"}, {"think", thought}, {"text", in_lines.empty() ? said : said.substr(0, said_at) + in_lines}, {"tokens", made}, {"seconds", gen_s}}); if (!natural) r.set("stopped", true);
         if (broken) { r.set("broken", true); if (!steps.a.empty()) { steps.a.push_back(step()); r.set("steps", steps); steps.a.pop_back(); } } else if (steps.a.size() > 1 || steps.a[0].find("call")) r.set("steps", steps);
@@ -1651,6 +1657,7 @@ Json ChatEngine::answer(Answer& a) {
         if (hurried) r.set("hurried", true);
         if (repeats) r.set("repeats", true);
         if (unchanged) r.set("same", true);
+        if (opens) r.set("preface", double(opens));
         if (!recalled.a.empty()) r.set("recalled", recalled);
         if (!sources.a.empty()) r.set("sources", sources);
         if (!searches.a.empty()) r.set("searches", searches);
@@ -1813,6 +1820,7 @@ Json ChatEngine::answer(Answer& a) {
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { const int was = shown.empty() ? 0 : shown.back(), as = numbers_line(said, so_far, m_.tok.bytes(k)) ? kNumber : k; if (as != kNumber || was != kNumber) shown.push_back(as), until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (!in_lines.empty() && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const Respoken r = respoken(in_lines, said.substr(said_at) + batch, false); (r.whole && renewed(r)) || said.size() - said_at + batch.size() > 2 * to_respeak(in_lines).size() + 600) { natural = true; return false; }  // it often writes them as they were first, and then anew
+            if (story && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t n = trim()) for (size_t& u : until) u = std::max(u, said_at + opens + n) - n;
             if (story && !talk.amends && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t twice = told_twice(said.substr(said_at)); twice != said.npos) { repeats = true; good = said_at + twice; return false; }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
             if (no_more && said.size() > said_at) dec.never(calls_begin);
@@ -1859,6 +1867,7 @@ Json ChatEngine::answer(Answer& a) {
             }
             unchanged = same || !r.given; const std::string s = same && !stop_ ? kStillSame[ja] : r.given ? r.text : in_lines; said.replace(said_at, said.npos, s); if (same || !r.given) emit(Json::object({{"type", "text"}, {"delta", s}})); in_lines.clear();
         }
+        if (!repeats && !thinking) trim();
         if (repeats) { good = sentence_end(said, good); emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
         if (spared) rest = rest_of_spared(asked);
         if (!rest.empty()) add_call(true, rest);
@@ -1977,7 +1986,7 @@ Json ChatEngine::answer(Answer& a) {
     }
     const auto done = [&] { return Json::object({{"type", "done"}, {"stopped", !natural}, {"more", more}, {"hurried", hurried}, {"repeats", repeats}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
     Json last = reply(false); if (natural && (talk.anew || talk.amends) && !unchanged && !repeats) { if (talk.amends) last.set("amended", true); notes_follow(msgs.a.size(), last, Copies::story(last)); }
-    if (repeats || remade) { if (!put(last)) return {}; const Json r = done(); close(); return r; }  // what the model has read holds what was cut away: the next question reads the conversation as it is
+    if (repeats || remade || trimmed) { if (!put(last)) return {}; const Json r = done(); close(); return r; }  // what the model has read holds what was cut away: the next question reads the conversation as it is
     msgs.a.push_back(std::move(last)); covered_ = msgs.a.size(); Turn turn; turn.from = before_; turn.notes = {(int)covered_, mark(msgs, covered_), effort_ | told_ << 4 | able_ << 28, rules_, rules_at_, (int)pending_.size()}; for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) turn.notes.push_back(x);
     const int64_t len = st_->len(); if (before_ < len) turn.tokens.assign(st_->tokens.begin() + before_, st_->tokens.end());
     turn.tokens.insert(turn.tokens.end(), pending_.begin() + std::max<int64_t>(0, before_ - len), pending_.end());

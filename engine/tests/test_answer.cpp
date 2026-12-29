@@ -32,6 +32,19 @@ int main() {
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
     {   // a story that tells its last scene once more
         std::string scene, start = "波が岩を叩いた。\n\n老人は灯台の階段をゆっくりと昇った。\n\n"; for (int i = 0; i < 9; i++) scene += "「" + std::string(1, char('a' + i)) + "の刻に船が来ると、あの人は言っていたのだ」\n\n";
+        {   // a plan before the story
+            std::string tale; for (int i = 0; i < 8; i++) tale += "美咲は階段をのぼり、沖を行く船のために灯りをともした。\n\n"; const auto at = [&](const std::string& x) { return plan_before(x + tale); };
+            const std::string three = "つまらない、という指摘は、老人が茶をいれて黙って座るだけの受動的な物語で、娘が来た理由も葛藤もなかった点だと受け取った。だから、探す相手を母にし、老人がその兄であることを秘密として持たせ、二人の対立に据え直す。\n\n場面は四つ。一つ、冬の夕方、駅の待合室で老人がストーブに火を入れ、濡れた娘が扉を開ける。二つ、娘が母のことを話す。三つ、老人が若かった頃のことを話す。四つ、朝の汽車で娘が発つ。\n\n秘密は老人だけが知っている。娘の前では老人は口にしない。前の版の「古い切符」を老人の告白に使う。\n\n";
+            const std::string sheet = "駅の老人が主人公、300字程度の物語を新規に書く。人称は一人称「私」。場面は三つに絞る。\n\n一、冬の駅。老人と娘。\n二、汽車が来ない。\n三、朝、娘が発つ。\n\n秘密（切符のこと）は老人だけのもの。娘は知らない。\n\n";
+            check(at(three) == three.size() && at(sheet) == sheet.size(), "a plan of three paragraphs, and one like a sheet"); const std::string brief = "つまらない、という指摘は、美咲が見ているだけだったから。場面は四つ。前の版の「灯り」は最後に使う。\n\n"; check(at(brief) == brief.size(), "what was objected to, and what is kept of the version before"); check(plan_before(three + "美咲は階段をのぼった。") == 0, "nothing is taken away as long as no story follows");
+            for (const char* gap : {"\n\n", "\n"}) {
+                const std::string g = gap, who = "駅長の孫の「私」が語り手。サチは姉として駅を手伝い、駅長とは口でぶつかる。前より静かに始める。", end = "二人の争点は時計の扱い。サチは進めたい、駅長は止めたい。ここで最後の場面に持っていく。\n\n";
+                for (const std::string& x : {who + g + "場面は四つ。一つ、冬の駅、雪の朝。二つ、待合室。三つ、二月の時刻表。四つ、灯を点す夜。" + g + end, who + "場面は三つ。" + g + "1. 冬の駅\n2. 待合室\n3. 灯を点す夜" + g + end}) check(at(x) == x.size(), "scenes that are counted, and what they are about");
+            }
+            for (const char* x : {"", "これは、祖父から聞いた話だ。\n\n", "拝啓　父上様\n\n前の手紙は書き直した。今度は本当のことを書くことにした。\n\n", "拝啓　読者のみなさま。前回の手紙は途中で終わってしまい、失礼しました。今回は、あの冬の話の続きを書きます。\n\n", "その秘密は、美咲だけが知っていた。あの場面を、彼女は何度も思い出した。\n\n",
+                "夢の中で、私はいつも主人公だった。場面は三つしかない。一つ、階段。二つ、海。三つ、開かない扉。\n\n", "人形芝居「冬の舟」。場面は三つ。語り手が幕の前に立つ。\n\n", "登場人物　ミヨ、源造。\n\n場面は三つ。一つ、台所。二つ、港。三つ、台所。\n\n", "私は小説家で、その冬、一つの物語を書き直していた。主人公が動かないのだ。動機がない、と編集者は言った。\n\n", "十二月三日。今日から日記の設定はやめて、本当のことだけを書くことにした。秘密は、私だけが知っている。\n\n",
+                "これは芝居だ。場面は三つ。海と、小屋と、もう一度海。語り手は私がやる。\n\n", "この物語の語り手は、もう生きていない。それでも読者のみなさんには、結末まで聞いてほしい。\n\n", "「つまらない、という指摘は正しい。場面は四つ、結末は書き直します」と編集者は言った。\n\n", "座長は言った。「場面は二つ。一つ、海。二つ、小屋。争点は舟だ」\n\n", "つまらない、という指摘は、もう聞き飽きた。私は原稿を閉じた。\n\n", "親愛なるミヨへ。\n\n場面は二つ。一つ、海。二つ、小屋。二人の争点は舟だった。\n\n", "老人は少年に粥を出すことにした。今度は冷めていなかった。\n\n"}) check(at(x) == 0, (std::string("the story begins so: ") + x).c_str());
+        }
         const std::string on = "朝になって霧が晴れた。\n\n"; check(told_twice(start + scene + on) == std::string::npos, "told once"); check(told_twice(start + scene + on + scene) == (start + scene + on).size(), "told twice it is cut where it begins again");
         check(told_twice(start + scene + on + "老人は、また階段を昇った。\n" + scene) != std::string::npos && told_twice(start + scene + on + scene.substr(0, scene.size() / 3)) == std::string::npos, "a few lines may come back"); check(told_twice("") == std::string::npos && told_twice("はい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\n") == std::string::npos, "nor do short ones count");
     }
