@@ -106,7 +106,7 @@ bool held = false;
 std::string downloads() { return data().folder + "/downloads.json"; }
 bool of_making(const std::string& n, const std::string& model) {  // see fetch.cpp
     if (!n.starts_with(model)) return false;
-    const std::string r = n.substr(model.size()); return r == ".part" || r == ".part.plan" || r == ".part.plan.new" || r.starts_with(".piece-");
+    const std::string r = n.substr(model.size()); return r == ".part" || r == ".part.plan" || r == ".part.plan.new" || r == ".guess.part" || r.starts_with(".piece-");
 }
 bool of_making(const std::string& n) { const size_t e = n.rfind(".mkp."); return e != std::string::npos && of_making(n, n.substr(0, e + 4)); }
 std::vector<fs::path> loaded(const Json& j, const std::string& needed) {  // what there is of a download
@@ -262,7 +262,7 @@ Taken taken(const std::string& folder, const std::string& owner, const std::stri
     if (!owner.empty()) { person(fs_path(folder) / owner); return t; }
     person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path);
     std::set<fs::path> half; if (held) { const Json all = unfinished(); for (auto& j : all.a) for (auto& p : loaded(j, "")) half.insert(p); }
-    for (auto& e : list(fs_path(models()))) if (of_making(e.name) || e.name == "vision.gguf.part") half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".gguf"))) t.models += size(e);
+    for (auto& e : list(fs_path(models()))) if (of_making(e.name) || e.name == "vision.gguf.part") half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".mkp.guess") || e.name.ends_with(".gguf"))) t.models += size(e);
     for (auto& p : half) t.again += disk_bytes(utf8(p));
     if (const fs::path m = fs::absolute(fs_path(model)); !within(m, fs_path(models()))) { t.models += disk_bytes(utf8(m)); try { File f; f.open(utf8(m)); if (const std::string n = read_pack_dir(f).ngram_file; !n.empty()) t.models += disk_bytes(utf8(m.parent_path() / fs_path(n))); } catch (const std::exception&) {} }
     for (auto& e : list(beside() / "updates")) t.updates += size(e);

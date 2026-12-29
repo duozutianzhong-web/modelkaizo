@@ -157,6 +157,7 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
             f.thinking = SWITCH; f.think_off = "<think>\n\n</think>\n\n"; if (!ends("</think>\\n\\n") && ends("</think>\\n")) f.think_off.pop_back();
             std::string rest = tail; for (size_t p; (p = rest.find("<think>\\n\\n</think>")) != std::string::npos;) rest.erase(p, 19);
             if (rest.find("<think>\\n") != std::string::npos) f.think_on = "<think>\n";
+            else if (has("<|tool_call_start|>") && has("preserve_thinking") && !has("enable_thinking")) { f.thinking = ALWAYS; f.think_off = "<think>I can answer this directly, in the language of the question.</think>"; }  // an empty thought it does not take for one, and thinks in its answer
         }
         if (has("## Metadata")) {
             f.has_system = FIRST; f.dated = has("Today Date: "); f.told_b = "\n\n"; size_t k = 0;
@@ -271,7 +272,7 @@ Pieces ChatFormat::answered(const std::string& thought, const std::string& s, bo
     // The line break that the model wrote before the end of its thought is part of the layout.
     if (!thought.empty()) { append(p, {{true, thought_a}, {false, thought.ends_with('\n') && thought_b[0] == '\n' ? thought.substr(0, thought.size() - 1) : thought}, {true, thought_b}}); if (headed) p.push_back({true, reply_a}); }
     if (calls && call_alone && s.empty()) return p;
-    if (headed || (thought.empty() && !on)) p.push_back({true, think_off});
+    if (headed || (thought.empty() && !on && thinking != ALWAYS)) p.push_back({true, think_off});
     if (!calls || !s.empty()) append(p, {{true, lead}, {false, s}});
     if (calls && call_alone) p.push_back({true, reply_b + reply_a});
     return p;

@@ -20,17 +20,19 @@ std::string gb(double bytes) { char b[32]; std::snprintf(b, sizeof b, bytes < 9.
 
 Json Offer::kept() const {
     Json files = Json::array(); for (auto& f : source.files) files.a.push_back(Json::object({{"path", f.path}, {"size", double(f.size)}, {"sha256", f.sha256}}));
-    return Json::object({{"id", id}, {"repo", source.repo}, {"commit", source.commit}, {"licence", source.licence}, {"files", files}, {"title", title}, {"maker", maker}, {"family", family}, {"thinks", thinks}, {"note", note}, {"weights", weights}, {"sees", sees}});
+    Json j = Json::object({{"id", id}, {"repo", source.repo}, {"commit", source.commit}, {"licence", source.licence}, {"files", files}, {"title", title}, {"maker", maker}, {"family", family}, {"thinks", thinks}, {"note", note}, {"weights", weights}, {"sees", sees}});
+    if (const Remote& g = source.guess; g.size) j.set("guess", Json::object({{"repo", source.guess_repo}, {"commit", source.guess_commit}, {"path", g.path}, {"size", double(g.size)}, {"sha256", g.sha256}})); return j;
 }
 Offer Offer::of(const Json& j) {
     Offer o; o.id = j.str("id"); o.source.repo = j.str("repo"); o.source.commit = j.str("commit"); o.source.licence = j.str("licence"); o.title = j.str("title"); o.maker = j.str("maker"); o.family = j.str("family"); o.thinks = j.str("thinks"); o.note = j.str("note"); o.weights = j.num("weights"); if (const Json* x = j.find("sees")) o.sees = x->b;
+    if (const Json* g = j.find("guess")) { const double n = g->num("size"); if (!(n >= 1 && n < 1e12) || g->str("sha256").size() != 64) throw std::runtime_error("a file for guesses in the settings has no size or no checksum"); o.source.guess = {g->str("path"), (uint64_t)n, g->str("sha256")}; o.source.guess_repo = g->str("repo"); o.source.guess_commit = g->str("commit"); }
     if (const Json* f = j.find("files")) for (auto& x : f->a) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15) || x.str("sha256").size() != 64) throw std::runtime_error("a model in the settings has no size or no checksum"); o.source.files.push_back({x.str("path"), (uint64_t)n, x.str("sha256")}); }
     if (o.source.files.empty() || o.source.repo.empty() || o.source.commit.empty() || o.id != o.source.name()) throw std::runtime_error("a model in the settings is not complete"); o.source.packed = o.source.bytes() * 3 / 2; return o;
 }
 Offer offer_of(const HubPage& p, const Source& s) {
     Offer o; o.source = s; o.id = s.name(); o.title = file_title(p.title(), o.id); o.maker = p.maker(); o.family = p.family; o.weights = p.weights; o.sees = p.family == "qwen4exp" && o.id.starts_with("Qwen4-35B-A3B");  // for these we have the file with which they see
     static const std::regex free("uncensored|abliterat|heretic|obliterat|unfiltered|decensored|disinhibit|jailbr[eo]", std::regex::icase); if (std::regex_search(p.repo, free) || std::regex_search(o.id, free)) o.note = kFree;
-    if (!p.layout.empty()) try { o.thinks = ChatFormat::detect(p.family, p.layout, p.begins, p.ends, false).thinking == ChatFormat::NEVER ? "never" : "can"; } catch (const std::exception&) {}  // a layout that we do not know: nothing is said
+    if (!p.layout.empty()) try { const auto t = ChatFormat::detect(p.family, p.layout, p.begins, p.ends, false).thinking; o.thinks = t == ChatFormat::NEVER ? "never" : t == ChatFormat::ALWAYS ? "always" : "can"; } catch (const std::exception&) {}  // a layout that we do not know: nothing is said
     return o;
 }
 const std::vector<Offer>& shelf() {
@@ -38,6 +40,13 @@ const std::vector<Offer>& shelf() {
         std::vector<Offer> r;
         if (!kQwen4.files.empty()) r.push_back({"small", kQwen4, "Qwen4 35B-A3B 無検閲版 軽量版", "SC117", "標準のモデル。日本語の文章、物語、相談に向き、画像も見られます。", "qwen4exp", "can", kFree, 35e9, true});
         if (!kQwen8.files.empty()) r.push_back({"large", kQwen8, "Qwen4 35B-A3B 無検閲版 8ビット版", "SC117", "標準のモデルの、より正確な版。そのぶん遅く、場所も多く使います。", "qwen4exp", "can", kFree, 35e9, true});
+        const auto add = [&](const char* title, const char* maker, const char* what, const char* family, const char* thinks, double weights, Source s) { const std::string id = s.name(); r.push_back({id, std::move(s), title, maker, what, family, thinks, "", weights, false}); };
+        { Source s; s.repo = "google/gemma-4-E4B-it-qat-q4_0-gguf"; s.commit = "4b4a2c1d584be7264f87aac328a1bc739ce81b6c"; s.licence = "apache-2.0"; s.files = {{"gemma-4-E4B_q4_0-it.gguf", 5154941280, "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"}};
+          s.guess = {"model.safetensors", 159138208, "12875062fc25c51e8fa9b62abd2de7ad48b7d63f8559d5d604fbd5a3d6bcff16"}; s.guess_repo = "google/gemma-4-E4B-it-assistant"; s.guess_commit = "8d0031ea8c2109e2b1e86bb9368a4539b537f80a";
+          add("Gemma 4 E4B", "Google", "軽くて速いモデル。日本語の質問や文章に、メモリの少ないPCでも答えます。", "gemma4", "can", 7.5e9, std::move(s)); }
+        { Source s; s.repo = "google/gemma-4-E2B-it-qat-q4_0-gguf"; s.commit = "675cff42a74c774d6cb76f76d8eacb49b48c9b93"; s.licence = "apache-2.0"; s.files = {{"gemma-4-E2B_q4_0-it.gguf", 3349516256, "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634"}};
+          s.guess = {"model.safetensors", 157565344, "93682eb1c97639d18f007704dc880bd74cbe530adaf7b1bb561213863fdad2a6"}; s.guess_repo = "google/gemma-4-E2B-it-assistant"; s.guess_commit = "2d874ef7d29f9a30599a1e4b3c1cbc9595f005df";
+          add("Gemma 4 E2B", "Google", "いちばん軽いモデル。短い質問や言い換えに向き、知識や長い文章では間違いが増えます。", "gemma4", "can", 5e9, std::move(s)); }
         return r;
     }(); return all;
 }

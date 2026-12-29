@@ -18,6 +18,7 @@ struct Source {
     std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed; int table = -1;  // packed: size of the model file, estimated from above; exact if the file is known here that is still needed next to it, the table
     std::string title = "", base = "";  // of such a list: the name of the model, and the address of the folder with the list. The files with experts come last
     Remote eyes = {"", 0, ""};  // the file next to the model with which it sees pictures, not counted in bytes(); size 0: none is known
+    Remote guess = {"", 0, ""}; std::string guess_repo = "", guess_commit = "";  // the small model that guesses for this one, from a page of its own; it lies beside it as MODEL.mkp.guess and is not counted either
     uint64_t bytes() const { uint64_t n = 0; for (auto& f : files) n += f.bytes(); return n; }
     std::string name() const;
 };
@@ -27,7 +28,8 @@ std::vector<Source> look_up(std::string address);  // what a page or one file of
 struct HubPage {
     std::string repo, commit, licence, family, layout, begins, ends, changed;  // family: the architecture; layout: the chat template; begins, ends: its tokens; changed: a day
     double weights = 0, loads = 0, likes = 0; bool locked = false; std::vector<Source> files = {};  // files: smallest first, only whole models that can be checked; none in a list
-    std::string title() const, maker() const { return repo.substr(0, repo.find('/')); }
+    std::string title() const;
+    std::string maker() const { return repo.substr(0, repo.find('/')); }
     bool known() const;  // whether the engine computes this family
 };
 HubPage page_of(const std::string& address);                  // like look_up(), but also what cannot be used
@@ -47,6 +49,7 @@ uint64_t space_needed(const Source& s, const std::string& folder);   // free spa
 // Returns the model. It is made while its files arrive, so there is never more on the disk than the model and a little of them. Goes on
 // with what an earlier attempt has left. If the server sends only whole files, they are loaded and then converted.
 std::string fetch(const Source& s, const std::string& folder, const Tell& tell, uint64_t piece = 32 << 20);  // piece: what is loaded at a time; up to five of them are in RAM
+void fetch_guess(const Source& s, const std::string& folder, const Tell& tell);  // if it has one and it is not there yet
 void fetch_eyes(const std::string& folder, const Tell& tell);   // those of kQwen4, as vision.gguf. Goes on with vision.gguf.part
 std::vector<std::string> download(const Source& s, const std::string& folder, const Tell& tell);  // returns the files, all of them checked
 // Returns the model, which is written next to the files. ours: those that are not needed any more are removed.
