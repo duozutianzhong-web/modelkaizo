@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "chat_format.h"
+#include "platform.h"
 
 namespace mk {
 namespace {
@@ -55,7 +56,7 @@ const std::vector<Offer>& shelf() {
           add("Gemma 4 31B", "Google", "いちばん大きいGemma 4。24GBのグラフィックボードがあるPC向きです。ないPCでは32GBのメモリがあってもゆっくりで、それより少ないと、1語ごとに17GBすべてを使うため、とても遅くなります。", "gemma4", "can", 30.7e9, std::move(s)); }
         { Source s; s.repo = "unsloth/gemma-4-31B-it-GGUF"; s.commit = "c1ac76e99d5513b141e8adde7288b85c3f9c32ec"; s.licence = "apache-2.0"; s.files = {{"gemma-4-31B-it-UD-IQ3_XXS.gguf", 11837782976, "beb8b6e69da5d3778d781664d376f94962528c84982e1bf5aa7453d9b2d739b8"}}; s.packed = 12480998375;
           s.guess = {"model.safetensors", 939042560, "50008e854554a1a9c26317216cd99ae5a3567d4942c9e061398b995cc48c34b9"}; s.guess_repo = "google/gemma-4-31B-it-qat-q4_0-unquantized-assistant"; s.guess_commit = "96d4c8ca3cb38c107a8478587878124895d1e844";
-          add("Gemma 4 31B 軽量版", "Google", "Gemma 4 31Bを約3ビットに縮めた12GBの版(4ビットの版は18GB)。12GBのグラフィックボードがあれば、メモリの上限が5GBのままでも収まる見込みです。8GBのものなら、上限を7GBにしてください。縮めたぶん、答えは4ビットの版と少し変わります。入れるには、ディスクに約15GBの空きが要ります。", "gemma4", "can", 30.7e9, std::move(s)); }
+          add("Gemma 4 31B 軽量版", "Google", "Gemma 4 31Bを約3ビットに縮めた12GBの版(4ビットの版は18GB)。24GBのグラフィックボードがあれば、メモリの上限が5GBのままでも収まる見込みです。それより小さいものでは入りきらないので、設定の「空いているメモリにモデルの控えを置く」をオンにすると速くなります。縮めたぶん、答えは4ビットの版と少し変わります。入れるには、ディスクに約15GBの空きが要ります。", "gemma4", "can", 30.7e9, std::move(s)); }
         { Source s; s.repo = "huihui-ai/Huihui-gemma-4-E4B-it-qat-q4_0-unquantized-abliterated-GGUF"; s.commit = "bc37dec4db35ea0fcad97be7a8c6b3f6a499616b"; s.licence = "apache-2.0"; s.files = {{"Huihui-gemma-4-E4B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf", 5302272352, "64434f2da081f912729e5c4732def7303eb5244d3fee493b9675bc4e9af52d4c"}};
           s.guess = {"model.safetensors", 159138208, "9d0e2053067590cae9a8f4fcc57eefbe20dff90599360458ebd451e5cb5c947d"}; s.guess_repo = "google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant"; s.guess_commit = "27f8d204f09f2be353d6ff0bf0d012792b13c79f";
           add("Gemma 4 E4B 無検閲版", "huihui-ai", "Gemma 4 E4Bを、答えるのを断りにくくした版。ほかは元のモデルとほぼ同じで、少しだけ遅くなります。", "gemma4", "can", 7.5e9, std::move(s)); }
@@ -74,25 +75,28 @@ double used_share(const std::string& name, const std::string& family, double wei
 // What does not fit is read again for every token: of a model with 0.8 GB, 0.43 GB with 1.0 GB of RAM and 0.27 GB with 1.2, as measured, and 36 tokens a second became 8 and 11.
 // The rest of the RAM goes to the conversation and to what is being computed. With experts, few are needed for a token, and those that come often stay in RAM: measured with the standard model in 5 GB, 5% of what a token
 // uses is read with 2 bits, where 23% of the model fits, and 12% with 8 bits, where 10% fits; the tenth power says rather too much than too little. gpt-oss takes 4 of only 32 experts, and they change more: 7 tokens a second in 5 GB, 16.5 in 13.
-// What the system keeps of the file in free memory comes at 0.42 of what the RAM gives, as measured on Linux; 0.3 is reckoned with. It helps only if all that is read again fits there: what is read in turns pushes itself out.
+// What the system keeps of the file in free memory comes at 0.42 of what the RAM gives, as measured on Linux; 0.3 is reckoned with. As many layers as fit there are kept, see WeightStore::from; the rest comes from the disk.
+// Without experts a large model needs more besides its weights: 0.127 bytes for each of them in RAM, for the conversation, the pass and the layers that come in turns, and 0.065 on the card. As the engine did it with a file laid out as
+// Gemma 4 31B in 3 bits: 10.9, 7.6 and 3.9 GB were read for every token with 5, 8 and 12 GB of RAM, and 5.7, 3.8 and 2.2 with 5 GB and 6, 8 and 10 GB of a card on which no conversation lay.
 Fit fit_of(double bytes, double weights, const std::string& name, const std::string& family, const Pc& pc) {
-    Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, room = std::max(0.0, pc.ram * 0.8 - 0.4e9) + pc.card; f.ram = (all + 0.4e9) / 0.8;
+    Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, own = mixed ? 0 : 0.127 * weights * share, card = mixed ? pc.card : std::max(0.0, pc.card * 0.9 - 0.065 * weights * share), room = std::max(0.0, std::min(pc.ram * 0.8 - 0.4e9, pc.ram - own)) + card;
+    const auto needs = [&](double here) { return std::max((here + 0.4e9) / 0.8, here + own); }; f.ram = needs(all);
     static const std::regex plain("q4_0(?!-unquantized)|mxfp4", std::regex::icase), all_k("q4_k([^_]|$)", std::regex::icase); const bool table = !mixed && share < 1, four = std::regex_search(name, plain); const double way = table ? (four ? 1.1 : std::regex_search(name, all_k) ? 0.8 : 0.5) : four ? 0.65 : 0.4, rest = table ? 0.02 : 0;  // way: of what the RAM gives; rest: seconds a token takes besides. Such a table costs time whatever the size: in answers, not in text that repeats, Gemma 4 E4B and E2B in q4_0 wrote 22 and 31 tokens a second, Q4_K of E4B 18, Q4_K_M 13
-    const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, (need - pc.card * 1.25) / 1e9))); return std::string(b); };
+    const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, need / 1e9))); return std::string(b); };
     const double reads = pc.disk > 0 ? pc.disk : 5e9;  // before anything was measured: a fast SSD, so that nobody is warned without need
-    const auto kept = [&](double again) { return again > 0 && again * 1.1 <= pc.spare; }; const double cached = pc.copies > 0 ? std::max(reads, 0.3 * pc.copies) : 1e10;
+    const auto kept = [&](double again) { return again > 0 ? std::min(1.0, pc.spare * kOfFree / again) : 0; }; const double cached = pc.copies > 0 ? std::max(reads, 0.3 * pc.copies) : 1e10;
     const std::string there = "空いているメモリの控えから読みます。ほかのソフトがそのメモリを使うと、とても遅くなります。", hint = "「設定」の「空いているメモリにモデルの控えを置く」をオンにすると、速くなります。";
     if (mixed) {
         if (bytes * 0.05 > pc.most * 0.8 + pc.card) { f.fits = "no"; f.why = "いつもメモリに置く部分だけで、このPCのメモリに収まりません。"; return f; }
-        const bool all_kept = kept(bytes); const double lies = std::min(1.0, room / bytes), from = pc.keeps && all_kept ? cached : reads, read = share * bytes * std::pow(1 - lies, family == "gpt-oss" ? 5.5 : 10), work = pc.copies > 0 ? share * bytes / (way * pc.copies) : 0; f.fits = "yes";
-        if (share > 0 && pc.disk > 0 && pc.copies > 0) f.pace = 1 / (0.02 + work + read / from); f.waits = share > 0 && 0.02 + work + read / from > 1;
-        if (share > 0 && (f.pace > 0 ? f.pace < 2 : read > 1e9)) { f.fits = "slow"; f.why = from > reads ? "メモリに入りきらない部分を、1語ごとに" + gb(read) + "ほど、" + there : "メモリに入りきらない部分を、1語ごとにSSDから" + gb(read) + "ほど読むため、遅くなります。" + (all_kept && !pc.keeps ? hint : ""); }
+        const double could = kept(bytes), part = pc.keeps ? could : 0, lies = std::min(1.0, room / bytes), read = share * bytes * std::pow(1 - lies, family == "gpt-oss" ? 5.5 : 10), work = pc.copies > 0 ? share * bytes / (way * pc.copies) : 0; const auto takes = [&](double disk) { return 0.02 + work + read * (part / cached + (1 - part) / disk); }; f.fits = "yes";
+        if (share > 0 && pc.disk > 0 && pc.copies > 0) f.pace = 1 / takes(pc.disk); f.waits = share > 0 && takes(reads) > 1;
+        if (share > 0 && (f.pace > 0 ? f.pace < 2 : read > 1e9)) { f.fits = "slow"; f.why = part == 1 ? "メモリに入りきらない部分を、1語ごとに" + gb(read) + "ほど、" + there : "メモリに入りきらない部分を、1語ごとにSSDから" + gb(read * (1 - part)) + "ほど読むため、遅くなります。" + (could > 0.2 && !pc.keeps ? hint : ""); }
         return f;
     }
     if (all <= room) { f.fits = "yes"; if (pc.copies > 0) f.pace = 1 / (rest + all / (way * pc.copies)); f.waits = f.pace > 0 && f.pace < 1; return f; }
-    const double read = all - room, work = pc.copies > 0 ? rest + all / (way * pc.copies) : 0, from = pc.keeps && kept(read) ? cached : reads; f.fits = "slow"; f.waits = read / from + work > 1; if (pc.disk > 0) f.pace = 1 / (read / from + work);
-    if (from > reads) { f.why = "メモリに入りきらない約" + gb(read) + "を、1語書くごとに、" + there; return f; }
-    f.why = "メモリに入りきらないので、1語書くごとにSSDから約" + gb(read) + "を読みます。とても遅くなります。"; if (f.ram <= pc.most + pc.card) f.why += "「設定」の「使う量の上限」でメモリを" + more(f.ram) + "GBにすると、速くなります。"; if (kept(read) && !pc.keeps) f.why += hint;
+    const double read = all - room, work = pc.copies > 0 ? rest + all / (way * pc.copies) : 0, could = kept(read), part = pc.keeps ? could : 0; const auto takes = [&](double disk) { return work + read * (part / cached + (1 - part) / disk); }; f.fits = "slow"; f.waits = takes(reads) > 1; if (pc.disk > 0) f.pace = 1 / takes(pc.disk);
+    if (part == 1) { f.why = "メモリに入りきらない約" + gb(read) + "を、1語書くごとに、" + there; return f; }
+    f.why = "メモリに入りきらないので、1語書くごとにSSDから約" + gb(read * (1 - part)) + "を読みます。とても遅くなります。"; if (const double need = needs(std::max(0.0, all - card)); need <= pc.most) f.why += "「設定」の「使う量の上限」でメモリを" + more(need) + "GBにすると、速くなります。"; if (could > 0.2 && !pc.keeps) f.why += hint;
     return f;
 }
 }  // namespace mk
