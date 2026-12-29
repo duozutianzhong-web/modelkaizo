@@ -18,7 +18,7 @@ struct Expert { QMat gate, up, down; };
 
 class WeightStore {
 public:
-    struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
+    struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0, lying = 0; double wait_s = 0; };
 
     // Only reads the directory. compact_below: see Kernels.
     WeightStore(const std::string& path, float compact_below, int io_threads, uint64_t spare = 0);  // spare: so many bytes of what is read again the system may keep in free memory, see from()
@@ -30,7 +30,7 @@ public:
 
     // What does not fit on the card can still be computed there: layers that lie in RAM and come to it for their turn, while it computes others and the processor computes the rest.
     struct Paces { double card = 0, bus = 0, here = 0, disk = 0; };  // seconds a byte takes in a pass of few tokens: on the card, on its way there, on the processor, from the SSD
-    struct Carry { int layers = 0; Paces paces; std::function<uint64_t(uint64_t)> room; };  // layers: so many, -1: as many as are worth it; room: RAM for weights if there are so many bytes of them
+    struct Carry { int layers = 0; Paces paces; std::function<uint64_t(uint64_t)> room; uint64_t own = ~uint64_t(0); };  // layers: so many, -1: as many as are worth it; room: RAM for weights if there are so many bytes of them; own: at most so many of those that come, which the card fetches out of our own memory only
     enum Side : char { HERE, THERE, COMES };
     static std::vector<Side> shares(const std::vector<uint64_t>& bytes, const std::vector<uint64_t>& beside, uint64_t free, const Carry& carry);  // of layers with these matrices, which need so much besides on the card; empty: none comes
     void fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside, const Carry& carry);  // load() does it, unless it is done already
@@ -101,6 +101,12 @@ public:
     // Where to divide ids so that the cache always holds two parts that follow each other; one part if it holds all. Begins with 0 and ends with their number.
     std::vector<size_t> turns(int layer, const std::vector<int>& ids) const;
     int streamed() const { return (int)stream_.size(); }  // layers read on every pass
+    // With `spare`, layers for which `ram` has no room are computed from the memory in which the system keeps the file, instead of being read on every pass.
+    int mapped() const { return (int)mapped_.size(); }
+    bool maps() const { return map_ != nullptr; }
+    bool lies_there() const { return map_ && !card_bytes_ && std::any_of(dir.experts.begin(), dir.experts.end(), [&](auto& e) { return e.part[2].nc && as_stored(e); }); }  // whether experts can be computed there
+    uint64_t spare_room(uint64_t ram) const;  // what free memory can hold for that once `ram` is taken out of it; 0 without `spare`
+    void sound() const { if (map_ && map_->failed()) throw std::runtime_error("reading weights from disk failed"); }  // at the end of a pass: before anybody uses what came of it
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
     uint8_t* cache() const { return arena_.p; }
@@ -118,13 +124,14 @@ private:
     // RAW: loaded in the compact layout, still to be expanded by whichever thread needs it first.
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
     struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0, aside = 0; int64_t experts = 0; std::vector<int> guests = {}; };  // experts of the same size share slots, whichever layers they are of; few: how many borrow() leaves; aside: those of the lent that set_aside() has; guests: more slots, from move_in()
-    struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false, copy = false; Expert e; };
+    struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false, copy = false, lies = false; Expert e; };
     struct Streamed { int layer; uint64_t off, bytes; int place; uint64_t upto = 0; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
     static constexpr int kPlaces = 2;
     uint64_t least_cache(int layers, uint64_t lend) const;
     void init_cache(uint64_t ram, int layers);
     void read_ahead();
+    void fetch_mapped(int layer);  // and those that come after it, if the system has given them up
     void settle(Place& p);
     void empty_out(uint64_t bytes, std::vector<int>& to);
     void fill_again(std::vector<int>& from);
@@ -135,6 +142,7 @@ private:
     void find_victims(int layer, int pool, int n, double max_score, std::vector<int>& out);
     std::vector<std::pair<int, int>> find_room(int layer, std::vector<int>& ids, int part);  // expert, slot
     void lend(size_t slot);
+    bool kept(int layer, int id); int lie(int layer, int id);  // the place that stands for it, or -1
     void start_load(int k, int s, bool urgent);
     void bind(Slot& s, int key, uint8_t* p) const;
     uint64_t loaded_bytes(int layer, int id) const;
@@ -147,11 +155,13 @@ private:
     double near(int of, int layer) const;  // the layers that were just computed have the longest time until they are needed again
     double value(const Slot& s, double near) const;  // of what lies there
 
-    // What is read in turns pushes itself out of a cache that is a little too small, and then all of it is copied for nothing. So only as many layers go
-    // through the cache of the system as fit into memory that nobody uses, the same ones each time, and leave 2 GB for
-    // other programs; the rest is read past it.
+    // Layers that are read in turns push themselves out of a cache that is a little too small, and then all of them are copied for nothing. So only as many go
+    // through the cache of the system as fit into memory that nobody uses, the same ones each time, and leave 2 GB for other programs; the rest is read past it.
+    // Experts are needed now and then, some far more often: all of them go through it as long as kPays is free beyond that. Replay of the main model in 8 bits, --ram 5
+    // without a card, MB a token from the SSD: 311 without it; with 5 / 10 / 19 GB free 94 / 32 / 7, where whole layers gave 265 / 220 / 138.
+    static constexpr uint64_t kPays = uint64_t(3) << 30;
     const File& from(uint64_t upto);  // upto: bytes that are read again, up to the end of this layer
-    File buffered_, direct_, kept_, ngram_; std::vector<uint64_t> upto_; std::atomic<uint64_t> room_{0}; std::atomic<double> looked_{0};  // upto_: of the experts of each layer
+    File buffered_, direct_, kept_, ngram_; uint64_t experts_from_ = 0; std::atomic<uint64_t> room_{0}; std::atomic<double> looked_{0};  // experts_from_: with less room experts are read past it, too
     float compact_below_; const uint64_t spare_ = 0; bool compact_ = false;  // experts keep their codebook layouts
     bool hollow_ = false; Need need_; mutable std::set<std::string> asked_{"ring.tables"};
     uint64_t mark_ = 0;  // 0: not worked out yet
@@ -159,7 +169,7 @@ private:
     std::vector<int> carried_; static constexpr uint64_t kSeen = 65536;  // graphics cards look at RAM in steps of that size
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
-    std::vector<Streamed> stream_; Place place_[kPlaces];
+    std::vector<Streamed> stream_, mapped_; Place place_[kPlaces], fetched_[kPlaces]; std::unique_ptr<MappedFile> map_; Buffer nowhere_;  // nowhere_: for reads that only have the system fetch what is missing
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed
     int per_layer_ = 0;
@@ -169,6 +179,7 @@ private:
     std::vector<int> lent_, aside_, away_;  // slots; away_: for make_room()
     struct Home { uint8_t* p; uint64_t off, bytes; }; std::vector<std::vector<Home>> homes_; std::vector<char> out_; int back_ = -1;  // by layer: where its large matrices lie if they stay in RAM, whether make_room() has them out, and the one that is back for now
     std::recursive_mutex busy_; std::atomic<uint64_t> wish_{0}, done_{0}; uint64_t made_ = 0;  // of make_room(): asked for, done, and how much that gave
+    std::vector<int> lying_; std::vector<double> sure_; std::vector<char> seen_;  // free places without memory, for experts that are computed in the memory of the system; by expert: until when it is surely there, and whether it came through there
     size_t nslots_ = 0;
     Buffer arena_;
     std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()

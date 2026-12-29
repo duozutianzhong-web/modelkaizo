@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -74,6 +75,26 @@ private:
 #endif
     bool direct_ = false;
     std::string path_;
+    friend class MappedFile;
+};
+
+// A file as memory that the system fills from its cache, and takes back when others need it. Nothing of it counts in rss_bytes(). A page that cannot be read
+// (the disk fails, the file has become shorter) is full of zeros from then on, and failed() says so: whoever computed with it must ask before the result is used.
+class MappedFile {
+public:
+    static std::unique_ptr<MappedFile> of(const File& f);  // null if the system does not do it
+    ~MappedFile();
+    MappedFile(const MappedFile&) = delete;
+    MappedFile& operator=(const MappedFile&) = delete;
+    const uint8_t* at(uint64_t off) const { return p_ + off; }
+    uint64_t size() const { return n_; }
+    bool failed() const { return failed_.load(std::memory_order_acquire); }
+    bool there(uint64_t off, uint64_t bytes) const;  // whether it can be read without waiting for the disk, as far as a few pages tell
+    static bool mend(uintptr_t at, bool unread = true);  // for the handler of such an error: whether the address was in one, and can be read now. unread: the system said that it could not read
+
+private:
+    MappedFile() = default;
+    uint8_t* p_ = nullptr; uint64_t n_ = 0; std::atomic<bool> failed_{false}; std::atomic_flag busy_ = ATOMIC_FLAG_INIT;
 };
 
 // Puts a complete, synced file in the place of another. Whenever the power fails, one of the two is there; once this returns, the new one.

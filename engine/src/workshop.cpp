@@ -78,23 +78,40 @@ namespace {
 constexpr size_t kOne = 16 << 20, kAll = 64 << 20, kFiles = 2000, kOutput = 1 << 20;
 const char kRoot[] = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/riscv64/alpine-minirootfs-3.25.1-riscv64.tar.gz", kRootIs[] = "a063c755016f21902d3fee36674737e9dffd2008b610eeefe59221512c93cd72", kStore[] = "dl-cdn.alpinelinux.org";
 constexpr uint64_t kRootBytes = 3469762;  // as the hash says
-const char kUsual[] = "python3 quickjs tcc musl-dev sqlite make";
+const char kUsual[] = "python3 py3-pytest quickjs tcc musl-dev sqlite make";
 struct Known { const char *id, *title, *about, *names; uint64_t bytes; } const kParts[] = {
     {"cpp", "C++", "g++ でC++のプログラムを作って動かします。", "g++", 250000000}, {"node", "Node.js", "JavaScriptのプログラムを、ブラウザの外で動かします。", "nodejs npm", 90000000},
     {"science", "計算とグラフ", "Pythonの numpy と matplotlib です。", "py3-numpy py3-matplotlib", 200000000}, {"git", "git", "変更の記録を扱います。", "git", 20000000}};
 // Runs in the PC as root, in a root folder that lies in memory: puts the programs $PARTS there and writes all of it to the last disk. Not compressed,
 // as unpacking would take the slow processor longer than reading does.
-const char kDiskScript[] = R"(set -e
+const char kDiskScript[] = R"sh(set -e
 echo 'nameserver 127.0.0.1' > /etc/resolv.conf
 printf 'http://dl-cdn.alpinelinux.org/alpine/v3.25/%s\n' main community > /etc/apk/repositories
 apk add --no-cache --no-progress $PARTS
 echo 'int main(int, char **, char **); int _runmain(int c, char **v, char **e) { return main(c, v, e); }' > /tmp/r.c
 tcc -c /tmp/r.c -o /usr/lib/tcc/runmain.o  # for tcc -run; the package forgets it
+# What people and models type out of habit. An addition that brings the real one has done so by now, and then it stays that.
+habit() { for n in $1; do if ! command -v $n > /dev/null; then { echo '#!/bin/sh'; echo "$2"; } > /usr/local/bin/$n; chmod 755 /usr/local/bin/$n; fi; done; }
+habit 'gcc cc' 'case " $*" in *" -fsanitize"*) echo "gcc: this is tcc, which checks nothing with -fsanitize" >&2;; esac; exec tcc "$@"'
+habit ar 'exec tcc -ar "$@"'
+habit 'g++ c++' 'echo "$(basename "$0"): there is no C++ here, only C (tcc). The user can add C++ in the settings." >&2; exit 127'
+habit python 'exec python3 "$@"'
+habit 'pip pip3 apt apt-get' 'echo "$(basename "$0"): nothing can be installed from here. There are Python with its standard library and pytest, QuickJS, C (tcc), SQLite and make. The user can add C++, Node.js, NumPy with Matplotlib, and Git in the settings." >&2; exit 1'
+habit node 'case "$1" in -e|--eval|-p) o=-e; [ "$1" = -p ] && set -- -e "console.log($2)";; -*|"") echo "node: not here. A plain script runs with QuickJS: node FILE. The user can add Node.js in the settings." >&2; exit 127;; esac
+if [ "$o" ]; then shift; qjs --std -I /usr/local/lib/node.js -e "$@"; else qjs --std -I /usr/local/lib/node.js "$@"; fi; r=$?
+[ $r = 0 ] || echo "node: this ran with QuickJS, which has none of the modules of Node.js. The user can add Node.js in the settings." >&2; exit $r'
+cat > /usr/local/lib/node.js <<'END'
+globalThis.setTimeout = (f, ms, ...a) => os.setTimeout(() => f(...a), ms || 0); globalThis.clearTimeout = t => t && os.clearTimeout(t);
+console.info = console.debug = console.log;
+console.error = console.warn = (...a) => { std.out.flush(); std.err.puts(a.map(x => typeof x === "string" ? x : x instanceof Error ? String(x) + "\n" + x.stack : JSON.stringify(x) ?? String(x)).join(" ") + "\n"); std.err.flush(); };
+globalThis.process = { argv: ["node", ...scriptArgs], env: std.getenviron(), platform: "linux", exit: c => std.exit(c ?? 0), cwd: () => os.getcwd()[0], stdout: { write: s => { std.out.puts(s); return true; } }, stderr: { write: s => { std.err.puts(s); return true; } } };
+globalThis.require = m => { throw new Error("no module " + m + ": this is QuickJS, not Node.js. Files: std.loadFile(name), std.open(name, mode)"); };
+END
 addgroup -g 1000 user; adduser -D -H -u 1000 -G user -h /home/user user
 apk add -q --no-cache --no-progress -p /tmp/tools --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories squashfs-tools
 LD_LIBRARY_PATH=/tmp/tools/usr/lib:/tmp/tools/lib /tmp/tools/usr/bin/mksquashfs / /dev/vda -noappend -one-file-system -noI -noD -noF -noX -no-progress -quiet -mem 96M
 sync; du -sxk / | cut -f1
-)";
+)sh";
 struct Stop {};  // the program ends, or the person has changed their mind
 
 void put_file(const std::string& path, std::string_view data) {

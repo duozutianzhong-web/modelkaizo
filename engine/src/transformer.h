@@ -29,7 +29,7 @@ struct TransformerState : State {
     void reach(int64_t tokens, bool over = false) { for (auto& p : parts) p.claim(tokens, over); }  // so many will be there
     ~TransformerState() override { reach(INT64_MAX / 2, true); }
     std::shared_ptr<char> alive = std::make_shared<char>();  // for the graphics card, which may have some of it
-    bool midway = false;           // a pass has ended in the middle, and what the recurrent layers know cannot be taken back
+    bool midway = false;           // a pass has ended in the middle, and what the recurrent layers know, or what a long one has written over, cannot be taken back
     std::vector<float> late, last, drafted;  // for guessing: the final vectors of the latest pass, that of the last accepted token, and what the guess before this one leaves to the next
     BlockGuess block;              // see block_drafter.h
     std::vector<uint32_t> sums;    // the checksum of every record there, as the file has no seals and noise would be computed with unnoticed
@@ -70,6 +70,7 @@ protected:
         enum { Attention, Delta, Conv, Mamba, Nothing } sort; int slot;  // what comes before the feed-forward part; its place among those of its sort
         QMat low, high; const float *upb, *downb;  // experts that work on shorter vectors: there and back; biases of the feed-forward part
         QMat into; const float* taps;     // short convolution: makes two gates and the input from a token; weights, [channel][reach]
+        bool shared_memory = true;        // whether others look at its keys and values
         int from;                         // the layer whose keys and values it looks at: itself or an earlier one
         const float *router, *en, *pen, *pdn;  // experts beside a feed-forward part: norms before the choice and the experts, after the experts and the other part
         QMat lgate, lproj; const float* lpn;   // brings in the layer's own embedding of the token
@@ -88,7 +89,11 @@ protected:
     enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD, S_SHORT, S_SHORTY, S_TAP, S_TAPS, S_LAST };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }
     uint64_t remembered(int l) const { const Layer& L = L_[l]; return L.from != l ? 0 : uint64_t(L.kv_heads) * (L.key + (latent_ ? 0 : L.value)) * 2; }  // bytes per token
-    int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + opt.max_batch, 64); }
+    // A layer works through a pass in parts of kChunk, so its memory needs no room for all tokens of a pass, unless somebody else looks at it afterwards. A pass that ends in the middle has then
+    // written over what came before: midway.
+    static constexpr int kPart = kChunk + kUndo;
+    int64_t ring(const Layer& L) const { return (int64_t)align_up(window(L) + (L.shared_memory ? opt.max_batch : std::min(opt.max_batch, kPart)), 64); }
+    bool overwrites(const TransformerState& s, int64_t len) const { return len > *std::min_element(s.ring.begin(), s.ring.end()); }
     float sharpness(int64_t pos) const;  // what the queries of the token at pos are multiplied by
     struct Rope { int dims; std::vector<double> freq; std::vector<float> at; };  // at: angles of the tokens under way, [token][cos, sin]
     const float* angles(const Layer& L, int64_t t) const { const Rope& r = rope_[L.local]; return &r.at[size_t(t) * r.dims]; }  // t: counted from the first token of the pass
