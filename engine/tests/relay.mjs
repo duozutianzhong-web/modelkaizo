@@ -32,7 +32,7 @@ const live = await a.post("/api/send", { chat: id, text: "noch einmal", options:
 const both = async () => Promise.all([1, 2, 3].map(() => a.get("/api/chats"))); ok((await both()).every(x => x.length == 1), "several at once");
 
 // Every address that stands in the pages and their scripts gets to the engine from outside, the way the page asks for it. A new one is found here by itself.
-const web = new URL("../../web/", import.meta.url), asked = new Set(readdirSync(web).filter(n => /\.(html|js)$/.test(n)).flatMap(n => [...readFileSync(new URL(n, web), "utf8").matchAll(/(["'`])(\/[a-z][^"'`\s]*)\1/g)].map(m => m[2].replace(/\$\{[^}]*\}/g, "1-1").replace(/\?.*/, "").replace(/\/$/, "/1-1"))));
+const web = new URL("../../web/", import.meta.url), asked = new Set(readdirSync(web).filter(n => /\.(html|js)$/.test(n)).flatMap(n => [...readFileSync(new URL(n, web), "utf8").matchAll(/(["'`])(\/[a-z][^"'`\s]*)\1/g)].map(m => m[2].replace(/\$\{[^}]*\}/g, "1-1").replace(/\?.*/, "").replace(/\/$/, "/1-1"))).filter(x => !/^\/work\b/.test(x)));  // /work is a folder inside the small PC
 const guest = person(), reached = async r => !(r.status == 404 && await r.text() == "not found"), lost = []; for (const path of asked) {
   const ways = path.startsWith("/api/sealed") ? [() => plain(c.site + path, { method: "POST", headers: { cookie, origin: c.site }, body: "x" })] : path.startsWith("/api/") ? ["GET", "POST", "DELETE"].map(method => () => guest.go(path, { method, body: method == "POST" ? "{}" : undefined })) : [() => plain(c.site + path, { headers: { cookie } })];
   let there = false; for (const w of ways) there ||= await reached(await w()); if (!there) lost.push(path);
