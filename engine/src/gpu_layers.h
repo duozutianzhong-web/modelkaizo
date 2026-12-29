@@ -3,6 +3,7 @@
 // processor's copy stays whole, so either side can go on at any time. All that is computed has the bits of the scalar kernels.
 #pragma once
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "gpu.h"
@@ -63,15 +64,18 @@ private:
     void feed(std::vector<Job> jobs, const Make& make);
     void fit(Gpu::Block room, bool add, uint32_t x, uint32_t bias, uint32_t weight, uint32_t to, uint32_t record, int nc, float eps, float mul);
     void norm(Gpu::Block room, uint32_t x, uint32_t weight, float eps, const std::vector<Job>& jobs);
-    void add(const Layer& L, uint32_t bias, uint32_t weight, float mul);  // the latest product to what passes between the layers
+    void add(const Layer& L, uint32_t bias, uint32_t weight, float mul, uint32_t x);  // to what passes between the layers. It waits for start(), as both are one step then
+    void start(const Layer& L, uint32_t weight, std::vector<Job> jobs);  // the products of what passes between the layers, after its norm
+    void settle();  // the addition that waits: before anything else that needs it
     void act(int what, uint32_t x, int step_x, uint32_t g, int step_g, int have, const std::vector<Job>& jobs);
     void turn(const Layer& L, uint32_t x, int step, int heads, uint32_t bias, uint32_t weight, uint32_t to, bool store, bool turned);
     void attend(const Layer& L, const Layer& memory);
-    void feed_forward(const Layer& L, int l);
+    void feed_forward(const Layer& L, int l, bool experts);  // experts: they come next
     void moe(const Layer& L, int l);
     void finish(const Layer& L, int l);  // adds the latest product, and the layer's own embedding of the token
     void stage(std::function<void()> f) { run_.add({[this, f](uint32_t) { f(); g_.then(); }, {}}); }
     void spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t at, size_t home, size_t bytes)>& f) const;  // where these tokens lie in a memory, from its beginning
+    struct Owed { Gpu::Block room; uint32_t x, bias, weight; float mul; }; std::optional<Owed> owed_;
     Gpu& g_; const Shape s_; const Places at_; GpuRun run_; int64_t P_ = 0; int n_ = 1, before_ = 1; struct { int norm, act, turn, score, softmax, mix, choose, gather; } do_; std::unique_ptr<ExpertProducts> products_; const PackDir* pack_ = nullptr;
 };
 

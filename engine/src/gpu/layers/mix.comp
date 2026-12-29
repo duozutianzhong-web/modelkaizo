@@ -3,20 +3,33 @@
 #include "room.glsl"
 #include "seen.glsl"
 #include "many.glsl"
-// half_mix(): the weighted sum of the values that a query sees, in the order of the tokens; four numbers at a time.
+// half_mix(): the weighted sum of the values that a query sees, in the order of the tokens; four numbers at a time. With READY also the input of the product that
+// follows, of all heads of a token: only if none of its parts has numbers of two heads.
+layout(constant_id = 2) const uint READY = 0;
 layout(local_size_x = 64) in;
-layout(push_constant) uniform Push { uint at, values, len, heads, share, P, reach, ring, to, step, n; } p;
+layout(push_constant) uniform Push { uint at, values, len, heads, share, P, reach, ring, to, step, n, record; } p;
+const uint AHEAD = 8;  // tokens read before they are added, so that a sum waits once for all of them
 
 void main() {
     if (stopped()) return;
-    const Many g = many(gl_WorkGroupID.x, p.heads, p.n, p.P, p.reach); const uint from = p.values + g.head / p.share * p.ring * (p.len / 2); uint at[M], first[M], end[M];
+    const uint me = gl_LocalInvocationIndex; const Many g = many(gl_WorkGroupID.x, p.heads, p.n, p.P, p.reach); const uint from = p.values + g.head / p.share * p.ring * (p.len / 2); uint at[M], first[M], end[M];
     for (uint m = 0; m < M; m++) { const Seen s = seen(p.P + g.token + m / HEADS, p.reach); first[m] = s.first; end[m] = s.first + s.count; at[m] = p.at + row_of(g, m, p.heads) * p.step; }
-    for (uint c = gl_LocalInvocationIndex * 4; c < p.len; c += 256) {
+    for (uint c = me * 4; c < p.len; c += 256) {
         precise vec4 sum[M]; for (uint m = 0; m < M; m++) sum[m] = vec4(0);
-        for (uint i = g.first; i < g.end; i++) {
-            const uint v = from + i % p.ring * (p.len / 2) + c / 2; const vec4 value = vec4(halves(w[v]), halves(w[v + 1]));
-            for (uint m = 0; m < g.count; m++) if (i >= first[m] && i < end[m]) { precise const vec4 x = get(at[m] + i - first[m]) * value; sum[m] = x + sum[m]; }
+        for (uint i = g.first; i < g.end; i += AHEAD) {
+            uvec2 read[AHEAD]; for (uint j = 0; j < AHEAD; j++) { const uint v = from + min(i + j, g.end - 1) % p.ring * (p.len / 2) + c / 2; read[j] = uvec2(w[v], w[v + 1]); }
+            vec4 value[AHEAD]; for (uint j = 0; j < AHEAD; j++) value[j] = vec4(halves(read[j].x), halves(read[j].y));
+            for (uint m = 0; m < g.count; m++) {
+                float by[AHEAD]; for (uint j = 0; j < AHEAD; j++) by[j] = get(at[m] + clamp(i + j, first[m], end[m] - 1) - first[m]);
+                for (uint j = 0; j < AHEAD; j++) if (i + j >= first[m] && i + j < end[m]) { precise const vec4 x = by[j] * value[j]; sum[m] = x + sum[m]; }
+            }
         }
         for (uint m = 0; m < g.count; m++) for (int l = 0; l < 4; l++) set(p.to + row_of(g, m, p.heads) * p.len + c + l, sum[m][l]);
+    }
+    if (READY == 0) return;
+    memoryBarrierBuffer(); barrier(); const uint parts = p.len / 32, nc = p.heads * p.len;
+    for (uint a = me; a < g.count * parts; a += 64) {
+        const uint row = row_of(g, a / parts, p.heads), k = a % parts; float x[32]; for (uint i = 0; i < 32; i++) x[i] = get(p.to + row * p.len + k * 32 + i);
+        ready(p.record + row / p.heads * record(nc), nc, row % p.heads * parts + k, x);
     }
 }
