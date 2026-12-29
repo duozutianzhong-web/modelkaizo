@@ -23,6 +23,7 @@
 #include "graphics.h"
 #include "hub.h"
 #include "pc_limits.h"
+#include "machine/pc.h"
 #include "model.h"
 #include "pack.h"
 #include "places.h"
@@ -101,6 +102,7 @@ int main(int argc, char** argv) try {
     }
     if (cmd == "cards") return trial_cards() ? 0 : graphics::print_cards();
     if (cmd == "gpu") return check_gpu(a.pos.empty() ? "" : a.pos[0]) ? 0 : 1;  // [MODEL]: what the graphics cards here are, whether they compute right, and how fast
+    if (cmd == "machine") return vm::machine_command([&](const char* name, const char* otherwise) { return a.opt.count(name) ? a.s(name) : std::string(otherwise); });  // the virtual PC as a child process: machine/pc.h
     if (cmd == "version") { std::printf("%s\n", update::version().c_str()); return 0; }
     const bool guided = cmd == "start"; if (guided || cmd == "serve") {  // --update off: no look for new versions, no keeper
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
@@ -125,6 +127,7 @@ int main(int argc, char** argv) try {
         std::thread([at = none ? places::models() : utf8(std::filesystem::absolute(fs_path(o.path)).parent_path())] { for (;;) { places::clean_models(at); places::clean_data(); std::this_thread::sleep_for(std::chrono::duration<double>(places::day())); } }).detach();  // only now, as whoever still chooses a model may go on with what is there
         std::string key; if (!a.s("search-key-file").empty()) { std::ifstream f(fs_path(a.s("search-key-file"))); if (!std::getline(f, key)) throw std::runtime_error("--search-key-file: cannot read a key"); while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back(); }
         const std::string at = a.s("search", "on"); ChatEngine chat(m, a.s("dir"), at == "off" ? WebSearch("") : at == "on" ? WebSearch(WebSearch::kService, key) : WebSearch(at, key), a.s("vision").empty() && !m.sees() ? "" : sight);
+        if (a.f("shared", 0) == 0) chat.pc = std::make_unique<Workshop>(places::data().folder + "/pc", [&m](uint64_t n) { m.lend_ram(n); });
         Monitor monitor(chat.activity(), Json::object({{"name", m.name}, {"capacity", m.opt.context}, {"kernels", m.K.name}, {"threads", m.pool.size()}}), double(m.opt.ram), a.s("dir"));
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }

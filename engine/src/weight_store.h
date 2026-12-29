@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <set>
 
 #include "async_read.h"
@@ -69,6 +70,13 @@ public:
     // time beside all else. Gives less if there is not that much to spare. Between passes only.
     void set_aside(uint64_t bytes);
     void take_back();
+    // For another program that runs within our limit: from now on this one holds so much less, until make_room(0). Called on any thread, also while
+    // the model computes; returns once that is so, with how much it could be. What lay there is read again whenever a pass needs it.
+    uint64_t make_room(uint64_t bytes);
+    // Whoever uses the cache or the weights holds one of these for as long as he does. pass(): nothing is in use yet, so that it can do what make_room() asks for.
+    using Busy = std::unique_lock<std::recursive_mutex>;
+    Busy pass() { Busy l(busy_); follow(); return l; }
+    Busy busy() { return Busy(busy_); }
     // Memory that others will need only later holds experts until then: move_in() returns the slots put there, in the order of their
     // addresses. move_out() empties one of them; an expert that is worth more than another one takes its place. Only between the uses
     // of experts, on the thread that runs the pass. over: the memory goes away, whatever a broken pass has left behind.
@@ -96,7 +104,7 @@ public:
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
     uint8_t* cache() const { return arena_.p; }
-    bool whole() const { return aside_.empty(); }  // no part of it is set aside
+    bool whole() const { return aside_.empty() && away_.empty(); }  // no part of it is set aside
     std::function<void(const uint8_t*, size_t)> leaves;  // told before the system gets a part of it back
     uint64_t card_bytes() const { return card_bytes_; }  // on the graphics card
     uint64_t resident_bytes() const { return resident_bytes_; }
@@ -118,6 +126,10 @@ private:
     void init_cache(uint64_t ram, int layers);
     void read_ahead();
     void settle(Place& p);
+    void empty_out(uint64_t bytes, std::vector<int>& to);
+    void fill_again(std::vector<int>& from);
+    void follow();  // does what make_room() has asked for
+    void bring(int layer), let_go(int layer);  // one of out_
     void restart(int64_t turn);  // forgets what has been read ahead
     int key(int l, int id) const { return l * per_layer_ + id; }
     void find_victims(int layer, int pool, int n, double max_score, std::vector<int>& out);
@@ -154,7 +166,9 @@ private:
     std::vector<Pool> pools_;
     std::vector<int> pool_of_;  // by expert
     std::vector<std::vector<std::pair<int, int>>> sizes_;  // by layer: its pools, and how many of its experts belong to each
-    std::vector<int> lent_, aside_;     // slots
+    std::vector<int> lent_, aside_, away_;  // slots; away_: for make_room()
+    struct Home { uint8_t* p; uint64_t off, bytes; }; std::vector<std::vector<Home>> homes_; std::vector<char> out_; int back_ = -1;  // by layer: where its large matrices lie if they stay in RAM, whether make_room() has them out, and the one that is back for now
+    std::recursive_mutex busy_; std::atomic<uint64_t> wish_{0}, done_{0}; uint64_t made_ = 0;  // of make_room(): asked for, done, and how much that gave
     size_t nslots_ = 0;
     Buffer arena_;
     std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()

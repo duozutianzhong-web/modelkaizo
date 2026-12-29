@@ -25,17 +25,18 @@ exports.workshop = kind => {
     if (/1 *\/ *0|items\[5\]/.test(code)) { tell({ o: '計算します\n' }); await sleep(150); tell({ e: 'Traceback (most recent call last):\n  File "/work/main.py", line 4, in <module>\n    print(items[5])\n          ~~~~~^^^\nIndexError: list index out of range <img src=x onerror="window.bad=1">\n' }); return end({ code: 1 }); }
     await sleep(120); tell({ o: '1 3 5 7 9\n' }); await sleep(120); tell({ o: 'おわり\n' }); return end();
   };
+  const by_name = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)), listed = l => [...l.keys()].sort(by_name).map(path => ({ path, size: l.get(path).length }));
   // One line of the terminal, or a file that is run: what a very small shell would do
   const line = async (command, chat, tell, run) => {
     const l = files(chat), t = command.split('\n'), trap = t[0].startsWith('trap '), cmd = t.at(-1).trim(), bare = s => (s || '').replace(/^'(.*)'$/, '$1'); let at = bare(/^cd (\S+)/.exec(trap && t.length > 2 ? t[1] : '')?.[1]).replace(/^\/work\/?/, ''), code = 0, d = {}; const [what, ...more] = cmd.match(/'[^']*'|\S+/g), arg = bare(more.at(-1)), full = p => (at ? at + '/' : '') + p; await sleep(120);
-    if (what == 'ls') tell({ o: [...new Set([...l.keys()].filter(p => p.startsWith(full(''))).map(p => p.slice(full('').length).split('/')[0]))].join('\n') + '\n' }); else if (what == 'cd') at = arg == '..' || !arg ? '' : full(arg); else if (what == 'cat') l.has(full(arg)) ? tell({ o: String(l.get(full(arg))) }) : (code = 1, tell({ e: `cat: can't open '${arg}': No such file or directory\n` }));
-    else if (/^(python3|sh|qjs|node|tcc)$/.test(what)) l.has(full(arg)) ? d = await play(String(l.get(full(arg))), chat, tell, run) : (code = 2, tell({ e: `${what}: can't open file '${arg}'\n` })); else if (what == 'touch') tell({ file: keep(chat, full(arg), Buffer.from('')) }); else { code = 127; tell({ e: `sh: ${what}: not found\n` }); }
+    if (what == 'ls') tell({ o: [...new Set([...l.keys()].sort(by_name).filter(p => p.startsWith(full(''))).map(p => p.slice(full('').length).split('/')[0]))].join('\n') + '\n' }); else if (what == 'cd') at = arg == '..' || !arg ? '' : full(arg); else if (what == 'cat') l.has(full(arg)) ? tell({ o: String(l.get(full(arg))) }) : (code = 1, tell({ e: `cat: can't open '${arg}': No such file or directory\n` }));
+    else if (/^(python3|sh|qjs|node|tcc)$/.test(what)) l.has(full(arg)) ? d = await play(String(l.get(full(arg))), chat, tell, run) : (code = 2, tell({ e: `${what}: can't open file '${arg}'\n` })); else if (what == 'rm') { l.delete(full(arg)); tell({ gone: full(arg) }); } else if (what == 'touch' && arg == 'con') d.left = [arg]; else if (what == 'touch') tell({ file: keep(chat, full(arg), Buffer.from('')) }); else { code = 127; tell({ e: `sh: ${what}: not found\n` }); }
     if (trap && !run.stop) { tell({ o: '\x1e/work' }); tell({ o: (at ? '/' + at : '') + '\x1e' }); } return { code, seconds: .1, late: false, stopped: false, ...d };
   };
   return {
-    status: short, asked, set(o) { if (o.seconds) rules.seconds = o.seconds; if (o.have) have = o.have; if (o.agent) Object.assign(agents, o.agent); if (o.tells != null) tells = o.tells; if (o.hold != null) hold = o.hold; },
+    status: short, asked, set(o) { if (o.seconds) rules.seconds = o.seconds; if (o.have) have = o.have; if (o.agent) Object.assign(agents, o.agent); if (o.tells != null) tells = o.tells; if (o.hold != null) hold = o.hold; if (o.put) files(o.chat).set(o.put[0], Buffer.from(o.put[1])); },
     // Answers one of its addresses, or nothing
-    async handle(q, r, u, m, { j, no, own }) {
+    async handle(q, r, u, m, { j, no, raw, own }) {
       if (u == '/api/workshop') {
         if (!own) return no(403, '仮想PCの設定を変えられるのは、modelkaizoを動かしているPCの画面だけです。'), true; if (m) asked.push(m);
         if (m?.rules) { const x = { ...rules, ...m.rules }; if (x.folder != 'none' && (!x.at || /ない/.test(x.at))) return no(400, 'PCのフォルダが見つかりません: ' + x.at), true; Object.assign(rules, m.rules); } if (m?.agent) Object.assign(agents, m.agent); if (m?.make) does('base', () => made = true); if (m?.add) does(m.add, () => have = [...have, m.add]); if (m?.reset) does('reset', () => have = []); if (m?.remove) { made = false; have = []; }
@@ -48,12 +49,12 @@ exports.workshop = kind => {
       if (u == '/api/run') {
         asked.push(m); if (!made) return no(409, '仮想PCがまだ用意されていません。'), true; if (/満杯/.test(m.files?.[0]?.text)) return no(400, 'ファイルが大きすぎます。'), true;
         const x = { typed: [], stop: false, seconds: rules.seconds }; runs.set(m.run, x); r.writeHead(200, { 'content-type': 'application/x-ndjson' }); r.on('close', () => { x.stop = true; }); const tell = o => r.write(JSON.stringify(o) + '\n');
-        tell({ step: 'starting' }); await sleep(150); tell({ step: 'running' }); const code = m.files?.map(f => f.text).join('\n') || ''; if (!m.files.length) { const d = await line(m.command, m.chat, tell, x); runs.delete(m.run); tell({ done: d }); r.end(); return true; } if (/切れる/.test(code)) { tell({ o: 'はじめ\n' }); await sleep(100); return q.socket.destroy(), true; }
+        tell({}); await sleep(150); tell({ step: 'running' }); const code = m.files?.map(f => f.text).join('\n') || ''; if (!m.files.length) { const d = await line(m.command, m.chat, tell, x); runs.delete(m.run); tell({ done: d }); r.end(); return true; } if (/切れる/.test(code)) { tell({ o: 'はじめ\n' }); await sleep(100); return q.socket.destroy(), true; }
         const d = await play(code, m.chat, tell, x); runs.delete(m.run); tell({ done: d }); r.end(); return true;
       }
       const w = u.match(/^\/api\/chats\/([^/]+)\/work\/?(.*)$/); if (!w) return false; const l = files(w[1]), path = decodeURIComponent(w[2]);
-      if (q.method != 'GET') { asked.push({ method: q.method, path, ...m }); if (/\.\./.test(path)) return no(400, 'この名前は使えません: ' + path), true; if (q.method == 'DELETE') l.delete(path); else if (m.from) { l.set(path, l.get(m.from)); l.delete(m.from); } else l.set(path, m.data == null ? Buffer.from(m.text) : Buffer.from(m.data, 'base64')); return j({}), true; }
-      if (!path) return j({ files: [...l].map(([path, d]) => ({ path, size: d.length })) }), true; if (!l.has(path)) return no(404, 'このファイルはもうありません。'), true; r.writeHead(200, { 'content-type': 'application/octet-stream' }); r.end(l.get(path)); return true;
+      if (q.method != 'GET') { asked.push({ method: q.method, path, ...q.method == 'PUT' && { body: raw.toString() } }); if (/\.\./.test(path)) return no(400, 'この名前は使えません: ' + path), true; if (q.method == 'DELETE') { if (!l.delete(path)) return no(404, 'このファイルはもうありません。'), true; } else l.set(path, raw); return j({ files: listed(l) }), true; }  // the body is the file
+      if (!path) return j({ files: listed(l) }), true; if (!l.has(path)) return no(404, 'このファイルはもうありません。'), true; r.writeHead(200, { 'content-type': 'application/octet-stream' }); r.end(l.get(path)); return true;
     },
     // The steps of an answer: コード = wrong at first, then right; グラフ = a picture; the text of the answer after them
     async steps(text, chat, a, tell, over) {
@@ -77,7 +78,7 @@ exports.workshop = kind => {
         async () => { await say('合計を計算します。'); await python('items = [120, 90, 150]\nprint(items[5])\n'); await turn('work'); if (/むずかしい/.test(text)) return null; await say('番号がずれていました。直します。'); await python('items = [120, 90, 150]\nprint(sum(items))\n'); await turn('work'); return '合計は360でした。'; }, async () => { await python('import matplotlib.pyplot as plt\nplt.savefig("graph.png")\n'); return 'graph.pngに描きました。'; }];
       try {
         if (old) { if (last == 'limit') more = g.rounds; for (const text of w.said.splice(0)) g.plan.push({ text, state: 'open', result: '' }); tell({ type: 'plan', steps: copy(g.plan), ...tells && { log: copy(g.log), sources: from } }); }  // what was done before is not told again, unless `tells`
-        if (!g.plan.length) { phase('plan'); await turn('plan'); g.plan = ['売上のデータを作る', '月ごとの合計を<b>計算</b>する', 'グラフを描く'].map(text => ({ text, state: 'open', result: '' })); plan(); if (agents.start == 'show') return done('ask'); }
+        if (!g.plan.length) { phase('plan'); await turn('plan'); g.plan = ['売上のデータを作る', '月ごとの合計を<b>計算</b>する', 'グラフを描く'].map((text, i) => ({ text, state: i ? 'open' : 'now', result: '' })); plan(); if (agents.start == 'show') return done('ask'); }
         heard(); for (let i; (i = g.plan.findIndex(s => /open|now/.test(s.state))) >= 0;) { set(i, 'now'); await turn('work'); const r = work[i] ? await work[i]() : 'しました。'; set(i, r ? 'done' : 'failed', r || '数がそろわず、計算できませんでした。'); }
         await turn('check'); await python('print("確かめ")\n'); await turn('report'); const report = '売上をまとめて、グラフにしました。\n\n- 合計: **360** [1]\n'; let t = ''; for (const x of report.match(/[^]{1,3}/g)) { t += x; tell({ type: 'text', delta: x }); await sleep(8); } return done('done', t);
       } catch (e) { if (typeof e != 'string') throw e; return done(e); }

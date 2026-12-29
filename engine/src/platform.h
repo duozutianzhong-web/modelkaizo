@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -119,6 +120,26 @@ private:
     void* h_ = nullptr;
 #else
     int pid_ = -1;
+#endif
+};
+// A program that is talked to while it runs: write() goes to its standard input, read() comes from its standard output, both wait. It has no window, gets
+// nothing else of this program, and ends when this one ends. most: bytes of memory that it may take, 0 for any number; it can start no others.
+class Piped {
+public:
+    Piped(const std::string& file, const std::vector<std::string>& args, uint64_t most = 0);  // throws if it cannot be started
+    ~Piped();
+    Piped(const Piped&) = delete;
+    Piped& operator=(const Piped&) = delete;
+    bool write(const void* data, size_t n);  // false: it is gone
+    size_t read(void* to, size_t n);         // 0: it is gone
+    void end_input();
+    void stop();                             // from any thread; write() and read() then return
+    int code();                              // waits for its end
+private:
+#ifdef _WIN32
+    void *h_ = nullptr, *job_ = nullptr, *in_ = nullptr, *out_ = nullptr;
+#else
+    int pid_ = -1, in_ = -1, out_ = -1, code_ = 0; std::mutex m_;
 #endif
 };
 std::string program_file();         // of this program, where it lay when it was asked for first

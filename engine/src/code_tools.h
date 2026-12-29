@@ -1,0 +1,54 @@
+// What the model can do with the small PC (workshop.h): the functions it may call, what becomes of a call, what it is told of it, and the word of
+// the program behind an answer that claims a run that there was not. Knows neither the engine nor where the files of a conversation lie.
+#pragma once
+#include <atomic>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "chat_format.h"
+#include "json.h"
+#include "workshop.h"
+
+namespace mk {
+
+class CodeTools {
+public:
+    static const std::vector<Function> kFunctions; static const char* const kUse;
+    static const char* const kUseBlocks;  // for a model that knows no functions: it marks a code block that is to be run
+    static constexpr int kRuns = 5, kCalls = 12;  // in one answer
+    static bool mine(const std::string& function);
+    static bool runs(const std::string& function);
+    static bool about(const std::string& question);  // it wants a program written, mended, tried or run, in a language that the PC knows. Not for what a word of programming means, nor for a search
+    // The block that is marked for running, once its closing fence is there: a call of run_code with the language and the code. Without a name: there is none.
+    static ChatFormat::Call marked(const std::string& text);
+
+    struct Host {
+        std::function<Workshop::Outcome(const Workshop::Job&, const Workshop::Live&)> run;
+        std::function<std::vector<Workshop::File>()> files;  // all that lies in /work
+        std::function<void(const std::vector<Workshop::File>& made, const std::vector<std::string>& gone)> change;  // throws, for people
+        std::function<bool(const Json& what)> allowed;       // {tool, text, files}: asks the person if that is the rule
+        std::function<void(const Json&)> tell;               // the page: {type: "run"}, {type: "ran"}, {type: "outcome"}
+        bool far = false, asks = false, bounded = true; int shown = 0;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; shown: how many of them the page has of this answer already
+    };
+    explicit CodeTools(Host host) : host_(std::move(host)), shown_(host_.shown) {}
+    std::vector<Workshop::File> files() const { return host_.files(); }
+    std::string there() const;  // what the model is told of the files that lie in /work; empty: none
+    // Does it, and returns what the model reads of it. done: {tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}, for the page and the conversation.
+    std::string call(const ChatFormat::Call& c, Json& done);
+    bool over() const { return (host_.bounded && (runs_ >= kRuns || calls_ >= kCalls)) || refused_; }  // the answer has to be written now
+    bool ran() const { return ran_; } bool good() const { return last_good_; }  // the last run ended well
+    // What has to be said behind an answer: that it was not run, though it says so; that the last run failed; that the code shown is not the one that ran. Else empty.
+    // Such code is run first, just as it is shown, unless the person is asked before a run: `done` gets what became of it, like that of call(). Then nothing is said if it ran.
+    std::string closing(const std::string& answer, bool japanese, Json* done = nullptr);
+
+    // --- For themselves
+    static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
+    static bool claims_run(const std::string& answer);
+    static std::string told(const Workshop::Outcome& r);  // for the model
+
+private:
+    Host host_; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_;  // good_: the code of all runs that ended well, with the files that lay beside it
+};
+
+}  // namespace mk
