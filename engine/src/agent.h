@@ -56,6 +56,7 @@ public:
     std::string to_work(const std::string& files) const;
     std::string to_check(const std::string& contents) const;
     std::string to_report(const std::string& contents) const;
+    std::string changed(const std::string& path) const;  // in which step a file of the user was changed last, for the check
     static bool of_web(const std::string& goal);  // it asks for a search
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one

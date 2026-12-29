@@ -90,6 +90,10 @@ std::string AgentWork::step_done(const std::string& result, bool failed) {
 }
 void AgentWork::add(const std::string& step) { plan.push_back({CodeTools::middle_cut(step, 1200)}); if (open() < 0) plan.back().state = "now"; }
 Json AgentWork::shown() const { Json r = Json::array(); for (auto& p : plan) { Json x = Json::object({{"text", p.text}, {"state", p.state}}); if (!p.result.empty()) x.set("result", p.result); r.a.push_back(x); } return r; }
+std::string AgentWork::changed(const std::string& path) const {
+    for (size_t i = log.a.size(); i-- > 0;) if (const Json* r = log.a[i].find("run")) if (const Json* m = r->find("made")) if (std::any_of(m->a.begin(), m->a.end(), [&](const Json& x) { return x.s == path; })) return ", no longer as the user gave it: changed by this work in step " + std::to_string((int)log.a[i].num("step"));
+    return ", unchanged";
+}
 bool AgentWork::of_web(const std::string& goal) { static const std::regex r("(ネット|ウェブ|\\bweb\\b|\\binternet\\b|\\bonline\\b).{0,60}(調べ|検索|探|さが|search|look|find)|(search|look)[^.\n]*\\b(web|online|internet)\\b|出典|検索して", std::regex::icase); return std::regex_search(goal, r); }
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex nothing("^[(（]*(ok|なし|問題な|特にな|none)", std::regex::icase), open("^\\[( |　|)\\]\\s*"); std::vector<std::string> r; std::istringstream in(said);
