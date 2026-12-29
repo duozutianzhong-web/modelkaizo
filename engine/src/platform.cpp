@@ -472,15 +472,18 @@ Piped::Piped(const std::string& file, const std::vector<std::string>& args, uint
     std::wstring line = quoted(file); for (auto& a : args) line += L" " + quoted(a);
     HANDLE in[2] = {}, out[2] = {}; SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE}; if (!CreatePipe(&in[0], &in[1], &a, 1 << 18)) fail("cannot start", file);
     if (!CreatePipe(&out[0], &out[1], &a, 1 << 18)) { CloseHandle(in[0]); CloseHandle(in[1]); fail("cannot start", file); }
+    for (HANDLE h : {in[1], out[0]}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);  // our ends: in another program they would keep the pipe open
     HANDLE ends[2] = {in[0], out[1]}; SIZE_T size = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &size); std::vector<char> room(size); const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
     STARTUPINFOEXW s{}; s.StartupInfo.cb = sizeof s; s.StartupInfo.dwFlags = STARTF_USESTDHANDLES; s.StartupInfo.hStdInput = in[0]; s.StartupInfo.hStdOutput = out[1]; s.lpAttributeList = list; PROCESS_INFORMATION p{};
-    BOOL ok = InitializeProcThreadAttributeList(list, 1, 0, &size);
-    if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(widen(file).c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
+    BOOL ok = InitializeProcThreadAttributeList(list, 1, 0, &size);  // detached: even a console without a window is a process more, and it may have only one
+    if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(widen(file).c_str(), line.data(), nullptr, nullptr, TRUE, DETACHED_PROCESS | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
     CloseHandle(in[0]); CloseHandle(out[1]); if (!ok) { const DWORD why = GetLastError(); CloseHandle(in[1]); CloseHandle(out[0]); SetLastError(why); fail("cannot start", file); }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | (most ? JOB_OBJECT_LIMIT_PROCESS_MEMORY : 0); l.BasicLimitInformation.ActiveProcessLimit = 1; l.ProcessMemoryLimit = (SIZE_T)most;
     JOBOBJECT_BASIC_UI_RESTRICTIONS u{JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS | JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD};
-    h_ = p.hProcess; in_ = in[1]; out_ = out[0]; job_ = CreateJobObjectW(nullptr, nullptr);
-    if (!SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &l, sizeof l) || !SetInformationJobObject(job_, JobObjectBasicUIRestrictions, &u, sizeof u) || !AssignProcessToJobObject(job_, h_)) {  // without its limits it does not run
+    h_ = p.hProcess; in_ = in[1]; out_ = out[0];
+    // Where this program is in a job itself (some terminals, services), Windows takes no job with limits for the screen inside that one: then without those. It has no window anyway.
+    const auto shut_in = [&](bool screen) { job_ = CreateJobObjectW(nullptr, nullptr); if (SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &l, sizeof l) && (!screen || SetInformationJobObject(job_, JobObjectBasicUIRestrictions, &u, sizeof u)) && AssignProcessToJobObject(job_, h_)) return true; if (screen) CloseHandle(job_); return false; };
+    if (!shut_in(true) && !shut_in(false)) {  // without its limits it does not run
         TerminateProcess(h_, 1); CloseHandle(p.hThread); CloseHandle(in_); CloseHandle(out_); CloseHandle(h_); CloseHandle(job_); throw std::runtime_error("cannot limit " + file);
     }
     ResumeThread(p.hThread); CloseHandle(p.hThread);
