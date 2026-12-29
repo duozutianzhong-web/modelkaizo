@@ -71,13 +71,15 @@ bool Transformer::guess(State& base, int i, int token, Guess& g) {
     if (!draft_ || !s.fresh.empty() || i >= kUndo || !s.len() || (int)s.last.size() != dim_ || token < 0 || uint64_t(token) >= ws->dir.embed.rows) return false;
     const Drafter& d = *draft_; const int D = d.dim, B = dim_; const int64_t P = s.len(); std::vector<float> in(2 * B), x(D), xn(D), y(D);
     const uint64_t row = token; ws->read_rows(ws->dir.embed, ws->file(), &row, 1, in.data(), B); if (embed_scale_ != 1) for (int k = 0; k < B; k++) in[k] *= embed_scale_;
-    std::memcpy(&in[B], i ? s.drafted.data() : s.last.data(), size_t(B) * 4); mm(d.in, in.data(), 2 * B, 1, x.data(), D);
+    std::memcpy(&in[B], i ? s.drafted.data() : s.last.data(), size_t(B) * 4);
+    std::vector<float> turned[2]; for (int i = 0; i < 2; i++) { const Rope& r = rope_[i]; const int half = r.dims / 2; turned[i].resize(r.dims); for (int k = 0; k < half; k++) { const double w = double(P) * r.freq[k]; turned[i][k] = rope_mag_ * (float)std::cos(w); turned[i][half + k] = rope_mag_ * (float)std::sin(w); } }
+    if (on_card_) { float* angles[2] = {turned[0].data(), turned[1].data()}; if (guess_on_card(s, in.data(), x.data(), angles)) { quick_head(x.data(), 32, g, {}, guess_head()); return true; } }
+    mm(d.in, in.data(), 2 * B, 1, x.data(), D);
     const auto add = [&](const std::vector<float>& w) { K.rms_norm(y.data(), w.data(), D, post_eps_, y.data()); K.add_scaled(x.data(), y.data(), 1, D); };
     for (size_t j = 0; j < d.layers.size(); j++) {
-        const auto& L = d.layers[j]; const Rope& r = rope_[L.local]; const int half = r.dims / 2, Q = L.heads * L.key; std::vector<float> turned(r.dims), q(Q), o(Q), up(L.up.nr), gate(L.up.nr);
-        for (int k = 0; k < half; k++) { const double w = double(P) * r.freq[k]; turned[k] = rope_mag_ * (float)std::cos(w); turned[half + k] = rope_mag_ * (float)std::sin(w); }
+        const auto& L = d.layers[j]; const Rope& r = rope_[L.local]; const int half = r.dims / 2, Q = L.heads * L.key; std::vector<float> q(Q), o(Q), up(L.up.nr), gate(L.up.nr);
         K.rms_norm(x.data(), L.an.data(), D, eps_, xn.data()); mm(L.q, xn.data(), D, 1, q.data(), Q);
-        for (int h = 0; h < L.heads; h++) { float* p = &q[size_t(h) * L.key]; K.rms_norm(p, L.qn.data(), L.key, eps_, p); rotate(p, half, turned.data()); }
+        for (int h = 0; h < L.heads; h++) { float* p = &q[size_t(h) * L.key]; K.rms_norm(p, L.qn.data(), L.key, eps_, p); rotate(p, half, turned[L.local].data()); }
         look(s, layers_ + (int)j, P - 1, q.data(), 1, o.data()); mm(L.o, o.data(), Q, 1, y.data(), D); add(L.pan);
         K.rms_norm(x.data(), L.fn.data(), D, eps_, xn.data()); mm(L.up, xn.data(), D, 1, up.data(), up.size()); mm(L.gate, xn.data(), D, 1, gate.data(), gate.size()); K.gelu_mul(gate.data(), up.data(), (int)up.size());
         mm(L.down, gate.data(), gate.size(), 1, y.data(), D); add(L.pfn); for (float& v : x) v *= L.scale;

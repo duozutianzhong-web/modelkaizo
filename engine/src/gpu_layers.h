@@ -45,6 +45,9 @@ public:
     struct End { Matrix head; Gpu::Block norm; } end;  // what makes logits of the vectors
     using Memory = std::function<uint8_t*(int layer, bool values)>;  // the processor's, as it lies there
     void run(int first, int last, const Tokens& t, const Memory& m);  // layers [first, last), at most kTokens tokens
+    // For a small model whose layers look at the memory of others: from its input to what its last norm gives, and that times `next`. angles: of place P, before which it looks.
+    struct Ends { Matrix in, next; Gpu::Block norm; } ends;
+    void guess(int first, const float* x, int64_t P, const float* const* angles, float* normed, float* next);  // layers [first, ...)
     void bring(int l, int64_t from, int64_t to, const Memory& m);     // what the tokens [from, to) left there, to the card
 
 private:
