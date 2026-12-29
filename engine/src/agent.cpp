@@ -59,8 +59,9 @@ std::string AgentWork::to_work(const std::string& files) const {
     const int i = open(); return so_far() + (files.empty() ? "" : "\n" + files + "\n") + (i < 0 ? "" : "\nWork on step " + std::to_string(i + 1) + " now: " + plan[i].text + "\nCall a function. What the steps before have made is there already and is not made again. As soon as this step has its result, call step_done.") + in_words(goal);
 }
 std::string AgentWork::to_check(const std::string& contents) const {
-    return "You see this work for the first time and check it. You did not do it yourself.\n\nWhat was asked for, in the user's own words:\n" + goal + "\n" + (wishes.empty() ? "" : "\nAnd later:\n- " + wishes.back() + "\n") + "\nWhat there is:\n" + contents +
-        "\n\nCompare what was made with what was asked for: is every part there, is it right, do numbers and names agree with what they were taken from? Only what the goal itself asks for counts, not what could be nicer. For each real fault write one line in this form:\n- what is wrong or missing -> what has to be changed\nIf there is no such fault, write only: OK" + in_words(goal);
+    std::string later; for (auto& x : wishes) later += "\n- " + x;
+    return "You see this work for the first time and check it. You did not do it yourself.\n\nWhat was asked for, in the user's own words:\n" + goal + "\n" + (later.empty() ? "" : "\nAnd later:" + later + "\n") + "\nWhat there is:\n" + contents +
+        "\n\nFirst take the request apart: every single thing it asks for, also each half of an \"and\" or a \"both ways\", gets a line of its own. Look for each in what there is, not in what a comment claims:\n[x] what was asked for: where it is\n[ ] what was asked for: what is missing or wrong, and what has to be changed\nDo numbers and names agree with what they were taken from? Only what the request itself asks for counts, not what could be nicer. Write these lines and nothing else." + in_words(goal);
 }
 std::string AgentWork::to_report(const std::string& contents) const {
     return so_far() + "\nWhat there is:\n" + contents + "\n\nThe work is over" + (over ? ": its time or its number of rounds is used up, though the plan is not through" : "") + ". Write the report for the user now, without calling anything: first the result itself or what came out, then in a few lines what was done and in which files it lies, and plainly what was not done or did not work. Say only what stands above. Do not tell the plan step by step." + in_words(goal);
@@ -88,7 +89,12 @@ std::string AgentWork::step_done(const std::string& result, bool failed) {
 void AgentWork::add(const std::string& step) { plan.push_back({CodeTools::middle_cut(step, 1200)}); if (open() < 0) plan.back().state = "now"; }
 Json AgentWork::shown() const { Json r = Json::array(); for (auto& p : plan) { Json x = Json::object({{"text", p.text}, {"state", p.state}}); if (!p.result.empty()) x.set("result", p.result); r.a.push_back(x); } return r; }
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
-    std::vector<std::string> r; std::istringstream in(said); for (std::string l; std::getline(in, l);) { l = trimmed(l); if (!l.starts_with("- ") && !l.starts_with("* ") && !l.starts_with("・")) continue; l = trimmed(l.substr(l.starts_with("・") ? 3 : 2)); if ((l.find("->") != l.npos || l.find("→") != l.npos) && !std::regex_search(l, std::regex("^(ok|なし|問題な|特にな|none)", std::regex::icase))) r.push_back(l); }
+    static const std::regex nothing("^(ok|なし|問題な|特にな|none)", std::regex::icase), open("^\\[( |　|)\\]\\s*"); std::vector<std::string> r; std::istringstream in(said);
+    for (std::string l; std::getline(in, l);) {
+        l = trimmed(l); const bool point = l.starts_with("- ") || l.starts_with("* ") || l.starts_with("・"); if (point) l = trimmed(l.substr(l.starts_with("・") ? 3 : 2));
+        const bool box = std::regex_search(l, open); if (box) l = std::regex_replace(l, open, ""); else if (!point || l.starts_with("[") || (l.find("->") == l.npos && l.find("→") == l.npos)) continue;
+        if (!l.empty() && !std::regex_search(l, nothing)) r.push_back(l);
+    }
     if (r.size() > 4) r.resize(4); return r;
 }
 std::string AgentWork::shorter(const Json& now, size_t i) { const std::string s = now.a[i].str("result"); return i + 4 < now.a.size() ? CodeTools::middle_cut(s, 400) : s; }
