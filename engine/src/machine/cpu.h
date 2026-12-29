@@ -1,5 +1,6 @@
 // The processor of the virtual PC: RV64GC with the modes M, S and U and Sv39. It runs blocks of decoded instructions; addresses go through
-// tables of pages known already, so that most instructions cost a few cycles of the host.
+// tables of pages known already, so that most instructions cost a few cycles of the host. Blocks that run often become code of the host (translate.cpp)
+// where that is x86-64 and the system allows it.
 #pragma once
 #include <atomic>
 #include <cstddef>
@@ -45,14 +46,16 @@ public:
     std::function<void()> firmware;                  // answers calls from S mode instead of a program in M mode, if there is one
     std::function<uint64_t()> clock;                 // the register `time`
     uint64_t hart = 0;
+    uint32_t hot = 32;                               // so often a block runs before it is translated; 0: never. It becomes 0 where the system allows no code of our own
 
 private:
     struct Op { uint16_t code; uint8_t rd, a, b, at; int32_t imm; };  // at: distance from the start of the block in halves of a word
-    struct Block { uint64_t pa, pa2; uint32_t made, made2, count; Op* ops; Block* to[2]; };
+    struct Block { uint64_t pa, pa2; uint32_t made, made2, count, runs; Op* ops; Block* to[2]; uint8_t *code; uint64_t* site[2]; };  // code: translated; site: where its jumps to the blocks `to` read their goal
     struct Page { uint64_t tag, add; };              // the host's address of an address of the guest is it + add
-    struct Jump { uint64_t tag; uint32_t age; Block* b; };
+    struct Jump { uint64_t tag; uint32_t age; Block* b; uint8_t* code; };
+    enum Way { kOut = 1, kThrough, kTaken, kInterpret, kFault, kAfter, kIllegalOp, kJump };  // how a translated block came to its end
     static constexpr int kPages = 512, kJumps = 16384, kBlocks = 1 << 20, kLongest = 64;
-    static constexpr uint64_t kNone = 1;             // a tag no address has
+    static constexpr uint64_t kNone = 1 << 11;       // a tag that no address has: what is compared keeps the page and the last three bits, never this one
 
     bool walk(uint64_t va, int access, int mode, uint64_t& pa);  // access: 0 read, 1 write, 2 execute
     bool slow_load(uint64_t va, int bytes, uint64_t& v);
@@ -69,6 +72,8 @@ private:
     void leave(int from);                            // SRET, MRET
     Block* find(uint64_t pc);                        // null: a fault
     Op decode(uint32_t i, int at) const;
+    void translate(Block* b); void start_translating(); bool may_run(uint8_t* p, size_t n, bool yes);
+    static int step(Cpu* c, const Op* o);            // one instruction that is no jump: 0 or a Way
     static uint32_t expand(uint32_t half);
     void now_code(uint64_t page); void renew(uint64_t page);
     void flush(uint64_t va, bool all); void views();
@@ -82,6 +87,9 @@ private:
     // Pages known by view: U, S, S that may use pages of U, no translation. For reading, writing, executing.
     std::unique_ptr<Page[]> pages_; Page *r_ = nullptr, *w_ = nullptr; int view_ = 0; std::unique_ptr<Jump[]> jumps_; uint32_t age_ = 1;
     std::vector<Block*> blocks_; std::vector<uint32_t> made_; std::vector<uint64_t> code_;  // by page of RAM: how often its blocks were dropped, and which 64ths of it are instructions
+    // What translated blocks use: the page of the block, where a jump goes, whether floats are on and rounded to the nearest, what belongs to `tag` in this mode.
+    uint64_t page_ = 0, target_ = 0, mark_ = 0; Block* now_ = nullptr; uint32_t floats_ = 0; Jump* known_ = nullptr;
+    uint8_t *code_all_ = nullptr, *code_at_ = nullptr, *code_begin_ = nullptr, *goals_ = nullptr, *step_ = nullptr, *leave_ = nullptr; uint32_t (*go_)(void* x, uint8_t* code) = nullptr;
     std::vector<std::unique_ptr<uint8_t[]>> store_; size_t shelf_ = 0, used_ = 0; void* room(size_t n);
 };
 

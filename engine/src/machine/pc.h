@@ -3,6 +3,7 @@
 #pragma once
 #include "../platform.h"
 #include "cpu.h"
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -13,6 +14,7 @@ struct Parts {
     uint64_t ram = 256ull << 20;
     std::string kernel, initrd, words = "console=hvc0 quiet";  // words: for the kernel. A kernel is an uncompressed `Image`
     std::vector<std::string> disks; std::string out;           // vda, vdb... only to be read; out: one more, the last, that is written, of the size it has
+    uint32_t hot = 32;                                         // so often a part of a program runs before it is translated; 0: all is interpreted
     std::vector<std::string> ports;                            // of the console, after the console itself, by the names the guest finds them under
 };
 constexpr int kSerial = 255;                                   // the port that stands for the serial line, on which a kernel speaks before anything else works
@@ -25,7 +27,7 @@ public:
     std::function<void(int port, const uint8_t* p, size_t n)> said;
     // From any thread. What the guest has not opened yet waits for it.
     void type(int port, std::string bytes) { post({0, port, std::move(bytes)}); }
-    void stop() { post({1, 0, {}}); }
+    void stop() { halt_ = true; post({1, 0, {}}); }
     void at_rest(std::function<void()> f) { post({2, 0, {}, std::move(f)}); }  // f runs between two instructions
     // Until the guest switches itself off (true) or stop() (false).
     bool run();
@@ -59,15 +61,16 @@ private:
     uint8_t line_[8] = {}, empty_told_ = 0;                            // the serial line: its registers; whether "all sent" was asked for and told
     uint8_t open_[32] = {}; int ended_ = 0;                            // ports the guest has opened; 1 by the guest, 2 by us
     std::deque<std::string> typed_[32], controls_; std::string serial_in_;
-    std::mutex m_; std::condition_variable came_; std::deque<Event> posted_; std::atomic<bool> news_{false};
+    std::mutex m_; std::condition_variable came_; std::deque<Event> posted_; std::atomic<bool> news_{false}, halt_{false};  // halt_: also ends the work on a long queue
 };
 
 // The command `machine`: a PC as a child process.
-//   modelkaizo machine --kernel FILE | --from FILE  [--disk FILE]... [--out FILE] [--memory MB] [--save FILE] [--append WORDS] [--initrd FILE] [--serial 1]
+//   modelkaizo machine --kernel FILE | --from FILE  [--disk FILE]... [--out FILE] [--memory MB] [--save FILE] [--append WORDS] [--initrd FILE] [--serial 1] [--translate 0]
 // Its standard input and output are the bytes of the port `modelkaizo`, both ways in frames of 1 byte kind, 4 bytes length (low byte first), body.
 // One kind is for the program and not for the guest: `S` stores the state into the file of --save and ends. The console goes to the standard error.
 // When the input ends, the machine ends. It returns 0 if the guest switched itself off, the state was stored or the input ended; else 1, with the reason in
 // the standard error. A state that --from continues needs the same memory and disks. --serial 1: input and output are the serial line, for a person.
+// --translate 0: everything is interpreted.
 int machine_command(const std::vector<std::string>& args);
 
 }  // namespace mk::vm
