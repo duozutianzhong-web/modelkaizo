@@ -76,7 +76,7 @@ private:
     static int step(Cpu* c, const Op* o);            // one instruction that is no jump: 0 or a Way
     static uint32_t expand(uint32_t half);
     void now_code(uint64_t page); void renew(uint64_t page);
-    void flush(uint64_t va, bool all); void views();
+    void flush(uint64_t va, bool all); void forget_jumps(); void views();
     int data_mode() const { return mode == M && (status_ >> 17 & 1) ? int(status_ >> 11 & 3) : mode; }
 
     uint64_t x_[33] = {}, f_[32] = {};               // x_[32]: where results for x0 go
@@ -86,6 +86,7 @@ private:
     int64_t left_ = 0; uint64_t why_ = 0, value_ = 0;
     // Pages known by view: U, S, S that may use pages of U, no translation. For reading, writing, executing.
     std::unique_ptr<Page[]> pages_; Page *r_ = nullptr, *w_ = nullptr; int view_ = 0; std::unique_ptr<Jump[]> jumps_; uint32_t age_ = 1;
+    uint64_t ran_[1024] = {};                        // which pages the table of jumps may know, by the lower 16 bits of their number
     std::vector<Block*> blocks_; std::vector<uint32_t> made_; std::vector<uint64_t> code_;  // by page of RAM: how often its blocks were dropped, and which 64ths of it are instructions
     // What translated blocks use: the page of the block, where a jump goes, whether floats are on and rounded to the nearest, what belongs to `tag` in this mode.
     uint64_t page_ = 0, target_ = 0, mark_ = 0; Block* now_ = nullptr; uint32_t floats_ = 0; Jump* known_ = nullptr;

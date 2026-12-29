@@ -24,8 +24,10 @@ void Cpu::views() {
     const int m = data_mode(); view_ = m == M || !(satp_ >> 60) ? 3 : m == U ? 0 : status_ & kSUM ? 2 : 1;
     r_ = &pages_[view_ * 3 * kPages]; w_ = r_ + kPages; mark_ = uint64_t(mode + 1) << 60;
 }
+void Cpu::forget_jumps() { age_++; std::memset(ran_, 0, sizeof ran_); }
 void Cpu::flush(uint64_t va, bool all) {
-    age_++; if (all || large_ || int64_t(va) < 0) { for (int i = 0; i < 4 * 3 * kPages; i++) pages_[i].tag = kNone; large_ = false; return; }  // one address stands for all of a large page
+    if (all || large_ || int64_t(va) < 0) { forget_jumps(); for (int i = 0; i < 4 * 3 * kPages; i++) pages_[i].tag = kNone; large_ = false; return; }  // one address stands for all of a large page
+    if (ran_[va >> 18 & 1023] >> (va >> 12 & 63) & 1) forget_jumps();  // a program that fills its memory flushes page after page: those that were never run cost nothing
     for (int i = 0; i < 4 * 3; i++) pages_[i * kPages + (va >> 12) % kPages].tag = kNone;
 }
 void* Cpu::room(size_t n) {
@@ -105,7 +107,7 @@ int Cpu::step(Cpu* c, const Op* o) {
 template <class T> bool Cpu::slow_or_not(uint64_t va, T t) { const Page& p = w_[(va >> 12) % kPages]; if (p.tag == (va & ~uint64_t(4095 - (sizeof(T) - 1)))) { std::memcpy(reinterpret_cast<void*>(va + p.add), &t, sizeof t); return true; } return slow_store(va, sizeof t, t); }
 // A page that instructions are read from is written through slow_store() only, which sees when one of them changes.
 void Cpu::now_code(uint64_t page) { if (!code_[page]) for (int view = 0; view < 4; view++) for (int i = 0; i < kPages; i++) pages_[(view * 3 + 1) * kPages + i].tag = kNone; }
-void Cpu::renew(uint64_t page) { made_[page]++; code_[page] = 0; age_++; left_block_ = true; }
+void Cpu::renew(uint64_t page) { made_[page]++; code_[page] = 0; forget_jumps(); left_block_ = true; }
 void Cpu::wrote(uint64_t at, uint64_t bytes) { if (bytes && at >= kRam && at - kRam < size_) for (uint64_t p = (at - kRam) >> 12, e = std::min(size_ - 1, at - kRam + bytes - 1) >> 12; p <= e; p++) if (code_[p]) renew(p); }
 
 // ---- instructions
@@ -229,7 +231,7 @@ void Cpu::run(int64_t n) {
     uint64_t* const x = x_; const Op* o; Block* b; uint64_t at, target = 0; int way = 0; bool near = false; uint64_t v = 0;
     left_ = n; retired += uint64_t(n); waits_ = false; interrupt(); at = pc; host_floats();  // instructions done: retired - left_
     uint64_t* site = nullptr; uint32_t site_age = 0;  // the jump of a translated block that led here
-    const auto look = [&](uint64_t a) -> Block* { Jump& j = jumps_[(a >> 1) % kJumps]; if (j.tag == (a ^ mark_) && j.age == age_) { j.code = j.b->code; return j.b; } Block* f = find(a); if (f && !f->pa2) j = {a ^ mark_, age_, f, f->code}; return f; };
+    const auto look = [&](uint64_t a) -> Block* { Jump& j = jumps_[(a >> 1) % kJumps]; if (j.tag == (a ^ mark_) && j.age == age_) { j.code = j.b->code; return j.b; } Block* f = find(a); if (f && !f->pa2) { j = {a ^ mark_, age_, f, f->code}; ran_[a >> 18 & 1023] |= 1ull << (a >> 12 & 63); } return f; };
 #define VA (x[o->a] + uint64_t(int64_t(o->imm)))
 #define HERE (at + 2 * uint64_t(o->at))
 #ifdef MK_JUMPS

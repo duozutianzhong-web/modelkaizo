@@ -105,7 +105,7 @@ void Cpu::translate(Block* block) {
     const auto leave = [&](int way, uint8_t* site, int index) { later.push_back({way, site, nullptr, index}); };
     // To the address in rax, if it is known; else kJump.
     const auto look = [&] {
-        c.load(CX, reg(AX)); c.op(1, 0x33, CX, FIELD(mark_)); c.op(0, 0x8b, DX, reg(AX)); c.shift(5, 0, DX, 1); c.imm(4, 0, reg(DX), kJumps - 1); static_assert(sizeof(Jump) == 32); c.shift(4, 0, DX, 5); c.op(1, 0x03, DX, FIELD(known_));
+        c.load(CX, reg(AX)); c.op(1, 0x33, CX, FIELD(mark_)); c.op(0, 0x8b, DX, reg(AX)); c.shift(4, 0, DX, 4); c.imm(4, 0, reg(DX), (kJumps - 1) * 32); static_assert(sizeof(Jump) == 32); c.op(1, 0x03, DX, FIELD(known_));
         c.op(1, 0x3b, CX, mem(DX, offsetof(Jump, tag))); leave(kJump, c.jump(NE_), 0); c.op(0, 0x8b, CX, FIELD(age_)); c.op(0, 0x3b, CX, mem(DX, offsetof(Jump, age))); leave(kJump, c.jump(NE_), 0);
         c.load(CX, mem(DX, offsetof(Jump, code))); c.op(1, 0x85, CX, reg(CX)); leave(kJump, c.jump(E_), 0); c.imm(4, 1, reg(AX), -4096); c.store(FIELD(page_), AX); c.op(0, 0xff, 4, reg(CX));
     };
@@ -134,7 +134,7 @@ void Cpu::translate(Block* block) {
         // The place of `bytes` bytes at a + imm into rax, by the table of pages for reading or writing.
         const auto place = [&](int bytes, const Page* const& table) {
             const Place a = guest(o.a); if (a.memory) { c.load(AX, a); if (o.imm) c.imm(0, 1, reg(AX), o.imm); } else c.op(1, 0x8d, AX, mem(a.reg, o.imm));
-            c.op(0, 0x8b, DX, reg(AX)); c.shift(5, 0, DX, 12); c.imm(4, 0, reg(DX), kPages - 1); static_assert(sizeof(Page) == 16); c.shift(4, 0, DX, 4); c.op(1, 0x03, DX, FIELD(table));
+            c.op(0, 0x8b, DX, reg(AX)); c.shift(5, 0, DX, 8); c.imm(4, 0, reg(DX), (kPages - 1) * 16); static_assert(sizeof(Page) == 16); c.op(1, 0x03, DX, FIELD(table));
             c.load(CX, reg(AX)); c.imm(4, 1, reg(CX), -4096 | (bytes - 1)); c.op(1, 0x3b, CX, mem(DX, offsetof(Page, tag))); uint8_t* s = c.jump(NE_); c.op(1, 0x03, AX, mem(DX, offsetof(Page, add))); return s;
         };
         const auto load = [&](int bytes, int wide, int code) { uint8_t* s = place(bytes, r_); c.op(wide, code, to, mem(AX, 0)); done(to); slowly(s); };
