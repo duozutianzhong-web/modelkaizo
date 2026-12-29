@@ -1102,8 +1102,9 @@ std::string ChatEngine::not_searched(const std::string& answer, const std::strin
         std::smatch m; const std::string s = std::exchange(l, ""); if (went.empty() && !reached && std::regex_search(s, nothing) && !std::regex_search(s, before)) none = true;
         if (!std::regex_search(s, m, claim) || std::regex_search(s, before)) return; const bool foreign = (unsigned char)m.str()[0] < 0x80 && m.str().find("調べ") == std::string::npos; const size_t p = foreign ? m.position() + m.length() : m.position() + (m.str().find("調べ") == std::string::npos ? 0 : m.str().find("調べ"));
         if (std::regex_search(s.substr(p, s.find("、", p) - p), not_so)) return; const std::string told = foreign ? s.substr(p) : s.substr(0, p);
-        const size_t end = told.rfind("」"), from = end == told.npos ? end : told.rfind("「", end); std::string named;
-        if (!foreign && from != told.npos && told.size() - end < 40) { named = told.substr(from + 3, end - from - 3); std::istringstream in(named); for (std::string w; in >> w;) if (const std::string x = letters(w); !x.empty() && known.find(x) != known.npos) return; if (letters(named).empty() || named.size() > 120) return; }
+        std::string named; size_t from = told.npos, end = 0, wide = 0;  // what stands in quotes shortly before
+        for (auto [a, b] : {std::pair<const char*, const char*>{"「", "」"}, {"『", "』"}, {"“", "”"}, {"\"", "\""}}) if (from == told.npos) if (end = told.rfind(b); end != told.npos && end && told.size() - end < 40) wide = strlen(a), from = told.rfind(a, end - 1);
+        if (!foreign && from != told.npos) { named = told.substr(from + wide, end - from - wide); std::istringstream in(named); for (std::string w; in >> w;) if (const std::string x = letters(w); !x.empty() && known.find(x) != known.npos) return; if (letters(named).empty() || named.size() > 120) return; }
         else for (auto& w : kept) if (told.find(w) != told.npos) { named = w; break; }
         if (!named.empty() && wrong.empty()) wrong = named;
     };
