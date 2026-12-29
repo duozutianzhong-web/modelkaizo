@@ -14,7 +14,7 @@ namespace mk::vm {
 using namespace std::string_literals;
 namespace {
 constexpr uint64_t kClock = 10000000, kPower = 0x100000, kCalendar = 0x101000, kPlic = 0x0c000000, kLine = 0x10000000, kVirtio = 0x10001000;  // kClock: ticks a second
-constexpr uint32_t kLineIrq = 10, kCalendarIrq = 11, kLongest = 256;
+constexpr uint32_t kLineIrq = 10, kCalendarIrq = 11, kLongest = 256, kWhole = 16 << 20;
 constexpr char kMagic[8] = {'m', 'k', 'p', 'c', '0', '0', '0', '1'};
 uint64_t ticks() { return uint64_t(std::chrono::duration_cast<std::chrono::duration<int64_t, std::ratio<1, kClock>>>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 
@@ -37,12 +37,12 @@ struct Tree {  // a device tree in the form the kernel reads
 std::string hex(uint64_t v) { char b[20]; std::snprintf(b, sizeof b, "%llx", (unsigned long long)v); return b; }
 }  // namespace
 
-Pc::Pc(const Parts& p) : size_(p.ram & ~uint64_t((2 << 20) - 1)), ram_(static_cast<uint8_t*>(std::calloc(size_, 1))), cpu_(ram_, size_, *this), writable_(p.disk_writable), ports_(p.ports), began_(ticks()) {
-    if (!ram_ || size_ < 32u << 20 || ports_.size() > 6) { std::free(ram_); throw std::runtime_error("the virtual PC does not get its memory"); }
+Pc::Pc(const Parts& p) : size_(p.ram & ~uint64_t((2 << 20) - 1)), ram_(static_cast<uint8_t*>(std::calloc(size_, 1))), cpu_(ram_, size_, *this), writable_(p.out.empty() ? -1 : 2 + int(p.disks.size())), ports_(p.ports), began_(ticks()) {
+    if (!ram_ || size_ < 32u << 20 || ports_.size() > 6 || p.disks.size() > 5) { std::free(ram_); throw std::runtime_error("the virtual PC does not get its memory"); }
     try {
-        devices_[0].kind = kConsole; devices_[1].kind = p.disk.empty() ? kNone : kDisk; devices_[2].kind = p.net ? kNet : kNone; devices_[3].kind = kChance; line_[5] = 0x60;
-        if (!p.disk.empty()) { if (writable_) disk_.open_rw(p.disk); else disk_.open(p.disk); }
-        cpu_.mode = S; cpu_.medeleg = 0xb1ff; cpu_.mideleg = SSIP | STIP | SEIP; cpu_.clock = [this] { return now(); }; cpu_.firmware = [this] { firmware(); };
+        devices_[0].kind = kConsole; devices_[1].kind = kChance; for (size_t i = 0; i < p.disks.size(); i++) devices_[2 + i].kind = kDisk, disks_[2 + i].open(p.disks[i]);
+        if (writable_ > 0) devices_[writable_].kind = kDisk, disks_[writable_].open_rw(p.out);
+        cpu_.hot = p.hot; cpu_.mode = S; cpu_.medeleg = 0xb1ff; cpu_.mideleg = SSIP | STIP | SEIP; cpu_.clock = [this] { return now(); }; cpu_.firmware = [this] { firmware(); };
         if (p.kernel.empty()) return;  // load() follows
         File k; k.open(p.kernel); uint8_t head[64] = {}; k.read_at(head, sizeof head, 0); uint64_t offset, whole; std::memcpy(&offset, head + 8, 8); std::memcpy(&whole, head + 16, 8);
         if (std::memcmp(head + 56, "RSC\x05", 4)) throw std::runtime_error("this is no uncompressed kernel for RISC-V");
@@ -66,7 +66,7 @@ std::string Pc::tree(const Parts& p, uint64_t initrd, uint64_t end) const {
     t.open("soc"); t.cells("#address-cells", {2}); t.cells("#size-cells", {2}); t.text("compatible", "simple-bus"); t.raw("ranges", {});
     t.open("plic@c000000"); t.cells("phandle", {2}); t.cells("riscv,ndev", {31}); t.place(kPlic, 0x600000); t.cells("interrupts-extended", {1, 11, 1, 9}); t.raw("interrupt-controller", {}); t.text("compatible", "sifive,plic-1.0.0\0riscv,plic0"s); t.cells("#address-cells", {0}); t.cells("#interrupt-cells", {1}); t.close();
     const auto device = [&](const std::string& name, uint64_t at, uint64_t n, const std::string& like, uint32_t irq) { t.open(name + "@" + hex(at)); t.text("compatible", like); t.place(at, n); if (irq) { t.cells("interrupts", {irq}); t.cells("interrupt-parent", {2}); } };
-    for (uint32_t i = 0; i < 4; i++) if (devices_[i].kind) { device("virtio_mmio", kVirtio + i * 0x1000, 0x1000, "virtio,mmio", i + 1); t.close(); }
+    for (uint32_t i = 0; i < kDevices; i++) if (devices_[i].kind) { device("virtio_mmio", kVirtio + i * 0x1000, 0x1000, "virtio,mmio", i + 1); t.close(); }
     device("serial", kLine, 0x100, "ns16550a", kLineIrq); t.cells("clock-frequency", {3686400}); t.close(); device("rtc", kCalendar, 0x1000, "google,goldfish-rtc", kCalendarIrq); t.close(); t.close(); t.close(); return t.done();
 }
 
@@ -79,8 +79,7 @@ bool Pc::events() {
     std::deque<Event> all; { std::lock_guard<std::mutex> l(m_); all.swap(posted_); news_ = false; }
     for (Event& e : all) switch (e.kind) {
         case 0: if (e.port == kSerial) serial_in_ += e.bytes; else if (e.port >= 0 && size_t(e.port) <= ports_.size()) typed_[e.port].push_back(std::move(e.bytes)); break;
-        case 1: if (devices_[2].kind && frames_.size() < 512) frames_.push_back(std::move(e.bytes)); break;  // more than it can take is lost, as on a wire
-        case 2: ended_ = 2; break;
+        case 1: ended_ = 2; break;
         default: e.f(); break;
     }
     deliver(); lines(); return !all.empty();
@@ -96,13 +95,13 @@ bool Pc::run() {
         std::unique_lock<std::mutex> l(m_); const auto some = [this] { return news_.load(); };
         if (timer_ == ~0ull) came_.wait(l, some); else came_.wait_for(l, std::chrono::duration<double>(std::min(double(timer_ - t) / double(kClock), 3600.0)), some);
     }
-    return ended_ == 1;
+    halt_ = false; return ended_ == 1;
 }
 
 // ---- what a firmware answers: the SBI, version 2.0
 
 void Pc::firmware() {
-    const uint64_t ext = cpu_.x(17), f = cpu_.x(16), a = cpu_.x(10), b = cpu_.x(11), c = cpu_.x(12); int64_t error = 0; uint64_t value = 0; constexpr int64_t kUnknown = -2, kWrong = -3, kThere = -6;
+    const uint64_t ext = cpu_.x(17), f = cpu_.x(16); uint64_t a = cpu_.x(10); const uint64_t b = cpu_.x(11), c = cpu_.x(12); int64_t error = 0; uint64_t value = 0; constexpr int64_t kUnknown = -2, kWrong = -3, kThere = -6;
     switch (ext) {
         case 0x10: switch (f) { case 0: value = 2 << 24; break; case 1: value = 0x6d6b; break; case 2: value = 1; break; case 3: for (uint64_t e : {0x10ull, 0x54494d45ull, 0x735049ull, 0x52464e43ull, 0x48534dull, 0x53525354ull, 0x4442434eull}) value |= a == e; break; case 4: case 5: case 6: break; default: error = kUnknown; } break;
         case 0x54494d45: if (f) error = kUnknown; else { timer_ = a; cpu_.raise(STIP, now() >= timer_); } break;
@@ -111,6 +110,7 @@ void Pc::firmware() {
         case 0x48534d: if (f == 0) error = a ? kWrong : kThere; else if (f == 2) error = a ? kWrong : 0; else error = kUnknown; break;
         case 0x53525354: if (f) error = kUnknown; else { ended_ = 1; cpu_.soon(); } break;
         case 0x4442434e:
+            if (f < 2) a = std::min<uint64_t>(a, 1 << 20);  // it may take less than all
             if (f == 0) { if (const uint8_t* p = c ? nullptr : ram(b, a)) { if (said && a) said(kSerial, p, a); value = a; } else error = kWrong; }
             else if (f == 1) { if (uint8_t* p = c ? nullptr : ram(b, a)) { value = std::min<uint64_t>(a, serial_in_.size()); std::memcpy(p, serial_in_.data(), value); cpu_.wrote(b, value); serial_in_.erase(0, value); } else error = kWrong; }
             else if (f == 2) { const uint8_t v = uint8_t(a); if (said) said(kSerial, &v, 1); } else error = kUnknown;
@@ -123,7 +123,7 @@ void Pc::firmware() {
 // ---- addresses that are no memory
 
 bool Pc::load(uint64_t at, int bytes, uint64_t& v) {
-    if (at >= kVirtio && at < kVirtio + 0x4000) {
+    if (at >= kVirtio && at < kVirtio + 0x1000 * kDevices) {
         Device& d = devices_[(at - kVirtio) >> 12]; const uint32_t r = uint32_t(at & 0xfff);
         if (r < 0x100) { v = read(d, r); return bytes == 4; }
         uint8_t c[64 + 8] = {}; config(d, c); v = 0; if (r - 0x100 < 64) std::memcpy(&v, c + (r - 0x100), bytes); return true;
@@ -136,7 +136,7 @@ bool Pc::load(uint64_t at, int bytes, uint64_t& v) {
     return false;
 }
 bool Pc::store(uint64_t at, int bytes, uint64_t v) {
-    if (at >= kVirtio && at < kVirtio + 0x4000) { const uint32_t r = uint32_t(at & 0xfff); if (r < 0x100) { if (bytes != 4) return false; write(devices_[(at - kVirtio) >> 12], r, uint32_t(v)); lines(); } return true; }
+    if (at >= kVirtio && at < kVirtio + 0x1000 * kDevices) { const uint32_t r = uint32_t(at & 0xfff); if (r < 0x100) { if (bytes != 4) return false; write(devices_[(at - kVirtio) >> 12], r, uint32_t(v)); lines(); } return true; }
     if (at >= kPlic && at < kPlic + 0x600000) { plic(uint32_t(at - kPlic), true, uint32_t(v)); lines(); return bytes == 4; }
     if (at >= kLine && at < kLine + 8) { serial(uint32_t(at - kLine), true, uint8_t(v)); lines(); return true; }
     if (at == kPower) { if ((v & 0xffff) == 0x5555 || (v & 0xffff) == 0x7777 || (v & 0xffff) == 0x3333) { ended_ = 1; cpu_.soon(); } return true; }
@@ -145,7 +145,7 @@ bool Pc::store(uint64_t at, int bytes, uint64_t v) {
 
 // Which interrupt is next for the kernel; every one stays up as long as its device holds it, except while it is being answered.
 uint32_t Pc::claim(bool taking) {
-    uint32_t up = 0; for (uint32_t i = 0; i < 4; i++) if (devices_[i].irq) up |= 2u << i;
+    uint32_t up = 0; for (uint32_t i = 0; i < kDevices; i++) if (devices_[i].irq) up |= 2u << i;
     if (((line_[1] & 1) && !serial_in_.empty()) || ((line_[1] & 2) && !empty_told_)) up |= 1u << kLineIrq;
     uint32_t best = 0; for (uint32_t i = 1; i < 32; i++) if ((up & ~claimed_ & enabled_[1]) >> i & 1 && priority_[i] > threshold_[1] && priority_[i] > (best ? priority_[best] : 0)) best = i;
     if (taking && best) claimed_ |= 1u << best;
@@ -179,10 +179,9 @@ uint8_t Pc::serial(uint32_t at, bool write, uint8_t v) {
 
 // ---- virtio
 
-uint64_t Pc::offers(const Device& d) const { const uint64_t v1 = 1ull << 32; switch (d.kind) { case kNet: return v1 | 1 << 5 | 1 << 16; case kDisk: return v1 | 1 << 2 | 1 << 6 | 1 << 9 | (writable_ ? 0 : 1 << 5); case kConsole: return v1 | 1 << 1; default: return v1; } }
+uint64_t Pc::offers(const Device& d) const { const uint64_t v1 = 1ull << 32; switch (d.kind) { case kDisk: return v1 | 1 << 2 | 1 << 6 | 1 << 9 | (&d - devices_ == writable_ ? 0 : 1 << 5); case kConsole: return v1 | 1 << 1; default: return v1; } }
 void Pc::config(const Device& d, uint8_t* c) const {
-    if (d.kind == kNet) { std::memcpy(c, mac_, 6); c[6] = 1; }
-    if (d.kind == kDisk) { const uint64_t n = disk_.size() / 512; const uint32_t most = kLongest - 2, block = 512; std::memcpy(c, &n, 8); std::memcpy(c + 12, &most, 4); std::memcpy(c + 20, &block, 4); }
+    if (d.kind == kDisk) { const uint64_t n = disks_[&d - devices_].size() / 512; const uint32_t most = kLongest - 2, block = 512; std::memcpy(c, &n, 8); std::memcpy(c + 12, &most, 4); std::memcpy(c + 20, &block, 4); }
     if (d.kind == kConsole) { const uint32_t n = uint32_t(ports_.size() + 1); std::memcpy(c + 4, &n, 4); }
 }
 uint32_t Pc::read(Device& d, uint32_t at) {
@@ -193,7 +192,7 @@ uint32_t Pc::read(Device& d, uint32_t at) {
         case 0x08: return d.kind;
         case 0x0c: return 0x4b4d;
         case 0x10: return d.ours < 2 ? uint32_t(offers(d) >> (32 * d.ours)) : 0;
-        case 0x34: return d.queue < (d.kind == kConsole ? 4 + 2 * uint32_t(ports_.size()) : d.kind == kNet ? 2u : 1u) ? kLongest : 0;
+        case 0x34: return d.queue < (d.kind == kConsole ? 4 + 2 * uint32_t(ports_.size()) : 1u) ? kLongest : 0;
         case 0x44: return q.ready;
         case 0x60: return d.irq;
         case 0x70: return d.status;
@@ -207,7 +206,7 @@ void Pc::write(Device& d, uint32_t at, uint32_t v) {
         case 0x20: if (d.their < 2) d.agreed = (d.agreed & ~(0xffffffffull << (32 * d.their))) | uint64_t(v) << (32 * d.their); break;
         case 0x24: d.their = v; break;
         case 0x30: d.queue = v; break;
-        case 0x38: q.size = v <= kLongest && v && !(v & (v - 1)) ? v : 0; break;
+        case 0x38: if (!q.ready) q.size = v <= kLongest && v && !(v & (v - 1)) ? v : 0; break;
         case 0x44: q.ready = v & 1 && q.size; if (q.ready) q.seen = q.done = 0; break;
         case 0x50: if (v < kQueues) notified(d, int(v)); break;
         case 0x64: d.irq &= ~v; break;
@@ -221,14 +220,17 @@ void Pc::write(Device& d, uint32_t at, uint32_t v) {
         default: break;
     }
 }
-// The next chain of buffers the guest offers in a queue. What points outside of its memory is left out.
+// The next chain of buffers the guest offers in a queue. The guest may write anything there: what points outside of its memory is left out, no chain is
+// longer than its queue or kWhole, and a queue that offers more than it has is broken.
 bool Pc::take(Device& d, int queue, uint16_t& head, std::vector<Piece>& chain) {
-    Queue& q = d.q[queue]; chain.clear(); if (!q.ready || !(d.status & 4)) return false;
+    Queue& q = d.q[queue]; chain.clear(); if (!q.ready || !(d.status & 4) || halt_) return false;
     const uint8_t *offered = ram(q.offered, 4 + 2 * q.size), *table = ram(q.table, 16 * q.size); if (!offered || !table) return false;
     uint16_t next; std::memcpy(&next, offered + 2, 2); if (next == q.seen) return false;
-    std::memcpy(&head, offered + 4 + 2 * (q.seen % q.size), 2); q.seen++; uint16_t i = head;
+    if (uint16_t(next - q.seen) > q.size) { q.ready = 0; d.status |= 64; return false; }
+    std::memcpy(&head, offered + 4 + 2 * (q.seen % q.size), 2); q.seen++; uint16_t i = head; uint64_t whole = 0;
     for (uint32_t n = 0; n < q.size && i < q.size; n++) {
         uint64_t at; uint32_t len; uint16_t flags; std::memcpy(&at, table + 16 * i, 8); std::memcpy(&len, table + 16 * i + 8, 4); std::memcpy(&flags, table + 16 * i + 12, 2); std::memcpy(&i, table + 16 * i + 14, 2);
+        if ((whole += len) > kWhole) break;
         if (uint8_t* p = ram(at, len)) chain.push_back({p, len, at, bool(flags & 2)});
         if (!(flags & 1)) break;
     }
@@ -244,18 +246,16 @@ bool Pc::fill(Device& d, int queue, std::string& bytes, bool whole) {
     size_t at = 0; for (const Piece& p : c) if (p.ours && at < bytes.size()) { const size_t n = std::min<size_t>(p.n, bytes.size() - at); std::memcpy(p.p, bytes.data() + at, n); cpu_.wrote(p.at, n); at += n; }
     give(d, queue, head, uint32_t(at)); bytes.erase(0, whole ? bytes.size() : at); return true;
 }
-void Pc::control(uint32_t id, uint16_t event, uint16_t value, const std::string& name) { std::string s(8, '\0'); std::memcpy(s.data(), &id, 4); std::memcpy(s.data() + 4, &event, 2); std::memcpy(s.data() + 6, &value, 2); controls_.push_back(s + name); }
+void Pc::control(uint32_t id, uint16_t event, uint16_t value, const std::string& name) { std::string s(8, '\0'); std::memcpy(s.data(), &id, 4); std::memcpy(s.data() + 4, &event, 2); std::memcpy(s.data() + 6, &value, 2); if (controls_.size() < 256) controls_.push_back(s + name); }
 void Pc::deliver() {  // what waits for buffers of the guest
-    Device &c = devices_[0], &n = devices_[2];
+    Device& c = devices_[0];
     while (!controls_.empty() && fill(c, 2, controls_.front(), true)) controls_.pop_front();
     for (int p = 0; p <= int(ports_.size()); p++) while (open_[p] && !typed_[p].empty()) { std::string& s = typed_[p].front(); if (!s.empty() && !fill(c, p ? 2 + 2 * p : 0, s, false)) break; if (s.empty()) typed_[p].pop_front(); }
-    while (!frames_.empty()) { std::string f = std::string(12, '\0') + frames_.front(); f[10] = 1; if (!fill(n, 0, f, true)) break; frames_.pop_front(); }
 }
 void Pc::notified(Device& d, int queue) {
     uint16_t head; std::vector<Piece> c;
     if (d.kind == kDisk && !queue) disk(d);
-    else if (d.kind == kChance && !queue) while (take(d, 0, head, c)) { uint32_t n = 0; for (const Piece& p : c) if (p.ours) { random_bytes(p.p, p.n); cpu_.wrote(p.at, p.n); n += p.n; } give(d, 0, head, n); }
-    else if (d.kind == kNet && queue == 1) while (take(d, 1, head, c)) { std::string f; for (const Piece& p : c) if (!p.ours && f.size() < 70000) f.append(reinterpret_cast<char*>(p.p), p.n); if (sent && f.size() > 12) sent(reinterpret_cast<const uint8_t*>(f.data()) + 12, f.size() - 12); give(d, 1, head, 0); }
+    else if (d.kind == kChance && !queue) while (take(d, 0, head, c)) { uint32_t n = 0; for (const Piece& p : c) if (p.ours && n < 65536) { const uint32_t m = std::min(p.n, 65536 - n); random_bytes(p.p, m); cpu_.wrote(p.at, m); n += m; } give(d, 0, head, n); }
     else if (d.kind == kConsole && queue == 3) while (take(d, 3, head, c)) {
         std::string m; for (const Piece& p : c) if (!p.ours && m.size() < 64) m.append(reinterpret_cast<char*>(p.p), std::min<uint32_t>(p.n, 64));
         give(d, 3, head, 0); if (m.size() < 8) continue;
@@ -269,19 +269,19 @@ void Pc::notified(Device& d, int queue) {
     else if (d.kind) deliver();
 }
 void Pc::disk(Device& d) {
-    uint16_t head; std::vector<Piece> c;
+    uint16_t head; std::vector<Piece> c; File& f = disks_[&d - devices_]; const bool writable = &d - devices_ == writable_;
     while (take(d, 0, head, c)) {
         uint32_t done = 0; uint8_t status = 0;
         if (c.size() >= 2 && c[0].n >= 16 && !c[0].ours && c.back().ours && c.back().n) {
-            uint32_t what; uint64_t at; std::memcpy(&what, c[0].p, 4); std::memcpy(&at, c[0].p + 8, 8); const uint64_t size = disk_.size() & ~511ull; at = at < size / 512 ? at * 512 : size;
+            uint32_t what; uint64_t at; std::memcpy(&what, c[0].p, 4); std::memcpy(&at, c[0].p + 8, 8); const uint64_t size = f.size() & ~511ull; at = at < size / 512 ? at * 512 : size;
             try {
                 for (size_t i = 1; i + 1 < c.size() && !status; i++) {
                     if (what == 8) { if (c[i].ours) { char id[20] = "modelkaizo"; std::memcpy(c[i].p, id, std::min<uint32_t>(c[i].n, 20)); done += std::min<uint32_t>(c[i].n, 20); } continue; }
-                    if (what > 1 || c[i].n > size - at || c[i].ours == (what == 1) || (what == 1 && !writable_)) { status = 1; break; }
-                    if (what) disk_.write_at(c[i].p, c[i].n, at); else { disk_.read_at(c[i].p, c[i].n, at); cpu_.wrote(c[i].at, c[i].n); done += c[i].n; }
+                    if (what > 1 || c[i].n > size - at || c[i].ours == (what == 1) || (what == 1 && !writable)) { status = 1; break; }
+                    if (what) f.write_at(c[i].p, c[i].n, at); else { f.read_at(c[i].p, c[i].n, at); cpu_.wrote(c[i].at, c[i].n); done += c[i].n; }
                     at += c[i].n;
                 }
-                if (what == 4) { if (writable_) disk_.sync(); } else if (what > 1 && what != 8) status = 2;
+                if (what == 4) { if (writable) f.sync(); } else if (what > 1 && what != 8) status = 2;
             } catch (const std::exception&) { status = 1; }
             *c.back().p = status; cpu_.wrote(c.back().at, 1); done++;
         }
@@ -304,9 +304,9 @@ void Pc::save(const std::string& file) {
 }
 void Pc::load(const std::string& file) {
     File in; in.open(file); uint64_t at = 0; const auto bad = [] { throw std::runtime_error("this saved state is of another virtual PC"); }; const auto get = [&](void* p, size_t n) { if (in.size() < at + n) bad(); in.read_at(p, n, at); at += n; };
-    char magic[8]; uint64_t size, n; uint32_t kinds[4]; for (int i = 0; i < 4; i++) kinds[i] = devices_[i].kind;
+    char magic[8]; uint64_t size, n; uint32_t kinds[kDevices]; for (int i = 0; i < kDevices; i++) kinds[i] = devices_[i].kind;
     get(magic, 8); get(&size, 8); if (std::memcmp(magic, kMagic, 8) || size != size_) bad();
-    state(get); for (int i = 0; i < 4; i++) if (devices_[i].kind != kinds[i]) bad();
+    state(get); for (int i = 0; i < kDevices; i++) if (devices_[i].kind != kinds[i]) bad();
     get(&n, 8); if (n > size_ >> 12) bad(); std::vector<uint32_t> full(n); if (n) get(full.data(), 4 * n); at = (at + 4095) & ~4095ull; if (in.size() < at + (n << 12)) bad();
     for (uint32_t p : full) if (p >= size_ >> 12) bad();
     for (size_t i = 0; i < n;) { size_t k = 1; while (i + k < n && full[i + k] == full[i] + k) k++; in.read_at(ram_ + (uint64_t(full[i]) << 12), k << 12, at + (uint64_t(i) << 12)); i += k; }
@@ -315,37 +315,35 @@ void Pc::load(const std::string& file) {
 
 // ---- the child process
 
-int machine_command(const std::function<std::string(const char*, const char*)>& option) {
+int machine_command(const std::vector<std::string>& args) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY);
 #endif
-    const bool plain = option("plain", "") == "1";  // for a person at a terminal: the console alone, without frames
-    const auto tell = [plain](char kind, const void* p, size_t n, int port = -1) {
-        if (plain) { if (kind == 'C') std::fwrite(p, 1, n, stdout); else if (kind == 'E') std::fprintf(stderr, "\n%.*s\n", int(n), static_cast<const char*>(p)); std::fflush(stdout); return; }
-        const uint32_t all = uint32_t(n + (port >= 0)); const uint8_t head[6] = {uint8_t(kind), uint8_t(all), uint8_t(all >> 8), uint8_t(all >> 16), uint8_t(all >> 24), uint8_t(port)};
-        std::fwrite(head, 1, port >= 0 ? 6 : 5, stdout); if (n) std::fwrite(p, 1, n, stdout); std::fflush(stdout);
-    };
-    const auto end = [&](const std::string& why, int code) { tell('E', why.data(), why.size()); std::_Exit(code); };  // the thread that reads is not waited for
+    Parts p; p.ports = {"modelkaizo"}; std::string from, to; static bool serial = false; int code = 0;
     try {
-        Parts p; p.ram = std::strtoull(option("ram", "256").c_str(), nullptr, 10) << 20; p.kernel = option("kernel", ""); p.initrd = option("initrd", ""); p.disk = option("disk", ""); p.words = option("words", p.words.c_str());
-        p.disk_writable = option("disk-write", "") == "1"; p.net = option("net", "") == "1"; std::string names = option("ports", "modelkaizo"); while (!names.empty()) { const size_t c = names.find(','); p.ports.push_back(names.substr(0, c)); names = c == std::string::npos ? "" : names.substr(c + 1); }
-        const std::string from = option("load", ""), to = option("save", ""); if (from.empty() == p.kernel.empty()) throw std::runtime_error("usage: modelkaizo machine --kernel IMAGE | --load STATE  [--initrd F] [--disk F] [--disk-write 1] [--net 1] [--ram MB] [--words \"...\"] [--ports A,B] [--save STATE] [--plain 1]");
-        static Pc* pc = new Pc(p); if (!from.empty()) pc->load(from);
-        pc->said = [&](int port, const uint8_t* b, size_t n) { tell('C', b, n, port); }; pc->sent = [&](const uint8_t* b, size_t n) { tell('N', b, n); }; tell('R', nullptr, 0);
-        std::thread([plain, to, &tell, serial = p.words.find("ttyS0") != std::string::npos] {
+        for (size_t i = 0; i < args.size(); i++) {
+            const std::string& a = args[i]; const auto is = [&](const char* name) { return a == name && i + 1 < args.size(); };
+            if (is("--kernel")) p.kernel = args[++i]; else if (is("--from")) from = args[++i]; else if (is("--disk")) p.disks.push_back(args[++i]); else if (is("--out")) p.out = args[++i]; else if (is("--save")) to = args[++i];
+            else if (is("--memory")) p.ram = std::strtoull(args[++i].c_str(), nullptr, 10) << 20; else if (is("--append")) p.words = args[++i]; else if (is("--initrd")) p.initrd = args[++i]; else if (is("--translate")) p.hot = args[++i] == "0" ? 0 : p.hot; else if (is("--serial")) serial = args[++i] == "1";
+            else throw std::runtime_error("unknown to `modelkaizo machine`: " + a);
+        }
+        if (from.empty() == p.kernel.empty()) throw std::runtime_error("usage: modelkaizo machine --kernel FILE | --from FILE  [--disk FILE]... [--out FILE] [--memory MB] [--save FILE] [--append WORDS]");
+        static Pc* pc = new Pc(p); if (!from.empty()) pc->load(from);  // it stays until the process is gone, for the thread that reads
+        pc->said = [](int port, const uint8_t* b, size_t n) { FILE* f = port == (serial ? kSerial : 1) ? stdout : stderr; std::fwrite(b, 1, n, f); std::fflush(f); };
+        static std::string failed;
+        std::thread([to] {
             const auto get = [](void* b, size_t n) { return std::fread(b, 1, n, stdin) == n; };
-            if (plain) { for (int c; (c = std::getchar()) != EOF;) pc->type(serial ? kSerial : 0, std::string(1, char(c))); return; }
+            if (serial) { for (int c; (c = std::getchar()) != EOF;) pc->type(kSerial, std::string(1, char(c))); pc->stop(); return; }
             for (uint8_t h[5]; get(h, 5);) {
-                const uint32_t n = h[1] | h[2] << 8 | h[3] << 16 | uint32_t(h[4]) << 24; if (n > 64u << 20) break;
-                std::string b(n, '\0'); if (n && !get(b.data(), n)) break;
-                if (h[0] == 'C' && n) pc->type(uint8_t(b[0]), b.substr(1)); else if (h[0] == 'N') pc->receive(std::move(b)); else if (h[0] == 'Q') break;
-                else if (h[0] == 'S' && !to.empty()) pc->at_rest([to, &tell] { pc->save(to); tell('R', nullptr, 0); });
+                if (h[0] == 'S') { pc->at_rest([to] { try { if (to.empty()) throw std::runtime_error("there is no --save to store the state in"); pc->save(to); } catch (const std::exception& e) { failed = e.what(); } pc->stop(); }); return; }
+                pc->type(1, std::string(reinterpret_cast<char*>(h), 5));
+                for (size_t left = h[1] | h[2] << 8 | h[3] << 16 | size_t(h[4]) << 24; left;) { std::string b(std::min<size_t>(left, 65536), '\0'); if (!get(b.data(), b.size())) { left = 0; break; } left -= b.size(); pc->type(1, std::move(b)); }
             }
             pc->stop();
         }).detach();
-        end(pc->run() ? "off" : "stopped", 0);
-    } catch (const std::exception& e) { end(e.what(), 1); }
-    return 1;
+        pc->run(); if (!failed.empty()) throw std::runtime_error(failed);
+    } catch (const std::exception& e) { std::fprintf(stderr, "modelkaizo machine: %s\n", e.what()); code = 1; }
+    std::fflush(stdout); std::fflush(stderr); std::_Exit(code);
 }
 
 }  // namespace mk::vm

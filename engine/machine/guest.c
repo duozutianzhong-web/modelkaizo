@@ -9,7 +9,7 @@
 //         R "seconds MB ms rows columns root net port port ...\n" command       MB: for it, 0 for all; ms: the time of day since 1970; ports besides 80, 443, 22 and 9418
 //         I input   C end of input   K stop   T "rows columns" of the terminal
 //         Y id 1 or 0: connected or not   B id data   X id: no more data   Z id: closed   W id n (4 bytes): so many bytes of B have been taken
-//         N bytes: chance from the host. A PC that starts from a kept state would otherwise throw the same dice each time
+//         N bytes: chance from the host, answered with H. A PC that starts from a kept state would otherwise throw the same dice each time
 //   here: H version   O output   E errors   M path 0 data: a file that is new or changed   G path: one that is gone
 //         D "code late cut memory ms"   late: its time was over; cut: files beyond the limits; memory: it wanted more than there is
 //         U id port (2 bytes) name: a connection is wanted   B X Z W as above
@@ -277,7 +277,7 @@ static void arrived(char kind, char *b, u32 n) {  // b has a zero after its end
     if (kind == 'R') run(b);
     else if (kind == 'I') { if (pid && in >= 0 && !no_more_keys) push(&keys, b, n); }
     else if (kind == 'C') { if (screen >= 0) push(&keys, "\4", 1); else no_more_keys = 1; }
-    else if (kind == 'N' && n <= 256) { struct { int bits, size; char b[256]; } x = {n * 8, n, {0}}; memcpy(x.b, b, n); const int f = open("/dev/urandom", O_RDWR); if (ioctl(f, 0x40085203 /* RNDADDENTROPY */, &x) || ioctl(f, 0x5207 /* RNDRESEEDCRNG */, 0)) say("no new chance", ""); close(f); }
+    else if (kind == 'N' && n <= 256) { struct { int bits, size; char b[256]; } x = {n * 8, n, {0}}; memcpy(x.b, b, n); const int f = open("/dev/urandom", O_RDWR); if (ioctl(f, 0x40085203 /* RNDADDENTROPY */, &x) || ioctl(f, 0x5207 /* RNDRESEEDCRNG */, 0)) say("no new chance", ""); close(f); frame('H', "1", 1); }
     else if (kind == 'K') { if (pid) kill_all(); }
     else if (kind == 'T') { char *e; const int r = strtol(b, &e, 10); const struct winsize w = {r, strtol(e, 0, 10), 0, 0}; if (screen >= 0) ioctl(screen, TIOCSWINSZ, &w); }
     else if (!c) return;
@@ -314,7 +314,7 @@ int main(void) {
         struct pollfd p[8 + 32 + CONNECTIONS]; int n = 0; const int doors_now = doors;
         p[n++] = (struct pollfd){port, POLLIN, 0}; p[n++] = (struct pollfd){ended, POLLIN, 0}; p[n++] = (struct pollfd){out, POLLIN, 0}; p[n++] = (struct pollfd){err, POLLIN, 0}; p[n++] = (struct pollfd){EMPTY(keys) ? -1 : in, POLLOUT, 0}; p[n++] = (struct pollfd){dns, POLLIN, 0};
         for (int i = 0; i < doors; i++) p[n++] = (struct pollfd){door[i], POLLIN, 0};
-        const int lines = n; for (int i = 0; i < CONNECTIONS; i++) { const struct connection *c = &line[i]; p[n++] = (struct pollfd){c->open == 2 ? c->fd : -1, (c->ended || sent[i] >= WINDOW ? 0 : POLLIN) | (EMPTY(c->out) ? 0 : POLLOUT), 0}; }
+        const int lines = n; for (int i = 0; i < CONNECTIONS; i++) { const struct connection *c = &line[i]; p[n++] = (struct pollfd){c->open == 2 ? c->fd : -1, (c->ended || sent[i] >= WINDOW ? 0 : POLLIN) | (EMPTY(c->out) && c->closing != 1 && c->closing != 2 ? 0 : POLLOUT), 0}; }
         // What the command has left behind may keep its output open: a fifth of a second for the rest, then it is over.
         const long long now = now_ms(); int wait = -1; if (pid) { const long long t = child ? until_ms : gone_ms + 200; wait = t > now ? (int)(t - now) : 0; }
         poll(p, n, wait);
