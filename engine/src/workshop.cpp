@@ -238,9 +238,13 @@ struct Workshop::Inside {
         };
         if (auto r = kept()) return r;
         for (auto& e : fs::directory_iterator(long_path(at), no)) if (utf8(e.path().filename()).starts_with("state-")) fs::remove(e.path(), no);
-        auto r = begin(mb, {"--kernel", kernel(), "--disk", disk(), "--save", part}); Machine::Frame f; r->send('S'); bool gone = false;  // it ends once that is written
-        for (const double until = now_s() + 30; !gone && now_s() < until;) { if (leave) throw Stop{}; gone = r->next(f, 0.1) == Machine::Gone; }
-        const bool good = gone && !r->ended(); r.reset();
+        auto r = begin(mb, {"--kernel", kernel(), "--disk", disk(), "--save", part}); Machine::Frame f; bool quiet = false, gone = false;
+        // It says H when it is up, and again to our N. Kept before all of that is through, the state would begin with the end of a frame, and nobody would understand it any more.
+        for (const double until = now_s() + 30; !gone && now_s() < until;) {
+            if (leave) throw Stop{}; const auto c = r->next(f, 0.1); gone = c == Machine::Gone;
+            if (c == Machine::Something && f.kind == 'H' && !quiet) { quiet = true; r->send('S'); }  // it ends once that is written
+        }
+        const bool good = quiet && gone && !r->ended(); r.reset();
         if (good) try { replace_file(part, state); if ((r = kept())) return r; } catch (const Stop&) { throw; } catch (const std::exception&) {}
         fs::remove(long_path(part), no); return begin(mb, {"--kernel", kernel(), "--disk", disk()});  // without one, then
     }
