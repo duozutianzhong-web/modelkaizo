@@ -14,7 +14,7 @@
 using namespace mk;
 
 namespace {
-constexpr Fmt kFmts[3] = {Fmt::R2, Fmt::R3, Fmt::R4};
+constexpr Fmt kOwn[3] = {Fmt::R2, Fmt::R3, Fmt::R4};
 
 // How far the outputs of matrices are from the original's, squared and relative, today's file against ours, on text that the search has not seen.
 struct Measure {
@@ -27,7 +27,7 @@ struct Measure {
         const int rows = int(w.size() / nc); std::array<std::array<Mat, 2>, 3> r; const double all = output_size(w.data(), rows, nc, Ht, pool); Mat d(w.size());
         auto error = [&](const Mat& y) { for (size_t i = 0; i < d.size(); i++) d[i] = w[i] - y[i]; return output_size(d.data(), rows, nc, Ht, pool) / all; };
         line(name, "today", error(t)); const double t0 = now_s();
-        for (int fb = 0; fb < 2; fb++) { const Moments m = factor(H, nc, damp, fb, pool); for (int k = 0; k < 3; k++) { r[k][fb] = decode(kFmts[k], ring_table(kFmts[k]), search(kFmts[k], ring_table(kFmts[k]), w.data(), rows, nc, m, pool), rows, nc); line(name, ("R" + std::to_string(k + 2) + (fb ? " feedback" : " plain")).c_str(), error(r[k][fb])); } }
+        for (int fb = 0; fb < 2; fb++) { const Moments m = factor(H, nc, damp, fb, pool); for (int k = 0; k < 3; k++) { r[k][fb] = decode(kOwn[k], ring_table(kOwn[k]), search(kOwn[k], ring_table(kOwn[k]), w.data(), rows, nc, m, pool), rows, nc); line(name, ("R" + std::to_string(k + 2) + (fb ? " feedback" : " plain")).c_str(), error(r[k][fb])); } }
         line(name, "seconds", now_s() - t0); return r;
     }
     Mat times(const Mat& w, int nc, const Mat& x) { const int rows = int(w.size() / nc); Mat y(x.size() / nc * rows); products(w.data(), rows, nc, x.data(), x.size() / nc, y.data(), pool); return y; }
@@ -74,7 +74,7 @@ struct Measure {
 };
 Kinds kinds_of(const std::string& s) {  // such as 334: bits of gate, up and down
     Kinds k; if (s.size() != 3 || s[0] != s[1]) throw std::runtime_error("kinds are three digits, the first two the same");
-    for (int i = 0; i < 3; i++) { if (s[i] < '2' || s[i] > '4') throw std::runtime_error("kinds have 2 to 4 bits"); k[i] = kFmts[s[i] - '2']; }
+    for (int i = 0; i < 3; i++) { if (s[i] < '2' || s[i] > '4') throw std::runtime_error("kinds have 2 to 4 bits"); k[i] = kOwn[s[i] - '2']; }
     return k;
 }
 }  // namespace
@@ -96,7 +96,7 @@ int main(int argc, char** argv) try {
     if (cmd == "make" && a.size() > 8) {  // MODEL FOLDER_OF_THE_ORIGINAL INPUTS PASSAGES OUT KINDS LAYER...: goes on where it was stopped; KINDS 334+3: see make_down
         const Kinds kinds = kinds_of(a[7].substr(0, 3)); const bool extra = a[7].size() > 3; if (extra && (a[7].size() != 5 || a[7][3] != '+' || a[7][4] < '2' || a[7][4] >= a[7][2])) throw std::runtime_error("after + stands one digit, smaller than that of down");
         ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]); for (size_t i = 8; i < a.size(); i++) {
-            const int l = std::atoi(a[i].c_str()), passages = std::atoi(a[5].c_str()); make_layer(o, t, a[4], passages, a[6], l, kinds, pool); if (extra) make_down(o, t, a[4], passages, a[6], l, kinds, kFmts[a[7][4] - '2'], pool); o.clear();
+            const int l = std::atoi(a[i].c_str()), passages = std::atoi(a[5].c_str()); make_layer(o, t, a[4], passages, a[6], l, kinds, pool); if (extra) make_down(o, t, a[4], passages, a[6], l, kinds, kOwn[a[7][4] - '2'], pool); o.clear();
         }
         return 0;
     }
@@ -111,7 +111,7 @@ int main(int argc, char** argv) try {
     }
     if (cmd == "fixed" && a.size() > 6) {  // MODEL FOLDER_OF_THE_ORIGINAL MOMENTS OUT NAME:BITS...: matrices that are not experts, in 2 to 4 bits
         ThreadPool pool(physical_cores()); const Today t(a[2]); Original o(a[3]);
-        for (size_t i = 6; i < a.size(); i++) { const size_t c = a[i].find(':'); const int bits = c == std::string::npos ? 0 : std::atoi(a[i].c_str() + c + 1); if (bits < 2 || bits > 4) throw std::runtime_error("bits are 2 to 4: " + a[i]); make_fixed(o, t, a[4], a[5], a[i].substr(0, c), kFmts[bits - 2], pool); }
+        for (size_t i = 6; i < a.size(); i++) { const size_t c = a[i].find(':'); const int bits = c == std::string::npos ? 0 : std::atoi(a[i].c_str() + c + 1); if (bits < 2 || bits > 4) throw std::runtime_error("bits are 2 to 4: " + a[i]); make_fixed(o, t, a[4], a[5], a[i].substr(0, c), kOwn[bits - 2], pool); }
         return 0;
     }
     if (cmd == "distance" && a.size() > 6) {  // MODEL FOLDER_OF_THE_ORIGINAL MOMENTS_OF_OTHER_WORDS OUT NAME...: bits, today's error, ours, MB saved

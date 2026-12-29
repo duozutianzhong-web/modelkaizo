@@ -11,6 +11,7 @@
 #include <iostream>
 #include <new>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -44,6 +45,16 @@ extern char** environ;
 #endif
 
 namespace mk {
+
+// The files that lie in memory, for a handler that interrupts any thread anywhere: no locks, nothing that moves.
+static constexpr size_t kMaps = 32; static constexpr int kLooks = 64;
+static std::atomic<MappedFile*> all_maps[kMaps]; static std::atomic<uintptr_t> map_from[kMaps], map_to[kMaps]; static std::atomic<int> maps{0}; static std::atomic<bool> maps_made{false};
+static size_t map_at(uintptr_t at) { size_t i = 0; while (i < kMaps && !(at >= map_from[i] && at < map_to[i])) i++; return i; }
+static bool enter(MappedFile* m, const uint8_t* p, uint64_t n) {
+    for (size_t i = 0; i < kMaps; i++) if (MappedFile* none = nullptr; all_maps[i].compare_exchange_strong(none, m)) { map_from[i] = reinterpret_cast<uintptr_t>(p); map_to[i] = align_up(reinterpret_cast<uintptr_t>(p) + n, kPage); maps++; maps_made = true; return true; }
+    return false;
+}
+static void leave(MappedFile* m) { for (size_t i = 0; i < kMaps; i++) if (all_maps[i] == m) { map_to[i] = 0; map_from[i] = 0; all_maps[i] = nullptr; maps--; } }
 
 Buffer::~Buffer() { reset(0); }
 void Buffer::reset(size_t bytes) {
@@ -129,6 +140,31 @@ void File::create_temporary(const std::string& folder) {
     fail("cannot create", path_);
 }
 void File::close() { if (h_) CloseHandle(h_); h_ = nullptr; port_ = nullptr; }
+static LONG CALLBACK on_page_error(EXCEPTION_POINTERS* e) {
+    const auto& r = *e->ExceptionRecord; if ((r.ExceptionCode != EXCEPTION_IN_PAGE_ERROR && r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION) || r.NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+    return MappedFile::mend(uintptr_t(r.ExceptionInformation[1]), r.ExceptionCode == EXCEPTION_IN_PAGE_ERROR) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+// No single page of a view can be replaced: all of it becomes empty memory, whose pages come one by one as they are asked for.
+bool MappedFile::mend(uintptr_t at, bool unread) {
+    const size_t i = map_at(at); if (i == kMaps) return false;
+    MappedFile& m = *all_maps[i]; while (m.busy_.test_and_set(std::memory_order_acquire)) Sleep(0);
+    bool good = unread || m.failed(); if (good && !m.failed()) { UnmapViewOfFile(m.p_); good = VirtualAlloc(m.p_, align_up(m.n_, kPage), MEM_RESERVE, PAGE_READWRITE) == m.p_; m.failed_.store(good, std::memory_order_release); }
+    good = good && VirtualAlloc(reinterpret_cast<void*>(at / kPage * kPage), kPage, MEM_COMMIT, PAGE_READWRITE); m.busy_.clear(std::memory_order_release); return good;
+}
+std::unique_ptr<MappedFile> MappedFile::of(const File& f) {
+    static void* const handler = AddVectoredExceptionHandler(1, on_page_error); if (!handler) return nullptr;
+    const HANDLE h = CreateFileMappingW(f.h_, nullptr, PAGE_READONLY, 0, 0, nullptr); if (!h) return nullptr;
+    std::unique_ptr<MappedFile> m(new MappedFile); m->p_ = static_cast<uint8_t*>(MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0)); CloseHandle(h); if (!m->p_) return nullptr;
+    m->n_ = f.size(); if (!enter(m.get(), m->p_, m->n_)) { UnmapViewOfFile(m->p_); m->p_ = nullptr; return nullptr; }
+    return m;
+}
+MappedFile::~MappedFile() { if (!p_) return; leave(this); if (failed()) VirtualFree(p_, 0, MEM_RELEASE); else UnmapViewOfFile(p_); }
+bool MappedFile::there(uint64_t off, uint64_t bytes) const {
+    PSAPI_WORKING_SET_EX_INFORMATION x[kLooks]{}; for (int i = 0; i < kLooks; i++) x[i].VirtualAddress = p_ + off + bytes / kLooks * i;
+    if (!QueryWorkingSetEx(GetCurrentProcess(), x, sizeof x)) return true;
+    for (auto& i : x) if (!i.VirtualAttributes.Valid) return false;
+    return true;
+}
 bool File::is_open() const { return h_ != nullptr; }
 uint64_t File::size() const { LARGE_INTEGER s; if (!GetFileSizeEx(h_, &s)) fail("size", path_); return s.QuadPart; }
 static void place(OVERLAPPED& o, uint64_t off) { o = {}; o.Offset = (DWORD)off; o.OffsetHigh = (DWORD)(off >> 32); }
@@ -191,9 +227,9 @@ void start_program() {
 Working::Working() : before_(SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)) {}
 Working::~Working() { SetThreadExecutionState(before_ | ES_CONTINUOUS); }
 void return_free_memory() { _heapmin(); }
-uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.WorkingSetSize; }
+uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS_EX c{}; GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&c), sizeof c); return maps ? c.PrivateUsage : c.WorkingSetSize; }
 double cpu_seconds() { FILETIME a, b, k, u; auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; }; return GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u) ? s(k) + s(u) : 0; }
-uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return c.PeakWorkingSetSize; }
+uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return maps_made ? c.PeakPagefileUsage : c.PeakWorkingSetSize; }
 uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
 uint64_t available_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullAvailPhys; }
 int usable_processors() { return std::max(1, (int)std::thread::hardware_concurrency()); }
@@ -245,6 +281,24 @@ void File::create_temporary(const std::string& folder) {
     ::unlink(name.c_str());  // the system keeps it as long as it is open
 }
 void File::close() { if (fd_ >= 0) ::close(fd_); fd_ = -1; }
+static struct sigaction before_us; static std::atomic<uint64_t> own_peak{0};  // without the pages of such files
+static void on_page_error(int, siginfo_t* i, void*) { const int e = errno; if (!MappedFile::mend(reinterpret_cast<uintptr_t>(i->si_addr))) sigaction(SIGBUS, &before_us, nullptr); errno = e; }  // it comes again, for who was there before
+bool MappedFile::mend(uintptr_t at, bool) {
+    const size_t i = map_at(at); if (i == kMaps) return false;
+    all_maps[i].load()->failed_.store(true, std::memory_order_release); void* const page = reinterpret_cast<void*>(at / kPage * kPage); return mmap(page, kPage, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == page;
+}
+std::unique_ptr<MappedFile> MappedFile::of(const File& f) {
+    static const bool ready = [] { struct sigaction a{}; a.sa_sigaction = on_page_error; a.sa_flags = SA_SIGINFO; return !sigaction(SIGBUS, &a, &before_us); }(); if (!ready || !f.size()) return nullptr;
+    void* const p = mmap(nullptr, f.size(), PROT_READ, MAP_SHARED, f.fd(), 0); if (p == MAP_FAILED) return nullptr;
+    if (!maps_made) own_peak = peak_rss_bytes();
+    std::unique_ptr<MappedFile> m(new MappedFile); m->p_ = static_cast<uint8_t*>(p); m->n_ = f.size(); if (!enter(m.get(), m->p_, m->n_)) { munmap(p, m->n_); m->p_ = nullptr; return nullptr; }
+    return m;
+}
+MappedFile::~MappedFile() { if (!p_) return; leave(this); munmap(p_, n_); }
+bool MappedFile::there(uint64_t off, uint64_t bytes) const {
+    for (int i = 0; i < kLooks; i++) { unsigned char in = 1; if (!mincore(p_ + (off + bytes / kLooks * i) / kPage * kPage, kPage, &in) && !(in & 1)) return false; }
+    return true;
+}
 bool File::is_open() const { return fd_ >= 0; }
 uint64_t File::size() const { struct stat s; if (fstat(fd_, &s)) fail("size", path_); return s.st_size; }
 void File::read_at(void* dst, size_t n, uint64_t off) const {
@@ -310,11 +364,14 @@ void return_free_memory() {
 #endif
 }
 uint64_t peak_rss_bytes() {
+    if (maps_made) { rss_bytes(); return own_peak; }  // as far as anybody looked: the system only knows the peak of all pages
     struct rusage u; getrusage(RUSAGE_SELF, &u);
     return uint64_t(u.ru_maxrss) * 1024;
 }
 uint64_t rss_bytes() {
-    std::ifstream f("/proc/self/statm"); uint64_t a = 0, b = 0; f >> a >> b; return b * sysconf(_SC_PAGESIZE);
+    if (!maps) { std::ifstream f("/proc/self/statm"); uint64_t a = 0, b = 0; f >> a >> b; return b * sysconf(_SC_PAGESIZE); }
+    std::ifstream f("/proc/self/status"); uint64_t n = 0, v; for (std::string l; std::getline(f, l);) if (l.rfind("RssAnon:", 0) == 0) { std::istringstream(l.substr(l.find(':') + 1)) >> v; n += v * 1024; }
+    uint64_t most = own_peak; while (n > most && !own_peak.compare_exchange_weak(most, n)) {} return n;
 }
 int physical_cores() {
     std::ifstream f("/proc/cpuinfo"); std::string l; std::set<std::pair<int, int>> s; int phys = 0;

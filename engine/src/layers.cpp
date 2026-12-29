@@ -86,7 +86,8 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     open_card();
     const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>();     const auto others = [&] { return work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); };
     if (card) {
-        WeightStore::Carry carry{opt.hollow || !card_carries() ? 0 : opt.card_carries, {}, [&](uint64_t weights) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); uint64_t o = others(); opt.max_batch = all; if (o + weights > opt.ram) o = others(); return opt.ram - std::min(opt.ram, o); }};
+        WeightStore::Carry carry{opt.hollow || !card_carries() ? 0 : opt.card_carries, {}, [&](uint64_t weights) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); uint64_t o = others(); opt.max_batch = all; if (o + weights > opt.ram) o = others(); return opt.ram - std::min(opt.ram, o) + ws->spare_room(opt.ram); }};
+        if (ws->maps()) { const uint64_t o = others() + (uint64_t(64) << 20); carry.own = opt.ram - std::min(opt.ram, o); }
         if (carry.layers < 0 && !(carry.paces = paces()).bus) carry.layers = 0;
         ws->fill_card(*card, layers, beside, carry);
     }
