@@ -30,6 +30,7 @@
 #include "search_need.h"
 #include "turn_log.h"
 #include "vault_tools.h"
+#include "code_tools.h"
 #include "web_search.h"
 #include "work_files.h"
 #include "workshop.h"
@@ -205,6 +206,8 @@ private:
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
+    CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit);  // brought: the files of the questions, which lie in the PC, too
+    bool may_run(const Answer& a, const std::string& tool, const Json& what, const Emit& emit);  // asks him if that is the rule
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
@@ -214,10 +217,11 @@ private:
     Json without_card(const Answer& a);
     void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for
+    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8, CODE = 16 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for; CODE: the small PC
     static const std::vector<Function>& functions(int which);
     std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
     std::string opening(const std::tm& day, int which = WEB) const;
+    bool codes(const Json& options) const;  // there is a small PC, and the model may use it
     int wishes(const Json& options, const Owner& who) const;  // what the user has switched on, and what there is
     // Puts the empty conversation behind `known`, which must have been taken from beginning(). kept: where it lies; without rules in it, it is nobody's.
     void begin(const std::vector<int>& known, const Room& kept);
@@ -239,6 +243,7 @@ private:
     std::string sent_, held_;  // of the latest look-up: the words that went out, and those that only the notes say and that were taken out
     bool reached_ = false; std::string unreached_;  // whether a search of this answer had a reply, though perhaps an empty one, and why the latest had none
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
+    std::mutex ask_m_; std::condition_variable asked_now_; std::string ask_id_; std::optional<bool> ask_said_;  // the run that waits for his yes
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
     // What is done early belongs to one person: his files and folders tell whose it is.
     struct Wish { Room front; std::string id, file; double at; bool failed = false; };

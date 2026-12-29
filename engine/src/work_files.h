@@ -23,6 +23,9 @@ public:
     // What the agent of this conversation has to know to go on: written after each of its rounds, a text of its own making. Empty: there is none.
     std::string agent() const;
     void keep_agent(const std::string& state) const;  // complete or not at all; empty: removes it
+
+private:
+    std::string folder_; Vault vault_;
 };
 
 }  // namespace mk
