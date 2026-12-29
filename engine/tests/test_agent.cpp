@@ -30,6 +30,7 @@ int main() {
     check("no search", has(w.closing("ネットで調べた結果です。", {}), "ネットは調べていません") && w.closing("ネットは調べていません。", {}).empty()); w.searches.a.push_back("x"); check("a search", w.closing("ネットで調べた結果です。", {}).empty());
     check("files", has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "b.csv") && !has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "a.py") && w.closing("`list.sort()` を使う。", {}).empty());
 
+    { AgentWork u("a を作って"); Json m = Json::array(); m.a.push_back("a.py"); u.log.a.push_back(Json::object({{"step", 1}, {"run", Json::object({{"tool", "write_file"}, {"path", "a.py"}, {"text", "x = 1"}, {"code", 0}, {"made", m}})}})); u.urged = true; check("never run", u.untried().size() == 1 && has(u.closing("作りました。", {"a.py"}), "一度も実行していません: a.py") && AgentWork::from(u.kept()).urged); }
     w.wishes.push_back("赤字は赤で"); w.rounds = 7; w.guard = "read"; w.wait = "paused"; w.phase = AgentWork::WORK; w.same("k", "o"); AgentWork y = AgentWork::from(w.kept()); check("kept", y.kept() == w.kept() && y.open() == w.open() && y.rounds == 7 && y.wishes == w.wishes && has(y.to_work(""), "赤字は赤で") && y.same("k", "o") == 2);
     for (const char* s : {"", "{}", "{\"goal\":\"a\",\"phase\":\"x\"}"}) { bool no = false; try { AgentWork::from(s); } catch (const std::exception&) { no = true; } check("no work", no); }
 

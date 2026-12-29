@@ -15,6 +15,7 @@ namespace mk {
 class CodeTools {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;
+    static std::string use(bool tools, const Workshop::State& s);  // one of these two, with what the PC has
     static const char* const kUseBlocks;  // for a model that knows no functions: it marks a code block that is to be run
     static constexpr int kRuns = 5, kCalls = 12, kSlips = 3;  // in one answer. kSlips: runs whose program never began, which do not count
     static bool mine(const std::string& function);
@@ -48,12 +49,15 @@ public:
 
     // --- For themselves
     static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
+    static std::string has(const Workshop::State& s);  // the languages that are there and those that are not, for the model
+    static std::vector<std::string> untried(const std::vector<Json>& runs);  // programs that were written and then not run once, by the `done` of all calls
     static bool claims_run(const std::string& answer);
     static std::string told(const Workshop::Outcome& r);  // for the model
 
 private:
+    std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
-    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
+    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 
 }  // namespace mk

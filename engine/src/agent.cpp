@@ -98,9 +98,11 @@ int AgentWork::same(const std::string& call, const std::string& outcome) {
     for (auto& [x, n] : seen_) if (x == k) return ++n;
     seen_.push_back({k, 1}); return 1;
 }
+std::vector<std::string> AgentWork::untried() const { std::vector<Json> l; for (const Json& x : log.a) if (const Json* r = x.find("run")) l.push_back(*r); return CodeTools::untried(l); }
 std::string AgentWork::closing(const std::string& report, const std::vector<std::string>& files) const {
     const bool ja = japanese(goal); std::string s; const auto say = [&](const std::string& j, const std::string& e) { s += (s.empty() ? "" : "\n") + (ja ? "(プログラムからの確認: " + j + ")" : "(From the program: " + e + ")"); };
     if (CodeTools::claims_run(report)) { if (!ran) say("この仕事では、コードは実行されていません。", "no code was run in this work."); else if (!good) say("最後の実行は途中でエラーか時間切れになり、終わりまで動いていません。上の説明は、実際に出た結果と違うことがあります。", "the last run ended with an error or ran out of time."); }
+    if (std::string l; true) { for (auto& x : untried()) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) say("次のファイルは書いただけで、一度も実行していません: " + l, "these files were written, but never run: " + l); }
     if (searches.a.empty() && std::regex_search(report, std::regex("(ネット|ウェブ|web)(で|を|から)?(検索|調べ|調査)(し|て|た|まし)|searched the web|web search (found|shows)", std::regex::icase)) && !std::regex_search(report, std::regex("(検索|調べ|調査)(して|は|でき)?(いません|していない|ませんでした)|not search", std::regex::icase))) say("ネットは調べていません。", "the web was not searched.");
     // Names of files in the report that say they are there.
     std::set<std::string> named; const std::regex name("`(?:/work/)?([^`\\s/][^`\\s]*\\.[A-Za-z][A-Za-z0-9]{0,4})`"); for (std::sregex_iterator i(report.begin(), report.end(), name), e; i != e; ++i) named.insert((*i)[1]);
@@ -115,13 +117,13 @@ std::string AgentWork::summary(const Json& agent) {
 // --- How it is kept
 std::string AgentWork::kept() const {
     Json p = Json::array(), w = Json::array(), seen = Json::array(); for (auto& x : plan) p.a.push_back(Json::object({{"text", x.text}, {"state", x.state}, {"result", x.result}, {"rounds", x.rounds}})); for (auto& x : wishes) w.a.push_back(x); for (auto& [k, n] : seen_) seen.a.push_back(Json::object({{"key", k}, {"n", n}}));
-    return Json::object({{"goal", goal}, {"wait", wait}, {"phase", kPhase[phase]}, {"plan", p}, {"wishes", w}, {"now", now}, {"log", log}, {"of_notes", of_notes}, {"sources", sources}, {"searches", searches}, {"guard", guard}, {"rounds", rounds}, {"checks", checks}, {"seconds", seconds}, {"ran", ran}, {"good", good}, {"over", over}, {"seen", seen}}).dump();
+    return Json::object({{"goal", goal}, {"wait", wait}, {"phase", kPhase[phase]}, {"plan", p}, {"wishes", w}, {"now", now}, {"log", log}, {"of_notes", of_notes}, {"sources", sources}, {"searches", searches}, {"guard", guard}, {"rounds", rounds}, {"checks", checks}, {"seconds", seconds}, {"ran", ran}, {"good", good}, {"over", over}, {"urged", urged}, {"seen", seen}}).dump();
 }
 AgentWork AgentWork::from(const std::string& kept) {
     const Json j = Json::parse(kept); AgentWork r(j.str("goal")); r.wait = j.str("wait"); const auto list = [&](const char* k) { const Json* l = j.find(k); return l && l->type == Json::Array ? *l : Json::array(); }; const auto is = [&](const char* k) { const Json* x = j.find(k); return x && x->b; };
     const auto at = std::find(std::begin(kPhase), std::end(kPhase), j.str("phase")); if (at == std::end(kPhase) || r.goal.empty()) throw std::runtime_error("no such work"); r.phase = Phase(at - std::begin(kPhase));
     for (const Json& x : list("plan").a) r.plan.push_back({x.str("text"), x.str("state"), x.str("result"), int(x.num("rounds"))}); for (const Json& x : list("wishes").a) r.wishes.push_back(x.s); for (const Json& x : list("seen").a) r.seen_.push_back({x.str("key"), int(x.num("n"))});
-    r.now = list("now"); r.log = list("log"); r.of_notes = list("of_notes"); r.sources = list("sources"); r.searches = list("searches"); r.guard = j.str("guard"); r.rounds = int(j.num("rounds")); r.checks = int(j.num("checks")); r.seconds = j.num("seconds"); r.ran = is("ran"); r.good = is("good"); r.over = is("over"); return r;
+    r.now = list("now"); r.log = list("log"); r.of_notes = list("of_notes"); r.sources = list("sources"); r.searches = list("searches"); r.guard = j.str("guard"); r.rounds = int(j.num("rounds")); r.checks = int(j.num("checks")); r.seconds = j.num("seconds"); r.ran = is("ran"); r.good = is("good"); r.over = is("over"); r.urged = is("urged"); return r;
 }
 
 }  // namespace mk
