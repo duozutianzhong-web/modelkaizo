@@ -23,7 +23,7 @@ int main() {
     std::string many; for (int i = 0; i < 40; i++) many += "step " + std::to_string(i) + "\n"; AgentWork x("a"); x.lay(many); check("twelve at most", x.plan.size() == 12);
 
     check("the same again", x.same("ls", "a (0.1 s)") == 1 && x.same("ls", "b") == 1 && x.same("ls", "a (0.3 s)") == 2); x.step_done(""); check("a new step", x.same("ls", "a (0.1 s)") == 1);
-    check("what a check says", x.lacks("OK").empty() && x.lacks("OK. All of it is there.").empty() && x.lacks("- なし").empty() && x.lacks("気になる点:\n- 合計の行がない。足す\n- 日付が違う。直す").size() == 2);
+    check("what a check says", x.lacks("OK").empty() && x.lacks("OK. All of it is there.").empty() && x.lacks("- なし").empty() && x.lacks("気になる点:\n- 合計の行がない -> 足す\n- 日付が違う → 直す\n- よくできている").size() == 2);
     for (int i = 0; i < 6; i++) x.now.a.push_back(Json::object({{"result", std::string(3000, 'x')}})); check("older results are cut", AgentWork::shorter(x.now, 0).size() < 600 && AgentWork::shorter(x.now, 5).size() == 3000);
 
     check("nothing was run", has(w.closing("テストしました。すべて通りました。", {}), "実行されていません")); w.ran = true; check("it was run", w.closing("テストしました。すべて通りました。", {}).empty()); w.good = false; check("but not well", has(w.closing("実行して確認しました。", {}), "最後の実行"));
