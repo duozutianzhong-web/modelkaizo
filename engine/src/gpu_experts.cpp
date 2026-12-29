@@ -38,9 +38,10 @@ void CardExperts::make_places(uint64_t bytes) {
     const auto small = [&] { throw GpuError("too little memory for experts on the graphics card: a pass needs at least " + std::to_string(least / 1000000 + 1) + " MB"); };
     struct Room { Gpu::Block at; uint64_t left; }; std::vector<Room> rooms; const auto lost = [&](uint64_t n) { return n > 1 ? n * largest : 0; };  // at the ends, as no expert lies in two arenas
     if (bytes < least) small();
-    bytes = std::min(bytes, all + lost((all + g_.widest() - 1) / g_.widest()));
+    uint64_t parts = 0, wanted = 0; do wanted = align_up(all, kPage) + lost(++parts); while (wanted > parts * g_.widest());  // for all of them
+    const bool whole = bytes >= wanted; bytes = std::min(bytes, wanted);
     for (uint64_t limit = g_.widest(); total < bytes;) {
-        const uint64_t n = std::min({limit, bytes - total, g_.left()}) / kPage * kPage; if (n < largest || (n < total / 16 && total >= least + lost(rooms.size()))) break;  // not one more for a few places
+        const uint64_t n = std::min({limit, bytes - total, g_.left()}) / kPage * kPage; if ((n < largest && !whole) || !n || (n < total / 16 && !whole && total >= least + lost(rooms.size()))) break;  // not one more for a few places
         try { rooms.push_back({g_.room(n, false), n}); total += n; } catch (const GpuError&) { limit = n / 2; if (limit < uint64_t(64) << 20) break; }  // many drivers give less at once than the card can look at
     }
     total -= std::min(total, lost(rooms.size())); if (total < least) small();

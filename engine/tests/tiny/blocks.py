@@ -3,6 +3,8 @@ import numpy as np, gguf
 from gguf import GGMLQuantizationType as Q
 def blocks(rng,t,shape,scale):  # t: a member of Q. The scales in the blocks are chosen so that the numbers spread by `scale`.
     n,size=gguf.GGML_QUANT_SIZES[t]; rows=int(np.prod(shape[:-1])); b=rng.integers(0,256,(rows,shape[-1]//n,size),dtype=np.uint8)
+    if t==Q.MXFP4:  # a power of two for each block instead, now and then a far smaller one
+        b[:,:,0]=np.clip(np.round(np.log2(scale/7.7))+128,2,254)+rng.integers(-1,2,b.shape[:2])-rng.choice([0,9],b.shape[:2],p=[.97,.03]); return b.reshape(*shape[:-1],-1)
     d=1e-3*(1+rng.random(b.shape[:2])); low={Q.Q4_K:7.5,Q.Q5_K:15.5,Q.Q2_K:1.5}.get(t); at={Q.Q6_K:208,Q.Q3_K:108,Q.Q2_K:80}.get(t,0)
     def give(at,d): b[:,:,at:at+2]=d.astype('<f2').view(np.uint8).reshape(*d.shape,2)
     def give_all(): give(at,d); low and give(at+2,low*d)  # the lowest value, so that they lie around 0

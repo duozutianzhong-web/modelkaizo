@@ -31,13 +31,14 @@ enum class Fmt : uint32_t {
     R2 = 13, R3 = 14, R4 = 15,  // our own: entries of a table of 64, each chosen by a window of 6 bits of which 2, 3 or 4 are new; 2.08, 3.08 and 4.08 bits. See below
     Q4 = 16,  // 4-bit signed with per-32 half-float scale, 4.5 bits: what B8 would hold, for the same results
     K4 = 17,  // K5 of weights that need no fifth bit, 4.63 bits, for the same results
+    M4 = 18,  // 4-bit code into a 16-entry table with a power of two per 32, 4.25 bits: MXFP4 as it is
 };
-constexpr int kFmts = int(Fmt::K4) + 1;  // behind the last
+constexpr int kFmts = int(Fmt::M4) + 1;  // behind the last
 
-// Value tables for N4. Codes 8..15 are the positive half, so bit 3 doubles as the sign.
-enum : uint32_t { LUT_IQ3XXS = 0, LUT_IQ3S = 1, LUT_IQ4 = 2, LUT_IQ2 = 3 };
-extern const int8_t kLut[4][16];
-extern const float kLutUnit[4];  // what a table's values are multiplied by
+// Value tables for N4, whose codes 8..15 are the positive half, so bit 3 doubles as the sign, and for M4, where they are the negative one.
+enum : uint32_t { LUT_IQ3XXS = 0, LUT_IQ3S = 1, LUT_IQ4 = 2, LUT_IQ2 = 3, LUT_MX = 4, LUTS = 5 };
+extern const int8_t kLut[LUTS][16];
+extern const float kLutUnit[LUTS];  // what a table's values are multiplied by
 
 // What R2, R3 and R4 need besides their bits; a model file holds one or more of these and every matrix names its own in `lut`.
 struct RingTable {
@@ -60,6 +61,7 @@ struct QMat {
 // Byte offsets inside one group.
 struct GroupLayout { size_t codes, extra, scales, mins, d, dmin, stride; };
 GroupLayout group_layout(Fmt f, int nc);
+inline float power_of_two(uint8_t e) { const uint32_t u = uint32_t(e) << 23; float f; std::memcpy(&f, &u, 4); return f; }  // the scale in M4
 inline size_t qmat_bytes(Fmt f, int nr, int nc) { return group_layout(f, nc).stride * ((nr + kRows - 1) / kRows); }
 
 struct FmtChoice { Fmt fmt; uint32_t lut; };

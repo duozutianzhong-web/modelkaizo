@@ -263,6 +263,9 @@ void dequant_row(uint32_t type, const uint8_t* b, float* y, int64_t n) {
         for (int i = 0; i < 16; i++) { y[i] = d * kIQ4Values[b[2 + i] & 15]; y[i + 16] = d * kIQ4Values[b[2 + i] >> 4]; } } return;
     case G_Q4_0: for (; n > 0; n -= 32, b += 18, y += 32) {
         float d = half_to_float(rd16(b)); for (int i = 0; i < 16; i++) { y[i] = d * ((b[2 + i] & 15) - 8); y[i + 16] = d * ((b[2 + i] >> 4) - 8); } } return;
+    case G_MXFP4: for (; n > 0; n -= 32, b += 17, y += 32) {  // an exponent, then sign, two bits of exponent and one of fraction for each: 0 to 6 in steps, all kept twice as large here
+        static constexpr float value[8] = {0, 1, 2, 3, 4, 6, 8, 12}; const float d = std::ldexp(1.0f, b[0] - 128);
+        for (int i = 0; i < 32; i++) { const int c = b[1 + i % 16] >> (i / 16 * 4) & 15; y[i] = d * (c & 8 ? -value[c & 7] : value[c]); } } return;
     case G_Q5_0: for (; n > 0; n -= 32, b += 22, y += 32) {
         float d = half_to_float(rd16(b)); uint32_t h; std::memcpy(&h, b + 2, 4);
         for (int i = 0; i < 32; i++) y[i] = d * (int(((b[6 + (i & 15)] >> (i / 16 * 4)) & 15) | ((h >> i) & 1) << 4) - 16); } return;

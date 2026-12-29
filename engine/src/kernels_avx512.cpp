@@ -248,16 +248,20 @@ template <int M> static void b8(const uint8_t* g, const GroupLayout& L, int nc, 
     EACH _mm512_storeu_ps(out[i], acc[i]);
 }
 
-template <int M> static void q4(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
-    __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+static inline I mx_table() { return _mm512_broadcast_i32x4(_mm_setr_epi8(12, 13, 14, 15, 16, 18, 20, 24, 12, 11, 10, 9, 8, 6, 4, 0)); }
+static inline __m512 powers(const uint8_t* p) { return _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)p)), 23)); }
+// MX: M4, whose codes are places in a table, here of values made unsigned by 12.
+template <int M, bool MX> static void q4(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
+    const I tab = mx_table(); __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
     Fetch f(g, L, nc / 32); const I nib = _mm512_set1_epi8(15);
     for (int b = 0; b < nc / 32; b++) {
-        f.to(b); I ia[M]; EACH ia[i] = start(in[i], b, 8);
+        f.to(b); I ia[M]; EACH ia[i] = start(in[i], b, MX ? 12 : 8);
         for (int c = b * 4; c < b * 4 + 4; c++) {
-            const I v = ld(g + size_t(c) * 64), lo = _mm512_and_si512(v, nib), hi = _mm512_and_si512(_mm512_srli_epi16(v, 4), nib);
+            const I v = ld(g + size_t(c) * 64); I lo = _mm512_and_si512(v, nib), hi = _mm512_and_si512(_mm512_srli_epi16(v, 4), nib);
+            if (MX) lo = _mm512_shuffle_epi8(tab, lo), hi = _mm512_shuffle_epi8(tab, hi);
             EACH { ia[i] = dot(ia[i], lo, in[i].q + c * 8); ia[i] = dot(ia[i], hi, in[i].q + c * 8 + 4); }
         }
-        const __m512 sc = half16(g + L.scales + size_t(b) * 32);
+        const __m512 sc = MX ? powers(g + L.scales + size_t(b) * kRows) : half16(g + L.scales + size_t(b) * 32);
         EACH acc[i] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(ia[i]), _mm512_mul_ps(sc, _mm512_set1_ps(in[i].scale[b])), acc[i]);
     }
     EACH _mm512_storeu_ps(out[i], acc[i]);
@@ -366,7 +370,8 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::K4: k5<M, false>(g, L, m.nc, in, out); break;
         case Fmt::K6: k6<M>(g, L, m.nc, in, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, in, out); break;
-        case Fmt::Q4: q4<M>(g, L, m.nc, in, out); break;
+        case Fmt::Q4: q4<M, false>(g, L, m.nc, in, out); break;
+        case Fmt::M4: q4<M, true>(g, L, m.nc, in, out); break;
         case Fmt::BF: bf<M>(g, L, m.nc, in, out); break;
         case Fmt::FF: ff<M>(g, L, m.nc, in, out); break;
         case Fmt::T6: t6<M>(g, L, m.nc, in, out); break;
@@ -388,6 +393,7 @@ static Shape shape(const QMat& m) {
         case Fmt::N4: return {8, 128, false, false};
         case Fmt::S4: return {4, 128, false, false};
         case Fmt::Q4: return {8, 8, false, false};
+        case Fmt::M4: return {8, 12, false, false};
         case Fmt::K5: case Fmt::K4: return {8, 0, true, false};
         case Fmt::K6: return {4, 32, false, false};
         case Fmt::K2: return {4, 0, true, false};
@@ -458,6 +464,11 @@ static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g, int s,
         case Fmt::Q4: case Fmt::K4: {
             for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64); P.w[2 * c] = _mm512_and_si512(v, nib); P.w[2 * c + 1] = _mm512_and_si512(_mm512_srli_epi16(v, 4), nib); }
             for (int b = 0; b < 8; b++) if (m.fmt == Fmt::Q4) P.scale[b] = half16(g + L.scales + (blocks + b) * 32); else P.scale[b] = u8f(g + L.scales + (blocks + b) * kRows), P.least[b] = u8f(g + L.mins + (blocks + b) * kRows);
+            break;
+        }
+        case Fmt::M4: {
+            const I T = mx_table(); for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64); P.w[2 * c] = _mm512_shuffle_epi8(T, _mm512_and_si512(v, nib)); P.w[2 * c + 1] = _mm512_shuffle_epi8(T, _mm512_and_si512(_mm512_srli_epi16(v, 4), nib)); }
+            for (int b = 0; b < 8; b++) P.scale[b] = powers(g + L.scales + (blocks + b) * kRows);
             break;
         }
         default: {
@@ -545,7 +556,7 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
 static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
     static thread_local Lines lines; lines.set(L, m.nc / kSuper);
-    const bool plain = m.fmt == Fmt::B8 || m.fmt == Fmt::Q4, rings = ring_layout(m.fmt); const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || m.fmt == Fmt::X2 ? kLutUnit[m.lut] : 1.0f;
+    const bool plain = m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 || m.fmt == Fmt::M4, rings = ring_layout(m.fmt); const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || m.fmt == Fmt::X2 ? kLutUnit[m.lut] : 1.0f;
     for (int from = 0; from < n; from += kMost) {
         const int k = std::min(kMost, n - from), steps = (k + kTile - 1) / kTile * (64 / S.share);
         for (int i = 0; i < k; i++) {
