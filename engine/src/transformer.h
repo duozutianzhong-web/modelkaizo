@@ -2,6 +2,7 @@
 // or a short convolution, followed by a feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
 #pragma once
 #include "delta_net.h"
+#include "gpu_layers.h"
 #include "model.h"
 
 namespace mk {
@@ -14,6 +15,8 @@ struct TransformerState : State {
     std::vector<DeltaState> lin;   // of the layers that are delta nets
     std::vector<Recent> conv;      // of the layers that are short convolutions
     File file; std::unique_ptr<Units> units; int64_t stored = 0, slots = 0;  // the same on disk, one record per token, in a ring of `slots`; tokens before `stored` are there
+    std::shared_ptr<char> alive = std::make_shared<char>();  // for the graphics card, which may have some of it
+    bool midway = false;           // a pass has ended in the middle, and what the recurrent layers know cannot be taken back
     std::vector<float> late, last, drafted;  // for guessing: the final vectors of the latest pass, that of the last accepted token, and what the guess before this one leaves to the next
     std::vector<uint32_t> sums;    // the checksum of every record there, as the file has no seals and noise would be computed with unnoticed
 };
@@ -27,6 +30,10 @@ public:
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
     void accept(State& s, int n) override;
+    int card_layers() const override;
+    bool keeps_all(bool in_pass) const override { return !in_pass || !recurrent_; }
+    uint64_t card_work() const override;
+    std::vector<uint64_t> card_beside() const override;
     void save(State& s, const std::string& file, const Vault& v) override;
     void load(State& s, const std::string& file, const Vault& v) override;
     bool can_guess() const override { return draft_ != nullptr; }
@@ -76,6 +83,15 @@ protected:
     void own_embeddings(const uint64_t* tokens, const float* x, int n, float* out);
     void feed_forward(const Layer& L, const float* x, int n, float* y);
     void records(TransformerState& s, int64_t a, int64_t b, bool write, bool known = false);
+    // On the graphics card (transformer_card.cpp): layers whose matrices are all there run there whole, but for their experts.
+    struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> on_card_;  // null: only products are computed there
+    GpuLayers::Shape card_shape() const;
+    bool card_knows(int l) const;  // whether the card has the steps for this layer; asked before the weights are there
+    void settle_on_card();
+    void card_meets(TransformerState& s);  // at the start of a pass: it gets what it lacks of this conversation
+    // Computes layers from l on if they are there, and returns the first one that is left to do. That one's part before the experts may be done already: half; its feed-forward part is then in `side`. made: the logits too.
+    int run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made);
+    bool recurrent_ = false;
     int64_t slots() const { return (int64_t)align_up(capacity_ + std::max<int64_t>(opt.max_batch, capacity_ / 4), 64); }  // in the file: some more than are needed, so that earlier states can still be loaded
 
     int dim_, layers_, heads_, hd_, vd_, latent_, ff_; bool pairs_, gelu_, erf_, square_, norm_last_, embed_norm_, norm_values_; float eps_, post_eps_; int own_ = 0;  // own_: length of the embeddings that each layer has of its own

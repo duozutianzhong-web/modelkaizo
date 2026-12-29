@@ -736,7 +736,7 @@ function updates(s){const u=s?s.update:offer,b=$("update"),lost=!s&&(changing||l
  if(!u)return false;if(s){mine||=s.version;offer=u;
   if(s.version!=mine&&!busy&&!opening&&(wished||document.hidden||!$("text").value&&!attached.length)){location.reload();return true}
   changing=/^(loading|waiting)$/.test(u.step);if(!changing)wished=false;
-  const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>pause(1500).then(allchanges)).catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
+  const was=store.get("version");if(s.version==mine&&s.version!=was&&!document.hidden){store.set("version",s.version);if(was&&newer(s.version,was))allchanges().catch(()=>pause(1500).then(allchanges)).catch(()=>pause(5e3).then(allchanges)).catch(()=>[]).then(l=>{fresh=l.filter(v=>newer(v.version,was)&&!newer(v.version,s.version));updates()})}
   $("updating").hidden=$("updatable").hidden=false;$("updatecheck").checked=u.check;$("alone").hidden=!u.check;$("updateauto").checked=u.auto;$("updatesay").textContent=`いまの版は${s.version}です。`+(u.step!="none"?`新しい版(${u.version})があります。`:"");$("updateshow").parentElement.hidden=u.step!="offered"}
  const now=JSON.stringify([u.step,u.version,u.done,u.why,lost,!!fresh]);if(now==drawn)return changing;drawn=now;
  const put=(...x)=>{const d=el("div");d.append(...x);b.replaceChildren(d);b.hidden=false},row=(...x)=>{const r=el("div","row");r.append(...x);return r},aside=(x,v)=>button(x,()=>{store.set("aside",v);b.hidden=true;$("text").focus()}),go=x=>button(x,()=>{wished=changing=true;update({install:true})},"yes"),seen=store.get("aside"),p=x=>el("p","",x);
@@ -779,6 +779,7 @@ async function listen(ask,edited,was){const box=$("msgs"),asked=msgs.at(-1),stop
  const hear=e=>{
   if(e.type=="chat"){tries=0;tab.set("sending","");if(ask){ask=null;list();watch()}if(left())return stop.abort();if(e.at!=msgs.length-1)return fin={type:"none"};history.replaceState(null,"","#"+chat);since=Date.now()-1000*e.seconds;secs();m.think=m.text=thought="";m.sources=m.searches=m.trouble=m.changes=undefined;v.edits();pages={};for(const x of msgs)know(x.sources);v.anew();if(halting)quit()}
   else if(e.type=="waiting"){waited=true;waits(true);doing(e.preparing?"モデルの準備が終わるのを待っています":e.before>1?`前の${e.before}件の返事が終わるのを待っています`:"前の返事が終わるのを待っています")}
+  else if(e.type=="scene"){kind="";doing(`場面${e.scene}/${e.scenes}を考えています`)}
   else if(e.type=="begins"){waits(false);if(waited)since=Date.now();waited=false;doing("質問を読んでいます")}
   else if(e.type=="recalled"){m.recalled=e.texts;v.recalled();keep()}
   else if(e.type=="search"){v.ponders(false);(m.searches??=[]).push((e.notes?"ノート: ":"")+e.goal+(e.page?` (${e.page})`:e.queries?.length?` (${e.queries.join(" / ")})`:""));doing(e.notes?e.page?"ノートを読んでいます":"ノートを探しています":e.page?"ページを読んでいます":"検索しています",e.page&&(e.notes||http(e.page))?e.notes?e.page:host(e.page):brief(e.goal));v.look();keep()}

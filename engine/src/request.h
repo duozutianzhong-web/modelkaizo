@@ -21,12 +21,27 @@ enum class Back { NO, ONE, FIRST }; Back goes_back(const std::string& question);
 struct StoryTalk { bool on = false, invents = false, writes = false, anew = false, blames = false, back = false, amends = false, manner = false, further = false, aside = false; };  // aside: it is about a list, a diary, the characters, or a note with one of `titles`; back: it asks for a version that was rejected; amends: the story is to stay, but for one thing, with manner for how its people speak; further: it goes on, and something laid down is changed on the way
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question, const std::vector<std::string>& titles = {});
 // The lines of speech in a story, 「...」 each. And the story with others in their places: `lines` has "number. 「...」" on a line for each; a line that is missing stays. If a number comes more than once, the last one that is new counts. Empty if there is none at all. Not all: as far as the lines that are whole reach.
+constexpr bool kScenes = true;  // a story with people laid down is written scene by scene
+constexpr bool kAnewByScenes = true;  // and so is one that is written anew; if not, it is planned first and written at once
 constexpr bool kLinesAlone = false;  // where only their speech is blamed, only the lines of speech are written; if not, the story as a whole
 std::vector<std::string> spoken(const std::string& story);
 std::string to_respeak(const std::string& story);  // "number. (the end of the narration before it) 「...」" on a line for each
 struct Respoken { std::string text; size_t last = 0, given = 0, changed = 0; bool whole = false, slipped = false; };  // last: the highest number, given: how many of them came, changed: how many are new, whole: the last number is there. slipped: a line stands in the place of another one, or that is not certain. renewed(): enough of it is new, and in its place
 bool renewed(const Respoken& r);
 Respoken respoken(const std::string& story, const std::string& lines, bool all = true);
+bool lays_people(const std::string& s);  // says of two people or more how they speak
+std::string teller_of(const std::string& s);  // the word that the narrator has for themselves where the user lays it down: わたし
+std::string secrets_of(const std::string& s, size_t most);  // the lines that say who knows what and who does not
+size_t comes_back(const std::string& s, size_t from);  // where a line behind `from` begins that begins like two before it, with 12 letters or more; npos: none
+bool outlined(const std::string& s);  // it says what is to happen, one after the other
+size_t remark(const std::string& s);  // where a last line begins that speaks about the story and not in it; npos: none
+// Takes the lines of a plan or a sheet out of what is to be shown of a story. at_start: it begins with a new line; rest: what cannot be told yet, to be put before the next piece.
+// again: the lines before a place where it was told to go on: what it begins with of them goes, too, and then they are forgotten.
+std::string without_plan(const std::string& piece, bool at_start, const std::vector<std::string>& noted, bool all, std::string& rest, std::vector<std::string>* again = nullptr);
+std::vector<std::string> last_lines(const std::string& s, size_t from);  // twelve at most
+size_t end_mark(const std::string& s);  // where a last line begins that says only 「（了）」 or The End; npos: there is none
+int letters_in(std::string_view s);       // without spaces and line breaks
+int letters_wanted(const std::string& s);  // how long the user wants it, in letters; words count five; 0: not said
 // Whether a text is another version of a story: a third of its lines are the same, or as many people speak in it.
 bool same_story(const std::string& story, const std::string& text);
 // Of what the user laid down about the people of a story, what each of them sounds like and where they stand: a line for each person, those named in `now` first, at most `most` bytes. Empty if nobody's speech was laid down.

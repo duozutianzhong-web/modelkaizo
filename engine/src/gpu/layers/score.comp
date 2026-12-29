@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "seen.glsl"
+// half_scores(): an invocation for each query and token seen, eight sums and then those one by one.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint q, keys, len, heads, share, P, reach, ring, to, step; } p;  // share: heads that have a key in common
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x, row = gl_WorkGroupID.y, h = row % p.heads; const Seen s = seen(p.P + row / p.heads, p.reach); if (stopped() || i >= s.count) return;
+    const uint q = p.q + row * p.len, k = p.keys + (h / p.share * p.ring + (s.first + i) % p.ring) * (p.len / 2); precise vec4 lo = vec4(0), hi = vec4(0);
+    for (uint d = 0; d < p.len; d += 8) {
+        precise const vec4 x = vec4(get(q + d), get(q + d + 1), get(q + d + 2), get(q + d + 3)) * vec4(halves(w[k + d / 2]), halves(w[k + d / 2 + 1]));
+        precise const vec4 y = vec4(get(q + d + 4), get(q + d + 5), get(q + d + 6), get(q + d + 7)) * vec4(halves(w[k + d / 2 + 2]), halves(w[k + d / 2 + 3])); lo = x + lo; hi = y + hi;
+    }
+    float sum = 0; for (int l = 0; l < 4; l++) sum = sum_of(sum, lo[l]);
+    for (int l = 0; l < 4; l++) sum = sum_of(sum, hi[l]);
+    set(p.to + row * p.step + i, sum);
+}
