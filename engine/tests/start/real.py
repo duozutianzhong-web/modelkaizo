@@ -1,5 +1,6 @@
 # The standard models as they are, for real.yml: real.py TRIAL FOLDER, with the program that `modelkaizo_trial` makes. It loads the one with 2 bits,
 # talks, deletes it, loads the one with 8 bits, goes on with the same conversation and looks at a picture. 91GB from the net; 64GB of room.
+# real.py TRIAL FOLDER ID does it with one other model of the shelf: loads it, talks, goes on, and deletes it.
 import base64, http.client, json, os, re, shutil, subprocess, sys, threading, time
 import psutil
 sys.stdout.reconfigure(encoding='utf-8', line_buffering=True); windows = os.name == 'nt'; root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); start = time.time(); PORT = 18231; me = '1' * 64
@@ -45,7 +46,15 @@ try:
     while not (code := re.findall(r'#code=(\w+)', said())):
         if p.poll() is not None or time.time() > end: raise SystemExit(said())
         time.sleep(1)
-    me = json.loads(ask('POST', '/api/enter', {'code': code[-1]}))['secret']; wait(lambda s: s.get('none'), 1); tell('without a model: open'); ask('POST', '/api/models', {'load': 'small'}); wait(ready, 50); tell('2 bits: loaded and open'); id = say('2 bits', '私の犬の名前はポチです。覚えておいてください。')
+    me = json.loads(ask('POST', '/api/enter', {'code': code[-1]}))['secret']; wait(lambda s: s.get('none'), 1); tell('without a model: open')
+    if len(sys.argv) > 3:
+        its = sys.argv[3]; ask('POST', '/api/models', {'load': its}); wait(ready, 60); tell(f'{its}: loaded and open'); id = say('first', '私の犬の名前はポチです。覚えておいてください。')
+        say('goes on', '私の犬の名前は何ですか?', chat=id); say('text', '虹はなぜ見えるのですか?'); say('code', 'Pythonで、リストの中央値を返す関数を書いてください。', 120); m = models()[its]
+        if not (m['whole'] and m['used'] and m['ours']): raise SystemExit(f'the list is wrong: {m}')
+        ask('POST', '/api/models', {'delete': its}); wait(lambda s: s.get('none'), 5); tell('deleted'); m = models().get(its, {})
+        if m.get('there') or m.get('part') or len(json.loads(ask('GET', '/api/chats/' + id))['messages']) != 4: raise SystemExit(f'not deleted, or the conversation is not there: {m}')
+        raise SystemExit(0)
+    ask('POST', '/api/models', {'load': 'small'}); wait(ready, 50); tell('2 bits: loaded and open'); id = say('2 bits', '私の犬の名前はポチです。覚えておいてください。')
     ask('POST', '/api/models', {'delete': 'small'}); wait(lambda s: s.get('none'), 5); old = json.loads(ask('GET', '/api/chats/' + id))['messages']; m = models(); tell('2 bits: deleted')
     if len(old) != 2 or m['small']['there'] or m['small']['part']: raise SystemExit(f'not deleted, or the conversation is not there: {old} {m}')
     ask('POST', '/api/models', {'load': 'large'}); wait(lambda s: ready(s) and (s.get('other') or {}).get('now') == 1, 60); tell('8 bits: loaded and open')

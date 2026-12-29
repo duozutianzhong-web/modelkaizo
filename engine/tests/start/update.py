@@ -529,6 +529,12 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
             a = use(f' "{at}" '); p.wait(lambda s: of(s) == {} and idle(s)); e = entry(p, 'own'); check(a[0] == 200 and is_big(say(p, chat=id)) and e['used'] and not e['ours'] and e['name'] == 'meins' and open(at, 'rb').read() == big and there(p) >= SMALL, 'owned: his own, converted beside it, in the same conversation', [a, e, p.said()])
             a = p.ask('POST', '/api/models', {'use': 'small'}); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); check(is_small(say(p, chat=id)) and sorted(os.listdir(out)) == ['meins.gguf', 'meins.mkp'], 'owned: and back, his files stay', [a, os.listdir(out)])
             a = use('zweites.mkp'); p.wait(lambda s: of(s) == {} and idle(s)); check(is_small(say(p, chat=id)) and entry(p, 'zweites')['used'] and entry(p, 'zweites')['ours'], 'owned: one from our folder by its name', a)
+    def apart():  # the other size goes to another folder: both can be used, and each is deleted where it lies
+        with lay('zwei Platten', Two()) as p:
+            disk = os.path.join(d, 'D zwei', 'modelle'); go(p); a = do(p, folder=disk); m = entry(p, 'large'); check(a[0] == 200 and m['apart'] and 'load' in m['can'] and entry(p, 'small')['used'] and 'apart' not in entry(p, 'small'), 'owned: another folder for the other size', [a, m])
+            do(p, load='large'); p.wait(lambda s: s.get('job')); p.wait(idle); m = entry(p, 'large'); check(m['whole'] and m['ours'] and set(os.listdir(disk)) == LARGE and there(p) == SMALL, 'owned: it goes there', [m, os.listdir(disk), there(p)]); id = say(p)[0]['id']
+            do(p, use='large'); p.wait(lambda s: of(s).get('now') == 1 and idle(s)); m = entry(p, 'small'); check(is_big(say(p, chat=id)) and m['whole'] and 'use' in m['can'], 'owned: it is used from there, and the first one is still in sight', m)
+            do(p, use='small'); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); do(p, delete='large'); until(p, lambda m, l: not m['large']['there']); check(is_small(say(p, chat=id)) and not os.listdir(disk) and same(p) and ours(p), 'owned: and deleted there, nothing else', [os.listdir(disk), there(p)])
     def figure():  # one figure for the whole way, with the checking in it
         hub = Two(); hub.slow = 0.01; seen = []
         with lay('Anzeige', hub) as p: go(p); do(p, load='large'); p.wait(lambda s: seen.append(s.get('job')) or idle(s)); seen = [j for j in seen if j]; at = [j['done'] for j in seen]; check(at == sorted(at) and len(set(at)) > 5 and max(at) <= 1 and all(j['got'] <= len(big) for j in seen) and entry(p, 'large')['whole'], 'owned: how far it is never goes back', seen[::9])
@@ -569,7 +575,7 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
         with lay('anderswo', hub, HOME=os.path.join(d, 'sonst')) as p:  # the standard one lies on another drive: the others go there, too, and stay ours
             at = os.path.join(d, 'E'); os.makedirs(at); [shutil.move(p.path('models', n), at) for n in begun]; open(p.path('settings.txt'), 'w').write(f"model={os.path.join(at, 'small.mkp')}\nram=1\n"); go(p); id = say(p)[0]['id']; look(p, 'wer/gut-GGUF'); do(p, **GET(GOOD)); until(p, lambda m, l: m['gut-Q4_K_M']['whole'] and not l.get('job')); do(p, use='gut-Q4_K_M'); p.wait(lambda s: of(s) == {} and idle(s)); e = entry(p, 'gut-Q4_K_M'); m = entry(p, 'small')
             check(is_big(say(p, 'two', chat=id)) and e['used'] and e['ours'] and os.path.exists(os.path.join(at, 'gut-Q4_K_M.mkp')) and 'use' in m['can'], 'any: beside the standard one on another drive', [e, m]); do(p, delete='gut-Q4_K_M'); p.wait(lambda s: of(s).get('now') == 0 and idle(s)); check(is_small(say(p, 'three', chat=id)) and set(os.listdir(at)) == SMALL, 'any: and gone from there', os.listdir(at))
-    for f in (used, both, returns, half, broken, cut, wrongs, narrow, foreign, figure, his, alone, anyone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
+    for f in (used, both, returns, half, broken, cut, wrongs, narrow, foreign, apart, figure, his, alone, anyone) if owned else (whole, room, away, by_itself, wrong, dies, outside, falls):
         try: f()
         except Exception as e: check(False, f'sizes: {f.__name__} broke off', f'{type(e).__name__} {str(e)[:3000]}')
 

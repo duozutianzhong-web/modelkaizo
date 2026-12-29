@@ -88,8 +88,11 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
         said = s.p.locator('.bot .body').last.inner_text(); check(said.strip() == ANSWER.strip() and not s.wrong, f'the page answers {question}', f'{said} {s.wrong}')
     def there(s, *questions):  # the conversation that is open
         s.p.wait_for_function('n => document.querySelectorAll(".bot .body").length == n', arg=len(questions)); seen = s.p.inner_text('#msgs'); check(all(q in seen for q in questions) and seen.count(ANSWER.strip()) == len(questions), 'the conversation is still there', seen)
+    def settings(s):  # where the vault is chosen: since 1.2.0 in a part of its own
+        s.p.click('#set'); part = s.p.locator('#parts [data-part=notes]')
+        if part.count() and not s.p.is_visible('#vault'): part.click()
     def choose(s, name):  # a vault in the settings
-        s.p.click('#set'); s.p.select_option('#vault', label=name); s.p.locator('#vaultsay', has_text='Obsidianは使いません' if name == '使わない' else f'「{name}」').wait_for(); s.p.click('#shut')
+        s.settings(); s.p.select_option('#vault', label=name); s.p.locator('#vaultsay', has_text='Obsidianは使いません' if name == '使わない' else f'「{name}」').wait_for(); s.p.click('#shut')
     def noted(s):  # the last answer has the note, and its number opens it in Obsidian
         to = [urllib.parse.unquote(a.get_attribute('href')) for a in s.p.locator('.bot').last.locator('a[href^="obsidian:"]').all()]; check(to and set(to) == {f'obsidian://open?vault={NAME_OF_VAULT}&file=生き物/鯨'}, 'answered from the note, with a link that opens it', to)
     def update(s, version):  # by the button of the page, which then comes back by itself
@@ -163,7 +166,7 @@ with sync_playwright() as p:
             if [int(x) for x in re.findall(r'\d+', sys.argv[2])] >= [1, 1, 2]: v.ask('ネットでも調べて'); check(web.asked and v.p.locator('.bot').count() == 2 and not v.wrong, 'but is asked about the next one all the same', [web.asked, v.wrong, v.p.inner_text('#msgs')])  # before 1.1.2 a note closed the web
         open(f, 'w', encoding='utf-8').write(was)
     with Visit(p.chromium, sys.argv[2]) as v:
-        v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
+        v.settings(); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
         index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); left = [f for f in index() if '/.notes-undo/' not in f]; check(not left, 'switched off, nothing is left of it but what a change of a note can be taken back with, for 30 days', left)
     nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 
