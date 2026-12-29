@@ -294,7 +294,7 @@ Sight ChatEngine::look(const Room& r, const std::string& id, const Vision::Watch
     std::string s; const Json head = file_head(file_path(r, id), r.vault, &s); const int w = (int)head.num("width"), h = (int)head.num("height"); const size_t at = s.find('\n') + 1;
     if (!at || w < 1 || h < 1 || s.size() - at != size_t(w) * h * 3) throw std::runtime_error("画像を読めません");
     const uint64_t parts[] = {digest(s.data() + at, s.size() - at), uint64_t(w), uint64_t(h), eyes_mark_}, key = digest(parts, sizeof parts); Sight v; if (load_seen(r, id, key, v)) return v;
-    struct Loan { WeightStore& w; ~Loan() { w.give_back(); } } loan{*m_.ws};  // it works where otherwise experts lie, so that no RAM has to wait for it unused
+    struct Loan { WeightStore& w; WeightStore::Busy l = w.pass(); ~Loan() { w.give_back(); } } loan{*m_.ws};  // it works where otherwise experts lie, so that no RAM has to wait for it unused
     size_t bytes = eyes_->needs(w, h); uint8_t* work = m_.ws->borrow(bytes); if (!work) throw std::runtime_error("画像を読むためのメモリが足りません。使うメモリを増やすか、小さい画像にしてください");
     bool stopped = false; try { v = eyes_->encode((const uint8_t*)s.data() + at, w, h, work, [&](double part) { return stopped = watch(part); }); } catch (const std::exception&) { if (stopped) return {}; throw; }
     try { save_seen(r, id, key, v); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // a full disk is no reason not to answer

@@ -87,7 +87,7 @@ int Decoder::step(State& s, int token, const std::function<bool(int)>& take, boo
             double gain = 0; for (double p : recent_) gain += std::max(0.0, sure * p * lambda - extra);
             if (gain / recent_.size() <= guess_cost_) break;
         }
-        if (!m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
+        if (const auto l = m_.ws->busy(); !m_.guess(s, (int)t.size() - 1, t.back(), g_)) break;
         idle_ = 0; stats.tried++; double all = 1; const float first = g_.top[0].first;
         if (sp_.presence > 0 && !greedy(sp_)) { for (auto& c : g_.top) if (said_.count(c.second) || std::find(t.begin() + 1, t.end(), c.second) != t.end()) all -= g_.p * std::exp(double(c.first) - first) * (1 - std::exp(-sp_.presence)), c.first -= (float)sp_.presence; std::sort(g_.top.begin(), g_.top.end(), better); }
         const int k = choices(sp_) == 1 ? g_.top[0].second : draw(m_.tok, g_.top, choices(sp_), sp_, seed_, drawn_ + t.size() - 1);  // with the very noise the real token will get

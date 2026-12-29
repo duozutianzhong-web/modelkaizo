@@ -126,9 +126,10 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
         for (uint64_t o = 0; o < bytes; o += 32 << 20) direct_.read_at(p + o, align_up(std::min<uint64_t>(bytes - o, 32 << 20), kPage), off + o);
         auto* r = p; p += align_up(bytes, kPage); return r;
     };
+    homes_.assign(main, {}); out_.assign(main, 0);
     for (auto& [n, m] : dir.mats) {
         const int l = layer_of(n); if (l >= layers || card_.count(n)) continue;
-        if (l < 0 || l >= main || m.bytes < kSmall || !streamed[l]) { mat_[n] = load(m.off, m.bytes); continue; }
+        if (l < 0 || l >= main || m.bytes < kSmall || !streamed[l]) { mat_[n] = load(m.off, m.bytes); if (l >= 0 && l < main && m.bytes >= kSmall && carried_.empty()) homes_[l].push_back({p - align_up(m.bytes, kPage), m.off, align_up(m.bytes, kPage)}); continue; }
         for (auto& s : stream_) if (s.layer == l) mat_[n] = place_[s.place].p + (m.off - s.off);
     }
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) vec_[n] = load(v.off, v.n * 4);
@@ -158,6 +159,8 @@ void WeightStore::read_ahead() {
 }
 void WeightStore::restart(int64_t turn) { for (auto& p : place_) { settle(p); p.turn = -1; } ahead_ = turn_ = turn; in_use_ = false; read_ahead(); }
 void WeightStore::use(int layer) {
+    if (back_ != layer && back_ >= 0) let_go(std::exchange(back_, -1));
+    if (back_ != layer && layer < (int)out_.size() && out_[layer]) back_ = layer, bring(layer);
     const int64_t k = (int64_t)stream_.size(); if (!k) return;
     if (in_use_) { turn_++; in_use_ = false; read_ahead(); }  // the layer before this one is finished
     int64_t i = 0; while (i < k && stream_[i].layer != layer) i++;
@@ -400,16 +403,40 @@ void WeightStore::lend(size_t s) {
     x.key = -1; x.speculative = false; x.state.store(FREE, std::memory_order_release); x.pins = 1; lent_.push_back((int)s);
 }
 void WeightStore::give_back() { for (int s : lent_) slots_[s].pins = 0; lent_.clear(); for (auto& p : pools_) p.lent = p.aside; }
-void WeightStore::set_aside(uint64_t bytes) {
-    give_back(); bytes = std::min<uint64_t>(bytes, arena_.n / 4);  // a pass has to find room, too
+void WeightStore::empty_out(uint64_t bytes, std::vector<int>& to) {
+    const auto lent = std::exchange(lent_, {}); bytes = std::min<uint64_t>(bytes, arena_.n / 4);  // a pass has to find room, too
     for (size_t piece = size_t(32) << 20; bytes && piece >= size_t(1) << 20;) {
-        size_t got = size_t(std::min<uint64_t>(bytes, piece)); uint8_t* p = borrow(got); if (!p) { piece /= 2; continue; }
+        size_t got = size_t(std::min<uint64_t>(bytes, piece)); std::vector<int> had; for (auto& p : pools_) had.push_back(p.lent);
+        uint8_t* p = borrow(got); if (!p) { piece /= 2; continue; }
         if (leaves) leaves(p, got);
-        big_forget(p, got); bytes -= std::min<uint64_t>(bytes, got); aside_.insert(aside_.end(), lent_.begin(), lent_.end()); lent_.clear(); for (auto& q : pools_) q.aside = q.lent;
+        big_forget(p, got); bytes -= std::min<uint64_t>(bytes, got); to.insert(to.end(), lent_.begin(), lent_.end()); lent_.clear(); for (size_t i = 0; i < pools_.size(); i++) pools_[i].aside += pools_[i].lent - had[i];
     }
+    lent_ = lent;
 }
-void WeightStore::take_back() { for (int s : aside_) slots_[s].pins = 0; aside_.clear(); for (auto& p : pools_) p.lent -= std::exchange(p.aside, 0); }
+void WeightStore::fill_again(std::vector<int>& from) {
+    for (int s : from) { slots_[s].pins = 0; for (auto& p : pools_) if (s >= p.first && s < p.first + p.count) p.lent--, p.aside--; }
+    from.clear();
+}
+void WeightStore::set_aside(uint64_t bytes) { const auto l = busy(); give_back(); empty_out(bytes, aside_); }
+void WeightStore::take_back() { const auto l = busy(); fill_again(aside_); }
+uint64_t WeightStore::make_room(uint64_t bytes) {
+    for (wish_ = bytes; done_ != bytes; std::this_thread::sleep_for(std::chrono::milliseconds(1))) if (std::unique_lock l(busy_, std::try_to_lock); l) follow();
+    const std::lock_guard l(busy_); return made_;
+}
+void WeightStore::follow() {
+    const uint64_t bytes = wish_; if (bytes == done_) return;
+    fill_again(away_); if (std::exchange(back_, -1) >= 0 || made_) for (int l = 0; l < (int)out_.size(); l++) if (out_[l]) bring(l), out_[l] = 0;
+    uint64_t got = 0; if (bytes) { empty_out(bytes, away_); for (int s : away_) for (auto& p : pools_) if (s >= p.first && s < p.first + p.count) got += p.bytes; }
+    uint64_t largest = 0; for (int l = (int)homes_.size() - 1; l >= 0 && got < bytes + largest; l--) {  // one of them is back while it is computed
+        uint64_t n = 0; for (auto& h : homes_[l]) n += h.bytes;
+        if (n) let_go(l), out_[l] = 1, got += n, largest = std::max(largest, n);
+    }
+    made_ = got - largest; done_ = bytes;
+}
+void WeightStore::bring(int layer) { for (auto& h : homes_[layer]) for (uint64_t o = 0; o < h.bytes; o += 32 << 20) direct_.read_at(h.p + o, std::min<uint64_t>(h.bytes - o, 32 << 20), h.off + o); }
+void WeightStore::let_go(int layer) { for (auto& h : homes_[layer]) big_forget(h.p, h.bytes); }
 std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
+    const auto l = busy();
     std::vector<int> in; std::vector<double> had(pools_.size());
     for (bytes = bytes / kPage * kPage;;) {  // in turn, so that every size gets its share, and from the end, which is needed last
         int best = -1; for (size_t i = 0; i < pools_.size(); i++) if (pools_[i].bytes <= bytes && pools_[i].count + (int)pools_[i].guests.size() < pools_[i].experts && (best < 0 || had[i] / pools_[i].count < had[best] / pools_[best].count)) best = (int)i;
@@ -420,7 +447,7 @@ std::vector<int> WeightStore::move_in(uint8_t* p, uint64_t bytes) {
     }
 }
 void WeightStore::move_out(int s, bool over) {
-    auto& x = slots_[s]; if (x.pins && !over) throw std::logic_error("an expert in use was to be moved");
+    const auto l = busy(); auto& x = slots_[s]; if (x.pins && !over) throw std::logic_error("an expert in use was to be moved");
     io_.wait(x.state, LOADING); while (x.state.load(std::memory_order_acquire) == EXPANDING) std::this_thread::yield();
     const int st = x.state.load(std::memory_order_acquire), k = x.key; Pool* pool = nullptr;
     for (auto& p : pools_) if (auto i = std::find(p.guests.begin(), p.guests.end(), s); i != p.guests.end()) { p.guests.erase(i); pool = &p; }

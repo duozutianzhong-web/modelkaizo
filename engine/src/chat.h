@@ -31,6 +31,8 @@
 #include "turn_log.h"
 #include "vault_tools.h"
 #include "web_search.h"
+#include "work_files.h"
+#include "workshop.h"
 #include "vision.h"
 
 namespace mk {
@@ -68,6 +70,14 @@ public:
     // last one is that request, sent once more because the reply was lost; then the result is what live() returns.
     std::shared_ptr<Answer> ask(const Secret& who, const Json& request);
     std::shared_ptr<Answer> live(const Secret& who, const std::string& id) const;  // what is being written or waits in this conversation, if anything
+    // The small PC in which the AI runs code; none: it cannot. `use` of its rules is kept to here: with Ask, the answer sends {type: "ask", id, tool, files: [path], text}
+    // and waits until allow() was called with that id, and tells {type: "asked", id, yes}. In options, far: the question came through the relay.
+    std::unique_ptr<Workshop> pc;
+    void allow(const Secret& who, const std::string& chat, const std::string& id, bool yes);  // throws "no such question" if nothing waits for it
+    WorkFiles files(const Secret& who, const std::string& chat) const;  // throws "no such conversation"
+    // The agent of a conversation: options {agent: true} in ask() begins one. what: "pause" after the round it is in, "go" on, "steer": with `text`, read at its next round.
+    // One that was interrupted by the end of the program goes on with "go", too; then the result is what live() returns.
+    std::shared_ptr<Answer> agent(const Secret& who, const std::string& chat, const std::string& what, const std::string& text, const Json& options);
     void hurry(const Secret& who, const std::string& id);  // enough thought: the reply is to begin
     void leave_off();  // for good: ends the answer that is being written and withdraws the others; what is asked after that is refused
     void stop(const Secret& who, const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written for him.

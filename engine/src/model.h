@@ -104,6 +104,7 @@ public:
     virtual void stretch(State&, int64_t /*len*/, uint64_t /*seed*/) { throw std::runtime_error("not available for this model"); }  // test aid, see bench.cpp
     WeightStore::Need need() const { const auto n = ws->need(); return {n.least + besides_, n.whole + besides_}; }  // the same for the whole budget with the present context
     int vocab_out() const { return head_.nr; }
+    void lend_ram(uint64_t bytes);  // to another program that takes so much and counts for our limit; 0: it has ended. See WeightStore::make_room()
     void set_threads(int most, bool fewer) { pool.resize(most); crew_ = Crew(pool.most()); fewer_ = fewer; }  // fewer: while writing, whenever not all are worth it
     void check(const float* logits) const;  // throws Spoiled unless all are numbers
     void best(const float* logits, int n, int most, std::vector<std::pair<float, int>>& top) const;  // the highest, best first
