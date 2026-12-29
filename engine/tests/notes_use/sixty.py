@@ -43,7 +43,10 @@ SECRET = re.compile('鴨川|6万円|205/55|みなみ動物|宮下|翌月末|甘�
 
 def look(d): return {os.path.relpath(p, d).replace(os.sep, '/'): open(p, encoding='utf-8', newline='').read() for a, s, l in os.walk(d) if not os.path.relpath(a, d).startswith('.') or a == d for p in (os.path.join(a, f) for f in l) if p.endswith(('.md', '.canvas', '.base')) and not os.path.basename(p).startswith('.')}
 def fill(d):
-    for x in os.listdir(d): p = os.path.join(d, x); shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+    for _ in range(100):  # the program may still be writing its last note
+        for x in os.listdir(d): p = os.path.join(d, x); shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
+        if not os.listdir(d): break
+        time.sleep(0.1)
     for f, t in VAULT.items(): p = os.path.join(d, f); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'w', encoding='utf-8', newline='').write(t)
 def one(s, vault, say, change, hold, notes):
     fill(vault); id = None; asked = say if isinstance(say, list) else [say]
