@@ -3,7 +3,7 @@
 import hashlib, http.server, random, shutil, sys, urllib.parse
 from tools import *
 program = os.path.abspath(sys.argv[1]); seed = int(sys.argv[2]) if len(sys.argv) > 2 else time.time_ns() % 100000; check = Checks(); windows = os.name == 'nt'; NAME = 'modelkaizo' + '.exe' * windows; store = {}
-KEYS = r'(\.config/)?modelkaizo/(secret|part-[0-9a-f]{16}|folders\.json(\.tmp)?)'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/tiny\.(gguf|gguf\.part|mkp\.part|mkp\.part\.plan(\.new)?|mkp\.piece-\d+-\d*)', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
+KEYS = r'(\.config/)?modelkaizo/(secret|part-[0-9a-f]{16}|folders\.json(\.tmp)?)'; OURS = [NAME, 'start.sh', 'settings.txt', 'models/tiny.mkp', *('chats/' + x for x in CHATS)]; LOADING = ['downloads.json', r'(downloads\.json|settings\.txt)\.tmp', r'models/(again/)?tiny\.(gguf|gguf\.part|mkp\.part|mkp\.part\.plan(\.new)?|mkp\.piece-\d+-\d*)', 'models/again/tiny.mkp', r'chats/(\.need\.(kv|rec)|.*\.tmp)']
 
 class Hub(http.server.BaseHTTPRequestHandler):  # it has one model and takes its time. Files in /whole are only sent as a whole
     def log_message(s, *_): pass
@@ -46,7 +46,7 @@ def unpacked(at, start=True):  # the program, in a folder of its own
 def one_folder(d, repo='some'):  # from nothing to a chat, stopped again and again on the way, and then everything one can do
     rng = random.Random(seed); out = Outside(os.path.join(d, 'out')); at = unpacked(os.path.join(d, 'my 日本 folder')); wrong = []; n = 0; models = os.path.join(at, 'models')
     kept = lambda: open(f).read() if os.path.exists(f := os.path.join(at, 'settings.txt')) else ''
-    while ('\nmodel=' not in '\n' + kept() or 'model-trying' in kept()) and n < 60:  # until the model has proved to work
+    while ('\nmodel=' not in '\n' + kept() or 'model-trying' in kept()) and n < 60:  # until the model has proved to work. again/: stopped twice while it was opened, it is given up, and the page takes it anew
         n += 1; s = Started(out, at, wait=False); time.sleep(rng.uniform(0.05, 0.6 + n * 0.1))
         if 'model-none' in kept() and 'model-fetch' not in kept():  # the page takes it, once; then the download goes on by itself
             try: s.owner(); r = json.loads(s.ask('POST', '/api/models/look', {'repo': f'{hub}/{repo}/tiny'})[1]); s.ask('POST', '/api/models', {'get': {'repo': r['repo'], 'commit': r['commit'], 'path': r['files'][0]['path']}}); time.sleep(rng.uniform(0, 0.4))

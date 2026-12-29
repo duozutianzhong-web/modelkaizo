@@ -275,6 +275,6 @@ int main(int argc, char** argv) try {
     if (dynamic_cast<const Stopped*>(&e)) std::printf("%s\n", e.what());
     else if (dynamic_cast<const std::bad_alloc*>(&e)) std::fprintf(stderr, "RAMが足りません。ほかのアプリを閉じて、もう一度試してください。\n");
     else std::fprintf(stderr, guided ? "\nうまくいきませんでした: %s\n" : "error: %s\n", e.what());
-    if (guided) before_closing();
+    if (guided) mk::models_here::failed(), before_closing();
     return 1;
 }
