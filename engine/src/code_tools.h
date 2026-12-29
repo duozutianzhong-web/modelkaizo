@@ -53,6 +53,8 @@ public:
     static std::string has(const Workshop::State& s, bool far = false);  // the languages that are there and those that are not, and what of the user's, for the model. far: asked through the relay, so without his folder
     static std::vector<std::string> untried(const std::vector<Json>& runs);  // programs that were written and then not run once, by the `done` of all calls
     static std::vector<std::string> failing(const std::vector<Json>& runs);  // programs that ended with an error or for their time when they were last started by name
+    static bool of_files(const std::string& question);  // it speaks of files or a folder: if one is opened, that is work for the small PC, too
+    static std::string not_run(bool ja);  // what is put behind an answer that claims a run without one
     static bool claims_run(const std::string& answer);
     static std::string told(const Workshop::Outcome& r);  // for the model
 

@@ -117,7 +117,7 @@ std::string CodeTools::has(const Workshop::State& s, bool far) {
     const auto is = [&](const char* id) { return std::any_of(s.parts.begin(), s.parts.end(), [&](auto& p) { return p.id == id && p.there; }); }; const bool cpp = is("cpp"), node = is("node"), science = is("science"), git = is("git"); std::string none;
     for (auto& [there, name] : {std::pair{science, "numpy, matplotlib"}, {cpp, "C++"}, {node, "Node.js"}, {git, "git"}}) if (!there) none += (none.empty() ? "" : ", ") + std::string(name);
     return std::string("There: Python 3 with its standard library") + (science ? ", numpy, matplotlib" : "") + " and pytest, " + (cpp ? "C and C++ (gcc, g++), " : "C (gcc is tcc), ") + (node ? "JavaScript (Node.js), " : "plain JavaScript (node FILE runs with QuickJS, no Node modules), ") + "shell, SQLite, make" + (git ? ", git" : "") + ". No pip, no apt." + (science ? "" : " Charts: write an SVG file by hand.") + (none.empty() ? "" : " Only if the user adds them in the settings of the virtual PC: " + none + ".") +
-        " It is not the user's PC: of theirs there are only the files that they attach" + (s.rules.folder == WorkshopRules::No || far ? ". Nothing else of their PC can be seen or changed from here." : " and the folder " + (folder.empty() ? s.rules.at : folder) + ", which lies here as /folder" + (s.rules.folder == WorkshopRules::Write ? " and can be changed there." : " and can only be read."));
+        " It is not the user's PC: of theirs there are only the files that they attach" + (s.rules.folder == WorkshopRules::No || far ? ". Nothing else of their PC can be seen or changed from here." : " and the folder " + (folder.empty() ? s.rules.at : folder) + ", which lies here as /folder" + (s.rules.folder == WorkshopRules::Write ? " and can be changed there. A file for the folder belongs into /folder, such as /folder/a.txt." : " and can only be read."));
 }
 std::string CodeTools::use(bool tools, const Workshop::State& s, bool far) { std::string r = tools ? kUse : kUseBlocks; return r.replace(r.find("%p"), 2, has(s, far)); }
 
@@ -208,6 +208,10 @@ static bool wants_arguments(const std::string& code) { static const std::regex r
 std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
+    if (const std::string path = trimmed(arg("path")); (c.name == "write_file" || c.name == "read_file") && path.starts_with("/folder/")) {  // the user's folder is reached only from within the PC, and there his permission counts
+        const auto quoted = [](const std::string& x) { std::string r = "'"; for (char k : x) r += k == '\'' ? std::string("'\\''") : std::string(1, k); return r + "'"; }; std::string text = bare(whole(arg("text"))), end = "END_OF_FILE"; while (text.find(end) != text.npos) end += "_"; if (!text.empty() && !text.ends_with('\n')) text += '\n';
+        ChatFormat::Call d = c; d.name = "run_command"; d.args = {{"command", c.name == "read_file" ? "cat " + quoted(path) : "mkdir -p " + quoted(path.substr(0, path.rfind('/'))) + " && cat > " + quoted(path) + " << '" + end + "'\n" + text + end}}; return work(d, done);
+    }
     done = Json::object({{"tool", c.name}}); calls_++; const int n = shown_++; const auto refuse = [&](const std::string& why) { done.set("code", -1); done.set("why", why); return why; };
     const auto tell = [&](const char* type, Json x) { x.o.insert(x.o.begin(), {{"type", type}, {"n", n}}); host_.tell(x); };
     if (c.name == "write_file" || c.name == "read_file") {
@@ -290,10 +294,12 @@ bool CodeTools::shown_above(const Json& done) const {  // the code that ran, but
     return false;
 }
 
+bool CodeTools::of_files(const std::string& question) { static const std::regex r("フォルダ|ファイル|\\b(folder|file|directory)s?\\b|[^\\s/]\\.(csv|tsv|txt|md|json|py|js|c|cpp|html|xml|log|xlsx|docx|pdf|jpg|png)\\b", std::regex::icase); return std::regex_search(question, r); }
+std::string CodeTools::not_run(bool ja) { return ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)"; }
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
     if (!ran_) {  // it says so all the same: then what it shows is run now, and what really comes out stands behind its claim
-        const std::string not_run = ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)";
+        const std::string not_run = CodeTools::not_run(ja);
         if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;
         Json l = Json::array(); ran_ = last_good_ = true; const std::string s = closing(answer, ja, &l, above); done->a.insert(done->a.end(), l.a.begin(), l.a.end()); const Json* run = nullptr; for (const Json& x : l.a) if (runs(x.str("tool")) && x.num("code", -1) >= 0) run = &x;
         if (!run) { ran_ = false; return not_run; }
