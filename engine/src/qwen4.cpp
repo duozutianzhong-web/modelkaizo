@@ -470,7 +470,7 @@ void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_l
     if (s.ahead) { ahead_store(s, tokens, P, all, n); lap(time.draft); }
     if (n_logits > 0) {
         mix(head_mix_, all + size_t(n - n_logits) * W, n_logits, cur, nullptr); lap(time.mix);
-        mm(head_, cur, D, n_logits, logits, head_.nr); lap(time.head);
+        words(cur, n_logits, logits); lap(time.head);
     }
     for (size_t i = 0; i < asides.size(); i++) { const auto& q = pieces[pieces.size() - asides.size() + i]; mix(head_mix_, all + size_t(q.row + q.n - 1) * W, 1, cur, nullptr); mm(head_, cur, D, 1, answers + i * head_.nr, head_.nr); lap(time.head); }
     card_sound(); s.fresh.assign(tokens, tokens + n);

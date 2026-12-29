@@ -315,6 +315,27 @@ void Model::best(const float* l, int n, int most, std::vector<std::pair<float, i
     std::sort(top.begin(), top.end(), better); if (!top.empty() && !(top[0].first < INFINITY)) throw Spoiled(kNoNumber);
 }
 
+// The logits of n tokens. Where they are for writing, the top two bits of the weights, a third of the bytes, tell which words can be meant at all;
+// only those get their exact logit. The others keep the rough one, but never above those.
+void Model::words(const float* x, int n, float* out) {
+    const size_t V = head_.nr; if (!writes || head_.fmt != Fmt::K6 || head_.card >= 0 || head_.groups() <= kExact * 4) { mm(head_, x, head_.nc - head_.pad, n, out, V); return; }
+    QMat rough = head_; rough.fmt = Fmt::T6; mm(rough, x, head_.nc - head_.pad, n, out, V);
+    for (int t = 0; t < n; t++) for (size_t i = vocab; i < V; i++) out[t * V + i] = -1e30f;  // padding
+    std::vector<std::vector<int>> of(n); std::vector<std::vector<std::pair<float, int>>> tops(n); pool.dynamic(n, 1, [&](int a, int e) { for (int t = a; t < e; t++) {
+        auto& top = tops[t]; best(out + t * V, (int)V, kExact, top); auto& g = of[t]; for (auto& [l, i] : top) g.push_back(i / kRows);
+        std::sort(g.begin(), g.end()); g.erase(std::unique(g.begin(), g.end()), g.end());
+    } });
+    std::vector<std::pair<int, int>> work; for (int t = 0; t < n; t++) for (int g : of[t]) work.push_back({t, g});
+    std::vector<float> sure(work.size() * kRows); pool.dynamic((int)work.size(), 8, [&](int a, int e) { for (int i = a; i < e; i++) K.matmul(head_, &qin_[work[i].first], 1, &sure[size_t(i) * kRows], kRows, work[i].second, work[i].second + 1); });
+    std::vector<size_t> from(n + 1, 0); for (int t = 0; t < n; t++) from[t + 1] = from[t] + of[t].size();
+    pool.split(n, [&](int a, int e) { for (int t = a; t < e; t++) {
+        float *p = out + t * V, least = INFINITY; const auto at = [&](int g) { return &sure[(from[t] + size_t(std::lower_bound(of[t].begin(), of[t].end(), g) - of[t].begin())) * kRows]; };
+        for (auto& [l, i] : tops[t]) least = std::min(least, at(i / kRows)[i % kRows]);
+        for (size_t i = 0; i < V; i++) p[i] = std::min(p[i], least);
+        for (int g : of[t]) std::memcpy(p + size_t(g) * kRows, at(g), kRows * 4);
+    } });
+}
+
 // The likeliest tokens, for a guess. Only looks at a part of the vocabulary of constant size, and finds the candidates by the top two
 // bits of the weights; those are then scored in full.
 void Model::quick_head(const float* x, int most, Guess& g, const Rows& rows, const QMat* other) {

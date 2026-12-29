@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
 program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); CARD = '--gpu', 'on', '--gpu-card', 0
+WHOLE = 'llama', 'qwen2', 'qwen3', 'qwen3moe', 'gemma3', 'glm4moe', 'granitemoe', 'phi3', 'qwen4exp', 'mistral3', 'muse-glimmer', 'gemma4', 'gemma4-moe', 'gpt-oss', 'flint', 'lfm2', 'lfm2moe'  # layers of these run there whole, not just their products
 def one(name):  # ARCH or 'ARCH KIND'
     arch = name.replace(' ', '-'); pack = make(program, d, arch, *name.split()); r = []
     def go(*a): return run(program, *a, '--ram', 1, '--threads', 2, MK_ISA='card')
@@ -14,7 +15,7 @@ def one(name):  # ARCH or 'ARCH KIND'
             f = os.path.join(d, f'{arch}-{chunk}-{len(card)}'); code, text = go('eval', pack, '--ids', ids, '--logits', f, '--chunk', chunk, '--gen', 12, '--ctx', 1024, *card)
             if code: return f'{arch:16} FAILED\n{text}'
             out.append((open(f, 'rb').read(), written(text))); os.remove(f)
-        if ': 0.0 MB' in text or 'on ' not in text or arch == 'qwen4exp' and ' 0 whole' in text: return f'{arch:16} FAILED: nothing lies on the card\n{text}'
+        if ': 0.0 MB' in text or 'on ' not in text or arch in WHOLE and ' 0 whole' in text: return f'{arch:16} FAILED: nothing lies on the card\n{text}'
         r.append('same' if out[0][:2] == out[1][:2] else 'DIFFERENT')
     folder = os.path.join(d, arch + '-self'); os.mkdir(folder); code, text = go('selftest', pack, '--ids', ids, '--dir', folder, *CARD)
     def beside(name, *a):  # one of the tests that need a model, if it has been made

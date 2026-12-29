@@ -19,27 +19,31 @@ int Transformer::card_layers() const { return on_card_ ? (int)std::count(on_card
 bool Transformer::card_knows(int l) const {
     const Layer& L = L_[l]; const auto& d = ws->dir; const std::string b = "blk." + std::to_string(l) + "."; const int Q = L.heads * L.key;
     const auto vec = [&](const char* n) { const auto i = d.vecs.find(b + n); return i == d.vecs.end() ? 0 : int64_t(i->second.n); };
-    for (const char* n : {"attn_sinks.weight", "attn_output.bias", "attn_qkv.bias", "ffn_up.bias", "ffn_down.bias"}) if (vec(n)) return false;
-    return L.sort == Layer::Attention && !latent_ && attn_cap_ == 0 && !norm_last_ && !erf_ && !square_ && L.key == L.value && vec("attn_q_norm.weight") <= L.key && vec("attn_k_norm.weight") <= L.key && (L.from == l || card_knows(L.from))
+    for (const char* n : {"attn_qkv.bias", "ffn_up.bias", "ffn_down.bias"}) if (vec(n)) return false;
+    return L.sort == Layer::Attention && !latent_ && attn_cap_ == 0 && !norm_last_ && !erf_ && !square_ && L.key == L.value && vec("attn_q_norm.weight") <= L.key && vec("attn_k_norm.weight") <= L.key && (L.from == l ? uint64_t(ring(L)) * remembered(l) + (1 << 20) <= card->widest() : card_knows(L.from))
         && (d.mats.count(b + "attn_qkv.weight") || d.rows(b + "attn_q.weight") == Q) && (!d.mats.count(b + "attn_gate.weight") || d.rows(b + "attn_gate.weight") == Q);
 }
 GpuLayers::Shape Transformer::card_shape() const {
     GpuLayers::Shape s; s.dim = dim_; s.layers = layers_; s.own = own_; for (int i = 0; i < (window_ > 0 ? 2 : 1); i++) s.dims[i] = rope_[i].dims; s.pairs = pairs_; s.gelu = gelu_; s.eps = eps_; s.after_eps = post_eps_; s.by = residual_scale_; s.record = record_;
-    for (auto& [n, m] : ws->dir.mats) if (n.rfind("blk.", 0) == 0) { s.pads = std::max(s.pads, m.nc); if (n.find("ffn_") != std::string::npos || n.find("inp_gate") != std::string::npos) s.inner = std::max(s.inner, m.nr); }
-    for (const Layer& L : L_) { s.q = std::max(s.q, int(align_up(L.heads * L.key, kRows))); s.kv = std::max(s.kv, int(align_up(L.kv_heads * L.key, kRows))); s.seen = std::max<uint64_t>(s.seen, uint64_t(L.heads) * align_up(window(L), 16)); }
+    for (auto& [n, m] : ws->dir.mats) if (n.rfind("blk.", 0) == 0 && std::stoi(n.substr(4)) < layers_ && card_knows(std::stoi(n.substr(4)))) { s.pads = std::max(s.pads, m.nc); if (n.find("ffn_") != std::string::npos || n.find("inp_gate") != std::string::npos) s.inner = std::max(s.inner, m.nr); }
+    for (int l = 0; l < layers_; l++) if (card_knows(l)) { const Layer& L = L_[l]; s.q = std::max(s.q, int(align_up(L.heads * L.key, kRows))); s.kv = std::max(s.kv, int(align_up(L.kv_heads * L.key, kRows))); s.seen = std::max<uint64_t>(s.seen, uint64_t(L.heads) * align_up(window(L) + 1, 16)); }
     s.seen = std::max<uint64_t>(s.seen, ws->dir.rows("output.weight")); return s;
 }
-uint64_t Transformer::card_work() const { const uint64_t all = GpuLayers::bytes(card_shape()); return all - std::min<uint64_t>(all, kCardWork); }
+uint64_t Transformer::card_work() const {
+    bool any = false; for (int l = 0; l < layers_; l++) any |= card_knows(l); if (!any) return 0;
+    const uint64_t all = GpuLayers::bytes(card_shape()); return all - std::min<uint64_t>(all, kCardWork); }
 std::vector<uint64_t> Transformer::card_beside() const {
-    std::vector<uint64_t> r{card_work() + size_t(dim_) * 4}; const uint64_t vectors = uint64_t(7 * dim_ + 8 * 1024) * 4;
+    std::vector<uint64_t> r{card_work() + size_t(dim_) * 4}; const uint64_t vectors = uint64_t(8 * dim_ + 8 * 1024) * 4;
     for (int l = 0; l < layers_; l++) { const Layer& L = L_[l]; r.push_back(card_knows(l) ? uint64_t(L.from == l ? ring(L) : 0) * remembered(l) + vectors + uint64_t(L.heads + 2 * L.kv_heads) * L.key * 4 : 0); } return r;
 }
 
 void Transformer::settle_on_card() {
     if (!card || opt.hollow) return;
     const auto held = [](const QMat& m) { return !m.data || m.card >= 0 || (m.nr <= kRows && Gpu::takes(m.fmt)); };  // the weight store leaves the smallest here
-    std::vector<char> whole;
-    for (int l = 0; l < layers_; l++) { const Layer& L = L_[l]; whole.push_back(card_knows(l) && (L.from == l || whole[L.from]) && held(L.q) && held(L.k) && held(L.v) && held(L.qkv) && held(L.o) && held(L.og) && held(L.gate) && held(L.up) && held(L.down) && held(L.lgate) && held(L.lproj)); }
+    std::vector<char> whole; const std::vector<uint64_t> beside = card_beside(); uint64_t left = card->left() - std::min(card->left(), beside[0]);
+    for (int l = 0; l < layers_; l++) {
+        const Layer& L = L_[l]; whole.push_back(beside[l + 1] <= left && card_knows(l) && (L.from == l || whole[L.from]) && held(L.q) && held(L.k) && held(L.v) && held(L.qkv) && held(L.o) && held(L.og) && held(L.gate) && held(L.up) && held(L.down) && held(L.lgate) && held(L.lproj)); if (whole[l]) left -= beside[l + 1];
+    }
     if (std::none_of(whole.begin(), whole.end(), [](char w) { return w; })) return;
     try {
         std::unique_ptr<OnCard, Drop> on(new OnCard(*card, card_shape())); auto& g = *card; const auto put = [&](const QMat& m) { return GpuLayers::Matrix{!m.data ? -1 : m.card >= 0 ? m.card : g.put(m), m.fmt, m.nr, m.nc, m.pad}; };
@@ -50,7 +54,7 @@ void Transformer::settle_on_card() {
             uint32_t at = 0; std::vector<std::pair<uint32_t, std::pair<const float*, int>>> vectors; const auto vec = [&](uint32_t& to, const float* v, int n) { if (v) vectors.push_back({to = at, {v, n}}), at += uint32_t(n); };
             if (L.from == l) { const uint32_t each = uint32_t(uint64_t(y.ring) * L.kv_heads * L.key / 2); y.values = each; at = 2 * each; }
             const int H = L.heads * L.key, G = L.kv_heads * L.key; vec(y.before, L.an, dim_); vec(y.after, L.pan, dim_); vec(y.ffn_before, L.fn, dim_); vec(y.ffn_after, y.aside ? L.pdn : L.pfn, dim_); vec(y.own_after, L.lpn, dim_);
-            vec(y.q_norm, L.qn, L.key); vec(y.k_norm, L.kn, L.key); vec(y.v_norm, norm_values_ ? ones_.data() : nullptr, L.key); vec(y.q_bias, L.qb, H); vec(y.k_bias, L.kb, G); vec(y.v_bias, L.vb, G);
+            vec(y.q_norm, L.qn, L.key); vec(y.k_norm, L.kn, L.key); vec(y.v_norm, norm_values_ ? ones_.data() : nullptr, L.key); vec(y.q_bias, L.qb, H); vec(y.k_bias, L.kb, G); vec(y.v_bias, L.vb, G); vec(y.bias, L.ob, dim_); vec(y.sinks, L.sinks, L.heads);
             y.room = g.room(size_t(std::max(at, 1u)) * 4, false); for (auto& [to, v] : vectors) g.write({y.room.arena, y.room.at + to}, v.first, size_t(v.second) * 4);
             on->steps.layer.push_back(y);
         }

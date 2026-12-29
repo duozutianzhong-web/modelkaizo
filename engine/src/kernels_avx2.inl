@@ -119,7 +119,7 @@ static inline I all(const int32_t* x) { return _mm256_castps_si256(_mm256_broadc
 // For a number of four bits: bit k as 16.
 alignas(16) static const uint8_t kBit[4][16] = {{0, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16}, {0, 0, 16, 16, 0, 0, 16, 16, 0, 0, 16, 16, 0, 0, 16, 16},
     {0, 0, 0, 0, 16, 16, 16, 16, 0, 0, 0, 0, 16, 16, 16, 16}, {0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 16, 16, 16, 16, 16, 16}};
-template <int M> FLATTEN static void k5(const uint8_t* g, const GroupLayout& L, int nc, const Tile& t, float* const* out) {
+template <int M, bool FIVE> FLATTEN static void k5(const uint8_t* g, const GroupLayout& L, int nc, const Tile& t, float* const* out) {
     const I nib = _mm256_set1_epi8(15);
     __m256 acc[M][2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
     Fetch f(g, L, nc / 32);
@@ -128,10 +128,10 @@ template <int M> FLATTEN static void k5(const uint8_t* g, const GroupLayout& L, 
         for (int b = s * 8; b < s * 8 + 8; b++) {
             if (!o) f.to(b);
             I ia[M], half[M]; EACH ia[i] = half[i] = _mm256_setzero_si256();
-            const I h = ld(g + L.extra + size_t(b) * 64 + o * 4), h0 = _mm256_and_si256(h, nib), h1 = _mm256_and_si256(_mm256_srli_epi16(h, 4), nib);
+            const I h = FIVE ? ld(g + L.extra + size_t(b) * 64 + o * 4) : nib, h0 = _mm256_and_si256(h, nib), h1 = _mm256_and_si256(_mm256_srli_epi16(h, 4), nib);
             times<8>([&](auto k) {  // nibble vector k takes its fifth bit from bit k of h
                 const I v = ld(g + size_t(b * 4 + k / 2) * 64 + o * 4), low = _mm256_and_si256(k % 2 ? _mm256_srli_epi16(v, 4) : v, nib);
-                const I w = _mm256_or_si256(low, _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128((const __m128i*)kBit[k % 4])), k < 4 ? h0 : h1));
+                const I w = !FIVE ? low : _mm256_or_si256(low, _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128((const __m128i*)kBit[k % 4])), k < 4 ? h0 : h1));
                 EACH add<4>(ia[i], half[i], k, w, four(t.q[i] + b * 32 + k * 4));
             });
             const __m256 sc = u8f(g + L.scales + size_t(b) * kRows + o), mn = u8f(g + L.mins + size_t(b) * kRows + o); const Run& r = t.run[b];
@@ -441,7 +441,8 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::N4: n4<M, 4>(g, L, m.nc, m.lut, in, out); break;
         case Fmt::S4: n4<M, 2>(g, L, m.nc, m.lut, in, out); break;
         case Fmt::K2: k2<M>(g, L, m.nc, in, out); break;
-        case Fmt::K5: k5<M>(g, L, m.nc, t, out); break;
+        case Fmt::K5: k5<M, true>(g, L, m.nc, t, out); break;
+        case Fmt::K4: k5<M, false>(g, L, m.nc, t, out); break;
         case Fmt::K6: k6<M>(g, L, m.nc, t, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, in, t, out); break;
         case Fmt::Q4: q4<M>(g, L, m.nc, in, out); break;
@@ -471,7 +472,7 @@ struct Panel {
 struct Shape { int share, shift, sums; bool least; int by = 1; };
 static Shape shape(const QMat& m) {
     switch (m.fmt) {
-        case Fmt::K5: return {8, 0, 4, true};
+        case Fmt::K5: case Fmt::K4: return {8, 0, 4, true};
         case Fmt::Q4: return {8, 8, 4, false};
         case Fmt::K6: return {4, 32, 2, false};
         case Fmt::K2: return {4, 0, 4, true};
@@ -555,7 +556,7 @@ FLATTEN static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g
     if (m.fmt == Fmt::R2) return unpack_ring<Fmt::R2>(*m.ring, L, g, size_t(s), P);
     if (m.fmt == Fmt::R3) return unpack_ring<Fmt::R3>(*m.ring, L, g, size_t(s), P);
     if (m.fmt == Fmt::R4) return unpack_ring<Fmt::R4>(*m.ring, L, g, size_t(s), P);
-    const int shift = std::max(S.shift, 0); const I nib = _mm256_set1_epi8(15); const int runs = m.fmt == Fmt::K5 || m.fmt == Fmt::N4 || m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 ? 8 : 16; const size_t first = size_t(s) * runs;
+    const int shift = std::max(S.shift, 0); const I nib = _mm256_set1_epi8(15); const int runs = m.fmt == Fmt::K5 || m.fmt == Fmt::K4 || m.fmt == Fmt::N4 || m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 ? 8 : 16; const size_t first = size_t(s) * runs;
     for (int o = 0; o < 2; o++) {
         switch (m.fmt) {
             case Fmt::N4: case Fmt::S4: {
@@ -564,7 +565,7 @@ FLATTEN static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g
                 for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64 + o * 32); P.w[2 * c][o] = _mm256_shuffle_epi8(T, _mm256_and_si256(v, nib)); P.w[2 * c + 1][o] = _mm256_shuffle_epi8(T, _mm256_and_si256(_mm256_srli_epi16(v, 4), nib)); }
                 break;
             }
-            case Fmt::Q4: for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64 + o * 32); P.w[2 * c][o] = _mm256_and_si256(v, nib); P.w[2 * c + 1][o] = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib); } break;
+            case Fmt::Q4: case Fmt::K4: for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64 + o * 32); P.w[2 * c][o] = _mm256_and_si256(v, nib); P.w[2 * c + 1][o] = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib); } break;
             case Fmt::K5: {
                 const I b4 = _mm256_set1_epi8(16);
                 for (int b = 0; b < 8; b++) {
@@ -596,7 +597,7 @@ FLATTEN static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g
         }
         for (int b = 0; b < runs; b++) {
             const uint8_t* sc = g + L.scales + (first + b) * kRows + o * 8;
-            if (m.fmt == Fmt::K5) { P.scale[b][o] = u8f(sc); P.least[b][o] = u8f(g + L.mins + (first + b) * kRows + o * 8); }
+            if (m.fmt == Fmt::K5 || m.fmt == Fmt::K4) { P.scale[b][o] = u8f(sc); P.least[b][o] = u8f(g + L.mins + (first + b) * kRows + o * 8); }
             else if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4) P.scale[b][o] = half8(g + L.scales + (first + b) * 32 + o * 16);
             else if (m.fmt == Fmt::K2) { const I both = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)sc)); P.scale[b][o] = _mm256_cvtepi32_ps(_mm256_and_si256(both, _mm256_set1_epi32(15))); P.least[b][o] = _mm256_cvtepi32_ps(_mm256_srli_epi32(both, 4)); }
             else P.scale[b][o] = i8f(sc);
@@ -750,7 +751,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
         }
         return;
     }
-    if (m.fmt == Fmt::K5 || m.fmt == Fmt::K6 || ring_layout(m.fmt) || (m.fmt == Fmt::B8 && shape(m).shift > 0)) prepare(shape(m), m.nc, in, n, 4);  // at most four, see above
+    if (m.fmt == Fmt::K5 || m.fmt == Fmt::K4 || m.fmt == Fmt::K6 || ring_layout(m.fmt) || (m.fmt == Fmt::B8 && shape(m).shift > 0)) prepare(shape(m), m.nc, in, n, 4);  // at most four, see above
     for (int gi = g0; gi < g1; gi++) {
         const uint8_t* g = m.data + L.stride * gi;
         for (int i = 0; i < n;) {
