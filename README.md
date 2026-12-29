@@ -112,7 +112,7 @@ GGUF形式のファイルを変換して使います。`modelkaizo check ファ�
 | 小さな乱数モデルで照合。一部は実物でも確認 | Llama、Mistral、Mixtral、Qwen2/3とMoE版、Gemma 1〜3、GLM-4とMoE版、DeepSeek-V2/V3、Phi-3、OLMo 2、OLMoE、Granite、SmolLM3、InternLM2、Seed-OSS、Hunyuan、ERNIE 4.5 |
 | 小さな乱数モデルで照合しただけ。実物では未確認 | GLM-5.3、Qwen3.5/3.6の大きいもの、Qwen3-Next、Qwen2-VLとQwen3-VL(文章だけ)、Mistral 3、Muse Glimmer、Gemma 4、gpt-oss、Flint、LFM2とMoE版、LFM3、Spark 2.5、Step 3.5、Inkling 2、Nemotron-H、Granite 4 Hybrid |
 
-重みの形式は、IQ2_XXS〜IQ4_NL、Q2_K〜Q6_K、Q4_0、Q5_0、Q8_0、BF16、F16、F32です。gpt-ossでよく配られるMXFP4は、まだ読めません。
+重みの形式は、IQ2_XXS〜IQ4_NL、Q2_K〜Q6_K、Q4_0、Q5_0、Q8_0、MXFP4(gpt-ossでよく配られる形式)、BF16、F16、F32です。
 
 ## しくみ
 

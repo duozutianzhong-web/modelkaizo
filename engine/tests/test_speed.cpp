@@ -46,8 +46,8 @@ struct Kind { std::string name; const Kernels* K; QMat m; Buffer data; std::vect
 
 int main() {
     std::mt19937 rng(7); const int nr = 32, nc = 512, counts[] = {1, 2, 3, 4, 8}, most = 8;
-    static const char* const names[] = {"X3", "N4", "K5", "K6", "B8", "BF", "FF", "T6", "X2", "S4", "K2", "D3", "Y3", "R2", "R3", "R4", "Q4", "K4"}; static_assert(std::size(names) == kFmts);
-    std::vector<FmtChoice> kinds; for (uint32_t t : {G_IQ3_XXS, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_IQ2_XS, G_Q4_0, G_Q2_K, G_BF16}) kinds.push_back(choose_format(t));
+    static const char* const names[] = {"X3", "N4", "K5", "K6", "B8", "BF", "FF", "T6", "X2", "S4", "K2", "D3", "Y3", "R2", "R3", "R4", "Q4", "K4", "M4"}; static_assert(std::size(names) == kFmts);
+    std::vector<FmtChoice> kinds; for (uint32_t t : {G_IQ3_XXS, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_IQ2_XS, G_Q4_0, G_MXFP4, G_Q2_K, G_BF16}) kinds.push_back(choose_format(t));
     kinds.insert(kinds.begin() + 1, {choose_format(G_IQ3_XXS, true), choose_format(G_IQ3_S, true)}); for (Fmt f : {Fmt::R2, Fmt::R3, Fmt::R4}) kinds.push_back({f, 0});
     RingTable ring; for (int i = 0; i < 32; i++) ring.value[i] = int8_t(4 * i - 63); std::fill(ring.step, ring.step + 16, 1.f);
     std::vector<float> x(size_t(most) * nc), out(size_t(most) * nr); for (auto& v : x) v = float(int(rng() % 2001) - 1000) / 500;
@@ -59,6 +59,7 @@ int main() {
         if (!std::strcmp(K->name, "scalar") || std::any_of(all.begin(), all.end(), [&](auto& k) { return k->name == name; })) continue;
         auto k = std::make_unique<Kind>(); k->name = name; k->K = K; k->m.fmt = f; k->m.lut = ch.lut; k->m.nr = nr; k->m.nc = nc; k->data.reset(qmat_bytes(f, nr, nc)); k->m.data = k->data.p; k->m.ring = &ring; k->best.assign(std::size(counts), 1e30);
         for (size_t i = 0; i < k->data.n; i++) k->data.p[i] = uint8_t(f == Fmt::BF ? (i % 2 ? 0x3f : 0x80) : i * 37 % 64);
+        if (const auto L = group_layout(f, nc); f == Fmt::M4) for (int g = 0; g < nr / kRows; g++) std::memset(k->data.p + L.stride * g + L.scales, 120, L.d - L.scales);  // ordinary powers of two
         all.push_back(std::move(k));
     }
     if (all.empty()) { std::printf("no AVX2 here\n"); return 0; }
