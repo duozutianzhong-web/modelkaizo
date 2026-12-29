@@ -22,7 +22,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             for command in ('double click', 'cmd', 'PowerShell', 'no input') if page == 932 else ('double click',):
                 for name in ('modelkaizo', '新しい フォルダー'): case(page, f'with the program in {name}', command, ['RAN start'], folder(name, True))
             os.environ['HTTPS_PROXY'] = 'http://127.0.0.1:9'
-            for command in ('double click', 'no input'): case(page, f'without the program, no network', command, ['modelkaizo.exeがこのフォルダにありません', '', 'ダウンロードします', '', 'ダウンロードできませんでした'], folder('no', False)); del os.environ['HTTPS_PROXY']
+            for command in ('double click', 'no input'): case(page, f'without the program, no network', command, ['modelkaizo.exeがこのフォルダにありません', '', 'ダウンロードします', '', 'ダウンロードできませんでした'], folder('no', False))
+            del os.environ['HTTPS_PROXY']
             if sys.argv[2:]: case(page, f'without the program', 'double click', ['ダウンロードします', '', 'データの場所'], (f := folder('no', False)), ends=False); marked = os.path.exists(os.path.join(f, 'modelkaizo.exe:Zone.Identifier')); bad += not marked; print('ok    ' if marked else 'FAILED', 'what was downloaded has the mark of the internet')
             f = folder('changed', True); shutil.copy(file, os.path.join(f, 'next')); shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'start-1.1.0.txt'), os.path.join(f, 'start.bat'))
             if page != 932: case(page, 'the file of 1.1.0, changed while it runs', 'double click', ['RAN start', '', 'Press any key'], f)
