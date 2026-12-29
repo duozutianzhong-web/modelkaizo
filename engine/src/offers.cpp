@@ -47,9 +47,6 @@ const std::vector<Offer>& shelf() {
         { Source s; s.repo = "google/gemma-4-E2B-it-qat-q4_0-gguf"; s.commit = "675cff42a74c774d6cb76f76d8eacb49b48c9b93"; s.licence = "apache-2.0"; s.files = {{"gemma-4-E2B_q4_0-it.gguf", 3349516256, "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634"}};
           s.guess = {"model.safetensors", 157565344, "93682eb1c97639d18f007704dc880bd74cbe530adaf7b1bb561213863fdad2a6"}; s.guess_repo = "google/gemma-4-E2B-it-assistant"; s.guess_commit = "2d874ef7d29f9a30599a1e4b3c1cbc9595f005df";
           add("Gemma 4 E2B", "Google", "いちばん軽いモデル。短い質問や言い換えに向き、知識や長い文章では間違いが増えます。", "gemma4", "can", 5e9, std::move(s)); }
-        { Source s; s.repo = "google/gemma-4-12B-it-qat-q4_0-gguf"; s.commit = "29d097773436b69ff9feafd636ab4cf873786537"; s.licence = "apache-2.0"; s.files = {{"gemma-4-12b-it-qat-q4_0.gguf", 6975879296, "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"}};
-          s.guess = {"model.safetensors", 845719296, "67f1420cf24aa5065089aaed175223f7c245ccfda16111b6c56765afd7280db6"}; s.guess_repo = "google/gemma-4-12B-it-qat-q4_0-unquantized-assistant"; s.guess_commit = "18934064dd4c5c6cc3621f6381e7d377fc8cb7bd";
-          add("Gemma 4 12B", "Google", "中くらいの大きさのモデル。メモリに空きが12GBほどあるPC向きで、足りないととても遅くなります。", "gemma4", "can", 12e9, std::move(s)); }
         { Source s; s.repo = "google/gemma-4-26B-A4B-it-qat-q4_0-gguf"; s.commit = "d1c082be9cf3c8a514acf63b8761f4b41935842e"; s.licence = "apache-2.0"; s.files = {{"gemma-4-26B_q4_0-it.gguf", 14439363584, "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"}};
           s.guess = {"model.safetensors", 839427840, "006c8713b29b046e296c0f0b7c524aa9264ae07ae8b0c3888b9bc062242297ff"}; s.guess_repo = "google/gemma-4-26B-A4B-it-assistant"; s.guess_commit = "6e5aaaf4c42b98394530b8fda2e95cadd65c151c";
           add("Gemma 4 26B-A4B", "Google", "大きめで正確なモデル。メモリに入りきらない分はSSDから読みながら動きます。", "gemma4", "can", 25.2e9, std::move(s)); }
