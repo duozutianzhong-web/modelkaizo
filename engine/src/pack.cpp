@@ -226,7 +226,8 @@ void pack_rows(const PackTake& k, const uint8_t* raw, int rows, uint8_t* dst) {
         for (int r = 0; r < rows; r += kRows) pack_group(G_Q8_0, &q[r * to], to, std::min(kRows, rows - r), nc, dst + r / kRows * st);
         return;
     }
-    for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st, is_expert(t));
+    Dense dense = Dense::NO; for (Dense x : {Dense::EXPERT, Dense::ALL}) if (choose_format(t.type, dense).fmt != k.m.fmt) dense = x;
+    for (int r = 0; r < rows; r += kRows) pack_group(t.type, raw + r * rb, rb, std::min(kRows, rows - r), nc, dst + r / kRows * st, dense);
 }
 
 static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& fits16, bool to_run, const OwnExperts& own = {}) {
@@ -251,9 +252,11 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
     // Where the experts of all layers come with 8 bits, what comes with 16 is kept in 8, too: it is needed for every token, and in its place the RAM holds more experts.
     // On 3300 places of real text the difference was no larger than that of the last bit of a single weight.
     bool eight = arch == "qwen4exp" && d.i("expert_count", 0) > 0; for (int l = 0; eight && l < layers; l++) { const GTensor* t = g.find("blk." + std::to_string(l) + ".ffn_down_exps.weight"); eight = t && t->type == G_Q8_0; }
+    // Who takes a file whose own layers are in 2 or 3 bits wants a large model in little memory: nothing in it grows for the sake of speed.
+    const bool small = std::any_of(g.tensors.begin(), g.tensors.end(), [](auto& x) { const GTensor& t = x.second; return t.type == G_IQ2_XXS || (t.type == G_IQ3_XXS && !is_expert(t)); });
     auto desc = [&](const GTensor& t, int rows) {
         if (std::max(t.ne[0], t.rows()) > 1 << 28) throw std::runtime_error("unexpected shape of " + t.name);
-        auto c = choose_format(t.type, is_expert(t)); if (c.fmt == Fmt::BF && t.type != G_BF16 && !fits16(t)) c.fmt = Fmt::FF;  // float matrices become bfloat16 only where that loses nothing
+        auto c = choose_format(t.type, is_expert(t) ? Dense::EXPERT : small ? Dense::ALL : Dense::NO); if (c.fmt == Fmt::BF && t.type != G_BF16 && !fits16(t)) c.fmt = Fmt::FF;  // float matrices become bfloat16 only where that loses nothing
         if (eight && t.type == G_BF16) c = {Fmt::B8, 0};
         PackMat m{}; m.fmt = c.fmt; m.lut = (uint16_t)c.lut; m.nc = c.fmt == Fmt::BF || c.fmt == Fmt::FF ? (int)t.ne[0] : (int)align_up(t.ne[0], kSuper); m.pad = uint16_t(m.nc - (int)t.ne[0]); m.rows = rows; m.nr = (int)align_up(rows, kRows);
         m.bytes = qmat_bytes(c.fmt, rows, m.nc); return m;

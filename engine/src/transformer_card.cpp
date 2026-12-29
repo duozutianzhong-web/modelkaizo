@@ -3,6 +3,7 @@
 // pass, and what the new tokens leave comes back after it. So nothing has to be fetched when another conversation takes its place, or when it fails.
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 #include "drafter.h"
@@ -10,10 +11,22 @@
 
 namespace mk {
 
+// Layers whose weights lie in RAM and come to the card for their turn, two at a time: when one has been computed, the next but one starts on its way to the same place, while others compute.
+struct Carrier {
+    struct One { int layer; std::vector<Gpu::Piece> pieces; }; Gpu& g; std::vector<One> all; int in[Gpu::kWays] = {-1, -1}; bool met[Gpu::kWays] = {};
+    explicit Carrier(Gpu& g) : g(g) {}
+    ~Carrier() { g.see(nullptr, 0); }
+    int which(int l) const { for (int i = 0; i < int(all.size()); i++) if (all[i].layer == l) return i; return -1; }
+    void bring(int i) { const int w = i % Gpu::kWays; in[w] = -1; g.fetch(w, all[i].pieces); in[w] = i; met[w] = false; }
+    void need(int i) { const int w = i % Gpu::kWays; if (in[w] != i) bring(i); if (!std::exchange(met[w], true)) g.await(w); }  // the next list waits for it
+    void done(int i) { if (const int next = (i + Gpu::kWays) % int(all.size()); next != i) bring(next); }
+};
 struct Transformer::OnCard {
+    std::unique_ptr<Carrier> comes;
     GpuLayers steps; std::vector<char> whole; const TransformerState* at = nullptr; std::weak_ptr<char> alive; int64_t held = 0, top = 0;  // whose tokens it has, how many, and the end of the last ones that were written
     // The small model that guesses: behind the memories its layers look at, those of which `lent` lie there for it alone.
     std::unique_ptr<GpuLayers> guess; std::vector<int> looked; std::vector<char> lent; int64_t lent_held = 0, lent_top = 0; QMat guess_head;
+    Gpu::Block ground{}; bool lends = false;  // where the rooms of the layers lie, and whether they hold experts until the conversation needs them
     OnCard(Gpu& g, const GpuLayers::Shape& s) : steps(g, s) {}
 };
 void Transformer::Drop::operator()(OnCard* p) const { delete p; }
@@ -50,22 +63,47 @@ std::vector<uint64_t> Transformer::card_beside() const {
     for (int l = 0; l < layers_; l++) { const Layer& L = L_[l]; r.push_back(card_knows(l) ? uint64_t(L.from == l ? card_ring(L) : 0) * remembered(l) + vectors + uint64_t(L.heads + 2 * L.kv_heads) * L.key * 4 : 0); } return r;
 }
 
+bool Transformer::card_carries() const {
+    if (!ws->dir.experts.empty() || block_ || recurrent_) return false;
+    for (int l = 0; l < layers_; l++) {
+        const std::string b = "blk." + std::to_string(l) + "."; if (!card_knows(l) || L_[l].from != l) return false;
+        for (auto i = ws->dir.mats.lower_bound(b); i != ws->dir.mats.end() && i->first.rfind(b, 0) == 0; ++i) if (!Gpu::takes(i->second.fmt)) return false;
+    }
+    return true;
+}
 void Transformer::settle_on_card() {
     if (!card || opt.hollow) return;
     const auto held = [](const QMat& m) { return !m.data || m.card >= 0 || (m.nr <= kRows && Gpu::takes(m.fmt)); };  // the weight store leaves the smallest here
+    const auto matrices = [&](int l) { Layer& L = L_[l]; std::vector<QMat*> r; for (QMat* m : {&L.q, &L.k, &L.v, &L.qkv, &L.o, &L.og, &L.gate, &L.up, &L.down, &L.lgate, &L.lproj}) if (m->data && m->nr > kRows) r.push_back(m); return r; };
+    std::unique_ptr<Carrier> comes; const auto stay = [&] { for (int l : ws->carried()) for (QMat* m : matrices(l)) m->card = -1; };  // here, where they lie, too
+    if (!ws->carried().empty()) try {
+        comes = std::make_unique<Carrier>(*card); const auto [from, bytes] = ws->weights(); card->see(from, bytes); size_t most = 0;
+        for (int l : ws->carried()) { size_t n = 0; for (QMat* m : matrices(l)) n += m->groups() * group_layout(m->fmt, m->nc).stride; most = std::max(most, n); }
+        Gpu::Block place[Gpu::kWays]; for (auto& p : place) p = card->room(most, false);
+        for (int l : ws->carried()) {
+            Gpu::Block at = place[comes->all.size() % Gpu::kWays]; Carrier::One one{l, {}};
+            for (QMat* m : matrices(l)) {
+                const size_t n = m->groups() * group_layout(m->fmt, m->nc).stride; if (!card->sees(m->data, n)) throw GpuError("it cannot fetch this");
+                m->card = card->lend(*m, at); one.pieces.push_back({m->data, at, n}); at.at += uint32_t(n / 4);
+            }
+            comes->all.push_back(std::move(one));
+        }
+    } catch (const GpuError&) { stay(); comes.reset(); }
     std::vector<char> whole; const std::vector<uint64_t> beside = card_beside(); uint64_t left = card->left() - std::min(card->left(), beside[0]);
     for (int l = 0; l < layers_; l++) {
         const Layer& L = L_[l]; whole.push_back(beside[l + 1] <= left && card_knows(l) && (L.from == l || whole[L.from]) && held(L.q) && held(L.k) && held(L.v) && held(L.qkv) && held(L.o) && held(L.og) && held(L.gate) && held(L.up) && held(L.down) && held(L.lgate) && held(L.lproj)); if (whole[l]) left -= beside[l + 1];
     }
+    if (comes && std::any_of(ws->carried().begin(), ws->carried().end(), [&](int l) { return !whole[l]; })) { stay(); comes.reset(); for (int l : ws->carried()) whole[l] = 0; }
     if (std::none_of(whole.begin(), whole.end(), [](char w) { return w; })) return;
     try {
         std::unique_ptr<OnCard, Drop> on(new OnCard(*card, card_shape())); auto& g = *card; const auto put = [&](const QMat& m) { return GpuLayers::Matrix{!m.data ? -1 : m.card >= 0 ? m.card : g.put(m), m.fmt, m.nr, m.nc, m.pad}; };
         bool experts = card_knows_experts(); for (int l = 0; l < layers_; l++) experts &= !L_[l].experts || (whole[l] && held(L_[l].moe.router));
+        struct Vector { int layer; uint32_t at; const float* from; int n; }; std::vector<Vector> vectors; uint64_t ground = 0;  // all rooms lie one behind the other
         for (int l = 0; l < layers_; l++) {
             const Layer& L = L_[l]; GpuLayers::Layer y; y.from = L.from; if (!whole[l]) { on->steps.layer.push_back(y); continue; }
             y.q = put(L.q); y.k = put(L.k); y.v = put(L.v); y.qkv = put(L.qkv); y.o = put(L.o); y.pass = put(L.og); y.gate = put(L.gate); y.up = put(L.up); y.down = put(L.down); y.own_gate = put(L.lgate); y.own = put(L.lproj);
             y.heads = L.heads; y.kv_heads = L.kv_heads; y.len = L.key; y.rope = L.local; y.ring = uint32_t(card_ring(L)); y.home = uint32_t(ring(L)); y.window = uint32_t(window(L)); y.scale = L.scale; y.rotate = L.rotate; y.aside = L.router && L.experts; y.feeds = L.up.data && (y.aside || !L.experts);
-            uint32_t at = 0; std::vector<std::pair<uint32_t, std::pair<const float*, int>>> vectors; const auto vec = [&](uint32_t& to, const float* v, int n) { if (v) vectors.push_back({to = at, {v, n}}), at += uint32_t(n); };
+            uint32_t at = 0; const auto vec = [&](uint32_t& to, const float* v, int n) { if (v) vectors.push_back({l, to = at, v, n}), at += uint32_t(n); };
             if (L.from == l) { const uint32_t each = uint32_t(uint64_t(y.ring) * L.kv_heads * L.key / 2); y.values = each; at = 2 * each; }
             const int H = L.heads * L.key, G = L.kv_heads * L.key; vec(y.before, L.an, dim_); vec(y.after, L.pan, dim_); vec(y.ffn_before, L.fn, dim_); vec(y.ffn_after, y.aside ? L.pdn : L.pfn, dim_); vec(y.own_after, L.lpn, dim_);
             vec(y.q_norm, L.qn, L.key); vec(y.k_norm, L.kn, L.key); vec(y.v_norm, norm_values_ ? ones_.data() : nullptr, L.key); vec(y.q_bias, L.qb, H); vec(y.k_bias, L.kb, G); vec(y.v_bias, L.vb, G); vec(y.bias, L.ob, dim_); vec(y.sinks, L.sinks, L.heads);
@@ -74,20 +112,26 @@ void Transformer::settle_on_card() {
                 const int E = rule_.experts; vec(y.factor, m.factor, E); vec(y.tilt, m.tilt, E); vec(y.gate_bias, m.gb, E * rule_.ff); vec(y.up_bias, m.ub, E * rule_.ff); vec(y.down_bias, m.db, E * dim_);
                 if (y.aside) vec(y.sum_after, L.pfn, dim_);
             }
-            y.room = g.room(size_t(std::max(at, 1u)) * 4, false); for (auto& [to, v] : vectors) g.write({y.room.arena, y.room.at + to}, v.first, size_t(v.second) * 4);
+            y.bytes = uint64_t(std::max(at, 1u)) * 4; y.room = {0, uint32_t(ground / 4)}; ground += y.bytes;
             on->steps.layer.push_back(y);
         }
         if (whole.back() && head_.card >= 0) { on->steps.end = {put(head_), g.room(size_t(dim_) * 4, false)}; g.write(on->steps.end.norm, out_norm_, size_t(dim_) * 4); }
-        on->whole = std::move(whole); guesser_on_card(*on);
-        if (experts) try { on->steps.take_experts(*ws, g.left() - std::min(g.left(), opt.card_besides), &pool); for (int p : on->steps.store->pools()) card_experts += p; with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew; }  // a long pass is better off here, layer by layer, if experts have to take turns there
-        catch (const GpuError&) {}  // else they are computed here
-        on_card_ = std::move(on);
-    } catch (const GpuError&) {}  // else only its matrices are there
+        ground = align_up(ground, kPage); on->whole = std::move(whole); guesser_on_card(*on, ground); std::optional<Gpu::Block> at;  // whole pages, as what is left for experts is counted in those
+        if (experts) try {
+            const uint64_t taken = opt.card_besides + ground; on->steps.take_experts(*ws, g.left() - std::min(g.left(), taken), &pool, ground); const auto& s = *on->steps.store; at = s.ground();
+            for (int p : s.pools()) card_experts += p; card_experts -= card_lent = s.lent(); with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew;  // a long pass is better off here, layer by layer, if experts have to take turns there
+        } catch (const GpuError&) {}  // else they are computed here
+        on->lends = at.has_value(); if (!at) at = g.room(ground, false); on->ground = *at;
+        const auto settle = [&](GpuLayers::Layer& y) { y.room = {at->arena, at->at + y.room.at}; }; for (int l = 0; l < layers_; l++) if (on->whole[l]) settle(on->steps.layer[l]);
+        if (on->guess) for (size_t i = 0; i < on->looked.size(); i++) if (!on->lent[i]) on->guess->layer[i].room = on->steps.layer[on->looked[i]].room;
+        for (auto& v : vectors) g.write({at->arena, on->steps.layer[v.layer].room.at + v.at}, v.from, size_t(v.n) * 4);
+        card_comes = comes ? int(comes->all.size()) : 0; on->comes = std::move(comes); on_card_ = std::move(on);
+    } catch (const GpuError&) { stay(); }  // else only its matrices are there
 }
 
 // The small model that the makers publish beside theirs, if it looks through all words: reading it for every guess would cost more here than a pass there.
-void Transformer::guesser_on_card(OnCard& o) {
-    if (!draft_ || !draft_->order.empty()) return;
+void Transformer::guesser_on_card(OnCard& o, uint64_t ground) {
+    if (!draft_ || !draft_->order.empty() || card->left() < ground + draft_->bytes) return;
     const Drafter& d = *draft_; auto& g = *card; const auto put = [&](const QMat& m) { return GpuLayers::Matrix{g.put(m), m.fmt, m.nr, m.nc, m.pad}; };
     GpuLayers::Shape s; s.dim = d.dim; s.layers = layers_; s.experts = rule_.experts; for (int i = 0; i < (window_ > 0 ? 2 : 1); i++) s.dims[i] = rope_[i].dims; s.pairs = pairs_; s.gelu = true; s.eps = eps_; s.after_eps = post_eps_; s.pads = std::max(d.in.nc, d.dim);
     for (size_t j = 0; j < d.layers.size(); j++) { const Layer& L = L_[layers_ + j]; if (!card_knows(L.from)) return; const auto& y = d.layers[j]; s.pads = std::max({s.pads, y.o.nc, y.down.nc}); s.q = std::max(s.q, y.q.nr); s.inner = std::max(s.inner, y.up.nr); s.seen = std::max<uint64_t>(s.seen, uint64_t(y.heads) * align_up(window(L) + 1, 16)); }
@@ -120,8 +164,8 @@ bool Transformer::guess_on_card(TransformerState& s, const float* in, float* nor
 }
 
 static GpuLayers::Memory memory_of(TransformerState& s) { return [&s](int l, bool values) { return (values ? s.v : s.k)[l].p; }; }
-void Transformer::card_meets(TransformerState& s) {
-    auto& o = *on_card_; card_sound(); if (o.alive.expired() || o.at != &s) o.held = o.lent_held = 0;
+void Transformer::card_meets(TransformerState& s, int n) {
+    auto& o = *on_card_; card_sound(); if (o.lends) o.steps.reach(o.ground, s.len() + n); if (o.alive.expired() || o.at != &s) o.held = o.lent_held = 0;
     o.at = &s; o.alive = s.alive; int64_t from = std::exchange(o.held, 0); if (o.top - s.len() > GpuLayers::kTokens) from = 0;  // the last ones lie where tokens were that are looked at again
     if (!from) o.top = s.len();
     o.lent_held = std::min(o.lent_held, s.len());
@@ -130,10 +174,11 @@ void Transformer::card_meets(TransformerState& s) {
 }
 int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made) {
     auto& o = *on_card_; const bool all = n <= with_experts_, alone = L_[l].experts && !all;  // alone: up to its experts
-    int last = l; if (alone) last += o.whole[l]; else while (last < layers_ && o.whole[last] && (all || !L_[last].experts) && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
+    int last = l, came = 0; const auto comes = [&](int i) { return o.comes ? o.comes->which(i) : -1; }; if (alone) last += o.whole[l]; else while (last < layers_ && o.whole[last] && (came += comes(last) >= 0) <= Gpu::kWays && (all || !L_[last].experts) && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
     if (last == l) return l;
     for (int i = l; i < last && !alone; i++) enter(i);
     const int most = all ? GpuLayers::kFew : GpuLayers::kTokens; made = last == layers_ && !alone && n_logits > 0 && n_logits <= most && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
+    try { for (int i = l; i < last; i++) if (const int c = comes(i); c >= 0) o.comes->need(c); } catch (const GpuError& e) { lose_card(e.what()); throw; }
     for (int a = 0; a < n;) {
         int m = std::min(most, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
         for (int t = 0; t < m; t++) sharp[t] = sharpness(s.len() + a + t);
@@ -142,6 +187,7 @@ int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const 
         try { o.steps.run(l, last, t, memory_of(s)); } catch (const GpuError& e) { lose_card(e.what()); throw; }
         a += m;
     }
+    try { for (int i = l; i < last; i++) if (const int c = comes(i); c >= 0) o.comes->done(c); } catch (const GpuError& e) { lose_card(e.what()); throw; }
     if (std::none_of(o.whole.begin() + last, o.whole.end(), [](char w) { return w; })) o.held = s.len() + n, o.top = std::max(o.top, o.held);
     half = alone; return half ? l : last;
 }

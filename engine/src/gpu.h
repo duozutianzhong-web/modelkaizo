@@ -41,7 +41,8 @@ public:
     uint64_t used() const { return used_; }
     uint64_t ram() const { return ram_; }  // of the PC, for the way there and back
     uint64_t range() const { return range_; }  // bytes of a room that programs can look at
-    static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K4 || f == Fmt::K6 || f == Fmt::B8 || f == Fmt::Q4 || f == Fmt::M4 || floats(f); }
+    static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K4 || f == Fmt::K6 || f == Fmt::B8 || f == Fmt::Q4 || f == Fmt::M4 || coded(f) || floats(f); }
+    static bool coded(Fmt f) { return f == Fmt::N4 || f == Fmt::X2 || f == Fmt::S4 || f == Fmt::K2 || f == Fmt::D3 || f == Fmt::Y3 || f == Fmt::X1 || f == Fmt::K3 || f == Fmt::Y2; }  // those of coded.comp
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
     // What it has done since it was opened. card_s: it computed, by its own clock, 0 if it has none; lists_s: from handing a list over to its end.
@@ -98,6 +99,14 @@ public:
     void unsee(const uint8_t* p, size_t bytes);  // before the system gets it back; sees() may lock it again
     bool proves(Block b, const uint8_t* p, size_t bytes);  // fetches it and compares what came. If that is something else, false, and it sees nothing any more
     void up_from(Block b, const uint8_t* p, size_t bytes);  // which it sees, and which nobody may change until run() is over
+    // Weights that lie in what it sees and come only for their turn. fetch() starts at once, beside lists that compute, if the card has a queue for that; the next list after await() begins when all has come.
+    struct Piece { const uint8_t* from; Block to; size_t bytes; };
+    static constexpr int kWays = 2;  // so many fetches at a time
+    bool apart() const { return aside_ != queue_ && !alone_; }
+    static void alone(const std::string& why);  // something went wrong while one queue copied and the other computed: no card does that any more until the program ends
+    void fetch(int way, const std::vector<Piece>& pieces);
+    void await(int way) { awaited_.push_back(way); }
+    int lend(const QMat& m, Block at);  // a matrix as put() makes it, whose weights somebody else brings to that place
     void then();
     void down(size_t at, size_t bytes) { down(at, bytes, at); }
     void down(size_t at, size_t bytes, size_t to);  // to back() + to
@@ -107,16 +116,18 @@ public:
 
 private:
     // Parts: a matrix may be larger than what the card can look at at once.
-    struct Matrix { struct Part { int arena; uint32_t at; int groups; }; std::vector<Part> part; Fmt fmt{}; int nc = 0; };
+    struct Matrix { struct Part { int arena; uint32_t at; int groups; }; std::vector<Part> part; Fmt fmt{}; int nc = 0; uint32_t lut = 0; };
     struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0; };
     struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
     struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };
+    inline static std::atomic<bool> alone_{false};
     Gpu() = default;
     void start(uint64_t limit, bool direct);
     void try_direct();
     bool refuse(const char* why);
     Room take(uint64_t bytes, vk::Flags usage, vk::Flags must, vk::Flags should);
     void drop(Room& r);
+    void copy(vk::Commands c, Block b, const uint8_t* p, size_t bytes);  // out of what it sees
     Arena& space(uint64_t least, uint64_t all);  // the last arena, a new one if that has not `least` bytes left; all: what is still to come
     void transfer(Block b, uint8_t* host, size_t bytes, bool there);
     vk::Handle program(int shader, const uint32_t* v, uint32_t n);
@@ -126,8 +137,9 @@ private:
     void barrier(vk::Flags from_stage, vk::Flags to_stage, vk::Flags from, vk::Flags to);
     void check(int32_t r, const char* what) const;
 
-    std::shared_ptr<void> library_; vk::Functions f_; vk::Instance instance_ = nullptr; vk::Physical card_ = nullptr; vk::Device device_ = nullptr; vk::Queue queue_ = nullptr;
-    vk::Properties properties_{}; vk::Memory memory_{}; uint32_t family_ = 0;
+    std::shared_ptr<void> library_; vk::Functions f_; vk::Instance instance_ = nullptr; vk::Physical card_ = nullptr; vk::Device device_ = nullptr; vk::Queue queue_ = nullptr, aside_ = nullptr;
+    vk::Properties properties_{}; vk::Memory memory_{}; uint32_t family_ = 0, families_[2] = {};  // of queue_ and aside_
+    struct Way { vk::Commands list = nullptr; vk::Handle done = 0; bool sent = false; } ways_[kWays]; std::vector<int> awaited_; vk::Handle aside_pool_ = 0;
     vk::Handle pool_ = 0, set_layout_ = 0, layout_ = 0, sets_ = 0, fence_ = 0, clock_ = 0; uint64_t clock_bits_ = 0; vk::Commands commands_ = nullptr;
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;

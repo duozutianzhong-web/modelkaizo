@@ -35,14 +35,14 @@ static bool tells_failure() {
     return told;
 }
 
-// More reads at once than there is room for, past the cache, the last of them longer than what is left; and one that cannot succeed.
-static bool many(const std::string& path) {
+// More reads at once than there is room for, the last of them, past the cache, longer than what is left; and one that cannot succeed.
+static bool many(const std::string& path, bool cached) {
     constexpr size_t kReads = 300; std::vector<uint8_t> want(kReads * kPage - 3000); std::mt19937 rng(2); for (auto& x : want) x = uint8_t(rng());
     { File f; f.create(path); f.write_at(want.data(), want.size(), 0); }
-    File direct, plain; direct.open(path, true); plain.open(path, kOneWay); AsyncReader io(64, 2); Buffer got(kReads * kPage); bool ok = true;
+    File direct, plain; direct.open(path, !cached); plain.open(path, kOneWay); AsyncReader io(64, 2, cached); Buffer got(kReads * kPage); bool ok = true;
     for (int round = 0; round < 20; round++) {
         std::memset(got.p, 0, got.n); std::vector<std::atomic<int>> state(kReads + 1); for (auto& s : state) s = 1; char c[16];
-        for (size_t i = 0; i < kReads; i++) io.read(direct, got.p + i * kPage, kPage, i * kPage, &state[i], 2, 3);
+        for (size_t i = 0; i < kReads; i++) io.read(direct, got.p + i * kPage, cached ? std::min(kPage, want.size() - i * kPage) : kPage, i * kPage, &state[i], 2, 3);
         if (!round) io.read(plain, c, sizeof c, want.size() - 5, &state[kReads], 2, 3); else state[kReads] = 3;
         io.flush(); for (size_t i = 0; i <= kReads; i++) { io.wait(state[i], 1); ok = ok && state[i] == (i < kReads ? 2 : 3); }
         ok = ok && !std::memcmp(got.p, want.data(), want.size());
@@ -109,5 +109,5 @@ int main(int argc, char** argv) {
         }
         stop = true; for (auto& x : t) x.join();
     }
-    bad = bad || !many(path) || !tells_failure(); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); compare(utf8(fs_path(path).filename())); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED" : "ok"); return bad;
+    bad = bad || !many(path, false) || !many(path, true) || !tells_failure(); over = true; guard.join(); std::error_code e; std::filesystem::remove(fs_path(path), e); compare(utf8(fs_path(path).filename())); std::printf("%lld rounds, %s\n", (long long)rounds, bad ? "FAILED" : "ok"); return bad;
 }

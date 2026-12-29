@@ -1,5 +1,6 @@
 // Building blocks shared by all models.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -10,7 +11,7 @@
 namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o), crew_(pool.most()), fewer_(o.threads <= 0) {
-    ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads);
+    ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads, o.spare ? ~uint64_t(0) : 0);
     auto& d = ws->dir; vocab = (int)d.tokens.size(); tok.init(d); heat_.assign((vocab + kRows - 1) / kRows, 0);
     PackDir none; none.tokens.swap(d.tokens); none.merges.swap(d.merges); none.token_types.swap(d.token_types); none.token_scores.swap(d.token_scores);  // the tokenizer has its own
     none = {}; return_free_memory();
@@ -41,11 +42,60 @@ void Model::open_card() {
     std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
     try { card->work(kCardWork); } catch (const GpuError& e) { throw std::runtime_error(std::string("グラフィックカードを使えません: ") + e.what()); }
 }
+WeightStore::Paces Model::paces() {
+    if (!card->apart()) return {};
+    const PackMat* x = nullptr; for (auto& [n, m] : ws->dir.mats) if (n.rfind("blk.", 0) == 0 && Gpu::takes(m.fmt) && (!x || m.bytes > x->bytes)) x = &m;
+    if (!x) return {};
+    constexpr int kWords = 4; const size_t stride = group_layout(x->fmt, x->nc).stride; QMat m; m.fmt = x->fmt; m.lut = x->lut; m.nc = x->nc; m.nr = int(std::clamp<size_t>((64 << 20) / stride, 1, x->nr / kRows)) * kRows; const size_t bytes = m.groups() * stride;
+    Buffer b(align_up(bytes, kPage) + bytes + 2 * 131072); uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(b.p), 65536)); m.data = p; WeightStore::Paces r;
+    const auto best = [](int times, double s, auto&& f) { double least = 1e9, all = 0; for (int i = 0; i < times || all < s; i++) { const double t = f(); least = std::min(least, t); all += t; } return least; };
+    const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    r.disk = best(2, 0, [&] { return ws->read(x->off, p, align_up(bytes, kPage)); }); std::vector<float> in(size_t(kWords) * m.nc, 1), out(size_t(kWords) * m.nr);
+    r.here = best(3, 0.05, [&] { const double t = now(); mm(m, in.data(), m.nc, kWords, out.data(), m.nr); return now() - t; });
+    // The same weights with their halves exchanged: what stands in a place is never what stood there before.
+    uint8_t* const p2 = p + align_up(bytes, 65536); const size_t half = m.groups() / 2 * stride; std::memcpy(p2, p + half, bytes - half); std::memcpy(p2 + bytes - half, p, half);
+    std::string wrong; bool apart = false;
+    {
+    struct End { Gpu& g; ~End() { g.see(nullptr, 0); } } end{*card};
+    try {
+        const size_t each = align_up(Gpu::input_bytes(m.fmt, m.nc), 64), to = 64 + kWords * each, step = size_t(m.nr) * 4; Gpu::Aside room(*card, to + kWords * step, to, kWords * step, {bytes, bytes}); card->see(b.p, b.n);
+        if (!card->sees(p, bytes) || !card->sees(p2, bytes)) return {};
+        const int there = card->lend(m, room.more(0)), there2 = card->lend(m, room.more(1));
+        std::vector<float> x(size_t(kWords) * m.nc); for (size_t i = 0; i < x.size(); i++) x[i] = float(int(i * 2654435761u >> 20 & 255) - 128) / 64;
+        const size_t wide = align_up(m.nc, 64); Buffer q(qinput_bytes(m.nc)); auto* v = reinterpret_cast<int8_t*>(q.p); auto* sc = reinterpret_cast<float*>(v + 2 * wide); auto* su = reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(sc) + align_up(m.nc / 32 * 4, 64));
+        for (int i = 0; i < kWords; i++) { const float* f = &x[size_t(i) * m.nc]; K.quantize(f, m.nc, v, v + wide, sc, su); Gpu::put_input(m.fmt, m.nc, {f, v, v + wide, sc, su}, card->there() + 64 + each * i); }
+        constexpr int kTimes = 8; const auto compute = [&](int which) { card->then(); for (int i = 0; i < kTimes; i++) { card->product(which ? there2 : there, 64, each, kWords, to, step); card->then(); } card->down(to, kWords * step, 0); card->run(); };
+        std::vector<uint8_t> want[2]; for (int k : {0, 1}) { card->begin(); card->up(64, to - 64); card->up_from(room.more(0), k ? p2 : p, bytes); compute(0); want[k].assign(card->back(), card->back() + kWords * step); }
+        apart = true;  // from here on the other queue copies: each place gets the one and the other in turn, while what stands in the other place is computed
+        const double t0 = now(); card->fetch(0, {{p, room.more(0), bytes}});
+        for (int r = 0; r < 8 || (now() - t0 < 0.5 && r < 256); r++) {
+            const int w = r & 1; card->fetch(1 - w, {{(r + 1) >> 1 & 1 ? p2 : p, room.more(1 - w), bytes}}); card->begin(); card->await(w); compute(w);
+            if (std::memcmp(card->back(), want[r >> 1 & 1].data(), kWords * step)) throw GpuError("something else came");
+        }
+        r.bus = best(5, 0.15, [&] { const double t = now(); card->fetch(0, {{p, room.more(0), bytes}}); card->begin(); card->await(0); card->then(); card->run(); return now() - t; });  // several, as a link that sleeps is slow at first
+        r.card = best(3, 0.05, [&] { card->begin(); for (int i = 0; i < kTimes; i++) { card->product(there, 64, each, kWords, to, step); card->then(); } card->run(); return card->took() / kTimes; });
+    } catch (const GpuError& e) { if (!apart) return {}; wrong = e.what(); }
+    }
+    if (!wrong.empty()) { Gpu::alone(wrong); card.reset(); open_card(); return {}; }  // it may be lost, so anew
+    for (double* v : {&r.disk, &r.here, &r.bus, &r.card}) *v /= double(bytes);
+    return r;
+}
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
     open_card();
-    const uint64_t other = besides_ = work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get(), card ? card_beside() : std::vector<uint64_t>()); };
+    const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>();     const auto others = [&] { return work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); };
+    if (card) {
+        WeightStore::Carry carry{opt.hollow || !card_carries() ? 0 : opt.card_carries, {}, [&](uint64_t weights) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); uint64_t o = others(); opt.max_batch = all; if (o + weights > opt.ram) o = others(); return opt.ram - std::min(opt.ram, o); }};
+        if (carry.layers < 0 && !(carry.paces = paces()).bus) carry.layers = 0;
+        ws->fill_card(*card, layers, beside, carry);
+    }
+    // The attention memory has room for the tokens of a pass besides those that are looked at. Shorter passes read a long text more slowly if weights come from the SSD each time, so only if then none has to.
+    if (!opt.hollow && ws->dir.experts.empty()) {
+        const uint64_t weights = ws->here(layers); const auto fits = [&](int batch) { opt.max_batch = batch; return others() + weights <= opt.ram; };
+        if (!fits(full_batch_) && !fits(std::min(full_batch_, kShortBatch))) opt.max_batch = full_batch_;
+    }
+    const uint64_t other = besides_ = others(); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get(), beside); };
     try { load(); } catch (const std::exception&) {
         if (need().least <= opt.ram) throw;
         if (const uint64_t more = usual_ram_bytes(need().least); !given && more >= need().least) { opt.ram = more; load(); return; }  // else say what to do about it

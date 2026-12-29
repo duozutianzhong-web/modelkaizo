@@ -3,6 +3,9 @@
 //   run.add({[&](uint32_t stage) { experts.look(layer, stage, picks, n, x, record); }, [&](const GpuRun::Report& r) { experts.supply(layer, r); }});
 //   run.add({[&](uint32_t) { experts.head(); the products of the layer }, {}}); ...; run.run(); experts.used(); experts.done();
 #pragma once
+#include <algorithm>
+#include <optional>
+
 #include "gpu_run.h"
 #include "threadpool.h"
 #include "weight_store.h"
@@ -16,14 +19,19 @@ public:
     static constexpr uint32_t kTable = GpuRun::kReport, kEach = 256;
     struct Shelf { Gpu::Block at; uint32_t first, end; };  // the places [first, end) lie there, one behind the other, each with an expert as it is in the file
     // For the experts of the first `layers` layers, with at most `bytes` of the card's memory. Throws GpuError if a pass of 16 tokens with 8 experts
-    // each would not fit in every layer. pool: helps to copy what comes from RAM, if the card cannot fetch it there.
-    CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool = nullptr);
+    // each would not fit in every layer. pool: helps to copy what comes from RAM, if the card cannot fetch it there. ground: so many bytes more are
+    // for something else, which gets them bit by bit, and until then they hold experts too.
+    CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0);
     ~CardExperts();
     CardExperts(const CardExperts&) = delete;
     uint32_t end() const { return kTable + uint32_t(layers_) * kEach; }  // the first word behind the table; Gpu::work() must give more than that
     const std::vector<Shelf>& shelves(int layer) const { return sizes_[size_of_[layer]].shelves; }  // where experts of this layer can lie, one for each arena
     int places(int layer) const { return sizes_[size_of_[layer]].places; }
     std::vector<int> pools() const { std::vector<int> r; for (auto& s : sizes_) r.push_back(s.places); return r; }  // the places of each
+    std::optional<Gpu::Block> ground() const { return ground_; }  // where they lie; none: they were not taken, as nothing would lie there or it cannot be done
+    int lent() const { int n = 0; for (int p = 0; p < int(closed_.size()); p++) n += over(p, 0, ground_bytes_); return n; }  // places that lie there
+    int open() const { return int(std::count(closed_.begin(), closed_.end(), 0)); }  // places that can be used now
+    void need(const std::vector<std::pair<uint64_t, uint64_t>>& used);  // the bytes [first, second) of it are needed from now on, the others not. Between passes
     bool holds(int layer, int id) const { return table_[key(layer, id)] != 0; }
 
     // Sends what is new, experts and table, and a then(); if nothing is, it adds nothing. The products of a layer must begin with it, as they are the
@@ -48,7 +56,9 @@ private:
     uint32_t bits_at(int layer) const { return kTable - uint32_t(layers_ - layer) * kBits; }  // the end of the report, where others can write only if they stop the list: look() says there what a layer needs
     std::vector<int> needs(const uint32_t* report, int layer) const;
     int key(int layer, int id) const { return layer * int(kEach) + id; }
-    void make_places(uint64_t bytes);
+    void make_places(uint64_t bytes, uint64_t ground);
+    bool over(int place, uint64_t from, uint64_t to) const;  // whether it has some of these bytes of the ground
+    void drop(uint32_t place);
     std::vector<uint32_t> make_room(int layer, uint32_t n);
     void bring(int layer, const uint32_t* ids, const uint32_t* places, int n);
     void copy(const std::vector<std::pair<uint8_t*, const uint8_t*>>& what, size_t bytes);
@@ -57,6 +67,7 @@ private:
     std::vector<Size> sizes_; std::vector<int> size_of_;  // by layer, -1: no experts
     std::vector<uint32_t> table_; std::vector<char> changed_; int works_ = -1;  // changed_: layers whose part of the table is still to be sent
     std::vector<int> lies_; std::vector<char> needed_;  // by place, one pool after the other: the expert or -1, and whether the running pass needs it: 1 in an earlier layer, 2 in this one
+    std::optional<Gpu::Block> ground_; uint64_t ground_bytes_ = 0; std::vector<char> closed_;  // by place: no expert may lie there
     uint8_t* stage_ = nullptr; size_t stage_at_ = 0, stage_bytes_ = 0; Buffer detour_;  // detour_: if the system cannot read into the memory of the driver
     std::vector<Sent> sent_;    // for the next list
     static constexpr int kProven = 8; int proven_ = 0;  // so many of those that the card fetches itself are compared before they are used

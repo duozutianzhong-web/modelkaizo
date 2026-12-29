@@ -20,13 +20,23 @@ public:
     struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
     // Only reads the directory. compact_below: see Kernels.
-    WeightStore(const std::string& path, float compact_below, int io_threads);
+    WeightStore(const std::string& path, float compact_below, int io_threads, uint64_t spare = 0);  // spare: so many bytes of what is read again the system may keep in free memory, see from()
     WeightStore(PackDir d, float compact_below);  // without a file: every weight is zero. Shows whether a model with this directory could run
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
     // lend: how much borrow() must be able to give; without experts that much stays free.
     void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0), Gpu* card = nullptr, const std::vector<uint64_t>& beside = {});  // card: takes what it knows and has room for, the head first; beside: bytes it needs besides for anything at all, then for each layer
 
+    // What does not fit on the card can still be computed there: layers that lie in RAM and come to it for their turn, while it computes others and the processor computes the rest.
+    struct Paces { double card = 0, bus = 0, here = 0, disk = 0; };  // seconds a byte takes in a pass of few tokens: on the card, on its way there, on the processor, from the SSD
+    struct Carry { int layers = 0; Paces paces; std::function<uint64_t(uint64_t)> room; };  // layers: so many, -1: as many as are worth it; room: RAM for weights if there are so many bytes of them
+    enum Side : char { HERE, THERE, COMES };
+    static std::vector<Side> shares(const std::vector<uint64_t>& bytes, const std::vector<uint64_t>& beside, uint64_t free, const Carry& carry);  // of layers with these matrices, which need so much besides on the card; empty: none comes
+    void fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside, const Carry& carry);  // load() does it, unless it is done already
+    const std::vector<int>& carried() const { return carried_; }  // these come, an even number
+    std::pair<uint8_t*, uint64_t> weights() const { return {hold_.p, resident_bytes_ + kSeen}; }  // where they lie
+    double read(uint64_t off, uint8_t* to, uint64_t bytes);  // seconds, as streamed layers are read. to: aligned to kPage, and whole pages
+    uint64_t here(int layers) const;  // RAM for all of these weights that are not on the card, without experts
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
     // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
     void use(int layer);
@@ -101,7 +111,7 @@ private:
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
     struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0, aside = 0; int64_t experts = 0; std::vector<int> guests = {}; };  // experts of the same size share slots, whichever layers they are of; few: how many borrow() leaves; aside: those of the lent that set_aside() has; guests: more slots, from move_in()
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false, copy = false; Expert e; };
-    struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
+    struct Streamed { int layer; uint64_t off, bytes; int place; uint64_t upto = 0; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
     static constexpr int kPlaces = 2;
     uint64_t least_cache(int layers, uint64_t lend) const;
@@ -118,21 +128,25 @@ private:
     uint64_t loaded_bytes(int layer, int id) const;
     std::vector<std::pair<uint64_t, int>> loaded_sizes(int layer) const;  // each size with the number of its experts
     const RingTable* ring(const PackMat& m) const { return ring_layout(m.fmt) ? &dir.rings[m.lut] : nullptr; }
-    Fmt held(Fmt f) const { return compact_ && (f != Fmt::X2 || compact_below_ >= 1) ? f : expanded(f); }  // in RAM. X2 is slow without a fast lookup
+    Fmt held(Fmt f) const { return compact_ && (!small_book(f) || compact_below_ >= 1) ? f : expanded(f); }  // in RAM. X2 and X1 are slow without a fast lookup
     bool as_stored(const PackExperts& e) const { for (auto& p : e.part) if (held(p.fmt) != p.fmt) return false; return true; }
     void expand(Slot& s);
     double worth(int key) const;
     double near(int of, int layer) const;  // the layers that were just computed have the longest time until they are needed again
     double value(const Slot& s, double near) const;  // of what lies there
 
-    File buffered_, direct_, ngram_;
-    float compact_below_; bool compact_ = false;  // experts keep their codebook layouts
+    // What is read in turns pushes itself out of a cache that is a little too small, and then all of it is copied for nothing. So only as many layers go
+    // through the cache of the system as fit into memory that nobody uses, the same ones each time, and leave 2 GB for
+    // other programs; the rest is read past it.
+    const File& from(uint64_t upto);  // upto: bytes that are read again, up to the end of this layer
+    File buffered_, direct_, kept_, ngram_; std::vector<uint64_t> upto_; std::atomic<uint64_t> room_{0}; std::atomic<double> looked_{0};  // upto_: of the experts of each layer
+    float compact_below_; const uint64_t spare_ = 0; bool compact_ = false;  // experts keep their codebook layouts
     bool hollow_ = false; Need need_; mutable std::set<std::string> asked_{"ring.tables"};
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
+    std::vector<int> carried_; static constexpr uint64_t kSeen = 65536;  // graphics cards look at RAM in steps of that size
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
-    void fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside);
     std::vector<Streamed> stream_; Place place_[kPlaces];
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed
@@ -150,6 +164,13 @@ private:
     std::vector<double> missing_;  // by layer
     std::vector<char> old_;        // by layer: its uses are still those of another subject
     AsyncReader io_;
+};
+
+// Memory that is filled from its beginning, and holds experts where it is not needed yet.
+struct Lent {
+    std::weak_ptr<WeightStore> store; std::vector<int> in; size_t next = 0;  // weak: the model may be gone before its last conversation
+    void lend(const std::shared_ptr<WeightStore>& ws, uint8_t* p, uint64_t bytes) { store = ws; in = ws->move_in(p, bytes); }
+    void claim(const uint8_t* end, bool over) { if (next < in.size()) if (auto w = store.lock()) for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next], over); }
 };
 
 }  // namespace mk
