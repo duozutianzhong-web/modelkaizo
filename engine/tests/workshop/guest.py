@@ -24,9 +24,10 @@ class Guest:
         with self.lock: self.p.stdin.write(b); self.p.stdin.flush()
 
     def serve(self, id, name, port):
-        c = self.reach and self.reach(name, port); self.send('Y', struct.pack('<IB', id, bool(c)))
+        c = self.reach and self.reach(name, port)
+        if c: self.lines[id] = c; self.credit[id] = 256 << 10; self.to[id] = queue.Queue()  # before the answer: the guest may be quick
+        self.send('Y', struct.pack('<IB', id, bool(c)))
         if not c: return
-        self.lines[id] = c; self.credit[id] = 256 << 10; self.to[id] = queue.Queue()
         def there():
             while (b := self.to[id].get()) is not None: c.sendall(b); self.send('W', struct.pack('<II', id, len(b)))
             c.shutdown(socket.SHUT_WR)
