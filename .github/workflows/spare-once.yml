@@ -1,0 +1,46 @@
+# For one commit only: what the switch for the model in free memory brings on Windows
+name: spare-once
+on: { push: { branches: [claude/team-platform] } }
+permissions: { contents: read, actions: read }
+jobs:
+  spare:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      PYTHON: python
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache/restore@v4  # what build.yml compiled; only read
+        with:
+          path: .ccache
+          key: ccache-windows-2025-${{ github.sha }}
+          restore-keys: ccache-windows-2025-
+      - name: tools  # as in build.yml
+        run: |
+          choco install ccache --no-progress --yes
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          'CXX=clang-cl' >> $env:GITHUB_ENV
+      - run: python -m pip install numpy gguf
+      - name: the program
+        shell: bash
+        run: engine/tests/all.sh build build
+      - name: a model that is larger than its limit
+        shell: bash
+        run: |
+          mk=build/modelkaizo.exe; systeminfo | grep -i "physical memory"; df -h . || true
+          curl -sSL --retry 3 -o m.gguf https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf
+          echo "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634 *m.gguf" | sha256sum -c && $mk pack m.mkp m.gguf | tail -1 && rm m.gguf
+          printf 'List the four seasons and say in one sentence each what the weather is like.' > q.txt
+          echo "2 105 2364 107 $($mk tokenize m.mkp < q.txt | tr '\r\n' '  ') 106 107 105 4368 107 100 45518 107 101" > q.ids; wc -w q.ids
+          for r in 1 2 3; do for s in off on; do echo "== spare $s"; $mk eval m.mkp --ids q.ids --gen 48 --ctx 4096 --threads 4 --ram 1.3 --spare $s > $s-$r.txt 2>&1 || { tail -5 $s-$r.txt; exit 1; }; grep -aE "tok/s|RSS" $s-$r.txt | cut -c1-160; grep -a "^gen:" $s-$r.txt | tee -a gen.txt | sha256sum | cut -c1-12; done; done
+          [ "$(sort -u gen.txt | wc -l)" = 1 ] && head -1 gen.txt
