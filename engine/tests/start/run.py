@@ -120,6 +120,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     p, text, ask = begin(lies)
     try: m = ask('models')[1]; check('also when another one is in use', used(m) == ['neu'] and len(seen(m)) == 3, str(m)); m = ask('models', {'delete': 'tiny model'})[1]; check('what was loaded there can be deleted', len(seen(m)) == 2 and not os.listdir(disk), str(m))
     finally: p.kill(); p.wait()
+    # What is being loaded stays noted, also if what is left of others is cleared away before the first piece is there
+    os.environ['MK_DAY'] = '0.01'; p, text, ask = begin(lies); del os.environ['MK_DAY']; waits = os.path.join(d, 'waits'); open(waits, 'w').close(); halts.append(waits); lost = os.path.join(lies, 'downloads.json')
+    try:
+        get(ask, 'tiny'); time.sleep(0.5); there = sorted(os.listdir(at)); check('a download that has just begun is not forgotten', 'job' in ask('models')[1] and os.path.exists(lost), str(there)); os.remove(waits); halts.clear(); m = through(ask)
+        for _ in range(100):
+            if not os.path.exists(lost): break
+            time.sleep(0.05)
+        check('one that is through is', 'tiny model' in seen(m) and not os.path.exists(lost), str(m)); ask('models', {'delete': 'tiny model'})
+    finally: p.kill(); p.wait()
     neu = os.path.join(at, 'neu.mkp'); os.remove(os.path.join(lies, 'settings.txt')); os.truncate(neu, 200); p, text, ask = begin(lies); check('one that is cut off is passed over', [m['id'] for m in ask('models')[1]['list'] if m['used']] == ['alt'], text); p.kill(); p.wait()
     os.remove(os.path.join(lies, 'settings.txt')); wrong = os.path.join(d, 'wrong.gguf'); open(wrong, 'wb').write(files['big.gguf'][:len(files['big.gguf']) // 2].replace(b'blk.0.ffn_down', b'blk.0.ffn_dawn')); os.remove(neu); subprocess.run([program, 'pack', neu, wrong], check=True, capture_output=True); code, text = run(lies, []); p, again, ask = begin(lies); r = ask('models')[1] if p.poll() is None else {}
     check('one that does not work ends one start, and the next one opens the page', code == 1 and p.poll() is None and ask('status')[1].get('none') and '始められなかった' in r.get('why', ''), f'{text}\n{again} {r}'); p.kill(); p.wait()
