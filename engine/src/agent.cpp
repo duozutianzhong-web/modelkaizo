@@ -61,7 +61,7 @@ std::string AgentWork::to_work(const std::string& files) const {
 std::string AgentWork::to_check(const std::string& contents) const {
     std::string later; for (auto& x : wishes) later += "\n- " + x;
     return "You see this work for the first time and check it. You did not do it yourself.\n\nWhat was asked for, in the user's own words:\n" + goal + "\n" + (later.empty() ? "" : "\nAnd later:" + later + "\n") + "\nWhat there is:\n" + contents +
-        "\n\nFirst take the request apart: every single thing it asks for, also each half of an \"and\" or a \"both ways\", gets a line of its own. Look for each in what there is, not in what a comment claims:\n[x] what was asked for: the file or the run that shows it, such as main.py or run 3\n[ ] what was asked for: what is missing or wrong, and what has to be changed\nDo numbers and names agree with what they were taken from? Only what the request itself asks for counts, not what could be nicer. Write these lines and nothing else." + in_words(goal);
+        "\n\nTake the request apart: every single thing it asks for gets a line of its own. \"Between A and B\" is two things, A to B and B to A. Look for each in what there is, not in what a comment claims, and name after the colon the file or the run that shows it, or what is missing. So for \"a tool that turns km into miles and back, with a test\":\n[x] km to miles: length.py, run 2\n[ ] miles to km: length.py has no function for it\n[x] a test: test_length.py, run 3\nDo numbers and names agree with what they were taken from? Only what the request itself asks for counts, not what could be nicer. Write only such lines for the request above." + in_words(goal);
 }
 std::string AgentWork::to_report(const std::string& contents) const {
     return so_far() + "\nWhat there is:\n" + contents + "\n\nThe work is over" + (over ? ": its time or its number of rounds is used up, though the plan is not through" : "") + ". Write the report for the user now, without calling anything: first the result itself or what came out, then in a few lines what was done and in which files it lies, and plainly what was not done or did not work. Say only what stands above. Do not tell the plan step by step, and make no list of what was asked for: the program adds it." + in_words(goal);
@@ -108,16 +108,16 @@ bool AgentWork::shows(const std::string& by, const std::vector<std::string>& fil
     return any;
 }
 void AgentWork::judge(const std::string& said, const std::vector<std::string>& files) {
-    static const std::regex nothing("^[(（]*(なし|none|特にな)", std::regex::icase), line("^(?:[-*]\\s+|・)?\\[( |　||x|X|✓)\\]\\s*(.+)$"); demands.clear(); std::istringstream in(said);
+    static const std::regex nothing("^[(（]*(なし|none|特にな)", std::regex::icase), thing("(run|実行)?\\s*#?[\\w./-]+"), line("^(?:[-*]\\s+|・)?\\[( |　||x|X|✓)\\]\\s*(.+)$"); demands.clear(); std::istringstream in(said);
     for (std::string l; std::getline(in, l) && demands.size() < 8;) if (std::smatch m; l = trimmed(l), std::regex_match(l, m, line)) {
-        const std::string all = trimmed(m[2]); if (std::regex_search(all, nothing)) continue; size_t a = all.find(": "), b = all.find("："); const size_t e = std::min(a, b); Demand d{trimmed(all.substr(0, e)), "", e == all.npos ? "" : trimmed(all.substr(e + (e == b ? 3 : 2)))}; const std::string box = m[1];
-        d.state = box == "x" || box == "X" || box == "✓" ? shows(all, files) ? "met" : "unshown" : "unmet"; demands.push_back(d);
+        const std::string all = trimmed(m[2]); if (std::regex_search(all, nothing)) continue; size_t a = all.find(": "), b = all.find("："); const size_t e = std::min(a, b); Demand d{trimmed(all.substr(0, e)), "", e == all.npos ? "" : trimmed(all.substr(e + (e == b ? 3 : 2)))}; const std::string box = m[1]; if (d.by.empty() && std::regex_match(d.text, thing)) continue;
+        d.state = box == "x" || box == "X" || box == "✓" ? shows(d.by, files) ? "met" : "unshown" : "unmet"; demands.push_back(d);
     }
     judged = log.a.size();
 }
 std::string AgentWork::table() const {
     if (demands.empty() || judged != log.a.size() || (demands.size() == 1 && demands[0].state == "met")) return "";
-    const bool ja = japanese(goal); std::string s = ja ? "**頼まれたことの確認**" : "**What was asked for**";
+    const bool ja = japanese(goal); std::string s = ja ? "**頼まれたことの確認** (AIの確認です。✓ は、示された実行やファイルが本当にあることをプログラムが確かめたもの)" : "**What was asked for** (checked by the AI; ✓: the program has made sure that the run or the file it names is there)";
     for (auto& d : demands) s += "\n- " + std::string(d.state == "met" ? "✓ " : d.state == "unmet" ? "✗ " : "？ ") + d.text + (d.state == "unshown" ? ja ? ": できたことを示す実行やファイルがありません" : ": no run and no file shows it" : d.by.empty() ? d.state == "met" ? "" : ja ? ": できていません" : ": not done" : ": " + CodeTools::middle_cut(d.by, 160));
     return s;
 }

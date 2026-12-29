@@ -10,7 +10,7 @@ namespace mk {
 constexpr double kAnswers = 120;  // seconds that a run waits for a yes
 
 CodeTools ChatEngine::code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, bool bounded) {
-    const Json stored = read(here); const WorkFiles mine(here.dir, here.vault); CodeTools::Host h; const Json* far = a.options.find("far"); h.far = far && far->b; h.shown = shown; h.bounded = bounded; static const std::regex built("\\bexe\\b|\\.exe|実行ファイル|バイナリ|\\bbinary\\b|\\bexecutable\\b|compiled file", std::regex::icase); if (const Json* m = stored.find("messages"); m && size_t(a.at) < m->a.size()) h.built = std::regex_search(m->a[a.at].str("text"), built); h.asks = pc->state().rules.use == WorkshopRules::Ask; h.tell = emit;
+    const Json stored = read(here); const WorkFiles mine(here.dir, here.vault); CodeTools::Host h; const Json* far = a.options.find("far"); h.far = far && far->b; h.shown = shown; h.bounded = bounded; h.net = pc->state().rules.net != WorkshopRules::None && !h.far; static const std::regex built("\\bexe\\b|\\.exe|実行ファイル|バイナリ|\\bbinary\\b|\\bexecutable\\b|compiled file", std::regex::icase); if (const Json* m = stored.find("messages"); m && size_t(a.at) < m->a.size()) { const std::string text = m->a[a.at].str("text"); static const std::regex many("([2-9]\\d\\d|[1-9]\\d{3,})\\s*(個|枚|ファイル|files)"); h.built = std::regex_search(text, built); h.many = std::regex_search(text, many); } h.asks = pc->state().rules.use == WorkshopRules::Ask; h.tell = emit;
     h.run = [this](const Workshop::Job& j, const Workshop::Live& live) { return pc->run(j, live, stop_); };
     h.files = [mine, brought] {
         auto r = mine.all(); for (auto& f : brought) try {  // what the person has put into the conversation
