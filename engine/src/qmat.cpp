@@ -33,6 +33,7 @@ GroupLayout group_layout(Fmt f, int nc) {
         case Fmt::K5: lay(2048, 512, 128, 128, 32, 32); break;
         case Fmt::K6: case Fmt::T6: lay(2048, 1024, 256, 0, 32, 0); break;
         case Fmt::B8: lay(4096, 0, 256, 0, 0, 0); break;
+        case Fmt::Q4: lay(2048, 0, 256, 0, 0, 0); break;
         case Fmt::R2: case Fmt::R3: case Fmt::R4: lay(1024 + 512 * ring_planes(f), 0, 32, 0, 0, 0); l.dmin = l.d + 2 * kRows; l.stride = align_up(l.dmin, 64); break;
         case Fmt::BF: l.stride = align_up((size_t)nc * kRows * 2, 64); break;
         case Fmt::FF: l.stride = (size_t)nc * kRows * 4; break;
@@ -50,7 +51,8 @@ FmtChoice choose_format(uint32_t t, bool dense) {
         case G_IQ4_XS: return {Fmt::N4, LUT_IQ4};
         case G_Q4_K: case G_Q5_K: return {Fmt::K5, 0};
         case G_Q6_K: case G_Q3_K: return {Fmt::K6, 0};
-        case G_Q8_0: case G_Q4_0: case G_Q5_0: case G_IQ4_NL: return {Fmt::B8, 0};
+        case G_Q4_0: return {Fmt::Q4, 0};
+        case G_Q8_0: case G_Q5_0: case G_IQ4_NL: return {Fmt::B8, 0};
         case G_BF16: case G_F16: case G_F32: return {Fmt::BF, 0};
     }
     throw std::runtime_error(std::string("no matrix layout for ") + gtype_name(t));
@@ -106,6 +108,13 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
         for (int s = 0; s < nc / kSuper; s++) {
             const int c0 = s * kSuper;
             auto put_d = [&](size_t base, uint16_t h) { std::memcpy(dst + base + (s * kRows + r) * 2, &h, 2); };
+            if (ch.fmt == Fmt::Q4) {  // the codes stay as they are: value + 8
+                for (int b = 0; b < 8; b++) {
+                    const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; std::memcpy(dst + L.scales + ((s * 8 + b) * kRows + r) * 2, q, 2);
+                    for (int i = 0; i < 32; i += 8) { const uint64_t v = rd64(q + 2 + i % 16); nibs(r, c0 + b * 32 + i, (i < 16 ? v : v >> 4) & kNib); }
+                }
+                continue;
+            }
             if (ch.fmt == Fmt::B8) {
                 for (int b = 0; b < 8; b++) {
                     const uint8_t* q = rows + r * rb + (s * 8 + b) * gtype_info(gt).bytes; const uint32_t hi = rd32(q + 2); int8_t v[32];
@@ -113,7 +122,7 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                     if (gt == G_Q8_0) std::memcpy(v, q + 2, 32);
                     else for (int i = 0; i < 32; i++) {
                         const int sh = i / 16 * 4, four = (q[2 + (i & 15)] >> sh) & 15;
-                        v[i] = int8_t(gt == G_Q4_0 ? four - 8 : gt == G_IQ4_NL ? kLut[LUT_IQ4][four] : int(((q[6 + (i & 15)] >> sh) & 15) | ((hi >> i) & 1) << 4) - 16);
+                        v[i] = int8_t(gt == G_IQ4_NL ? kLut[LUT_IQ4][four] : int(((q[6 + (i & 15)] >> sh) & 15) | ((hi >> i) & 1) << 4) - 16);
                     }
                     for (int k = 0; k < 8; k++) std::memcpy(dst + L.codes + size_t((c0 + b * 32) / 4 + k) * 64 + r * 4, v + k * 4, 4);
                 }
@@ -293,6 +302,7 @@ void decode_group(const QMat& m, int gi, float* out) {
             int q = nib() | ((g[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) << 4;
             v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (q - 32); break; }
         case Fmt::B8: v = h16(L.scales, b * kRows + r) * (int8_t)g[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)]; break;
+        case Fmt::Q4: v = h16(L.scales, b * kRows + r) * (nib() - 8); break;
         case Fmt::T6: v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (((g[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) * 16 - 24.5f); break;
         case Fmt::R2: case Fmt::R3: case Fmt::R4: { const uint32_t u = uint32_t(rd16(g + L.d + r * 2)) << 16; std::memcpy(&v, &u, 4); v *= m.ring->step[ring_scale(g, L, r, c)] * ring_value(*m.ring, ring_window(m.fmt, g, r, c)); break; }
         case Fmt::BF: { uint32_t u = uint32_t(rd16(g + (size_t(c) * kRows + r) * 2)) << 16; std::memcpy(&v, &u, 4); break; }

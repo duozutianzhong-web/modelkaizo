@@ -168,6 +168,21 @@ template <int M> FLATTEN static void k6(const uint8_t* g, const GroupLayout& L, 
     EACH { _mm256_storeu_ps(out[i], acc[i][0]); _mm256_storeu_ps(out[i] + 8, acc[i][1]); }
 }
 
+template <int M> FLATTEN static void q4(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
+    const I nib = _mm256_set1_epi8(15); __m256 acc[M][2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 32);
+    for (int b = 0; b < nc / 32; b++) for (int o = 0; o < 16; o += 8) {
+        if (!o) f.to(b);
+        I ia[M], half[M]; EACH ia[i] = half[i] = _mm256_setzero_si256();
+        times<4>([&](auto k) {
+            const int c = b * 4 + k; const I v = ld(g + size_t(c) * 64 + o * 4), lo = _mm256_and_si256(v, nib), hi = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib);
+            EACH { add<8>(ia[i], half[i], 2 * k, lo, four(in[i].q + c * 8)); add<8>(ia[i], half[i], 2 * k + 1, hi, four(in[i].q + c * 8 + 4)); }
+        });
+        const __m256 sc = half8(g + L.scales + size_t(b) * 32 + o * 2);
+        EACH acc[i][o / 8] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_sub_epi32(ia[i], _mm256_set1_epi32(8 * (in[i].sum16[2 * b] + in[i].sum16[2 * b + 1])))), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b])), acc[i][o / 8]);
+    }
+    EACH { _mm256_storeu_ps(out[i], acc[i][0]); _mm256_storeu_ps(out[i] + 8, acc[i][1]); }
+}
 #ifdef MK_VNNI  // the weights made unsigned; both halves of a cache line in one go
 template <int M> FLATTEN static void b8(const uint8_t* g, const GroupLayout& L, int nc, const QInput*, const Tile& t, float* const* out) {
     const I flip = _mm256_set1_epi8(-128); __m256 acc[M][2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
@@ -429,6 +444,7 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::K5: k5<M>(g, L, m.nc, t, out); break;
         case Fmt::K6: k6<M>(g, L, m.nc, t, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, in, t, out); break;
+        case Fmt::Q4: q4<M>(g, L, m.nc, in, out); break;
         case Fmt::BF: bf<M>(g, L, m.nc, in, out); break;
         case Fmt::FF: ff<M>(g, L, m.nc, in, out); break;
         case Fmt::T6: t6<M>(g, L, m.nc, in, out); break;
@@ -456,6 +472,7 @@ struct Shape { int share, shift, sums; bool least; int by = 1; };
 static Shape shape(const QMat& m) {
     switch (m.fmt) {
         case Fmt::K5: return {8, 0, 4, true};
+        case Fmt::Q4: return {8, 8, 4, false};
         case Fmt::K6: return {4, 32, 2, false};
         case Fmt::K2: return {4, 0, 4, true};
         case Fmt::X3: case Fmt::D3: return {8, 31, 2, false, 2};
@@ -538,7 +555,7 @@ FLATTEN static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g
     if (m.fmt == Fmt::R2) return unpack_ring<Fmt::R2>(*m.ring, L, g, size_t(s), P);
     if (m.fmt == Fmt::R3) return unpack_ring<Fmt::R3>(*m.ring, L, g, size_t(s), P);
     if (m.fmt == Fmt::R4) return unpack_ring<Fmt::R4>(*m.ring, L, g, size_t(s), P);
-    const int shift = std::max(S.shift, 0); const I nib = _mm256_set1_epi8(15); const int runs = m.fmt == Fmt::K5 || m.fmt == Fmt::N4 || m.fmt == Fmt::B8 ? 8 : 16; const size_t first = size_t(s) * runs;
+    const int shift = std::max(S.shift, 0); const I nib = _mm256_set1_epi8(15); const int runs = m.fmt == Fmt::K5 || m.fmt == Fmt::N4 || m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 ? 8 : 16; const size_t first = size_t(s) * runs;
     for (int o = 0; o < 2; o++) {
         switch (m.fmt) {
             case Fmt::N4: case Fmt::S4: {
@@ -547,6 +564,7 @@ FLATTEN static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g
                 for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64 + o * 32); P.w[2 * c][o] = _mm256_shuffle_epi8(T, _mm256_and_si256(v, nib)); P.w[2 * c + 1][o] = _mm256_shuffle_epi8(T, _mm256_and_si256(_mm256_srli_epi16(v, 4), nib)); }
                 break;
             }
+            case Fmt::Q4: for (int c = 0; c < 32; c++) { const I v = ld(g + (size_t(s) * 32 + c) * 64 + o * 32); P.w[2 * c][o] = _mm256_and_si256(v, nib); P.w[2 * c + 1][o] = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib); } break;
             case Fmt::K5: {
                 const I b4 = _mm256_set1_epi8(16);
                 for (int b = 0; b < 8; b++) {
@@ -579,7 +597,7 @@ FLATTEN static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g
         for (int b = 0; b < runs; b++) {
             const uint8_t* sc = g + L.scales + (first + b) * kRows + o * 8;
             if (m.fmt == Fmt::K5) { P.scale[b][o] = u8f(sc); P.least[b][o] = u8f(g + L.mins + (first + b) * kRows + o * 8); }
-            else if (m.fmt == Fmt::B8) P.scale[b][o] = half8(g + L.scales + (first + b) * 32 + o * 16);
+            else if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4) P.scale[b][o] = half8(g + L.scales + (first + b) * 32 + o * 16);
             else if (m.fmt == Fmt::K2) { const I both = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)sc)); P.scale[b][o] = _mm256_cvtepi32_ps(_mm256_and_si256(both, _mm256_set1_epi32(15))); P.least[b][o] = _mm256_cvtepi32_ps(_mm256_srli_epi32(both, 4)); }
             else P.scale[b][o] = i8f(sc);
         }
@@ -673,7 +691,7 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
     }
 }
 static void several(const QMat& m, const GroupLayout& L, const Shape& S, const uint8_t* g, int k, float* out, size_t stride) {
-    __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; const bool plain = m.fmt == Fmt::B8, rings = ring_layout(m.fmt); const int each = rings ? kWidth : kTile, steps = (k + each - 1) / each * (64 / S.share);
+    __m256 acc[kMost][2], sa[kMost][2], sm[kMost][2]; Panel P; const bool plain = m.fmt == Fmt::B8 || m.fmt == Fmt::Q4, rings = ring_layout(m.fmt); const int each = rings ? kWidth : kTile, steps = (k + each - 1) / each * (64 / S.share);
     const float unit = m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || m.fmt == Fmt::X2 || book_layout(m.fmt) ? kLutUnit[m.lut] * float(S.by) : 1.0f;
     for (int i = 0; i < k; i++) HALF acc[i][o] = _mm256_setzero_ps();
     for (int s = 0; s < m.nc / kSuper; s++) {
