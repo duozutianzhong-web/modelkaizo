@@ -314,7 +314,7 @@ int main(void) {
         struct pollfd p[8 + 32 + CONNECTIONS]; int n = 0; const int doors_now = doors;
         p[n++] = (struct pollfd){port, POLLIN, 0}; p[n++] = (struct pollfd){ended, POLLIN, 0}; p[n++] = (struct pollfd){out, POLLIN, 0}; p[n++] = (struct pollfd){err, POLLIN, 0}; p[n++] = (struct pollfd){EMPTY(keys) ? -1 : in, POLLOUT, 0}; p[n++] = (struct pollfd){dns, POLLIN, 0};
         for (int i = 0; i < doors; i++) p[n++] = (struct pollfd){door[i], POLLIN, 0};
-        const int lines = n; for (int i = 0; i < CONNECTIONS; i++) { const struct connection *c = &line[i]; p[n++] = (struct pollfd){c->open == 2 ? c->fd : -1, (c->ended || sent[i] >= WINDOW ? 0 : POLLIN) | (EMPTY(c->out) ? 0 : POLLOUT), 0}; }
+        const int lines = n; for (int i = 0; i < CONNECTIONS; i++) { const struct connection *c = &line[i]; p[n++] = (struct pollfd){c->open == 2 ? c->fd : -1, (c->ended || sent[i] >= WINDOW ? 0 : POLLIN) | (EMPTY(c->out) && c->closing != 1 && c->closing != 2 ? 0 : POLLOUT), 0}; }
         // What the command has left behind may keep its output open: a fifth of a second for the rest, then it is over.
         const long long now = now_ms(); int wait = -1; if (pid) { const long long t = child ? until_ms : gone_ms + 200; wait = t > now ? (int)(t - now) : 0; }
         poll(p, n, wait);

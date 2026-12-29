@@ -1,29 +1,34 @@
-"""The kernel and the init of the small PC (engine/machine) in QEMU: the protocol, the limits, the names. guest.py KERNEL [DISK] tests; DISK is what
-`guest.py KERNEL DISK make` made. Without DISK only what needs none. Exit code 77: no qemu-system-riscv64 here."""
-import os, queue, select, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+"""The guest of the small PC (engine/machine) from the outside, without the host side of the program: the protocol, the limits, the names.
+guest.py KERNEL DISK PROGRAM...   PROGRAM: `modelkaizo machine` or qemu.py; DISK: disk.img as test_workshop leaves it."""
+import hashlib, os, queue, socket, struct, subprocess, sys, threading, time
 
 
 class Guest:
-    def __init__(self, kernel, disks=(), memory=256, reach=None, out=None):
+    def __init__(self, kernel, disk, program, memory=256, reach=None):
         """reach(name, port): a connected socket or None"""
-        self.dir = tempfile.mkdtemp(); at = self.dir + '/port'; self.reach = reach; self.lines = {}; self.credit = {}; self.to = {}; self.lock = threading.Lock(); self.came = b''
-        s = socket.socket(socket.AF_UNIX); s.bind(at); s.listen(1)
-        a = ['qemu-system-riscv64', '-M', 'virt', '-m', str(memory), '-display', 'none', '-no-reboot', '-serial', 'none', '-monitor', 'none', '-kernel', kernel, '-append', 'console=hvc0 quiet panic=-1', '-global', 'virtio-mmio.force-legacy=false',
-             '-device', 'virtio-serial-device', '-chardev', 'stdio,id=c,signal=off', '-device', 'virtconsole,chardev=c', '-chardev', f'socket,path={at},id=p', '-device', 'virtserialport,chardev=p,name=modelkaizo', '-device', 'virtio-rng-device']
-        for i, d in enumerate([*disks, *([out] if out else [])]): a += ['-drive', f'file={d},format=raw,if=none,id=d{i},readonly={"off" if d == out else "on"}', '-device', f'virtio-blk-device,drive=d{i}']
-        self.from_ = time.time(); self.p = subprocess.Popen(a, stdin=subprocess.DEVNULL); s.settimeout(20); self.s = s.accept()[0]
+        self.reach = reach; self.lines = {}; self.credit = {}; self.to = {}; self.lock = threading.Lock(); self.came = queue.Queue(); self.from_ = time.time()
+        self.p = subprocess.Popen([*program, '--kernel', kernel, '--disk', disk, '--ram', str(memory), '--words', 'console=hvc0 quiet panic=-1'], stdin=subprocess.PIPE, stdout=subprocess.PIPE); threading.Thread(target=self.hear, daemon=True).start()
         kind, body = self.next(60); assert kind == 'H', (kind, body); self.up = time.time() - self.from_
 
-    def send(self, kind, body=b''):
-        with self.lock: self.s.sendall(kind.encode() + struct.pack('<I', len(body)) + body)
+    def hear(self):
+        inner = b''
+        while len(h := self.p.stdout.read(5)) == 5:  # the frames of the machine, and in those of port 1 the frames of the guest
+            b = self.p.stdout.read(struct.unpack('<I', h[1:])[0])
+            if h[:1] == b'E': print('the machine ended:', b)
+            if h[:1] == b'C' and b[0] == 0: print('console:', b[1:].decode(errors='replace').strip()[:300])
+            if h[:1] != b'C' or b[0] != 1: continue
+            inner += b[1:]
+            while len(inner) >= 5 and len(inner) >= (n := 5 + struct.unpack('<I', inner[1:5])[0]): self.came.put((chr(inner[0]), inner[5:n])); inner = inner[n:]
+        self.came.put(None)
 
     def next(self, wait):
-        until = time.time() + wait
-        while len(self.came) < 5 or len(self.came) < 5 + struct.unpack('<I', self.came[1:5])[0]:
-            left = until - time.time(); assert left > 0, 'nothing came'
-            if select.select([self.s], [], [], left)[0]:
-                b = self.s.recv(1 << 20); assert b, 'the machine is gone'; self.came += b
-        n = 5 + struct.unpack('<I', self.came[1:5])[0]; f = chr(self.came[0]), self.came[5:n]; self.came = self.came[n:]; return f
+        try: f = self.came.get(timeout=wait)
+        except queue.Empty: raise AssertionError('nothing came')
+        assert f, 'the machine is gone'; return f
+
+    def send(self, kind, body=b''):
+        b = kind.encode() + struct.pack('<I', len(body)) + body
+        with self.lock: self.p.stdin.write(b'C' + struct.pack('<I', len(b) + 1) + b'\1' + b); self.p.stdin.flush()
 
     def serve(self, id, name, port):
         c = self.reach and self.reach(name, port); self.send('Y', struct.pack('<IB', id, bool(c)))
@@ -66,7 +71,7 @@ class Guest:
                 r.update(zip(('code', 'late', 'cut', 'memory', 'ms'), map(int, b.split()))); return r
             if show and kind in 'OE': sys.stdout.write(b.decode(errors='replace')); sys.stdout.flush()
 
-    def close(self): self.p.kill(); self.p.wait(); self.s.close(); shutil.rmtree(self.dir, ignore_errors=True)
+    def close(self): self.p.kill(); self.p.wait()
 
 
 bad = 0
@@ -75,8 +80,7 @@ def check(what, good, more=''):
 
 
 if __name__ == '__main__':
-    if not shutil.which('qemu-system-riscv64'): print('no qemu-system-riscv64 here'); sys.exit(77)
-    if not sys.argv[2:]: g = Guest(sys.argv[1]); print('ok     the kernel starts, and the init answers'); g.close(); sys.exit()
+    KERNEL, DISK, *PROGRAM = sys.argv[1:]
 
     class Echo:  # what the names lead to: a server here that sends everything back
         def __init__(self):
@@ -86,7 +90,7 @@ if __name__ == '__main__':
         def one(self, c):
             while b := c.recv(65536): c.sendall(b)
             c.close()
-    echo = Echo(); g = Guest(sys.argv[1], sys.argv[2:3], reach=lambda n, p: socket.create_connection(echo.s.getsockname()) if n == 'good.test' else None); check(f'up after {g.up:.2f} s', g.up < 10)
+    echo = Echo(); g = Guest(KERNEL, DISK, PROGRAM, reach=lambda n, p: socket.create_connection(echo.s.getsockname()) if n == 'good.test' else None); check(f'up after {g.up:.2f} s', g.up < 10)
     r = g.run('echo out; echo err >&2; cat; exit 3', input='日本語\n'.encode()); check('output, errors, input and the code', (r['out'], r['err'], r['code'], r['late']) == ('out\n日本語\n'.encode(), b'err\n', 3, 0), r)
     r = g.run('cat a/b.txt; echo new > a/b.txt; echo x > c; rm d; ln -s /etc/passwd l; mkfifo p; cat same', {'/work/a/b.txt': b'old\n', '/work/d': b'', '/work/same': b'same'})
     check('files: changed, new, gone; no links, nothing that did not change', r['out'] == b'old\nsame' and r['files'] == {'/work/a/b.txt': b'new\n', '/work/c': b'x\n'} and r['gone'] == ['/work/d'], r)
@@ -106,7 +110,7 @@ if __name__ == '__main__':
     r = g.run('for i in $(seq 1 6); do head -c 12000000 /dev/zero > $i; done; head -c 17000000 /dev/zero > big'); check('files beyond the limits stay behind, and that is said', r['cut'] == 1 and len(r['files']) == 5, (r['cut'], list(r['files'])))
     r = g.run('for i in 1 2 3; do :; done; echo fine'); check('all is well after that', r['out'] == b'fine\n' and r['code'] == 0, r)
     r = g.run('head -c 5000000 /dev/urandom | tee x | md5sum; md5sum < x', input=None); check('5 MB of output of its own', r['out'].split()[0] == r['out'].split()[2] and len(r['files']['/work/x']) == 5000000, r['out'])
-    big = os.urandom(3000000); r = g.run('md5sum', input=big); import hashlib; check('3 MB of input', r['out'].split()[0].decode() == hashlib.md5(big).hexdigest(), r['out'])
+    big = os.urandom(3000000); r = g.run('md5sum', input=big); check('3 MB of input', r['out'].split()[0].decode() == hashlib.md5(big).hexdigest(), r['out'])
     r = g.run('tty; stty size; read x; echo "[$x]"; stty size; cat', rows=24, columns=80, during=lambda g: (time.sleep(0.5), g.send('T', b'30 100'), g.send('I', b'hi\n'), time.sleep(0.3), g.send('I', b'\x04')))
     check('a terminal', r['out'].replace(b'\r', b'') == b'/dev/pts/0\n24 80\nhi\n[hi]\n30 100\n' and r['code'] == 0, r)
     r = g.run('sleep 100', rows=24, columns=80, during=lambda g: (time.sleep(0.5), g.send('I', b'\x03'))); check('Ctrl+C in it', r['code'] == 130, r)
