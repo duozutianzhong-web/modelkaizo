@@ -55,7 +55,7 @@ Errors are a status of 400, 403 or 404 with `{"error": "..."}`, plain Japanese. 
 
 **`GET /api/status`** has for everybody `"workshop": {"made": true, "have": ["cpp"]}`, at home also `"own": true`, `"job": {"id": "base" | an addition | "reset" | "remove", "done": 0.43, "now": "..."}` while something is made, and `"why"` if that failed. Without the key there is no small PC.
 
-**`GET /api/workshop`** (at home only, 403 else): what `Workshop::told()` says, `{is, what, done, disk, parts, rules}`, and `agent: {start: "plan" | "now", pc, search, notes, write: true | false, minutes: 5 to 480, steps: 10 to 300}` (`agent_rules.h`).
+**`GET /api/workshop`** (at home only, 403 else): what `Workshop::told()` says, `{is, what, done, disk, parts, rules}`, and `agent: {start: "show" | "go", tools: {pc, web, notes, write}, minutes: 5 to 480, rounds: 10 to 300}` (`agent.h`).
 `POST /api/workshop` with any of `{rules: {only what changes}, agent: {the same}, make: true, add: "cpp", reset: true, remove: true}` answers with the same as `GET`.
 
 **`POST /api/run`** `{chat, run, command, input, files: [{path, text | base64}], language, code, rows, columns, open}`. `run`: a number made by the page, by which the others below name it. The run gets the files of the conversation; `files` are for this run alone, in the place of those with the same names, and are not kept.
@@ -74,7 +74,7 @@ A connection that breaks ends the run. `POST /api/run/input` `{chat, run, text}`
 **`GET /api/chats/ID/work`** `{files: [{path, size}], size}`; `GET .../work/PATH` its bytes (each part percent-encoded); `PUT` (the body is the file) and `DELETE` answer with the new list. Who cannot read the conversation can do none of it, and a conversation with notes stays at home with its files, too.
 They lie in one sealed file, `work`, beside chat.json, so that a change is made at one stroke (`work_files.h`). Names: "/" between the parts, at most 200 bytes, no "..", no signs that nobody sees, nothing that Windows cannot have.
 
-**`POST /api/agent`** `{chat, pause: true | go: true | text: "...", minutes, steps, options}` answers `{live}`: whether it works now; then `/api/chats/ID/live` has it. `text` steers. `minutes` and `steps` are for this piece of work; from outside no more than the settings allow.
+**The agent**: `POST /api/send` with `options: {agent: true}` begins one, with `more: true` besides one goes on that was paused or interrupted. `POST /api/agent` `{chat, do: "pause"}` or `{chat, do: "steer", text}` for one that works: after its round, or read at its next one. All of it by who may ask in that conversation, also from outside.
 
 ## The tools of the AI
 `run_code(language, code, input)`, `write_file(path, text)`, `read_file(path)`, `run_command(command)`. A question for code: write it, run it with small tests of its own, read
@@ -102,3 +102,18 @@ A goal instead of a question: the AI plans, works through the plan by itself wit
 Permissions (設定 → エージェント): 任せ方 計画を見せてから始める / 全部任せる; 使ってよい道具 仮想PC, ネット検索, ノートを読む, ノートに書く (each on or off); 1回の仕事の上限 30分 (5分 to 8時間), 40手 (10 to 300). What the virtual PC may do stands in its own settings.
 Page: a button 「エージェント」 beside 考える; the plan as a list at the top of the answer, the running step open, finished ones folded; 「止める」「一時停止」「続ける」; a sentence and a mark in the list of conversations while it works.
 Addresses: `POST /api/send` with `agent: true`; the steps come as lines of the answer's stream `{"plan": [..]}`, `{"step": n, "state": "open|done|failed", "result": ..}`, the rounds as those of the tools; `POST /api/agent` and the permissions in `/api/workshop`: see above.
+
+## What the page expects
+State, settings, runs, files: see "Addresses of the program"; `engine/tests/page/workshop.js` answers in that form. Texts under `why`, `what`, `now` and `error` are shown to the user as they are: plain Japanese. Programs must not collect their output (`PYTHONUNBUFFERED=1` and the like).
+Of a run the page would also understand `{"step": "starting"}`, while the machine starts, and `{"asks": true | false}`, when the program waits for input; the server sends neither. So the page shows the field when the code reads input and nothing has come for 0.7 s.
+
+**The steps of the AI**, events in the stream of an answer (`/api/send`, `/live`); whoever listens later gets them again:
+
+    {type: "ask", id, tool, files: [PATH], text}  {type: "asked", id, yes}        // a card asks; POST /api/run/allow {chat, id, yes}
+    {type: "run", n, tool, language, path, text}                                  // it begins; n: which one it is in this answer. text: the code, the command, what is written
+    {type: "ran", n, delta, error}                                                // output as it comes
+    {type: "outcome", n, code, late, stopped, cut, seconds, why, made: [PATH], gone: [PATH]}
+
+Afterwards the same stands in the message as `steps[k].run = [{tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}]`. 「この会話ではずっと実行する」 is kept by the browser: it answers each further `ask` of this conversation with `{chat, id, yes: true, always: true}` by itself. That works as long as a page is open; a server that remembers `always` need not ask again.
+
+**The preview of HTML** needs nothing from the server. It is an `<iframe sandbox="allow-scripts" srcdoc>`: no origin, no cookies, no secret. Its own policy (`default-src 'none'`, scripts and styles only from the code itself) keeps it from every address, and the page's `<meta>` policy `frame-src 'none'` keeps it from going to one; `srcdoc` is not subject to that. If the server ever sends a Content-Security-Policy with the page, as the relay does, it must allow `script-src 'unsafe-inline'` and `img-src blob: data:`, as `srcdoc` inherits it; `'unsafe-eval'` is not needed. `X-Frame-Options: DENY` does not matter for it.
