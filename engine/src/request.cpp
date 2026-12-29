@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include <algorithm>
+#include <array>
 #include <regex>
 #include <cctype>
 #include <cstring>
@@ -303,7 +304,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     const auto asks = [](const std::string& s) { const auto l = wishes_in(s); return std::any_of(l.begin(), l.end(), [](auto& x) { return asks_for_text(x); }); };
     static const std::regex again("(前|さっき|元|最初|一つ前|ひとつ前|先ほど|没にした)の(版|バージョン)|(版|物語|話|文章|バージョン)(に|へ)戻し|(previous|earlier|old|first|last) (version|one|draft)|go back", std::regex::icase);
     // A part or a small thing is named: the rest is liked. Only "from the beginning" is stronger.
-    static const std::regex part("名前|氏名|誤字|脱字|漢字|タイトル|題名|題を|見出し|結末|ラスト|終わり(方|を|が)|最後(の|を|が|だけ)|冒頭|書き出し|出だし|最初の(場面|一文|文|段落|行|シーン)|(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+(行|つ|番|段落|文|章|場面|幕)目|段落|だけ|(」|』)を|長く|短く|長め|短め|増や|減ら|縮め|伸ばし|削|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|読みやす|句読点|改行|title|ending|typo|name|longer|shorter|only|last scene|first scene|more|less", std::regex::icase),
+    static const std::regex part("名前|氏名|誤字|脱字|漢字|タイトル|題名|題を|見出し|結末|ラスト|終わり(方|を|が)|最後(の|を|が|は|だけ)|(ハッピー|バッド)エンド|冒頭|書き出し|出だし|最初の(場面|一文|文|段落|行|シーン)|(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+(行|つ|番|段落|文|章|場面|幕)目|段落|だけ|(」|』)を|長く|短く|長め|短め|増や|減ら|縮め|伸ばし|削|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|読みやす|句読点|改行|title|ending|typo|name|longer|shorter|only|last scene|first scene|more|less", std::regex::icase),
         alone("だけ|そこ(だけ)?(を|は)?(直|変え|書き直)|の(部分|ところ|所|箇所)(を|は)(直|変え|書き直)|\\bonly\\b", std::regex::icase), length("長く|短く|長め|短め|縮め|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|longer|shorter|english", std::regex::icase),  // these are changed though something is blamed, or though it is "written again"
         whole("((最初|頭|はじめ|初め|一|ゼロ|0|０)(の(場面|シーン|章|幕|話|一文|文|行|段落))?|冒頭|書き出し|出だし|(第)?(一|1|１)(場面|章|幕|話))から(全部|全て|すべて|もう一度|もう一回|、)*(書|作|描|やり|練り|考え|頼|お願|やれ)|(全部|全て|すべて|全|どの)(の)?(場面|シーン|章)(を|も)|もう(一度|一回|いちど)(書|作)|from scratch|start over", std::regex::icase), slight("(直|修正し|変更し|変え|改め|書き換え)|(fix|correct|revise)", std::regex::icase), object("を"),
         all("(設定|口調|話し方|話|物語|小説|ストーリー|文章|全体|全部|これ|それ|内容|展開|流れ|筋|性格|キャラ|日本語|立場)(を|も|と)|(it|this|that|story|text)"),
@@ -319,7 +320,7 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     static const std::regex aside("(日記|日誌|リスト|一覧|献立|レシピ|家計簿|スケジュール|予定(表)?|計画(表)?|年表|あらすじ|粗筋|(人物|キャラ(クター)?)(表|紹介|一覧|の(紹介|設定|まとめ))?)(」|』)?((の(最後|終わり|先頭|頭|最初|下|上|中))?(に|へ)(?:(?!。)[^\n]){0,60}書(き)?(足|加|込|入|い)|(の(最後|終わり|最初|先頭)の(行|一行|項目))?(を|も)(?:(?!。|、|を|て|で)[^\n]){0,16}((書き|作り|やり|練り|考え|まとめ)直|書き換え|書い(て|と)|作っ(て|と)|消し(て|と)|rewrite))");
     static const std::regex further("(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))|(続け|go on|continue)", std::regex::icase);  // something new is to be written, whatever is changed on the way
     // Told to go on and to change something at once, it writes the last scene again with the change in it. Told only to go on it needs no word about that, and writes worse with one.
-    static const std::regex onward("続き|続け|つづき|(場面|シーン|章|後日談|エピローグ)(を|も)|go on|continue", std::regex::icase), manner_of("(中心|メイン|一緒|大事|大切|参考|もと|元|基|テーマ|感じ|ふう|風|口調|視点)に(する|して)"),
+    static const std::regex onward("続き|続け|つづき|(場面|シーン|章|後日談|エピローグ)(を|も)|go on|continue", std::regex::icase), manner_of("(中心|メイン|一緒|大事|大切|参考|もと|元|基|テーマ|感じ|ふう|風|口調|視点|弁|語|文体|結末|終わり|エンド|最後|ラスト)に(する|して)|(最後|結末|ラスト|終わり)(は|を)"),
         lays_down("(は|を|が)(?:(?!。|、)[^\n]){1,30}(に|と)(する|して|変え|変更|改め|しよう|した)|(名前|年齢|設定|職業|歳|才)(は|を)|実は|(という|って)(設定|こと)(に|で)|(これ|この設定|それ)を(入れ|加え|踏まえ|使)|(change|make|call|rename)\\b", std::regex::icase);
     static const std::regex next("^(続き|つづき)(。|、|を|で|は|$)|(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))");  // also after a question about the story
     static const std::regex speech("口調|話し方|しゃべり方|喋り方|一人称|二人称|呼び方|語尾|台詞|セリフ|way .{0,20}(speak|talk)", std::regex::icase),
@@ -363,6 +364,68 @@ std::string to_respeak(const std::string& story) {
         r += std::to_string(++n) + ". " + (before.empty() ? "" : "(" + before + ") ") + line + "\n"; from = b;
     }
     return r;
+}
+static constexpr std::array kSpeaks{"一人称", "口調", "話し方", "話す", "speaks", "Speaks"};
+bool lays_people(const std::string& s) {
+    size_t n = 0; std::istringstream in(s); for (std::string x; std::getline(in, x);) n += std::any_of(kSpeaks.begin(), kSpeaks.end(), [&](const char* w) { return x.find(w) != x.npos; }); return n >= 2;
+}
+std::string teller_of(const std::string& s) {
+    static const std::regex w("一人称(の)?「((?:(?!」)[^\n]){3,12})」(で|視点|の語り|が語)|「((?:(?!」)[^\n]){3,12})」(の一人称|の語り|の視点|が語る|視点)"); std::smatch m; return std::regex_search(s, m, w) ? m[2].matched ? m[2] : m[4] : std::string();
+}
+std::string secrets_of(const std::string& s, size_t most) {
+    static const std::regex w("(しか|誰も|だれも|まだ|ことを|ことは|人は|ない人は)[^。\n]{0,24}知らない|知っている(のは|人は)|(秘密|隠し事|隠していること)(:|：|は)|(内緒|秘密)に(し|する)|人には(決して)?言わない|only .{0,40} knows?|secret:", std::regex::icase);
+    std::string r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (std::regex_search(x, w)) { x.erase(0, std::min(x.size(), x.find_first_not_of(" -*#\t"))); if (letters_in(x) >= 10 && r.size() + x.size() < most) r += (r.empty() ? "" : " ") + x; } return r;
+}
+size_t comes_back(const std::string& s, size_t from) {
+    std::vector<std::string> l; size_t n = 0;
+    for (size_t i = 0; i < s.size();) { size_t e = s.find('\n', i); if (e == s.npos) e = s.size(); size_t a = i; while (a < e && (s[a] == ' ' || s.compare(a, 3, "　") == 0)) a += s[a] == ' ' ? 1 : 3; if (e - a >= 36) { const std::string b = s.substr(a, 36); n = std::count(l.begin(), l.end(), b); if (n >= 2 && i >= from) return i; l.push_back(b); } i = e + 1; }
+    return s.npos;
+}
+bool outlined(const std::string& s) { static const std::regex w("(あらすじ|粗筋|筋書き|プロット|(話|物語|一日|場面|全体)の(運び|流れ|順)|(^|\n)[ #*]*(■|●|◆|【|＜|《)?(流れ|筋|展開|構成)(】|＞|》|:|：|\n)|場面は[^。\n]{0,60}の順|[Pp]lot|[Oo]utline)"); return s.size() > 900 && std::regex_search(s, w); }
+size_t remark(const std::string& s) {
+    const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1;
+    static const std::regex w("[ *（(—―-]*((この|本)(物語|話|作品|場面)(は|の(本文|続き|結末))(?:(?!「|」).){0,60}(終わ|完結|書[いか]|ここまで|設定|指示|場面)|(訂正|補足|注|※|メモ|本文)(。|：|:|\\.)|(ただ、)?(?:(?!「|」).){0,20}(直したい|書き直し(ます|ました)|修正し(ます|ました))|(以上|その後の説明|あとがき|いかが(でした|でしょう)|ご(希望|要望|指摘|指示))|(指示|設定|あらすじ)(の)?(とおり|通り)|\\[(sheet|text)\\]|This story (is|ends|has)|(I|The story) (hope|ends here|is complete)).*");
+    return std::regex_match(s.substr(at, e + 1 - at), w) ? at : s.npos;
+}
+std::vector<std::string> last_lines(const std::string& s, size_t from) {
+    std::vector<std::string> l; std::istringstream in(s.substr(std::min(from, s.size()))); for (std::string x; std::getline(in, x);) { while (x.starts_with(" ") || x.starts_with("　")) x.erase(0, x[0] == ' ' ? 1 : 3); if (!x.empty()) l.push_back(x); }
+    if (l.size() > 12) l.erase(l.begin(), l.end() - 12); return l;
+}
+std::string without_plan(const std::string& piece, bool at_start, const std::vector<std::string>& noted, bool all, std::string& rest, std::vector<std::string>* again) {
+    static const std::regex numbered("(?:[0-9]|０|１|２|３|４|５|６|７|８|９){1,2}(?:(?:\\.|．|。|\\)|）)(?![0-9]).*)?"), scene("(?:(?!「).)*(?:場面|[Ss]cene ?)(?:[0-9]|０|１|２|３|４|５|６|７|８|９).*");
+    static const std::regex onward("(?:.*(?:」|』)(?:から|の)|(?:（|\\()(?:前の.*)?)(?:続き|つづき).*");
+    static const std::vector<std::string> labels{"場所と時刻：", "いる人と、", "終わりに変わること：", "ここでまだ誰も言ってはいけないこと：", "品物と約束：", "この場面にかかわる決まり：", "Place and time:", "Who is there and what", "場面の数：", "全体の流れ"};
+    const auto bare = [](const std::string& x) { size_t a = 0; for (;;) if (a < x.size() && std::strchr(" *#\t", x[a])) a++; else if (x.compare(a, 3, "　") == 0 || x.compare(a, 3, "／") == 0) a += 3; else return x.substr(a); };
+    const auto begins = [](const std::string& x, const std::string& y) { return x.starts_with(y) || y.starts_with(x); };
+    std::string out; rest.clear();
+    for (size_t i = 0; i < piece.size();) {
+        const size_t n = piece.find('\n', i); const bool whole = n != piece.npos; const std::string line = piece.substr(i, whole ? n + 1 - i : piece.npos), x = bare(whole ? line.substr(0, line.size() - 1) : line);
+        if (at_start && again && !again->empty() && (whole || all || !x.empty())) {  // the first of them, if it is there, is a mark that one was dropped
+            const bool gone = again->front().empty(); if (x.empty()) { if (gone) { i += line.size(); continue; } }
+            else if (whole || all) { if (std::find(again->begin() + gone, again->end(), x) != again->end() && (gone || x.size() >= 18)) { if (!gone) again->insert(again->begin(), ""); i += line.size(); continue; } again->clear(); }
+            else if (std::any_of(again->begin() + gone, again->end(), [&](auto& l) { return l.starts_with(x); })) { rest = line; return out; }
+            else again->clear();
+        }
+        if (at_start && !whole && !all && x.empty()) { rest = line; return out; }
+        if (at_start && !x.empty()) {
+            if (whole || all) {
+                if ((std::regex_match(x, numbered) && x.size() > 2) || std::regex_match(x, scene) || std::regex_match(x, onward) || std::any_of(labels.begin(), labels.end(), [&](auto& l) { return x.starts_with(l); }) || std::any_of(noted.begin(), noted.end(), [&](auto& l) { const std::string y = bare(l); return y.size() >= 24 && x.starts_with(y) && x.size() <= y.size() + 6; })) { i += line.size(); continue; }
+            } else if (std::regex_match(x, numbered) || begins(x, "場面") || begins(x, "Scene") || std::any_of(labels.begin(), labels.end(), [&](auto& l) { return begins(x, l); }) || std::any_of(noted.begin(), noted.end(), [&](auto& l) { return begins(x, bare(l)); })) { rest = line; return out; }
+        }
+        out += line; i += line.size(); at_start = whole;
+    }
+    return out;
+}
+size_t end_mark(const std::string& s) {
+    const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return e; const size_t at = s.rfind('\n', e) + 1; static const std::regex w("[ *]*(（|\\(|「|—|―|～|~)*(了|終|完|終わり|おわり|おしまい|The End|THE END|End)\\.?(）|\\)|」|—|―|～|~)*[ *]*");
+    return std::regex_match(s.substr(at, e + 1 - at), w) ? at : s.npos;
+}
+int letters_in(std::string_view s) { int n = 0; for (size_t i = 0; i < s.size(); i++) n += (s[i] & 0xC0) != 0x80 && (unsigned char)s[i] > ' ' && s.substr(i, 3) != "　"; return n; }
+int letters_wanted(const std::string& s) {
+    static const std::regex range("([0-9][0-9,]{2,6}) ?(字|文字|words)?(以上|から|〜|～|-|–|ー| to )(?:、)? ?([0-9][0-9,]{2,6}) ?(字|文字|words)"), one("([0-9][0-9,]{2,6}) ?(字|文字|words)");
+    const auto number = [](std::string x) { std::erase(x, ','); return std::atoi(x.c_str()); }; std::smatch m;
+    if (std::regex_search(s, m, range)) return (number(m[1]) + number(m[4])) / 2 * (m[5] == "words" ? 5 : 1);
+    return std::regex_search(s, m, one) ? number(m[1]) * (m[2] == "words" ? 5 : 1) : 0;
 }
 bool same_story(const std::string& story, const std::string& text) {
     const auto lines = [](const std::string& s) { std::vector<std::string> r; std::istringstream in(s); for (std::string x; std::getline(in, x);) if (x.size() > 6) r.push_back(x); return r; };
