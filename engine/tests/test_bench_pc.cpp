@@ -25,7 +25,7 @@ int main() {
       const Fit more = fit_of(4e9, 7e9, "x-7B", "llama", pc); check("more RAM is recommended where it helps", more.fits == "slow" && more.why.find("6GB") != std::string::npos);
       check("without a measurement no speed is told", !fit_of(18e9, 31e9, "x", "llama", {4.8e9, 6e9}).pace && !fit_of(1e9, 2e9, "x", "llama", {4.8e9, 6e9}).pace); bool mixed; check("a part of the weights that is not known", used_share("x", "qwen3moe", 1e9, mixed) == 0 && mixed && fit_of(10e9, 2e10, "x", "qwen3moe", pc).pace == 0);
       const Fit inner = fit_of(4.7e9, 7.5e9, "gemma-4-E4B-it-Q4_K_M", "gemma4", pc); const Pc here{5e9, 13e9, 0, 3.5e9, 93e9}; const auto about = [&](double bytes, double weights, const char* name, double was) { const double is = fit_of(bytes, weights, name, "gemma4", here).pace; return is > was * 0.9 && is < was * 1.1; };
-      check("Gemma 4 is as fast as its answers were", about(5154941280., 7.5e9, "gemma-4-E4B_q4_0-it", 22) && about(3349516256., 5e9, "gemma-4-E2B_q4_0-it", 31) && about(4977171584., 7.5e9, "gemma-4-E4B-it-Q4_K_M", 13));
+      check("Gemma 4 is as fast as its answers were", about(5154941280., 7.5e9, "gemma-4-E4B_q4_0-it", 22) && about(3349516256., 5e9, "gemma-4-E2B_q4_0-it", 31) && about(4977171584., 7.5e9, "gemma-4-E4B-it-Q4_K_M", 13) && about(5302272352., 7.5e9, "Huihui-gemma-4-E4B-it-qat-q4_0-unquantized-abliterated-Q4_K Gemma 4 E4B 無検閲版", 18));
       check("a table that stays on the disk needs no RAM", inner.fits == "yes" && inner.ram < 4e9); }
 
     const std::string dir = utf8(std::filesystem::temp_directory_path() / fs_path("mk 計測 " + std::to_string(uint64_t(now_s() * 1e6)))); std::filesystem::create_directories(fs_path(dir)); auto empty = [&] { return std::filesystem::is_empty(fs_path(dir)); };
