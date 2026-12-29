@@ -188,7 +188,7 @@ The idea: a safe upper bound of each block's score, so that only blocks that can
 | Short form of the guess head | loses 28-39% of the words, .5% allowed [R] | - |
 | Words to guess from chosen by the script of the conversation (Japanese) | first guesses right .577 instead of .559, tokens per pass +1.6% +- 2.1, speed 0.0% +- 2.1 on five Japanese texts [M: 8 texts of 200 tokens, 3 rounds, 5 GB, temperature 1, same tokens written]; 1-3% cannot be excluded | - |
 | Separate small drafter | an untrained 0.6B model pays 2.96 nats per word, the model itself .35 [M]; as a second opinion 350 MB per guess [C] | a small drafter with a KL below 1 on text |
-| DFlash2 as drafter | 6.5 ms for 7 guesses and 240 MB of RAM [C]; own measurement [?] | - |
+| DFlash2 as drafter for Qwen4, alone or as a second opinion | tokens kept per pass at temperature 1, 7 guesses: look-ahead block / DFlash2 / word by word the surer of both / the better of both known beforehand: code 3.78 / 3.58 / 3.87 / 4.21, rewriting 3.49 / 3.14 / 3.57 / 3.76, Japanese answers 2.39 / 2.34 / 2.47 / 2.65, story 1.93 / 1.81 / 1.98 / 2.08 [R: 8 replies, 2,000 places]. So +2 to 3% kept for 6.5 ms per pass and 240 MB of RAM [C] | a drafter that is right in 10% more of the places where the look-ahead block fails |
 | The model itself with fewer bits or only experts in RAM | 45-69 ms per guess [M] | - |
 | Other rules for accepting a guess | at most 2.5% [M]; on recordings .446 instead of .434 and .781 instead of .777 [R]; block verification not measured, the text would depend on the guesses | - |
 | Trees, a second candidate | right in 11 / 5.5% [R]: +0.2 tokens for +7% time | - |

@@ -390,8 +390,8 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     }
     s.late.clear();
     if (n_logits > 0) {
-        norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_); if (draft_) s.late.assign(xn, xn + size_t(n_logits) * D); mm(head_, xn, D, n_logits, logits, head_.nr);
-        if (logit_scale_ != 1 || final_cap_ > 0) for (size_t i = 0; i < size_t(n_logits) * head_.nr; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); }
+        norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_); if (draft_) s.late.assign(xn, xn + size_t(n_logits) * D); words(xn, n_logits, logits);
+        if (logit_scale_ != 1 || final_cap_ > 0) pool.split(n_logits * head_.groups(), [&](int a, int e) { for (size_t i = size_t(a) * kRows; i < size_t(e) * kRows; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); } });
         lap(time.head);
     }
     card_sound(); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
