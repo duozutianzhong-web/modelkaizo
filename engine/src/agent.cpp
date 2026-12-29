@@ -75,14 +75,14 @@ bool AgentWork::lay(const std::string& text) {
     std::vector<Step> l; std::istringstream in(s); for (std::string x; std::getline(in, x);) { for (int i = 0; i < 2; i++) x = std::regex_replace(x, mark, ""); x = trimmed(x); if (x.size() > 1) l.push_back({CodeTools::middle_cut(x, 300)}); }
     if (l.empty()) return false;
     std::erase_if(plan, [](auto& p) { return p.state == "open" || p.state == "now"; }); std::erase_if(l, [&](auto& x) { return std::any_of(plan.begin(), plan.end(), [&](auto& p) { return p.text == x.text; }); }); if (l.size() > 12) l.resize(12);
-    plan.insert(plan.end(), l.begin(), l.end()); now.a.clear(); seen_.clear(); if (open() < 0) for (auto& p : plan) if (p.state == "open") { p.state = "now"; break; }
+    plan.insert(plan.end(), l.begin(), l.end()); seen_.clear(); if (open() < 0) for (auto& p : plan) if (p.state == "open") { p.state = "now"; break; }
     return true;
 }
 std::string AgentWork::step_done(const std::string& result, bool failed) {
     const int i = open(); if (i < 0) return "No step is open."; Step& p = plan[i]; std::string r = trimmed(result);
     if (std::smatch m; std::regex_search(r, m, std::regex("^(failed|失敗)\\s*[:：]\\s*", std::regex::icase))) failed = true, r = trimmed(m.suffix());
-    p.result = CodeTools::middle_cut(r, 800); p.state = failed ? "failed" : "done"; now.a.clear(); seen_.clear();
-    for (auto& x : plan) if (x.state == "open") { x.state = "now"; return "Step " + std::to_string(i + 1) + " is noted."; }
+    p.result = CodeTools::middle_cut(r, 800); p.state = failed ? "failed" : "done"; seen_.clear();
+    for (auto& x : plan) if (x.state == "open") { x.state = "now"; return "Step " + std::to_string(i + 1) + " is noted. Step " + std::to_string(i + 2) + " is open now: " + x.text + "\nWhat stands above can be used and need not be read or made again. If it has its result already, call step_done."; }
     return "All steps are through.";
 }
 void AgentWork::add(const std::string& step) { plan.push_back({CodeTools::middle_cut(step, 1200)}); if (open() < 0) plan.back().state = "now"; }

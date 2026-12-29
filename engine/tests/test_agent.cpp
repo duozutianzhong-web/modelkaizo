@@ -17,7 +17,7 @@ int main() {
     AgentWork w("家計簿のプログラムを作って"); check("no plan in nothing", !w.lay(" \n")); check("nothing is open", w.open() == -1);
     check("a plan", w.lay("1. 表の形を決める\n2) プログラムを書く\n- 試す\nStep 4: 確かめる\n") && w.plan.size() == 4 && w.plan[1].text == "プログラムを書く" && w.plan[3].text == "確かめる" && w.open() == 0);
     check("the open step is told", has(w.to_work("In /work there are now: a.txt"), "Work on step 1 now: 表の形を決める") && has(w.to_work(""), "[later] 試す") && has(w.to_work("In /work there are now: a.txt"), "a.txt"));
-    w.now.a.push_back(Json::object({{"result", "x"}})); w.step_done("列は日付、費目、金額"); check("a step is done", w.open() == 1 && w.now.a.empty() && w.plan[0].state == "done" && has(w.to_work(""), "-> 列は日付、費目、金額"));
+    w.now.a.push_back(Json::object({{"result", "x"}})); w.step_done("列は日付、費目、金額"); check("a step is done", w.open() == 1 && w.plan[0].state == "done" && has(w.to_work(""), "-> 列は日付、費目、金額"));
     w.step_done("failed: ディスクがない"); check("a step has failed", w.plan[1].state == "failed" && w.plan[1].result == "ディスクがない" && w.open() == 2);
     check("another plan for the rest", w.lay("[\"直す\", \"もう一度試す\"]") && w.plan.size() == 4 && w.plan[0].state == "done" && w.plan[2].text == "直す" && w.open() == 2); w.step_done("a"); check("all of it", w.step_done("b") == "All steps are through." && w.open() == -1); w.add("足りない点を直す"); check("one more", w.open() == 4);
     std::string many; for (int i = 0; i < 40; i++) many += "step " + std::to_string(i) + "\n"; AgentWork x("a"); x.lay(many); check("twelve at most", x.plan.size() == 12);

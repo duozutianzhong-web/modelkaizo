@@ -16,7 +16,8 @@ namespace mk {
 namespace {
 constexpr int kInStep = 14, kAhead = 6;             // rounds after which a step is told to come to an end, and how many it has then
 constexpr int kReply = 12000;                       // tokens in one round
-constexpr double kFull = 0.6;                       // of the memory: then what was read in this step is told anew, shorter
+constexpr double kFull = 0.6, kEnough = 0.3;        // of the memory: when what was read in this step is told anew, shorter; and when a new step begins without what was read before
+constexpr int64_t kMuch = 12000;                    // tokens, for the latter
 std::string text_of(const std::vector<std::pair<bool, std::string>>& l) { std::string s; for (auto& [mark, x] : l) s += x; return s; }
 }  // namespace
 
@@ -34,6 +35,7 @@ ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, cons
     const auto turn = [&](ReplyReader::Part p) { if (const bool c = p == ReplyReader::CALL, th = p == ReplyReader::THOUGHT; asking != c || thinking != th) flush(true), asking = c, thinking = th; };
     Sampling sp = recommended(m_.ws->dir, think); sp.temperature = std::min(opt.num("temperature", sp.temperature), kFromPages); const double cool = sp.temperature;
     Decoder dec(m_, sp, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) + (uint64_t)number : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); dec.temperature(cool);
+    if (known.empty()) for (auto& x : fmt_.call("", number, "", "")) if (x.first) { ChatWriter c(m_.tok); c.add({x}); c.flush(); if (!c.tokens.empty() && m_.tok.is_mark(c.tokens[0])) dec.never({c.tokens[0]}); break; }  // nothing is called now
     const auto take = [&](int k) {
         if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { r.natural = true; return false; }
         if (stop_ || r.made >= kReply) return false;
@@ -152,15 +154,19 @@ Json ChatEngine::work_as_agent(Answer& a) {
             Json q = Json::array(); q.a.assign(w.searches.a.begin() + searched, w.searches.a.end()); entry.set("search", q); if (w.sources.a.size() != sourced) cite(); }
         if (entry.o.size() > 1) w.log.a.push_back(entry); if (w.log.a.size() > 400) w.log.a.erase(w.log.a.begin());
         if (stop_) { anew = true; continue; }
-        if (moved) { idle = 0; tell_plan(); anew = true; if (w.open() < 0) w.phase = AgentWork::CHECK; if (!save(true)) return {}; continue; }
+        const auto next_step = [&] {  // whether it goes on in the same memory
+            idle = 0; tell_plan(); if (w.open() < 0) { w.now.a.clear(); anew = true; w.phase = AgentWork::CHECK; return false; }
+            if (st_ && s.natural && st_->len() < std::min<int64_t>(kMuch, int64_t(kEnough * m_.opt.context))) return true;
+            w.now.a.clear(); anew = true; return false; };
+        if (moved && !next_step()) { if (!save(true)) return {}; continue; }
         const bool ja = in_japanese(w.goal); Json call = Json::array(); for (auto& [mark, x] : s.call) { Json y = Json::array(); y.a = {mark, x}; call.a.push_back(y); }
         if (l.empty()) {  // it only talks
-            if (++idle > 1 && !s.text.empty()) { w.step_done(CodeTools::middle_cut(s.text, 600)); idle = 0; anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
+            if (++idle > 1 && !s.text.empty()) { found = w.step_done(CodeTools::middle_cut(s.text, 600)); moved = true; if (!next_step()) { save(true); continue; } } else
             found = !asked.empty() ? "That call was not complete, and nothing was done. Call the function again, with less in it if it was long." : "Step " + std::to_string(step + 1) + " is still open: " + w.plan[step].text + "\nGo on with a function. If the step is finished, call step_done with its result.";
-        } else {
+        } else if (!moved) {
             idle = 0; const int times = w.same(asked, found); if (times >= 5) { w.step_done(ja ? "同じことを繰り返して進まなかった" : "It went round in circles", true); w.phase = AgentWork::REPORT; w.log.a.push_back(Json::object({{"step", step + 1}, {"say", ja ? "同じ操作を繰り返したので、ここで止めました。" : "It repeated itself, so it was ended here."}})); tell_plan(); save(true); continue; }
             if (times >= 3) found += "\n\nThis is the same call with the same result for the " + std::to_string(times) + "th time. Do something else: another way, a smaller piece, or step_done with failed: and why.";
-            const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
+            const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
             if (had >= kInStep) found += "\n\nThis step has taken " + std::to_string(had) + " rounds. Bring it to an end within " + std::to_string(kInStep + kAhead - had) + ": call step_done with what there is.";
         }
         w.now.a.push_back(Json::object({{"say", s.text}, {"result", found}})); if (!s.call.empty()) w.now.a.back().set("call", call);

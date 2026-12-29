@@ -35,7 +35,7 @@ public:
     // --- What is kept
     std::string goal, wait; Phase phase = PLAN;   // wait: why it does not go on by itself: "ask", "paused", "stopped", "limit"; empty: it does
     std::vector<Step> plan; std::vector<std::string> wishes;  // wishes: what the person said meanwhile
-    Json now = Json::array();                     // the rounds of the open step: {say, call, result}
+    Json now = Json::array();                     // the rounds that the model still sees: {say, call, result}
     Json log = Json::array();                     // all of them, for the page: {step, say, run, search}
     Json of_notes = Json::array();                // those that have read the notes, as steps of an answer
     Json sources = Json::array(), searches = Json::array(); std::string guard;
@@ -45,7 +45,7 @@ public:
     int open() const;                              // the number of the step that is open, from 0; -1: none
     // Of what the model wrote, one in a line. Steps that are done stay. False if there is none in it.
     bool lay(const std::string& steps);
-    // The answer for the model. The open step ends, and what was said in it is forgotten but for its result.
+    // The answer for the model. The open step ends. Its rounds stay in `now` as long as the memory has room for them; once they are forgotten, its result is what remains.
     std::string step_done(const std::string& result, bool failed = false);
     void add(const std::string& step);             // one that a check has asked for
     Json shown() const;                            // [{text, state, result}]

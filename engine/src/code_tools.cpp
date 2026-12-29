@@ -116,6 +116,8 @@ std::string CodeTools::there() const {
     return l.empty() ? "" : "In /work there are now: " + s + (l.size() > 40 ? ", and " + std::to_string(l.size() - 40) + " more" : "") + ".";
 }
 
+static bool wants_arguments(const std::string& code) { static const std::regex r("\\bargv\\b|\\bargparse\\b"); return std::regex_search(code, r); }
+
 std::string CodeTools::call(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
     done = Json::object({{"tool", c.name}}); calls_++; const int n = shown_++; const auto refuse = [&](const std::string& why) { done.set("code", -1); done.set("why", why); return why; };
@@ -149,10 +151,10 @@ std::string CodeTools::call(const ChatFormat::Call& c, Json& done) {
     } else { job.command = whole(arg("command")); done.set("text", job.command); if (trimmed(job.command).empty()) return refuse("It was NOT run: there was no command in the call."); }
     if (over() && !last_) return refuse("It was NOT run: no more runs are possible in this answer. Write the answer now, and say what works and what does not.");
     if (Json what = done; what.set("files", names(job.files)), !host_.allowed(what)) { refused_ = true; return refuse("It was NOT run: the user did not allow it. Answer now without running anything, and say that the code was not run."); }
-    runs_++; tell("run", done); std::string said[2]; Utf8Stream u8[2]; size_t shown = 0; auto last = std::chrono::steady_clock::now();
+    runs_++; tell("run", done); std::string said[2]; Utf8Stream u8[2]; size_t shown = 0; int told_of = 0; auto last = std::chrono::steady_clock::now();
     const auto flush = [&](bool all) { for (int e = 0; e < 2; e++) { if (all) said[e] += u8[e].flush(); std::erase(said[e], '\0'); if (said[e].empty()) continue; if (shown < 200000) tell("ran", Json::object({{"delta", said[e]}, {"error", bool(e)}})); shown += said[e].size(); said[e].clear(); } last = std::chrono::steady_clock::now(); };
     Workshop::Outcome r;
-    try { r = host_.run(job, [&](bool error, std::string_view s) { said[error] += u8[error].push(std::string(s)); if (said[0].size() + said[1].size() > 4000 || std::chrono::steady_clock::now() - last > std::chrono::milliseconds(100)) flush(false); }); flush(true); }
+    try { r = host_.run(job, [&](bool error, std::string_view s) { said[error] += u8[error].push(std::string(s)); if (told_of++ < 200 || said[0].size() + said[1].size() > 4000 || std::chrono::steady_clock::now() - last > std::chrono::milliseconds(100)) flush(false); }); flush(true); }
     catch (const std::exception& e) { r = {}; r.why = e.what(); }
     std::erase_if(r.made, [&](auto& f) { return f.path == own; }); std::erase(r.gone, own); std::string trouble;
     if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { host_.change(r.made, r.gone); } catch (const std::exception& e) { trouble = std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
@@ -162,6 +164,7 @@ std::string CodeTools::call(const ChatFormat::Call& c, Json& done) {
     tell("outcome", end); for (auto& [k, v] : end.o) done.set(k, v); done.set("out", middle_cut(whole(r.out), 20000)); done.set("err", middle_cut(whole(r.err), 20000));
     if (r.code >= 0) { ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
     std::string s = told(r) + trouble; if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. Write the answer now" + std::string(last_good_ ? "." : ", and say honestly what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
+    if (c.name == "run_code" && r.code > 0) if (wants_arguments(done.str("text"))) s += "\nrun_code starts a program without arguments. One that needs some: save it with write_file, then start it with run_command, for example: python3 name.py file.txt";
     else if (last_good_ && r.code == 0) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, with the code just as it ran." : "";
     return s;
 }
@@ -192,7 +195,7 @@ std::string CodeTools::closing(const std::string& answer, bool ja, Json* done) {
     if (other.empty()) return "";
     if (done && !host_.asks && !refused_) {
         ChatFormat::Call c; c.name = "run_code"; c.args = {{"language", in_what}, {"input", "-"}, {"code", other}}; last_ = true; call(c, *done); if (done->num("code", -1) == 0) return "";
-        const std::string err = trimmed(done->str("err")); if (done->num("code", -1) > 0 && !done->find("late") && !done->find("stopped") && err.find("EOFError") == err.npos) {  // what waits for input cannot be tried like this
+        const std::string err = trimmed(done->str("err")); if (done->num("code", -1) > 0 && !done->find("late") && !done->find("stopped") && err.find("EOFError") == err.npos && !wants_arguments(other)) {  // what waits for input or arguments cannot be tried like this
             const std::string line = middle_cut(err.substr(err.rfind('\n') == err.npos ? 0 : err.rfind('\n') + 1), 200);
             return (ja ? "\n\n(プログラムからの確認: 上のコードをこの形のまま実行すると、エラーで終わります" : "\n\n(From the program: run just as it stands above, the code ends with an error") + (line.empty() ? "" : ": `" + line + "`") + (ja ? "。)" : ".)");
         }

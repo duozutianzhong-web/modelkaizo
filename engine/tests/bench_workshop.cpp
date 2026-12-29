@@ -39,6 +39,7 @@ Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::ato
     close(out[0]); close(err[0]); int s = 0; waitpid(p, &s, 0); r.code = WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s); r.seconds = took();
     for (auto& e : fs::recursive_directory_iterator(work)) if (e.is_regular_file()) { const std::string path = fs::relative(e.path(), work).string(), data = text_of(e.path()); bool same = false; for (auto& f : job.files) same = same || (f.path == path && f.data == data); if (!same) r.made.push_back({path, data}); }
     for (auto& f : job.files) if (!fs::exists(work / f.path)) r.gone.push_back(f.path);
+    for (auto* s : {&r.out, &r.err}) for (size_t i; (i = s->find(root.string())) != s->npos;) s->erase(i, root.string().size());
     std::error_code ec; fs::remove_all(root, ec); if (in_->lend) in_->lend(0); return r;
 }
 }  // namespace mk
