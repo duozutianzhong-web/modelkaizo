@@ -94,4 +94,6 @@ private:
     std::vector<std::unique_ptr<uint8_t[]>> store_; size_t shelf_ = 0, used_ = 0; void* room(size_t n);
 };
 
+void tell_faults();  // from now on a fault of this program itself ends it with a line on the standard error and the code 3
+
 }  // namespace mk::vm
