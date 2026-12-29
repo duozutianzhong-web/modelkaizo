@@ -78,7 +78,7 @@ def known(p):
     now = open(SETTINGS, encoding='utf-8').read(); check(all(l in now.splitlines() for l in mine.splitlines()), 'the settings are as they were', now); check({f: hashlib.sha256(open(f, 'rb').read()).hexdigest() for f in sums} == sums, 'the model is untouched'); i.nothing_outside(before, os.path.realpath(other)); print('       asked for', sorted(set(r.hosts)), r.wrong_calls)
 
 if os.path.exists(other): sys.exit(f'{other} is there already')
-os.makedirs(i.temporary['TEMP'])
+os.makedirs(i.temporary['TEMP']); i.open_edge()
 with i.sync_playwright() as p:
     for f in fresh, known:
         try: f(p)

@@ -473,7 +473,7 @@ function lies(d,l){if(d.hidden=!l)return;
  if(!d.firstChild){const f=el("form","seek"),i=el("input"),go=button("ここにする",()=>{});i.setAttribute("aria-label","モデルの保存先のフォルダ");i.autocomplete="off";i.spellcheck=false;go.type="submit";f.append(i,go);f.onsubmit=e=>{e.preventDefault();if(i.value.trim())to(i.value.trim(),go)};
   const to=d.to=(folder,b)=>wishes({folder},b).then(()=>b.disabled=!!owned?.job);d.append(el("summary"),el("p","","次にダウンロードするモデルから、ここに入ります。いまあるモデルは動かさず、そのまま使えます。途中のダウンロードは、もとの場所で続きます。"),f,el("div","row"))}
  const[s,,f,row]=d.children,i=f.firstChild,typed=i.value!=(d.dataset.at||"");s.textContent=`モデルの保存先: ${l.folder}(空き ${gigas(l.free)})`;if(!typed||d.dataset.at!=l.folder)i.value=l.folder;d.dataset.at=l.folder;
- const ways=[...(l.drives||[]).filter(x=>x.at!=l.folder).map(x=>[`${x.name} に置く(空き ${gigas(x.free)})`,x.at]),...l.usual&&l.usual!=l.folder?[["もとの場所に戻す",""]]:[]].filter(([,at],n,a)=>a.findIndex(x=>x[1]==at)==n),now=ways.map(x=>x[0]).join();
+ const ways=[...(l.drives||[]).filter(x=>x.at!=l.folder&&x.at!=l.usual).map(x=>[`${x.name} に置く(空き ${gigas(x.free)})`,x.at]),...l.usual&&l.usual!=l.folder?[["もとの場所に戻す",""]]:[]],now=ways.map(x=>x[0]).join();
  if(row.dataset.is!=now){row.dataset.is=now;row.replaceChildren(...ways.map(([t,at])=>{const b=button(t,()=>d.to(at,b));return b}))}for(const b of d.querySelectorAll("button,input"))b.disabled=!!l.job}
 // The four ways to a model
 const TABS=[...$("models").querySelectorAll("[data-tab]")];for(const t of TABS){const b=button(t.dataset.name,()=>tabbed(t.dataset.tab));b.dataset.tab=t.dataset.tab;b.id="tab-"+t.dataset.tab;b.setAttribute("role","tab");t.setAttribute("role","tabpanel");t.setAttribute("aria-labelledby",b.id);$("panel").querySelector(".tabs").append(b)}

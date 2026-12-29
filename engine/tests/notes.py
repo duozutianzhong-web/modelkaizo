@@ -248,7 +248,7 @@ def silent(program, d):
     call = lambda action, note, more: '\n<function=change_note>\n<parameter=action>\n' + action + '\n</parameter>\n<parameter=note>\n' + note + '\n</parameter>\n<parameter=place>\n\n</parameter>\n<parameter=text>\n' + more + '\n</parameter>\n</function>\n'
     # An order, a call, and then not a word: what the program says instead has to be so.
     look = '\n<function=search_notes>\n<parameter=goal>\n京都\n</parameter>\n<parameter=queries>\n京都\n</parameter>\n</function>\n'
-    for name, c, said in (('made', call('append', '旅行', '- 奈良'), 'ノートへの操作はここまでです。'), ('not made', call('delete', '旅行', ''), 'ノートは変えていません。答えの文も書かれませんでした。もう一度頼んでください。'), ('looked', look, 'ノートは調べましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。')):
+    for name, c, said in (('made', call('append', '旅行', '- 奈良'), '「旅行」に書き足しました。'), ('not made', call('delete', '旅行', ''), 'ノートは変えていません。答えの文も書かれませんでした。もう一度頼んでください。'), ('looked', look, 'ノートは調べましたが、答えの文が書かれませんでした。言い方を変えてもう一度聞いてください。')):
         c = c[len('\n<function='):]
         with Server(program, make(program, d, name, 'qwen4exp', json.dumps({'</think>': '<|im_end|>', '<think>': '</think>', '=': c, c: '</tool_call>'})), os.path.join(d, name)) as s: own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); a = s.say(text='旅行のノートに追記して', notes=True); check(a.text == said, name + ': no word from the model, and what is said for it is so', [a.text, chat(s, a)['messages'][-1]])
 
