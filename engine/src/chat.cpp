@@ -195,7 +195,7 @@ static std::string part_of(std::string s, size_t n) { if (s.size() > n) { while 
 static std::string new_id() { return std::to_string(unix_ms()) + "-" + std::to_string(std::random_device{}() % 10000); }
 Json ChatEngine::list(const Secret& secret) const {
     const Owner who(secret); Json r = Json::array();
-    for (auto& id : names(home(who))) if (valid(id)) try { Json c = read(room(who, id)); if (c.find("messages")->a.empty()) continue; r.a.push_back(Json::object({{"id", c.str("id")}, {"title", c.str("title")}, {"updated", c.num("updated")}})); } catch (const std::exception&) {}
+    for (auto& id : names(home(who))) if (valid(id)) try { Json c = read(room(who, id)); if (c.find("messages")->a.empty()) continue; Json x = Json::object({{"id", c.str("id")}, {"title", c.str("title")}, {"updated", c.num("updated")}}); if (const Json* w = c.find("messages")->a.back().find("agent")) x.set("agent", w->str("state")); r.a.push_back(x); } catch (const std::exception&) {}
     std::sort(r.a.begin(), r.a.end(), [](auto& a, auto& b) { return a.num("updated") > b.num("updated"); }); return r;
 }
 Json ChatEngine::search(const Secret& secret, const std::string& wanted, bool outside) const {

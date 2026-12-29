@@ -17,6 +17,7 @@ CodeTools ChatEngine::code_tools(const Answer& a, const Room& here, std::vector<
         } catch (const std::exception&) {}  // it is gone, or cannot be called so there
         return r; };
     h.change = [this, mine, &a](const std::vector<Workshop::File>& made, const std::vector<std::string>& gone) { std::lock_guard<std::mutex> l(queue_); if (!a.gone) mine.change(made, gone); };  // nothing is written into what has been deleted
+    h.keep = [this, mine, &a](const Workshop::Outcome& r) { std::lock_guard<std::mutex> l(queue_); return a.gone ? std::vector<std::string>() : mine.keep(r); };
     h.allowed = [this, &a, emit, always = read(here).str("runs") == "always"](const Json& what) { return pc->state().rules.use != WorkshopRules::Ask || may_run(a, what.str("tool"), what, always, emit); };
     return CodeTools(std::move(h));
 }
