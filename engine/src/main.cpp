@@ -238,6 +238,11 @@ int main(int argc, char** argv) try {
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
         }
+        if (m.ws->slots()) {  // with few places of our own, experts are computed where the system keeps the file
+            Options q = o; q.spare = true; q.cache = m.ws->cache_bytes() / 2; std::unique_ptr<Model> d; try { d = open_model(q); } catch (const std::exception&) { q.cache = ~uint64_t(0); d = open_model(q); }
+            std::vector<int> t(ids.begin(), ids.begin() + std::min(n, 100)); std::vector<float> all[2]; for (Model* w : {&m, d.get()}) { auto x = w->new_state(); for (int k : {40, 1, 1, 7, 1, 25}) { std::vector<int> p; for (int i = 0; i < k; i++) p.push_back(t[size_t(all[w != &m].size() / V + i) % t.size()]); w->forward(*x, p.data(), k, lg.data(), 1); all[w != &m].insert(all[w != &m].end(), lg.begin(), lg.begin() + V); w->accept(*x, k); } }
+            std::printf("  %llu experts used there\n", (unsigned long long)d->ws->stats.lying); check("experts where the system keeps the file", all[0] == all[1] && (d->ws->stats.lying > 0 || !d->ws->lies_there()));
+        }
         if (m.ws->slots() && !s->disk()) {  // the same for attention memory that lies in RAM as a whole, and on the card: as little room for experts as there can be, and conversations that grow past the end of theirs
             Options q = o; q.context = 2048; auto large = open_model(q); std::unique_ptr<Model> small; const auto least = [&](uint64_t& what, uint64_t yes, uint64_t step, auto&& good) { for (uint64_t no = 0; yes - no > step;) { what = (no + yes) / 2; bool ok = false; try { small.reset(); small = open_model(q); ok = good(); } catch (const std::exception&) {} (ok ? yes : no) = what; } what = yes; };
             least(q.cache, m.ws->cache_bytes(), 4096, [] { return true; }); const bool there = m.card && m.card_experts > 0;

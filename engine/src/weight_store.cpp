@@ -25,7 +25,7 @@ WeightStore::WeightStore(const std::string& path, float compact_below, int io_th
 }
 WeightStore::WeightStore(PackDir d, float compact_below) : dir(std::move(d)), compact_below_(compact_below), hollow_(true), io_(1, 0) { per_layer_ = (int)dir.i("expert_count", 0); }
 WeightStore::~WeightStore() { for (auto* all : {place_, fetched_}) for (int i = 0; i < kPlaces; i++) settle(all[i]); }
-uint64_t WeightStore::spare_room(uint64_t ram) const { const uint64_t n = map_ ? available_ram_bytes() / 10 * 9 : 0; return n - std::min(n, ram); }
+uint64_t WeightStore::spare_room(uint64_t ram) const { const uint64_t n = map_ ? available_ram_bytes() : 0; return std::min(spare_, for_files(n - std::min(n, ram))); }
 
 static constexpr uint64_t kStep = 4 << 20;  // read at once
 static const uint8_t* const kElsewhere = reinterpret_cast<const uint8_t*>(uintptr_t(64));  // not null, as that means that there is no such matrix, and not to be read
@@ -125,7 +125,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
         std::vector<Streamed> rest; for (auto& s : stream_) if (again + s.bytes <= free && s.off + s.bytes + 64 <= map_->size()) again += s.bytes, s.place = (int)mapped_.size() % kPlaces, mapped_.push_back(s); else s.place = (int)rest.size() % kPlaces, s.upto = ~uint64_t(0), rest.push_back(s);  // the kernels look a little beyond the end
         stream_ = std::move(rest); if (!mapped_.empty()) nowhere_.reset(kStep);
     } else for (auto& s : stream_) s.upto = again += s.bytes;
-    upto_.clear(); for (int l = 0; l < (int)dir.experts.size(); l++) upto_.push_back(again += per_layer_ && l < layers ? dir.layer_bytes(l) : 0);
+    experts_from_ = again; for (int l = 0; l < std::min(layers, (int)dir.experts.size()); l++) experts_from_ += per_layer_ ? dir.layer_bytes(l) : 0; experts_from_ = std::min(experts_from_, again + kPays);
     std::vector<char> streamed(main), mapped(main); for (auto& s : stream_) streamed[s.layer] = 1; for (auto& s : mapped_) mapped[s.layer] = 1;
     hold_.reset(all + kPage + 2 * kSeen); resident_bytes_ = all; uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(hold_.p), kSeen)); for (auto& x : place_) if (slot && !stream_.empty()) { x.p = p; p += slot; }
     auto load = [&](uint64_t off, uint64_t bytes) {  // direct reads, so the OS cache is not filled as well
@@ -235,6 +235,7 @@ void WeightStore::init_cache(uint64_t ram, int layers) {
     uint8_t* at = arena_.p;
     for (auto& p : pools_) for (int i = 0; i < p.count; i++, at += p.bytes) slots_[p.first + i].p = at;
     pool_of_.assign(size_t(layers) * per_layer_, -1); for (int l = 0; l < layers; l++) for (int x = 0; x < per_layer_ && !sizes_[l].empty(); x++) for (auto& s : sizes_[l]) if (sizes_[l].size() == 1 || pools_[s.first].bytes == loaded_bytes(l, x)) pool_of_[key(l, x)] = s.first;
+    lying_.clear(); if (map_) { for (int i = 0; i < 2 * per_layer_; i++) { lying_.push_back((int)slots_.size()); slots_.emplace_back().lies = true; } sure_.assign(size_t(layers) * per_layer_, 0); seen_.assign(sure_.size(), 0); nowhere_.reset(std::max<uint64_t>(kStep, dir.expert_bytes)); }
     where_.assign(size_t(layers) * per_layer_, -1); uses_.assign(where_.size(), {}); missing_.assign(layers, 0); old_.assign(layers, 0);
 }
 
@@ -289,7 +290,7 @@ void WeightStore::start_load(int k, int s, bool urgent) {
     x.key = k; x.pins = 0; x.speculative = !urgent; x.copy = false; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, k, x.p);
     // The compact form goes to the end of the slot, so that it can be expanded in place from the front.
     const size_t n = dir.expert_size(layer, id); const uint64_t off = dir.expert_off(layer, id); const bool stored = as_stored(dir.expert(layer, id));
-    io_.read(from(upto_[layer]), stored ? x.p : x.p + pools_[pool_of_[k]].bytes - n, n, off, &x.state, stored ? READY : RAW, FAILED); stats.bytes_read += n;
+    const File& f = from(experts_from_); io_.read(f, stored ? x.p : x.p + pools_[pool_of_[k]].bytes - n, n, off, &x.state, stored ? READY : RAW, FAILED); stats.bytes_read += n; if (&f == &kept_) seen_[k] = 1;
 }
 void WeightStore::expand(Slot& s) {
     const int layer = s.key / per_layer_, id = s.key % per_layer_; uint8_t* p = s.p; auto& E = dir.expert(layer, id); const size_t n = dir.expert_size(layer, id);
@@ -330,12 +331,30 @@ void WeightStore::used(int layer, const int* ids, int n) {
     if (old_[layer]) { for (int i = 0; i < per_layer_; i++) { auto& u = uses_[key(layer, i)]; u.lately *= kOld; u.often *= kOld; } old_[layer] = 0; }
     for (int i = 0; i < n; i++) { auto& u = uses_[key(layer, ids[i])]; u.lately += now_.lately; u.often += now_.often; }
 }
+// Whether the system has it in memory. That is asked only now and then.
+bool WeightStore::kept(int layer, int id) {
+    const int k = key(layer, id); if (!map_ || !as_stored(dir.expert(layer, id)) || dir.expert_off(layer, id) + dir.expert_size(layer, id) + 64 > map_->size()) return false;  // the kernels look a little beyond the end
+    if (const double t = now_s(); t > sure_[k]) { if (!map_->there(dir.expert_off(layer, id), dir.expert_size(layer, id))) return false; sure_[k] = t + 1; }
+    return true;
+}
+// Then it is computed where it lies there and takes no place here. The same goes for one that came through the cache of the system before and is not seen there,
+// as Windows shows only what we have touched: it is read once more, into nothing, so that the system fetches it if it has to.
+int WeightStore::lie(int layer, int id) {
+    const int k = key(layer, id); const bool in = kept(layer, id); if (lying_.empty() || (!in && (!seen_[k] || !as_stored(dir.expert(layer, id)) || &from(experts_from_) != &kept_))) return -1;
+    const int s = lying_.back(); lying_.pop_back(); auto& x = slots_[s]; const uint64_t off = dir.expert_off(layer, id), n = dir.expert_size(layer, id);
+    x.key = k; x.pins = 0; x.speculative = x.copy = false; x.p = const_cast<uint8_t*>(map_->at(off)); bind(x, k, x.p); x.state.store(in ? READY : LOADING, std::memory_order_release); where_[k] = s; stats.lying++;
+    if (!in) { io_.read(kept_, nowhere_.p, n, off, &x.state, READY, FAILED); stats.bytes_read += n; }
+    return s;
+}
+void WeightStore::release(int layer, const int* ids, int n) {
+    for (int i = 0; i < n; i++) { int& w = where_[key(layer, ids[i])]; auto& x = slots_[w]; if (--x.pins || !x.lies) continue; io_.wait(x.state, LOADING); sure_[x.key] = now_s() + 1; x.key = -1; lying_.push_back(w); w = -1; }
+}
 void WeightStore::acquire(int layer, int* ids, int n) {
     used(layer, ids, n); int front = 0, early = 0;
     for (int i = 0; i < n; i++) {  // pin what is here first, so loading the rest cannot evict it
         int k = key(layer, ids[i]), s = where_[k];
         if (s >= 0 && slots_[s].state.load(std::memory_order_acquire) == FAILED) { where_[k] = -1; slots_[s].key = -1; s = -1; }
-        if (s < 0) continue;
+        if (s < 0 && (s = lie(layer, ids[i])) < 0) continue;
         slots_[s].pins++; stats.hits++; if (slots_[s].speculative) { slots_[s].speculative = false; stats.prefetch_used++; early++; }
         std::swap(ids[front++], ids[i]);
     }
@@ -350,7 +369,7 @@ void WeightStore::acquire(int layer, int* ids, int n) {
 }
 void WeightStore::prefetch(int layer, const int* ids, int n) {
     std::vector<int> want, here;
-    for (int i = 0; i < n; i++) { const int k = key(layer, ids[i]); if (where_[k] < 0) want.push_back(ids[i]); else { here.push_back(where_[k]); slots_[where_[k]].pins++; } }  // must not make room for the others
+    for (int i = 0; i < n; i++) { const int k = key(layer, ids[i]); if (where_[k] < 0) { if (!kept(layer, ids[i])) want.push_back(ids[i]); } else { here.push_back(where_[k]); slots_[where_[k]].pins++; } }  // must not make room for the others
     const auto to = find_room(layer, want, 4);
     for (auto& [id, s] : to) { start_load(key(layer, id), s, false); stats.prefetched++; }
     for (int s : here) slots_[s].pins--;
@@ -372,7 +391,7 @@ const uint8_t* WeightStore::stored(int layer, int id) {
     return as_stored(dir.expert(layer, id)) ? x.p : x.p + pools_[pool_of_[key(layer, id)]].bytes - dir.expert_size(layer, id);
 }
 void WeightStore::fetch(int layer, int id, uint8_t* to, std::atomic<int>* state) {
-    const uint64_t n = dir.expert_size(layer, id); io_.read(from(upto_[layer]), to, n, dir.expert_off(layer, id), state, 1, 2); stats.misses++; stats.bytes_read += n;
+    const uint64_t n = dir.expert_size(layer, id); io_.read(from(experts_from_), to, n, dir.expert_off(layer, id), state, 1, 2); stats.misses++; stats.bytes_read += n;
 }
 bool WeightStore::reads_to(uint8_t* page) const { try { direct_.read_at(page, kPage, 0); return true; } catch (const std::exception&) { return false; } }
 void WeightStore::elsewhere(int layer, int id, bool yes) { if (const int s = where_[key(layer, id)]; s >= 0) slots_[s].copy = yes; }
@@ -454,7 +473,6 @@ void WeightStore::move_out(int s, bool over) {
     }
     x.key = -1; x.pins = 0; x.speculative = false; x.state.store(FREE, std::memory_order_release); unused_.push_back(s);
 }
-void WeightStore::release(int layer, const int* ids, int n) { for (int i = 0; i < n; i++) slots_[where_[key(layer, ids[i])]].pins--; }
 
 void WeightStore::read_rows(const PackRows& t, const File& f, const uint64_t* rows, int n, float* out, size_t stride) const {
     std::vector<uint8_t> b(t.row_bytes);
