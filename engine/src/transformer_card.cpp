@@ -89,9 +89,9 @@ int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const 
     int last = l; if (alone) last += o.whole[l]; else while (last < layers_ && o.whole[last] && (all || !L_[last].experts) && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
     if (last == l) return l;
     for (int i = l; i < last && !alone; i++) enter(i);
-    made = last == layers_ && !alone && n_logits > 0 && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
+    const int most = all ? GpuLayers::kFew : GpuLayers::kTokens; made = last == layers_ && !alone && n_logits > 0 && n_logits <= most && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
     for (int a = 0; a < n;) {
-        int m = std::min(all ? GpuLayers::kFew : GpuLayers::kTokens, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
+        int m = std::min(most, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
         for (int t = 0; t < m; t++) sharp[t] = sharpness(s.len() + a + t);
         GpuLayers::Tokens t{s.len() + a, m, x + size_t(a) * dim_, {}, sharp.data(), own ? own + size_t(a) * layers_ * own_ : nullptr, all, side ? side + size_t(a) * dim_ : nullptr, made && a + m == n ? n_logits : 0, logits};
         for (int i = 0; i < 2; i++) if (!rope_[i].at.empty()) t.angles[i] = rope_[i].at.data() + size_t(a) * rope_[i].dims;
