@@ -147,7 +147,7 @@ uint64_t WeightStore::least_cache(int layers, uint64_t lend) const {
 }
 void WeightStore::init_cache(uint64_t ram, int layers) {
     layers = std::min(layers, (int)dir.experts.size()); if (!layers) return;
-    std::vector<int> need; sizes_.resize(layers); const int main = (int)dir.i("layers");
+    std::vector<int> need; pools_.clear(); sizes_.assign(layers, {}); const int main = (int)dir.i("layers");  // an attempt with less room may have failed before
     for (int l = 0; l < layers; l++) for (auto& [b, k] : loaded_sizes(l)) {
         size_t i = 0; while (i < pools_.size() && pools_[i].bytes != b) i++;
         if (i == pools_.size()) { pools_.push_back({b, 0, 0}); need.push_back(0); }
