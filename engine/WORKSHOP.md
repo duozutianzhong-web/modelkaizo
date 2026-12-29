@@ -40,7 +40,7 @@ administrator rights, no Windows feature to switch on; the same on Windows and L
 
 ## Interface (host side, `workshop.h`)
     struct File { std::string path, data; };                       // path relative to /work, no "..", 16 MB a file, 64 MB in all
-    struct Job { std::vector<File> files; std::string command, input; int seconds = 0; };   // command goes to sh -c in /work
+    struct Job { std::vector<File> files; std::string command, input; int seconds = 0; bool open = false; };   // command goes to sh -c in /work. open: the input goes on after `input`, until end_input()
     struct Outcome { int code = -1; bool late = false, stopped = false; std::string out, err; std::vector<File> made; double seconds = 0; };
     class Workshop { State state(); Outcome run(const Job&, live, const std::atomic<bool>& stop); void type(std::string_view); ... };
 
@@ -51,9 +51,31 @@ passes them on as "name, port" and bytes, so that nothing without a name can be 
 443, 22, 9418 and those that the settings name. The machine is told to keep its state by a frame `S`, which it takes itself.
 
 ## Addresses of the program
-`GET /api/workshop` state, permissions, sizes | `POST /api/workshop` permissions, make, add, reset, remove (not through the relay)
-`POST /api/run` {chat, files, command, input} answers a stream of lines {"o":..} {"e":..} {"file":..} {"done":..} | `POST /api/run/input`, `/api/run/stop`
-`GET /api/chats/ID/work` the files of a conversation | `PUT`, `DELETE /api/chats/ID/work/PATH`
+Errors are a status of 400, 403 or 404 with `{"error": "..."}`, plain Japanese. "At home": the page on this PC, of the person whose PC it is. Everything else, a relay above all, gets `far`: no network and no folders.
+
+**`GET /api/status`** has for everybody `"workshop": {"made": true, "have": ["cpp"]}`, at home also `"own": true`, `"job": {"id": "base" | an addition | "reset" | "remove", "done": 0.43, "now": "..."}` while something is made, and `"why"` if that failed. Without the key there is no small PC.
+
+**`GET /api/workshop`** (at home only, 403 else): what `Workshop::told()` says, `{is, what, done, disk, parts, rules}`, and `agent: {start: "show" | "go", tools: {pc, web, notes, write}, minutes: 5 to 480, rounds: 10 to 300}` (`agent.h`).
+`POST /api/workshop` with any of `{rules: {only what changes}, agent: {the same}, make: true, add: "cpp", reset: true, remove: true}` answers with the same as `GET`.
+
+**`POST /api/run`** `{chat, run, command, input, files: [{path, text | base64}], language, code, rows, columns, open}`. `run`: a number made by the page, by which the others below name it. The run gets the files of the conversation; `files` are for this run alone, in the place of those with the same names, and are not kept.
+Without `command` it is made from `language` (python, javascript, c, cpp, sh and their other names) and `code`, or the only one of `files`; C++ without its addition is an error that says so. C is translated to a file first: `tcc -run` needs one that Alpine has in another package. `rows` and `columns`: a terminal. The standard input stays open after `input`, unless `open` is false.
+The answer, `application/x-ndjson`, one JSON on each line:
+
+    {"step": "waiting"}  {"step": "running"}      another run goes first; it is its turn
+    {"o": text}  {"e": text}                      output and errors, only whole letters; what is none is U+FFFD
+                                                  at the end also what the small PC itself has to say, such as that the memory was not enough, as an error
+    {"file": {"path", "size"}}  {"gone": path}    after its end: new or changed, and kept already; deleted
+    {"done": {code, late, stopped, cut, seconds, why, left}}   the last line. left, if there is any: paths that could not be kept, by their name or for want of room
+    {}                                            a sign of life after 15 s of silence
+
+A connection that breaks ends the run. `POST /api/run/input` `{chat, run, text}` or `{chat, run, end: true}`, `/api/run/stop` `{chat, run}`, `/api/run/size` `{chat, run, rows, columns}`; without `run` the first of the conversation is meant, for `stop` all of them. What is typed before its turn is kept for it.
+`POST /api/run/allow` `{chat, id, yes, always}`: the answer to a question of the AI, 「毎回きく」. `always`: no more questions in this conversation; `id: ""` with `yes: false` takes that back. An unknown `id` is "no such question".
+
+**`GET /api/chats/ID/work`** `{files: [{path, size}], size}`; `GET .../work/PATH` its bytes (each part percent-encoded); `PUT` (the body is the file) and `DELETE` answer with the new list. Who cannot read the conversation can do none of it, and a conversation with notes stays at home with its files, too.
+They lie in one sealed file, `work`, beside chat.json, so that a change is made at one stroke (`work_files.h`). Names: "/" between the parts, at most 200 bytes, no "..", no signs that nobody sees, nothing that Windows cannot have.
+
+**The agent**: `POST /api/send` with `options: {agent: true}` begins one, with `more: true` besides one goes on that was paused or interrupted. `POST /api/agent` `{chat, do: "pause"}` or `{chat, do: "steer", text}` for one that works: after its round, or read at its next one. All of it by who may ask in that conversation, also from outside.
 
 ## The tools of the AI
 `run_code(language, code, input)`, `write_file(path, text)`, `read_file(path)`, `run_command(command)`. A question for code: write it, run it with small tests of its own, read
@@ -80,4 +102,38 @@ A goal instead of a question: the AI plans, works through the plan by itself wit
 
 Permissions (設定 → エージェント): 任せ方 計画を見せてから始める / 全部任せる; 使ってよい道具 仮想PC, ネット検索, ノートを読む, ノートに書く (each on or off); 1回の仕事の上限 30分 (5分 to 8時間), 40手 (10 to 300). What the virtual PC may do stands in its own settings.
 Page: a button 「エージェント」 beside 考える; the plan as a list at the top of the answer, the running step open, finished ones folded; 「止める」「一時停止」「続ける」; a sentence and a mark in the list of conversations while it works.
-Addresses: `POST /api/send` with `agent: true`; the steps come as lines of the answer's stream `{"plan": [..]}`, `{"step": n, "state": "open|done|failed", "result": ..}`, the rounds as those of the tools; `POST /api/agent` {chat, pause | go | steps, minutes}; permissions in `/api/workshop`.
+Addresses: `POST /api/send` with `options: {agent: true}` begins one, `{chat, more: true, options: {agent: true}}` goes on with it | `POST /api/agent` {chat, do: "pause"} or {chat, do: "steer", text} | `POST /api/run/allow` {chat, id, yes, always}; id "" and yes false take "always" back.
+Lines of the stream: `plan` {steps: [{text, state: "open|now|done|failed", result}]}, `phase` {phase, round, rounds, seconds, limit}, `say` {delta}: what it says between, `steered` {text}, and `run`, `ran`, `outcome`, `ask`, `asked`, `search`, `sources` as in an answer; `text` is the report alone. `done` has more and agent: "ask|paused|stopped|limit|done". In the conversation the reply has `agent`: {state, plan, log: [{step, say, run, search}], rounds, seconds}.
+In the code: `code_tools.*` the functions and what is told of a run, `chat_code.cpp` the chat's side of them, `agent.*` the plan and the prompts, `chat_agent.cpp` the loop. Each step starts from the common beginning, the goal, the plan and the results so far, so that the context does not grow.
+
+## What the page expects
+State, settings, runs, files: see "Addresses of the program"; `engine/tests/page/workshop.js` answers in that form. Texts under `why`, `what`, `now` and `error` are shown to the user as they are: plain Japanese. Programs must not collect their output: Python is told so by the init of the small PC (`PYTHONUNBUFFERED=1`); a C program that asks something without `fflush` shows its question only at the end, unless it has a terminal (`rows`, `columns`).
+Of a run the page would also understand `{"step": "starting"}`, while the machine starts, and `{"asks": true | false}`, when the program waits for input; the server sends neither. So the page shows the field when the code reads input and nothing has come for 0.7 s.
+
+**The steps of the AI**, events in the stream of an answer (`/api/send`, `/live`); whoever listens later gets them again:
+
+    {type: "ask", id, tool, files: [PATH], text}  {type: "asked", id, yes}        // a card asks; POST /api/run/allow {chat, id, yes}
+    {type: "run", n, tool, language, path, text}                                  // it begins; n: which one it is in this answer. text: the code, the command, what is written
+    {type: "ran", n, delta, error}                                                // output as it comes
+    {type: "outcome", n, code, late, stopped, cut, seconds, why, made: [PATH], gone: [PATH]}
+
+Afterwards the same stands in the message as `steps[k].run = [{tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}]`. 「この会話ではずっと実行する」 sends `{chat, id, yes: true, always: true}`; the server remembers it for the conversation. `{chat, id: "", yes: false}` takes it back (the page offers that in the settings and above the files).
+
+**The agent.** The button 「エージェント」 shows wherever `/api/status` has `workshop`; it holds for one question. As settled with the chat's team:
+
+    begins:   POST /api/send with options.agent = true
+    goes on:  POST /api/send {chat, more: true, options: {agent: true}}, after a pause, a stop, a limit, a restart, or with the yes to its plan
+    meanwhile: POST /api/agent {chat, do: "pause"} or {chat, do: "steer", text}; "steer" also while it stands still: the page sends the text first and then lets it go on. /api/stop as ever
+    {type: "plan", steps: [{text, state: "open|now|done|failed", result}]}          // the whole list, each time it changes
+    {type: "phase", phase: "plan|work|check|report", round, rounds, seconds, limit}  // at each round; seconds: how long it has worked, limit: how long it may, in seconds
+    {type: "say", delta}                                                             // between the tools; stands under the step that is "now"
+    {type: "steered", text}                                                          // it has read what the user said
+    run, ran, outcome, ask, asked, search, sources as above; "text" is the report only
+    {type: "done", more: true, agent: "ask|paused|stopped|limit"}, or agent: "done"
+    in the conversation: agent: {state: "plan|ask|work|check|report|paused|stopped|limit|done", plan: [as above], log: [{step, say, run: {..}, search}], rounds, seconds}, text = the report
+
+What the page takes for granted beyond that: `step` in `log` counts from 1, 0 or nothing means none of them (「そのほかの作業」). One that goes on tells first what there was, as other answers do: `plan`, then what was said and run, in this order; `say`, `run` may carry `step` there, or else they stand under the step that is "now".
+Wished for, and left out where it is not there: `/api/status` `"agent": {"chat": ID, "step": 2, "steps": 5}` while one works, for the sentence in the list of conversations; in `/api/chats` `agent: "ask|paused|stopped|limit"` for those that can go on (mark 「途中」).
+Settings: `"agent"` of `/api/workshop` is `{start: "show|go", tools: {pc, web, notes, write}, minutes: 5..480, rounds: 10..300}`.
+
+**The preview of HTML** needs nothing from the server. It is an `<iframe sandbox="allow-scripts" srcdoc>`: no origin, no cookies, no secret. Its own policy (`default-src 'none'`, scripts and styles only from the code itself) keeps it from every address, and the page's `<meta>` policy `frame-src 'none'` keeps it from going to one; `srcdoc` is not subject to that. If the server ever sends a Content-Security-Policy with the page, as the relay does, it must allow `script-src 'unsafe-inline'` and `img-src blob: data:`, as `srcdoc` inherits it; `'unsafe-eval'` is not needed. `X-Frame-Options: DENY` does not matter for it.

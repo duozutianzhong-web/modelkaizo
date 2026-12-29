@@ -24,6 +24,9 @@ int main(int argc, char** argv) {
     bool good = true; for (uint32_t a : {ip(127, 0, 0, 1), ip(127, 9, 9, 9), ip(0, 0, 0, 0), ip(10, 0, 0, 1), ip(10, 255, 1, 1), ip(172, 16, 0, 1), ip(172, 31, 255, 255), ip(192, 168, 1, 1), ip(169, 254, 169, 254), ip(100, 64, 0, 1), ip(100, 127, 1, 1), ip(224, 0, 0, 1), ip(239, 1, 1, 1), ip(255, 255, 255, 255), ip(198, 18, 0, 1), ip(198, 19, 0, 1)}) good = good && !outer(a);
     check("the PC itself and the home network are not outside", good); good = true; for (uint32_t a : {ip(1, 1, 1, 1), ip(8, 8, 8, 8), ip(172, 15, 0, 1), ip(172, 32, 0, 1), ip(192, 167, 1, 1), ip(192, 169, 1, 1), ip(100, 63, 1, 1), ip(100, 128, 1, 1), ip(11, 0, 0, 1), ip(223, 1, 1, 1), ip(198, 20, 0, 1)}) good = good && outer(a);
     check("the Internet is", good);
+#ifndef _WIN32
+    { std::unique_ptr<Piped> p; std::thread([&] { p = std::make_unique<Piped>("/bin/cat", std::vector<std::string>{}); }).join(); std::this_thread::sleep_for(std::chrono::milliseconds(100)); char c = 0; check("a program outlives the thread that started it", p->write("x", 1) && p->read(&c, 1) == 1 && c == 'x'); }
+#endif
     if (argc < 3) return bad > 0;
 
     if (!kKernel.size) { std::puts("engine/machine/kernel is not there, see engine/machine/build.sh"); return 77; }

@@ -113,6 +113,7 @@ float* Model::scratch(int id, size_t floats) {
     if (uint8_t* p = borrow_ && n > size_t(1) << 20 ? ws->borrow(n) : nullptr) b.p = p; else { b.own.reset(n); b.p = b.own.p; }
     b.n = n; return reinterpret_cast<float*>(b.p);
 }
+void Model::lend_ram(uint64_t bytes) { const uint64_t all = bytes ? rss_bytes() + bytes : 0; ws->make_room(all > opt.ram ? all - opt.ram : 0); }
 Model::Work::Work(Model& model, int n) : m(model), n_(n) {
     m.borrow_ = n > kFew; if (m.fewer_) m.pool.use(n <= Crew::kTokens ? m.crew_.next() : m.pool.most());
     t0_ = now_s(); wait_ = m.time.io_wait; cpu_ = cpu_seconds();

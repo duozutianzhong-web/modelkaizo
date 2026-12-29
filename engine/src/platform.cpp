@@ -2,10 +2,12 @@
 #include "unicode.h"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <new>
 #include <set>
@@ -508,16 +510,25 @@ bool Child::ended(int& code, double seconds) {
     }
 }
 void Child::stop() { if (pid_ < 0) return; ::kill(pid_, SIGKILL); int code; ended(code); }
+// PR_SET_PDEATHSIG goes by the thread that started the program, not by its process: what a thread starts that answers one question would end with it. So one that
+// never ends starts them all.
+static void on_lasting_thread(const std::function<void()>& f) {
+    struct Lasting { std::mutex m; std::condition_variable news; std::vector<std::packaged_task<void()>> todo; };
+    static Lasting& l = *[] {
+        auto* n = new Lasting; std::thread([n] { for (;;) { std::vector<std::packaged_task<void()>> now; { std::unique_lock k(n->m); n->news.wait(k, [&] { return !n->todo.empty(); }); now.swap(n->todo); } for (auto& t : now) t(); } }).detach(); return n;
+    }();
+    std::packaged_task<void()> t(f); auto done = t.get_future(); { std::lock_guard k(l.m); l.todo.push_back(std::move(t)); l.news.notify_one(); } done.get();
+}
 Piped::Piped(const std::string& file, const std::vector<std::string>& args, uint64_t most) {
     int in[2], out[2]; if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, in)) fail("cannot start", file);  // a socket: writing to it never raises a signal
     if (::pipe2(out, O_CLOEXEC)) { ::close(in[0]); ::close(in[1]); fail("cannot start", file); }
     std::vector<char*> v{const_cast<char*>(file.c_str())}; for (auto& a : args) v.push_back(const_cast<char*>(a.c_str())); v.push_back(nullptr);
-    const rlimit memory{most, most}, none{0, 0}; const pid_t me = ::getpid(); pid_ = ::vfork();
-    if (!pid_) {
+    const rlimit memory{most, most}, none{0, 0}; const pid_t me = ::getpid(); on_lasting_thread([&] {
+        const pid_t p = ::vfork(); if (p) { pid_ = p; return; }
         ::prctl(PR_SET_PDEATHSIG, SIGKILL); if (::getppid() != me) ::_exit(127);
         ::setpgid(0, 0); ::setrlimit(RLIMIT_CORE, &none); if (most) ::setrlimit(RLIMIT_AS, &memory);
         ::dup2(in[0], 0); ::dup2(out[1], 1); ::execv(v[0], v.data()); ::_exit(127);
-    }
+    });
     ::close(in[0]); ::close(out[1]); in_ = in[1]; out_ = out[0]; if (pid_ < 0) { ::close(in_); ::close(out_); fail("cannot start", file); }
 }
 Piped::~Piped() { stop(); code(); end_input(); ::close(out_); }

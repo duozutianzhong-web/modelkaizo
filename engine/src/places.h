@@ -15,6 +15,7 @@
 //           kernel, state-*          what it starts with                            made anew if it is missing or the program is another one
 //           *.new, root.part         while it is made                               until that is done
 //   chats/  OWNER/ID/                a conversation: chat.json (its text), tokens, files/, and what only saves time: state-N, memory.*, files/N.seen
+//                                    and what it has in the small PC: work (its files), agent (how far that is), see work_files.h
 //                                                                                   until it is deleted; without chat.json it is what a deletion has left
 //           OWNER/.rules, .notes, .notes-index/   what he wants the model to keep to; his choice for Obsidian, and what finds his notes    stays
 //           OWNER/.notes-undo/       notes as they were before the chat changed them, see vault.h; which notes it has made    30 days, at most 20 MB; the latter stays

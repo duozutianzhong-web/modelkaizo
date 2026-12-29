@@ -96,7 +96,7 @@ class Answer:
 
 # Which files there may be with the conversations, of a program that is at rest.
 ID, OWNER, START = '[0-9a-z-]{1,40}', '[0-9a-f]{32}', r'\.start-[0-9a-f]{16}/(state|memory\.(kv|rec))'
-CHATS = [rf'{OWNER}/{ID}/(chat\.json|tokens|state-\d+|memory\.(kv|rec)|files/{ID}(\.seen)?)', rf'{OWNER}/(\.rules|\.notes|\.notes-index/[^/]+|\.notes-undo/([0-9a-f]{{20}}|own)|\.files/{ID}(\.seen)?|{START})', START, r'\.need(-own|-order)?\.json']
+CHATS = [rf'{OWNER}/{ID}/(chat\.json|tokens|work|agent|state-\d+|memory\.(kv|rec)|files/{ID}(\.seen)?)', rf'{OWNER}/(\.rules|\.notes|\.notes-index/[^/]+|\.notes-undo/([0-9a-f]{{20}}|own)|\.files/{ID}(\.seen)?|{START})', START, r'\.need(-own|-order)?\.json']
 
 def tree(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, _, files in os.walk(d) for x in files)
 def folders(d): return sorted(os.path.relpath(os.path.join(a, x), d).replace(os.sep, '/') for a, dirs, _ in os.walk(d) for x in dirs)

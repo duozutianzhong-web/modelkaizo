@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -48,7 +49,8 @@ public:
     Answer(const Owner& owner, std::string id, int at, bool added, Json options);
     Owner owner;        // his secret is wiped by the engine once the answer is over
     const std::string id; const int at; const bool added; const Json options;
-    bool gone = false;  // the conversation has been deleted; this and the next one are guarded by the engine
+    std::optional<bool> always;  // runs in the small PC were allowed for the whole conversation meanwhile, or not any more
+    bool gone = false;  // the conversation has been deleted; this one, the one before and the next one are guarded by the engine
     std::string title;  // the conversation was given this one meanwhile
     bool more = false;  // the stopped reply goes on
     bool broken = false;  // the graphics card failed under it: what there is can go on without
