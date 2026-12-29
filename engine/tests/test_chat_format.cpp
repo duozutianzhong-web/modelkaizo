@@ -236,8 +236,8 @@ static std::string dated(std::string s) {
     return s;
 }
 // A reply cut into tokens at ^, marks written in {}: "T:" a thought, "A:" the answer, "C:" a call.
-static std::string parts(const ChatFormat& f, ReplyReader::Part first, const std::string& s, const std::vector<Function>& known = kLook) {
-    ReplyReader r(f, first, known); std::string out; int part = -1; std::stringstream in(s);
+static std::string parts(const ChatFormat& f, ReplyReader::Part first, const std::string& s, const std::vector<Function>& known = kLook, bool begun = false) {
+    ReplyReader r(f, first, known, begun); std::string out; int part = -1; std::stringstream in(s);
     auto put = [&](int p, const std::string& x) { if (x.empty()) return; if (p != part) out += p == ReplyReader::THOUGHT ? "T:" : p == ReplyReader::TEXT ? "A:" : "C:"; part = p; out += x; };
     for (std::string x; std::getline(in, x, '^');) { const bool mark = !x.empty() && x[0] == '{' && x.back() == '}' && x.find('"') == std::string::npos; if (mark) x = x.substr(1, x.size() - 2); for (auto& b : r.push(mark && x[1] == '|' ? "" : x, mark ? x : "")) put(b.part, b.s); if (r.over()) out += "."; }
     put(ReplyReader::TEXT, r.held()); return out;
@@ -301,6 +301,10 @@ int main(int argc, char** argv) {
 
     // A thought ended from outside, and one that is read again: the line break before its end is part of the layout.
     const std::string now = "I have to give the solution based on the thinking directly now."; auto enough = [&](const char* family) { const std::string s = flat(of.at(family).enough()); return s.substr(std::min(s.find(now) + now.size(), s.size())); };
+    // A thought whose first words are given to the model: the layout opens it if the model would do so itself, and the reader is in it from the start.
+    const auto given = [&](const char* name) { const ChatFormat& f = of[name]; std::string r; for (auto& p : {f.answer(true), f.thoughts_begin()}) for (auto& x : p) r += x.second; return r; };
+    check("a thought that is begun", given("qwen4") + "|" + given("qwen3") + "|" + given("gemma 4") + "|" + given("gpt-oss"), "<|im_start|>assistant\n<think>|<|im_start|>assistant\n<think>\n|<|turn>model\n<|channel>thought\n|<|start|>assistant<|channel|>analysis<|message|>");
+    check("and what follows it", parts(of["gemma 4"], ReplyReader::THOUGHT, " the end^\n^{<channel|>}^A cat.", {}, true) + "|" + parts(of["qwen3"], ReplyReader::THOUGHT, " the end^\n^{</think>}^\n\n^A cat.", {}, true), "T: the end\nA:A cat.|T: the end\nA:\n\nA cat.");
     check("enough", enough("qwen3") + "|" + enough("qwen4") + "|" + enough("gpt-oss") + "|" + enough("gemma 4"), "\n</think>\n\n|</think>|<|end|><|start|>assistant<|channel|>final<|message|>|\n<channel|>");
     { R r(of["gpt-oss"], R::THOUGHT, kLook); for (const char* m : {"<|channel|>", "<|message|>"}) { r.push("analysis", ""); r.push("", m); } const bool in = r.part() == R::THOUGHT; r.push("Hm", ""); r.answer(); const auto b = r.push("Hi", ""); check("enough, then", b.size() == 1 && in && r.within() ? std::to_string(b[0].part) + b[0].s : "lost", "1Hi"); }
     check("thought read again", flat(of["qwen3"].answered("Hm.\n", "Hi")) + flat(of["qwen4"].answered("Hm.\n", "Hi")), "<|im_start|>assistant\n<think>\nHm.\n</think>\n\nHi<|im_start|>assistant\n<think>Hm.\n</think>Hi");
