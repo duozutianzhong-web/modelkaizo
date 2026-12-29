@@ -127,6 +127,20 @@ int main() {
         PackDir x = d; x.mats["blk.0.m1"].lut = 3; wrong("a table that is not there", file, x); x = d; x.experts[0].part[2].lut = 3; wrong("a table of experts that is not there", file, x); x = d; x.vecs.erase("ring.tables"); wrong("no tables", file, x); x = d; x.vecs["ring.tables"].n = 143; wrong("part of a table", file, x);
     }
 
+    // A file whose own layers are in 2 or 3 bits is one for little memory: nothing in it grows for the sake of speed, and it is held in RAM as it is stored.
+    for (const uint32_t most : {G_IQ2_XXS, G_IQ3_XXS, G_IQ2_XS}) {
+        const bool small = most != G_IQ2_XS;
+        const std::pair<uint32_t, Fmt> forms[] = {{most, most == G_IQ2_XXS ? Fmt::X1 : small ? Fmt::D3 : Fmt::X2}, {G_IQ3_S, small ? Fmt::Y3 : Fmt::N4}, {G_Q3_K, small ? Fmt::K3 : Fmt::K6}, {G_Q2_K, Fmt::K2}, {G_IQ2_S, small ? Fmt::Y2 : Fmt::S4}, {G_IQ4_XS, Fmt::N4}};
+        std::vector<Tensor> ts{{"token_embd.weight", {512, 100}, G_Q3_K}}; for (auto& [t, f] : forms) ts.push_back({"blk.0.m" + std::to_string(t) + ".weight", {512, 40}, t});
+        put(in("two.gguf"), gguf(ts)); write_pack({in("two.gguf")}, in("two.mkp"), 2); WeightStore w(in("two.mkp"), 0, 2); w.load(64 << 20, 1); const Gguf g({in("two.gguf")});
+        for (auto& [t, f] : forms) {
+            const std::string name = "blk.0.m" + std::to_string(t) + ".weight"; const QMat m = w.mat(name); check(name + " in its form", m.fmt == f); const GTensor& is = g.tensors.at(name);
+            const std::vector<float> was = g.read_f32(is); std::vector<float> now(512 * kRows); bool same = true;
+            for (int r = 0; r < 40; r++) { if (r % kRows == 0) decode_group(m, r / kRows, now.data()); for (int c = 0; c < 512; c++) { const float x = was[r * 512 + c]; same = same && (!std::isfinite(x) || std::fabs(x - now[r % kRows * 512 + c]) <= 1e-6f * std::fabs(x)); } }
+            check(name + " has the weights of the file", same);
+        }
+    }
+
     refuses("wrong order", "not overwritten", [&] { write_pack({out}, a, 2); }); refuses("a missing file", "cannot open", [&] { write_pack({in("none")}, out, 2); });
     const std::string other[] = {"", "text", std::string(9999, '\0'), A, "MKPACK0"};
     for (auto& x : other) { put(in("other"), x); refuses("another file", "is not a model file", [&] { write_pack({a}, in("other"), 2); }); check("another file stays", bytes_of(in("other")) == x); }

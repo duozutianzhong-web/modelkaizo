@@ -17,8 +17,8 @@ namespace mk {
 static constexpr double kNear = 1;
 static constexpr double kOld = 0.1;  // what a use is still worth when the subject changes
 
-WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads) : compact_below_(compact_below), io_(256, io_threads) {
-    buffered_.open(path, kOneWay); direct_.open(path, true); dir = read_pack_dir(buffered_);
+WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads, bool spare) : compact_below_(compact_below), io_(256, io_threads, spare) {
+    buffered_.open(path, kOneWay); direct_.open(path, !spare); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
     if (const auto& t = dir.ngram; !dir.ngram_file.empty() && (t.off > ngram_.size() || t.rows > (ngram_.size() - t.off) / t.row_bytes)) throw std::runtime_error("incomplete file: " + dir.ngram_file);
     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;
@@ -29,21 +29,59 @@ WeightStore::~WeightStore() { for (auto& p : place_) settle(p); }
 static const uint8_t* const kElsewhere = reinterpret_cast<const uint8_t*>(uintptr_t(64));  // not null, as that means that there is no such matrix, and not to be read
 static int layer_of(const std::string& name) { return name.rfind("blk.", 0) == 0 ? std::atoi(name.c_str() + 4) : -1; }
 
+// If `n` layers come for their turn, as many as fit stay there, and the three kinds take turns evenly, so that the way there is never idle and two places are enough.
+std::vector<WeightStore::Side> WeightStore::shares(const std::vector<uint64_t>& bytes, const std::vector<uint64_t>& beside, uint64_t free, const Carry& carry) {
+    const int layers = int(bytes.size()); const uint64_t largest = *std::max_element(bytes.begin(), bytes.end()); struct Shares { std::vector<Side> of; uint64_t bytes[3] = {}; int count[3] = {}; };
+    const auto with = [&](int n) {
+        for (int stay = layers - n; stay >= 0; stay--) {
+            Shares s; const int want[] = {layers - n - stay, stay, n}; uint64_t need = n ? 2 * largest : 0;
+            for (int l = 0; l < layers; l++) {
+                int k = -1; const auto late = [&](int i) { return int64_t(want[i]) * (l + 1) - int64_t(s.count[i]) * layers; }; for (int i = 0; i < 3; i++) if (s.count[i] < want[i] && (k < 0 || late(i) > late(k))) k = i;
+                s.of.push_back(Side(k)); s.count[k]++; s.bytes[k] += bytes[l]; need += k == HERE ? 0 : beside[l] + (k == THERE ? bytes[l] : 0);
+            }
+            if (need <= free) return s;
+        }
+        return Shares{};
+    };
+    if (carry.layers > 0) return with(carry.layers).of;
+    const auto takes = [&](const Shares& s) {  // seconds of a pass. What does not fit into RAM is read each time, into places of its own
+        const uint64_t ram = s.bytes[HERE] + s.bytes[COMES], room = carry.room(ram), read = ram > room ? ram - room + kPlaces * largest : 0; const Paces& p = carry.paces; if (read > s.bytes[HERE]) return 1e9;
+        return std::max({p.card * double(s.bytes[THERE] + s.bytes[COMES]) + p.here * double(s.bytes[HERE]) + 3e-4 * s.count[HERE], p.bus * double(s.bytes[COMES]), p.disk * double(read)});
+    };
+    Shares best; const Shares none = with(0); if (none.of.empty() || !none.count[HERE]) return {};
+    double least = 0.97 * takes(none); for (int n = 4; n <= layers; n += 2) if (Shares s = with(n); !s.of.empty()) if (const double t = takes(s); t < least) least = t, best = std::move(s);
+    return best.of;
+}
+
 // Whole layers, so that every step of one is on the same side. Not what has a single group: models may want to read it themselves.
-void WeightStore::fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside) {
-    std::map<int, std::vector<const std::string*>> of; std::map<int, uint64_t> bytes; std::set<int> chosen; uint64_t left = card.left() / 100 * 99, most = 0;
-    for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && m.nr > kRows) { of[l].push_back(&n); bytes[l] += m.bytes; }
-    for (const bool whole : {true, false}) for (auto& [l, b] : bytes) if (const uint64_t all = b + (whole && size_t(l + 1) < beside.size() ? beside[l + 1] : 0); all <= left && !chosen.count(l)) {  // then those with room for their matrices only
-        chosen.insert(l); left -= all; card_bytes_ += b; for (auto* n : of[l]) most = std::max(most, dir.mats.at(*n).bytes); }
+void WeightStore::fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside, const Carry& carry) {
+    if (!card_.empty() || hollow_) return;
+    std::map<int, std::vector<const std::string*>> of_layer; std::map<int, uint64_t> bytes; std::set<int> chosen; uint64_t left = card.left() / 100 * 99, most = 0;
+    for (auto& [n, m] : dir.mats) if (const int l = layer_of(n); l < layers && Gpu::takes(m.fmt) && m.nr > kRows) { of_layer[l].push_back(&n); bytes[l] += m.bytes; }
+    const bool fits = beside.size() == size_t(layers) + 1 && int(bytes.size()) == layers + 1 && bytes.begin()->first < 0 && bytes.begin()->second + beside[0] <= left;  // with the head
+    if (carry.layers && fits) {
+        std::vector<uint64_t> each; for (auto& [l, b] : bytes) if (l >= 0) each.push_back(b);
+        if (const auto of = shares(each, {beside.begin() + 1, beside.end()}, left - bytes.begin()->second - beside[0], carry); !of.empty()) {
+            chosen.insert(-1); for (int l = 0; l < layers; l++) if (of[l] == COMES) carried_.push_back(l); else if (of[l] == THERE) chosen.insert(l);
+            for (int l : chosen) { card_bytes_ += bytes[l]; for (auto* n : of_layer[l]) most = std::max(most, dir.mats.at(*n).bytes); }
+        }
+    }
+    if (carried_.empty()) for (const bool whole : {true, false}) for (auto& [l, b] : bytes) if (const uint64_t all = b + (whole && size_t(l + 1) < beside.size() ? beside[l + 1] : 0); all <= left && !chosen.count(l)) {  // then those with room for their matrices only
+        chosen.insert(l); left -= all; card_bytes_ += b; for (auto* n : of_layer[l]) most = std::max(most, dir.mats.at(*n).bytes); }
     Buffer b(align_up(most, kPage) + kPage); card.expect(card_bytes_);
-    for (int l : chosen) for (auto* n : of[l]) {
+    for (int l : chosen) for (auto* n : of_layer[l]) {
         const auto& x = dir.mats.at(*n); for (uint64_t o = 0; o < x.bytes; o += 32 << 20) direct_.read_at(b.p + o, align_up(std::min<uint64_t>(x.bytes - o, 32 << 20), kPage), x.off + o);
-        QMat m; m.fmt = x.fmt; m.nr = x.nr; m.nc = x.nc; m.data = b.p; card_[*n] = card.put(m);
+        QMat m; m.fmt = x.fmt; m.lut = x.lut; m.nr = x.nr; m.nc = x.nc; m.data = b.p; card_[*n] = card.put(m);
     }
 }
 
+uint64_t WeightStore::here(int layers) const {
+    uint64_t n = 0; for (auto& [name, m] : dir.mats) if (layer_of(name) < layers && !card_.count(name)) n += align_up(m.bytes, kPage);
+    for (auto& [name, v] : dir.vecs) if (layer_of(name) < layers) n += align_up(v.n * 4, kPage);
+    return n;
+}
 void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, Gpu* card, const std::vector<uint64_t>& beside) {
-    if (card && card_.empty() && !hollow_) fill_card(*card, layers, beside);
+    if (card) fill_card(*card, layers, beside, {});
     constexpr uint64_t kSmall = 1 << 20;  // not worth streaming
     const int main = (int)dir.i("layers"); struct Range { uint64_t from = ~uint64_t(0), to = 0, large = 0; }; std::vector<Range> range(main); uint64_t kept = 0, all = 0;
     for (auto& [n, m] : dir.mats) {
@@ -57,7 +95,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
     uint64_t slot = 0; const auto stream = [&](int count) {  // returns the RAM it takes
         stream_.clear(); slot = 0; uint64_t need = kept;
         for (int l = 0; l < main; l++) {
-            if (int64_t(l + 1) * count / main == int64_t(l) * count / main) { need += range[l].large; continue; }
+            if (int64_t(l + 1) * count / main == int64_t(l) * count / main || std::count(carried_.begin(), carried_.end(), l)) { need += range[l].large; continue; }
             if (range[l].large) { stream_.push_back({l, range[l].from, range[l].to - range[l].from, (int)stream_.size() % kPlaces}); slot = std::max(slot, stream_.back().bytes); }
         }
         return need + slot * kPlaces;
@@ -81,7 +119,7 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
         resident_bytes_ = all; init_cache(ram > all ? ram - all : 0, layers); return;
     }
     std::vector<char> streamed(main); for (auto& s : stream_) streamed[s.layer] = 1;
-    hold_.reset(all + kPage); resident_bytes_ = all; uint8_t* p = hold_.p; for (auto& x : place_) if (slot) { x.p = p; p += slot; }
+    hold_.reset(all + kPage + 2 * kSeen); resident_bytes_ = all; uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(hold_.p), kSeen)); for (auto& x : place_) if (slot) { x.p = p; p += slot; }
     auto load = [&](uint64_t off, uint64_t bytes) {  // direct reads, so the OS cache is not filled as well
         for (uint64_t o = 0; o < bytes; o += 32 << 20) direct_.read_at(p + o, align_up(std::min<uint64_t>(bytes - o, 32 << 20), kPage), off + o);
         auto* r = p; p += align_up(bytes, kPage); return r;
@@ -95,6 +133,11 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
     init_cache(std::min(cache, ram > all ? ram - all : 0), layers); read_ahead();
 }
 
+double WeightStore::read(uint64_t off, uint8_t* to, uint64_t bytes) {
+    const uint64_t step = 4 << 20; std::vector<std::atomic<int>> got((bytes + step - 1) / step); const double t = now_s();
+    for (size_t i = 0; i < got.size(); i++) io_.read(direct_, to + i * step, std::min(step, bytes - i * step), off + i * step, &got[i], 1, 2);
+    io_.flush(); for (auto& g : got) io_.wait(g, 0); return now_s() - t;
+}
 void WeightStore::settle(Place& p) { for (auto& g : p.got) io_.wait(g, 0); }
 void WeightStore::read_ahead() {
     const int64_t k = (int64_t)stream_.size(); if (!k) return;
@@ -141,7 +184,7 @@ uint64_t WeightStore::least_cache(int layers, uint64_t lend) const {
 }
 void WeightStore::init_cache(uint64_t ram, int layers) {
     layers = std::min(layers, (int)dir.experts.size()); if (!layers) return;
-    std::vector<int> need; sizes_.resize(layers); const int main = (int)dir.i("layers");
+    std::vector<int> need; pools_.clear(); sizes_.assign(layers, {}); const int main = (int)dir.i("layers");  // an attempt with less room may have failed before
     for (int l = 0; l < layers; l++) for (auto& [b, k] : loaded_sizes(l)) {
         size_t i = 0; while (i < pools_.size() && pools_[i].bytes != b) i++;
         if (i == pools_.size()) { pools_.push_back({b, 0, 0}); need.push_back(0); }

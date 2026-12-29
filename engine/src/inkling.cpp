@@ -131,7 +131,7 @@ void Inkling::forward(State& base, const int* tokens, int n, float* logits, int 
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
     s.midway = recurrent_;
-    const int64_t P = s.len(); const size_t all = size_t(n) * D; const Work work(*this, n); double t0 = now_s(); auto lap = [&](double& a) { const double t = now_s(); a += t - t0; t0 = t; };
+    const int64_t P = s.len(); s.reach(P + n); const size_t all = size_t(n) * D; const Work work(*this, n); double t0 = now_s(); auto lap = [&](double& a) { const double t = now_s(); a += t - t0; t0 = t; };
     float *x = scratch(S_X, all), *mid = scratch(S_MID, all), *y = scratch(S_Y, all), *now = scratch(S_NOW, size_t(kChunk) * D), *in = scratch(S_IN, size_t(kChunk) * 3 * D), *norms = scratch(S_N, size_t(kChunk) * 3 * D);
     std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, x, D);
     auto norm = [&](const float* w, const float* from, int m, float* to, float eps) { pool.split(m, [&](int a, int e) { for (int t = a; t < e; t++) K.rms_norm(from + size_t(t) * D, w, D, eps, to + size_t(t) * D); }); };

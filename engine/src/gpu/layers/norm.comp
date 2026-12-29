@@ -1,25 +1,35 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "room.glsl"
-// rms_norm() of a vector for each token, if NORMED, and what follows: the input of the next product, or with ADD to[i] = (to[i] + x[i] * by) * mul.
+// rms_norm() of a vector for each token, if NORMED, and what follows: the input of the next product, or with ADD to[i] = (to[i] + x[i] * by) * mul and then, with NEXT,
+// the input of the next product made of that: 1 as it is, 2 after a norm of its own. As one program these need no wait in between.
 layout(constant_id = 0) const uint NORMED = 1;
 layout(constant_id = 1) const uint ADD = 0;
+layout(constant_id = 2) const uint NEXT = 0;
 layout(local_size_x = 64) in;
-layout(push_constant) uniform Push { uint x, bias, weight, dim, to, record, nc; float eps, by, mul; } p;  // to, record: floats and as put_input() makes them, both for nc inputs; one may be missing. bias: added to x first
+layout(push_constant) uniform Push { uint x, bias, weight, dim, to, record, nc; float eps, by, mul; uint next_to, next_weight; float next_eps; } p;  // to, record: floats and as put_input() makes them, both for nc inputs; one may be missing. With ADD next_to stands for the first. bias: added to x first
 shared float part[16], factor;
 
-float raw(uint at, uint i) { const float x = get(at + i); return p.bias == NONE ? x : sum_of(x, constant(p.bias + i)); }
-float value(uint at, uint i) { const float x = raw(at, i); return NORMED == 1 ? product_of(product_of(x, factor), constant(p.weight + i)) : x; }
+float raw(uint at, uint bias, uint i) { const float x = get(at + i); return bias == NONE ? x : sum_of(x, constant(bias + i)); }
+float value(uint at, uint bias, bool normed, uint weight, uint i) { const float x = raw(at, bias, i); return normed ? product_of(product_of(x, factor), constant(weight + i)) : x; }
+void measure(uint at, uint bias, float eps) {  // sum_sq() adds up its squares in 16 sums
+    const uint me = gl_LocalInvocationIndex; if (me < 16) { float s = 0; for (uint i = me; i < p.dim; i += 16) { const float x = raw(at, bias, i); s = mul_add(x, x, s); } part[me] = s; }
+    barrier();
+    if (me == 0) { float s = sum_of(part[0], part[8]); for (uint i = 1; i < 8; i++) s = sum_of(s, sum_of(part[i], part[i + 8])); factor = divide(1.0, root(sum_of(divide(s, float(p.dim)), eps))); }
+    barrier();
+}
+void inputs(uint at, uint bias, bool normed, uint weight, uint to) {
+    const uint me = gl_LocalInvocationIndex, t = gl_WorkGroupID.x;
+    if (to != NONE) for (uint i = me; i < p.nc; i += 64) set(to + t * p.nc + i, i < p.dim ? value(at, bias, normed, weight, i) : 0.0);
+    if (p.record != NONE) for (uint k = me; k < p.nc / 32; k += 64) { float x[32]; for (uint i = 0; i < 32; i++) x[i] = k * 32 + i < p.dim ? value(at, bias, normed, weight, k * 32 + i) : 0.0; ready(p.record + t * record(p.nc), p.nc, k, x); }
+}
 void main() {
     if (stopped()) return;
-    const uint me = gl_LocalInvocationIndex, t = gl_WorkGroupID.x, at = p.x + t * p.dim;
-    if (NORMED == 1) {  // sum_sq() adds up its squares in 16 sums
-        if (me < 16) { float s = 0; for (uint i = me; i < p.dim; i += 16) { const float x = raw(at, i); s = mul_add(x, x, s); } part[me] = s; }
-        barrier();
-        if (me == 0) { float s = sum_of(part[0], part[8]); for (uint i = 1; i < 8; i++) s = sum_of(s, sum_of(part[i], part[i + 8])); factor = divide(1.0, root(sum_of(divide(s, float(p.dim)), p.eps))); }
-        barrier();
-    }
-    if (ADD == 1) { for (uint i = me; i < p.dim; i += 64) { const uint to = p.to + t * p.dim + i; set(to, product_of(mul_add(value(at, i), p.by, get(to)), p.mul)); } return; }
-    if (p.to != NONE) for (uint i = me; i < p.nc; i += 64) set(p.to + t * p.nc + i, i < p.dim ? value(at, i) : 0.0);
-    if (p.record != NONE) for (uint k = me; k < p.nc / 32; k += 64) { float x[32]; for (uint i = 0; i < 32; i++) x[i] = k * 32 + i < p.dim ? value(at, k * 32 + i) : 0.0; ready(p.record + t * record(p.nc), p.nc, k, x); }
+    const uint at = p.x + gl_WorkGroupID.x * p.dim, to = p.to + gl_WorkGroupID.x * p.dim;
+    if (NORMED == 1) measure(at, p.bias, p.eps);
+    if (ADD == 0) { inputs(at, p.bias, NORMED == 1, p.weight, p.to); return; }
+    for (uint i = gl_LocalInvocationIndex; i < p.dim; i += 64) set(to + i, product_of(mul_add(value(at, p.bias, NORMED == 1, p.weight, i), p.by, get(to + i)), p.mul));
+    if (NEXT == 0) return;
+    memoryBarrierBuffer(); barrier(); if (NEXT == 2) measure(to, NONE, p.next_eps);
+    inputs(to, NONE, NEXT == 2, p.next_weight, p.next_to);
 }

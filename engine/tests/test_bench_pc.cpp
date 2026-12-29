@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 #include "bench_pc.h"
 #include "offers.h"
@@ -36,6 +37,21 @@ int main() {
       check("the 31B is very slow without 23 GB, said before anything was measured, too", eight.fits == "slow" && eight.why.find("14GB") != eight.why.npos && much.why.find("23GBにすると") != much.why.npos && much.pace < 0.3 && full.fits == "yes" && full.pace < 3);
       check("a table that stays on the disk needs no RAM", inner.fits == "yes" && inner.ram < 4e9); }
 
+    {   // The shelf: every entry can be loaded and checked, and its progress is reckoned with a size that is one
+        std::set<std::string> ids, titles; bool whole = true, sizes = true;
+        for (auto& o : shelf()) {
+            const Source& s = o.source; whole = whole && ids.insert(o.id).second && titles.insert(o.title).second && !s.repo.empty() && s.commit.size() == 40 && !s.licence.empty() && !o.what.empty() && (!s.guess.size || (s.guess.sha256.size() == 64 && s.guess_commit.size() == 40));
+            for (auto& f : s.files) whole = whole && f.size && f.sha256.size() == 64;
+            sizes = sizes && s.packed > s.bytes() / 2 && s.packed <= s.bytes() * 3 / 2;
+        }
+        check("the shelf is complete", whole && ids.count("gemma-4-31B-it-UD-IQ3_XXS") && ids.count("gemma-4-31B_q4_0-it")); check("and knows the sizes of its models", sizes);
+        const auto light = [](Pc p) { return fit_of(11837782976., 30.7e9, "gemma-4-31B-it-UD-IQ3_XXS Gemma 4 31B 軽量版", "gemma4", p); }; const Fit card = light({7e9, 13e9, 7e9, 3.5e9, 40e9}), large = light({5e9, 13e9, 11e9, 3.5e9, 40e9}), low = light({5e9, 13e9, 7e9, 3.5e9, 40e9}), none = light({5e9, 13e9, 0, 3.5e9, 40e9});
+        check("the 31B in 3 bits fits with a card of 12 GB and a limit of 5 GB, or 8 GB and 7 GB, as its line says; without a card it is very slow", card.fits == "yes" && large.fits == "yes" && low.fits == "slow" && low.why.find("7GBにすると") != low.why.npos && none.fits == "slow" && none.waits);
+        const auto with = [&](double spare, bool keeps) { return light({5e9, 24e9, 0, 3.5e9, 40e9, spare, keeps}); }; const Fit off = with(12e9, false), on = with(12e9, true), few = with(8e9, true); const auto says = [](const Fit& f, const char* x) { return f.why.find(x) != f.why.npos; };
+        check("with its file in free memory it is faster, and says from where it reads", on.fits == "slow" && on.pace > 2 * off.pace && says(on, "控えから") && !says(on, "SSD")); check("the switch is named where it helps, and only there", says(off, "控えを置く") && off.pace == none.pace && !says(none, "控え") && !says(on, "オン"));
+        check("too little free memory counts as none", few.pace == none.pace && says(few, "SSD") && !says(few, "控え"));
+        const auto moe = [&](double spare, bool keeps) { return fit_of(62.3e9, 35e9, "Qwen4-35B-A3B", "qwen4exp", {5e9, 24e9, 0, 3.5e9, 40e9, spare, keeps}); }; check("the same with experts", moe(70e9, true).pace > moe(70e9, false).pace && says(moe(70e9, false), "控えを置く") && moe(30e9, true).pace == moe(0, false).pace);
+    }
     const std::string dir = utf8(std::filesystem::temp_directory_path() / fs_path("mk 計測 " + std::to_string(uint64_t(now_s() * 1e6)))); std::filesystem::create_directories(fs_path(dir)); auto empty = [&] { return std::filesystem::is_empty(fs_path(dir)); };
     { File f; f.create_temporary(dir); Buffer a(8 * kPage), b(8 * kPage); for (size_t i = 0; i < a.n; i++) a.p[i] = uint8_t(i * 7 + i / 256); f.write_at(a.p, a.n, 0); f.write_at(a.p, a.n, a.n); f.sync(); f.read_at(b.p, b.n, b.n);
       check("a temporary file", f.size() == 2 * a.n && !std::memcmp(a.p, b.p, a.n)); f.close(); check("it is gone when it is closed", empty()); }
