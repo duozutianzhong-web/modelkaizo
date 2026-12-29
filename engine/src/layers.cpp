@@ -11,7 +11,7 @@
 namespace mk {
 
 Model::Model(const Options& o) : pool(o.threads > 0 ? o.threads : physical_cores()), K(kernels()), opt(o), crew_(pool.most()), fewer_(o.threads <= 0) {
-    ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads);
+    ws = o.hollow ? std::make_unique<WeightStore>(*o.hollow, K.compact_below) : std::make_unique<WeightStore>(o.path, K.compact_below, o.io_threads, o.spare);
     auto& d = ws->dir; vocab = (int)d.tokens.size(); tok.init(d); heat_.assign((vocab + kRows - 1) / kRows, 0);
     PackDir none; none.tokens.swap(d.tokens); none.merges.swap(d.merges); none.token_types.swap(d.token_types); none.token_scores.swap(d.token_scores);  // the tokenizer has its own
     none = {}; return_free_memory();
