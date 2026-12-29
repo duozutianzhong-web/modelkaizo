@@ -1,0 +1,100 @@
+# The small PC as the server offers it: its settings, runs and what is typed into them, the files of a conversation, whose they are, and what a relay may ask for.
+# serve.py PROGRAM TRIAL. TRIAL: modelkaizo_trial, whose small PC (fake.cpp) only pretends to run something; each line of a command is one thing that it does.
+import http.client, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from tools import *
+program, trial = (os.path.abspath(x) for x in sys.argv[1:3]); check = Checks(); here = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = json.dumps({'</think>': 'はい。\n', 'はい。\n': '<|im_end|>'}); hexed = lambda s: (s if isinstance(s, bytes) else s.encode()).hex(); quoted = lambda p: '/'.join(map(urllib.request.quote, p.split('/')))
+
+class Shop(Server):  # in a folder of its own, also for the settings
+    def __init__(s, program, pack, d, *a, **env): s.at = d; super().__init__(program, pack, os.path.join(d, 'chats'), '--data', d, *a, env=env)
+    def owner(s): s.me = json.loads(s.ask('POST', '/api/enter', {'code': re.findall(r'#code=(\w+)', s.words())[-1]})[1])['secret']
+    def post(s, path, body, head={}): code, r = s.ask('POST', path, body, head); return code, json.loads(r or b'{}')
+    def ready(s):
+        s.post('/api/workshop', {'make': True})
+        while s.get('/api/status')['workshop'].get('job'): time.sleep(0.02)
+    def begin(s, chat, command='', **more):  # a run: the answer, still open
+        c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=60); c.request('POST', '/api/run', json.dumps({'chat': chat, 'command': command, **more}), {'X-Secret': s.me, 'Content-Type': 'application/json'}); r = c.getresponse(); r.of = c
+        return r
+    def run(s, chat, command='', **more):
+        r = s.begin(chat, command, **more); return Run([json.loads(x) for x in r]) if r.status == 200 else (r.status, json.loads(r.read())['error'])
+    def files(s, chat): return {x['path']: x['size'] for x in s.get(f'/api/chats/{chat}/work')['files']}
+    def file(s, chat, path): return s.ask('GET', f'/api/chats/{chat}/work/{quoted(path)}')
+    def put(s, chat, path, data=b'x', method='PUT'): return s.ask(method, f'/api/chats/{chat}/work/{quoted(path)}', data if method == 'PUT' else None)[0]
+class Run:
+    def __init__(s, l): s.lines = l; s.o, s.e = (''.join(x.get(k, '') for x in l) for k in 'oe'); s.files = {x['file']['path']: x['file']['size'] for x in l if 'file' in x}; s.gone = [x['gone'] for x in l if 'gone' in x]; s.steps = [x['step'] for x in l if 'step' in x]; s.done = l[-1].get('done')
+    def __repr__(s): return repr(s.lines)[:3000]
+def until(f, what='nothing happens'):
+    t = time.time()
+    while not (r := f()):
+        if time.time() - t > 20: raise RuntimeError(what)
+        time.sleep(0.01)
+    return r
+def line(r, key):  # reads on to the next one with this
+    while x := r.readline():
+        if key in (x := json.loads(x)): return x[key]
+
+def settings(pack, d):  # those of the program itself: they are kept, and wrong ones refused
+    with Shop(program, pack, d) as s:
+        id = s.say(text='x').id; guest = s.me; check(s.ask('GET', '/api/workshop')[0] == s.post('/api/workshop', {'rules': {'net': 'all'}})[0] == 403 and 'own' not in s.get('/api/status')['workshop'], 'somebody else cannot see or change the settings'); s.owner()
+        r = s.get('/api/workshop'); check(r['is'] == 'none' and r['rules']['use'] == 'free' and r['rules']['net'] == 'none' and r['agent'] == {'start': 'plan', 'pc': True, 'search': True, 'notes': True, 'write': True, 'minutes': 30, 'steps': 40}, 'the settings at first', r)
+        code, r = s.post('/api/workshop', {'rules': {'use': 'ask', 'net': 'some', 'hosts': ['PyPI.org'], 'memory': 512}, 'agent': {'start': 'now', 'write': False, 'minutes': 90}}); check(code == 200 and r['rules']['use'] == 'ask' and r['rules']['hosts'] == ['pypi.org'] and r['agent']['start'] == 'now' and not r['agent']['write'] and r['agent']['minutes'] == 90 and r['agent']['steps'] == 40, 'are changed', r)
+        for what, q in {'memory': {'rules': {'memory': 5}}, 'a host': {'rules': {'hosts': ['127.0.0.1']}}, 'a way to start': {'agent': {'start': 'x'}}, 'minutes': {'agent': {'minutes': 481}}, 'steps': {'agent': {'steps': 9}}, 'steps in words': {'agent': {'steps': 'many'}}, 'a tool': {'agent': {'pc': 'yes'}}, 'an addition': {'add': 'nothing'}, 'JSON': b'{'}.items(): c, e = s.post('/api/workshop', q); check(c == 400 and e['error'], 'refused: ' + what, [c, e])
+        check(s.ask('POST', '/api/workshop', {'remove': True}, {'Origin': 'http://evil.example'})[0] == s.ask('POST', '/api/workshop', {'remove': True}, {'Sec-Fetch-Site': 'cross-site'})[0] == s.ask('POST', '/api/workshop', {'remove': True}, {'X-Relay': '1'})[0] == 403, 'other sites and an open relay cannot')
+        s.end(); s.start(); again = s.get('/api/workshop'); check(again['rules'] == r['rules'] and again['agent'] == r['agent'], 'and they are there after a new start', again); lines = open(os.path.join(d, 'settings.txt'), encoding='utf-8').read(); check('agent_write=off' in lines and 'agent_steps' not in lines, 'what is usual has no line', lines)
+        s.post('/api/workshop', {'agent': {'start': 'plan', 'write': True, 'minutes': 30}}); check('agent_' not in open(os.path.join(d, 'settings.txt'), encoding='utf-8').read(), 'nor what is usual again')
+        s.end(); open(os.path.join(d, 'settings.txt'), 'a').write('agent_minutes=x\nagent_pc=perhaps\nagent_steps=100000\nagent_notes=off\n'); s.start(); r = s.get('/api/workshop')['agent']; check((r['minutes'], r['pc'], r['steps'], r['notes']) == (30, True, 40, False), 'nonsense in the file counts as not said', r)
+        id = s.say(text='x').id; r = s.run(id, 'x'); check(r[0] == 400 and '用意されていません' in r[1], 'no run before there is one', r)
+
+def runs(pack, d):
+    with Shop(trial, pack, d) as s:
+        s.owner(); id = s.say(text='x').id; w = s.get('/api/status')['workshop']; check(w == {'made': False, 'have': [], 'own': True}, 'the state before it is made', w)
+        s.post('/api/workshop', {'make': True}); w = s.get('/api/status')['workshop']; check(not w['made'] and w['job'] == {'id': 'base', 'done': 0.5, 'now': '用意しています'}, 'while it is made', w); r = s.run(id, 'x'); c = s.post('/api/workshop', {'add': 'cpp'}); check(r[0] == 400 and '用意しているところ' in r[1] and c[0] == 400, 'no run yet, and nothing else is made', [r, c]); until(lambda: s.get('/api/status')['workshop']['made'])
+        r = s.run(id, language='cpp', code='x'); check(r[0] == 400 and 'C++' in r[1], 'C++ needs an addition', r); s.post('/api/workshop', {'add': 'cpp'}); w = s.get('/api/status')['workshop']; check(w['made'] and w['job']['id'] == 'cpp', 'while something is added', w); until(lambda: s.get('/api/status')['workshop']['have'] == ['cpp']); r = s.run(id, language='c++', code='x'); check(r.o.startswith('$ g++ ') and 'main.cpp=x\n' in r.o, 'then it goes', r)
+        r = s.run(id, f'out {hexed("漢")[:2]}\nerr {hexed("é")[:2]}\nout {hexed("漢")[2:]}\nerr {hexed("é")[2:]}\nout ff\nout {hexed("😀")[:6]}\nexit 3'); check(r.o == '漢\ufffd\ufffd' and r.e == 'é' and r.done['code'] == 3 and not r.done['late'] and not r.done['stopped'] and not r.done['cut'] and r.done['why'] == '' and r.steps == ['running'], 'letters that come in pieces are sent whole', r)
+        r = s.run(id, 'out 1b5b33316d00410a'); check(r.o == '\x1b[31m\0A\n', 'signs of the terminal'); check(s.files(id) == {}, 'and nothing is kept of the program')
+        r = s.run(id, language='python', code='print(1)'); check(r.o == '$ python3 main.py\nmain.py=print(1)\n' and s.files(id) == {}, 'code by its language, which is not kept', r); r = s.run(id, language='js', files=[{'path': 'a/b.js', 'text': 'x'}]); check(r.o.startswith('$ qjs a/b.js\n'), 'or by its file', r)
+        for what, q in {'nothing to run': {}, 'an unknown language': {'language': 'cobol', 'code': 'x'}, 'a path out of it': {'command': 'x', 'files': [{'path': '../x', 'text': ''}]}, 'broken base64': {'command': 'x', 'files': [{'path': 'x', 'base64': '!'}]}}.items(): r = s.run(id, **q); check(isinstance(r, tuple) and r[0] == 400 and r[1], 'refused: ' + what, r)
+
+        # Files: what is made is kept, what is gone is removed, what comes along is for one run.
+        r = s.run(id, 'write a.txt eins\nwrite 結果/表.csv 1,2\nwrite a:b x\nfill big 17000000'); check(r.files == {'a.txt': 4, '結果/表.csv': 3} == s.files(id) and sorted(r.done['left']) == ['a:b', 'big'], 'what a run makes is kept, as far as it can be', r); check(s.file(id, '結果/表.csv') == (200, b'1,2') and s.file(id, 'b')[0] == 404, 'and can be fetched')
+        r = s.run(id, 'cat a.txt\nls\ndelete a.txt\nwrite 結果/表.csv 3', files=[{'path': 'a.txt', 'text': 'zwei'}, {'path': 'c', 'base64': 'AAH/'}]); check(r.o == 'zweia.txt 4\nc 3\n結果/表.csv 3\n' and r.gone == ['a.txt'] and r.files == {'結果/表.csv': 1} == s.files(id), 'files that come along, and one that is deleted', r)
+        check(s.put(id, 'x/y z%.bin', bytes(range(256))) == 200 and s.file(id, 'x/y z%.bin')[1] == bytes(range(256)) and s.run(id, 'cat 結果/表.csv\nls').o.endswith('x/y z%.bin 256\n結果/表.csv 1\n'), 'a file put there is there in the next run', s.files(id)); check(s.put(id, 'x/y z%.bin', method='DELETE') == 200 and s.put(id, 'x/y z%.bin', method='DELETE') == 200 and set(s.files(id)) == {'結果/表.csv'}, 'and can be removed')
+        got = {p: s.ask('PUT', f'/api/chats/{id}/work/{p}', b'x')[0] for p in ('../x', '..%2Fx', 'a/%2e%2e/b', '%00', 'a%0Ab', 'con', 'a%3Ab', '%', '%zz', '%ff', '/etc/passwd', '結果'.encode().hex() * 20)}; check(all(x in (400, 404) for k, x in got.items() if k != '/etc/passwd') and set(s.files(id)) <= {'結果/表.csv', 'etc/passwd'}, 'paths that lead elsewhere or cannot be', got)
+        s.ask('DELETE', f'/api/chats/{id}/work/etc/passwd'); check(s.put(id, 'big', b'x' * 17000000) == 400 and s.ask('POST', f'/api/chats/{id}/work/a', {})[0] in (400, 404) and set(s.files(id)) == {'結果/表.csv'}, 'one that is too large')
+
+        # Typing, stopping, waiting, and connections that break
+        r = s.begin(id, 'out 41\nread', run='7'); line(r, 'o'); a = [s.post('/api/run/input', {'chat': id, 'run': '7', 'text': t})[0] for t in ('ein\n', '漢字')]; b = s.post('/api/run/input', {'chat': id, 'run': '8', 'text': 'x'})[0]; c = [s.post('/api/run/input', {'chat': id, **q})[0] for q in ({'end': True}, {'text': 'x'})]; rest = Run([json.loads(x) for x in r]); check(a == [200, 200] and b == 404 and c[0] == 200 and c[1] in (400, 404) and rest.o.replace('><', '') == '<ein\n漢字>end\n', 'typing into a run', [a, b, c, rest])
+        check(s.run(id, 'read', input='all', open=False).o == '<all>end\n' and s.run(id, 'far').o == 'near\n', 'input that comes with it; this PC is near'); r = s.begin(id, 'size\nread\nsize', rows=24, columns=80); check(line(r, 'o') == '24x80\n' and s.post('/api/run/size', {'chat': id, 'rows': 30, 'columns': 100})[0] == s.post('/api/run/input', {'chat': id, 'end': True})[0] == 200 and Run([json.loads(x) for x in r]).o == 'end\n30x100\n', 'a terminal and its size')
+        r = s.begin(id, 'write kept 1\nout 41\nsleep 60', run=5); line(r, 'o'); t = time.time(); s.post('/api/run/stop', {'chat': id, 'run': 5}); done = line(r, 'done'); check(done['stopped'] and time.time() - t < 3 and 'kept' in s.files(id), 'stopping, and what it had made stays', done)
+        r = s.begin(id, 'out 41\nsleep 60', run=1); line(r, 'o'); second = s.begin(id, 'ls', run=2); check(line(second, 'step') == 'waiting', 'a second one waits'); third = s.begin(id, 'ls', run=3); line(third, 'step'); s.post('/api/run/stop', {'chat': id, 'run': 3}); check(line(third, 'done')['stopped'], 'can be stopped meanwhile'); check(s.run(id, 'x', run=2)[0] == 400, 'one number is one run')
+        def leave(r): r.close(); r.of.close()  # as a browser does whose page was closed
+        t = time.time(); leave(r); done = line(second, 'done'); check(done['code'] == 0 and time.time() - t < 3, 'a connection that breaks ends its run, and the next one begins', done); r = s.begin(id, 'sleep 60'); line(r, 'step'); leave(r); check(s.run(id, 'out 41').o == 'A', 'also when it says nothing')
+        r = s.run(id, 'write kept2 1\nbreaks'); check(r.done['code'] == -1 and r.done['why'] == 'こわれました' and s.run(id, 'out 41').o == 'A', 'a small PC that breaks is an error message', r)
+
+        # Whose they are
+        mine, s.me = s.me, secrets.token_hex(32); r = [s.run(id, 'ls')[0], s.ask('GET', f'/api/chats/{id}/work')[0], s.file(id, 'kept')[0], s.put(id, 'kept', b'2'), s.put(id, 'kept', method='DELETE'), s.post('/api/run/stop', {'chat': id})[0], s.post('/api/agent', {'chat': id, 'go': True})[0]]; other = s.say(text='x').id; near = s.run(other, 'far').o; s.me = mine
+        check(set(r) == {404} and s.file(id, 'kept') == (200, b'1'), 'somebody else gets nothing of it', r); check(near == 'far\n', 'and has neither network nor folders of this PC'); check([s.run(x, 'ls')[0] for x in ('', '1-1', '../x')] == [404] * 3, 'unknown conversations')
+        check(s.ask('GET', f'/api/chats/{id}/work', None, {'X-Relay': '1'})[0] == s.ask('POST', '/api/run', {'chat': id, 'command': 'ls'}, {'Origin': 'null'})[0] == s.ask('PUT', f'/api/chats/{id}/work/a', b'x', {'Origin': 'http://evil.example'})[0] == 403, 'other sites and an open relay get nothing, either')
+        e = [s.post('/api/agent', {'chat': id, **q})[0] for q in ({}, {'go': True, 'minutes': 0}, {'go': True, 'steps': 301}, {'go': True, 'steps': 200, 'minutes': 400}, {'pause': True}, {'text': 'mehr'})]; check(e == [400, 400, 400, 200, 200, 200], 'the agent is told', e)
+
+        # On the disk, after a new start, in the plain copy, and when the conversation goes
+        quiet(s); folder = next(a for a, _, f in os.walk(s.at + '/chats') if a.endswith(id) and 'work' in f); check(os.path.exists(os.path.join(folder, 'work')) and not odd(tree(s.at + '/chats'), CHATS) and '結果'.encode() not in open(os.path.join(folder, 'work'), 'rb').read(), 'sealed, in one file with a name that is known', tree(s.at + '/chats'))
+        before = s.files(id); s.end(); open(os.path.join(folder, 'work.tmp'), 'w').write('x'); s.start(); check(s.files(id) == before != {} and not os.path.exists(os.path.join(folder, 'work.tmp')), 'there after a new start, without remains', before)
+        to = os.path.join(s.at, 'plain'); r = subprocess.run([program, 'plain', to, '--dir', s.at + '/chats'], capture_output=True, encoding='utf-8', env=s.env, timeout=60); copy = os.path.join(to, id, 'work', '結果', '表.csv'); check(r.returncode == 0 and os.path.exists(copy) and open(copy, 'rb').read() == s.file(id, '結果/表.csv')[1], 'they are in the plain copy', r)
+        s.ready(); r = s.begin(id, 'out 41\nsleep 60'); line(r, 'o'); check(s.ask('DELETE', '/api/chats/' + id)[0] == 200 and line(r, 'done') is not None, 'deleting the conversation ends its run'); until(lambda: not os.path.exists(folder), 'the folder stays'); check(s.ask('GET', f'/api/chats/{id}/work')[0] == 404, 'and its files are gone')
+        s.post('/api/workshop', {'remove': True}); check(not s.get('/api/status')['workshop']['made'], 'the small PC can be removed')
+
+def outside(pack, d):
+    if not (node := shutil.which('node')): return print('no node: what comes through a relay is not tried')
+    with Shop(trial, pack, d) as s:
+        link = subprocess.run([trial, 'link'], capture_output=True, encoding='utf-8', env=s.env, timeout=60).stdout.strip(); s.owner(); id = s.say(text='x').id; s.ready()
+        r = subprocess.run([node, os.path.join(here, 'far.mjs'), str(s.port), link, s.me, id], capture_output=True, encoding='utf-8', timeout=120); print(r.stdout + r.stderr, end=''); check(r.returncode == 0, 'what comes through a relay')
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    pack = make(program, d, 'talks', 'qwen4exp', SCRIPT)
+    def part(what, f, *a):
+        try: f(*a)
+        except Exception as e: check(False, what, [repr(e), [x.lineno for x in traceback.extract_tb(e.__traceback__)]])
+    for _ in at_once([lambda f=f: part(f.__name__, f, pack, os.path.join(d, f.__name__)) for f in (settings, runs, outside)]): pass
+sys.exit(check.bad != 0)

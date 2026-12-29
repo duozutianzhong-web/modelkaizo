@@ -28,7 +28,8 @@ public:
     // command goes to `sh -c` in /work, where exactly `files` lie then, as an ordinary user without rights. seconds: 0, or fewer than the rules allow.
     // rows, columns: not 0 for a terminal: then all output is `out`, and type() is the keyboard.
     // far: asked for through the relay. Then without network and folder.
-    struct Job { std::vector<File> files; std::string command, input; int seconds = 0, rows = 0, columns = 0; bool far = false; };
+    // open: the standard input goes on after `input`, with type(), until end_input(); else it ends there. A terminal is always open.
+    struct Job { std::vector<File> files; std::string command, input; int seconds = 0, rows = 0, columns = 0; bool far = false, open = false; };
     // code: of the command, 128 + N if signal N ended it, -1 if it never ran, and then why says so, for people. late: its time was over. stopped: by `stop`.
     // made: files that are new or changed; gone: those that it deleted. cut: more output than 1 MB, or files beyond the limits: the rest is missing.
     struct Outcome { int code = -1; bool late = false, stopped = false, cut = false; std::string out, err, why; std::vector<File> made; std::vector<std::string> gone; double seconds = 0; };
@@ -50,6 +51,7 @@ public:
     void reset();                               // as it was when it was made: ends what runs in it
     void remove();                              // deletes all of it from the disk
     Outcome run(const Job& job, const Live& live, const std::atomic<bool>& stop);  // one at a time, a second one waits. Does not ask: `use` is for the caller
+    // The next three belong to the run() that has its turn, also before its command has begun: then they are kept for it.
     void type(std::string_view text);           // to the command that runs, as its standard input
     void end_input();                           // no more of it
     void resize(int rows, int columns);         // the terminal

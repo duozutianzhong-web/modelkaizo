@@ -11,11 +11,14 @@
 #include <stdexcept>
 #include <system_error>
 #include <thread>
+#include <tuple>
 
+#include "agent_rules.h"
 #include "eyes.h"
 #include "models_here.h"
 #include "other_model.h"
 #include "pc_limits.h"
+#include "pc_runs.h"
 #include "places.h"
 #include "platform.h"
 #include "update.h"
@@ -32,6 +35,7 @@ static Sock own(Sock s) { SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -66,6 +70,15 @@ void reply(Sock s, int code, const char* type, const std::string& body) {
 }
 void reply(Wire& w, int code, const char* type, const std::string& body) {
     if (w.box) reply(w.s, 200, "text/plain", w.box->whole(code, type, body)); else reply(w.s, code, type, body);
+}
+bool connected(Sock s) {  // whether the one who asked is still there: a browser that has left closes its end, and says nothing more before
+    char c;
+#ifdef _WIN32
+    WSAPOLLFD p{s, POLLRDNORM, 0}; if (WSAPoll(&p, 1, 0) <= 0) return true;
+#else
+    pollfd p{s, POLLIN, 0}; if (::poll(&p, 1, 0) <= 0) return true;
+#endif
+    return ::recv(s, &c, 1, MSG_PEEK) > 0;
 }
 bool receive(Sock s, Request& r) {  // leaves somebody's secret only in r
     std::string b; b.reserve(65536 + 16384 + 1); char buf[16384]; size_t end;  // never moves
@@ -106,7 +119,8 @@ bool of_notes(ChatEngine& chat, const Secret& who, const Request& r, const std::
     return true;
 }
 
-std::atomic<int> listening{0};  // to an answer, until its end has been sent
+std::atomic<int> listening{0};  // to an answer or a run, until its end has been sent
+struct Listens { Listens() { listening++; } ~Listens() { listening--; } };
 // A picture or a PDF of the vault for the answer that waits for it, piece by piece, and what the page makes of it. Under the same rule as of_notes().
 bool of_file(Sock s, ChatEngine& chat, const Request& r, const std::function<void(const Json&)>& say) {
     const std::string at = "/api/notes/file/"; if (r.path.rfind(at, 0) != 0) return false;
@@ -115,6 +129,68 @@ bool of_file(Sock s, ChatEngine& chat, const Request& r, const std::function<voi
     File f; f.open(chat.wanted_file(id)); const uint64_t n = f.size(); std::string b(65536, 0);
     if (!send_all(s, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(n) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")) return true;
     try { for (uint64_t i = 0; i < n; i += b.size()) { b.resize(size_t(std::min<uint64_t>(b.size(), n - i))); f.read_at(b.data(), b.size(), i); if (!send_all(s, b)) break; } } catch (const std::exception&) {}  // too short: the page sees that
+    return true;
+}
+
+// The small PC (workshop.h). What the page shows of it, everywhere: {made, have: [what was added]}, and at home {own, job: {id, done, now}, why}.
+Runs runs; std::mutex making_m; std::string making;  // what was ordered last: base, a part, reset or remove
+Json shop(const Workshop& pc, bool at_home) {
+    const auto s = pc.state(); std::string id; { std::lock_guard l(making_m); id = making.empty() ? "base" : making; } const bool busy = s.is == "making"; Json have = Json::array(); for (auto& p : s.parts) if (p.there) have.a.push_back(p.id);
+    Json j = Json::object({{"made", s.is == "ready" || s.is == "running" || (busy && id != "base" && id != "remove")}, {"have", have}}); if (!at_home) return j;
+    j.set("own", true); if (busy) j.set("job", Json::object({{"id", id}, {"done", s.done}, {"now", s.what}})); if (s.is == "broken") j.set("why", s.what);
+    return j;
+}
+Json shop_change(Workshop& pc, const Json& q) {
+    const auto on = [&](const char* k) { const Json* j = q.find(k); return j && j->b; }; const auto order = [&](const std::string& what, const auto& f) {
+        if (pc.state().is == "making") throw std::runtime_error("いま用意しているところです。終わるまでお待ちください。");
+        std::string before = what; { std::lock_guard l(making_m); making.swap(before); } try { f(); } catch (...) { std::lock_guard l(making_m); making = before; throw; }  // not held meanwhile: who asks for the state must not wait
+    };
+    if (const Json* j = q.find("rules")) pc.change(*j);
+    if (const Json* j = q.find("agent")) AgentRules::change(*j);
+    if (on("make")) order("base", [&] { pc.make(); });
+    if (const std::string p = q.str("add"); !p.empty()) { const auto l = pc.state().parts; if (std::none_of(l.begin(), l.end(), [&](auto& x) { return x.id == p; })) throw std::runtime_error("足せるものの中にありません: " + p); order(p, [&] { pc.make(p); }); }
+    if (on("reset")) order("reset", [&] { pc.reset(); });
+    if (on("remove")) order("remove", [&] { pc.remove(); });
+    Json j = pc.told(); j.set("agent", AgentRules::kept().told()); return j;
+}
+std::string unescaped(const std::string& s) {  // of an address
+    std::string r; const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    for (size_t i = 0; i < s.size(); i++) if (s[i] != '%') r += s[i]; else { const int a = i + 2 < s.size() ? digit(s[i + 1]) : -1, b = a < 0 ? -1 : digit(s[i + 2]); if (b < 0) throw std::runtime_error("no such file"); r += char(a << 4 | b); i += 2; }
+    return r;
+}
+std::string conversation(const Secret& who, const std::string& chat) { return owner_id(who) + "/" + chat; }  // of a run
+// Runs, what is said to them, and the agent. home: the page is on this PC, and the person is the one whose PC it is; else runs have neither network nor folders. False: no such address.
+bool of_pc(Sock s, Wire& w, ChatEngine& chat, const Secret& who, const Request& r, bool home, const std::function<void(const Json&)>& say) {
+    if (r.method != "POST" || (r.path.rfind("/api/run", 0) != 0 && r.path != "/api/agent")) return false;
+    const Json q = Json::parse(r.body); const std::string id = q.str("chat"); const auto on = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
+    if (r.path == "/api/run/allow") { chat.allow(who, id, q.str("id"), on("yes")); say(Json::object()); return true; }
+    if (r.path == "/api/agent") {
+        const AgentRules most = AgentRules::kept(); Json o = q.find("options") && q.find("options")->type == Json::Object ? *q.find("options") : Json::object(); if (!home) { o.set("notes", false); o.set("far", true); }
+        for (const auto& [k, top, limit] : {std::tuple("minutes", 480, most.minutes), std::tuple("steps", 300, most.steps)}) if (const Json* n = q.find(k)) { if (!(n->n >= 1 && n->n <= (home ? top : limit))) throw std::runtime_error("1回の仕事の上限は" + std::to_string(home ? top : limit) + (k[0] == 'm' ? "分" : "手") + "までです。"); o.set(k, int(n->n)); }  // from outside only what the settings allow
+        const std::string text = q.str("text"); if (!on("pause") && !on("go") && text.empty()) throw std::runtime_error("エージェントへの指示がありません。");
+        const auto l = update::question(); std::shared_ptr<Answer> a; if (!text.empty()) a = chat.agent(who, id, "steer", text, o);
+        if (on("pause")) a = chat.agent(who, id, "pause", "", o); else if (on("go")) a = chat.agent(who, id, "go", "", o);
+        say(Json::object({{"live", a != nullptr || chat.live(who, id) != nullptr}})); return true;
+    }
+    if (!chat.pc) throw std::runtime_error("仮想PCを使えません。");
+    const WorkFiles files = chat.files(who, id); const std::string whose = conversation(who, id);  // the first throws if it is not his
+    if (r.path == "/api/run/input") runs.input(*chat.pc, whose, q); else if (r.path == "/api/run/size") runs.resize(*chat.pc, whose, q); else if (r.path == "/api/run/stop") { const Json* n = q.find("run"); runs.stop(whose, !n ? "" : n->type == Json::Number ? std::to_string(int64_t(n->n)) : n->s); }
+    else if (r.path != "/api/run") return false;
+    else { std::unique_ptr<Listens> here; { const auto l = update::question(); here = std::make_unique<Listens>(); } runs.run(*chat.pc, files, whose, q, !home, [&] { return w.begin(200, "application/x-ndjson"); }, [&](const std::string& d) { return w.send(d); }, [&] { return connected(s); }); w.end(); return true; }
+    say(Json::object()); return true;
+}
+// What a conversation has in the small PC: /api/chats/ID/work is the list, and with a path behind it one of the files. False: no such address.
+bool of_work(Wire& w, ChatEngine& chat, const Secret& who, const Request& r, const std::function<void(const Json&)>& say) {
+    const std::string at = "/api/chats/"; if (r.path.rfind(at, 0) != 0) return false;
+    const size_t e = r.path.find('/', at.size()); if (e == std::string::npos || (r.path.compare(e, std::string::npos, "/work") && r.path.compare(e, 6, "/work/"))) return false;
+    const std::string path = r.path.size() > e + 6 ? unescaped(r.path.substr(e + 6)) : ""; const WorkFiles f = chat.files(who, r.path.substr(at.size(), e - at.size())); const auto list = [&] {
+        Json l = Json::array(); double all = 0; for (auto& x : f.list()) { l.a.push_back(Json::object({{"path", x.path}, {"size", double(x.bytes)}})); all += double(x.bytes); } say(Json::object({{"files", l}, {"size", all}}));
+    };
+    if (r.method == "GET" && path.empty()) list(); else if (path.empty()) return false;
+    else if (r.method == "GET") reply(w, 200, "application/octet-stream", f.read(path));
+    else if (r.method == "PUT") { f.change({{path, r.body}}); list(); }
+    else if (r.method == "DELETE") { f.change({}, {path}); list(); }
+    else return false;
     return true;
 }
 
@@ -146,7 +222,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             const std::string his = chat.status(who).str("answering"); const int64_t from = std::atoll(r.path.c_str() + std::min<size_t>(r.path.size(), 10)); if (door.is_own(who)) { Json j = monitor.json(from); if (at_home) j.set("limits", limits::state()); return say(j); }
             const Json j = monitor.json(from, his.empty() ? Monitor::Stranger : Monitor::Asker); return say(chat.status(who).str("answering") == his ? j : monitor.json(from, Monitor::Stranger));  // else it was the next one's turn meanwhile
         }
-        if (get && r.path == "/api/status") { Json j = chat.status(who); if (const std::string t = models_here::title(); !t.empty()) j.set("title", t); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); if (const auto m = other_model::state()) j.set("other", *m); if (const auto m = models_here::job()) j.set("job", *m); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
+        if (get && r.path == "/api/status") { Json j = chat.status(who); if (const std::string t = models_here::title(); !t.empty()) j.set("title", t); j.set("shared", !door.own()); j.set("own", door.is_own(who)); if (chat.pc) j.set("workshop", shop(*chat.pc, at_home)); if (at_home) { j.set("vault", chat.notes->settings().str("vault")); j.set("limits", limits::state()); if (const auto e = eyes::state()) j.set("eyes", *e); if (const auto m = other_model::state()) j.set("other", *m); if (const auto m = models_here::job()) j.set("job", *m); } if (!outside) if (const auto u = update::state()) j.set("update", *u); return say(j); }
         if (post && r.path == "/api/update") { if (outside) return reply(w, 403, "application/json", Json::object({{"error", "更新できるのは、modelkaizoが動いているPCの画面からだけです。"}}).dump()); update::change(Json::parse(r.body)); return say(Json::object()); }
         if (post && r.path == "/api/eyes") {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "ファイルを追加できるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
@@ -170,16 +246,22 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "使う量の上限を変えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
             const auto l = update::question(); if (post) limits::change(Json::parse(r.body)); return say(limits::state(get));  // the answer goes out before the program can end for it
         }
+        if ((get || post) && r.path == "/api/workshop") {
+            if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "仮想PCの設定を変えられるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
+            if (!chat.pc) throw std::runtime_error("仮想PCを使えません。");
+            const auto l = update::question(); return say(shop_change(*chat.pc, post ? Json::parse(r.body) : Json::object()));
+        }
         if (r.path.rfind("/api/notes", 0) == 0) {
             if (!at_home) return reply(w, 403, "application/json", Json::object({{"error", "保管庫を使えるのは、modelkaizoを動かしているPCの画面だけです。"}}).dump());
             if (of_file(s, chat, r, say) || of_notes(chat, who, r, say)) return;
         }
         // What was read in notes does not leave the PC with the conversation, not even for the same person.
         if (outside) {
-            const std::string id = r.path.rfind("/api/chats/", 0) == 0 && !post && r.method != "DELETE" ? r.path.substr(11, r.path.find('/', 11) - 11) : post && r.path == "/api/send" ? Json::parse(r.body).str("chat") : "";
+            const bool of_chat = r.path.rfind("/api/chats/", 0) == 0, whole = r.path.find('/', 11) == std::string::npos;  // whole: to delete it is allowed
+            const std::string id = of_chat && !post && (r.method != "DELETE" || !whole) ? r.path.substr(11, r.path.find('/', 11) - 11) : post && (r.path == "/api/send" || r.path == "/api/agent" || r.path.rfind("/api/run", 0) == 0) ? Json::parse(r.body).str("chat") : "";
             if (!id.empty() && chat.private_to_pc(who, id)) return reply(w, 403, "application/json", Json::object({{"error", "Obsidianのノートを読んだ会話は、modelkaizoを動かしているPCの画面でだけ開けます。"}}).dump());
         }
-        const auto question = [&] { Json q = Json::parse(r.body); if (!at_home) if (Json* o = const_cast<Json*>(q.find("options")); o && o->type == Json::Object) o->set("notes", false); return q; };  // only the page on this PC may have notes read
+        const auto question = [&] { Json q = Json::parse(r.body); if (!at_home) if (Json* o = const_cast<Json*>(q.find("options")); o && o->type == Json::Object) { o->set("notes", false); o->set("far", true); } else q.set("options", Json::object({{"far", true}})); return q; };  // only the page on this PC may have notes read, and the network and folders of the small PC
         // A code is worth a secret, or the conversations from before there were any.
         if (post && r.path == "/api/enter") {
             const auto e = door.enter(Json::parse(r.body).str("code"), outside);
@@ -191,16 +273,17 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (get && r.path == "/api/chats") return say(chat.list(who));
         // Listens to the answer that is being written there. What the conversation says of it is not complete yet and is left out by the listener.
         auto follow = [&](const std::string& id, const std::shared_ptr<Answer>& a) {
-            struct Listens { Listens() { listening++; } ~Listens() { listening--; } } here; const auto send = [&](const std::string& d) { return w.send(d); };
+            const Listens here; const auto send = [&](const std::string& d) { return w.send(d); };
             if (w.begin(200, "text/event-stream; charset=utf-8")) a ? a->follow(send) : (void)send(Answer::line(Json::object({{"type", "none"}, {"id", id}})));
             w.end();
         };
+        if (of_work(w, chat, who, r, say) || of_pc(s, w, chat, who, r, at_home, say)) return;
         if (get && r.path.rfind("/api/chats/", 0) == 0) {
             std::string id = r.path.substr(11); if (const size_t e = id.find("/live"); e != std::string::npos && e + 5 == id.size()) { id.resize(e); return follow(id, chat.live(who, id)); }
             if (const size_t e = id.find("/files/"); e != std::string::npos) return reply(w, 200, "text/plain; charset=utf-8", chat.file(who, id.substr(0, e), id.substr(e + 7)));
             const bool live = chat.live(who, id) != nullptr; Json c = chat.read(who, id); c.set("live", live); if (at_home) chat.vault->show(c); return say(c);  // in this order: what is not live any more is complete
         }
-        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { Json left = Json::array(); for (auto& x : chat.remove(who, r.path.substr(11))) left.a.push_back(x); return say(Json::object({{"left", left}})); }
+        if (r.method == "DELETE" && r.path.rfind("/api/chats/", 0) == 0) { Json left = Json::array(); runs.stop(conversation(who, r.path.substr(11))); for (auto& x : chat.remove(who, r.path.substr(11))) left.a.push_back(x); return say(Json::object({{"left", left}})); }
         if (r.path == "/api/place") {  // where the files are is only told on this PC
             const bool own = door.is_own(who); bool done = true; if (post) { done = chat.lighten(who, own); if (own) places::clean_data(true); }
             Json j = chat.taken(who, own, own && !outside); if (!done) j.set("later", true); return say(j);
@@ -239,7 +322,7 @@ void serve(ChatEngine& chat, Monitor& monitor, Door& door, Tunnel& tunnel, int p
     if (guided) std::printf("\n準備ができました。ブラウザの画面でお使いください。\n  画面が開かないときは、ブラウザに次のアドレスを入力してください(1時間以内に1回だけ使えます)\n  %s\n  終わるときは、この窓を閉じてください。\n", url().c_str()); else std::printf("ブラウザで開いてください: %s\n", url().c_str());
     std::fflush(stdout); if (guided && !update::page_is_open()) open_browser(url());
     std::thread([&chat] { chat.work(); }).detach(); std::thread([&tunnel] { for (;;) { std::this_thread::sleep_for(std::chrono::minutes(1)); tunnel.turn(Door::clock()); } }).detach();
-    update::serving(port, [&chat] { return chat.idle() && !listening; }); limits::works(); other_model::works(); models_here::works();
+    update::serving(port, [&chat] { return chat.idle() && !listening && !(chat.pc && chat.pc->state().is == "making"); }); limits::works(); other_model::works(); models_here::works();
     for (;;) {
         Sock s = own(::accept(l, nullptr, nullptr)); if (s == (Sock)-1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); continue; }  // too many are open
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);

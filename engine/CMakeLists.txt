@@ -93,8 +93,9 @@ endif()
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
   add_executable(modelkaizo src/main.cpp)
   target_link_libraries(modelkaizo PRIVATE mk)
-  # The same program for the test of updates: it says it is any version, and takes others from a server on this PC. It is never published.
-  add_executable(modelkaizo_trial src/main.cpp src/update.cpp)
+  # The same program for tests: it says it is any version, takes others from a server on this PC, and its small PC only pretends to run
+  # anything. It is never published.
+  add_executable(modelkaizo_trial src/main.cpp src/update.cpp tests/workshop/fake.cpp)
   target_compile_definitions(modelkaizo_trial PRIVATE MK_UPDATE_TRIAL)
   target_link_libraries(modelkaizo_trial PRIVATE mk)
   # Makes the text of arguments, file names and system messages UTF-8 on Windows.
@@ -219,6 +220,9 @@ add_test(NAME crypt COMMAND test_crypt)
 add_executable(test_sealed tests/test_sealed.cpp)
 target_link_libraries(test_sealed PRIVATE mk)
 add_test(NAME sealed COMMAND test_sealed)
+add_executable(test_work_files tests/test_work_files.cpp)
+target_link_libraries(test_work_files PRIVATE mk)
+add_test(NAME work_files COMMAND test_work_files)
 add_executable(test_door tests/test_door.cpp)
 target_link_libraries(test_door PRIVATE mk)
 add_test(NAME door COMMAND test_door)

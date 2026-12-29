@@ -40,7 +40,7 @@ administrator rights, no Windows feature to switch on; the same on Windows and L
 
 ## Interface (host side, `workshop.h`)
     struct File { std::string path, data; };                       // path relative to /work, no "..", 16 MB a file, 64 MB in all
-    struct Job { std::vector<File> files; std::string command, input; int seconds = 0; };   // command goes to sh -c in /work
+    struct Job { std::vector<File> files; std::string command, input; int seconds = 0; bool open = false; };   // command goes to sh -c in /work. open: the input goes on after `input`, until end_input()
     struct Outcome { int code = -1; bool late = false, stopped = false; std::string out, err; std::vector<File> made; double seconds = 0; };
     class Workshop { State state(); Outcome run(const Job&, live, const std::atomic<bool>& stop); void type(std::string_view); ... };
 
@@ -51,9 +51,30 @@ passes them on as "name, port" and bytes, so that nothing without a name can be 
 443, 22, 9418 and those that the settings name. The machine is told to keep its state by a frame `S`, which it takes itself.
 
 ## Addresses of the program
-`GET /api/workshop` state, permissions, sizes | `POST /api/workshop` permissions, make, add, reset, remove (not through the relay)
-`POST /api/run` {chat, files, command, input} answers a stream of lines {"o":..} {"e":..} {"file":..} {"done":..} | `POST /api/run/input`, `/api/run/stop`
-`GET /api/chats/ID/work` the files of a conversation | `PUT`, `DELETE /api/chats/ID/work/PATH`
+Errors are a status of 400, 403 or 404 with `{"error": "..."}`, plain Japanese. "At home": the page on this PC, of the person whose PC it is. Everything else, a relay above all, gets `far`: no network and no folders.
+
+**`GET /api/status`** has for everybody `"workshop": {"made": true, "have": ["cpp"]}`, at home also `"own": true`, `"job": {"id": "base" | an addition | "reset" | "remove", "done": 0.43, "now": "..."}` while something is made, and `"why"` if that failed. Without the key there is no small PC.
+
+**`GET /api/workshop`** (at home only, 403 else): what `Workshop::told()` says, `{is, what, done, disk, parts, rules}`, and `agent: {start: "plan" | "now", pc, search, notes, write: true | false, minutes: 5 to 480, steps: 10 to 300}` (`agent_rules.h`).
+`POST /api/workshop` with any of `{rules: {only what changes}, agent: {the same}, make: true, add: "cpp", reset: true, remove: true}` answers with the same as `GET`.
+
+**`POST /api/run`** `{chat, run, command, input, files: [{path, text | base64}], language, code, rows, columns, open}`. `run`: a number made by the page, by which the others below name it. The run gets the files of the conversation; `files` are for this run alone, in the place of those with the same names, and are not kept.
+Without `command` it is made from `language` (python, javascript, c, cpp, sh and their other names) and `code`, or the only one of `files`; C++ without its addition is an error that says so. `rows` and `columns`: a terminal. The standard input stays open after `input`, unless `open` is false.
+The answer, `application/x-ndjson`, one JSON on each line:
+
+    {"step": "waiting"}  {"step": "running"}      another run goes first; it is its turn
+    {"o": text}  {"e": text}                      output and errors, only whole letters; what is none is U+FFFD
+    {"file": {"path", "size"}}  {"gone": path}    after its end: new or changed, and kept already; deleted
+    {"done": {code, late, stopped, cut, seconds, why, left}}   the last line. left, if there is any: paths that could not be kept, by their name or for want of room
+    {}                                            a sign of life after 15 s of silence
+
+A connection that breaks ends the run. `POST /api/run/input` `{chat, run, text}` or `{chat, run, end: true}`, `/api/run/stop` `{chat, run}`, `/api/run/size` `{chat, run, rows, columns}`; without `run` the first of the conversation is meant, for `stop` all of them. What is typed before its turn is kept for it.
+`POST /api/run/allow` `{chat, id, yes}`: the answer to a question of the AI, 「毎回きく」.
+
+**`GET /api/chats/ID/work`** `{files: [{path, size}], size}`; `GET .../work/PATH` its bytes (each part percent-encoded); `PUT` (the body is the file) and `DELETE` answer with the new list. Who cannot read the conversation can do none of it, and a conversation with notes stays at home with its files, too.
+They lie in one sealed file, `work`, beside chat.json, so that a change is made at one stroke (`work_files.h`). Names: "/" between the parts, at most 200 bytes, no "..", no signs that nobody sees, nothing that Windows cannot have.
+
+**`POST /api/agent`** `{chat, pause: true | go: true | text: "...", minutes, steps, options}` answers `{live}`: whether it works now; then `/api/chats/ID/live` has it. `text` steers. `minutes` and `steps` are for this piece of work; from outside no more than the settings allow.
 
 ## The tools of the AI
 `run_code(language, code, input)`, `write_file(path, text)`, `read_file(path)`, `run_command(command)`. A question for code: write it, run it with small tests of its own, read
@@ -80,4 +101,4 @@ A goal instead of a question: the AI plans, works through the plan by itself wit
 
 Permissions (設定 → エージェント): 任せ方 計画を見せてから始める / 全部任せる; 使ってよい道具 仮想PC, ネット検索, ノートを読む, ノートに書く (each on or off); 1回の仕事の上限 30分 (5分 to 8時間), 40手 (10 to 300). What the virtual PC may do stands in its own settings.
 Page: a button 「エージェント」 beside 考える; the plan as a list at the top of the answer, the running step open, finished ones folded; 「止める」「一時停止」「続ける」; a sentence and a mark in the list of conversations while it works.
-Addresses: `POST /api/send` with `agent: true`; the steps come as lines of the answer's stream `{"plan": [..]}`, `{"step": n, "state": "open|done|failed", "result": ..}`, the rounds as those of the tools; `POST /api/agent` {chat, pause | go | steps, minutes}; permissions in `/api/workshop`.
+Addresses: `POST /api/send` with `agent: true`; the steps come as lines of the answer's stream `{"plan": [..]}`, `{"step": n, "state": "open|done|failed", "result": ..}`, the rounds as those of the tools; `POST /api/agent` and the permissions in `/api/workshop`: see above.
