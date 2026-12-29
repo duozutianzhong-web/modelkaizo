@@ -30,7 +30,7 @@ Offer Offer::of(const Json& j) {
 Offer offer_of(const HubPage& p, const Source& s) {
     Offer o; o.source = s; o.id = s.name(); o.title = file_title(p.title(), o.id); o.maker = p.maker(); o.family = p.family; o.weights = p.weights; o.sees = p.family == "qwen4exp" && o.id.starts_with("Qwen4-35B-A3B");  // for these we have the file with which they see
     static const std::regex free("uncensored|abliterat|heretic|obliterat|unfiltered|decensored|disinhibit|jailbr[eo]", std::regex::icase); if (std::regex_search(p.repo, free) || std::regex_search(o.id, free)) o.note = kFree;
-    if (!p.layout.empty()) try { o.thinks = ChatFormat::detect(p.family, p.layout, p.begins, p.ends, false).thinking == ChatFormat::NEVER ? "never" : "can"; } catch (const std::exception&) {}  // a layout that we do not know: nothing is said
+    if (!p.layout.empty()) try { const auto t = ChatFormat::detect(p.family, p.layout, p.begins, p.ends, false).thinking; o.thinks = t == ChatFormat::NEVER ? "never" : t == ChatFormat::ALWAYS ? "always" : "can"; } catch (const std::exception&) {}  // a layout that we do not know: nothing is said
     return o;
 }
 const std::vector<Offer>& shelf() {
