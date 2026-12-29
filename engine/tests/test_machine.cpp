@@ -17,8 +17,8 @@ static std::string read_all(const std::string& p) { File f; f.open(p); std::stri
 static void write_all(const std::string& p, const std::string& s) { File f; f.create(p); f.write_at(s.data(), s.size(), 0); }
 
 struct Nothing : Bus { bool load(uint64_t, int, uint64_t&) override { return false; } bool store(uint64_t, int, uint64_t) override { return false; } };
-static void processor() {
-    const std::string all = read_all(std::string(TESTS) + "/machine/riscv-tests.bin"); int n = 0; std::string wrong, apart;
+static void processor(const std::string& file, int least) {
+    const std::string all = read_all(std::string(TESTS) + "/machine/" + file); int n = 0; std::string wrong, apart;
     for (size_t at = 0; at < all.size(); n++) {
         const std::string name = all.substr(at + 1, uint8_t(all[at])); at += 1 + name.size(); uint32_t v[3]; std::memcpy(v, &all[at], 12); at += 12;
         const uint64_t size = 1 << 20; std::vector<uint8_t> ram[2] = {std::vector<uint8_t>(size), std::vector<uint8_t>(size)}; size_t to = 0;
@@ -31,7 +31,7 @@ static void processor() {
         if (r != 1) wrong += " " + name;
         if (!same || ram[0] != ram[1]) apart += " " + name;
     }
-    check(n > 100 && wrong.empty(), std::to_string(n) + " programs of riscv-tests" + wrong); check(apart.empty(), "translated the same as interpreted, state by state" + apart);
+    check(n >= least && wrong.empty(), file + ": " + std::to_string(n) + " programs" + wrong); check(apart.empty(), "translated the same as interpreted, state by state" + apart);
 }
 
 // Programs of random instructions with random numbers in all registers, in a loop of 60 rounds that forgets nothing: interpreted and translated they have to come to the same.
@@ -177,6 +177,6 @@ int main(int argc, char** argv) {
     const auto dir = std::filesystem::temp_directory_path() / ("mk_machine_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); std::filesystem::create_directories(dir); folder = utf8(dir);
     std::string disk(65536, '\0'); for (size_t i = 0; i < disk.size(); i++) disk[i] = char(i * 7 + i / 512); write_all(folder + "/disk", disk); write_all(folder + "/out", disk);
     const int rounds = argc > 1 ? std::atoi(argv[1]) : 60; const uint64_t seed = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
-    try { processor(); random_programs(rounds * 10, seed); known_attacks(); random_attacks(rounds, seed); } catch (const std::exception& e) { check(false, e.what()); }
+    try { processor("riscv-tests.bin", 134); processor("across.bin", 1); random_programs(rounds * 10, seed); known_attacks(); random_attacks(rounds, seed); } catch (const std::exception& e) { check(false, e.what()); }
     std::filesystem::remove_all(dir); std::printf(bad ? "%d FAILED\n" : "all right\n", bad); return bad ? 1 : 0;
 }
