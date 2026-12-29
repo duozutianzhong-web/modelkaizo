@@ -17,7 +17,7 @@ struct Function { std::string name, what; std::vector<std::pair<std::string, std
 struct ChatFormat {
     // Pieces of a conversation: parts of the layout (true) and what people, pages or the model wrote (false).
     using Pieces = std::vector<std::pair<bool, std::string>>;
-    enum Thinking { NEVER, SWITCH, LEVELS };
+    enum Thinking { NEVER, SWITCH, LEVELS, ALWAYS };  // ALWAYS: it can be kept from it, but its answers are poor then
     enum System { NONE, FIRST, ANYWHERE };   // where messages of the system kind may stand
     enum Place { NOWHERE, ABOVE, BEFORE, AFTER, BELOW, AT_QUESTION, IN_QUESTION };  // of the list of functions: above what is told first, in the same message before or after it, below it, before the question, in it
 

@@ -23,7 +23,6 @@ bool kBySelf = false;
 // What one token of text costs with 5 GB of RAM, measured on one PC with 4 cores: read from the disk, and computed beside that; the small one, the one with 8 bits.
 constexpr struct { double read, work; } kToken[] = {{64e6, 0.06}, {380e6, 0.07}};
 namespace {
-constexpr bool kNewGetLarge = false;  // until its speed on PCs with 8 GB of RAM is known
 constexpr uint64_t kPiece = 8 << 20;  // small ones, as the chat has the RAM
 struct { std::mutex m; int now = -1; std::string folder, step, why, old; double done = 0, left = 0, looked = 0; uint64_t have = 0, need = 0, got = 0; int asked = 0; bool stop = false, self = false; double reads = 0; } s;  // looked: when have and need were right
 
@@ -83,12 +82,6 @@ void expect(const Source& to) {  // its files, as ours
 void begin() { s.step = "loading"; s.done = s.left = 0; s.got = 0; s.why.clear(); s.stop = false; places::arriving++; std::thread(run).detach(); }
 }  // namespace
 
-const Source& for_new(const std::string& folder) {
-    if (!kNewGetLarge || kQwen8.files.empty()) return kQwen4;
-    const std::string at = places::existing(folder); if (there(file(folder, kQwen8.name())) || room(at) >= space_needed(kQwen8, folder) + kQwen8.eyes.size) return kQwen8;
-    std::printf("\n%sのモデル(%.0fGB)には空きが足りないので、%s(%.0fGB)にします。あとから「設定」で替えられます。\n", called(1), kQwen8.bytes() / 1e9, called(0), kQwen4.bytes() / 1e9); return kQwen4;
-}
-
 std::string to_open(const std::string& model) {
     const auto o = places::settings(); const std::string folder = folder_of(model), next = get(o, "model-next"), tried = get(o, "model-tried"), old = get(o, "model-old");
     if (!old.empty() && there(file(folder, old)) && (!tried.empty() || std::atoi(get(o, "model-asked").c_str()) > 1)) {
@@ -120,12 +113,13 @@ std::optional<Json> state() {
         if (now_s() - s.looked > 20) { const bool here = there(file(s.folder, to.name())); s.have = here ? to.bytes() : loaded_before(to, s.folder); s.need = here ? 0 : space_needed(to, s.folder); s.looked = now_s(); }
         j.set("have", double(s.have)); if (const uint64_t is = room(s.folder); is < s.need) j.set("missing", double(s.need - is));
     }
-    if (!s.now && s.reads > 0) { Json pace = Json::array(); for (auto& t : kToken) pace.a.push_back(Json(1 / (t.read / s.reads + t.work))); j.set("reads", s.reads); j.set("pace", pace); }
+    if (!s.now && s.reads > 0) { Json pace = Json::array(); for (bool large : {false, true}) pace.a.push_back(Json(other_model::pace(large, s.reads))); j.set("reads", s.reads); j.set("pace", pace); }
     if (!s.why.empty()) j.set("why", s.why);
     if (!s.old.empty()) j.set("old", true);
     if (!models_here::ours(file(s.folder, s.old.empty() ? source(s.now).name() : s.old))) j.set("stays", true);
     return j;
 }
+double pace(bool large, double reads) { const auto& t = kToken[large]; return 1 / (t.read / reads + t.work); }
 void measure() {
     std::string path; { std::lock_guard<std::mutex> l(s.m); if (s.now || s.reads > 0) return; path = file(s.folder, source(0).name()); }
     constexpr size_t kRead = 3300000 / kPage * kPage; File f; f.open(path, true); if (f.size() < 4 * kRead) return;  // as large as an expert with 8 bits, as many at once as the engine reads

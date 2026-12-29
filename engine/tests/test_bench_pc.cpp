@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "bench_pc.h"
+#include "offers.h"
 
 using namespace mk;
 
@@ -15,6 +16,16 @@ int main() {
         check("the speed that was calculated with a recording", std::fabs(e.speed / (code ? k.code : k.text) - 1) < 0.04 && e.kept >= 1 && e.computed >= e.kept);
         for (auto& m : more) check("a better computer is not slower", m.speed >= e.speed);
     }
+
+    // How any model would run: 0.8 GB as measured, then what people ask for with 8 GB of RAM
+    { const auto small = [](double ram) { return fit_of(806e6, 1e9, "gemma-3-1b-it-Q4_K_M", "gemma3", {ram, ram, 0, 3.5e9, 63e9}); }; const auto near = [](double is, double was) { return is > was / 1.5 && is < was * 1.5; };
+      check("a small model fits, and is as fast as it was", small(1.6e9).fits == "yes" && small(1.6e9).why.empty() && near(small(1.6e9).pace, 36)); check("with less RAM it reads the disk, and is as slow as it was", small(1.0e9).fits == "slow" && !small(1.0e9).why.empty() && near(small(1.0e9).pace, 7.6) && near(small(1.2e9).pace, 11.4));
+      const Pc pc{4.8e9, 6e9, 0, 2e9, 30e9}; const Fit dense = fit_of(18e9, 31e9, "gemma-4-31B-it-Q4_K_M", "gemma4", pc), experts = fit_of(10e9, 25.2e9, "gemma-4-26B-A4B-it-UD-IQ2_M", "gemma4", pc), huge = fit_of(700e9, 1e12, "Riese-1000B-A32B", "deepseek2", pc), card = fit_of(18e9, 31e9, "gemma-4-31B-it-Q4_K_M", "gemma4", {4.8e9, 6e9, 20e9, 2e9, 30e9});
+      check("a large one without experts is told to be slow", dense.fits == "slow" && dense.pace > 0 && dense.pace < 0.3 && dense.why.find("設定") == std::string::npos && !card.why.size() && card.fits == "yes"); check("with experts it is much faster", experts.pace > 10 * dense.pace); check("and one that cannot be held at all is none", huge.fits == "no" && !huge.why.empty());
+      const Fit more = fit_of(4e9, 7e9, "x-7B", "llama", pc); check("more RAM is recommended where it helps", more.fits == "slow" && more.why.find("6GB") != std::string::npos);
+      check("without a measurement no speed is told", !fit_of(18e9, 31e9, "x", "llama", {4.8e9, 6e9}).pace && !fit_of(1e9, 2e9, "x", "llama", {4.8e9, 6e9}).pace); bool mixed; check("a part of the weights that is not known", used_share("x", "qwen3moe", 1e9, mixed) == 0 && mixed && fit_of(10e9, 2e10, "x", "qwen3moe", pc).pace == 0);
+      const Fit inner = fit_of(4.7e9, 7.5e9, "gemma-4-E4B-it-Q4_K_M", "gemma4", pc); const Pc here{5e9, 13e9, 0, 3.5e9, 63e9}; check("Gemma 4 in q4_0 is as fast as it was", near(fit_of(5154941280., 7.5e9, "gemma-4-E4B_q4_0-it", "gemma4", here).pace, 22) && near(fit_of(3349516256., 5e9, "gemma-4-E2B_q4_0-it", "gemma4", here).pace, 30) && near(fit_of(4977171584., 7.5e9, "gemma-4-E4B-it-Q4_K_M", "gemma4", here).pace, 13));
+      check("a table that stays on the disk needs no RAM", inner.fits == "yes" && inner.ram < 4e9); }
 
     const std::string dir = utf8(std::filesystem::temp_directory_path() / fs_path("mk 計測 " + std::to_string(uint64_t(now_s() * 1e6)))); std::filesystem::create_directories(fs_path(dir)); auto empty = [&] { return std::filesystem::is_empty(fs_path(dir)); };
     { File f; f.create_temporary(dir); Buffer a(8 * kPage), b(8 * kPage); for (size_t i = 0; i < a.n; i++) a.p[i] = uint8_t(i * 7 + i / 256); f.write_at(a.p, a.n, 0); f.write_at(a.p, a.n, a.n); f.sync(); f.read_at(b.p, b.n, b.n);

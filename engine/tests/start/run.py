@@ -4,7 +4,7 @@ import hashlib, http.server, json, os, re, shutil, socket, subprocess, sys, temp
 import numpy as np, gguf
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import at_home
 from window import window
-program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); port = 18573; bad = 0; asked = []; files = {}
+program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); port = 18573; bad = 0; asked = []; files = {}; halts = []
 sys.stdout.reconfigure(encoding='utf-8')  # what the program says is Japanese, whatever the console can show
 
 class Hub(http.server.BaseHTTPRequestHandler):
@@ -23,6 +23,7 @@ class Hub(http.server.BaseHTTPRequestHandler):
         start, end = (self.headers.get('Range') or 'bytes=0-').split('=')[1].split('-'); start, end = int(start), min(len(body), int(end or len(body)) + 1); first = sum(a[0] == self.path for a in asked) == 1
         self.send_response(206 if self.headers.get('Range') else 200); self.send_header('Content-Length', end - start)
         if self.headers.get('Range'): self.send_header('Content-Range', f'bytes {start}-{end - 1}/{len(body)}')
+        while halts and os.path.exists(halts[0]): time.sleep(0.05)  # what comes after this file has been made
         self.end_headers(); self.wfile.write(body[start:start + (end - start) // 2] if first else body[start:end])
 
 def check(what, ok, text=''):
@@ -36,15 +37,15 @@ def api(path, secret='1' * 64, body=None):  # status and answer
 def codes(text): return re.findall(rf'http://127\.0\.0\.1:{port}/#code=(\w+)', text)
 def run(folder, answers, *more):  # for starts that end by themselves
     r = subprocess.run(command('--data', '.', *more), cwd=folder, input='\n'.join(answers) + '\n', capture_output=True, encoding='utf-8', timeout=120); return r.returncode, r.stdout + r.stderr
-def serve(folder, answers):  # returns the process once the chat answers, and what it has said
-    log = open(os.path.join(folder, 'log'), 'w+', encoding='utf-8'); p = subprocess.Popen(command('--data', '.'), cwd=folder, stdin=subprocess.PIPE, stdout=log, stderr=log); p.stdin.write(('\n'.join(answers) + '\n').encode()); p.stdin.close()
+def serve(folder, answers, *more):  # returns the process once the chat answers, and what it has said
+    log = open(os.path.join(folder, 'log'), 'w+', encoding='utf-8'); p = subprocess.Popen(command('--data', '.', *more), cwd=folder, stdin=subprocess.PIPE, stdout=log, stderr=log); p.stdin.write(('\n'.join(answers) + '\n').encode()); p.stdin.close()
     for _ in range(600):
         try: api('status'); break
         except OSError: time.sleep(0.1)
         if p.poll() is not None: break
     return p, open(log.name, encoding='utf-8').read()
 
-web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); threading.Thread(target=web.serve_forever, daemon=True).start(); hub = f'http://127.0.0.1:{web.server_port}'
+web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hub); web.handle_error = lambda *a: None; threading.Thread(target=web.serve_forever, daemon=True).start(); hub = f'http://127.0.0.1:{web.server_port}'
 os.environ.update(HF_ENDPOINT=hub, NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
 temporary = os.environ.get('LOCALAPPDATA', '')
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -63,10 +64,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         if 'RAM' in line and '測っています' in line: break  # the file is there now
     p.kill(); p.wait(); p.stdout.close(); check('leaves no file when it is stopped', not os.listdir(spot), str(os.listdir(spot)))
 
-    code, text = run(home, ['2', page, '', 'n']); check('asks before it downloads', code == 1 and 'ダウンロードを始めますか' in text and '大きさ' in text and not os.path.exists(models) and not any('/store/' in a[0] for a in asked), text)
-    code, text = run(home, ['2', hub + '/some/unknown']); check('refuses a kind of model it does not know', code == 1 and 'gpt2' in text, text)
-    code, text = run(home, ['2', hub + '/some/damaged', '2', '', 'y']); check('throws a damaged file away', code == 1 and '2回とも' in text and not os.listdir(models), text)
-    p, text = serve(home, ['2', page, '', 'ｙ'])
+    def begin(folder, *more):  # a start by itself, with nobody at the keyboard; what it says of its models, and the way to ask it
+        p, text = serve(folder, [], *more); own = api('enter', body={'code': codes(text)[0]})[1]['secret'] if codes(text) else ''; return p, text, lambda path, body=None: api(path, own, body)
+    def get(ask, name):  # as the page does it: looks at the page of a model, and loads what it offers
+        r = ask('models/look', {'repo': f'{hub}/some/{name}'})[1]; return r, ask('models', {'get': {k: r[k] for k in ('repo', 'commit')} | {'path': r['files'][0]['path']}}) if r.get('knows') else None
+    def through(ask):  # until nothing is being loaded any more
+        for _ in range(600):
+            r = ask('models')[1]
+            if r.get('job', {}).get('step', 'later') == 'later': return r
+            time.sleep(0.05)
+    p, text, ask = begin(home)
+    try:
+        r = ask('status')[1]; check('a first start opens the page at once, without a model and without a question', p.poll() is None and r['none'] and '画面で選んで' in text and '入力してEnter' not in text and not os.path.exists(models) and not asked, f'{text} {r} {asked}')
+        check('and offers what can be loaded', 'small' in {m['id'] for m in ask('models')[1]['shelf']}, str(ask('models')))
+        r = get(ask, 'unknown')[0]; check('refuses a kind of model it does not know', not r['knows'] and 'gpt2' in r['why'], str(r))
+        get(ask, 'damaged'); r = through(ask); check('throws a damaged file away', 'job' not in r and '2回' in r.get('why', '') and not [f for f in os.listdir(models) if '.' in f], str(r) + str(os.listdir(models)))
+        r = get(ask, 'tiny'); check('says what it loads', r[1][0] == 200 and r[1][1]['job']['id'] == 'tiny model', str(r)); r = through(ask); check('and is through with it', r['job']['step'] == 'later' and sorted(os.listdir(models)) == ['tiny model.mkp'], str(r) + str(os.listdir(models)))
+    finally: p.kill(); p.wait()
+    p, text = serve(home, [])
     try:
         left = sorted(os.listdir(models)); parts = [r for a, r in asked if a == '/store/Q8/tiny%20model-00001-of-00002.gguf']
         check('downloads, converts and opens the chat', p.poll() is None and left == ['tiny model.mkp'] and sorted(os.listdir(home)) == ['chats', 'log', 'models', 'settings.txt'], f'{left} {os.listdir(home)}\n{text}')
@@ -79,7 +94,26 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     held = [socket.create_server(('127.0.0.1', port + i)) for i in range(10)]; port += 10; p, text = serve(home, []); port -= 10; t = time.time(); code, again = run(home, []); t = time.time() - t  # others have the usual ports, and never answer
     check(f'a second window finds the chat behind ten others ({t:.1f} s)', p.poll() is None and code == 0 and t < 10 and 'もう動いています' in again and f'http://127.0.0.1:{port + 10}/#code=' in again, text + again); p.kill(); p.wait(); [s.close() for s in held]
     other = os.path.join(d, 'other'); os.mkdir(other); os.rename(one, os.path.join(d, 'my file.gguf'))
-    p, text = serve(other, ['n', '2', f'"{os.path.join(d, "my file.gguf")}"', 'y']); check('takes a file of this computer and keeps it', p.poll() is None and text.count('これを使いますか?') == 1 and os.path.exists(os.path.join(d, 'my file.mkp')) and os.path.exists(os.path.join(d, 'my file.gguf')), text); p.kill(); p.wait()
+    p, text, ask = begin(other, '--new'); mine = os.path.join(d, 'my file.gguf')
+    try: r = ask('status')[1]; check('whoever wants to begin anew says so', r['none'] and '続けて使います' not in text, f'{text} {r}'); ask('models', {'own': f'"{mine}"'}); r = through(ask); check('takes a file of this computer and keeps it', r['job']['step'] == 'later' and os.path.exists(mine[:-5] + '.mkp') and os.path.exists(mine), str(r))
+    finally: p.kill(); p.wait()
+    p, text, ask = begin(other); check('and has it at the next start', not ask('status')[1].get('none') and ask('models')[1]['list'][-1]['used'], text); p.kill(); p.wait()
+    # what lies in the folder of the models is used without a word: of several the newest. One that does not open is not tried again
+    lies = os.path.join(d, 'da'); at = os.path.join(lies, 'models'); os.makedirs(at); shutil.copy(mine[:-5] + '.mkp', os.path.join(at, 'alt.mkp')); shutil.copy(mine[:-5] + '.mkp', os.path.join(at, 'neu.mkp')); os.utime(os.path.join(at, 'alt.mkp'), (1e9, 1e9))
+    p, text, ask = begin(lies); check('a model that lies there is used, the newest of several', [m['id'] for m in ask('models')[1]['list'] if m['used']] == ['neu'], text); p.kill(); p.wait()
+    neu = os.path.join(at, 'neu.mkp'); os.remove(os.path.join(lies, 'settings.txt')); os.truncate(neu, 200); p, text, ask = begin(lies); check('one that is cut off is passed over', [m['id'] for m in ask('models')[1]['list'] if m['used']] == ['alt'], text); p.kill(); p.wait()
+    os.remove(os.path.join(lies, 'settings.txt')); wrong = os.path.join(d, 'wrong.gguf'); open(wrong, 'wb').write(files['big.gguf'][:len(files['big.gguf']) // 2].replace(b'blk.0.ffn_down', b'blk.0.ffn_dawn')); os.remove(neu); subprocess.run([program, 'pack', neu, wrong], check=True, capture_output=True); code, text = run(lies, []); p, again, ask = begin(lies); r = ask('models')[1] if p.poll() is None else {}
+    check('one that does not work ends one start, and the next one opens the page', code == 1 and p.poll() is None and ask('status')[1].get('none') and '始められなかった' in r.get('why', ''), f'{text}\n{again} {r}'); p.kill(); p.wait()
+    # a download that was begun in the window of an earlier version, perhaps in another folder: the same files, but nothing in the settings
+    half = os.path.join(d, 'halb'); far = os.path.join(d, 'weit'); os.mkdir(half); os.mkdir(far); parts = ['tiny model.mkp.part', 'tiny model.mkp.part.plan']; left = lambda model: open(os.path.join(half, 'downloads.json'), 'w', encoding='utf-8').write(json.dumps([{'folder': far, 'model': model + '.mkp', 'files': []}]))
+    p, text, ask = begin(half, '--new'); at = os.path.join(half, 'models'); halts.append(os.path.join(at, parts[1])); get(ask, 'tiny')
+    for _ in range(100):
+        if set(parts) <= set(os.listdir(at) if os.path.exists(at) else []): break
+        time.sleep(0.05)
+    p.kill(); p.wait(); halts.clear(); [shutil.move(os.path.join(at, x), far) for x in os.listdir(at)]; os.remove(os.path.join(half, 'settings.txt')); left('tiny model'); p, text, ask = begin(half)
+    try: r = ask('models')[1]; check('a download that was begun is spoken of', 'tiny model' in r['why'] and '続きから' in r['why'] and os.path.samefile(r['folder'], far), str(r)); plan = os.path.join(far, parts[1]); halts.append(plan); was = os.stat(plan).st_mtime_ns; r = get(ask, 'tiny'); time.sleep(1); same = os.path.exists(plan) and os.stat(plan).st_mtime_ns == was; halts.clear(); through(ask); check('and goes on with what has arrived', same and os.listdir(far) == ['tiny model.mkp'], str([same, os.listdir(far), r]))
+    finally: halts.clear(); p.kill(); p.wait()
+    os.remove(os.path.join(half, 'settings.txt')); os.remove(os.path.join(far, 'tiny model.mkp')); left('Qwen4-35B-A3B-abliterated-UD-Q2_K_XL'); n = len(asked); p, text, ask = begin(half); time.sleep(1); check('that of the standard model goes on by itself', any('/Qwen4-35B-A3B' in a for a, _ in asked[n:]), str(asked[n:]) + text); p.kill(); p.wait(); shutil.rmtree(half); shutil.rmtree(far)
     windows = os.name == 'nt'; name = 'start.bat' if windows else 'start.sh'
     lines = open(os.path.join(here, '..', '..', '..', 'start.bat'), 'rb').read().split(b'\r\n'); check('start.bat has only ASCII and CRLF', all(32 <= c < 127 for l in lines for c in l), str([l for l in lines if any(c < 32 or c > 126 for c in l)]))
     at = b'\r\n'.join(lines)[2113:]; check('and where cmd goes on after the file of 1.1.0, it only waits', at.startswith(b'     ') and at.split(b'\r\n')[0].strip() == b'if exist "%exe%" pause & exit /b', str(at[:99]))
@@ -89,9 +123,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     if not windows:  # a browser that only notes what it is asked to open
         browser = os.path.join(d, 'bin', 'xdg-open'); os.mkdir(os.path.dirname(browser)); open(browser, 'w').write(f'#!/bin/sh\necho "$1" > "{opened}"\n'); os.chmod(browser, 0o755); os.environ.update(DISPLAY=':0', PATH=os.path.dirname(browser) + ':' + os.environ['PATH'])
     options = command()[2:]; line = f'cmd /c ""{file}" {" ".join(options)}"' if windows else [file, *options]
-    end, text, ok = window(line, ['my file.mkp。これを使いますか?', 'n', 'はじめての モデル。これを使いますか?', 'いいえ', 'どのモデルを使いますか?', '２', 'ファイルの場所(.gguf、.mkp)を入力してEnter:', page, 'モデルを置く場所', 'モデル置き場', 'ダウンロードを始めますか?', 'ｙ', '準備ができました。ブラウザの画面でお使いください。'])
+    end, text, ok = window(line.replace(' --search', ' --new --search') if windows else [*line, '--new'], ['画面で選んで、ダウンロードできます。', '準備ができました。ブラウザの画面でお使いください。'])
     try:
-        check(f'{name} leads through the questions to the chat', ok and os.path.exists(os.path.join(new, 'モデル置き場', 'tiny model.mkp')), text)
+        check(f'{name} leads to the page without a question', ok and not os.path.exists(os.path.join(new, 'models')) and '入力してEnter' not in text, text)
         try: got = urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=5).read().decode()
         except OSError as e: got = str(e)
         check('the page is there', '<html' in got, got[:500])
@@ -103,16 +137,17 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             time.sleep(0.1)
         # On Windows a real browser runs, which may have used up the code already.
         check('the browser is opened', url in told, told); check('with a code of its own', (windows and codes(told) or any(api('enter', body={'code': c})[0] == 200 for c in codes(told))) and not set(codes(told)) & set(codes(text)), told)
-    finally: end(); os.environ.pop('DISPLAY', None)
+    finally: end(); os.environ.pop('DISPLAY', None); os.remove(os.path.join(new, 'settings.txt'))
+    end, text, ok = window(line, ['続けて使います', '準備ができました。']); end(); check('or goes on with what was used last', ok and 'モデルがありません' not in text, text)
 with tempfile.TemporaryDirectory(dir='.', ignore_cleanup_errors=True) as d:  # not among the temporary files, where start.bat suspects an unpacked ZIP
     d = os.path.join(os.path.abspath(d), '日本 語'); os.mkdir(d); file = os.path.join(d, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file)
-    def double_click(answers): r = subprocess.run(['cmd', '/c', file] if windows else [file], input=answers, capture_output=True, encoding='utf-8', errors='replace', timeout=60); return r.returncode, r.stdout + r.stderr
-    code, text = double_click('n\n'); check(f'{name} asks before it downloads the program', code == 1 and 'このフォルダにありません' in text and os.listdir(d) == [name], text)
+    def double_click(**env): r = subprocess.run(['cmd', '/c', file] if windows else [file], stdin=subprocess.DEVNULL, env=os.environ | env, capture_output=True, encoding='utf-8', errors='replace', timeout=60); return r.returncode, r.stdout + r.stderr
+    code, text = double_click(HTTPS_PROXY='http://127.0.0.1:9', https_proxy='http://127.0.0.1:9'); check(f'{name} loads the program if it is missing, without a question, and says so if it cannot', (windows or code == 1) and 'ダウンロードできません' in text and 'このフォルダにありません' in text and os.listdir(d) == [name], text)
     exe = shutil.copy(program, os.path.join(d, 'modelkaizo' + '.exe' * windows))
     if windows: open(exe + ':Zone.Identifier', 'w').write('[ZoneTransfer]\nZoneId=3\n')  # as Windows marks what came from the internet
-    code, text = double_click('9\n'); check(f'{name} starts the program', 'どのモデルを使いますか' in text and '1から2まで' in text, text)
+    end, text, ok = window(f'cmd /c ""{file}" --port {port} --update off"' if windows else [file, '--port', str(port), '--update', 'off'], ['準備ができました。']); end(); check(f'{name} starts the program', ok, text)
 if windows:
     with tempfile.TemporaryDirectory(dir=os.path.join(temporary, 'Temp')) as d:  # where Explorer puts a file that is opened inside a ZIP
         file = os.path.join(d, name); shutil.copy(os.path.join(here, '..', '..', '..', name), file)
-        code, text = double_click('\n'); check('start.bat asks to unpack the ZIP first', code == 1 and 'すべて展開' in text and os.listdir(d) == [name], text)
+        code, text = double_click(); check('start.bat asks to unpack the ZIP first', code == 1 and 'すべて展開' in text and os.listdir(d) == [name], text)
 sys.exit(bad != 0)

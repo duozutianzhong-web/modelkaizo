@@ -106,7 +106,7 @@ bool held = false;
 std::string downloads() { return data().folder + "/downloads.json"; }
 bool of_making(const std::string& n, const std::string& model) {  // see fetch.cpp
     if (!n.starts_with(model)) return false;
-    const std::string r = n.substr(model.size()); return r == ".part" || r == ".part.plan" || r == ".part.plan.new" || r.starts_with(".piece-");
+    const std::string r = n.substr(model.size()); return r == ".part" || r == ".part.plan" || r == ".part.plan.new" || r == ".guess.part" || r.starts_with(".piece-");
 }
 bool of_making(const std::string& n) { const size_t e = n.rfind(".mkp."); return e != std::string::npos && of_making(n, n.substr(0, e + 4)); }
 std::vector<fs::path> loaded(const Json& j, const std::string& needed) {  // what there is of a download
@@ -205,7 +205,7 @@ std::vector<Earlier> earlier(const std::string& profile) try {
 } catch (const std::exception&) { return {}; }  // then a model is asked for as ever
 void use(const Earlier& e) {
     const fs::path from = fs_path(e.folder); std::string text; bool dir = false; std::stringstream s(text_of(from / "settings.txt"));
-    for (std::string l; std::getline(s, l);) { const auto [k, v] = setting(l, from); if (k == "model") continue; dir |= k == "dir"; text += (k.empty() ? l : k + "=" + v) + "\n"; }
+    for (std::string l; std::getline(s, l);) { const auto [k, v] = setting(l, from); if (k == "model" || (k == "model-none" && !e.model.empty())) continue; dir |= k == "dir"; text += (k.empty() ? l : k + "=" + v) + "\n"; }
     if (!dir && !e.chats.empty()) text += "dir=" + e.chats + "\n";
     if (!e.model.empty()) text += "model=" + e.model + "\n";
     keep_settings(text);
@@ -227,6 +227,7 @@ void loading(const std::string& folder, const std::string& model, const std::vec
     std::lock_guard<std::mutex> l(listing); Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
+std::vector<std::string> begun() { std::lock_guard<std::mutex> l(listing); const Json all = unfinished(); std::vector<std::string> r; for (auto& j : all.a) r.insert(r.begin(), utf8(fs_path(j.str("folder")) / fs_path(j.str("model")))); return r; }
 std::atomic<int> arriving = 0;
 bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
 void clean_data(bool all_of_them) try {
@@ -262,7 +263,7 @@ Taken taken(const std::string& folder, const std::string& owner, const std::stri
     if (!owner.empty()) { person(fs_path(folder) / owner); return t; }
     person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path);
     std::set<fs::path> half; if (held) { const Json all = unfinished(); for (auto& j : all.a) for (auto& p : loaded(j, "")) half.insert(p); }
-    for (auto& e : list(fs_path(models()))) if (of_making(e.name) || e.name == "vision.gguf.part") half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".gguf"))) t.models += size(e);
+    for (auto& e : list(fs_path(models()))) if (of_making(e.name) || e.name == "vision.gguf.part") half.insert(e.path); else if (!half.count(e.path) && (e.name.ends_with(".mkp") || e.name.ends_with(".mkp.guess") || e.name.ends_with(".gguf"))) t.models += size(e);
     for (auto& p : half) t.again += disk_bytes(utf8(p));
     if (const fs::path m = fs::absolute(fs_path(model)); !within(m, fs_path(models()))) { t.models += disk_bytes(utf8(m)); try { File f; f.open(utf8(m)); if (const std::string n = read_pack_dir(f).ngram_file; !n.empty()) t.models += disk_bytes(utf8(m.parent_path() / fs_path(n))); } catch (const std::exception&) {} }
     for (auto& e : list(beside() / "updates")) t.updates += size(e);

@@ -105,7 +105,7 @@ int main(int argc, char** argv) try {
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
         update::begin(a.opt); limits::given(a.opt, guided);
     }
-    if (guided) {  // the options of `serve`; the model is asked for and remembered
+    if (guided) {  // the options of `serve`; without a model the page offers some
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty() && !a.opt.count("none")) { before_closing(); return 0; }
         a.opt["dir"] = chats_to_open(a.pos[0], a.opt); if (!places::inside(a.s("dir"))) std::printf("会話の場所    %s\n", a.s("dir").c_str());
     }
@@ -128,7 +128,7 @@ int main(int argc, char** argv) try {
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         if (door.own()) chat.open_notes(*door.own());
-        card_works(m); limits::opened(m, [&chat](int n) { chat.use_threads(n); }); chat.answered = limits::answered; chat.has_read = limits::has_read; chat.card_failed = limits::card_failed; if (guided) { models_here::opened(none ? "" : o.path, a.s("dir"), [&chat] { chat.leave_off(); }); if (!none) other_model::opened(o.path); chat.starts = other_model::asked; chat.ends = other_model::ended; } serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
+        card_works(m); limits::opened(m, [&chat](int n) { chat.use_threads(n); }); chat.answered = limits::answered; chat.has_read = limits::has_read; chat.card_failed = limits::card_failed; if (guided) { models_here::opened(none ? "" : o.path, a.s("dir"), [&chat] { chat.leave_off(); }, [&chat] { return chat.idle(); }); if (!none) other_model::opened(o.path); chat.starts = other_model::asked; chat.ends = other_model::ended; } serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
     }
     if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
     if (cmd == "code") {  // [ADDRESS] [--port N]: whoever opens this link first gets the conversations from before there were secrets. ADDRESS: of a relay, or a whole link to it
