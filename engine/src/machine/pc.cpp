@@ -319,7 +319,7 @@ int machine_command(const std::vector<std::string>& args) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY);
 #endif
-    Parts p; p.ports = {"modelkaizo"}; std::string from, to; static bool serial = false; int code = 0;
+    tell_faults(); Parts p; p.ports = {"modelkaizo"}; std::string from, to; static bool serial = false; int code = 0;
     try {
         for (size_t i = 0; i < args.size(); i++) {
             const std::string& a = args[i]; const auto is = [&](const char* name) { return a == name && i + 1 < args.size(); };
