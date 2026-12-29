@@ -13,7 +13,8 @@ struct Drafter {
     struct Layer { QMat q, o, gate, up, down; std::vector<float> an, pan, fn, pfn, qn; float scale = 1; int heads = 0, key = 0; bool local = false; };
     explicit Drafter(const std::string& file, int main);  // main: length of the main model's vectors
     std::vector<Layer> layers; int dim = 0; QMat in, out, groups, head; std::vector<float> norm;
-    std::vector<int32_t> order;                 // groups: the tokens in the order of the rows of head, a run of equal length for each group
+    std::vector<int32_t> order;                 // groups: the tokens in the order of the rows of head, `run` of them for each group
+    int run = 0;
     static constexpr int kGroups = 32;          // so many of them are looked through
     uint64_t bytes = 0;
 

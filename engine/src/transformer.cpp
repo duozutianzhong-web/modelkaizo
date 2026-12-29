@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <utility>
 
+#include "drafter.h"
 #include "state_file.h"
 
 namespace mk {
@@ -83,7 +84,9 @@ Transformer::Transformer(const Options& o) : Model(o) {
         L_.push_back(y); record_ += remembered(l);
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
-    opt.context = capacity_; open_weights((uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4, 0, layers_);
+    opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess";
+    if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try { auto d = std::make_shared<Drafter>(guess, dim_); open_weights(work + d->bytes, 0, layers_); draft_ = std::move(d); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); }
+    if (!draft_) open_weights(work, 0, layers_);
     for (int l = 0; l < layers_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };
@@ -142,7 +145,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
-    check_shapes(); if (opt.draft && std::filesystem::exists(fs_path(opt.path + ".guess"))) load_drafter(opt.path + ".guess");
+    check_shapes(); if (draft_) try { join_drafter(); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; L_.resize(layers_); }
 }
 
 void Transformer::check_shapes() const {
