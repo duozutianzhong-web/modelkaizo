@@ -305,10 +305,13 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     // A part or a small thing is named: the rest is liked. Only "from the beginning" is stronger.
     static const std::regex part("名前|氏名|誤字|脱字|漢字|タイトル|題名|題を|見出し|結末|ラスト|終わり(方|を|が)|最後(の|を|が|だけ)|冒頭|書き出し|出だし|最初の(場面|一文|文|段落|行|シーン)|(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+(行|つ|番|段落|文|章|場面|幕)目|段落|だけ|(」|』)を|長く|短く|長め|短め|増や|減ら|縮め|伸ばし|削|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|読みやす|句読点|改行|title|ending|typo|name|longer|shorter|only|last scene|first scene|more|less", std::regex::icase),
         alone("だけ|そこ(だけ)?(を|は)?(直|変え|書き直)|の(部分|ところ|所|箇所)(を|は)(直|変え|書き直)|\\bonly\\b", std::regex::icase), length("長く|短く|長め|短め|縮め|英語|中国語|韓国語|敬体|常体|です・ます|ですます|だ・である|である調|ひらがな|longer|shorter|english", std::regex::icase),  // these are changed though something is blamed, or though it is "written again"
-        whole("(最初|頭|はじめ|初め|一|ゼロ)から(書|作|描|やり|考え|頼|お願|やれ)|もう(一度|一回|いちど)(書|作)|from scratch|start over", std::regex::icase), slight("(直|修正し|変更し|変え|改め|書き換え)|(fix|correct|revise)", std::regex::icase), object("を"),
+        whole("((最初|頭|はじめ|初め|一|ゼロ|0|０)(の(場面|シーン|章|幕|話|一文|文|行|段落))?|冒頭|書き出し|出だし|(第)?(一|1|１)(場面|章|幕|話))から(全部|全て|すべて|もう一度|もう一回|、)*(書|作|描|やり|練り|考え|頼|お願|やれ)|(全部|全て|すべて|全|どの)(の)?(場面|シーン|章)(を|も)|もう(一度|一回|いちど)(書|作)|from scratch|start over", std::regex::icase), slight("(直|修正し|変更し|変え|改め|書き換え)|(fix|correct|revise)", std::regex::icase), object("を"),
         all("(設定|口調|話し方|話|物語|小説|ストーリー|文章|全体|全部|これ|それ|内容|展開|流れ|筋|性格|キャラ|日本語|立場)(を|も|と)|(it|this|that|story|text)"),
         small("(直|変え|変更し|修正し|増やし|減らし|足し|加え|削っ|削除し|消し|入れ|外し|縮め|伸ばし|付け|つけ|くし|にし|めにし)(て|ろ|なさい)|直し(て|ろ)|直せ|make it|change|fix|shorten|lengthen|translate|add|remove", std::regex::icase),
         about("(^|の|、)(感想|要約|解説|書評|レビュー|評価|分析|紹介文|あらすじ|粗筋)(を|も)(?:(?!。|、)[^\\n]){0,24}(書|作|教|まとめ|聞かせ)");
+    // The title, the ending, one scene is what is to be written again, not the story around it. With several bytes to a letter "き?" takes away only the last of them.
+    static const std::regex piece("(タイトル|題名|題|見出し|名前|氏名|結末|ラスト(シーン)?|終わり(方)?|オチ|前半|後半|序盤|中盤|終盤|途中|クライマックス|(冒頭|書き出し|出だし|最後|最初|はじめ|初め)(の(場面|シーン|章|幕|話|一文|文|段落|行|部分|ところ|所))?|第(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+(場面|章|幕|話)|(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十)+(行|つ|番|段落|文|章|場面|幕|話)目(の(場面|シーン|章|幕|話|一文|文|段落|行|部分|ところ|所))?|(この|その|あの|の|る|た|う|く|す|つ|む|ぶ|ぐ|ぬ|い|な)(場面|シーン|章|段落|部分|ところ|所))(まで|だけ)?(を|も|は|から)(?:(?!。|、|を|て|で)[^\n]){0,45}(書|描|作り|やり|練り|考え)(き)?直"),
+        lines("(口調|話し方|しゃべり方|喋り方|一人称|呼び方|語尾|台詞|セリフ|せりふ)(だけ)?(を|も)(?:(?!。|、|を|て|で)[^\n]){0,45}(書|作り|やり|練り|考え)(き)?直"), rewrite("(書|描|作り|やり|練り|考え)(き)?直|rewrite");
     // Something beside the story is to be written again or changed: a list, a diary, who is in it.
     static const std::regex beside("(リスト|一覧|日記|日誌|予定|予定表|計画表|献立|レシピ|メール|あらすじ|粗筋|人物|人物表|人たち)(」|』)?(を|も)(もう一度|もう一回|最初から|はじめから|初めから|全部|すべて|きれいに|短く|詳しく|、)*((書き|作り|まとめ|やり)?直|書き換え|変え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?の(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え|消|足|加え)|の予定を(?:(?!。|、)[^\n]){1,40}(変え|直|書き換え)|(リスト|一覧|予定表|計画表|献立|レシピ|日記|日誌)(」|』)?に(?:(?!。|、)[^\n]){1,40}(書き(足|加え)|足し|加え)"),
         inside("(場面|シーン|章|段落|物語|小説|話)(に|を)|人物(を|も)(全部|すべて|もう一度)?変え");
@@ -328,10 +331,10 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
         if (on && !named && any(q, other)) on = false;
         const bool was = on;
         r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
-        const bool rewrites = any(q, std::regex("(書|描|作り|やり|練り|考え)き?直|rewrite")), some = !any(q, whole) && (any(q, alone) || (!r.blames && (!rewrites || any(q, length)) && (any(q, part) || (any(q, slight) && any(q, object) && !any(q, all)))));
+        const bool rewrites = any(q, rewrite), some = !any(q, whole) && (any(q, alone) || any(q, piece) || (!r.blames && (!rewrites || any(q, length)) && (any(q, part) || (any(q, slight) && any(q, object) && !any(q, all)))));
         if (any(q, further) && !r.blames && !rewrites && !any(q, whole)) r.anew = false;
         r.amends = on && !of_notes && !(named && !any(q, there)) && some && !any(q, only) && !any(q, further) && (r.anew || any(q, small)); if (r.amends) r.anew = r.blames = false;
-        r.manner = (r.anew || r.amends) && !rewrites && !any(q, whole) && any(q, speech) && !any(q, besides) && (kLinesAlone || q.find("もっと") == q.npos); if (r.manner) r.amends = true, r.anew = r.blames = false;
+        r.manner = (r.anew || r.amends) && (!rewrites || any(q, lines)) && !any(q, whole) && any(q, speech) && !any(q, besides) && (kLinesAlone || q.find("もっと") == q.npos); if (r.manner) r.amends = true, r.anew = r.blames = false;
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
         r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); if (was && !r.writes && !of_notes && !any(q, only) && !any(q, other) && !(i && any(before[i - 1], kept)) && any(q, next)) r.writes = true; r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
