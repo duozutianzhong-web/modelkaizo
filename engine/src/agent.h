@@ -39,7 +39,7 @@ public:
     Json log = Json::array();                     // all of them, for the page: {step, say, run, search}
     Json of_notes = Json::array();                // those that have read the notes, as steps of an answer
     Json sources = Json::array(), searches = Json::array(); std::string guard;
-    int rounds = 0, checks = 0; double seconds = 0; bool ran = false, good = true, over = false;  // ran, good: something was run, the last run ended well; over: the time or the rounds are at their end
+    int rounds = 0, checks = 0; double seconds = 0; bool ran = false, good = true, over = false, urged = false;  // ran, good: something was run, the last run ended well; urged: it was told to run what it had not; over: the time or the rounds are at their end
 
     // --- The plan
     int open() const;                              // the number of the step that is open, from 0; -1: none
@@ -47,6 +47,7 @@ public:
     bool lay(const std::string& steps);
     // The answer for the model. The open step ends. Its rounds stay in `now` as long as the memory has room for them; once they are forgotten, its result is what remains.
     std::string step_done(const std::string& result, bool failed = false);
+    std::vector<std::string> untried() const;      // programs that it has written and never run
     void add(const std::string& step);             // one that a check has asked for
     Json shown() const;                            // [{text, state, result}]
 
