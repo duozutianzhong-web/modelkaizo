@@ -1710,7 +1710,7 @@ Json ChatEngine::answer(Answer& a) {
         const int base = given & ~CODE, off = able_ & READ && !(given & NOTES) ? NOTES : able_ & ~given & ~READ & ~CODE; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & ~may & NOTES ? "The user's notes are switched off now. " : off & NOTES ? kept_some ? "This is about the story itself, not about the user's notes; do not mention them. " : "Nothing of this story stands in the user's notes; do not mention them. " : "") + (!given ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
         if (able_ & ~given & CODE) told += "The small PC is switched off now: nothing can be run. Do not call run_code, write_file, read_file or run_command, and do not say that anything was run.";
         // What the model is told of the small PC stands with the question that needs it, so that what it is told first stays what it was, and is not read again.
-        std::string of_pc = given & CODE & ~able_ ? CodeTools::use(tools, pc->state()) : "", lie; const bool at_once = fresh && first && !of_pc.empty() && (!base || fmt_.has_system == ChatFormat::NONE || fmt_.list_at >= ChatFormat::AT_QUESTION); if (lab) lie = lab->there();
+        std::string of_pc = given & CODE & ~able_ ? CodeTools::use(tools, pc->state(), opt.find("far") && opt.find("far")->b) : "", lie; const bool at_once = fresh && first && !of_pc.empty() && (!base || fmt_.has_system == ChatFormat::NONE || fmt_.list_at >= ChatFormat::AT_QUESTION); if (lab) lie = lab->there();
         int news = tools ? base & ~able_ : 0;
         // After a story, a question that only reads the notes does with two functions: all of them take long to read. What was told of before is not told again.
         const bool reads = news == NOTES && !fresh && !VaultTools::orders(text) && !VaultTools::of_tasks(text) && Notes::only_asks(text); if (reads) news = able_ & READ ? 0 : READ; else if (news != NOTES || fresh) news = news ? base : 0;
@@ -1774,7 +1774,7 @@ Json ChatEngine::answer(Answer& a) {
     };
     auto reply = [&](bool broken) {  // broken: what there is of it; this is what remains if the program is ended
         Json r = Json::object({{"role", "assistant"}, {"think", thought}, {"text", in_lines.empty() ? said : said.substr(0, said_at) + in_lines}, {"tokens", made}, {"seconds", gen_s}}); if (!natural) r.set("stopped", true);
-        if (broken) { r.set("broken", true); if (!steps.a.empty()) { steps.a.push_back(step()); r.set("steps", steps); steps.a.pop_back(); } } else if (steps.a.size() > 1 || steps.a[0].find("call")) r.set("steps", steps);
+        if (broken) { r.set("broken", true); if (!steps.a.empty()) { steps.a.push_back(step()); r.set("steps", steps); steps.a.pop_back(); } } else if (steps.a.size() > 1 || steps.a[0].find("call") || steps.a[0].find("run")) r.set("steps", steps);
         if (more) { r.set("more", true); if (in_thought) r.set("in_thought", true); }
         if (thoughts) { r.set("thoughts", thoughts); r.set("thought_seconds", thought_s); }
         if (hurried) r.set("hurried", true);

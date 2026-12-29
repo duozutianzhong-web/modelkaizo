@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "platform.h"
 #include "unicode.h"
 
 namespace mk {
@@ -111,12 +112,14 @@ print(1 + 1)
 すると、次のメッセージで実際の出力が届く。頼まれたコードに、結果を print する小さなテストを付ける。エラーや思った結果との違いがあれば、直してもう一度実行する(5回まで)。正しく動いたら、run を付けないコードブロックに完成したコードを書いて答える。
 What the PC prints is the truth. Never write an output yourself, and say that code was run only if it was.)T";
 
-std::string CodeTools::has(const Workshop::State& s) {
+std::string CodeTools::has(const Workshop::State& s, bool far) {
+    const std::string folder = utf8(fs_path(s.rules.at).filename());
     const auto is = [&](const char* id) { return std::any_of(s.parts.begin(), s.parts.end(), [&](auto& p) { return p.id == id && p.there; }); }; const bool cpp = is("cpp"), node = is("node"), science = is("science"), git = is("git"); std::string none;
     for (auto& [there, name] : {std::pair{science, "numpy, matplotlib"}, {cpp, "C++"}, {node, "Node.js"}, {git, "git"}}) if (!there) none += (none.empty() ? "" : ", ") + std::string(name);
-    return std::string("There: Python 3 with its standard library") + (science ? ", numpy, matplotlib" : "") + " and pytest, " + (cpp ? "C and C++ (gcc, g++), " : "C (gcc is tcc), ") + (node ? "JavaScript (Node.js), " : "plain JavaScript (node FILE runs with QuickJS, no Node modules), ") + "shell, SQLite, make" + (git ? ", git" : "") + ". No pip, no apt." + (science ? "" : " Charts: write an SVG file by hand.") + (none.empty() ? "" : " Only if the user adds them in the settings of the virtual PC: " + none + ".");
+    return std::string("There: Python 3 with its standard library") + (science ? ", numpy, matplotlib" : "") + " and pytest, " + (cpp ? "C and C++ (gcc, g++), " : "C (gcc is tcc), ") + (node ? "JavaScript (Node.js), " : "plain JavaScript (node FILE runs with QuickJS, no Node modules), ") + "shell, SQLite, make" + (git ? ", git" : "") + ". No pip, no apt." + (science ? "" : " Charts: write an SVG file by hand.") + (none.empty() ? "" : " Only if the user adds them in the settings of the virtual PC: " + none + ".") +
+        " It is not the user's PC: of theirs there are only the files that they attach" + (s.rules.folder == WorkshopRules::No || far ? ". Nothing else of their PC can be seen or changed from here." : " and the folder " + (folder.empty() ? s.rules.at : folder) + ", which lies here as /folder" + (s.rules.folder == WorkshopRules::Write ? " and can be changed there." : " and can only be read."));
 }
-std::string CodeTools::use(bool tools, const Workshop::State& s) { std::string r = tools ? kUse : kUseBlocks; return r.replace(r.find("%p"), 2, has(s)); }
+std::string CodeTools::use(bool tools, const Workshop::State& s, bool far) { std::string r = tools ? kUse : kUseBlocks; return r.replace(r.find("%p"), 2, has(s, far)); }
 
 // Those that are named in what is run count as tried, and what they name themselves.
 std::vector<std::string> CodeTools::untried(const std::vector<Json>& runs) {
@@ -288,7 +291,17 @@ bool CodeTools::shown_above(const Json& done) const {  // the code that ran, but
 
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
-    if (!ran_) return !claims ? "" : ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)";
+    if (!ran_) {  // it says so all the same: then what it shows is run now, and what really comes out stands behind its claim
+        const std::string not_run = ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)";
+        if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;
+        Json l = Json::array(); ran_ = last_good_ = true; const std::string s = closing(answer, ja, &l, above); done->a.insert(done->a.end(), l.a.begin(), l.a.end()); const Json* run = nullptr; for (const Json& x : l.a) if (runs(x.str("tool")) && x.num("code", -1) >= 0) run = &x;
+        if (!run) { ran_ = false; return not_run; }
+        if (!s.empty() || run->num("code") != 0) return s;
+        const std::string out = trimmed(run->str("out")); std::istringstream in(out); bool as_said = true; for (std::string x; std::getline(in, x);) as_said = as_said && answer.find(trimmed(x)) != answer.npos;
+        const std::string is = ja ? "\n\n(プログラムからの確認: AIはこのコードを実行せずに答えを書いたので、プログラムが実行しました。" : "\n\n(From the program: the answer was written without running this code, so the program ran it. ";
+        if (out.empty()) return is + (ja ? "エラーなく終わり、出力はありませんでした。)" : "It ended without an error and printed nothing.)");
+        return is + (as_said ? ja ? "結果は、上に書かれたとおりでした。)" : "It came out as written above.)" : (ja ? "実際の出力は次のとおりです。上の説明と違うところは、こちらが正しい結果です。)" : "This is what it really printed; where the text above differs, this is right.)") + std::string("\n```\n") + middle_cut(out, 1500) + "\n```");
+    }
     if (!last_good_) return !claims ? "" : ja ? "\n\n(プログラムからの確認: 最後の実行は途中でエラーか時間切れになり、終わりまで動いていません。上の「確認した」「通った」という説明は、実際に出た結果と違うことがあります。)" : "\n\n(From the program: the last run ended with an error or ran out of time before it was through. What is said above about tests may differ from what really came out.)";
     if (std::string l; claims) { for (auto& x : untried(done_)) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) return ja ? "\n\n(プログラムからの確認: 次のファイルは書いただけで、一度も実行していません: " + l + ")" : "\n\n(From the program: these files were written, but never run: " + l + ")"; }
     const auto ran = lines(good_); auto all = blocks(above); const size_t old = all.size(); for (auto& b : blocks(answer)) all.push_back(b);

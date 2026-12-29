@@ -38,6 +38,10 @@ int main() {
         { AgentWork t("テストを作って"); u = t; did("write_file", "test_a.py", "x"); did("run_command", "", "python3 test_a.py", 1); did("run_command", "", "python3 main.py 25"); u.ran = u.good = true; const char* all = "テストも成功しました。"; check("a test that failed", has(u.closing(all, {"test_a.py"}), "最後に実行したときエラーか時間切れで終わっています: test_a.py")); did("run_command", "", "cd /work && python3 -m unittest test_a.py"); check("until it runs well", u.closing(all, {"test_a.py"}).empty()); check("no fault", u.lacks("[ ] (なし)").empty()); }
         AgentWork v("a"); v.lay("[done] ab\n[open now] cd\n[later] ef"); check("marks of the plan", v.plan.size() == 3 && v.plan[1].text == "cd" && v.plan[2].text == "ef");
     }
+    check("crosses of other kinds", x.lacks("[✓] FizzBuzz: ある\n[✗] 「ぽん」にする: Fizzのまま\n[×] 表: ない\n❌ 図: ない\n✅ 色: ある").size() == 3 && x.lacks("[✓] a: b\n[✔] c: d").empty());
+    { AgentWork t("FizzBuzzを作って"); t.wish("短く"); t.lay("書く\n動かす"); t.wish("Fizzは「ぽん」に"); check("what is said meanwhile is the next step", t.wishes.size() == 2 && t.plan.size() == 3 && t.open() == 0 && has(t.plan[1].text, "「ぽん」") && t.plan[1].state == "open" && has(t.to_work(""), "短く"));
+      t.step_done("a"); t.step_done("b"); t.step_done("c"); t.wish("赤で"); check("and opens the work again", t.open() == 3 && t.plan.size() == 4); }
+    { AgentWork t("Dドライブの写真を整理して"); t.lay("写真を渡してもらう"); check("not over yet", !t.nothing()); t.step_done("failed: 写真がここにない。会話に添付する"); check("nothing came of it", t.nothing() && t.plan[0].state == "failed"); }
     w.wishes.push_back("赤字は赤で"); w.rounds = 7; w.guard = "read"; w.wait = "paused"; w.phase = AgentWork::WORK; w.same("k", "o"); AgentWork y = AgentWork::from(w.kept()); check("kept", y.kept() == w.kept() && y.open() == w.open() && y.rounds == 7 && y.wishes == w.wishes && has(y.to_work(""), "赤字は赤で") && y.same("k", "o") == 2);
     for (const char* s : {"", "{}", "{\"goal\":\"a\",\"phase\":\"x\"}"}) { bool no = false; try { AgentWork::from(s); } catch (const std::exception&) { no = true; } check("no work", no); }
 

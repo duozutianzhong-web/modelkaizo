@@ -49,6 +49,8 @@ public:
     std::string step_done(const std::string& result, bool failed = false);
     std::vector<std::string> untried() const;      // programs that it has written and never run
     void add(const std::string& step);             // one that a check has asked for
+    void wish(const std::string& what);            // what the person says meanwhile
+    bool nothing() const;                          // no step came to a result
     Json shown() const;                            // [{text, state, result}]
 
     // --- What the model is told. files: of /work, as CodeTools::there() tells them

@@ -207,7 +207,7 @@ private:
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
     CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, bool bounded = true);  // bounded: to a few runs, as in an answer; brought: the files of the questions, which lie in the PC, too
-    struct Spoken { std::string think, text, tail; ChatFormat::Pieces call; bool natural = false; int made = 0, read = 0; double seconds = 0, read_s = 0; };
+    struct Spoken { std::string think, text, tail; ChatFormat::Pieces call; bool natural = false, over = false; int made = 0, read = 0; double seconds = 0, read_s = 0; };
     Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit);  // see chat_agent.cpp
     Json work_as_agent(Answer& a);
     std::string agent_looks(class AgentWork& w, std::vector<Call> c, const Json& msgs, const std::vector<Copies::File>& brought, int may, bool write, const Emit& emit);  // what the agent looks up on the web and in the notes, under the rules of an answer
