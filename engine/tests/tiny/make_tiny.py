@@ -4,6 +4,7 @@
 import sys, numpy as np
 import gguf
 from blocks import blocks, Formats
+sys.argv=[open(x[1:],encoding='utf-8').read() if x[:1]=='@' else x for x in sys.argv]  # what is too long for a command lies in a file
 arch,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7)
 if arch in('glm5-next','qwen4exp'):
     import runpy,os; f='make_tiny_glm5.py' if arch=='glm5-next' else 'make_tiny_qwen4.py'; sys.argv=[f]+sys.argv[2:]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),f)); sys.exit()

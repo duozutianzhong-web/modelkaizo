@@ -27,6 +27,16 @@ public:
     // lend: how much borrow() must be able to give; without experts that much stays free.
     void load(uint64_t ram, int layers, uint64_t lend = 0, uint64_t cache = ~uint64_t(0), Gpu* card = nullptr, const std::vector<uint64_t>& beside = {});  // card: takes what it knows and has room for, the head first; beside: bytes it needs besides for anything at all, then for each layer
 
+    // What does not fit on the card can still be computed there: layers that lie in RAM and come to it for their turn, while it computes others and the processor computes the rest.
+    struct Paces { double card = 0, bus = 0, here = 0, disk = 0; };  // seconds a byte takes in a pass of few tokens: on the card, on its way there, on the processor, from the SSD
+    struct Carry { int layers = 0; Paces paces; std::function<uint64_t(uint64_t)> room; };  // layers: so many, -1: as many as are worth it; room: RAM for weights if there are so many bytes of them
+    enum Side : char { HERE, THERE, COMES };
+    static std::vector<Side> shares(const std::vector<uint64_t>& bytes, const std::vector<uint64_t>& beside, uint64_t free, const Carry& carry);  // of layers with these matrices, which need so much besides on the card; empty: none comes
+    void fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside, const Carry& carry);  // load() does it, unless it is done already
+    const std::vector<int>& carried() const { return carried_; }  // these come, an even number
+    std::pair<uint8_t*, uint64_t> weights() const { return {hold_.p, resident_bytes_ + kSeen}; }  // where they lie
+    double read(uint64_t off, uint8_t* to, uint64_t bytes);  // seconds, as streamed layers are read. to: aligned to kPage, and whole pages
+    uint64_t here(int layers) const;  // RAM for all of these weights that are not on the card, without experts
     QMat mat(const std::string& name) const;  // of a streamed layer only filled between use(layer) and the next use()
     // Every pass calls this for the layers from the first to the last, each before it is computed. Blocks until it is there.
     void use(int layer);
@@ -134,9 +144,9 @@ private:
     bool hollow_ = false; Need need_; mutable std::set<std::string> asked_{"ring.tables"};
     uint64_t mark_ = 0;  // 0: not worked out yet
     Buffer hold_;
+    std::vector<int> carried_; static constexpr uint64_t kSeen = 65536;  // graphics cards look at RAM in steps of that size
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
-    void fill_card(Gpu& card, int layers, const std::vector<uint64_t>& beside);
     std::vector<Streamed> stream_; Place place_[kPlaces];
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed
@@ -154,6 +164,13 @@ private:
     std::vector<double> missing_;  // by layer
     std::vector<char> old_;        // by layer: its uses are still those of another subject
     AsyncReader io_;
+};
+
+// Memory that is filled from its beginning, and holds experts where it is not needed yet.
+struct Lent {
+    std::weak_ptr<WeightStore> store; std::vector<int> in; size_t next = 0;  // weak: the model may be gone before its last conversation
+    void lend(const std::shared_ptr<WeightStore>& ws, uint8_t* p, uint64_t bytes) { store = ws; in = ws->move_in(p, bytes); }
+    void claim(const uint8_t* end, bool over) { if (next < in.size()) if (auto w = store.lock()) for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next], over); }
 };
 
 }  // namespace mk

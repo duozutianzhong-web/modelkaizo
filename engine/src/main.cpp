@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "graphics.h"
 #include "hub.h"
 #include "pc_limits.h"
+#include "machine/pc.h"
 #include "model.h"
 #include "pack.h"
 #include "places.h"
@@ -100,6 +102,7 @@ int main(int argc, char** argv) try {
     }
     if (cmd == "cards") return trial_cards() ? 0 : graphics::print_cards();
     if (cmd == "gpu") return check_gpu(a.pos.empty() ? "" : a.pos[0]) ? 0 : 1;  // [MODEL]: what the graphics cards here are, whether they compute right, and how fast
+    if (cmd == "machine") return vm::machine_command([&](const char* name, const char* otherwise) { return a.opt.count(name) ? a.s(name) : std::string(otherwise); });  // the virtual PC as a child process: machine/pc.h
     if (cmd == "version") { std::printf("%s\n", update::version().c_str()); return 0; }
     const bool guided = cmd == "start"; if (guided || cmd == "serve") {  // --update off: no look for new versions, no keeper
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
@@ -149,7 +152,7 @@ int main(int argc, char** argv) try {
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
-        if (m.card) std::printf("on %s: %.1f MB, %d whole layers, places for %d experts%s\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_layers(), m.card_experts, m.card_guesses() ? ", the guesser" : "");
+        if (m.card) std::printf("on %s: %.1f MB, %d whole layers, %d of them come for their turn, places for %d experts%s\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_layers(), m.card_comes, m.card_experts, m.card_guesses() ? ", the guesser" : "");
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
@@ -236,6 +239,30 @@ int main(int argc, char** argv) try {
             x = small->new_state(dir + "/x", Vault()); const int before = small->ws->guests(); run(*x, 0, part); const int some = small->ws->guests(); const auto got = far(*small, *x); const int after = small->ws->guests();
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
+        }
+        if (m.ws->slots() && !s->disk()) {  // the same for attention memory that lies in RAM as a whole, and on the card: as little room for experts as there can be, and conversations that grow past the end of theirs
+            Options q = o; q.context = 512; auto large = open_model(q); std::unique_ptr<Model> small; const auto least = [&](uint64_t& what, uint64_t yes, uint64_t step, auto&& good) { for (uint64_t no = 0; yes - no > step;) { what = (no + yes) / 2; bool ok = false; try { small.reset(); small = open_model(q); ok = good(); } catch (const std::exception&) {} (ok ? yes : no) = what; } what = yes; };
+            least(q.cache, m.ws->cache_bytes(), 4096, [] { return true; }); const bool there = m.card && m.card_experts > 0;
+            if (there) { least(q.card_memory, large->card->used(), 65536, [&] { return small->card_experts > 0; }); for (int i = 0; i < 16 && !(small && small->card_lent); i++) { q.card_memory += 65536; small.reset(); try { small = open_model(q); } catch (const std::exception&) {} } }
+            small.reset(); small = open_model(q); std::vector<float> got; const auto run = [&](Model& w, State& r, int from, int to) { for (int i = from, k; i < to; i += k) {  // long passes compute experts on the processor, which has other bits than the card
+                k = std::min(there && std::string(m.K.name) != "card" ? 13 : i % 5 ? 23 : 70, to - i); std::vector<int> t; for (int j = i; j < i + k; j++) t.push_back(ids[size_t(j) % ids.size()]); w.forward(r, t.data(), k, lg.data(), 1); got.insert(got.end(), lg.begin(), lg.begin() + m.vocab); } };
+            const auto both = [&](Model& w) { got.clear(); auto x = w.new_state(dir + "/x", Vault()), y = w.new_state(dir + "/y", Vault()); const int first = w.ws->guests(); run(w, *x, 0, 200); const int some = w.ws->guests(); run(w, *x, 200, 2700); run(w, *y, 0, 100); run(w, *x, 2700, 2800); run(w, *y, 100, 700); const int last = w.ws->guests(); return std::array<int, 3>{first, some, last}; };
+            both(*large); const auto wanted = got; const auto held = both(*small); std::printf("  %d experts in the memory of two conversations, %d after the first tokens, then %d; on the card places for %d, and %d in it\n", held[0], held[1], held[2], small->card_experts, small->card_lent);
+            check("lending attention memory leaves no trace", got == wanted && held[0] >= held[1] && held[0] > held[2] && (!there || small->card_lent > 0));
+        }
+        if (!m.ws->slots() && !s->disk() && m.opt.max_batch > 512) {  // where the room for long passes in the attention memory is missing to keep all weights in RAM, passes are shorter; nothing else changes
+            Options q = o; q.card = kNoCard; q.draft = false; q.ram = usual_ram_bytes(); const auto opens = [&](uint64_t besides) { q.besides = besides; try { return open_model(q); } catch (const std::exception&) { return std::unique_ptr<Model>(); } };
+            uint64_t yes = 0; for (uint64_t no = q.ram; no - yes > 1;) { const uint64_t x = yes + (no - yes) / 2; const auto a = opens(x); (a && !a->ws->streamed() ? yes : no) = x; }
+            const auto a = opens(yes), b = opens(yes + 1), c = opens(0); std::printf("  passes of %d tokens with just enough RAM for all weights, of %d with all there is\n", a->opt.max_batch, c->opt.max_batch);
+            check("shorter passes where they keep the weights in RAM", c->opt.max_batch == m.opt.max_batch && (a->opt.max_batch == 512 || a->state_bytes() == c->state_bytes()) && (!b || b->opt.max_batch == m.opt.max_batch));
+            auto r = a->new_state(dir + "/a", Vault()); a->load(*r, dir + "/a.state", Vault()); std::vector<int> y{want[0]}; while (y.size() < want.size()) { a->forward(*r, &y.back(), 1, lg.data(), 1); a->accept(*r, 1); y.push_back(argmax(lg.data(), m.vocab)); } check("and a conversation goes on there", y == want);
+        }
+        if (m.card && !m.ws->slots() && m.card_layers() > 3 && m.card_carries()) {  // a card with room for less than the model: the rest is computed here, comes to it for its turn, or does the one or the other
+            const auto say = [&](Model& w) { std::vector<float> all; auto r = w.new_state(dir + "/x", Vault()); for (int i = 0, k; i < n; i += k) { k = std::min(i % 3 ? 70 : 9, n - i); w.forward(*r, &ids[i], k, lg.data(), 1); all.insert(all.end(), lg.begin(), lg.end()); w.accept(*r, k); }
+                for (int i = 0; i < 12; i++) { const int t = argmax(lg.data(), m.vocab); w.forward(*r, &t, 1, lg.data(), 1); all.insert(all.end(), lg.begin(), lg.end()); w.accept(*r, 1); } return all; };
+            Options q = o; q.context = 1024; q.draft = false; q.card_memory = 0; q.card_carries = 0; const auto wanted = say(*open_model(q)); const bool twin = std::string(m.K.name) == "card"; std::set<std::pair<int, int>> kinds; bool same = true;  // elsewhere the processor has other bits than the card
+            for (int comes : {2, 4, 6}) for (uint64_t most = open_model(q)->card->used(), i = 0; i < 6; i++) { Options p = q; p.card_carries = comes; p.card_memory = most - most / 40 * i; try { auto w = open_model(p); if (!w->card_comes || !kinds.insert({w->card_layers(), w->card_comes}).second) continue; const auto got = say(*w); same = same && (got == wanted || !twin) && got == say(*w); } catch (const std::exception&) {} }
+            for (auto [a, b] : kinds) std::printf("  %d layers on the card, %d of them come for their turn\n", a, b); check("layers that come to the card for their turn", same && !kinds.empty());
         }
         if (m.can_guess() && std::filesystem::exists(fs_path(o.path + ".guess"))) {  // the limit that nobody has set is not raised for guesses: with just enough room for the model it does without them
             Options q = o; q.card = kNoCard; q.ram = 0; q.draft = false; const uint64_t usual = usual_ram_bytes(); const auto open = [&](uint64_t besides, bool draft, uint64_t ram) { q.besides = besides; q.draft = draft; q.ram = ram; return open_model(q); };

@@ -172,6 +172,7 @@ uint64_t total_ram_bytes();
 // What the program takes when nobody says how much: 5 GB, so that other programs have room; more only for a model that needs it to run at all.
 inline uint64_t usual_ram_bytes(uint64_t least = 0) { return std::min<uint64_t>(total_ram_bytes() * 6 / 10, std::max<uint64_t>(5000000000, least + least / 20)); }
 uint64_t available_ram_bytes();  // what can be had without pushing other programs out
+constexpr uint64_t for_files(uint64_t free) { const uint64_t least = uint64_t(2) << 30, rest = free / 10 > least ? free / 10 : least; return free > rest ? free - rest : 0; }  // of it, for files that the system keeps there: 2 GB or a tenth stay free. The engine goes by it, and so does what is said of a model before
 int physical_cores();
 int usable_processors();  // logical ones, as far as this program is allowed on them
 std::string system_name();  // such as "Windows 10.0.26100" or "Linux 6.8"; nothing about this computer in particular

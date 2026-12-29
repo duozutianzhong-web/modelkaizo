@@ -18,7 +18,7 @@ if(MSVC)
   endif()
 endif()
 
-file(GLOB SRC CONFIGURE_DEPENDS src/*.cpp)
+file(GLOB SRC CONFIGURE_DEPENDS src/*.cpp src/machine/*.cpp)
 list(REMOVE_ITEM SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
   list(FILTER SRC EXCLUDE REGEX "(kernels|vision|crypt)_(avx2|avxvnni|avx512|aesni|vaes)\\.cpp$")

@@ -36,8 +36,8 @@ GpuRun::Report report(const Ids& missing) {
 
 class Test {
 public:
-    Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool) : g(g), ws(path, compact, 2), layers(layers) {
-        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, {});
+    Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool, uint64_t ground = 0) : g(g), ws(path, compact, 2), layers(layers) {
+        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool, ground); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, {});
         g.work((c->end() + size_t(layers) * 2 * kMost) * 4);
     }
     static Ids picks(const Ids& ids) { Ids r; for (size_t i = 0; i < ids.size(); i += 8) { r.insert(r.end(), &ids[i], &ids[i] + 8); r.insert(r.end(), 8, 0x3e000000u + uint32_t(i)); } return r; }  // with weights behind the numbers
@@ -132,6 +132,19 @@ void rules(const std::string& path, ThreadPool* pool) {
     expect(u.pass({Ids(mixed.begin(), mixed.begin() + near)}, 1) == 1 && u.pass({mixed}, 2) == 2, "and goes on after that"); u.compare();
 }
 
+// Room that something else needs only later: it holds experts until then, and again when nobody needs it any more.
+void lends(const std::string& path, ThreadPool* pool) {
+    std::string why; auto g = Gpu::open(0, 0, why); const uint64_t ground = 1000000; const uint64_t one = WeightStore(path, 0, 1).dir.expert_size(0); Test t(*g, path, 1, 0, 14 << 20, 140 * one, pool, ground); auto& c = *t.c; const int all = c.places(0), lent = c.lent();
+    expect(c.ground() && lent == int((ground + one - 1) / one) && c.open() == all && all - lent >= 128, "places in the ground"); const auto words = c.ground(); std::mt19937 r(5);
+    const auto passes = [&](int n) { for (int i = 0; i < n; i++) { Ids ids; for (int k = 0; k < 64; k++) ids.push_back(r() % t.ws.experts()); t.pass({ids}, 8); } t.compare(); }; passes(8);
+    for (const uint64_t used : {uint64_t(1), one, one + 1, ground / 2, ground, ground / 3, uint64_t(0)}) {
+        c.need({{0, used}}); const int closed = int((used + one - 1) / one); expect(c.open() == all - closed, "so many places are closed"); std::vector<uint8_t> mine(used, 0xa5), is(used); if (used) g->write(*words, mine.data(), used / 4 * 4);
+        passes(8); if (used >= 4) { g->read(*words, is.data(), used / 4 * 4); expect(std::equal(is.begin(), is.begin() + long(used / 4 * 4), mine.begin()), "nothing is written over what is needed"); }
+    }
+    auto h = Gpu::open(0, 0, why); Test u(*h, path, 1, 0, 14 << 20, 1 << 30, pool, ground); expect(!u.c->ground() && !u.c->lent(), "nothing to lend to if all have a place");
+    std::printf("%d places, %d of them in room that is needed later\n", all, lent);
+}
+
 // More than one arena, of which each has whole experts, and every size as few of them as it can.
 void arenas(const std::string& path) {
     std::string why; auto g = Gpu::open(0, 0, why); const uint64_t widest = std::min<uint64_t>(g->widest(), 1 << 30), all = 2 * widest - (8 << 20); if (g->widest() > uint64_t(1) << 28) { std::printf("one arena is as large as the test\n"); return; }
@@ -165,7 +178,7 @@ int main() {
     ThreadPool pool(4); const std::string small = utf8(dir / "small.mkp"), large = utf8(dir / "large.mkp");
     try {
         make(small, 160, {{Fmt::K6, 32, 256}, {Fmt::K5, 48, 256}, {Fmt::K6, 32, 256}, {Fmt::K6, 0, 0}, {Fmt::D3, 16, 256}}, ~uint64_t(0)); const uint64_t least = 128 * (24576 + 28672 + 8192);
-        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); random_passes(small, 0, least, &pool, true); rules(small, &pool);
+        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); random_passes(small, 0, least, &pool, true); rules(small, &pool); lends(small, &pool);
         make(large, 240, {{Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K5, 128, 1024}, {Fmt::B8, 16, 1024}}, 4096); arenas(large); fs::remove(large);
         measure(small, "small ones", &pool); make(large, 48, {{Fmt::K6, 512, 2048}}, 0); measure(large, "one thread", nullptr); measure(large, "4 threads", &pool);
     } catch (const std::exception& e) { std::printf("%s\n", e.what()); bad++; }
