@@ -5,7 +5,7 @@ name: release
 on:
   workflow_dispatch:
     inputs:
-      version: { description: 'such as 1.2.3', default: '1.2.0' }
+      version: { description: 'such as 1.2.3', default: '1.2.1' }
       publish: { description: 'publish it; without: only a draft', type: boolean, default: true }
 permissions:
   contents: write

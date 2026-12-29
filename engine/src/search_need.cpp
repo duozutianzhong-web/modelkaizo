@@ -124,7 +124,7 @@ bool SearchNeed::by_words(const std::string& question) {
 }
 double SearchNeed::score(const std::vector<float>& a) const { double s = -limit_; for (size_t i = 0; i < a.size(); i++) s += weight_[i] * a[i]; return s; }
 
-void SearchNeed::learn(const std::string& file) {
+void SearchNeed::learn(const std::string& file, const std::function<bool()>& first) {
     const bool own = what_ == OWN_LIFE, facts = what_ == FACTS; const auto examples = own ? std::span<const Example>(kOfOwn) : facts ? std::span<const Example>(kExamples) : what_ == MATTERS ? std::span<const Example>(kOfMatters) : std::span<const Example>(kOfOrders);
     // Found on 78 other questions: it is wrong about one of the 39 own ones and one of the rest. To send an own one is worse than not to search.
     // Of 53 about films, the weather and the like those of today look more like the own life than they are.
@@ -135,15 +135,27 @@ void SearchNeed::learn(const std::string& file) {
     // Found on 62 questions for this model. Of 100 others it then searched for 49 of the 50 that need it, many about characters, works and
     // products, and for 3 of the rest; the first two alone found 33.
     if (facts && m_.name.rfind("Qwen4-35B", 0) == 0 && probes_.size() == std::size(kProbes)) { weight_ = {1, 0, 0, 0, 1, 1}; limit_ = -2.5; known_ = able_ = true; return; }
-    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " 3";  // the last: of the layout they were asked in
+    const std::string id = m_.name + " " + std::to_string(m_.vocab_out()) + " " + std::to_string(probes_.size()) + " " + std::to_string(m_.ws->mark()) + " 4";  // several models can have one name. The last: of the layout they were asked in
+    const auto keep = [&](const Json& j) { const std::string s = j.dump(); try { { File f; f.create(file + ".tmp"); f.write_at(s.data(), s.size(), 0); } replace_file(file + ".tmp", file); } catch (const std::exception& e) { std::error_code ec; std::filesystem::remove(fs_path(file + ".tmp"), ec); std::fprintf(stderr, "%s\n", e.what()); } };  // then it is learned again at the next start
     try {
         std::ifstream f(fs_path(file)); std::stringstream s; s << f.rdbuf(); const Json j = Json::parse(s.str());
         if (const Json* w = j.find("weights"); w && j.str("model") == id) { weight_.clear(); for (const Json& x : w->a) weight_.push_back(x.n); limit_ = j.num("limit"); clear_ = j.num("clear"); able_ = j.find("able") && j.find("able")->b; known_ = weight_.size() == probes_.size(); if (known_) return; }
+        if (const Json* l = j.find("seen"); l && seen_.empty() && j.str("model") == id) { for (const Json& x : l->a) { std::vector<float> r; for (const Json& y : x.a) r.push_back((float)y.n); if (r.size() != probes_.size() || seen_.size() == examples.size()) { seen_.clear(); break; } seen_.push_back(std::move(r)); } put_off_ = !seen_.empty(); }
     } catch (const std::exception&) {}
     // The examples stand in one conversation; each gets a word for an answer.
-    Model::Brief st(m_); ChatWriter w(m_.tok); w.add(f_.open(0)); std::vector<std::vector<float>> a; std::vector<float> lg(m_.vocab_out());
-    auto read = [&] { w.flush(); for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)std::min(m_.opt.max_batch, Model::kBrief / 4)); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; } w.tokens.clear(); };
-    for (const Example& e : examples) { w.add(f_.question(e.text, false, a.empty())); w.add(f_.answer(false)); read(); a.push_back(ask(*st, {})); w.text(f_.lead + "OK"); w.layout(f_.reply_b); }
+    Model::Brief st(m_); ChatWriter w(m_.tok); w.add(f_.open(0)); std::vector<float> lg(m_.vocab_out()); auto& a = seen_; weight_.clear();
+    auto read = [&] { for (size_t i = 0; i < w.tokens.size();) { const int k = (int)std::min(w.tokens.size() - i, (size_t)std::min(m_.opt.max_batch, Model::kBrief / 4)); m_.forward(*st, &w.tokens[i], k, lg.data(), 0); m_.accept(*st, k); i += k; } w.tokens.clear(); };
+    struct Watch { Model& m; std::function<void(double)> was; bool stopped = false; ~Watch() { m.on_layer = was; if (stopped) m.halt = false; } } watch{m_, m_.on_layer};
+    if (first) m_.on_layer = [&](double part) { if (watch.was) watch.was(part); if (!watch.stopped && first()) watch.stopped = m_.halt = true; };  // the pass ends before its next layer
+    double kept = now_s();
+    const auto so_far = [&] { Json l = Json::array(); for (auto& x : a) { Json r = Json::array(); for (float y : x) r.a.push_back(y); l.a.push_back(r); } keep(Json::object({{"model", id}, {"seen", l}})); kept = now_s(); };
+    try {
+        for (size_t i = 0; i < examples.size(); i++) {
+            w.add(f_.question(examples[i].text, false, !i)); w.add(f_.answer(false)); w.flush();
+            if (i >= a.size()) { read(); a.push_back(ask(*st, {})); if (now_s() - kept > 10) so_far(); }
+            w.text(f_.lead + "OK"); w.layout(f_.reply_b);
+        }
+    } catch (const std::exception&) { if (!watch.stopped) throw; put_off_ = true; if (!a.empty()) so_far(); return; }
     // Each question counts as much as it tells the two groups apart.
     const size_t n = a.size(); weight_.assign(probes_.size(), 0); auto scores = [&](bool need) { std::vector<double> r; for (size_t i = 0; i < n; i++) if (examples[i].need == need) r.push_back(score(a[i])); return r; };
     for (size_t p = 0; p < probes_.size(); p++) {
@@ -156,8 +168,7 @@ void SearchNeed::learn(const std::string& file) {
     for (size_t i = 0; i + 1 < all.size(); i++) { const double c = (all[i] + all[i + 1]) / 2; double bad = 0; for (double x : yes) bad += (own ? 3 : facts ? 1.5 : 1) * (x <= c); for (double x : no) bad += (facts || own ? 1 : 3) * (x > c); bad -= 1e-3 * std::min(1.0, all[i + 1] - all[i]); if (bad < best) { best = bad; at = c; } }
     double middle = 0; for (double x : all) middle += x / double(all.size()); limit_ = at; clear_ = std::max(0.0, middle - at); known_ = true; able_ = best < 3;
     if (std::getenv("MK_DEBUG_SEARCH")) { std::fprintf(stderr, "weights"); for (double x : weight_) std::fprintf(stderr, " %.3f", x); std::fprintf(stderr, ", limit %.2f, cost of mistakes %.1f\n", limit_, best); }
-    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); const std::string s = Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"clear", clear_}, {"able", able_}}).dump();
-    try { { File f; f.create(file + ".tmp"); f.write_at(s.data(), s.size(), 0); } replace_file(file + ".tmp", file); } catch (const std::exception& e) { std::error_code ec; std::filesystem::remove(fs_path(file + ".tmp"), ec); std::fprintf(stderr, "%s\n", e.what()); }  // then it is learned again at the next start
+    Json ws = Json::array(); for (double x : weight_) ws.a.push_back(x); keep(Json::object({{"model", id}, {"weights", ws}, {"limit", limit_}, {"clear", clear_}, {"able", able_}})); a.clear();
 }
 
 }  // namespace mk

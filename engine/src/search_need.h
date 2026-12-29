@@ -3,6 +3,7 @@
 // In the same way: whether a question is about the user's own life. Only his notes can answer that, and it is not to go out. And whether he
 // has asked for a change of his notes, see VaultTools::wish(). And whether a passage of a note, of which he said nothing, matters for the answer.
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -16,7 +17,10 @@ public:
     enum What { FACTS, OWN_LIFE, ORDER, MATTERS };
     SearchNeed(Model& m, const ChatFormat& f, What what = FACTS);
     // Models answer such questions differently. Finds out on examples how this one does; the result is kept in `file`.
-    void learn(const std::string& file);
+    // Where the weights come from the SSD this can take a quarter of an hour. As soon as `first` says that something else goes first it is put off;
+    // the next call goes on from there, also after a new start.
+    void learn(const std::string& file, const std::function<bool()>& first = {});
+    bool put_off() const { return !known_ && put_off_; }  // until then the words of a question decide
     // `before`: tokens to read first, which are undone too. Very small models cannot tell; then the words of the question decide.
     // Of the own life only what the model says counts here: the words were looked at before, see Notes::where().
     // clear: a slight sign of it is not enough.
@@ -41,7 +45,7 @@ public:
 private:
     std::vector<int> aside(size_t i, const std::vector<int>& before) const;
     struct Probe { std::vector<int> tokens; int yes, no; };
-    Model& m_; const ChatFormat& f_; What what_; std::vector<Probe> probes_; std::vector<double> weight_; double limit_ = 0, clear_ = 0, lean_ = 0; bool known_ = false, able_ = true;
+    Model& m_; const ChatFormat& f_; What what_; std::vector<Probe> probes_; std::vector<double> weight_; double limit_ = 0, clear_ = 0, lean_ = 0; bool known_ = false, able_ = true, put_off_ = false; std::vector<std::vector<float>> seen_;  // seen_: what it said about the first examples, while it learns
 };
 
 }  // namespace mk

@@ -294,6 +294,11 @@ Back goes_back(const std::string& question) {
         "^(please |ok,? |now )*(go back to|restore|bring back|return to|give me( back)?|show me) (the |my )?(previous|earlier|old|first|original|last) (version|one|draft|story)( again)?( please)?[.!\\s]*$", std::regex::icase), first("最初|\\b(first|original)\\b", std::regex::icase);
     return question.size() > 200 || !std::regex_match(question, one) ? Back::NO : std::regex_search(question, first) ? Back::FIRST : Back::ONE;
 }
+bool names_story(const std::string& q) {
+    static const std::regex named("^\\s*(?:(?!。|？|\\?)[^\\n]){3,180}(の|、|る|た|い)(ごく|とても)?(短い|短めの|短編の|長い|長めの)(物語|小説|お話|話|童話|怪談|恋愛小説|推理小説)(。|\\s*$|\\s*\\n)"),
+        there("？|\\?|ですか|ますか|かな|でしょう|感想|要約|あらすじ|意味|作者|著者|教え|おすすめ|読(み|ん|め)|書い(た|てい)|見つけ|探し|好き|どう思|直し|添削|翻訳|『|^\\s*(この|その|あの|これ|それ|さっき|前の)");
+    return q.size() < 3000 && std::regex_search(q, named) && !std::regex_search(q, there);
+}
 StoryTalk story_talk(const std::vector<std::string>& before, const std::string& question, const std::vector<std::string>& titles) {
     static const std::regex other("(メール|報告書|レポート|議事録|履歴書|志望動機|作文|論文|プログラム|スクリプト|コード|関数|記事|翻訳|e-?mail|report|essay|program|script|code|function)(?:(?!。)[^\n]){0,30}(書|作|直|write|fix)|(write|fix)[^\n.]{0,30}\\b(e-?mail|report|essay|program|script|code|function)\\b", std::regex::icase);
     static const std::regex anew("((書|描)き|作り|やり|練り|考え)直|(直|修正し|変更し|改稿し|改善し)(て|ろ|なさい|てくれ)|直せ|直し(て|ろ)|書き換え(て|ろ)|(変え|改め)(て|ろ)|最初から(書|頼|お願|やれ)|もう(一度|一回|いちど)(書|作)|rewrite|re-write|start over|write it again|(fix|redo|revise|correct) (it|this|that|the (story|text|scene))", std::regex::icase);

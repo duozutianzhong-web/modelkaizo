@@ -121,7 +121,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     try: m = ask('models')[1]; check('also when another one is in use', used(m) == ['neu'] and len(seen(m)) == 3, str(m)); m = ask('models', {'delete': 'tiny model'})[1]; check('what was loaded there can be deleted', len(seen(m)) == 2 and not os.listdir(disk), str(m))
     finally: p.kill(); p.wait()
     # a start that is stopped while it opens a model for the first time says nothing against the model: closed window, power cut
-    halb = os.path.join(d, 'erst'); os.mkdir(halb); p, text, ask = begin(halb, '--new'); get(ask, 'tiny'); through(ask); p.kill(); p.wait(); told = os.path.join(halb, 'settings.txt'); says = lambda: open(told, encoding='utf-8').read() if os.path.exists(told) else ''
+    halb = os.path.join(d, 'erst'); os.mkdir(halb); p, text, ask = begin(halb, '--new'); get(ask, 'tiny'); through(ask); p.kill(); p.wait(); told = os.path.join(halb, 'settings.txt')
+    def says():  # Windows refuses to open a file in the moment in which another one takes its place
+        for left in range(400, -1, -1):
+            try: return open(told, encoding='utf-8').read()
+            except FileNotFoundError: return ''
+            except PermissionError:
+                if not left: raise
+                time.sleep(.005)
     def stopped():  # exactly between "this is the model" and "it works"
         p = subprocess.Popen(command('--data', '.'), cwd=halb, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); was = says(); end = time.time() + 20
         while p.poll() is None and time.time() < end and (says() == was or 'model-trying' not in says()): pass
