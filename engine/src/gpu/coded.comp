@@ -1,0 +1,79 @@
+#version 450
+// Matrix times vectors as in product.comp, for the layouts of qmat.h whose codes stand for sizes in a table: 1 N4, 8 X2, 9 S4, 11 D3, 12 Y3, 19 X1; and 10 K2.
+#extension GL_GOOGLE_include_directive : require
+layout(constant_id = 0) const uint KIND = 8;
+layout(constant_id = 1) const uint M = 1;      // as there
+layout(constant_id = 2) const uint STOPS = 0;
+layout(constant_id = 3) const uint R = 4;
+layout(constant_id = 4) const uint UNIT = 0;   // the bits of kLutUnit
+layout(constant_id = 5) const uint V0 = 0;     // the values of kLut, for N4 and S4
+layout(constant_id = 6) const uint V1 = 0;
+layout(constant_id = 7) const uint V2 = 0;
+layout(constant_id = 8) const uint V3 = 0;
+#include "product.glsl"
+#include "books.glsl"
+const bool TWO = KIND == 8 || KIND == 19, THREE = KIND == 11 || KIND == 12, FINE = KIND == 8 || KIND == 9 || KIND == 10;  // FINE: 16 inputs share a scale, not 32
+shared uint book[1024];  // four sizes, a byte each. N4 and S4: the values of two codes. X2 and X1: two words an entry
+
+uint splat(uint i) { return bitfieldExtract(i < 4 ? V0 : i < 8 ? V1 : i < 12 ? V2 : V3, int(i & 3) * 8, 8) * 0x01010101u; }
+uint sizes(uint codes) { uint x = codes & 255; x = (x | x << 12) & 0x000f000fu; x = (x | x << 6) & 0x03030303u; return 0x08080808u + 17 * x + (x >> 1 & 0x01010101u); }  // 8, 25, 43
+uint with_signs(uint size, uint negative) { return (size ^ negative * 255) + negative; }  // negative: a 1 in each byte
+uint spread(uint bits) { return (bits & 15) * 0x00204081u & 0x01010101u; }
+// The values of the inputs 4 * j to 4 * j + 3 of the row r in the block k of 32 inputs.
+uint four(uint g, uint k, uint j, uint r) {
+    if (KIND == 1 || KIND == 9) { const uint c = w[g + (k * 4 + j / 2) * 16 + r] >> (j & 1) * 4 & 0x0f0f0f0fu, d = c | c >> 4; return book[d & 255] | book[bitfieldExtract(d, 16, 8)] << 16; }
+    if (KIND == 10) return w[g + (k * 2 + j / 4) * 16 + r] >> (j & 3) * 2 & 0x03030303u;
+    if (TWO) {
+        const uint word = j / 2, at = (r >> 2) * 8 + (word >> 1) * 4 + (r & 3), block = g + k * 32, h = w[block + 16 + r] >> (word & 1) * 16, s = h >> (word & 2) * 2, q = s >> (j & 1) * 8 & 7, last = (s >> 3 ^ q ^ q >> 1 ^ q >> 2) & 1;
+        const uint entry = bitfieldExtract(w[block + at / 2], int((at & 1) * 16 + (word & 1) * 8), 8) | (KIND == 8 ? (w[block + 16 + at / 2] >> ((at & 1) * 16 + ((word & 1) * 4 + 11)) & 1) << 8 : 0);  // X2: the ninth bit, see x2_ninth()
+        return with_signs(book[entry * 2 + (j & 1)], spread(q | last << 3));
+    }
+    const uint h = j / 4, bits = (r & 7) * 4, x = g + p.extra + k * (KIND == 11 ? 14 : 20) + (r >> 3), y = x + h * (KIND == 11 ? 6 : 8), i = j & 3;  // as in expert.glsl
+    uint neg = (w[y] >> bits & 15) | (w[y + 2] >> bits & 15) << 8 | (w[y + 4] >> bits & 15) << 16, ninth = 0;
+    if (KIND == 11) { const uint e = w[x + 12] >> bits >> h & 5, o = neg ^ neg >> 8 ^ neg >> 16 ^ e; neg |= (e | ((o ^ o << 1) & 10)) << 24; }
+    else { neg |= (w[y + 6] >> bits & 15) << 24; ninth = (w[x + 16 + 2 * h] >> bits >> i & 1) << 8; }
+    return with_signs(book[bitfieldExtract(w[g + (k * 2 + h) * 16 + r], int(i) * 8, 8) | ninth], neg >> i & 0x01010101u);
+}
+// The scale of the row for these 32 inputs, or for the half h of them. K2 has a minimum above it.
+uint scale_of(uint g, uint k, uint h, uint r) {
+    if (KIND == 19) { const uint x = w[g + k * 32 + 16 + r]; return 2 * ((x >> 11 & 1) | (x >> 14 & 2) | (x >> 25 & 4) | (x >> 28 & 8)) + 1; }
+    if (KIND == 9 || KIND == 10) return bitfieldExtract(w[g + p.scales + (k * 2 + h) * 4 + (r >> 2)], int(r & 3) * 8, 8);
+    if (KIND == 1) return bitfieldExtract(w[g + p.scales + k * 4 + (r >> 2)], int(r & 3) * 8, 8);
+    const uint at = THREE ? k >> 1 : k, up = THREE ? k & 1 : h; return 2 * (w[g + p.scales + at * 4 + (r >> 2)] >> ((r & 3) * 8 + up * 4) & 15) + 1;
+}
+
+void main() {
+    if (STOPS == 1 && b[0] != 0) return;
+    const uint me = gl_LocalInvocationIndex;
+    if (KIND == 1 || KIND == 9) for (uint i = me; i < 256; i += 64) book[i] = (splat(i & 15) & 255) | (splat(i >> 4) & 0xff00u);
+    if (THREE) for (uint i = me; i < 512; i += 64) book[i] = KIND == 11 ? small[i & 255] : large[i];
+    if (TWO) for (uint i = me; i < (KIND == 8 ? 512 : 256); i += 64) { const uint e = KIND == 8 ? pairs_large[i] : pairs_small[i & 255]; book[2 * i] = sizes(e); book[2 * i + 1] = sizes(e >> 8); }
+    barrier();
+    const uint row = gl_GlobalInvocationID.x * R; if (row >= p.rows) return;
+    const uint g = p.at + (row >> 4) * p.stride, r = row & 15, scale = p.nc / 4, sums = scale + p.nc / 32; precise float acc[M * R]; for (uint i = 0; i < M * R; i++) acc[i] = 0;
+    for (uint s = 0; s < p.nc / 256; s++) {
+        precise float sa[M * R], sm[M * R]; for (uint i = 0; i < M * R; i++) { sa[i] = 0; sm[i] = 0; }  // sm: of the minimums, only in K2
+        for (uint k = s * 8; k < s * 8 + 8; k++) {
+            int a[M * R]; for (uint i = 0; i < M * R; i++) a[i] = 0;
+            for (uint j = 0; j < 8; j++) {
+                uint v[R]; for (uint t = 0; t < R; t++) v[t] = four(g, k, j, r + t);
+                for (uint i = 0; i < M; i++) { const uint x = b[p.from + i * p.step_in + k * 8 + j]; for (uint t = 0; t < R; t++) a[i * R + t] += dot4(v[t], x); }
+                if (j != 7 && !(FINE && j == 3)) continue;
+                const uint h = j / 4;
+                for (uint t = 0; t < R; t++) {
+                    const uint c = scale_of(g, k, h, r + t); const float f = float(KIND == 10 ? int(c & 15) : KIND == 1 || KIND == 9 ? bitfieldExtract(int(c), 0, 8) : int(c)), least = float(c >> 4);
+                    for (uint i = 0; i < M; i++) {
+                        const uint q = p.from + i * p.step_in; const float xs = uintBitsToFloat(b[q + scale + k]);
+                        if (KIND == 10) { precise const float y = xs * float(int(b[q + sums + 2 * k + h])); precise const float z = least * y; sm[i * R + t] += z; }
+                        precise const float x = f * xs; precise const float u = x * float(a[i * R + t]); sa[i * R + t] += u; a[i * R + t] = 0;
+                    }
+                }
+            }
+        }
+        for (uint t = 0; t < R; t++) {
+            precise const float f = half_at(g + p.d, s * 16 + r + t) * uintBitsToFloat(UNIT); const float e = KIND == 10 ? half_at(g + p.dmin, s * 16 + r + t) : 0;
+            for (uint i = 0; i < M; i++) { precise const float u = f * sa[i * R + t]; acc[i * R + t] += u; if (KIND == 10) { precise const float z = e * sm[i * R + t]; acc[i * R + t] -= z; } }
+        }
+    }
+    for (uint i = 0; i < M; i++) for (uint t = 0; t < R; t++) { const uint u = floatBitsToUint(acc[i * R + t]); b[p.to + i * p.step_out + row + t] = u == 0x80000000u ? 0 : u; }  // see product.comp
+}
