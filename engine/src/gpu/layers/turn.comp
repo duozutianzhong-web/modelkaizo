@@ -1,0 +1,35 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+// A query, key or value of one head: bias, norm, rotation. Then a query gets its scale and stays in the room for vectors, a key or value goes into the attention memory.
+layout(constant_id = 0) const uint STORE = 0;
+layout(constant_id = 1) const uint TURN = 0;  // 1: pairs are half the rotated length apart, 2: next to each other
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint x, step, heads, len, bias, weight, angles, half_, scale, to, P, ring; float eps; } p;  // angles: [token][cos, sin][half_]; scale: [token]
+shared float v[1024], part[16], factor;
+
+uint signed_half(float x) { return (floatBitsToUint(x) >> 16 & 0x8000u) | to_half(abs(x)); }
+void main() {
+    if (stopped()) return;
+    const uint me = gl_LocalInvocationIndex, h = gl_WorkGroupID.x, t = gl_WorkGroupID.y, at = p.x + t * p.step + h * p.len;
+    for (uint i = me; i < p.len; i += 64) { const float x = get(at + i); v[i] = p.bias == NONE ? x : sum_of(x, constant(p.bias + h * p.len + i)); }
+    barrier();
+    if (p.weight != NONE) {
+        if (me < 16) { float s = 0; for (uint i = me; i < p.len; i += 16) s = mul_add(v[i], v[i], s); part[me] = s; }
+        barrier();
+        if (me == 0) { float s = sum_of(part[0], part[8]); for (uint i = 1; i < 8; i++) s = sum_of(s, sum_of(part[i], part[i + 8])); factor = divide(1.0, root(sum_of(divide(s, float(p.len)), p.eps))); }
+        barrier();
+        for (uint i = me; i < p.len; i += 64) v[i] = product_of(product_of(v[i], factor), constant(p.weight + i));
+        barrier();
+    }
+    if (TURN != 0) {
+        const uint turned = p.angles + t * 2 * p.half_;
+        for (uint i = me; i < p.half_; i += 64) {
+            const uint x = TURN == 1 ? i : 2 * i, y = TURN == 1 ? i + p.half_ : 2 * i + 1; const float a = v[x], c = v[y], cs = get(turned + i), sn = get(turned + p.half_ + i);
+            v[x] = sum_of(product_of(a, cs), -product_of(c, sn)); v[y] = sum_of(product_of(a, sn), product_of(c, cs));
+        }
+        barrier();
+    }
+    if (STORE == 0) { const float by = get(p.scale + t); for (uint i = me; i < p.len; i += 64) set(p.to + (t * p.heads + h) * p.len + i, product_of(v[i], by)); return; }
+    const uint to = p.to + (h * p.ring + (p.P + t) % p.ring) * (p.len / 2); for (uint i = me; i < p.len / 2; i += 64) w[to + i] = signed_half(v[2 * i]) | signed_half(v[2 * i + 1]) << 16;
+}
