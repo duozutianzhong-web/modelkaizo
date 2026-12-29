@@ -4,6 +4,7 @@ import json, os, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
+sys.stdout.reconfigure(errors='backslashreplace')  # a window of Windows cannot show everything a tiny model writes
 program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); CARD = '--gpu', 'on', '--gpu-card', 0
 WHOLE = 'llama', 'qwen2', 'qwen3', 'qwen3moe', 'gemma3', 'glm4moe', 'granitemoe', 'phi3', 'qwen4exp', 'mistral3', 'muse-glimmer', 'gemma4', 'gemma4-moe', 'gpt-oss', 'flint', 'lfm2', 'lfm2moe'  # layers of these run there whole, not just their products
 EXPERTS = 'gemma4-moe Q4_0 many', 'gemma4-moe Q6_K', 'gpt-oss Q4_K', 'gpt-oss Q8_0', 'qwen3moe Q5_K', 'granitemoe Q4_K'  # and of these the experts, too
