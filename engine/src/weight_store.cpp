@@ -342,8 +342,9 @@ bool WeightStore::kept(int layer, int id) {
 }
 // Then it is computed where it lies there and takes no place here. The same goes for one that came through the cache of the system before and is not seen there,
 // as Windows shows only what we have touched: it is read once more, into nothing, so that the system fetches it if it has to.
+bool WeightStore::again(int layer, int id) { return !lying_.empty() && seen_[key(layer, id)] && as_stored(dir.expert(layer, id)) && &from(experts_from_) == &kept_; }
 int WeightStore::lie(int layer, int id) {
-    const int k = key(layer, id); const bool in = kept(layer, id); if (lying_.empty() || (!in && (!seen_[k] || !as_stored(dir.expert(layer, id)) || &from(experts_from_) != &kept_))) return -1;
+    const int k = key(layer, id); const bool in = kept(layer, id); if (lying_.empty() || (!in && !again(layer, id))) return -1;
     const int s = lying_.back(); lying_.pop_back(); auto& x = slots_[s]; const uint64_t off = dir.expert_off(layer, id), n = dir.expert_size(layer, id);
     x.key = k; x.pins = 0; x.speculative = x.copy = false; x.p = const_cast<uint8_t*>(map_->at(off)); bind(x, k, x.p); x.state.store(in ? READY : LOADING, std::memory_order_release); where_[k] = s; stats.lying++;
     if (!in) { io_.read(kept_, nowhere_.p, n, off, &x.state, READY, FAILED); stats.bytes_read += n; }
@@ -371,12 +372,16 @@ void WeightStore::acquire(int layer, int* ids, int n) {
     std::stable_partition(ids, ids + front, [&](int id) { return resident(layer, id); });
 }
 void WeightStore::prefetch(int layer, const int* ids, int n) {
-    std::vector<int> want, here;
-    for (int i = 0; i < n; i++) { const int k = key(layer, ids[i]); if (where_[k] < 0) { if (!kept(layer, ids[i])) want.push_back(ids[i]); } else { here.push_back(where_[k]); slots_[where_[k]].pins++; } }  // must not make room for the others
+    std::vector<int> want, here; bool read = false;
+    for (int i = 0; i < n; i++) { const int k = key(layer, ids[i]); if (where_[k] < 0) {
+        if (kept(layer, ids[i])) continue;
+        if (!again(layer, ids[i])) { want.push_back(ids[i]); continue; }
+        const uint64_t size = dir.expert_size(layer, ids[i]); io_.read(kept_, nowhere_.p, size, dir.expert_off(layer, ids[i]), &nobody_, READY, FAILED); stats.bytes_read += size; read = true;  // lie() will find it in the memory of the system
+    } else { here.push_back(where_[k]); slots_[where_[k]].pins++; } }  // must not make room for the others
     const auto to = find_room(layer, want, 4);
     for (auto& [id, s] : to) { start_load(key(layer, id), s, false); stats.prefetched++; }
     for (int s : here) slots_[s].pins--;
-    if (!to.empty()) io_.flush();
+    if (read || !to.empty()) io_.flush();
 }
 bool WeightStore::hold(int layer, int id) {
     const int s = where_[key(layer, id)]; if (s < 0) return false;

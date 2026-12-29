@@ -142,7 +142,7 @@ private:
     void find_victims(int layer, int pool, int n, double max_score, std::vector<int>& out);
     std::vector<std::pair<int, int>> find_room(int layer, std::vector<int>& ids, int part);  // expert, slot
     void lend(size_t slot);
-    bool kept(int layer, int id); int lie(int layer, int id);  // the place that stands for it, or -1
+    bool kept(int layer, int id), again(int layer, int id); int lie(int layer, int id);  // the place that stands for it, or -1
     void start_load(int k, int s, bool urgent);
     void bind(Slot& s, int key, uint8_t* p) const;
     uint64_t loaded_bytes(int layer, int id) const;
@@ -179,7 +179,7 @@ private:
     std::vector<int> lent_, aside_, away_;  // slots; away_: for make_room()
     struct Home { uint8_t* p; uint64_t off, bytes; }; std::vector<std::vector<Home>> homes_; std::vector<char> out_; int back_ = -1;  // by layer: where its large matrices lie if they stay in RAM, whether make_room() has them out, and the one that is back for now
     std::recursive_mutex busy_; std::atomic<uint64_t> wish_{0}, done_{0}; uint64_t made_ = 0;  // of make_room(): asked for, done, and how much that gave
-    std::vector<int> lying_; std::vector<double> sure_; std::vector<char> seen_;  // free places without memory, for experts that are computed in the memory of the system; by expert: until when it is surely there, and whether it came through there
+    std::vector<int> lying_; std::vector<double> sure_; std::vector<char> seen_; std::atomic<int> nobody_{0};  // free places without memory, for experts that are computed in the memory of the system; by expert: until when it is surely there, whether it came through there. nobody_: the state of reads that nobody waits for
     size_t nslots_ = 0;
     Buffer arena_;
     std::deque<Slot> slots_; std::vector<int> unused_;  // unused_: left by move_out()
