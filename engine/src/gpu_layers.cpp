@@ -32,14 +32,11 @@ void GpuLayers::feed(std::vector<Job> jobs, const Make& make) {
     g_.then();
     for (size_t k = 0; k < jobs.size(); k++) { const Matrix& m = *jobs[k].m; const Input& i = in[of[k]]; g_.product(m.at, size_t(Gpu::floats(m.fmt) ? i.floats : i.record) * 4, Gpu::input_bytes(m.fmt, m.nc), n_, size_t(jobs[k].to) * 4, size_t(m.nr) * 4); }
 }
-void GpuLayers::norm(Gpu::Block room, uint32_t x, uint32_t weight, float eps, const std::vector<Job>& jobs) {
-    feed(jobs, [&](uint32_t to, uint32_t record, int nc) {
-        const struct { uint32_t x, weight, dim, to, record, nc; float eps, by, mul; } p{x, room.at + weight, uint32_t(s_.dim), to, record, uint32_t(nc), eps, 1, 1}; g_.step(do_.norm, {weight != kNone, 0}, room.arena, &p, sizeof p, uint32_t(n_));
-    });
+void GpuLayers::fit(Gpu::Block room, bool add, uint32_t x, uint32_t bias, uint32_t weight, uint32_t to, uint32_t record, int nc, float eps, float mul) {
+    const struct { uint32_t x, bias, weight, dim, to, record, nc; float eps, by, mul; } p{x, bias == kNone ? kNone : room.at + bias, room.at + weight, uint32_t(s_.dim), to, record, uint32_t(nc), eps, s_.by, mul}; g_.step(do_.norm, {weight != kNone, add}, room.arena, &p, sizeof p, uint32_t(n_));
 }
-void GpuLayers::add(const Layer& L, uint32_t x, uint32_t weight, float mul) {
-    const struct { uint32_t x, weight, dim, to, record, nc; float eps, by, mul; } p{x, L.room.at + weight, uint32_t(s_.dim), at_.res, kNone, 0, s_.after_eps, s_.by, mul}; g_.step(do_.norm, {weight != kNone, 1}, L.room.arena, &p, sizeof p, uint32_t(n_));
-}
+void GpuLayers::norm(Gpu::Block room, uint32_t x, uint32_t weight, float eps, const std::vector<Job>& jobs) { feed(jobs, [&](uint32_t to, uint32_t record, int nc) { fit(room, false, x, kNone, weight, to, record, nc, eps, 1); }); }
+void GpuLayers::add(const Layer& L, uint32_t bias, uint32_t weight, float mul) { fit(L.room, true, at_.y, bias, weight, at_.res, kNone, 0, s_.after_eps, mul); }
 void GpuLayers::act(int what, uint32_t x, int step_x, uint32_t g, int step_g, int have, const std::vector<Job>& jobs) {
     feed(jobs, [&](uint32_t to, uint32_t record, int nc) { const uint32_t p[] = {x, uint32_t(step_x), g, uint32_t(step_g), uint32_t(have), to, record, uint32_t(nc)}; g_.step(do_.act, {uint32_t(what)}, 0, p, sizeof p, groups(nc, 32 * 64), uint32_t(n_)); });
 }
@@ -57,27 +54,27 @@ void GpuLayers::attend(const Layer& L, const Layer& memory) {
         const uint32_t k = joined ? at_.a + Q : at_.b, v = joined ? k + W : L.v ? at_.c : at_.b; const int sk = joined ? st : L.k.nr, sv = joined ? st : L.v ? L.v.nr : L.k.nr;
         turn(L, k, sk, G, L.k_bias, L.k_norm, L.keys, true, L.rotate); turn(L, v, sv, G, L.v_bias, L.v_norm, L.values, true, false);
     });
-    const uint32_t most = uint32_t(std::min<int64_t>(P_ + n_, L.window)), step = uint32_t(align_up(most, 16)); const int each = std::max(1, int(std::min<uint64_t>(n_, at_.scores / (uint64_t(H) * step))));
+    const uint32_t most = uint32_t(std::min<int64_t>(P_ + n_, L.window)), step = uint32_t(align_up(most + 1, 16)); const int each = std::max(1, int(std::min<uint64_t>(n_, at_.scores / (uint64_t(H) * step))));
     for (int t = 0; t < n_; t += each) {
         const uint32_t rows = uint32_t(std::min(each, n_ - t) * H), q = at_.out + uint32_t(t * Q), at = P + uint32_t(t);
         stage([=, this, &L, &memory] {
             const uint32_t p[] = {q, memory.room.at + memory.keys, uint32_t(L.len), uint32_t(H), uint32_t(share), at, L.window, L.ring, at_.score, step}; g_.step(do_.score, {}, memory.room.arena, p, sizeof p, groups(most, 64), rows); g_.then();
-            const uint32_t s[] = {at_.score, step, uint32_t(H), at, L.window}; g_.step(do_.softmax, {}, memory.room.arena, s, sizeof s, rows); g_.then();
+            const uint32_t s[] = {at_.score, step, uint32_t(H), at, L.window, L.sinks == kNone ? kNone : L.room.at + L.sinks}; g_.step(do_.softmax, {}, L.room.arena, s, sizeof s, rows); g_.then();
             const uint32_t m[] = {at_.score, memory.room.at + memory.values, uint32_t(L.len), uint32_t(H), uint32_t(share), at, L.window, L.ring, q, step}; g_.step(do_.mix, {}, memory.room.arena, m, sizeof m, rows);  // the queries are not needed any more
         });
     }
     stage([=, this, &L] { act(L.pass ? 1 : 0, at_.out, Q, at_.gate, L.pass.nr, Q, {{&L.o, at_.y}}); });
-    stage([=, this, &L] { add(L, at_.y, L.after, 1); });
+    stage([=, this, &L] { add(L, L.bias, L.after, 1); });
 }
 void GpuLayers::feed_forward(const Layer& L, int l) {
     const int U = L.up.nr, F = L.gate ? U : U / 2, kind = s_.gelu ? 2 : 3;
     stage([=, this, &L] { norm(L.room, at_.res, L.ffn_before, s_.eps, {{&L.up, at_.b}, {&L.gate, at_.a}}); });
     stage([=, this, &L] { L.gate ? act(kind, at_.a, U, at_.b, U, F, {{&L.down, at_.y}}) : act(kind, at_.b, U, at_.b + uint32_t(F), U, F, {{&L.down, at_.y}}); });
-    if (L.aside) { stage([=, this, &L] { const struct { uint32_t x, weight, dim, to, record, nc; float eps, by, mul; } p{at_.y, L.room.at + L.ffn_after, uint32_t(s_.dim), at_.side, kNone, uint32_t(s_.dim), s_.after_eps, 1, 1}; g_.step(do_.norm, {L.ffn_after != kNone, 0}, L.room.arena, &p, sizeof p, uint32_t(n_)); }); return; }
-    stage([=, this, &L] { add(L, at_.y, L.ffn_after, s_.own ? 1 : L.scale); }); if (!s_.own) return;
+    if (L.aside) { stage([=, this, &L] { fit(L.room, false, at_.y, kNone, L.ffn_after, at_.side, kNone, s_.dim, s_.after_eps, 1); }); return; }
+    stage([=, this, &L] { add(L, kNone, L.ffn_after, s_.own ? 1 : L.scale); }); if (!s_.own) return;
     stage([=, this, &L] { act(0, at_.res, s_.dim, 0, 0, s_.dim, {{&L.own_gate, at_.a}}); });
     stage([=, this, &L] { act(2, at_.a, L.own_gate.nr, at_.own + uint32_t(l * s_.own), s_.layers * s_.own, s_.own, {{&L.own, at_.y}}); });
-    stage([=, this, &L] { add(L, at_.y, L.own_after, L.scale); });
+    stage([=, this, &L] { add(L, kNone, L.own_after, L.scale); });
 }
 
 void GpuLayers::spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t, size_t)>& f) const {

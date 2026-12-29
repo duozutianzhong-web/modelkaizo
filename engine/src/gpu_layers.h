@@ -18,7 +18,7 @@ public:
     // Weights of norms and biases: words from the beginning of the layer's own room on, or kNone. keys, values: the same for the attention memory, [head][ring][length] half floats.
     struct Layer {
         Matrix q, k, v, qkv, o, pass, gate, up, down, own_gate, own; Gpu::Block room;
-        uint32_t before = kNone, after = kNone, ffn_before = kNone, ffn_after = kNone, q_norm = kNone, k_norm = kNone, v_norm = kNone, q_bias = kNone, k_bias = kNone, v_bias = kNone, own_after = kNone, keys = 0, values = 0;
+        uint32_t before = kNone, after = kNone, ffn_before = kNone, ffn_after = kNone, q_norm = kNone, k_norm = kNone, v_norm = kNone, q_bias = kNone, k_bias = kNone, v_bias = kNone, bias = kNone, sinks = kNone, own_after = kNone, keys = 0, values = 0;
         int heads = 0, kv_heads = 0, len = 0, from = 0, rope = 0; uint32_t ring = 0, window = 0; float scale = 1;
         bool rotate = false, feeds = false, aside = false;  // feeds: there is a feed-forward part; aside: whose result is not added but comes back, as something else belongs to it
     };
@@ -50,8 +50,9 @@ private:
     using Make = std::function<void(uint32_t to, uint32_t record, int nc)>;
     struct Job { const Matrix* m; uint32_t to; };
     void feed(std::vector<Job> jobs, const Make& make);
+    void fit(Gpu::Block room, bool add, uint32_t x, uint32_t bias, uint32_t weight, uint32_t to, uint32_t record, int nc, float eps, float mul);
     void norm(Gpu::Block room, uint32_t x, uint32_t weight, float eps, const std::vector<Job>& jobs);
-    void add(const Layer& L, uint32_t x, uint32_t weight, float mul);  // to what passes between the layers
+    void add(const Layer& L, uint32_t bias, uint32_t weight, float mul);  // the latest product to what passes between the layers
     void act(int what, uint32_t x, int step_x, uint32_t g, int step_g, int have, const std::vector<Job>& jobs);
     void turn(const Layer& L, uint32_t x, int step, int heads, uint32_t bias, uint32_t weight, uint32_t to, bool store, bool turned);
     void attend(const Layer& L, const Layer& memory);

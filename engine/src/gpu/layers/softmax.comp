@@ -4,12 +4,13 @@
 #include "seen.glsl"
 // The scores of a query into weights as softmax() does it: eight sums over every eighth, then those one by one, then what is left over.
 layout(local_size_x = 64) in;
-layout(push_constant) uniform Push { uint at, step, heads, P, reach; } p;
+layout(push_constant) uniform Push { uint at, step, heads, P, reach, sinks; } p;  // sinks: for each head a score that competes with the tokens' but brings nothing; it stands behind them
 shared float part[64], factor;
 
 void main() {
     if (stopped()) return;
-    const uint me = gl_LocalInvocationIndex, row = gl_WorkGroupID.x, n = seen(p.P + row / p.heads, p.reach).count, at = p.at + row * p.step;
+    const uint me = gl_LocalInvocationIndex, row = gl_WorkGroupID.x, seen_ = seen(p.P + row / p.heads, p.reach).count, n = seen_ + (p.sinks == NONE ? 0 : 1), at = p.at + row * p.step;
+    if (p.sinks != NONE) { if (me == 0) set(at + seen_, constant(p.sinks + row % p.heads)); memoryBarrierBuffer(); barrier(); }
     float top = get(at); for (uint i = me; i < n; i += 64) top = max(top, get(at + i));
     part[me] = top; barrier(); if (me == 0) { for (uint i = 1; i < 64; i++) top = max(top, part[i]); factor = top; } barrier();
     for (uint i = me; i < n; i += 64) set(at + i, vexp(sum_of(get(at + i), -factor)));

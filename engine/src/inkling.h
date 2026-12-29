@@ -9,6 +9,8 @@ class Inkling : public Transformer {
 public:
     explicit Inkling(const Options& o);
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
+    uint64_t card_work() const override { return 0; }  // its layers have more than the card knows: only their products are computed there
+    std::vector<uint64_t> card_beside() const override { return {}; }
 
 private:
     struct Control { QMat down, gain, forget; };  // how much of a message comes in, and how much of what is there goes
