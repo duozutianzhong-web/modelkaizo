@@ -145,7 +145,7 @@ private:
     void find_victims(int layer, int pool, int n, double max_score, std::vector<int>& out);
     std::vector<std::pair<int, int>> find_room(int layer, std::vector<int>& ids, int part);  // expert, slot
     void lend(size_t slot);
-    bool kept(int layer, int id), again(int layer, int id); int lie(int layer, int id);  // the place that stands for it, or -1
+    const File& by_use(int k); bool kept(int layer, int id), again(int layer, int id); int lie(int layer, int id);  // the place that stands for it, or -1
     void start_load(int k, int s, bool urgent);
     void bind(Slot& s, int key, uint8_t* p) const;
     uint64_t loaded_bytes(int layer, int id) const;

@@ -288,12 +288,16 @@ void WeightStore::find_victims(int layer, int from, int n, double max_score, std
     }
     std::sort_heap(best.begin(), best.end()); for (auto& b : best) out.push_back(b.second);
 }
+// Only what is asked for again and again goes through the cache of the system: the rest would come more slowly and drive that out.
+const File& WeightStore::by_use(int k) {
+    const int l = k / per_layer_, id = k % per_layer_; return map_ && (uses_[k].often > 1.5 * now_.often || map_->there(dir.expert_off(l, id), dir.expert_size(l, id))) ? from(experts_from_) : direct_;
+}
 void WeightStore::start_load(int k, int s, bool urgent) {
     const int layer = k / per_layer_, id = k % per_layer_; auto& x = slots_[s]; if (x.key >= 0) where_[x.key] = -1;
     x.key = k; x.pins = 0; x.speculative = !urgent; x.copy = false; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, k, x.p);
     // The compact form goes to the end of the slot, so that it can be expanded in place from the front.
     const size_t n = dir.expert_size(layer, id); const uint64_t off = dir.expert_off(layer, id); const bool stored = as_stored(dir.expert(layer, id));
-    const File& f = from(experts_from_); io_.read(f, stored ? x.p : x.p + pools_[pool_of_[k]].bytes - n, n, off, &x.state, stored ? READY : RAW, FAILED); stats.bytes_read += n; if (&f == &kept_) seen_[k] = 1;
+    const File& f = by_use(k); io_.read(f, stored ? x.p : x.p + pools_[pool_of_[k]].bytes - n, n, off, &x.state, stored ? READY : RAW, FAILED); stats.bytes_read += n; if (&f == &kept_) seen_[k] = 1;
 }
 void WeightStore::expand(Slot& s) {
     const int layer = s.key / per_layer_, id = s.key % per_layer_; uint8_t* p = s.p; auto& E = dir.expert(layer, id); const size_t n = dir.expert_size(layer, id);
@@ -399,7 +403,7 @@ const uint8_t* WeightStore::stored(int layer, int id) {
     return as_stored(dir.expert(layer, id)) ? x.p : x.p + pools_[pool_of_[key(layer, id)]].bytes - dir.expert_size(layer, id);
 }
 void WeightStore::fetch(int layer, int id, uint8_t* to, std::atomic<int>* state) {
-    const uint64_t n = dir.expert_size(layer, id); io_.read(from(experts_from_), to, n, dir.expert_off(layer, id), state, 1, 2); stats.misses++; stats.bytes_read += n;
+    const uint64_t n = dir.expert_size(layer, id); io_.read(by_use(key(layer, id)), to, n, dir.expert_off(layer, id), state, 1, 2); stats.misses++; stats.bytes_read += n;
 }
 bool WeightStore::reads_to(uint8_t* page) const { try { direct_.read_at(page, kPage, 0); return true; } catch (const std::exception&) { return false; } }
 void WeightStore::elsewhere(int layer, int id, bool yes) { if (const int s = where_[key(layer, id)]; s >= 0) slots_[s].copy = yes; }
