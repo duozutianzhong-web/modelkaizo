@@ -383,6 +383,17 @@ Json VaultTools::follow(const std::string& chat, Json& msgs, const std::vector<s
 Json VaultTools::made_anew(const std::string& chat, const std::string& file, const std::string& text) {
     std::lock_guard<std::mutex> l(m_); Change c = edit_.create(file, text); edit_.apply(c.id, true, chat); c.applied = c.asked = true; Json j = card(c, "create"); j.set("call", "create\n" + file + "\n\n" + text); j.set("renewed", true); keep_maps(notes_, edit_, chat); return j;
 }
+// The one day whose note somebody speaks of ("昨日のノート", "12月27日の日記", "yesterday's note"); 0 if none or several.
+static int day_named(const std::string& words) {
+    static const std::regex of("((?:一昨日|おととい|昨日|きのう|今日|きょう|本日|明日|あした|明後日|あさって|[0-9]+[-/年月日 ]*|と|や|、)+)の?(?:分の)?(?:デイリー)?(?:ノート|日記)|((?:day before )?yesterday|today|tomorrow|[0-9]{4}-[0-9]{2}-[0-9]{2})(?:'?s)? (?:daily )?(?:note|diary|journal)");
+    const std::string s = lower(words); const int today = Notes::today(); std::set<int> named;
+    for (std::sregex_iterator m(s.begin(), s.end(), of), end; m != end; ++m) {
+        std::vector<int> all; for (auto& [a, e] : Notes::days(m->str(), today)) if (a == e) all.push_back(a);
+        const bool no_year = all.size() == 3 && all[1] - all[0] > 300 && all[2] - all[1] > 300;  // of these the last one that has been
+        if (no_year) named.insert(all[1] <= today ? all[1] : all[0]); else named.insert(all.begin(), all.end());
+    }
+    return named.size() == 1 ? *named.begin() : 0;
+}
 std::string VaultTools::place(const std::string& note) { std::lock_guard<std::mutex> l(m_); return note == "open" ? edit_.open_now() : edit_.daily(Notes::today()); }
 
 bool VaultTools::copies(const ChatFormat::Call& c) const {
@@ -411,6 +422,7 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
         }
         std::string note = arg("note"); if (note.size() > 2 && note.starts_with("[") && note.ends_with("]")) note = bare(note, "[]");
         if (lower(note) == "open" || lower(note) == "today") note = lower(note); else note = numbered(note);
+        if (note == "today") if (const int day = day_named(words_); day && day != Notes::today()) note = edit_.daily(day);  // the user said which
         if (note == "today" && words_.find("日記に") != words_.npos) if (const std::string own = edit_.subject("日記"); !own.empty() && (!edit_.keeps_days() || edit_.text(edit_.daily(Notes::today())).first.empty())) note = own;  // that one is meant, not a new note for the day
         return change(c, note, asked, tell, l);
     } catch (const std::exception& e) { return {std::string("Error, nothing was changed: ") + e.what(), true}; }  // it may name passages of the note
@@ -423,6 +435,8 @@ VaultTools::Result VaultTools::change(const ChatFormat::Call& c, const std::stri
     if (exact && copy.whole && copies_.wish() != Copies::WHOLE && !std::exchange(all_of_it_, true)) { const std::string h = copies_.named(copy.text); return {"Nothing was changed: this would be the whole text as it stands, and the user seems to want a part of it, or something else in it. For a part call change_note again with <<" + copy.name + ": " + (h.empty() ? "its heading" : h) + ">>, for several parts with the first and the last heading and .. between them, for a changed text write it out, and if all of it is meant, call it again as before. Its headings: " + Copies::headings(copy.text)}; }
     if (exact) for (const Json& x : changes_.a) if (state(x) == "made" && x.str("copied") == copy.name && title(x.str("file")) == title(note.ends_with(".md") ? note : note + ".md")) return {"Done already: all of this text stands in the note " + x.str("file") + ", word for word. Nothing of it is missing."};
     if (const std::string p = bare(place, " \t#"); action == "append" && (p.starts_with("[!") || p.starts_with(">"))) { text = (p[0] == '>' ? "" : "> ") + p + "\n" + text; place.clear(); }  // a callout is no heading
+    static const std::regex renames("改名|名前を|名前に|題名|タイトル|リネーム|\\brenam");
+    if (action == "move" && trimmed(text).empty() && !trimmed(place).empty() && words_.find(place) != words_.npos && std::regex_search(lower(words_), renames)) text = std::exchange(place, "");  // the new title came as the place
     if (action == "create" && !exact && !of_page(note)) {  // the end of the name was forgotten
         const std::string q = lower(words_), n = bare(note.ends_with(".md") ? note.substr(0, note.size() - 3) : note, " \t"); static const std::regex canvas("キャンバス(を|に|で|へ|」)|\\bcanvas\\b"), base("ベース(を|に|で|へ|「|」)|\\.base\\b|\\bbase\\b");
         if (std::regex_search(q, canvas) && is_canvas(text)) note = n + ".canvas"; else if (std::regex_search(q, base) && is_base(text)) note = n + ".base";
