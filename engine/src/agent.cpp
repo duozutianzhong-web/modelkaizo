@@ -100,7 +100,7 @@ int AgentWork::same(const std::string& call, const std::string& outcome) {
 }
 std::string AgentWork::closing(const std::string& report, const std::vector<std::string>& files) const {
     const bool ja = japanese(goal); std::string s; const auto say = [&](const std::string& j, const std::string& e) { s += (s.empty() ? "" : "\n") + (ja ? "(プログラムからの確認: " + j + ")" : "(From the program: " + e + ")"); };
-    if (CodeTools::claims_run(report)) { if (!ran) say("この仕事では、コードは実行されていません。", "no code was run in this work."); else if (!good) say("最後の実行は、エラーか時間切れで終わっています。", "the last run ended with an error or ran out of time."); }
+    if (CodeTools::claims_run(report)) { if (!ran) say("この仕事では、コードは実行されていません。", "no code was run in this work."); else if (!good) say("最後の実行は途中でエラーか時間切れになり、終わりまで動いていません。上の説明は、実際に出た結果と違うことがあります。", "the last run ended with an error or ran out of time."); }
     if (searches.a.empty() && std::regex_search(report, std::regex("(ネット|ウェブ|web)(で|を|から)?(検索|調べ|調査)(し|て|た|まし)|searched the web|web search (found|shows)", std::regex::icase)) && !std::regex_search(report, std::regex("(検索|調べ|調査)(して|は|でき)?(いません|していない|ませんでした)|not search", std::regex::icase))) say("ネットは調べていません。", "the web was not searched.");
     // Names of files in the report that say they are there.
     std::set<std::string> named; const std::regex name("`(?:/work/)?([^`\\s/][^`\\s]*\\.[A-Za-z][A-Za-z0-9]{0,4})`"); for (std::sregex_iterator i(report.begin(), report.end(), name), e; i != e; ++i) named.insert((*i)[1]);
