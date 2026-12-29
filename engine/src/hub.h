@@ -43,6 +43,7 @@ extern uint64_t kRoom;                     // instead of that, in the program fo
 extern double kWaits;                      // 1; there it makes all that is waited for a lost connection shorter
 uint64_t loaded_before(const Source& s, const std::string& folder);  // bytes an earlier attempt has left
 struct NoSpace : Stopped { using Stopped::Stopped; };
+std::string cannot_read(const std::string& type);
 std::string why_not(const std::exception& e);  // for the page: what stopped a download. What only a programmer understands goes to the window
 struct Offline : Stopped { using Stopped::Stopped; };  // no connection for some minutes
 uint64_t space_needed(const Source& s, const std::string& folder);   // free space it takes from here to the converted model. Where that is not known yet it is the least that it can be, and fetch() throws NoSpace once it has seen the beginning of the files, before it loads more

@@ -5,14 +5,17 @@ on:
   push:
     branches: [claude/team-platform]
   workflow_dispatch:
+    inputs:
+      user: { description: 'instead: a new installation and an update with real models, user.py', type: boolean }
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: windows-try-${{ github.ref }}
+  group: windows-try-${{ github.ref }}${{ inputs.user && '-user' || '' }}
   cancel-in-progress: true
 jobs:
   install:
+    if: ${{ !inputs.user }}
     runs-on: windows-2025
     timeout-minutes: 40
     env:
@@ -82,3 +85,65 @@ jobs:
       - name: what Defender found
         if: always()
         run: engine/tests/start/defender.ps1 found
+  user:  # by hand: 5GB of real models come from the net
+    if: ${{ inputs.user }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      PYTHON: python
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-windows-2022-${{ github.sha }}
+          restore-keys: ccache-windows-2022-
+      - name: tools  # Ninja needs the environment of the compiler: the clang inside Visual Studio, which fits its library and makes faster kernels than cl
+        run: |
+          foreach ($i in 1..3) { choco install ccache --no-progress --yes; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 10 }
+          # The compiler and library of Visual Studio 2026, for 3 minutes: with those of 2022, which are there, a search in a long line takes 76 s instead of 0.4.
+          # The machines that come with them (windows-2025) could not be had when a version was due.
+          Invoke-WebRequest https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile $env:RUNNER_TEMP\tools.exe -MaximumRetryCount 5 -RetryIntervalSec 5
+          foreach ($i in 1..3) {  # now and then the installer gives up after seconds
+            $p = Start-Process $env:RUNNER_TEMP\tools.exe -Wait -PassThru -ArgumentList (@('--quiet', '--wait', '--norestart', '--nocache') + ('VC.Tools.x86.x64', 'VC.Llvm.Clang', 'Windows11SDK.26100' | ForEach-Object { '--add', "Microsoft.VisualStudio.Component.$_" }))
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version '[18,19)' -products * -latest -property installationPath
+            if ($vs) { break }; "attempt ${i}: exit $($p.ExitCode)"; Start-Sleep 10
+          }
+          if (!$vs) { throw 'no Visual Studio 2026' }
+          $env:PATH = "$vs\VC\Tools\Llvm\x64\bin;$env:PATH"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" > nul && set" | Select-String '^(PATH|INCLUDE|LIB|LIBPATH)=' | ForEach-Object Line >> $env:GITHUB_ENV
+          'CXX=clang-cl' >> $env:GITHUB_ENV
+          'TEMP=${{ runner.temp }}', 'TMP=${{ runner.temp }}' >> $env:GITHUB_ENV  # the tests write much, and the disk of C: is several times slower
+      - { shell: bash, run: engine/tests/again.sh python -m pip install numpy gguf psutil playwright==1.63 }
+      - name: the archive, as version 1.2.0, and that of 1.1.14
+        shell: bash
+        run: |
+          git tag v1.2.0  # only here
+          engine/tests/all.sh build build && cmake --build build --target modelkaizo_trial
+          mkdir -p out windows/modelkaizo; cp build/modelkaizo.exe windows/modelkaizo/
+          for file in THIRD_PARTY.md start.bat; do git cat-file blob "HEAD:$file" > "windows/modelkaizo/$file"; done
+          git cat-file blob HEAD:docs/はじめかた.md | sed 's/$/\r/' > windows/modelkaizo/はじめかた.txt
+          (cd windows && python -m zipfile -c ../out/modelkaizo-windows.zip modelkaizo); (cd out && sha256sum * > SHA256SUMS.txt)
+          gh run download 52455815374 --repo "$GITHUB_REPOSITORY" --name archives --dir old
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: engine/tests/start/defender.ps1 on
+      - run: python -u engine/tests/start/user.py out 1.2.0 old 1.1.14 build/modelkaizo_trial.exe D:/modelkaizo/models pages 2>&1 | Tee-Object -FilePath user.txt; exit $LASTEXITCODE
+      - name: what Defender found
+        if: always()
+        run: engine/tests/start/defender.ps1 found
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: user
+          path: |
+            user.txt
+            pages/

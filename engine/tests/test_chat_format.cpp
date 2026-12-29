@@ -19,7 +19,7 @@ using Pieces = ChatFormat::Pieces;
 static const std::vector<Function> kLook = {{"look", "Look it up.", {{"what", "A word"}, {"where", "A place"}}}};
 static std::string flat(const Pieces& p) { std::string r; for (auto& x : p) r += x.second; return r; }
 // The second argument of a call that began with the first, up to where the format says that the rest is always the same.
-static std::string second(const ChatFormat& f) { return f.key_a.empty() ? "\", \"where\": \"x\"}" : f.value_b + f.key_a + "where" + f.key_b + "x" + f.value_b.substr(0, f.value_b.find_last_not_of(" \n") + 1); }
+static std::string second(const ChatFormat& f) { return !f.around_text.empty() ? f.around_text + ",where:" + f.around_text + "x" + f.around_text + "}" : f.key_a.empty() ? "\", \"where\": \"x\"}" : f.value_b + f.key_a + "where" + f.key_b + "x" + f.value_b.substr(0, f.value_b.find_last_not_of(" \n") + 1); }
 static std::string talk(const ChatFormat& f, bool think, bool search) {
     std::string r; auto add = [&](const Pieces& p) { r += flat(p); }; const int effort = think ? 2 : 0; const std::vector<Function> tools = search ? kLook : std::vector<Function>(); const std::string hint = "Be brief.";
     add(f.open(effort, hint, tools)); add(f.question("Hello", think, true, hint, tools));
@@ -155,6 +155,10 @@ static const Family kFamilies[] = {
      " bos_token<|turn>system",
      "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\nHi there<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n",
      ""},
+    {"gemma 4 with functions", "", "<bos>", "<eos>",
+     " bos_token<|turn>system<|tool_call>call:",
+     "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\nHi there<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n",
+     "<bos><|turn>system\n<|think|>\nBe brief.<|tool>declaration:look{description:<|\"|>Look it up.<|\"|>,parameters:{properties:{what:{description:<|\"|>A word<|\"|>,type:<|\"|>STRING<|\"|>},where:{description:<|\"|>A place<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>what<|\"|>,<|\"|>where<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\nHm.\n<channel|><|tool_call>call:look{what:<|\"|>X<|\"|>,where:<|\"|>x<|\"|>}<tool_call|><|tool_response>response:look{value:<|\"|>1 \"X\"<|\"|>}<tool_response|>"},
     {"gemma 4 large", "", "<bos>", "<turn|>",
      " bos_token add_generation_prompt<|turn>model<|channel>thought\\n<channel|>",
      "<bos><|turn>system\nBe brief.<turn|>\n<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n<channel|>Hi there<turn|>\n<|turn>user\nHow are you?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
@@ -236,8 +240,8 @@ static std::string dated(std::string s) {
     return s;
 }
 // A reply cut into tokens at ^, marks written in {}: "T:" a thought, "A:" the answer, "C:" a call.
-static std::string parts(const ChatFormat& f, ReplyReader::Part first, const std::string& s, const std::vector<Function>& known = kLook) {
-    ReplyReader r(f, first, known); std::string out; int part = -1; std::stringstream in(s);
+static std::string parts(const ChatFormat& f, ReplyReader::Part first, const std::string& s, const std::vector<Function>& known = kLook, bool begun = false) {
+    ReplyReader r(f, first, known, begun); std::string out; int part = -1; std::stringstream in(s);
     auto put = [&](int p, const std::string& x) { if (x.empty()) return; if (p != part) out += p == ReplyReader::THOUGHT ? "T:" : p == ReplyReader::TEXT ? "A:" : "C:"; part = p; out += x; };
     for (std::string x; std::getline(in, x, '^');) { const bool mark = !x.empty() && x[0] == '{' && x.back() == '}' && x.find('"') == std::string::npos; if (mark) x = x.substr(1, x.size() - 2); for (auto& b : r.push(mark && x[1] == '|' ? "" : x, mark ? x : "")) put(b.part, b.s); if (r.over()) out += "."; }
     put(ReplyReader::TEXT, r.held()); return out;
@@ -286,10 +290,12 @@ int main(int argc, char** argv) {
     check("tags", said("qwen4", "<tool_call>\n<function=a>\n<parameter=x>\n1 <b>\n2\n</parameter>\n<parameter=y>3</parameter></function>\n<function=b>\n</function>\n<parameter=x>\n4\n</parameter>"), "a(x=1 <b>\n2;y=3;)b()");
     check("a name with a prefix", said("qwen4", "<tool_call>\n<function=call:a>\n<parameter=x>\n1:2\n</parameter>\n</function>"), "a(x=1:2;)");
     check("ids", said("mistral 7", "[TOOL_CALLS][{\"name\": \"a\", \"arguments\": {\"id\": \"7\"}, \"id\": \"abcDEF123\"}, {\"name\": \"b\", \"arguments\": {\"x\": \"}\"}}]") + said("kimi k2", "<|tool_call_begin|>functions.a:12<|tool_call_argument_begin|>{}<|tool_call_end|>") + said("mistral small 3.2", "[TOOL_CALLS]a[CALL_ID]abcDEF123[ARGS]{\"x\": \"1\"}"), "a#abcDEF123(id=7;)b(x=};)a#12()a#abcDEF123(x=1;)");
+    check("bare names", said("gemma 4 with functions", "<|tool_call>call:a{x:<|\"|>1, y:{2}\n<|\"|>,y:[<|\"|>3<|\"|>,<|\"|>4<|\"|>],z:5}<tool_call|><|tool_call>call:b{}<tool_call|><|tool_call>call:a{x:<|\"|>half"), "a(x=1, y:{2}\n;y=3\n4;z=5;)b()a(x=half;)");
     check("channels", said("gpt-oss", "<|channel|>commentary to=functions.a <|constrain|>json<|message|>{\"x\":\"1\"}"), "a(x=1;)");
     check("half a call", said("qwen3", "<tool_call>\n{\"name\": \"a\", \"arguments\": {\"x\": \"1"), "a()");
     using R = ReplyReader;
     check("thought and answer", parts(of["qwen3"], R::THOUGHT, "{<think>}^\n^Hm^.\n^{</think>}^\n\nIt is <b>^{</think>}"), "T:Hm.\nA:\n\nIt is <b></think>");
+    check("a thought begun for it", parts(of["gemma 4"], R::THOUGHT, "Notes.^\n1.^{<channel|>}^Once", {}, true) + parts(of["gemma 4"], R::THOUGHT, "Once", {}), "T:Notes.\n1.A:OnceA:Once");
     check("thought and call", parts(of["qwen4"], R::THOUGHT, "Hm. ^{<tool_call>}^{</think>}^{<tool_call>}^\n<function=look>"), "T:Hm. <tool_call>C:<tool_call>\n<function=look>");
     check("no functions", parts(of["qwen3"], R::TEXT, "{<tool_call>}^\n{}", {}), "A:<tool_call>\n{}");
     check("call without a mark", parts(of["llama 3.1"], R::TEXT, "{<|python_tag|>}^{\"^name\":^ \"look^\", \"p") + parts(of["llama 3.1"], R::TEXT, "{\"^name\":^ \"loot^\"}") + parts(of["llama 3.1"], R::TEXT, "{\"^na"), "C:{\"name\": \"look\", \"pA:{\"name\": \"loot\"}A:{\"na");
@@ -301,6 +307,10 @@ int main(int argc, char** argv) {
 
     // A thought ended from outside, and one that is read again: the line break before its end is part of the layout.
     const std::string now = "I have to give the solution based on the thinking directly now."; auto enough = [&](const char* family) { const std::string s = flat(of.at(family).enough()); return s.substr(std::min(s.find(now) + now.size(), s.size())); };
+    // A thought whose first words are given to the model: the layout opens it if the model would do so itself, and the reader is in it from the start.
+    const auto given = [&](const char* name) { const ChatFormat& f = of[name]; std::string r; for (auto& p : {f.answer(true), f.thoughts_begin()}) for (auto& x : p) r += x.second; return r; };
+    check("a thought that is begun", given("qwen4") + "|" + given("qwen3") + "|" + given("gemma 4") + "|" + given("gpt-oss"), "<|im_start|>assistant\n<think>|<|im_start|>assistant\n<think>\n|<|turn>model\n<|channel>thought\n|<|start|>assistant<|channel|>analysis<|message|>");
+    check("and what follows it", parts(of["gemma 4"], ReplyReader::THOUGHT, " the end^\n^{<channel|>}^A cat.", {}, true) + "|" + parts(of["qwen3"], ReplyReader::THOUGHT, " the end^\n^{</think>}^\n\n^A cat.", {}, true), "T: the end\nA:A cat.|T: the end\nA:\n\nA cat.");
     check("enough", enough("qwen3") + "|" + enough("qwen4") + "|" + enough("gpt-oss") + "|" + enough("gemma 4"), "\n</think>\n\n|</think>|<|end|><|start|>assistant<|channel|>final<|message|>|\n<channel|>");
     { R r(of["gpt-oss"], R::THOUGHT, kLook); for (const char* m : {"<|channel|>", "<|message|>"}) { r.push("analysis", ""); r.push("", m); } const bool in = r.part() == R::THOUGHT; r.push("Hm", ""); r.answer(); const auto b = r.push("Hi", ""); check("enough, then", b.size() == 1 && in && r.within() ? std::to_string(b[0].part) + b[0].s : "lost", "1Hi"); }
     check("thought read again", flat(of["qwen3"].answered("Hm.\n", "Hi")) + flat(of["qwen4"].answered("Hm.\n", "Hi")), "<|im_start|>assistant\n<think>\nHm.\n</think>\n\nHi<|im_start|>assistant\n<think>Hm.\n</think>Hi");

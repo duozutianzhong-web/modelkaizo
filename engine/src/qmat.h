@@ -3,6 +3,8 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "gguf.h"
@@ -64,6 +66,8 @@ inline size_t qmat_bytes(Fmt f, int nr, int nc) { return group_layout(f, nc).str
 
 struct FmtChoice { Fmt fmt; uint32_t lut; };
 FmtChoice choose_format(uint32_t gtype, bool dense = false);  // dense: D3 and Y3 instead of what is faster
+struct Unreadable : std::runtime_error { std::string type; explicit Unreadable(const std::string& t) : std::runtime_error("no matrix layout for " + t), type(t) {} };
+std::string unreadable_in(const std::string& name);  // the type of weights in the name of a file that choose_format does not know; empty if there is none
 
 // Interleaves up to 16 GGUF rows (raw bytes, `have` of them) into one group.
 void pack_group(uint32_t gtype, const uint8_t* rows, size_t row_bytes, int have, int nc, uint8_t* dst, bool dense = false);
