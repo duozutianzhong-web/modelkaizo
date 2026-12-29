@@ -109,7 +109,7 @@ uint64_t missing(const std::string& id, bool again) {
 // What he typed, pasted or chose from a list: with or without quotes, ~/NAME, or a name in the folder `from`.
 fs::path named(std::string p, const std::string& from) {
     const size_t a = p.find_first_not_of(" \t\r\n"), z = p.find_last_not_of(" \t\r\n"); p = a == std::string::npos ? "" : p.substr(a, z - a + 1); if (p.size() > 1 && (p[0] == '"' || p[0] == '\'') && p.back() == p[0]) p = p.substr(1, p.size() - 2);
-    if (p.empty()) throw std::runtime_error("ファイルの場所を入力してください。"); if (const char* home = std::getenv("HOME"); home && p.starts_with("~/")) p = home + p.substr(1);
+    if (p.empty()) throw std::runtime_error("ファイルの場所を入力してください。"); if (const char* user = std::getenv("HOME"); user && p.starts_with("~/")) p = user + p.substr(1);
     if (from.empty() && !fs_path(p).is_absolute()) throw std::runtime_error("フォルダの場所を、最初から書いてください。例: " + std::string(drives().empty() ? "/media/disk/models" : "D:\\models"));
     return fs::absolute(fs_path(from) / fs_path(p)).lexically_normal();
 }
