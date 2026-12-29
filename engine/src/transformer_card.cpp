@@ -74,7 +74,7 @@ int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const 
     auto& o = *on_card_; int last = l; if (L_[l].experts) last += o.whole[l]; else while (last < layers_ && o.whole[last] && !L_[last].experts) last++;
     if (last == l) return l;
     for (int i = l; i < last && !L_[l].experts; i++) enter(i);
-    made = last == layers_ && !L_[l].experts && n_logits > 0 && !draft_ && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);  // the small model that guesses needs the last vectors here
+    made = last == layers_ && !L_[l].experts && n_logits > 0 && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
     for (int a = 0; a < n;) {
         int m = std::min(GpuLayers::kTokens, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
         for (int t = 0; t < m; t++) sharp[t] = sharpness(s.len() + a + t);
