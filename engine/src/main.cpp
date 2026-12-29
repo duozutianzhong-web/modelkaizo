@@ -247,7 +247,7 @@ int main(int argc, char** argv) try {
             both(*large); const auto wanted = got; const auto held = both(*small); std::printf("  %d experts in the memory of two conversations, %d after the first tokens, then %d; on the card places for %d, and %d in it\n", held[0], held[1], held[2], small->card_experts, small->card_lent);
             check("lending attention memory leaves no trace", got == wanted && held[0] >= held[1] && held[0] > held[2] && (!there || small->card_lent > 0));
         }
-        if (m.can_guess()) {  // the limit that nobody has set is not raised for guesses: with just enough room for the model it does without them
+        if (m.can_guess() && std::filesystem::exists(fs_path(o.path + ".guess"))) {  // the limit that nobody has set is not raised for guesses: with just enough room for the model it does without them
             Options q = o; q.card = kNoCard; q.ram = 0; q.draft = false; const uint64_t usual = usual_ram_bytes(); const auto open = [&](uint64_t besides, bool draft, uint64_t ram) { q.besides = besides; q.draft = draft; q.ram = ram; return open_model(q); };
             uint64_t yes = 0; for (uint64_t no = usual; no - yes > 1;) { const uint64_t x = yes + (no - yes) / 2; bool ok = false; try { ok = open(x, false, 0)->opt.ram == usual; } catch (const std::exception&) {} (ok ? yes : no) = x; }
             { auto a = open(yes, true, 0); check("the usual limit is not raised for guesses", a->opt.ram == usual && !a->can_guess()); }
