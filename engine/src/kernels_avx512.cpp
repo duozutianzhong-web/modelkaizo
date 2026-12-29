@@ -73,28 +73,39 @@ template <int N> struct X2Tables {
     alignas(64) uint8_t t[4][64] = {};
     constexpr X2Tables(const uint16_t (&grid)[N]) {
         for (int e = 0; e < N; e++) { first[e] = uint8_t(grid[e]); last[e] = uint8_t(grid[e] >> 8); }
-        for (int i = 0; i < 64; i++) for (int k = 0; k < 4; k++) { const int s = i >> 2, neg = k < 3 ? (s >> k) & 1 : (0x6996 >> s) & 1, m = kMagIQ2[i & 3]; t[k][i] = uint8_t(43 + (neg ? -m : m)); }
+        for (int i = 0; i < 64; i++) for (int k = 0; k < 4; k++) { const int s = i >> 2, neg = k < 3 || N == 1024 ? (s >> k) & 1 : (0x6996 >> s) & 1, m = kMagIQ2[i & 3]; t[k][i] = uint8_t(43 + (neg ? -m : m)); }
     }
 };
 static constexpr X2Tables<512> kX2(kGridIQ2XS);
 static constexpr X2Tables<256> kX1(kGridIQ2XXS);
+static constexpr X2Tables<1024> kY2(kGridIQ2S);  // whose fourth sign is there itself
 // Two lookups in the codebook turn 64 entries into the 2-bit magnitudes of 512 weights, a third kind adds the signs. The weights
 // are taken + 43 to make them unsigned, which the sums of the inputs put right.
 template <Fmt F> struct Book2 {
-    static constexpr int parts = F == Fmt::X2 ? 8 : 4;
+    static constexpr int parts = F == Fmt::Y2 ? 16 : F == Fmt::X2 ? 8 : 4;
     I A[parts], B[parts], W[4], two = _mm512_set1_epi8(3), b6 = _mm512_set1_epi8(64), ninth = _mm512_set1_epi16(int16_t(0x8800)), top = _mm512_set1_epi16(int16_t(0x8000));
     __m512 odd = _mm512_setr_ps(1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31);
-    Book2() { const auto from = [&](const auto& x) { for (int j = 0; j < parts; j++) { A[j] = ld(x.first + 64 * j); B[j] = ld(x.last + 64 * j); } for (int k = 0; k < 4; k++) W[k] = ld(x.t[k]); }; if constexpr (F == Fmt::X2) from(kX2); else from(kX1); }
+    Book2() { const auto from = [&](const auto& x) { for (int j = 0; j < parts; j++) { A[j] = ld(x.first + 64 * j); B[j] = ld(x.last + 64 * j); } for (int k = 0; k < 4; k++) W[k] = ld(x.t[k]); }; if constexpr (F == Fmt::X2) from(kX2); else if constexpr (F == Fmt::X1) from(kX1); else from(kY2); }
+    // For the 64 entries: the byte of its row in `more`, and there the ninth bit of its number.
+    I row = _mm512_add_epi32(_mm512_broadcast_i32x4(_mm_setr_epi8(0, 0, 1, 1, 2, 2, 3, 3, 0, 0, 1, 1, 2, 2, 3, 3)), _mm512_setr_epi32(0, 0, 0, 0, 0x04040404, 0x04040404, 0x04040404, 0x04040404, 0x08080808, 0x08080808, 0x08080808, 0x08080808, 0x0C0C0C0C, 0x0C0C0C0C, 0x0C0C0C0C, 0x0C0C0C0C));
+    I bit8 = _mm512_broadcast_i32x4(_mm_setr_epi32(0x04010401, 0x04010401, 0x40104010, 0x40104010));
     struct Block { I mag[2], sign[2]; };  // of 32 inputs
-    ALWAYS_INLINE Block block(const uint8_t* at) const {
+    ALWAYS_INLINE Block block(const uint8_t* at, [[maybe_unused]] const uint8_t* more) const {  // more: the upper bits of Y2's entries
         const I e = ld(at), h = ld(at + 64);
         const __mmask64 m6 = _mm512_test_epi8_mask(e, b6), m7 = _mm512_movepi8_mask(e);
+        [[maybe_unused]] __mmask64 m8 = 0, m9 = 0;
+        if constexpr (F == Fmt::Y2) {
+            const I x = _mm512_shuffle_epi8(_mm512_broadcast_i32x4(_mm_loadu_si128((const __m128i*)more)), row); m8 = _mm512_test_epi8_mask(x, bit8); m9 = _mm512_test_epi8_mask(x, _mm512_add_epi8(bit8, bit8));
+        }
         auto look = [&](const I* T) {
             auto pair = [&](int j) { return _mm512_mask_permutexvar_epi8(_mm512_permutexvar_epi8(e, T[j]), m6, e, T[j + 1]); };
             const I low = _mm512_mask_blend_epi8(m7, pair(0), pair(2)); if constexpr (F == Fmt::X1) return low;
-            else return _mm512_mask_blend_epi8(_mm512_movepi8_mask(_mm512_ternarylogic_epi64(top, h, _mm512_srli_epi16(h, 4), 0xCA)), low, _mm512_mask_blend_epi8(m7, pair(4), pair(6)));
+            else if constexpr (F == Fmt::Y2) {
+                auto half = [&](int j) { return _mm512_mask_blend_epi8(m8, _mm512_mask_blend_epi8(m7, pair(j), pair(j + 2)), _mm512_mask_blend_epi8(m7, pair(j + 4), pair(j + 6))); };
+                return _mm512_mask_blend_epi8(m9, half(0), half(8));
+            } else return _mm512_mask_blend_epi8(_mm512_movepi8_mask(_mm512_ternarylogic_epi64(top, h, _mm512_srli_epi16(h, 4), 0xCA)), low, _mm512_mask_blend_epi8(m7, pair(4), pair(6)));
         };
-        const I a = look(A), z = look(B), signs = _mm512_ternarylogic_epi64(ninth, _mm512_slli_epi16(h, 8), h, 0xCA);
+        const I a = look(A), z = look(B), signs = F == Fmt::Y2 ? h : _mm512_ternarylogic_epi64(ninth, _mm512_slli_epi16(h, 8), h, 0xCA);
         return {{_mm512_unpacklo_epi8(a, z), _mm512_unpackhi_epi8(a, z)}, {_mm512_slli_epi16(signs, 2), _mm512_srli_epi16(signs, 2)}};
     }
     ALWAYS_INLINE void weights(const Block& x, int half, I* w) const {  // of sixteen of them
@@ -343,7 +354,7 @@ template <int M, Fmt F> static void x2(const uint8_t* g, const GroupLayout& L, i
         __m512 sa[M]; alignas(64) int32_t off[M][16];
         EACH { sa[i] = _mm512_setzero_ps(); _mm512_store_si512(off[i], _mm512_mullo_epi32(_mm512_loadu_si512(in[i].sum16 + s * 16), _mm512_set1_epi32(-43))); }
         for (int b = 0; b < 8; b++) {
-            f.to(s * 8 + b); const auto x = book.block(g + size_t(s * 8 + b) * 128);
+            f.to(s * 8 + b); const auto x = book.block(g + size_t(s * 8 + b) * 128, g + L.extra + size_t(s * 8 + b) * 16);
             if constexpr (F == Fmt::X1) {
                 I n[M]; EACH n[i] = _mm512_set1_epi32(off[i][b * 2] + off[i][b * 2 + 1]);
                 for (int half = 0; half < 2; half++) { I w[4]; book.weights(x, half, w); EACH { const int8_t* q = in[i].qp + (s * 16 + b * 2 + half) * 16; for (int k = 0; k < 4; k++) n[i] = _mm512_dpbusd_epi32(n[i], w[k], four(q + k * 4)); } }
@@ -401,6 +412,7 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::N4: n4<M, 4>(g, L, m.nc, m.lut, in, out); break;
         case Fmt::S4: n4<M, 2>(g, L, m.nc, m.lut, in, out); break;
         case Fmt::X2: x2<M, Fmt::X2>(g, L, m.nc, in, out); break;
+        case Fmt::Y2: x2<M, Fmt::Y2>(g, L, m.nc, in, out); break;
         case Fmt::X1: x2<M, Fmt::X1>(g, L, m.nc, in, out); break;
         case Fmt::K3: k3<M>(g, L, m.nc, in, out); break;
         case Fmt::K2: k2<M>(g, L, m.nc, in, out); break;
@@ -436,7 +448,7 @@ static Shape shape(const QMat& m) {
         case Fmt::K6: return {4, 32, false, false};
         case Fmt::K2: return {4, 0, true, false};
         case Fmt::K3: return {4, 4, false, false};
-        case Fmt::X2: return {4, 43, false, true};
+        case Fmt::X2: case Fmt::Y2: return {4, 43, false, true};
         case Fmt::X1: return {8, 43, false, true};
         case Fmt::R2: case Fmt::R3: case Fmt::R4: return {8, 127, false, false};
         default: return {8, 128, false, false};  // B8
@@ -451,7 +463,7 @@ template <Fmt F> static void unpack_ring(const RingTable& t, const GroupLayout& 
     for (size_t b = 0; b < 8; b++) { ring.weights(g + (s * 8 + b) * per, &P.w[b * 8]); P.scale[b] = ring.scale(g, L, s * 8 + b); }
 }
 template <Fmt F> static void unpack2(const GroupLayout& L, const uint8_t* g, size_t blocks, Panel& P) {
-    const Book2<F> book; for (size_t b = 0; b < 8; b++) { const auto x = book.block(g + (blocks + b) * 128); for (int h = 0; h < 2; h++) { book.weights(x, h, &P.w[b * 8 + h * 4]); if (F == Fmt::X2) P.scale[b * 2 + h] = book.scale(g, L, blocks + b, h); } if (F == Fmt::X1) P.scale[b] = book.scale(g, L, blocks + b, 0); }
+    const Book2<F> book; for (size_t b = 0; b < 8; b++) { const auto x = book.block(g + (blocks + b) * 128, g + L.extra + (blocks + b) * 16); for (int h = 0; h < 2; h++) { book.weights(x, h, &P.w[b * 8 + h * 4]); if (F != Fmt::X1) P.scale[b * 2 + h] = book.scale(g, L, blocks + b, h); } if (F == Fmt::X1) P.scale[b] = book.scale(g, L, blocks + b, 0); }
 }
 static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g, int s, Panel& P) {
     const I nib = _mm512_set1_epi8(15); const size_t blocks = size_t(s) * (kSuper / 32);
@@ -463,6 +475,7 @@ static void unpack(const QMat& m, const GroupLayout& L, const uint8_t* g, int s,
         case Fmt::R3: unpack_ring<Fmt::R3>(*m.ring, L, g, size_t(s), P); break;
         case Fmt::R4: unpack_ring<Fmt::R4>(*m.ring, L, g, size_t(s), P); break;
         case Fmt::X2: unpack2<Fmt::X2>(L, g, blocks, P); break;
+        case Fmt::Y2: unpack2<Fmt::Y2>(L, g, blocks, P); break;
         case Fmt::X1: unpack2<Fmt::X1>(L, g, blocks, P); break;
         case Fmt::K3: for (int b = 0; b < 16; b++) { const size_t at = size_t(s) * 16 + b; three_bits(g, L, at, &P.w[b * 4]); P.scale[b] = i8f(g + L.scales + at * kRows); } break;
         case Fmt::N4: case Fmt::S4: {
@@ -601,7 +614,7 @@ template <bool BF16> static void several_floats(const QMat& m, const GroupLayout
 static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     const Shape S = shape(m); const int runs = m.nc / (4 * S.share); static thread_local Tile tile[kMost / kTile];
     static thread_local Lines lines; lines.set(L, m.nc / kSuper);
-    const bool plain = m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 || m.fmt == Fmt::M4, rings = ring_layout(m.fmt); const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || small_book(m.fmt) ? kLutUnit[m.lut] : 1.0f;
+    const bool plain = m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 || m.fmt == Fmt::M4, rings = ring_layout(m.fmt); const float unit = m.fmt == Fmt::X3 || m.fmt == Fmt::D3 || m.fmt == Fmt::Y3 || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 || two_bit_book(m.fmt) ? kLutUnit[m.lut] : 1.0f;
     for (int from = 0; from < n; from += kMost) {
         const int k = std::min(kMost, n - from), steps = (k + kTile - 1) / kTile * (64 / S.share);
         for (int i = 0; i < k; i++) {

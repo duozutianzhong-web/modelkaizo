@@ -129,7 +129,7 @@ int main() {
 
     // A file with weights of 2 bits is one for little memory: nothing in it grows for the sake of speed, and it is held in RAM as it is stored.
     for (const bool small : {false, true}) {
-        const std::pair<uint32_t, Fmt> forms[] = {{small ? G_IQ2_XXS : G_IQ2_XS, small ? Fmt::X1 : Fmt::X2}, {G_IQ3_XXS, small ? Fmt::D3 : Fmt::X3}, {G_IQ3_S, small ? Fmt::Y3 : Fmt::N4}, {G_Q3_K, small ? Fmt::K3 : Fmt::K6}, {G_Q2_K, Fmt::K2}, {G_IQ2_S, Fmt::S4}};
+        const std::pair<uint32_t, Fmt> forms[] = {{small ? G_IQ2_XXS : G_IQ2_XS, small ? Fmt::X1 : Fmt::X2}, {G_IQ3_XXS, small ? Fmt::D3 : Fmt::X3}, {G_IQ3_S, small ? Fmt::Y3 : Fmt::N4}, {G_Q3_K, small ? Fmt::K3 : Fmt::K6}, {G_Q2_K, Fmt::K2}, {G_IQ2_S, small ? Fmt::Y2 : Fmt::S4}};
         std::vector<Tensor> ts{{"token_embd.weight", {512, 100}, G_Q3_K}}; for (auto& [t, f] : forms) ts.push_back({"blk.0.m" + std::to_string(t) + ".weight", {512, 40}, t});
         put(in("two.gguf"), gguf(ts)); write_pack({in("two.gguf")}, in("two.mkp"), 2); WeightStore w(in("two.mkp"), 0, 2); w.load(64 << 20, 1); const Gguf g({in("two.gguf")});
         for (auto& [t, f] : forms) {

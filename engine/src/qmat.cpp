@@ -30,6 +30,7 @@ GroupLayout group_layout(Fmt f, int nc) {
         case Fmt::Y3: lay(1024, 640, 64, 0, 32, 0); break;
         case Fmt::N4: lay(2048, 0, 128, 0, 32, 0); break;
         case Fmt::X2: lay(1024, 0, 128, 0, 32, 0); break;
+        case Fmt::Y2: lay(1024, 128, 128, 0, 32, 0); break;
         case Fmt::X1: lay(1024, 0, 0, 0, 32, 0); break;
         case Fmt::S4: lay(2048, 0, 256, 0, 32, 0); break;
         case Fmt::K2: lay(1024, 0, 256, 0, 32, 32); break;
@@ -52,7 +53,7 @@ FmtChoice choose_format(uint32_t t, Dense how) {
     switch (t) {
         case G_IQ2_XS: return {Fmt::X2, LUT_IQ2};
         case G_IQ2_XXS: return {Fmt::X1, LUT_IQ2};
-        case G_IQ2_S: return {Fmt::S4, LUT_IQ2};
+        case G_IQ2_S: return {how == Dense::ALL ? Fmt::Y2 : Fmt::S4, LUT_IQ2};
         case G_Q2_K: return {Fmt::K2, 0};
         case G_IQ3_XXS: return {dense ? Fmt::D3 : Fmt::X3, LUT_IQ3XXS};
         case G_IQ3_S: return {dense ? Fmt::Y3 : Fmt::N4, LUT_IQ3S};
@@ -100,8 +101,13 @@ int x2_code(Fmt f, const uint8_t* g, int r, int c) {  // c = 0..31
     return (((f == Fmt::X1 ? kGridIQ2XXS[g[at]] : kGridIQ2XS[e]) >> (2 * i)) & 3) | ((k < 3 ? (three >> k) & 1 : parity4(three | par << 3)) ? 0 : 8);
 }
 
+// Y2 has the places of X1, but all eight signs, bit 3 of a nibble being the fourth one. Byte r of the 16 extra ones has two more bits for each of a row's entries.
+int y2_code(const uint8_t* g, const GroupLayout& L, int r, int c) {
+    const int b = c / 32, word = c >> 3 & 3; const uint8_t* x = g + L.codes + size_t(b) * 128; const int e = x[x2_at(r, word)] | (g[L.extra + size_t(b) * 16 + r] >> (2 * word) & 3) << 8;
+    return (kGridIQ2S[e] >> (2 * (c & 7)) & 3) | (x[64 + r * 4 + (word & 1) * 2 + (c >> 2 & 1)] >> ((word & 2 ? 4 : 0) + (c & 3)) & 1 ? 0 : 8);
+}
 int x2_scale(Fmt f, const uint8_t* g, const GroupLayout& L, int r, int c) {
-    if (f == Fmt::X2) return 2 * ((g[L.scales + size_t(c / 32) * kRows + r] >> (c & 16 ? 4 : 0)) & 15) + 1;
+    if (f != Fmt::X1) return 2 * ((g[L.scales + size_t(c / 32) * kRows + r] >> (c & 16 ? 4 : 0)) & 15) + 1;
     const uint32_t h = rd32(g + size_t(c / 32) * 128 + 64 + r * 4); return 2 * int((h >> 11 & 1) | (h >> 14 & 2) | (h >> 25 & 4) | (h >> 28 & 8)) + 1;
 }
 
@@ -172,7 +178,15 @@ void pack_group(uint32_t gt, const uint8_t* rows, size_t rb, int have, int nc, u
                     or32(g + 64 + r * 4, (n & 1) << 11 | (n & 2) << 14 | (n & 4) << 25 | (n & 8) << 28);
                 }
                 break;
-            case G_IQ2_S: {
+            case G_IQ2_S: if (ch.fmt == Fmt::Y2) {
+                put_d(L.d, rd16(q));
+                for (int w = 0; w < 32; w++) {
+                    uint8_t* g = dst + L.codes + size_t(c0 / 32 + w / 4) * 128; const int up = w & 2 ? 4 : 0, s = q[34 + w]; g[x2_at(r, w & 3)] = q[2 + w];
+                    uint8_t* h = g + 64 + r * 4 + (w & 1) * 2; h[0] |= uint8_t((s & 15) << up); h[1] |= uint8_t((s >> 4) << up);
+                }
+                for (int b = 0; b < 8; b++) { dst[L.extra + size_t(c0 / 32 + b) * 16 + r] = q[66 + b]; scale(b) = q[74 + b]; }
+                break;
+            } else {
                 int code[256], sc[16]; iq2_codes(gt, q, code, sc); put_d(L.d, rd16(q));
                 for (int i = 0; i < 256; i += 8) { uint64_t v = 0; for (int k = 0; k < 8; k++) v |= uint64_t(code[i + k] ^ (code[i + k] & 4 ? 4 : 8)) << (8 * k); nibs(r, c0 + i, v); }
                 for (int b = 0; b < 16; b++) dst[L.scales + (s * 16 + b) * kRows + r] = uint8_t(sc[b]);
@@ -336,6 +350,7 @@ void decode_group(const QMat& m, int gi, float* out) {
         case Fmt::S4: v = h16(L.d, s * kRows + r) * kLutUnit[m.lut] * (int8_t)g[L.scales + (c / 16) * kRows + r] * kLut[m.lut][nib()]; break;
         case Fmt::X2: case Fmt::X1: v = h16(L.d, s * kRows + r) * kLutUnit[LUT_IQ2] * x2_scale(m.fmt, g, L, r, c) * kLut[LUT_IQ2][x2_code(m.fmt, g + L.codes + size_t(c / 32) * 128, r, c & 31)]; break;
         case Fmt::K2: { const int sc = g[L.scales + (c / 16) * kRows + r]; v = h16(L.d, s * kRows + r) * (sc & 15) * ((g[L.codes + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) - h16(L.dmin, s * kRows + r) * (sc >> 4); break; }
+        case Fmt::Y2: v = h16(L.d, s * kRows + r) * kLutUnit[LUT_IQ2] * x2_scale(m.fmt, g, L, r, c) * kLut[LUT_IQ2][y2_code(g, L, r, c)]; break;
         case Fmt::K3: v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (k3_code(g, L, r, c) - 4); break;
         case Fmt::K4: v = h16(L.d, s * kRows + r) * g[L.scales + b * kRows + r] * nib() - h16(L.dmin, s * kRows + r) * g[L.mins + b * kRows + r]; break;
         case Fmt::K5: {

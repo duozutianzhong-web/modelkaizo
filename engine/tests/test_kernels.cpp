@@ -27,7 +27,7 @@ static uint64_t bits_of(const Kernels& K) {
     std::vector<int8_t> q(N * nc), qp(q); std::vector<float> scale(N * nc / 32); std::vector<int32_t> sums(N * nc / 16); std::vector<QInput> in(N);
     for (int i = 0; i < N; i++) { in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]}; K.quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]); }
     add(q); add(qp); add(scale); add(sums);
-    for (auto [f, lut] : {FmtChoice{Fmt::X3, 0}, {Fmt::N4, 0}, {Fmt::N4, 1}, {Fmt::N4, 2}, {Fmt::N4, 3}, {Fmt::K5, 0}, {Fmt::K6, 0}, {Fmt::B8, 0}, {Fmt::BF, 0}, {Fmt::FF, 0}, {Fmt::T6, 0}, {Fmt::X2, 3}, {Fmt::S4, 3}, {Fmt::K2, 0}, {Fmt::D3, 0}, {Fmt::Y3, 1}, {Fmt::M4, LUT_MX}, {Fmt::X1, 3}, {Fmt::K3, 0}}) {
+    for (auto [f, lut] : {FmtChoice{Fmt::X3, 0}, {Fmt::N4, 0}, {Fmt::N4, 1}, {Fmt::N4, 2}, {Fmt::N4, 3}, {Fmt::K5, 0}, {Fmt::K6, 0}, {Fmt::B8, 0}, {Fmt::BF, 0}, {Fmt::FF, 0}, {Fmt::T6, 0}, {Fmt::X2, 3}, {Fmt::S4, 3}, {Fmt::K2, 0}, {Fmt::D3, 0}, {Fmt::Y3, 1}, {Fmt::M4, LUT_MX}, {Fmt::X1, 3}, {Fmt::K3, 0}, {Fmt::Y2, 3}}) {
         const auto L = group_layout(f, nc); Buffer w(L.stride * 2); for (size_t i = 0; i < w.n; i++) if ((w.p[i] = uint8_t(raw())) == 128 && f == Fmt::B8) w.p[i] = 0;
         auto put = [&](size_t from, size_t bytes, int size) { for (int g = 0; g < 2; g++) for (size_t i = 0; i < bytes; i += size) { const float v = num(); const uint16_t h = float_to_half(v / 100); std::memcpy(w.p + g * L.stride + from + i, size == 4 ? (const char*)&v : f == Fmt::BF ? (const char*)&v + 2 : (const char*)&h, size); } };
         if (f == Fmt::BF || f == Fmt::FF) put(0, L.stride, f == Fmt::FF ? 4 : 2); else if (f == Fmt::B8) put(L.scales, nc, 2); else if (f == Fmt::M4) { for (int g = 0; g < 2; g++) for (size_t i = L.scales; i < L.d; i++) { uint8_t& e = w.p[g * L.stride + i]; e = uint8_t(112 + e % 16); } } else { put(L.d, nc / 8, 2); if (f == Fmt::K5 || f == Fmt::K2) put(L.dmin, nc / 8, 2); }
@@ -51,7 +51,7 @@ static uint64_t bits_of(const Kernels& K) {
 }
 
 int main() {
-    const struct { const char* isa; uint64_t bits; } right[] = {{"avx512", 14907936050429191876u}, {"avxvnni", 11917515905434030509u}, {"avx2", 11917515905434030509u}, {"scalar", 11075631086864712743u}};
+    const struct { const char* isa; uint64_t bits; } right[] = {{"avx512", 4332946121310426635u}, {"avxvnni", 3572618934955566709u}, {"avx2", 3572618934955566709u}, {"scalar", 5839453722754937499u}};
     for (auto* K : supported_kernels()) for (auto& r : right) if (!std::strcmp(r.isa, K->name)) { const uint64_t got = bits_of(*K); check(got == r.bits, ("the same bits: " + std::to_string(got)).c_str(), K->name, 0); }
     const uint32_t types[] = {G_IQ3_XXS, G_IQ3_S, G_IQ4_XS, G_Q4_K, G_Q5_K, G_Q6_K, G_Q8_0, G_Q4_0, G_MXFP4, G_Q5_0, G_IQ4_NL, G_Q3_K, G_IQ2_XXS, G_IQ2_XS, G_IQ2_S, G_Q2_K, G_BF16};
     const int nr = 40, nc = 512, n = kMost + 1;  // 40 rows: the last group is half padding

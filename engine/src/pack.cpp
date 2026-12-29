@@ -252,8 +252,8 @@ static PackPlan plan(const Gguf& g, const std::function<bool(const GTensor&)>& f
     // Where the experts of all layers come with 8 bits, what comes with 16 is kept in 8, too: it is needed for every token, and in its place the RAM holds more experts.
     // On 3300 places of real text the difference was no larger than that of the last bit of a single weight.
     bool eight = arch == "qwen4exp" && d.i("expert_count", 0) > 0; for (int l = 0; eight && l < layers; l++) { const GTensor* t = g.find("blk." + std::to_string(l) + ".ffn_down_exps.weight"); eight = t && t->type == G_Q8_0; }
-    // Who takes a file with weights of 2 bits wants a large model in little memory: nothing in it grows for the sake of speed.
-    const bool small = std::any_of(g.tensors.begin(), g.tensors.end(), [](auto& x) { return x.second.type == G_IQ2_XXS; });
+    // Who takes a file whose own layers are in 2 or 3 bits wants a large model in little memory: nothing in it grows for the sake of speed.
+    const bool small = std::any_of(g.tensors.begin(), g.tensors.end(), [](auto& x) { const GTensor& t = x.second; return t.type == G_IQ2_XXS || (t.type == G_IQ3_XXS && !is_expert(t)); });
     auto desc = [&](const GTensor& t, int rows) {
         if (std::max(t.ne[0], t.rows()) > 1 << 28) throw std::runtime_error("unexpected shape of " + t.name);
         auto c = choose_format(t.type, is_expert(t) ? Dense::EXPERT : small ? Dense::ALL : Dense::NO); if (c.fmt == Fmt::BF && t.type != G_BF16 && !fits16(t)) c.fmt = Fmt::FF;  // float matrices become bfloat16 only where that loses nothing
