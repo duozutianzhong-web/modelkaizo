@@ -42,11 +42,17 @@ const std::vector<Offer>& shelf() {
         if (!kQwen8.files.empty()) r.push_back({"large", kQwen8, "Qwen4 35B-A3B 無検閲版 8ビット版", "SC117", "標準のモデルの、より正確な版。そのぶん遅く、場所も多く使います。", "qwen4exp", "can", kFree, 35e9, true});
         const auto add = [&](const char* title, const char* maker, const char* what, const char* family, const char* thinks, double weights, Source s) { const std::string id = s.name(); r.push_back({id, std::move(s), title, maker, what, family, thinks, "", weights, false}); };
         { Source s; s.repo = "google/gemma-4-E4B-it-qat-q4_0-gguf"; s.commit = "4b4a2c1d584be7264f87aac328a1bc739ce81b6c"; s.licence = "apache-2.0"; s.files = {{"gemma-4-E4B_q4_0-it.gguf", 5154941280, "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"}};
-          s.guess = {"model.safetensors", 159138208, "12875062fc25c51e8fa9b62abd2de7ad48b7d63f8559d5d604fbd5a3d6bcff16"}; s.guess_repo = "google/gemma-4-E4B-it-assistant"; s.guess_commit = "8d0031ea8c2109e2b1e86bb9368a4539b537f80a";
+          s.guess = {"model.safetensors", 159138208, "9d0e2053067590cae9a8f4fcc57eefbe20dff90599360458ebd451e5cb5c947d"}; s.guess_repo = "google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant"; s.guess_commit = "27f8d204f09f2be353d6ff0bf0d012792b13c79f";
           add("Gemma 4 E4B", "Google", "軽くて速いモデル。日本語の質問や文章に、メモリの少ないPCでも答えます。", "gemma4", "can", 7.5e9, std::move(s)); }
         { Source s; s.repo = "google/gemma-4-E2B-it-qat-q4_0-gguf"; s.commit = "675cff42a74c774d6cb76f76d8eacb49b48c9b93"; s.licence = "apache-2.0"; s.files = {{"gemma-4-E2B_q4_0-it.gguf", 3349516256, "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634"}};
           s.guess = {"model.safetensors", 157565344, "93682eb1c97639d18f007704dc880bd74cbe530adaf7b1bb561213863fdad2a6"}; s.guess_repo = "google/gemma-4-E2B-it-assistant"; s.guess_commit = "2d874ef7d29f9a30599a1e4b3c1cbc9595f005df";
           add("Gemma 4 E2B", "Google", "いちばん軽いモデル。短い質問や言い換えに向き、知識や長い文章では間違いが増えます。", "gemma4", "can", 5e9, std::move(s)); }
+        { Source s; s.repo = "google/gemma-4-26B-A4B-it-qat-q4_0-gguf"; s.commit = "d1c082be9cf3c8a514acf63b8761f4b41935842e"; s.licence = "apache-2.0"; s.files = {{"gemma-4-26B_q4_0-it.gguf", 14439363584, "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"}};
+          s.guess = {"model.safetensors", 839427840, "006c8713b29b046e296c0f0b7c524aa9264ae07ae8b0c3888b9bc062242297ff"}; s.guess_repo = "google/gemma-4-26B-A4B-it-assistant"; s.guess_commit = "6e5aaaf4c42b98394530b8fda2e95cadd65c151c";
+          add("Gemma 4 26B-A4B", "Google", "大きめで正確なモデル。メモリに入りきらない分はSSDから読みながら動きます。", "gemma4", "can", 25.2e9, std::move(s)); }
+        { Source s; s.repo = "huihui-ai/Huihui-gemma-4-E4B-it-qat-q4_0-unquantized-abliterated-GGUF"; s.commit = "bc37dec4db35ea0fcad97be7a8c6b3f6a499616b"; s.licence = "apache-2.0"; s.files = {{"Huihui-gemma-4-E4B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf", 5302272352, "64434f2da081f912729e5c4732def7303eb5244d3fee493b9675bc4e9af52d4c"}};
+          s.guess = {"model.safetensors", 159138208, "9d0e2053067590cae9a8f4fcc57eefbe20dff90599360458ebd451e5cb5c947d"}; s.guess_repo = "google/gemma-4-E4B-it-qat-q4_0-unquantized-assistant"; s.guess_commit = "27f8d204f09f2be353d6ff0bf0d012792b13c79f";
+          add("Gemma 4 E4B 無検閲版", "huihui-ai", "Gemma 4 E4Bを、答えるのを断りにくくした版。ほかは元のモデルとほぼ同じで、少しだけ遅くなります。", "gemma4", "can", 7.5e9, std::move(s)); }
         return r;
     }(); return all;
 }
@@ -64,7 +70,7 @@ double used_share(const std::string& name, const std::string& family, double wei
 // uses is read with 2 bits, where 23% of the model fits, and 12% with 8 bits, where 10% fits; the tenth power says rather too much than too little.
 Fit fit_of(double bytes, double weights, const std::string& name, const std::string& family, const Pc& pc) {
     Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, room = std::max(0.0, pc.ram * 0.8 - 0.4e9) + pc.card; f.ram = (all + 0.4e9) / 0.8;
-    static const std::regex plain("q4_0|mxfp4", std::regex::icase); const bool table = !mixed && share < 1, four = std::regex_search(name, plain); const double way = table ? (four ? 1.1 : 0.5) : four ? 0.65 : 0.4, rest = table ? 0.02 : 0;  // way: of what the RAM gives; rest: seconds a token takes besides. Such a table costs time whatever the size: in answers, not in text that repeats, Gemma 4 E4B and E2B in q4_0 wrote 22 and 31 tokens a second, Q4_K_M of E4B 13
+    static const std::regex plain("q4_0(?!-unquantized)|mxfp4", std::regex::icase), all_k("q4_k([^_]|$)", std::regex::icase); const bool table = !mixed && share < 1, four = std::regex_search(name, plain); const double way = table ? (four ? 1.1 : std::regex_search(name, all_k) ? 0.8 : 0.5) : four ? 0.65 : 0.4, rest = table ? 0.02 : 0;  // way: of what the RAM gives; rest: seconds a token takes besides. Such a table costs time whatever the size: in answers, not in text that repeats, Gemma 4 E4B and E2B in q4_0 wrote 22 and 31 tokens a second, Q4_K of E4B 18, Q4_K_M 13
     const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, (need - pc.card * 1.25) / 1e9))); return std::string(b); };
     if (mixed) {
         if (bytes * 0.05 > pc.most * 0.8 + pc.card) { f.fits = "no"; f.why = "いつもメモリに置く部分だけで、このPCのメモリに収まりません。"; return f; }

@@ -224,8 +224,9 @@ std::string chats(const std::string& model, bool here) {
     return r.empty() ? utf8(usual) : r;
 }
 static std::mutex listing;  // the list of downloads is being read and written: one that begins while what is left of others is cleared away
+static std::set<std::string> started;  // those that began in this run
 void loading(const std::string& folder, const std::string& model, const std::vector<std::string>& files) {
-    std::lock_guard<std::mutex> l(listing); Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
+    std::lock_guard<std::mutex> l(listing); started.insert(folder + "/" + model); Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
 std::vector<std::string> begun() { std::lock_guard<std::mutex> l(listing); const Json all = unfinished(); std::vector<std::string> r; for (auto& j : all.a) r.insert(r.begin(), utf8(fs_path(j.str("folder")) / fs_path(j.str("model")))); return r; }
@@ -243,6 +244,7 @@ void clean_data(bool all_of_them) try {
             const fs::path at = fs_path(j.str("folder")), model = at / fs_path(j.str("model")); if (!there(at)) { left.a.push_back(j); continue; }  // a drive that is not connected now
             std::string needed; const bool made = there(model); if (made) try { File p; p.open(utf8(model)); needed = read_pack_dir(p).ngram_file; } catch (const std::exception&) { left.a.push_back(j); continue; }
             const auto files = loaded(j, needed); if (!made && !all_of_them && std::any_of(files.begin(), files.end(), [](auto& p) { return !older(p, kLoading); })) { left.a.push_back(j); continue; }
+            if (!made && !all_of_them && files.empty() && started.count(j.str("folder") + "/" + j.str("model"))) { left.a.push_back(j); continue; }  // its first piece is still to come
             for (auto& p : files) { drop(p); if (there(p)) { left.a.push_back(j); break; } }
         }
         if (left.a.empty()) drop(fs_path(downloads())); else if (left.a.size() != all.a.size()) write_whole(downloads(), left.dump());

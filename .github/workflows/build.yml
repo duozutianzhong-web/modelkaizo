@@ -139,9 +139,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:  # Chrome's is slow: on Windows the tests of the parts and the models run beside each other
-        include: [{ os: ubuntu-24.04, tests: parts }, { os: ubuntu-24.04, tests: 1/2 }, { os: ubuntu-24.04, tests: 2/2 }, { os: windows-2022, tests: parts }, { os: windows-2022, tests: 1/4 }, { os: windows-2022, tests: 2/4 }, { os: windows-2022, tests: 3/4 }, { os: windows-2022, tests: 4/4 }]
+        include: [{ os: ubuntu-24.04, tests: parts }, { os: ubuntu-24.04, tests: 1/2 }, { os: ubuntu-24.04, tests: 2/2 }, { os: windows-2022, tests: parts }, { os: windows-2022, tests: 1/6 }, { os: windows-2022, tests: 2/6 }, { os: windows-2022, tests: 3/6 }, { os: windows-2022, tests: 4/6 }, { os: windows-2022, tests: 5/6 }, { os: windows-2022, tests: 6/6 }]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     env: *env
     steps:
       - *source
@@ -167,7 +167,7 @@ jobs:
         run: |
           unset LDFLAGS  # the program that is given away for Linux is static, and such a one falls when it loads Mesa's driver
           engine/tests/all.sh build build; cmake --build build; program=build/modelkaizo; if [ "$RUNNER_OS" = Windows ]; then program+=.exe; fi; $program gpu
-          tests='${{ matrix.tests }}'; export RUN_LIMIT=900
+          tests='${{ matrix.tests }}'; export RUN_LIMIT=2000
           if [[ $tests = parts* ]]; then ctest --test-dir build -R '^gpu' --output-on-failure | tee parts.txt; if grep 'gpu .*Skipped' parts.txt; then echo 'no card was found'; exit 1; fi; fi
           if [[ $tests = */* ]]; then python engine/tests/tiny/on_card.py $program $tests; elif [[ $tests = *models ]]; then python engine/tests/tiny/on_card.py $program; fi
   same:  # what is given away is, byte by byte, what the tests ran

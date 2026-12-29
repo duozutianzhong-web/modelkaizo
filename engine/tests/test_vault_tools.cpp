@@ -1,5 +1,6 @@
 // What the model is let do with notes (vault_tools.h): how its calls are read, who decides that something was asked for, and the door for what
 // the program keeps by itself. The files themselves: test_vault.cpp.
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -67,6 +68,20 @@ int main() {
             Json none = Json::array(); const std::string shop = get("買い物.md"), old = get("日記.md"); put("買い物.md", "- 牛乳\n- 卵\n"); t.begin("c8", "買い物リストを書き直して", none, Json::array()); check(has(call("create", "買い物リスト", "", "- パン"), "the user means the note 買い物.md") && get("買い物リスト.md").empty(), "no second list beside the one that is to be written anew");
             t.begin("c8", "新しい買い物リストを作って", none, Json::array()); check(has(call("create", "買い物リスト", "", "- パン"), "Done"), "a new one is made if it is wanted"); t.undo({t.all(1).a[0].str("id")}); put("買い物.md", shop);
             const std::string day = t.place("today"), was = get(day); fs::remove(vault / fs_path(day)); put("日記.md", "12/26 雨\n"); t.begin("c8", "日記に今日は晴れと書き足して", none, Json::array()); check(has(call("append", "today", "", "12/27 晴れ"), "Done") && has(get("日記.md"), "晴れ") && get(day).empty(), "a diary in one note gets the line, no note for the day is made", get("日記.md")); fs::remove(vault / fs_path("日記.md")); if (!old.empty()) put("日記.md", old); if (!was.empty()) put(day.c_str(), was);
+        }
+        {   // the day that he named, whatever the model says
+            Json none = Json::array(); const std::string now = t.place("today"), last = t.edit().daily(Notes::today() - 1), was = get(now), old = get(last); put(last.c_str(), "雨\n");
+            t.begin("c9", "昨日のノートに「夜は早く寝た」と足して", none, Json::array()); check(has(call("append", "today", "", "夜は早く寝た"), "Done") && has(get(last), "夜は早く寝た") && get(now) == was, "yesterday's note gets it, not today's", get(now));
+            t.begin("c9", "昨日のノートの続きを今日のノートに足して", none, Json::array()); check(has(call("append", "today", "", "続きの行"), "Done") && has(get(now), "続きの行") && !has(get(last), "続きの行"), "today's gets it if that one is named, too", get(last));
+            const std::string before = t.edit().daily(Notes::today() - 2), was_before = get(before); const std::chrono::year_month_day d{std::chrono::sys_days(std::chrono::days(Notes::today() - 2))}; int n = 0; put(before.c_str(), "雪\n");
+            for (const std::string& day : {std::string("おととい"), std::string("一昨日"), std::to_string((unsigned)d.month()) + "月" + std::to_string((unsigned)d.day()) + "日"}) { const std::string line = "行" + std::to_string(++n); t.begin("c9", day + "の日記に「" + line + "」と足して", none, Json::array()); check(has(call("append", "today", "", line.c_str()), "Done") && has(get(before), line) && !has(get(now), line), "so does the diary of " + day, get(before)); }
+            t.begin("c9", "昨日と今日のノートに「点検」と足して", none, Json::array()); check(has(call("append", "today", "", "点検"), "Done") && has(get(now), "点検") && !has(get(last), "点検"), "where two days are named, the model says which", get(last));
+            if (was_before.empty()) fs::remove(vault / fs_path(before)); else put(before.c_str(), was_before);
+            if (was.empty()) fs::remove(vault / fs_path(now)); else put(now.c_str(), was); if (old.empty()) fs::remove(vault / fs_path(last)); else put(last.c_str(), old);
+        }
+        {   // a new title that came as the place
+            Json none = Json::array(); put("舟.md", "櫂\n"); t.begin("c10", "「舟」を仕事に移して", none, Json::array()); check(!has(call("move", "舟", "仕事", ""), "Done") && !get("舟.md").empty(), "a folder is not taken for a title", get("仕事.md"));
+            t.begin("c10", "「舟」のノートを「古い舟」に改名して", none, Json::array()); check(has(call("move", "舟", "古い舟", ""), "Done") && get("古い舟.md") == "櫂\n" && get("舟.md").empty(), "a note gets its new title", get("古い舟.md")); fs::remove(vault / fs_path("古い舟.md"));
         }
         if constexpr (kNotesFollow) {   // notes of a version of a story go with it, and come back with it
             const std::string one = "灯台守の美咲は毎晩ひとりで階段をのぼり、沖を行く船のために灯りをともした。ある夜、霧の中から小さな舟があらわれた。", two = "夏の港町で時計屋を営む美咲は、止まった懐中時計を直してほしいという少年に出会い、祖父の秘密を知ることになる。";
