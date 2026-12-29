@@ -11,9 +11,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <thread>
-#include <tuple>
 
-#include "agent_rules.h"
 #include "eyes.h"
 #include "models_here.h"
 #include "other_model.h"
@@ -140,18 +138,20 @@ Json shop(const Workshop& pc, bool at_home) {
     j.set("own", true); if (busy) j.set("job", Json::object({{"id", id}, {"done", s.done}, {"now", s.what}})); if (s.is == "broken") j.set("why", s.what);
     return j;
 }
+// What the agent may do, after `to` was changed in it. Open until agent.h is there: AgentRules, told() and change().
+Json agent_rules(const Json* to) { if (to) throw std::runtime_error("エージェントはまだ使えません。"); return Json(); }
 Json shop_change(Workshop& pc, const Json& q) {
     const auto on = [&](const char* k) { const Json* j = q.find(k); return j && j->b; }; const auto order = [&](const std::string& what, const auto& f) {
         if (pc.state().is == "making") throw std::runtime_error("いま用意しているところです。終わるまでお待ちください。");
         std::string before = what; { std::lock_guard l(making_m); making.swap(before); } try { f(); } catch (...) { std::lock_guard l(making_m); making = before; throw; }  // not held meanwhile: who asks for the state must not wait
     };
     if (const Json* j = q.find("rules")) pc.change(*j);
-    if (const Json* j = q.find("agent")) AgentRules::change(*j);
+    const Json agent = agent_rules(q.find("agent"));
     if (on("make")) order("base", [&] { pc.make(); });
     if (const std::string p = q.str("add"); !p.empty()) { const auto l = pc.state().parts; if (std::none_of(l.begin(), l.end(), [&](auto& x) { return x.id == p; })) throw std::runtime_error("足せるものの中にありません: " + p); order(p, [&] { pc.make(p); }); }
     if (on("reset")) order("reset", [&] { pc.reset(); });
     if (on("remove")) order("remove", [&] { pc.remove(); });
-    Json j = pc.told(); j.set("agent", AgentRules::kept().told()); return j;
+    Json j = pc.told(); if (agent.type == Json::Object) j.set("agent", agent); return j;
 }
 std::string unescaped(const std::string& s) {  // of an address
     std::string r; const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
@@ -159,20 +159,17 @@ std::string unescaped(const std::string& s) {  // of an address
     return r;
 }
 std::string conversation(const Secret& who, const std::string& chat) { return owner_id(who) + "/" + chat; }  // of a run
-// always: from now on without asking in this conversation; no number and no yes takes that back. Until ChatEngine::allow() knows it, the page answers each time by itself.
+// These two pass on what chat.h can take by now; once it has all of it, they are plain calls. always: from now on without asking in this conversation; no number and no yes takes that back.
 template <class C> void allow(C& chat, const Secret& who, const std::string& id, const std::string& ask, bool yes, bool always) { if constexpr (requires { chat.allow(who, id, ask, yes, always); }) chat.allow(who, id, ask, yes, always); else chat.allow(who, id, ask, yes); }
+template <class C> void steer(C& chat, const Secret& who, const std::string& id, const std::string& what, const std::string& text) { if constexpr (requires { chat.agent(who, id, what, text); }) chat.agent(who, id, what, text); else throw std::runtime_error("エージェントはまだ使えません。"); }
 // Runs, what is said to them, and the agent. home: the page is on this PC, and the person is the one whose PC it is; else runs have neither network nor folders. False: no such address.
 bool of_pc(Sock s, Wire& w, ChatEngine& chat, const Secret& who, const Request& r, bool home, const std::function<void(const Json&)>& say) {
     if (r.method != "POST" || (r.path.rfind("/api/run", 0) != 0 && r.path != "/api/agent")) return false;
     const Json q = Json::parse(r.body); const std::string id = q.str("chat"); const auto on = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
     if (r.path == "/api/run/allow") { allow(chat, who, id, q.str("id"), on("yes"), on("always")); say(Json::object()); return true; }
     if (r.path == "/api/agent") {
-        const AgentRules most = AgentRules::kept(); Json o = q.find("options") && q.find("options")->type == Json::Object ? *q.find("options") : Json::object(); if (!home) { o.set("notes", false); o.set("far", true); }
-        for (const auto& [k, top, limit] : {std::tuple("minutes", 480, most.minutes), std::tuple("steps", 300, most.steps)}) if (const Json* n = q.find(k)) { if (!(n->n >= 1 && n->n <= (home ? top : limit))) throw std::runtime_error("1回の仕事の上限は" + std::to_string(home ? top : limit) + (k[0] == 'm' ? "分" : "手") + "までです。"); o.set(k, int(n->n)); }  // from outside only what the settings allow
-        const std::string text = q.str("text"); if (!on("pause") && !on("go") && text.empty()) throw std::runtime_error("エージェントへの指示がありません。");
-        const auto l = update::question(); std::shared_ptr<Answer> a; if (!text.empty()) a = chat.agent(who, id, "steer", text, o);
-        if (on("pause")) a = chat.agent(who, id, "pause", "", o); else if (on("go")) a = chat.agent(who, id, "go", "", o);
-        say(Json::object({{"live", a != nullptr || chat.live(who, id) != nullptr}})); return true;
+        const std::string what = q.str("do"), text = q.str("text"); if ((what != "pause" && what != "steer") || (what == "steer" && text.empty())) throw std::runtime_error("エージェントへの指示がありません。");
+        chat.files(who, id); steer(chat, who, id, what, text); say(Json::object()); return true;  // the first throws if it is not his
     }
     if (!chat.pc) throw std::runtime_error("仮想PCを使えません。");
     const WorkFiles files = chat.files(who, id); const std::string whose = conversation(who, id);  // the first throws if it is not his

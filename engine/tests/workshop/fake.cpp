@@ -1,5 +1,6 @@
 // Takes the place of src/workshop.cpp in modelkaizo_trial, which is never published: a small PC that runs nothing. A command is a list of words, each
-// line does one thing, so that a test decides what comes when. What it does not know it says back, with the names of the files that it was given.
+// line does one thing, so that a test decides what comes when. A program that begins with #fake is a list of such lines, too. What it does not know it
+// says back, with the files that it was given.
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -12,13 +13,13 @@
 #include "workshop.h"
 
 namespace mk {
-struct Workshop::Inside { mutable std::mutex m; std::mutex one; std::condition_variable news; State s; Json rules = Json::object(); std::string typed, sizes; bool ended = false; };
+struct Workshop::Inside { mutable std::mutex m; std::mutex one; std::condition_variable news; State s; Json rules = Json::object({{"use", "free"}, {"net", "none"}, {"hosts", Json::array()}, {"folder", "none"}, {"at", ""}, {"memory", 256}, {"seconds", 60}}); std::string typed, sizes; bool ended = false; };
 Workshop::Workshop(std::string, std::function<void(uint64_t)>) : in_(std::make_unique<Inside>()) { in_->s.is = "none"; in_->s.parts = {{"cpp", "C++", "", 5, false}, {"node", "Node.js", "", 6, false}}; }
 Workshop::~Workshop() = default;
 Workshop::State Workshop::state() const { std::lock_guard l(in_->m); return in_->s; }
 Json Workshop::told() const {
-    std::lock_guard l(in_->m); Json p = Json::array(); for (auto& x : in_->s.parts) p.a.push_back(Json::object({{"id", x.id}, {"there", x.there}}));
-    return Json::object({{"is", in_->s.is}, {"what", in_->s.what}, {"done", in_->s.done}, {"parts", p}, {"rules", in_->rules}});
+    std::lock_guard l(in_->m); Json p = Json::array(); for (auto& x : in_->s.parts) p.a.push_back(Json::object({{"id", x.id}, {"title", x.title}, {"about", x.about}, {"bytes", double(x.bytes)}, {"there", x.there}}));
+    return Json::object({{"is", in_->s.is}, {"what", in_->s.what}, {"done", in_->s.done}, {"disk", 5e7}, {"parts", p}, {"rules", in_->rules}});
 }
 void Workshop::change(const Json& rules) { std::lock_guard l(in_->m); if (rules.find("bad")) throw std::runtime_error("だめです"); for (auto& [k, v] : rules.o) in_->rules.set(k, v); }
 void Workshop::make(const std::string& part) {
@@ -49,6 +50,8 @@ Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::ato
             say("end\n");
         } else if (does == "exit") { r.code = std::stoi(a); break; }
         else if (does == "breaks") throw std::runtime_error("こわれました");
+        else if (does.starts_with("#")) {}
+        else if (const auto f = files.find(l.substr(l.rfind(' ') + 1)); f != files.end() && f->second.starts_with("#fake")) { std::string rest((std::istreambuf_iterator<char>(lines)), {}); lines = std::stringstream(f->second + "\n" + rest); }  // a program of such lines
         else { say("$ " + l + "\n"); for (auto& [p, d] : files) say(p + "=" + d + "\n"); }
     }
     for (auto& [p, d] : files) if (!before.count(p) || before.at(p) != d) r.made.push_back({p, d});
