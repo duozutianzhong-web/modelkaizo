@@ -48,6 +48,17 @@ So that nothing has to be installed first, the released programs carry the libra
   -DCMAKE_EXE_LINKER_FLAGS=-static && cmake --build build`. They are those of Ubuntu 24.04, where their source is found as well.
 - Windows: the runtime libraries of Microsoft Visual C++, under the terms of Visual Studio.
 
+## The Linux kernel of the small PC
+
+The programs carry the kernel that runs in their virtual PC, as a file of its own that is only stored in them and runs apart from them: Linux
+6.18.36 (https://www.kernel.org), built for riscv64, under the GNU General Public License 2.0 only, with the Linux syscall note; the text of the
+licence lies next to the program as `GPL-2.0.txt`. Its complete source is the file `linux-kernel-sources.tar` of the same release: the archive of
+kernel.org, our configuration and the script that builds it. Its first program, `engine/machine/guest.c`, is ours and uses nolibc from the
+kernel's `tools/include/nolibc`, under the GNU Lesser General Public License 2.1 or the MIT License.
+
+What else runs in the PC (BusyBox, musl, Python, SQLite and others) is not in the programs: the PC loads it from Alpine Linux
+(https://alpinelinux.org) when it is made. The licences are named there with each package.
+
 ## Adobe
 
 Three tables in `web/documents.js` were made from data of Adobe: the names of glyphs and what they mean (`NAMES`, from the Adobe Glyph

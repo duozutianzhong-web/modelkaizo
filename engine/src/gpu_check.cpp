@@ -57,8 +57,12 @@ public:
         const char* const names[] = {"sigmoid", "decay", "quotients and roots"}; for (int k = 0; k < 3; k++) { std::printf("  %s: ", names[k]); if (wrong[k]) std::printf("WRONG, %zu of %d\n", wrong[k], 8 * n * H * (k == 2 ? D : 1)); else std::printf("same bits\n"); }
         return !wrong[0] && !wrong[1] && !wrong[2];
     }
-    // Milliseconds of one product; the best of several.
-    double time(int card, const QMat& m, int n) { const auto q = vectors(m, n); double best = 1e9; for (int i = 0; i < 20; i++) { const double t = now_s(); run(card, m, q, 0, m.groups()); best = std::min(best, now_s() - t); } return best * 1000; }
+    // Milliseconds of one product; the best of several: of 20, or of as many as fit into a fifth of a second (a program that acts as a card needs seconds for one).
+    double time(int card, const QMat& m, int n) {
+        const auto q = vectors(m, n); double best = 1e9; const double from = now_s();
+        for (int i = 0; i < 20 && (i < 2 || now_s() - from < 0.2); i++) { const double t = now_s(); run(card, m, q, 0, m.groups()); best = std::min(best, now_s() - t); }
+        return best * 1000;
+    }
 private:
     std::vector<QInput> vectors(const QMat& m, int n) {
         x_.resize(size_t(n) * m.nc); std::normal_distribution<float> d(0, 1); for (int i = 0; i < n; i++) { const float s = std::exp(4 * d(rng_)); for (int j = 0; j < m.nc; j++) x_[size_t(i) * m.nc + j] = i % 4 == 1 || j / 32 % 9 == 8 ? 0 : s * d(rng_); }

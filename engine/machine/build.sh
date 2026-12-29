@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The kernel of the small PC with its init in it: build.sh OUT. Needs a Linux with gcc-riscv64-linux-gnu, make, flex, bison and bc. OUT gets `kernel`
+# The kernel of the small PC with its init in it: build.sh OUT. Needs a Linux with gcc-riscv64-linux-gnu, make, flex, bison, bc and rsync. OUT gets `kernel`
 # and, for the release, sources/ with all that the kernel is made of (GPL-2.0). WORK=folder keeps what was unpacked and built.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$1"; out=$(cd "$1" && pwd); work=${WORK:-$(mktemp -d)}; mkdir -p "$work"; work=$(cd "$work" && pwd)

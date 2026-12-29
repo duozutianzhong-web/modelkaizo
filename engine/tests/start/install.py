@@ -71,7 +71,7 @@ def unpack(data, bare=False):  # bare: without a model and settings
         subprocess.run(['powershell', '-NoProfile', '-Command', '$s = New-Object -ComObject Shell.Application; $s.NameSpace($env:TO).CopyHere($s.NameSpace($env:ZIP).Items(), 0x614)'], env={**os.environ, 'TO': downloads, 'ZIP': file}, check=True, timeout=120)  # Explorer's own way, without its windows
         check(marked(START) and marked(NAME), 'Explorer hands the mark of the internet on to the files')
     else: tarfile.open(file).extractall(downloads, filter='tar')
-    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
+    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'GPL-2.0.txt', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
     if bare: return
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
@@ -119,7 +119,7 @@ def of_windows(f):  # made by a service of Windows, which the program is not: it
 def nothing_outside(before, his=os.path.join(os.path.realpath(vault), 'modelkaizo')):  # his: a folder in which something may be new
     new = sorted(f for f, s in files().items() if before.get(f, 0) != s and not f.startswith(his + os.sep)); ours = [f for f in new if 'modelkaizo' in f.lower() or not theirs.search(f) and (f.startswith(profile) or not of_windows(f))]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
     check(ours == [os.path.join(profile, f) for f in ('folders.json', 'secret')], 'nothing outside the folder but the key in the profile, which folder it was, and the notes in their own folder of the vault', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
-    left = odd(tree(home), ['THIRD_PARTY.md', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
+    left = odd(tree(home), ['THIRD_PARTY.md', 'GPL-2.0.txt', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
 class Web:  # in place of the service that searches: it counts who comes, and hangs up
     def __init__(s): s.asked = 0; s.at = socket.create_server(('127.0.0.1', 0)); s.port = s.at.getsockname()[1]; threading.Thread(target=s.hear, daemon=True).start()
     def hear(s):

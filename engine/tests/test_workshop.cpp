@@ -29,6 +29,7 @@ int main(int argc, char** argv) {
 #endif
     if (argc < 3) return bad > 0;
 
+    if (!kKernel.size) { std::puts("engine/machine/kernel is not there, see engine/machine/build.sh"); return 77; }
     start_network(); const std::string at = argv[1]; fs::create_directories(at); fs::current_path(at); places::data(at + "/data"); fs::create_directories(at + "/data"); for (int i = 2; i < argc; i++) kWorkshopTrial.machine.push_back(argv[i]);
     std::atomic<uint64_t> lent{0}; Workshop w(at + "/pc", [&](uint64_t n) { lent = n; }); std::atomic<bool> no{false};
     if (w.state().is != "ready") {
@@ -39,6 +40,7 @@ int main(int argc, char** argv) {
     double from = now_s(); auto o = w.run({{{"a/b.txt", "old"}, {"c", "1"}}, "cat a/b.txt; printf new > a/b.txt; rm c; echo oops >&2; exit 3"}, {}, no); std::printf("   the first run %.2f s\n", now_s() - from);
     check("files, output, errors, code", o.code == 3 && o.out == "old" && o.err == "oops\n" && o.made.size() == 1 && o.made[0].path == "a/b.txt" && o.made[0].data == "new" && o.gone == std::vector<std::string>{"c"} && o.why.empty(), shown(o)); check("it takes RAM while it waits", lent > 0);
     from = now_s(); o = w.run({{}, "ls -A /work; cat"}, {}, no); check("a second run finds nothing of the first, and its input ends", o.out.empty() && o.code == 0 && now_s() - from < 2, shown(o)); std::printf("   the second run %.2f s\n", now_s() - from);
+    w.end_input(); w.type("x");  // while nothing runs: for nobody
     { std::string seen; Workshop::Job j{{}, "read x; echo \"<$x>\"; cat", "one\n"}; j.open = true; std::thread t([&] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); w.type("two\n"); w.end_input(); }); o = w.run(j, [&](bool, std::string_view s) { seen += s; }, no); t.join(); check("input that goes on", o.out == "<one>\ntwo\n" && seen == o.out, shown(o)); }
     { Workshop::Job j{{}, "stty size; read x; echo \"[$x]\""}; j.rows = 24; j.columns = 80; std::thread t([&] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); w.type("hi\n"); }); o = w.run(j, {}, no); t.join(); check("a terminal", o.out == "24 80\r\nhi\r\n[hi]\r\n", shown(o)); }
     { std::atomic<bool> stop{false}; std::thread t([&] { std::this_thread::sleep_for(std::chrono::milliseconds(500)); stop = true; }); from = now_s(); o = w.run({{}, "echo a; sleep 100"}, {}, stop); t.join(); check("stopped", o.stopped && !o.late && o.out == "a\n" && now_s() - from < 3, shown(o)); }
@@ -58,7 +60,7 @@ int main(int argc, char** argv) {
     }
     const std::string ask = "import socket\nfor h in ['example.com', 'localhost.localdomain', 'pypi.org']:\n try:\n  s = socket.create_connection((h, 80), 20); s.sendall(b'HEAD / HTTP/1.0\\r\\nHost: ' + h.encode() + b'\\r\\n\\r\\n'); print(h, s.recv(8))\n except OSError as e: print(h, 'no')\n";
     o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("no network", o.out == "example.com no\nlocalhost.localdomain no\npypi.org no\n", shown(o));
-    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.ends_with("localhost.localdomain no\npypi.org no\n") || o.out.find("pypi.org b''") != std::string::npos, shown(o)); std::printf("   %s", o.out.c_str()); w.change(Json::object({{"net", "none"}})); }
+    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.starts_with("example.com b'HTTP") && o.out.find("HTTP", 20) == std::string::npos, shown(o)); w.change(Json::object({{"net", "none"}})); }
     check("the rules are kept", Workshop(at + "/pc").state().rules.hosts.size() == 2); w.rest(); check("it gives its RAM back", lent == 0);
     return bad > 0;
 }

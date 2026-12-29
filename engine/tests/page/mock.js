@@ -158,7 +158,7 @@ http.createServer(async (q, r) => {
   if (u == '/') { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return r.end(fs.readFileSync(page)); }
   if (/^\/(monitor|documents\.js|tunnel\.js)$/.test(u)) { r.writeHead(200, { 'content-type': u == '/monitor' ? 'text/html; charset=utf-8' : 'text/javascript' }); return r.end(fs.readFileSync(require('path').join(page, '..', u == '/monitor' ? 'monitor.html' : u))); }
   if (u == '/changes.json') return j([{ version: '1.2.0', date: '2027-01-09', changes: ['PDFの表を、列をそろえて読めるようになりました。'] }, { version: '1.1.0', date: '2027-01-05', changes: ['起動が速くなりました。'] }, { version: '1.0.0', date: '2026-12-27', changes: ['最初の版です。<i>'] }]);
-  const got = []; for await (const d of q) got.push(d); const raw = Buffer.concat(got), b = raw.toString(), m = b && q.method != 'PUT' ? JSON.parse(b) : null;
+  const got = []; for await (const d of q) got.push(d); const b = Buffer.concat(got).toString(), m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, also under an answer that goes on afterwards, loses the reply to the next questions, is slow
   if (u == '/test') { later = !!m.later; if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } breaks = m.breaks || 0; cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats), sent }); }
   if (u == '/test/shop') { if (m) shop.set(m); return j(shop.asked); }
@@ -169,7 +169,7 @@ http.createServer(async (q, r) => {
   if (u == '/api/enter') { if (!codes.delete(m.code)) return no(403, 'このリンクはもう使えません。'); if (m.code == 'old') { owner = who; return j({ adopted: Object.keys(chats).length, left: 0 }); } const secret = m.code == 'own' ? OWN : PASSED; return j({ secret, own: secret == OWN }); }
   if (u == '/api/code') return j({ code: 'passed' });
   if (!owner && !process.env.STRANGER) owner = M ? OWN : who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight }, ...sizes && { other: sizes } } : {}), ...shop && { workshop: shop.status(who == OWN && !process.env.SHARED && !q.headers['x-relay']) } };
-  if (shop && await shop.handle(q, r, u, m, { j, no, raw, own: at_.workshop.own })) return;
+  if (shop && await shop.handle(q, r, u, m, { j, no, own: at_.workshop.own })) return;
   if (u == '/api/eyes') { if (!at_.eyes) return no(403, 'x'); see(m.load); return j(sight); }
   if (u == '/api/model') { if (!at_.other) return no(403, 'x'); if (sizes.missing && !m.measure) return no(400, 'x'); if (m.measure) Object.assign(sizes, { reads: 1.2e9, pace: [8.8, 2.4] }); else swap(m); return j(sizes); }
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }
