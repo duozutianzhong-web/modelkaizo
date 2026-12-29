@@ -424,6 +424,7 @@ std::vector<ReplyReader::Bit> ReplyReader::push(const std::string& text, const s
     if (part_ == CALL) return {now};
     if (!mark.empty() && part_ == THOUGHT && mark == close_) { part_ = TEXT; return r; }
     if (!mark.empty() && part_ == TEXT && mark == open_ && !said_) { part_ = THOUGHT; skip_ = after_; return r; }
+    if (!mark.empty() && part_ == TEXT && mark == close_ && at_line_) return r;  // the end of a thought that never began
     if (!text.empty() && starts(skip_, text)) { skip_.erase(0, text.size()); return r; }
     skip_.clear();
     if (!mark.empty() && part_ == TEXT && calls_ && mark == f_.call_mark) { part_ = CALL; return {now}; }
@@ -433,7 +434,7 @@ std::vector<ReplyReader::Bit> ReplyReader::push(const std::string& text, const s
         if (open) return r;
         said_ = true; return {{TEXT, false, held()}};
     }
-    said_ = said_ || (part_ == TEXT && !packed(text).empty()); if (!text.empty()) r.push_back({part_, !mark.empty(), text});
+    said_ = said_ || (part_ == TEXT && !packed(text).empty()); if (!text.empty()) at_line_ = text.back() == '\n', r.push_back({part_, !mark.empty(), text});
     return r;
 }
 

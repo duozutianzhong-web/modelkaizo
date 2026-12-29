@@ -14,10 +14,23 @@
 #endif
 #include <windows.h>
 #else
+#include <signal.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 namespace mk::vm {
+// Translated code has nothing that a system could look up when a fault happens in it, and Windows would end the process without a word.
+#ifdef _WIN32
+static LONG CALLBACK faulted(EXCEPTION_POINTERS* e) {
+    const DWORD c = e->ExceptionRecord->ExceptionCode; if (c != EXCEPTION_ACCESS_VIOLATION && c != EXCEPTION_ILLEGAL_INSTRUCTION && c != EXCEPTION_PRIV_INSTRUCTION && c != EXCEPTION_INT_DIVIDE_BY_ZERO && c != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+    static const char text[] = "modelkaizo machine: a fault in the machine itself\n"; DWORD n; WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, sizeof text - 1, &n, nullptr); TerminateProcess(GetCurrentProcess(), 3); return EXCEPTION_CONTINUE_SEARCH;
+}
+void tell_faults() { AddVectoredExceptionHandler(1, faulted); }
+#else
+static void faulted(int) { static const char text[] = "modelkaizo machine: a fault in the machine itself\n"; if (write(2, text, sizeof text - 1)) {} _exit(3); }
+void tell_faults() { for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) signal(s, faulted); }
+#endif
 #if defined(__x86_64__) || defined(_M_X64)
 namespace {
 constexpr size_t kGoals = 4 << 20, kRoom = kGoals + (44 << 20), kMost = 32 << 10;  // the goals, then the code; more than one block ever takes
@@ -131,7 +144,10 @@ void Cpu::translate(Block* block) {
         const auto shifted_by = [&](int kind, bool wide) { c.load(CX, guest(o.b)); c.load(to, guest(o.a)); c.op(wide, 0xd3, kind, reg(to)); if (!wide) c.op(1, 0x63, to, reg(to)); done(to); };
         const auto truth = [&](int cond) { c.op(0, 0x0f90 | cond, 0, reg(AX), 0, true); c.op(0, 0x0fb6, to, reg(AX), 0, true); done(to); };
         const auto compare = [&] { const Place a = guest(o.a); int r = a.reg; if (a.memory) { r = AX; c.load(AX, a); } c.op(1, 0x3b, r, guest(o.b)); };
-        // The place of `bytes` bytes at a + imm into rax, by the table of pages for reading or writing.
+        // The place of `bytes` bytes at a + imm into rax, by the table of pages for reading or writing. It lies in the memory of the guest whatever the address
+        // is: only slow_load() and slow_store() write into the table, and only pages that lie in it as a whole; the sum wraps round as that of the guest does; and
+        // what is compared is the whole number of the page together with the bits of a crooked address, so nothing reaches beyond the end of the page, and an
+        // empty entry (kNone) equals nothing. Everything else goes to those two.
         const auto place = [&](int bytes, const Page* const& table) {
             const Place a = guest(o.a); if (a.memory) { c.load(AX, a); if (o.imm) c.imm(0, 1, reg(AX), o.imm); } else c.op(1, 0x8d, AX, mem(a.reg, o.imm));
             c.op(0, 0x8b, DX, reg(AX)); c.shift(5, 0, DX, 8); c.imm(4, 0, reg(DX), (kPages - 1) * 16); static_assert(sizeof(Page) == 16); c.op(1, 0x03, DX, FIELD(table));

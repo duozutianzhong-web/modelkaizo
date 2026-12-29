@@ -34,12 +34,67 @@ static void processor() {
     check(n > 100 && wrong.empty(), std::to_string(n) + " programs of riscv-tests" + wrong); check(apart.empty(), "translated the same as interpreted, state by state" + apart);
 }
 
+// Programs of random instructions with random numbers in all registers, in a loop of 60 rounds that forgets nothing: interpreted and translated they have to come to the same.
+static void random_programs(int rounds, uint64_t seed) {
+    constexpr int kAt = 9, kCount = 31; const uint64_t size = 1 << 20, data = kRam + 0x10000; std::vector<uint8_t> ram[2] = {std::vector<uint8_t>(size), std::vector<uint8_t>(size)}; int wrong = 0;
+    for (int round = 0; round < rounds; round++) {
+        std::mt19937_64 g(seed + uint64_t(round)); std::vector<uint32_t> p;
+        const auto any = [&] { return uint32_t(g() % 2 ? 10 + g() % 4 : g() % 32); };  // often the same few, which the translator holds in registers
+        const auto to = [&] { uint32_t r; do r = any(); while (r == kAt || r == kCount); return r; };  // the two that carry the loop stay
+        const auto pick = [&](std::initializer_list<uint32_t> l) { return l.begin()[g() % l.size()]; };
+        const auto word = [](uint32_t f7, uint32_t b, uint32_t a, uint32_t f3, uint32_t d, uint32_t op) { return f7 << 25 | b << 20 | a << 15 | f3 << 12 | d << 7 | op; };
+        const auto number = [&]() -> uint64_t {
+            switch (g() % 9) { case 0: return g() % 16; case 1: return ~(g() % 16); case 2: return 1ull << (g() % 64); case 3: return uint64_t(int64_t(int32_t(g()))); case 4: return pick({0x7ff00000, 0x80000000, 0x7ff80000, 0x7ff00001}) * (1ull << 32);
+                case 5: { const float f = float(int(g() % 1000) - 500) / 8; uint32_t u; std::memcpy(&u, &f, 4); return 0xffffffffull << 32 | u; } case 6: { const double d = double(int(g() % 1000) - 500) / 7; uint64_t u; std::memcpy(&u, &d, 8); return u; } default: return g(); }
+        };
+        for (int i = 0; i < 16; i++) { p.push_back(word(0, uint32_t(i), kAt, 3, uint32_t(i) + 1 == kAt ? 20 : uint32_t(i) + 1, 0x03)); }  // what is loaded at first differs from round to round of the loop, as the program writes there
+        for (const size_t n = p.size() + 20 + g() % 150; p.size() < n;) {
+            const uint32_t f3 = uint32_t(g() % 8), im = uint32_t(g() % 2048), d = uint32_t(g() % 2), rm = g() % 4 ? 7 : uint32_t(g() % 5);
+            switch (g() % 12) {
+                case 0: case 1: p.push_back(word((f3 == 0 || f3 == 5) && g() % 2 ? 32 : 0, any(), any(), f3, to(), 0x33)); break;
+                case 2: p.push_back(word(1, any(), any(), f3, to(), 0x33)); break;
+                case 3: { const uint32_t f = pick({0, 1, 5}); p.push_back(word(f != 1 && g() % 2 ? 32 : 0, any(), any(), f, to(), 0x3b)); p.push_back(word(1, any(), any(), pick({0, 4, 5, 6, 7}), to(), 0x3b)); break; }
+                case 4: p.push_back(word(0, 0, any(), pick({0, 2, 3, 4, 6, 7}), to(), 0x13) | uint32_t(g() % 3 ? g() % 4096 : g() % 8) << 20); break;
+                case 5: { const bool w = g() % 2, left = g() % 2; p.push_back(word(0, 0, any(), left ? 1 : 5, to(), w ? 0x1b : 0x13) | ((left || g() % 2 ? 0 : 0x400) | uint32_t(g() % (w ? 32 : 64))) << 20); p.push_back(word(0, 0, any(), 0, to(), 0x1b) | im << 20); break; }
+                case 6: p.push_back((uint32_t(g()) & 0xfffff000) | to() << 7 | (g() % 2 ? 0x37 : 0x17)); break;
+                case 7: p.push_back(word(im >> 5, im & 31, kAt, f3 % 7, to(), 0x03)); break;
+                case 8: p.push_back(word(im >> 5, any(), kAt, f3 % 4, im & 31, 0x23)); break;
+                case 9: { const uint32_t skip = uint32_t(1 + g() % 6) * 4; p.push_back(word(0, any(), any(), pick({0, 1, 4, 5, 6, 7}), skip, 0x63)); break; }
+                case 10: switch (g() % 9) {
+                    case 0: case 1: p.push_back(word(pick({0, 4, 8, 12}) | d, any(), any(), rm, any(), 0x53)); break;
+                    case 2: p.push_back(word(44 | d, 0, any(), rm, any(), 0x53)); break;
+                    case 3: { const uint32_t a = any(); p.push_back(word(16 | d, g() % 2 ? a : any(), a, uint32_t(g() % 3), any(), 0x53)); p.push_back(word(20 | d, any(), any(), uint32_t(g() % 2), any(), 0x53)); break; }
+                    case 4: p.push_back(word(80 | d, any(), any(), uint32_t(g() % 3), to(), 0x53)); break;
+                    case 5: p.push_back(word(96 | d, uint32_t(g() % 4), any(), rm, to(), 0x53)); break;
+                    case 6: p.push_back(word(104 | d, uint32_t(g() % 4), any(), rm, any(), 0x53)); break;
+                    case 7: p.push_back(word(112 | d, 0, any(), uint32_t(g() % 2), to(), 0x53)); p.push_back(word(120 | d, 0, any(), 0, any(), 0x53)); break;
+                    default: p.push_back(word(any() << 2 | d, any(), any(), rm, any(), uint32_t(0x43 + 4 * (g() % 4)))); break;
+                } break;
+                default: if (g() % 2) p.push_back(word(im >> 5, im & 31, kAt, 2 + d, any(), 0x07)); else p.push_back(word(im >> 5, any(), kAt, 2 + d, im & 31, 0x27)); if (g() % 4 == 0) p.push_back(word(pick({0, 1, 4, 8, 12, 16, 20, 24, 28}) << 2, any(), kAt, 2 + d, to(), 0x2f)); break;
+            }
+        }
+        for (int i = 0; i < 7; i++) p.push_back(0x13);  // where the last jumps lead
+        p.push_back(0xffff8f93); p.push_back(0x000f8463); const uint32_t back = uint32_t(-int32_t(p.size() * 4)); p.push_back((back >> 20 & 1) << 31 | (back >> 1 & 1023) << 21 | (back >> 11 & 1) << 20 | (back >> 12 & 255) << 12 | 0x6f); p.push_back(0x6f);
+        // In front: floats on, the rounding, the 32 numbers for the floats
+        std::vector<uint32_t> start = {0x000062b7, 0x3002a073}; for (uint32_t i = 0; i < 32; i++) start.push_back(word(0x40 | i >> 2, (i & 3) << 3, kAt, 3, i, 0x07)); start.push_back(0x00205073 | uint32_t(g() % 6 ? 0 : g() % 5) << 15);
+        const uint64_t base = kRam + (g() % 2 ? 0 : 4096 - 4 * (g() % 60)); std::vector<uint64_t> numbers(1024); for (auto& n : numbers) n = number();
+        uint64_t x[32]; for (auto& v : x) v = number(); x[0] = 0; x[kAt] = data + (round % 3 ? uint64_t(round % 7) : 0); x[kCount] = 60; std::string s[2]; Nothing none; std::unique_ptr<Cpu> c[2];
+        for (int k = 0; k < 2; k++) {
+            std::fill(ram[k].begin(), ram[k].end(), uint8_t(0)); uint8_t* to_ = &ram[k][base - kRam]; std::memcpy(to_, start.data(), start.size() * 4); std::memcpy(to_ + start.size() * 4, p.data(), p.size() * 4); std::memcpy(&ram[k][data - kRam], numbers.data(), 8192);
+            c[k] = std::make_unique<Cpu>(ram[k].data(), size, none); c[k]->pc = base; c[k]->hot = uint32_t(k); for (int i = 1; i < 32; i++) c[k]->x(i) = x[i];
+        }
+        bool same = true; for (int i = 0; i < 150 && same; i++) { for (int k = 0; k < 2; k++) { c[k]->run(250); s[k].clear(); c[k]->state([&](void* q, size_t m) { s[k].append(static_cast<char*>(q), m); }); } same = s[0] == s[1]; }
+        if (!same || ram[0] != ram[1]) { wrong++; std::printf("     seed %llu\n", (unsigned long long)(seed + uint64_t(round))); }
+    }
+    check(!wrong, std::to_string(rounds) + " programs of random instructions, " + std::to_string(wrong) + " differ");
+}
+
 // A guest that carries out a list of 64 bytes each: what | how often << 32, address, value, a7, a6, a0, a1, a2; a fault goes on with the next. What: 0 off, 1-4 store
 // 1, 2, 4, 8 bytes, 5 loads, 6 call of the firmware, 7 page table, 8 go to the address with the value as sstatus, 9 atomic, 10 add the value to the half-word at the address, then a0 into a7.
 static const uint32_t kGuest[] = {
 #include "machine/hostile.inc"
 };
-constexpr uint64_t kList = 0x80210000, kField = 0x80300000, kSize = 32 << 20, kVirtio = 0x10001000;  // kField: where queues and buffers lie
+constexpr uint64_t kField = 0x80300000, kSize = 32 << 20, kVirtio = 0x10001000;  // kField: where queues and buffers lie
 struct Guest {
     std::string list, field = std::string(1 << 20, '\0'); std::mt19937_64 g;
     explicit Guest(uint64_t seed) : g(seed) {}
@@ -121,6 +176,7 @@ static void random_attacks(int rounds, uint64_t seed) {
 int main(int argc, char** argv) {
     const auto dir = std::filesystem::temp_directory_path() / ("mk_machine_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); std::filesystem::create_directories(dir); folder = utf8(dir);
     std::string disk(65536, '\0'); for (size_t i = 0; i < disk.size(); i++) disk[i] = char(i * 7 + i / 512); write_all(folder + "/disk", disk); write_all(folder + "/out", disk);
-    try { processor(); known_attacks(); random_attacks(argc > 1 ? std::atoi(argv[1]) : 60, argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1); } catch (const std::exception& e) { check(false, e.what()); }
+    const int rounds = argc > 1 ? std::atoi(argv[1]) : 60; const uint64_t seed = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
+    try { processor(); random_programs(rounds * 10, seed); known_attacks(); random_attacks(rounds, seed); } catch (const std::exception& e) { check(false, e.what()); }
     std::filesystem::remove_all(dir); std::printf(bad ? "%d FAILED\n" : "all right\n", bad); return bad ? 1 : 0;
 }

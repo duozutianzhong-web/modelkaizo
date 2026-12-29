@@ -27,6 +27,7 @@ public:
         std::function<Workshop::Outcome(const Workshop::Job&, const Workshop::Live&)> run;
         std::function<std::vector<Workshop::File>()> files;  // all that lies in /work
         std::function<void(const std::vector<Workshop::File>& made, const std::vector<std::string>& gone)> change;  // throws, for people
+        std::function<std::vector<std::string>(const Workshop::Outcome&)> keep;  // what a run has left behind; returns the paths of what cannot be kept
         std::function<bool(const Json& what)> allowed;       // {tool, text, files}: asks the person if that is the rule
         std::function<void(const Json&)> tell;               // the page: {type: "run"}, {type: "ran"}, {type: "outcome"}
         bool far = false, asks = false, bounded = true; int shown = 0;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; shown: how many of them the page has of this answer already

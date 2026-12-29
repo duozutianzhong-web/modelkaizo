@@ -100,6 +100,10 @@ struct Stop {};  // the program ends, or the person has changed their mind
 void put_file(const std::string& path, std::string_view data) {
     std::ofstream f(long_path(path), std::ios::binary | std::ios::trunc); f.write(data.data(), std::streamsize(data.size())); f.close(); if (!f) throw std::runtime_error("書き込めませんでした。ディスクの空きを確かめてください: " + path);
 }
+// A virus scanner that looks at a file just written holds this up for a moment.
+void set_size(const std::string& path, uint64_t n) {
+    for (int i = 0;; i++) { std::error_code no; fs::resize_file(long_path(path), n, no); if (!no) return; if (i == 250) throw std::runtime_error("ディスクの空きを確かめてください: " + path); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+}
 std::string get_file(const std::string& path) { std::ifstream f(long_path(path), std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 // A path of the guest that is good as one below a folder here, too, also in Windows, where some names are no files.
 bool good_path(const std::string& p) {
@@ -195,7 +199,8 @@ struct Workshop::Inside {
         if (!no) { s.disk = n; for (auto& e : fs::directory_iterator(long_path(at), no)) if (e.path() != long_path(disk())) s.disk += disk_bytes(utf8(e.path())); }
     }
     std::vector<std::string> call(int mb, const std::vector<std::string>& more) const {
-        std::vector<std::string> c = kWorkshopTrial.machine; if (c.empty()) c = {program_file(), "machine"}; for (auto& x : std::vector<std::string>{"--memory", std::to_string(mb), "--append", "console=hvc0 quiet panic=-1"}) c.push_back(x); c.insert(c.end(), more.begin(), more.end()); return c;
+        std::vector<std::string> c = kWorkshopTrial.machine; if (c.empty()) c = {program_file(), "machine", "--translate", "0"};  // translated, a program in it now and then dies of an illegal instruction
+        for (auto& x : std::vector<std::string>{"--memory", std::to_string(mb), "--append", "console=hvc0 quiet panic=-1"}) c.push_back(x); c.insert(c.end(), more.begin(), more.end()); return c;
     }
     // The state that a PC has right after it came up, with nothing of anybody in it. Good only for the same program, disk and memory.
     std::string state_file(int mb) const {
@@ -214,7 +219,7 @@ struct Workshop::Inside {
         for (const double until = now_s() + 30; now_s() < until;) if (r->next(f, 0.1) == Machine::Gone) {
             if (r->ended()) break;
             for (auto& e : fs::directory_iterator(long_path(at), no)) if (utf8(e.path().filename()).starts_with("state-")) fs::remove(e.path(), no);
-            fs::rename(long_path(part), long_path(state)); r.reset(); return begin(mb, {"--from", state, "--disk", disk()});
+            r.reset(); replace_file(part, state); return begin(mb, {"--from", state, "--disk", disk()});
         }
         fs::remove(long_path(part), no); throw std::runtime_error("仮想PCが起動しませんでした。");
     }
@@ -241,7 +246,7 @@ void Workshop::Inside::make(std::vector<std::string> want) {
     if (room(at) < (want.empty() ? 400u : 1800u) * 1000000ull) throw std::runtime_error(std::string("ディスクの空きが足りません。") + (want.empty() ? "400MB" : "1.8GB") + "ほど必要です。");
     tell("はじめの部分を読み込んでいます", 0.02);
     { std::string z(kRootBytes, 0); WebFile f; f.url = kRoot; f.size = kRootBytes; f.read(z.data(), z.size(), 0, at + "/root.part", [&](uint64_t, bool) { if (leave) throw Stop{}; }); Sha256 h; h.add(z.data(), z.size()); const Hash is = h.done(); if (hex(is.data(), is.size()) != kRootIs) throw std::runtime_error("読み込んだファイルが、決められたものと違います。時間をおいて、もう一度お試しください。"); put_file(out, expand(z)); }  // the PC takes it from its disk into its memory, and writes the new one over it
-    { fs::resize_file(long_path(out), uint64_t(1) << 30); }
+    set_size(out, uint64_t(want.empty() ? 300 : 1024) << 20);  // Windows takes this room at once
     std::string names = kUsual; for (auto& w : want) for (auto& k : kParts) if (w == k.id) names += std::string(" ") + k.names;
     tell("仮想PCを起動しています", 0.05); end(); const int mb = want.empty() ? 768 : 1536; auto pc = begin(mb, {"--kernel", kernel(), "--out", out}); const struct Back { std::function<void(uint64_t)>& f; ~Back() { if (f) f(0); } } back{lend};
     WorkshopRules only; only.net = WorkshopRules::Some; only.hosts = {kStore}; Gateway net(only, pc->sender());
@@ -259,7 +264,7 @@ void Workshop::Inside::make(std::vector<std::string> want) {
     }
     pc.reset(); uint8_t h[48]; { mk::File d; d.open(out); d.read_at(h, sizeof h, 0); } uint64_t n = 0; for (int i = 8; i--;) n = n << 8 | h[40 + i];
     if (std::memcmp(h, "hsqs", 4) || n < 1000000 || n > uint64_t(1) << 30) throw std::runtime_error("仮想PCのディスクができませんでした。もう一度お試しください。");
-    fs::resize_file(long_path(out), align_up(n, kPage)); std::string l; for (auto& w : want) l += w + "\n";
+    set_size(out, align_up(n, kPage)); std::string l; for (auto& w : want) l += w + "\n";
     for (auto& e : fs::directory_iterator(long_path(at), no)) if (utf8(e.path().filename()).starts_with("state-")) fs::remove(e.path(), no);
     put_file(at + "/disk.txt", l); replace_file(out, disk());
 }

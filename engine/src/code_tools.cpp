@@ -157,7 +157,7 @@ std::string CodeTools::call(const ChatFormat::Call& c, Json& done) {
     try { r = host_.run(job, [&](bool error, std::string_view s) { said[error] += u8[error].push(std::string(s)); if (told_of++ < 200 || said[0].size() + said[1].size() > 4000 || std::chrono::steady_clock::now() - last > std::chrono::milliseconds(100)) flush(false); }); flush(true); }
     catch (const std::exception& e) { r = {}; r.why = e.what(); }
     std::erase_if(r.made, [&](auto& f) { return f.path == own; }); std::erase(r.gone, own); std::string trouble;
-    if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { host_.change(r.made, r.gone); } catch (const std::exception& e) { trouble = std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
+    if (r.code >= 0 && (!r.made.empty() || !r.gone.empty())) try { for (auto& x : host_.keep(r)) { trouble += (trouble.empty() ? "\nNot kept, as its name or its size cannot be: " : ", ") + x; std::erase_if(r.made, [&](auto& f) { return f.path == x; }); } } catch (const std::exception& e) { trouble = std::string("\nThe files it wrote were not kept: ") + e.what(); r.made.clear(); r.gone.clear(); }
     Json end = Json::object({{"code", r.code}, {"seconds", r.seconds}, {"made", names(r.made)}}); Json gone = Json::array(); for (auto& x : r.gone) gone.a.push_back(x); if (!gone.a.empty()) end.set("gone", gone);
     for (auto& [k, v] : {std::pair{"late", r.late}, {"stopped", r.stopped}, {"cut", r.cut}}) if (v) end.set(k, true);
     if (!r.why.empty()) end.set("why", r.why);
