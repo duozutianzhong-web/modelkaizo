@@ -86,10 +86,13 @@ Transformer::Transformer(const Options& o) : Model(o) {
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
     opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess";
     if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try {
+        if (BlockDrafter::is(guess)) { block_ = std::make_shared<BlockDrafter>(guess, dim_, layers_, (int64_t)d.embed.rows); open_weights(work + block_->bytes + uint64_t(opt.max_batch) * dim_ * 4, 0, layers_); }
+        else {
         auto s = std::make_shared<Drafter>(guess, dim_); uint64_t all = 0, experts = 0; for (auto& [n, m] : d.mats) all += m.bytes; for (auto& e : d.experts) for (auto& p : e.part) experts += p.bytes * d.count("expert_count");
         if (!experts || (opt.ram ? opt.ram : usual_ram_bytes()) > work + state_bytes() + s->bytes + all + experts / 6) { open_weights(work + s->bytes, 0, layers_); draft_ = std::move(s); }  // with less room for experts each of them is worth more than a guess
+        }
     } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); }
-    if (!draft_) open_weights(work, 0, layers_);
+    if (!draft_ && !block_) open_weights(work, 0, layers_);
     for (int l = 0; l < layers_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };
@@ -149,7 +152,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
     check_shapes(); recurrent_ = std::any_of(L_.begin(), L_.end(), [](const Layer& L) { return L.sort != Layer::Attention && L.sort != Layer::Nothing; });
-    if (draft_) try { join_drafter(); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; L_.resize(layers_); }
+    if (draft_ || block_) try { if (block_) join_block(); else join_drafter(); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; block_ = nullptr; L_.resize(layers_); }
     settle_on_card();
 }
 
@@ -179,13 +182,14 @@ void Transformer::check_shapes() const {
     d.check("", {{"output_norm.weight", D}, {"token_embd_norm.weight", D}, {"output.weight", d.rows("output.weight"), D}, {"per_layer_model_proj.weight", int64_t(layers_) * own_, D}}); if (rule_.top_k > E) throw std::runtime_error("unsupported model shape");
 }
 
-uint64_t Transformer::state_bytes() const { uint64_t n = uint64_t(slots()) * 4; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta || L_[l].sort == Layer::Mamba ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); return n; }
+uint64_t Transformer::state_bytes() const { uint64_t n = uint64_t(slots()) * 4; for (auto [width, reach] : pasts_) n += Recent::bytes(width, reach); for (int l = 0; l < layers_; l++) n += L_[l].sort == Layer::Delta || L_[l].sort == Layer::Mamba ? DeltaState::bytes(net_) : uint64_t(ring(L_[l])) * remembered(l); if (block_) n += uint64_t(align_up(block_->window + opt.max_batch, 64)) * block_->kv_heads * block_->key * 4 * block_->layers.size(); return n; }
 std::unique_ptr<State> Transformer::new_state(const std::string& kv_path, const Vault& v) {
     auto s = std::make_unique<TransformerState>(); s->capacity = capacity_;
     for (int l = 0; l < layers_; l++) {
         const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.sort == Layer::Delta || L.sort == Layer::Mamba) s->lin.emplace_back(net_);
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
     }
+    if (block_) for (size_t l = layers_; l < L_.size(); l++) { const Layer& L = L_[l]; s->ring.push_back(ring(L)); for (auto* b : {&s->k, &s->v}) { b->emplace_back(size_t(ring(L)) * L.kv_heads * L.key * 2); touch(b->back()); } }
     for (auto [width, reach] : pasts_) s->conv.emplace_back(width, reach);
     s->slots = slots(); if (!kv_path.empty()) { s->file.open_rw(kv_path + ".kv"); s->units = std::make_unique<Units>(v, ".kv"); s->sums.assign(s->slots, 0); }
     return s;
@@ -299,11 +303,11 @@ void Transformer::look(const TransformerState& s, int il, int64_t P, const float
     pool.share([&](int th) {
         for (int j; (j = next.fetch_add(1)) < tiles * G;) {
             const int g = j % G, t0 = j / G * tt, t1 = std::min(n, t0 + tt), m = (t1 - t0) * R; float *qb = tb + per * th, *out = qb + size_t(m) * kd, *p = out + size_t(m) * vd;
-            const int64_t A = std::max<int64_t>(0, P + t0 - win + 1) & ~int64_t(7), E = P + t1, E8 = (E + 7) & ~int64_t(7), w = E8 - A + (nothing ? 8 : 0);
+            const int64_t first = L.open ? s.block.from : 0, A = std::max(first, P + t0 - win + 1) & ~int64_t(7), E = P + (L.open ? n : t1), E8 = (E + 7) & ~int64_t(7), w = E8 - A + (nothing ? 8 : 0);
             for (int t = t0; t < t1; t++) std::memcpy(qb + size_t(t - t0) * R * kd, q + (size_t(t) * H + size_t(g) * R) * kd, size_t(R) * kd * 4);
             for (int64_t a = A; a < E;) { const int64_t sl = a % ring, c = std::min(E - a, ring - sl); K.half_scores(qb, kd, m, kd, kr + (g * ring + sl) * kd, (int)c, p + (a - A), w); a += c; }
             for (int i = 0; i < m; i++) {
-                const int64_t t = P + t0 + i / R, lo = std::max<int64_t>(0, t - win + 1) - A, hi = t + 1 - A; float* r = p + i * w;
+                const int64_t t = P + t0 + i / R, lo = std::max(first, t - win + 1) - A, hi = (L.open ? P + n : t + 1) - A; float* r = p + i * w;
                 if (attn_cap_ > 0) for (int64_t u = lo; u < hi; u++) r[u] = attn_cap_ * std::tanh(r[u] / attn_cap_);
                 std::fill(r, r + lo, 0.0f); std::fill(r + hi, r + w, 0.0f); if (L.sinks) r[hi] = L.sinks[g * R + i % R]; else if (adjust) r[hi] = adjust(t0 + i / R, g * R + i % R, r + lo, int(hi - lo));
                 K.softmax(r + lo, int(hi - lo) + nothing); if (nothing) r[hi] = 0;
@@ -372,7 +376,9 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     s.midway = recurrent_;
     bool made = false;  // the logits, by the card
     for (int l = 0; l < layers_; l++) {
-        bool half = false; if (on_card_ && !L_[l].experts) { l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == layers_) break; }
+        const auto read = [&] { if (block_ && l < layers_) { read_block(s, l, P, all, n); lap(time.draft); } }; read();
+        bool half = false; while (on_card_ && l < layers_ && !L_[l].experts) { const int from = l; l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == from) break; read(); }
+        if (l == layers_) break;
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
@@ -449,7 +455,7 @@ void Transformer::load(State& base, const std::string& path, const Vault& v) {
     if (i.older) { const uint64_t n = i.one<uint64_t>(), notes = i.one<uint64_t>(); i.vec(s.tokens, n); i.vec(s.older_notes, notes); } else i.vec(s.tokens);
     for (auto& l : s.lin) l.file(i, net_, s.len());
     for (auto& c : s.conv) c.file(i);
-    i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.len(); const int64_t from = s.len() - s.mem_len; s.sums.assign(s.slots, 0);
+    i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.block.from = s.len(); const int64_t from = s.len() - s.mem_len; s.sums.assign(s.slots, 0);
     const auto sums = i.more(); if (!sums.empty() && (int64_t)sums.size() != s.mem_len) throw std::runtime_error("saved conversation is damaged"); for (size_t t = 0; t < sums.size(); t++) s.sums[(from + t) % s.slots] = sums[t];
     records(s, from, s.len(), false, !sums.empty());
 }

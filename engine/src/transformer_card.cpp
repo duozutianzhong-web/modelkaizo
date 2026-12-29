@@ -71,7 +71,7 @@ void Transformer::card_meets(TransformerState& s) {
     card->did.passes++;
 }
 int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made) {
-    auto& o = *on_card_; int last = l; if (L_[l].experts) last += o.whole[l]; else while (last < layers_ && o.whole[last] && !L_[last].experts) last++;
+    auto& o = *on_card_; int last = l; if (L_[l].experts) last += o.whole[l]; else while (last < layers_ && o.whole[last] && !L_[last].experts && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
     if (last == l) return l;
     for (int i = l; i < last && !L_[l].experts; i++) enter(i);
     made = last == layers_ && !L_[l].experts && n_logits > 0 && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);

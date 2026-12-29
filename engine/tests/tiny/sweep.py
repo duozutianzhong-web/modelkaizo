@@ -9,7 +9,7 @@ import itertools, json, os, sys, tempfile, numpy as np
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
 program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); GEN = 32
-models = {'qwen4exp': ('qwen4exp', 'mixed'), 'glm5-next': ('glm5-next', 'Q8_0,Q4_0,IQ4_NL'), 'qwen3moe': ('qwen3moe', 'Q4_K,Q5_K,Q6_K,Q3_K,Q2_K,IQ4_XS,IQ3_S,IQ3_XXS,IQ2_S,IQ2_XS,IQ2_XXS'), 'gemma4': ('gemma4', 'guess'), 'gemma4-moe': ('gemma4-moe', 'guess'), 'llama, streamed': ('llama', 'Q8_0,Q6_K', '4096')}
+models = {'qwen4exp': ('qwen4exp', 'mixed'), 'glm5-next': ('glm5-next', 'Q8_0,Q4_0,IQ4_NL'), 'qwen3moe': ('qwen3moe', 'Q4_K,Q5_K,Q6_K,Q3_K,Q2_K,IQ4_XS,IQ3_S,IQ3_XXS,IQ2_S,IQ2_XS,IQ2_XXS'), 'gemma4': ('gemma4', 'guess'), 'gemma4-moe': ('gemma4-moe', 'guess'), 'muse-glimmer': ('muse-glimmer', 'Q4_K,Q8_0', '512', 'guess'), 'llama, streamed': ('llama', 'Q8_0,Q6_K', '4096')}
 part, parts = map(int, (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/')); models = dict(list(models.items())[part - 1::parts])
 guessing = {'as usual': [], 'always': ['--always', 1], 'never': ['--draft', 0, '--echo', 0]}
 

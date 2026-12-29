@@ -67,7 +67,8 @@ void Transformer::join_drafter() {
 }
 
 bool Transformer::guess(State& base, int i, int token, Guess& g) {
-    auto& s = static_cast<TransformerState&>(base); if (!draft_ || !s.fresh.empty() || i >= kUndo || !s.len() || (int)s.last.size() != dim_ || token < 0 || uint64_t(token) >= ws->dir.embed.rows) return false;
+    auto& s = static_cast<TransformerState&>(base); if (block_) return guess_block(s, i, token, g);
+    if (!draft_ || !s.fresh.empty() || i >= kUndo || !s.len() || (int)s.last.size() != dim_ || token < 0 || uint64_t(token) >= ws->dir.embed.rows) return false;
     const Drafter& d = *draft_; const int D = d.dim, B = dim_; const int64_t P = s.len(); std::vector<float> in(2 * B), x(D), xn(D), y(D);
     const uint64_t row = token; ws->read_rows(ws->dir.embed, ws->file(), &row, 1, in.data(), B); if (embed_scale_ != 1) for (int k = 0; k < B; k++) in[k] *= embed_scale_;
     std::memcpy(&in[B], i ? s.drafted.data() : s.last.data(), size_t(B) * 4); mm(d.in, in.data(), 2 * B, 1, x.data(), D);
