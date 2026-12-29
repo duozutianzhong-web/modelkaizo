@@ -1,8 +1,8 @@
 // A scripted engine for the page: node mock.js PAGE [PORT] prints the port it listens on. Words in the question choose what happens
 // (検索 or 首相, 失敗, ノート = looks into the notes, エラー, 長文 = a long question, 長い = a long answer, 短く, 忘れ, 思い出); POST /test makes the network worse.
 // The conversations belong to who comes first with a secret; others have none. Codes: own, old, passed (each once).
-// Environment: SHARED = no secret of its own, UPDATE = a release with a newer one ("fails": which does not run), PACE = how many times faster, EMPTY = no conversations yet, NOSEARCH, THINKING = none|switch|levels.
-const http = require('http'), fs = require('fs'); let stop = false, n = 0; const [, , page, port] = process.argv; const FAST = +process.env.PACE || 1;
+// Environment: SHARED = no secret of its own, UPDATE = a release with a newer one ("fails": which does not run), PACE = how many times faster, EMPTY = no conversations yet, NOSEARCH, THINKING = none|switch|levels, WORKSHOP: see workshop.js.
+const http = require('http'), fs = require('fs'); let stop = false, n = 0; const [, , page, port] = process.argv; const FAST = +process.env.PACE || 1, shop = require('./workshop.js').workshop(process.env.WORKSHOP);
 const sleep = t => new Promise(r => setTimeout(r, t / FAST));
 const src = [{ n: 1, title: '内閣総理大臣 高市 早苗 | 首相官邸', url: 'https://www.kantei.go.jp/jp/105/meibo/daijin/takaichi_sanae.html' }, { n: 2, title: '<img src=x onerror=alert(1)> 歴代内閣総理大臣の一覧とその在任期間、内閣の構成についての詳しい解説', url: 'https://ja.wikipedia.org/wiki/x', date: '2026-02-18' }, { n: 3, title: 'BoJ raises its policy rate to around 1.5% by 7-2 vote', url: 'https://www.tokyobrief.com/a', date: '2026-12-20' }, { n: 4, title: 'https://daily-drops.com/articles/mt-fuji-climbing-fee-very-long-address', url: 'https://daily-drops.com/articles/x' }];
 const cited = '現在の首相は **高市早苗** さんです [1][2]。\n\n- 就任日: 2026年2月18日 [1, 2]\n- 第105代 [1]\n- 不明な番号 [9]、配列 `a[1]`、[リンク](https://example.com/)\n\n日本銀行は12月18日に政策金利を1.5%へ引き上げました [3]。\n';
@@ -79,11 +79,11 @@ class Job {
 const put = (r, e) => r.write('data: ' + JSON.stringify(e) + '\n\n'), find = id => current?.id == id && !current.over ? current : waiting.find(j => j.id == id), lineUp = () => waiting.forEach((j, i) => { if (i || current) j.tell({ type: 'waiting', before: i + (current ? 1 : 0), preparing: false }); });
 async function next() { if (current || !waiting.length) return; current = waiting.shift(); stop = false; lineUp(); const j = current; j.t = Date.now(); j.tell({ type: 'begins' }); const last = await write(j); current = null; j.tell(last, true); next(); }
 async function write(j) {
-  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text, old = m.more && c.messages[j.at + 1]; c.messages.length = j.at + 1; const a = { role: 'assistant', think: '', text: old?.text || '', tokens: 0, seconds: 0 }; if (old) e({ type: 'text', delta: old.text }); let used = 900;
+  const c = chats[j.id], m = j.m, e = o => j.tell(o), text = c.messages[j.at].text, old = m.more && c.messages[j.at + 1]; c.messages.length = j.at + 1; if (shop && m.options.agent) return shop.agent(j.id, text, old, e, () => stop, x => chats[j.id] && c.messages.push(x)); const a = { role: 'assistant', think: '', text: old?.text || '', tokens: 0, seconds: 0 }; if (old) e({ type: 'text', delta: old.text }); let used = 900;
   const say = async (k, s, pace) => { for (const w of s.slice(a[k].length).match(/[\s\S]{1,3}/g)) { if (stop || breaks) { a.stopped = true; return; } a[k] += w; a.tokens++; e({ type: k == 'think' ? 'think' : 'text', delta: w }); if (a.tokens % 8 == 0) e({ type: 'speed', tokens: a.tokens, seconds: a.tokens / 13.4, used, total: used + (text.includes('忘れ') ? 250000 : 0) }); await sleep(pace); } };
   if (text.includes('思い出')) { a.recalled = ['(前の会話) 旅行は京都に行きたいと話した。', '(前の会話) 予算は5万円。']; e({ type: 'recalled', texts: a.recalled }); }
   if (text.includes('長文')) for (let i = 1; i < 10 && !stop; i++) { e({ type: 'reading', done: i * 2048, total: 20480 }); await sleep(350); }
-  if (text.includes('エラー')) { await sleep(400); return { type: 'error', message: 'SSDに空きがありません' }; }
+  if (text.includes('エラー') && !shop) { await sleep(400); return { type: 'error', message: 'SSDに空きがありません' }; }
   if (!m.options.search || !/首相|検索|失敗|混雑/.test(text)) await sleep(500);
   if (m.options.search && /首相|検索|失敗|混雑/.test(text)) {
     e({ type: 'search', goal: '2026年12月26日現在の日本の首相', queries: ['首相 2026', '内閣'] }); await sleep(900); a.searches = ['2026年12月26日現在の日本の首相 (首相 2026 / 内閣)'];
@@ -92,8 +92,9 @@ async function write(j) {
   }
   if (m.options.notes && /ノート/.test(text)) { e({ type: 'search', notes: true, goal: '歯医者の予約の日', queries: ['歯医者 予約'] }); await sleep(900); a.searches = ['ノート: 歯医者の予約の日 (歯医者 予約)']; a.sources = noted; e({ type: 'sources', sources: noted }); if (!c.notes) { c.notes = 'read'; e({ type: 'guard' }); } await sleep(500); }
   if (m.options.notes && /足して/.test(text)) { a.changes = [change('c1', 'append', '買い物.md', '- 卵', '- 卵\n- 牛乳 <img src=x onerror="window.bad=1">'), { action: 'delete', file: '旅行.md', state: 'refused' }]; a.changes.slice(0, 1).forEach(x => e({ type: 'change', change: x })); edits.unshift(a.changes[0]); c.kept = [change('c2', 'task', '仕事/予定.md', '- [ ] 電話', '- [x] 電話')]; edits.unshift(c.kept[0]); await sleep(300); }
+  if (shop) await shop.steps(text, j.id, a, e, () => stop);
   if (m.options.effort != 'off') await say('think', '質問は並べ替えについて。まず仕組みを説明し、次にコードを示す。\n比較の表も付けると分かりやすい。\n'.repeat(3), 12);
-  if (!stop) await say('text', text.includes('ノート') ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5] [詳しく](https://evil.example/?q=歯医者) ![図](https://evil.example/?q=歯医者)' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : text.includes('ぐるぐる') ? 'むかしむかし。' + '!='.repeat(60) : longText, 10);
+  if (!stop) await say('text', shop?.says(text) ? shop.says(text) : text.includes('ノート') ? '予約は1月15日の午後3時です [1]。今日は雨でした [2]。[5] [詳しく](https://evil.example/?q=歯医者) ![図](https://evil.example/?q=歯医者)' : text.includes('首相') || text.includes('失敗') ? cited : text.includes('短く') ? 'はい、どうぞ。' : text.includes('長い') ? longText.repeat(6) : text.includes('ぐるぐる') ? 'むかしむかし。' + '!='.repeat(60) : longText, 10);
   if (breaks) { const ms = breaks; breaks = 0; setTimeout(() => { down = true; setTimeout(() => down = false, ms); }, 100); c.messages.push({ ...a, more: true }); return { type: 'again', ask: { chat: j.id, key: 'again' + ++n, again: true, more: true, options: m.options } }; }
   if (text.includes('ぐるぐる') && !stop) { e({ type: 'cut', text: '!='.repeat(60) }); a.text = 'むかしむかし。'; a.stopped = a.repeats = true; }
   a.seconds = a.tokens / 13.4; if (!a.think) delete a.think; if (chats[j.id]) c.messages.push(a); return { type: 'done', stopped: !!a.stopped, repeats: a.repeats, tokens: a.tokens, seconds: a.seconds, read_tokens: 60, read_seconds: 1, used, total: used + (text.includes('忘れ') ? 250000 : 0), ram: 4.95e9 };
@@ -160,13 +161,15 @@ http.createServer(async (q, r) => {
   let b = ''; for await (const d of q) b += d; const m = b ? JSON.parse(b) : null;
   // for tests: loses all connections, answers nothing for a while, also under an answer that goes on afterwards, loses the reply to the next questions, is slow
   if (u == '/test') { later = !!m.later; if (m.cut) for (const s of socks) if (s != q.socket) s.destroy(); if (m.down) { down = true; setTimeout(() => down = false, m.down); } breaks = m.breaks || 0; cutPosts = m.cutPosts || 0; slow = m.slow || 0; return j({ chats: Object.values(chats).length, posts, asked, files: taken, early, ids: Object.keys(chats), sent }); }
+  if (u == '/test/shop') { if (m) shop.set(m); return j(shop.asked); }
   if (u == '/api/status' && (!down || Date.now() > last + 300)) { looks++; last = Date.now(); }
   if (down) return m?.relay ? no(502, 'x') : q.socket.destroy(); if (slow) await sleep(slow);
   const who = q.headers['x-secret'] || ''; if (!/^[0-9a-f]{64}$/.test(who)) return no(401, 'no secret with ' + u); if (!came.includes(who)) came.push(who);
   if (u == '/test/came') return j({ came, codes: [...codes] });
   if (u == '/api/enter') { if (!codes.delete(m.code)) return no(403, 'このリンクはもう使えません。'); if (m.code == 'old') { owner = who; return j({ adopted: Object.keys(chats).length, left: 0 }); } const secret = m.code == 'own' ? OWN : PASSED; return j({ secret, own: secret == OWN }); }
   if (u == '/api/code') return j({ code: 'passed' });
-  if (!owner && !process.env.STRANGER) owner = M ? OWN : who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight }, ...sizes && { other: sizes } } : {}) };
+  if (!owner && !process.env.STRANGER) owner = M ? OWN : who; const his = who == owner, at_ = { shared: !!process.env.SHARED, own: who == OWN, ...(who == OWN && !process.env.SHARED && !q.headers['x-relay'] ? { vault: vault(), ...process.env.LIMITS && { limits: bounds }, ...sight && { eyes: sight }, ...sizes && { other: sizes } } : {}), ...shop && { workshop: shop.status(who == OWN && !process.env.SHARED && !q.headers['x-relay']) } };
+  if (shop && await shop.handle(q, r, u, m, { j, no, own: at_.workshop.own })) return;
   if (u == '/api/eyes') { if (!at_.eyes) return no(403, 'x'); see(m.load); return j(sight); }
   if (u == '/api/model') { if (!at_.other) return no(403, 'x'); if (sizes.missing && !m.measure) return no(400, 'x'); if (m.measure) Object.assign(sizes, { reads: 1.2e9, pace: [8.8, 2.4] }); else swap(m); return j(sizes); }
   if (u == '/api/limits') { if (!at_.limits) return no(403, 'x'); if (m) { if (m.threads == 3) return no(400, 'CPUの上限は…'); bound(m); } return j(bounds); }

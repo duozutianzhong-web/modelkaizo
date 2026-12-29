@@ -1,0 +1,54 @@
+// The functions with which the model uses the small PC: what counts as a question about code, what a call becomes, what the model and the page are told of a run, and what is said behind a claim that is not true.
+#include <algorithm>
+#include <cstdio>
+
+#include "code_tools.h"
+#include "unicode.h"
+
+using namespace mk;
+static int bad = 0;
+static void check(const std::string& what, bool ok) { if (!ok) bad++, std::printf("WRONG: %s\n", what.c_str()); }
+
+int main() {
+    for (const char* s : {"Pythonで素数を100個出すプログラムを書いて", "このコードのバグを直して", "リストを逆順にする関数を書いて", "Write a function that reverses a string.", "C言語でフィボナッチ数列を実装してください", "JavaScriptで配列の重複を消すコードがほしい", "```python\nprint(x)\n```\nエラーになる", "SQLで部署ごとの平均給与を出すクエリを書いて", "正規表現で郵便番号を取り出すものを作って", "二分探索のアルゴリズムをPythonで実装して、テストもして", "Can you fix this bug in my python script?", "数独を解くプログラムを作って", "一次関数のグラフの傾きを求めるPythonのコードを書いて"}) check(std::string("about code: ") + s, CodeTools::about(s));
+    for (const char* s : {"東京の天気は？", "Pythonとは？", "Python", "おすすめのPythonの本", "昨日のテレビのプログラムを教えて", "コードギアスの感想を書いて", "猫の物語を書いて", "バーコードの仕組みを教えてください", "ギターのコードをEmから始めて作って", "Rustで電卓を書いて", "PythonとJavaScriptの違い", "Pythonの最新版を調べて教えてください", "二次関数の問題を作って", "Excelのマクロを作って", "メールの返事を書いて", "What is a function?", "この文章を直して", "テストの点が悪かった。どうすればいい？"}) check(std::string("not about code: ") + s, !CodeTools::about(s));
+
+    check("a marked block", [] { const auto c = CodeTools::marked("まず試す。\n```python run\nprint(1)\n```"); return c.name == "run_code" && c.args.at("code") == "print(1)\n" && c.args.at("language") == "python"; }());
+    check("a block that is not closed", CodeTools::marked("```python run\nprint(1)\n").name.empty()); check("a block that is not marked", CodeTools::marked("```python\nprint(1)\n```\n").name.empty()); check("a longer fence", CodeTools::marked("````c run\n```\n````").args["code"] == "```\n");
+
+    std::string many; for (int i = 0; i < 3000; i++) many += "あ"; const std::string half = CodeTools::middle_cut(many, 100); check("cut in the middle", valid_utf8(half) && half.starts_with(many.substr(0, 150)) && half.ends_with(many.substr(0, 150)) && half.find("2900 letters") != half.npos); check("short enough", CodeTools::middle_cut("abc", 3) == "abc");
+
+    std::vector<Workshop::File> work; Workshop::Outcome next; Workshop::Job got; std::vector<Json> page; bool yes = true; int asked = 0;
+    const CodeTools::Host host{[&](const Workshop::Job& j, const Workshop::Live& live) { got = j; live(false, "\xE3\x81"); live(false, "\x82"); live(true, next.err); return next; }, [&] { return work; },
+        [&](auto& made, auto& gone) { for (auto& f : made) { if (f.path.find("..") != f.path.npos) throw std::runtime_error("bad path"); std::erase_if(work, [&](auto& x) { return x.path == f.path; }); work.push_back(f); } for (auto& g : gone) std::erase_if(work, [&](auto& x) { return x.path == g; }); },
+        [&](const Json&) { asked++; return yes; }, [&](const Json& j) { page.push_back(j); }, true};
+    const auto call = [](const char* name, std::map<std::string, std::string> args) { ChatFormat::Call c; c.name = name; c.args = std::move(args); return c; };
+    {
+        CodeTools t(host); Json done; next = {}; next.code = 1; next.err = "NameError: x"; next.seconds = .25;
+        std::string s = t.call(call("run_code", {{"language", "Python"}, {"input", "-"}, {"code", "```python\nprint(x)\n```"}}), done);
+        check("the job", got.command == "python3 run.py" && got.files.size() == 1 && got.files[0].data == "print(x)\n" && got.input.empty() && got.far);
+        check("an error is told", s.find("exit code 1") != s.npos && s.find("NameError: x") != s.npos && s.find("mend") != s.npos && done.num("code") == 1 && done.str("err") == "NameError: x" && done.str("text") == "print(x)\n");
+        check("the page", page.size() == 4 && page[0].str("type") == "run" && page[1].str("delta") == "あ" && page[2].find("error")->b && page[3].str("type") == "outcome" && page[3].num("code") == 1);
+        check("a claim after an error", !t.closing("実行して確認しました。", true).empty() && t.closing("まだ動きません。", true).empty());
+        next = {}; next.code = 0; next.out = "3\n"; next.made = {{"run.py", "print(3)\n"}, {"a.txt", "1"}}; s = t.call(call("run_code", {{"language", "python"}, {"input", "5"}, {"code", "def f(a):\n    return a\nx = 3\nprint(f(x))  \n"}}), done);
+        check("it ran", s.find("exit code 0") != s.npos && s.find("Output:\n3") != s.npos && s.find("a.txt (1 byte)") != s.npos && got.input == "5\n"); check("only new files are kept", work.size() == 1 && work[0].path == "a.txt");
+        check("the code that ran", t.closing("実行して確認しました。\n```python\ndef f(a):\n  return a\nx = 3\n```\n", true).empty()); check("another code", !t.closing("```python\ndef f(a):\n  return a + 1\nx = 3\n```\n", true).empty()); { Json last; CodeTools u(host); u.call(call("run_code", {{"language", "python"}, {"input", "-"}, {"code", "a = 1\nb = 2\nc = 3"}}), done); const char* shown = "```python\na = 1\nb = 2\nprint(b)\n```\n"; check("what is shown is run", u.closing(shown, true, &last).empty() && last.num("code", 9) == 0 && last.str("text") == "a = 1\nb = 2\nprint(b)\n"); next.code = 1; next.err = "x\nNameError: b"; check("and may fail", u.closing("```python\na = 1\nb = 2\nprint(b + d)\n```\n", true, &last).find("NameError: b") != s.npos); next.code = 0; next.err.clear(); page.clear(); asked = 2; }
+        check("a command is no program", t.closing("```bash\npip install a\ncd b\nls\n```\n", true).empty());
+        next.made.clear(); for (int i = 0; i < 3; i++) s = t.call(call("run_command", {{"command", "ls"}}), done);
+        check("the last one", t.over() && s.find("last run") != s.npos && got.files.size() == 1); s = t.call(call("run_command", {{"command", "ls"}}), done); check("no sixth", s.find("NOT run") != s.npos && done.num("code") == -1 && asked == 5);
+    }
+    {
+        CodeTools t(host); Json done; std::string s = t.call(call("write_file", {{"path", "src/a.py"}, {"text", "x = 1"}}), done); check("written", s.starts_with("Written") && work.back().data == "x = 1\n" && done.find("made")->a.size() == 1);
+        s = t.call(call("read_file", {{"path", "/work/src/a.py"}}), done); check("read", s.find("x = 1") != s.npos && done.str("out") == "x = 1\n"); s = t.call(call("read_file", {{"path", "b"}}), done); { work.push_back({"long.txt", std::string(20000, 'x') + "end"}); s = t.call(call("read_file", {{"path", "long.txt"}}), done); check("the first part", s.find("part 1 of 2") != s.npos && s.find("long.txt#2") != s.npos && s.find("end") == s.npos); s = t.call(call("read_file", {{"path", "long.txt#2"}}), done); check("the second", s.ends_with("xend")); s = t.call(call("read_file", {{"path", "b"}}), done); work.pop_back(); }
+        check("no such file", s.find("There is no file b") != s.npos && s.find("a.txt") != s.npos);
+        s = t.call(call("write_file", {{"path", "../a"}, {"text", "x"}}), done); check("a bad path", s == "bad path" && done.num("code") == -1); check("nothing ran", !t.ran() && !t.closing("テストしました。すべて通りました。", true).empty() && !t.closing("I ran it and it works.", false).empty());
+        work.push_back({"run.py", "his own"}); next = {}; next.code = 0; t.call(call("run_code", {{"language", "py"}, {"input", "-"}, {"code", "1"}}), done); check("a file of the user's stays", got.command == "python3 run2.py" && got.files.back().path == "run2.py");
+        s = t.call(call("run_code", {{"language", "java"}, {"input", "-"}, {"code", "1"}}), done); check("a language that is not there", s.find("NOT run") != s.npos && s.find("java") != s.npos);
+        yes = false; s = t.call(call("run_code", {{"language", "c"}, {"input", "-"}, {"code", "int main(){}"}}), done); check("not allowed", s.find("did not allow") != s.npos && t.over()); yes = true;
+    }
+    next = {}; next.why = "仮想PCを起動できません。"; check("why it did not run", CodeTools::told(next).find(next.why) != std::string::npos); next.stopped = true; check("stopped", CodeTools::told(next).find("stopped by the user") != std::string::npos);
+    next = {}; next.code = 124; next.late = true; next.out = "\xFF\xE3"; check("too long, and bytes that are no letters", valid_utf8(CodeTools::told(next)) && CodeTools::told(next).find("did not end") != std::string::npos);
+    for (const char* s : {"実行して確認しました。", "このコードは実行済みです。", "テストはすべて通りました。", "正しく動作することを確認しました。", "実行結果:", "I tested it with three inputs.", "All tests pass."}) check(std::string("claims: ") + s, CodeTools::claims_run(s));
+    for (const char* s : {"実行してください。", "次のコマンドで実行します。", "このコードは実行していません。", "実行結果の例:", "I have not run this.", "Run it with python3 a.py.", "```\n実行しました\n```", "動作確認はしていません。"}) check(std::string("claims nothing: ") + s, !CodeTools::claims_run(s));
+    std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
+}

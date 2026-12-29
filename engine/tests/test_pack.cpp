@@ -7,6 +7,7 @@
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <thread>
 
 #ifndef _WIN32
 #include <csignal>
@@ -36,7 +37,7 @@ struct Writer {
 static std::string gguf(const std::vector<Tensor>& ts, bool one_place = false, uint32_t files = 0) {  // with random contents
     Writer w; w.b = "GGUF"; w.pod<uint32_t>(3); w.pod<uint64_t>(ts.size()); w.pod<uint64_t>(files ? 7 : 5);
     const std::string arch = files ? "qwen4exp" : "qwen3";  // the first reads a table from its GGUF file
-    w.text("general.architecture", arch); w.number(arch + ".block_count", 1); w.number(arch + ".expert_count", files ? 0 : 40); w.number("tokenizer.ggml.eos_token_id", 1); w.str("tokenizer.ggml.tokens"); w.pod<uint32_t>(9); w.pod<uint32_t>(8); w.pod<uint64_t>(2); w.str("a"); w.str("b");
+    w.text("general.architecture", arch); uint32_t layers = 1; for (auto& x : ts) if (x.name.starts_with("blk.")) layers = std::max(layers, uint32_t(std::atoi(&x.name[4])) + 1); w.number(arch + ".block_count", layers); w.number(arch + ".expert_count", files ? 0 : 40); w.number("tokenizer.ggml.eos_token_id", 1); w.str("tokenizer.ggml.tokens"); w.pod<uint32_t>(9); w.pod<uint32_t>(8); w.pod<uint64_t>(2); w.str("a"); w.str("b");
     if (files) { w.number("split.count", files); w.number("split.tensors.count", 2); }
     uint64_t off = 0; GTensor t;
     for (auto& x : ts) { w.str(x.name); w.pod<uint32_t>((uint32_t)x.ne.size()); for (auto n : x.ne) w.pod(n); w.pod(x.type); w.pod(one_place ? 0 : off); t.ne = x.ne; t.type = x.type; off = align_up((one_place ? 0 : off) + t.bytes(), 32); }
@@ -125,6 +126,20 @@ int main() {
         for (float v : {2.f, 0.f, 1.5f, 129.f, -129.f, NAN}) { std::string f = file; set(f, 48 + 31, v); wrong("a table with the value " + std::to_string(v), f, d); }
         for (float v : {-1.f, INFINITY, NAN}) { std::string f = file; set(f, 47, v); wrong("a table with the step " + std::to_string(v), f, d); }
         PackDir x = d; x.mats["blk.0.m1"].lut = 3; wrong("a table that is not there", file, x); x = d; x.experts[0].part[2].lut = 3; wrong("a table of experts that is not there", file, x); x = d; x.vecs.erase("ring.tables"); wrong("no tables", file, x); x = d; x.vecs["ring.tables"].n = 143; wrong("part of a table", file, x);
+    }
+
+    {   // Room for another program: large matrices leave the RAM, last layer first, and each is there while its layer is computed.
+        std::vector<Tensor> ts{{"token_embd.weight", {512, 100}, G_Q3_K}}; for (int l = 0; l < 4; l++) for (const char* n : {"a", "b"}) ts.push_back({"blk." + std::to_string(l) + "." + n + ".weight", {512, 4096}, G_IQ4_XS});
+        put(in("large.gguf"), gguf(ts)); write_pack({in("large.gguf")}, in("large.mkp"), 2); WeightStore w(in("large.mkp"), 0, 2); w.load(64 << 20, 4); const std::string file = bytes_of(in("large.mkp"));
+        const auto there = [&](int l) { bool r = true; for (const char* n : {"a", "b"}) { const std::string name = "blk." + std::to_string(l) + "." + n + ".weight"; const auto& m = w.dir.mats.at(name); r = r && !std::memcmp(w.mat(name).data, &file[m.off], m.bytes); } return r; };
+        const auto all = [&] { std::string r; for (int l = 0; l < 4; l++) r += there(l) ? '1' : '0'; return r; }; uint64_t layer = 0; for (auto& [n, m] : w.dir.mats) if (n.starts_with("blk.0.")) layer += align_up(m.bytes, kPage);
+        check("all in RAM", all() == "1111"); check("room for less than a layer", w.make_room(1000) == layer);
+#ifndef _WIN32  // Windows only says that it may be lost
+        check("and its layers are gone", all() == "1100"); check("more room", w.make_room(2 * layer) == 2 * layer && all() == "1000"); check("as much as there is", w.make_room(uint64_t(1) << 40) == 3 * layer && all() == "0000");
+#endif
+        for (int pass = 0; pass < 2; pass++) for (int l = 0; l < 4; l++) { w.use(l); check("there when it is computed", there(l)); }
+        check("nothing is missing afterwards", w.make_room(0) == 0 && all() == "1111");
+        { auto l = std::make_unique<WeightStore::Busy>(w.pass()); std::atomic<bool> done{false}; std::thread t([&] { w.make_room(layer); done = true; }); std::this_thread::sleep_for(std::chrono::milliseconds(50)); check("not within a pass", !done && all() == "1111"); l.reset(); t.join(); check("but after it", done); w.make_room(0); }
     }
 
     // A file whose own layers are in 2 or 3 bits is one for little memory: nothing in it grows for the sake of speed, and it is held in RAM as it is stored.

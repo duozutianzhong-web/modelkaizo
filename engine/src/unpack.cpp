@@ -92,12 +92,16 @@ std::string from_zip(const std::string& z, const std::string& name) {
     }
     throw std::runtime_error("not in the archive: " + name);
 }
-std::string from_tar_gz(const std::string& z, const std::string& name) {
+std::string from_gz(const std::string& z) {
     const size_t flags = number(z, 3, 1); size_t at = 10; if (flags & 4) at += 2 + number(z, at, 2);
     for (size_t f : {8, 16}) if (flags & f) { at = z.find('\0', at); if (at == std::string::npos) damaged(); at++; }  // the name it had, a remark
     if (flags & 2) at += 2;
     if (z.size() < 18) damaged();
-    const std::string t = Inflate(z, at, z.size() - 8).run(); if (number(z, z.size() - 4, 4) != t.size()) damaged();
+    std::string t = Inflate(z, at, z.size() - 8).run(); if (number(z, z.size() - 4, 4) != t.size()) damaged();
+    return t;
+}
+std::string from_tar_gz(const std::string& z, const std::string& name) {
+    const std::string t = from_gz(z);
     for (size_t p = 0; p + 512 <= t.size() && t[p];) {
         const size_t size = std::strtoull(t.substr(p + 124, 12).c_str(), nullptr, 8); if (size > t.size() - p - 512) damaged();
         if ((t[p + 156] == '0' || !t[p + 156]) && t.substr(p, 100).c_str() == name) return t.substr(p + 512, size);
@@ -112,4 +116,5 @@ std::string unpack(const std::string& z, const std::string& name) {
     if (z.compare(0, 3, "\x1f\x8b\x08") == 0) return from_tar_gz(z, name);
     damaged();
 }
+std::string expand(const std::string& z) { if (z.compare(0, 3, "\x1f\x8b\x08")) damaged(); return from_gz(z); }
 }  // namespace mk
