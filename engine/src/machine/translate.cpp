@@ -148,7 +148,7 @@ void Cpu::translate(Block* block) {
         // is: only slow_load() and slow_store() write into the table, and only pages that lie in it as a whole; the sum wraps round as that of the guest does; and
         // what is compared is the whole number of the page together with the bits of a crooked address, so nothing reaches beyond the end of the page, and an
         // empty entry (kNone) equals nothing. Everything else goes to those two.
-        const auto place = [&](int bytes, const Page* const& table) {
+        const auto place = [&](int bytes, Page* const& table) {
             const Place a = guest(o.a); if (a.memory) { c.load(AX, a); if (o.imm) c.imm(0, 1, reg(AX), o.imm); } else c.op(1, 0x8d, AX, mem(a.reg, o.imm));
             c.op(0, 0x8b, DX, reg(AX)); c.shift(5, 0, DX, 8); c.imm(4, 0, reg(DX), (kPages - 1) * 16); static_assert(sizeof(Page) == 16); c.op(1, 0x03, DX, FIELD(table));
             c.load(CX, reg(AX)); c.imm(4, 1, reg(CX), -4096 | (bytes - 1)); c.op(1, 0x3b, CX, mem(DX, offsetof(Page, tag))); uint8_t* s = c.jump(NE_); c.op(1, 0x03, AX, mem(DX, offsetof(Page, add))); return s;
