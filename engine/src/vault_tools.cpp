@@ -411,6 +411,8 @@ VaultTools::Result VaultTools::call(const ChatFormat::Call& c, const std::functi
         }
         std::string note = arg("note"); if (note.size() > 2 && note.starts_with("[") && note.ends_with("]")) note = bare(note, "[]");
         if (lower(note) == "open" || lower(note) == "today") note = lower(note); else note = numbered(note);
+        static const std::regex day_before("(昨日|きのう)の(ノート|日記|デイリー)|yesterday'?s (daily )?(note|diary|journal)"), day_now("今日|きょう|本日|today");
+        if (note == "today") if (const std::string w = lower(words_); std::regex_search(w, day_before) && !std::regex_search(w, day_now)) note = "yesterday";  // he named the day
         if (note == "today" && words_.find("日記に") != words_.npos) if (const std::string own = edit_.subject("日記"); !own.empty() && (!edit_.keeps_days() || edit_.text(edit_.daily(Notes::today())).first.empty())) note = own;  // that one is meant, not a new note for the day
         return change(c, note, asked, tell, l);
     } catch (const std::exception& e) { return {std::string("Error, nothing was changed: ") + e.what(), true}; }  // it may name passages of the note

@@ -68,6 +68,12 @@ int main() {
             t.begin("c8", "新しい買い物リストを作って", none, Json::array()); check(has(call("create", "買い物リスト", "", "- パン"), "Done"), "a new one is made if it is wanted"); t.undo({t.all(1).a[0].str("id")}); put("買い物.md", shop);
             const std::string day = t.place("today"), was = get(day); fs::remove(vault / fs_path(day)); put("日記.md", "12/26 雨\n"); t.begin("c8", "日記に今日は晴れと書き足して", none, Json::array()); check(has(call("append", "today", "", "12/27 晴れ"), "Done") && has(get("日記.md"), "晴れ") && get(day).empty(), "a diary in one note gets the line, no note for the day is made", get("日記.md")); fs::remove(vault / fs_path("日記.md")); if (!old.empty()) put("日記.md", old); if (!was.empty()) put(day.c_str(), was);
         }
+        {   // the day that he named, whatever the model says
+            Json none = Json::array(); const std::string now = t.place("today"), last = t.edit().daily(Notes::today() - 1), was = get(now), old = get(last); put(last.c_str(), "雨\n");
+            t.begin("c9", "昨日のノートに「夜は早く寝た」と足して", none, Json::array()); check(has(call("append", "today", "", "夜は早く寝た"), "Done") && has(get(last), "夜は早く寝た") && get(now) == was, "yesterday's note gets it, not today's", get(now));
+            t.begin("c9", "昨日のノートの続きを今日のノートに足して", none, Json::array()); check(has(call("append", "today", "", "続きの行"), "Done") && has(get(now), "続きの行") && !has(get(last), "続きの行"), "today's gets it if that one is named, too", get(last));
+            if (was.empty()) fs::remove(vault / fs_path(now)); else put(now.c_str(), was); if (old.empty()) fs::remove(vault / fs_path(last)); else put(last.c_str(), old);
+        }
         if constexpr (kNotesFollow) {   // notes of a version of a story go with it, and come back with it
             const std::string one = "灯台守の美咲は毎晩ひとりで階段をのぼり、沖を行く船のために灯りをともした。ある夜、霧の中から小さな舟があらわれた。", two = "夏の港町で時計屋を営む美咲は、止まった懐中時計を直してほしいという少年に出会い、祖父の秘密を知ることになる。";
             const std::string sheet = "- 美咲: 二十五歳、左利き、甘いものが苦手、姉がひとりいる\n- 港町: 冬は雪が深く、朝市が有名";
