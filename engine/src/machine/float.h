@@ -38,6 +38,8 @@ template <class T> inline void pin(T& v) { __asm__ volatile("" : "+m"(v)); }
 #define MK_FMA __attribute__((target("fma")))
 #else
 template <class T> inline void pin(T& v) { volatile T w = v; v = w; }
+inline void pin(__m128& v) { volatile float w = _mm_cvtss_f32(v); v = _mm_set_ss(w); }  // here only the lowest number counts
+inline void pin(__m128d& v) { volatile double w = _mm_cvtsd_f64(v); v = _mm_set_sd(w); }
 #define MK_FMA
 #endif
 
