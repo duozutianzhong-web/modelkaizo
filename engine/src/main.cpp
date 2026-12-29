@@ -189,6 +189,9 @@ int main(int argc, char** argv) try {
         { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
           for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
           check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
+        { auto r = m.new_state(); const int part = n / 2; bool can = true; m.forward(*r, ids.data(), part, lg.data(), 0); m.accept(*r, part); m.forward(*r, ids.data(), std::min(n, m.opt.max_batch), lg.data(), 0);  // nor a long pass, for models that can do it
+          try { m.accept(*r, 0); } catch (const std::exception&) { can = false; }
+          if (can) { for (int i = part; i < n; i++) m.forward(*r, &ids[i], 1, lg.data(), 1); check("nor does a long pass that is taken back", diff() == 0 && greedy(*r, 12) == want); } }
         {   // questions asked along with a text, against the same ones asked one after the other, in short and long pieces; the context is small enough that old blocks are dropped on the way
             auto one = m.new_state(dir + "/c", Vault()), r = m.new_state(dir + "/a", Vault()); bool same = true; int together = 0; size_t at = 0; auto next = [&](int k) { std::vector<int> t; while (k--) t.push_back(ids[at++ % ids.size()]); return t; };
             const auto equal = [&](const float* x, const float* y) { same = same && !std::memcmp(x, y, size_t(m.vocab) * 4); };

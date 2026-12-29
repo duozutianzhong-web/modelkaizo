@@ -17,11 +17,11 @@ public:
     static constexpr int kTokens = 64;  // at once
     static constexpr uint32_t kNone = ~0u;
     struct Matrix { int at = -1; Fmt fmt{}; int nr = 0, nc = 0, pad = 0; explicit operator bool() const { return at >= 0; } };
-    // Weights of norms and biases: words from the beginning of the layer's own room on, or kNone. keys, values: the same for the attention memory, [head][ring][length] half floats.
+    // Weights of norms and biases: words from the beginning of the layer's own room on, or kNone. keys, values: the same for the attention memory, [head][ring][length] half floats; ring here, `home` in RAM.
     struct Layer {
         Matrix q, k, v, qkv, o, pass, gate, up, down, own_gate, own, router; Gpu::Block room;
         uint32_t before = kNone, after = kNone, ffn_before = kNone, ffn_after = kNone, q_norm = kNone, k_norm = kNone, v_norm = kNone, q_bias = kNone, k_bias = kNone, v_bias = kNone, bias = kNone, sinks = kNone, own_after = kNone, route_norm = kNone, expert_norm = kNone, expert_after = kNone, sum_after = kNone, factor = kNone, tilt = kNone, gate_bias = kNone, up_bias = kNone, down_bias = kNone, keys = 0, values = 0;
-        int heads = 0, kv_heads = 0, len = 0, from = 0, rope = 0; uint32_t ring = 0, window = 0; float scale = 1;
+        int heads = 0, kv_heads = 0, len = 0, from = 0, rope = 0; uint32_t ring = 0, home = 0, window = 0; float scale = 1;
         bool rotate = false, feeds = false, aside = false, experts = false;  // feeds: there is a feed-forward part; aside: whose result is not added at once, as that of the experts belongs to it; experts: a run has them if Tokens::experts
     };
     struct Shape {
@@ -68,7 +68,7 @@ private:
     void moe(const Layer& L, int l);
     void finish(const Layer& L, int l);  // adds the latest product, and the layer's own embedding of the token
     void stage(std::function<void()> f) { run_.add({[this, f](uint32_t) { f(); g_.then(); }, {}}); }
-    void spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t at, size_t bytes)>& f) const;  // where these tokens lie in a memory, from its beginning
+    void spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t at, size_t home, size_t bytes)>& f) const;  // where these tokens lie in a memory, from its beginning
     Gpu& g_; const Shape s_; const Places at_; GpuRun run_; int64_t P_ = 0; int n_ = 1, before_ = 1; struct { int norm, act, turn, score, softmax, mix, choose, gather; } do_; std::unique_ptr<ExpertProducts> products_; const PackDir* pack_ = nullptr;
 };
 
