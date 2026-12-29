@@ -32,8 +32,10 @@ enum class Fmt : uint32_t {
     Q4 = 16,  // 4-bit signed with per-32 half-float scale, 4.5 bits: what B8 would hold, for the same results
     K4 = 17,  // K5 of weights that need no fifth bit, 4.63 bits, for the same results
     M4 = 18,  // 4-bit code into a 16-entry table with a power of two per 32, 4.25 bits: MXFP4 as it is
+    X1 = 19,  // X2 with a 256-entry codebook and a scale per 32 inputs, 2.06 bits: IQ2_XXS, no larger than its file
+    K3 = 20,  // 3-bit signed with per-16 scale, 3.56 bits: what K6 would hold of Q3_K, for the same results
 };
-constexpr int kFmts = int(Fmt::M4) + 1;  // behind the last
+constexpr int kFmts = int(Fmt::K3) + 1;  // behind the last
 
 // Value tables for N4, whose codes 8..15 are the positive half, so bit 3 doubles as the sign, and for M4, where they are the negative one.
 enum : uint32_t { LUT_IQ3XXS = 0, LUT_IQ3S = 1, LUT_IQ4 = 2, LUT_IQ2 = 3, LUT_MX = 4, LUTS = 5 };
@@ -65,16 +67,20 @@ inline float power_of_two(uint8_t e) { const uint32_t u = uint32_t(e) << 23; flo
 inline size_t qmat_bytes(Fmt f, int nr, int nc) { return group_layout(f, nc).stride * ((nr + kRows - 1) / kRows); }
 
 struct FmtChoice { Fmt fmt; uint32_t lut; };
-FmtChoice choose_format(uint32_t gtype, bool dense = false);  // dense: D3 and Y3 instead of what is faster
+enum class Dense { NO, EXPERT, ALL };  // EXPERT: D3 and Y3 instead of what is faster. ALL: K3, too, in a model whose size is what matters
+FmtChoice choose_format(uint32_t gtype, Dense dense = Dense::NO);
 struct Unreadable : std::runtime_error { std::string type; explicit Unreadable(const std::string& t) : std::runtime_error("no matrix layout for " + t), type(t) {} };
 std::string unreadable_in(const std::string& name);  // the type of weights in the name of a file that choose_format does not know; empty if there is none
 
 // Interleaves up to 16 GGUF rows (raw bytes, `have` of them) into one group.
-void pack_group(uint32_t gtype, const uint8_t* rows, size_t row_bytes, int have, int nc, uint8_t* dst, bool dense = false);
-// The codebook layouts, X3 and X2, are expanded for CPUs without a fast lookup into large tables. The others stay as they are.
-inline Fmt expanded(Fmt f) { return f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 ? Fmt::N4 : f == Fmt::X2 ? Fmt::S4 : f; }
+void pack_group(uint32_t gtype, const uint8_t* rows, size_t row_bytes, int have, int nc, uint8_t* dst, Dense dense = Dense::NO);
+// The codebook layouts, X3, X2 and those like them, are expanded for CPUs without a fast lookup into large tables. The others stay as they are.
+inline bool small_book(Fmt f) { return f == Fmt::X2 || f == Fmt::X1; }
+inline Fmt expanded(Fmt f) { return f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 || f == Fmt::X1 ? Fmt::N4 : f == Fmt::X2 ? Fmt::S4 : f; }
 void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst);
-int x2_code(const uint8_t* block, int row, int input);  // the code in kLut[LUT_IQ2] of one of the 32 inputs that a block of X2 covers
+int x2_code(Fmt f, const uint8_t* block, int row, int input);  // the code in kLut[LUT_IQ2] of one of the 32 inputs that a block of X2 or X1 covers
+int x2_scale(Fmt f, const uint8_t* g, const GroupLayout& L, int row, int input);
+int k3_code(const uint8_t* g, const GroupLayout& L, int row, int input);  // the weight of K3 + 4
 int book3_code(Fmt f, const uint8_t* g, const GroupLayout& L, int row, int input);  // the code in kLut[LUT_IQ3XXS or LUT_IQ3S] of a weight in X3, D3 or Y3
 int book3_scale(Fmt f, const uint8_t* g, const GroupLayout& L, int row, int block);
 // Signs of the inputs 16c..16c+15 in these layouts: bit row * 4 + k of neg[p] is about input 4k + p. In D3 the eighth sign of a run
@@ -111,7 +117,7 @@ void decode_group(const QMat& m, int g, float* out);
 struct QInput {
     const float* x = nullptr;
     const int8_t* q = nullptr;     // natural order
-    const int8_t* qp = nullptr;    // each run of 16 transposed as 4x4, the order X3 and X2 want
+    const int8_t* qp = nullptr;    // each run of 16 transposed as 4x4, the order the codebook layouts want
     const float* scale = nullptr;  // nc / 32
     const int32_t* sum16 = nullptr;  // nc / 16
 };

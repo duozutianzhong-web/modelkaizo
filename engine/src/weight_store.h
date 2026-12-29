@@ -118,7 +118,7 @@ private:
     uint64_t loaded_bytes(int layer, int id) const;
     std::vector<std::pair<uint64_t, int>> loaded_sizes(int layer) const;  // each size with the number of its experts
     const RingTable* ring(const PackMat& m) const { return ring_layout(m.fmt) ? &dir.rings[m.lut] : nullptr; }
-    Fmt held(Fmt f) const { return compact_ && (f != Fmt::X2 || compact_below_ >= 1) ? f : expanded(f); }  // in RAM. X2 is slow without a fast lookup
+    Fmt held(Fmt f) const { return compact_ && (!small_book(f) || compact_below_ >= 1) ? f : expanded(f); }  // in RAM. X2 and X1 are slow without a fast lookup
     bool as_stored(const PackExperts& e) const { for (auto& p : e.part) if (held(p.fmt) != p.fmt) return false; return true; }
     void expand(Slot& s);
     double worth(int key) const;
