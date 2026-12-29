@@ -12,7 +12,7 @@ jobs:
   windows:
     strategy:
       fail-fast: false
-      matrix: { model: [qwen4exp mixed, qwen4exp many, qwen4exp eight, gemma4-moe Q4_0 many, 'gemma4-moe Q4_K,Q4_0', gpt-oss Q4_K, 'gpt-oss Q8_0,Q4_0', qwen3moe Q5_K, granitemoe Q4_K] }
+      matrix: { model: [qwen4exp mixed, qwen4exp many, qwen4exp eight, gemma4-moe Q4_0 many, gemma4-moe Q6_K, 'gemma4-moe Q4_K,Q4_0', gpt-oss Q4_K, gpt-oss Q8_0, 'gpt-oss Q8_0,Q4_0', qwen3moe Q5_K, granitemoe Q4_K] }
     runs-on: windows-2022
     timeout-minutes: 90
     env:

@@ -1001,6 +1001,7 @@ std::string ChatEngine::recall(const std::string& text, Json& shown) {
 // The one a result belongs to, also if it was not complete.
 ChatFormat::Call ChatEngine::first_call(const std::string& s) const { auto c = fmt_.calls(s); return c.empty() ? ChatFormat::Call{kFunctions[0].name, "", {}, 0} : c[0]; }
 // A line of queries without the marks of a list around it: [a, "a", or {"queries": "a"}. Those inside belong to the query.
+static std::string unbold(const std::string& s) { return s.size() > 4 && s.starts_with("**") && s.ends_with("**") ? s.substr(2, s.size() - 4) : s; }
 static std::string bare_line(std::string l) {
     auto cut = [&] { const size_t a = l.find_first_not_of(" \t\r"); l = a == l.npos ? "" : l.substr(a, l.find_last_not_of(" \t\r") + 1 - a); }; auto many = [&](char c) { return std::count(l.begin(), l.end(), c); };
     for (size_t n = l.size() + 1; l.size() < n;) {
@@ -1027,13 +1028,13 @@ std::vector<ChatEngine::Call> ChatEngine::calls(const ChatFormat& f, const std::
     for (const char* a : {kAsk[0], kAsk[1], kAskNotes[0], kAskNotes[1]}) if (s.rfind(a, 0) == 0) { Call c; c.name = a == kAskNotes[0] || a == kAskNotes[1] ? "search_notes" : "web_search"; c.goal = s.substr(std::strlen(a)); if (c.goal.size() > 250) { while (!c.goal.empty() && (c.goal.back() & 0xC0) == 0x80) c.goal.pop_back(); if (!c.goal.empty() && (c.goal.back() & 0x80)) c.goal.pop_back(); } c.goal = trim(c.goal); while (!c.goal.empty() && (c.goal.front() == '"' || c.goal.front() == '`')) c.goal.erase(0, 1); while (!c.goal.empty() && (c.goal.back() == '"' || c.goal.back() == '`')) c.goal.pop_back(); c.queries.push_back(c.goal); if (!c.goal.empty()) r.push_back(c); return r; }
     for (auto& x : f.calls(s)) {
         if (r.size() >= 4) break;  // each starts a program and brings something to read
-        Call c{x, trim(x.args["goal"]), trim(x.args[x.name == "open_note" ? "note" : "page"]), {}, "", {}}; std::string q = trim(x.args["queries"]);
+        Call c{x, unbold(trim(x.args["goal"])), trim(x.args[x.name == "open_note" ? "note" : "page"]), {}, "", {}}; std::string q = trim(x.args["queries"]);
         if (!q.empty() && q[0] == '[') try { std::string l; for (const Json& x : Json::parse(q).a) l += x.s + "\n"; q = l; } catch (const std::exception&) {}
         for (size_t k = 0; (k = q.find("\\n", k)) != std::string::npos;) q.replace(k, 2, "\n");  // a line break written out
         for (const char* m : {"\", \"", "\",\""}) for (size_t k = 0; (k = q.find(m, k)) != std::string::npos;) q.replace(k, std::strlen(m), "\"\n\"");
         std::string about = trim(x.args["about"]); for (const char* m : {"、", "，", ",", ";", "\\n"}) for (size_t k; (k = about.find(m)) != std::string::npos;) about.replace(k, std::strlen(m), "\n");
         { std::stringstream in(about); for (std::string l; std::getline(in, l);) if (l = bare_line(trim(l)); letters(l).size() > 1 && l.size() < 120) c.about.push_back(l); }
-        std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = trim(l); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); l = bare_line(l); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
+        std::stringstream lines(q); for (std::string l; std::getline(lines, l);) { l = unbold(trim(l)); l.erase(0, l[0] == '-' || l[0] == '*' ? l.find_first_not_of("-* ") : l[0] >= '1' && l[0] <= '9' && l.compare(1, 2, ". ") == 0 ? 3 : 0); l = bare_line(l); if (!l.empty()) c.queries.push_back(l); }  // the marks of a list
         if (c.goal.empty() && !c.queries.empty()) c.goal = c.queries[0];
         // A search for each of several, so that what is found about one never stands among what belongs to another.
         std::vector<Call> each; int names = 0; const auto of_line = names_in_lines(c.queries); size_t at = 0; for (const std::string& l : c.queries) {

@@ -181,7 +181,12 @@ ChatFormat ChatFormat::detect(const std::string& arch, const std::string& t, con
             f.result_a = "<|start_header_id|>ipython<|end_header_id|>\n\n"; f.result_b = "<|eot_id|>"; f.quoted = true;
         }
     } else if (has("<start_of_turn>")) around("<start_of_turn>", "\n", "<end_of_turn>\n", "model"), f.has_system = NONE;
-    else if (has("<|turn>")) { around("<|turn>", "\n", "<turn|>\n", "model"); f.trim = true; f.thinking = SWITCH; f.opening[1] = "<|think|>\n"; f.thought_a = "<|channel>thought\n"; f.thought_b = "\n<channel|>"; if (ends("<|channel>thought\\n<channel|>")) f.think_off = "<|channel>thought\n<channel|>"; }
+    else if (has("<|turn>")) { around("<|turn>", "\n", "<turn|>\n", "model"); f.trim = true; f.thinking = SWITCH; f.opening[1] = "<|think|>\n"; f.thought_a = "<|channel>thought\n"; f.thought_b = "\n<channel|>"; if (ends("<|channel>thought\\n<channel|>")) f.think_off = "<|channel>thought\n<channel|>"; 
+        if (has("<|tool_call>call:")) {
+            f.list_at = AFTER; f.goes_on = true; f.around_text = "<|\"|>"; f.call_mark = f.call_a = "<|tool_call>"; f.name_a = "call:"; f.name_b = "{"; f.call_b = "<tool_call|>"; f.call_end = "<|tool_response>";
+            f.result_a = "response:%n{value:<|\"|>"; f.result_b = "<|\"|>}<tool_response|>"; f.stops = {"<|tool_response>"};
+        }
+    }
     else if (has("[INST]")) {
         const bool spaced = has("' [INST] '") || has("\" [INST] \"") || has(" [INST] "), after = spaced || has("[INST] "), first = has("bos_token + '[INST]") || has("bos_token + \"[INST]");
         f.user_a = std::string(first ? bos : "") + (spaced ? " " : "") + "[INST]" + (after ? " " : ""); f.user_b = spaced || first ? " [/INST]" : "[/INST]"; f.reply_b = (first ? " " : "") + eos; if (first) f.begin.clear();
@@ -246,7 +251,7 @@ Pieces ChatFormat::open(int effort, const std::string& told, const std::vector<F
         p.push_back({true, system_a}); fill(p, a, v); if (!a.empty() && a.back() != '\n' && !s.empty()) p.push_back({true, "\n\n"});
         if (list && list_at == BEFORE) { append(p, tools); if (!s.empty()) p.push_back({true, "\n\n"}); }
         if (!s.empty()) append(p, {{true, told_a}, {false, s}}), fill(p, told_b, v);
-        if (list && list_at == AFTER) { if (told_b.empty() && !(a + s).empty()) p.push_back({true, "\n\n"}); append(p, tools); }
+        if (list && list_at == AFTER) { if (told_b.empty() && around_text.empty() && !(a + s).empty()) p.push_back({true, "\n\n"}); append(p, tools); }
         fill(p, closing[!tools.empty()], v); p.push_back({true, system_b});
     };
     if (apart > 0) message(head, "", within);
@@ -280,6 +285,16 @@ Pieces ChatFormat::answered(const std::string& thought, const std::string& s, bo
 std::string ChatFormat::end(bool in_thought, bool calls) const { return (in_thought && heading.empty() ? thought_b : "") + (calls ? call_end : reply_b); }
 
 Pieces ChatFormat::list(const std::vector<Function>& functions) const {
+    if (!around_text.empty()) {
+        Pieces p; const std::string q = around_text; const auto text = [&](const std::string& s) { append(p, {{true, q}, {false, s}, {true, q}}); };
+        for (auto& f : functions) {
+            append(p, {{true, "<|tool>declaration:"}, {false, f.name}, {true, "{description:"}}); text(f.what); p.push_back({true, ",parameters:{properties:{"}); const char* comma = "";
+            for (auto& [k, what] : std::map<std::string, std::string>(f.args.begin(), f.args.end())) { append(p, {{true, comma}, {false, k}, {true, ":{description:"}}); text(what); p.push_back({true, ",type:" + q + "STRING" + q + "}"}); comma = ","; }
+            p.push_back({true, "},required:["}); comma = ""; for (auto& [k, what] : f.args) { p.push_back({true, comma}); text(k); comma = ","; }
+            p.push_back({true, "],type:" + q + "OBJECT" + q + "}}<tool|>"});
+        }
+        return p;
+    }
     Pieces p{{true, list_a}};
     for (auto& f : functions) {
         Json props = Json::object(), names = Json::array(); for (auto& [k, what] : f.args) { props.set(k, Json::object({{"type", "string"}, {"description", what}})); names.a.push_back(k); }
@@ -296,14 +311,15 @@ Pieces ChatFormat::list(const std::vector<Function>& functions) const {
 Pieces ChatFormat::call(const std::string& name, int number, const std::string& key, const std::string& value) const {
     Pieces p{{true, call_a}, {true, name_a}}; if (name.empty()) return p;
     p.push_back({false, name}); fill(p, name_b, {{'i', number_of(number, digits)}, {'n', name}});
-    if (key_a.empty()) { std::string s = Json(value).dump(); s.pop_back(); p.push_back({true, "{\"" + key + "\": "}); p.push_back({false, s}); }
+    if (!around_text.empty()) append(p, {{false, key}, {true, ":" + around_text}, {false, value}});
+    else if (key_a.empty()) { std::string s = Json(value).dump(); s.pop_back(); p.push_back({true, "{\"" + key + "\": "}); p.push_back({false, s}); }
     else append(p, {{true, key_a}, {false, key}, {true, key_b}, {false, value}});
     return p;
 }
 Pieces ChatFormat::call(const std::string& name, int number, const std::vector<std::pair<std::string, std::string>>& args) const {
     Pieces p = call(name, number, args[0].first, args[0].second);
-    for (size_t i = 1; i < args.size(); i++) if (key_a.empty()) { std::string s = Json(args[i].second).dump(); s.pop_back(); append(p, {{true, "\", \"" + args[i].first + "\": "}, {false, s}}); } else append(p, {{true, value_b + key_a}, {false, args[i].first}, {true, key_b}, {false, args[i].second}});
-    p.push_back({true, key_a.empty() ? "\"}" : value_b.substr(0, value_b.find_last_not_of(" \n") + 1)}); return p;
+    for (size_t i = 1; i < args.size(); i++) if (!around_text.empty()) append(p, {{true, around_text + ","}, {false, args[i].first}, {true, ":" + around_text}, {false, args[i].second}}); else if (key_a.empty()) { std::string s = Json(args[i].second).dump(); s.pop_back(); append(p, {{true, "\", \"" + args[i].first + "\": "}, {false, s}}); } else append(p, {{true, value_b + key_a}, {false, args[i].first}, {true, key_b}, {false, args[i].second}});
+    p.push_back({true, !around_text.empty() ? around_text + "}" : key_a.empty() ? "\"}" : value_b.substr(0, value_b.find_last_not_of(" \n") + 1)}); return p;
 }
 Pieces ChatFormat::result(const std::string& text, const Call& c, int number) const {
     if (list_at == NOWHERE) return question(text, true, false);
@@ -322,7 +338,25 @@ std::vector<ChatFormat::Call> ChatFormat::calls(const std::string& s) const {
         c.name = read(p); while (p + 1 < s.size() && s[p] == ':' && std::isalpha((unsigned char)s[p + 1])) c.name = read(++p);  // call:look
         const size_t end = std::min({s.find(before, p), key.empty() ? s.size() : s.find(close, p), s.size()});
         if (const size_t i = name_b.find("%i"); i != std::string::npos && starts(s, name_b.substr(0, i), p)) { p += i; c.id = read(p); }
-        if (!key.empty()) for (size_t a, b, e; (a = s.find(key, p)) < end; p = next = e + (e < end ? value_end.size() : 0)) {
+        if (const std::string& q = around_text; !q.empty()) {  // {name:<text>,name:<text>}
+            size_t a = p; while (a < s.size() && s[a] == ' ') a++;
+            if (a < s.size() && s[a] == '{') for (a++;;) {
+                while (a < s.size() && (s[a] == ' ' || s[a] == ',' || s[a] == '\n')) a++;
+                if (a >= s.size()) break;
+                if (s[a] == '}') { c.end = next = a + 1; break; }
+                const size_t colon = s.find(':', a); if (colon == s.npos) break;
+                std::string k = trimmed(s.substr(a, colon - a)); for (size_t i; (i = k.find(q)) != k.npos;) k.erase(i, q.size());
+                a = colon + 1; std::string& x = c.args[k]; const bool several = a < s.size() && s[a] == '['; if (several) a++;
+                for (bool more = true; more;) {  // a text, a list of them, or a number
+                    while (several && a < s.size() && (s[a] == ' ' || s[a] == ',')) a++;
+                    if (several && a < s.size() && s[a] == ']') { a++; break; }
+                    const bool marked = starts(s, q, a); if (marked) a += q.size();
+                    const size_t e = marked ? s.find(q, a) : s.find_first_of(several ? ",]" : ",}", a), to = std::min(e, s.size()); x += (x.empty() ? "" : "\n") + s.substr(a, to - a);
+                    a = e == s.npos ? s.size() : e + (marked ? q.size() : 0); more = several && a < s.size();
+                }
+            }
+            next = std::max(next, std::min(a, s.size()));
+        } else if (!key.empty()) for (size_t a, b, e; (a = s.find(key, p)) < end; p = next = e + (e < end ? value_end.size() : 0)) {
             a += key.size(); b = s.find(key_end, a); if (b >= end) break;
             e = std::min(s.find(value_end, b), end); c.args[trimmed(s.substr(a, b - a))] = trimmed(s.substr(b + key_end.size(), e - b - key_end.size())); c.end = e < end ? e + value_end.size() : 0;
         } else if (size_t a = json ? std::min(s.find("\"arguments\"", p), s.find("\"parameters\"", p)) : p; a < end && (a = s.find('{', a)) < end) {
@@ -348,7 +382,7 @@ bool ChatFormat::complete(const std::string& said, const std::vector<Function>& 
 }
 
 bool ChatFormat::ended(const std::string& said, const std::string& with, const std::vector<Function>& known, int number, std::string& rest) const {
-    const std::string end = with + (key_a.empty() ? "\"}" : value_b.substr(0, value_b.find_last_not_of(" \n") + 1)); std::string more; if (!complete(said + end, known, number, more)) return false;
+    const std::string end = with + (!around_text.empty() ? around_text + "}" : key_a.empty() ? "\"}" : value_b.substr(0, value_b.find_last_not_of(" \n") + 1)); std::string more; if (!complete(said + end, known, number, more)) return false;
     rest = end + more; return true;
 }
 
