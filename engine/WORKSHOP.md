@@ -101,7 +101,7 @@ A goal instead of a question: the AI plans, works through the plan by itself wit
 - The host owns the loop: a model that forgets the plan is reminded of the open step, one that repeats a call with the same outcome three times gets another hint and then stops with a report.
 - The context does not grow with the work: finished steps are kept as their result (two lines and the names of files), the raw outputs lie in the files of the conversation.
 - A message of the user during the work is read at the next round. State is saved sealed with the conversation after each round: after a restart of the program it says 「途中です。続けますか?」.
-- What goes out obeys the rules that hold today: only search words that the model made; notes and files never leave the PC.
+- What goes out obeys the rules that hold today: only search words that the model made; notes and files never leave the PC, unless the user opens the internet to the small PC: then a program in it can send out what the model has read, and the settings say so.
 - One model, one core group: no second model beside it, the memory limit holds.
 
 Permissions (設定 → エージェント): 任せ方 計画を見せてから始める / 全部任せる; 使ってよい道具 仮想PC, ネット検索, ノートを読む, ノートに書く (each on or off); 1回の仕事の上限 30分 (5分 to 8時間), 40手 (10 to 300). What the virtual PC may do stands in its own settings.
